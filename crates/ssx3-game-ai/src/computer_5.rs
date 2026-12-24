@@ -37,6 +37,11 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider::{Rider, RiderPair};
+use ssx3_game_base::race::rider_handler::{
+    AirMotion, BoardPressControl, CheatFx, FinishLineControl, GateControl, GroundMotion,
+    HandplantControl, HandplantMotion, NaturalAirControl, RailslideControl, RailslideMotion,
+    ResetControl, SpinControl, UberGrindControl, WipeoutControl, WipeoutMotion,
+};
 use ssx3_game_base::race::{Ai, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -92,24 +97,24 @@ const PATH_CLOSEST_POINT: u32 = 0x0026_a428;
 const PATH_POINT_AT: u32 = 0x0026_ab20;
 
 /// The sub-state `SaveState(self + offset, stream)` functions of `RiderBase`, in the order the
-/// old body saved them: (offset, address).
-const SUB_STATE_SAVERS: [(u32, u32); 16] = [
-    (0x000, 0x0013_f848),
-    (0x020, 0x0013_acb0),
-    (0x030, 0x0013_8ad8),
-    (0x0b0, 0x0013_c5e0),
-    (0x110, 0x0013_9970),
-    (0x1d0, 0x0013_1598),
-    (0x210, 0x0012_fbf0),
-    (0x230, 0x0013_61f8),
-    (0x290, 0x0012_c558),
-    (0x2b0, 0x0013_2840),
-    (0x2c0, 0x0012_e708),
-    (0x350, 0x0012_f5b0),
-    (0x360, 0x0012_c9c0),
-    (0x370, 0x0013_30b8),
-    (0x390, 0x0013_68e8),
-    (0xd20, 0x002f_6a58),
+/// old body saved them: (offset, size of the typed part, address).
+const SUB_STATE_SAVERS: [(u32, u32, u32); 16] = [
+    (0x000, GroundMotion::SIZE, 0x0013_f848),
+    (0x020, AirMotion::SIZE, 0x0013_acb0),
+    (0x030, WipeoutMotion::SIZE, 0x0013_8ad8),
+    (0x0b0, RailslideMotion::SIZE, 0x0013_c5e0),
+    (0x110, HandplantMotion::SIZE, 0x0013_9970),
+    (0x1d0, BoardPressControl::SIZE, 0x0013_1598),
+    (0x210, NaturalAirControl::SIZE, 0x0012_fbf0),
+    (0x230, SpinControl::SIZE, 0x0013_61f8),
+    (0x290, GateControl::SIZE, 0x0012_c558),
+    (0x2b0, RailslideControl::SIZE, 0x0013_2840),
+    (0x2c0, WipeoutControl::SIZE, 0x0012_e708),
+    (0x350, ResetControl::SIZE, 0x0012_f5b0),
+    (0x360, FinishLineControl::SIZE, 0x0012_c9c0),
+    (0x370, HandplantControl::SIZE, 0x0013_30b8),
+    (0x390, UberGrindControl::SIZE, 0x0013_68e8),
+    (0xd20, CheatFx::SIZE, 0x002f_6a58),
 ];
 
 // --- Guest data and constants. -------------------------------------------------------------------
@@ -515,8 +520,10 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         stream_write(c, stream, this.wrapping_add(RB_MAIN_STATE), 4)?;
         stream_write(c, stream, this.wrapping_add(RB_SUB_STATE), 4)?;
 
-        for (offset, saver) in SUB_STATE_SAVERS {
-            gcall(c, saver, [this.wrapping_add(offset), stream])?;
+        for (offset, size, saver) in SUB_STATE_SAVERS {
+            // The saver reads the part through the pointer: the typed part is written back first.
+            let part = this.wrapping_add(offset);
+            c.peek_span(part, size, |c| gcall(c, saver, [part, stream]))?;
         }
 
         let blocks: [fn(&Rider) -> u32; 2] = [|r| r.ai_path_hint, |r| r.track_path_hint];

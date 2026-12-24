@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -116,9 +117,6 @@ const RACE_STATE_FLAG: u32 = 0x98;
 /// The splash manager's vtable pointer (`+0xc`) and its method at `+0x70` (slot 14).
 const SPLASH_VTABLE: u32 = 0xc;
 const SLOT_SPLASH_RESET: u32 = 14;
-/// `RiderBase`: the main state (`+0xde0`) and the sub-state (`+0xde4`).
-const RB_MAIN_STATE: u32 = 0xde0;
-const RB_SUB_STATE: u32 = 0xde4;
 
 // --- Helpers. ------------------------------------------------------------------------------------
 
@@ -455,7 +453,8 @@ const SUB_STATE_METHODS: [(u32, u32); 13] = [
 /// an entry of 0) on the state object at `self + STATE_OFFSETS[state]`, with `a1` as the second
 /// argument.
 fn call_state_method(c: &mut Cpu, this: u32, methods: &[u32; 6], a1: u32) -> R<()> {
-    let state = rd32(c, this + RB_MAIN_STATE) as usize;
+    let state =
+        read_rider_handler_state(c, this + RIDER_HANDLER_STATE, |h| h.motion_state) as u32 as usize;
     if state < 6 && methods[state] != 0 {
         gcall(
             c,
@@ -494,7 +493,8 @@ pub fn rider_base_post_update_main_state(c: &mut Cpu, this: u32) -> R<()> {
 /// `self`. The old body copies `self` into `a2` and leaves `a1` (the input block) and `a3`
 /// alone: the handler gets `(object, a1, self, a3)`.
 pub fn rider_base_handle_sub_state_input(c: &mut Cpu, this: u32, a1: u32, a3: u32) -> R<()> {
-    let state = rd32(c, this + RB_SUB_STATE) as usize;
+    let state = read_rider_handler_state(c, this + RIDER_HANDLER_STATE, |h| h.control_state) as u32
+        as usize;
     if let Some(&(f, off)) = SUB_STATE_METHODS.get(state) {
         gcall(c, f, [this.wrapping_add(off), a1, this, a3])?;
     }
@@ -1334,7 +1334,7 @@ mod tests {
             8 => 100,
             s => s - 9,
         };
-        put32(c, RIDER + RB_MAIN_STATE, state);
+        put32(c, RIDER + RIDER_HANDLER_STATE, state);
         args(c, &[RIDER]);
     }
 
@@ -1409,7 +1409,7 @@ mod tests {
                     16 => 100,
                     s => s - 17,
                 };
-                put32(c, RIDER + RB_SUB_STATE, state);
+                put32(c, RIDER + RIDER_HANDLER_STATE + 4, state);
                 let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
                 args(c, &[RIDER, a1, a2, a3]);
             },

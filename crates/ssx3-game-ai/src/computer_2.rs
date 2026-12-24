@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -69,19 +70,22 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// The AI manager pointer, at `gp - 0x848`.
 const AI_MANAGER_PTR: u32 = GP_BASE - 0x848;
 
+/// The own fields of the computer rider (`ComputerFields`), at the address `ai + OWN_FIELDS`.
+fn own(ai: u32) -> u32 {
+    ai.wrapping_add(OWN_FIELDS)
+}
+
 // --- Field offsets (`docs/investigation/structs/rider.md`, the AI actor layout). -----------------
 
 /// The AI actor (`ComputerActorRider`): the rider object it drives.
 const AI_RIDER: u32 = 0x18;
-/// The start-gate steering jitter (-1..1, f32).
-const AI_GATE_JITTER: u32 = 0xdf0;
-/// Skill value A / B (B is scaled by 0.01 at the end of `ApplyDifficulty`).
-const AI_SKILL_A: u32 = 0xdf8;
-const AI_SKILL_B: u32 = 0xdfc;
 /// The path direction (negative: the course runs the other way).
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_DIR: u32 = 0xe70;
 /// Frames the rider has been stuck / heading the wrong way.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_STUCK_TIME: u32 = 0xe74;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_WRONG_TIME: u32 = 0xe78;
 
 /// The rider object (`ai->+0x18`): the motion object inside it (`cBeing` part, left in guest RAM:
@@ -95,9 +99,6 @@ const AIM_HOLDER: u32 = 0x84;
 const HOLDER_ARRAY: u32 = 0xc;
 #[cfg(all(test, feature = "ee-reference"))]
 const ARRAY_COUNT: u32 = 0x78;
-/// The trick counters: fifteen triplets, at `+0xef4 - 0x78`, `+0xef4 - 0x3c` and `+0xef4`.
-const R_TRICK_COUNTS: u32 = 0xef4;
-const TRICK_TRIPLETS: u32 = 15;
 
 /// The control word with its steering field (6 bits at 12..17) cleared.
 const STEER_MASK: u32 = 0xfffc_0fff;
@@ -114,10 +115,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -268,17 +265,19 @@ pub fn computer_actor_rider_think_gate(c: &mut Cpu, ai: u32, input: u32) -> R<()
             FpuF32::from_i32(r as i32)
         };
         let k = lit(c, 0x7e0c);
-        wrf(c, ai.wrapping_add(AI_GATE_JITTER), f * k);
+        let v = (f * k).to_f32();
+        with_computer_fields(c, own(ai), |o| o.desired_speed = v);
         // A random sign.
         let r = gcall(c, RAND_U, NO_ARGS)?;
-        let mut j = rdf(c, ai.wrapping_add(AI_GATE_JITTER));
+        let mut j = FpuF32::from_f32(read_computer_fields(c, own(ai), |o| o.desired_speed));
         if r & 1 == 0 {
             j = -j;
-            wrf(c, ai.wrapping_add(AI_GATE_JITTER), j);
+            let v = j.to_f32();
+            with_computer_fields(c, own(ai), |o| o.desired_speed = v);
         }
         j
     } else {
-        rdf(c, ai.wrapping_add(AI_GATE_JITTER))
+        FpuF32::from_f32(read_computer_fields(c, own(ai), |o| o.desired_speed))
     };
     // steer = (int)(jitter * 31) & 0x3f.
     let n = (jitter * fc(31.0)).to_i32() as u32;
@@ -334,8 +333,10 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
         let va = skill(c, a);
         let vb = skill(c, b);
-        wrf(c, this.wrapping_add(AI_SKILL_A), va);
-        wrf(c, this.wrapping_add(AI_SKILL_B), vb);
+        with_computer_fields(c, own(this), |o| {
+            o.rider_difficulty = va.to_f32();
+            o.trick_difficulty = vb.to_f32();
+        });
         let behind = lit(c, behind).to_f32();
         let ahead = lit(c, ahead).to_f32();
         with_rider(c, rider, |r| {
@@ -354,14 +355,16 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
         let va = skill(c, a);
         let vb = skill(c, b);
-        wrf(c, this.wrapping_add(AI_SKILL_A), va);
-        wrf(c, this.wrapping_add(AI_SKILL_B), vb);
+        with_computer_fields(c, own(this), |o| {
+            o.rider_difficulty = va.to_f32();
+            o.trick_difficulty = vb.to_f32();
+        });
         let ahead = lit(c, ahead).to_f32();
         with_rider(c, rider, |r| r.rubber_band_ahead = ahead);
     }
-    let b = rdf(c, this.wrapping_add(AI_SKILL_B));
+    let b = FpuF32::from_f32(read_computer_fields(c, own(this), |o| o.trick_difficulty));
     let k = lit(c, 0x7d20);
-    wrf(c, this.wrapping_add(AI_SKILL_B), b * k);
+    with_computer_fields(c, own(this), |o| o.trick_difficulty = (b * k).to_f32());
 }
 
 // --- InitDifficulty_2. ---------------------------------------------------------------------------
@@ -377,13 +380,11 @@ pub fn computer_actor_rider_init_difficulty_2(c: &mut Cpu, this: u32) -> R<u32> 
 /// `void ComputerActorRider_ResetTrickCounts(Rider *self)` (0x10d170): zero the fifteen trick-count
 /// triplets (`+0xef4 - 0x78`, `+0xef4 - 0x3c` and `+0xef4`, four bytes apart).
 pub fn computer_actor_rider_reset_trick_counts(c: &mut Cpu, this: u32) {
-    let base = this.wrapping_add(R_TRICK_COUNTS);
-    for k in 0..TRICK_TRIPLETS {
-        let a = base.wrapping_add(4 * k);
-        wr32(c, a.wrapping_sub(0x78), 0);
-        wr32(c, a.wrapping_sub(0x3c), 0);
-        wr32(c, a, 0);
-    }
+    with_computer_fields(c, own(this), |o| {
+        o.grab_history_counter = [0; 15];
+        o.uber_history_counter = [0; 15];
+        o.tweak_history_counter = [0; 15];
+    });
 }
 
 // --- ShouldResetPath. ----------------------------------------------------------------------------
@@ -417,18 +418,18 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     let heading = FpuF32::from_f32(read_rider(c, rider, |r| r.path_heading));
     let err = heading - angle;
     let d = wrap_angle(c, err, 0x7d08, 0x7d04);
-    let dir = rd32(c, this.wrapping_add(AI_DIR)) as i32;
+    let dir = read_computer_fields(c, own(this), |o| o.target_id);
     let wrong_time = if dir >= 0 {
         0
     } else {
         let limit = lit(c, 0x7d00);
         if limit.lt(d.abs()) {
-            rd32(c, this.wrapping_add(AI_WRONG_TIME)).wrapping_add(1)
+            (read_computer_fields(c, own(this), |o| o.bad_heading_time) as u32).wrapping_add(1)
         } else {
             0
         }
     };
-    wr32(c, this.wrapping_add(AI_WRONG_TIME), wrong_time);
+    with_computer_fields(c, own(this), |o| o.bad_heading_time = wrong_time as i32);
 
     let wrong_limit = tick::ticks_from_frames60(c, 61) as i64;
     let mut wrong = !((wrong_time as i32 as i64) < wrong_limit);
@@ -441,7 +442,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         // State 4 with wrong-way frames resets at once.
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
         if gcall(c, GET_MAIN_STATE, [rider])? == 4
-            && (rd32(c, this.wrapping_add(AI_WRONG_TIME)) as i32) > 0
+            && read_computer_fields(c, own(this), |o| o.bad_heading_time) > 0
         {
             return Ok(1);
         }
@@ -449,12 +450,12 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
         let mut check_predictor = true;
         if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
-            wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
+            with_computer_fields(c, own(this), |o| o.wander_time = 0);
         } else {
             let rider = rd32(c, this.wrapping_add(AI_RIDER));
             let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy));
             if speed.lt(fc(1000.0)) {
-                wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
+                with_computer_fields(c, own(this), |o| o.wander_time = 0);
             } else {
                 add_stuck = true;
                 check_predictor = false;
@@ -475,13 +476,14 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         }
     }
     if add_stuck {
-        let s = rd32(c, this.wrapping_add(AI_STUCK_TIME)).wrapping_add(1);
-        wr32(c, this.wrapping_add(AI_STUCK_TIME), s);
+        with_computer_fields(c, own(this), |o| {
+            o.wander_time = o.wander_time.wrapping_add(1)
+        });
     }
 
     // stuck = wrong || stuck frames at the limit.
     let stuck_limit = tick::ticks_from_frames60(c, 223) as i64;
-    let stuck_time = rd32(c, this.wrapping_add(AI_STUCK_TIME)) as i32 as i64;
+    let stuck_time = read_computer_fields(c, own(this), |o| o.wander_time) as i64;
     let stuck = wrong || !(stuck_time < stuck_limit);
     // Sub state 8 keeps the verdict; any other needs dir < 0 too.
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
@@ -489,7 +491,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         return Ok(stuck as u32);
     }
     if stuck {
-        let dir = rd32(c, this.wrapping_add(AI_DIR)) as i32;
+        let dir = read_computer_fields(c, own(this), |o| o.target_id);
         Ok((dir < 0) as u32)
     } else {
         Ok(0)

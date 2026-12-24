@@ -5,8 +5,9 @@
 //! `_CheckSwitch` and `_CheckJump`.
 //!
 //! The riders are typed objects (`read_rider`/`with_rider`); the rider's vtable stays raw. The AI
-//! manager, its rider records and the board press sub-state stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Everything the
+//! manager and its rider records stay in guest RAM where the register-level code still reads
+//! them, through the named offsets below; the board press sub-state is the typed
+//! `BoardPressControl`. Everything the
 //! bodies call (the focus and danger managers, the rider helpers, the animation controller, the
 //! metrix and the audio system, the rider's vtable slots) is still register-level:
 //! `gcall`/`gvcall` by address, so the call logs match the old bodies'.
@@ -27,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -114,11 +116,9 @@ const G_FRAME_OWNER: i32 = -0x854;
 const OWNER_VTABLE: u32 = 0x10d8;
 const SLOT_FRAME_COUNT: u32 = 0x390 / 8;
 
-/// The board press sub-state: the state (`+0`), the ollie latch (`+0x10`) and the rider (`+0x14`).
-const BP_STATE: u32 = 0x0;
-const BP_OLLIE_HELD: u32 = 0x10;
+/// The board press sub-state's rider (`+0x14`, the virtual-base pointer: no named field).
 const BP_RIDER: u32 = 0x14;
-const BP_STATE_INTO: u32 = 0;
+const BP_STATE_INTO: i32 = 0;
 /// The board press command word (the ollie button, bit 17) and the press axis (`+4`, a signed
 /// six-bit field in bits 0..5).
 const CMD_BUTTONS: u32 = 0x0;
@@ -159,10 +159,6 @@ const MINUS_ONE: u32 = 0xbf80_0000;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 /// A word at `gp + off`.
@@ -344,7 +340,7 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
                 with_rider(c, rider, |x| x.slewed[10].target = FpuF32::ONE.to_f32());
                 let rate = (time_scale + time_scale) * rate_scale;
                 with_rider(c, rider, |x| x.slewed[10].rate = rate.to_f32());
-                wr32(c, this + BP_STATE, BP_STATE_INTO);
+                with_board_press_control(c, this, |b| b.state = BP_STATE_INTO);
             }
             return Ok(());
         }
@@ -427,10 +423,10 @@ pub fn rider_board_press_sub_check_switch(c: &mut Cpu, this: u32) -> R<u32> {
 /// 1 when the ollie started, else 0.
 pub fn rider_board_press_sub_check_jump(c: &mut Cpu, this: u32, cmd: u32) -> R<u32> {
     if rd32(c, cmd + CMD_BUTTONS) & BUTTON_OLLIE != 0 {
-        wr32(c, this + BP_OLLIE_HELD, 1);
+        with_board_press_control(c, this, |b| b.is_ollie_held = 1);
     }
     let mut let_go = false;
-    if rd32(c, this + BP_OLLIE_HELD) != 0 {
+    if read_board_press_control(c, this, |b| b.is_ollie_held) != 0 {
         let_go = rd32(c, cmd + CMD_BUTTONS) & BUTTON_OLLIE == 0;
     }
     let rider = rd32(c, this + BP_RIDER);
@@ -590,6 +586,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The board press sub-state's ollie latch.
+    const BP_OLLIE_HELD: u32 = 0x10;
     /// The rider offsets the fixtures place their words at.
     const R_RENDER_SAFE: u32 = 0x884;
     const R_RENDER_TICK: u32 = 0x888;

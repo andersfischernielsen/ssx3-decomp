@@ -2,8 +2,9 @@
 //! `list-n7-ai-handplantcontrol-4`): the railslide state's `PostUpdate` and `LoadState`, and the
 //! ground state's `Enter`, `ComputeFrictionAccel`, `ComputeCarveAccel` and `ProbeGround`.
 //!
-//! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`); the other
-//! guest state stays in guest RAM at its address and layout (the register-level code still reads
+//! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`), the
+//! handler's railslide and ground motion parts through their typed accessors (the rider pointer
+//! in each stays raw); the other guest state stays in guest RAM at its address and layout (the register-level code still reads
 //! it), through the named offsets below. Calls into code that is still register-level (the
 //! rider state accessors, the wall collision, the collision segment and the overlap list, the
 //! back-end library ...) are `gcall`s by address, so the call logs match the old bodies'. The
@@ -40,6 +41,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_ground_motion, read_railslide_motion, with_ground_motion,
+};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::tick;
 
@@ -108,16 +112,9 @@ const STANCE_MASKS: u32 = 0x0045_8230;
 const DEFAULT_UP: u32 = 0x004f_f160;
 const GRAVITY_STEP: u32 = 0x004f_f120;
 
-/// The railslide state: the rider (`+0x50`) and the leaving flag (`+0x20`).
+/// The railslide state's rider pointer (`+0x50`, the virtual base: no named field).
 const RS_RIDER: u32 = 0x50;
-const RS_LEAVING: u32 = 0x20;
-/// The ground state: the friction pair (`+4`, `+8`), the landing time (`+0x10`) and the last
-/// air time stamp (`+0x14`), the rider (`+0x18`).
-const GS_FRICTION_A: u32 = 0x4;
-const GS_FRICTION_B: u32 = 0x8;
-const GS_LANDED: u32 = 0xc;
-const GS_NOW: u32 = 0x10;
-const GS_BEFORE: u32 = 0x14;
+/// The ground state's rider pointer (`+0x18`, the virtual base: no named field).
 const GS_RIDER: u32 = 0x18;
 /// The friction parameter block: the first coefficient (`+0`) and the second (`+0x1c`).
 const P_COEFF_A: u32 = 0x0;
@@ -176,10 +173,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -281,7 +274,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + RS_RIDER);
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-    let leaving = rd32(c, this + RS_LEAVING) != 0;
+    let leaving = read_railslide_motion(c, this, |m| m.force_natural_air) != 0;
     if leaving {
         let rider = rd32(c, this + RS_RIDER);
         let step = lit(c, LIT_SLEW_RETURN);
@@ -325,7 +318,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + RS_RIDER);
     gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
 
-    if rd32(c, this + RS_LEAVING) != 0 {
+    if read_railslide_motion(c, this, |m| m.force_natural_air) != 0 {
         let rider = rd32(c, this + RS_RIDER);
         let main = gcall(c, GET_MAIN_STATE, [rider])?;
         if main == 4 {
@@ -394,7 +387,7 @@ fn landing_factor(c: &mut Cpu, ticks: i32) -> FpuF32 {
 /// by the landing speed factor.
 pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
-    wr32(c, this, 0);
+    with_ground_motion(c, this, |g| g.chatter_time = 0.0);
     let rider = rd32(c, this + GS_RIDER);
     let world = rd32(c, game + GAME_WORLD);
     let (index, origin) = read_rider(c, rider, |x| (x.surface_type as u32, x.anim_model));
@@ -412,14 +405,17 @@ pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
             (rdf(c, entry + M_FRICTION_A), rdf(c, entry + M_FRICTION_B))
         }
     };
-    wrf(c, this + GS_FRICTION_A, scale * a);
-    wrf(c, this + GS_FRICTION_B, scale * b);
+    let (fa, fb) = ((scale * a).to_f32(), (scale * b).to_f32());
+    with_ground_motion(c, this, |g| {
+        g.powder_depth1_g = fa;
+        g.powder_depth3_g = fb;
+    });
     with_rider(c, rider, |x| x.damp_ground_normal = x.ground_normal);
-    wr32(c, this + GS_LANDED, 0);
+    with_ground_motion(c, this, |g| g.force_natural_air = 0);
 
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    let before = rd32(c, this + GS_BEFORE);
-    wr32(c, this + GS_NOW, now);
+    let before = read_ground_motion(c, this, |g| g.ai_tick_on_lose_focus as u32);
+    with_ground_motion(c, this, |g| g.ai_tick_on_gain_focus = now as i32);
     let ticks = now.wrapping_sub(before) as i32;
     let factor = landing_factor(c, ticks);
 
@@ -444,8 +440,12 @@ pub fn rider_ground_state_compute_friction_accel(
     b: FpuF32,
 ) -> FpuF32 {
     let zero = FpuF32::ZERO;
-    let m4 = rdf(c, gs + GS_FRICTION_A);
-    let m8 = rdf(c, gs + GS_FRICTION_B);
+    let (m4, m8) = read_ground_motion(c, gs, |g| {
+        (
+            FpuF32::from_f32(g.powder_depth1_g),
+            FpuF32::from_f32(g.powder_depth3_g),
+        )
+    });
     let mut slip_a = a;
 
     let r = if zero.lt(a) {
@@ -869,6 +869,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// Raw offsets of the railslide and ground motion parts (the fixtures write raw).
+    const RS_LEAVING: u32 = 0x20;
+    const GS_FRICTION_A: u32 = 0x4;
+    const GS_FRICTION_B: u32 = 0x8;
+    const GS_LANDED: u32 = 0xc;
+    const GS_NOW: u32 = 0x10;
+    const GS_BEFORE: u32 = 0x14;
+
     /// The collision mask word of the rider's wall record (`sphere_tree`).
     const WALLS_MASK: u32 = 0x28;
     // Rider offsets the fixtures write raw.

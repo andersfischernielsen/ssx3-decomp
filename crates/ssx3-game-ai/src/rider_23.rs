@@ -30,6 +30,9 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    BOARD_WAKE_FX, CHEAT_FX, CheatFx, RIDER_HANDLER_STATE, with_rider_handler_state,
+};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -107,8 +110,6 @@ const R_BOUNDS: u32 = 0x400;
 const LOAD_STEP_DONE: u32 = 7;
 /// The handler's motion and control state words, and the values `Rider_Reset` starts with
 /// (`MS_Static`, `CS_Void`).
-const H_MOTION_STATE: u32 = 0xde0;
-const H_CONTROL_STATE: u32 = 0xde4;
 const MS_STATIC: u32 = 3;
 const CS_VOID: u32 = 0xd;
 
@@ -349,9 +350,11 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
 
     // The handler's states, the rubber band values and the check id.
     let handler = read_rider(c, rider, |r| r.rider_handler);
-    wr32(c, handler.wrapping_add(H_MOTION_STATE), MS_STATIC);
+    let state = handler.wrapping_add(RIDER_HANDLER_STATE);
+    with_rider_handler_state(c, state, |h| h.motion_state = MS_STATIC as i32);
     let handler = read_rider(c, rider, |r| r.rider_handler);
-    wr32(c, handler.wrapping_add(H_CONTROL_STATE), CS_VOID);
+    let state = handler.wrapping_add(RIDER_HANDLER_STATE);
+    with_rider_handler_state(c, state, |h| h.control_state = CS_VOID as i32);
     let metrix = with_rider(c, rider, |r| {
         r.rubber_band_behind = 0.0;
         let metrix = r.metrix;
@@ -446,7 +449,10 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
     });
     gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
     let handler = read_rider(c, rider, |r| r.rider_handler);
-    gcall(c, BASE_RESET_FX, [handler])?;
+    // The reset writes the FX parts (`+0x3b0..+0xd30`) through the handler pointer.
+    let fx = handler.wrapping_add(BOARD_WAKE_FX);
+    let fx_len = CHEAT_FX + CheatFx::SIZE - BOARD_WAKE_FX;
+    c.lend_span(fx, fx_len, |c| gcall(c, BASE_RESET_FX, [handler]))?;
     with_rider(c, rider, |r| {
         r.vertical_jump = 0.0;
         r.did_pop = 0;

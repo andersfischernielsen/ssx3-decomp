@@ -5,7 +5,7 @@
 //! `Rider_EmptyProgressHook`, `Rider_GetSyncChecksum`, `Player_GetTrickButton`,
 //! `Player_GetUberGrindButton`, `Player_PulseRumble` and `SSXAudioSystem_ArcadeSay20A8`.
 //!
-//! The rider's fields go through the typed rider (`read_rider` / `with_rider`). The player, the
+//! The rider's fields go through the typed rider (`read_rider` / `with_rider`). The player's input and rumble words go through `PlayerFields`. The
 //! game object chain and the other records the register-level code still reads stay in guest RAM
 //! at their layout, through the named offsets below. Everything the
 //! old bodies parked on their stacks is a Rust value, except the buffers a register-level callee
@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -82,10 +83,6 @@ const STATE_CLEAR: u32 = 0x290;
 const R_BASE: u32 = 0x6c0;
 /// The metrix (`metrix`): `+0x198` is the number of rows.
 const METRIX_COUNT: u32 = 0x198;
-
-/// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
-const P_BINDING: u32 = 0xdf0;
-const P_RUMBLE: u32 = 0xdfc;
 
 /// Base object vtable slots (`{i16 delta; i16; fn}` at `slot * 8`): `+0x20` adds an impulse,
 /// `+0x38` answers the AI index, `+0x40` answers whether the race is on.
@@ -661,7 +658,7 @@ fn a_rider_get_sync_checksum(c: &mut Cpu) {
 
 /// Whether the player's binding (`+0xdf0`, read afresh) holds `button`: the callee's whole `v0`.
 fn pressed(c: &mut Cpu, p: u32, button: u32) -> R<bool> {
-    let binding = rd32(c, p.wrapping_add(P_BINDING));
+    let binding = read_player_fields(c, p.wrapping_add(OWN_FIELDS), |f| f.input);
     gcall(c, EVAL_BOOL, [binding, button])?;
     Ok(c.g[V0][0] != 0)
 }
@@ -707,10 +704,11 @@ fn a_player_get_uber_grind_button(c: &mut Cpu) {
 /// `void Player_PulseRumble(Player* p, float level)`: raise the rumble level to at least `level`
 /// (the maximum is left in `f12`, as the old body does).
 pub fn player_pulse_rumble(c: &mut Cpu, p: u32, level: FpuF32) {
-    let cur = rdf(c, p.wrapping_add(P_RUMBLE));
+    let at = p.wrapping_add(OWN_FIELDS);
+    let cur = FpuF32::from_f32(read_player_fields(c, at, |f| f.vibration_bump));
     let m = level.max(cur);
     c.f[12] = m.0;
-    wr32(c, p.wrapping_add(P_RUMBLE), m.0);
+    with_player_fields(c, at, |f| f.vibration_bump = m.to_f32());
 }
 
 fn a_player_pulse_rumble(c: &mut Cpu) {
@@ -843,6 +841,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
+    const P_BINDING: u32 = 0xdf0;
+    const P_RUMBLE: u32 = 0xdfc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_words};
 

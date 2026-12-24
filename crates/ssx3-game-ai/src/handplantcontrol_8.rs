@@ -3,7 +3,9 @@
 //! `ComputeRailFrame`, `ComputeEntryAngle` and `CollideWalls`, and the ground state's constructor.
 //!
 //! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`); the
-//! states' own words and the rider's vtable links stay in guest RAM at their offsets. Calls into code that is still register-level (the
+//! railslide and ground states' own fields go through the typed handler parts (`RailslideMotion`,
+//! `GroundMotion`), and the rider pointers and vtable links (virtual-base pointers) stay in guest
+//! RAM at their offsets. Calls into code that is still register-level (the
 //! sub-state query, the controller's "is human" method, the collision hull constructor and
 //! destructor, the overlap query, the rider's translate / world matrix / impact handlers, the
 //! sine/cosine and arctangent helpers, the `cRider` base constructor) are `gcall`s by address, so
@@ -46,6 +48,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_railslide_motion, with_ground_motion, with_railslide_motion,
+};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -112,17 +117,11 @@ const UP_CONST: u32 = 0x004f_f160;
 
 /// The air state: the rider pointer (`+4`).
 const AS_RIDER: u32 = 0x4;
-/// The railslide state: the rail angle (`+0x10`), the stored entry angle (`+0x1c`), the rail
-/// position (`+0x30`), the off-rail time (`+0x40`) and the rider (`+0x50`).
-const RS_ANGLE: u32 = 0x10;
-const RS_ENTRY_ANGLE: u32 = 0x1c;
-const RS_RAIL_POS: u32 = 0x30;
-const RS_OFF_RAIL_TIME: u32 = 0x40;
+/// The railslide state is the typed `RailslideMotion` part (`rail_lean_angle`,
+/// `crooked_slide_angle`, `prev_pos`, `stuck_sec`); its rider (`+0x50`) is a virtual-base pointer.
 const RS_RIDER: u32 = 0x50;
-/// The ground state: the rider link (`+0x18`), the two focus words (`+0x10`, `+0x14`) and the
-/// embedded `cRider` (`+0x20`).
-const GS_FOCUS_LOSE: u32 = 0x10;
-const GS_FOCUS_GAIN: u32 = 0x14;
+/// The ground state is the typed `GroundMotion` part (the two focus words); its rider link
+/// (`+0x18`) and the embedded `cRider` (`+0x20`) stay raw.
 const GS_RIDER_LINK: u32 = 0x18;
 const GS_RIDER_AT: u32 = 0x20;
 
@@ -490,19 +489,20 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     // Back to the rail: how far did the push move the rider?
     let rider = rd32(c, this + RS_RIDER);
     let pos = rider_v(c, rider, |x| x.position);
-    let off = vsub(rdq(c, this + RS_RAIL_POS), pos);
+    let rail_pos = lanes(read_railslide_motion(c, this, |r| r.prev_pos));
+    let off = vsub(rail_pos, pos);
     let dist = fp(VuF32::sqrt(vdot(off, off)));
     let two = FpuF32(0x4000_0000);
     let far = two.lt(dist);
-    wrq(c, this + RS_RAIL_POS, pos);
+    with_railslide_motion(c, this, |r| r.prev_pos = floats(pos));
     if far {
-        wrf(c, this + RS_OFF_RAIL_TIME, zero);
+        with_railslide_motion(c, this, |r| r.stuck_sec = zero.to_f32());
     } else {
         let step = lit(c, LIT_RS_TIME_STEP);
-        let timer = rdf(c, this + RS_OFF_RAIL_TIME) + step;
+        let timer = FpuF32::from_f32(read_railslide_motion(c, this, |r| r.stuck_sec)) + step;
         let limit = FpuF32(0x3f00_0000);
         let expired = limit.lt(timer);
-        wrf(c, this + RS_OFF_RAIL_TIME, timer);
+        with_railslide_motion(c, this, |r| r.stuck_sec = timer.to_f32());
         if expired {
             // Turn the velocity along the rail direction.
             let rail_dir = rider_v(c, rider, |x| x.matrix[1]);
@@ -584,7 +584,7 @@ pub fn rider_railslide_state_compute_rail_frame(
 
 fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
     // SinCos(angle, &sin, &cos)
-    c.f[12] = rd32(c, this + RS_ANGLE);
+    c.f[12] = read_railslide_motion(c, this, |r| r.rail_lean_angle).to_bits();
     gcall(c, SINCOS, [buf + RF_SIN, buf + RF_COS])?;
     let nz = rdf(c, n + 8);
     let threshold = lit(c, LIT_STEEP);
@@ -626,7 +626,7 @@ pub fn rider_railslide_state_compute_entry_angle(c: &mut Cpu, this: u32, n: u32)
 
 fn entry_angle(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n])?;
+    c.peek_at(&[this], |c| gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n]))?;
     let frame = rdq(c, buf);
     let normal = rdq(c, n);
     let side = vcross(frame, normal);
@@ -667,7 +667,7 @@ fn entry_angle(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<()> {
     } else {
         lower
     };
-    wrf(c, this + RS_ENTRY_ANGLE, clamped);
+    with_railslide_motion(c, this, |r| r.crooked_slide_angle = clamped.to_f32());
     Ok(())
 }
 
@@ -713,8 +713,10 @@ pub fn rider_ground_state_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32>
             c.sh(copy.wrapping_add(VT_DELTA), delta as u64);
             wr32(c, rider.wrapping_add(R_CONTROLLER), copy);
         }
-        wr32(c, this + GS_FOCUS_GAIN, 0);
-        wr32(c, this + GS_FOCUS_LOSE, 0);
+        with_ground_motion(c, this, |g| {
+            g.ai_tick_on_lose_focus = 0;
+            g.ai_tick_on_gain_focus = 0;
+        });
         let rider = rd32(c, this + GS_RIDER_LINK);
         with_rider(c, rider, |x| x.chatter_mag = 0.0);
         Ok(this)
@@ -800,6 +802,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The raw layouts of the typed parts the fixtures write.
+    const RS_ANGLE: u32 = 0x10;
+    const RS_ENTRY_ANGLE: u32 = 0x1c;
+    const RS_RAIL_POS: u32 = 0x30;
+    const RS_OFF_RAIL_TIME: u32 = 0x40;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};

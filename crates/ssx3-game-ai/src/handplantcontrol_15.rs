@@ -32,6 +32,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    HandplantMotion, read_handplant_motion, with_handplant_motion,
+};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -99,24 +102,15 @@ const F_MINUS_1: u32 = 0xbf80_0000;
 const F_ONE: u32 = 0x3f80_0000;
 const F_HALF: u32 = 0x3f00_0000;
 
-/// The handplant state (`cHandplantMotion`): the start quad, the exit velocity, two direction
-/// quads, the target, the launch position and velocity, the spin axis, the spin, the duration,
-/// the time, two parameters and the rider.
-const HP_START: u32 = 0x00;
-const HP_VEL: u32 = 0x10;
-const HP_V20: u32 = 0x20;
-const HP_TARGET: u32 = 0x30;
-const HP_V40: u32 = 0x40;
+/// The handplant motion (`cHandplantMotion`): the rider pointer (`+0xa0`, the virtual-base
+/// pointer) is not a named field; the rest is read through the typed part (`init_pos`,
+/// `exit_vel`, `spline_dir`, `spline_pos`, `approach_dir`, `air_predictor_pos`,
+/// `air_predictor_vel`, `snap_rotation_axis`, `snap_rotation_rate`, `enter_sec`, `elapsed_sec`,
+/// `init_tangent_speed`, `is_rail_spline`).
+const HP_RIDER: u32 = 0xa0;
+/// The offsets of the launch position and velocity quads, the pointers handed to the predictor.
 const HP_LPOS: u32 = 0x50;
 const HP_LVEL: u32 = 0x60;
-const HP_AXIS: u32 = 0x70;
-const HP_SPIN: u32 = 0x80;
-const HP_DUR: u32 = 0x84;
-const HP_TIME: u32 = 0x88;
-const HP_PARAM: u32 = 0x8c;
-const HP_FLAG: u32 = 0x90;
-const HP_RIDER: u32 = 0xa0;
-const HP_VEL_Z: u32 = 0x18;
 /// The air predictor: two quads and the state (1 and 3 are landed).
 const AP_VEC10: u32 = 0x10;
 const AP_VEC20: u32 = 0x20;
@@ -185,10 +179,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
@@ -216,16 +206,14 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
+/// A quad of the handplant motion as VU lanes.
+fn hp_quad(c: &mut Cpu, hp: u32, f: impl FnOnce(&HandplantMotion) -> [f32; 4]) -> V4 {
+    read_handplant_motion(c, hp, |m| lanes(f(m)))
 }
 
-/// `lq` then `sq`: a quadword moved bit for bit.
-fn copy_q(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
+/// A float of the handplant motion.
+fn hp_f(c: &mut Cpu, hp: u32, f: impl FnOnce(&HandplantMotion) -> f32) -> FpuF32 {
+    read_handplant_motion(c, hp, |m| FpuF32::from_f32(f(m)))
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -319,26 +307,27 @@ fn landed(c: &mut Cpu, ap: u32) -> bool {
 /// quad with a lift; each stores the velocity quad (`+0x10`) and its lift (`+0x18`) and answers
 /// true. Any other kind answers false.
 pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
-    for i in 0..4 {
-        let v = rdf(c, hp + HP_VEL + 4 * i);
-        let z = rdf(c, ZERO_VEC + 4 * i);
+    let exit_vel = read_handplant_motion(c, hp, |m| m.exit_vel);
+    for (i, lane) in exit_vel.into_iter().enumerate() {
+        let v = FpuF32::from_f32(lane);
+        let z = rdf(c, ZERO_VEC + 4 * i as u32);
         if !v.eq_s(z) {
             return true;
         }
     }
     let rider = rd32(c, hp + HP_RIDER);
     let kind = read_rider(c, rider, |x| x.handplant_mode) as u32;
-    let flag = rd32(c, hp + HP_FLAG) != 0;
+    let flag = read_handplant_motion(c, hp, |m| m.is_rail_spline) != 0;
     match kind {
         3 => {
             let side = lit(c, LIT_SIDE);
             let speed = lit(c, LIT_SPEED_3);
             let up = rdq(c, UP_VEC);
-            let v20 = rdq(c, hp + HP_V20);
+            let v20 = hp_quad(c, hp, |m| m.spline_dir);
             let n = vnormalize(vcross(up, v20));
-            let a = rdf(c, hp + HP_PARAM) * side;
+            let a = hp_f(c, hp, |m| m.init_tangent_speed) * side;
             let k = FpuF32(if flag { F_15_0 } else { F_2_0 });
-            let v40 = rdq(c, hp + HP_V40);
+            let v40 = hp_quad(c, hp, |m| m.approach_dir);
             let d = fp(vdot(v40, n));
             let mut f = k * speed;
             if d.lt(FpuF32::ZERO) {
@@ -347,17 +336,17 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
             let u = vscale(v20, vu(a));
             let v = vscale(n, vu(f));
             let res = vsub(u, v);
-            wrq(c, hp + HP_VEL, res);
+            with_handplant_motion(c, hp, |m| m.exit_vel = floats(res));
             let z = FpuF32(if flag { F_10_0 } else { 0 });
-            wrf(c, hp + HP_VEL_Z, z * speed);
+            with_handplant_motion(c, hp, |m| m.exit_vel[2] = (z * speed).to_f32());
             true
         }
         4 | 5 => {
             let speed = lit(c, if kind == 4 { LIT_SPEED_4 } else { LIT_SPEED_5 });
             let up = rdq(c, UP_VEC);
-            let v20 = rdq(c, hp + HP_V20);
+            let v20 = hp_quad(c, hp, |m| m.spline_dir);
             let mut n = vnormalize(vcross(v20, up));
-            let v40 = rdq(c, hp + HP_V40);
+            let v40 = hp_quad(c, hp, |m| m.approach_dir);
             let d = fp(vdot(n, v40));
             let flip = if kind == 4 {
                 d.lt(FpuF32::ZERO)
@@ -369,19 +358,19 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
             }
             let k = FpuF32(if flag { F_15_0 } else { F_5_0 });
             let res = vscale(n, vu(k * speed));
-            wrq(c, hp + HP_VEL, res);
+            with_handplant_motion(c, hp, |m| m.exit_vel = floats(res));
             let z = FpuF32(if flag { F_5_0 } else { 0 });
-            wrf(c, hp + HP_VEL_Z, z * speed);
+            with_handplant_motion(c, hp, |m| m.exit_vel[2] = (z * speed).to_f32());
             true
         }
         6 => {
             let speed = lit(c, LIT_SPEED_6);
-            let v20 = rdq(c, hp + HP_V20);
+            let v20 = hp_quad(c, hp, |m| m.spline_dir);
             let res = vscale(v20, vu(speed));
-            wrq(c, hp + HP_VEL, res);
+            with_handplant_motion(c, hp, |m| m.exit_vel = floats(res));
             let lift = lit(c, LIT_LIFT_6);
-            let z = rdf(c, hp + HP_VEL_Z) + lift;
-            wrf(c, hp + HP_VEL_Z, z);
+            let z = hp_f(c, hp, |m| m.exit_vel[2]) + lift;
+            with_handplant_motion(c, hp, |m| m.exit_vel[2] = z.to_f32());
             true
         }
         _ => false,
@@ -403,60 +392,68 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
         let rider = rd32(c, hp + HP_RIDER);
         let scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
         let step = scale * lit(c, LIT_TICK);
-        let dur = rdf(c, hp + HP_DUR);
-        let time = rdf(c, hp + HP_TIME) + step;
-        wrf(c, hp + HP_TIME, time);
+        let dur = hp_f(c, hp, |m| m.enter_sec);
+        let time = hp_f(c, hp, |m| m.elapsed_sec) + step;
+        with_handplant_motion(c, hp, |m| m.elapsed_sec = time.to_f32());
         if time.le(dur) {
             let u = time.div(dur);
-            let start = rdq(c, hp + HP_START);
-            let target = rdq(c, hp + HP_TARGET);
+            let start = hp_quad(c, hp, |m| m.init_pos);
+            let target = hp_quad(c, hp, |m| m.spline_pos);
             let diff = vsub(start, target);
             let t = u * (u - FpuF32(F_2_0));
             let pos = vadd(vscale(diff, vu(t)), start);
             with_rider(c, rider, |x| x.position = floats(pos));
             let rider = rd32(c, hp + HP_RIDER);
             with_rider(c, rider, |x| x.position[3] = f32::from_bits(F_ONE));
-            let spin = rdf(c, hp + HP_SPIN);
+            let spin = hp_f(c, hp, |m| m.snap_rotation_rate);
             let angle = (spin * step) * FpuF32(F_HALF);
             c.f[12] = angle.0;
             gcall(c, SINCOS, [buf + F_SIN, buf + F_COS, rider])?;
             let sin = rdf(c, buf + F_SIN);
             let cos = rdf(c, buf + F_COS);
-            let ax = rdf(c, hp + HP_AXIS);
-            let ay = rdf(c, hp + HP_AXIS + 4);
-            let az = rdf(c, hp + HP_AXIS + 8);
+            let [ax, ay, az] = read_handplant_motion(c, hp, |m| {
+                let a = m.snap_rotation_axis;
+                [a[0], a[1], a[2]].map(FpuF32::from_f32)
+            });
             let q = [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)];
             let rider = rd32(c, hp + HP_RIDER);
             let r = lanes(read_rider(c, rider, |x| x.rotation));
             let res = quat_mul(q, r);
             with_rider(c, rider, |x| x.rotation = floats(res));
         } else {
-            let target = rdq(c, hp + HP_TARGET);
+            let target = hp_quad(c, hp, |m| m.spline_pos);
             with_rider(c, rider, |x| x.position = floats(target));
             let rider = rd32(c, hp + HP_RIDER);
             let zero = rdq(c, ZERO_VEC);
             with_rider(c, rider, |x| x.velocity = floats(zero));
             let mut vel_zero = true;
-            for i in 0..4 {
-                let v = rdf(c, hp + HP_VEL + 4 * i);
-                let z = rdf(c, ZERO_VEC + 4 * i);
+            let exit_vel = read_handplant_motion(c, hp, |m| m.exit_vel);
+            for (i, lane) in exit_vel.into_iter().enumerate() {
+                let v = FpuF32::from_f32(lane);
+                let z = rdf(c, ZERO_VEC + 4 * i as u32);
                 if !v.eq_s(z) {
                     vel_zero = false;
                     break;
                 }
             }
             if vel_zero {
-                let moved = gcall(c, UPDATE_VELOCITY, [hp])? != 0;
+                // The velocity step reads and fills the part through the pointer.
+                let moved = c.lend_whole(&[hp], |c| gcall(c, UPDATE_VELOCITY, [hp]))? != 0;
                 if moved {
                     let up = rdq(c, UP_VEC);
                     let up5 = vscale(up, VuF32(F_5_0));
                     c.f[12] = lit(c, LIT_LAUNCH_TIME).0;
-                    let target = rdq(c, hp + HP_TARGET);
-                    wrq(c, hp + HP_LPOS, vadd(target, up5));
-                    copy_q(c, hp + HP_VEL, hp + HP_LVEL);
+                    let target = hp_quad(c, hp, |m| m.spline_pos);
+                    let launch = floats(vadd(target, up5));
+                    with_handplant_motion(c, hp, |m| {
+                        m.air_predictor_pos = launch;
+                        m.air_predictor_vel = m.exit_vel;
+                    });
                     let rider = rd32(c, hp + HP_RIDER);
                     let ap = read_rider(c, rider, |x| x.air_predictor);
-                    gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])?;
+                    c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                        gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                    })?;
                     let mut i = 0u32;
                     loop {
                         let rider = rd32(c, hp + HP_RIDER);
@@ -465,7 +462,9 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                             break;
                         }
                         c.f[12] = lit(c, LIT_AP_DT_LAUNCH).0;
-                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])?;
+                        c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                            gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                        })?;
                         i += 1;
                     }
                 }
@@ -476,13 +475,15 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     let ap = read_rider(c, rider, |x| x.air_predictor);
                     c.f[12] = lit(c, LIT_AP_DT_STEP).0;
                     // The old body leaves the rider in `a3`.
-                    gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])?;
+                    c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])
+                    })?;
                 } else {
                     let ap = read_rider(c, rider, |x| x.air_predictor);
                     let n = read_air_predictor(c, ap, |x| {
                         x.guess_land_normal.map(|f| VuF32(f.to_bits()))
                     });
-                    let vel = rdq(c, hp + HP_VEL);
+                    let vel = hp_quad(c, hp, |m| m.exit_vel);
                     let d = fp(vdot(n, vel));
                     if FpuF32::ZERO.lt(d) {
                         let s = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
@@ -859,6 +860,13 @@ mod tests {
     const POS_W: u32 = DATA + 0x2_6000;
 
     const SEEDS: u32 = 400;
+
+    /// The handplant motion's fields the fixtures write raw.
+    const HP_VEL: u32 = 0x10;
+    const HP_DUR: u32 = 0x84;
+    const HP_TIME: u32 = 0x88;
+    const HP_PARAM: u32 = 0x8c;
+    const HP_FLAG: u32 = 0x90;
 
     /// The rider offsets the fixtures write raw.
     const R_POS: u32 = 0x110;

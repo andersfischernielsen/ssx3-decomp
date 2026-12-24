@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -135,22 +136,15 @@ const NEG_HUNDRED: FpuF32 = FpuF32(0xc2c8_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI actor (`ComputerActorRider`): the rider it drives, the AI block the stream loads (the
-/// marker distance is its first word), the marker output, the lean, the difficulty fields, the
-/// jump state and the think handler.
+/// The AI actor (`ComputerActorRider`): the rider it drives (the virtual base, `+0x18`, no named
+/// field) and the think handler (`+0xf44`, eight bytes of `cruiseLogic`, of unknown type). The
+/// own fields after the handler (`+0xdf0`) are the typed `ComputerFields`.
 const AI_RIDER: u32 = 0x18;
-const AI_BLOCK: u32 = 0xdf0;
-const AI_BLOCK_SIZE: u32 = 0x150;
-const AI_MARKER_DIST: u32 = 0xdf0;
-const AI_MARKER_OUT: u32 = 0xe20;
-const AI_LEAN: u32 = 0xe38;
-const AI_SKILL_A: u32 = 0xdf8;
-const AI_SKILL_B: u32 = 0xdfc;
-const AI_AGGRESSION: u32 = 0xe00;
-const AI_TOP_LEVEL: u32 = 0xe04;
-const AI_RACE_FLAG: u32 = 0xe08;
-const AI_JUMP_STATE: u32 = 0xf38;
 const AI_THINK: u32 = 0xf44;
+/// The own fields' size (`ComputerFields`), for the spans lent to register-level callees.
+const AI_OWN_SIZE: u32 = 0x160;
+/// The AI block the stream loads (the first `0x150` bytes of the own fields).
+const AI_BLOCK_SIZE: u32 = 0x150;
 
 /// The rider's motion object (its vtable pointer at the first word); the rest of the rider is
 /// the typed `Rider`.
@@ -175,6 +169,11 @@ fn at(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
 }
 
+/// The actor's own fields (`ComputerFields`).
+fn own(this: u32) -> u32 {
+    at(this, OWN_FIELDS)
+}
+
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -185,10 +184,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -253,20 +248,16 @@ fn up_balance(c: &mut Cpu, rider: u32) -> FpuF32 {
 /// index (`+0xf38`, a signed halfword) names.
 pub fn computer_actor_rider_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     gcall(c, RIDER_BASE_LOAD_STATE, [this, stream])?;
-    gvcall(
-        c,
-        stream,
-        0,
-        SLOT_READ,
-        &[at(this, AI_BLOCK), AI_BLOCK_SIZE],
-    )?;
-    let index = c.lh(at(this, AI_JUMP_STATE));
+    c.lend_span(own(this), AI_BLOCK_SIZE, |c| {
+        gvcall(c, stream, 0, SLOT_READ, &[own(this), AI_BLOCK_SIZE])
+    })?;
+    let index = read_computer_fields(c, own(this), |f| f.cruise_logic_id) as i64 as u64;
     let entry = THINK_TABLE.wrapping_add((index as u32) << 3);
     let lo = rd32(c, entry);
     let hi = rd32(c, at(entry, 4));
     wr32(c, at(this, AI_THINK), lo);
     wr32(c, at(this, AI_THINK + 4), hi);
-    c.sh(at(this, AI_JUMP_STATE), index);
+    with_computer_fields(c, own(this), |f| f.cruise_logic_id = index as i16);
     Ok(())
 }
 
@@ -321,17 +312,19 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
 /// is above the rider's, press bit 16.
 pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     framed(c, 0x70, |c, buf| {
-        let marker = at(this, AI_MARKER_DIST);
+        let marker = own(this);
         c.g[T0][0] = sx(at(buf, 0x18));
         c.g[T1][0] = sx(at(buf, 0x1c));
         c.g[T2][0] = sx(at(buf, 0x20));
-        let found = gcall(
-            c,
-            FIND_JUMP_MARKER,
-            [this, marker, at(buf, 0x10), at(buf, 0x14)],
-        )?;
+        let found = c.lend_span(own(this), AI_OWN_SIZE, |c| {
+            gcall(
+                c,
+                FIND_JUMP_MARKER,
+                [this, marker, at(buf, 0x10), at(buf, 0x14)],
+            )
+        })?;
         let distance = rd32(c, at(buf, 0x18));
-        wr32(c, at(this, AI_MARKER_OUT), distance);
+        with_computer_fields(c, own(this), |f| f.to_rail = distance as i32);
         let flags = rd32(c, at(pad, PAD_FLAGS)) | 0x01fe_0000;
         wr32(c, at(pad, PAD_FLAGS), flags);
         if found != 0 && rd32(c, at(buf, 0x10)) != 0 {
@@ -340,7 +333,9 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
             let first = rd32(c, at(buf, 0x14));
             wr32(c, at(pad, PAD_FLAGS), flags | 0x6000);
             c.g[T0][0] = sx(first);
-            gcall(c, PLAN_AIR_TRICKS, [this, tricks, height, distance])?;
+            c.lend_span(own(this), AI_OWN_SIZE, |c| {
+                gcall(c, PLAN_AIR_TRICKS, [this, tricks, height, distance])
+            })?;
             return Ok(());
         }
 
@@ -359,7 +354,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         if state.wrapping_sub(3) >= 2 {
             let layer = gcall(c, GET_LAYER_ANIM, [ctl, 2])?;
             if layer != 0xe {
-                let side = rdf(c, at(this, AI_LEAN));
+                let side = FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.spin_axis));
                 let lean = if side.lt(FpuF32::ZERO) {
                     FpuF32::ONE
                 } else {
@@ -371,7 +366,9 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         }
 
         // The speed marker.
-        let found = gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x24)])?;
+        let found = c.lend_span(own(this), AI_OWN_SIZE, |c| {
+            gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x24)])
+        })?;
         let rider = rd32(c, at(this, AI_RIDER));
         let speed = length(lanes(read_rider(c, rider, |x| x.velocity)));
         let out = rd32(c, at(buf, 0x24));
@@ -380,7 +377,8 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
                 return Ok(());
             }
             let margin = lit(c, LIT_RAIL_SPEED_MARGIN);
-            let wanted = rdf(c, at(this, AI_MARKER_DIST)) - margin;
+            let wanted =
+                FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.desired_speed)) - margin;
             if speed.lt(wanted) {
                 let word = rd32(c, at(pad, PAD_FLAGS)) | 0x1_0000;
                 wr32(c, at(pad, PAD_FLAGS), word);
@@ -460,15 +458,18 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     let got = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])? as i32;
     let level = if got > -1 { got as u32 } else { 1 };
     let aggression = gcall(c, GET_AGGRESSION_MODE, [this, level, mode])?;
-    c.sh(at(this, AI_AGGRESSION), aggression as u64);
     let top_level = if level == 1 && mode == 3 { level } else { 0 };
-    wr32(c, at(this, AI_TOP_LEVEL), top_level);
+    with_computer_fields(c, own(this), |f| {
+        f.path_difficulty = aggression as i16;
+        f.should_take_shortcuts = top_level as i32;
+    });
 
     // Race kinds 1, 5 and 6 set the race flag.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
     gcall(c, GET_BE_INTERFACE, [be, 0])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
-    wr32(c, at(this, AI_RACE_FLAG), matches!(kind, 1 | 5 | 6) as u32);
+    let race_flag = matches!(kind, 1 | 5 | 6) as i32;
+    with_computer_fields(c, own(this), |f| f.should_be_random = race_flag);
 
     // The individual difficulty from the player interface.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
@@ -481,45 +482,52 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     // The aggression override: 4 -> 0, 5 -> 2.
     match c.lb(at(RACE_SETTINGS, RACE_OVERRIDE)) as u8 {
-        4 => c.sh(at(this, AI_AGGRESSION), 0),
-        5 => c.sh(at(this, AI_AGGRESSION), 2),
+        4 => with_computer_fields(c, own(this), |f| f.path_difficulty = 0),
+        5 => with_computer_fields(c, own(this), |f| f.path_difficulty = 2),
         _ => {}
     }
 
     if (rd32(c, CHEATS) >> 2) & 1 != 0 {
         // The max-AI cheat.
         let rider = rd32(c, at(this, AI_RIDER));
-        wrf(c, at(this, AI_SKILL_B), FpuF32::ONE);
-        wrf(c, at(this, AI_SKILL_A), HUNDRED);
-        wr32(c, at(this, AI_TOP_LEVEL), 1);
+        with_computer_fields(c, own(this), |f| {
+            f.trick_difficulty = FpuF32::ONE.to_f32();
+            f.rider_difficulty = HUNDRED.to_f32();
+            f.should_take_shortcuts = 1;
+        });
         with_rider(c, rider, |x| x.rubber_band_behind = NEG_HUNDRED.to_f32());
         let rider = rd32(c, at(this, AI_RIDER));
         with_rider(c, rider, |x| x.rubber_band_ahead = HUNDRED.to_f32());
         let rider = rd32(c, at(this, AI_RIDER));
         with_rider(c, rider, |x| x.glue_strength_level = 2);
         let weak = level.wrapping_sub(1) < 2;
-        c.sh(at(this, AI_AGGRESSION), if weak { 2 } else { 1 });
+        with_computer_fields(c, own(this), |f| {
+            f.path_difficulty = if weak { 2 } else { 1 }
+        });
         return Ok(());
     }
 
     // The course boost of skill B: +25% on track 4, +10% on tracks 2 and 3.
+    let skill_b =
+        |c: &mut Cpu| FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.trick_difficulty));
     let boost = if gcall(c, GET_TRACK, [race])? == 4 {
-        Some((rdf(c, at(this, AI_SKILL_B)), QUARTER))
+        Some((skill_b(c), QUARTER))
     } else if gcall(c, GET_TRACK, [race])? == 2 {
-        let skill = rdf(c, at(this, AI_SKILL_B));
+        let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
     } else if gcall(c, GET_TRACK, [race])? == 3 {
-        let skill = rdf(c, at(this, AI_SKILL_B));
+        let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
     } else {
         None
     };
     if let Some((skill, factor)) = boost {
-        wrf(c, at(this, AI_SKILL_B), skill + skill * factor);
+        let boosted = (skill + skill * factor).to_f32();
+        with_computer_fields(c, own(this), |f| f.trick_difficulty = boosted);
     }
-    let skill = rdf(c, at(this, AI_SKILL_B));
+    let skill = skill_b(c);
     if FpuF32::ONE.lt(skill) {
-        wrf(c, at(this, AI_SKILL_B), FpuF32::ONE);
+        with_computer_fields(c, own(this), |f| f.trick_difficulty = FpuF32::ONE.to_f32());
     }
     Ok(())
 }
@@ -790,6 +798,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The actor's raw offsets the fixtures write (the typed fields sit at `OWN_FIELDS` + ...).
+    const AI_MARKER_DIST: u32 = 0xdf0;
+    const AI_LEAN: u32 = 0xe38;
+    const AI_SKILL_B: u32 = 0xdfc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, elf_image, fill};
 

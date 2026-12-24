@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_air_motion};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
@@ -115,11 +116,11 @@ const LIT_PUSH_OUT: u32 = 0x6f9c;
 const LIT_BOUNCE_SCALE: u32 = 0x6f98;
 const LIT_MIN_BOUNCE: u32 = 0x6f94;
 
-/// The air state: the "came from the air" flag (`+0`) and the rider (`+4`). The ground state:
-/// the leaving flag (`+0xc`) and the rider (`+0x18`).
-const AS_FLAG: u32 = 0x0;
+/// The air state (`AirMotion`): the "came from the air" flag (`+0`, `is_land_vel_align`) is a
+/// named field; the rider (`+4`) is the part's virtual-base pointer. The ground state
+/// (`GroundMotion`): the leaving flag (`+0xc`, `force_natural_air`) is named; the rider
+/// (`+0x18`) is the virtual-base pointer.
 const AS_RIDER: u32 = 0x4;
-const GS_LEAVING: u32 = 0xc;
 const GS_RIDER: u32 = 0x18;
 /// The material entry's word the reset-path check tests.
 const M_RESET_FLAG: u32 = 0x44;
@@ -263,7 +264,8 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// `void State_SaveState(State* this, Iface* iface)`: slot 1 of the interface object:
 /// `iface->v01(this, size, iface)`; the size is the state's byte size.
 fn save_state(c: &mut Cpu, this: u32, iface: u32, size: u32) -> R<()> {
-    gvcall(c, iface, 0, 1, &[this, size, iface])?;
+    // The callee reads the state's bytes through `this`.
+    c.peek_span(this, size, |c| gvcall(c, iface, 0, 1, &[this, size, iface]))?;
     Ok(())
 }
 
@@ -293,7 +295,7 @@ pub fn rider_ground_state_save_state(c: &mut Cpu, this: u32, iface: u32) -> R<()
 /// previous state was the air state itself (5), and prime the air predictor from the rider's
 /// position and velocity (the launch speed constant in `f12`).
 pub fn rider_air_state_enter(c: &mut Cpu, this: u32, previous: u32) -> R<()> {
-    wr32(c, this + AS_FLAG, (previous == 5) as u32);
+    with_air_motion(c, this, |a| a.is_land_vel_align = (previous == 5) as i32);
     let rider = rd32(c, this + AS_RIDER);
     let speed = lit(c, LIT_AIR_LAUNCH);
     let predictor = read_rider(c, rider, |x| x.air_predictor);
@@ -368,7 +370,7 @@ fn reset_surface(c: &mut Cpu, table: u32, index: u32) -> bool {
 /// when leaving with the main state 0 switch it to 1 and play the take-off sound. Finally the
 /// smoothed up vector, the speed clamp to the top speed and the published speed ratios.
 pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
-    let leaving = rd32(c, this + GS_LEAVING) != 0;
+    let leaving = read_ground_motion(c, this, |g| g.force_natural_air) != 0;
     let rider = rd32(c, this + GS_RIDER);
     if leaving {
         c.f[12] = 0xbf80_0000;
@@ -412,7 +414,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     let mask = rd32(c, GP_BASE.wrapping_sub(GP_WALL_MASK));
     with_sphere_tree(c, walls, |x| x.sph_mask = mask);
-    gcall(c, GROUND_COLLIDE_WALLS, [this, rider])?;
+    c.peek_at(&[this], |c| gcall(c, GROUND_COLLIDE_WALLS, [this, rider]))?;
     let rider = rd32(c, this + GS_RIDER);
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
@@ -421,7 +423,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + GS_RIDER);
     gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
 
-    if rd32(c, this + GS_LEAVING) != 0 {
+    if read_ground_motion(c, this, |g| g.force_natural_air) != 0 {
         let rider = rd32(c, this + GS_RIDER);
         let main = gcall(c, GET_MAIN_STATE, [rider])?;
         if main == 0 {
@@ -853,6 +855,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     const WALLS_MASK: u32 = 0x28;
     use super::*;
+    // State offsets the fixtures write raw.
+    const AS_FLAG: u32 = 0x0;
+    const GS_LEAVING: u32 = 0xc;
     // Rider offsets the tests write raw.
     const R_POS_Y: u32 = 0x118;
     const R_SPEED_A: u32 = 0x1f0;

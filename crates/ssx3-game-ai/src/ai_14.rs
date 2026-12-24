@@ -3,7 +3,8 @@
 //! `AI_SetTrackPathsBuffer`, `RiderRailslideSub_RotateStance` and
 //! `RiderRailslideSub_PlayEnterAnim`.
 //!
-//! The riders are the typed `Rider` (`read_rider`, `with_rider`). The sub-states, the AI manager
+//! The riders are the typed `Rider` (`read_rider`, `with_rider`). The sub-states (the typed `ResetControl` and
+//! `RailslideControl` parts, rider pointer raw), the AI manager
 //! and the animation controller stay in guest RAM where the register-level code still reads
 //! them, through the named offsets below. Everything
 //! the bodies call (the rider's state setters, the animation controller, the metrix, the path
@@ -37,6 +38,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_railslide_control, read_reset_control, with_railslide_control, with_reset_control,
+};
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -123,12 +127,10 @@ const LIT_ANGLE_STEP_NEG: i32 = -0x7590;
 const LIT_ANGLE_STEP_POS: i32 = -0x7580;
 const LIT_STICK_SCALE: i32 = -0x7570;
 
-/// The reset sub-state: the "second reset" flag (`+0`), the fade (`+4`), the rider (`+8`).
-const RS_FLAG: u32 = 0x0;
-const RS_FADE: u32 = 0x4;
+/// The reset sub-state is the `ResetControl` part (`is_auto_reset`, `fade_percent`); the rider
+/// (virtual base pointer) is at `+8`. The railslide sub-state is the `RailslideControl` part
+/// (`r_spin_angle`) with the rider at `+8`.
 const RS_RIDER: u32 = 0x8;
-/// The railslide sub-state: the spin angle (`+0`), the rider (`+8`).
-const RAIL_ANGLE: u32 = 0x0;
 const RAIL_RIDER: u32 = 0x8;
 /// The AI manager's rider array (`+0x28`) and its count (`+0x78`) are the typed `Ai`'s roster.
 #[cfg(all(test, feature = "ee-reference"))]
@@ -221,7 +223,7 @@ fn put_rider_back(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, RIDER_PLACE, [rider, rider + R_RESET_POS, buf, 0x11f])?;
         let rider = rd32(c, this + RS_RIDER);
         gcall(c, RIDER_RESET_MOTION, [rider, 1])?;
-        let flag = rd32(c, this + RS_FLAG);
+        let flag = read_reset_control(c, this, |s| s.is_auto_reset) as u32;
         let rider = rd32(c, this + RS_RIDER);
         let metrix = read_rider(c, rider, |r| r.metrix);
         gcall(c, METRIX_ON_RIDER_RESET, [metrix, (flag == 0) as u32])?;
@@ -239,7 +241,7 @@ fn put_rider_back(c: &mut Cpu, this: u32) -> R<()> {
 /// states).
 pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
     let k = lit(c, LIT_RESET_STEP);
-    let t = rdf(c, this + RS_FADE);
+    let t = FpuF32::from_f32(read_reset_control(c, this, |s| s.fade_percent));
     let rider = rd32(c, this + RS_RIDER);
     let step = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale)) * k;
     let n = if (step + ONE).lt(t) {
@@ -249,16 +251,16 @@ pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         ONE
     };
-    wr32(c, this + RS_FADE, n.0);
+    with_reset_control(c, this, |s| s.fade_percent = n.to_f32());
 
     if t.le(HALF) && HALF.lt(n) {
         put_rider_back(c, this)?;
     }
 
     // Arrived (the fade is read again: the callees may have touched it).
-    let fade = rdf(c, this + RS_FADE);
+    let fade = FpuF32::from_f32(read_reset_control(c, this, |s| s.fade_percent));
     if fade.eq_s(ONE) {
-        if gcall64(c, RESET_SUB_IS_LOCAL_PLAYER, &[this])? != 0 {
+        if c.peek_at(&[this], |c| gcall64(c, RESET_SUB_IS_LOCAL_PLAYER, &[this]))? != 0 {
             let world = gp_word(c, G_WORLD);
             let rider = rd32(c, this + RS_RIDER);
             let section = rd32(c, world + WORLD_SECTION);
@@ -484,7 +486,7 @@ fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()
 pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<()> {
     framed(c, 0xb0, |c, buf| {
         let neg = neg != 0;
-        let angle = rdf(c, this + RAIL_ANGLE);
+        let angle = FpuF32::from_f32(read_railslide_control(c, this, |s| s.r_spin_angle));
         let off = if neg {
             LIT_ANGLE_STEP_NEG
         } else {
@@ -492,7 +494,7 @@ pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<
         };
         let step = lit(c, off);
         let angle = if neg { angle - step } else { angle + step };
-        wr32(c, this + RAIL_ANGLE, angle.0);
+        with_railslide_control(c, this, |s| s.r_spin_angle = angle.to_f32());
         let rider = rd32(c, this + RAIL_RIDER);
         let stance = read_rider(c, rider, |r| r.railslide_mode);
         if let Some(case) = stance_case(neg, stance) {
@@ -507,7 +509,7 @@ pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<
         }
         // Report the spin.
         let rider = rd32(c, this + RAIL_RIDER);
-        c.f[12] = rd32(c, this + RAIL_ANGLE);
+        c.f[12] = read_railslide_control(c, this, |s| s.r_spin_angle).to_bits();
         let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
         gcall(c, METRIX_SET_GRIND_ORIENTATION, [metrix, stance])?;
         let rider = rd32(c, this + RAIL_RIDER);
@@ -650,6 +652,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 300;
+    /// The sub-state words the fixtures write raw: the reset flag and fade, the rail spin angle.
+    const RS_FLAG: u32 = 0x0;
+    const RS_FADE: u32 = 0x4;
+    const RAIL_ANGLE: u32 = 0x0;
     /// Rider offsets the fixtures write raw.
     const R_SPEED: u32 = 0x300;
     const R_STANCE: u32 = 0x328;

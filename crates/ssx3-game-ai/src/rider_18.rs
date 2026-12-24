@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -60,9 +61,6 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 
 /// Flag bit of the rider's `surface_flags` that keeps the take-off speed.
 const FLAG_KEEP_SPEED: u32 = 0x20;
-/// The owner (`rider_handler`): take-off frame at +0x10, jump flag at +0x14.
-const OWNER_FRAME: u32 = 0x10;
-const OWNER_JUMP_FLAG: u32 = 0x14;
 /// The metrix record handed to the replay.
 const METRIX_RECORD: u32 = 0xfc;
 
@@ -114,10 +112,6 @@ const FOUR: FpuF32 = FpuF32(0x4080_0000);
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -384,7 +378,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
 
     let impulse = if negative {
         let owner = read_rider(c, r, |x| x.rider_handler);
-        wr32(c, owner.wrapping_add(OWNER_JUMP_FLAG), u32::MAX);
+        with_ground_motion(c, owner, |g| g.ai_tick_on_lose_focus = -1);
         lit(c, LIT_DROP_PUSH)
     } else {
         // push^2 * (speed < 972 ? speed * k + 361 : 708), clamped to 361..708.
@@ -478,7 +472,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
             let now = gcall(c, AI_GET_FRAME_COUNTER, [r, 1, steered as u32])?;
             let owner = read_rider(c, r, |x| x.rider_handler);
             let per_frame = lit(c, LIT_FRAME_STEP);
-            let start = rd32(c, owner.wrapping_add(OWNER_FRAME));
+            let start = read_ground_motion(c, owner, |g| g.ai_tick_on_gain_focus) as u32;
             let early = lit(c, LIT_DAMP_TIME);
             let frames = FpuF32::from_i32(now.wrapping_sub(start) as i32);
             let t = frames * per_frame;
@@ -540,6 +534,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The owner (`rider_handler`): take-off frame at +0x10, jump flag at +0x14.
+    const OWNER_FRAME: u32 = 0x10;
+    const OWNER_JUMP_FLAG: u32 = 0x14;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use ssx3_ee_rt::cpu::sx;

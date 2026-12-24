@@ -4,8 +4,9 @@
 //! and the wipeout state's destructor.
 //!
 //! The riders are typed objects (`read_rider`/`with_rider`); the rider's vtable and destructor words
-//! (`+0x6c0..`) stay raw. The AI manager and the sub-state objects stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Calls into code that is still
+//! (`+0x6c0..`) stay raw. The AI manager and the wipeout sub-states stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below; the handplant and
+//! spin sub-states are the typed `HandplantControl` and `SpinControl`. Calls into code that is still
 //! register-level (the rider methods, the animation controller, the metrics, the load-state
 //! vtable slots, the destructors) are `gcall`/`gvcall`s by address, so the call logs match the
 //! old bodies'.
@@ -36,6 +37,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::rider_handler::{
+    read_handplant_control, read_spin_control, with_handplant_control,
+};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -149,13 +153,7 @@ const SEQ_END: u32 = 0x10;
 const SEQ_RATE: u32 = 0x90;
 const SEQ_FLAGS: u32 = 0xb0;
 
-/// The handplant sub-state: the seconds spent (`+0`), the balance (`+4`), the missed flag (`+8`),
-/// the rail-spline flag (`+0xc`), the type (`+0x10`) and the rider (`+0x14`).
-const HP_ENTER_SEC: u32 = 0x00;
-const HP_BALANCE: u32 = 0x04;
-const HP_MISSED: u32 = 0x08;
-const HP_RAIL_SPLINE: u32 = 0x0c;
-const HP_TYPE: u32 = 0x10;
+/// The handplant sub-state's rider (`+0x14`, the virtual-base pointer: no named field).
 const HP_RIDER: u32 = 0x14;
 /// The handplant modes the update moves between: 1 landing, 2 boosted, 3 plain, 4..6 exit poses.
 const MODE_LANDING: u32 = 1;
@@ -167,8 +165,6 @@ const INPUT_HANDPLANT_BUTTON: u32 = 0x2000;
 const MAIN_STATE_GROUND: u32 = 5;
 const ANIM_LANDING: u32 = 0x3d;
 const ANIM_SPIN_OUT: u32 = 0x11f;
-/// The spin sub-state: the spin value (`+0x1c`).
-const SPIN_VALUE: u32 = 0x1c;
 /// The wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_SUB_RIDER: u32 = 0x80;
 /// The wipeout state: the rider (`+0x40`) and the sphere tree (`+0x44`).
@@ -193,6 +189,20 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
+}
+
+/// The handplant sub-state's type.
+fn hp_type(c: &mut Cpu, this: u32) -> u32 {
+    read_handplant_control(c, this, |h| h.handplant_type) as u32
+}
+
+/// The handplant sub-state's seconds spent.
+fn hp_seconds(c: &mut Cpu, this: u32) -> FpuF32 {
+    FpuF32::from_f32(read_handplant_control(c, this, |h| h.enter_sec))
+}
+
+fn set_hp_seconds(c: &mut Cpu, this: u32, v: FpuF32) {
+    with_handplant_control(c, this, |h| h.enter_sec = v.to_f32());
 }
 
 /// A `.lit4` constant at `gp + off`.
@@ -395,7 +405,7 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// the second constant) is taken in absolute value and scaled by the third, mirrored past 1.0
 /// (`2 - x`), offset by 0.25, clamped at 0 and scaled by the fourth.
 pub fn rider_spin_sub_get_flip_hud_blend(c: &mut Cpu, this: u32) -> FpuF32 {
-    let spin = rdf(c, this + SPIN_VALUE);
+    let spin = FpuF32::from_f32(read_spin_control(c, this, |s| s.cur_spin));
     let wrap = lit(c, LIT_SPIN_WRAP);
     let shifted = spin * wrap + konst(0.5);
     let truncated = FpuF32::from_i32(shifted.to_i32());
@@ -448,7 +458,8 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     }
     let flags = rd32(c, input);
     let rider = rd32(c, this + HP_RIDER);
-    let boosted = flags & INPUT_HANDPLANT_BUTTON != 0 && rd32(c, this + HP_MISSED) == 0;
+    let boosted = flags & INPUT_HANDPLANT_BUTTON != 0
+        && read_handplant_control(c, this, |h| h.is_missed_handplant) == 0;
     let (mode, kind) = if boosted {
         (MODE_BOOSTED, 1)
     } else {
@@ -463,10 +474,10 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     c.f[12] = amount;
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let holder = rd32(c, this + HP_RIDER);
-    let ty = rd32(c, this + HP_TYPE);
+    let ty = hp_type(c, this);
     let mode = read_rider(c, holder, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
-    wr32(c, this + HP_ENTER_SEC, 0);
+    with_handplant_control(c, this, |h| h.enter_sec = 0.0);
     Ok(())
 }
 
@@ -476,8 +487,8 @@ fn handplant_boosted(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     let time_scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
     let step_lit = lit(c, LIT_HP_STEP);
     let step = time_scale * step_lit;
-    let seconds = rdf(c, this + HP_ENTER_SEC);
-    wrf(c, this + HP_ENTER_SEC, seconds + step);
+    let seconds = hp_seconds(c, this);
+    set_hp_seconds(c, this, seconds + step);
     let flags = rd32(c, input);
     if flags & INPUT_HANDPLANT_BUTTON != 0 {
         let lean = rider_lean(c, rider).abs();
@@ -502,7 +513,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
     if fakie != 0 {
         target = -target;
     }
-    if rd32(c, this + HP_TYPE) == 1 {
+    if hp_type(c, this) == 1 {
         target = -target;
     }
     let rate = step * konst(5.0);
@@ -510,7 +521,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
     let reach = step * konst(3.0);
     with_rider(c, rider, |x| x.slewed[7].rate = rate.to_f32());
     let ahead = target + reach;
-    let balance = rdf(c, this + HP_BALANCE);
+    let balance = FpuF32::from_f32(read_handplant_control(c, this, |h| h.cur_balance));
     let next = if ahead.lt(balance) {
         balance - reach
     } else {
@@ -521,7 +532,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
             target
         }
     };
-    wrf(c, this + HP_BALANCE, next);
+    with_handplant_control(c, this, |h| h.cur_balance = next.to_f32());
     let mut sign = next;
     if next.lt(FpuF32::ZERO) {
         sign = konst(-1.0);
@@ -529,7 +540,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
         sign = konst(1.0);
     } else {
         let limit = lit(c, LIT_HP_LEAN_LIMIT);
-        let seconds = rdf(c, this + HP_ENTER_SEC);
+        let seconds = hp_seconds(c, this);
         let lean = rider_lean(c, rider);
         if limit.lt(seconds) || !lean.eq_s(FpuF32::ZERO) {
             sign = if lean.lt(FpuF32::ZERO) {
@@ -539,7 +550,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
             };
         }
     }
-    let seconds = rdf(c, this + HP_ENTER_SEC);
+    let seconds = hp_seconds(c, this);
     let lean_scale = lit(c, LIT_HP_LEAN_SCALE);
     let one = FpuF32::ONE;
     let blend = (seconds * lean_scale).min(one);
@@ -564,7 +575,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
 /// matrix are refreshed, the slewed values 0, 2 and 8 of the rider are zeroed and the
 /// sub-state's animation is played for the new mode.
 fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
-    let rail = rd32(c, this + HP_RAIL_SPLINE);
+    let rail = read_handplant_control(c, this, |h| h.is_rail_spline);
     let rider = rd32(c, this + HP_RIDER);
     let mut mode = 0;
     if rail != 0 {
@@ -593,7 +604,7 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
         }
     });
     let rider = rd32(c, this + HP_RIDER);
-    let ty = rd32(c, this + HP_TYPE);
+    let ty = hp_type(c, this);
     let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
     Ok(())
@@ -829,6 +840,16 @@ mod tests {
     const AIR_HEIGHT_BOTTOM: u32 = 0xa0;
     /// The air predictor's word at this offset (the fixtures write it raw).
     const AIR_KIND: u32 = 0xac;
+    /// The handplant sub-state: the seconds spent (`+0`), the balance (`+4`), the missed flag
+    /// (`+8`), the rail-spline flag (`+0xc`) and the type (`+0x10`); the spin sub-state's spin
+    /// value (`+0x1c`).
+    const HP_ENTER_SEC: u32 = 0x00;
+    const HP_BALANCE: u32 = 0x04;
+    const HP_MISSED: u32 = 0x08;
+    const HP_RAIL_SPLINE: u32 = 0x0c;
+    const HP_TYPE: u32 = 0x10;
+    const SPIN_VALUE: u32 = 0x1c;
+
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};

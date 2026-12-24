@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{read_rider, read_sphere_tree, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -67,8 +68,6 @@ const PLAY_WALL_HIT_SOUND: u32 = 0x0029_6088;
 /// it (`+0x6b8`, bytes the typed rider does not name).
 const WALL_IDS_LEN: u32 = 64;
 const R_WALL_IDS_END: u32 = 0x6b8;
-/// The board object's (`rider_handler`) `+0xb0` is the board normal.
-const BOARD_NORMAL: u32 = 0xb0;
 /// The rider's saved wall contact (0x80 bytes) and saved impact record (0x40 bytes).
 const R_SAVED_CONTACT: u32 = 0x9e0;
 const R_SAVED_IMPACT: u32 = 0xa60;
@@ -555,7 +554,11 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
         wrq(c, contact + CONTACT_NORMAL, flat);
     } else if gcall(c, GET_MAIN_STATE, [r])? == STATE_GRINDING {
         let board = read_rider(c, r, |x| x.rider_handler);
-        let b = rdq(c, board.wrapping_add(BOARD_NORMAL));
+        let b = lanes(read_railslide_motion(
+            c,
+            board.wrapping_add(RAILSLIDE_MOTION),
+            |m| m.rail_norm,
+        ));
         let facing = if FpuF32::ZERO.lt(fp(vdot(normal, b))) {
             b
         } else {
@@ -644,6 +647,8 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
 
     // The rider's fields the fixtures fill.
+    /// The board object's (`rider_handler`) `+0xb0` is the board normal.
+    const BOARD_NORMAL: u32 = 0xb0;
     const R_VELOCITY: u32 = 0x1e0;
     const R_UP: u32 = 0x370;
     const R_WALL_IDS: u32 = 0x5b8;

@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -104,9 +105,8 @@ const PRESS_CHECK_RELEASE: u32 = 0x0013_1200;
 
 /// The wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
-/// The board-press sub-state: the state (`+0x00`: 0 start, 1 press, 2 phase 2, 3 end) and the
-/// rider (`+0x14`).
-const PRESS_STATE: u32 = 0x00;
+/// The board-press sub-state (`BoardPressControl`): its rider (`+0x14`, the virtual base: not a
+/// named field). The state (`+0x00`: 0 start, 1 press, 2 phase 2, 3 end) is the typed field.
 const PRESS_RIDER: u32 = 0x14;
 
 /// The model: the node vectors (`+0x24`), the root rotations (`+0x28`) and the scale quadword
@@ -141,10 +141,6 @@ const SIGN: u32 = 0x8000_0000;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn ff(x: f32) -> FpuF32 {
@@ -253,6 +249,15 @@ fn conjugate(q: V4) -> V4 {
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers
 /// the register-level callees fill and read); `sp` is put back.
+/// The press state (0 start, 1 press, 2 phase 2, 3 end).
+fn press_state(c: &mut Cpu, this: u32) -> u32 {
+    read_board_press_control(c, this, |p| p.state as u32)
+}
+
+fn set_press_state(c: &mut Cpu, this: u32, state: u32) {
+    with_board_press_control(c, this, |p| p.state = state as i32);
+}
+
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let old = c.g[SP][0];
     let buf = (old as u32).wrapping_sub(size);
@@ -380,7 +385,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     if gcall64(c, RIDER_TRY_START_RAILSLIDE, &[rider])? != 0 {
         return Ok(());
     }
-    if gcall64(c, PRESS_HANDLE_AIRBORNE, &[this])? != 0 {
+    if c.lend_at(&[this], |c| gcall64(c, PRESS_HANDLE_AIRBORNE, &[this]))? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input);
@@ -434,19 +439,19 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
-    let state = rd32(c, this.wrapping_add(PRESS_STATE)) as i32;
+    let state = press_state(c, this) as i32;
     match state {
         0 => {
-            gcall(c, PRESS_UPDATE_START, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_START, [this, input]))?;
         }
         1 => {
-            gcall(c, PRESS_UPDATE_PRESS, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PRESS, [this, input]))?;
         }
         2 => {
-            gcall(c, PRESS_UPDATE_PHASE2, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PHASE2, [this, input]))?;
         }
         3 => {
-            gcall(c, PRESS_UPDATE_END, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_END, [this, input]))?;
         }
         _ => {}
     }
@@ -478,11 +483,11 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_GET_LAYER_ID, [anim, 2])?;
-    let state = rd32(c, this.wrapping_add(PRESS_STATE));
+    let state = press_state(c, this);
     if state != 2 {
         // Not in state 2: a spin or trick animation moves to state 2, any other lands.
         if id.wrapping_sub(0x25) < 2 || id == 0x1d || id == 0x1e {
-            wr32(c, this.wrapping_add(PRESS_STATE), 2);
+            set_press_state(c, this, 2);
             return Ok(1);
         }
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
@@ -582,7 +587,7 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
             x.slewed[10].target = 0.0;
             x.slewed[10].rate = ((step + step) * rate).to_f32();
         });
-        wr32(c, this.wrapping_add(PRESS_STATE), 3);
+        set_press_state(c, this, 3);
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
         let mode = read_rider(c, rider, |x| x.press_mode as u32);
         let anim = read_rider(c, rider, |x| x.rider_anim);
@@ -618,7 +623,7 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    wr32(c, this.wrapping_add(PRESS_STATE), 1);
+    set_press_state(c, this, 1);
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     c.f[12] = MINUS_ONE_BITS;
@@ -656,11 +661,11 @@ pub fn rider_board_press_sub_update_press(c: &mut Cpu, this: u32, input: u32) ->
         PRESS_CHECK_SPIN,
         PRESS_UPDATE_BALANCE,
     ] {
-        if gcall64(c, check, &[this, input])? != 0 {
+        if c.lend_at(&[this], |c| gcall64(c, check, &[this, input]))? != 0 {
             return Ok(());
         }
     }
-    if gcall64(c, PRESS_CHECK_RELEASE, &[this, input])? == 0 {
+    if c.lend_at(&[this], |c| gcall64(c, PRESS_CHECK_RELEASE, &[this, input]))? == 0 {
         return Ok(());
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
@@ -676,7 +681,7 @@ pub fn rider_board_press_sub_update_press(c: &mut Cpu, this: u32, input: u32) ->
     let id = if mode == 2 { 0x21 } else { 0x19 };
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
-    wr32(c, this.wrapping_add(PRESS_STATE), 3);
+    set_press_state(c, this, 3);
     Ok(())
 }
 
@@ -770,6 +775,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The press state's raw offset (the fixtures write raw).
+    const PRESS_STATE: u32 = 0x00;
 
     /// Raw offsets of the rider fields the fixtures write.
     const RIDER_POS: u32 = 0x110;

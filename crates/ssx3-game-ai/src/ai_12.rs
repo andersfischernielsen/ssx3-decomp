@@ -2,9 +2,10 @@
 //! `list-n7-ai-ai-12`): `AI_Update`, the AI manager's per-frame update, and
 //! `RiderWipeoutSub_UpdatePhase2`, the second phase of the wipeout sub-state.
 //!
-//! The AI manager, its rider records and the wipeout sub-state stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below; the riders' named
-//! fields go through the typed `Rider` (`read_rider`). Everything
+//! The AI manager and the rider records stay in guest RAM where the register-level code still
+//! reads them, through the named offsets below; the wipeout sub-state is the typed
+//! `WipeoutControl` (its animation set the handler's `WipeoutMotion`); the riders' named fields
+//! go through the typed `Rider` (`read_rider`). Everything
 //! the two bodies call (the stage functions of every rider, the model sub-systems, the focus
 //! and danger managers, the camera, the animation controller, the audio system, the wipeout
 //! sub-state's helpers, the rider's vtable slots) is still register-level: `gcall`/`gvcall` by
@@ -40,6 +41,9 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_MOTION, read_wipeout_control, read_wipeout_motion, with_wipeout_control,
+};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -163,17 +167,10 @@ const SECTION_MISSION: u32 = 0x34;
 const SECTION_CAMERAS: u32 = 0x84;
 const MISSION_BUSY: u32 = 0x70;
 
-/// The wipeout sub-state: the state (`+0`), the bounce request (`+0x54`) and its velocity
-/// (`+0x60`), the get-up progress (`+0x70`), the rider (`+0x80`).
-const UP2_STATE: u32 = 0x0;
-const UP2_BOUNCE: u32 = 0x54;
-const UP2_BOUNCE_VEL: u32 = 0x60;
-const UP2_PROGRESS: u32 = 0x70;
+/// The wipeout sub-state's rider (`+0x80`, the virtual-base pointer: no named field).
 const UP2_RIDER: u32 = 0x80;
-/// The rider's vtable (`+0x6c0`: slot 0x88 bounce, slot 0x90 animation speed); its handler's
-/// `+0x30` is the animation set.
+/// The rider's vtable (`+0x6c0`: slot 0x88 bounce, slot 0x90 animation speed).
 const R_VTABLE: u32 = 0x6c0;
-const HANDLER_ANIM_SET: u32 = 0x30;
 const SLOT_BOUNCE: u32 = 0x88 / 8;
 const SLOT_ANIM_SPEED: u32 = 0x90 / 8;
 
@@ -184,14 +181,6 @@ const HUNDRED: FpuF32 = FpuF32(0x42c8_0000);
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
 }
 
 /// A float of the `.lit4` pool at `gp + off`.
@@ -208,17 +197,6 @@ fn gp_word(c: &mut Cpu, off: i32) -> u32 {
 fn gcall64(c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
     gcall(c, f, a)?;
     Ok(c.g[V0][0])
-}
-
-/// A quadword (`lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
 }
 
 /// The four-lane dot product the old bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x plus
@@ -338,6 +316,11 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
 
 // --- RiderWipeoutSub_UpdatePhase2. -------------------------------------------------------------
 
+/// The wipeout sub-state's state word.
+fn set_state(c: &mut Cpu, this: u32, state: u32) {
+    with_wipeout_control(c, this, |w| w.rider_state = state as i32);
+}
+
 /// The recover paths' tail: stop the two wipeout sound loops.
 fn stop_loops(c: &mut Cpu, this: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -370,7 +353,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
         let limit = lit(c, LIT_AI_GET_UP);
         if speed.lt(limit) {
             gcall(c, WIPEOUT_START_GET_UP, [this])?;
-            wr32(c, this + UP2_STATE, 4);
+            set_state(c, this, 4);
             return Ok(true);
         }
     }
@@ -391,7 +374,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
     if layer_entry(c, rider)? == 0x1c {
         limit = lit(c, LIT_LIMIT_1C);
     }
-    let progress = rdf(c, this + UP2_PROGRESS);
+    let progress = read_wipeout_control(c, this, |w| FpuF32::from_f32(w.recover_percent));
 
     // Fast: the get-up progress is complete, or the ground timer is not negative.
     let rider = rd32(c, this + UP2_RIDER);
@@ -418,7 +401,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
             let get_up = lit(c, LIT_FAST_GET_UP);
             if speed.lt(get_up) {
                 gcall(c, WIPEOUT_START_GET_UP, [this])?;
-                wr32(c, this + UP2_STATE, 4);
+                set_state(c, this, 4);
             }
             return Ok(true);
         }
@@ -431,16 +414,16 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
             gcall(c, AUDIO_PLAY_GRUNT, [audio, rider, 1, 0])?;
         }
         gcall(c, WIPEOUT_PLAY_END_ANIM_A, [this])?;
-        wr32(c, this + UP2_STATE, 3);
+        set_state(c, this, 3);
         return Ok(true);
     }
 
     // Anim set 1 switches to set B (state 1); otherwise a finished layer goes to set A.
     let handler = read_rider(c, rider, |r| r.rider_handler);
-    let set = rd32(c, handler + HANDLER_ANIM_SET);
+    let set = read_wipeout_motion(c, handler + WIPEOUT_MOTION, |m| m.wipeout_motion_state) as u32;
     if set == 1 {
         gcall(c, WIPEOUT_SWITCH_TO_ANIM_SET_B, [this])?;
-        wr32(c, this + UP2_STATE, set);
+        set_state(c, this, set);
         return Ok(true);
     }
     if layer_finished(c, rider)? {
@@ -494,11 +477,11 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = (rate * HALF).0;
     gvcall(c, rider, R_VTABLE, SLOT_ANIM_SPEED, &[rider])?;
 
-    if rd32(c, this + UP2_BOUNCE) != 0 {
+    if read_wipeout_control(c, this, |w| w.is_new_impact) != 0 {
         // rider->Bounce(|bounce velocity|) (vtable slot 0x88)
-        wr32(c, this + UP2_BOUNCE, 0);
+        with_wipeout_control(c, this, |w| w.is_new_impact = 0);
         let rider = rd32(c, this + UP2_RIDER);
-        let length = vlength(rdq(c, this + UP2_BOUNCE_VEL));
+        let length = vlength(lanes(read_wipeout_control(c, this, |w| w.latest_impact)));
         c.f[12] = length.0;
         gvcall(c, rider, R_VTABLE, SLOT_BOUNCE, &[rider])?;
         return Ok(());
@@ -556,6 +539,13 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The wipeout sub-state: the state (`+0`), the bounce request (`+0x54`) and its velocity
+    /// (`+0x60`), the get-up progress (`+0x70`), the rider (`+0x80`); the handler's animation set.
+    const UP2_BOUNCE: u32 = 0x54;
+    const UP2_BOUNCE_VEL: u32 = 0x60;
+    const UP2_PROGRESS: u32 = 0x70;
+    const HANDLER_ANIM_SET: u32 = 0x30;
 
     const SEEDS: u32 = 300;
     /// The rider's fields the fixtures fill: a model (the handler, `+0x77c`), the "is AI" flag

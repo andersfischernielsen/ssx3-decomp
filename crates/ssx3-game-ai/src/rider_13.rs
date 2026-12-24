@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
+use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -301,7 +302,8 @@ pub fn rider_handle_boost_input(c: &mut Cpu, r: u32, held: bool, pressed: u64) -
     let zero = FpuF32::ZERO;
     if pressed != 0 {
         let pad = read_rider(c, r, |x| x.rider_handler);
-        gcall(c, RECORD_CHEAT_CODE_INPUT, [pad.wrapping_add(0xd20), 0])?;
+        let cheat = pad.wrapping_add(CHEAT_FX);
+        c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 0]))?;
     }
     if held {
         let meter = FpuF32::from_f32(read_rider(c, r, |x| x.boost_power_bar));
@@ -695,7 +697,7 @@ pub fn rider_update_impacts(c: &mut Cpu, r: u32) -> R<()> {
             false
         } else {
             let owner = read_rider(c, r, |x| x.rider_handler);
-            rd32(c, owner + 0x30) == 1
+            read_wipeout_motion(c, owner + WIPEOUT_MOTION, |m| m.wipeout_motion_state) == 1
         };
         if riding {
             let air = read_rider(c, r, |x| x.air_predictor);

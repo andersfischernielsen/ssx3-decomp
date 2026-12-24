@@ -15,6 +15,7 @@ use ssx3_ee_rt::{
     },
     funcs::GuestFn,
 };
+use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_railslide_control};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -83,16 +84,15 @@ fn exit_board_press(c: &mut Cpu) {
 /// jump button and let the body lean return to zero. Returns the rider
 /// whose lean was reset.
 fn railslide_sub_enter(c: &mut Cpu, state: u32, gp: u32) -> u32 {
-    const SECOND_WORD: u32 = 4;
     const RIDER: u32 = 8;
     const LEAN_STEP_GP: u32 = 0x75ac;
     let state = Addr(state);
     let sliding = Addr(state.off(RIDER).read_u32(c));
-    state.write_u32(c, 0);
+    with_railslide_control(c, state.0, |s| s.r_spin_angle = 0.0);
     with_rider(c, sliding.0, |r| r.jump_held_sec = 0.0);
     let step = Addr(gp.wrapping_sub(LEAN_STEP_GP)).read_fpu(c);
     let leaning = Addr(state.off(RIDER).read_u32(c));
-    state.off(SECOND_WORD).write_u32(c, u32::MAX);
+    with_railslide_control(c, state.0, |s| s.prev_grind_held = -1);
     ease_to(c, leaning, BODY_LEAN, step, FpuF32::ZERO);
     leaning.0
 }
@@ -120,14 +120,12 @@ struct Glide {
 /// Give the rider the velocity that takes it to the handplant spot in the
 /// state's duration. A zero duration divides to the largest VU0 number.
 fn handplant_enter(c: &mut Cpu, state: u32) -> Glide {
-    const SPOT: u32 = 0x30;
-    const DURATION: u32 = 0x84;
     const RIDER: u32 = 0xa0;
     let state = Addr(state);
     let rider = Addr(state.off(RIDER).read_u32(c));
-    let spot = state.off(SPOT).read_vec4(c);
+    let spot = Vec4::from_f32s(read_handplant_motion(c, state.0, |s| s.spline_pos));
     let position = Vec4::from_f32s(read_rider(c, rider.0, |r| r.position));
-    let duration = state.off(DURATION).read_f32(c);
+    let duration = VuF32::from_f32(read_handplant_motion(c, state.0, |s| s.enter_sec));
     let offset = Vec4 {
         x: spot.x - position.x,
         y: spot.y - position.y,
@@ -542,14 +540,14 @@ mod tests {
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = start(c, seed, 0x13_8b48);
             let shape = seed % SHAPES;
-            let state = if shape == 5 { STATE + 8 } else { STATE };
+            // The state is the handplant part at `handler + 0x110` of a 16-byte aligned block:
+            // a typed field has no `lq` rounding to reproduce on an unaligned one.
+            let state = STATE;
             let rider = match shape {
                 1 => STATE + 0x80 - 0x1e0,
                 2 => STATE + 0x30 - 0x1e0,
                 3 => STATE + 0xa0 - 0x1e0,
                 4 => STATE + 0x30 - 0x110,
-                // Riders are 16-byte aligned; the state stays unaligned in this shape.
-                5 => RIDER,
                 _ => RIDER,
             };
             fill(c, &mut r, rider, RIDER_WORDS);

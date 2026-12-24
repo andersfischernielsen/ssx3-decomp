@@ -38,6 +38,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{SPIN_CONTROL, WIPEOUT_CONTROL, read_wipeout_control};
 use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 use ssx3_game_base::tick;
 
@@ -52,9 +53,6 @@ const GP_BASE: u32 = 0x004a_30f0;
 
 /// `+0x6c0`: the board object (its vtable pointer is its first word).
 const R_BOARD: u32 = 0x6c0;
-/// The owner (handler); `+0x2c0` its mode, `+0x330` its meter.
-const O_MODE: u32 = 0x2c0;
-const O_METER: u32 = 0x330;
 
 /// The boost meter (`uber_timer`), level (`uber_level`), strength (`boost_power_bar`) and mode.
 fn boost_meter(c: &mut Cpu, rider: u32) -> FpuF32 {
@@ -565,9 +563,13 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
     if st == 2 {
-        gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, buf])?;
+        c.peek_at(&[owner + 0x1f0], |c| {
+            gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, buf])
+        })?;
     } else {
-        gcall(c, BOARD_HUD_ANGLE, [owner + 0x230, buf])?;
+        c.peek_at(&[owner + SPIN_CONTROL], |c| {
+            gcall(c, BOARD_HUD_ANGLE, [owner + SPIN_CONTROL, buf])
+        })?;
     }
     let heading = FpuF32(c.f[0]);
     if rd32(c, buf) != 0 {
@@ -589,7 +591,9 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     wr32(c, buf | 4, 0);
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
-    gcall(c, BOARD_HUD_PITCH, [owner + 0x230, buf | 4])?;
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_HUD_PITCH, [owner + SPIN_CONTROL, buf | 4])
+    })?;
     let pitch = FpuF32(c.f[0]);
     if rd32(c, buf | 4) != 0 {
         remove(c, m, 0xc)?;
@@ -602,11 +606,15 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     let (id, near) = arrow_ids(c, pitch, abs_pitch);
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
-    gcall(c, BOARD_SPIN_BLEND, [owner + 0x230])?;
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_SPIN_BLEND, [owner + SPIN_CONTROL])
+    })?;
     let blend_a = FpuF32(c.f[0]);
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
-    gcall(c, BOARD_FLIP_BLEND, [owner + 0x230])?;
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_FLIP_BLEND, [owner + SPIN_CONTROL])
+    })?;
     let blend_b = FpuF32(c.f[0]);
     // The arrows: the main one full, the neighbours by the blends.
     let slots = bank(c, m);
@@ -677,9 +685,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     if sub_state(c, m)? == 8 {
         let rider = rider_of(c, m);
         let owner = rider_owner(c, rider);
-        let mode = rd32(c, owner + O_MODE);
+        let (mode, meter) = read_wipeout_control(c, owner + WIPEOUT_CONTROL, |w| {
+            (w.rider_state as u32, FpuF32::from_f32(w.recover_percent))
+        });
         if mode ^ 3 != 0 {
-            let meter = rdf(c, owner + O_METER);
             set_f12(c, meter.min(FpuF32::ONE));
             let slots = bank(c, m);
             show_delayed(c, slot_ptr(slots, 11), 0xb, 0, 0)?;
@@ -921,6 +930,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The owner's wipeout control: the mode (`+0x2c0`) and the meter (`+0x330`) the fixture writes raw.
+    const O_MODE: u32 = WIPEOUT_CONTROL;
+    const O_METER: u32 = WIPEOUT_CONTROL + 0x70;
 
     /// `+0x14`: the trick boost added to the boost strength.
     const M_TRICK_BOOST: u32 = 0x14;

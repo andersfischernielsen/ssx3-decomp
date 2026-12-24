@@ -31,6 +31,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
+};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -71,9 +74,9 @@ pub const CHECK_OPPONENT_COLLISIONS: u32 = 0x0010_7888;
 /// The four board-sphere radii (the `.rodata` quad `D_00458220`).
 pub const RADII_SRC: u32 = 0x0045_8220;
 
-/// The wipeout state: the ground/air state word (`+0x0`, 0 on the ground), the tumble velocity
-/// (`+0x10`) and angular velocity (`+0x20`) quads, the rider (`+0x40`) and its sphere tree
-/// (`+0x44`).
+/// The wipeout state (`WipeoutMotion`): the ground/air state word (`+0x0`, 0 on the ground), the
+/// tumble velocity (`+0x10`) and angular velocity (`+0x20`) quads, the rider (`+0x40`) and its
+/// sphere tree (`+0x44`; the last two are not named fields).
 pub const WS_STATE: u32 = 0x0;
 pub const WS_VEL: u32 = 0x10;
 pub const WS_ANG_VEL: u32 = 0x20;
@@ -120,10 +123,6 @@ pub const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 pub const MODEL_SCALE: u32 = 0x140;
 pub const BONE_SIZE_SHIFT: u32 = 5;
 pub const BONE_ROTATION: u32 = 0x10;
-
-/// The rider handler: the new-impact flag (`+0x314`) and the impact velocity (`+0x320`).
-pub const H_NEW_IMPACT: u32 = 0x314;
-pub const H_IMPACT_VELOCITY: u32 = 0x320;
 
 /// The intersection record (`tIntersectInfo`): contact point, normal, velocity (quads), the
 /// surface type (`+0x4c`), the hit instance (`+0x50`), the hit surface record (`+0x54`) and the
@@ -186,6 +185,24 @@ pub fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
 }
 
+/// The state's tumble velocity quad.
+fn tumble_vel(c: &mut Cpu, state: u32) -> V4 {
+    lanes(read_wipeout_motion(c, state, |m| m.board_velocity))
+}
+
+fn set_tumble_vel(c: &mut Cpu, state: u32, v: V4) {
+    with_wipeout_motion(c, state, |m| m.board_velocity = floats(v));
+}
+
+/// The state's tumble angular velocity quad.
+fn tumble_ang(c: &mut Cpu, state: u32) -> V4 {
+    lanes(read_wipeout_motion(c, state, |m| m.board_ang_velocity))
+}
+
+fn set_tumble_ang(c: &mut Cpu, state: u32, v: V4) {
+    with_wipeout_motion(c, state, |m| m.board_ang_velocity = floats(v));
+}
+
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
 pub fn rdq(c: &mut Cpu, a: u32) -> V4 {
     let q = c.bus.read128(a);
@@ -201,12 +218,6 @@ pub fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
-}
-
-/// `lq` then `sq`: a quadword copied as it is.
-pub fn copyq(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -295,9 +306,11 @@ fn enable_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
     with_rider(c, rider, |r| r.root_pose_override_rot = floats(quat));
     let rider = rd32(c, state + WS_RIDER);
     with_rider(c, rider, |r| r.use_root_pose_override = 1);
-    let ground = rd32(c, state + WS_STATE);
-    copyq(c, offset, state + WS_ANG_VEL);
-    copyq(c, pose, state + WS_VEL);
+    let ground = read_wipeout_motion(c, state, |m| m.wipeout_motion_state);
+    let ang = rdq(c, offset);
+    set_tumble_ang(c, state, ang);
+    let vel = rdq(c, pose);
+    set_tumble_vel(c, state, vel);
     if ground == 0 {
         let rider = rd32(c, state + WS_RIDER);
         let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
@@ -305,8 +318,8 @@ fn enable_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
         let along = vdot(normal, pose_q);
         let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
         let part = vscale(normal, along);
-        let vel = rdq(c, state + WS_VEL);
-        wrq(c, state + WS_VEL, vsub(vel, part));
+        let vel = tumble_vel(c, state);
+        set_tumble_vel(c, state, vsub(vel, part));
     }
 }
 
@@ -362,7 +375,7 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     let tick = lit(c, LIT_TICK);
     let drag = lit(c, LIT_DRAG);
     let dt = rate * tick;
-    let vel = rdq(c, state + WS_VEL);
+    let vel = tumble_vel(c, state);
     let step = vscale(vel, vu(dt));
     let max_speed = lit(c, LIT_MAX_SPEED);
     let rider = rd32(c, state + WS_RIDER);
@@ -371,30 +384,34 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     with_rider(c, rider, |r| r.root_pose_override_pos = moved);
 
     // The velocity: drag on the horizontal lanes, gravity, then the top speed.
-    let vx = rdf(c, state + WS_VEL) * drag;
-    let vy = rdf(c, state + WS_VEL + 4) * drag;
+    let (vx, vy) = read_wipeout_motion(c, state, |m| {
+        (
+            FpuF32::from_f32(m.board_velocity[0]) * drag,
+            FpuF32::from_f32(m.board_velocity[1]) * drag,
+        )
+    });
     let accel = [vu(vx), vu(vy), VuF32(TUMBLE_GRAVITY), VuF32::ZERO];
     let gain = vscale(accel, vu(dt));
-    let vel = rdq(c, state + WS_VEL);
-    wrq(c, state + WS_VEL, vadd(vel, gain));
-    let vel = rdq(c, state + WS_VEL);
+    let vel = tumble_vel(c, state);
+    set_tumble_vel(c, state, vadd(vel, gain));
+    let vel = tumble_vel(c, state);
     let speed = fp(VuF32::sqrt(vdot(vel, vel)));
     if max_speed.lt(speed) {
         let k = max_speed.div(speed);
-        let vel = rdq(c, state + WS_VEL);
-        wrq(c, state + WS_VEL, vscale(vel, vu(k)));
+        let vel = tumble_vel(c, state);
+        set_tumble_vel(c, state, vscale(vel, vu(k)));
     }
 
     // The angular velocity decays by `1 - dt / 2`.
     let half = FpuF32(0x3f00_0000);
     let decay = FpuF32::ONE - dt * half;
-    let ang = rdq(c, state + WS_ANG_VEL);
-    wrq(c, state + WS_ANG_VEL, vscale(ang, vu(decay)));
+    let ang = tumble_ang(c, state);
+    set_tumble_ang(c, state, vscale(ang, vu(decay)));
 
     // The quaternion derivative.
     let rider = rd32(c, state + WS_RIDER);
     let q = lanes(read_rider(c, rider, |r| r.root_pose_override_rot));
-    let w = rdq(c, state + WS_ANG_VEL);
+    let w = tumble_ang(c, state);
     let h = VuF32(0x3f00_0000);
     let minus_half = VuF32::msub(VuF32::ZERO, VuF32::ONE, h);
     let prod = [q[0] * w[0], q[1] * w[1], q[2] * w[2]];
@@ -709,9 +726,11 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
 
     let rider = rd32(c, state + WS_RIDER);
     let handler = read_rider(c, rider, |r| r.rider_handler);
-    wr32(c, handler + H_NEW_IMPACT, 1);
     let vel = read_rider(c, rider, |r| r.velocity);
-    wrq(c, handler + H_IMPACT_VELOCITY, lanes(vel));
+    with_wipeout_control(c, handler + WIPEOUT_CONTROL, |w| {
+        w.is_new_impact = 1;
+        w.latest_impact = vel;
+    });
     let rider = rd32(c, state + WS_RIDER);
     let ivel = floats(rdq(c, ground + HIT_IVEL));
     with_rider(c, rider, |r| r.ground_velocity = ivel);
@@ -779,7 +798,7 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
         let rider = rd32(c, state + WS_RIDER);
         gcall(c, MOVE_FROM_COLLISION, [rider, buf + PA_VEC_B])?;
     }
-    wr32(c, state + WS_STATE, 0);
+    with_wipeout_motion(c, state, |m| m.wipeout_motion_state = 0);
     Ok(())
 }
 

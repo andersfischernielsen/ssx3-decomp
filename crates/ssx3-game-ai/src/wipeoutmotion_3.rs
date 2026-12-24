@@ -26,11 +26,12 @@ use crate::ps2f::{FpuF32, VuF32};
 use crate::ps2f::{floats, lanes};
 use crate::wipeoutmotion::{
     AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, SPRAY_BURST, V4, WS_RIDER,
-    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wr32, wrq,
+    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wrq,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
 
 type R<T> = Result<T, crate::call::Unwound>;
@@ -49,10 +50,6 @@ pub const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 pub const CAST_GROUND_RAY: u32 = 0x0013_8960;
 
 // --- Guest data. -------------------------------------------------------------------------------
-
-/// The wipeout state: the in-air flag (`+0x4`) and the spin vector (`+0x30`).
-const WS_IN_AIR: u32 = 0x4;
-const WS_SPIN: u32 = 0x30;
 
 /// The rider offsets of the vectors a callee reads through a pointer into the rider.
 const R_POSITION: u32 = 0x110;
@@ -142,7 +139,7 @@ fn launch(c: &mut Cpu, state: u32, rider: u32, max_speed: FpuF32) -> R<()> {
     c.f[12] = max_speed.0;
     let air = read_rider(c, rider, |r| r.air_predictor);
     gcall(c, AIR_LAUNCH, [air, rider + R_POSITION, rider + R_VELOCITY])?;
-    wr32(c, state + WS_IN_AIR, 1);
+    with_wipeout_motion(c, state, |s| s.force_natural_air = 1);
     Ok(())
 }
 
@@ -174,7 +171,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
 
     // The spin eases toward |vel| * 0.0125: len + (target - len) * 5 * dt.
-    let spin = rdq(c, state + WS_SPIN);
+    let spin = read_wipeout_motion(c, state, |s| lanes(s.rider_ang_velocity));
     let len = vlen(spin);
     let tick = lit(c, LIT_TICK);
     let vel = rvec(c, rider, |r| r.velocity);
@@ -186,7 +183,8 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let eased = len + ((target - len) * five) * dt;
     if spin_min.lt(len) {
         let k = eased.div(len);
-        wrq(c, state + WS_SPIN, vscale(spin, vu(k)));
+        let scaled = floats(vscale(spin, vu(k)));
+        with_wipeout_motion(c, state, |s| s.rider_ang_velocity = scaled);
     }
 
     // The sliding velocity and the surface's friction.
@@ -283,7 +281,9 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     )?;
 
     // The ground ray.
-    gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])?;
+    c.lend_at(&[state], |c| {
+        gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+    })?;
     let depth = FpuF32(c.f[0]);
     if zero.le(depth) {
         let g = Ground {
@@ -454,6 +454,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     const WORLD_MATERIALS: u32 = 0x44;
+
+    /// The wipeout part's in-air flag and spin vector the fixtures write raw.
+    const WS_IN_AIR: u32 = 0x4;
+    const WS_SPIN: u32 = 0x30;
 
     /// The rider offsets the fixtures write raw.
     const R_GROUND_VELOCITY: u32 = 0x3d0;

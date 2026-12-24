@@ -27,6 +27,9 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    RAILSLIDE_MOTION, read_board_press_control, read_railslide_motion, with_board_press_control,
+};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -70,16 +73,12 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// `D_004FF160`, the up vector quadword.
 const UP_VECTOR: u32 = 0x004f_f160;
 
-/// The sub-state objects (`RiderBoardPressSub`, `RiderRailslideSub`): the rider (`+0x14` of the
-/// press sub-state, `+0x08` of the rail slide's), and the press sub-state's balance clock (`+4`)
-/// and off-balance clock (`+8`).
-const PRESS_BALANCE: u32 = 0x4;
-const PRESS_OFF_BALANCE: u32 = 0x8;
+/// The sub-state objects (`RiderBoardPressSub` = the board press control, `RiderRailslideSub` =
+/// the railslide control): the rider pointers (`+0x14` of the press control, `+0x08` of the rail
+/// slide's; virtual-base pointers, not named fields). The press control's balance clock and
+/// off-balance clock are `balance_sec` and `off_balance_sec`.
 const PRESS_RIDER: u32 = 0x14;
 const RAIL_RIDER: u32 = 0x8;
-
-/// The rail slide's lean: the float at `+0xc8` of the rider's handler object.
-const LEAN_INFO_VALUE: u32 = 0xc8;
 
 /// The `.sdata` floats the bodies read (`gp + offset`).
 const GP_PAD_SCALE: i32 = -0x75a8;
@@ -122,6 +121,16 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
+}
+
+/// The press control's balance clock.
+fn press_balance(c: &mut Cpu, this: u32) -> FpuF32 {
+    read_board_press_control(c, this, |p| FpuF32::from_f32(p.balance_sec))
+}
+
+/// The press control's off-balance clock.
+fn press_off_balance(c: &mut Cpu, this: u32) -> FpuF32 {
+    read_board_press_control(c, this, |p| FpuF32::from_f32(p.off_balance_sec))
 }
 
 /// The balance lean of the rider (`slewed[11].cur`).
@@ -254,14 +263,14 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
         let tick = gp_f(c, GP_TICK);
         let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
         let k = speed * tick;
-        let balance = rdf(c, this + PRESS_BALANCE) + k;
-        wr32(c, this + PRESS_BALANCE, balance.0);
+        let balance = press_balance(c, this) + k;
+        with_board_press_control(c, this, |p| p.balance_sec = balance.to_f32());
         let lean = rider_lean(c, rider);
         if lean.eq_s(FpuF32::ONE) {
-            let off = rdf(c, this + PRESS_OFF_BALANCE) + k;
-            wr32(c, this + PRESS_OFF_BALANCE, off.0);
+            let off = press_off_balance(c, this) + k;
+            with_board_press_control(c, this, |p| p.off_balance_sec = off.to_f32());
         } else {
-            wr32(c, this + PRESS_OFF_BALANCE, 0);
+            with_board_press_control(c, this, |p| p.off_balance_sec = 0.0);
         }
 
         // The wanted press.
@@ -274,7 +283,7 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
             press = -press;
         }
         press = press.max(FpuF32::ZERO);
-        let clock = rdf(c, this + PRESS_BALANCE);
+        let clock = press_balance(c, this);
         if clock.le(FpuF32::ONE) {
             press = press.min(clock * HALF + HALF);
         } else {
@@ -323,7 +332,7 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
             r.slewed[11].target = press.to_f32();
             r.slewed[11].rate = rate.to_f32();
         });
-        let off = rdf(c, this + PRESS_OFF_BALANCE);
+        let off = press_off_balance(c, this);
         if !FpuF32::ONE.lt(off) {
             return Ok(0);
         }
@@ -389,7 +398,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
             return Ok(());
         }
-        if gcall(c, RAIL_FN_132770, [this, input])? != 0 {
+        if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132770, [this, input]))? != 0 {
             return Ok(());
         }
         let word = rd32(c, input);
@@ -399,7 +408,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         }
         let word = rd32(c, input);
         let id = (((word << 7) as i32) >> 24) as u32;
-        if gcall(c, RAIL_FN_132620, [this, id])? != 0 {
+        if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132620, [this, id]))? != 0 {
             return Ok(());
         }
         let word = rd32(c, input);
@@ -441,7 +450,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
             if x.eq_s(zero) {
                 return Ok(());
             }
-            gcall(c, RAIL_TURN, [this, x.lt(zero) as u32])?;
+            c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, x.lt(zero) as u32]))?;
             return Ok(());
         }
 
@@ -463,7 +472,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         if !v.eq_s(zero) {
             let rate = gp_word(c, GP_RAIL_RATE_A);
             set_steer(c, rider, 0, rate);
-            gcall(c, RAIL_TURN, [this, v.lt(zero) as u32])?;
+            c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, v.lt(zero) as u32]))?;
             return Ok(());
         }
         let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -476,7 +485,10 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         let rider = rd32(c, this + RAIL_RIDER);
         let scale_lean = gp_f(c, GP_RAIL_LEAN_SCALE);
         let info = read_rider(c, rider, |r| r.rider_handler);
-        let lean = rdf(c, info + LEAN_INFO_VALUE) * scale_lean;
+        let off_centre = read_railslide_motion(c, info + RAILSLIDE_MOTION, |m| {
+            FpuF32::from_f32(m.rail_off_center)
+        });
+        let lean = off_centre * scale_lean;
         let mut steer = MINUS_ONE;
         if MINUS_ONE.le(lean) {
             steer = lean.min(FpuF32::ONE);
@@ -552,6 +564,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    // The board press control's clocks the fixture writes raw.
+    const PRESS_BALANCE: u32 = 0x4;
+    const PRESS_OFF_BALANCE: u32 = 0x8;
+    // The railslide motion's `rail_off_center` in the handler (`+0xb0 + 0x18`).
+    const LEAN_INFO_VALUE: u32 = 0xc8;
 
     const RIDER_POSITION: u32 = 0x110;
     const RIDER_VELOCITY: u32 = 0x1e0;

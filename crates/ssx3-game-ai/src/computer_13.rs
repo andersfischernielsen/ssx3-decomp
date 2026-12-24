@@ -317,7 +317,8 @@ fn fx_pass(c: &mut Cpu, this: u32, calls: &[(u32, u32)]) -> R<()> {
         }
     }
     for &(off, target) in calls {
-        gcall(c, target, [at(this, off)])?;
+        let object = at(this, off);
+        c.lend_at(&[object], |c| gcall(c, target, [object]))?;
     }
     Ok(())
 }
@@ -734,14 +735,19 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         stream_read(c, stream, at(this, R_TAIL_B), 4)?;
 
         // The sub-state objects and the FX objects.
-        gcall(c, GROUND_STATE_LOAD_STATE, [this, stream])?;
+        c.lend_at(&[this], |c| {
+            gcall(c, GROUND_STATE_LOAD_STATE, [this, stream])
+        })?;
         for (off, target) in LOAD_STATE_SUBS_A {
-            gcall(c, target, [at(this, off), stream])?;
+            let sub = at(this, off);
+            c.lend_at(&[sub], |c| gcall(c, target, [sub, stream]))?;
         }
         for (off, target) in LOAD_STATE_SUBS_B {
-            gcall(c, target, [at(this, off)])?;
+            let sub = at(this, off);
+            c.lend_at(&[sub], |c| gcall(c, target, [sub]))?;
         }
-        gcall(c, LOAD_CHEAT_CODE, [at(this, R_CHEAT_CODE), stream])?;
+        let cheat = at(this, R_CHEAT_CODE);
+        c.lend_at(&[cheat], |c| gcall(c, LOAD_CHEAT_CODE, [cheat, stream]))?;
 
         // The two path cursor records, then the two path ids and their path objects.
         let part = rd32(c, at(this, R_PART));

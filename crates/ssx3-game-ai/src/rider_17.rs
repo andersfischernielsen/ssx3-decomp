@@ -34,6 +34,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    BOARD_PRESS_CONTROL, CHEAT_FX, HANDPLANT_CONTROL, HANDPLANT_MOTION, WIPEOUT_MOTION,
+    read_handplant_motion, read_wipeout_motion,
+};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -93,16 +97,6 @@ const R_ACTOR: u32 = 0x6c0;
 const RECORDS: u32 = 6;
 const RECORD_SIZE: u32 = 0x24;
 const RECORD_DIST: u32 = 8;
-/// The handler's air state (`+0x30`).
-const H_AIR_STATE: u32 = 0x30;
-/// The handler (control) object's fields the handplant start uses: the cheat-code record
-/// (`+0xd20`), the handplant state (`+0x110`), the handplant sub (`+0x370`) and the flag that
-/// goes into its init (`+0x1a4`); the board press sub of `Rider_PlayBumpAnim` (`+0x1d0`).
-const AI_CHEAT: u32 = 0xd20;
-const AI_STATE: u32 = 0x110;
-const AI_SUB: u32 = 0x370;
-const AI_SUB_FLAG: u32 = 0x1a4;
-const AI_BOARD_PRESS: u32 = 0x1d0;
 /// The actor's vtable slots: `getDirection` (slot 2) and `getPosition` (slot 5).
 const ACTOR_GET_DIRECTION: u32 = 2;
 const ACTOR_GET_POSITION: u32 = 5;
@@ -297,7 +291,8 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
     framed(c, 0x110, |c, buf| {
         let ai = read_rider(c, r, |x| x.rider_handler);
-        gcall(c, RECORD_CHEAT_CODE_INPUT, [ai.wrapping_add(AI_CHEAT), 2])?;
+        let cheat = ai.wrapping_add(CHEAT_FX);
+        c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 2]))?;
         if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
             // In the air: high enough, upright, not already planting.
             let lowest = lit(c, LIT_MIN_HEIGHT);
@@ -386,10 +381,13 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT_START])?;
         c.f[12] = factor.0;
         let ai = read_rider(c, r, |x| x.rider_handler);
-        gcall(c, HANDPLANT_STATE_SETUP, [ai.wrapping_add(AI_STATE), out])?;
+        let state = ai.wrapping_add(HANDPLANT_MOTION);
+        c.lend_at(&[state], |c| gcall(c, HANDPLANT_STATE_SETUP, [state, out]))?;
         let ai = read_rider(c, r, |x| x.rider_handler);
-        let flag = rd32(c, ai.wrapping_add(AI_SUB_FLAG));
-        gcall(c, HANDPLANT_SUB_INIT, [ai.wrapping_add(AI_SUB), out, flag])?;
+        let flag =
+            read_handplant_motion(c, ai.wrapping_add(HANDPLANT_MOTION), |m| m.is_toeside) as u32;
+        let sub = ai.wrapping_add(HANDPLANT_CONTROL);
+        c.lend_at(&[sub], |c| gcall(c, HANDPLANT_SUB_INIT, [sub, out, flag]))?;
         gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT])?;
         gcall(c, SET_MAIN_STATE, [r, MAIN_STATE_HANDPLANT])?;
         Ok(1)
@@ -492,7 +490,10 @@ pub fn rider_resolve_rider_collision(
                 true
             } else if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
                 let handler = read_rider(c, me, |x| x.rider_handler);
-                rd32(c, handler.wrapping_add(H_AIR_STATE)) == AIR_STATE_PRIME
+                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                    m.wipeout_motion_state
+                }) as u32
+                    == AIR_STATE_PRIME
             } else {
                 false
             };
@@ -615,7 +616,8 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
         // Sub state 1 (cancel the board press), 0, 2 or 7.
         if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_PRESS {
             let ai = read_rider(c, me, |x| x.rider_handler);
-            gcall(c, BOARD_PRESS_CANCEL, [ai.wrapping_add(AI_BOARD_PRESS)])?;
+            let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
+            c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
         } else {
             let plays = gcall(c, GET_SUB_STATE, [me])? == 0
                 || gcall(c, GET_SUB_STATE, [me])? == 2
@@ -717,6 +719,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The handler's wipeout motion state (`+0x30`).
+    const H_AIR_STATE: u32 = 0x30;
     use super::*;
 
     // The rider's fields the fixtures fill: the position, the board axes (`rider_root` rows, the

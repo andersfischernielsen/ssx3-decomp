@@ -4,8 +4,9 @@
 //! (`ExitSubState`, `EnterSubState`), the dynamic spray trigger, the AI state save, the crouch and
 //! boost pad press, and the trick choice with its two pickers (the fitted and the uber trick).
 //!
-//! The rider, the AI actor and the paths stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below. Everything the bodies call (the path queries, the
+//! The AI's own fields (`ComputerFields`, `+0xdf0`) and the rider handler's state word go through
+//! the typed parts; the rider, the AI actor's virtual-base pointer and the paths stay in guest RAM
+//! where the register-level code still reads them, through the named offsets below. Everything the bodies call (the path queries, the
 //! BE trick tables, the animation controller, the state objects' methods, the rider's virtual
 //! methods) is still register-level and stays a `gcall` / `gvcall` by address, so the call logs
 //! match the old bodies'. The boundary oracle compares `f12` and `f13` at every call, so the typed
@@ -33,6 +34,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    DYNAMIC_SPRAY_FX, RIDER_HANDLER_STATE, read_rider_handler_state,
+};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -110,26 +115,25 @@ const CURSOR_LAST: u32 = 0x14;
 
 /// The `RiderBase` sub-state word, its dynamic spray effect, and the replay stream's write method
 /// (virtual slot 1).
+#[cfg(all(test, feature = "ee-reference"))]
 const RB_SUB_STATE: u32 = 0xde4;
-const RB_DYNAMIC_SPRAY: u32 = 0xb40;
+/// The size of the dynamic spray part (`+0xb40..+0xc70`), what the burst may reach through `fx`.
+const DYNAMIC_SPRAY_LEN: u32 = 0x130;
 const SLOT_STREAM_WRITE: u32 = 1;
 
-/// The AI actor (`ComputerActorRider`): its rider, the AI state block saved with the rider, the
-/// path class, the trick fields.
+/// The AI actor (`ComputerActorRider`): its rider (a virtual-base pointer, not a named field) and
+/// the size of the AI state block saved with the rider (`ComputerFields`, `+0xdf0`).
 const AI_RIDER: u32 = 0x18;
-const AI_STATE: u32 = 0xdf0;
 const AI_STATE_SIZE: u32 = 0x150;
+/// The AI's fields the tests place by offset: the path class, the skip flag, the pick counters
+/// (15 words each).
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PATH_CLASS: u32 = 0xe00;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_SKIP_PICK: u32 = 0xe20;
-/// The two "picked" flags (uber at `+0xe24`, fitted at `+0xe28`), the pick height and the
-/// timing results.
-const AI_PICKED_UBER: u32 = 0xe24;
-const AI_PICKED_FITTED: u32 = 0xe28;
-const AI_PICK_WAIT: u32 = 0xe2c;
-const AI_PICK_HEIGHT: u32 = 0xe30;
-const AI_PICK_SLACK: u32 = 0xe34;
-/// The pick counters (15 words each).
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_UBER_COUNTS: u32 = 0xeb8;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_FITTED_COUNTS: u32 = 0xef4;
 const TRICK_KINDS: i32 = 15;
 const COUNT_LIMIT: i32 = 10000;
@@ -164,10 +168,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -416,7 +416,8 @@ pub fn computer_actor_rider_get_path_class_weight(
     b: u64,
     flag_c: u64,
 ) -> FpuF32 {
-    let class = c.lh(this.wrapping_add(AI_PATH_CLASS)) as i64;
+    let class =
+        read_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.path_difficulty) as i64;
     let accepted = match class {
         0 => a != 0,
         1 => b != 0,
@@ -474,13 +475,29 @@ const ENTER_SUB_STATE: [(u32, u32); 14] = [
 /// handler, do nothing) on the sub-state object. The old body copies `self` into `a2` and leaves
 /// `a1` and `a3` alone: the handler gets `(object, a1, self, a3)`.
 fn call_sub_state(c: &mut Cpu, this: u32, table: &[(u32, u32); 14], a1: u32, a3: u32) -> R<()> {
-    let state = rd32(c, this.wrapping_add(RB_SUB_STATE)) as usize;
+    let state = read_rider_handler_state(c, this.wrapping_add(RIDER_HANDLER_STATE), |s| {
+        s.control_state
+    }) as u32 as usize;
     if let Some(&(off, f)) = table.get(state)
         && f != 0
     {
-        gcall(c, f, [this.wrapping_add(off), a1, this, a3])?;
+        let part = this.wrapping_add(off);
+        c.lend_span(part, sub_state_len(off), |c| {
+            gcall(c, f, [part, a1, this, a3])
+        })?;
     }
     Ok(())
+}
+
+/// The size of the sub-state part at handler offset `off` (what its handler may reach through its
+/// `this`): the distance to the next part.
+fn sub_state_len(off: u32) -> u32 {
+    match off {
+        0x230 => 0x60,
+        0x2c0 => 0x90,
+        0x1d0 | 0x1f0 | 0x210 | 0x290 | 0x370 => 0x20,
+        _ => 0x10,
+    }
 }
 
 /// `void RiderBase_ExitSubState(RiderBase *self, ...)` (0x111578): the `Exit` of the current
@@ -508,11 +525,10 @@ pub fn rider_base_trigger_dynamic_spray(
     a3: u32,
 ) -> R<()> {
     c.g[T0][0] = 0;
-    gcall(
-        c,
-        QUEUE_BURST,
-        [this.wrapping_add(RB_DYNAMIC_SPRAY), a1, a2, a3],
-    )?;
+    let fx = this.wrapping_add(DYNAMIC_SPRAY_FX);
+    c.lend_span(fx, DYNAMIC_SPRAY_LEN, |c| {
+        gcall(c, QUEUE_BURST, [fx, a1, a2, a3])
+    })?;
     Ok(())
 }
 
@@ -523,13 +539,10 @@ pub fn rider_base_trigger_dynamic_spray(
 /// the stream's write method (virtual slot 1).
 pub fn computer_actor_rider_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     gcall(c, RIDER_BASE_SAVE_STATE, [this, stream])?;
-    gvcall(
-        c,
-        stream,
-        0,
-        SLOT_STREAM_WRITE,
-        &[this.wrapping_add(AI_STATE), AI_STATE_SIZE],
-    )?;
+    let state = this.wrapping_add(OWN_FIELDS);
+    c.peek_span(state, AI_STATE_SIZE, |c| {
+        gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[state, AI_STATE_SIZE])
+    })?;
     Ok(())
 }
 
@@ -564,7 +577,7 @@ pub fn computer_actor_rider_crouch_and_boost(c: &mut Cpu, this: u32, pad: u32) {
 /// `f12`.
 pub fn computer_actor_rider_choose_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
     const NONE: u32 = u32::MAX;
-    let skip = rd32(c, this.wrapping_add(AI_SKIP_PICK));
+    let skip = read_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.to_rail);
     if skip != 0 && height.lt(fc(1.0)) {
         return Ok(NONE);
     }
@@ -648,14 +661,13 @@ fn trick_times(
 }
 
 /// Whether trick `index` fits the height (`end + a < height`) and has been picked less often than
-/// the best so far (`counts[index] < best`); when it does, record it (`picked` set to 1, the wait
-/// `end - b` and the slack `height - sum`) and answer the new best count.
-#[allow(clippy::too_many_arguments)]
+/// the best so far (the uber or the fitted counter at `index` `< best`); when it does, record it
+/// (the picked flag set to 1, the wait `end - b` and the slack `height - sum`) and answer the new
+/// best count.
 fn record_pick(
     c: &mut Cpu,
     this: u32,
-    counts: u32,
-    picked_flag: u32,
+    uber: bool,
     index: u32,
     best: i32,
     height: FpuF32,
@@ -666,23 +678,39 @@ fn record_pick(
     if !sum.lt(height) {
         return None;
     }
-    let count_at = this.wrapping_add(counts).wrapping_add(index << 2);
-    let count = rd32(c, count_at) as i32;
-    if count >= best {
-        return None;
-    }
-    wr32(c, this.wrapping_add(picked_flag), 1);
-    wrf(c, this.wrapping_add(AI_PICK_WAIT), end - b);
-    wrf(c, this.wrapping_add(AI_PICK_SLACK), height - sum);
-    Some(count)
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
+        let counts = if uber {
+            &f.uber_history_counter
+        } else {
+            &f.tweak_history_counter
+        };
+        let count = counts[index as usize];
+        if count >= best {
+            return None;
+        }
+        if uber {
+            f.is_uber = 1;
+        } else {
+            f.is_tweak = 1;
+        }
+        f.hold_to_land_time = (end - b).to_f32();
+        f.grab_end_time = (height - sum).to_f32();
+        Some(count)
+    })
 }
 
 /// Count the pick of trick `found` (nothing for -1 or an index past the table).
-fn count_pick(c: &mut Cpu, this: u32, counts: u32, found: i32) {
+fn count_pick(c: &mut Cpu, this: u32, uber: bool, found: i32) {
     if found != -1 && found < TRICK_KINDS {
-        let at = this.wrapping_add(counts).wrapping_add((found as u32) << 2);
-        let n = rd32(c, at);
-        wr32(c, at, n.wrapping_add(1));
+        with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
+            let counts = if uber {
+                &mut f.uber_history_counter
+            } else {
+                &mut f.tweak_history_counter
+            };
+            let n = &mut counts[found as usize];
+            *n = n.wrapping_add(1);
+        });
     }
 }
 
@@ -692,8 +720,10 @@ fn count_pick(c: &mut Cpu, this: u32, counts: u32, found: i32) {
 /// (`+0x2f0`) is positive so are those with a trick-level alternative. Records the pick (`+0xe28`
 /// set, the wait and slack), counts it in `+0xef4` and answers its index, or -1.
 pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
-    wr32(c, this.wrapping_add(AI_PICKED_UBER), 0);
-    wrf(c, this.wrapping_add(AI_PICK_HEIGHT), height);
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
+        f.is_uber = 0;
+        f.grab_start_time = height.to_f32();
+    });
     let mut found: i32 = -1;
     let mut best: i32 = COUNT_LIMIT;
     let (iface, skill) = trick_tables(c, this)?;
@@ -718,21 +748,12 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
             continue;
         }
         let times = trick_times(c, this, iface, skill, index, anim)?;
-        if let Some(count) = record_pick(
-            c,
-            this,
-            AI_FITTED_COUNTS,
-            AI_PICKED_FITTED,
-            index,
-            best,
-            height,
-            times,
-        ) {
+        if let Some(count) = record_pick(c, this, false, index, best, height, times) {
             found = index as i32;
             best = count;
         }
     }
-    count_pick(c, this, AI_FITTED_COUNTS, found);
+    count_pick(c, this, false, found);
     Ok(found as u32)
 }
 
@@ -741,13 +762,15 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
 /// rider's trick skill (`+0x2f0`) is not positive. Records the pick (`+0xe24` set, the wait and
 /// slack), counts it in `+0xeb8` and answers its index, or -1.
 pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
-    wr32(c, this.wrapping_add(AI_PICKED_FITTED), 0);
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.is_tweak = 0);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
     let skill_now = FpuF32::from_f32(read_rider(c, rider, |r| r.uber_timer));
     if skill_now.le(FpuF32::ZERO) {
         return Ok(u32::MAX);
     }
-    wrf(c, this.wrapping_add(AI_PICK_HEIGHT), height);
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
+        f.grab_start_time = height.to_f32()
+    });
     let mut found: i32 = -1;
     let mut best: i32 = COUNT_LIMIT;
     let (iface, skill) = trick_tables(c, this)?;
@@ -760,21 +783,12 @@ pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF
             continue;
         }
         let times = trick_times(c, this, iface, skill, index, anim)?;
-        if let Some(count) = record_pick(
-            c,
-            this,
-            AI_UBER_COUNTS,
-            AI_PICKED_UBER,
-            index,
-            best,
-            height,
-            times,
-        ) {
+        if let Some(count) = record_pick(c, this, true, index, best, height, times) {
             found = index as i32;
             best = count;
         }
     }
-    count_pick(c, this, AI_UBER_COUNTS, found);
+    count_pick(c, this, true, found);
     Ok(found as u32)
 }
 

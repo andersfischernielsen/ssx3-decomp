@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_air_predictor, with_rider};
 use ssx3_game_base::tick;
 
@@ -119,13 +120,10 @@ const SLOT_MARKERS: u32 = 1;
 /// (`race::Ai`: the frame counter `tick`, the `riders` table and `riders_allocated`).
 const AIM_HOLDER: u32 = 0x84;
 
-/// The AI actor: its rider, the attack-back timer and decision, the jump marker's take-off and
-/// landing points.
+/// The AI actor's rider (the virtual-base pointer in the ground motion part: not a named field).
+/// The attack-back timer and decision are `block_timer` / `should_i_block` and the jump marker's
+/// take-off and landing points `start_jump_pos` / `end_jump_pos` of the computer's own fields.
 const AI_RIDER: u32 = 0x18;
-const AI_JUMP_FROM: u32 = 0xe50;
-const AI_JUMP_TO: u32 = 0xe60;
-const AI_ATTACK_TIMER: u32 = 0xf30;
-const AI_ATTACK_DECISION: u32 = 0xf34;
 /// The rider's table of other riders (`relations`, 0x24 bytes each, at offset 0).
 const LINK_SIZE: u32 = 0x24;
 const LINK_DIST: u32 = 0x8;
@@ -174,10 +172,10 @@ fn rem_s(n: i32, d: i32) -> i32 {
     }
 }
 
-/// A quadword copy (`lq` / `sq`: the low four address bits are ignored).
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
+/// A quadword as four floats (`lq`: the low four address bits are ignored).
+fn read_quad(c: &mut Cpu, from: u32) -> [f32; 4] {
     let q = c.bus.read128(from);
-    c.bus.write128(to, q);
+    [0, 32, 64, 96].map(|s| f32::from_bits((q >> s) as u32))
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
@@ -737,7 +735,7 @@ impl JumpOuts {
         self.value.flags = bits;
         if let Some((_, flags)) = self.guest {
             for (at, bit) in flags.into_iter().zip(bits) {
-                wr32(c, at, bit);
+                c.lend_at(&[at], |c| wr32(c, at, bit));
             }
         }
     }
@@ -745,7 +743,7 @@ impl JumpOuts {
     fn set_below(&mut self, c: &mut Cpu, below: u32) {
         self.value.below = below;
         if let Some((at, _)) = self.guest {
-            wr32(c, at, below);
+            c.lend_at(&[at], |c| wr32(c, at, below));
         }
     }
 }
@@ -777,7 +775,8 @@ fn find_jump_marker(
         let start = rdf(c, record.wrapping_add(8));
         c.f[12] = start.0;
         let speed = FpuF32::from_i32(flags >> 4) * unit;
-        wrf(c, speed_out, speed);
+        // The speed word is the actor's own `desired_speed`, given by address.
+        c.lend_at(&[speed_out], |c| wrf(c, speed_out, speed));
         outs.set_flags(
             c,
             [
@@ -791,11 +790,15 @@ fn find_jump_marker(
         let now = FpuF32::from_f32(read_rider(c, rider, |x| x.path_param));
         outs.set_below(c, start.le(now) as u32);
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
-        copy_quad(c, point, this.wrapping_add(AI_JUMP_FROM));
+        let from = read_quad(c, point);
+        with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
+            f.start_jump_pos = from
+        });
         let end = rdf(c, record.wrapping_add(0xc));
         c.f[12] = end.0;
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
-        copy_quad(c, point, this.wrapping_add(AI_JUMP_TO));
+        let to = read_quad(c, point);
+        with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.end_jump_pos = to);
         return Ok(1);
     }
     Ok(0)
@@ -810,16 +813,17 @@ fn find_jump_marker(
 /// interface reports an attack (vtable slot 8), closer than 200 and playing animation-entry kind 13
 /// on layer 1 makes a new decision: attack with a 25% chance (`Rand_NextGame() % 100 < 25`).
 pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32> {
-    let timer = rdf(c, this.wrapping_add(AI_ATTACK_TIMER));
+    let own = this.wrapping_add(OWN_FIELDS);
+    let timer = read_computer_fields(c, own, |f| FpuF32::from_f32(f.block_timer));
     let zero = FpuF32::ZERO;
     if timer.lt(zero) {
-        wrf(c, this.wrapping_add(AI_ATTACK_TIMER), zero);
+        with_computer_fields(c, own, |f| f.block_timer = zero.to_f32());
         return Ok(0);
     }
     if zero.lt(timer) {
         let tick_step = lit(c, 0x7ce4);
-        let decision = rd32(c, this.wrapping_add(AI_ATTACK_DECISION));
-        wrf(c, this.wrapping_add(AI_ATTACK_TIMER), timer - tick_step);
+        let decision = read_computer_fields(c, own, |f| f.should_i_block as u32);
+        with_computer_fields(c, own, |f| f.block_timer = (timer - tick_step).to_f32());
         return Ok(decision);
     }
 
@@ -855,9 +859,11 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
                         let r = gcall(c, RAND_NEXT_GAME, NO_ARGS)?;
                         let roll = FpuF32::from_i32((r % 100) as i32);
                         let attack = roll.lt(fc(25.0)) as u32;
-                        wr32(c, this.wrapping_add(AI_ATTACK_DECISION), attack);
-                        wrf(c, this.wrapping_add(AI_ATTACK_TIMER), fc(2.0));
-                        return Ok(rd32(c, this.wrapping_add(AI_ATTACK_DECISION)));
+                        with_computer_fields(c, own, |f| {
+                            f.should_i_block = attack as i32;
+                            f.block_timer = 2.0;
+                        });
+                        return Ok(read_computer_fields(c, own, |f| f.should_i_block as u32));
                     }
                 }
             }
@@ -1034,6 +1040,9 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
     const AI_COUNT: u32 = 0x78;
     use super::*;
+    // The computer's own fields the fixtures write raw (`block_timer`, `should_i_block`).
+    const AI_ATTACK_TIMER: u32 = 0xf30;
+    const AI_ATTACK_DECISION: u32 = 0xf34;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
 

@@ -3,8 +3,9 @@
 //! (`throwRider`), the air step (`stepAirMotion`), the thrown board's collision with the world
 //! (`resolveThrownBoard`) and the replay-frame writer (`writeToReplayFrame`).
 //!
-//! The wipeout state and the intersection records stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below; the rider is the typed `Rider`. Calls into code that is
+//! The wipeout state's named fields go through `WipeoutMotion` (`read_wipeout_motion`/
+//! `with_wipeout_motion`); its rider pointer, sphere tree and box words and the intersection
+//! records stay in guest RAM through the named offsets below; the rider is the typed `Rider`. Calls into code that is
 //! still register-level (the air predictor, the rider's orientation helpers, the world query, the
 //! hull, the random and sine helpers, the virtual methods of hit objects and of the replay
 //! interface) are `gcall`s by address, so the call logs match the old bodies'; the float
@@ -29,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -74,11 +76,6 @@ pub const T4VECT_ZERO: u32 = 0x004f_f120;
 /// The wipeout state: the launched flag (`+0x0`), the pending flag (`+0x4`), the board's velocity
 /// (`+0x10`) and angular velocity (`+0x20`) quads, the spin of the rider (`+0x30`), the rider
 /// (`+0x40`), its sphere tree (`+0x44`), and the board's swept box (`+0x50`, `+0x60`).
-pub const WS_LAUNCHED: u32 = 0x0;
-pub const WS_PENDING: u32 = 0x4;
-pub const WS_VEL: u32 = 0x10;
-pub const WS_ANG_VEL: u32 = 0x20;
-pub const WS_SPIN: u32 = 0x30;
 pub const WS_RIDER: u32 = 0x40;
 pub const WS_TREE: u32 = 0x44;
 pub const WS_BOX_A: u32 = 0x50;
@@ -246,7 +243,7 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
     wrq(c, state + WS_BOX_A, position);
     wrq(c, state + WS_BOX_B, position);
     if launched != 0 {
-        wr32(c, state + WS_LAUNCHED, 1);
+        with_wipeout_motion(c, state, |s| s.wipeout_motion_state = 1);
         c.f[12] = lit(c, LIT_LAUNCH_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
         gcall(
@@ -261,9 +258,9 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         with_rider(c, rider, |r| {
             r.velocity = floats(vsub(lanes(r.velocity), part));
         });
-        wr32(c, state + WS_LAUNCHED, 0);
+        with_wipeout_motion(c, state, |s| s.wipeout_motion_state = 0);
     }
-    wr32(c, state + WS_PENDING, 0);
+    with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     with_rider(c, rider, |r| {
         r.spin_rate = 0.0;
         r.flip_rate = 0.0;
@@ -286,11 +283,12 @@ fn a_enter(c: &mut Cpu) {
 /// part along the rider's ground normal, `vel -= up * dot(up, *vel)`. The pending flag (`+0x4`)
 /// is cleared either way.
 pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
-    copyq(c, ang, state + WS_SPIN);
+    let spin = c.peek_at(&[ang], |c| rdq(c, ang));
+    with_wipeout_motion(c, state, |s| s.rider_ang_velocity = floats(spin));
     let rider = rd32(c, state + WS_RIDER);
     let thrown = c.peek_at(&[vel], |c| rdq(c, vel));
     with_rider(c, rider, |r| r.velocity = floats(thrown));
-    if rd32(c, state + WS_LAUNCHED) != 0 {
+    if read_wipeout_motion(c, state, |s| s.wipeout_motion_state) != 0 {
         let rider = rd32(c, state + WS_RIDER);
         c.f[12] = lit(c, LIT_THROW_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
@@ -299,7 +297,7 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
             AIR_PRIME,
             [predictor, rider + R_POSITION, rider + R_VELOCITY],
         )?;
-        wr32(c, state + WS_PENDING, 0);
+        with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     } else {
         let rider = rd32(c, state + WS_RIDER);
         let up = lanes(read_rider(c, rider, |r| r.ground_normal));
@@ -309,7 +307,7 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
         with_rider(c, rider, |r| {
             r.velocity = floats(vsub(lanes(r.velocity), part));
         });
-        wr32(c, state + WS_PENDING, 0);
+        with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     }
     Ok(())
 }
@@ -377,8 +375,9 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
 
     // `spin *= 1 - 1.5 dt`.
     let decay = FpuF32::ONE - dt * FpuF32(0x3fc0_0000);
-    let spin = rdq(c, state + WS_SPIN);
-    wrq(c, state + WS_SPIN, vscale(spin, vu(decay)));
+    with_wipeout_motion(c, state, |s| {
+        s.rider_ang_velocity = floats(vscale(lanes(s.rider_ang_velocity), vu(decay)));
+    });
     let rider = rd32(c, state + WS_RIDER);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
     Ok(())
@@ -449,7 +448,7 @@ const TB_SIN_COS: u32 = 0x410;
 fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + TB_HIT;
     let query = buf + TB_QUERY;
-    gcall(c, BUILD_SPHERES, [state])?;
+    c.lend_at(&[state], |c| gcall(c, BUILD_SPHERES, [state]))?;
     let tree = rd32(c, state + WS_TREE);
     gcall(c, HULL_CTOR, [query, tree, 1])?;
     copyq(c, query + Q_BOX_B, state + WS_BOX_A);
@@ -485,7 +484,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     // `v = -normal . vel`.
     let normal = rdq(c, hit + HIT_INORM);
     let against = vscale(normal, vu(FpuF32(0xbf80_0000)));
-    let vel = rdq(c, state + WS_VEL);
+    let vel = read_wipeout_motion(c, state, |s| lanes(s.board_velocity));
     let v = fp(vdot(against, vel));
     let hard = lit(c, LIT_HARD).le(v);
     let bounce = hard || {
@@ -500,11 +499,14 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         // Come to rest: the owner feels the velocity, both velocities become zero.
         let inst = rd32(c, hit + HIT_INST);
         if inst != 0 {
-            let vel = rdq(c, state + WS_VEL);
+            let vel = read_wipeout_motion(c, state, |s| lanes(s.board_velocity));
             tell_owner(c, hit, inst, vel, LIT_REST_FORCE, buf + TB_FORCE_A)?;
         }
-        copyq(c, T4VECT_ZERO, state + WS_VEL);
-        copyq(c, T4VECT_ZERO, state + WS_ANG_VEL);
+        let zero = rdq(c, T4VECT_ZERO);
+        with_wipeout_motion(c, state, |s| {
+            s.board_velocity = floats(zero);
+            s.board_ang_velocity = floats(zero);
+        });
     }
     gcall(c, HULL_DTOR, [query, 2])?;
     Ok(())
@@ -544,8 +546,9 @@ fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
     let along = v + k;
     let normal = rdq(c, hit + HIT_INORM);
     let impulse = vscale(normal, vu(along));
-    let vel = rdq(c, state + WS_VEL);
-    wrq(c, state + WS_VEL, vadd(vel, impulse));
+    with_wipeout_motion(c, state, |s| {
+        s.board_velocity = floats(vadd(lanes(s.board_velocity), impulse));
+    });
     let inst = rd32(c, hit + HIT_INST);
     if inst != 0 {
         tell_owner(c, hit, inst, impulse, LIT_BOUNCE_FORCE, buf + TB_FORCE_B)?;
@@ -553,10 +556,11 @@ fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
 
     // The spin is damped, and re-randomised when it is slower than the limit.
     let damp = lit(c, LIT_SPIN_DAMP);
-    let spin = rdq(c, state + WS_ANG_VEL);
-    wrq(c, state + WS_ANG_VEL, vscale(spin, vu(damp)));
+    with_wipeout_motion(c, state, |s| {
+        s.board_ang_velocity = floats(vscale(lanes(s.board_ang_velocity), vu(damp)));
+    });
     let limit = lit(c, LIT_SPIN_LIMIT);
-    let spin = rdq(c, state + WS_ANG_VEL);
+    let spin = read_wipeout_motion(c, state, |s| lanes(s.board_ang_velocity));
     let len = fp(VuF32::sqrt(vdot(spin, spin)));
     if !len.lt(limit) {
         return Ok(());
@@ -587,8 +591,9 @@ fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
     let radians = deg * lit(c, LIT_DEG_TO_RAD);
     let dir = [vu(x), vu(y), vu(sin_pitch), VuF32::ZERO];
     let add = vscale(dir, vu(radians));
-    let spin = rdq(c, state + WS_ANG_VEL);
-    wrq(c, state + WS_ANG_VEL, vadd(spin, add));
+    with_wipeout_motion(c, state, |s| {
+        s.board_ang_velocity = floats(vadd(lanes(s.board_ang_velocity), add));
+    });
     Ok(())
 }
 
@@ -616,6 +621,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+
+    /// The wipeout part's words the fixtures write raw.
+    const WS_LAUNCHED: u32 = 0x0;
+    const WS_VEL: u32 = 0x10;
+    const WS_ANG_VEL: u32 = 0x20;
+    const WS_SPIN: u32 = 0x30;
 
     const R_ROOT_POS: u32 = 0x130;
     const SEEDS: u32 = 200;

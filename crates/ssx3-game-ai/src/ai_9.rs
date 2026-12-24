@@ -40,6 +40,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    SpinControl, read_spin_control, read_wipeout_control, with_wipeout_control,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -122,39 +125,37 @@ const L_FACTOR_RANGE: i32 = -0x7368;
 const L_FACTOR_DIAGONAL: i32 = -0x7364;
 const L_FACTOR_RANGE_INV: i32 = -0x7360;
 
-/// A progress report of the spin sub-state: the sub-state's start and current angles and rate
-/// (offsets), and the `.lit4` entries the report uses (the full turn, the rate slowdown of a
-/// boosted rider, the attribute scale).
+/// A progress report of the spin sub-state: its start angle, current angle and rate (read from
+/// the spin control), and the `.lit4` entries the report uses (the full turn, the rate slowdown
+/// of a boosted rider, the attribute scale).
 struct Progress {
-    start: u32,
-    angle: u32,
-    rate: u32,
+    start: fn(&SpinControl) -> f32,
+    angle: fn(&SpinControl) -> f32,
+    rate: fn(&SpinControl) -> f32,
     full_turn: i32,
     boosted: i32,
     attrib_scale: i32,
 }
 
 const FLIP_PROGRESS: Progress = Progress {
-    start: 0x14,
-    angle: 0x1c,
-    rate: 0x38,
+    start: |s| s.des_spin,
+    angle: |s| s.cur_spin,
+    rate: |s| s.max_spin_ang_vel,
     full_turn: -0x7330,
     boosted: -0x732c,
     attrib_scale: -0x7328,
 };
 const SPIN_PROGRESS: Progress = Progress {
-    start: 0x10,
-    angle: 0x18,
-    rate: 0x3c,
+    start: |s| s.des_flip,
+    angle: |s| s.cur_flip,
+    rate: |s| s.max_flip_ang_vel,
     full_turn: -0x7324,
     boosted: -0x7320,
     attrib_scale: -0x731c,
 };
 
-/// The wipeout sub-state: the phase (`+0`, 3 = recovering), the slide amount (`+0x70`) and the
-/// rider (`+0x80`); the pad's slide button.
-const WIPE_PHASE: u32 = 0x0;
-const WIPE_SLIDE: u32 = 0x70;
+/// The wipeout control's rider (`+0x80`, not a named field; the phase and the slide amount are
+/// `rider_state` and `recover_percent`); the pad's slide button.
 const WIPE_RIDER: u32 = 0x80;
 const SLIDE_BUTTON: u32 = 0x2000;
 /// The `.lit4` pool of the wipeout input: the slide decay per tick, zero, the slide rates
@@ -381,15 +382,18 @@ fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 /// of the character's spin attribute. Returned as `(done, full)`.
 fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
     let turn = lit(c, p.full_turn);
-    let start = rdf(c, sub + p.start);
-    let angle = rdf(c, sub + p.angle);
+    let (start, angle, rate) = read_spin_control(c, sub, |s| {
+        (
+            FpuF32::from_f32((p.start)(s)),
+            FpuF32::from_f32((p.angle)(s)),
+            FpuF32::from_f32((p.rate)(s)),
+        )
+    });
     let mut turned = (angle - start).abs();
     if turn.lt(turned) {
         turned = turned - turn;
     }
-    let rate = rdf(c, sub + p.rate);
     let mut done = turned.div(rate);
-    let rate = rdf(c, sub + p.rate);
     let mut full = turn.div(rate);
     let rider = rd32(c, sub + SPIN_RIDER);
     let boost = read_rider(c, rider, |r| FpuF32::from_f32(r.power_up_trick_timer));
@@ -414,16 +418,27 @@ fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
 /// and `*full` at its original points and reads them back, so two output pointers that alias
 /// behave as before. Same arithmetic as [`progress`].
 fn progress_to_guest(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
+    // The two output words are the caller's: raw writes through them are lent.
+    c.lend_at(&[done, full], |c| {
+        progress_to_guest_lent(c, sub, done, full, p)
+    })
+}
+
+fn progress_to_guest_lent(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
     let turn = lit(c, p.full_turn);
-    let start = rdf(c, sub + p.start);
-    let angle = rdf(c, sub + p.angle);
+    let (start, angle) = read_spin_control(c, sub, |s| {
+        (
+            FpuF32::from_f32((p.start)(s)),
+            FpuF32::from_f32((p.angle)(s)),
+        )
+    });
     let mut turned = (angle - start).abs();
     if turn.lt(turned) {
         turned = turned - turn;
     }
-    let rate = rdf(c, sub + p.rate);
+    let rate = read_spin_control(c, sub, |s| FpuF32::from_f32((p.rate)(s)));
     wr32(c, done, turned.div(rate).0);
-    let rate = rdf(c, sub + p.rate);
+    let rate = read_spin_control(c, sub, |s| FpuF32::from_f32((p.rate)(s)));
     let per_turn = turn.div(rate);
     wr32(c, full, per_turn.0);
     let rider = rd32(c, sub + SPIN_RIDER);
@@ -490,9 +505,9 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
     if reset != 0 {
         return Ok(());
     }
-    if rd32(c, sub + WIPE_PHASE) != 3 {
+    if read_wipeout_control(c, sub, |w| w.rider_state) != 3 {
         // The slide amount eases toward 0 by one step.
-        let slide = rdf(c, sub + WIPE_SLIDE);
+        let slide = read_wipeout_control(c, sub, |w| FpuF32::from_f32(w.recover_percent));
         let step = lit(c, L_WIPE_DECAY);
         let decayed = if step.lt(slide) {
             slide - step
@@ -501,7 +516,7 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
         } else {
             ZERO
         };
-        wr32(c, sub + WIPE_SLIDE, decayed.0);
+        with_wipeout_control(c, sub, |w| w.recover_percent = decayed.to_f32());
         if rd32(c, pad) & SLIDE_BUTTON != 0 {
             // The slide button pushes it up at the wipeout kind's rate.
             let rider = rd32(c, sub + WIPE_RIDER);
@@ -514,9 +529,9 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
                 lit(c, L_WIPE_RATE)
             };
             let tick = lit(c, L_WIPE_TICK);
-            let slide = rdf(c, sub + WIPE_SLIDE);
+            let slide = read_wipeout_control(c, sub, |w| FpuF32::from_f32(w.recover_percent));
             let pushed = slide + rate * tick;
-            wr32(c, sub + WIPE_SLIDE, pushed.0);
+            with_wipeout_control(c, sub, |w| w.recover_percent = pushed.to_f32());
             if FpuF32::ONE.le(pushed) {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
                 let rider = rd32(c, sub + WIPE_RIDER);
@@ -524,15 +539,16 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
             } else {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
                 let rider = rd32(c, sub + WIPE_RIDER);
-                c.f[12] = rd32(c, sub + WIPE_SLIDE);
+                c.f[12] = read_wipeout_control(c, sub, |w| w.recover_percent.to_bits());
                 gcall(c, AUDIO_IMPACT_SFX, [audio, rider])?;
             }
         }
     }
     // The current phase's update.
-    let phase = rd32(c, sub + WIPE_PHASE);
+    let phase = read_wipeout_control(c, sub, |w| w.rider_state as u32);
     if let Some(&update) = PHASE_UPDATES.get(phase as usize) {
-        gcall(c, update, [sub])?;
+        // The phase update reads and changes the control through the pointer.
+        c.lend_at(&[sub], |c| gcall(c, update, [sub]))?;
     }
     Ok(())
 }
@@ -666,6 +682,9 @@ mod tests {
     const SCRIPT: u32 = DATA + 0x10f40;
     /// Fixture data: the sub-state, the rider, the animation table and the pad.
     const SELF: u32 = DATA + 0x11000;
+    // The wipeout control's phase and slide amount, written raw by the fixture.
+    const WIPE_PHASE: u32 = 0x0;
+    const WIPE_SLIDE: u32 = 0x70;
     const RIDER: u32 = DATA + 0x12000;
     const TABLE: u32 = DATA + 0x14000;
     const PAD: u32 = DATA + 0x15000;

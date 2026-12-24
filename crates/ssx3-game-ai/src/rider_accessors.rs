@@ -11,6 +11,7 @@ use ssx3_ee_rt::{
     funcs::GuestFn,
 };
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -23,10 +24,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_0e30, update_focus_box, "Rider_UpdateFocusBox"),
     (0x0031_15c8, get_anim_table_entry, "AnimTable_GetEntry"),
 ];
-
-// The player or computer rider that owns it and runs its states.
-const OWNER_MAIN_STATE: u32 = 0xde0;
-const OWNER_SUB_STATE: u32 = 0xde4;
 
 /// The tier of a trick score, 0 to 5.
 fn score_tier(score: i64) -> u64 {
@@ -51,8 +48,8 @@ fn is_loaded(c: &mut Cpu) {
 }
 
 fn rider_main_state(c: &mut Cpu, rider: u32) -> u32 {
-    let owner = Addr(read_rider(c, rider, |r| r.rider_handler));
-    owner.off(OWNER_MAIN_STATE).read_u32(c)
+    let owner = read_rider(c, rider, |r| r.rider_handler);
+    read_rider_handler_state(c, owner + RIDER_HANDLER_STATE, |s| s.motion_state as u32)
 }
 
 fn get_main_state(c: &mut Cpu) {
@@ -62,8 +59,8 @@ fn get_main_state(c: &mut Cpu) {
 }
 
 fn rider_sub_state(c: &mut Cpu, rider: u32) -> u32 {
-    let owner = Addr(read_rider(c, rider, |r| r.rider_handler));
-    owner.off(OWNER_SUB_STATE).read_u32(c)
+    let owner = read_rider(c, rider, |r| r.rider_handler);
+    read_rider_handler_state(c, owner + RIDER_HANDLER_STATE, |s| s.control_state as u32)
 }
 
 fn get_sub_state(c: &mut Cpu) {
@@ -163,6 +160,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     const RIDER: u32 = DATA + 0x1_0000;
+    const OWNER_MAIN_STATE: u32 = 0xde0;
+    const OWNER_SUB_STATE: u32 = 0xde4;
 
     // The rider's fields the fixtures fill.
     const POSITION: u32 = 0x110;

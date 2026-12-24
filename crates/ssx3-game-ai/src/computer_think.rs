@@ -10,6 +10,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_computer_fields};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -30,9 +31,8 @@ const SHOULD_RESET_PATH: u32 = 0x0010_d1a0;
 /// `ComputerActorRider_ShouldAttackBack(ai)`.
 const SHOULD_ATTACK_BACK: u32 = 0x0010_da10;
 
-/// The computer rider.
+/// The computer rider (the virtual-base pointer in the ground motion part, not a named field).
 const AI_RIDER: u32 = 0x18;
-const AI_NO_LATE_TRICK: u32 = 0xe20;
 /// The current behaviour, a pointer to a member function: `this` delta, vtable index (negative
 /// when the function is not virtual), and the function or the offset of the vtable pointer.
 const AI_BEHAVIOUR_DELTA: u32 = 0xf44;
@@ -91,9 +91,13 @@ fn computer_actor_rider_get_steer_target(c: &mut Cpu, out: u32, ai: u32, gp: u32
 /// Copy whether the rider should be put back on its path into the control word at `control`, which
 /// is read after the call. Returns the bit.
 fn request_path_reset(c: &mut Cpu, ai: u64, control: u32) -> R<u64> {
-    let reset = (call(c, SHOULD_RESET_PATH, &[(A0, ai)])? & 1) << RESET_PATH_BIT;
-    let word = c.lw(control);
-    c.sw(control, word & !(1 << RESET_PATH_BIT) | reset);
+    let reset = c.peek_at(&[ai as u32], |c| call(c, SHOULD_RESET_PATH, &[(A0, ai)]))? & 1;
+    let reset = reset << RESET_PATH_BIT;
+    // The control word may be the computer's own `input` (`+0xf40`).
+    c.lend_at(&[control], |c| {
+        let word = c.lw(control);
+        c.sw(control, word & !(1 << RESET_PATH_BIT) | reset);
+    });
     Ok(reset)
 }
 
@@ -103,20 +107,24 @@ fn computer_actor_rider_think_cruise(c: &mut Cpu, ai: u64, control: u64) -> R<u6
     let (this, word) = (ai as u32, control as u32);
     in_frame(c, 0x50, |c| {
         request_path_reset(c, ai, word)?;
-        c.sw(this.wrapping_add(AI_NO_LATE_TRICK), 0);
+        // `to_rail` (0xe20): cleared each think.
+        with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.to_rail = 0);
         let attack = match computer_actor_rider_find_attack_side(c, this)? {
             Some(false) => ATTACK_LEFT,
             Some(true) => ATTACK_RIGHT,
-            None => match call(c, SHOULD_ATTACK_BACK, &[(A0, ai)])? {
+            None => match c.peek_at(&[this], |c| call(c, SHOULD_ATTACK_BACK, &[(A0, ai)]))? {
                 0 => 0,
                 _ => ATTACK_LEFT | ATTACK_RIGHT,
             },
         };
         if attack != 0 {
-            let bits = c.lw(word) | attack;
-            c.sw(word, bits);
+            c.lend_at(&[word], |c| {
+                let bits = c.lw(word) | attack;
+                c.sw(word, bits);
+            });
         }
-        call_behaviour(c, this, control)
+        // The behaviour runs on the rider and reads the control word.
+        c.lend_at(&[this, word], |c| call_behaviour(c, this, control))
     })
 }
 
@@ -169,6 +177,8 @@ fn think_wipeout(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    // The computer's `to_rail` word the fixtures write raw.
+    const AI_NO_LATE_TRICK: u32 = 0xe20;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, fill, put_vec, put_words};
     use crate::motion_steps::vu0_controls;

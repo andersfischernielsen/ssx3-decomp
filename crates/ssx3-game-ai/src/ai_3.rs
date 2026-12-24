@@ -40,6 +40,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_board_press_control, read_railslide_control, read_wipeout_control,
+    with_board_press_control, with_railslide_control, with_reset_control,
+};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -107,21 +111,18 @@ const FLIP_SCALE: u32 = 0x004f_f160;
 /// The vtable word the transition effects get (`0x490000 - 0x7f40`).
 const TRANSITION_EFFECT_VTABLE: u32 = 0x0048_80c0;
 
-/// The wipeout sub-state: the mode (`+0`), its rider (`+0x80`).
-const WIPEOUT_MODE: u32 = 0x0;
+/// The wipeout sub-state: its rider (`+0x80`; the mode at `+0` is `WipeoutControl::rider_state`).
 const WIPEOUT_RIDER: u32 = 0x80;
-/// The reset sub-state: the phase (`+4`), its rider (`+8`).
+/// The reset sub-state: the phase (`+4`, `ResetControl::fade_percent`; its address goes to the
+/// transition manager), its rider (`+8`).
 const RESET_PHASE: u32 = 0x4;
 const RESET_RIDER: u32 = 0x8;
-/// The board press sub-state: the phase (`+0`), four words cleared by `Enter` (`+4`, `+8`,
-/// `+0xc`, `+0x10`), the slew value (`+0xc`) and its rider (`+0x14`).
-const PRESS_PHASE: u32 = 0x0;
-const PRESS_SLEW: u32 = 0xc;
+/// The board press sub-state: its rider (`+0x14`); the other words are `BoardPressControl`.
 const PRESS_RIDER: u32 = 0x14;
 /// The cruise sub-state: its rider (`+0`).
 const CRUISE_RIDER: u32 = 0x0;
-/// The railslide sub-state: the current rail (`+4`), its rider (`+8`).
-const RAIL_CURRENT: u32 = 0x4;
+/// The railslide sub-state: its rider (`+8`; the current rail at `+4` is
+/// `RailslideControl::prev_grind_held`).
 const RAIL_RIDER: u32 = 0x8;
 /// The handplant sub-state: its rider (`+0x14`).
 const HANDPLANT_RIDER: u32 = 0x14;
@@ -264,7 +265,7 @@ fn load_state(c: &mut Cpu, this: u32, iface: u32, size: u32) -> R<u32> {
 /// it when it changed, then update the animation speed.
 pub fn rider_wipeout_sub_select_tumble_anim(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let mode_one = rd32(c, this + WIPEOUT_MODE) == 1;
+    let mode_one = read_wipeout_control(c, this, |x| x.rider_state) == 1;
     let cur = current_anim(c, rider)?;
     let idx = cur.wrapping_sub(0x148);
     let mut anim = cur;
@@ -335,7 +336,7 @@ pub fn rider_prewind_sub_exit(_c: &mut Cpu) {}
 /// and start a new fade (two white effect records of 0x14 bytes, `f12`/`f14` = 0.5, `f13` = 0)
 /// that keeps the phase word (`self + 4`) as its flag.
 pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    wr32(c, this + RESET_PHASE, 0);
+    with_reset_control(c, this, |x| x.fade_percent = 0.0);
     let rider = rd32(c, this + RESET_RIDER);
     let model = model_of(c, rider);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
@@ -369,7 +370,9 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     c.f[14] = HALF.0;
     c.g[T0][0] = 0;
     c.g[T1][0] = sx(this + RESET_PHASE);
-    gcall(c, TRANSITION_START, [manager, 1, from, to])?;
+    c.lend_at(&[this + RESET_PHASE], |c| {
+        gcall(c, TRANSITION_START, [manager, 1, from, to])
+    })?;
     Ok(())
 }
 
@@ -402,12 +405,14 @@ pub fn rider_natural_air_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R
 /// rider's `+0x360` word.
 pub fn rider_board_press_sub_enter(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + PRESS_RIDER);
-    wr32(c, this + PRESS_PHASE, 0);
+    with_board_press_control(c, this, |x| x.state = 0);
     with_rider(c, rider, |x| x.jump_held_sec = 0.0);
-    wr32(c, this + 0x10, 0);
-    wr32(c, this + 0x4, 0);
-    wr32(c, this + 0x8, 0);
-    wr32(c, this + 0xc, 0);
+    with_board_press_control(c, this, |x| {
+        x.is_ollie_held = 0;
+        x.balance_sec = 0.0;
+        x.off_balance_sec = 0.0;
+        x.press_timer = 0.0;
+    });
 }
 
 /// `void RiderBoardPressSub_FlipStance(self)` (0x12fec8): flip the rider's press side, copy the
@@ -463,7 +468,7 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void RiderBoardPressSub_UpdatePhase2(self)` (0x1304d0): set the phase to 1.
 pub fn rider_board_press_sub_update_phase2(c: &mut Cpu, this: u32) {
-    wr32(c, this + PRESS_PHASE, 1);
+    with_board_press_control(c, this, |x| x.state = 1);
 }
 
 /// `bool RiderBoardPressSub_CheckRelease(self, state)` (0x131200): the stick is a pair of signed
@@ -482,16 +487,17 @@ pub fn rider_board_press_sub_check_release(c: &mut Cpu, this: u32, state: u32) -
     let f_lo = FpuF32::from_i32(lo) * scale;
     let f_hi = FpuF32::from_i32(hi) * scale;
     if !f_lo.eq_s(FpuF32::ZERO) || !f_hi.abs().lt(HALF) {
-        wr32(c, this + PRESS_SLEW, 0);
+        with_board_press_control(c, this, |x| x.press_timer = 0.0);
     } else {
         let rider = rd32(c, this + PRESS_RIDER);
         let step = lit(c, LIT_RELEASE_STEP);
         let speed = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
         let delta = speed * step;
-        let slew = rdf(c, this + PRESS_SLEW);
-        wrf(c, this + PRESS_SLEW, slew + delta);
+        with_board_press_control(c, this, |x| {
+            x.press_timer = (FpuF32::from_f32(x.press_timer) + delta).to_f32();
+        });
     }
-    let slew = rdf(c, this + PRESS_SLEW);
+    let slew = FpuF32::from_f32(read_board_press_control(c, this, |x| x.press_timer));
     let rider = rd32(c, this + PRESS_RIDER);
     let finish = if HALF.lt(slew) {
         true
@@ -612,13 +618,13 @@ pub fn rider_railslide_sub_set_rail(c: &mut Cpu, this: u32, rail: u32) -> R<u32>
             gcall(c, RIDER_SET_SUB_STATE, [rider, 0xc])?;
             return Ok(1);
         }
-        if rail != rd32(c, this + RAIL_CURRENT) {
+        if rail as i32 != read_railslide_control(c, this, |x| x.prev_grind_held) {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
             let rider = rd32(c, this + RAIL_RIDER);
             gcall(c, AUDIO_PLAY_RAIL_CHANGE_SOUND, [audio, rider])?;
         }
     }
-    wr32(c, this + RAIL_CURRENT, rail);
+    with_railslide_control(c, this, |x| x.prev_grind_held = rail as i32);
     Ok(0)
 }
 
@@ -964,6 +970,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 150;
+    /// Sub-state words the fixtures write raw: the wipeout mode, the press slew, the current rail.
+    const WIPEOUT_MODE: u32 = 0x0;
+    const PRESS_SLEW: u32 = 0xc;
+    const RAIL_CURRENT: u32 = 0x4;
     /// Rider offsets the fixtures write raw: the animation model, the state record, the metrics,
     /// the player record and id, the rail speed and flags, and the board press words.
     const RIDER_MODEL: u32 = 0x784;

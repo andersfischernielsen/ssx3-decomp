@@ -2,8 +2,9 @@
 //! `list-n7-ai-ai-8`): the AI manager's race time limit (`AI_UpdateRaceTimeLimit`, 0x12bb20) and
 //! the spin sub-state's grab-trick state machine (`RiderSpinSub_UpdateTrick`, 0x1352a8).
 //!
-//! The manager, the sub-state and the animation sequences stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below; the rider is the typed
+//! The manager and the animation sequences stay in guest RAM where the register-level code
+//! still reads them, through the named offsets below; the sub-state is the handler's typed
+//! `SpinControl`; the rider is the typed
 //! `Rider` (`read_rider`, `with_rider`). Everything the old
 //! bodies call (the BE library, the animation controller, the BAGT trick interface, the rider
 //! metrix, the replay, the game comm) is still register-level: `gcall` by address, so the call
@@ -38,6 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -119,10 +121,9 @@ const TIME_LIMIT: u32 = 0xd3a4;
 const MAX_COUNTDOWN: i32 = 0x1c20;
 const SYNC_PERIOD: i32 = 60;
 
-/// The spin sub-state: the trick state (`+4`), the requested trick (`+8`, -1: none) and the
-/// rider (`+0x58`).
-const SPIN_STATE: u32 = 0x4;
-const SPIN_TRICK: u32 = 0x8;
+/// The spin sub-state's rider (`+0x58`, the virtual base pointer: unnamed, raw). Its trick state
+/// (`+4`, `grab_state`) and requested trick (`+8`, `current_grab`, -1: none) are `SpinControl`
+/// fields.
 const SPIN_RIDER: u32 = 0x58;
 /// An animation sequence: its playback speed (`+0x90`) and its flag word (`+0xb0`).
 const SEQ_SPEED: u32 = 0x90;
@@ -355,11 +356,11 @@ impl Trk {
     }
 
     fn cur(&self, c: &mut Cpu) -> u32 {
-        rd32(c, self.this + SPIN_TRICK)
+        read_spin_control(c, self.this, |s| s.current_grab) as u32
     }
 
     fn set_state(&self, c: &mut Cpu, v: u32) {
-        wr32(c, self.this + SPIN_STATE, v);
+        with_spin_control(c, self.this, |s| s.grab_state = v as i32);
     }
 
     /// The animation sequence of `layer` of the rider's controller.
@@ -482,7 +483,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
     let library = u.call(c, BE_GET_INSTANCE, &[])? as u32;
     u.iface = u.call(c, BE_GET_INTERFACE, &[library, 6])? as u32;
     let rider0 = u.rider(c);
-    let mut state = rd32(c, this + SPIN_STATE);
+    let mut state = read_spin_control(c, this, |s| s.grab_state) as u32;
     let level = read_rider(c, rider0, |r| r.uber_level);
     u.hi = (level >= 5) as u32;
 
@@ -496,7 +497,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
                     u.set_state(c, 1);
                 }
             } else {
-                wr32(c, this + SPIN_TRICK, trick as u32);
+                with_spin_control(c, this, |s| s.current_grab = trick);
                 let entry = u.entry(c, rider0)?;
                 let s0 = u.rider(c);
                 let anim = u.field(c, TRICK_FIELD0, s0)?;
@@ -510,9 +511,9 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             wr32(c, seq + SEQ_SPEED, MINUS_ONE);
             let r = u.rider(c);
             u.play(c, r, 0x11f, 0)?;
-            wr32(c, this + SPIN_TRICK, trick as u32);
+            with_spin_control(c, this, |s| s.current_grab = trick);
         }
-        state = rd32(c, this + SPIN_STATE);
+        state = read_spin_control(c, this, |s| s.grab_state) as u32;
     }
 
     // State 1: the hold point scores the trick and starts the "held" animation.
@@ -535,7 +536,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             }
             u.set_state(c, 2);
         }
-        state = rd32(c, this + SPIN_STATE);
+        state = read_spin_control(c, this, |s| s.grab_state) as u32;
     }
 
     // State 2: a different trick completes this one; holding plays the hold pose.
@@ -581,7 +582,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             u.set_skill(c, r, 2)?;
             u.set_state(c, 5);
         }
-        state = rd32(c, this + SPIN_STATE);
+        state = read_spin_control(c, this, |s| s.grab_state) as u32;
     }
 
     // State 3: scored again at the hold point, else completed once the layer reached a hold,
@@ -656,7 +657,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
                 u.set_state(c, 5);
             }
         }
-        state = rd32(c, this + SPIN_STATE);
+        state = read_spin_control(c, this, |s| s.grab_state) as u32;
     }
 
     // State 4: released or changed: completed, layer 1 faded.
@@ -685,7 +686,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
     // State 5: when layer 2 ends, a held new trick on a kind-0x14 layer chains, else reset.
     let r = u.rider(c);
     let entry = u.entry(c, r)?;
-    if rd32(c, this + SPIN_STATE) == 5 {
+    if read_spin_control(c, this, |s| s.grab_state) as u32 == 5 {
         let mut ended = entry == 2;
         if !ended {
             let r = u.rider(c);
@@ -699,7 +700,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             }
             if chained {
                 let r = u.rider(c);
-                wr32(c, this + SPIN_TRICK, trick as u32);
+                with_spin_control(c, this, |s| s.current_grab = trick);
                 let fade = rd32(c, gp.wrapping_sub(LIT_FADE_CHAIN));
                 u.fade(c, r, 1, fade)?;
                 let s0 = u.rider(c);
@@ -710,7 +711,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
                 u.set_state(c, 3);
             } else {
                 u.set_state(c, 0);
-                wr32(c, this + SPIN_TRICK, u32::MAX);
+                with_spin_control(c, this, |s| s.current_grab = -1);
             }
         }
     }
@@ -764,6 +765,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const SPIN_STATE: u32 = 0x4;
+    const SPIN_TRICK: u32 = 0x8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;

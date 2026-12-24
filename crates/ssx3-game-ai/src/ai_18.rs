@@ -39,6 +39,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_board_press_control, read_handplant_control, read_uber_grind_control,
+    with_board_press_control, with_handplant_control, with_uber_grind_control,
+};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -144,22 +148,13 @@ const LIT_UBER_ANGLE_2: i32 = -0x72e4;
 const LIT_UBER_ANGLE_X: i32 = -0x72e0;
 const LIT_UBER_BLEND: i32 = -0x72dc;
 
-/// The board press sub-state: the settle flag (`+0xc`), the id (`+0x10`; nonzero for the
-/// second rider) and the rider (`+0x14`).
-const BP_FLAG: u32 = 0xc;
-const BP_ID: u32 = 0x10;
+/// The board press sub-state (`BoardPressControl`): the rider pointer (`+0x14`) is the part's
+/// virtual-base pointer, no named field. The settle flag (`+0xc`) is `press_timer` and the id
+/// (`+0x10`; nonzero for the second rider) is `is_ollie_held`.
 const BP_RIDER: u32 = 0x14;
-/// The handplant sub-state: the entry time (`+0`), the balance (`+4`), the type (`+0x10`) and
-/// the rider (`+0x14`); `Init` also stores the missed and rail flags (`+8`, `+0xc`).
-const HP_ENTER_SEC: u32 = 0x0;
-const HP_BALANCE: u32 = 0x4;
-const HP_MISSED: u32 = 0x8;
-const HP_RAIL: u32 = 0xc;
-const HP_TYPE: u32 = 0x10;
+/// The handplant sub-state (`HandplantControl`): the rider pointer (`+0x14`) stays raw.
 const HP_RIDER: u32 = 0x14;
-/// The uber grind sub-state: the timer (`+0`), the table index (`+4`) and the rider (`+8`).
-const UG_TIMER: u32 = 0x0;
-const UG_INDEX: u32 = 0x4;
+/// The uber grind sub-state (`UberGrindControl`): the rider pointer (`+8`) stays raw.
 const UG_RIDER: u32 = 0x8;
 
 /// The hit record's spline (`+0x58`) and the spline's flags (`+0x1c`, bit 0: rail).
@@ -330,7 +325,7 @@ fn atan2(c: &mut Cpu, y: FpuF32, x: FpuF32) -> R<FpuF32> {
 /// strictly between the settle limits, or end it (answer 0; with the settle flag raised when
 /// the stick is also under the minimum).
 fn settle_press(c: &mut Cpu, this: u32, stick: FpuF32) -> R<u32> {
-    gcall(c, BOARD_PRESS_SETTLE_SLEW, [this])?;
+    c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_SETTLE_SLEW, [this]))?;
     let rider = rd32(c, this + BP_RIDER);
     let lean = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
     let low = lit(c, LIT_SETTLE_LOW);
@@ -342,9 +337,9 @@ fn settle_press(c: &mut Cpu, this: u32, stick: FpuF32) -> R<u32> {
     }
     let min = lit(c, LIT_SETTLE_MIN);
     if stick.lt(min) {
-        wr32(c, this + BP_FLAG, ONE.0);
+        with_board_press_control(c, this, |p| p.press_timer = ONE.to_f32());
     }
-    gcall(c, BOARD_PRESS_FINISH_PRESS, [this])?;
+    c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
     Ok(0)
 }
 
@@ -376,7 +371,7 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
         let (velocity, direction) =
             read_rider(c, rider, |x| (lanes(x.velocity), lanes(x.ground_forward)));
         let dot = fp(vdot(velocity, direction));
-        settle = dot.lt(zero) || rd32(c, this + BP_ID) != 0;
+        settle = dot.lt(zero) || read_board_press_control(c, this, |p| p.is_ollie_held) != 0;
     }
     if settle {
         return settle_press(c, this, stick);
@@ -454,12 +449,12 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
     let lean = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
     let low = lit(c, LIT_PRESS_LOW);
     if !low.le(lean) {
-        gcall(c, BOARD_PRESS_FINISH_PRESS, [this])?;
+        c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
         return Ok(0);
     }
     let high = lit(c, LIT_PRESS_HIGH);
     if !lean.le(high) {
-        gcall(c, BOARD_PRESS_FINISH_PRESS, [this])?;
+        c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
         return Ok(0);
     }
     let press_speed = lit(c, LIT_PRESS_SPEED);
@@ -481,7 +476,7 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
         return Ok(1);
     }
     if !special {
-        gcall(c, BOARD_PRESS_FLIP_STANCE, [this])?;
+        c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FLIP_STANCE, [this]))?;
     }
     let rider = rd32(c, this + BP_RIDER);
     c.f[12] = MINUS_ONE_BITS;
@@ -512,7 +507,7 @@ fn press_spin(c: &mut Cpu, this: u32, rider: u32, anim_id: u32, mode: u32) -> R<
 
 /// The press ends as a stance flip: flip the stance, then play animation `anim_id`.
 fn press_flip(c: &mut Cpu, this: u32, anim_id: u32) -> R<()> {
-    gcall(c, BOARD_PRESS_FLIP_STANCE, [this])?;
+    c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FLIP_STANCE, [this]))?;
     let rider = rd32(c, this + BP_RIDER);
     c.f[12] = MINUS_ONE_BITS;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
@@ -587,12 +582,12 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 
     // The entry animation's length over the entry time sets its frame rate.
     let rider = rd32(c, this + HP_RIDER);
-    let ty = rd32(c, this + HP_TYPE);
+    let ty = read_handplant_control(c, this, |h| h.handplant_type) as u32;
     let mode = read_rider(c, rider, |x| x.handplant_mode as u32);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
     let id = rd32(c, handplant_row(mode, ty));
     gcall(c, ANIM_GET_ANIM_LENGTH, [anim_ctrl, id])?;
-    let enter_sec = rdf(c, this + HP_ENTER_SEC);
+    let enter_sec = ff(read_handplant_control(c, this, |h| h.enter_sec));
     let rider = rd32(c, this + HP_RIDER);
     let frame_rate = FpuF32(c.f[0]).div(enter_sec);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
@@ -600,16 +595,16 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 
     // The handplant animation for this mode and type.
     let rider = rd32(c, this + HP_RIDER);
-    let ty = rd32(c, this + HP_TYPE);
+    let ty = read_handplant_control(c, this, |h| h.handplant_type) as u32;
     let mode = read_rider(c, rider, |x| x.handplant_mode as u32);
-    gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
+    c.peek_at(&[this], |c| gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty]))?;
 
     // Back to the rest: frame rate 1.0, balance 0, both layers blended out.
     let rider = rd32(c, this + HP_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
     wr32(c, anim_ctrl + ANIM_FRAME_RATE, ONE.0);
-    wr32(c, this + HP_BALANCE, 0);
+    with_handplant_control(c, this, |h| h.cur_balance = 0.0);
     let rider = rd32(c, this + HP_RIDER);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 1])?;
@@ -627,16 +622,19 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// nonzero: 1), flag a missed handplant when the rider's velocity length (VU0 `vsqrt`) is over
 /// the 2222.2 limit, and flag a rail when the hit's spline has its rail bit (1) set.
 pub fn rider_handplant_control_init(c: &mut Cpu, this: u32, hit: u32, flag: u32, enter: u32) {
-    wr32(c, this + HP_ENTER_SEC, enter);
-    wr32(c, this + HP_TYPE, (flag != 0) as u32);
+    with_handplant_control(c, this, |h| {
+        h.enter_sec = f32::from_bits(enter);
+        h.handplant_type = (flag != 0) as i32;
+    });
     let rider = rd32(c, this + HP_RIDER);
     let limit = lit(c, LIT_HANDPLANT_MISSED);
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let length = fp(VuF32::sqrt(vdot(velocity, velocity)));
-    wr32(c, this + HP_MISSED, limit.lt(length) as u32);
+    let missed = limit.lt(length) as i32;
+    with_handplant_control(c, this, |h| h.is_missed_handplant = missed);
     let spline = rd32(c, hit + HIT_SPLINE);
     let rail = spline != 0 && (rd32(c, spline + SPLINE_FLAGS) & 1) != 0;
-    wr32(c, this + HP_RAIL, rail as u32);
+    with_handplant_control(c, this, |h| h.is_rail_spline = rail as i32);
 }
 
 // --- RiderHandplantSub_PlayAnim. ---------------------------------------------------------------
@@ -712,7 +710,7 @@ fn uber_play(c: &mut Cpu, this: u32, entry: u32, off: u32) -> R<()> {
 /// hook runs and both animation layers blend out at 0.33.
 pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0xa0, |c, buf| {
-        let index = rd32(c, this + UG_INDEX);
+        let index = read_uber_grind_control(c, this, |u| u.current_grind) as u32;
         let rider = rd32(c, this + UG_RIDER);
         let entry = UBER_TABLE.wrapping_add(index.wrapping_mul(UBER_STRIDE));
         match read_rider(c, rider, |x| x.railslide_mode as u32) {
@@ -762,7 +760,7 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
         let rider = rd32(c, this + UG_RIDER);
         with_rider(c, rider, |x| x.railslide_mode = 3);
-        wr32(c, this + UG_TIMER, 0);
+        with_uber_grind_control(c, this, |u| u.grind_state = 0);
         let rider = rd32(c, this + UG_RIDER);
         gcall(c, RIDER_STANCE_HOOK, [rider])?;
         let rider = rd32(c, this + UG_RIDER);
@@ -887,6 +885,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// Raw offsets of the sub-state fields the fixtures write.
+    const BP_ID: u32 = 0x10;
+    const HP_ENTER_SEC: u32 = 0x0;
+    const HP_TYPE: u32 = 0x10;
+    const UG_INDEX: u32 = 0x4;
 
     /// Raw offsets of the rider fields the fixtures write.
     const R_ORIENTATION: u32 = 0x120;

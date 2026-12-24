@@ -47,6 +47,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use ssx3_game_base::tick;
@@ -167,12 +168,7 @@ const LIT_WOBBLE_FLOOR: u32 = 0x6fb8;
 const LIT_WOBBLE_RATE: u32 = 0x6fb4;
 const LIT_TWO_PI: u32 = 0x6fb0;
 
-/// The ground state: the phase of the wobble, the two ground speeds, the "ground lost" flag, the
-/// rider.
-const GS_PHASE: u32 = 0x0;
-const GS_SPEED_A: u32 = 0x4;
-const GS_SPEED_B: u32 = 0x8;
-const GS_LOST: u32 = 0xc;
+/// The ground state's rider pointer (the virtual base; its named fields are `GroundMotion`).
 const GS_RIDER: u32 = 0x18;
 
 /// The rider's side-force word (`+0x3f8`), which the reference does not name.
@@ -469,12 +465,14 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let hundred = fc(100.0);
     let slew = dt * hundred;
     let target = k * FpuF32::from_f32(row.powder_depth1_g);
-    let cur = rdf(c, gs + GS_SPEED_A);
-    wrf(c, gs + GS_SPEED_A, approach(cur, target, slew));
+    let cur = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth1_g));
+    let next = approach(cur, target, slew).to_f32();
+    with_ground_motion(c, gs, |m| m.powder_depth1_g = next);
     let slew = dt * hundred;
     let target = k * FpuF32::from_f32(row.powder_depth3_g);
-    let cur = rdf(c, gs + GS_SPEED_B);
-    wrf(c, gs + GS_SPEED_B, approach(cur, target, slew));
+    let cur = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth3_g));
+    let next = approach(cur, target, slew).to_f32();
+    with_ground_motion(c, gs, |m| m.powder_depth3_g = next);
 
     // --- The velocity relative to the ground in the ground axes, the four forces. ---
     c.f[14] = dt.0;
@@ -492,19 +490,19 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     c.f[13] = v_up.0;
     let lean = -lean_channel;
 
-    gcall(c, NORMAL_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, NORMAL_FORCE, [gs, surf]))?;
     let mut n = FpuF32(c.f[0]);
-    gcall(c, LATERAL_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, LATERAL_FORCE, [gs, surf]))?;
     let lateral = FpuF32(c.f[0]);
     let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
     c.f[13] = n.div(gravity).0;
-    gcall(c, SIDE_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, SIDE_FORCE, [gs, surf]))?;
     let side = FpuF32(c.f[0]);
     c.f[12] = v_fwd.0;
     c.f[13] = v_side.0;
     c.f[14] = lean.0;
-    gcall(c, DRAG_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, DRAG_FORCE, [gs, surf]))?;
     let drag = FpuF32(c.f[0]);
     let rider = rd32(c, gs + GS_RIDER);
     if FpuF32::from_f32(read_rider(c, rider, |x| x.ground_normal[2])).lt(zero) && n.lt(zero) {
@@ -574,7 +572,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
 
     // --- Penetration: out of the ground along the normal, the downward speed removed. ---
     let rider = rd32(c, gs + GS_RIDER);
-    let speed_b = rdf(c, gs + GS_SPEED_B);
+    let speed_b = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth3_g));
     let gap = FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset));
     let floor = lit(c, LIT_PENETRATION_FLOOR);
     let penetration = (speed_b + gap).max(floor);
@@ -920,7 +918,9 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     }
 
     // --- The ground probe and the contact object's force method. ---
-    let found = gcall(c, PROBE_GROUND, [gs, hit, sp + SP_DISTANCE])? != 0;
+    let found = c.lend_at(&[gs], |c| {
+        gcall(c, PROBE_GROUND, [gs, hit, sp + SP_DISTANCE])
+    })? != 0;
     let mut lost = false;
     if !found {
         let rider = rd32(c, gs + GS_RIDER);
@@ -970,7 +970,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let rider = rd32(c, gs + GS_RIDER);
     if !found || max_gap.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset))) {
         if read_rider(c, rider, |x| x.allow_natural_air as u32) != 0 || lost {
-            wr32(c, gs + GS_LOST, 1);
+            with_ground_motion(c, gs, |m| m.force_natural_air = 1);
         }
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
         return Ok(());
@@ -1045,13 +1045,13 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let wobble = (lean.abs() + share) + lit(c, LIT_WOBBLE_FLOOR);
     let capped = if one.lt(scaled) { one } else { scaled };
     let amplitude = capped * wobble;
-    let phase = rdf(c, gs + GS_PHASE);
+    let phase = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.chatter_time));
     let mut phase = phase + amplitude * lit(c, LIT_WOBBLE_RATE);
     let turn = lit(c, LIT_TWO_PI);
     if turn.le(phase) {
         phase = phase - turn;
     }
-    wrf(c, gs + GS_PHASE, phase);
+    with_ground_motion(c, gs, |m| m.chatter_time = phase.to_f32());
     c.f[12] = phase.0;
     gcall(c, MATH_COS, [])?;
     let cosine = FpuF32(c.f[0]);
@@ -1097,6 +1097,12 @@ mod tests {
     const S_GRAVITY: u32 = 0x00;
     const S_MAX_GAP: u32 = 0x10;
     use super::*;
+
+    // The ground part's words the fixtures write raw.
+    const GS_PHASE: u32 = 0x0;
+    const GS_SPEED_A: u32 = 0x4;
+    const GS_SPEED_B: u32 = 0x8;
+    const GS_LOST: u32 = 0xc;
 
     // The rider's field offsets the fixtures write (the old body reads the raw bytes).
     const R_POS: u32 = 0x110;

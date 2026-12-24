@@ -44,6 +44,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
+use ssx3_game_base::race::rider_handler::{read_railslide_motion, with_railslide_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -108,15 +109,7 @@ const LIT_POSITION_EPSILON: u32 = 0x7124;
 const LIT_SPEED_EPSILON: u32 = 0x7120;
 const LIT_DETACH_IMPULSE: u32 = 0x711c;
 
-/// The state: the rail normal copy (`+0`), the lean angle, the seconds attached, the balance
-/// (lean fraction), the roll, the detached flag, the contact material id, the rider.
-const ST_NORMAL: u32 = 0x0;
-const ST_LEAN: u32 = 0x10;
-const ST_ATTACHED: u32 = 0x14;
-const ST_BALANCE: u32 = 0x18;
-const ST_ROLL: u32 = 0x1c;
-const ST_DETACHED: u32 = 0x20;
-const ST_MATERIAL_ID: u32 = 0x24;
+/// The state is the railslide motion part; the rider pointer (`+0x50`) is no named field.
 const ST_RIDER: u32 = 0x50;
 
 /// The pose source's bone list (the model's bone table).
@@ -354,7 +347,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider = rider_of(c, this);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
     if sub == SUB_STATE_GRIND {
-        wr32(c, this + ST_ROLL, 0);
+        with_railslide_motion(c, this, |m| m.crooked_slide_angle = 0.0);
     }
 
     // Clamp the speed to the rider's maximum before searching.
@@ -371,7 +364,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider = rider_of(c, this);
     let timescale = rfl(c, rider, |r| r.time_scale);
     let step = lit(c, LIT_STEP);
-    wr32(c, this + ST_DETACHED, 1);
+    with_railslide_motion(c, this, |m| m.force_natural_air = 1);
     with_rider(c, rider, |r| r.riding_flex_rail = 0);
     let dt = timescale * step;
     c.f[12] = fc(300.0).0;
@@ -425,7 +418,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
     } else {
         0xffff_ffff
     };
-    wr32(c, this + ST_MATERIAL_ID, id);
+    with_railslide_motion(c, this, |m| m.spline_id = id);
     // The contact handler sees the hit.
     let object = rd32(c, sp + H_OBJECT);
     if object != 0 {
@@ -456,7 +449,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
         gain = speed * per;
     }
     // Attached for less than the snap time resets the probe blend.
-    let attached = rdf(c, this + ST_ATTACHED);
+    let attached = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.rail_time));
     let snap = lit(c, LIT_SNAP_TIME);
     search.speed_squared = gain * gain;
     if attached.lt(snap) {
@@ -483,9 +476,9 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
 
     // --- Alignment blend. ---
     let rider = rider_of(c, this);
-    let attached = rdf(c, this + ST_ATTACHED) + dt;
-    wr32(c, this + ST_DETACHED, 0);
-    wrf(c, this + ST_ATTACHED, attached);
+    let attached = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.rail_time)) + dt;
+    with_railslide_motion(c, this, |m| m.force_natural_air = 0);
+    with_railslide_motion(c, this, |m| m.rail_time = attached.to_f32());
     // The relative velocity, projected onto the rail direction (flipped when it points back).
     let (rider_velocity, base_velocity) =
         read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_velocity)));
@@ -497,7 +490,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         wrq(c, dir, flipped);
     }
     let normal = rdq(c, dir);
-    wrq(c, this + ST_NORMAL, normal);
+    with_railslide_motion(c, this, |m| m.rail_norm = floats(normal));
 
     // The rider is pulled towards the rail, at most `dt * 1000` along its up row.
     let limit = dt * fc(1000.0);
@@ -597,7 +590,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let steep = lit(c, LIT_STEEP).lt(normal_z);
 
     // --- Balance gain. ---
-    let attached = rdf(c, this + ST_ATTACHED);
+    let attached = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.rail_time));
     let early = lit(c, LIT_EARLY_TIME);
     let gain = if !attached.lt(early) && !steep {
         let rider = rider_of(c, this);
@@ -674,10 +667,10 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
             minus_one
         };
         let roll_limit = lit(c, LIT_SPECIAL_ROLL_LIMIT);
-        let old_roll = rdf(c, this + ST_ROLL);
+        let old_roll = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.crooked_slide_angle));
         let negative = -roll_limit;
         let lean_limit = lit(c, LIT_SPECIAL_LEAN_LIMIT);
-        wrf(c, this + ST_BALANCE, lean);
+        with_railslide_motion(c, this, |m| m.rail_off_center = lean.to_f32());
         (
             lean * lean_limit,
             if negative.le(old_roll) {
@@ -694,9 +687,9 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
             minus_one
         };
         let lean_limit = lit(c, LIT_LEAN_LIMIT);
-        let old_roll = rdf(c, this + ST_ROLL);
+        let old_roll = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.crooked_slide_angle));
         let negative = -lean_limit;
-        wrf(c, this + ST_BALANCE, lean);
+        with_railslide_motion(c, this, |m| m.rail_off_center = lean.to_f32());
         (
             lean * lean_limit,
             if negative.le(old_roll) {
@@ -711,7 +704,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let up_z = rfl(c, rider, |r| r.matrix[2][2]);
     let target = if up_z.lt(zero) { -target } else { target };
     let slew = dt * fc(300.0);
-    let current = rdf(c, this + ST_LEAN);
+    let current = FpuF32::from_f32(read_railslide_motion(c, this, |m| m.rail_lean_angle));
     let lean_angle = if (target + slew).lt(current) {
         current - slew
     } else if current.lt(target - slew) {
@@ -721,10 +714,12 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     };
 
     // --- Orientation rebuild. ---
-    wrf(c, this + ST_LEAN, lean_angle);
+    with_railslide_motion(c, this, |m| m.rail_lean_angle = lean_angle.to_f32());
     c.f[12] = lean_angle.0;
     gcall(c, SIN_COS, [sp + SP_LEAN_SIN, sp + SP_LEAN_COS])?;
-    gcall(c, COMPUTE_RAIL_FRAME, [sp + SP_VECTOR, this, dir])?;
+    c.peek_at(&[this], |c| {
+        gcall(c, COMPUTE_RAIL_FRAME, [sp + SP_VECTOR, this, dir])
+    })?;
     let rider = rider_of(c, this);
     c.f[12] = roll.0;
     let frame_dir = rdq(c, sp + SP_VECTOR);
@@ -830,6 +825,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const ST_ATTACHED: u32 = 0x14;
+    const ST_LEAN: u32 = 0x10;
+    const ST_ROLL: u32 = 0x1c;
     use super::*;
 
     /// The rider offsets the fixtures write raw.

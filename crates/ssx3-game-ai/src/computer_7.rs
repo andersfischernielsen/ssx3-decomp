@@ -449,7 +449,7 @@ pub fn rider_bank_trick_boost(
 pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<FpuF32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let human = gcall(c, GET_HUMAN_RIDER, [this])?;
+    let human = c.peek_at(&[this], |c| gcall(c, GET_HUMAN_RIDER, [this]))?;
     let one = FpuF32::ONE;
     if human == 0 {
         return Ok(one);

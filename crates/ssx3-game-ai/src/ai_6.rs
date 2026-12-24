@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -94,13 +95,7 @@ const LEAN_QUAT_OFF: u32 = 0x004f_f140;
 const LEAN_QUAT_ON: u32 = 0x004f_f150;
 const SPIN_AXIS: u32 = 0x004f_f160;
 
-/// The spin sub-state: the four spin angles (`+0x20`..`+0x2c`), the lean (`+0x40`) and its
-/// rider (`+0x58`).
-const SPIN_ANGLE_A: u32 = 0x20;
-const SPIN_ANGLE_B: u32 = 0x24;
-const SPIN_ANGLE_C: u32 = 0x28;
-const SPIN_ANGLE_D: u32 = 0x2c;
-const SPIN_LEAN: u32 = 0x40;
+/// The spin control's virtual-base pointer to the rider (`+0x58`, not a named field).
 const SPIN_RIDER: u32 = 0x58;
 /// The body record: the frame table (`+0x24`, 16-byte entries) and the four scale factors
 /// (`+0x140`..`+0x14c`) applied to an entry's lanes.
@@ -272,10 +267,14 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
             let k = rdf(c, body + BODY_SCALE + 4 * i as u32);
             *lane = e * k;
         }
-        let a = rdf(c, this + SPIN_ANGLE_A);
-        let b = rdf(c, this + SPIN_ANGLE_B);
-        let cc = rdf(c, this + SPIN_ANGLE_C);
-        let d = rdf(c, this + SPIN_ANGLE_D);
+        let [a, b, cc, d] = read_spin_control(c, this, |s| {
+            [
+                FpuF32::from_f32(s.trick_spin),
+                FpuF32::from_f32(s.trick_flip),
+                FpuF32::from_f32(s.air_adj_spin),
+                FpuF32::from_f32(s.air_adj_flip),
+            ]
+        });
         let angle1 = -(a + cc) * HALF;
         let angle2 = (b + d) * HALF;
         let origin = rdq(c, POSE_ORIGIN);
@@ -308,9 +307,9 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
         wrq(c, pose + POSE_ROT, turned);
 
         // Ease the lean to the spin factor.
-        gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+        c.peek_at(&[this], |c| gcall(c, SPIN_GET_SPIN_FACTOR, [this]))?;
         let target = FpuF32(c.f[0]);
-        let current = rdf(c, this + SPIN_LEAN);
+        let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
         let k = lit(c, LIT_LEAN_STEP);
         let step = (current - target).abs() * k;
         let lean = if (target + step).lt(current) {
@@ -320,7 +319,7 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
         } else {
             target
         };
-        wr32(c, this + SPIN_LEAN, lean.0);
+        with_spin_control(c, this, |s| s.flip_axis_weight = lean.to_f32());
 
         // The blended lean quaternion, normalized, turned about by the second half angle.
         let on = rdq(c, LEAN_QUAT_ON);
@@ -577,6 +576,12 @@ mod tests {
     const APP_WORLD: u32 = APP_GAME_MODULE;
     const WORLD_SECTION: u32 = 0x34;
     use super::*;
+    // The spin control's fields the fixture writes raw.
+    const SPIN_ANGLE_A: u32 = 0x20;
+    const SPIN_ANGLE_B: u32 = 0x24;
+    const SPIN_ANGLE_C: u32 = 0x28;
+    const SPIN_ANGLE_D: u32 = 0x2c;
+    const SPIN_LEAN: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

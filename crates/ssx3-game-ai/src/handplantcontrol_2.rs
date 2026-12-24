@@ -33,12 +33,15 @@
 
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{self, FpuF32, Vec4, VuF32};
+use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::rider_handler::{
+    SPIN_CONTROL, read_air_motion, read_spin_control, with_railslide_motion,
+};
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
@@ -105,17 +108,17 @@ const LIT_HARD_LANDING: u32 = 0x71a0;
 /// `Enter`: the rail-value slew step (per 60 Hz tick).
 const LIT_RAIL_SLEW: u32 = 0x7184;
 
-/// The air state: the rider pointer (`+4`); `+0` is non-zero while the board is not flat.
+/// The air state (`AirMotion`): the rider pointer (`+4`, the part's virtual-base pointer);
+/// `+0` (`is_land_vel_align`) is non-zero while the board is not flat.
 const STATE_RIDER: u32 = 0x4;
-/// The railslide state: the rider pointer.
+/// The railslide state (`RailslideMotion`): the rider pointer (virtual-base pointer, no named
+/// field).
 const RS_RIDER: u32 = 0x50;
 
 /// The rider's position and velocity: pointers into the rider that the air predictor and the
 /// board lean read (left as addresses).
 const R_POS: u32 = 0x110;
 const R_VEL: u32 = 0x1e0;
-/// The rider's sub state object (`rider_handler`): `+0x258` is the rail tilt angle.
-const SUB_ANGLE: u32 = 0x258;
 
 /// The orientation target `Rider_UpdateOrientation` is given (`predictor + 0x20`).
 const PD_ORIENT_TARGET: u32 = 0x20;
@@ -146,10 +149,6 @@ const ANIM_HARD_LANDING: u32 = 0x41;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -353,7 +352,11 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     if sub == 5 {
         // On a rail: keep the up vector unless it has tilted too far.
         let sub_object = read_rider(c, rider, |r| r.rider_handler);
-        let angle = rdf(c, sub_object + SUB_ANGLE).abs();
+        // `+0x258` of the handler: `SpinControl::air_adj_spin`.
+        let angle = FpuF32::from_f32(read_spin_control(c, sub_object + SPIN_CONTROL, |s| {
+            s.air_adj_spin
+        }))
+        .abs();
         if lit(c, LIT_ANGLE_LIMIT).lt(angle) {
             return orient(c, rider, GRAVITY_STEP, gain, amount);
         }
@@ -364,7 +367,7 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let predictor = read_rider(c, rider, |r| r.air_predictor);
     let thin = FpuF32::from_f32(read_air_predictor(c, predictor, |p| p.guess_land_normal[2]))
         .lt(lit(c, LIT_THIN));
-    if !thin && rd32(c, this) == 0 {
+    if !thin && read_air_motion(c, this, |a| a.is_land_vel_align) == 0 {
         return orient(c, rider, GRAVITY_STEP, gain, amount);
     }
     // The target row, turned to face the rider's own row.
@@ -468,7 +471,8 @@ pub fn rider_air_state_play_land_anim(c: &mut Cpu, this: u32, speed: FpuF32) -> 
 /// `void RiderAirState_LoadState(State* this, Iface* iface)` (0x13ace8): slot 2 of the interface
 /// object: `iface->v02(this, 4)`. The old body leaves `iface` in `a3` too.
 pub fn rider_air_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 4, iface])?;
+    // The callee fills the state's 4 bytes through `this`.
+    c.lend_span(this, 4, |c| gvcall(c, iface, 0, 2, &[this, 4, iface]))?;
     Ok(())
 }
 
@@ -502,14 +506,16 @@ pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
         r.slewed[9].rate = slew.to_f32();
         r.slewed[9].target = 0.0;
     });
-    wr32(c, this + 0x10, 0);
-    wr32(c, this + 0x14, 0);
-    wr32(c, this + 0x18, 0);
-    wr32(c, this + 0x20, 0);
-    wr32(c, this + 0x1c, 0);
-    let position = Vec4::from_f32s(read_rider(c, rider, |r| r.position));
-    wr32(c, this + 0x40, 0);
-    c.bus.write128(this + 0x30, position.to_bits());
+    let position = read_rider(c, rider, |r| r.position);
+    with_railslide_motion(c, this, |m| {
+        m.rail_lean_angle = 0.0;
+        m.rail_time = 0.0;
+        m.rail_off_center = 0.0;
+        m.force_natural_air = 0;
+        m.crooked_slide_angle = 0.0;
+        m.stuck_sec = 0.0;
+        m.prev_pos = position;
+    });
     Ok(())
 }
 
@@ -614,6 +620,8 @@ mod tests {
     const ORIGIN_TABLE: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_SECTIONS: u32 = 0x44;
+    /// The handler's air-adjust spin word, written raw (`SpinControl` at `+0x230`).
+    const SUB_ANGLE: u32 = 0x258;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};

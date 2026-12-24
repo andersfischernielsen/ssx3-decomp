@@ -2,9 +2,11 @@
 //! cluster n7, list `list-n7-ai-computer-1`): the steering angle, the cruise thinking step, the
 //! control-input dispatcher by sub-state, the spin thinking step and the `Init_2` forwarder.
 //!
-//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`). The AI actor
-//! stays in guest RAM where the register-level code still reads it, through the named offsets
-//! below (every offset is relative to the object named in its comment). Calls into code that is still
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`), the AI
+//! actor's own fields (`+0xdf0`) through `ComputerFields` (`read_computer_fields`/
+//! `with_computer_fields`). The rest of the AI actor (the rider pointer at `+0x18`, the cruise
+//! logic at `+0xf44`) stays raw, through the named offsets below (every offset is relative to
+//! the object named in its comment). Calls into code that is still
 //! register-level (the marker finders, the crouch handlers, the sub-state think steps, the maths
 //! library, the motion object's virtual methods) stay `gcall`s by address, so the call logs match
 //! the old bodies'; the float arguments the old bodies set (`f12`) are set where they set them and
@@ -32,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -118,23 +121,11 @@ const R_MODEL: u32 = AI_RIDER;
 /// (written as `(int)(angle * 31) << 6`) and the crouch bits below it.
 const IN_FLAGS: u32 = 0x0;
 const IN_STEER: u32 = 0x4;
-/// The rival slot (the AI manager's rider index) / the path direction: the cruise step writes -1
-/// here when a jump is found, and indexes the manager's rider array with it otherwise.
-const R_DIR: u32 = 0xe70;
-/// Distance to the next speed marker (written by the marker search), and to the marker the crouch
-/// check uses.
-const R_MARKER_DIST: u32 = 0xdf0;
-const R_MARKER_DIST2: u32 = 0xdf8;
-/// The board-press countdown (60 when started, -1 when over).
-const R_BOARD_PRESS: u32 = 0xe40;
-/// `short` jump state and the 8-byte jump descriptor.
-const R_JUMP_STATE: u32 = 0xf38;
-const R_JUMP_DESC: u32 = 0xf44;
 /// The rival rider's path interface (an object inside the rider: vtable pointer at its first
 /// word; slot at byte `+0x40` is `{ short delta; short; fn }`).
 const R_PATH_IFACE: u32 = 0x6c0;
-/// The "control taken over" word of the AI actor; only a spinning rider keeps it.
-const R_CONTROL_OVERRIDE: u32 = 0xe34;
+/// The 8-byte jump descriptor the cruise step fills (`cruiseLogic`, `+0xf44`: no typed field).
+const R_JUMP_DESC: u32 = 0xf44;
 /// The motion object inside the rider object (`rider->+0x18`; its vtable pointer at its first
 /// word); the rider's named fields go through the typed `Rider`.
 const M_MOTION: u32 = 0x6c0;
@@ -148,21 +139,8 @@ const SLOT_PATH_JUMP: u32 = 8;
 /// The application's game module pointer.
 const APP_GAME_MODULE: u32 = 0x84;
 
-/// The spin plan (fields of the `ComputerActorRider`).
-const AI_TRICK_STICK: u32 = 0xdf0;
-const AI_TRICK: u32 = 0xe0c;
-const AI_PLAN_READY: u32 = 0xe14;
-const AI_PLAN_RESET: u32 = 0xe18;
-const AI_SLOW_SPIN: u32 = 0xe20;
-const AI_GRAB_HELD: u32 = 0xe24;
-const AI_GRAB: u32 = 0xe28;
-const AI_GRAB_START: u32 = 0xe2c;
-const AI_GRAB_END: u32 = 0xe30;
-const AI_TRICK_HEIGHT: u32 = 0xe34;
-const AI_SPIN_RATE: u32 = 0xe3c;
-/// Stick offsets inside the trick stick vector (`ai + 0xdf0`).
-const STICK_X: u32 = 0x48;
-const STICK_Y: u32 = 0x4c;
+/// The key of the once-per-60 Hz-frame trick pick (`tick::frame60_due`): the trick field's address.
+const AI_TRICK_KEY: u32 = 0xe0c;
 /// The AI gives up a spin it holds more than 30 60 Hz frames while more than 15 units above the
 /// ground.
 const GIVE_UP_FRAMES: u32 = 30;
@@ -183,8 +161,9 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
+/// Where the own fields of the AI actor (a `ComputerRider`) start.
+fn own(ai: u32) -> u32 {
+    ai.wrapping_add(OWN_FIELDS)
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -419,7 +398,7 @@ pub fn computer_actor_rider_get_control_input(c: &mut Cpu, rider: u32, input: u3
         gcall(c, f, [rider, input])?;
     }
     if state != 5 {
-        wr32(c, rider + R_CONTROL_OVERRIDE, 0);
+        with_computer_fields(c, own(rider), |f| f.grab_end_time = 0.0);
     }
     Ok(())
 }
@@ -471,15 +450,14 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
     let bits = steer_bits(steer * fc(31.0));
     wr32(c, input + IN_FLAGS, flags | bits << 20);
 
-    let marker = gcall(
-        c,
-        FIND_SPEED_MARKER,
-        [rider, rider + R_MARKER_DIST, out_marker],
-    )?;
+    let fields = own(rider);
+    let marker = c.lend_at(&[fields], |c| {
+        gcall(c, FIND_SPEED_MARKER, [rider, fields, out_marker])
+    })?;
 
     if marker != 0 {
         // Near the marker: crouch when it is close, crouch/boost when it is far ahead.
-        let dist = rdf(c, rider + R_MARKER_DIST);
+        let dist = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.desired_speed));
         let k = lit(c, 0x7fcc);
         let model = rd32(c, rider + R_MODEL);
         let length = fp(vlength(lanes(read_rider(c, model, |x| x.velocity))));
@@ -503,15 +481,15 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         if found != 0 {
             // Board-press marker: 60 frames of opposite steering.
             let side = if out == 0 { FpuF32::ONE } else { -FpuF32::ONE };
-            let press = rd32(c, rider + R_BOARD_PRESS);
+            let press = read_computer_fields(c, fields, |f| f.board_press_timer) as u32;
             if press == 0 {
                 put_steer(c, input, -side);
-                wr32(c, rider + R_BOARD_PRESS, 0x3c);
+                with_computer_fields(c, fields, |f| f.board_press_timer = 0x3c);
             } else if (press as i32) > 0 {
                 let left = press.wrapping_sub(1);
-                wr32(c, rider + R_BOARD_PRESS, left);
+                with_computer_fields(c, fields, |f| f.board_press_timer = left as i32);
                 if (left as i32) <= 0 {
-                    wr32(c, rider + R_BOARD_PRESS, 0xffff_ffff);
+                    with_computer_fields(c, fields, |f| f.board_press_timer = -1);
                 }
                 put_steer(c, input, -side);
             } else {
@@ -520,14 +498,15 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         } else {
             // No board press: drop the counter and crouch when the marker distance is outside the
             // model's two thresholds.
-            wr32(c, rider + R_BOARD_PRESS, 0);
+            with_computer_fields(c, fields, |f| f.board_press_timer = 0);
             let model = rd32(c, rider + R_MODEL);
             let min_near = lit(c, 0x7fc8);
             let near = FpuF32::from_f32(read_rider(c, model, |x| x.boost_power_bar));
             if min_near.le(near) {
                 let far = FpuF32::from_f32(read_rider(c, model, |x| x.uber_timer));
                 if FpuF32::ZERO.lt(far) {
-                    let dist2 = rdf(c, rider + R_MARKER_DIST2);
+                    let dist2 =
+                        FpuF32::from_f32(read_computer_fields(c, fields, |f| f.rider_difficulty));
                     if fc(50.0).lt(dist2) {
                         let w = rd32(c, input + IN_FLAGS) | 0x2_0000;
                         wr32(c, input + IN_FLAGS, w);
@@ -543,15 +522,13 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
     c.g[T0][0] = sx(buf + 0x20);
     c.g[T1][0] = sx(buf + 0x24);
     c.g[T2][0] = sx(buf + 0x28);
-    let jump = gcall(
-        c,
-        FIND_JUMP_MARKER,
-        [rider, rider + R_MARKER_DIST, buf + 0x18, buf + 0x1c],
-    )?;
+    let jump = c.lend_at(&[fields], |c| {
+        gcall(c, FIND_JUMP_MARKER, [rider, fields, buf + 0x18, buf + 0x1c])
+    })?;
     if jump != 0 {
-        wr32(c, rider + R_DIR, 0xffff_ffff);
+        with_computer_fields(c, fields, |f| f.target_id = -1);
         copy_jump_desc(c, rider, JUMP_DESC_BOUNCE);
-        c.sh(rider + R_JUMP_STATE, 0);
+        with_computer_fields(c, fields, |f| f.cruise_logic_id = 0);
         return Ok(());
     }
 
@@ -562,13 +539,13 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
     }
     if target != 0 {
         copy_jump_desc(c, rider, JUMP_DESC_SELECTED);
-        c.sh(rider + R_JUMP_STATE, 3);
+        with_computer_fields(c, fields, |f| f.cruise_logic_id = 3);
         return Ok(());
     }
     // Ask the rival's path interface whether a jump is on.
     let app = rd32(c, APP_PTR);
     let module = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-    let dir = rd32(c, rider + R_DIR);
+    let dir = read_computer_fields(c, fields, |f| f.target_id) as u32;
     let ai = c.read_object::<GameModule, _>(module, |g| g.ai);
     let Some(rival) = c.read_object::<Ai, _>(ai, |a| a.riders.get(dir as usize).copied()) else {
         (c.hooks.fatal)(
@@ -583,7 +560,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         return Ok(());
     }
     copy_jump_desc(c, rider, JUMP_DESC_DEFAULT);
-    c.sh(rider + R_JUMP_STATE, 2);
+    with_computer_fields(c, fields, |f| f.cruise_logic_id = 2);
     Ok(())
 }
 
@@ -638,24 +615,30 @@ pub fn computer_actor_rider_think_spin(c: &mut Cpu, ai: u32, input: u32) -> R<()
 /// The plan part of `ThinkSpin`: update the plan, pick a trick, decide the grab, or roll a random
 /// trick and grab once the plan exists. Every path ends in the input block.
 fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
-    if rd32(c, ai + AI_PLAN_READY) == 0 {
+    let fields = own(ai);
+    if read_computer_fields(c, fields, |f| f.is_gonna_mess_up) == 0 {
         // Plan the spin; a fresh plan gets a trick height of 15.
         c.f[12] = height.0;
         gcall(c, UPDATE_SPIN_PLAN, [ai])?;
-        if rdf(c, ai + AI_TRICK_HEIGHT).le(FpuF32::ZERO) {
-            wrf(c, ai + AI_TRICK_HEIGHT, fc(15.0));
+        let trick_height = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.grab_end_time));
+        if trick_height.le(FpuF32::ZERO) {
+            with_computer_fields(c, fields, |f| f.grab_end_time = fc(15.0).to_f32());
         }
-        if rd32(c, ai + AI_PLAN_RESET) != 0 {
-            wrf(c, ai + AI_TRICK_HEIGHT, height);
-            wr32(c, ai + AI_PLAN_RESET, 0);
+        if read_computer_fields(c, fields, |f| f.is_natural_air) != 0 {
+            with_computer_fields(c, fields, |f| {
+                f.grab_end_time = height.to_f32();
+                f.is_natural_air = 0;
+            });
             return Ok(());
         }
 
         // No trick yet, higher than 0.5 and below the trick height: pick one unless the
         // animation in slot 2 is of type 0x14.
-        if rd32(c, ai + AI_TRICK) == 0xffff_ffff
+        if read_computer_fields(c, fields, |f| f.grab_id) == -1
             && fc(0.5).lt(height)
-            && height.lt(rdf(c, ai + AI_TRICK_HEIGHT))
+            && height.lt(FpuF32::from_f32(read_computer_fields(c, fields, |f| {
+                f.grab_end_time
+            })))
         {
             let rider = rd32(c, ai + AI_RIDER);
             let anims = read_rider(c, rider, |x| x.rider_anim);
@@ -663,55 +646,59 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
             if kind != 0x14 {
                 // One pick (its random rolls) per 60 Hz frame of this AI: a failed pick retries
                 // on the next frame, not on every tick.
-                if !tick::frame60_due(c, ai.wrapping_add(AI_TRICK), 0) {
+                if !tick::frame60_due(c, ai.wrapping_add(AI_TRICK_KEY), 0) {
                     return Ok(());
                 }
                 c.f[12] = height.0;
                 let trick = gcall(c, CHOOSE_TRICK, [ai])?;
-                wr32(c, ai + AI_TRICK, trick);
+                with_computer_fields(c, fields, |f| f.grab_id = trick as i32);
                 return Ok(());
             }
         }
 
         // A slow spin under 1 unit up: drop the trick and the grab.
-        if rd32(c, ai + AI_SLOW_SPIN) != 0 && height.lt(fc(1.0)) {
-            wr32(c, ai + AI_GRAB, 0);
-            wr32(c, ai + AI_TRICK, 0xffff_ffff);
+        if read_computer_fields(c, fields, |f| f.to_rail) != 0 && height.lt(fc(1.0)) {
+            with_computer_fields(c, fields, |f| {
+                f.is_tweak = 0;
+                f.grab_id = -1;
+            });
             return Ok(());
         }
 
         // The grab window: [start + k, end - 2).
-        let start = rdf(c, ai + AI_GRAB_START);
+        let start = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.hold_to_land_time));
         let k = lit(c, 0x7e10);
         if height.le(start + k) {
-            wr32(c, ai + AI_GRAB, 0);
+            with_computer_fields(c, fields, |f| f.is_tweak = 0);
         } else {
-            let end = rdf(c, ai + AI_GRAB_END);
+            let end = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.grab_start_time));
             if !fc(2.0).lt(end - height) {
                 return Ok(());
             }
-            if rd32(c, ai + AI_GRAB_HELD) != 0 {
+            if read_computer_fields(c, fields, |f| f.is_uber) != 0 {
                 return Ok(());
             }
-            wr32(c, ai + AI_GRAB, 0);
+            with_computer_fields(c, fields, |f| f.is_tweak = 0);
         }
-        wr32(c, ai + AI_TRICK, 0xffff_ffff);
-        wr32(c, ai + AI_GRAB_HELD, 0);
+        with_computer_fields(c, fields, |f| {
+            f.grab_id = -1;
+            f.is_uber = 0;
+        });
         return Ok(());
     }
 
     // A plan exists: with no spin rate and no trick, roll a trick (0..14) and a grab.
-    if !rdf(c, ai + AI_SPIN_RATE).eq_s(FpuF32::ZERO) {
+    if !FpuF32::from_f32(read_computer_fields(c, fields, |f| f.flip_axis)).eq_s(FpuF32::ZERO) {
         return Ok(());
     }
-    if rd32(c, ai + AI_TRICK) != 0xffff_ffff {
+    if read_computer_fields(c, fields, |f| f.grab_id) != -1 {
         return Ok(());
     }
     let roll = gcall(c, RAND_U, NO_ARGS)?;
-    wr32(c, ai + AI_TRICK, roll % 15);
+    with_computer_fields(c, fields, |f| f.grab_id = (roll % 15) as i32);
     let grab = gcall(c, RAND_U, NO_ARGS)?;
     if grab & 1 != 0 {
-        wr32(c, ai + AI_GRAB, 1);
+        with_computer_fields(c, fields, |f| f.is_tweak = 1);
     }
     Ok(())
 }
@@ -720,19 +707,20 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
 /// `in[0]` and the low 6 bits of `in[1]`, the trick byte at `in + 2`, the grab flag 0x4000, and a
 /// slow spin's flag bits in `in[1]`.
 fn write_spin_input(c: &mut Cpu, ai: u32, input: u32) {
-    let stick = ai + AI_TRICK_STICK;
+    let fields = own(ai);
     let scale = fc(31.0);
-    let x = rdf(c, stick + STICK_X) * scale;
+    let x = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.spin_axis)) * scale;
     let w0 = rd32(c, input) & 0xc0ff_ffff;
     let w1 = rd32(c, input + 4) & 0xffff_ffc0;
     wr32(c, input, w0 | steer_bits(x) << 24);
-    let y = rdf(c, stick + STICK_Y) * scale;
+    let y = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.flip_axis)) * scale;
     wr32(c, input + 4, w1 | steer_bits(y));
     // The trick byte, then the grab flag on the word that now holds it.
-    let trick = c.lbu(ai + AI_TRICK) as u8;
+    let trick = read_computer_fields(c, fields, |f| f.grab_id) as u8;
     c.sb(input + 2, trick as u64);
     let word = rd32(c, input);
-    let word = if rd32(c, ai + AI_GRAB_HELD) != 0 || rd32(c, ai + AI_GRAB) != 0 {
+    let (held, grab) = read_computer_fields(c, fields, |f| (f.is_uber, f.is_tweak));
+    let word = if held != 0 || grab != 0 {
         word | 0x4000
     } else {
         word & !0x4000
@@ -740,7 +728,7 @@ fn write_spin_input(c: &mut Cpu, ai: u32, input: u32) {
     wr32(c, input, word);
     // A slow spin (exactly 1) sets two flag bits of the second word and clears the bits
     // `0x3_f000` around them.
-    if rd32(c, ai + AI_SLOW_SPIN) == 1 {
+    if read_computer_fields(c, fields, |f| f.to_rail) == 1 {
         let w = rd32(c, input + 4) & 0xfffc_0fff | 0x2_1000;
         wr32(c, input + 4, w);
     }
@@ -833,6 +821,25 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The own fields of the AI actor the fixtures write raw (offsets from the actor).
+    const R_DIR: u32 = 0xe70;
+    const R_MARKER_DIST: u32 = 0xdf0;
+    const R_MARKER_DIST2: u32 = 0xdf8;
+    const R_BOARD_PRESS: u32 = 0xe40;
+    const AI_TRICK_STICK: u32 = 0xdf0;
+    const AI_TRICK: u32 = 0xe0c;
+    const AI_PLAN_READY: u32 = 0xe14;
+    const AI_PLAN_RESET: u32 = 0xe18;
+    const AI_SLOW_SPIN: u32 = 0xe20;
+    const AI_GRAB_HELD: u32 = 0xe24;
+    const AI_GRAB: u32 = 0xe28;
+    const AI_GRAB_START: u32 = 0xe2c;
+    const AI_GRAB_END: u32 = 0xe30;
+    const AI_TRICK_HEIGHT: u32 = 0xe34;
+    const AI_SPIN_RATE: u32 = 0xe3c;
+    const STICK_X: u32 = 0x48;
+    const STICK_Y: u32 = 0x4c;
 
     /// The air predictor's state, height (`total_air_time`) and ground below (`cur_air_time`).
     const AIR_STATE: u32 = 0xac;

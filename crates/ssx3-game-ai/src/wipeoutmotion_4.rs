@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -51,9 +52,7 @@ const RIDER_COLLISIONS: u32 = 0x0010_7888;
 /// The zero vector (`t4vect_Zero`).
 const T4VECT_ZERO: u32 = 0x004f_f120;
 
-/// The wipeout state: the landed flag (`+0x0`), the pending flag (`+0x4`) and the rider (`+0x40`).
-const WS_LANDED: u32 = 0x0;
-const WS_PENDING: u32 = 0x4;
+/// The wipeout state's rider pointer (the virtual base; its named fields are `WipeoutMotion`).
 const WS_RIDER: u32 = 0x40;
 
 /// The frame: the hit record (normal `+0x10`, contact velocity `+0x20`, hit object `+0x50`), the
@@ -196,9 +195,11 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     gcall(c, WALL_COLLISION, [rider, 0])?;
     let rider = rd32(c, state + WS_RIDER);
     gcall(c, RIDER_COLLISIONS, [rider])?;
-    if rd32(c, state + WS_PENDING) != 0 {
-        wr32(c, state + WS_PENDING, 0);
-        wr32(c, state + WS_LANDED, 1);
+    if read_wipeout_motion(c, state, |s| s.force_natural_air) != 0 {
+        with_wipeout_motion(c, state, |s| {
+            s.force_natural_air = 0;
+            s.wipeout_motion_state = 1;
+        });
     }
 
     // Stop below 50.
@@ -298,6 +299,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The wipeout part's pending flag the fixtures write raw.
+    const WS_PENDING: u32 = 0x4;
 
     // The rider's offsets, for the fixtures.
     const R_VELOCITY: u32 = 0x1e0;

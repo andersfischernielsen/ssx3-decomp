@@ -5,8 +5,8 @@
 //! (0x123128), `Rider_GetPlayerCharacterInfo` (0x123168), `Rider_BuildLightSet` (0x1220d8) and
 //! `Player_SaveState` (0x128660).
 //!
-//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); the player,
-//! the pad, the irradiance block (`+0x7c0`) and the rider's vtable (`+0x6c0`) stay in guest RAM
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`) and the
+//! player's own fields through `PlayerFields`; the pad, the irradiance block (`+0x7c0`) and the rider's vtable (`+0x6c0`) stay in guest RAM
 //! at their layout (other areas still read them), through the named offsets below. Every intermediate vector, scalar and
 //! the buffers the old bodies kept in their frames are Rust values; the buffers a register-level
 //! callee fills (the sine/cosine pair, the hips position and the light direction temporary) live
@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
@@ -87,8 +88,8 @@ const PAD_SLOT_STATUS: u32 = 3;
 const PAD_SLOT_MOTOR: u32 = 4;
 /// The player: its rider, its pad, and the rumble state (two floats: heavy and light level).
 const PL_RIDER: u32 = 0x18;
-const PL_PAD: u32 = 0xdf4;
-const PL_RUMBLE: u32 = 0xdfc;
+/// The rumble pair (`vibration_bump`, `vibration_rumble`) inside the player's own fields.
+const RUMBLE_IN_FIELDS: u32 = 0xc;
 /// The rider's vtable (`+0x6c0`), slot 7 (`+0x38`): the AI / view index getter.
 const R_VTABLE: u32 = 0x6c0;
 const AI_INDEX_SLOT: u32 = 7;
@@ -258,14 +259,22 @@ fn be_interface(c: &mut Cpu, id: u32) -> R<u32> {
 /// `+0x20`: motor `m` to `max(max((light - b) * s, (heavy - a) / d), 0)` with (a, b) = (2, 0.5)
 /// for motor 0 and (100, 70) for motor 1.
 pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()> {
+    let fields = r.wrapping_sub(RUMBLE_IN_FIELDS);
     if !active {
-        wr32(c, r, 0);
-        wr32(c, r.wrapping_add(4), 0);
+        with_player_fields(c, fields, |f| {
+            f.vibration_bump = 0.0;
+            f.vibration_rumble = 0.0;
+        });
         gcall(c, PAD_STOP_ACTUATORS, [pad])?;
         return Ok(());
     }
     // The decays.
-    let heavy = rdf(c, r);
+    let (heavy, light) = read_player_fields(c, fields, |f| {
+        (
+            FpuF32::from_f32(f.vibration_bump),
+            FpuF32::from_f32(f.vibration_rumble),
+        )
+    });
     let k = lit(c, 0x7860);
     let drop = lit(c, 0x785c);
     let decayed = heavy * k - drop;
@@ -274,10 +283,11 @@ pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()>
     } else {
         FpuF32::ZERO
     };
-    let light = rdf(c, r.wrapping_add(4));
     let k = lit(c, 0x7858);
-    wr32(c, r, new_heavy.0);
-    wr32(c, r.wrapping_add(4), (light * k).0);
+    with_player_fields(c, fields, |f| {
+        f.vibration_bump = new_heavy.to_f32();
+        f.vibration_rumble = (light * k).to_f32();
+    });
 
     // The pad answers 2 when it has rumble motors.
     if gvcall(c, pad, 0, PAD_SLOT_STATUS, &[pad])? != 2 {
@@ -288,8 +298,12 @@ pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()>
         (0u32, (0x4000_0000u32, 0x3f00_0000u32, 0x7854u32, 0x7850u32)),
         (1, (0x42c8_0000, 0x428c_0000, 0x784c, 0x7848)),
     ] {
-        let heavy = rdf(c, r);
-        let light = rdf(c, r.wrapping_add(4));
+        let (heavy, light) = read_player_fields(c, fields, |f| {
+            (
+                FpuF32::from_f32(f.vibration_bump),
+                FpuF32::from_f32(f.vibration_rumble),
+            )
+        });
         let d = lit(c, d_off);
         let s = lit(c, s_off);
         let from_heavy = (heavy - FpuF32(a)).div(d);
@@ -539,7 +553,8 @@ fn a_rider_is_on_ground_wrapper(c: &mut Cpu) {
 /// `!(setting != 0 && setting < 10)` for the setting word behind `world->game->+0x28`. Then
 /// `Player_ApplyRumble(&player->rumble, pad, flag)`.
 pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
-    let pad = rd32(c, player.wrapping_add(PL_PAD));
+    let fields = player.wrapping_add(OWN_FIELDS);
+    let pad = read_player_fields(c, fields, |f| f.pad);
     if pad == 0 {
         return Ok(());
     }
@@ -561,12 +576,12 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
         let low = setting != 0 && setting < 10;
         flag = (!low) as u32;
     }
-    let pad = rd32(c, player.wrapping_add(PL_PAD));
-    gcall(
-        c,
-        PLAYER_APPLY_RUMBLE,
-        [player.wrapping_add(PL_RUMBLE), pad, flag],
-    )?;
+    let pad = read_player_fields(c, fields, |f| f.pad);
+    // The callee reads and writes the rumble pair through the pointer (typed or raw).
+    let rumble = fields.wrapping_add(RUMBLE_IN_FIELDS);
+    c.lend_whole(&[rumble], |c| {
+        gcall(c, PLAYER_APPLY_RUMBLE, [rumble, pad, flag])
+    })?;
     Ok(())
 }
 
@@ -879,7 +894,7 @@ mod tests {
     const VIEW: u32 = DATA + 0x1e000;
     const DYN: u32 = DATA + 0x1e400;
     const TREE: u32 = DATA + 0x1e800;
-    const RUMBLE: u32 = DATA + 0x1ec00;
+    const RUMBLE: u32 = DATA + 0x1ec0c;
 
     /// Callee stand-ins for the virtual methods: the pad status and motor setter, the rider's
     /// slot-7 getter (all hooked below with these addresses).
@@ -1440,7 +1455,7 @@ mod tests {
                 };
                 put32(c, SETTING, setting);
                 put32(c, ANS_VIBRATION, (seed % 3 != 0) as u32);
-                put32(c, PLAYER + PL_PAD, if seed % 5 == 4 { 0 } else { PAD });
+                put32(c, PLAYER + 0xdf4, if seed % 5 == 4 { 0 } else { PAD });
                 put32(c, PLAYER + PL_RIDER, RIDER);
                 put32(c, RIDER + R_VTABLE, RIDER_VT);
                 let d = (r.next_u32() % 0x100) as i16 - 0x80;

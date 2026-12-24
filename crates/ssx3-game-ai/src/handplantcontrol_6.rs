@@ -4,7 +4,7 @@
 //! `Flags64` helpers (`MoveToSecond`, `Test`, `TestSecond`).
 //!
 //! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`); the
-//! ground state's own words stay in guest RAM at their offsets. Calls into code that is still register-level (the
+//! ground state's own words go through `GroundMotion`. Calls into code that is still register-level (the
 //! frame counter, the back-end library, `Math_Atan`, the animation controller, the interface
 //! object's `LoadState` slot) are `gcall`s by address with the argument registers the old bodies
 //! leave set (the old bodies pass `a0`..`a2` through from the previous call; the typed side passes
@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -95,10 +96,7 @@ const LIT_DRAG_CLIMB: u32 = 0x707c;
 const LIT_DRAG_STANCE: u32 = 0x7078;
 const LIT_DRAG_STEEP: u32 = 0x7074;
 
-/// The ground state: the second friction word (`+8`, the surface size in `ComputeDrag`), the
-/// last air time stamp (`+0x14`), the rider (`+0x18`).
-const GS_FRICTION_B: u32 = 0x8;
-const GS_BEFORE: u32 = 0x14;
+/// The ground state's rider (`+0x18`, the virtual-base pointer: no named field).
 const GS_RIDER: u32 = 0x18;
 
 /// The control mode word (`+0x70`): the pointer is not shown to be a rider, so it stays raw.
@@ -114,10 +112,6 @@ const D_Y: [u32; 4] = [0x94, 0x9c, 0xa4, 0xac];
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -172,14 +166,14 @@ pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
             x.slewed[i].target = 0.0;
         }
     });
-    let stamp = rd32(c, this + GS_BEFORE);
+    let stamp = read_ground_motion(c, this, |g| g.ai_tick_on_lose_focus) as u32;
     let now = gcall(c, AI_GET_FRAME_COUNTER, [u32::MAX])?;
     let v = if stamp == u32::MAX {
         now.wrapping_sub(tick::ticks_from_frames60(c, 500))
     } else {
         now
     };
-    wr32(c, this + GS_BEFORE, v);
+    with_ground_motion(c, this, |g| g.ai_tick_on_lose_focus = v as i32);
     Ok(())
 }
 
@@ -188,7 +182,8 @@ pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
 /// `void RiderGroundState_LoadState(State* this, Iface* iface)` (0x13f880): slot 2 of the
 /// interface object: `iface->v02(this, 0x18, iface)`.
 pub fn rider_ground_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 0x18, iface])?;
+    // The slot fills the state's first 0x18 bytes through `this`.
+    c.lend_at(&[this], |c| gvcall(c, iface, 0, 2, &[this, 0x18, iface]))?;
     Ok(())
 }
 
@@ -502,7 +497,7 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let mut f8 = one;
     if material.wrapping_sub(2) < 2 || material == 13 {
         let depth = rider_f(c, rider, |x| x.snow_offset);
-        let size = rdf(c, this + GS_FRICTION_B);
+        let size = FpuF32::from_f32(read_ground_motion(c, this, |g| g.powder_depth3_g));
         f8 = FpuF32::from_f32(0.5) - depth.div(size);
     }
     let (climb_a, climb_b, fakie, goofy, lean) = read_rider(c, rider, |x| {
@@ -661,6 +656,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
+
+    /// The ground state's second friction word (`+8`) and last air time stamp (`+0x14`).
+    const GS_FRICTION_B: u32 = 0x8;
+    const GS_BEFORE: u32 = 0x14;
 
     /// The rider's raw offsets the fixtures write (the old bodies read them as words).
     const R_BRAKE: u32 = 0x214;

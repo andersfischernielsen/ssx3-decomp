@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -85,11 +86,9 @@ const RESET_REASON: u32 = 4;
 /// Path flags (`path + 0x38`): solo (bit 0), the three class bits (1-3), level (bits 4-6: 0 = top
 /// speed limit, 3 = minimum speed), speed class (bits 7-9).
 const PATH_FLAGS: u32 = 0x38;
-/// Computer fields: the rider (`+0x18`), the solo-path permission (`+0xe04`) and the random-bonus
-/// switch (`+0xe08`).
+/// The computer's rider (`+0x18`, the virtual base pointer; the solo-path permission and the
+/// random-bonus switch are `ComputerFields::should_take_shortcuts` / `should_be_random`).
 const AI_RIDER: u32 = 0x18;
-const AI_SOLO_OK: u32 = 0xe04;
-const AI_RANDOM_BONUS: u32 = 0xe08;
 
 /// The `.lit4` constants (offsets below `gp`): the velocity-to-speed factor, the closeness falloff,
 /// the beyond-reach distance (5000), the closeness weight (5/22) and the level weight (1/3).
@@ -245,16 +244,18 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let level = (flags >> 4) & 7;
     let solo = flags & 1 != 0;
 
-    gcall(
-        c,
-        CLASS_WEIGHT,
-        [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
-    )?;
+    c.lend_at(&[this], |c| {
+        gcall(
+            c,
+            CLASS_WEIGHT,
+            [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
+        )
+    })?;
     let weight = FpuF32(c.f[0]);
     if weight.le(FpuF32::ZERO) {
         return Ok(FpuF32::ZERO);
     }
-    if rd32(c, at(this, AI_SOLO_OK)) == 0 && solo {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_take_shortcuts) == 0 && solo {
         return Ok(FpuF32::ZERO);
     }
 
@@ -349,13 +350,13 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let five = FIVE.div(TWENTY_TWO);
     sc[3] = crowding * five;
     sc[4] = weight.div(TWENTY_TWO);
-    if rd32(c, at(this, AI_SOLO_OK)) != 0 && solo {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_take_shortcuts) != 0 && solo {
         sc[5] = five * HUNDRED;
     }
 
     // sc[6] = (rand % 100) * 2/22.
     let two = TWO.div(TWENTY_TWO);
-    if rd32(c, at(this, AI_RANDOM_BONUS)) != 0 {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_be_random) != 0 {
         let roll = gcall(c, RAND, NO_ARGS)? % 100;
         sc[6] = FpuF32::from_i32(roll as i32) * two;
     }
@@ -730,8 +731,8 @@ mod tests {
             put32(c, THIS + AI_RIDER, RIDER);
             let flags = r.next_u32() & 0x3ff;
             put32(c, PATH + PATH_FLAGS, flags);
-            put32(c, THIS + AI_SOLO_OK, r.next_u32() % 2);
-            put32(c, THIS + AI_RANDOM_BONUS, r.next_u32() % 2);
+            put32(c, THIS + OWN_FIELDS + 0x14, r.next_u32() % 2);
+            put32(c, THIS + OWN_FIELDS + 0x18, r.next_u32() % 2);
             let speed =
                 [0.0f32, 300.0, 700.0, 1200.0, 2000.0, 5000.0, 9000.0][r.next_u32() as usize % 7];
             let mut lanes = [speed.to_bits(), 0, 0, 0];

@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -60,9 +61,6 @@ const ANIM_TURN_QUAT: u32 = 0x40;
 /// `.data`: the animation's rotation axis (a quadword) and the up vector (x, y, z).
 const DATA_ANIM_AXIS: u32 = 0x004f_f130;
 const DATA_UP: u32 = 0x004f_f160;
-/// The player record's rumble words.
-const P_RUMBLE_A: u32 = 0xdfc;
-const P_RUMBLE_LEVEL: u32 = 0xe00;
 
 /// The mode 4 lean (`.lit4` `gp - off`: the rider's turn angle and the sine's angle, the sin/cos
 /// slot in the frame) and the mirrored one of the other modes.
@@ -284,13 +282,17 @@ fn a_rider_get_gate_charge_angle(c: &mut Cpu) {
 
 /// `void Player_ResetRumble(Player* p)` (0x1278c0): clear the rumble words.
 pub fn player_reset_rumble(c: &mut Cpu, p: u32) {
-    c.sw(p.wrapping_add(P_RUMBLE_A), 0);
-    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), 0);
+    with_player_fields(c, p.wrapping_add(OWN_FIELDS), |f| {
+        f.vibration_bump = 0.0;
+        f.vibration_rumble = 0.0;
+    });
 }
 
 /// `void Player_SetRumbleLevel(Player* p, float level)` (0x1278e0).
 pub fn player_set_rumble_level(c: &mut Cpu, p: u32, level: FpuF32) {
-    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), level.0 as u64);
+    with_player_fields(c, p.wrapping_add(OWN_FIELDS), |f| {
+        f.vibration_rumble = level.to_f32()
+    });
 }
 
 fn a_player_reset_rumble(c: &mut Cpu) {
@@ -326,6 +328,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The player record's rumble words.
+    const P_RUMBLE_A: u32 = 0xdfc;
+    const P_RUMBLE_LEVEL: u32 = 0xe00;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 
     // The rider's fields the fixtures fill: the stance flag, the rail mode, the rotation (the up
