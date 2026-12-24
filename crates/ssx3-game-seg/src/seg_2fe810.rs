@@ -202,6 +202,7 @@ pub fn ieee754_rem_pio2f(c: &mut Cpu, y: u32, x: FpuF32) -> R<u64> {
         }
         if ix > 0x7f7f_ffff {
             // Inf or NaN bit patterns: y = (x - x, x - x), n = 0.
+            #[allow(clippy::eq_op)]
             let zero = x - x;
             c.sw(y, zero.0 as u64);
             c.sw(y.wrapping_add(4), zero.0 as u64);

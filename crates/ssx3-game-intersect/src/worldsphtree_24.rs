@@ -267,6 +267,7 @@ pub fn anim_teeter_v43(c: &mut Cpu, this: u32, hit: u32, force: u32) -> R<()> {
     let through = mat_mul(rows, rdq(c, TEETER_QUAD));
     let cross = opmsub(opmula(offset, f), f, offset);
     // The cross product's `w` is the third row's `w` minus itself.
+    #[allow(clippy::eq_op)]
     let cross = [cross[0], cross[1], cross[2], rows[2][3] - rows[2][3]];
     let turn = dot4(through, cross);
     let sum = rdf(c, at(this, T_SUM)) + FpuF32(turn.0);

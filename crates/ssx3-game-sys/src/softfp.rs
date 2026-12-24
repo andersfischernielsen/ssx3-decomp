@@ -1644,7 +1644,10 @@ pub fn ieee754_logf(c: &mut Cpu, bits: u32) -> u32 {
         k = -25;
         if hx < 0 {
             let x = ps2(bits);
-            return (x - x).div(FpuF32::ZERO).0;
+            // `x - x` on purpose: the PS2 float result of the reference's NaN recipe.
+            #[allow(clippy::eq_op)]
+            let zero = x - x;
+            return zero.div(FpuF32::ZERO).0;
         }
         // subnormal: x * 2^25
         hx = (ps2(bits) * ps2(0x4c00_0000)).0 as i32;

@@ -513,7 +513,10 @@ pub fn tanf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
     let (a, b, iy) = if ix <= 0x3f49_0fda {
         (x, FpuF32::ZERO, 1u64)
     } else if ix > 0x7f7f_ffff {
-        return Ok(x - x);
+        // `x - x` on purpose: the PS2 float result for Inf and NaN.
+        #[allow(clippy::eq_op)]
+        let nan = x - x;
+        return Ok(nan);
     } else {
         let ([y0, y1], n) = ssx3_game_seg::seg_2fe810::ieee754_rem_pio2f_value(c, x)?;
         (y0, y1, 1u64.wrapping_sub(((n & 1) << 1) as u64))
