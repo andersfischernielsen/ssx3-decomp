@@ -40,9 +40,11 @@ pub trait GuestArray: 'static {
 }
 
 /// What a table needs of its values: write the old layout back.
-trait Store: 'static {
+trait Store: Sized + 'static {
     const SNAPSHOT: bool = false;
     fn put(&self, bus: &mut Bus, addr: u32);
+    /// Load the value again from its block (`None` for arrays, whose length is not known here).
+    fn reload(bus: &mut Bus, addr: u32) -> Option<Self>;
     /// See [`GuestObject::guard_ranges`].
     fn guard_ranges() -> Vec<(u32, u32)> {
         Vec::new()
@@ -68,6 +70,9 @@ impl<T: GuestObject> Store for Obj<T> {
     fn put(&self, bus: &mut Bus, addr: u32) {
         self.0.store(bus, addr);
     }
+    fn reload(bus: &mut Bus, addr: u32) -> Option<Self> {
+        Some(Obj(T::load(bus, addr)))
+    }
     fn guard_ranges() -> Vec<(u32, u32)> {
         T::guard_ranges()
     }
@@ -76,6 +81,9 @@ impl<T: GuestObject> Store for Obj<T> {
 impl<T: GuestArray> Store for Arr<T> {
     fn put(&self, bus: &mut Bus, addr: u32) {
         self.0.store(bus, addr);
+    }
+    fn reload(_: &mut Bus, _: u32) -> Option<Self> {
+        None
     }
 }
 
@@ -89,10 +97,31 @@ trait Table: Any {
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, bus: &mut Bus, start: u32, end: u32);
+    /// The live object whose owned bytes hold `addr` (its block address).
+    fn holding(&self, addr: u32) -> Option<u32>;
+    /// Hand the object at `addr` to raw code: write its view back and take it out of the table.
+    fn lend(&mut self, bus: &mut Bus, addr: u32);
+    /// Take the object at `addr` back from raw code: load it again from its block.
+    fn take_back(&mut self, bus: &mut Bus, addr: u32);
+    /// Show the object at `addr` to raw reads (`on`: write its view back, drop its guard) or
+    /// stop showing it (the guard is up again).
+    fn show(&self, bus: &mut Bus, addr: u32, on: bool);
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-struct Objects<S>(BTreeMap<u32, S>);
+/// The objects of one type and the end of the bytes one of them owns (0: none, e.g. arrays).
+struct Objects<S>(BTreeMap<u32, S>, u32);
+
+impl<S: Store> Objects<S> {
+    fn new() -> Self {
+        let extent = S::guard_ranges()
+            .iter()
+            .map(|&(o, n)| o.saturating_add(n))
+            .max()
+            .unwrap_or(0);
+        Objects(BTreeMap::new(), extent)
+    }
+}
 
 impl<S: Store> Table for Objects<S> {
     fn flush(&self, bus: &mut Bus) {
@@ -126,6 +155,34 @@ impl<S: Store> Table for Objects<S> {
         for a in gone {
             self.0.remove(&a);
             guard::<S>(bus, a, false);
+        }
+    }
+
+    fn holding(&self, addr: u32) -> Option<u32> {
+        let (&a, _) = self.0.range(..=addr).next_back()?;
+        (addr - a < self.1).then_some(a)
+    }
+
+    fn lend(&mut self, bus: &mut Bus, addr: u32) {
+        if let Some(v) = self.0.remove(&addr) {
+            guard::<S>(bus, addr, false);
+            v.put(bus, addr);
+        }
+    }
+
+    fn take_back(&mut self, bus: &mut Bus, addr: u32) {
+        if let Some(v) = S::reload(bus, addr) {
+            self.0.insert(addr, v);
+            guard::<S>(bus, addr, true);
+        }
+    }
+
+    fn show(&self, bus: &mut Bus, addr: u32, on: bool) {
+        if let Some(v) = self.0.get(&addr) {
+            guard::<S>(bus, addr, !on);
+            if on {
+                v.put(bus, addr);
+            }
         }
     }
 
@@ -184,7 +241,7 @@ impl Cpu {
             .state
             .objects
             .entry(TypeId::of::<S>())
-            .or_insert_with(|| Box::new(Objects::<S>(BTreeMap::new())))
+            .or_insert_with(|| Box::new(Objects::<S>::new()))
             .as_any_mut()
             .downcast_mut::<Objects<S>>()
             .expect("objects of their own type")
@@ -242,6 +299,72 @@ impl Cpu {
         let mut v = T::load(&mut self.bus, addr);
         let r = f(&mut v);
         v.store(&mut self.bus, addr);
+        r
+    }
+
+    /// Lend the typed object of type `T` at `addr` to a callee that reads or writes its block
+    /// through a pointer into it (`f`): the view is written back and the bytes are the callee's
+    /// while `f` runs, then the object is loaded again with whatever the callee left there.
+    /// Without a live object `f` just runs.
+    pub fn lend_object<T: GuestObject, R>(
+        &mut self,
+        addr: u32,
+        f: impl FnOnce(&mut Cpu) -> R,
+    ) -> R {
+        let Some(v) = self.table::<Obj<T>>().remove(&addr) else {
+            return f(self);
+        };
+        guard::<Obj<T>>(&mut self.bus, addr, false);
+        v.put(&mut self.bus, addr);
+        let r = f(self);
+        self.object::<T>(addr);
+        r
+    }
+
+    /// Run `f`, raw code that reads or writes guest bytes at `addrs` through pointers (ones it
+    /// was given or kept: an emitter's source position, a callee's out parameter), with the typed
+    /// objects holding them lent to it: written back and out of its table while `f`
+    /// runs (typed accessors inside `f` see the block too), then loaded again.
+    pub fn lend_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
+        let mut held = Vec::new();
+        for (&id, t) in self.state.objects.iter_mut() {
+            for &addr in addrs {
+                if let Some(base) = t.holding(addr) {
+                    t.lend(&mut self.bus, base);
+                    held.push((id, base));
+                }
+            }
+        }
+        let r = f(self);
+        for (id, base) in held {
+            if let Some(t) = self.state.objects.get_mut(&id) {
+                t.take_back(&mut self.bus, base);
+            }
+        }
+        r
+    }
+
+    /// Run `f`, raw code that only reads guest bytes at `addrs` through pointers (ones a getter
+    /// returned, or a holder kept), with the typed objects holding them written back for it.
+    /// The objects stay typed: `f` must not change them, raw or typed.
+    pub fn peek_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
+        let mut held: Vec<(TypeId, u32)> = Vec::new();
+        for (&id, t) in self.state.objects.iter() {
+            for &addr in addrs {
+                if let Some(base) = t.holding(addr)
+                    && !held.contains(&(id, base))
+                {
+                    t.show(&mut self.bus, base, true);
+                    held.push((id, base));
+                }
+            }
+        }
+        let r = f(self);
+        for (id, base) in held {
+            if let Some(t) = self.state.objects.get(&id) {
+                t.show(&mut self.bus, base, false);
+            }
+        }
         r
     }
 
@@ -413,6 +536,48 @@ mod tests {
             2,
             "forgotten objects are not written"
         );
+    }
+
+    /// Two words, both owned while the object is live.
+    struct Pair([u32; 2]);
+
+    impl GuestObject for Pair {
+        fn load(bus: &mut Bus, addr: u32) -> Self {
+            Pair([bus.read32(addr), bus.read32(addr + 4)])
+        }
+        fn store(&self, bus: &mut Bus, addr: u32) {
+            bus.write32(addr, self.0[0]);
+            bus.write32(addr + 4, self.0[1]);
+        }
+        fn guard_ranges() -> Vec<(u32, u32)> {
+            vec![(0, 8)]
+        }
+    }
+
+    #[test]
+    fn pointers_into_objects_are_lent_and_peeked() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at).0 = [1, 2];
+        // A raw read through a pointer into the object sees the typed value, which stays typed.
+        assert_eq!(c.peek_at(&[at + 4], |c| c.bus.read32(at + 4)), 2);
+        assert!(c.live_object::<Pair>(at).is_some());
+        // A callee writing through such a pointer: the object takes the write, and typed reads
+        // inside the callee see the block.
+        c.lend_at(&[at + 4, at], |c| {
+            assert!(c.live_object::<Pair>(at).is_none(), "lent objects are out");
+            c.bus.write32(at + 4, 5);
+        });
+        assert_eq!(c.object::<Pair>(at).0, [1, 5]);
+        // A pointer past the owned bytes lends nothing.
+        c.lend_at(&[at + 8], |c| assert!(c.live_object::<Pair>(at).is_some()));
+        // The object itself, by its address.
+        c.object::<Pair>(at).0[0] = 3;
+        c.lend_object::<Pair, _>(at, |c| {
+            assert_eq!(c.bus.read32(at), 3);
+            c.bus.write32(at, 4);
+        });
+        assert_eq!(c.object::<Pair>(at).0, [4, 5]);
     }
 
     /// Words to the end of the block.

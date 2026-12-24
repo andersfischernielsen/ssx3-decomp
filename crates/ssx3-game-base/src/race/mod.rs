@@ -15,4 +15,4 @@ pub mod rider;
 pub use ai::{Ai, ai_table_word};
 pub use camera::{CameraBase, ChaseAlgorithm, GameCamera, camera_base, read_camera_base};
 pub use game_module::GameModule;
-pub use rider::{Rider, read_rider, with_rider};
+pub use rider::{Rider, lend_rider, read_rider, with_rider};

@@ -624,6 +624,13 @@ pub fn with_rider<R>(c: &mut Cpu, rider: u32, f: impl FnOnce(&mut Rider) -> R) -
     c.with_view::<Rider, R>(rider, f)
 }
 
+/// Lend the rider at `rider` to raw code that reads or writes it through a pointer into it
+/// (`f`, e.g. a memory clear of `active_lights`): see [`Cpu::lend_object`].
+#[inline]
+pub fn lend_rider<R>(c: &mut Cpu, rider: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
+    c.lend_object::<Rider, R>(rider, f)
+}
+
 impl Rider {
     /// Where the rider sits in a `Player`.
     pub const IN_PLAYER: u32 = 0xe10;

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! SSX3_GUARD=panic          (the default) panic at the access
-//! SSX3_GUARD=log:<path>     append one line per new access site: site, address, R/W
+//! SSX3_GUARD=log:<path>     append one line per new access site: site (and its callers), address, R/W
 //! ```
 //!
 //! The site is the first frame of the backtrace outside this crate, so a log build wants line
@@ -87,17 +87,32 @@ mod imp {
         })
     }
 
-    /// The first backtrace frame outside this crate (`file:line`).
+    /// The first backtrace frames outside this crate (`file:line`, callers after a `<`): the
+    /// access and the code that handed the callee its pointer.
     fn site() -> String {
+        const DEPTH: usize = 6;
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        bt.lines()
+        let frames: Vec<String> = bt
+            .lines()
             .filter_map(|l| l.trim().strip_prefix("at "))
-            .find(|l| l.contains("/crates/") && !l.contains("/ssx3-ee-rt/"))
+            .filter(|l| l.contains("/crates/") && !l.contains("/ssx3-ee-rt/"))
+            // The call plumbing and the raw-word helpers: the code above them is the site.
+            .filter(|l| {
+                !["/call.rs:", "/guest_calls.rs:", "/guest.rs:"]
+                    .iter()
+                    .any(|p| l.contains(p))
+            })
             .map(|l| {
                 let l = &l[l.find("/crates/").map_or(0, |i| i + 1)..];
                 l.rsplit_once(':').map_or(l, |(p, _col)| p).to_string()
             })
-            .unwrap_or_else(|| "?".into())
+            .take(DEPTH)
+            .collect();
+        if frames.is_empty() {
+            "?".into()
+        } else {
+            frames.join(" < ")
+        }
     }
 
     #[cold]
