@@ -370,6 +370,9 @@ fn boot_movies_update_orig(c: &mut Cpu) {
                                                     break 'b_1a29ac;
                                                 } else {
                                                     c.cycles += 3;
+                                                    // The pad is typed state: this reads its
+                                                    // count from its block.
+                                                    c.release_object(c.g[V0][0] as u32);
                                                     c.g[V0][0] = c.lw(c.g[V0][0] as u32);
                                                     c.g[A0][0] = c.g[S4][0];
                                                     if c.g[V0][0] == 0 {
@@ -649,6 +652,91 @@ pub(crate) mod tests {
             assert_eq!(pc_g, pc_h);
             assert_eq!(flag_g, 0);
             assert_eq!(flag_h, (playing != 0) as u32, "player {playing:#x}");
+        }
+    }
+
+    /// A button ends the movie that plays: the pad's count is asked of the typed pad, its block
+    /// still holds the zero from before the pad's first update.
+    #[test]
+    fn boot_movies_end_on_a_button_of_the_typed_pad() {
+        use std::ptr::addr_of_mut;
+        const FE: u32 = 0x0010_0000;
+        const APP: u32 = DATA + 0x7f_3000;
+        /// The movie and the input only this test uses.
+        const PLAYER: u32 = DATA + 0x7f_3200;
+        const INPUT: u32 = DATA + 0x7f_3300;
+        const PAD: u32 = DATA + 0x7f_3400;
+        const DONE: u32 = 0xb5adc;
+        fn fake_player_update(c: &mut Cpu) {
+            if c.g[A0][0] as u32 != PLAYER {
+                fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_player_update),
+                    ee::s06::f_00253938__generated,
+                );
+                return;
+            }
+            c.pc = c.g[RA][0] as u32;
+        }
+        fn fake_player_dtor(c: &mut Cpu) {
+            if c.g[A0][0] as u32 != PLAYER {
+                fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_player_dtor),
+                    ee::s06::f_00253418__generated,
+                );
+                return;
+            }
+            c.pc = c.g[RA][0] as u32;
+        }
+        fn fake_eval_bool(c: &mut Cpu) {
+            if c.g[A0][0] as u32 != INPUT {
+                fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_eval_bool),
+                    ee::s10::f_00320c48__generated,
+                );
+                return;
+            }
+            c.g[V0][0] = 1;
+            c.pc = c.g[RA][0] as u32;
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            fakes::hook(
+                addr_of_mut!(ee::s06::OVERRIDE_00253938),
+                fake_player_update,
+                fakes::prev_cell(fake_player_update),
+            );
+            fakes::hook(
+                addr_of_mut!(ee::s06::OVERRIDE_00253418),
+                fake_player_dtor,
+                fakes::prev_cell(fake_player_dtor),
+            );
+            fakes::hook(
+                addr_of_mut!(ee::s10::OVERRIDE_00320C48),
+                fake_eval_bool,
+                fakes::prev_cell(fake_eval_bool),
+            );
+        });
+        for count in [0, 0x18] {
+            let mut c = crate::difftest::fresh();
+            fakes::machine_rt(&mut c, 0, 0x001a_27a0, 0);
+            let (app, movies) = (gp(&c, -0x848), gp(&c, -0x1724));
+            c.bus.write32(app, APP);
+            c.bus.write32(movies, 2);
+            for i in 0..2 {
+                c.bus.write32(APP + 0xb0 + 4 * i, INPUT);
+            }
+            c.bus.write32(INPUT, PAD);
+            c.bus.write32(PAD, 0);
+            ssx3_game_input::pad::pad(&mut c, PAD).count = count;
+            c.bus.write32(FE + BOOT_PLAYER, PLAYER);
+            c.g[A0][0] = FE as u64;
+            boot_movies_update(&mut c);
+            let ended = (c.bus.read32(FE + DONE), c.bus.read32(FE + BOOT_PLAYER));
+            let want = if count == 0 { (0, PLAYER) } else { (1, 0) };
+            assert_eq!(ended, want, "{count} buttons");
         }
     }
 
