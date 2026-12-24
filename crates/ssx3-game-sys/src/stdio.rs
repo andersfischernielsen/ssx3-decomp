@@ -324,28 +324,80 @@ pub fn sflags(c: &mut Cpu, reent: u32, mode: u32, optr: u32) -> u32 {
 
 // --- Multibyte decoding. -----------------------------------------------------------------------
 
-/// Store the decoded character (the old body's sink for a null `pwc` was a stack slot).
-fn put_wc(c: &mut Cpu, pwc: u32, v: u32) {
-    if pwc != 0 {
-        sh(c, pwc, v);
+/// Where `_mbtowc_r` leaves its results: the guest slots (`pwc`, `state`) of the register-level
+/// adapter, or Rust values for a typed caller ([`MbValue`]). The decoder stores in the order of
+/// the old body (the state word, then the character), so a guest sink keeps the old writes.
+trait MbSink {
+    /// The multibyte state word (read only by the ISO-2022-JP locale).
+    fn load_state(&mut self, c: &mut Cpu) -> u32;
+    fn store_state(&mut self, c: &mut Cpu, v: u32);
+    /// The decoded character (a 16-bit `wchar_t`; the low half of `v` is kept).
+    fn store_wc(&mut self, c: &mut Cpu, v: u32);
+}
+
+/// The guest slots `pwc` (nothing is written for a null one: the old body's sink was a stack
+/// slot) and `state`.
+struct GuestMb {
+    pwc: u32,
+    state: u32,
+}
+
+impl MbSink for GuestMb {
+    fn load_state(&mut self, c: &mut Cpu) -> u32 {
+        lw(c, self.state)
+    }
+    fn store_state(&mut self, c: &mut Cpu, v: u32) {
+        sw(c, self.state, v);
+    }
+    fn store_wc(&mut self, c: &mut Cpu, v: u32) {
+        if self.pwc != 0 {
+            sh(c, self.pwc, v);
+        }
+    }
+}
+
+/// The result of one `_mbtowc_r` call as Rust values (the owned core of the typed callers, e.g.
+/// `__svfscanf`): the return value, the character if one was decoded and the new multibyte
+/// state if the call set it. `state` goes in as the current multibyte state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MbValue {
+    pub ret: u32,
+    pub wc: Option<u16>,
+    pub state: u32,
+}
+
+struct ValueMb {
+    state: u32,
+    wc: Option<u16>,
+}
+
+impl MbSink for ValueMb {
+    fn load_state(&mut self, _c: &mut Cpu) -> u32 {
+        self.state
+    }
+    fn store_state(&mut self, _c: &mut Cpu, v: u32) {
+        self.state = v;
+    }
+    fn store_wc(&mut self, _c: &mut Cpu, v: u32) {
+        self.wc = Some(v as u16);
     }
 }
 
 /// The C locale (and any locale name shorter than two bytes): one byte per character.
-fn single_byte(c: &mut Cpu, pwc: u32, s: u32) -> u32 {
+fn single_byte(c: &mut Cpu, out: &mut dyn MbSink, s: u32) -> u32 {
     if s == 0 {
         return 0;
     }
     let b = lbu(c, s);
-    put_wc(c, pwc, b);
+    out.store_wc(c, b);
     (b != 0) as u32
 }
 
-/// A two-byte character at `s`: `pwc = s[0] << 8 | s[1]`, 2 bytes.
-fn two_bytes(c: &mut Cpu, pwc: u32, s: u32) -> u32 {
+/// A two-byte character at `s`: `wc = s[0] << 8 | s[1]`, 2 bytes.
+fn two_bytes(c: &mut Cpu, out: &mut dyn MbSink, s: u32) -> u32 {
     let lead = lbu(c, s);
     let trail = lbu(c, s.wrapping_add(1));
-    put_wc(c, pwc, (lead << 8).wrapping_add(trail));
+    out.store_wc(c, (lead << 8).wrapping_add(trail));
     2
 }
 
@@ -395,16 +447,32 @@ fn jis_class(ch: u32) -> u32 {
 /// `"C-EUCJP"`, `"C-JIS"`; anything else is single byte), write it through `pwc` and return the
 /// bytes used (-1 invalid or incomplete, 0 for a null string or the end of one).
 pub fn mbtowc_r(c: &mut Cpu, reent: u32, pwc: u32, s: u32, n: u32, state: u32) -> R<u32> {
+    mbtowc_with(c, reent, s, n, &mut GuestMb { pwc, state })
+}
+
+/// [`mbtowc_r`] with the results as Rust values (the owned core): `state` is the multibyte state
+/// going in; `pwc` is never written, the decoded character comes back in the value.
+pub fn mbtowc_value(c: &mut Cpu, reent: u32, s: u32, n: u32, state: u32) -> R<MbValue> {
+    let mut out = ValueMb { state, wc: None };
+    let ret = mbtowc_with(c, reent, s, n, &mut out)?;
+    Ok(MbValue {
+        ret,
+        wc: out.wc,
+        state: out.state,
+    })
+}
+
+fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) -> R<u32> {
     let minus1 = -1i32 as u32;
     if s != 0 && n == 0 {
         return Ok(minus1);
     }
     let name = lw(c, reent + REENT_LOCALE);
     if name == 0 {
-        return Ok(single_byte(c, pwc, s));
+        return Ok(single_byte(c, out, s));
     }
     if gcall(c, STRLEN, [name])? < 2 {
-        return Ok(single_byte(c, pwc, s));
+        return Ok(single_byte(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
     if gcall(c, STRCMP, [name, LOCALE_SJIS])? == 0 {
@@ -414,14 +482,14 @@ pub fn mbtowc_r(c: &mut Cpu, reent: u32, pwc: u32, s: u32, n: u32, state: u32) -
         }
         let lead = lbu(c, s);
         if !((0x81..=0x9f).contains(&lead) || (0xe0..=0xef).contains(&lead)) {
-            return Ok(single_byte(c, pwc, s));
+            return Ok(single_byte(c, out, s));
         }
         let trail = lbu(c, s.wrapping_add(1));
         if n < 2 {
             return Ok(minus1);
         }
         if (0x40..=0x7e).contains(&trail) || (0x80..=0xfc).contains(&trail) {
-            return Ok(two_bytes(c, pwc, s));
+            return Ok(two_bytes(c, out, s));
         }
         return Ok(minus1);
     }
@@ -433,24 +501,24 @@ pub fn mbtowc_r(c: &mut Cpu, reent: u32, pwc: u32, s: u32, n: u32, state: u32) -
         }
         let lead = lbu(c, s);
         if !(0xa1..=0xfe).contains(&lead) {
-            return Ok(single_byte(c, pwc, s));
+            return Ok(single_byte(c, out, s));
         }
         let trail = lbu(c, s.wrapping_add(1));
         if n < 2 || !(0xa1..=0xfe).contains(&trail) {
             return Ok(minus1);
         }
-        return Ok(two_bytes(c, pwc, s));
+        return Ok(two_bytes(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
     if gcall(c, STRCMP, [name, LOCALE_JIS])? != 0 {
-        return Ok(single_byte(c, pwc, s));
+        return Ok(single_byte(c, out, s));
     }
     // ISO-2022-JP: a table-driven state machine over escape sequences.
     if s == 0 {
-        sw(c, state, 0);
+        out.store_state(c, 0);
         return Ok(1);
     }
-    let mut row: u32 = if lw(c, state) == 0 { 0 } else { 3 };
+    let mut row: u32 = if out.load_state(c) == 0 { 0 } else { 3 };
     let mut i = 0u32;
     let mut start = s;
     loop {
@@ -467,26 +535,26 @@ pub fn mbtowc_r(c: &mut Cpu, reent: u32, pwc: u32, s: u32, n: u32, state: u32) -
         }
         match lw(c, JIS_JUMP + action * 4) {
             JIS_ONE_BYTE => {
-                sw(c, state, 0);
+                out.store_state(c, 0);
                 let b = lbu(c, start);
-                put_wc(c, pwc, b);
+                out.store_wc(c, b);
                 return Ok(i + 1);
             }
             JIS_TWO_BYTES => {
-                sw(c, state, 0);
-                two_bytes(c, pwc, start);
+                out.store_state(c, 0);
+                two_bytes(c, out, start);
                 return Ok(i + 1);
             }
             JIS_TWO_BYTES_STATE1 => {
-                sw(c, state, 1);
-                two_bytes(c, pwc, start);
+                out.store_state(c, 1);
+                two_bytes(c, out, start);
                 return Ok(start.wrapping_sub(s).wrapping_add(2));
             }
             JIS_ADVANCE => start = at.wrapping_add(1),
             JIS_LOOP => {}
             JIS_RESET_ZERO => {
-                sw(c, state, 0);
-                put_wc(c, pwc, 0);
+                out.store_state(c, 0);
+                out.store_wc(c, 0);
                 return Ok(i);
             }
             JIS_INVALID => return Ok(minus1),
@@ -1728,6 +1796,29 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
 /// the class, NUL ends the format. Returns the format position past `]` (at the NUL for an
 /// unterminated class).
 pub fn sccl(c: &mut Cpu, tab: u32, fmt: u32) -> u32 {
+    sccl_with(c, fmt, &mut |c, idx, v| {
+        sb(c, tab.wrapping_add(idx as u32), v)
+    })
+}
+
+/// [`sccl`] with the table as a Rust value (the owned core of `__svfscanf`): the class table of
+/// the `%[...]` at `fmt` (entry `b` is 1 when the byte `b` is in the class), and the format
+/// position past it. A member is indexed as a signed byte, so a byte of 0x80 or more lands on
+/// the entries below the table: those writes (the old body made them on the stack below its
+/// table) are dropped, a range that starts there still fills the entries it crosses.
+pub fn sccl_value(c: &mut Cpu, fmt: u32) -> ([u8; 256], u32) {
+    let mut tab = [0u8; 256];
+    let next = sccl_with(c, fmt, &mut |_, idx, v| {
+        if let Some(e) = tab.get_mut(idx as u32 as usize) {
+            *e = v as u8;
+        }
+    });
+    (tab, next)
+}
+
+/// The class scan: `put(c, index, value)` stores a table entry (the index is signed, as the old
+/// body computed it), in the order of the old body.
+fn sccl_with(c: &mut Cpu, fmt: u32, put: &mut dyn FnMut(&mut Cpu, i32, u32)) -> u32 {
     let mut next = fmt;
     let mut cur = lbs(c, next);
     next = next.wrapping_add(1);
@@ -1738,7 +1829,7 @@ pub fn sccl(c: &mut Cpu, tab: u32, fmt: u32) -> u32 {
         next = next.wrapping_add(1);
     }
     for i in 0..256u32 {
-        sb(c, tab.wrapping_add(i), negate);
+        put(c, i as i32, negate);
     }
     if cur == 0 {
         return next.wrapping_sub(1);
@@ -1746,7 +1837,7 @@ pub fn sccl(c: &mut Cpu, tab: u32, fmt: u32) -> u32 {
     let member = 1 - negate;
     'class: loop {
         loop {
-            sb(c, tab.wrapping_add(cur as u32), member);
+            put(c, cur, member);
             let mut peek = lbs(c, next);
             loop {
                 next = next.wrapping_add(1);
@@ -1770,7 +1861,7 @@ pub fn sccl(c: &mut Cpu, tab: u32, fmt: u32) -> u32 {
                 next = next.wrapping_add(1);
                 loop {
                     cur += 1;
-                    sb(c, tab.wrapping_add(cur as u32), member);
+                    put(c, cur, member);
                     if cur >= peek {
                         break;
                     }

@@ -3751,6 +3751,75 @@ fn copy_blocks(c: &mut Cpu, dst: u32, src: u32, blocks: u32) {
 /// copy of the settings block (`+0x20 .. +0xc0` to `+0xd4`); then copy the 0xd4-byte options
 /// record at the start of the SND state to `out`. Returns the capabilities word.
 pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
+    let (options, caps) = get_config_value(c)?;
+    options.write_to(c, out);
+    Ok(caps)
+}
+
+const SND_OPTIONS_SIZE: usize = 0xd4;
+
+/// The SND options record (`SndOptions`, `0xd4` bytes: the start of the state block at
+/// `0x50a8e8`) as an owned value: what `SND_GetConfig` hands out and `SND_SetConfig` takes. The
+/// first `0x20` bytes are the driver's own words (`SND_SetConfig` never reads them), `0x20..0xc0`
+/// the settings block, `0xc0..0xd4` the tail. Fields are read and written through the byte
+/// offsets of the record (little endian).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SndOptions {
+    bytes: [u8; SND_OPTIONS_SIZE],
+}
+
+impl SndOptions {
+    /// Bytes of the record.
+    pub const SIZE: usize = SND_OPTIONS_SIZE;
+
+    /// A zeroed record.
+    pub fn zeroed() -> Self {
+        Self {
+            bytes: [0; Self::SIZE],
+        }
+    }
+
+    /// The `len` bytes at `from` of the guest record at `at` (the rest stays zero).
+    fn read_range(c: &mut Cpu, at: u32, from: usize, len: usize) -> Self {
+        let mut options = Self::zeroed();
+        for i in from..from + len {
+            options.bytes[i] = c.lbu(at.wrapping_add(i as u32)) as u8;
+        }
+        options
+    }
+
+    /// The whole record at `at`.
+    pub fn read_from(c: &mut Cpu, at: u32) -> Self {
+        Self::read_range(c, at, 0, Self::SIZE)
+    }
+
+    /// Write the whole record to `at`.
+    pub fn write_to(&self, c: &mut Cpu, at: u32) {
+        for (i, b) in self.bytes.iter().enumerate() {
+            c.sb(at.wrapping_add(i as u32), *b as u64);
+        }
+    }
+
+    /// The byte at `offset`.
+    pub fn u8_at(&self, offset: usize) -> u8 {
+        self.bytes[offset]
+    }
+
+    /// Set the byte at `offset`.
+    pub fn set_u8(&mut self, offset: usize, v: u8) {
+        self.bytes[offset] = v;
+    }
+
+    /// Set the little-endian halfword at `offset`.
+    pub fn set_u16(&mut self, offset: usize, v: u16) {
+        self.bytes[offset..offset + 2].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// `SND_GetConfig` with an owned result: the options record and the capabilities word it
+/// returns. On the first call it loads the defaults as the guest function does (see
+/// [`get_config`]).
+pub fn get_config_value(c: &mut Cpu) -> R<(SndOptions, u32)> {
     if rd32(c, k::CAPS_SEEN) == 0 {
         let caps = gcall(c, k::SET_DEFAULT_CONFIG, NO_ARGS)?;
         wr32(c, k::CAPS, caps);
@@ -3761,20 +3830,27 @@ pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
         wr32(c, STATE + k::S_UPDATE_PERIOD, 0xbf80_0000);
         copy_blocks(c, STATE + k::S_SAVED, STATE + k::S_OPTIONS, 5);
     }
-    copy_blocks(c, out, STATE, 6);
-    copy_bytes(c, out.wrapping_add(0xc0), STATE + 0xc0, 0x14);
-    Ok(rd32(c, k::CAPS))
+    let options = SndOptions::read_from(c, STATE);
+    Ok((options, rd32(c, k::CAPS)))
 }
 
 /// `int SND_SetConfig(const SndOptions* cfg)` (0x3b4fc0): copy the settings block (`cfg + 0x20 ..
 /// + 0xc0`) and the 0x14 bytes after it into the SND state, apply them (`SND_ApplyConfig`) and
 /// save a copy of the applied settings (to `+0xd4`). Returns 0.
 pub fn set_config(c: &mut Cpu, cfg: u32) -> R<u32> {
-    copy_blocks(c, STATE + k::S_OPTIONS, cfg.wrapping_add(0x20), 5);
-    copy_bytes(c, STATE + 0xc0, cfg.wrapping_add(0xc0), 0x14);
+    let options = SndOptions::read_range(c, cfg, 0x20, SndOptions::SIZE - 0x20);
+    set_config_value(c, &options)?;
+    Ok(0)
+}
+
+/// `SND_SetConfig` from an owned record (see [`set_config`]; the first `0x20` bytes are not used).
+pub fn set_config_value(c: &mut Cpu, options: &SndOptions) -> R<()> {
+    for i in 0x20..SndOptions::SIZE {
+        wr8(c, STATE + i as u32, options.bytes[i] as u32);
+    }
     gcall(c, k::APPLY_CONFIG, NO_ARGS)?;
     copy_blocks(c, STATE + k::S_SAVED, STATE + k::S_OPTIONS, 5);
-    Ok(0)
+    Ok(())
 }
 
 /// `int SND_Init(void* heap, int size)` (0x3b5158): initialise the sound library once: clear and

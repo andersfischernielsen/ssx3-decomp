@@ -43,7 +43,7 @@ fn copy_sign(x: FpuF32, y: FpuF32) -> FpuF32 {
 
 /// `float floorf(float x)` (0x40f8e8). The original also tests `x + 1e30 > 0`, to raise a flag the
 /// PS2 does not have. It does so only where `|x| < 2^23`, so the test always holds.
-fn floor(x: FpuF32) -> FpuF32 {
+pub fn floor(x: FpuF32) -> FpuF32 {
     let exponent = (x.0 >> FRACTION_BITS & 0xff) as i32 - EXPONENT_BIAS;
     let negative = x.0 & SIGN != 0;
     if exponent >= FRACTION_BITS {

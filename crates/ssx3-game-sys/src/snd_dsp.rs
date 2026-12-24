@@ -195,6 +195,27 @@ pub fn spu_mem_clamp_block(c: &mut Cpu, addr_p: u32, size_p: u32) {
     }
 }
 
+/// `SND_SpuMemClampBlock` on values (n47): the clamped `(addr, size)` of a block, for callers
+/// that hold the pair in Rust instead of lending two guest words. The pair never aliases here, so
+/// the second read of `size` sees the first step's result exactly as the pointer form does when
+/// the two words are distinct.
+pub fn spu_mem_clamp_value(c: &mut Cpu, addr: u32, size: u32) -> (u32, u32) {
+    let mut addr = addr as i32;
+    let mut size = size as i32;
+    let limit = lhu(c, SPU_STATE + SPUMEM_LIMIT1) as i32;
+    if addr < limit {
+        size = size.wrapping_sub(limit.wrapping_sub(addr));
+        addr = limit;
+    }
+    for off in [SPUMEM_LIMIT2, SPUMEM_LIMIT3] {
+        let limit = lhu(c, SPU_STATE + off) as i32;
+        if limit < addr.wrapping_add(size) {
+            size = limit.wrapping_sub(addr);
+        }
+    }
+    (addr as u32, size as u32)
+}
+
 /// `int SND_SpuMemSetBase(int start, int end)` (0x3b5b20): `SNDI_SpuMemSetBase` under the sound
 /// lock.
 pub fn spu_mem_set_base(c: &mut Cpu, start: u32, end: u32) -> R<u32> {
