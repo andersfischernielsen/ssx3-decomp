@@ -146,6 +146,7 @@ const UBER_GAME_MODE: u32 = 0x214;
 const CROWD_COUNT: u32 = 0x14;
 const CROWD_INSTANCES: u32 = 0x18;
 const CROWD_INSTANCE_SIZE: u32 = 0x190;
+#[cfg(all(test, feature = "ee-reference"))]
 const CROWD_INSTANCE_REACTION: u32 = 0x18c;
 
 /// Wall-hit call: event sound table pointer, rider body, trigger manager and player clock.
@@ -624,7 +625,10 @@ pub fn crowd_audio_get_instance_reaction(c: &mut Cpu, this: u32, i: u64) -> R<u6
     let base = c.lw(this.wrapping_add(CROWD_INSTANCES)) as u32;
     let off = (i as u32).wrapping_mul(CROWD_INSTANCE_SIZE);
     let inst = base.wrapping_add(off);
-    Ok(c.lw(inst.wrapping_add(CROWD_INSTANCE_REACTION)))
+    Ok(sx(c.read_object::<crate::sound_state::CrowdInstance, _>(
+        inst,
+        |x| x.reaction,
+    )))
 }
 
 // --- SSXAudioSystem_CalcSurfaceLoopGroup1 (0x293740). ------------------------------------------

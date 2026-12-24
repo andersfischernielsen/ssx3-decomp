@@ -465,13 +465,13 @@ pub fn crowd_audio_add_sample_file(c: &mut Cpu, list: u32, name: u32, flags: u32
 /// fields, the 12-byte entries from +0x20 to +0xdc, and the three 0x30-byte slots; returns
 /// `self`.
 pub fn crowd_audio_init_instance(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(0x10), 0);
-    wr32(c, this.wrapping_add(0xd8), 0xffff_ffff);
-    wr32(c, this, 0xffff_ffff);
-    wr32(c, this.wrapping_add(0x14), 0);
-    wr32(c, this.wrapping_add(0x18), 0);
-    wr32(c, this.wrapping_add(0x1c), 0);
-    wr32(c, this.wrapping_add(0xd4), 0);
+    {
+        let inst = c.object::<crate::sound_state::CrowdInstance>(this);
+        inst.pos = [0; 4];
+        inst.handle = 0xffff_ffff;
+        inst.id_word = 0xffff_ffff;
+        inst.source_count = 0;
+    }
     let mut v1: i32 = 2;
     loop {
         v1 = v1.wrapping_sub(1);
@@ -482,43 +482,34 @@ pub fn crowd_audio_init_instance(c: &mut Cpu, this: u32) -> u32 {
             deliver_event_here(c, 0x002a_4d90);
         }
     }
-    wr32(c, this.wrapping_add(0x184), 3);
-    wr32(c, this.wrapping_add(0x174), 0xffff_ffff);
-    wr32(c, this.wrapping_add(0x170), 0);
-    wr32(c, this.wrapping_add(0x178), 0);
-    wr32(c, this.wrapping_add(0x17c), 0);
-    wr32(c, this.wrapping_add(0x180), 0);
-    wr32(c, this.wrapping_add(0x188), 0);
-    wr32(c, this.wrapping_add(0x18c), 0);
-    let mut p1 = this.wrapping_add(0x20);
-    let mut p2 = this.wrapping_add(0x24);
-    let mut p3 = this.wrapping_add(0x28);
-    let end = this.wrapping_add(0xdc);
-    loop {
-        wr32(c, p1, 0);
-        wr32(c, p2, 0);
-        wr32(c, p3, 0);
-        p1 = p1.wrapping_add(0xc);
-        p2 = p2.wrapping_add(0xc);
-        p3 = p3.wrapping_add(0xc);
-        let more = (sx(p3) as i64) < (sx(end) as i64);
-        if !more {
-            break;
-        }
-        if event_due(c) {
+    {
+        let inst = c.object::<crate::sound_state::CrowdInstance>(this);
+        inst.cheer_kind = 3;
+        inst.cheer_handle = 0xffff_ffff;
+        inst.mode = 0;
+        inst.loudness = 0;
+        inst.vol_control = 0;
+        inst.state = 0;
+        inst.volume = 0;
+        inst.reaction = 0;
+    }
+    for i in 0..15usize {
+        c.object::<crate::sound_state::CrowdInstance>(this).sources[i] = [0; 3];
+        if i < 14 && event_due(c) {
             deliver_event_here(c, 0x002a_4de0);
         }
     }
-    let mut p = this;
     let mut index: u32 = 0;
     loop {
-        wr32(c, p.wrapping_add(0x100), index);
-        wr32(c, p.wrapping_add(0xe0), 0xffff_ffff);
+        {
+            let inst = c.object::<crate::sound_state::CrowdInstance>(this);
+            crate::sound_state::crowd_group_set(inst, index as usize, 8, index);
+            crate::sound_state::crowd_group_set(inst, index as usize, 0, 0xffff_ffff);
+            crate::sound_state::crowd_group_set(inst, index as usize, 1, 0xffff_ffff);
+            crate::sound_state::crowd_group_set(inst, index as usize, 2, 0);
+        }
         index = index.wrapping_add(1);
-        wr32(c, p.wrapping_add(0xe4), 0xffff_ffff);
-        wr32(c, p.wrapping_add(0xe8), 0);
         let more = (sx(index) as i64) < 3;
-        p = p.wrapping_add(0x30);
         if !more {
             break;
         }

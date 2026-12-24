@@ -134,6 +134,32 @@ ssx3_ee_rt::guest_struct! {
     }
 }
 
+/// Read the crowd instance at `addr`. Voice -1 (nobody plays on this machine) names the bytes
+/// before the first instance: those are read where they are.
+pub(crate) fn read_crowd<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&CrowdInstance) -> R,
+) -> R {
+    if c.live_object::<CrowdInstance>(addr).is_some() {
+        return c.read_object(addr, f);
+    }
+    c.peek_span(addr, CrowdInstance::SIZE, |c| c.read_object(addr, f))
+}
+
+/// Change the crowd instance at `addr`; for voice -1 the bytes before the first instance, which
+/// stay with whoever owns them (the last word but one of them counts the instances).
+pub(crate) fn change_crowd<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&mut CrowdInstance) -> R,
+) -> R {
+    if c.live_object::<CrowdInstance>(addr).is_some() {
+        return c.with_view(addr, f);
+    }
+    c.lend_span(addr, CrowdInstance::SIZE, |c| c.with_view(addr, f))
+}
+
 /// One word of a crowd instance's record `g` (words 0..4 and 8..12; the position words
 /// 4..8 between them are lent by address and stay on the bus).
 pub fn crowd_group_word(i: &CrowdInstance, g: usize, w: usize) -> u32 {

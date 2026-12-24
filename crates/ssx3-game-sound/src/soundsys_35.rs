@@ -32,6 +32,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::{change_crowd, read_crowd};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -117,13 +118,21 @@ const QUEUE_RADII: u32 = 0x6c;
 /// queue at `+0x178`/`+0x17c`/`+0`, the bend curve/time (`+0x184`/`+0x188`), `+0xd8` passed to
 /// push-params, and the play results at `+0x174`/`+0x18c`.
 const INST_ACTIVE: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_HANDLE: u32 = 0xd4;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_HANDLE_D8: u32 = 0xd8;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_OUT_174: u32 = 0x174;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_FIELD_178: u32 = 0x178;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_FIELD_17C: u32 = 0x17c;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_BEND_CURVE: u32 = 0x184;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_BEND_TIME: u32 = 0x188;
+#[cfg(all(test, feature = "ee-reference"))]
 const INST_OUT_18C: u32 = 0x18c;
 
 /// `CrowdAudio` destructor: the sound manager pointer is `*this`; its monitor reference is at
@@ -259,12 +268,12 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// the returned handle and the next/previous voice.
 fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> R<()> {
     call4(c, CROWD_AUDIO_INSTANCE_STOP_SOUND, [sx(this), 0, 0, 0])?;
-    if rd32(c, this.wrapping_add(INST_HANDLE)) == 0 {
+    if read_crowd(c, this, |i| i.source_count) == 0 {
         return Ok(());
     }
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let rec_off = voice.wrapping_mul(BANK_RECORD_STRIDE);
-    wr32(c, this.wrapping_add(INST_BEND_CURVE), voice);
+    change_crowd(c, this, |i| i.cheer_kind = voice);
     let record = bank.wrapping_add(rec_off).wrapping_add(BANK_RECORDS);
     let f0 = FpuF32(rd32(c, record.wrapping_add(BANK_RECORD_FALL)));
     let pick_arg = if fall {
@@ -274,14 +283,14 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     };
     let f1 = FpuF32(rd32(c, record.wrapping_add(BANK_RECORD_RISE)));
     let bend = f0 + f1;
-    wr32(c, this.wrapping_add(INST_BEND_TIME), bend.0);
+    change_crowd(c, this, |i| i.volume = bend.0);
     let sample = call4(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [pick_arg, 0, 0, 0])?;
     if sample == 0 {
         return Ok(());
     }
     // Push the play params: bank, instance handle (+0xd8), picked sample.
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
-    let handle = rd32(c, this.wrapping_add(INST_HANDLE_D8));
+    let handle = read_crowd(c, this, |i| i.handle);
     call4(
         c,
         MIDI_BANKS_PUSH_PLAY_PARAMS,
@@ -295,7 +304,7 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     wr32(c, slot, this.wrapping_add(INST_ACTIVE));
     // Store the level word at volumes[count].
     let monitor = rd32(c, bank);
-    let field = rd32(c, this.wrapping_add(INST_FIELD_178));
+    let field = read_crowd(c, this, |i| i.loudness);
     let count = rd32(c, monitor.wrapping_add(MON_TOP));
     let queue = monitor.wrapping_add(QUEUE);
     let levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
@@ -315,7 +324,7 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let monitor = rd32(c, bank);
     let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let field17c = rd32(c, this.wrapping_add(INST_FIELD_17C));
+    let field17c = read_crowd(c, this, |i| i.vol_control);
     let table = rd32(c, monitor.wrapping_add(MON_SAMPLES));
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, field17c);
@@ -326,7 +335,7 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, 1);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
-    let self_word = rd32(c, this);
+    let self_word = read_crowd(c, this, |i| i.id_word);
     let monitor = rd32(c, bank);
     let count = rd32(c, monitor.wrapping_add(MON_TOP));
     let table = rd32(c, monitor.wrapping_add(MON_GLOBALS_23C));
@@ -335,8 +344,10 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let played = call4(c, MIDI_BANKS_PLAY, [sx(bank), sx(self_word), 1, 0x18])?;
     let next_voice = if fall { !voice } else { voice.wrapping_add(1) };
-    wr32(c, this.wrapping_add(INST_OUT_174), played as u32);
-    wr32(c, this.wrapping_add(INST_OUT_18C), next_voice);
+    change_crowd(c, this, |i| {
+        i.cheer_handle = played as u32;
+        i.reaction = next_voice;
+    });
     Ok(())
 }
 
@@ -970,6 +981,7 @@ mod tests {
     const CFG_SET_OK: u32 = CFG + 0x38;
     const CFG_MASK: u32 = CFG + 0x3c;
     const CFG_BE_V0: u32 = CFG + 0x40;
+    const CFG_PLAY_UNWINDS: u32 = CFG + 0x48;
 
     const JOURNAL: u32 = DATA + 0x10200;
     const J_ADD_TIMER: u32 = JOURNAL;
@@ -1049,15 +1061,23 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_stop s08 OVERRIDE_002A6848 f_002a6848__generated |c| answer_void(c);
+        fake_stop s08 OVERRIDE_002A6848 f_002a6848__generated |c| {
+            nobody_owns_the_voice(c);
+            answer_void(c)
+        };
         fake_pick s08 OVERRIDE_002A4CA0 f_002a4ca0__generated |c| {
+            nobody_owns_the_voice(c);
             let v = c.bus.read64(CFG_PICK_V0);
             answer(c, v)
         };
         fake_push s08 OVERRIDE_002A8450 f_002a8450__generated |c| answer_void(c);
         fake_play s08 OVERRIDE_002A86B8 f_002a86b8__generated |c| {
+            nobody_owns_the_voice(c);
             let v = c.bus.read64(CFG_PLAY_V0);
-            answer(c, v)
+            answer(c, v);
+            if c.bus.read32(CFG_PLAY_UNWINDS) != 0 {
+                c.pc = c.pc.wrapping_add(8);
+            }
         };
         fake_add_instance s08 OVERRIDE_002ACFE0 f_002acfe0__generated |c| {
             let v = c.bus.read64(CFG_INST_V0);
@@ -1170,6 +1190,7 @@ mod tests {
         );
         put32(c, INSTANCE, 0x9900_0000u32.wrapping_add(seed));
         put32(c, INSTANCE + INST_ACTIVE, seed.rotate_left(9));
+        put32(c, CFG_PLAY_UNWINDS, u32::from(seed % 5 == 4));
         put32(c, INSTANCE + INST_BEND_CURVE, 0x1111_1111);
         put32(c, INSTANCE + INST_BEND_TIME, 0x2222_2222);
         put32(c, INSTANCE + INST_OUT_174, 0x3333_3333);
@@ -1227,6 +1248,23 @@ mod tests {
         c.g[A1][0] = hi | voice as u64;
         c.g[A2][0] = sx(0xdead_0000 ^ seed);
         c.g[A3][0] = sx(0xbeef_0000 ^ seed);
+    }
+
+    /// The voice of these fixtures is not live, like voice -1 in the game, and nothing may own
+    /// its bytes then: during the calls, after them and after an unwind.
+    fn nobody_owns_the_voice(c: &mut Cpu) {
+        let live = c.live_object::<crate::sound_state::CrowdInstance>(INSTANCE);
+        assert!(live.is_none(), "voice -1 is owned");
+    }
+
+    fn typed_trick(c: &mut Cpu) {
+        a_crowd_audio_instance_play_trick(c);
+        nobody_owns_the_voice(c);
+    }
+
+    fn typed_fall(c: &mut Cpu) {
+        a_crowd_audio_instance_play_fall(c);
+        nobody_owns_the_voice(c);
     }
 
     fn midi_fixture(c: &mut Cpu, seed: u32) {
@@ -1573,7 +1611,7 @@ mod tests {
     fn crowd_audio_instance_play_trick_boundary() {
         fakes::boundary(
             ssx3_ee::s08::f_002a64a0__generated,
-            a_crowd_audio_instance_play_trick,
+            typed_trick,
             96,
             &|c, seed| instance_fixture(c, seed, 0x002a_64a0),
         );
@@ -1583,7 +1621,7 @@ mod tests {
     fn crowd_audio_instance_play_fall_boundary() {
         fakes::boundary(
             ssx3_ee::s08::f_002a6648__generated,
-            a_crowd_audio_instance_play_fall,
+            typed_fall,
             96,
             &|c, seed| instance_fixture(c, seed, 0x002a_6648),
         );

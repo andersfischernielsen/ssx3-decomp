@@ -46,7 +46,6 @@ const MAX_BEND: u32 = 0x6c;
 /// One crowd in the array at `INSTANCES`, which starts with the number of them.
 const INSTANCE_SIZE: u32 = 0x190;
 const ARRAY_HEADER: u32 = 0x10;
-const INSTANCE_VOICES: u32 = 0xd8;
 
 /// Where in the crowd's record field `field` of a reaction is.
 fn reaction_field(crowd: u32, reaction: u32, field: u32) -> u32 {
@@ -105,7 +104,8 @@ pub(crate) fn crowd_audio_load(
             }
             let instances = c.lw(at.wrapping_add(INSTANCES)) as u32;
             let instance = instances.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
-            c.sw(instance.wrapping_add(INSTANCE_VOICES), voices.into());
+            c.object::<crate::sound_state::CrowdInstance>(instance)
+                .handle = voices;
         }
 
         let mut file = IniParser::open(c, path)?;

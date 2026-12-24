@@ -88,37 +88,48 @@ const PLAY_OPTS_SIZE: u32 = 0x18;
 const DELAY_SIZE: u32 = 0x10;
 /// `cSndPlayOpts::mInst` on the cBankManager object (`+0x1d8 + 0x1c`).
 const MGR_INST: u32 = 0x1f4;
-/// `cBankMonitorInstance` volume field.
-const INSTANCE_VOL: u32 = 0x64;
-
 /// The pointer-to-member record for `cCrowdSys::LoopPitchCallback` copied into `mCallback[mInst]`.
 const CROWD_LOOP_CALLBACK: u32 = 0x004a_3700;
 
 /// `cCrowdInstance` fields.
+#[cfg(all(test, feature = "ee-reference"))]
 const V_VIEWPORT: u32 = 0x00;
 const V_CROWD_POS: u32 = 0x10;
 const V_SLOTS: u32 = 0x20;
 const V_SLOT_SIZE: u32 = 0xc;
 const V_SLOT_COUNT: u32 = 15;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_COUNT: u32 = 0xd4;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_CROWD_BANK: u32 = 0xd8;
 const V_GROUPS: u32 = 0xe0;
 const V_GROUP_SIZE: u32 = 0x30;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_GROUP_SAMPLE_ID: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_GROUP_HANDLE: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_GROUP_NUM_OBJECTS: u32 = 0x8;
 const V_GROUP_POS: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_GROUP_INDEX: u32 = 0x20;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_MODE: u32 = 0x170;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_CHEER_HANDLE: u32 = 0x174;
-const V_LOUDNESS: u32 = 0x178;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_VOL_CONTROL: u32 = 0x17c;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_CHEER_STATE: u32 = 0x180;
 #[cfg(all(test, feature = "ee-reference"))]
 const V_CHEER_TIME_LEFT: u32 = 0x188;
+#[cfg(all(test, feature = "ee-reference"))]
 const V_CURRENT_CHEER: u32 = 0x18c;
+#[cfg(all(test, feature = "ee-reference"))]
 const SLOT_POS: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const SLOT_LOUDNESS: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const SLOT_GROUP: u32 = 0x8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -155,6 +166,77 @@ fn write_vec4(c: &mut Cpu, addr: u32, v: [u32; 4]) {
     let q =
         (v[0] as u128) | ((v[1] as u128) << 32) | ((v[2] as u128) << 64) | ((v[3] as u128) << 96);
     c.bus.write128(addr, q);
+}
+
+use crate::sound_state::{BankMonitorInstance, CrowdInstance};
+
+fn crowd(c: &mut Cpu, voice: u32) -> &mut CrowdInstance {
+    c.object::<CrowdInstance>(voice)
+}
+
+fn crowd_read<R>(c: &mut Cpu, voice: u32, f: impl FnOnce(&CrowdInstance) -> R) -> R {
+    c.read_object::<CrowdInstance, _>(voice, f)
+}
+
+/// Which of the instance's three records `grp` points at, when it points into this instance
+/// (the only records `InstanceAddSource` ever links a source to).
+fn grp_index(voice: u32, grp: u32) -> Option<usize> {
+    let off = grp.wrapping_sub(voice.wrapping_add(V_GROUPS));
+    if off < V_GROUP_SIZE * 3 && off.is_multiple_of(V_GROUP_SIZE) {
+        Some((off / V_GROUP_SIZE) as usize)
+    } else {
+        None
+    }
+}
+
+fn grp_word(c: &mut Cpu, voice: u32, grp: u32, word: usize) -> u32 {
+    match grp_index(voice, grp) {
+        Some(g) => crowd_read(c, voice, |i| {
+            crate::sound_state::crowd_group_word(i, g, word)
+        }),
+        None => {
+            let at = grp.wrapping_add(4 * word as u32);
+            c.peek_at(&[at], |c| rd32(c, at))
+        }
+    }
+}
+
+fn grp_set(c: &mut Cpu, voice: u32, grp: u32, word: usize, v: u32) {
+    match grp_index(voice, grp) {
+        Some(g) => crate::sound_state::crowd_group_set(crowd(c, voice), g, word, v),
+        None => {
+            let at = grp.wrapping_add(4 * word as u32);
+            c.lend_at(&[at], |c| wr32(c, at, v));
+        }
+    }
+}
+
+fn grp_set_pos(c: &mut Cpu, grp: u32, v: [u32; 4]) {
+    let at = grp.wrapping_add(V_GROUP_POS);
+    c.lend_at(&[at], |c| write_vec4(c, at, v));
+}
+
+/// The channel (word 8) of a source's record. The game sets 0, 1 and 2 and keeps a mean per
+/// channel on its stack: any other number would write past that.
+fn grp_channel(c: &mut Cpu, voice: u32, grp: u32) -> R<usize> {
+    let channel = grp_word(c, voice, grp, 8);
+    if channel < 3 {
+        return Ok(channel as usize);
+    }
+    let what = format!("crowd instance {voice:#x}: a record for channel {channel}");
+    Err(crate::guest_call::halt(c, &what))
+}
+
+/// The source at `slot`: its position pointer, loudness and record pointer. With fewer sources
+/// than the instance counts, the scan runs into the words after the fifteen.
+fn source_at(c: &mut Cpu, voice: u32, sources: &[[u32; 3]; 15], slot: u32) -> [u32; 3] {
+    let index = slot.wrapping_sub(voice.wrapping_add(V_SLOTS)) / V_SLOT_SIZE;
+    match sources.get(index as usize) {
+        Some(source) => *source,
+        None => c.peek_at(&[slot], |c| {
+            [0, 4, 8].map(|at| rd32(c, slot.wrapping_add(at)))
+        }),
+    }
 }
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes.
@@ -199,11 +281,11 @@ fn begin_crowd_voice(
     base_vol: u32,
     group_mode: bool,
 ) -> R<()> {
-    let bank = rd32(c, voice.wrapping_add(V_CROWD_BANK));
+    let bank = crowd_read(c, voice, |i| i.handle);
     let sys_saved = sys_ptr(c);
     let mgr_saved = rd32(c, sys_saved.wrapping_add(SYS_BANK_MANAGER));
     let bm = mgr_saved.wrapping_add(BM_OFFSET);
-    let sample = rd32(c, grp.wrapping_add(V_GROUP_SAMPLE_ID));
+    let sample = grp_word(c, voice, grp, 0);
     let inst = rd32(c, bm.wrapping_add(BM_INST)).wrapping_add(1);
     wr32(c, bm.wrapping_add(BM_INST), inst);
     let current_ptr = rd32(c, bm.wrapping_add(BM_CURRENT));
@@ -268,7 +350,7 @@ fn begin_crowd_voice(
     let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
     let bm = mgr.wrapping_add(BM_OFFSET);
     let vol_ctrl_arr = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
-    let voice_vol_ctrl = rd32(c, voice.wrapping_add(V_VOL_CONTROL));
+    let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
     wr32(
         c,
         vol_ctrl_arr.wrapping_add(inst.wrapping_mul(4)),
@@ -281,7 +363,7 @@ fn begin_crowd_voice(
         .wrapping_add(inst.wrapping_mul(8));
     if group_mode {
         let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
-        let viewport = rd32(c, voice.wrapping_add(V_VIEWPORT));
+        let viewport = crowd_read(c, voice, |i| i.id_word);
         wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
         copy_bytes(c, CROWD_LOOP_CALLBACK, callback, 8);
     } else {
@@ -293,18 +375,18 @@ fn begin_crowd_voice(
     wr32(c, close_arr.wrapping_add(inst.wrapping_mul(4)), 0);
     if !group_mode {
         let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
-        let viewport = rd32(c, voice.wrapping_add(V_VIEWPORT));
+        let viewport = crowd_read(c, voice, |i| i.id_word);
         wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
     }
     let sys_end = sys_ptr(c);
     let handle = gcall(c, BANK_SYS_SFX_END, [sys_end])?;
-    wr32(c, grp.wrapping_add(V_GROUP_HANDLE), handle);
+    grp_set(c, voice, grp, 1, handle);
     Ok(())
 }
 
 fn finish_update(c: &mut Cpu, voice: u32, best: i32, mean: [u32; 4]) -> R<()> {
-    wr32(c, voice.wrapping_add(V_LOUDNESS), best as u32);
-    write_vec4(c, voice.wrapping_add(V_CROWD_POS), mean);
+    crowd(c, voice).loudness = best as u32;
+    crowd(c, voice).pos = mean;
     Ok(())
 }
 
@@ -313,7 +395,7 @@ fn finish_update(c: &mut Cpu, voice: u32, best: i32, mean: [u32; 4]) -> R<()> {
 /// `void CrowdAudio_UpdateInstance(cCrowdInstance* self)` (0x2a4e88): update the crowd
 /// instance's averaged position and loudness, its ambient loops and its cheer voice.
 pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
-    if rd32(c, voice.wrapping_add(V_COUNT)) == 0 {
+    if crowd_read(c, voice, |i| i.source_count) == 0 {
         return Ok(());
     }
     // The old three-iteration loop over the loop registers (two back-edge checks).
@@ -332,6 +414,8 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     let mut chan_dist = [0i32; 3];
     let mut chan_sum = [0i32; 3];
 
+    // The scans below make no calls: take the source array once for them.
+    let sources = crowd_read(c, voice, |i| i.sources);
     // Find the first used object slot.
     let mut scanned: u32 = 0;
     let mut slot = voice.wrapping_add(V_SLOTS);
@@ -339,8 +423,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     let mut pos_ptr: u32;
     loop {
         scanned = scanned.wrapping_add(1);
-        pos_ptr = rd32(c, slot.wrapping_add(SLOT_POS));
-        grp = rd32(c, slot.wrapping_add(SLOT_GROUP));
+        [pos_ptr, _, grp] = source_at(c, voice, &sources, slot);
         if pos_ptr != 0 || !((scanned as i64) < V_SLOT_COUNT as i64) {
             break;
         }
@@ -356,13 +439,13 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         (q >> 64) as u32,
         (q >> 96) as u32,
     ];
-    let mut best = rd_s32(c, slot.wrapping_add(SLOT_LOUDNESS));
-    let idx0 = rd32(c, grp.wrapping_add(V_GROUP_INDEX)) as usize;
+    let mut best = source_at(c, voice, &sources, slot)[1] as i32;
+    let idx0 = grp_channel(c, voice, grp)?;
     chan_pos[idx0] = mean;
     chan_dist[idx0] = best;
     let mut bonus: i32 = 0;
 
-    if 1i64 < (rd_s32(c, voice.wrapping_add(V_COUNT)) as i64) {
+    if 1i64 < (crowd_read(c, voice, |i| i.source_count) as i32 as i64) {
         let mut t0 = 0x20u32.wrapping_add(scanned.wrapping_mul(V_SLOT_SIZE));
         let mut s5: u32 = 1;
         loop {
@@ -371,8 +454,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             loop {
                 t0 = t0.wrapping_add(V_SLOT_SIZE);
                 let next = cur_slot.wrapping_add(V_SLOT_SIZE);
-                grp = rd32(c, cur_slot.wrapping_add(SLOT_GROUP));
-                pos_ptr = rd32(c, cur_slot.wrapping_add(SLOT_POS));
+                [pos_ptr, _, grp] = source_at(c, voice, &sources, cur_slot);
                 scanned = scanned.wrapping_add(1);
                 if pos_ptr != 0 || !((scanned as i64) < V_SLOT_COUNT as i64) {
                     slot = cur_slot;
@@ -383,7 +465,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                     deliver_event_here(c, 0x002a_4fe0);
                 }
             }
-            let loud = rd_s32(c, slot.wrapping_add(SLOT_LOUDNESS));
+            let loud = source_at(c, voice, &sources, slot)[1] as i32;
             let pos = pos_ptr;
             let w = FpuF32::from_i32(loud).div(FpuF32::from_i32(
                 (best as u32).wrapping_add(loud as u32) as i32,
@@ -403,9 +485,9 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             } else {
                 bonus = bonus.wrapping_add(loud >> 2);
             }
-            let mode = rd_s32(c, voice.wrapping_add(V_MODE));
+            let mode = crowd_read(c, voice, |i| i.mode) as i32;
             if mode >= 2 {
-                let gidx = rd32(c, grp.wrapping_add(V_GROUP_INDEX)) as usize;
+                let gidx = grp_channel(c, voice, grp)?;
                 let cd = chan_dist[gidx];
                 let w2 = FpuF32::from_i32(loud).div(FpuF32::from_i32(cd.wrapping_add(loud)));
                 let c0 = FpuF32(chan_pos[gidx][0]);
@@ -425,7 +507,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 }
             }
             s5 = t5;
-            let count_now = rd_s32(c, voice.wrapping_add(V_COUNT)) as i64;
+            let count_now = crowd_read(c, voice, |i| i.source_count) as i32 as i64;
             if !((s5 as i64) < count_now) {
                 break;
             }
@@ -435,22 +517,22 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         }
     }
 
-    let mode = rd_s32(c, voice.wrapping_add(V_MODE));
+    let mode = crowd_read(c, voice, |i| i.mode) as i32;
     best = best.wrapping_add(bonus);
 
     if mode == 1 {
-        let handle = rd_s32(c, grp.wrapping_add(V_GROUP_HANDLE));
+        let handle = grp_word(c, voice, grp, 1) as i32;
         if handle >= 0 {
             let pos = grp.wrapping_add(V_GROUP_POS);
             let sys = sys_ptr(c);
-            write_vec4(c, pos, mean);
+            grp_set_pos(c, grp, mean);
             let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
             let bm = mgr.wrapping_add(BM_OFFSET);
             gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
             let inst_full = c.g[V0][0];
             if inst_full != 0 {
                 let inst_ptr = inst_full as u32;
-                wr32(c, inst_ptr.wrapping_add(INSTANCE_VOL), best as u32);
+                c.object::<BankMonitorInstance>(inst_ptr).volume = best as u32;
             } else {
                 begin_crowd_voice(c, voice, grp, pos, best as u32, false)?;
             }
@@ -461,27 +543,26 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             let group = voice
                 .wrapping_add(V_GROUPS)
                 .wrapping_add(s5.wrapping_mul(V_GROUP_SIZE));
-            let cnt = rd32(c, group.wrapping_add(V_GROUP_NUM_OBJECTS));
+            let cnt = grp_word(c, voice, group, 2);
             if cnt == 0 {
                 s5 = s5.wrapping_add(1);
             } else {
-                let handle = rd_s32(c, group.wrapping_add(V_GROUP_HANDLE));
+                let handle = grp_word(c, voice, group, 1) as i32;
                 if handle >= 0 {
-                    let idx = rd32(c, group.wrapping_add(V_GROUP_INDEX));
+                    let idx = grp_channel(c, voice, group)?;
                     let sys = sys_ptr(c);
                     let pos = group.wrapping_add(V_GROUP_POS);
-                    write_vec4(c, pos, chan_pos[idx as usize]);
+                    grp_set_pos(c, group, chan_pos[idx]);
                     let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
                     let bm = mgr.wrapping_add(BM_OFFSET);
                     gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
                     let res_full = c.g[V0][0];
                     if res_full != 0 {
                         let inst_ptr = res_full as u32;
-                        let vol = chan_dist[idx as usize].wrapping_add(chan_sum[idx as usize]);
-                        wr32(c, inst_ptr.wrapping_add(INSTANCE_VOL), vol as u32);
+                        let vol = chan_dist[idx].wrapping_add(chan_sum[idx]);
+                        c.object::<BankMonitorInstance>(inst_ptr).volume = vol as u32;
                     } else {
-                        let base =
-                            chan_dist[idx as usize].wrapping_add(chan_sum[idx as usize]) as u32;
+                        let base = chan_dist[idx].wrapping_add(chan_sum[idx]) as u32;
                         begin_crowd_voice(c, voice, group, pos, base, true)?;
                     }
                 }
@@ -499,12 +580,12 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     // Cheer handling.
     let out_a: u32 = 0x1000;
     let out_b: u32 = 0x1000;
-    let state0 = rd32(c, voice.wrapping_add(V_CHEER_STATE));
+    let state0 = crowd_read(c, voice, |i| i.state);
     if state0 != 0 {
         let s0_full = with_stack(c, 0x10, |c, scratch| -> R<u64> {
             wr32(c, scratch.wrapping_add(4), 0x1000);
             wr32(c, scratch, 0x1000);
-            let viewport = rd32(c, voice.wrapping_add(V_VIEWPORT));
+            let viewport = crowd_read(c, voice, |i| i.id_word);
             let sys = sys_ptr(c);
             gvcall(
                 c,
@@ -517,9 +598,9 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         })?;
         let s0_low = s0_full as u32;
         if s0_low == 1 || s0_low == 2 {
-            wr32(c, voice.wrapping_add(V_CURRENT_CHEER), s0_low);
+            crowd(c, voice).reaction = s0_low;
         }
-        let state_after = rd32(c, voice.wrapping_add(V_CHEER_STATE));
+        let state_after = crowd_read(c, voice, |i| i.state);
         if state_after == 1 && s0_full != 3 {
             gcall(c, CROWD_AUDIO_INSTANCE_STOP_SOUND, [voice])?;
             let sys = sys_ptr(c);
@@ -531,7 +612,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             let sample_full = c.g[V0][0];
             if sample_full != 0 {
                 let sys = sys_ptr(c);
-                let bank = rd32(c, voice.wrapping_add(V_CROWD_BANK));
+                let bank = crowd_read(c, voice, |i| i.handle);
                 let sample_arg = sample_full as u32;
                 gcall(c, MIDIBANKS_PUSH_PLAY_PARAMS, [sys, bank, sample_arg])?;
                 let sys = sys_ptr(c);
@@ -551,7 +632,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
                 let bm = mgr.wrapping_add(BM_OFFSET);
                 let vol_ctrl_arr = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
-                let voice_vol_ctrl = rd32(c, voice.wrapping_add(V_VOL_CONTROL));
+                let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
                 wr32(
                     c,
                     vol_ctrl_arr.wrapping_add(inst.wrapping_mul(4)),
@@ -560,21 +641,21 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 let ext_vol = rd32(c, bm.wrapping_add(BM_EXTERNAL_VOL));
                 wr32(c, ext_vol.wrapping_add(inst.wrapping_mul(4)), 1);
                 let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
-                let viewport = rd32(c, voice.wrapping_add(V_VIEWPORT));
+                let viewport = crowd_read(c, voice, |i| i.id_word);
                 wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
                 let sys = sys_ptr(c);
                 gcall(c, MIDIBANKS_PLAY, [sys])?;
                 let play_full = c.g[V0][0];
-                wr32(c, voice.wrapping_add(V_CHEER_HANDLE), play_full as u32);
+                crowd(c, voice).cheer_handle = play_full as u32;
                 if (play_full as i64) < 0 {
                     return finish_update(c, voice, best, mean);
                 }
-                wr32(c, voice.wrapping_add(V_CHEER_STATE), 2);
+                crowd(c, voice).state = 2;
             }
         }
     }
 
-    let handle = rd_s32(c, voice.wrapping_add(V_CHEER_HANDLE));
+    let handle = crowd_read(c, voice, |i| i.cheer_handle) as i32;
     if handle < 0 {
         return finish_update(c, voice, best, mean);
     }
@@ -585,7 +666,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     let inst_full = c.g[V0][0];
     if inst_full != 0 {
         let inst_ptr = inst_full as u32;
-        let state_now = rd32(c, voice.wrapping_add(V_CHEER_STATE));
+        let state_now = crowd_read(c, voice, |i| i.state);
         let vol = if state_now != 2 {
             best as u32
         } else {
@@ -593,10 +674,10 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             let prod = best.wrapping_mul(out_b as i32);
             ((prod as u32 as i32) >> 12) as u32
         };
-        wr32(c, inst_ptr.wrapping_add(INSTANCE_VOL), vol);
+        c.object::<BankMonitorInstance>(inst_ptr).volume = vol;
     } else {
         gcall(c, CROWD_AUDIO_INSTANCE_STOP_SOUND, [voice])?;
-        wr32(c, voice.wrapping_add(V_CURRENT_CHEER), 0);
+        crowd(c, voice).reaction = 0;
     }
     finish_update(c, voice, best, mean)
 }
@@ -630,6 +711,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
+    use crate::sound_state::adopt_stale;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -703,7 +785,13 @@ mod tests {
             if m != 0 {
                 let voice = c.bus.read32(CFG + CFG_VOICE);
                 if voice != 0 {
-                    c.sw(voice.wrapping_add(V_CHEER_STATE), m as u64);
+                    // A callee changing the instance: only the live value on the
+                    // typed side, only RAM on the generated side.
+                    if let Some(obj) = c.live_object::<CrowdInstance>(voice) {
+                        obj.state = m;
+                    } else {
+                        c.sw(voice.wrapping_add(V_CHEER_STATE), m as u64);
+                    }
                 }
             }
         }
@@ -754,14 +842,26 @@ mod tests {
         }
         let voice = c.g[A0][0] as u32;
         let lim = FpuF32(0x3e80_0000);
-        let cur = FpuF32(c.bus.read32(voice.wrapping_add(V_CHEER_TIME_LEFT)));
-        if lim.lt(cur) {
-            c.sw(voice.wrapping_add(V_CHEER_TIME_LEFT), lim.0 as u64);
-        }
-        c.sw(voice.wrapping_add(V_CHEER_STATE), 0);
-        let handle = c.lw(voice.wrapping_add(V_CHEER_HANDLE)) as i32;
-        if handle >= 0 {
-            c.sw(voice.wrapping_add(V_CHEER_HANDLE), 0xffff_ffffu32 as u64);
+        // The stop is a typed function now: on a live instance it changes only the
+        // typed values; on the generated side only RAM.
+        if let Some(obj) = c.live_object::<CrowdInstance>(voice) {
+            if lim.lt(FpuF32(obj.volume)) {
+                obj.volume = lim.0;
+            }
+            obj.state = 0;
+            if (obj.cheer_handle as i32) >= 0 {
+                obj.cheer_handle = 0xffff_ffff;
+            }
+        } else {
+            let cur = FpuF32(c.bus.read32(voice.wrapping_add(V_CHEER_TIME_LEFT)));
+            if lim.lt(cur) {
+                c.sw(voice.wrapping_add(V_CHEER_TIME_LEFT), lim.0 as u64);
+            }
+            c.sw(voice.wrapping_add(V_CHEER_STATE), 0);
+            let handle = c.lw(voice.wrapping_add(V_CHEER_HANDLE)) as i32;
+            if handle >= 0 {
+                c.sw(voice.wrapping_add(V_CHEER_HANDLE), 0xffff_ffffu32 as u64);
+            }
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -898,7 +998,11 @@ mod tests {
         if m != 0 {
             let voice = c.bus.read32(CFG + CFG_VOICE);
             if voice != 0 {
-                c.sw(voice.wrapping_add(V_CHEER_STATE), m as u64);
+                if let Some(obj) = c.live_object::<CrowdInstance>(voice) {
+                    obj.state = m;
+                } else {
+                    c.sw(voice.wrapping_add(V_CHEER_STATE), m as u64);
+                }
             }
         }
         c.pc = c.g[RA][0] as u32;
@@ -1182,6 +1286,15 @@ mod tests {
         }
     }
 
+    // The crowd instance and the bank slots that `FindInstance` answers are live.
+    fn old_update_instance(c: &mut Cpu) {
+        c.release_object(VOICE);
+        for i in 0..4 {
+            c.release_object(INST + 0xc0 * i);
+        }
+        ssx3_ee::s08::f_002a4e88__generated(c);
+    }
+
     // Branches reached by the fixture across seeds: count == 0 (early return), negative count,
     // all-null slots (15-slot scan give-up), count 1..15 with leading nulls and gaps, mode
     // 0/1/2/3 (mode 1 single loop vs 3-group loop, mode >= 2 per-loop average), negative/best
@@ -1196,10 +1309,52 @@ mod tests {
     #[test]
     fn crowd_audio_update_instance_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_002a4e88__generated,
+            old_update_instance,
             a_crowd_audio_update_instance,
             240,
-            &|c, seed| setup(c, seed),
+            &|c, seed| {
+                setup(c, seed);
+                adopt_all(c);
+            },
         );
+    }
+
+    fn adopt_all(c: &mut Cpu) {
+        adopt_stale::<CrowdInstance>(c, VOICE);
+        for i in 0..4 {
+            adopt_stale::<BankMonitorInstance>(c, INST + 0xc0 * i);
+        }
+    }
+
+    /// Fewer sources than the instance counts: the scan takes the count, the handle and the
+    /// word after them for a sixteenth.
+    #[test]
+    fn a_count_above_the_sources_reads_the_words_after_them() {
+        fakes::boundary(
+            old_update_instance,
+            a_crowd_audio_update_instance,
+            96,
+            &|c, seed| {
+                setup(c, seed);
+                let used = (0..15u32)
+                    .filter(|i| c.bus.read32(VOICE + V_SLOTS + V_SLOT_SIZE * i) != 0)
+                    .count() as u32;
+                put32(c, VOICE + V_COUNT, used + 1);
+                put32(c, VOICE + V_COUNT + 4, 60 + seed);
+                put32(c, VOICE + V_COUNT + 8, VOICE + V_GROUPS);
+                adopt_all(c);
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a record for channel 3")]
+    fn a_record_for_a_fourth_channel_halts() {
+        crate::driver_fakes::run_typed(0x002a_4e88, a_crowd_audio_update_instance, |c, _, _| {
+            setup(c, 3);
+            for i in 0..3 {
+                put32(c, VOICE + V_GROUPS + V_GROUP_SIZE * i + V_GROUP_INDEX, 3);
+            }
+        });
     }
 }

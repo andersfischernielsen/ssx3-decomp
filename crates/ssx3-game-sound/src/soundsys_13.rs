@@ -29,8 +29,8 @@ use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
-use crate::sound_state::{BankMonitorInstance};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
@@ -69,9 +69,8 @@ const GET_RIDER_RIVALRY: u32 = 0x002a_1820;
 // --- Guest state. ------------------------------------------------------------------------------
 
 /// `CrowdAudio` instance: 12-byte sources from `+0x20` (`+0` active, `+4` the value).
-const CROWD_SOURCE_SIZE: u32 = 0xc;
+#[cfg(all(test, feature = "ee-reference"))]
 const CROWD_SOURCE_ACTIVE: u32 = 0x20;
-const CROWD_SOURCE_PARAM: u32 = 0x24;
 
 /// `BankMonitorInstance`: the crowd-audio owner pointer read by the pitch-bend callback.
 #[cfg(all(test, feature = "ee-reference"))]
@@ -189,12 +188,26 @@ pub fn crowd_audio_instance_set_source_param(c: &mut Cpu, inst: u32, source: u64
         return;
     }
     let index = source as u32;
-    let offset = mult(c, index, CROWD_SOURCE_SIZE);
-    let at = inst.wrapping_add(offset);
-    let active = c.lw(at.wrapping_add(CROWD_SOURCE_ACTIVE)) != 0;
-    if active {
-        c.sw(at.wrapping_add(CROWD_SOURCE_PARAM), value);
+    if index < 15 {
+        let active = c.read_object::<crate::sound_state::CrowdInstance, _>(inst, |i| {
+            i.sources[index as usize][0]
+        }) != 0;
+        if active {
+            c.object::<crate::sound_state::CrowdInstance>(inst).sources[index as usize][1] =
+                value as u32;
+        }
+        return;
     }
+    // A source index past the fifteen slots reads and writes outside the instance in
+    // the old body, at the word the index names; it is lent for those two accesses.
+    let slot = inst
+        .wrapping_add(0x20)
+        .wrapping_add(index.wrapping_mul(0xc));
+    c.lend_at(&[slot], |c| {
+        if c.bus.read32(slot) != 0 {
+            c.bus.write32(slot.wrapping_add(4), value as u32);
+        }
+    });
 }
 
 // --- CrowdAudio_PitchBendCallback (0x2a77a8). --------------------------------------------------
@@ -1333,13 +1346,19 @@ mod tests {
 
     // --- CrowdAudio_InstanceSetSourceParam boundary. -------------------------------------------
 
+    fn old_set_source_param(c: &mut Cpu) {
+        c.release_object(INST);
+        ssx3_ee::s08::f_002a5cd8__generated(c);
+    }
+
     // Branches: negative 64-bit source (directly negative and high-word negative with a zero low
     // word: both return without any store), non-negative source (low word 0..8) with active or
-    // inactive source slot; full 64-bit value stored low word.
+    // inactive source slot; full 64-bit value stored low word; source 15, whose words are the
+    // count and the handle after the fifteen.
     #[test]
     fn crowd_audio_instance_set_source_param_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a5cd8__generated,
+            old_set_source_param,
             a_crowd_audio_instance_set_source_param,
             120,
             &|c, seed| {
@@ -1352,13 +1371,15 @@ mod tests {
                     1 => 0xffff_ffff_0000_0000,
                     2 => 0,
                     3 => 0x0000_0001_0000_0002,
+                    4 => 15,
                     _ => (r.next_u32() % 8) as u64,
                 };
                 if (source as i64) >= 0 {
-                    let idx = source as u32 % 8;
+                    let idx = source as u32;
                     let active = if (seed / 8) % 2 == 0 { 1 } else { 0 };
                     put32(c, INST + CROWD_SOURCE_ACTIVE + 0xc * idx, active);
                 }
+                crate::sound_state::adopt_stale::<crate::sound_state::CrowdInstance>(c, INST);
                 c.g[A0][0] = sx(INST);
                 c.g[A1][0] = source;
                 c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;

@@ -28,7 +28,7 @@ use crate::board_loops::LoopOutput;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use crate::sound_state::BankMonitorInstance;
+use crate::sound_state::{BankMonitorInstance, CrowdInstance};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -74,7 +74,9 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `CrowdAudio`: pitch-bend curve index (`+0x184`) and time left (`+0x188`).
+#[cfg(all(test, feature = "ee-reference"))]
 const BEND_CURVE: u32 = 0x184;
+#[cfg(all(test, feature = "ee-reference"))]
 const BEND_TIME: u32 = 0x188;
 /// `gp + 0x608` points at the crowd sound table; entries are 0x54 bytes and the bend fields
 /// start 0x1c into an entry (`+0x48` fall, `+0x4c` rise, `+0x50` depth).
@@ -170,15 +172,15 @@ pub fn crowd_audio_update_pitch_bend(c: &mut Cpu, self_: u32, voice: u32, dt: Fp
         gcall(c, BANK_INSTANCE_RESET, [voice, self_])?;
         return Ok(());
     }
-    let time = rdf(c, self_.wrapping_add(BEND_TIME));
+    let time = FpuF32(c.read_object::<CrowdInstance, _>(self_, |i| i.volume));
     if time.le(FpuF32::ZERO) {
         return Ok(());
     }
-    let curve = rd32(c, self_.wrapping_add(BEND_CURVE));
+    let curve = c.read_object::<CrowdInstance, _>(self_, |i| i.cheer_kind);
     let left = time - dt;
     let g = gp(c);
     let table = rd32(c, g.wrapping_add(GP_CROWD_TABLE));
-    c.bus.write32(self_.wrapping_add(BEND_TIME), left.0);
+    c.object::<CrowdInstance>(self_).volume = left.0;
     c.f[12] = left.0;
     let bend = table
         .wrapping_add(curve.wrapping_mul(CROWD_ENTRY_SIZE))
