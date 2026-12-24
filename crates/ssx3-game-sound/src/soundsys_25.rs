@@ -2,7 +2,7 @@
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-soundsys-25`): the
 //! `SSXAudioSystem` grunt-bank loader, speech context mask, track category, PA race-intro /
 //! 20BB lines, arcade 2145 line, intro-music scheduler, and the `CrowdAudio` sample-list add,
-//! instance init, constructor and load.
+//! instance init and constructor.
 //!
 //! The audio system, crowd objects, crowd sample lists, speech system and speech post hook stay
 //! in guest RAM at their addresses and layout because other areas are still register-level;
@@ -14,12 +14,6 @@
 //! `data/audio/` and a `GRNT_*.bnk` name picked by the grunt voice) are Rust byte strings; each
 //! `SndBankMan_LoadBank` (0x28bc58) call is lent its own `with_stack` buffer that typed code
 //! filled (the accepted bridge), so no legacy `sprintf` writes guest-stack scratch.
-//!
-//! Held out of `TYPED` (rule 4):
-//! - `CrowdAudio_Load` (0x002a6d78): its 0x8c0-byte stack frame holds an `IniParser` object at
-//!   `sp`: `IniParser_ctor` (0x2a77f8) writes it, typed code reloads `+4` and writes `+8`, and
-//!   the same stack object is passed to `IniParser_FindSection` (0x2a7bf8),
-//!   `CrowdAudio_ParseConfig` (0x2a7040) and `IniParser_dtor` (0x2a7890).
 //!
 //! Floats: `SSXAudioSystem_ArcadeSay2145`'s `0 <= value` test uses `FpuF32` total order; the
 //! explicit `f12 = 0` (from `mtc1 $0, $f12` or `mov.s $f12, $f20` with `f20 = 0`) is set at the

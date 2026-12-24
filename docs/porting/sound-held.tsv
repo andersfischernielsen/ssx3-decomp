@@ -1,9 +1,4 @@
 entry	name	unit	blocker
-002862a8	SSXAudioSystem_LoadWorldAudio	ssxaudio_5	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
-00285fb0	SSXAudioSystem_LoadFrontEndAudio	ssxaudio_4	Legacy INI parser, sprintf output and string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
-00289520	SSXAudioSystem_LoadPlaylist	ssxaudio_4	Legacy INI parser and get-string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
-00287fc8	SSXAudioSystem_LoadVolumeConfig	ssxaudio_6	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
-00289470	SSXAudioSystem_ReadPlaylistNames	ssxaudio_6	Legacy FileParser constructed on private guest stack and passed to legacy parser calls across the function.
 002afd40	SpeechInstance_LoadEvents	bankmonitor_8	Private stack buffer/out-record: strncpy and sprintf write the buffer/path and BIG_locateentryz writes the out word; typed code scabs and passes them across calls.
 002b0088	SpeechInstance_LoadSpeechInf	bankmonitor_8	Legacy IniParser object and its GetString output buffers live on the private guest stack and are read/passed across parser calls.
 002b28c0	MusicPlayer_ctor	bankmonitor_11	Legacy FileParser object, string buffer and int/float out-records live on the private guest stack; typed code reads them and passes the parser/buffers across calls.
@@ -18,10 +13,6 @@ entry	name	unit	blocker
 002b6918	WorldTriggerManager_IsType3	worldtriggermanager_6	Legacy GetTriggerInfo writes the private stack bank out-record read back for the type-3 test.
 002b7410	cWorldSound_UnlinkEmitter	worldtriggermanager_7	Legacy ComputeRegionBounds and SpatialKey_FromAABB write private stack bounds/key out-records read back and passed to SpatialHash_Remove.
 002a0560	SSXAudioSystem_RiderSay207D	soundsys_13	Legacy Math_SinCos writes private stack sine/cosine out-words that typed code reads back into the VU0 direction vector.
-002a7ea8	IniParser_ReadInt	soundsys_22	Legacy sscanf writes the private guest-stack int out-record; typed code reads it back as the return value.
 0029f3f8	SSXAudioSystem_LoadGruntBank	soundsys_25	Legacy sprintf writes the bank path and jump-table strings into a private guest-stack buffer passed to SndBankMan_LoadBank across calls.
-002a6d78	CrowdAudio_Load	soundsys_25	Legacy IniParser object lives on the private guest stack; typed code reloads its fields and passes it across parser calls.
 0029b818	SSXAudioSystem_LoadTriggerBank	soundsys_23	Legacy sprintf writes the formatted bank path into a private guest-stack buffer consumed by SndBankMan_LoadBankAsync.
-002a7040	CrowdAudio_ParseConfig	soundsys_27	Legacy IniParser_GetString and sprintf write private stack buffers consumed by AddSampleFile and strcasecmp across calls.
 002a8d90	PS2SoundManager_SetOutputMode	soundsys_27	Legacy SND_GetConfig fills the private guest-stack record and SND_SetConfig consumes it after typed writes.
-002a7e60	IniParser_ReadFloat	soundsys_26	Legacy sscanf writes the float into the private guest-stack out slot that typed code reloads into f0.
