@@ -61,7 +61,6 @@ const STR_WAITING: u32 = 0x0048_05f8;
 /// `SSXApp`: the text provider (`+0x8c`); game module: its UI (`+0x48`, state manager at
 /// `+0x18`) and the screen generation (`+0x214`).
 const APP_TEXT_PROVIDER: u32 = 0x8c;
-const GAME_MODULE_UI: u32 = 0x48;
 const UI_STATE_MANAGER: u32 = 0x18;
 /// The wait-popup UI state's virtual slot 24 (show `0xe` / hide `0xf`).
 const POPUP_EVENT_SHOW: u32 = 0xe;
@@ -468,7 +467,7 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
         }
         let app = rd32(c, gp_below(c, GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-        let ui = rd32(c, game.wrapping_add(GAME_MODULE_UI));
+        let ui = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
         if ui == 0 {
             return Ok(());
         }
@@ -509,8 +508,8 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
         let peer_view = |c: &mut Cpu| {
             let app = rd32(c, gp_below(c, GP_APP));
             let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-            let race = rd32(c, game.wrapping_add(GAME_MODULE_RACE_MGR));
-            let kind = rd32(c, race).wrapping_sub(4);
+            let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+            let kind = (c.read_object::<Ai, _>(race, |a| a.state) as u32).wrapping_sub(4);
             let manager = rd32(c, gp_below(c, GP_UI_MAN));
             kind < 2 || rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) != 2
         };
@@ -533,7 +532,8 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
             1 => {
                 let app = rd32(c, gp_below(c, GP_APP));
                 let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-                let generation = rd32(c, game.wrapping_add(GAME_MODULE_GENERATION));
+                let generation =
+                    c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32;
                 let hidden_by_lobby = generation == 2 && {
                     let manager = rd32(c, gp_below(c, GP_UI_MAN));
                     rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) == 2
@@ -689,6 +689,7 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
 
+    const GAME_MODULE_UI: u32 = 0x48;
     const GAME_MODULE_RACE_MGR: u32 = 0xc;
     const GAME_MODULE_GENERATION: u32 = 0x214;
 
@@ -1396,6 +1397,26 @@ mod tests {
         c.bus.write16(TEXT + 2 * units, 0);
         put32(c, CFG + CFG_TEXT, TEXT);
         c.g[A0][0] = sx(OBJ);
+        // The game module and the AI are live; their blocks say something else.
+        c.object::<GameModule>(GAME_MODULE);
+        c.object::<Ai>(RACE_OBJ);
+        let ui_block = c.bus.read32(GAME_MODULE + GAME_MODULE_UI);
+        put32(
+            c,
+            GAME_MODULE + GAME_MODULE_UI,
+            if ui_block == 0 { UI_OBJ } else { 0 },
+        );
+        let generation = c.bus.read32(GAME_MODULE + GAME_MODULE_GENERATION);
+        put32(c, GAME_MODULE + GAME_MODULE_GENERATION, 5 - generation);
+        let state = c.bus.read32(RACE_OBJ);
+        put32(c, RACE_OBJ, if state.wrapping_sub(4) < 2 { 9 } else { 4 });
+    }
+
+    /// The generated body reads the blocks: they are written back first.
+    fn old_update_wait_popup_written_back(c: &mut Cpu) {
+        c.release_object(GAME_MODULE);
+        c.release_object(RACE_OBJ);
+        ssx3_ee::s06::f_00258cb0__generated(c)
     }
 
     fn update_wait_popup_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -1408,7 +1429,7 @@ mod tests {
     #[test]
     fn c_game_comm_update_wait_popup_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00258cb0__generated,
+            old_update_wait_popup_written_back,
             a_c_game_comm_update_wait_popup,
             1500,
             &|c, seed| {
