@@ -95,9 +95,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// camera object (`+0x84`).
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_WORLD: u32 = 0x20;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_CAMERAS: u32 = 0x84;
 /// World up (`0x4ff160`), the side axis next to it (`0x4ff140`), the zero offset
 /// (`0x4ff120`), the manual camera's axis quad (`0x4ff130`).
@@ -108,11 +108,11 @@ const MANUAL_AXIS: u32 = 0x004f_f130;
 
 // The camera (`GameCamera`).
 const CAM_VTABLE: u32 = 0x90;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_CONTROLLER_A: u32 = 0xa4;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_CONTROLLER_B: u32 = 0xa8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_CONTROLLER_C: u32 = 0xac;
 const CAM_DEFAULT3: u32 = GameCamera::ALGORITHM;
 /// The collision avoidance's fields: the look-at point and the eye (vec4), the lift along world
@@ -120,16 +120,16 @@ const CAM_DEFAULT3: u32 = GameCamera::ALGORITHM;
 /// script camera's last clear eye (vec4) and its two flags.
 const CAM_LOOK_AT: u32 = 0xe0;
 const CAM_EYE: u32 = 0x100;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_LIFT: u32 = 0x460;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_CONTACT_NORMAL: u32 = 0x470;
 const CAM_IGNORE: u32 = GameCamera::HINT;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_SAFE_EYE: u32 = 0x490;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_BLOCKED: u32 = 0x4a0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_SNAP: u32 = 0x4a4;
 /// The vtables the destructor installs.
 const CAM_VTABLE_DESTROYING: u32 = 0x0045_b888;
@@ -2411,9 +2411,8 @@ const GP_WORLD_CACHE: u32 = GP_BASE + 0x16c8;
 const COMPUTE_ANGLES: u32 = 0x0016_6640;
 const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
 const GET_VIEW: u32 = 0x0016_73a0;
-/// `InputMap_EvalFloat(map, code, a1)`, `cWorldCache_StreamerSetView`.
+/// `InputMap_EvalFloat(map, code, a1)`.
 const INPUT_MAP_EVAL_FLOAT: u32 = 0x0032_0fa8;
-const STREAMER_SET_VIEW: u32 = 0x003a_9658;
 /// `GameCamera_AvoidCollision(camera)`, `GameCamera_UpdateShake(camera)`,
 /// `WorldPainter_UpdateView(view, x, y, z)` (floats in `f12..f14`) and
 /// `WorldPainter_GetCamera08(view)` (the float result in `f0`).
@@ -2585,6 +2584,23 @@ pub fn world_cache_streamer_set_view(
     wr32(c, slot + 0x284, 0);
 }
 
+/// [`world_cache_streamer_set_view`] with the centre by value (a caller whose centre cannot alias
+/// the view slot).
+fn streamer_set_view_at(c: &mut Cpu, cache: u32, index: u32, center: V4, radius: FpuF32) {
+    let slot = cache.wrapping_add(index.wrapping_mul(0x50));
+    let clamped = radius.max(FpuF32::ZERO);
+    wrq(c, slot + 0x250, center);
+    wrf(c, slot + 0x280, clamped);
+    let r = vu(radius);
+    let extent = [r, r, r, VuF32::ZERO];
+    wrq(c, slot + 0x260, vsub(center, extent));
+    wrq(c, slot + 0x270, vadd(center, extent));
+    wr32(c, slot + 0x244, 1);
+    wr32(c, slot + 0x288, 0);
+    wr32(c, slot + 0x248, 0);
+    wr32(c, slot + 0x284, 0);
+}
+
 /// `void GameCamera_UpdateStreamView(this)` (0x15ec98): keep the world streamer's view of this
 /// camera. `r` is the camera's `+8` (clamped to [0, `gp - 0x6c68`] unless the camera object's
 /// mode word (`+0x10`) is 1) and `near = clamp(r * (gp - 0x6c64), gp - 0x6c60, gp - 0x6c5c)`.
@@ -2623,9 +2639,9 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, cache.wrapping_add(view.wrapping_mul(0x50)) + 0x250, 1);
     let cache = rd32(c, holder);
     let view = cam_word(c, this, |g| g.stream_focus_id as u32);
-    // The streamer reads the eye (`this + 0x20`) from guest RAM.
-    c.release_object(this);
-    gcall(c, STREAMER_SET_VIEW, [cache + 0x10, view, this + 0x20])?;
+    // `cWorldCache_StreamerSetView(cache + 0x10, view, &this->eye, f12)`, with the eye by value.
+    let eye = c.read_object::<GameCamera, _>(this, |g| g.eye.map(VuF32));
+    streamer_set_view_at(c, cache + 0x10, view, eye, r * fc(1.5));
     c.object::<GameCamera>(this).stream_ready = 0;
     framed(c, 0x70, |c, buf| {
         let view = cam_word(c, this, |g| g.stream_focus_id as u32);
@@ -5956,6 +5972,9 @@ mod tests {
     const K_ANS_FOUND: u32 = DATA + 0x7d80;
     const K_ANS_CLEAR: u32 = DATA + 0x7d84;
     const K_ANS_CAM: u32 = DATA + 0x7d88;
+    /// Nonzero: the old side's `Streamer_SetView` runs real (folded), as the typed side sets the
+    /// view slot natively.
+    const K_REAL_SET_VIEW: u32 = DATA + 0x7d8c;
     const SNAP_MUTATE_INPUTS: u32 = DATA + 0x3f06c;
     const SNAP_MUTATION_MAGIC: u32 = 0x6e12_0010;
     const K_HOLDER: u32 = DATA + 0x7d90;
@@ -6017,7 +6036,13 @@ mod tests {
         };
         fake_d_set_override s01 OVERRIDE_00162060 f_00162060__generated |c| answer(c, 0);
         fake_d_reset_default s01 OVERRIDE_0015E030 f_0015e030__generated |c| answer(c, 0);
-        fake_d_streamer_set s13 OVERRIDE_003A9658 f_003a9658__generated |c| answer(c, 0);
+        fake_d_streamer_set s13 OVERRIDE_003A9658 f_003a9658__generated |c| {
+            if c.bus.read32(K_REAL_SET_VIEW) != 0 {
+                fakes::fold(c, ssx3_ee::s13::f_003a9658__generated)
+            } else {
+                answer(c, 0)
+            }
+        };
         fake_d_streamer_clear s13 OVERRIDE_003A96E0 f_003a96e0__generated |c| {
             let out = c.g[A3][0] as u32;
             let v = c.bus.read32(K_ANS_CLEAR);
@@ -6343,6 +6368,7 @@ mod tests {
                 let clear = pickf(r, &[0.0, 10.0, 100.0, 5000.0, 20000.0, 40000.0]);
                 put32(c, K_ANS_CLEAR, clear);
                 c.f[13] = rf(r);
+                put32(c, K_REAL_SET_VIEW, 1);
                 args(c, &[K_THIS]);
             },
         );

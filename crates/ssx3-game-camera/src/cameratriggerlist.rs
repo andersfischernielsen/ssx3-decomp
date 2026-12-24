@@ -18,14 +18,17 @@
 //! and callee-saved spills, and the stale argument registers the old bodies leave for callees
 //! that do not read them. Kernel services: none.
 //!
-//! Held (not installed; Rule 4, legacy callee-written scratch passed on across calls):
-//! - `CameraTriggerMan_Parse` (0x16c228): the cursor word at frame+0x00..frame+0x03 is written
-//!   by legacy `ReadVersion` (0x16c3a8), `ReadHeader` (0x16c3d0) and `ReadTrigger` (0x16c428)
-//!   through its pointer and passed on across those calls; the trigger-pointer slot at
-//!   frame+0x04..frame+0x07 is passed to `ReadTrigger`. Frontier: frame+0x00..frame+0x07.
-
+//! `CameraTriggerMan_Parse` (0x16c228) (n47) is typed and installed. Its trigger-pointer slot is a
+//! Rust value (only `ReadTrigger` reads it, through its pointer, and never writes it); the
+//! stream cursor is the serializer's `void** stream` object: one word lent, as a scratch buffer,
+//! to the register-level `ReadVersion`, `ReadHeader` and `ReadTrigger` for the whole parse (the
+//! serializer library and the deeper trigger readers advance it through the pointer). The typed
+//! body never reads it back. It is the one place where such a lent stream object crosses
+//! several calls; the orchestrator should confirm that decision.
+//!
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::cameratriggerman_4::with_stack;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -40,6 +43,15 @@ const FREE_TRIGGERS: u32 = 0x0016_bf40;
 const RESET_HEADER: u32 = 0x0016_c390;
 /// `CameraTriggerMan_Parse(this, void* buffer)`.
 const PARSE: u32 = 0x0016_c228;
+/// `CameraTriggerMan_ReadVersion(this, cursor)`, `CameraTriggerMan_ReadHeader(this, cursor,
+/// cookie)`, `CameraTriggerMan_ReadTrigger(cursor, slot, cookie)` and
+/// `CameraTriggerMan_AddTrigger(this, trigger, index)`.
+const READ_VERSION: u32 = 0x0016_c3a8;
+const READ_HEADER: u32 = 0x0016_c3d0;
+const READ_TRIGGER: u32 = 0x0016_c428;
+const ADD_TRIGGER: u32 = 0x0016_c120;
+/// `operator_new(size, tag, flags, align)` with a name tag (the trigger objects).
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7d70;
 /// `CameraTrigger_dtor(trigger, flags)`.
 const TRIGGER_DTOR: u32 = 0x0016_c5a8;
 /// `Serialize_ReadU32_2(void** cursor, u32* out)` (`get_uint`).
@@ -80,6 +92,20 @@ const PART_VTABLE: u32 = 0x4;
 const PART_SLOT_BYTES: u32 = 8;
 const VT_PURGE: u32 = PART_SLOT_BYTES;
 const PART_FN: u32 = VT_PURGE + 4;
+
+/// The file version `Parse` accepts (`kCookie`).
+const FILE_VERSION: u32 = 7;
+/// The allocation tags of the trigger array and of a trigger (`0x460000 - back`).
+const TRIGGER_ARRAY_TAG: u32 = 0x0046_0000 - 0x40c0;
+const TRIGGER_TAG: u32 = 0x0046_0000 - 0x40a8;
+/// The size of a trigger (`tCameraTrigger`) and the words `Parse` initialises before reading it:
+/// ID (+0x0) 0, Type (+0x4) 3, Volume/EnterAction/ExitAction (+0x8/+0xc/+0x10) 0, Kind (+0x1c) 4.
+const TRIGGER_SIZE: u32 = 0x24;
+const TRIGGER_ID: u32 = 0x0;
+const TRIGGER_TYPE: u32 = 0x4;
+const TRIGGER_KIND: u32 = 0x1c;
+const TRIGGER_INIT_TYPE: u32 = 3;
+const TRIGGER_INIT_KIND: u32 = 4;
 
 /// The loader's allocation tag (`0x460000 - back`) and flags.
 const LOAD_BUFFER_TAG: u32 = 0x0046_0000 - 0x40d0;
@@ -244,12 +270,68 @@ pub fn camera_trigger_man_free_triggers(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-// --- CameraTriggerMan_Parse (0x16c228): held. --------------------------------------------------
-//
-// Held (not installed; Rule 4). The old body keeps its stream cursor in the stack word at
-// frame+0x00 and passes a pointer to it to legacy ReadVersion, ReadHeader and ReadTrigger,
-// which write it back through the pointer; it also passes the pointer of the trigger-pointer
-// slot at frame+0x04 to ReadTrigger. Frontier: frame+0x00..frame+0x07.
+// --- CameraTriggerMan_Parse (0x16c228). --------------------------------------------------------
+
+/// `int CameraTriggerMan_Parse(CameraTriggerMan* this, void* buffer)` (0x16c228): reset the
+/// header, read the version into the cookie (a mismatch stores the expected version and returns
+/// 3), read the header (a non-zero answer is returned whole), allocate the trigger array and read
+/// `NumTriggers` triggers: each is allocated, initialised (type 3, kind 4, the other words
+/// zero), read by `ReadTrigger` and inserted at its index; a failing read destroys a non-null
+/// trigger with `Trigger_dtor(t, 3)` and returns the read's whole 64-bit answer. Success stores
+/// the version in the cookie again and returns 0. The count and cookie are re-read at the old
+/// body's points across guest calls. The stream cursor is one stack word lent to the
+/// register-level readers for the whole parse (see the module header); the trigger pointer slot
+/// is lent to `ReadTrigger` and kept as a Rust value here.
+pub fn camera_trigger_man_parse(c: &mut Cpu, this: u32, buffer: u32) -> R<u64> {
+    with_stack(c, 0x10, |c, frame| {
+        let cursor = frame;
+        let slot = frame.wrapping_add(4);
+        wr32(c, cursor, buffer);
+        gcall(c, RESET_HEADER, [this])?;
+        gcall(c, READ_VERSION, [this, cursor])?;
+        if rd32(c, this.wrapping_add(LIST_COOKIE)) != FILE_VERSION {
+            wr32(c, this.wrapping_add(LIST_COOKIE), FILE_VERSION);
+            return Ok(3);
+        }
+        gcall(c, READ_HEADER, [this, cursor, FILE_VERSION])?;
+        let status = c.g[V0][0];
+        if status != 0 {
+            return Ok(status);
+        }
+        let bytes = rd32(c, this.wrapping_add(LIST_NUM_TRIGGERS)) << 2;
+        let array = gcall(c, OPERATOR_NEW, [bytes, TRIGGER_ARRAY_TAG, 0, 0])?;
+        let mut count = c.lw(this.wrapping_add(LIST_NUM_TRIGGERS)) as i64;
+        wr32(c, this.wrapping_add(LIST_TRIGGERS), array);
+        let mut i: i32 = 0;
+        while count > 0 {
+            let trigger = gcall(c, OPERATOR_NEW_NAMED, [TRIGGER_SIZE, TRIGGER_TAG, 0, 0])?;
+            let cookie = rd32(c, this.wrapping_add(LIST_COOKIE));
+            wr32(c, slot, trigger);
+            wr32(c, trigger.wrapping_add(TRIGGER_KIND), TRIGGER_INIT_KIND);
+            wr32(c, trigger.wrapping_add(TRIGGER_VOLUME), 0);
+            wr32(c, trigger.wrapping_add(TRIGGER_ENTER_ACTION), 0);
+            wr32(c, trigger.wrapping_add(TRIGGER_EXIT_ACTION), 0);
+            wr32(c, trigger.wrapping_add(TRIGGER_ID), 0);
+            wr32(c, trigger.wrapping_add(TRIGGER_TYPE), TRIGGER_INIT_TYPE);
+            gcall(c, READ_TRIGGER, [cursor, slot, cookie])?;
+            let read = c.g[V0][0];
+            if read != 0 {
+                if trigger != 0 {
+                    gcall(c, TRIGGER_DTOR, [trigger, TRIGGER_DTOR_FLAGS])?;
+                }
+                return Ok(read);
+            }
+            gcall(c, ADD_TRIGGER, [this, trigger, i as u32])?;
+            i = i.wrapping_add(1);
+            count = c.lw(this.wrapping_add(LIST_NUM_TRIGGERS)) as i64;
+            if !((i as i64) < count) {
+                break;
+            }
+        }
+        wr32(c, this.wrapping_add(LIST_COOKIE), FILE_VERSION);
+        Ok(0)
+    })
+}
 
 // --- CameraTriggerMan_ClearData (0x16bf20). ----------------------------------------------------
 
@@ -280,11 +362,26 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
+/// Finish with the whole 64-bit answer in `v0`.
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_camera_trigger_man_parse(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = camera_trigger_man_parse(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
 }
 
 fn a_camera_trigger_man_destroy(c: &mut Cpu) {
@@ -329,8 +426,7 @@ fn a_camera_trigger_man_read_version(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `CameraTriggerMan_Parse`
-/// (0x0016_c228) is held (not installed; see the header).
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_c098,
@@ -367,6 +463,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_camera_trigger_man_read_version,
         "CameraTriggerMan_ReadVersion",
     ),
+    (
+        0x0016_c228,
+        a_camera_trigger_man_parse,
+        "CameraTriggerMan_Parse",
+    ),
 ];
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -394,6 +495,19 @@ mod tests {
     const CTRL_UNWIND: u32 = CTRL + 0x10;
     /// The file version cookie (`kCookie`) the trigger list keeps.
     const COOKIE: u32 = 7;
+    /// `Parse` fixtures: the call counters, failure controls (1-based call numbers, 0 = never)
+    /// and the `ReadTrigger` journal, inside the fake-control range.
+    const P_NEW_COUNT: u32 = CTRL + 0x20;
+    const P_NEW_NULL_AT: u32 = CTRL + 0x24;
+    const P_READ_COUNT: u32 = CTRL + 0x28;
+    const P_READ_FAIL_AT: u32 = CTRL + 0x2c;
+    const P_READ_STATUS: u32 = CTRL + 0x30;
+    const P_LOG: u32 = CTRL + 0x100;
+    /// The trigger objects and the array the fake allocators hand out.
+    const P_ARRAY: u32 = FIX + 0x2000;
+    const P_TRIGGERS: u32 = FIX + 0x8000;
+    const P_BUFFER: u32 = FIX + 0x7000;
+    const NEW_NAMED: u32 = OPERATOR_NEW_NAMED;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -428,6 +542,19 @@ mod tests {
     store_v0!(read_version_old, ssx3_ee::s02::f_0016c3a8__generated);
     store_v0!(read_version_typed, a_camera_trigger_man_read_version);
 
+    /// `Parse` leaves its whole 64-bit answer in `v0`.
+    fn parse_old(c: &mut Cpu) {
+        ssx3_ee::s02::f_0016c228__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RES, v);
+    }
+
+    fn parse_typed(c: &mut Cpu) {
+        a_camera_trigger_man_parse(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RES, v);
+    }
+
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
@@ -435,6 +562,11 @@ mod tests {
 
     /// A fake that unwinds at the call whose target is in `CTRL_UNWIND`: it leaves `v` in `v0`
     /// and a wrong `pc`, as a host-thread unwind does.
+    fn answer64(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
+
     fn maybe_unwind(c: &mut Cpu, target: u32, v: u32) -> bool {
         if c.bus.read32(CTRL_UNWIND) == target {
             c.g[V0][0] = sx(v);
@@ -515,6 +647,57 @@ mod tests {
                 return;
             }
             answer(c, status);
+        };
+        // `Parse`: the named allocator hands out consecutive trigger blocks (null at the call
+        // numbered in `P_NEW_NULL_AT`).
+        fake_new_named s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
+            let n = rd32(c, P_NEW_COUNT).wrapping_add(1);
+            wr32(c, P_NEW_COUNT, n);
+            let ptr = if rd32(c, P_NEW_NULL_AT) == n {
+                0
+            } else {
+                P_TRIGGERS + 0x40 * (n - 1)
+            };
+            if maybe_unwind(c, NEW_NAMED, ptr) {
+                return;
+            }
+            answer(c, ptr);
+        };
+        // `ReadTrigger` advances the cursor word through its pointer and journals what it can
+        // see: the cursor, the slot's trigger and the words `Parse` initialised. It fails with
+        // the whole 64-bit status in `P_READ_STATUS` at the call numbered `P_READ_FAIL_AT`.
+        fake_read_trigger s02 OVERRIDE_0016C428 f_0016c428__generated |c| {
+            let n = rd32(c, P_READ_COUNT).wrapping_add(1);
+            wr32(c, P_READ_COUNT, n);
+            let cursor_at = c.g[A0][0] as u32;
+            let slot = c.g[A1][0] as u32;
+            let cur = rd32(c, cursor_at);
+            wr32(c, cursor_at, cur.wrapping_add(8));
+            let trigger = rd32(c, slot);
+            let at = P_LOG + 0x20 * (n % 8);
+            c.bus.write32(at, cur);
+            c.bus.write32(at + 4, trigger);
+            let v = rd32(c, trigger.wrapping_add(TRIGGER_TYPE));
+            c.bus.write32(at + 8, v);
+            let v = rd32(c, trigger.wrapping_add(TRIGGER_KIND));
+            c.bus.write32(at + 12, v);
+            let v = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
+            c.bus.write32(at + 16, v);
+            let status = if rd32(c, P_READ_FAIL_AT) == n {
+                c.bus.read64(P_READ_STATUS)
+            } else {
+                0
+            };
+            if maybe_unwind(c, READ_TRIGGER, status as u32) {
+                return;
+            }
+            answer64(c, status);
+        };
+        fake_add_trigger s02 OVERRIDE_0016C120 f_0016c120__generated |c| {
+            if maybe_unwind(c, ADD_TRIGGER, 1) {
+                return;
+            }
+            answer(c, 1);
         };
         fake_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| {
             if maybe_unwind(c, MEM_FREE, 0) {
@@ -845,5 +1028,66 @@ mod tests {
                 put_raw(c, A1, sx(stream));
             },
         );
+    }
+
+    // --- CameraTriggerMan_Parse. ---------------------------------------------------------------
+
+    /// `Parse` on a serialized buffer (`version`, `time`, `count`, `next id`, then trigger data)
+    /// with the real `ResetHeader`-fake, `ReadVersion` and `ReadHeader` over the fake serializer.
+    ///
+    /// Reached: a wrong version (cookie rewritten, returns 3); right version with count 0,
+    /// negative, 1, 2, 3 and 5 triggers; every read succeeding (each trigger inserted at its
+    /// index, the cookie stored at the end); a read failing at the first, a middle and the last
+    /// trigger with whole-register answers (1, 3, a status whose low word is 0 but whose high word
+    /// is not, and a negative one); a failing read of a null allocation (no destructor) and of a
+    /// real one (`Trigger_dtor(t, 3)`); the unwinds at every callee. The cursor and the words
+    /// `Parse` initialised are journaled at each `ReadTrigger`. Not reached: a `ReadHeader`
+    /// answer that is not zero (the fake serializer and the real body always return 0).
+    #[test]
+    fn camera_trigger_man_parse_boundary() {
+        run(parse_old, parse_typed, 0x0016_c228, 160, &|c, r, seed| {
+            let list = FIX + 0x1000;
+            fill(c, r, list, 8);
+            fill(c, r, P_TRIGGERS, 0x200 / 4);
+            fill(c, r, P_BUFFER, 0x10);
+            let count = [0u32, 0xffff_ffff, 1, 2, 3, 5][(seed % 6) as usize];
+            let version = if seed % 11 == 0 { 6 } else { COOKIE };
+            put32(c, P_BUFFER, version);
+            put32(c, P_BUFFER + 4, 0x1234_0000 + seed);
+            put32(c, P_BUFFER + 8, count);
+            put32(c, P_BUFFER + 12, 0x77);
+            put32(c, CTRL_NEW, P_ARRAY);
+            put32(c, P_NEW_COUNT, 0);
+            put32(c, P_READ_COUNT, 0);
+            let triggers = if (count as i32) > 0 { count } else { 0 };
+            let fail_at = match (seed / 6) % 4 {
+                0 => 0,
+                1 => 1,
+                2 => triggers.max(1).div_ceil(2),
+                _ => triggers,
+            };
+            put32(c, P_READ_FAIL_AT, fail_at);
+            let statuses: [u64; 4] = [1, 3, 0x1_0000_0000, 0xffff_ffff_ffff_fffd];
+            c.bus
+                .write64(P_READ_STATUS, statuses[((seed / 24) % 4) as usize]);
+            // A null allocation at the failing read (no destructor), else a real one.
+            put32(c, P_NEW_NULL_AT, if seed % 17 == 5 { fail_at } else { 0 });
+            let unwind = if seed >= 140 {
+                [
+                    RESET_HEADER,
+                    READ_U32,
+                    OPERATOR_NEW,
+                    NEW_NAMED,
+                    READ_TRIGGER,
+                    ADD_TRIGGER,
+                    TRIGGER_DTOR,
+                ][((seed - 140) % 7) as usize]
+            } else {
+                0
+            };
+            put32(c, CTRL_UNWIND, unwind);
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, sx(P_BUFFER));
+        });
     }
 }
