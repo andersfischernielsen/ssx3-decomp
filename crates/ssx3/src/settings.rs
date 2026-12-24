@@ -311,20 +311,23 @@ mod tests {
         keys.extend(env.iter().map(|(k, _)| *k));
         let priors: Vec<(&str, Option<String>)> =
             keys.iter().map(|k| (*k, std::env::var(k).ok())).collect();
-        std::env::set_var("SSX3_SETTINGS", dir.join("ssx3-settings.cfg"));
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_SETTINGS", dir.join("ssx3-settings.cfg")) };
         std::fs::write(path(), fixture).unwrap();
         for (k, v) in env {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         load();
         f();
         for (k, v) in priors {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         *STATE.write().unwrap() = None;

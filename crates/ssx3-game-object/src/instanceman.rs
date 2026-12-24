@@ -252,8 +252,8 @@ fn sin_cos(rad: FpuF32) -> (FpuF32, FpuF32) {
 /// carried in the handle's upper bits.
 pub fn instances_man_resolve_handle(c: &mut Cpu, this: u64, handle: u64) -> u64 {
     let self_lo = this as u32;
-    let gen = c.lw(self_lo.wrapping_add(POOL_GEN));
-    if (handle & 0xff) != gen {
+    let generation = c.lw(self_lo.wrapping_add(POOL_GEN));
+    if (handle & 0xff) != generation {
         return 0;
     }
     let index = sx((handle as u32) >> 8);
@@ -1041,9 +1041,9 @@ mod tests {
                 fill(c, &mut r, this, 0x20 / 4);
                 fill(c, &mut r, slots, (4 * SLOT_STRIDE) / 4);
                 let index = (seed % 4) as u32;
-                let gen = (r.next_u32() & 0xff) as u32;
-                let low = gen;
-                let stored = if seed % 3 == 0 { gen } else { gen + 0x100 };
+                let generation = (r.next_u32() & 0xff) as u32;
+                let low = generation;
+                let stored = if seed % 3 == 0 { generation } else { generation + 0x100 };
                 put32(c, this + POOL_GEN, stored);
                 put32(c, this + POOL_SLOTS, slots);
                 let slot = slots + index * SLOT_STRIDE;

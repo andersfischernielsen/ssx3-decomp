@@ -192,10 +192,10 @@ fn worker(s: &Shared) {
         let job = {
             let mut slot = s.job.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                let gen = s.generation.load(Ordering::Acquire);
-                if gen != seen {
-                    seen = gen;
-                    if let Some(j) = slot.as_ref().filter(|j| j.id == gen) {
+                let generation = s.generation.load(Ordering::Acquire);
+                if generation != seen {
+                    seen = generation;
+                    if let Some(j) = slot.as_ref().filter(|j| j.id == generation) {
                         break j.clone();
                     }
                 }

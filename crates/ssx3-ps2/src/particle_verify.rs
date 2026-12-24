@@ -227,7 +227,7 @@ pub fn summary() -> Option<String> {
         .map(|(_, n)| **n)
         .sum();
     out += &format!(" {} kinds, {affine} calls with affine M", kinds.len());
-    for (&(x, p, a), n) in kinds.iter().take(8) {
+    for &(&(x, p, a), n) in kinds.iter().take(8) {
         out += &format!(
             "\n    scale {} proj.x {} M {}: {n}",
             f32::from_bits(x),

@@ -642,9 +642,9 @@ mod tests {
     /// than the private window).
     const DEFER_MAN: u32 = 0x0080_95f0;
 
-    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, gen: fn(&mut Cpu)) -> bool {
+    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev, gen);
+            fall_back(c, prev, generated);
             return true;
         }
         false

@@ -545,8 +545,8 @@ pub fn set_alarm(c: &mut Iop, delay: u64, handler: u32, arg: u32) {
 pub fn load_module(c: &mut Iop, bytes: &[u8], path: &str) -> Result<i32, String> {
     let name = irx::module_name_of(path);
     let base = layout::base_of(&name).ok_or_else(|| format!("{name} has no fixed load address"))?;
-    let gen = crate::generated().ok_or("no generated IOP code registered")?;
-    let info = gen
+    let generated = crate::generated().ok_or("no generated IOP code registered")?;
+    let info = generated
         .modules
         .iter()
         .find(|m| m.name.eq_ignore_ascii_case(&name))

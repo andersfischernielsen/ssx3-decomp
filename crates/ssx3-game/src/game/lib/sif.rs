@@ -129,14 +129,14 @@ pub(crate) mod tests {
 
     pub(crate) const SEEDS: u32 = 200;
 
-    pub(crate) fn syscall_test(gen: GuestFn, hand: GuestFn, salt: u64) {
+    pub(crate) fn syscall_test(generated: GuestFn, hand: GuestFn, salt: u64) {
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = machine(c, seed, salt, 1);
             for i in 0..4 {
                 c.g[[A0, A1, A2, A3][i]][0] = (DATA + (r.next_u32() & 0xff0)) as u64;
             }
         };
-        covered(gen, hand, SEEDS, &setup);
+        covered(generated, hand, SEEDS, &setup);
     }
 
     // ------------------------------------------------------------ syscalls

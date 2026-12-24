@@ -102,13 +102,16 @@ mod tests {
         assert_eq!(var("SSX3_CONFIG_TEST_EMPTY").as_deref(), Some("default"));
         assert_eq!(var("SSX3_CONFIG_TEST_NONE"), None);
         assert!(!is_set("SSX3_CONFIG_TEST_NONE"));
-        std::env::set_var("SSX3_CONFIG_TEST_ENV", "");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_CONFIG_TEST_ENV", "") };
         // An empty environment variable is set and wins.
         assert_eq!(var("SSX3_CONFIG_TEST_ENV").as_deref(), Some(""));
         assert!(is_set("SSX3_CONFIG_TEST_ENV"));
-        std::env::set_var("SSX3_CONFIG_TEST_ENV", "env");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_CONFIG_TEST_ENV", "env") };
         assert_eq!(var_os("SSX3_CONFIG_TEST_ENV"), Some("env".into()));
-        std::env::remove_var("SSX3_CONFIG_TEST_ENV");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var("SSX3_CONFIG_TEST_ENV") };
         assert_eq!(var("SSX3_CONFIG_TEST_ENV").as_deref(), Some("provider"));
     }
 }

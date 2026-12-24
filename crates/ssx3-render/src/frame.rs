@@ -2173,13 +2173,13 @@ mod tests {
 
     #[test]
     fn chain_cache_frees_a_batch_per_snapshot() {
-        let gen = CHAIN_CACHE_GEN as u32;
+        let generation = CHAIN_CACHE_GEN as u32;
         let mut c = ChainCache::default();
-        for a in 0..gen {
+        for a in 0..generation {
             c.insert_capped(key(a), chain(1));
         }
         // Live full, old empty: live becomes old.
-        c.insert_capped(key(gen), chain(2));
+        c.insert_capped(key(generation), chain(2));
         assert_eq!((c.live.len(), c.old.len()), (1, CHAIN_CACHE_GEN));
         // One batch per new snapshot, none for a repeated one.
         c.maybe_drain(1);
@@ -2188,21 +2188,21 @@ mod tests {
         c.maybe_drain(2);
         assert_eq!(c.old.len(), CHAIN_CACHE_GEN - 2 * CHAIN_CACHE_DRAIN);
         // Live full again while old drains: a new chain isn't kept.
-        for a in gen + 1..2 * gen + 1 {
+        for a in generation + 1..2 * generation + 1 {
             c.insert_capped(key(a), chain(1));
         }
         assert_eq!(c.live.len(), CHAIN_CACHE_GEN);
         let old = c.old.len();
-        c.insert_capped(key(3 * gen), chain(3));
-        assert_eq!((id(&c, 3 * gen), c.old.len()), (None, old));
+        c.insert_capped(key(3 * generation), chain(3));
+        assert_eq!((id(&c, 3 * generation), c.old.len()), (None, old));
         assert!(c.live.len() + c.old.len() <= 2 * CHAIN_CACHE_GEN);
     }
 
     #[test]
     fn chain_cache_prefers_live_and_promotes_old_hits() {
-        let gen = CHAIN_CACHE_GEN as u32;
+        let generation = CHAIN_CACHE_GEN as u32;
         let mut c = ChainCache::default();
-        for a in 0..=gen {
+        for a in 0..=generation {
             c.insert_capped(key(a), chain(1));
         }
         // Keys 0..gen are old now; re-record key 5 into live.

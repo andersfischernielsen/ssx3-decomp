@@ -725,7 +725,8 @@ mod tests {
     fn view_reports_rows_selection_and_env() {
         let key = "SSX3_TEST_MENU_ENV";
         let prior = std::env::var(key).ok();
-        std::env::set_var(key, "1");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var(key, "1") };
         let settings = MemSettings::with(&[(key, "1")]);
         let mut menu = Menu::new(vec![Item {
             key,
@@ -743,8 +744,9 @@ mod tests {
         menu.input(&settings, Action::Down);
         assert_eq!(menu.view(&settings).selected, 1);
         match prior {
-            Some(v) => std::env::set_var(key, v),
-            None => std::env::remove_var(key),
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            Some(v) => unsafe { std::env::set_var(key, v) },
+            None => unsafe { std::env::remove_var(key) },
         }
     }
 

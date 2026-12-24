@@ -446,7 +446,7 @@ fn draw_patch(m: &mut Mem, patch: u16, uv: u16, ret: u16, kick: &mut dyn FnMut(&
 /// The basis-table indices (u, v) of the L-1 re-evaluated points of an
 /// edge: z (1, 0)+(1, 0)k, y (L-1, 1)+(0, 1)k, w (1, L-1)+(1, 0)k,
 /// x (0, 1)+(0, 1)k.
-fn edge_params(e: &Edge, l: u16) -> impl Iterator<Item = (u16, u16)> {
+fn edge_params(e: &Edge, l: u16) -> impl Iterator<Item = (u16, u16)> + use<> {
     let (u0, v0, du, dv) = match e.lod {
         Z => (1, 0, 1, 0),
         Y => (l - 1, 1, 0, 1),

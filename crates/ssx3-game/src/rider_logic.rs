@@ -1151,18 +1151,18 @@ mod tests {
     /// (asserted against the minimums given).
     fn run(
         name: &str,
-        gen: fn(&mut Cpu),
+        generated: fn(&mut Cpu),
         hand: fn(&mut Cpu),
         seeds: u32,
         min: (u32, u32),
         setup: &dyn Fn(&mut Cpu, u32),
     ) {
-        check(gen, hand, seeds, setup);
+        check(generated, hand, seeds, setup);
         let (mut reached, mut unwound) = (0, 0);
         for seed in 0..seeds {
             let mut c = fresh();
             setup(&mut c, seed);
-            crate::difftest::run_generated(&mut c, gen);
+            crate::difftest::run_generated(&mut c, generated);
             reached += (c.bus.read32(LOG_COUNT) > 0) as u32;
             unwound += (c.pc != RA) as u32;
         }
@@ -1239,7 +1239,7 @@ mod tests {
 
     #[test]
     fn state_dispatchers() {
-        for (name, gen, hand, start, field, n) in [
+        for (name, generated, hand, start, field, n) in [
             (
                 "update_main_state",
                 ssx3_ee::s00::f_00111408 as fn(&mut Cpu),
@@ -1273,7 +1273,7 @@ mod tests {
                 .map(|seed| {
                     let mut r = Rng(seed as u64 * 0x9e37_79b9 + 1);
                     let st = state_id(&mut r, seed, n);
-                    if terminates(gen, &|c| rider_base(c, seed, start, field, st)) {
+                    if terminates(generated, &|c| rider_base(c, seed, start, field, st)) {
                         st
                     } else {
                         skipped += 1;
@@ -1282,7 +1282,7 @@ mod tests {
                 })
                 .collect();
             eprintln!("{name}: {skipped} seeds fell back to state 0");
-            run(name, gen, hand, seeds, (seeds / 5, 10), &|c, seed| {
+            run(name, generated, hand, seeds, (seeds / 5, 10), &|c, seed| {
                 rider_base(c, seed, start, field, states[seed as usize])
             });
         }

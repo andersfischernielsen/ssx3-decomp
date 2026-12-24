@@ -2737,7 +2737,7 @@ mod tests {
         wr32(c, gp_sub(c, GP_APP), AUX_APP);
         wr32(c, AUX_APP + APP_GAME_MODULE, AUX_MODULE);
         wr32(c, AUX_MODULE + GAME_MODULE_RACE_MANAGER, AUX_RACE);
-        let mut set = |gen: u32,
+        let mut set = |generation: u32,
                        closed: u32,
                        wait_peer: u32,
                        connected: u32,
@@ -2747,7 +2747,7 @@ mod tests {
                        cool: u32,
                        local: u32,
                        peer: u32| {
-            wr32(c, AUX_MODULE + 0x214, gen);
+            wr32(c, AUX_MODULE + 0x214, generation);
             wr32(c, AUX_RACE, state);
             wr32(c, AUX_RACE + 0x18, idle);
             wr32(c, AUX_RACE + 0x1c, cool);

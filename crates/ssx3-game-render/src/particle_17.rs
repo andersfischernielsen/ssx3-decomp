@@ -1148,9 +1148,9 @@ mod tests {
 
     // --- Gated fakes. -------------------------------------------------------------------------
 
-    fn gate_off(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, gen: fn(&mut Cpu)) -> bool {
+    fn gate_off(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev, gen);
+            fall_back(c, prev, generated);
             return true;
         }
         false

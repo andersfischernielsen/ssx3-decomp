@@ -514,8 +514,9 @@ mod tests {
         assert_eq!(save_dir(), Some(saves.clone()));
         assert_eq!(memory_card(), saves.join("ssx3-mc0.ps2"));
         assert_eq!(settings_file(), saves.join("ssx3-settings.cfg"));
-        std::env::set_var("SSX3_MEMCARD", "/explicit/card");
-        std::env::set_var(key, "/explicit/settings");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_MEMCARD", "/explicit/card") };
+        unsafe { std::env::set_var(key, "/explicit/settings") };
         assert_eq!(memory_card(), Path::new("/explicit/card"));
         assert_eq!(settings_file(), Path::new("/explicit/settings"));
     }
@@ -617,7 +618,8 @@ mod tests {
         let layout = Layout::new();
         let default = layout.0.join("desktop");
         let key = "SSX3_PLATFORM_PATHS_TEST_FILE";
-        std::env::remove_var(key);
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var(key) };
         assert_eq!(data_file(key, "file", default.clone()), default);
         let mut base = layout.0.clone();
         #[cfg(unix)]
@@ -656,17 +658,22 @@ mod tests {
             data.join("orig/SLUS_207.72")
         );
         for value in ["", "none", "relative/card", "/absolute/card"] {
-            std::env::set_var("SSX3_MEMCARD", value);
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            unsafe { std::env::set_var("SSX3_MEMCARD", value) };
             assert_eq!(memory_card(), Path::new(value));
         }
-        std::env::remove_var("SSX3_MEMCARD");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var("SSX3_MEMCARD") };
         for value in ["", "0", "relative/textures", "/absolute/textures"] {
-            std::env::set_var("SSX3_TEX_REPLACE", value);
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            unsafe { std::env::set_var("SSX3_TEX_REPLACE", value) };
             assert_eq!(texture_replacements(), Path::new(value));
         }
-        std::env::remove_var("SSX3_TEX_REPLACE");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var("SSX3_TEX_REPLACE") };
         for value in ["", "none", "relative/file", "/absolute/file"] {
-            std::env::set_var(key, value);
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            unsafe { std::env::set_var(key, value) };
             assert_eq!(data_file(key, "file", default.clone()), Path::new(value));
             assert_eq!(
                 data_file_utf8(key, "file", default.clone()),
@@ -678,9 +685,11 @@ mod tests {
         {
             use std::os::unix::ffi::OsStringExt;
             let value = std::ffi::OsString::from_vec(vec![0xff]);
-            std::env::set_var(key, &value);
-            std::env::set_var("SSX3_MEMCARD", &value);
-            std::env::set_var("SSX3_TEX_REPLACE", &value);
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            unsafe { std::env::set_var(key, &value) };
+            unsafe { std::env::set_var("SSX3_MEMCARD", &value) };
+            // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+            unsafe { std::env::set_var("SSX3_TEX_REPLACE", &value) };
             assert_eq!(memory_card(), saves.join("ssx3-mc0.ps2"));
             assert_eq!(texture_replacements(), data.join("textures/replace"));
             assert_eq!(
@@ -696,11 +705,13 @@ mod tests {
                 data.join("file")
             );
         }
-        std::env::remove_var(key);
-        std::env::set_var("SSX3_PACK", &default);
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var(key) };
+        unsafe { std::env::set_var("SSX3_PACK", &default) };
         assert_eq!(pack_override(), Some(default.clone()));
         assert!(crate::pack::Pack::locate().is_none());
-        std::env::remove_var("SSX3_PACK");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var("SSX3_PACK") };
         // No pack at the selected root: do not search executable/bundle paths.
         assert_eq!(pack_override(), Some(data.join("ssx3.pack")));
         assert!(crate::pack::Pack::locate().is_none());

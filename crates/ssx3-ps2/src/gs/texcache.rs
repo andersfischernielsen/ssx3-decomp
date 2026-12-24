@@ -26,7 +26,7 @@ struct Entry {
 pub(crate) struct TexCache {
     entries: HashMap<TexKey, Entry>,
     page_gen: Box<[u64; 512]>,
-    gen: u64,
+    generation: u64,
     /// Pages of an unfinished host->local transfer: never valid.
     pub(crate) live: Pages,
     bytes: usize,
@@ -39,7 +39,7 @@ impl Default for TexCache {
         TexCache {
             entries: HashMap::default(),
             page_gen: Box::new([0; 512]),
-            gen: 0,
+            generation: 0,
             live: Pages::default(),
             bytes: 0,
             stats: (0, 0, 0),
@@ -60,9 +60,9 @@ fn each_page(p: &Pages, mut f: impl FnMut(usize)) {
 impl TexCache {
     /// Record a write to `pages`.
     pub(crate) fn written(&mut self, pages: &Pages) {
-        self.gen += 1;
-        let (gen, pg) = (self.gen, &mut self.page_gen);
-        each_page(pages, |p| pg[p] = gen);
+        self.generation += 1;
+        let (generation, pg) = (self.generation, &mut self.page_gen);
+        each_page(pages, |p| pg[p] = generation);
     }
 
     fn valid(&self, e: &Entry) -> bool {
@@ -104,7 +104,7 @@ impl TexCache {
         self.bytes += dec.bytes();
         let e = Entry {
             pages,
-            stamp: self.gen,
+            stamp: self.generation,
             dec: dec.clone(),
         };
         if let Some(old) = self.entries.insert(key, e) {
