@@ -302,7 +302,7 @@ pub fn cflag_manager_group_load(c: &mut Cpu, group_full: u64, stream_full: u64) 
             let a0 = sx(stream.wrapping_add(delta));
             let item = call_full(c, target, [a0 as u64, 0, 0, 0, 0, 0, 0, 0])?;
             c.object::<FlagGroup>(group).roster[(index - 1) as usize] = item as u32;
-            // An item stream or an event at the loop head may have changed the group.
+            // The reread is trusted: no item reader writes this group's count (the replay resolver writes a separate instance slot).
             count = c.read_object::<FlagGroup, _>(group, |g| g.count);
             let more = ((index as i32) as i64) < (count as i64);
             if !more {
@@ -1518,12 +1518,12 @@ mod tests {
             let stream = STREAM;
             let vt = VT;
             if seed % 3 == 0 {
-                live_group_loaded_from(c, group, stream, vt, &mut r, seed, 1 + seed % 3);
+                live_group_loaded_from(c, group, stream, vt, &mut r, seed, 1 + (seed / 3) % 3);
             } else {
                 fill(c, &mut r, group, 0x100 / 4);
                 fill(c, &mut r, stream, 0x10 / 4);
                 fill(c, &mut r, vt, 0x40 / 4);
-                let count = [0xffff_ffffu32, 0, 1, 2, 3, 5][(seed % 6) as usize];
+                let count = [0xffff_ffffu32, 0, 1, 2, 3, 5][((seed / 3) % 6) as usize];
                 put32(c, group + GROUP_ACTIVE, count);
                 put32(c, stream, vt);
                 put16(c, vt + STREAM_SLOT2, delta_for(seed, &mut r) as u16);
@@ -1565,14 +1565,28 @@ mod tests {
         assert_eq!(c.bus.read64(JOURNAL + 0x28), sx(first) as u64);
     }
 
-    /// Three loads in a row with different counts, keys and items: each load replaces the
-    /// previous one (a count of zero leaves no item behind), and a flush writes it to the block.
+    /// Three loads in a row, seeded once: only the stream changes between loads (3, then 1,
+    /// then 0 items, on new tracks). Each load replaces the active prefix; the slots past the
+    /// new count keep the earlier load's items, as the generated body leaves them, and a
+    /// flush writes the result to the block.
     #[test]
     fn group_load_reloads_and_flushes() {
         let mut c = crate::difftest::fresh();
         let mut r = prepare(&mut c, 0, ENTRY_GROUP_LOAD);
-        for (count, track) in [(1u32, 0x3333u32), (3, 0x4444), (0, 0x5555)] {
-            live_group_loaded_from(&mut c, SELF, STREAM, VT, &mut r, 0, count);
+        live_group_loaded_from(&mut c, SELF, STREAM, VT, &mut r, 0, 3);
+        put32(&mut c, CFG_LOAD_TRACK, 0x3333);
+        c.g[A0][0] = SELF as u64;
+        c.g[A1][0] = STREAM as u64;
+        new_group_load(&mut c);
+        let first = c.read_object::<FlagGroup, _>(SELF, |g| {
+            (g.count, g.track, [g.roster[0], g.roster[1], g.roster[2]])
+        });
+        assert_eq!((first.0, first.1), (3, 0x3333));
+        assert!(first.2.iter().all(|&i| i != 0), "the items were read");
+        let mut previous = first.2;
+        for (count, track) in [(1u32, 0x4444u32), (0, 0x5555)] {
+            // Only the stream changes: the group is not reseeded between loads.
+            put32(&mut c, CFG_LOAD_COUNT, count + 1);
             put32(&mut c, CFG_LOAD_TRACK, track);
             c.g[A0][0] = SELF as u64;
             c.g[A1][0] = STREAM as u64;
@@ -1585,13 +1599,23 @@ mod tests {
                 items[..count as usize].iter().all(|&i| i != 0),
                 "the items were read"
             );
-            assert!(
-                items[count as usize..].iter().all(|&i| i == 0),
-                "no item of an earlier load is left: {items:x?}"
+            assert_eq!(
+                &items[count as usize..],
+                &previous[count as usize..],
+                "the slots past the new count keep the earlier items: {items:x?}"
             );
+            if count > 0 {
+                assert_ne!(items[0], previous[0], "the new load's items are its own");
+            }
+            previous = items;
             c.flush_objects();
             assert_eq!(c.bus.read32(SELF + GROUP_ACTIVE), count);
             assert_eq!(c.bus.read32(SELF + GROUP_TRACK), track);
+            assert_eq!(
+                c.bus.read32(SELF + GROUP_ITEMS + 8),
+                first.2[2],
+                "the third slot still holds the first load's item in the block"
+            );
         }
         assert_eq!(c.bus.read32(JOURNAL), 2, "a mesh per load that had items");
     }
@@ -1626,6 +1650,16 @@ mod tests {
                     60,
                     "every roster slot holds an item"
                 );
+                assert_ne!(
+                    c.read_object::<FlagGroup, _>(SELF, |g| g.roster[59]),
+                    0,
+                    "the sixtieth slot holds the last item read"
+                );
+                assert_eq!(
+                    c.bus.read32(fakes::LOG_COUNT),
+                    61,
+                    "the header read and sixty item reads"
+                );
             } else {
                 halts += 1;
                 assert!(loaded.is_err(), "count {count} halted");
@@ -1641,6 +1675,7 @@ mod tests {
                     0,
                     "no item was read and no mesh built"
                 );
+                assert_eq!(c.bus.read32(fakes::LOG_COUNT), 1, "only the header read");
             }
         }
         assert_eq!(halts, 2);

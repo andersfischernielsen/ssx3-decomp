@@ -25,7 +25,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::flagstate::{FlagGroup, FlagManager, ROSTER_LEN};
+use crate::flagstate::{FlagGroup, FlagManager, FlagVerts, ROSTER_LEN};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -411,9 +411,14 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
     let folded = pinned != 0 && mirror != 0;
     let not_animated = pinned == 0 && mirror == 0;
     let columns_signed = vgroup.cols as i64;
-    // The rest grid is taken once, for the whole computation.
+    // The rest grid is taken once, copied straight into its one buffer: the typed array
+    // when one is live, else the block, topped up from the block past the array's length.
     let rest_n = (columns_signed * rows_signed as i64).max(0) as usize;
     let mut rest_snap: Vec<[u32; 3]> = Vec::with_capacity(rest_n);
+    c.read_array::<FlagVerts, _>(rest_verts, |a| {
+        let take = rest_n.min(a.0.len());
+        rest_snap.extend_from_slice(&a.0[..take]);
+    });
     while rest_snap.len() < rest_n {
         let at = rest_verts.wrapping_add(12 * rest_snap.len() as u32);
         rest_snap.push([
@@ -1000,7 +1005,10 @@ mod tests {
     const CFG_DURATION: u32 = 0x30;
     /// `CFG + 0x38`: the member count the save fixtures' stream `Write` leaves in the block
     /// (`u32::MAX`: it leaves the header as it found it).
-    const CFG_SAVE_COUNT: u32 = 0x38;
+    const CFG_SAVE_COUNT: u32 = CFG + 0x38;
+    /// `CFG + 0x30`: a word the save fixtures' `Write` puts into the roster's first slot
+    /// while writing the header (0: leave the roster alone).
+    const CFG_SAVE_ROSTER_SWAP: u32 = CFG + 0x30;
 
     /// Group fields the fixtures write.
     const GROUP_PINNED: u32 = 0x00;
@@ -1538,6 +1546,10 @@ mod tests {
             if count != u32::MAX {
                 c.bus.write32(header.wrapping_add(GROUP_ACTIVE), count);
             }
+            let swap = c.bus.read32(CFG_SAVE_ROSTER_SWAP);
+            if swap != 0 {
+                c.bus.write32(header.wrapping_add(GROUP_ITEMS), swap);
+            }
         }
         fakes::fake_call(c, target);
     }
@@ -1558,6 +1570,7 @@ mod tests {
         );
         put32(c, vt + STREAM_WRITE_OBJECT_SLOT + 4, fakes::FAKE + 0x10);
         put32(c, CFG_SAVE_COUNT, u32::MAX);
+        put32(c, CFG_SAVE_ROSTER_SWAP, 0);
         c.hooks.miss = stream_takes_header;
         stream
     }
@@ -1686,6 +1699,9 @@ mod tests {
             }
             let stream = save_stream(&mut c, &mut r, 0);
             put32(&mut c, CFG_SAVE_COUNT, written);
+            // The stream also replaces the first roster word while writing the header:
+            // exactly that word must go out as the first item.
+            put32(&mut c, CFG_SAVE_ROSTER_SWAP, 0x7777);
             c.g[A0][0] = SAVE_GROUP as u64;
             c.g[A1][0] = stream as u64;
             new_group_save(&mut c);
@@ -1695,11 +1711,8 @@ mod tests {
                 "the header and {written} items"
             );
             for i in 0..written {
-                assert_eq!(
-                    logged_a1(&mut c, i + 1),
-                    sx(0x2000 + 0x10 * i) as u64,
-                    "item {i}"
-                );
+                let expected = if i == 0 { 0x7777 } else { 0x2000 + 0x10 * i };
+                assert_eq!(logged_a1(&mut c, i + 1), sx(expected) as u64, "item {i}");
             }
             assert_eq!(
                 c.bus.read32(SAVED + 0x5c),

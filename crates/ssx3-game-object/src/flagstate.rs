@@ -6,9 +6,12 @@
 //! first `0x58` bytes are the flag descriptor a flag is added with; a stream moves `0x60`
 //! bytes, the descriptor followed by the track key and the member count.
 //! `FlagGroup::header_bytes` / `set_header` move the descriptor between the typed fields and a
-//! byte buffer without touching guest RAM. The animated vertices handed to a mesh stay in
-//! the callers' guest stack frames.
+//! byte buffer without touching guest RAM. The animated vertices handed to a mesh stay in the
+//! callers' guest stack frames; the groups' rest vertices (`Flag_Verts`) are a typed array of
+//! plain values below.
 
+use ssx3_ee_rt::Bus;
+use ssx3_ee_rt::GuestArray;
 use ssx3_ee_rt::guest_struct::GuestField;
 
 /// The flags one group's roster holds (`+0x94..+0x184`). The largest group in the 17 events
@@ -122,9 +125,39 @@ impl FlagGroup {
     }
 }
 
+/// A group's rest vertices (`Flag_Verts`): one `[x, y, z]` word triple per grid vertex,
+/// the grid the cloth animation starts from. Its length comes from its allocation.
+pub struct FlagVerts(pub Vec<[u32; 3]>);
+
+impl GuestArray for FlagVerts {
+    fn load(bus: &mut Bus, addr: u32, len: u32) -> Self {
+        FlagVerts(
+            (0..len / 12)
+                .map(|i| {
+                    let at = addr.wrapping_add(12 * i);
+                    [
+                        bus.read32(at),
+                        bus.read32(at.wrapping_add(4)),
+                        bus.read32(at.wrapping_add(8)),
+                    ]
+                })
+                .collect(),
+        )
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (i, v) in self.0.iter().enumerate() {
+            let at = addr.wrapping_add(12 * i as u32);
+            bus.write32(at, v[0]);
+            bus.write32(at.wrapping_add(4), v[1]);
+            bus.write32(at.wrapping_add(8), v[2]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FlagGroup, FlagManager};
+    use super::{FlagGroup, FlagManager, FlagVerts};
     use ssx3_ee_rt::{Cpu, GuestObject};
 
     const BASE: u32 = 0x0010_0000;
@@ -183,6 +216,22 @@ mod tests {
         h.set_header(&bytes[..FlagGroup::HEADER_SIZE]);
         assert!(h.header_matches(&bytes[..FlagGroup::HEADER_SIZE]));
         assert!(!h.header_matches(&bytes[1..]));
+    }
+
+    #[test]
+    fn verts_take_their_length_from_the_block() {
+        let mut c = Cpu::detached();
+        c.note_block(BASE, 24);
+        c.bus.write32(BASE, 10);
+        c.bus.write32(BASE + 12, 20);
+        assert_eq!(
+            c.array::<FlagVerts>(BASE).unwrap().0,
+            [[10, 0, 0], [20, 0, 0]]
+        );
+        c.array::<FlagVerts>(BASE).unwrap().0[1] = [1, 2, 3];
+        c.flush_objects();
+        assert_eq!(c.bus.read32(BASE + 12), 1);
+        assert_eq!(c.bus.read32(BASE + 20), 3);
     }
 
     /// A live manager and group whose blocks then hold other bytes: the typed values win,

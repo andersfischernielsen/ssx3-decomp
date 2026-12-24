@@ -1015,7 +1015,7 @@ mod tests {
     // Branches: initial count nonzero (skip copy/build) and zero; zero path with aligned
     // definition (both pointers 8-aligned) and every unaligned definition offset 1..7; the
     // 0x40-byte copy's two chunks; group mesh build call; the BuildMesh fake can change the
-    // count so the post-call reload is exercised; counts 1..59 in the table append (a 60th
+    // count so the post-call reload is exercised; counts 1..59 in the table append (a 61st
     // flag halts: `group_add_flag_halts_when_the_roster_is_full`).
 
     pair_u64!(

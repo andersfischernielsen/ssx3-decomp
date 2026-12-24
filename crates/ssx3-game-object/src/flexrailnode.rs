@@ -29,7 +29,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::flagstate::FlagGroup;
+use crate::flagstate::{FlagGroup, ROSTER_LEN};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -627,7 +627,7 @@ pub fn c_flag_manager_group_ctor(c: &mut Cpu, this: u64) -> R<u64> {
         let g = c.object::<FlagGroup>(lo);
         g.mesh = 0;
         g.verts = 0;
-        g.roster = [0; 60];
+        g.roster = [0; ROSTER_LEN];
     }
     // The vtable word stays guest.
     c.bus
