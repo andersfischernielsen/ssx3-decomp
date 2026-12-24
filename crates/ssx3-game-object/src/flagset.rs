@@ -339,6 +339,8 @@ pub fn c_flag_manager_ctor(c: &mut Cpu, self_full: u64, a1_full: u64) -> R<u64> 
     // The vtable word stays guest.
     c.bus
         .write32(this.wrapping_add(MANAGER_VTABLE), MANAGER_VTABLE_VALUE);
+    // Typed before its groups are: the load reads the whole block, theirs included.
+    c.object::<FlagManager>(this);
     let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
     let mut remaining: u32 = FlagManager::LAST_GROUP;
     loop {
