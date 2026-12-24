@@ -54,6 +54,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -363,8 +364,8 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 
     // The collision world's context, the frame array and the start position.
     let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
-    let world2 = c.lw(world.wrapping_add(0x84)) as u32;
-    let ctx = c.lw(world2.wrapping_add(0x20)) as u32;
+    let game = c.lw(world.wrapping_add(0x84)) as u32;
+    let ctx = c.read_object::<GameModule, _>(game, |g| g.nash);
     let length = rdf(c, node.wrapping_add(NODE_LENGTH));
     let src = c.lw(node.wrapping_add(NODE_SRC)) as u32;
     let start = rdq(c, src.wrapping_add(SRC_START));
@@ -714,7 +715,7 @@ mod tests {
     const AV: u32 = DATA + 0x5_4000;
     const OBJ: u32 = DATA + 0x5_6000;
     const WORLD: u32 = DATA + 0x5_7000;
-    const WORLD2: u32 = DATA + 0x5_7100;
+    const WORLD2: u32 = DATA + 0x5_8000;
     const CTX: u32 = DATA + 0x5_7200;
 
     fn w(c: &mut Cpu, a: u32, v: u32) {
@@ -870,6 +871,9 @@ mod tests {
         w(c, GAME_GP.wrapping_sub(0x848), WORLD);
         w(c, WORLD + 0x84, WORLD2);
         w(c, WORLD2 + 0x20, CTX);
+        // The game module is live; its block holds another context.
+        c.object::<GameModule>(WORLD2);
+        w(c, WORLD2 + 0x20, CTX ^ 0x40);
         // Sub-steps per frame and the "bounce on contact" flag.
         w(c, GAME_GP + 0x9d8, 1 + seed % 3);
         w(c, GAME_GP + 0x9dc, (seed / 3) % 2);
@@ -933,6 +937,8 @@ mod tests {
     }
 
     fn old_bake(c: &mut Cpu) {
+        // The generated body reads the block: the live module is written back first.
+        c.release_object(WORLD2);
         ssx3_ee::s09::f_002d66a0__generated(c);
     }
 
