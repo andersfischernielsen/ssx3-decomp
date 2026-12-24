@@ -27,7 +27,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_guest_format, WArg};
 
@@ -2027,8 +2027,9 @@ fn fs_set_text(c: &mut Cpu, widget: u64, key: u64) -> R<u64> {
 fn fs_race_count(c: &mut Cpu) -> u64 {
     let engine = gpw(c, FS_GP_ENGINE);
     let race = rd(c, engine, FS_ENGINE_RACE);
-    let inner = rd(c, race, 0xc);
-    rd(c, inner, 0x78)
+    // The game module and the AI are typed state: their blocks can be stale.
+    let inner = c.read_object::<GameModule, _>(race as u32, |g| g.ai);
+    sx(c.read_object::<Ai, _>(inner, |a| a.riders_allocated) as u32)
 }
 
 /// What the screen reads once: the BE interfaces, the race setup and the two human players.
@@ -5221,5 +5222,21 @@ mod tests {
             c.bus.write64(TI_RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(old, new, 504, &ti_setup, keep, &[]);
+    }
+
+    /// The race count follows the typed game module and AI: their blocks still hold the old
+    /// values.
+    #[test]
+    fn final_standings_race_count_is_the_typed_ais() {
+        let mut c = difftest::fresh();
+        c.g[GP][0] = GAME_GP as u64;
+        c.bus.write32(gp_word(FS_GP_ENGINE), TI_APP);
+        c.bus.write32(TI_APP + FS_ENGINE_RACE, TI_RACE);
+        c.bus.write32(TI_RACE + 0xc, TI_RACE_INNER);
+        c.bus.write32(TI_RACE_INNER + 0x78, 3);
+        assert_eq!(fs_race_count(&mut c), 3);
+        c.object::<GameModule>(TI_RACE).ai = TI_RACE_INNER + 0x100;
+        c.object::<Ai>(TI_RACE_INNER + 0x100).riders_allocated = 6;
+        assert_eq!(fs_race_count(&mut c), 6);
     }
 }

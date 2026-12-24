@@ -208,7 +208,10 @@ pub fn boot_movies_update(c: &mut Cpu, this: u64) -> Flow {
                     let app = c.lw(global(c, APP_GP));
                     let input = c.lw(at(app, APP_INPUTS + index * 4));
                     let device = c.lw(input as u32);
-                    if device != 0 && c.lw(device as u32) != 0 {
+                    // The pad is typed state: its block can still say no buttons.
+                    if device != 0
+                        && ssx3_game_input::pad::read(c, device as u32, |pad| pad.count != 0)
+                    {
                         if call(c, INPUT_PRESSED, &[input, 0x70])? != 0
                             || call(c, INPUT_PRESSED, &[input, 0x7a])? != 0
                         {
@@ -1964,5 +1967,24 @@ mod tests {
             value_internal_calls,
             &[],
         );
+    }
+
+    /// A button ends the movie that plays: the pad's count is the typed pad's, its block still
+    /// holds zero.
+    #[test]
+    fn boot_movies_end_on_a_button_of_the_typed_pad() {
+        for typed_count in [0, 24] {
+            let mut c = difftest::fresh();
+            setup_boot(&mut c, 0, 25, u32::MAX);
+            for pad in [DEVICE, OTHER_DEVICE] {
+                c.bus.write32(pad, 0);
+            }
+            ssx3_game_input::pad::pad(&mut c, DEVICE).count = typed_count;
+            boot_movies_update_a(&mut c);
+            let finished = c.bus.read32(EXIT_THIS + module::BOOT_FINISHED);
+            let player = c.bus.read32(EXIT_THIS + module::BOOT_PLAYER);
+            let want = if typed_count == 0 { (0, MOVIE) } else { (1, 0) };
+            assert_eq!((finished, player), want, "{typed_count} buttons");
+        }
     }
 }

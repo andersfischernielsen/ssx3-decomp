@@ -2611,8 +2611,9 @@ pub fn session_create_player_indicator(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let z = c.lw(at(picture, WIDGET_POSITION + 8)) as u32;
     let owner = rd(c, app, APP_GAME_MODULE_OWNER);
-    let scene = rd(c, owner, 0x0c);
-    let rider = rd(c, scene, 0x28);
+    // The game module and the AI are typed state: their blocks can be stale.
+    let scene = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.ai));
+    let rider = sx(c.read_object::<Ai, _>(scene as u32, |a| a.riders[0]));
     let position = vcall(
         c,
         addi(rider, RIDER_POSITION_OBJECT),
@@ -5537,6 +5538,40 @@ mod tests {
             n47_track_id(c, seed);
         }
     );
+
+    // The rider comes from the live game module and AI, not from their stale blocks: the calls
+    // match a run whose blocks are right.
+    #[test]
+    fn session_create_player_indicator_reads_live_race_objects() {
+        let run = |stale: bool, live: bool| {
+            let mut c = difftest::fresh();
+            let mut rng = setup(&mut c, 1, 0x0020_96a8);
+            n47_fixture(&mut c, 1, &mut rng);
+            n47_track_id(&mut c, 1);
+            if stale {
+                // The blocks lead to an AI with no rider; the live objects lead to the rider.
+                put(&mut c, OWNER_OBJ, 0x0c, OWNER_OBJ + 0x80);
+                put(&mut c, SCENE_OBJ, 0x28, 0);
+                if live {
+                    c.object::<GameModule>(OWNER_OBJ).ai = SCENE_OBJ;
+                    c.object::<Ai>(SCENE_OBJ).riders[0] = RIDER_OBJ;
+                }
+            }
+            session_create_player_indicator_a(&mut c);
+            let n = c.bus.read32(fakes::LOG_COUNT);
+            (0..n)
+                .map(|i| {
+                    let at = fakes::LOG_START + 0x220 * i;
+                    (c.bus.read32(at), c.bus.read64(at + 0x10 + 16 * 4) as u32)
+                })
+                .collect::<Vec<_>>()
+        };
+        let truth = run(false, false);
+        assert!(!truth.is_empty());
+        // Stale blocks and nothing live (what the unfixed port saw): another receiver.
+        assert_ne!(run(true, false), truth);
+        assert_eq!(run(true, true), truth);
+    }
 
     // Branch coverage: the marker count 0, 1, 2, 3, 5, negative one, a wide 2 and a wide
     // negative (early exits and loops of one to five markers); the first marker present or

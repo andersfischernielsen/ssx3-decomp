@@ -2378,9 +2378,12 @@ pub fn ov_finish_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<
     }
     let records = rd(c, game, 0x84);
     let screen = module_ui(c, records);
+    // The game module is typed state: the register-level callees read it from its block.
+    c.release_object(records as u32);
     call(c, UI_CLOSE_SCREEN, &[sub(screen, 0x18)])?;
     let game = gpw(c, GP_GAME_STATE);
     let records = rd(c, game, 0x84);
+    c.release_object(records as u32);
     call(c, OV_RELEASE, &[records])
 }
 value_adapter!(
@@ -4453,4 +4456,110 @@ mod tests {
         ssx3_ee::s05::f_0021ceb8__generated,
         ov_finish_ctor_a
     );
+
+    /// The game module's typed object has moved on from its block: the register-level close and
+    /// release callees find the live values in the block.
+    #[test]
+    fn ov_finish_update_writes_the_game_module_back() {
+        const T_GATE: u32 = BASE + 0x3_0000;
+        const T_THIS: u32 = BASE + 0x3_1000;
+        const T_GAME: u32 = BASE + 0x3_2000;
+        const T_RECORDS: u32 = BASE + 0x3_3000;
+        const T_AI: u32 = BASE + 0x3_4000;
+        const T_RIDER: u32 = BASE + 0x3_5000;
+        const T_SEEN: u32 = BASE + 0x3_6000;
+        const T_UI: u32 = 0x1234_5600;
+        fn seen(c: &mut Cpu, slot: u32) {
+            let block = c.bus.read32(T_RECORDS + 0x48);
+            c.bus.write32(T_SEEN + slot, block);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        }
+        macro_rules! fake {
+            ($name:ident, $slot:ident, $addr:expr, $gen:path, |$c:ident| $body:expr) => {
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(T_GATE) != MAGIC {
+                        fakes::fall_back($c, fakes::prev_cell($name), $gen);
+                        return;
+                    }
+                    $body;
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            };
+        }
+        fake!(f_slot, s01, 0, ssx3_ee::s01::f_0014dc80__generated, |c| c
+            .g[V0][0] =
+            0);
+        fake!(f_field, s01, 0, ssx3_ee::s01::f_0014dd58__generated, |c| {
+            c.g[V0][0] = 0
+        });
+        fake!(f_index, s01, 0, ssx3_ee::s01::f_00146e98__generated, |c| {
+            c.g[V0][0] = 0
+        });
+        fake!(f_base, s05, 0, ssx3_ee::s05::f_0020e900__generated, |c| c
+            .g[V0][0] =
+            0);
+        fake!(f_close, s13, 0, ssx3_ee::s13::f_0039f840__generated, |c| {
+            c.bus.write32(T_SEEN + 8, c.g[A0][0] as u32);
+            seen(c, 0)
+        });
+        fake!(
+            f_release,
+            s06,
+            0,
+            ssx3_ee::s06::f_00231320__generated,
+            |c| seen(c, 4)
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+            f_slot,
+            fakes::prev_cell(f_slot),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+            f_field,
+            fakes::prev_cell(f_field),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
+            f_index,
+            fakes::prev_cell(f_index),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s05::OVERRIDE_0020E900),
+            f_base,
+            fakes::prev_cell(f_base),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F840),
+            f_close,
+            fakes::prev_cell(f_close),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231320),
+            f_release,
+            fakes::prev_cell(f_release),
+        );
+        let mut c = difftest::fresh();
+        fakes::machine(&mut c, 0, 0x1e8098, 0);
+        c.bus.write32(T_GATE, MAGIC);
+        c.g[GP][0] = difftest::GAME_GP as u64;
+        c.bus.write32(gp_addr(&c, GP_GAME_STATE), T_GAME);
+        c.bus.write32(T_GAME + 0x84, T_RECORDS);
+        // The overlay is active and past its hold time (3 seconds by default).
+        c.bus.write32(T_THIS + ov::ACTIVE, 1);
+        c.bus.write32(T_THIS + ov::TIMER, 100.0f32.to_bits());
+        // The block says one thing, the live game module and AI another.
+        c.bus.write32(T_RECORDS + 0x48, 0x1111_1100);
+        c.object::<GameModule>(T_RECORDS).ai = T_AI;
+        c.object::<GameModule>(T_RECORDS).ui_engine = T_UI;
+        c.object::<Ai>(T_AI).riders[0] = T_RIDER;
+        ov_finish_update(&mut c, T_THIS as u64, 0, 0, 0).expect("update");
+        let seen = [0, 4, 8].map(|k| c.bus.read32(T_SEEN + k));
+        assert_eq!(
+            seen,
+            [T_UI, T_UI, T_UI + 0x18],
+            "block word at close, at release; close argument"
+        );
+    }
 }

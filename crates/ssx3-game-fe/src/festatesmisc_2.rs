@@ -31,7 +31,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1594,12 +1594,7 @@ const OV_RESULT: u32 = 0x54;
 const APP_BACKEND: u32 = 0x78;
 const APP_GAME: u32 = 0x84;
 const APP_MODE_MAN: u32 = 0xc0;
-/// The game object's world (`+0x0c`), replay (`+0x28`) and UI owner (`+0x48`; its state stack
-/// sits at `+0x18` of that), the world's player (`+0x40`) and the player's rider (`+0x18`).
-const GAME_WORLD: u32 = 0x0c;
-const GAME_REPLAY: u32 = 0x28;
-const GAME_UI_OWNER: u32 = 0x48;
-const WORLD_PLAYER: u32 = 0x40;
+/// The player's rider (`+0x18`); the game module, its AI, replay and UI owner are typed.
 const PLAYER_RIDER: u32 = 0x18;
 /// The race settings block: the game-mode word (`+0x40`), game mode byte (`+0x48`) and game
 /// event byte (`+0x4a`); the byte at `0x535c11` is the "leave to the front end" flag.
@@ -1653,8 +1648,7 @@ fn dialog_game(c: &mut Cpu) -> u64 {
 
 /// `cReplay_stopAutoReplay(game->replay)`.
 fn dialog_stop_replay(c: &mut Cpu) -> R<()> {
-    let game = dialog_game(c);
-    let replay = rd(c, game, GAME_REPLAY);
+    let replay = dialog_module_word(c, |g| g.replay);
     call(c, REPLAY_STOP, &[replay])?;
     Ok(())
 }
@@ -1702,11 +1696,18 @@ fn dialog_exit_game(c: &mut Cpu, flag: u64) -> R<()> {
     Ok(())
 }
 
-/// The rider of the game's player (`game->world->player->rider`).
-fn dialog_rider(c: &mut Cpu) -> u64 {
+/// A word of the typed `GameModule` of the game, sign-extended.
+fn dialog_module_word(c: &mut Cpu, f: impl FnOnce(&GameModule) -> u32) -> u64 {
     let game = dialog_game(c);
-    let world = rd(c, game, GAME_WORLD);
-    let player = rd(c, world, WORLD_PLAYER);
+    sx(c.read_object::<GameModule, _>(game as u32, f))
+}
+
+/// The rider of the game's player (`game->ai->players[0]->rider`): the module and the AI are
+/// typed objects, read live.
+fn dialog_rider(c: &mut Cpu) -> u64 {
+    let ai = dialog_module_word(c, |g| g.ai);
+    // `players[0]` is the word after the six riders.
+    let player = sx(ai_table_word(c, ai as u32, 6));
     rd(c, player, PLAYER_RIDER)
 }
 
@@ -1802,8 +1803,7 @@ fn dialog_restart_event(c: &mut Cpu) -> R<()> {
     let app = gp_word(c, GP_APP);
     let mode_man = rd(c, app, APP_MODE_MAN);
     call(c, GAME_MODE_INIT, &[mode_man, 0xc])?;
-    let game = dialog_game(c);
-    let world = rd(c, game, GAME_WORLD);
+    let world = dialog_module_word(c, |g| g.ai);
     call(c, WORLD_RESET, &[world])?;
     wr(c, extra, 0x10, 1);
     let game = dialog_game(c);
@@ -1820,9 +1820,8 @@ fn dialog_restart_event(c: &mut Cpu) -> R<()> {
 /// "Yes" on a type-6 dialog (save before quit): pushes the profile-save PDA popup as a special
 /// state of the game's UI owner.
 fn dialog_save_popup(c: &mut Cpu, this: u64) -> R<()> {
-    let game = dialog_game(c);
     wr(c, this, OV_RESULT, 0);
-    let ui_owner = rd(c, game, GAME_UI_OWNER);
+    let ui_owner = dialog_module_word(c, |g| g.ui_engine);
     let memory = call(
         c,
         MEM_ALLOC_NAMED,
@@ -5646,5 +5645,37 @@ mod tests {
             keep,
             &[],
         );
+    }
+
+    /// The module and its AI are live objects whose blocks hold older words: the dialog's rider
+    /// and replay follow the live ones, not the blocks.
+    #[test]
+    fn dialog_reads_the_live_module_and_ai() {
+        use ssx3_game_base::race::Ai;
+        const APP: u32 = DATA + 0x6000;
+        const GAME: u32 = DATA + 0x6100;
+        const AI: u32 = DATA + 0x6300;
+        const OLD_AI: u32 = DATA + 0x6500;
+        const PLAYER: u32 = DATA + 0x6600;
+        const OLD_PLAYER: u32 = DATA + 0x6700;
+        const REPLAY: u32 = DATA + 0x6800;
+        const OLD_REPLAY: u32 = DATA + 0x6900;
+        const RIDER: u32 = DATA + 0x6a00;
+        let mut c = crate::difftest::fresh();
+        c.g[GP][0] = sx(GAME_GP);
+        c.bus.write32(GAME_GP.wrapping_sub(0x848), APP);
+        c.bus.write32(APP + APP_GAME, GAME);
+        c.bus.write32(GAME + 0x0c, OLD_AI);
+        c.bus.write32(GAME + 0x28, OLD_REPLAY);
+        c.bus.write32(AI + 0x40, OLD_PLAYER);
+        c.bus.write32(PLAYER + PLAYER_RIDER, RIDER);
+        {
+            let g = c.object::<GameModule>(GAME);
+            g.ai = AI;
+            g.replay = REPLAY;
+        }
+        c.object::<Ai>(AI).players[0] = PLAYER;
+        assert_eq!(dialog_module_word(&mut c, |g| g.replay), REPLAY as u64);
+        assert_eq!(dialog_rider(&mut c), RIDER as u64);
     }
 }

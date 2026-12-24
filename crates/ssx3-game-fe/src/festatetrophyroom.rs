@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_replay::replaycache_6::replay_write_save_block_value;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
@@ -1216,7 +1217,6 @@ const SAVE_TITLE_FORMAT: u32 = 0x0046_77a8;
 /// `"Temp String"`, the allocation tag of the popup's message buffer.
 const TEMP_STRING: u32 = 0x0045_e2a0;
 const GAME_REPLAY_HOLDER: u32 = 0x84;
-const HOLDER_REPLAY: u32 = 0x28;
 const MC_REPLAY_ALLOC: u32 = 0x1c8;
 const MC_PLAYER: u32 = 0x1cc;
 const MC_SAVE_BUFFER: u32 = 0x1d4;
@@ -1280,7 +1280,8 @@ pub fn write_save_data(c: &mut Cpu, globals: u32) -> Flow {
         1 => {
             let app = global(c, globals, APP_GLOBAL);
             let holder = c.lw(field(app, GAME_REPLAY_HOLDER));
-            let replay = c.lw(field(holder, HOLDER_REPLAY));
+            // The game module is typed state: its block can be stale.
+            let replay = sx(c.read_object::<GameModule, _>(holder as u32, |g| g.replay));
             c.sw(field(instance, MC_REPLAY_ALLOC), 1);
             call(c, REPLAY_BEGIN_SAVE, &[replay])?;
             let backend = call(c, GET_BE, &[])?;
@@ -1347,7 +1348,8 @@ pub fn write_replay_save_block(c: &mut Cpu, _key: u64, globals: u32) -> Result<u
     let manager = call(c, GET_MANAGER, &[app])?;
     let app = global(c, globals, APP_GLOBAL);
     let holder = c.lw(field(app, GAME_REPLAY_HOLDER));
-    let replay = c.lw(field(holder, HOLDER_REPLAY));
+    // The game module is typed state: its block can be stale.
+    let replay = sx(c.read_object::<GameModule, _>(holder as u32, |g| g.replay));
     match replay_write_save_block_value(c, replay as u32)? {
         Some((buffer, size)) => {
             call(c, WRITE_CHUNK, &[manager, sx(buffer), sx(size)])?;
@@ -3336,6 +3338,59 @@ mod n37_tests {
             &replay_block_setup,
             map47,
             &[],
+        );
+    }
+
+    /// What the calls of a run saw: each call's target and `a0`.
+    fn call_log(c: &mut Cpu) -> Vec<(u32, u32)> {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        (0..n)
+            .map(|i| {
+                let at = fakes::LOG_START + 0x220 * i;
+                (c.bus.read32(at), c.bus.read64(at + 0x10 + 16 * 4) as u32)
+            })
+            .collect()
+    }
+
+    /// One run with the replay behind the game module either in its block, or live in the typed
+    /// module while the block holds a stale pointer.
+    fn replay_run(
+        setup: fn(&mut Cpu, u32),
+        seed: u32,
+        entry: fn(&mut Cpu),
+        stale: bool,
+    ) -> (Vec<(u32, u32)>, u32) {
+        let mut c = difftest::fresh();
+        setup(&mut c, seed);
+        if stale {
+            c.bus.write32(GAME_OBJECT + 0x28, BASE + 0xb000);
+            c.object::<GameModule>(GAME_OBJECT).replay = REPLAY;
+        }
+        entry(&mut c);
+        let v0 = c.g[V0][0] as u32;
+        (call_log(&mut c), v0)
+    }
+
+    // The replay is read from the live game module, not from its stale block: the calls and the
+    // result match a run whose block is right. (Card type 1: seed 1; the replay is saved in the
+    // block loop: seed 11.)
+    #[test]
+    fn write_save_data_reads_live_game_module() {
+        let truth = replay_run(save_data_setup, 1, write_save_data_a, false);
+        assert!(truth.0.iter().any(|&(_, a0)| a0 == REPLAY));
+        assert_eq!(
+            replay_run(save_data_setup, 1, write_save_data_a, true),
+            truth
+        );
+    }
+
+    #[test]
+    fn write_replay_save_block_reads_live_game_module() {
+        let truth = replay_run(replay_block_setup, 11, write_replay_save_block_a, false);
+        assert!(!truth.0.is_empty());
+        assert_eq!(
+            replay_run(replay_block_setup, 11, write_replay_save_block_a, true),
+            truth
         );
     }
 }

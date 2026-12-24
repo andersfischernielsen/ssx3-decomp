@@ -1601,6 +1601,8 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
     let bone = call(c, RIDER_MODEL_FIND_BONE, &[model, 0, sx(ROOT_BONE_NAME)])?;
     let model = rd(c, this, P_MODEL);
     let bones = rd(c, model, MODEL_BONE_TABLE);
+    // The skeleton is a typed array: write it back before reading its block.
+    c.release_object(bones as u32);
     let position = c
         .bus
         .read128((bone as u32).wrapping_shl(5).wrapping_add(bones as u32));
@@ -5380,6 +5382,43 @@ mod tests {
             render_scene(c, seed, rng);
         }
     );
+    /// The root bone is read from the typed skeleton: its block still holds the old poses until
+    /// the render writes it back.
+    #[test]
+    fn render_writes_the_typed_skeleton_back() {
+        use ssx3_game_animation::animmodel::SkelPoses;
+        let mut c = difftest::fresh();
+        let mut rng = setup(&mut c, 1, 0x0019_ee88);
+        render_scene(&mut c, 1, &mut rng);
+        put(&mut c, P_PENDING, u32::MAX);
+        put(&mut c, P_MODEL, pool(1));
+        put(&mut c, P_POSED, 1);
+        c.note_block(BONE_TABLE, 0x400);
+        let moved = |k: u32| {
+            [
+                0x4000_0000 | k,
+                0x4100_0000,
+                0x4200_0000,
+                0x3f80_0000,
+                0,
+                0,
+                0,
+                0,
+            ]
+        };
+        for k in 0..32u32 {
+            assert!(c.array::<SkelPoses>(BONE_TABLE).unwrap().set(k, moved(k)));
+        }
+        rider_preview_render_a(&mut c);
+        for k in 0..32u32 {
+            let block = [0, 4, 8, 12].map(|o| c.bus.read32(BONE_TABLE + 0x20 * k + o));
+            assert_eq!(
+                block,
+                [moved(k)[0], moved(k)[1], moved(k)[2], moved(k)[3]],
+                "bone {k}"
+            );
+        }
+    }
     boundary_test!(
         get_anim_id_boundary,
         0x0019_f740,
