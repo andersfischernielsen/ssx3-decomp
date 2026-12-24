@@ -37,8 +37,9 @@ pub mod trace {
     pub type Call = [u64; 7];
     /// How many calls [`start`] keeps.
     const TRACE_LIMIT: usize = 4096;
-    /// How many [`start_boundary`] keeps. The longest run so far makes about 10,000.
-    const BOUNDARY_TRACE_LIMIT: usize = 1 << 16;
+    /// How many [`start_boundary`] keeps. The longest run so far, the disc's song file, makes
+    /// about 130,000.
+    const BOUNDARY_TRACE_LIMIT: usize = 1 << 18;
 
     /// A boundary call also retains the volatile argument lanes and the old
     /// return address for attributing differences. Maps still see just `args`.

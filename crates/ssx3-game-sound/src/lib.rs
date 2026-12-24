@@ -60,6 +60,8 @@ pub mod crowd_config;
 mod driver_fakes;
 mod guest_call;
 pub mod ini_parser;
+pub mod music_config;
+pub mod output_mode;
 pub mod path_events;
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -104,6 +106,7 @@ pub mod soundsys_6;
 pub mod soundsys_7;
 pub mod soundsys_8;
 pub mod soundsys_9;
+pub mod speech_config;
 pub mod ssxaudio;
 pub mod ssxaudio_2;
 pub mod ssxaudio_3;
@@ -163,6 +166,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         board_loops::TYPED,
         crowd_config::TYPED,
         ini_parser::TYPED,
+        music_config::TYPED,
+        output_mode::TYPED,
+        speech_config::TYPED,
         path_events::TYPED,
         path_platform::TYPED,
         ps2soundman::TYPED,

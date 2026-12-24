@@ -3751,6 +3751,23 @@ fn copy_blocks(c: &mut Cpu, dst: u32, src: u32, blocks: u32) {
 /// copy of the settings block (`+0x20 .. +0xc0` to `+0xd4`); then copy the 0xd4-byte options
 /// record at the start of the SND state to `out`. Returns the capabilities word.
 pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
+    load_default_config(c)?;
+    copy_blocks(c, out, STATE, 6);
+    copy_bytes(c, out.wrapping_add(0xc0), STATE + 0xc0, 0x14);
+    Ok(rd32(c, k::CAPS))
+}
+
+/// The bytes of the options record (`SndOptions`).
+pub const CONFIG_SIZE: usize = 0xd4;
+
+/// [`get_config`] for typed callers, who get the record as a value.
+pub fn config_value(c: &mut Cpu) -> R<[u8; CONFIG_SIZE]> {
+    load_default_config(c)?;
+    Ok(std::array::from_fn(|i| c.lbu(STATE + i as u32) as u8))
+}
+
+/// The first use of the options record sets it to the defaults.
+fn load_default_config(c: &mut Cpu) -> R<()> {
     if rd32(c, k::CAPS_SEEN) == 0 {
         let caps = gcall(c, k::SET_DEFAULT_CONFIG, NO_ARGS)?;
         wr32(c, k::CAPS, caps);
@@ -3761,9 +3778,7 @@ pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
         wr32(c, STATE + k::S_UPDATE_PERIOD, 0xbf80_0000);
         copy_blocks(c, STATE + k::S_SAVED, STATE + k::S_OPTIONS, 5);
     }
-    copy_blocks(c, out, STATE, 6);
-    copy_bytes(c, out.wrapping_add(0xc0), STATE + 0xc0, 0x14);
-    Ok(rd32(c, k::CAPS))
+    Ok(())
 }
 
 /// `int SND_SetConfig(const SndOptions* cfg)` (0x3b4fc0): copy the settings block (`cfg + 0x20 ..
@@ -7791,9 +7806,23 @@ mod tests {
     /// buffer aligned or not (offsets 0, 1, 3, 4, 8) over random state words.
     #[test]
     fn get_config_boundary() {
+        // The value form, stored by its caller.
+        fn stored_value(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let out = arg(c, 0);
+            if let Ok(config) = config_value(c) {
+                for (at, byte) in (out..).zip(config) {
+                    c.sb(at, byte.into());
+                }
+                c.g[V0][0] = c.lw(k::CAPS);
+                c.g[RA][0] = ra;
+                c.pc = ra as u32;
+            }
+        }
         store_v0!(o, ssx3_ee::s13::f_003b4dd8__generated);
         store_v0!(t, a_get_config);
-        run(o, t, 0x003b_4dd8, 600, &|c, r, _| {
+        store_v0!(value, stored_value);
+        let fixture = |c: &mut Cpu, r: &mut Rng, _: u32| {
             arm3(c);
             fill32(c, r, STATE, 0x80);
             put32(c, k::CAPS_SEEN, pick(r, &[0, 1]));
@@ -7803,7 +7832,9 @@ mod tests {
             // Word-aligned: the tail word is a plain `lw`/`sw` (an address error on the PS2 otherwise).
             let out = BLOB + 0x100 + pick(r, &[0, 0, 4, 8, 12]);
             args(c, &[out]);
-        });
+        };
+        run(o, t, 0x003b_4dd8, 600, &fixture);
+        run(o, value, 0x003b_4dd8, 600, &fixture);
     }
 
     /// The configuration at aligned and unaligned addresses over random words

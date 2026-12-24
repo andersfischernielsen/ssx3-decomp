@@ -13,18 +13,6 @@
 //! stores those frame pointers into the objects, so the pointer words equal the old frame
 //! addresses.
 //!
-//! Held under Rule 4 (the old body stays): `SpeechInstance_LoadEvents` (0x002afd40) — its local
-//! frame's 0x60-byte `buf` at `sp+0` is written by the typed `sb` and the legacy `strncpy`
-//! (0x416ce0) and consumed by the legacy `sprintf` (0x417828); the 0x60-byte `path` at `sp+0x60`
-//! is written by legacy `sprintf`, then modified and byte-scanned by typed code; and the 4-byte
-//! `off` at `sp+0xc0` is written by legacy `BIG_locateentryz` (0x3e2768) and read back by typed
-//! code. `SpeechInstance_LoadSpeechInf` (0x002b0088) — its 0xae0-byte frame holds the legacy
-//! `IniParser` object at `sp+0`, written by `IniParser_ctor` (0x2a77f8) and passed across the
-//! parser calls (`IniParser_FindSectionPrefix`, `SkipSectionHeaders`, `ReadToken`, `GetString`,
-//! `AtSectionEnd`, `dtor`), whose output buffers at `sp+0x810`, `sp+0x910`, `sp+0x950`,
-//! `sp+0x9d0` are then handed to `sprintf`, `SpeechInstance_LoadEvents` and
-//! `SpeechInstance_AddBank`.
-//!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the ctor's vtable scratch frame), event back-edge delivery (native code charges
 //! no cycles, so the loop checks remain in the structured loops but are not triggered by the

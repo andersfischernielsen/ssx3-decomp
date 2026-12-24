@@ -444,6 +444,8 @@ fn convert(c: &mut Cpu, function: u32, text: &[u8], args: &[u64]) -> R<u64> {
     with_stack(c, SCAN_FRAME, |c| {
         let at = (c.g[SP][0] as u32).wrapping_add(SCAN_TEXT);
         put_bytes(c, at, text);
+        // What the game has in `v0`: the call may leave it.
+        c.g[V0][0] = text.len() as u64;
         let args: Vec<u64> = [sx(at)].iter().chain(args).copied().collect();
         call_words(c, function, &args)
     })
@@ -1011,7 +1013,7 @@ mod tests {
         for row in [READ_FLOAT, READ_INT] {
             let fixture = cut_short;
             let run = driver_fakes::run_alone(Row { fixture, ..row }, 0);
-            assert_eq!(run.records, [[u32::from(b'1')]]);
+            assert_eq!(run.records, [[u32::from(b'1')], [1]]);
         }
     }
 

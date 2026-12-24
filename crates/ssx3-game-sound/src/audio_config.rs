@@ -13,7 +13,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::crowd_config::crowd_audio_load;
-use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
+use crate::guest_call::{
+    call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
+};
 use crate::ini_parser::{cut, IniParser};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
@@ -87,7 +89,6 @@ const PLAYLISTS: u32 = 20;
 const PLAYLIST_NAME_SIZE: usize = 20;
 
 const MIX_LIMIT: u32 = 25;
-const MIX_SIZE: u32 = 0x28;
 /// The volumes of a mix, a word for each key, and the time that follows them.
 const MIX_VOLUMES: [&str; 9] = [
     "MUSIC",
@@ -101,6 +102,7 @@ const MIX_VOLUMES: [&str; 9] = [
     "ARCADESPEECH",
 ];
 const MIX_TIME: u32 = 4 * MIX_VOLUMES.len() as u32;
+const MIX_SIZE: u32 = MIX_TIME + 4;
 const FULL_VOLUME: u64 = 100;
 
 /// The sizes of the game's buffers for the directory of the banks, the file of one, and a song.
@@ -110,11 +112,6 @@ const SONG_NAME_SIZE: usize = 0x40;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// The word at `offset` from `gp`, as `lw` loads it.
-fn gp_word(c: &mut Cpu, offset: u32) -> u64 {
-    c.lw((c.g[GP][0] as u32).wrapping_add(offset))
 }
 
 /// The audio system's bank manager.
@@ -142,11 +139,12 @@ fn load_bank(
 
 /// `void SSXAudioSystem_LoadFrontEndAudio(SSXAudioSystem*)` (0x285fb0): load the sound bank of the
 /// front end, start its music, and go back to the radio mode that was chosen.
-pub fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
+fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
     const FRAME: u32 = 0xa20;
     const PATH: (u32, usize) = (0x970, 0x40);
     const GLOBAL_HEAD: u32 = 0x0028_6028;
     const FRONT_END_HEAD: u32 = 0x0028_6088;
+    const MUSIC_BANK: u64 = 12;
     const SONG_TAG: u64 = 301;
     const FADE_MODE: u64 = 3;
     const GAIN_SET: u64 = 10;
@@ -191,7 +189,7 @@ pub fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
         let player = sx((music as u32).wrapping_add(c.lh(method) as u32));
         let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[audio, MUSIC_CHANNEL, 0])?;
         let play = rd32(c, method.wrapping_add(4));
-        let song = [player, FRONT_END_MUSIC.into(), 12, gain, 1];
+        let song = [player, FRONT_END_MUSIC.into(), MUSIC_BANK, gain, 1];
         call_words(c, play, &song)?;
         call_words(c, MUSIC_PLAYER_SET_SONG_TAG, &[music, SONG_TAG])?;
         let mode = c.lw(at.wrapping_add(RADIO_MODE));
@@ -206,7 +204,7 @@ pub fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
 
 /// `void SSXAudioSystem_LoadWorldAudio(SSXAudioSystem*)` (0x2862a8): load the sound banks of a
 /// race, set the memory of the two that come and go, and load the crowd and the grunts.
-pub fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
+fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
     const FRAME: u32 = 0xad0;
     const PATH: (u32, usize) = (0x9b0, 0x70);
     const GLOBAL_HEAD: u32 = 0x0028_6360;
@@ -291,7 +289,7 @@ pub fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
 
 /// `void SSXAudioSystem_LoadVolumeConfig(SSXAudioSystem*)` (0x287fc8): read the volume mixes, one
 /// from each section. A volume without a key is 100, a time 0.
-pub fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
+fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
     const FRAME: u32 = 0x8d0;
     const DEFAULTS_HEAD: u32 = 0x0028_8060;
     const SECTION_HEAD: u32 = 0x0028_82f8;
@@ -346,7 +344,7 @@ pub fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
 
 /// `void SSXAudioSystem_ReadPlaylistNames(SSXAudioSystem*)` (0x289470): read the names of the
 /// playlists, if their file is there.
-pub fn read_playlist_names(c: &mut Cpu, audio: u32) -> R<()> {
+fn read_playlist_names(c: &mut Cpu, audio: u32) -> R<()> {
     const FRAME: u32 = 0x840;
     const NAME_HEAD: u32 = 0x0028_94b0;
     let count_at = audio.wrapping_add(PLAYLIST_COUNT);
@@ -380,7 +378,7 @@ fn playlist_name(audio: u32, index: u32) -> u32 {
 
 /// `void SSXAudioSystem_LoadPlaylist(SSXAudioSystem*, const char* name)` (0x289520): make the
 /// songs of the playlist `name` the ones that the music player picks from.
-pub fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
+fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
     const FRAME: u32 = 0x8b0;
     const SONG_NAME: u32 = 0x810;
     const SONG_HEAD: u32 = 0x0028_9588;
@@ -499,6 +497,7 @@ mod tests {
     use crate::difftest::{fill, Rng, GAME_GP};
     use crate::driver_fakes::{
         check_folded, method, pick, pointer, run_alone, saw, Returns, Row, Script, BASE, VIRTUAL_A,
+        VIRTUAL_B,
     };
     use crate::ssx3_ee::s07::*;
 
@@ -667,6 +666,41 @@ mod tests {
     #[test]
     fn load_front_end_audio_boundary() {
         check_folded(LOAD_FRONT_END, PARSER, &[0, 1]);
+    }
+
+    #[test]
+    fn looks_up_the_play_method_around_the_call_for_the_gain() {
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            const WITHOUT_A_FILE: u32 = 0;
+            front_end_fixture(c, r, s, WITHOUT_A_FILE);
+            s.virtual_lanes(VIRTUAL_B, 5);
+            s.effect(GET_CHANNEL_GAIN_PTR, |c, _| {
+                for methods in METHODS {
+                    c.bus.write16(methods + METHOD_PLAY, 0x44);
+                    c.bus.write32(methods + METHOD_PLAY + 4, VIRTUAL_B);
+                }
+            });
+        }
+        let row = Row {
+            fixture,
+            seeds: 8,
+            unwind_seeds: 2,
+            exits: &[(
+                &[
+                    SETUP_CHANNEL_GAINS,
+                    SET_MODE,
+                    PATH_SIZE,
+                    SET_FADE_MODE,
+                    GET_CHANNEL_GAIN_PTR,
+                    VIRTUAL_B,
+                    MUSIC_PLAYER_SET_SONG_TAG,
+                    RESUME_GAME_AUDIO,
+                ],
+                Some(0),
+            )],
+            ..LOAD_FRONT_END
+        };
+        check_folded(row, PARSER, &[0]);
     }
 
     /// Random answers of the calls before the crowd's, and its files.

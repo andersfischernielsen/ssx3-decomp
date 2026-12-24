@@ -1,28 +1,18 @@
 //! `soundsys_27` (sound system, bank manager/monitor, audio and stream states), native
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-soundsys-27`):
-//! `IniParser_ReadToken`, `PS2SoundManager_SetOutputMode`, `SSXAudioSystem_OnCountdownEnter`,
-//! `Audio_OnDelayedSound` and `SSXAudioSystem_RestartHandleSound`.
+//! `IniParser_ReadToken`, `SSXAudioSystem_OnCountdownEnter`, `Audio_OnDelayedSound` and
+//! `SSXAudioSystem_RestartHandleSound`.
 //!
 //! The parser/audio-system/bank-monitor state stays in guest RAM at its address and layout
 //! because other areas are still register-level; fields are accessed through named offsets.
 //! Calls to every other function stay `gcall`s by address, so the call logs match the old
 //! bodies' (same-unit calls included).
 //!
-//! **Held (rule 4; not in `TYPED`).**
-//!
-//! - `PS2SoundManager_SetOutputMode` (`0x002a8d90`): `SND_GetConfig` (`0x003b4dd8`) fills the
-//!   0xc0-byte config record in the old frame at `sp`; the typed code writes the mode fields
-//!   into that legacy out-record and passes it on to `SND_SetConfig` (`0x003b4fc0`), and mode
-//!   3 additionally calls `SNDENC_InstallDts` (`0x003bc930`). Until the SND config record is a
-//!   typed value owned by the SND layer, the old body stays installed and this entry stays
-//!   out of `TYPED`. Exact frontier: `SND_GetConfig(sp)` -> `SND_SetConfig(sp)` record (and
-//!   the `SNDENC_InstallDts` call on the same mode-3 path).
-//!
 //! The four installed functions use no guest-stack scratch. Floats: none of the installed
 //! functions performs FPU arithmetic; `SSXAudioSystem_RestartHandleSound` preserves the old
 //! `clear f12` (`mtc1 $0,$f12`) on the non-playing `BankMonitor_StopHandle` path and leaves
 //! f12/f13 untouched elsewhere. Not reproduced on purpose: cycle charges, stack frames and
-//! saved registers (apart from the held entry's bridge frame above), the stale argument/FPU
+//! saved registers, the stale argument/FPU
 //! register lanes left for callees that do not read them, and `v0` leftovers of void functions.
 //! Kernel services: none (the sound-lock calls are guest calls by address).
 
@@ -40,9 +30,6 @@ type R<T> = Result<T, Unwound>;
 
 const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
 const INI_GET_CHAR: u32 = 0x002a_78e0;
-const SND_GET_CONFIG: u32 = 0x003b_4dd8;
-const SND_SET_CONFIG: u32 = 0x003b_4fc0;
-const SNDENC_INSTALL_DTS: u32 = 0x003b_c930;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_HANDLE_IS_DONE: u32 = 0x003b_8ab8;
 const SND_UNLOCK: u32 = 0x003b_58d8;
@@ -121,18 +108,6 @@ fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// `table[count] = value` with a fresh count/pointer read (and the 16-byte `0x70` table's
@@ -283,105 +258,6 @@ pub fn ini_parser_read_token(c: &mut Cpu, parser: u32) -> R<u32> {
     Ok(buffer)
 }
 
-// --- PS2SoundManager_SetOutputMode (held, rule 4). ---------------------------------------------
-
-const OUT_RECORD_SIZE: u32 = 0x120;
-
-/// `int PS2SoundManager_SetOutputMode(PS2SoundManager* self, int mode)` (0x2a8d90): read the
-/// sound config, fill the output-mode option fields for `mode` (0..3), install DTS on mode 3
-/// and write the config back; store the mode at `self+8` and return 1 (unchanged) or 2
-/// (reconfigured). Held under Rule 4: see the module note for the legacy config out-record.
-pub fn ps2_sound_manager_set_output_mode(c: &mut Cpu, this64: u64, mode64: u64) -> R<u32> {
-    let this = this64 as u32;
-    let mode = mode64;
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    with_stack(c, OUT_RECORD_SIZE, |c, frame| {
-        let frame64 = sx(frame);
-        // SND_GetConfig(frame); the old body leaves incoming a1..a3 untouched for the call.
-        let _ = call_words(c, SND_GET_CONFIG, &[frame64, mode, a2, a3])?;
-        // Initial option fields (written before the mode branch).
-        c.sh(frame.wrapping_add(0x2a), 0x8ca0);
-        c.sh(frame.wrapping_add(0x2c), 0x5dc0);
-        c.sb(frame.wrapping_add(0x41), 0x32);
-        c.sh(frame.wrapping_add(0x28), 0x14);
-        c.sb(frame.wrapping_add(0x3f), 0);
-        c.sb(frame.wrapping_add(0x40), 0x32);
-        if mode == 2 {
-            // 0x2a8e5c
-            let stored = c.lw(this.wrapping_add(8));
-            if stored != mode {
-                // 0x2a8e70: switch to mode 1
-                wr32(c, this.wrapping_add(8), 1);
-                c.sb(frame.wrapping_add(0x2e), 0x10);
-                c.sb(frame.wrapping_add(0x2f), 0x08);
-                c.sb(frame.wrapping_add(0x30), 0x30);
-                c.sb(frame.wrapping_add(0x49), 0x01);
-                c.sb(frame.wrapping_add(0x47), mode as u8 as u64);
-                c.sb(frame.wrapping_add(0x4c), 0x06);
-                c.sh(frame.wrapping_add(0x4e), 0x48);
-                c.sh(frame.wrapping_add(0x50), 0x140);
-                c.sh(frame.wrapping_add(0x52), 0x44);
-                c.sh(frame.wrapping_add(0x54), 0x28);
-                c.sh(frame.wrapping_add(0x56), 0x120);
-                c.sh(frame.wrapping_add(0x58), 0x24);
-                let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-                return Ok(2);
-            }
-            return Ok(1);
-        }
-        // 0x2a8de4: signed 64-bit comparisons on the full mode register.
-        if (mode as i64) < 3 {
-            if (mode as i64) < 0 {
-                let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-                return Ok(2);
-            }
-            // 0x2a8df8 / 0x2a8ed4
-            let stored_word = c.lw(this.wrapping_add(8));
-            if stored_word == 2 {
-                return Ok(1);
-            }
-            // 0x2a8ee0: mode 0/1 (or any other <3 value with stored != 2)
-            c.sb(frame.wrapping_add(0x2e), 0x10);
-            wr32(c, this.wrapping_add(8), 1);
-            c.sb(frame.wrapping_add(0x2f), 0x08);
-            c.sb(frame.wrapping_add(0x30), 0x30);
-            c.sb(frame.wrapping_add(0x49), 0x01);
-            c.sb(frame.wrapping_add(0x47), 0x02);
-            c.sb(frame.wrapping_add(0x4c), 0x03);
-            c.sh(frame.wrapping_add(0x4e), 0x28);
-            c.sh(frame.wrapping_add(0x50), 0x120);
-            c.sh(frame.wrapping_add(0x52), 0x24);
-            let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-            return Ok(2);
-        }
-        // 0x2a8e00: mode >= 3
-        if mode != 3 {
-            let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-            return Ok(2);
-        }
-        // mode == 3
-        let stored_word = c.lw(this.wrapping_add(8));
-        if stored_word == 1 {
-            return Ok(1);
-        }
-        // 0x2a8e14
-        c.sb(frame.wrapping_add(0x2e), 0x10);
-        c.sb(frame.wrapping_add(0x2f), 0x08);
-        c.sb(frame.wrapping_add(0x30), 0x18);
-        c.sb(frame.wrapping_add(0x47), 0x04);
-        c.sb(frame.wrapping_add(0x4c), mode as u8 as u64);
-        c.sh(frame.wrapping_add(0x4e), 0x28);
-        c.sh(frame.wrapping_add(0x50), 0x120);
-        c.sh(frame.wrapping_add(0x52), 0x24);
-        c.sb(frame.wrapping_add(0x49), 0x02);
-        let _ = call_words(c, SNDENC_INSTALL_DTS, &[0x18])?;
-        wr32(c, this.wrapping_add(8), 2);
-        let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-        Ok(2)
-    })
-}
-
 // --- SSXAudioSystem_OnCountdownEnter. ----------------------------------------------------------
 
 /// `void SSXAudioSystem_OnCountdownEnter(void* arg)` (0x29c418): empty hook.
@@ -512,13 +388,6 @@ fn a_ini_parser_read_token(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
-fn a_ps2_sound_manager_set_output_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sound_manager_set_output_mode(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
-}
-
 fn a_oc817_ssx_audio_system_on_countdown_enter(c: &mut Cpu) {
     oc817_ssx_audio_system_on_countdown_enter(c);
 }
@@ -536,8 +405,6 @@ fn a_ssx_audio_system_restart_handle_sound(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-/// `PS2SoundManager_SetOutputMode` is held (rule 4: legacy guest-stack out-record), so its entry
-/// is not installed yet.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_7da0, a_ini_parser_read_token, "IniParser_ReadToken"),
     (
@@ -565,7 +432,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2480;
@@ -578,7 +445,6 @@ mod tests {
     const CFG_GAIN: u32 = CFG + 0x08;
     const CFG_PLAY64: u32 = CFG + 0x10;
     const CFG_GAIN_MUTATE: u32 = CFG + 0x18;
-    const J_CONFIG: u32 = DATA + 0x14200;
     const MON_TABLE_238: u32 = 0x238;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -593,13 +459,6 @@ mod tests {
     fn answer64(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
-    }
-
-    fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
-        for i in 0..len {
-            let b = c.bus.read8(src.wrapping_add(i));
-            c.bus.write8(dst.wrapping_add(i), b);
-        }
     }
 
     macro_rules! gated_fakes {
@@ -626,23 +485,6 @@ mod tests {
             let ch = c.lb(cur);
             c.bus.write32(parser.wrapping_add(INI_CURSOR), cur.wrapping_add(1));
             answer64(c, ch)
-        };
-        // --- PS2SoundManager_SetOutputMode fixtures. ---
-        fake_snd_get_config s13 OVERRIDE_003B4DD8 f_003b4dd8__generated |c| {
-            let ptr = c.g[A0][0] as u32;
-            for i in 0..0xc0u32 {
-                let b = ((i * 37 + 0x5a) & 0xff) as u8;
-                c.bus.write8(ptr.wrapping_add(i), b);
-            }
-            answer(c, 0)
-        };
-        fake_snd_set_config s13 OVERRIDE_003B4FC0 f_003b4fc0__generated |c| {
-            let ptr = c.g[A0][0] as u32;
-            copy_bytes(c, ptr, J_CONFIG, 0xc0);
-            answer(c, 0)
-        };
-        fake_sndenc_install_dts s13 OVERRIDE_003BC930 f_003bc930__generated |c| {
-            answer(c, 0)
         };
         // --- Audio_OnDelayedSound / RestartHandleSound fixtures. ---
         fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| {
@@ -694,21 +536,6 @@ mod tests {
                 std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A78E0),
                 fake_ini_get_char,
                 prev_cell(fake_ini_get_char),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4DD8),
-                fake_snd_get_config,
-                prev_cell(fake_snd_get_config),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4FC0),
-                fake_snd_set_config,
-                prev_cell(fake_snd_set_config),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BC930),
-                fake_sndenc_install_dts,
-                prev_cell(fake_sndenc_install_dts),
             );
             hook(
                 std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
@@ -818,66 +645,6 @@ mod tests {
     fn ini_parser_read_token_boundary() {
         fakes::boundary(old_read_token, new_read_token, 72, &|c, seed| {
             setup_read_token(c, seed)
-        });
-    }
-
-    // --- PS2SoundManager_SetOutputMode (0x2a8d90, held rule 4). ---------------------------------
-    //
-    // Branches: mode 2 stored==2 (return 1) / stored!=2 (switch to 1, apply, return 2);
-    // mode 0/1 stored==2 (return 1) / stored!=2 (write 0x64.. fields, store 1, apply, 2);
-    // negative mode (apply initial record, 2); mode>=3 and !=3 (apply initial record, 2);
-    // mode 3 stored==1 (return 1) / stored!=1 (write mode-3 fields, install DTS, store 2,
-    // apply, 2); noncanonical 64-bit mode values. The fake SND_SetConfig journals the whole
-    // 0xc0-byte config record into RAM so every field write is compared.
-
-    const O_THIS: u32 = DATA + 0x20000;
-
-    fn setup_outmode(c: &mut Cpu, seed: u32) {
-        let mut r = base(c, seed, 0x002a_8d90, 0x002a_8d90);
-        fill(c, &mut r, O_THIS, 0x20 / 4);
-        let stored_vals = [0u32, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
-        put32(
-            c,
-            O_THIS + 8,
-            stored_vals[(seed as usize / 16) % stored_vals.len()],
-        );
-        let modes: [u64; 16] = [
-            2,
-            2,
-            0,
-            1,
-            3,
-            3,
-            4,
-            5,
-            u64::MAX,
-            (-1i64) as u64,
-            0x0000_0001_0000_0002,
-            0x0000_0001_0000_0003,
-            0xffff_ffff_0000_0002,
-            0x7fff_ffff_ffff_ffff,
-            0x0000_0001_0000_0004,
-            2,
-        ];
-        let mode = modes[(seed as usize) % modes.len()];
-        c.g[A0][0] = sx(O_THIS);
-        c.g[A1][0] = mode;
-        c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-        c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-        c.bus.write64(RES, 0);
-    }
-
-    v0_pair!(
-        old_outmode,
-        new_outmode,
-        ssx3_ee::s08::f_002a8d90__generated,
-        a_ps2_sound_manager_set_output_mode
-    );
-
-    #[test]
-    fn ps2_sound_manager_set_output_mode_boundary() {
-        fakes::boundary(old_outmode, new_outmode, 160, &|c, seed| {
-            setup_outmode(c, seed)
         });
     }
 
