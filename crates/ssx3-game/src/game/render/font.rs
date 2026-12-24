@@ -4,17 +4,10 @@
 use crate::abi;
 use crate::abi::r32;
 
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
-
 use crate::call::Frame;
 
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::gp_7 as gp;
-
-pub(crate) use crate::game::fe::feasyncfile::p as p_5;
 
 use crate::guest::Addr;
 
@@ -26,14 +19,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0039_29f8,
-        font_draw_text_centered_f,
-        "Font_DrawTextCenteredF",
-    ),
-    (0x0039_2b40, font_draw_text_right_f, "Font_DrawTextRightF"),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// `DeferMan` layout (offsets from the `DeferMan*`).
 pub(crate) mod defer {
@@ -357,84 +343,6 @@ pub fn fx_trail_reset(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Fonts and HUD.
 
-/// `Font_DrawTextCenteredF(font, fmt, ap, x, y)` 0x3929f8: format and draw a
-/// centred string.
-pub fn font_draw_text_centered_f(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x40);
-        let font = abi::arg64(c, 0);
-        let fmt = abi::arg64(c, 1);
-        let ap = abi::arg64(c, 2);
-        c.g[V0][0] = Addr(gp(c, 0xda0)).lw(c);
-        frame.save(c, S0, 0x20);
-        c.swc1(21, p_5(sp(c), 0x38));
-        c.g[S0][0] = font;
-        c.swc1(20, p_5(sp(c), 0x30));
-        c.g[A0][0] = sp(c) as u64;
-        frame.save_ra(c, 0x10);
-        c.mov_s(20, 12);
-        c.mov_s(21, 13);
-        c.sw(sp(c), c.g[V0][0]);
-        c.g[A1][0] = fmt;
-        c.g[A2][0] = ap;
-        call_ptr(c, 0x0031_91c0, 0x0039_2a28)?;
-        c.g[A1][0] = Addr(sp(c)).lw(c);
-        c.mov_s(12, 20);
-        c.mov_s(13, 21);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0039_2908, 0x0039_2a3c)?;
-        c.g[A0][0] = sp(c) as u64;
-        c.g[A1][0] = 2;
-        call_ptr(c, 0x0031_8260, 0x0039_2a48)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        c.lwc1(21, p_5(sp(c), 0x38));
-        c.lwc1(20, p_5(sp(c), 0x30));
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Font_DrawTextRightF(font, fmt, ap, x, y)` 0x392b40: format and draw a
-/// right-aligned string.
-pub fn font_draw_text_right_f(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x40);
-        let font = abi::arg64(c, 0);
-        let fmt = abi::arg64(c, 1);
-        let ap = abi::arg64(c, 2);
-        c.g[V0][0] = Addr(gp(c, 0xda0)).lw(c);
-        frame.save(c, S0, 0x20);
-        c.swc1(21, p_5(sp(c), 0x38));
-        c.g[S0][0] = font;
-        c.swc1(20, p_5(sp(c), 0x30));
-        c.g[A0][0] = sp(c) as u64;
-        frame.save_ra(c, 0x10);
-        c.mov_s(20, 12);
-        c.mov_s(21, 13);
-        c.sw(sp(c), c.g[V0][0]);
-        c.g[A1][0] = fmt;
-        c.g[A2][0] = ap;
-        call_ptr(c, 0x0031_91c0, 0x0039_2b70)?;
-        c.g[A1][0] = Addr(sp(c)).lw(c);
-        c.mov_s(12, 20);
-        c.mov_s(13, 21);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0039_2a60, 0x0039_2b84)?;
-        c.g[A0][0] = sp(c) as u64;
-        c.g[A1][0] = 2;
-        call_ptr(c, 0x0031_8260, 0x0039_2b90)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        c.lwc1(21, p_5(sp(c), 0x38));
-        c.lwc1(20, p_5(sp(c), 0x30));
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Rendering and fonts.
 
@@ -489,25 +397,15 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
 
-    use crate::difftest::fakes;
-
     use crate::difftest::fill;
 
     use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     use crate::difftest::SP;
 
     pub(crate) use crate::game::ai::control::handplantcontrol::tests::SEEDS_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_3 as w;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ as OBJ_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2;
 
     use ssx3_ee as ee;
 
@@ -687,56 +585,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ FX trail
-
-    #[test]
-    fn font_draw_text_centered_f_matches() {
-        check(
-            ee::s13::f_003929f8__generated,
-            font_draw_text_centered_f,
-            20,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x3929f8, 0);
-                globals(c);
-                // The empty-string sentinel: the local BXString's destructor then
-                // skips the refcount path.
-                w(c, GAME_GP + 0xda0, 0x0048_dcd4);
-                c.g[A0][0] = OBJ_2 as u64;
-                c.g[A1][0] = OBJ2 as u64;
-                c.g[A2][0] = 0;
-                w(c, OBJ2, 0);
-                c.f[12] = if seed % 2 == 0 {
-                    0x3f80_0000
-                } else {
-                    0xc000_0000
-                };
-                c.f[13] = 0x4040_0000;
-            },
-        );
-    }
-
-    #[test]
-    fn font_draw_text_right_f_matches() {
-        check(
-            ee::s13::f_00392b40__generated,
-            font_draw_text_right_f,
-            20,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x392b40, 0);
-                globals(c);
-                w(c, GAME_GP + 0xda0, 0x0048_dcd4);
-                c.g[A0][0] = OBJ_2 as u64;
-                c.g[A1][0] = OBJ2 as u64;
-                c.g[A2][0] = 0;
-                w(c, OBJ2, 0);
-                c.f[12] = if seed % 2 == 0 {
-                    0x3f80_0000
-                } else {
-                    0xc000_0000
-                };
-                c.f[13] = 0x4040_0000;
-            },
-        );
-    }
 
     // --------------------------------------------------------- rendering
 

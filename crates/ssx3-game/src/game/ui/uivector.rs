@@ -5,7 +5,6 @@ use crate::call::guest;
 
 pub(crate) use crate::game::object::railmodifier::reset_vtable_and_delete;
 
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::call_indirect;
@@ -13,18 +12,11 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x003a_0274,
-        ui_object_anim_loop_tail,
-        "UIObject_AnimLoopTail",
-    ),
-    (
-        0x003a_3808,
-        ui_vector_set_anim_params,
-        "UIVector_SetAnimParams",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
+    0x003a_0274,
+    ui_object_anim_loop_tail,
+    "UIObject_AnimLoopTail",
+)];
 
 // ---------------------------------------------------------------------------
 // Callees (addresses the generated body reaches through the function table).
@@ -125,129 +117,6 @@ pub fn ui_object_anim_loop_tail(c: &mut Cpu) {
     });
 }
 
-/// `UIVector_SetAnimParams(this, count, shorts)` (0x003a3808): like the `UIObject` one with
-/// a divide by 9 of the index and a bound from `this+0x74`; jump table at 0x494140.
-pub fn ui_vector_set_anim_params(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x003a3808 => {
-                    c.cycles += 4;
-                    c.g[T0][0] = c.g[A0][0];
-                    c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x80));
-                    let t = c.g[V0][0] == 0u64;
-
-                    if t {
-                        c.pc = 0x003a39f0;
-                        call_indirect(c, 0x003a39f0);
-                        return Ok(());
-                    }
-                    pc = 0x003a3818;
-                    continue;
-                }
-                0x003a3818 => {
-                    c.cycles += 2;
-                    let t = c.g[A1][0] == 0u64;
-                    c.g[T2][0] = 0u64;
-                    if t {
-                        c.pc = 0x003a39f0;
-                        call_indirect(c, 0x003a39f0);
-                        return Ok(());
-                    }
-                    pc = 0x003a3820;
-                    continue;
-                }
-                0x003a3820 => {
-                    c.cycles += 7;
-                    c.g[V1][0] = c.lh((c.g[A2][0] as u32).wrapping_add(0x2));
-                    c.g[A0][0] = c.lh(c.g[A2][0] as u32);
-                    c.mtc1(3, 1);
-                    c.cvt_s_w(1, 1);
-                    c.g[V0][0] = ((c.g[A0][0] as i64) < 21i64) as u64;
-                    let t = c.g[V0][0] != 0u64;
-                    c.g[V0][0] = (c.g[A0][0] < 0x11u64) as u64;
-                    if t {
-                        c.pc = 0x003a3918;
-                        call_indirect(c, 0x003a3918);
-                        return Ok(());
-                    }
-                    pc = 0x003a383c;
-                    continue;
-                }
-                0x003a383c => {
-                    c.cycles += 5;
-                    c.g[V0][0] = 0x9;
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x15));
-                    c.div(0, 4, 2);
-
-                    if c.g[V0][0] == 0u64 {
-                        pc = 0x003a3850;
-                        continue;
-                    }
-                    pc = 0x003a3850;
-                    continue;
-                }
-                0x003a3850 => {
-                    c.cycles += 8;
-                    c.g[V1][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x74));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32) >> 17);
-                    c.g[A0][0] = c.lo[0];
-                    c.g[T1][0] = c.hi[0];
-                    c.g[A3][0] = c.g[A0][0] & 0xffff;
-                    c.g[V1][0] = (c.g[A3][0] < c.g[V1][0]) as u64;
-                    let t = c.g[V1][0] == 0u64;
-                    c.g[V1][0] = (c.g[T1][0] < 0x9u64) as u64;
-                    if t {
-                        c.pc = 0x003a39e0;
-                        ee::s13::f_003a39e0(c);
-                        return Ok(());
-                    }
-                    pc = 0x003a3870;
-                    continue;
-                }
-                0x003a3870 => {
-                    c.cycles += 2;
-
-                    if c.g[V0][0] == 0u64 {
-                        pc = 0x003a3878;
-                        continue;
-                    }
-                    pc = 0x003a3878;
-                    continue;
-                }
-                0x003a3878 => {
-                    c.cycles += 2;
-                    let t = c.g[V1][0] == 0u64;
-                    c.g[V0][0] = 0x490000;
-                    if t {
-                        c.pc = 0x003a39e0;
-                        ee::s13::f_003a39e0(c);
-                        return Ok(());
-                    }
-                    pc = 0x003a3880;
-                    continue;
-                }
-                0x003a3880 => {
-                    c.cycles += 6;
-                    c.g[V1][0] = sx((c.g[T1][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4140));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                    let t = c.g[A0][0] as u32;
-
-                    pc = t;
-                    continue;
-                }
-                _ => {
-                    c.jump_out(pc, 0x003a3808, 0x003a3898);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -287,7 +156,6 @@ pub(crate) mod tests {
 
     driven!(gen_ui_list_box_ctor_2, ee::s13::f_003a55d8__generated);
 
-    use crate::difftest::check_lohi;
     use crate::difftest::elf_image;
 
     /// The distinct cycle totals the generated body takes over the seeds.
@@ -352,78 +220,6 @@ pub(crate) mod tests {
         );
         assert!(
             oc1477_paths(ee::s13::f_003a0274__generated, 140, &oc1477_tail_setup) >= 3,
-            "fixture reaches too few paths"
-        );
-    }
-
-    /// `UIVector_SetAnimParams` fixture: the object's channel word (zero or
-    /// not), the bound in `this+0x74`, indices below 21 and `21 + 9 q + r`,
-    /// every resume entry.
-    pub(crate) fn oc1477_vector_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1477_pairs_machine(c, seed, 0x3a3808);
-        c.bus
-            .write32(OC1477_OBJ + 0x80, if seed % 7 == 0 { 0 } else { 0x1234 });
-        c.bus.write32(
-            OC1477_OBJ + 0x74,
-            (r.next_u32() % 5) << 17 | 0x1_ffff & r.next_u32(),
-        );
-        for i in 0..4u32 {
-            let idx = if r.next_u32() % 6 == 0 {
-                r.next_u32() % 21
-            } else {
-                21 + 9 * (r.next_u32() % 5) + r.next_u32() % 9
-            };
-            c.bus.write16(OC1477_SHORTS + 4 * i, idx as u16);
-            c.bus
-                .write16(OC1477_SHORTS + 4 * i + 2, r.next_u32() as u16);
-        }
-        c.g[A0][0] = OC1477_OBJ as u64;
-        c.g[A1][0] = (seed / 8 % 5) as u64;
-        c.g[A2][0] = OC1477_SHORTS as u64;
-        c.g[T0][0] = OC1477_OBJ as u64;
-        c.g[T2][0] = (seed / 40 % 3) as u64;
-        let idx21 = 21 + 9 * (r.next_u32() % 5) as u64 + (r.next_u32() % 9) as u64;
-        c.pc = match seed % 8 {
-            0 => 0x003a_3808,
-            1 => 0x003a_3818,
-            2 => 0x003a_3820,
-            3 => {
-                c.g[A0][0] = idx21;
-                0x003a_383c
-            }
-            4 => {
-                c.g[V0][0] = 9;
-                c.lo[0] = r.next_u32() as u64 % 6;
-                c.hi[0] = r.next_u32() as u64 % 9;
-                0x003a_3850
-            }
-            5 => {
-                c.g[V1][0] = (seed / 8 % 2) as u64;
-                c.g[T1][0] = (r.next_u32() % 9) as u64;
-                0x003a_3870
-            }
-            6 => {
-                c.g[V1][0] = (seed / 8 % 2) as u64;
-                c.g[T1][0] = (r.next_u32() % 9) as u64;
-                0x003a_3878
-            }
-            _ => {
-                c.g[T1][0] = (r.next_u32() % 9) as u64;
-                0x003a_3880
-            }
-        };
-    }
-
-    #[test]
-    fn ui_vector_set_anim_params_matches() {
-        check_lohi(
-            ee::s13::f_003a3808__generated,
-            ui_vector_set_anim_params,
-            320,
-            &oc1477_vector_setup,
-        );
-        assert!(
-            oc1477_paths(ee::s13::f_003a3808__generated, 320, &oc1477_vector_setup) >= 8,
             "fixture reaches too few paths"
         );
     }

@@ -4,11 +4,9 @@
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
 
 use crate::call::Callee;
 use crate::call::Flow;
-use crate::call::Frame;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -20,11 +18,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0020_e530,
-        ov_screen_replay_menu_update,
-        "OVScreenReplayMenu_Update",
-    ),
     (0x0017_fe2c, lbl_0017fe2c, "lbl_0017FE2C"),
     (0x0017_fe4c, lbl_0017fe4c, "lbl_0017FE4C"),
     (0x0017_fe54, lbl_0017fe54, "lbl_0017FE54"),
@@ -93,169 +86,6 @@ pub(crate) mod addr {}
 // cOVStateOverlay_Render
 
 // ---------------------------------------------------------------- OVScreenReplayMenu_Update
-
-/// `void cOVState_REPLAY::onUpdate()` (0x20e530): the replay screen's frame.
-/// Runs the base overlay update, advances the replay clock (`+0xa4`, step
-/// `+0xa8`, limit `+0xac`/`+0xb0`) and shows or hides the two replay
-/// objects by hash name when the clock reaches the limit, writes the
-/// clock as a float into the object at `+0x40`, and then, with no replay
-/// flag at `+0x9c`, shows or hides the replay tickers and the camera and
-/// progress-bar updates.
-pub fn ov_screen_replay_menu_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x0020_e900, 0x0020_e544)?;
-
-        // The clock: advance by the step, wrap at the limit.
-        c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0xa4)).lw(c);
-        c.g[V1][0] = Addr(replay_update_s0(c).wrapping_add(0xa8)).lw(c);
-        c.g[A0][0] = Addr(replay_update_s0(c).wrapping_add(0xac)).lw(c);
-        c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        c.g[V0][0] = ((c.g[A0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-        let t = c.g[V0][0] == 0;
-        let advanced = c.g[V1][0];
-        Addr(replay_update_s0(c).wrapping_add(0xa4)).sw(c, advanced);
-        let reset = if t {
-            true
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = Addr(replay_update_s0(c).wrapping_add(0xb0)).lw(c);
-            c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
-            if c.g[V0][0] != 0 {
-                c.g[V1][0] = Addr(replay_update_s0(c).wrapping_add(0xa4)).lw(c);
-                false
-            } else {
-                true
-            }
-        };
-        if reset {
-            c.cycles += 3;
-            let limit = c.g[A0][0];
-            Addr(replay_update_s0(c).wrapping_add(0xa4)).sw(c, limit);
-            Addr(replay_update_s0(c).wrapping_add(0xa8)).sw(c, 0);
-            c.g[V1][0] = Addr(replay_update_s0(c).wrapping_add(0xa4)).lw(c);
-        }
-
-        // The reached-limit handling: show or hide the two replay objects.
-        c.cycles += 3;
-        c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0xac)).lw(c);
-        if c.g[V1][0] != c.g[V0][0] {
-            c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0xb0)).lw(c);
-            c.cycles += 2;
-            let differs = c.g[V1][0] != c.g[V0][0];
-            c.g[A1][0] = 0x470000;
-            if differs {
-                c.cycles += 8;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1c30));
-                call_ptr(c, 0x0039_e8b8, 0x0020_e5e8)?;
-                c.g[A1][0] = 0x470000;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1bb0));
-                call_ptr(c, 0x0039_e8b8, 0x0020_e5f8)?;
-            } else {
-                c.cycles += 9;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1c30));
-                call_ptr(c, 0x0039_e8b8, 0x0020_e5c4)?;
-                c.g[A1][0] = 0x470000;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1bb0));
-                call_ptr(c, 0x0039_e948, 0x0020_e5d4)?;
-            }
-            c.g[A0][0] = 0x4a0000;
-        } else {
-            c.cycles += 10;
-            c.g[A1][0] = 0x470000;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1c30));
-            call_ptr(c, 0x0039_e948, 0x0020_e598)?;
-            c.g[A1][0] = 0x470000;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1bb0));
-            call_ptr(c, 0x0039_e8b8, 0x0020_e5a8)?;
-            c.g[A0][0] = 0x4a0000;
-        }
-
-        // The object at +0x40 gets the clock as a float at +0x48.
-        c.cycles += 23;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2728));
-        call_ptr(c, 0x0031_7670, 0x0020_e604)?;
-        c.g[A0][0] = Addr(replay_update_s0(c).wrapping_add(0x40)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x0020_e610)?;
-        c.lwc1(0, replay_update_s0(c).wrapping_add(0xa4));
-        c.cvt_s_w(0, 0);
-        c.ldl(V1, (c.g[V0][0] as u32).wrapping_add(0x4b));
-        c.ldr(V1, (c.g[V0][0] as u32).wrapping_add(0x44));
-        c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x4c)).lw(c);
-        c.sdl(V1, sp(c).wrapping_add(0x7));
-        c.sdr(V1, sp(c));
-        let tail_word = c.g[A0][0];
-        Addr(sp(c).wrapping_add(0x8)).sw(c, tail_word);
-        c.swc1(0, sp(c).wrapping_add(0x4));
-        c.ldl(V1, sp(c).wrapping_add(0x7));
-        c.ldr(V1, sp(c));
-        c.g[A0][0] = Addr(sp(c).wrapping_add(0x8)).lw(c);
-        c.sdl(V1, (c.g[V0][0] as u32).wrapping_add(0x4b));
-        c.sdr(V1, (c.g[V0][0] as u32).wrapping_add(0x44));
-        let last_word = c.g[A0][0];
-        Addr((c.g[V0][0] as u32).wrapping_add(0x4c)).sw(c, last_word);
-
-        // The replay flag at +0x9c: when clear, hide the ticker; when set,
-        // show it and leave.
-        c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0x9c)).lw(c);
-        let no_flag = c.g[V0][0] == 0;
-        c.g[A0][0] = c.g[S0][0];
-        if no_flag {
-            c.cycles += 4;
-            c.g[A1][0] = 0x470000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1ba0));
-            call_ptr(c, 0x0039_e8b8, 0x0020_e678)?;
-            c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0x9c)).lw(c);
-        } else {
-            c.cycles += 5;
-            c.g[A1][0] = 0x470000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1ba0));
-            call_ptr(c, 0x0039_e948, 0x0020_e664)?;
-            c.g[V0][0] = Addr(replay_update_s0(c).wrapping_add(0x9c)).lw(c);
-        }
-
-        // The camera and the progress bar, after the world's replay check.
-        c.cycles += 2;
-        let flag_set = c.g[V0][0] != 0;
-        c.g[V0][0] = Addr(replay_update_gp(c, 0x848)).lw(c);
-        if !flag_set {
-            c.cycles += 3;
-            c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x84)).lw(c);
-            c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x28)).lw(c);
-            call_ptr(c, 0x0026_fa78, 0x0020_e690)?;
-        }
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0020_e6b0, 0x0020_e698)?;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0020_e818, 0x0020_e6a0)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The replay screen object (`s0`) as an address.
-pub(crate) fn replay_update_s0(c: &Cpu) -> u32 {
-    c.g[S0][0] as u32
-}
-
-/// `GP - off`.
-pub(crate) fn replay_update_gp(c: &Cpu, off: u32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_sub(off)
-}
 
 // ---------------------------------------------------------------------------
 // Overlay state base (`src/fe/all_in_one_fe.cpp`).
@@ -999,36 +829,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::covered;
 
     use crate::difftest::fill;
-
-    #[test]
-    fn ov_screen_replay_menu_update_matches() {
-        check(
-            ee::s05::f_0020e530__generated,
-            ov_screen_replay_menu_update,
-            200,
-            &|c, seed| {
-                let mut r = crate::difftest::fakes::machine_rt(c, seed, 0x0020_e530, 4);
-                let this = DATA + 0x1000;
-                c.g[A0][0] = sx(this);
-                fill(c, &mut r, this, 0x40);
-                // The clock, step and limits: small values so both sides of
-                // every compare occur across the seeds.
-                c.bus.write32(this + 0xa4, r.next_u32() % 100);
-                c.bus.write32(this + 0xa8, r.next_u32() % 50);
-                c.bus.write32(this + 0xac, r.next_u32() % 200);
-                c.bus.write32(this + 0xb0, r.next_u32() % 200);
-                let object = DATA + 0x1400;
-                c.bus.write32(this + 0x40, object);
-                fill(c, &mut r, object, 0x20);
-                let flag = if seed % 3 == 0 { 0 } else { r.next_u32() };
-                c.bus.write32(this + 0x9c, flag);
-                let world = DATA + 0x2000;
-                c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-                c.bus.write32(world + 0x84, DATA + 0x2100);
-                c.bus.write32(DATA + 0x2100 + 0x28, DATA + 0x2200);
-            },
-        );
-    }
 
     use crate::difftest::check_lohi;
 

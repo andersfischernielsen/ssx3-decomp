@@ -3,11 +3,9 @@
 
 use crate::call::Callee;
 
-use crate::guest::Addr;
 use ssx3_ee as ee;
 
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -21,9 +19,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 pub(crate) mod callee {
     use super::ee;
     use super::Callee;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_RIDER_CHARACTER_2 as BE_GET_RIDER_CHARACTER;
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_RIDER_PROFILE;
 
     /// `WorldObj_RunKillScript` (0x34fcc0).
     pub const WORLD_OBJ_RUN_KILL_SCRIPT: Callee = Callee {
@@ -268,12 +263,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 }
 
-/// `lw` through the CPU load path (sign-extended 32-bit load).
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
-    Addr(a).lw(c)
-}
-
 // ---------------------------------------------------------------------------
 // Callees / globals.
 
@@ -306,6 +295,3 @@ pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // BEMissionInt_SaveState (0x1547e8)
-
-#[cfg(test)]
-pub(crate) mod tests {}

@@ -79,7 +79,6 @@ pub(crate) mod target {}
 // Register and memory helpers.
 
 #[cfg(test)]
-
 /// On the ground the board turns towards the velocity by a share of its
 /// heading error every tick (0x13e6cc), stock once per 1/60 s. Keep the share
 /// left per 1/60 s at finer ticks; a share outside (0, 1) stays as it is.
@@ -92,8 +91,8 @@ fn yaw_align_gain(hz: u32, gain: f32) -> f32 {
 
 // ---------------------------------------------------------------------------
 // Riders.
-#[cfg(test)]
 
+#[cfg(test)]
 /// The turn gain `RiderAirState_Update` (0x139a20) hands
 /// `Rider_UpdateOrientation` (0x121aa0) when less than one tick of the air
 /// window is left. The gain is per second: the other branch passes `time scale
@@ -226,13 +225,9 @@ pub(crate) mod tests {
 
     use crate::difftest::elf_image;
 
-    use crate::difftest::fakes;
-
     use crate::difftest::Rng;
-    use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    use ssx3_ee as ee;
     use ssx3_ee::s00;
 
     // -----------------------------------------------------------------
@@ -334,75 +329,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------- RiderAirState_CollideWalls
 
-    /// Gate of this module's callee fakes (in each test machine's own RAM).
-    pub(crate) const OC425_CTRL: u32 = DATA + 0x0f_0400;
-
-    pub(crate) const OC425_MAGIC: u32 = 0x4f43_3425;
-
-    /// Forced results by fake call index: 16-byte records `{flags, v0, f0}`
-    /// (flags: 1 = set v0 (sign-extended), 2 = set f0), 64 calls.
-    pub(crate) const OC425_FORCED: u32 = OC425_CTRL + 0x100;
-
-    /// Forced results by callee: 16-byte records `{target, flags, v0, f0}`
-    /// (flags as above), 14 records, used when no result is forced for the
-    /// call index.
-    pub(crate) const OC425_TARGETS: u32 = OC425_CTRL + 0x20;
-
-    /// The logging fake (it records every register the caller set up, so the
-    /// RAM comparison checks the call), then the results the fixture forced
-    /// for this call index or callee.
-    pub(crate) fn oc425_fake_body(c: &mut Cpu, target: u32) {
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, target, ra);
-        if c.pc != ra {
-            return;
-        }
-        let mut e = 0;
-        if n < 64 && c.bus.read32(OC425_FORCED + 0x10 * n) != 0 {
-            e = OC425_FORCED + 0x10 * n;
-        } else {
-            for k in 0..14 {
-                let at = OC425_TARGETS + 0x10 * k;
-                if c.bus.read32(at) == target {
-                    e = at + 4;
-                    break;
-                }
-            }
-        }
-        if e == 0 {
-            return;
-        }
-        let flags = c.bus.read32(e);
-        if flags & 1 != 0 {
-            c.g[V0][0] = sx(c.bus.read32(e + 4));
-        }
-        if flags & 2 != 0 {
-            c.f[0] = c.bus.read32(e + 8);
-        }
-    }
-
-    /// `ScriptRider_ReadFields(rider, out)`: the fixture's list of script
-    /// events (count at CTRL+0x10, pointer at CTRL+0x14) goes to `out+0x10`
-    /// and `out+0x14`.
-    pub(crate) fn oc425_pre_read_fields(c: &mut Cpu) {
-        let out = c.g[A1][0] as u32;
-        let count = c.bus.read32(OC425_CTRL + 0x10);
-        let events = c.bus.read32(OC425_CTRL + 0x14);
-        c.bus.write32(out + 0x10, count);
-        c.bus.write32(out + 0x14, events);
-    }
-
-    /// `SpatialKey_FromAABB(out, box)`: the fixture's key signs (CTRL+4, +8,
-    /// +0xc) go to `out+4`, `out+8` and `out+0xc`.
-    pub(crate) fn oc425_pre_key(c: &mut Cpu) {
-        let out = c.g[A0][0] as u32;
-        for k in 1..4 {
-            let w = c.bus.read32(OC425_CTRL + 4 * k);
-            c.bus.write32(out + 4 * k, w);
-        }
-    }
-
     /// Gated fakes for callees that have override slots, and the function
     /// that puts them in the slots (once per process; with the gate clear
     /// they run what the slots held before).
@@ -417,102 +343,11 @@ pub(crate) mod tests {
                     oc425_fake_body(c, $addr);
                 }
             )*
-            pub(crate) fn oc425_install() {
-                $(
-                    fakes::hook(
-                        std::ptr::addr_of_mut!(ee::$shard::$slot),
-                        $fake,
-                        fakes::prev_cell($fake),
-                    );
-                )*
-            }
         };
     }
 
     oc425_fakes! {
-        fake_ea_mem_alloc_named = s10::OVERRIDE_00317D70 / f_00317d70__generated @ 0x0031_7d70;
-        fake_memset = s15::OVERRIDE_00416210 / f_00416210__generated @ 0x0041_6210;
-        fake_strcmp = s15::OVERRIDE_004165A8 / f_004165a8__generated @ 0x0041_65a8;
-        fake_strcpy = s15::OVERRIDE_004166F4 / f_004166f4__generated @ 0x0041_66f4;
-        fake_qsort = s15::OVERRIDE_00418EF8 / f_00418ef8__generated @ 0x0041_8ef8;
-        fake_section_man_queue_section = s05::OVERRIDE_0022E298 / f_0022e298__generated @ 0x0022_e298;
-        fake_world_cache_activate_section = s13::OVERRIDE_003A99D8 / f_003a99d8__generated @ 0x003a_99d8;
-        fake_cmd_queue_is_empty = s07::OVERRIDE_00283DA0 / f_00283da0__generated @ 0x0028_3da0;
-        fake_cmd_queue_at = s07::OVERRIDE_00283D70 / f_00283d70__generated @ 0x0028_3d70;
-        fake_cmd_queue_pop = s07::OVERRIDE_00283DC0 / f_00283dc0__generated @ 0x0028_3dc0;
-        fake_script_list_is_movie_entry = s07::OVERRIDE_00277DD8 / f_00277dd8__generated @ 0x0027_7dd8;
-        fake_script_movie_get_id = s07::OVERRIDE_00283BB8 / f_00283bb8__generated @ 0x0028_3bb8;
-        fake_script_movie_stop = s07::OVERRIDE_00283818 / f_00283818__generated @ 0x0028_3818;
-        fake_audio_system_get_instance = s07::OVERRIDE_0028B180 / f_0028b180__generated @ 0x0028_b180;
-        fake_anim_controller_play_anim = s10::OVERRIDE_003128E8 / f_003128e8__generated @ 0x0031_28e8;
-        fake_script_rider_read_fields = s07::OVERRIDE_0027C9B0 / f_0027c9b0__generated @ 0x0027_c9b0, pre oc425_pre_read_fields;
-        fake_audio_rider_speech2 = s08::OVERRIDE_002A1B58 / f_002a1b58__generated @ 0x002a_1b58;
-        fake_audio_rider_speech01 = s08::OVERRIDE_002A1B88 / f_002a1b88__generated @ 0x002a_1b88;
-        fake_ea_mem_copy = s14::OVERRIDE_003E6574 / f_003e6574__generated @ 0x003e_6574;
-        fake_world_get_instances_man = s09::OVERRIDE_002D1CE0 / f_002d1ce0__generated @ 0x002d_1ce0;
-        fake_serialize_read_u32 = s09::OVERRIDE_002D2510 / f_002d2510__generated @ 0x002d_2510;
-        fake_str_hash = s10::OVERRIDE_00317670 / f_00317670__generated @ 0x0031_7670;
-        fake_ui_state_find_state = s13::OVERRIDE_0039F9D8 / f_0039f9d8__generated @ 0x0039_f9d8;
-        fake_script_play_instance = s07::OVERRIDE_00279720 / f_00279720__generated @ 0x0027_9720;
-        fake_game_module_get_transition_man = s06::OVERRIDE_00230698 / f_00230698__generated @ 0x0023_0698;
-        fake_transition_man_stop = s09::OVERRIDE_002E4578 / f_002e4578__generated @ 0x002e_4578;
-        fake_script_get_process_in_seq = s07::OVERRIDE_00282BF0 / f_00282bf0__generated @ 0x0028_2bf0;
-        fake_transition_man_start_captured = s09::OVERRIDE_002E4540 / f_002e4540__generated @ 0x002e_4540;
-        fake_script_pause_process = s07::OVERRIDE_002826D8 / f_002826d8__generated @ 0x0028_26d8;
-        fake_cutscene_start_in = s09::OVERRIDE_002EA6B8 / f_002ea6b8__generated @ 0x002e_a6b8;
-        fake_cutscene_force_on = s09::OVERRIDE_002EA860 / f_002ea860__generated @ 0x002e_a860;
-        fake_script_movie_update = s07::OVERRIDE_00283AA0 / f_00283aa0__generated @ 0x0028_3aa0;
-        fake_transition_alloc_data = s09::OVERRIDE_002E4CE8 / f_002e4ce8__generated @ 0x002e_4ce8;
-        fake_transition_wipe_ctor = s09::OVERRIDE_002EBBA8 / f_002ebba8__generated @ 0x002e_bba8;
-        fake_transition_random2_ctor = s09::OVERRIDE_002EBE20 / f_002ebe20__generated @ 0x002e_be20;
-        fake_transition_effect_ctor = s09::OVERRIDE_002E4D70 / f_002e4d70__generated @ 0x002e_4d70;
-        fake_script_list_poll_loading = s07::OVERRIDE_00277778 / f_00277778__generated @ 0x0027_7778;
-        fake_rider_get_character = s00::OVERRIDE_00123128 / f_00123128__generated @ 0x0012_3128;
-        fake_script_obj_cam_set_binding = s07::OVERRIDE_0027D688 / f_0027d688__generated @ 0x0027_d688;
-        fake_world_get_nash = s09::OVERRIDE_002D1BE0 / f_002d1be0__generated @ 0x002d_1be0;
-        fake_world_get_instance = s09::OVERRIDE_002D1BD8 / f_002d1bd8__generated @ 0x002d_1bd8;
-        fake_spatial_key_from_aabb = s10::OVERRIDE_00328F28 / f_00328f28__generated @ 0x0032_8f28, pre oc425_pre_key;
-        fake_spatial_hash_remove = s10::OVERRIDE_003284B8 / f_003284b8__generated @ 0x0032_84b8;
-        fake_spatial_hash_insert = s10::OVERRIDE_00328C20 / f_00328c20__generated @ 0x0032_8c20;
-        fake_builtin_delete = s10::OVERRIDE_00317E50 / f_00317e50__generated @ 0x0031_7e50;
-        fake_rail_list_unlink = s11::OVERRIDE_0035B6D0 / f_0035b6d0__generated @ 0x0035_b6d0;
-        fake_coll_segment_ctor = s11::OVERRIDE_0032E100 / f_0032e100__generated @ 0x0032_e100;
-        fake_cell_collide_column = s11::OVERRIDE_0033DBE8 / f_0033dbe8__generated @ 0x0033_dbe8, pre oc425_pre_collide;
         // ==== FAKES ====
-    }
-
-    /// `Nash_ProbeVertical`'s hit collector: `Cell_CollideColumnRecursive(...,
-    /// query, ...)` appends 0..1 hit records (point and normal vectors, the two
-    /// object pointers at +0x50/+0x54) to the query's hit list and count,
-    /// with z values taken from a small set so that ties happen.
-    pub(crate) fn oc425_pre_collide(c: &mut Cpu) {
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        let h = fakes::mix((c.bus.read32(OC425_CTRL + 0x10) as u64) << 8 ^ n as u64);
-        if h & 3 == 0 {
-            return;
-        }
-        let query = c.g[A1][0] as u32;
-        let hits = c.bus.read32(query + 4);
-        let count_ptr = c.bus.read32(query + 0xc);
-        let count = c.bus.read32(count_ptr);
-        if count >= 8 {
-            return;
-        }
-        let rec = hits + 0x80 * count;
-        let z = [-1.0f32, 0.0, 0.0, 1.0, 2.0][((h >> 8) % 5) as usize];
-        let base = f32::from_bits(c.bus.read32(OC425_CTRL + 0x14));
-        let obj_a = DATA + 0x2400 + 0x40 * ((h >> 16) % 4) as u32;
-        let obj_b = DATA + 0x2500 + 0x40 * ((h >> 20) % 4) as u32;
-        for (i, v) in [3.0f32, 4.0, base + z, 1.0, 0.0, 1.0, 0.0, 0.0]
-            .into_iter()
-            .enumerate()
-        {
-            c.bus.write32(rec + 4 * i as u32, v.to_bits());
-        }
-        c.bus
-            .write32(rec + 0x50, if h >> 24 & 1 == 0 { 0 } else { obj_a });
-        c.bus.write32(rec + 0x54, obj_b);
-        c.bus.write32(count_ptr, count + 1);
     }
 
     // -------------------------------------------------- focus octree node

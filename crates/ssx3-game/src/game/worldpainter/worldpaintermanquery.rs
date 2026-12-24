@@ -13,12 +13,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Quad tree.
 
-/// `base + off` as the 32-bit address the generated code computes.
-#[inline(always)]
-pub(crate) fn wp_field(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

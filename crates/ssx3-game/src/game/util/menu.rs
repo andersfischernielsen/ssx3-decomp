@@ -184,12 +184,6 @@ pub fn menu_sys_enum_item_draw(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Menu page navigation (previous).
 
-/// A `gp_5`-relative global.
-#[inline(always)]
-pub(crate) fn gp_5(c: &Cpu, off: i32) -> u32 {
-    crate::abi::r32(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // 0x002cb180 MenuSysPage_BeginDraw
 // ---------------------------------------------------------------------------
@@ -1005,10 +999,6 @@ pub(crate) mod tests {
     // ----------------------------------------------------------------- menus
 
     // ---------------------------------------------------------- label measure
-
-    pub(crate) fn wf_2(c: &mut Cpu, a: u32, bits: u32) {
-        c.bus.write32(a, bits);
-    }
 
     // -- 0x002cb180 MenuSysPage_BeginDraw --------------------------------
 

@@ -1,57 +1,19 @@
 //! `src/fe/festaterewards.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-use crate::abi::r32;
-
-use crate::abi::set_fpr;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
-use crate::call::Flow;
-use crate::call::Frame;
 
-pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
-
-pub(crate) use crate::game::fe::ovstatelodge::fe_state_world;
-
-use crate::guest::Addr;
-use callee::*;
 use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x001c_f168,
-        cfe_state_reward_gallery_on_activate,
-        "cFEStateRewardGallery_OnActivate",
-    ),
-    (
-        0x001d_1340,
-        c_fe_state_reward_gallery_trading_cards_v26,
-        "cFEStateRewardGalleryTradingCards_v26",
-    ),
-    (
-        0x001d_14d8,
-        c_fe_state_reward_gallery_concept_arts_v26,
-        "cFEStateRewardGalleryConceptArts_v26",
-    ),
-    (
-        0x001d_0f30,
-        fe_state_reward_gallery_update_selection,
-        "cFEStateRewardGallery_UpdateSelection",
-    ),
-    (
-        0x001d_2198,
-        cfe_state_preview_reward_poll_image_load,
-        "cFEStatePreviewReward_PollImageLoad",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Direct-call targets (the generated body's `c.pc = addr; Name(c)` calls).
@@ -59,11 +21,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod callee {
     use super::ee;
     use super::Callee;
-
-    pub const C_FE_STATE_REWARD_GALLERY_FIND_TEXTURE_BY_NAME: Callee = Callee {
-        addr: 0x001c_fdd0,
-        f: ee::s04::f_001cfdd0,
-    };
 
     pub const SEQ_LISTENER_ON_START: Callee = Callee {
         addr: 0x0028_29d0,
@@ -89,62 +46,11 @@ pub(crate) mod addr {}
 /// emitted as cross-shard `call_indirect`s.
 pub(crate) mod table_callee {
 
-    pub const GET_HASH_VALUE32: u32 = 0x0031_7670;
-
-    pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: u32 = 0x0039_7cc0;
-
-    pub const UI_SCREEN_PLAY_FRAME: u32 = 0x0039_c870;
-
-    pub const UI_ENGINE_GET_INTERFACE: u32 = 0x0025_6c50;
-
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
     pub const BXSTRING_DTOR: u32 = 0x0031_8260;
 
     pub const SECTION_TABLE_CTOR: u32 = 0x002b_b1d0;
-}
-
-/// The shared body of the five `cFEStateRewardGallery*_InitButtons`
-/// handlers: copy the first four characters of the `slot`-th entry's name
-/// (`(self + slot*4 + 0xa28)` -> `+8`) into a stack buffer and look the
-/// texture up by that name.
-pub(crate) fn reward_gallery_init_button(c: &mut Cpu, slot: u32, ret1: u32, ret2: u32) {
-    guest(c, |c| {
-        c.cycles += 19;
-        let frame = Frame::open(c, 0x30);
-        c.g[A1][0] = sx(slot << 2);
-        frame.save(c, S0, 0x20);
-        c.g[A2][0] = 0x4;
-        frame.save_ra(c, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        let this = c.g[S0][0] as u32;
-        c.g[A1][0] = sx(this.wrapping_add(slot << 2));
-        c.g[A0][0] = c.g[SP][0];
-        c.g[V0][0] = Addr((this.wrapping_add(slot << 2)).wrapping_add(0xa28)).lw(c);
-        c.g[A1][0] = Addr(c.g[V0][0] as u32).off(8).lw(c);
-        call_ptr(c, 0x0041_6ce0, ret1)?;
-        c.g[A0][0] = c.g[S0][0];
-        Addr((c.g[SP][0] as u32).wrapping_add(4)).sb(c, 0);
-        c.g[A1][0] = c.g[SP][0];
-        C_FE_STATE_REWARD_GALLERY_FIND_TEXTURE_BY_NAME.call(c, ret2)?;
-        frame.restore(c, S0, 0x20);
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateRewardGalleryTradingCards_InitButtons(self, slot)`
-/// (0x1d1340).
-pub fn c_fe_state_reward_gallery_trading_cards_v26(c: &mut Cpu) {
-    let slot = c.g[A1][0] as u32;
-    reward_gallery_init_button(c, slot, 0x001d_136c, 0x001d_137c);
-}
-
-/// `void cFEStateRewardGalleryConceptArts_InitButtons(self, slot)` (0x1d14d8).
-pub fn c_fe_state_reward_gallery_concept_arts_v26(c: &mut Cpu) {
-    let slot = c.g[A1][0] as u32;
-    reward_gallery_init_button(c, slot, 0x001d_1504, 0x001d_1514);
 }
 
 // ---------------------------------------------------------------------------
@@ -156,18 +62,6 @@ pub fn c_fe_state_reward_gallery_concept_arts_v26(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Small helpers.
 
-/// The address `reg + off`.
-#[inline(always)]
-pub(crate) fn at_4(c: &Cpu, reg: usize, off: u32) -> u32 {
-    abi::r32(c, reg).wrapping_add(off)
-}
-
-/// `lw_3 reg + off`.
-#[inline(always)]
-pub(crate) fn lw_3(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(at_4(c, reg, off)).lw(c)
-}
-
 // ---------------------------------------------------------------------------
 // Reward preview.
 
@@ -176,90 +70,6 @@ pub(crate) fn lw_3(c: &mut Cpu, reg: usize, off: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // FE state: child events.
-
-/// `void cFEStateRewardGallery_OnActivate(cFEStateRewardGallery *self)`
-/// (0x1cf168): take the reward object's screen position into the state's
-/// scroll anchor, then update the selected page.
-pub fn cfe_state_reward_gallery_on_activate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save_ra(c, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A0][0] = Addr(p_3(c.g[S0][0], 0x924)).lw(c);
-        if c.g[A0][0] == 0 {
-            c.g[V1][0] = Addr(p_3(c.g[S0][0], 0x48)).lw(c);
-        } else {
-            c.cycles += 5;
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, 0x003a_0290, 0x001c_f18c)?;
-            c.g[A0][0] = Addr(p_3(c.g[S0][0], 0x8f8)).lw(c);
-            if c.g[A0][0] == 0 {
-                c.g[V1][0] = Addr(p_3(c.g[S0][0], 0x48)).lw(c);
-            } else {
-                c.cycles += 11;
-                c.g[A1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-                call_ptr(c, 0x003a_0290, 0x001c_f1a0)?;
-                c.lwc1(1, p_3(c.g[SP][0], 0x14));
-                c.lwc1(3, p_3(c.g[SP][0], 0x4));
-                c.lwc1(0, p_3(c.g[SP][0], 0x10));
-                c.lwc1(2, c.g[SP][0] as u32);
-                c.sub_s(1, 1, 3);
-                c.sub_s(0, 0, 2);
-                c.swc1(1, p_3(c.g[S0][0], 0x74));
-                c.swc1(0, p_3(c.g[S0][0], 0x70));
-                c.g[V1][0] = Addr(p_3(c.g[S0][0], 0x48)).lw(c);
-            }
-        }
-        c.cycles += 4;
-        c.g[V0][0] = sx((((c.g[V1][0] as u32) as i32) >> 3) as u32);
-        c.g[V0][0] &= 1;
-        let no_page = c.g[V0][0] == 0;
-        Addr(p_3(c.g[S0][0], 0x64)).sw(c, 0);
-        if !no_page {
-            c.cycles += 4;
-            c.g[V0][0] = sx((((c.g[V1][0] as u32) as i32) >> 1) as u32);
-            c.g[V0][0] &= 1;
-            if c.g[V0][0] == 0 {
-                frame.restore(c, S0, 0x30);
-                c.cycles += 3;
-                frame.restore_ra(c, 0x20);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p_3(c.g[S0][0], 0x8fc)).lw(c);
-            if c.g[V0][0] != 0 {
-                c.g[V0][0] = Addr(p_3(c.g[S0][0], 0x8)).lw(c);
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(p_3(c.g[S0][0], 0x924)).lw(c);
-                Addr(p_3(c.g[S0][0], 0x8fc)).sw(c, c.g[V0][0]);
-                c.g[V0][0] = Addr(p_3(c.g[S0][0], 0x8)).lw(c);
-            }
-            c.cycles += 10;
-            c.g[A0][0] = Addr(p_3(c.g[V0][0], 0x140)).lh(c);
-            c.g[V1][0] = Addr(p_3(c.g[V0][0], 0x144)).lw(c);
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x001c_f20c)?;
-            c.g[V0][0] = Addr(p_3(c.g[S0][0], 0x8)).lw(c);
-            c.g[A1][0] = 0;
-            c.g[A0][0] = Addr(p_3(c.g[V0][0], 0x108)).lh(c);
-            c.g[V1][0] = Addr(p_3(c.g[V0][0], 0x10c)).lw(c);
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x001c_f224)?;
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x30);
-        c.cycles += 3;
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Reward gallery.
@@ -270,13 +80,6 @@ pub fn cfe_state_reward_gallery_on_activate(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Front-end screens.
 
-/// `s0` (the gallery object), read from the register each time: a callee
-/// can change it, so no Rust copy is kept across a call.
-#[inline]
-pub(crate) fn reward_gallery_self(c: &Cpu) -> u32 {
-    r32(c, S0)
-}
-
 // ---------------------------------------------------------------------------
 // cFEStateRewardGallery_ViewItem (0x1d03f8).
 
@@ -286,360 +89,25 @@ pub(crate) fn reward_gallery_self(c: &Cpu) -> u32 {
 // ---------------------------------------------------------------------------
 // cFEStateRewardGallery_UpdateSelection (0x1d0f30).
 
-/// `void cFEStateRewardGallery_UpdateSelection(cFEStateRewardGallery* self)`
-/// (0x1d0f30): move the selection's icon and the grid's selection state. The
-/// icon is placed at the grid cell (offset of the grid's (x, y) plus the
-/// icon's own (x, y) at +0x70/+0x74); a selected item sets the grid's
-/// (+0x78, +0x7c) selection pair, and the grid's own vtable is told the
-/// selection frame.
-pub fn fe_state_reward_gallery_update_selection(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x20);
-
-        c.g[A2][0] = Addr(reward_gallery_self(c).wrapping_add(0x8f8)).lw(c);
-        let no_icon = c.g[A2][0] == 0;
-        c.g[A0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-        if !no_icon {
-            selection_icon(c)?;
-        }
-        selection_grid(c, frame)?;
-
-        // Epilogue (after 'b_1d1098).
-        c.cycles += 4;
-        frame.restore(c, S1, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The icon half of UpdateSelection (`a0` = the grid, `a2` = the icon).
-pub(crate) fn selection_icon(c: &mut Cpu) -> Flow {
-    c.cycles += 2;
-    if c.g[A0][0] == 0 {
-        // No grid: the icon's slot 9 with 0.
-        c.g[V0][0] = Addr((c.g[A2][0] as u32).wrapping_add(8)).lw(c);
-        c.cycles += 6;
-        c.g[A1][0] = 0;
-        let vt = c.g[V0][0] as u32;
-        c.g[A0][0] = Addr(vt.wrapping_add(0x48)).lh(c);
-        c.g[V1][0] = Addr(vt.wrapping_add(0x4c)).lw(c);
-        let target = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x001d_0fe0)?;
-        c.g[A0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-        return Ok(());
-    }
-
-    // The grid's cell: the grid's centre (a) plus the icon's offset (b).
-    c.cycles += 29;
-    c.g[A1][0] = c.g[SP][0];
-    call_ptr(c, 0x003a_0290, 0x001d_0f60)?;
-    c.g[A0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8f8)).lw(c);
-    let s = sp(c);
-    c.g[A1][0] = sx(s.wrapping_add(0x10));
-    call_ptr(c, 0x003a_0290, 0x001d_0f6c)?;
-
-    let f2 = Addr(reward_gallery_self(c).wrapping_add(0x74)).read_fpu(c);
-    c.g[A1][0] = 1;
-    let f3 = Addr(reward_gallery_self(c).wrapping_add(0x70)).read_fpu(c);
-    let a_y = Addr(s.wrapping_add(4)).read_fpu(c);
-    let a_x = Addr(s).read_fpu(c);
-    let b_y = a_y + f2;
-    c.g[V0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8f8)).lw(c);
-    let b_x = a_x + f3;
-    set_fpr(c, 3, f3);
-    set_fpr(c, 2, f2);
-    set_fpr(c, 1, b_y);
-    set_fpr(c, 0, b_x);
-    Addr(s.wrapping_add(0x14)).write_fpu(c, b_y);
-    Addr(s.wrapping_add(0x10)).write_fpu(c, b_x);
-
-    // The 12-byte vector b is copied to the icon at +0x44.
-    c.ldl(3, s.wrapping_add(0x17));
-    c.ldr(3, s.wrapping_add(0x10));
-    c.g[A0][0] = Addr(s.wrapping_add(0x18)).lw(c);
-    let icon = c.g[V0][0] as u32;
-    c.sdl(3, icon.wrapping_add(0x4b));
-    c.sdr(3, icon.wrapping_add(0x44));
-    let z = c.g[A0][0];
-    Addr(icon.wrapping_add(0x4c)).sw(c, z);
-
-    // vt[9] of the icon, with a 1.
-    c.g[A2][0] = Addr(reward_gallery_self(c).wrapping_add(0x8f8)).lw(c);
-    c.g[V0][0] = Addr((c.g[A2][0] as u32).wrapping_add(8)).lw(c);
-    let vt = c.g[V0][0] as u32;
-    c.g[A0][0] = Addr(vt.wrapping_add(0x48)).lh(c);
-    c.g[V1][0] = Addr(vt.wrapping_add(0x4c)).lw(c);
-    let target = c.g[V1][0] as u32;
-    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001d_0fc4)?;
-    c.g[A0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-    Ok(())
-}
-
-/// The grid half of UpdateSelection: the selection pair of the grid cell
-/// (`a0` = the grid when this starts), then the grid's own vt[11] call.
-pub(crate) fn selection_grid(c: &mut Cpu, frame: Frame) -> Flow {
-    c.cycles += 2;
-    if c.g[A0][0] == 0 {
-        frame.restore(c, S0, 0x40);
-        return Ok(());
-    }
-    selection_cell(c)?;
-
-    // Tail: the grid's vt[11] with the selection frame colour (0x4c6808).
-    c.cycles += 9;
-    c.g[A2][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-    c.g[A1][0] = sx(0x004c_0000u32.wrapping_add(0x6808));
-    c.g[V0][0] = Addr((c.g[A2][0] as u32).wrapping_add(8)).lw(c);
-    let vt = c.g[V0][0] as u32;
-    c.g[A0][0] = Addr(vt.wrapping_add(0x58)).lh(c);
-    c.g[V1][0] = Addr(vt.wrapping_add(0x5c)).lw(c);
-    let target = c.g[V1][0] as u32;
-    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001d_1094)?;
-    frame.restore(c, S0, 0x40);
-    Ok(())
-}
-
-/// The cell lookup of UpdateSelection: the item index, the selection pair
-/// of the grid (+0x78, +0x7c), set from the item's vt[26] and vt[27].
-pub(crate) fn selection_cell(c: &mut Cpu) -> Flow {
-    c.cycles += 13;
-    c.g[V0][0] = Addr(reward_gallery_self(c).wrapping_add(0x5c)).lw(c);
-    c.g[V1][0] = Addr(reward_gallery_self(c).wrapping_add(0x64)).lw(c);
-    c.g[A1][0] = Addr(reward_gallery_self(c).wrapping_add(8)).lw(c);
-    c.mult(0, 3, 3, 2);
-    c.g[A2][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x18)).lw(c);
-    let vt = c.g[A1][0] as u32;
-    c.g[A0][0] = Addr(vt.wrapping_add(0x130)).lh(c);
-    c.g[V0][0] = Addr(vt.wrapping_add(0x134)).lw(c);
-    c.g[A0][0] = sx(reward_gallery_self(c).wrapping_add(c.g[A0][0] as u32));
-    c.g[S1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A2][0] as u32));
-    let target = c.g[V0][0] as u32;
-    c.g[A1][0] = c.g[S1][0];
-    call_ptr(c, target, 0x001d_1018)?;
-    let no_item = c.g[V0][0] == 0;
-    c.g[A1][0] = c.g[S1][0];
-    if no_item {
-        return Ok(());
-    }
-
-    // vt[26]: the item's row; a row at or after 0 is stored as is.
-    c.cycles += 8;
-    c.g[V1][0] = Addr(reward_gallery_self(c).wrapping_add(8)).lw(c);
-    let vt = c.g[V1][0] as u32;
-    c.g[A0][0] = Addr(vt.wrapping_add(0xd0)).lh(c);
-    c.g[V0][0] = Addr(vt.wrapping_add(0xd4)).lw(c);
-    let target = c.g[V0][0] as u32;
-    c.g[A0][0] = sx(reward_gallery_self(c).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001d_1034)?;
-    c.g[V1][0] = c.g[V0][0];
-    if (c.g[V1][0] as i64) >= 0 {
-        c.g[V0][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-        c.cycles += 2;
-        let grid = c.g[V0][0] as u32;
-        let row = c.g[V1][0];
-        Addr(grid.wrapping_add(0x78)).sw(c, row);
-        Addr(grid.wrapping_add(0x7c)).sw(c, 0);
-        return Ok(());
-    }
-
-    // vt[27]: a negative row, the item's index is stored at +0x7c.
-    c.cycles += 11;
-    c.g[V1][0] = Addr(reward_gallery_self(c).wrapping_add(8)).lw(c);
-    c.g[A1][0] = c.g[S1][0];
-    let vt = c.g[V1][0] as u32;
-    c.g[A0][0] = Addr(vt.wrapping_add(0xd8)).lh(c);
-    c.g[V0][0] = Addr(vt.wrapping_add(0xdc)).lw(c);
-    let target = c.g[V0][0] as u32;
-    c.g[A0][0] = sx(reward_gallery_self(c).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001d_1058)?;
-    c.g[V1][0] = Addr(reward_gallery_self(c).wrapping_add(0x8fc)).lw(c);
-    c.g[A0][0] = 0xffff_ffff_ffff_ffff;
-    let grid = c.g[V1][0] as u32;
-    let count = c.g[V0][0];
-    Addr(grid.wrapping_add(0x7c)).sw(c, count);
-    Addr(grid.wrapping_add(0x78)).sw(c, c.g[A0][0]);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // The five page constructors (0x1d12c8, 0x1d1460, 0x1d15f8, 0x1d1790, 0x1d1928).
 
 // Offsets of the preview-reward state (`self`): the bolt bank and handle of its
 // texture, the texture id, the load state (0 equal, 1 b < a, 2 a < b, which
 // also indexes the two per-state arrays at +0x48 and +0x54).
-pub(crate) const RWD_BANK: u32 = 0x64;
-
-pub(crate) const RWD_HANDLE: u32 = 0x6c;
-
-pub(crate) const RWD_TEX: u32 = 0x70;
-
-pub(crate) const RWD_STATE: u32 = 0x74;
-
-pub(crate) const RWD_SLOTS: u32 = 0x48;
-
-pub(crate) const RWD_OBJS: u32 = 0x54;
-
-/// The `'b_1d2224` part of `cFEStatePreviewReward_PollImageLoad`: fetch the
-/// entry of the loaded item and store the state at `self + 0x74`: 1 when the
-/// second 16-bit value is below the first, 2 when the first is below the
-/// second, 0 when they are equal.
-pub(crate) fn rwd_poll_state(c: &mut Cpu) -> Flow {
-    c.cycles += 12;
-    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_BANK));
-    c.g[A0][0] = c.g[S2][0];
-    c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_HANDLE));
-    call_ptr(c, 0x0019_e2b0, 0x001d_21e4)?;
-    c.g[A0][0] = c.g[V0][0];
-    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x14));
-    c.g[S1][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    c.g[A1][0] = c.lh((c.g[S1][0] as u32).wrapping_add(0x4));
-    c.g[V1][0] = c.lh((c.g[S1][0] as u32).wrapping_add(0x6));
-    c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A1][0] as i64)) as u64;
-    let b_below_a = c.g[V0][0] != 0;
-    c.g[V0][0] = 1;
-    if b_below_a {
-        c.cycles += 2;
-        c.sw((c.g[S0][0] as u32).wrapping_add(RWD_STATE), c.g[V0][0]);
-    } else {
-        c.cycles += 3;
-        c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V1][0] as i64)) as u64;
-        let a_below_b = c.g[V0][0] != 0;
-        c.g[V0][0] = 2;
-        if a_below_b {
-            c.cycles += 2;
-            c.sw((c.g[S0][0] as u32).wrapping_add(RWD_STATE), c.g[V0][0]);
-        } else {
-            c.cycles += 1;
-            c.sw((c.g[S0][0] as u32).wrapping_add(RWD_STATE), 0);
-        }
-    }
-    Ok(())
-}
-
-/// The `'b_1d22d4` part of `cFEStatePreviewReward_PollImageLoad`: create the
-/// render texture for the entry (3b3d00 fills the name, the render vtable
-/// call makes the texture), release the bolt handle and attach the texture
-/// to the per-state object, if there is one.
-pub(crate) fn rwd_poll_attach(c: &mut Cpu) -> Flow {
-    c.cycles += 28;
-    c.g[A2][0] = c.g[SP][0];
-    c.g[A1][0] = 0;
-    call_ptr(c, 0x003b_3d00, 0x001d_2230)?;
-    c.sb((c.g[SP][0] as u32).wrapping_add(0x4), 0);
-    c.g[A2][0] = c.g[SP][0];
-    c.g[T2][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x854));
-    c.g[A3][0] = 0;
-    c.g[T0][0] = 1;
-    c.g[T1][0] = 0xffff_ffff_ffff_ffff;
-    c.g[V1][0] = c.lw((c.g[T2][0] as u32).wrapping_add(0x10d8));
-    c.g[A1][0] = c.g[S1][0];
-    c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x170));
-    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x174));
-    let target = c.g[V0][0] as u32;
-    c.g[A0][0] = sx((c.g[T2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001d_2260)?;
-    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_BANK));
-    c.g[A0][0] = c.g[S2][0];
-    c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_HANDLE));
-    c.sw((c.g[S0][0] as u32).wrapping_add(RWD_TEX), c.g[V0][0]);
-    call_ptr(c, 0x0019_dc20, 0x001d_2274)?;
-    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_STATE));
-    c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-    c.sw((c.g[S0][0] as u32).wrapping_add(RWD_HANDLE), c.g[V0][0]);
-    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-    c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(RWD_SLOTS));
-    let no_slot = c.g[A0][0] == 0;
-    c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(RWD_OBJS));
-    if no_slot {
-        return Ok(());
-    }
-    c.cycles += 4;
-    c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[V1][0] = c.lw(c.g[V0][0] as u32);
-    let no_obj = c.g[V1][0] == 0;
-    c.g[A1][0] = 1;
-    if no_obj {
-        return Ok(());
-    }
-    c.cycles += 12;
-    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_TEX));
-    c.sw((c.g[A0][0] as u32).wrapping_add(0x7c), 0);
-    c.sw((c.g[A0][0] as u32).wrapping_add(0x78), c.g[V1][0]);
-    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_STATE));
-    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-    c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    c.g[A2][0] = c.lw(c.g[V0][0] as u32);
-    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x8));
-    c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x48));
-    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4c));
-    let method = c.g[V0][0] as u32;
-    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, method, 0x001d_22d4)?;
-    Ok(())
-}
-
-/// `void cFEStatePreviewReward_PollImageLoad(self)` (0x1d2198): while the
-/// texture request is pending, ask the bolt manager whether it has finished
-/// (0x19e238). When it has, read the entry's state, attach the texture, and
-/// clear the handle.
-pub fn cfe_state_preview_reward_poll_image_load(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x50);
-        c.g[V1][0] = fe_state_world(c);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S2, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S1, 0x30);
-        frame.save_ra(c, 0x10);
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_BANK));
-        c.g[S2][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1a70));
-        c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(RWD_HANDLE));
-        c.g[A0][0] = c.g[S2][0];
-        call_ptr(c, 0x0019_e238, 0x001d_21cc)?;
-        if c.g[V0][0] != 0 {
-            rwd_poll_state(c)?;
-            rwd_poll_attach(c)?;
-            c.cycles += 1;
-        }
-        frame.restore(c, S0, 0x40);
-        c.cycles += 5;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::ptr;
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_7;
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
@@ -650,44 +118,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // 0x1d11a8 .. 0x1d1808 reward gallery InitButtons.
 
-    pub(crate) fn reward_button_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = machine(c, seed, salt, 1);
-        let this = DATA + 0x1000;
-        let slot = seed % 8;
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = slot as u64;
-        let entry = DATA + 0x300;
-        let name = DATA + 0x400;
-        c.bus.write32(this + 0xa28 + slot * 4, entry);
-        c.bus.write32(entry + 8, name);
-        for i in 0..4u32 {
-            c.bus.write8(name + i, (r.next_u32() % 0x40 + 1) as u8);
-        }
-        c.bus.write8(name + 4, 0);
-        c.bus.write32(this + 0x78, 0); // no texture entries: the lookup ends at -1
-        let _ = ptr(&mut r);
-    }
-
-    #[test]
-    fn c_fe_state_reward_gallery_trading_cards_v26_matches() {
-        check(
-            ee::s04::f_001d1340__generated,
-            c_fe_state_reward_gallery_trading_cards_v26,
-            8,
-            &|c, seed| reward_button_setup(c, seed, 0x1d13_40),
-        );
-    }
-
-    #[test]
-    fn c_fe_state_reward_gallery_concept_arts_v26_matches() {
-        check(
-            ee::s04::f_001d14d8__generated,
-            c_fe_state_reward_gallery_concept_arts_v26,
-            8,
-            &|c, seed| reward_button_setup(c, seed, 0x1d14_d8),
-        );
-    }
-
     // ------------------------------------------------------------------
     // Reward gallery.
 
@@ -696,31 +126,6 @@ pub(crate) mod tests {
     // ---------------------------------------------------------------- gallery
 
     // ------------------------------------------------------- reward preview
-
-    #[test]
-    fn cfe_state_reward_gallery_on_activate_matches() {
-        check(
-            ee::s04::f_001cf168__generated,
-            cfe_state_reward_gallery_on_activate,
-            60,
-            &|c, seed| {
-                let _r = base_7(c, seed, 0x1cf1);
-                c.g[A0][0] = DATA as u64;
-                c.bus.write32(DATA + 0x48, (seed as u32) | 0x2);
-                c.bus
-                    .write32(DATA + 0x924, if seed % 4 == 0 { 0 } else { DATA + 0x3000 });
-                c.bus
-                    .write32(DATA + 0x8f8, if seed % 4 <= 1 { 0 } else { DATA + 0x3100 });
-                c.bus
-                    .write32(DATA + 0x8fc, if seed % 2 == 0 { 0 } else { DATA + 0x4000 });
-                c.bus.write32(DATA + 8, DATA + 0x2000);
-                c.bus.write16(DATA + 0x2000 + 0x140, 0);
-                c.bus.write32(DATA + 0x2000 + 0x144, FAKE);
-                c.bus.write16(DATA + 0x2000 + 0x108, 0);
-                c.bus.write32(DATA + 0x2000 + 0x10c, FAKE);
-            },
-        );
-    }
 
     /// The zeroed BELibrary dummy and the world singleton.
     pub(crate) const BE_7: u32 = DATA + 0x1_0000;
@@ -783,27 +188,8 @@ pub(crate) mod tests {
 
     // -------------------------------------------------------- front-end FE
 
-    use crate::difftest::fakes::fake;
-
-    use crate::difftest::fakes::LOG_COUNT;
-    use crate::difftest::fakes::LOG_RESULTS;
-
-    use crate::difftest::fill;
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
-
-    pub(crate) use crate::game::fe::ovstatelodge::tests::oc942_cell;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::oc942_entry;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::oc942_install_base;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::ENTRY;
-
-    pub(crate) use crate::game::fe::ovstatelodge::tests::OBJ2_2;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::OBJ_2 as OBJ_3;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::OC942_GATE;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::OC942_MAGIC;
-    pub(crate) use crate::game::fe::ovstatelodge::tests::OC942_RES;
-
-    pub(crate) use crate::game::fe::ovstatelodge::tests::SELF;
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -1200,86 +586,6 @@ pub(crate) mod tests {
         assert!(seen.len() >= 6, "fake call counts {seen:?}");
     }
 
-    /// The fake callee with sentinel results. Fakes zero-extend the forced
-    /// results, so 0xffff_fffe forces 0 and 0xffff_ffff forces -1 here.
-    pub(crate) fn oc941_sentinel_miss(c: &mut Cpu, target: u32) {
-        let ra = c.g[RA][0] as u32;
-        let n = c.bus.read32(LOG_COUNT);
-        let forced = if n < 8 {
-            c.bus.read32(LOG_RESULTS + 4 * n)
-        } else {
-            0
-        };
-        fake(c, target, ra);
-        if c.pc == ra {
-            match forced {
-                0xffff_fffe => c.g[V0][0] = 0,
-                0xffff_ffff => c.g[V0][0] = u64::MAX,
-                _ => {}
-            }
-        }
-    }
-
-    /// Forced results for the first eight fake calls, chosen by the seed:
-    /// zero, -1, a hash (0 = not forced) or a data pointer.
-    pub(crate) fn oc941_force_results(c: &mut Cpu, seed: u32) {
-        for n in 0..8u32 {
-            let v = match (seed >> (2 * n)) & 3 {
-                0 => 0xffff_fffe,
-                1 => 0xffff_ffff,
-                2 => 0,
-                _ => DATA + 0x4000,
-            };
-            c.bus.write32(LOG_RESULTS + 4 * n, v);
-        }
-    }
-
-    #[test]
-    fn fe_state_reward_gallery_update_selection_matches() {
-        check(
-            ee::s04::f_001d0f30__generated,
-            fe_state_reward_gallery_update_selection,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine_rt(c, seed, 0x1d0f30, 6);
-                c.hooks.miss = oc941_sentinel_miss;
-                oc941_force_results(c, seed);
-                let this = DATA + 0x1000;
-                let icon = DATA + 0x5000;
-                let grid = DATA + 0x5400;
-                let vt_self = vtable(c, &mut r, &[0xd0, 0xd8, 0x130]);
-                let vt_icon = vtable(c, &mut r, &[0x48]);
-                let vt_grid = vtable(c, &mut r, &[0x58]);
-                c.bus.write32(this + 8, vt_self);
-                c.bus.write32(this + 0x5c, r.next_u32() & 0xf);
-                c.bus.write32(this + 0x64, r.next_u32() & 0xf);
-                c.bus.write32(this + 0x70, r.f32(10.0));
-                c.bus.write32(this + 0x74, r.f32(10.0));
-                c.bus
-                    .write32(this + 0x8f8, if seed % 4 == 0 { 0 } else { icon });
-                c.bus
-                    .write32(this + 0x8fc, if seed % 3 == 0 { 0 } else { grid });
-                c.bus.write32(icon + 8, vt_icon);
-                fill(c, &mut r, icon + 0x40, 4);
-                c.bus.write32(grid + 8, vt_grid);
-                c.bus.write32(grid + 0x18, r.next_u32() & 0x1f);
-                c.bus.write32(grid + 0x78, r.next_u32());
-                c.bus.write32(grid + 0x7c, r.next_u32());
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    /// The fake callee body: log the call, then return the cell `idx` (only
-    /// when it returns to its caller).
-    pub(crate) fn oc942_call(c: &mut Cpu, target: u32, idx: u32) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake_call(c, target);
-        if c.pc == ra {
-            c.g[V0][0] = sx(c.bus.read32(OC942_RES + 4 * idx));
-        }
-    }
-
     macro_rules! oc942_fakes {
         ($(($fake:ident, $prev:ident, $slot:path, $gen:path, $addr:expr, $idx:expr)),* $(,)?) => {
             $(
@@ -1291,217 +597,8 @@ pub(crate) mod tests {
                     oc942_call(c, $addr, $idx);
                 }
             )*
-            pub(crate) fn oc942_install() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
         };
     }
 
-    oc942_fakes!(
-        (
-            oc942_fk_0019da10,
-            OC942_PREV_0019DA10,
-            ee::s03::OVERRIDE_0019DA10,
-            ee::s03::f_0019da10__generated,
-            0x0019_da10,
-            0
-        ),
-        (
-            oc942_fk_0019e238,
-            OC942_PREV_0019E238,
-            ee::s03::OVERRIDE_0019E238,
-            ee::s03::f_0019e238__generated,
-            0x0019_e238,
-            1
-        ),
-        (
-            oc942_fk_0019e2b0,
-            OC942_PREV_0019E2B0,
-            ee::s03::OVERRIDE_0019E2B0,
-            ee::s03::f_0019e2b0__generated,
-            0x0019_e2b0,
-            2
-        ),
-        (
-            oc942_fk_0019dc20,
-            OC942_PREV_0019DC20,
-            ee::s03::OVERRIDE_0019DC20,
-            ee::s03::f_0019dc20__generated,
-            0x0019_dc20,
-            3
-        ),
-        (
-            oc942_fk_003b3d00,
-            OC942_PREV_003B3D00,
-            ee::s13::OVERRIDE_003B3D00,
-            ee::s13::f_003b3d00__generated,
-            0x003b_3d00,
-            4
-        ),
-        (
-            oc942_fk_00317670,
-            OC942_PREV_00317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670,
-            5
-        ),
-        (
-            oc942_fk_00397cc0,
-            OC942_PREV_00397CC0,
-            ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
-            0x0039_7cc0,
-            6
-        ),
-        (
-            oc942_fk_0039c870,
-            OC942_PREV_0039C870,
-            ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
-            0x0039_c870,
-            7
-        ),
-        (
-            oc942_fk_0039d860,
-            OC942_PREV_0039D860,
-            ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
-            0x0039_d860,
-            8
-        ),
-        (
-            oc942_fk_003a0c50,
-            OC942_PREV_003A0C50,
-            ee::s13::OVERRIDE_003A0C50,
-            ee::s13::f_003a0c50__generated,
-            0x003a_0c50,
-            9
-        ),
-        (
-            oc942_fk_0028b180,
-            OC942_PREV_0028B180,
-            ee::s07::OVERRIDE_0028B180,
-            ee::s07::f_0028b180__generated,
-            0x0028_b180,
-            10
-        ),
-        (
-            oc942_fk_0028f140,
-            OC942_PREV_0028F140,
-            ee::s07::OVERRIDE_0028F140,
-            ee::s07::f_0028f140__generated,
-            0x0028_f140,
-            11
-        ),
-        (
-            oc942_fk_001d25e8,
-            OC942_PREV_001D25E8,
-            ee::s04::OVERRIDE_001D25E8,
-            ee::s04::f_001d25e8__generated,
-            0x001d_25e8,
-            12
-        ),
-        (
-            oc942_fk_001d32e0,
-            OC942_PREV_001D32E0,
-            ee::s04::OVERRIDE_001D32E0,
-            ee::s04::f_001d32e0__generated,
-            0x001d_32e0,
-            13
-        ),
-        (
-            oc942_fk_0014dc80,
-            OC942_PREV_0014DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80,
-            14
-        ),
-        (
-            oc942_fk_0014dd58,
-            OC942_PREV_0014DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58,
-            15
-        ),
-        (
-            oc942_fk_00147488,
-            OC942_PREV_00147488,
-            ee::s01::OVERRIDE_00147488,
-            ee::s01::f_00147488__generated,
-            0x0014_7488,
-            16
-        ),
-        (
-            oc942_fk_001a1cd0,
-            OC942_PREV_001A1CD0,
-            ee::s03::OVERRIDE_001A1CD0,
-            ee::s03::f_001a1cd0__generated,
-            0x001a_1cd0,
-            17
-        ),
-        (
-            oc942_fk_0039e2a0,
-            OC942_PREV_0039E2A0,
-            ee::s13::OVERRIDE_0039E2A0,
-            ee::s13::f_0039e2a0__generated,
-            0x0039_e2a0,
-            18
-        ),
-        (
-            oc942_fk_0039e4c0,
-            OC942_PREV_0039E4C0,
-            ee::s13::OVERRIDE_0039E4C0,
-            ee::s13::f_0039e4c0__generated,
-            0x0039_e4c0,
-            19
-        ),
-        (
-            oc942_fk_00317d70,
-            OC942_PREV_00317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70,
-            20
-        ),
-        (
-            oc942_fk_002533c8,
-            OC942_PREV_002533C8,
-            ee::s06::OVERRIDE_002533C8,
-            ee::s06::f_002533c8__generated,
-            0x0025_33c8,
-            21
-        ),
-    );
-
-    #[test]
-    fn cfe_state_preview_reward_poll_image_load_matches() {
-        check(
-            ee::s04::f_001d2198__generated,
-            cfe_state_preview_reward_poll_image_load,
-            60,
-            &|c, seed| {
-                let _r = oc942_install_base(c, seed, 0x1d_2198);
-                c.g[A0][0] = sx(SELF);
-                c.bus.write32(SELF + RWD_BANK, seed % 3);
-                c.bus.write32(SELF + RWD_HANDLE, 0x55 + seed);
-                oc942_entry(c, seed);
-                oc942_cell(c, 1, if seed % 4 == 0 { 0 } else { 1 });
-                oc942_cell(c, 2, ENTRY);
-                oc942_cell(c, 3, seed);
-                for k in 0..3 {
-                    let slot = k * 4;
-                    if seed % 5 == 0 {
-                        c.bus.write32(SELF + RWD_SLOTS + slot, 0);
-                    } else {
-                        c.bus.write32(SELF + RWD_SLOTS + slot, OBJ_3);
-                        c.bus.write32(SELF + RWD_OBJS + slot, OBJ2_2);
-                    }
-                }
-                c.bus.write32(SELF + RWD_STATE, seed % 3);
-            },
-        );
-    }
+    oc942_fakes!();
 }

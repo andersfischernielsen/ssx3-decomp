@@ -1,11 +1,8 @@
 //! `src/wscript/wscriptman.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::Callee;
-
 pub(crate) use crate::game::sound::bankmonitor::p;
-use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -16,29 +13,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const APP_MODULE_UPDATE_FADE: Callee = Callee {
-        addr: 0x0023_1d18,
-        f: ee::s06::AppModule_UpdateFade,
-    };
-
-    pub const DEBUG_MENU_MODULE_UPDATE_CURSOR_TRAIL: Callee = Callee {
-        addr: 0x0017_f2d0,
-        f: ee::s02::DebugMenuModule_UpdateCursorTrail,
-    };
-}
+pub(crate) mod callee {}
 
 /// `gp`-relative globals used here.
 pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {
-
-    pub const MEM_FREE: u32 = 0x0025_23a8;
-}
+pub(crate) mod table {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
@@ -57,12 +38,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // WScript.
-
-/// `gp`-relative global (`lw(gp + off)` / `sw(gp + off, v)`).
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Replay.
@@ -135,15 +110,8 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-
-    use crate::difftest::RA as TEST_RA;
-
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
 
     use ssx3_ee as ee;
-
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ------------------------------------------------------- destructors (batch)
 
@@ -152,58 +120,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // WScript.
-
-    /// A `gp`-relative global address.
-    pub(crate) fn gp_at(off: i32) -> u32 {
-        GAME_GP.wrapping_add(off as u32)
-    }
-
-    /// Call a generated helper as a setup step (arguments in a0..t1).
-    pub(crate) fn load(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = TEST_RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, TEST_RA, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    /// Zero `words` words at `at`.
-    pub(crate) fn clear_3(c: &mut Cpu, at: u32, words: u32) {
-        for i in 0..words {
-            c.bus.write32(at + 4 * i, 0);
-        }
-    }
-
-    /// The main heap's arena over 256 KiB of test RAM, so constructors and
-    /// destructors that allocate or free take their normal path.
-    pub(crate) fn alloc_ready(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[GP][0] = GAME_GP as u64;
-        load(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::f_0031ff60,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-        c.bus.write32(GAME_GP + 0xdd8, 1); // size-class pools ready
-    }
-
-    /// The dummy world at `world_at`: `+0x84` the game module, its `+0xc` the
-    /// race manager. Returns the module address.
-    pub(crate) fn dummy_world(c: &mut Cpu, world_at: u32) -> u32 {
-        let module = DATA + 0x3000;
-        let race = DATA + 0x3400;
-        clear_3(c, world_at, 0x40);
-        clear_3(c, module, 0x100);
-        clear_3(c, race, 0x100);
-        c.bus.write32(world_at + 0x84, module);
-        c.bus.write32(module + 0xc, race);
-        c.bus.write32(gp_at(-0x848), world_at);
-        module
-    }
 
     // ------------------------------------------------------------- replay
 
@@ -222,39 +138,10 @@ pub(crate) mod tests {
     pub(crate) use crate::game::main::ssxapp::ssx_load_net_modules;
     pub(crate) use crate::game::main::ssxapp::tests::oc429_gp;
 
-    pub(crate) use crate::game::main::ssxapp::tests::oc429_queue_base;
     pub(crate) use crate::game::main::ssxapp::tests::oc429_w;
-
-    pub(crate) use crate::game::main::ssxapp::tests::OC429_CTRL;
-
-    pub(crate) use crate::game::main::ssxapp::tests::OC429_MAGIC;
 
     use ssx3_ee_rt::funcs::register_functions;
     use ssx3_ee_rt::funcs::FnEntry;
-    use std::ptr::addr_of_mut;
-
-    pub(crate) fn oc429_pop(c: &mut Cpu, addr: u32) -> Option<u64> {
-        let q = oc429_queue_base(addr);
-        let head = c.bus.read32(q);
-        if head < c.bus.read32(q + 4) {
-            c.bus.write32(q, head + 1);
-            Some(c.bus.read64(q + 8 + 8 * head))
-        } else {
-            None
-        }
-    }
-
-    /// A gated callee fake: logs the call like `fakes::fake`, then returns the
-    /// next queued value (if any) in v0.
-    pub(crate) fn oc429_fake_call(c: &mut Cpu, addr: u32, ra: u32) {
-        fakes::fake(c, addr, ra);
-        if c.pc != ra {
-            return;
-        }
-        if let Some(v) = oc429_pop(c, addr) {
-            c.g[V0][0] = v;
-        }
-    }
 
     macro_rules! oc429_fakes {
         ($(($name:ident, $addr:expr, $shard:ident, $slot:ident, $gen:ident)),* $(,)?) => {
@@ -268,75 +155,10 @@ pub(crate) mod tests {
                 }
             )*
 
-            /// Hooks the gated fakes into the callees' override slots (once
-            /// per process; with the gate off they run what the slots held).
-            pub(crate) fn oc429_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
-            }
         };
     }
 
-    oc429_fakes! {
-        (oc429_fake_0010f1c0, 0x0010_f1c0, s00, OVERRIDE_0010F1C0, f_0010f1c0__generated),
-        (oc429_fake_00144bc0, 0x0014_4bc0, s01, OVERRIDE_00144BC0, f_00144bc0__generated),
-        (oc429_fake_0014dc80, 0x0014_dc80, s01, OVERRIDE_0014DC80, f_0014dc80__generated),
-        (oc429_fake_0014dd58, 0x0014_dd58, s01, OVERRIDE_0014DD58, f_0014dd58__generated),
-        (oc429_fake_00154278, 0x0015_4278, s01, OVERRIDE_00154278, f_00154278__generated),
-        (oc429_fake_00154588, 0x0015_4588, s01, OVERRIDE_00154588, f_00154588__generated),
-        (oc429_fake_00156a60, 0x0015_6a60, s01, OVERRIDE_00156A60, f_00156a60__generated),
-        (oc429_fake_001589b0, 0x0015_89b0, s01, OVERRIDE_001589B0, f_001589b0__generated),
-        (oc429_fake_00158a50, 0x0015_8a50, s01, OVERRIDE_00158A50, f_00158a50__generated),
-        (oc429_fake_00169340, 0x0016_9340, s02, OVERRIDE_00169340, f_00169340__generated),
-        (oc429_fake_001694a8, 0x0016_94a8, s02, OVERRIDE_001694A8, f_001694a8__generated),
-        (oc429_fake_001694b8, 0x0016_94b8, s02, OVERRIDE_001694B8, f_001694b8__generated),
-        (oc429_fake_00169cf8, 0x0016_9cf8, s02, OVERRIDE_00169CF8, f_00169cf8__generated),
-        (oc429_fake_0016a458, 0x0016_a458, s02, OVERRIDE_0016A458, f_0016a458__generated),
-        (oc429_fake_0016ad38, 0x0016_ad38, s02, OVERRIDE_0016AD38, f_0016ad38__generated),
-        (oc429_fake_0026d628, 0x0026_d628, s07, OVERRIDE_0026D628, f_0026d628__generated),
-        (oc429_fake_0026e950, 0x0026_e950, s07, OVERRIDE_0026E950, f_0026e950__generated),
-        (oc429_fake_00272488, 0x0027_2488, s07, OVERRIDE_00272488, f_00272488__generated),
-        (oc429_fake_002729a8, 0x0027_29a8, s07, OVERRIDE_002729A8, f_002729a8__generated),
-        (oc429_fake_00273938, 0x0027_3938, s07, OVERRIDE_00273938, f_00273938__generated),
-        (oc429_fake_002739b8, 0x0027_39b8, s07, OVERRIDE_002739B8, f_002739b8__generated),
-        (oc429_fake_002743c8, 0x0027_43c8, s07, OVERRIDE_002743C8, f_002743c8__generated),
-        (oc429_fake_00275718, 0x0027_5718, s07, OVERRIDE_00275718, f_00275718__generated),
-        (oc429_fake_002757f0, 0x0027_57f0, s07, OVERRIDE_002757F0, f_002757f0__generated),
-        (oc429_fake_00275b98, 0x0027_5b98, s07, OVERRIDE_00275B98, f_00275b98__generated),
-        (oc429_fake_00275cf8, 0x0027_5cf8, s07, OVERRIDE_00275CF8, f_00275cf8__generated),
-        (oc429_fake_00277450, 0x0027_7450, s07, OVERRIDE_00277450, f_00277450__generated),
-        (oc429_fake_002776e0, 0x0027_76e0, s07, OVERRIDE_002776E0, f_002776e0__generated),
-        (oc429_fake_00277dd8, 0x0027_7dd8, s07, OVERRIDE_00277DD8, f_00277dd8__generated),
-        (oc429_fake_002797a0, 0x0027_97a0, s07, OVERRIDE_002797A0, f_002797a0__generated),
-        (oc429_fake_00282338, 0x0028_2338, s07, OVERRIDE_00282338, f_00282338__generated),
-        (oc429_fake_00282bf0, 0x0028_2bf0, s07, OVERRIDE_00282BF0, f_00282bf0__generated),
-        (oc429_fake_00282c88, 0x0028_2c88, s07, OVERRIDE_00282C88, f_00282c88__generated),
-        (oc429_fake_00282cb0, 0x0028_2cb0, s07, OVERRIDE_00282CB0, f_00282cb0__generated),
-        (oc429_fake_00283bb8, 0x0028_3bb8, s07, OVERRIDE_00283BB8, f_00283bb8__generated),
-        (oc429_fake_00283d28, 0x0028_3d28, s07, OVERRIDE_00283D28, f_00283d28__generated),
-        (oc429_fake_00283d70, 0x0028_3d70, s07, OVERRIDE_00283D70, f_00283d70__generated),
-        (oc429_fake_00309568, 0x0030_9568, s10, OVERRIDE_00309568, f_00309568__generated),
-        (oc429_fake_00317d70, 0x0031_7d70, s10, OVERRIDE_00317D70, f_00317d70__generated),
-        (oc429_fake_00317e30, 0x0031_7e30, s10, OVERRIDE_00317E30, f_00317e30__generated),
-        (oc429_fake_00317e50, 0x0031_7e50, s10, OVERRIDE_00317E50, f_00317e50__generated),
-        (oc429_fake_00317e98, 0x0031_7e98, s10, OVERRIDE_00317E98, f_00317e98__generated),
-        (oc429_fake_00318260, 0x0031_8260, s10, OVERRIDE_00318260, f_00318260__generated),
-        (oc429_fake_003182d8, 0x0031_82d8, s10, OVERRIDE_003182D8, f_003182d8__generated),
-        (oc429_fake_00318448, 0x0031_8448, s10, OVERRIDE_00318448, f_00318448__generated),
-        (oc429_fake_003184e8, 0x0031_84e8, s10, OVERRIDE_003184E8, f_003184e8__generated),
-        (oc429_fake_00319028, 0x0031_9028, s10, OVERRIDE_00319028, f_00319028__generated),
-        (oc429_fake_003190a8, 0x0031_90a8, s10, OVERRIDE_003190A8, f_003190a8__generated),
-        (oc429_fake_003284b8, 0x0032_84b8, s10, OVERRIDE_003284B8, f_003284b8__generated),
-        (oc429_fake_00328c20, 0x0032_8c20, s10, OVERRIDE_00328C20, f_00328c20__generated),
-        (oc429_fake_00328f28, 0x0032_8f28, s10, OVERRIDE_00328F28, f_00328f28__generated),
-        (oc429_fake_003581b8, 0x0035_81b8, s11, OVERRIDE_003581B8, f_003581b8__generated),
-        (oc429_fake_003a6c68, 0x003a_6c68, s13, OVERRIDE_003A6C68, f_003a6c68__generated),
-        (oc429_fake_003a6c98, 0x003a_6c98, s13, OVERRIDE_003A6C98, f_003a6c98__generated),
-        (oc429_fake_003a9800, 0x003a_9800, s13, OVERRIDE_003A9800, f_003a9800__generated),
-        (oc429_fake_003e2580, 0x003e_2580, s14, OVERRIDE_003E2580, f_003e2580__generated),
-        (oc429_fake_003e6448, 0x003e_6448, s14, OVERRIDE_003E6448, f_003e6448__generated),
-        (oc429_fake_004166f4, 0x0041_66f4, s15, OVERRIDE_004166F4, f_004166f4__generated),
-        (oc429_fake_0041aa88, 0x0041_aa88, s15, OVERRIDE_0041AA88, f_0041aa88__generated),
-    }
+    oc429_fakes! {}
 
     /// Set in the child process of the tests that need an empty function
     /// table (every callee then lands in the logging fake).

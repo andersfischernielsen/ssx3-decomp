@@ -40,43 +40,38 @@ pub(crate) mod callee {
     use super::Callee;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const AI_GET_FRAME_COUNTER_2: Callee = Callee {
         addr: 0x0012_98c8,
         f: ee::s00::AI_GetFrameCounter,
     };
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const RESOLVE_RIDER_COLLISION: Callee = Callee {
         addr: 0x0010_7e70,
         f: ee::s00::Rider_ResolveRiderCollision,
     };
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const ANIM_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const FLAGS64_TEST: u32 = 0x0014_46a0;
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
+
     #[cfg(test)]
-
     pub const BE_CHAR_ATTRIB5_FACTOR: u32 = 0x0014_9038;
-
-    pub const START_CARD_SCAN: Callee = Callee {
-        addr: 0x001b_5268,
-        f: ee::s03::cFEStateNetConfig_StartCardScan,
-    };
 
     pub const MPEG2_GET_BITS: Callee = Callee {
         addr: 0x003b_1300,
@@ -149,11 +144,11 @@ pub(crate) mod model {
 
 /// Rider fields used by the steering computation.
 pub(crate) mod rider {
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const VEL: u32 = 0x1e0;
-    #[cfg(test)]
 
+    #[cfg(test)]
     pub const POS: u32 = 0x110;
 
     // Race / AI paths.
@@ -210,24 +205,24 @@ pub(crate) mod table {
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// `fN = v`.
 #[inline(always)]
 pub(crate) fn setf(c: &mut Cpu, n: usize, v: FpuF32) -> FpuF32 {
     c.f[n] = v.0;
     v
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// `lwc1 fN, a`.
 #[inline(always)]
 pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32) -> FpuF32 {
     let v = Addr(a).read_fpu(c);
     setf(c, n, v)
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// Set the FPU condition bit; returns it.
 #[inline(always)]
 pub(crate) fn fcc(c: &mut Cpu, cond: bool) -> bool {
@@ -255,8 +250,8 @@ pub(crate) fn fcc(c: &mut Cpu, cond: bool) -> bool {
 
 // ---------------------------------------------------------------------------
 // Rider_UpdateSlewedParams.
-#[cfg(test)]
 
+#[cfg(test)]
 /// `f1 = value moved towards target by rate` (f0 = target ± rate, f2 =
 /// rate, f3 = value as the original leaves them).
 pub(crate) fn slew(c: &mut Cpu, param: u32) {
@@ -466,8 +461,8 @@ impl Ops for Cpu {
 
 // ---------------------------------------------------------------------------
 // Rider against rider.
-#[cfg(test)]
 
+#[cfg(test)]
 /// `FLAGS64_TEST(layer(anim, 1) + 0xb0, which)` for `anim = [base +
 /// 0x784]` (two calls), the shape the original uses to test the rider's
 /// animation layer.
@@ -485,8 +480,8 @@ pub(crate) fn anim_layer_is(
     c.g[A1][0] = which;
     call_ptr(c, callee::FLAGS64_TEST, ret_is)
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// Knock the other rider (s0) down when its timer (`s5+0x18`) allows, it
 /// is not tumbling, is within range and in front.
 pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
@@ -831,31 +826,6 @@ pub(crate) mod rshadow {}
 // ---------------------------------------------------------------------------
 // Rider_UpdateOrientation (0x00121aa0)
 // ---------------------------------------------------------------------------
-
-/// FPU register `r` as a value.
-#[inline(always)]
-pub(crate) fn fr_3(c: &Cpu, r: usize) -> FpuF32 {
-    FpuF32(c.f[r])
-}
-
-/// Set FPU register `r`.
-#[inline(always)]
-pub(crate) fn set_fr(c: &mut Cpu, r: usize, v: FpuF32) {
-    c.f[r] = v.0;
-}
-
-/// `c.lt.s a, b` (FCC set), returning the condition.
-#[inline(always)]
-pub(crate) fn fcc_lt(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let t = a.lt(b);
-    abi::set_fcc(c, t);
-    t
-}
-
-/// A gp-relative `.lit4` float (`lwc1 f, -off(gp)`).
-pub(crate) fn gp_lit(c: &mut Cpu, off: u32) -> FpuF32 {
-    Addr(r32(c, GP).wrapping_sub(off)).read_fpu(c)
-}
 
 pub(crate) const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
 
@@ -1483,12 +1453,6 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn clear_2(c: &mut Cpu, a: u32, n: u32) {
-        for i in 0..n {
-            c.bus.write32(a + 4 * i, 0);
-        }
-    }
-
     // ------------------------------------------------ Player_GetControlInput
 
     // ------------------------------------------------ Rider_SetSlew3And4Targets
@@ -1567,48 +1531,8 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------- Player_SaveState
 
-    use crate::difftest::fakes::fake;
-    use crate::difftest::fakes::LOG_COUNT;
-
-    /// This module's fake gate and scripted results (by fake-call index & 7).
-    pub(crate) const OC396_CTRL: u32 = DATA + 0xf_f000;
-
-    pub(crate) const OC396_MAGIC: u32 = 0x0c39_6a11;
-
-    pub(crate) const OC396_RET: u32 = OC396_CTRL + 0x10;
-
-    /// Log the call like every fake, then return the scripted result for
-    /// this call index (sign-extended).
-    pub(crate) fn oc396_fake_call(c: &mut Cpu, addr: u32) {
-        let n = c.bus.read32(LOG_COUNT);
-        let ra = c.g[RA][0] as u32;
-        fake(c, addr, ra);
-        if c.pc == ra {
-            let w = c.bus.read32(OC396_RET + 4 * (n & 7));
-            c.g[V0][0] = sx(w);
-            c.f[0] = w; // float results too
-        }
-    }
-
-    macro_rules! oc396_fake {
-        ($name:ident, $prev:ident, $addr:expr, $gen:path) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC396_CTRL) != OC396_MAGIC {
-                    return fall_back(c, &$prev, $gen);
-                }
-                oc396_fake_call(c, $addr);
-            }
-        };
-    }
-    pub(crate) use oc396_fake;
-
     // Fixture layout (all inside DATA..DATA+0xfffff, fake allocations from
     // LS_ALLOC, the control words at DATA+0x200000).
-
-    pub(crate) fn w32_2(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(addr, v);
-    }
 
     // ----------------------------------------------------------------------
     // Rider_AttachToScript

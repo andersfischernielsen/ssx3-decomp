@@ -27,20 +27,8 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `size_t strlen(const char*)` (`a0` in, `v0` out).
-    pub const STRLEN: Callee = Callee {
-        addr: 0x0041_6810,
-        f: ee::s15::strlen,
-    };
-
-    /// `int strcmp(const char*, const char*)` (`a0`, `a1` in, `v0` out).
-    #[cfg(test)]
-    pub const STRCMP: Callee = Callee {
-        addr: 0x0041_65a8,
-        f: ee::s15::strcmp,
-    };
-
     /// Copies a literal run / a padding chunk into the output buffer.
+    #[cfg(test)]
     pub const MEMCPY: Callee = Callee {
         addr: 0x0041_605c,
         f: ee::s15::memcpy,
