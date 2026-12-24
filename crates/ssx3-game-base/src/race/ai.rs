@@ -9,6 +9,11 @@
 //! The vtable words (the handlers' `+0xac..+0xb8`, `+0xbc..+0xcc` and the AI's own at `+0xcc`)
 //! stay guest words: every virtual call loads its target through them.
 
+use ssx3_ee_rt::Cpu;
+
+/// `Ai::riders`.
+const RIDERS: u32 = 0x28;
+
 ssx3_ee_rt::guest_struct! {
     /// The race manager.
     pub struct Ai: 0xd0 {
@@ -82,6 +87,20 @@ impl Ai {
     }
 }
 
+/// `riders[index]` of the AI at `ai`, for an index the game works out at run time: the word at
+/// `+0x28 + 4 * index`, which past the riders is one of the other tables ([`Ai::table_word`]).
+/// Outside the tables too the game reads whatever word is there: the AI is written back first.
+pub fn ai_table_word(c: &mut Cpu, ai: u32, index: u32) -> u32 {
+    let off = RIDERS.wrapping_add(index.wrapping_mul(4));
+    match c.read_object::<Ai, _>(ai, |a| a.table_word(off)) {
+        Some(word) => word,
+        None => {
+            c.release_object(ai);
+            c.lw(ai.wrapping_add(off)) as u32
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -104,6 +123,33 @@ mod tests {
         }
         for off in [0x1c, 0x70, 0x22] {
             assert_eq!(ai.table_word(off), None, "{off:#x}");
+        }
+    }
+
+    /// Rider indices inside the tables and one past each end, of an AI that is only a block and
+    /// of a live one whose block holds other words.
+    #[test]
+    fn ai_table_word_reads_the_word_at_any_index() {
+        let base = 0x0010_0000;
+        let word = |off: u32| 0x0100_0000 + off;
+        for live in [false, true] {
+            for index in [-3i32, -2, -1, 0, 5, 6, 17, 18] {
+                let mut c = ssx3_ee_rt::Cpu::detached();
+                for off in (0..super::Ai::SIZE).step_by(4) {
+                    c.bus.write32(base + off, word(off));
+                }
+                if live {
+                    c.object::<super::Ai>(base);
+                    for off in (0..super::Ai::SIZE).step_by(4) {
+                        c.bus.write32(base + off, !word(off));
+                    }
+                }
+                assert_eq!(
+                    super::ai_table_word(&mut c, base, index as u32),
+                    word((0x28 + 4 * index) as u32),
+                    "index {index}, live {live}"
+                );
+            }
         }
     }
 }

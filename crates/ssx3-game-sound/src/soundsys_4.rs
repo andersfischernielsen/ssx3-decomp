@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,7 +87,6 @@ const RR_ACC_B: u32 = 0x5808;
 const RR_ALT: u32 = 0x580c;
 const RR_TRACK: u32 = 0x5810;
 const RR_POSITION: u32 = 0x5814;
-const RACE_MAN_RIDER: u32 = 0x28;
 const RIDER_TRACK_OBJ: u32 = 0x790;
 const RIDER_EVENT_FLAG: u32 = 0x480;
 const TRACK_OBJ_EVENT_ARG: u32 = 0x128;
@@ -217,7 +217,7 @@ pub fn pa_say(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     }
     let language = call4(c, GET_LANGUAGE_MASK, [sx(this), 0, 0, 0])?;
     let race = call4(c, GET_RACE_MAN, [sx(this), 0, 0, 0])?;
-    let rider = c.lw((race as u32).wrapping_add(RACE_MAN_RIDER));
+    let rider = sx(c.read_object::<Ai, _>(race as u32, |a| a.riders[0]));
     let voice = call4(c, GET_RIDER_VOICE_MASK, [sx(this), rider, 0, 0])?;
     let id = gcall_v(c, SPCH_MAKE_ID, [1, 0, event])?;
     let post = rd32(c, gp(c, GP_SPEECH_POST));
@@ -489,7 +489,7 @@ pub fn ssx_audio_system_record_race_result(c: &mut Cpu, this: u64) -> R<()> {
     }
     let source = c.lw(GLOBAL_RACE_SOURCE);
     let race = call4(c, GET_RACE_MAN, [0, 0, 0, 0])?;
-    let rider = c.lw((race as u32).wrapping_add(RACE_MAN_RIDER));
+    let rider = sx(c.read_object::<Ai, _>(race as u32, |a| a.riders[0]));
     let event = call4(c, IS_TRACK_GROUP0_EVENT, [this, 0, 0, 0])?;
     let (a2, a3) = if event == 0 {
         let track_obj = c.lw((rider as u32).wrapping_add(RIDER_TRACK_OBJ));
@@ -970,6 +970,8 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
+
+    const RACE_MAN_RIDER: u32 = 0x28;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_4`).
     const GATE: u32 = DATA + 0x2310;

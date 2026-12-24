@@ -19,6 +19,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,8 +44,6 @@ const SPEECH_STOP_INSTANCE: u32 = 0x002b_11b0;
 const SYS_SPEECH: u32 = 0x5560;
 const SYS_LINE_8492_PLAYED: u32 = 0x5780;
 const SYS_CHOICE_LINE_FIRST_TIME: u32 = 0x5794;
-/// `cSpeechSys`'s `SSXAudioSystem_GetRaceMan` rider pointer word.
-const RACE_MAN_RIDER: u32 = 0x28;
 /// The speech post-hook function pointer (`gp + 0x173c`, `SPCH_QueueEvent`).
 const GP_SPEECH_POST: u32 = 0x173c;
 
@@ -114,7 +113,7 @@ fn dj_say_voice_line(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     }
     let language = gcall(c, GET_LANGUAGE_MASK, [this])?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(RACE_MAN_RIDER));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     let voice = gcall(c, GET_RIDER_VOICE_MASK, [this, rider])?;
     let be = gcall(c, GET_BE_LIBRARY, [])?;
     let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
@@ -505,6 +504,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The first rider word of the race manager `SSXAudioSystem_GetRaceMan` answers.
+    const RACE_MAN_RIDER: u32 = 0x28;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_3`).
     const GATE: u32 = DATA + 0x2300;

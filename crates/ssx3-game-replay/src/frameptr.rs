@@ -27,7 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -108,8 +108,6 @@ const OBJ_ID: u32 = 0x78;
 const OBJ_TYPE: u32 = 0x8;
 /// A node reference (`+0x18`: the object it points at).
 const NODE_OBJECT: u32 = 0x18;
-/// A rider (`+0xa8`: its camera).
-const RIDER_CAMERA: u32 = 0xa8;
 
 /// `Replay_Init`: the streams' size (`0x14000`), the number of streams, and the state they start in.
 const STREAM_SIZE: u32 = 0x1_4000;
@@ -138,7 +136,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// `SSXApp->Game->riders`.
+/// The view manager (`SSXApp->Game->view_man`).
 fn riders(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -313,7 +311,7 @@ pub fn replay_apply_camera(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
         let index = rd32(c, this + R_CAMERA);
         let camera = rd32(c, REPLAY_CAMERAS.wrapping_add(index << 2));
-        let owner = rd32(c, rider + RIDER_CAMERA);
+        let owner = c.read_object::<GameCamera, _>(rider, |g| g.chase_controller);
         gcall(c, CAMERA_BEGIN_SCRIPT, [owner, camera])?;
     }
     Ok(())
@@ -340,7 +338,7 @@ pub fn replay_restore_game_cameras(c: &mut Cpu, this: u32) -> R<()> {
     if count > 0 {
         for i in 0..count as u32 {
             let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
-            let camera = rd32(c, rider + RIDER_CAMERA);
+            let camera = c.read_object::<GameCamera, _>(rider, |g| g.chase_controller);
             gcall(c, RIDER_SET_INPUT_ENABLED, [rider, 2])?;
             gcall(c, CAMERA_SET_OWNER, [camera])?;
         }
@@ -1050,7 +1048,7 @@ pub fn replay_process_command(c: &mut Cpu, this: u32) -> R<()> {
     if redraw {
         let views = riders(c);
         let first = rd32(c, views.wrapping_add(RIDERS_ARRAY));
-        let controller = rd32(c, first.wrapping_add(RIDER_CAMERA));
+        let controller = c.read_object::<GameCamera, _>(first, |g| g.chase_controller);
         gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
         gvcall(c, controller, CHASE_VTABLE, VT_SNAP_CURRENT, &[])?;
         gcall(c, GAME_VIEWS_UPDATE, [views])?;
@@ -1489,6 +1487,9 @@ mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
+    /// A rider (`+0xa8`: its camera).
+    const RIDER_CAMERA: u32 = 0xa8;
+
     const SEEDS: u32 = 200;
     /// Gate, call counter, the handle resolver's answer, the id the faked stream read writes,
     /// and where the wrappers store `v0`.
@@ -1869,23 +1870,31 @@ mod tests {
     }
 
     /// No, one, several and a negative number of riders; every camera index of the table.
+    /// The cameras are live and their blocks name other controllers (the generated body gets them
+    /// written back).
     #[test]
     fn replay_apply_camera_boundary() {
-        run(
-            ssx3_ee::s07::f_0026edd8__generated,
-            a_apply_camera,
-            0x0026_edd8,
-            SEEDS,
-            &|c, r, _| {
-                elf_image(c);
-                arm(c);
-                let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
-                world(c, r, n);
-                let i = r.next_u32() % 9;
-                put32(c, SELF + R_CAMERA, i);
-                args(c, &[SELF]);
-            },
-        );
+        fn old(c: &mut Cpu) {
+            for i in 0..4 {
+                c.release_object(RIDERS + 0x100 * i);
+            }
+            ssx3_ee::s07::f_0026edd8__generated(c)
+        }
+        run(old, a_apply_camera, 0x0026_edd8, SEEDS, &|c, r, _| {
+            elf_image(c);
+            arm(c);
+            let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
+            world(c, r, n);
+            for i in 0..4 {
+                c.object::<GameCamera>(RIDERS + 0x100 * i);
+            }
+            for i in 0..4 {
+                put32(c, RIDERS + 0x100 * i + RIDER_CAMERA, r.next_u32());
+            }
+            let i = r.next_u32() % 9;
+            put32(c, SELF + R_CAMERA, i);
+            args(c, &[SELF]);
+        });
     }
 
     #[test]

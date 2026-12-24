@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,9 +67,6 @@ const RIDER_UBER_LEVEL: u32 = 0x2f4;
 const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 
-/// The game module: the replay pointer (`+0x28`) and the current game-flow state (`+0x214`).
-const MODULE_REPLAY: u32 = 0x28;
-const MODULE_STATE: u32 = 0x214;
 /// `cPauseState_Flags`, addressed relative to `gp`.
 const GP_RACE_FLAGS: u32 = 0x6a0;
 
@@ -408,14 +406,14 @@ pub fn ssx_audio_system_play_meter_full_sound(c: &mut Cpu, this: u32, obj: u32) 
         play = 0;
     } else {
         let module = call_ret(c, GET_GAME_MODULE, &[])? as u32;
-        let replay = rd32(c, module.wrapping_add(MODULE_REPLAY));
+        let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
         let busy = call_ret(c, REPLAY_BUSY, &[sx(replay)])?;
         if busy != 0 {
             play = 0;
         }
     }
     let module = call_ret(c, GET_GAME_MODULE, &[])? as u32;
-    let state = rd32(c, module.wrapping_add(MODULE_STATE));
+    let state = c.read_object::<GameModule, _>(module, |g| g.current_state_id);
     if state != 4 {
         play = 0;
     }
@@ -572,6 +570,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    // `GameModule`: the replay pointer and the current game-flow state.
+    const MODULE_REPLAY: u32 = 0x28;
+    const MODULE_STATE: u32 = 0x214;
 
     const GATE: u32 = DATA + 0x2490;
     const MAGIC: u32 = 0x5e20_003a;

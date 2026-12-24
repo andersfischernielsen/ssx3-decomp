@@ -17,6 +17,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::call_indirect;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -232,7 +233,10 @@ pub fn ov_screen_replay_menu_update(c: &mut Cpu) {
         if !flag_set {
             c.cycles += 3;
             c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x84)).lw(c);
-            c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x28)).lw(c);
+            // Read typed, not released: this runs every frame of a replay, and each later reader
+            // of the module would load the whole block again.
+            let replay = c.read_object::<GameModule, _>(c.g[V1][0] as u32, |g| g.replay);
+            c.g[A0][0] = sx(replay);
             call_ptr(c, 0x0026_fa78, 0x0020_e690)?;
         }
         c.cycles += 8;
@@ -1028,6 +1032,46 @@ pub(crate) mod tests {
                 c.bus.write32(DATA + 0x2100 + 0x28, DATA + 0x2200);
             },
         );
+    }
+
+    /// The module's replay has changed since its block was written: the new one is asked.
+    #[test]
+    fn replay_menu_asks_the_typed_modules_replay() {
+        const GAME: u32 = DATA + 0x2100;
+        /// The replay the block still names, and the live one.
+        const OLD_REPLAY: u32 = DATA + 0x2200;
+        const REPLAY: u32 = DATA + 0x2300;
+        /// The fake callee's gate word and the replay it was given.
+        const GATE: u32 = DATA + 0x7f_2300;
+        const MAGIC: u32 = 0x0020_e530;
+        const ASKED: u32 = GATE + 4;
+        fn fake_camera_select(c: &mut Cpu) {
+            if c.bus.read32(GATE) != MAGIC {
+                return fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_camera_select),
+                    ee::s07::f_0026fa78__generated,
+                );
+            }
+            c.sw(ASKED, c.g[A0][0]);
+            c.pc = c.g[RA][0] as u32;
+        }
+        fakes::hook(
+            addr_of_mut!(ee::s07::OVERRIDE_0026FA78),
+            fake_camera_select,
+            fakes::prev_cell(fake_camera_select),
+        );
+        let mut c = crate::difftest::fresh();
+        fakes::machine_rt(&mut c, 0, 0x0020_e530, 0);
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(DATA + 0x1000 + 0x40, DATA + 0x1400);
+        c.bus.write32(GAME_GP.wrapping_sub(0x848), DATA + 0x2000);
+        c.bus.write32(DATA + 0x2000 + 0x84, GAME);
+        c.bus.write32(GAME + 0x28, OLD_REPLAY);
+        c.object::<GameModule>(GAME).replay = REPLAY;
+        c.g[A0][0] = sx(DATA + 0x1000);
+        ov_screen_replay_menu_update(&mut c);
+        assert_eq!(c.bus.read32(ASKED), REPLAY);
     }
 
     use crate::difftest::check_lohi;

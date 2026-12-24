@@ -256,6 +256,8 @@ pub(crate) fn ccr_dispatch(c: &mut Cpu) -> Result<CcrExit, crate::call::Unwound>
         0x003a_bd04 => {
             c.cycles += 8;
             call_ptr(c, 0x0028_b1c8, 0x003a_bd0c)?;
+            // The game module is typed state: this reads it from its block.
+            c.release_object(c.g[V0][0] as u32);
             c.g[A0][0] = c.lw(r32(c, V0).wrapping_add(0x4c));
             c.g[A2][0] = c.g[S0][0];
             c.g[A1][0] = c.g[S3][0];
@@ -343,6 +345,7 @@ pub(crate) fn ccr_dispatch(c: &mut Cpu) -> Result<CcrExit, crate::call::Unwound>
             c.g[A1][0] = c.g[S0][0] & 0xff;
             c.g[S3][0] = 0;
             c.g[V0][0] = c.lw(r32(c, V1).wrapping_add(0x84));
+            c.release_object(c.g[V0][0] as u32);
             c.g[A0][0] = c.lw(r32(c, V0).wrapping_add(0xc));
             call_ptr(c, 0x0012_a490, 0x003a_be00)?;
             Ok(ccr_done(c))

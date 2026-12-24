@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,10 +58,8 @@ const NODE_VTABLE: u32 = 0x0c;
 const VT_IS_MOVE_NODE: u32 = 0x80;
 
 /// `cRider`'s `cBeing` subobject (`+0x6c0`) and its `getPosition` slot (`+0x28` delta, `+0x2c`
-/// method); a position vector's `z` word is at `+8`. The AI rider array's `Riders` field is at
-/// `+0x28`.
+/// method); a position vector's `z` word is at `+8`.
 const RIDER_SUBOBJECT: u32 = 0x6c0;
-const RIDER_LIST_OFFSET: u32 = 0x28;
 const VT_GET_POSITION_DELTA: u32 = 0x28;
 const VT_GET_POSITION_FN: u32 = 0x2c;
 const POSITION_Z: u32 = 0x08;
@@ -404,7 +403,7 @@ pub fn wscript_fn_replay_highlight(c: &mut Cpu, out_full: u64, count: u64, param
         let manager = c.lw(gp.wrapping_add(GP_MANAGER));
         let game = c.lw((app as u32).wrapping_add(0x84));
         let being = c.lw(manager as u32);
-        let replay = c.lw((game as u32).wrapping_add(0x28));
+        let replay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
         call_full(
             c,
             REPLAY_EVENT_WSCRIPT,
@@ -458,10 +457,8 @@ pub fn wscript_get_rider_height_above_object(
         } else {
             let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
             let game = c.lw((app as u32).wrapping_add(0x84));
-            let ai = c.lw((game as u32).wrapping_add(0x0c));
-            let scaled = sx((being as u32).wrapping_shl(2));
-            let slot = sx((ai as u32).wrapping_add(scaled as u32));
-            let rider = c.lw((slot as u32).wrapping_add(RIDER_LIST_OFFSET));
+            let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
+            let rider = sx(ai_table_word(c, ai, being as u32));
             let plus = sx((rider as u32).wrapping_add(RIDER_SUBOBJECT));
             let mut v1 = plus;
             if rider == 0 {

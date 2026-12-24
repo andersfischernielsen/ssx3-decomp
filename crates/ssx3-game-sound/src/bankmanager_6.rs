@@ -20,6 +20,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -572,10 +573,10 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     c.f[12] = f12;
     gcall(c, STOP_TONE, [s3])?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let a1 = rd(c, race.wrapping_add(0x28));
+    let a1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, WIPEOUT_SLIDE_END, [s3, a1])?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let a1 = rd(c, race.wrapping_add(0x28));
+    let a1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, WIPEOUT_TUMBLE_END, [s3, a1])?;
     gcall(c, END_UBER_SPIN, [s3, 0])?;
     if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {

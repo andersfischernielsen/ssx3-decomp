@@ -23,7 +23,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{ai_table_word, Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,12 +87,8 @@ const GAME_WORLD: u32 = 0xc;
 #[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
 const VIEWS_FIRST: u32 = 0x4;
-const VIEW_CONTROLLER: u32 = 0xa8;
 const CONTROLLER_VTABLE: u32 = 0x14;
 const CONTROLLER_REDRAW_SLOT: u32 = 0x20;
-/// The world: the rider count, and the table of rider objects at `+0x28` indexed by player.
-const WORLD_RIDER_COUNT: u32 = 0x7c;
-const WORLD_OBJECTS: u32 = 0x28;
 /// A rider object's replay part, and the offset the highlight calls take it at.
 const OBJECT_REPLAY_PART: u32 = 0x790;
 const REPLAY_PART_DATA: u32 = 0xfc;
@@ -486,7 +482,7 @@ pub fn replay_step_frame(c: &mut Cpu, replay: u32, reset: u32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let first = rd32(c, views.wrapping_add(VIEWS_FIRST));
-    let controller = rd32(c, first.wrapping_add(VIEW_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(first, |g| g.chase_controller);
     gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
     vcall(
         c,
@@ -513,10 +509,7 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
         return Ok(());
     }
     let world = world_ptr(c);
-    let object = rd32(
-        c,
-        world.wrapping_add(player << 2).wrapping_add(WORLD_OBJECTS),
-    );
+    let object = ai_table_word(c, world, player);
     match kind {
         0 => {
             let part = rd32(c, object.wrapping_add(OBJECT_REPLAY_PART));
@@ -549,7 +542,7 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
 pub fn replay_load_saved(c: &mut Cpu, replay: u32, save: u32) -> R<u32> {
     let world = world_ptr(c);
     let mode = rd32(c, save.wrapping_add(S_MODE));
-    if mode != rd32(c, world.wrapping_add(WORLD_RIDER_COUNT)) {
+    if mode != c.read_object::<Ai, _>(world, |a| a.players_allocated) as u32 {
         return Ok(0);
     }
     framed(c, 0x10, |c, cursor| {
@@ -832,6 +825,11 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    const VIEW_CONTROLLER: u32 = 0xa8;
+    const WORLD_OBJECTS: u32 = 0x28;
+
+    const WORLD_RIDER_COUNT: u32 = 0x7c;
 
     const SEEDS: u32 = 100;
     /// Gate, call counter, where the wrappers store `v0`, and the answers of the two callees the

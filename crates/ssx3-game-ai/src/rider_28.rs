@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -113,22 +114,12 @@ const WORLD_MODE_MAN: u32 = 0xc0;
 const GP_GAME_COMM: u32 = 0x204;
 const COMM_LOCAL_FINISHED: u32 = 0xa0;
 const COMM_REMOTE_FINISHED: u32 = 0xa4;
-/// The stage: a counter block (`+0xc`, whose word `+0xc` is the race clock), the Nash grid
-/// (`+0x20`), the replay (`+0x28`), the section manager (`+0x78`) and the entry list (`+0x84`);
-/// entry `i + 1` is at `+4 + 4 * i`.
-const STAGE_CLOCK_BLOCK: u32 = 0xc;
-const CLOCK_TICKS: u32 = 0xc;
-const STAGE_NASH: u32 = 0x20;
-const STAGE_REPLAY: u32 = 0x28;
-const STAGE_SECTION_MAN: u32 = 0x78;
-const STAGE_LIST: u32 = 0x84;
+/// The stage is the `GameModule`; entry `i + 1` of its entry list (`view_man`) is at
+/// `+4 + 4 * i`.
 const LIST_FIRST: u32 = 4;
 /// The section manager's location id.
 const SECTION_LOCATION: u32 = 0x1bc;
-/// An entry's chase camera controller (`+0xa0`) and its physics base (`+0xa8`); the controller's
-/// vtable pointer is at `+0x14`.
-const ENTRY_CONTROLLER: u32 = 0xa0;
-const ENTRY_BASE: u32 = 0xa8;
+/// An entry is a `GameCamera`: the vtable pointer of its controller is at `+0x14`.
 const OBJ_VTABLE: u32 = 0x14;
 /// `Rider` fields.
 const R_POS: u32 = 0x110;
@@ -357,9 +348,9 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
     let time = FpuF32(rd32(c, r.wrapping_add(R_FINISH_TIME)));
-    let block = rd32(c, stage.wrapping_add(STAGE_CLOCK_BLOCK));
+    let block = c.read_object::<GameModule, _>(stage, |g| g.ai);
     let penalty = rd32(c, r.wrapping_add(R_PENALTY_TICKS));
-    let clock = rd32(c, block.wrapping_add(CLOCK_TICKS));
+    let clock = c.read_object::<Ai, _>(block, |a| a.event_timer_tick) as u32;
     wr32(
         c,
         r.wrapping_add(R_FINISH_TICK),
@@ -389,9 +380,9 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     if view < 2 {
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let list = rd32(c, stage.wrapping_add(STAGE_LIST));
+        let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let entry = rd32(c, list.wrapping_add(view << 2).wrapping_add(LIST_FIRST));
-        let base = rd32(c, entry.wrapping_add(ENTRY_BASE));
+        let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
         gcall(c, CHASE_CAMERA_END_RACE, [base])?;
     }
 
@@ -518,7 +509,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let key = rd32(c, r.wrapping_add(R_REPLAY_KEY));
-        let replay = rd32(c, stage.wrapping_add(STAGE_REPLAY));
+        let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
         gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
 
         // Position and direction.
@@ -551,10 +542,10 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let vt = rd32(c, index_obj.wrapping_add(INDEX_OBJ_VTABLE));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let delta = c.lh(vt.wrapping_add(INDEX_SLOT * 8)) as u32;
-        let list = rd32(c, stage.wrapping_add(STAGE_LIST));
+        let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let getter = rd32(c, vt.wrapping_add(INDEX_SLOT * 8 + 4));
         let entry = rd32(c, list.wrapping_add(LIST_FIRST));
-        let controller = rd32(c, entry.wrapping_add(ENTRY_CONTROLLER));
+        let controller = c.read_object::<GameCamera, _>(entry, |g| g.controller);
         let cvt = rd32(c, controller.wrapping_add(OBJ_VTABLE));
         let cdelta = c.lh(cvt.wrapping_add(CONTROLLER_SLOT * 8)) as u32;
         let index = gcall(c, getter, [index_obj.wrapping_add(delta)])?;
@@ -635,7 +626,7 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
             3 => {
                 let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
                 let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-                let section = rd32(c, stage.wrapping_add(STAGE_SECTION_MAN));
+                let section = c.read_object::<GameModule, _>(stage, |g| g.section_man);
                 let location = rd32(c, section.wrapping_add(SECTION_LOCATION)) as i32;
                 pos = if location < 14 {
                     start_point(c, 2, 1)?
@@ -669,7 +660,7 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
 
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let nash = rd32(c, stage.wrapping_add(STAGE_NASH));
+        let nash = c.read_object::<GameModule, _>(stage, |g| g.nash);
         gcall(c, NASH_TERRAIN_INTERSECT, [nash, ray_at, hit_at, 0])?;
         if FpuF32::ZERO.le(FpuF32(c.f[0])) {
             pos = rdq(c, hit_at);
@@ -716,6 +707,17 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+
+    const ENTRY_CONTROLLER: u32 = 0xa0;
+    const ENTRY_BASE: u32 = 0xa8;
+
+    const CLOCK_TICKS: u32 = 0xc;
+
+    const STAGE_CLOCK_BLOCK: u32 = 0xc;
+    const STAGE_NASH: u32 = 0x20;
+    const STAGE_REPLAY: u32 = 0x28;
+    const STAGE_SECTION_MAN: u32 = 0x78;
+    const STAGE_LIST: u32 = 0x84;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6520;
@@ -1120,6 +1122,20 @@ mod tests {
             map,
             &[],
         );
+    }
+
+    /// The race clock has moved on from its word in the AI's block: the finish tick is today's.
+    #[test]
+    fn finish_tick_comes_from_the_typed_ai() {
+        let mut c = crate::difftest::fresh();
+        base(&mut c, 0, 0, 0x0012_5108);
+        c.bus.write32(RIDER + R_VIEW_INDEX, 2);
+        c.bus.write32(RIDER + R_PENALTY_TICKS, 5);
+        c.bus.write32(CLOCK + CLOCK_TICKS, 100);
+        c.object::<Ai>(CLOCK).event_timer_tick = 130;
+        c.g[A0][0] = sx(RIDER);
+        a_rider_on_finish_race(&mut c);
+        assert_eq!(c.bus.read32(RIDER + R_FINISH_TICK), 135);
     }
 
     // --- Rider_DispatchQueryTable. -------------------------------------------------------------

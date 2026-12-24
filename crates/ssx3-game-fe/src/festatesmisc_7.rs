@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -1912,12 +1913,9 @@ pub fn net_help_popup_update(c: &mut Cpu, this: u64) -> R<u64> {
     for index in 0..2u64 {
         let app = gp_word(c, GP_APP);
         let player = rd(c, add32(app, index << 2), 0xb0);
-        let first = rd(c, player, 0);
-        let attached = if first != 0 {
-            rd(c, first, 0) != 0
-        } else {
-            false
-        };
+        // The player's pad (`cInput::Pad`) has buttons.
+        let pad = rd(c, player, 0) as u32;
+        let attached = pad != 0 && ssx3_game_input::pad::read(c, pad, |p| p.count != 0);
         if attached {
             call(c, FLOAT_QUERY, &[player, 0x99])?;
             if !FpuF32(c.f[0]).eq_s(FpuF32(0)) {
@@ -2291,7 +2289,7 @@ pub fn ov_pda_template_open(c: &mut Cpu) -> R<u64> {
     }
     let app = gp_word(c, GP_APP);
     let player = rd(c, app, 0x84);
-    let engine = rd(c, player, 0x48);
+    let engine = sx(c.read_object::<GameModule, _>(player as u32, |g| g.ui_engine));
     let object = call(
         c,
         MEM_ALLOC_NAMED,
@@ -4828,6 +4826,28 @@ mod tests {
         net_help_popup_update_a,
         96
     );
+    /// One of the two typed pads has buttons, while the blocks say it is the other one: only
+    /// that player's key is asked for, and the popup stays open.
+    #[test]
+    fn net_help_popup_asks_the_typed_pads() {
+        const PLAYERS: [u32; 2] = [PLAYER0, PLAYER1];
+        const PADS: [u32; 2] = [WIDGETS, WIDGETS + 0x400];
+        for connected in 0..2 {
+            let mut c = difftest::fresh();
+            setup(&mut c, 0, 0x001d_9e68);
+            for i in 0..2 {
+                let (block, typed) = if i == connected { (0, 24) } else { (24, 0) };
+                c.bus.write32(PLAYERS[i], PADS[i]);
+                c.bus.write32(PADS[i], block);
+                ssx3_game_input::pad::pad(&mut c, PADS[i]).count = typed;
+            }
+            net_help_popup_update_a(&mut c);
+            assert_eq!(fakes::logged_targets(&mut c), [FLOAT_QUERY]);
+            let player = c.bus.read32(fakes::LOG_START + 0x10 + 16 * A0 as u32);
+            assert_eq!(player, PLAYERS[connected]);
+        }
+    }
+
     boundary_test!(
         net_help_popup_handle_input_boundary,
         0x001d_9f30,

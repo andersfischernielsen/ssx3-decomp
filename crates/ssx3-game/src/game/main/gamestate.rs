@@ -206,6 +206,8 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
         frame.save(c, S3, 0x40);
         frame.save_ra(c, 0x20);
         c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x84)).lw(c);
+        // The game module is typed state: this reads it from its block.
+        c.release_object(c.g[A0][0] as u32);
         c.g[S2][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x78)).lw(c);
         c.g[V0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x1c8)).lw(c);
         let not_waiting = c.g[V0][0] == 0;
@@ -221,6 +223,8 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
                     c.g[A1][0] = Addr((c.g[S4][0] as u32).wrapping_add(0x10)).lw(c);
                     c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x4)).lw(c);
                     c.g[S1][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x10)).lw(c);
+                    // The camera is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0xb0)).lw(c);
                     let is_state1 = c.g[A1][0] == c.g[S3][0];
                     c.g[S0][0] = (c.g[V0][0] < 0x1u64) as u64;
@@ -252,7 +256,10 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
                     c.cycles += 19;
                     c.g[A1][0] = Addr(gp.wrapping_sub(0x848)).lw(c);
                     c.g[V0][0] = Addr((c.g[A1][0] as u32).wrapping_add(0x84)).lw(c);
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0xc)).lw(c);
+                    // The AI is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A2][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x40)).lw(c);
                     c.g[A1][0] = Addr((c.g[A2][0] as u32).wrapping_add(0x18)).lw(c);
                     call_ptr(c, 0x0012_3f38, 0x0023_69f4)?; // cRider_GetNISEndPosition

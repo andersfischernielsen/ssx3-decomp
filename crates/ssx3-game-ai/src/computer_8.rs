@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -168,10 +169,8 @@ const SLOT_BUSY: u32 = 8;
 const REC_SIZE: u32 = 0x24;
 const REC_DIST: u32 = 0x8;
 const REC_HEADING: u32 = 0xc;
-/// The AI manager: the rider list holder; its array; the riders inside the array.
+/// The AI manager: the rider list holder (the `GameModule`; its `ai` is the array).
 const AIM_HOLDER: u32 = 0x84;
-const HOLDER_ARRAY: u32 = 0xc;
-const ARRAY_RIDERS: u32 = 0x28;
 /// The pad: the control flags (the steering field is six bits at bit 20) and the second word
 /// (the low six bits are the speed request).
 const PAD_FLAGS: u32 = 0;
@@ -412,7 +411,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         let target = rd32(c, at(this, AI_TARGET));
         let model = rd32(c, at(this, AI_RIDER));
         let holder = rd32(c, at(ai, AIM_HOLDER));
-        let array = rd32(c, at(holder, HOLDER_ARRAY));
+        let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
         let record = at(model, target.wrapping_mul(REC_SIZE));
         let diff = rdf(c, at(record, REC_HEADING)) - rdf(c, at(model, R_HEADING));
 
@@ -424,10 +423,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         }
         let velocity = rdq(c, at(model, R_VELOCITY));
         let own_speed = fp(VuF32::sqrt(vdot(velocity, velocity)));
-        let rival = rd32(
-            c,
-            at(array, target.wrapping_mul(4).wrapping_add(ARRAY_RIDERS)),
-        );
+        let rival = ai_table_word(c, array, target);
         let iface = at(rival, R_IFACE);
         let wrapped = diff - whole * lit(c, LIT_2PI);
         let behind_limit = lit(c, LIT_BEHIND);
@@ -508,10 +504,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             return Ok(());
         }
         let target = rd32(c, at(this, AI_TARGET));
-        let other = rd32(
-            c,
-            at(array, target.wrapping_mul(4).wrapping_add(ARRAY_RIDERS)),
-        );
+        let other = ai_table_word(c, array, target);
         if gvcall(c, at(other, R_IFACE), 0, SLOT_BUSY, &[])? != 0 {
             return Ok(());
         }
@@ -712,6 +705,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+    use ssx3_game_base::race::Ai;
+
+    const HOLDER_ARRAY: u32 = 0xc;
+    const ARRAY_RIDERS: u32 = 0x28;
 
     /// The gate word of this unit's fakes (the real bodies run when it is off) and the call
     /// counters of the fakes.
@@ -1234,10 +1231,15 @@ mod tests {
     /// rider with the out word nonzero (nothing), with the rival busy (nothing) and not busy
     /// (entry 2). The fake pad touches flip pad bits, so the order of the packing matters. Not
     /// reached: the target slot -1 on entry (the old body would index the array before it).
+    /// The rider array is live, and its block names other rivals.
     #[test]
     fn computer_actor_rider_cruise_chase_rival_boundary() {
+        fn old(c: &mut Cpu) {
+            c.release_object(ARRAY);
+            ssx3_ee::s00::f_00100b90__generated(c)
+        }
         run(
-            ssx3_ee::s00::f_00100b90__generated,
+            old,
             a_computer_actor_rider_cruise_chase_rival,
             0x0010_0b90,
             2500,
@@ -1281,6 +1283,11 @@ mod tests {
                     put32(c, VT + 8 * slot + 4, f);
                 }
                 fill(c, r, THINK_TABLE, 6);
+                c.object::<Ai>(ARRAY);
+                for i in 0..4 {
+                    let other = RIVALS + RIVAL_SIZE * ((i + 1) % 4);
+                    put32(c, ARRAY + ARRAY_RIDERS + 4 * i, other);
+                }
                 args(c, &[THIS, PAD]);
             },
         );

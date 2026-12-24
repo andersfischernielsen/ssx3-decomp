@@ -395,7 +395,11 @@ pub fn ov_screen_session_create_player_indicator(c: &mut Cpu) {
             c.sdr(2, c.g[SP][0] as u32);
             c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[A1][0]);
             c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+            // The game module is typed state: this reads it from its block.
+            c.release_object(c.g[V0][0] as u32);
             c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
+            // The AI is typed state: this reads it from its block.
+            c.release_object(c.g[V1][0] as u32);
             c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
             c.g[A1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x6c0));
             c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x6c0));

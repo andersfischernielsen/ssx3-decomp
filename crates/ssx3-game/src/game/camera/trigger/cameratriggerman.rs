@@ -137,6 +137,8 @@ pub fn camera_trigger_man_remove_all_triggers(c: &mut Cpu) {
                     c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
                     c.g[A1][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x30));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x34));
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[A2][0] as u32);
                     c.g[S0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x20));
                     let t = c.g[V1][0] as u32;
                     c.g[A1][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A1][0] as u32));
@@ -920,6 +922,8 @@ pub fn camera_trigger_man_remove_trigger_regions(c: &mut Cpu) {
                     c.g[S1][0] = c.lw(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x84));
                     c.g[A2][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[S0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x20));
                     c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x14));
                     c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x24));
@@ -1241,6 +1245,8 @@ fn camera_trigger_man_remove_trigger_regions_resume(c: &mut Cpu) {
                     c.g[S1][0] = c.lw(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x84));
                     c.g[A2][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[S0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x20));
                     c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x14));
                     c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x24));

@@ -1686,6 +1686,8 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu) {
                 let app = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
                 c.g[V0][0] = app;
                 c.g[V1][0] = Addr(app as u32).off(0x84).lw(c);
+                // The game module is typed state: this reads it from its block.
+                c.release_object(c.g[V1][0] as u32);
                 c.g[S0][0] = Addr(c.g[V1][0] as u32).off(0x48).lw(c);
                 let no_ui = c.g[S0][0] == 0u64;
                 c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
@@ -1802,7 +1804,10 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu) {
                                         }
                                         c.cycles += 7;
                                         c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x84).lw(c);
+                                        c.release_object(c.g[V1][0] as u32);
                                         c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0xc).lw(c);
+                                        // The AI is typed state: this reads it from its block.
+                                        c.release_object(c.g[A0][0] as u32);
                                         c.g[V0][0] = Addr(c.g[A0][0] as u32).lw(c);
                                         c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4));
                                         c.g[V0][0] = (c.g[V0][0] < 0x2u64) as u64;
@@ -1893,6 +1898,7 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu) {
                         c.g[A0][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
                         c.g[A1][0] = 0x2;
                         c.g[V0][0] = Addr(c.g[A0][0] as u32).off(0x84).lw(c);
+                        c.release_object(c.g[V0][0] as u32);
                         c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x214).lw(c);
                         if c.g[V1][0] != c.g[A1][0] {
                             c.g[V0][0] = comm.off(WAIT_POPUP_PEER_PAUSED).lw(c);

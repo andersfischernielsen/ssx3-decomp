@@ -189,6 +189,8 @@ pub fn avalanche_bake_node_history(c: &mut Cpu) {
             c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x84));
             c.lq(3, (c.g[A2][0] as u32).wrapping_add(0x40));
             c.g[A3][0] = 0u64;
+            // The game module is typed state: this reads it from its block.
+            c.release_object(c.g[V0][0] as u32);
             c.g[V0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20));
             c.mult(0, 0, 4, 8);
             c.g[A2][0] = 0u64;

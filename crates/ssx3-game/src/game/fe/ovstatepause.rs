@@ -306,10 +306,14 @@ pub fn ov_screen_be_options_init(c: &mut Cpu) {
             c.g[A2][0] = c.g[SP][0];
             let a = (c.g[A1][0] as u32).wrapping_add(0x84);
             c.g[V0][0] = c.lw(a);
+            // The game module is typed state: this reads it from its block.
+            c.release_object(c.g[V0][0] as u32);
             let a = (c.g[V0][0] as u32).wrapping_add(0x84);
             c.g[V1][0] = c.lw(a);
             let a = (c.g[V1][0] as u32).wrapping_add(4);
             c.g[A1][0] = c.lw(a);
+            // The camera is typed state: this reads it from its block.
+            c.release_object(c.g[A1][0] as u32);
             let a = (c.g[A1][0] as u32).wrapping_add(0xa8);
             c.g[V0][0] = c.lw(a);
             let a = (c.g[V0][0] as u32).wrapping_add(0x18);
@@ -342,6 +346,7 @@ pub fn ov_screen_be_options_init(c: &mut Cpu) {
             c.g[V1][0] = c.lw(world);
             let a = (c.g[V1][0] as u32).wrapping_add(0x84);
             c.g[A0][0] = c.lw(a);
+            c.release_object(c.g[A0][0] as u32);
             let a = (c.g[A0][0] as u32).wrapping_add(0x84);
             c.g[V1][0] = c.lw(a);
             let a = (c.g[V1][0] as u32).wrapping_add(0x10);
@@ -355,6 +360,7 @@ pub fn ov_screen_be_options_init(c: &mut Cpu) {
                 c.g[V1][0] = c.lw(a);
                 c.g[A0][0] = c.g[S0][0];
                 c.g[A2][0] = c.g[SP][0];
+                c.release_object(c.g[V1][0] as u32);
                 let a = (c.g[V1][0] as u32).wrapping_add(0xa8);
                 c.g[V0][0] = c.lw(a);
                 let a = (c.g[V0][0] as u32).wrapping_add(0x18);
@@ -5149,6 +5155,8 @@ pub(crate) fn ovbeo_event5(c: &mut Cpu) -> Flow {
     c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
     c.g[A2][0] = 0x100;
     c.g[A3][0] = 0;
+    // The game module is typed state: this reads it from its block.
+    c.release_object(c.g[V0][0] as u32);
     c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
     call_ptr(c, 0x0031_7d70, 0x001f_a2ec)?;
     c.g[A2][0] = c.lbu((c.g[S2][0] as u32).wrapping_add(0x14));
@@ -5315,6 +5323,8 @@ pub(crate) fn ovbeo_event9(c: &mut Cpu) -> Flow {
                 c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                 c.g[A1][0] = c.g[V0][0];
                 c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+                // The game module is typed state: this reads it from its block.
+                c.release_object(c.g[V0][0] as u32);
                 c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                 c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4));
                 matched = true;
@@ -5336,10 +5346,13 @@ pub(crate) fn ovbeo_event9(c: &mut Cpu) -> Flow {
                 c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                 c.g[A1][0] = c.g[V0][0];
                 c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+                c.release_object(c.g[V0][0] as u32);
                 c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                 c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
             }
             c.cycles += 4;
+            // The camera is typed state: this reads it from its block.
+            c.release_object(c.g[A2][0] as u32);
             c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0xa8));
             call_ptr(c, 0x0016_1ef0, 0x001f_a400)?;
             c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));

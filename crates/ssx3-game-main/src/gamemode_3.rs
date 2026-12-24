@@ -24,6 +24,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,8 +81,6 @@ const SORT_TIME: u32 = 0x0053_6730;
 
 /// The world -> game -> race -> rider -> metrix chain offsets.
 const WORLD_GAME: u32 = 0x84;
-const GAME_RACE: u32 = 0x0c;
-const RACE_RIDER0: u32 = 0x28;
 const RIDER_METRIX: u32 = 0x790;
 const METRIX_SCORE: u32 = 0x198;
 
@@ -207,8 +206,8 @@ pub fn gm_handler7_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
         let d = (show as u32).wrapping_mul(100);
         let world = read_gp32(c, GP_WORLD);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        let rider = rd32(c, race.wrapping_add(RACE_RIDER0));
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
         let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
         let score = rd32(c, metrix.wrapping_add(METRIX_SCORE));
         if d != 0 {
@@ -732,6 +731,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const RACE_RIDER0: u32 = 0x28;
+
+    const GAME_RACE: u32 = 0x0c;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamemode_3`).
     const GATE: u32 = DATA + 0x3490;

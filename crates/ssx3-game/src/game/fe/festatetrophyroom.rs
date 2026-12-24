@@ -745,6 +745,8 @@ pub fn mem_card_ui_write_save_data(c: &mut Cpu) {
                 } else {
                     c.cycles += 48;
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                     c.g[RA][0] = sx(0x001d5a10);
                     c.sw((c.g[A2][0] as u32).wrapping_add(0x1c8), c.g[A1][0]);
@@ -1112,6 +1114,8 @@ pub fn mem_card_ui_write_replay_save_block(c: &mut Cpu) {
             c.g[A1][0] = c.g[SP][0];
             c.g[A2][0] = c.g[SP][0] | 0x4;
             c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x84)).lw(c);
+            // The game module is typed state: this reads it from its block.
+            c.release_object(c.g[V0][0] as u32);
             c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x28)).lw(c);
             call_ptr(c, 0x0027_10a8, 0x001d_5dc0)?;
             c.g[A2][0] = Addr(frame.at(c, 0x4)).lw(c);
