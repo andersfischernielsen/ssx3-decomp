@@ -997,11 +997,12 @@ pub(crate) fn list_box_set_selection(c: &mut Cpu, list: u64, index: u64) {
 }
 
 /// Select the entry holding `key`. The old bodies handed the out byte of the lookup to the
-/// selection call even when nothing matched (an unwritten stack byte, zero in practice); the
-/// typed code selects the first entry then.
+/// selection call even when nothing matched (an unwritten stack byte); the typed code keeps the
+/// selection then.
 pub(crate) fn list_box_select_value(c: &mut Cpu, list: u64, key: u64) {
-    let index = list_box_find_value(c, list, key).unwrap_or(0);
-    list_box_set_selection(c, list, index as u64);
+    if let Some(index) = list_box_find_value(c, list, key) {
+        list_box_set_selection(c, list, index as u64);
+    }
 }
 
 /// `cFEStateOptionsController_RefreshListBoxes` (0x18cdc0): sets each of the four list boxes'
@@ -4904,7 +4905,7 @@ mod tests {
 
     /// `cFEStateOptionsController_RefreshListBoxes`: each of the four list boxes present or
     /// missing, a key found at some index, at the first entry or not at all (the old body then
-    /// selects through a zeroed stack byte, the typed code selects entry 0), the pad mapping
+    /// selects through an unwritten stack byte, the typed code keeps the selection), the pad mapping
     /// zero or not. `v0` is not compared (the old body leaves the last call's).
     #[test]
     fn options_controller_refresh_list_boxes_boundary() {
@@ -4915,6 +4916,8 @@ mod tests {
             &|c, seed| {
                 setup(c, seed, 0x0018_cdc0);
                 list_boxes(c, seed);
+                // The old frame's four index bytes: a miss selects an entry no list has.
+                c.bus.write32(difftest::SP - 0x50, u32::MAX);
             },
             drop_list_calls,
             &[],

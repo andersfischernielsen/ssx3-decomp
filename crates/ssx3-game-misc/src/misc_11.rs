@@ -765,6 +765,8 @@ pub fn stream_file_queue_range(
         STRNCPY,
         [request.wrapping_add(REQ_NAME), name, REQ_NAME_BYTES],
     )?;
+    // `strncpy` does not end a name that fills the field.
+    c.sb(request.wrapping_add(REQ_NAME + REQ_NAME_BYTES), 0);
     c.sw(request.wrapping_add(REQ_OFFSET), offset as u64);
     c.sw(request.wrapping_add(REQ_SIZE), size as u64);
     gcall(c, SF_ENQUEUE_REQUEST, [stream, request])?;
@@ -1978,7 +1980,10 @@ mod queue_range_tests {
 
     queue_fakes! {
         fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
-        fake_alloc s14 OVERRIDE_003DFCD8 f_003dfcd8__generated |c| fakes::fake_call(c, 0x003d_fcd8);
+        fake_alloc s14 OVERRIDE_003DFCD8 f_003dfcd8__generated |c| {
+            fakes::fake_call(c, 0x003d_fcd8);
+            c.g[V0][0] = c.bus.read32(ALLOC_ANSWER) as u64;
+        };
         fake_enqueue s14 OVERRIDE_003DFD58 f_003dfd58__generated |c| fakes::fake_call(c, 0x003d_fd58);
         fake_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
         fake_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
@@ -2016,6 +2021,8 @@ mod queue_range_tests {
         for i in 0..0x120 / 4 {
             c.bus.write32(REQUEST + 4 * i, r.next_u32());
         }
+        // The old body leaves the byte after a name that fills the field.
+        c.bus.write8(REQUEST + REQ_NAME + REQ_NAME_BYTES, 0);
         c.bus
             .write32(ALLOC_ANSWER, if seed % 7 == 5 { 0 } else { REQUEST });
         // The name: 0 to 299 non-zero characters, then a terminator.
@@ -2049,6 +2056,21 @@ mod queue_range_tests {
         a_stream_file_queue_range(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
+    }
+
+    /// A name that fills the request's field ends there.
+    #[test]
+    fn a_long_name_is_ended() {
+        let mut c = crate::difftest::fresh();
+        setup(&mut c, 0);
+        for i in 0..300 {
+            c.bus.write8(NAME + i, b'a');
+        }
+        c.bus.write8(NAME + 300, 0);
+        let end = REQUEST + REQ_NAME + REQ_NAME_BYTES;
+        c.bus.write8(end, b'z');
+        a_stream_file_queue_range(&mut c);
+        assert_eq!([c.bus.read8(end - 1), c.bus.read8(end)], [b'a', 0]);
     }
 
     #[test]
