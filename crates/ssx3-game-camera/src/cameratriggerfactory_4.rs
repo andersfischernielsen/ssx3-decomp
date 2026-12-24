@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
 
@@ -664,6 +665,9 @@ fn spoke_focus_target(c: &mut Cpu, this: u32) -> R<V4> {
 /// blend the eye (`+0x40`) towards the new desired eye by a weight that follows the focus/eye
 /// distance (0 below 150, 1 above `gp - 0x5dd0`, linear in between over `gp - 0x5dcc`; times
 /// `gp - 0x5dc8`, square-rooted in motion state 5), and move the focus (`+0x20`).
+///
+/// Tick rate: the kept share is raised to the power 60 / rate, so the eye keeps as much per
+/// 1/60 s as at 60 Hz.
 pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
     // The lent `sCamInfo` of the typed `GatherRiderState`; its velocity is read back as the
     // eye input.
@@ -701,6 +705,11 @@ pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         let mut keep = (FpuF32::ONE - weight) * gp_float(c, -0x5dc8);
         if rider_motion_state(c, this)? == MOTION_STATE_SPECIAL {
             keep = keep.sqrt();
+        }
+        // Tick rate: the share is kept per 1/60 second (exact at 60).
+        let hz = tick::rate(c);
+        if hz != 60 {
+            keep = FpuF32::from_f32(keep.to_f32().powf(60.0 / hz as f32));
         }
 
         let held = vscale(rdq(c, this.wrapping_add(SPOKE_EYE)), VuF32(keep.0));
@@ -2349,5 +2358,134 @@ mod tests {
             },
             spoke_map,
         );
+    }
+
+    // --- The spoke camera at other tick rates. -------------------------------------------------
+
+    /// The virtual slots of the rate tests: each answers its fixture vector.
+    fn spoke_rate_target(c: &mut Cpu, target: u32) {
+        let out = c.g[A0][0] as u32;
+        match target {
+            T_RIDER_POSITION => c.g[V0][0] = sx(S_FOCUS),
+            T_DIRECTION => c.g[V0][0] = sx(S_DIR),
+            T_POSITION => copy_quad(c, out, S_QPOS),
+            _ => panic!("unexpected spoke target {target:#x}"),
+        }
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The spoke camera at `hz` with the game's own constants, a rider at the origin that moves
+    /// along x, and the camera `away` from it with the eye direction `heading`.
+    fn spoke_at(hz: u32, motion: u64, away: f32, heading: [f32; 2]) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, MAGIC as u64, 0);
+        spoke_setup(&mut c, &mut r, 0);
+        crate::difftest::elf_image(&mut c);
+        tick::set_for_test(&mut c, hz);
+        for (at, bits) in tick::per_tick_values(hz) {
+            put32(&mut c, at, bits);
+        }
+        c.hooks.miss = spoke_rate_target;
+        c.bus.write64(S_MODE, motion);
+        for (at, v) in [
+            (SPOKE_OFFSET_VECTOR, [0.0, 0.0, 1.0, 0.0]),
+            (S_FOCUS, [0.0; 4]),
+            (S_QPOS, [0.0; 4]),
+            (S_INFO_VEL, [60.0, 0.0, 0.0, 0.0]),
+            (S_DIR, [60.0, 0.0, 0.0, 0.0]),
+            (S_THIS + SPOKE_FOCUS, [0.0, 0.0, 37.0, 0.0]),
+            (S_THIS + SPOKE_EYE, [away, 0.0, 30.0, 0.0]),
+            (
+                S_THIS + SPOKE_EYE_DIRECTION,
+                [heading[0], heading[1], 0.0, 0.0],
+            ),
+        ] {
+            put_vec4(&mut c, at, v.map(f32::to_bits));
+        }
+        c
+    }
+
+    fn spoke_step(c: &mut Cpu, update: fn(&mut Cpu)) {
+        c.g[A0][0] = sx(S_THIS);
+        c.g[RA][0] = sx(crate::difftest::RA);
+        c.g[SP][0] = sx(crate::difftest::SP);
+        update(c);
+        assert_eq!(c.pc, crate::difftest::RA);
+    }
+
+    /// Four samples of the vector at `field` over one second.
+    fn spoke_second(c: &mut Cpu, hz: u32, field: u32) -> Vec<[f32; 3]> {
+        let mut out = Vec::new();
+        for n in 1..=hz {
+            spoke_step(c, a_spoke_chase_camera_algorithm_update);
+            if n % (hz / 4) == 0 {
+                out.push([0, 4, 8].map(|i| f32::from_bits(c.bus.read32(S_THIS + field + i))));
+            }
+        }
+        out
+    }
+
+    /// One update at 120 and 240 Hz is the old body with the kept share to the power 60 / rate.
+    #[test]
+    fn spoke_chase_camera_keeps_the_same_share_per_second() {
+        const KEEP: i32 = -0x5dc8;
+        for hz in [60u32, 120, 240] {
+            let mut typed = spoke_at(hz, 0, -80.0, [1.0, 0.0]);
+            let mut old = spoke_at(hz, 0, -80.0, [1.0, 0.0]);
+            let keep = f32::from_bits(old.bus.read32(gp_at(KEEP)));
+            assert!(keep > 0.9 && keep < 1.0);
+            put32(&mut old, gp_at(KEEP), keep.powf(60.0 / hz as f32).to_bits());
+            spoke_step(&mut typed, a_spoke_chase_camera_algorithm_update);
+            spoke_step(&mut old, ssx3_ee::s02::f_00178208__generated);
+            for field in [SPOKE_FOCUS, SPOKE_EYE, SPOKE_EYE_DIRECTION] {
+                let [a, b] = [&mut typed, &mut old].map(|c| c.bus.read128(S_THIS + field));
+                assert_eq!(a, b, "{hz} Hz, field {field:#x}");
+            }
+        }
+    }
+
+    /// The eye takes as long at any rate. The share follows the distance, which is looked at
+    /// each tick: a start that crosses the ramp is approximate (1 unit), one on the ramp closer
+    /// (0.3), and beyond the far limit every rate snaps.
+    #[test]
+    fn spoke_chase_camera_eye_follows_the_rate() {
+        for motion in [0, MOTION_STATE_SPECIAL] {
+            for (away, tolerance) in [(-80.0f32, 1.0f32), (-200.0, 0.3), (-2000.0, 0.001)] {
+                let sample =
+                    |hz| spoke_second(&mut spoke_at(hz, motion, away, [1.0, 0.0]), hz, SPOKE_EYE);
+                let stock = sample(60);
+                for hz in [120, 240] {
+                    for (n, (a, b)) in sample(hz).iter().zip(&stock).enumerate() {
+                        for axis in 0..3 {
+                            assert!(
+                                (a[axis] - b[axis]).abs() < tolerance,
+                                "motion {motion}, {away}, {hz} Hz, sample {n}: {a:?} vs {b:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The eye direction turns as fast at any rate (its two shares are `tick::PER_TICK` rows).
+    #[test]
+    fn spoke_chase_camera_heading_follows_the_rate() {
+        for start in [10.0f32, 45.0, 90.0] {
+            let (sin, cos) = start.to_radians().sin_cos();
+            let sample = |hz| -> Vec<f32> {
+                let mut c = spoke_at(hz, 0, -200.0, [cos, sin]);
+                spoke_second(&mut c, hz, SPOKE_EYE_DIRECTION)
+                    .iter()
+                    .map(|v| v[1].atan2(v[0]).to_degrees())
+                    .collect()
+            };
+            let stock = sample(60);
+            for hz in [120, 240] {
+                for (a, b) in sample(hz).iter().zip(&stock) {
+                    assert!((a - b).abs() < 0.5, "from {start}, {hz} Hz: {a} vs {b}");
+                }
+            }
+        }
     }
 }

@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
@@ -412,6 +413,9 @@ fn set_fade_call(c: &mut Cpu, this: u64, fade: FpuF32) -> R<u64> {
 /// `cFEPopupConfirm_v07(this, first)` (0x1c5c30, the transition-in step): on the first step
 /// set up the configuration, the background scale and the step table; every step moves the
 /// background scale towards its target. Returns 0 while more steps follow, 1 when done.
+///
+/// Tick rate: the grow-in is a 60 Hz timeline: the step goes up once per 60 Hz frame of the
+/// popup (`tick::frame60_due`); exact at 60.
 pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64> {
     if first != 0 {
         let start = gpf(c, -0x5908);
@@ -467,7 +471,13 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
         let step = rd(c, this, pf::STEP);
         let limit = rd(c, this, pf::STEP_LIMIT);
         if (step as i64) < (limit as i64) {
-            wr(c, this, pf::STEP, sx((step as u32).wrapping_add(1)));
+            // The next step once per 60 Hz frame of this popup.
+            let key = at(this, pf::STEP);
+            if tick::frame60_due(c, key, step as u32) {
+                let next = (step as u32).wrapping_add(1);
+                wr(c, this, pf::STEP, sx(next));
+                tick::frame60_ran(c, key, next);
+            }
             return Ok(0);
         }
     } else {
@@ -5759,6 +5769,36 @@ mod tests {
     #[test]
     fn t_001c5c30_cfepopupconfirmv07() {
         boundary(old_001c5c30, new_001c5c30, 0x001c_5c30, 64);
+    }
+
+    /// The grow-in takes as long at any rate: 25 calls at 60 (24 steps and the last), about
+    /// rate / 60 times as many above.
+    #[test]
+    fn popup_confirm_transition_in_follows_the_rate() {
+        let calls = |hz: u32| -> u32 {
+            let mut c = difftest::fresh();
+            setup(&mut c, 0, 0x001c_5c30);
+            tick::set_for_test(&mut c, hz);
+            c.bus.write32(THIS + pf::BACKGROUND_KIND, 1);
+            c.bus.write32(THIS + pf::STEP, 1);
+            c.bus.write32(THIS + pf::STEP_LIMIT, 25);
+            for n in 1..1000 {
+                c.g[A0][0] = sx(THIS);
+                c.g[A1][0] = 0;
+                c.g[RA][0] = sx(difftest::RA);
+                popup_confirm_transition_in_a(&mut c);
+                assert_eq!(c.pc, difftest::RA);
+                if c.g[V0][0] == 1 {
+                    return n;
+                }
+            }
+            panic!("{hz} Hz: the grow-in never ends");
+        };
+        assert_eq!(calls(60), 25);
+        for hz in [120, 240] {
+            let (n, k) = (calls(hz), hz / 60);
+            assert!(n > 24 * k - k && n <= 25 * k, "{hz} Hz: {n} calls");
+        }
     }
 
     #[test]
