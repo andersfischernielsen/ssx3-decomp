@@ -67,8 +67,6 @@ const AIR_HIGH: u32 = 0x624c;
 const AMBIENCE_GAIN: u32 = 0x5830;
 /// Music gain (copy of the channel gain).
 const MUSIC_GAIN: u32 = 0x60a0;
-/// The rider's air predictor record: state, speeds, heights.
-
 // --- Guest functions still called by address. --------------------------------------------------
 
 /// `BELibrary_GetInstance()` (`0x14dc80`).

@@ -59,6 +59,8 @@ const FX_COLOUR: u32 = 0x90;
 const FX_POS: u32 = 0xa0;
 const FX_SPEED4: u32 = 0xbc;
 const FX_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 const FX_ID4: u32 = 0xd4;
 const FX_SPEED5: u32 = 0xe0;
 const FX_FRAME_POS: u32 = 0xf0;
@@ -583,6 +585,13 @@ fn emitter5_off(c: &mut Cpu, fx: u32, gp: u32) -> R<u64> {
 /// with random jitter, the rider's up-vector and trail point, a smoothed alpha and the colour;
 /// otherwise it keeps two emitter slots alive at the spray position.
 pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
+    // The emitter reads the rider's surface row it keeps (`fx + 0xd0`), inside the typed
+    // surface cache.
+    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter5(c, fx))
+}
+
+fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     with_stack(c, EMITTER5_FRAME, |c, frame| -> R<u64> {
         let speed_in = rd_f32(c, fx.wrapping_add(FX_SPEED5));

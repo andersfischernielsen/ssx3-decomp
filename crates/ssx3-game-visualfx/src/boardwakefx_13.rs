@@ -55,6 +55,8 @@ const FX_SPEED: u32 = 0xb8;
 const FX_VEL_SCALE: u32 = 0xbc;
 const FX_FORWARD: u32 = 0xc0;
 const FX_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 const FX_MODE: u32 = 0xd4;
 const FX_IMPACT: u32 = 0xe0;
 const FX_BURST_POS: u32 = 0xf0;
@@ -224,6 +226,13 @@ fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<u32> {
 /// emitter gets a carve particle ([`carve`]); without spray both emitters idle at the spray
 /// position. The two emitter indices come from `D_004A3B10`.
 pub fn dynamic_spray_fx_update_emitter1(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter's settings are the rider's surface row it keeps (`fx + 0xd0`), inside the
+    // typed surface cache: it only reads them.
+    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter1(c, fx))
+}
+
+fn update_emitter1(c: &mut Cpu, fx: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let threshold = rdf(c, gp.wrapping_sub(0x3b60));
     let cfg = lw32(c, fx.wrapping_add(FX_CFG));

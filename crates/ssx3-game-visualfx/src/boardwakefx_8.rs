@@ -98,6 +98,8 @@ const FX_SPEED: u32 = 0xb8;
 const FX_UP_SCALE: u32 = 0xbc;
 const FX_DIR: u32 = 0xc0;
 const FX_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 const FX_TURN: u32 = 0x12c;
 /// Emitter slot 7 offset in the emitter block.
 const EMITTER7_OFFSET: u32 = 0xe70;
@@ -457,6 +459,13 @@ fn emitter7_idle(c: &mut Cpu, gp: u32, em: u64, fx: u32) -> R<()> {
 /// with `(emitter, &pos, &vel, &colour, 1, 1/60)`; otherwise slot 7 is kept alive at the spray
 /// position with no frame vectors.
 pub fn dynamic_spray_fx_update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter reads the rider's surface row it keeps (`fx + 0xd0`), inside the typed
+    // surface cache.
+    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter7(c, fx))
+}
+
+fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
     with_stack(c, EMITTER7_FRAME, |c, base| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let obj_entry = c.bus.read32(fx.wrapping_add(FX_OBJ));

@@ -102,8 +102,6 @@ const RIDER_SOUND_POS: u32 = 0x110;
 const RIDER_CONTROLLER: u32 = 0x6c0;
 const CONTROLLER_AI_INDEX_SLOT: u32 = 0x38;
 
-/// The air predictor fields used by the trick-power query.
-
 /// `SSXAudioSystem` fields: trick power per listener slot, edge-loop levels and the six
 /// rider air flags cleared by `ClearRiderAirFlags`.
 const SYS_TRICK_POWER: u32 = 0x6074;

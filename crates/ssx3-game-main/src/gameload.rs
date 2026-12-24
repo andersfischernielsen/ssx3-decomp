@@ -35,7 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -364,7 +364,7 @@ pub fn game_module_invalidate_focus(c: &mut Cpu, this: u32) {
     if race_man != 0 {
         let focus = ai_focus_man(c, race_man);
         if focus != 0 {
-            c.sw(focus.wrapping_add(0xd0), u64::MAX);
+            with_focus_man(c, focus, |f| f.last_update_tick = -1);
         }
     }
 }

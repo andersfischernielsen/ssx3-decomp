@@ -398,6 +398,8 @@ const FX_B8: u32 = 0xb8;
 const FX_SPEED: u32 = 0xbc;
 const FX_FORWARD_C0: u32 = 0xc0;
 const FX_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 /// The emitter-3 slot inside the emitter block (`emitters + 0x630`).
 const EMITTER3_SLOT: u32 = 0x630;
 
@@ -507,6 +509,13 @@ fn spawn_idle(c: &mut Cpu, emitter: u64, fx: u32, dt: FpuF32) -> R<()> {
 /// passed with the colour `fx+0x90` and flag 1; otherwise keep the emitter alive at `fx.pos`.
 /// The position and velocity are lent to the one spawn call in a scratch frame.
 pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter's settings are the rider's surface row it keeps (`fx + 0xd0`), inside the
+    // typed surface cache: it only reads them.
+    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter0(c, fx))
+}
+
+fn update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
     let has_emitter = c.lw(fx.wrapping_add(FX_B0)) as u32 != 0;
@@ -587,6 +596,13 @@ pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
 /// the speed. Otherwise the emitter is only kept alive at `fx.pos`. The position and velocity are
 /// lent to the one spawn call in a scratch frame.
 pub fn dynamic_spray_update_emitter3(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter reads the rider's surface row it keeps (`fx + 0xd0`), inside the typed
+    // surface cache.
+    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter3(c, fx))
+}
+
+fn update_emitter3(c: &mut Cpu, fx: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let emitters = c.lw(fx.wrapping_add(FX_EMITTERS)) as u32;
     let timer = c.lw(fx.wrapping_add(FX_B0)) as u32;

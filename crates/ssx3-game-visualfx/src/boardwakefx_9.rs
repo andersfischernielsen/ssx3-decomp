@@ -345,6 +345,8 @@ const E8_POS: u32 = 0xa0;
 const E8_ACTIVE: u32 = 0xb0;
 const E8_SPEED: u32 = 0xbc;
 const E8_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 /// The emitter slot this update drives (`8 * 0x210`).
 const E8_SLOT: u32 = 0x1080;
 /// `cfg+0x5c`: the level's target.
@@ -385,6 +387,13 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// speed); the position, the colour (alpha in w) and the velocity are lent to the one spawn call
 /// in a scratch frame. Otherwise slot 8 is only kept alive at the position.
 pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter's settings are the rider's surface row it keeps (`fx + 0xd0`), inside the
+    // typed surface cache: it only reads them.
+    let cfg = c.bus.read32(fx.wrapping_add(E8_CFG));
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter8(c, fx))
+}
+
+fn update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
     let gp = c.g[GP][0] as u32;
