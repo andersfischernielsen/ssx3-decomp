@@ -416,7 +416,7 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
     let mut cut = false;
     if active == 0 {
         let velocity = e8_rider_velocity(c, fx)?;
-        let z = rdf(c, velocity.wrapping_add(E8_VEL_Z));
+        let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
         let limit = rdf(c, gp.wrapping_sub(0x3a60));
         if z.lt(limit) {
             c.bus.write32(fx.wrapping_add(E8_LEVEL), 0);
@@ -455,10 +455,12 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
         let raw = level * FpuF32(0x3fa0_0000);
         let mut alpha = if zero.le(raw) { raw.min(one) } else { zero };
         let velocity = e8_rider_velocity(c, fx)?;
-        if rdf(c, velocity.wrapping_add(E8_VEL_Z)).lt(zero) {
+        let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
+        if z.lt(zero) {
             let velocity = e8_rider_velocity(c, fx)?;
             let k = rdf(c, gp.wrapping_sub(0x3a58));
-            let ramp = (rdf(c, velocity.wrapping_add(E8_VEL_Z)) + k).div(k);
+            let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
+            let ramp = (z + k).div(k);
             let ramp = if zero.le(ramp) { ramp.min(one) } else { zero };
             alpha = alpha * ramp;
         }
@@ -469,7 +471,7 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
         let trail = e8_rider_velocity(c, fx)?;
         let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
         let w_vel = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_VEL)));
-        let along = vscale(rdq(c, trail), w_vel);
+        let along = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), w_vel);
         let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
         let w_dir = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR)));
         let sum = vadd(along, vscale(rdq(c, fx.wrapping_add(E8_DIR)), w_dir));

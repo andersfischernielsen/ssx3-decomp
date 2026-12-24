@@ -203,7 +203,7 @@ pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
         // speed = |GetVelocity()| (vtable slot of the rider's physics base; `a1` is the base).
         let base = r.wrapping_add(R_BASE);
         let vel_at = gvcall(c, base, 0, BASE_SLOT_VELOCITY, &[base])?;
-        let vel = rdq(c, vel_at);
+        let vel = c.peek_at(&[vel_at], |c| rdq(c, vel_at));
         let speed = FpuF32(VuF32::sqrt(vdot(vel, vel)).0);
 
         // The ray's centre: pos + side * (half width * (slew * 45)); its ends are the centre
@@ -220,7 +220,7 @@ pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
         let half_width = rdf(c, model.wrapping_add(M_HALF_WIDTH));
         let shift = VuF32((half_width * reach).0);
         c.f[12] = RAY_RADIUS;
-        let at = rdq(c, pos);
+        let at = c.peek_at(&[pos], |c| rdq(c, pos));
         let centre = vadd(at, vscale(side, shift));
         wrq(c, buf + F_CENTER, centre);
         let low = vadd(centre, vscale(normal, BELOW));

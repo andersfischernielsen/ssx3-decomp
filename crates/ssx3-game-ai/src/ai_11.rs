@@ -548,7 +548,7 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
         r.slewed[14].rate = init;
         r.slewed[14].target = 0.0;
     });
-    // The pose rotation takes the rider's matrix block (`+0x110`) by pointer.
+    // The pose rotation takes the rider's matrix block (`+0x110`) by pointer (and lends it).
     let matrix = rd(c, this, SPIN_RIDER).wrapping_add(0x110);
     gcall(c, SPIN_APPLY_POSE_ROTATION, [this, matrix])?;
     let rider = rd(c, this, SPIN_RIDER);

@@ -243,6 +243,11 @@ fn query_cell(c: &mut Cpu, ctx: u32, k: u32, cell: u32, root: u32, aabb: u64) ->
 /// pointer the context and the object tests use, the whole value is what the classification and
 /// the recursion are handed.
 pub fn overlap_list_gather_all(c: &mut Cpu, this: u32, aabb: u64) -> R<()> {
+    // The box is usually a rider's own bounds (`bounds_min`, `bounds_max`).
+    c.peek_at(&[aabb as u32], |c| gather_all(c, this, aabb))
+}
+
+fn gather_all(c: &mut Cpu, this: u32, aabb: u64) -> R<()> {
     let grid = rd32(c, plus(this, LIST_GRID));
     let stamp = rd32(c, plus(grid, GRID_STAMP));
     framed(c, FRAME, |c, ctx| {

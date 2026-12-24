@@ -419,7 +419,8 @@ fn a_ssx_audio_system_get_rider_listener_index(c: &mut Cpu) {
 fn view_delta(c: &mut Cpu, view: u32, pos: u32) -> (VuF32, VuF32) {
     // `view` is `GetViewPos` = the camera's eye (`GameCamera + 0x20`).
     let v = c.read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye);
-    let pq = c.bus.read128(pos);
+    // `pos` is a position a holder keeps, often a rider's own.
+    let pq = c.peek_at(&[pos], |c| c.bus.read128(pos));
     let p = [
         pq as u32,
         (pq >> 32) as u32,

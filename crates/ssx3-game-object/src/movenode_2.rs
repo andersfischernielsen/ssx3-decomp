@@ -496,7 +496,7 @@ pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let target = c.lw(this.wrapping_add(MAGNET_TARGET));
     let rider_ptr = call_full(c, WORLD_GET_RIDER_POSITION, [target, 0, 0, 0, 0, 0, 0, 0])?;
     let rider = rider_ptr as u32;
-    let target_vec = to_v4(rdq(c, rider));
+    let target_vec = to_v4(c.peek_at(&[rider], |c| rdq(c, rider)));
     let pos = to_v4(rdq(c, this.wrapping_add(MAGNET_POS)));
     let d = vsub(target_vec, pos);
     let len = vu_length(d);

@@ -474,7 +474,7 @@ pub fn ssx_audio_system_play_wall_hit_sound(
     }
     let vt = rd32(c, base);
     let vel_ptr = call_virtual_this(c, vt, base, CONTROLLER_VEL_SLOT)? as u32;
-    let q = c.bus.read128(vel_ptr);
+    let q = c.peek_at(&[vel_ptr], |c| c.bus.read128(vel_ptr));
     let lanes = [
         q as u32,
         (q >> 32) as u32,

@@ -280,6 +280,13 @@ pub fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 /// `+0x10`. While the state word is 0 (on the ground) the part of the new velocity along the
 /// rider's ground normal is taken off it: `vel -= normal * dot(normal, pose)`.
 pub fn enable_root_pose_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
+    // `pose` is usually the rider's own velocity.
+    c.lend_at(&[pose, offset, root], |c| {
+        enable_override(c, state, pose, offset, root)
+    })
+}
+
+fn enable_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
     let rider = rd32(c, state + WS_RIDER);
     let pos = rdq(c, root);
     with_rider(c, rider, |r| r.root_pose_override_pos = floats(pos));
@@ -533,10 +540,10 @@ fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: u32, buf: u32) -> R<FpuF32
     const TO: u32 = 0xd0;
     let rider = rd32(c, state + WS_RIDER);
     let reach = vu(FpuF32(0x4348_0000));
-    let d = rdq(c, dir);
+    let d = c.peek_at(&[dir], |c| rdq(c, dir));
     let pos = lanes(read_rider(c, rider, |r| r.position));
     wrq(c, buf + FROM, vsub(pos, vscale(d, reach)));
-    let d = rdq(c, dir);
+    let d = c.peek_at(&[dir], |c| rdq(c, dir));
     let pos = lanes(read_rider(c, rider, |r| r.position));
     wrq(c, buf + TO, vadd(pos, vscale(d, reach)));
     c.f[12] = lit(c, LIT_RAY_RADIUS).0;

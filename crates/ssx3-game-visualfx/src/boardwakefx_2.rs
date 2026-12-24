@@ -540,7 +540,7 @@ pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
         let trail = rider_trail_point(c, fx)?;
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let d8 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_D8)));
-        let trail_v = vscale(rdq(c, trail), d8);
+        let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), d8);
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let dc = VuF32(c.bus.read32(curves.wrapping_add(CURVE_DC)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
@@ -672,7 +672,7 @@ fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
         let trail = rider_trail_point(c, fx)?;
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let s390 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_390)));
-        let trail_v = vscale(rdq(c, trail), s390);
+        let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), s390);
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let s394 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_394)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;

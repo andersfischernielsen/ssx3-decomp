@@ -583,7 +583,8 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let target = c.lw(vt.wrapping_add(0x14)) as u32;
         let this_arg = interface.wrapping_add(delta);
         let pointer = call_full(c, target, [sx(this_arg), sx(interface), 0, 0, 0, 0, 0, 0])?;
-        vel = Vec4::from_bits(c.bus.read128(pointer as u32));
+        let at = pointer as u32;
+        vel = c.peek_at(&[at], |c| Vec4::from_bits(c.bus.read128(at)));
         let rider_now = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
         nrm = Vec4::from_f32s(read_rider(c, rider_now, |r| r.ground_normal));
     }

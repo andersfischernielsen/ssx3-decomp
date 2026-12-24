@@ -637,8 +637,9 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     }
     let quad_a = gvcall(c, a.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
     let quad_b = gvcall(c, b.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
-    let qa = rd_quad(c, quad_a);
-    let qb = rd_quad(c, quad_b);
+    let (qa, qb) = c.peek_at(&[quad_a, quad_b], |c| {
+        (rd_quad(c, quad_a), rd_quad(c, quad_b))
+    });
     let sum = [0, 1, 2, 3].map(|i| qa[i] + qb[i]);
     let length = VuF32::sqrt(dot4(sum, sum));
     let rounded = FpuF32(length.0).to_i32();
@@ -685,7 +686,7 @@ pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         return Ok(());
     }
     let pos = gvcall(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_POS, &[])?;
-    let q = c.bus.read128(pos);
+    let q = c.peek_at(&[pos], |c| c.bus.read128(pos));
     let (x, y) = (q as u32, (q >> 32) as u32);
     let slot = player.wrapping_mul(4);
     if gcall64(c, IS_GAME_MUSIC_ENABLED, [sys])? != 0 {

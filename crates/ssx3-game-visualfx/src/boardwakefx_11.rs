@@ -883,7 +883,7 @@ pub fn dynamic_spray_queue_burst(
     wr_f32(c, this.wrapping_add(QUEUE_STRENGTH), new_strength);
     let pos_quad = c.bus.read128(pos);
     c.bus.write128(this.wrapping_add(QUEUE_POS), pos_quad);
-    let dir_quad = c.bus.read128(dir);
+    let dir_quad = c.peek_at(&[dir], |c| c.bus.read128(dir));
     c.sw(this.wrapping_add(QUEUE_PARAM_B), t0_full);
     c.bus.write128(this.wrapping_add(QUEUE_DIR), dir_quad);
     c.sw(this.wrapping_add(QUEUE_PARAM_A), a3_full);

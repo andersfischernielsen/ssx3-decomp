@@ -347,7 +347,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
     let rig = rd32(c, this + CA_RIG);
     gvcall(c, rig, 0, SLOT_HALF_PIPE_NORMAL, &NO_ARGS)?;
     let up_at = c.g[V0][0] as u32;
-    let up = rdq(c, up_at);
+    let up = c.peek_at(&[up_at], |c| rdq(c, up_at));
     let zaxis = rdq(c, WORLD_UP);
     let mut side = vnormalize(vcross(zaxis, up));
     let tvel = rdq(c, info + INFO_TVEL);

@@ -530,11 +530,14 @@ fn blend(c: &mut Cpu, ap: u32, pos: u32, vel: u32, buf: u32, k: FpuF32) {
 /// 1/60 s steps (`+0xa4` counting the time done), and a remainder over 0.01 s is blended
 /// between the last step and the next. The clock (`+0xa0`) advances by `dt`.
 pub fn air_predictor_update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32) -> R<()> {
-    framed(c, UPDATE_FRAME, |c, buf| update(c, ap, pos, vel, dt, buf))?;
-    if tick::rate(c) != 60 {
-        update_off_60(c, ap, pos, vel);
-    }
-    Ok(())
+    // `pos` and `vel` are usually the rider's own fields.
+    c.lend_at(&[pos, vel], |c| {
+        framed(c, UPDATE_FRAME, |c, buf| update(c, ap, pos, vel, dt, buf))?;
+        if tick::rate(c) != 60 {
+            update_off_60(c, ap, pos, vel);
+        }
+        Ok(())
+    })
 }
 
 fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<()> {

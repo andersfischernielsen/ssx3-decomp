@@ -526,7 +526,7 @@ fn point_velocity(c: &mut Cpu, fx: u32, dirv: V4, index: u32) -> R<V4> {
     let curves = lw32(c, fx.wrapping_add(FX_CURVES));
     let rec = curves.wrapping_add(index.wrapping_mul(CURVE_STRIDE));
     let d8 = VuF32(lw32(c, rec.wrapping_add(CURVE_D8)));
-    let trail = vscale(rdq(c, vptr), d8);
+    let trail = vscale(c.peek_at(&[vptr], |c| rdq(c, vptr)), d8);
     let rider = lw32(c, fx.wrapping_add(FX_OBJ));
     let up = rider_vec(c, rider, |r| r.ground_normal);
     let dc = VuF32(lw32(c, rec.wrapping_add(CURVE_DC)));
@@ -570,7 +570,7 @@ fn edge_velocity(c: &mut Cpu, gp: u32, fx: u32, r1: u32) -> R<V4> {
     let ramp = if ratio.le(one) { ratio } else { one };
 
     let vptr = rider_trail_point(c, fx)?;
-    let trail = vscale_f(rdq(c, vptr), f24);
+    let trail = vscale_f(c.peek_at(&[vptr], |c| rdq(c, vptr)), f24);
     let rider = lw32(c, fx.wrapping_add(FX_OBJ));
     let up = vscale_f(
         vscale_f(rider_vec(c, rider, |r| r.ground_normal), f25),

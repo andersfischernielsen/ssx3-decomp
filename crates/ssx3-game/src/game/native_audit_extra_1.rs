@@ -344,6 +344,19 @@ pub fn input_quantize_stick_direction(
     y_ptr: u32,
     x_ptr: u32,
 ) -> R<()> {
+    // The two components are usually the rider's own stick channels (`slewed[15]`, `[16]`).
+    c.lend_at(&[y_ptr, x_ptr], |c| {
+        quantize_stick_direction(c, step, eps, y_ptr, x_ptr)
+    })
+}
+
+fn quantize_stick_direction(
+    c: &mut Cpu,
+    step: FpuF32,
+    eps: FpuF32,
+    y_ptr: u32,
+    x_ptr: u32,
+) -> R<()> {
     snap_to_zero(c, x_ptr, eps, true);
     snap_to_zero(c, y_ptr, eps, true);
     let x = rdf(c, x_ptr);

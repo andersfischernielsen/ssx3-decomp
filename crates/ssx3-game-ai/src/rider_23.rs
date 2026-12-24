@@ -810,8 +810,11 @@ fn a_rider_place(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let hold = FpuF32(c.f[12]);
     let (rider, pos_ptr, dir_ptr, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    let pos = rdq(c, pos_ptr);
-    let dir = (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4)));
+    // The place is often the rider's own path point (`path_pos`).
+    let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
+        let pos = rdq(c, pos_ptr);
+        (pos, (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4))))
+    });
     if rider_place_framed(c, rider, pos, dir, anim, hold).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;

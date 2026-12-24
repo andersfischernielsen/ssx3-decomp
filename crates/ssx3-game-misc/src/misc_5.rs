@@ -696,7 +696,7 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     let ang = diff - floor * two_pi;
     let half_pi = chase_rdf(c, gp.wrapping_sub(CHASE_HALF_PI_GP));
     let ang_abs = ang.abs();
-    let his_speed = chase_length(c, velocity);
+    let his_speed = c.peek_at(&[velocity as u32], |c| chase_length(c, velocity));
     let mut steer = FpuF32::ZERO;
 
     if half_pi.lt(ang_abs) {

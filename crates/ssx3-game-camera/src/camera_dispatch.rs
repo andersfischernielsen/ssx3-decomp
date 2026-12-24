@@ -175,7 +175,9 @@ pub(crate) fn velocity_value(
     abi::set_reg(c, A1, table);
     call_ptr(c, method.func as u32, 0x0015_f5dc)?;
 
-    let velocity = Addr(abi::r32(c, V0)).read_vec4(c);
+    // The getter answers a pointer to the rider's own velocity.
+    let at = Addr(abi::r32(c, V0));
+    let velocity = c.peek_at(&[at.0], |c| at.read_vec4(c));
     abi::set_gpr128(c, V1, velocity.to_bits());
     Ok(velocity)
 }

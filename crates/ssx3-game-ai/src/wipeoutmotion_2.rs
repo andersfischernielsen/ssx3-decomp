@@ -294,7 +294,7 @@ fn a_enter(c: &mut Cpu) {
 pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
     copyq(c, ang, state + WS_SPIN);
     let rider = rd32(c, state + WS_RIDER);
-    let thrown = rdq(c, vel);
+    let thrown = c.peek_at(&[vel], |c| rdq(c, vel));
     with_rider(c, rider, |r| r.velocity = floats(thrown));
     if rd32(c, state + WS_LAUNCHED) != 0 {
         let rider = rd32(c, state + WS_RIDER);
@@ -309,7 +309,7 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
     } else {
         let rider = rd32(c, state + WS_RIDER);
         let up = lanes(read_rider(c, rider, |r| r.ground_normal));
-        let thrown = rdq(c, vel);
+        let thrown = c.peek_at(&[vel], |c| rdq(c, vel));
         let along = vdot(up, thrown);
         let part = vscale(up, along);
         with_rider(c, rider, |r| {

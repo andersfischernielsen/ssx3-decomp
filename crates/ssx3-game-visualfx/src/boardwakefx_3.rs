@@ -462,7 +462,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         c.f[12] = dt_full.0;
         let curve_scale = rd_f32(c, curves.wrapping_add(0x478));
         set_vf3_scalar(c, curve_scale.0);
-        c.lqc2(4, matrix_ret as u32);
+        c.peek_at(&[matrix_ret as u32], |c| c.lqc2(4, matrix_ret as u32));
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
         c.sqc2(5, frame.wrapping_add(0x90));
         copy_quad(c, frame.wrapping_add(0x90), frame.wrapping_add(0x80));
@@ -749,7 +749,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
 
         let owner3 = rd32(c, fx);
         let f1_075 = FpuF32(0x3f40_0000);
-        c.lqc2(3, trail2 as u32);
+        c.peek_at(&[trail2 as u32], |c| c.lqc2(3, trail2 as u32));
         load_rider_up(c, 5, owner3);
         c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
         c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
@@ -765,7 +765,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
         c.sqc2(5, frame.wrapping_add(0x30));
         copy_quad(c, frame.wrapping_add(0x30), frame.wrapping_add(0x20));
-        c.lqc2(3, trail1 as u32);
+        c.peek_at(&[trail1 as u32], |c| c.lqc2(3, trail1 as u32));
         c.lqc2(4, frame.wrapping_add(0x20));
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, frame.wrapping_add(0x30));

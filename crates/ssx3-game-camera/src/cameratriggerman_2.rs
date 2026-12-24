@@ -181,9 +181,11 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         let delta = c.lh(pose.wrapping_add(POSE_SLOT_DELTA)) as u32;
         let pose_fn = rd32(c, pose.wrapping_add(POSE_SLOT_FN));
         let pmax = gcall(c, pose_fn, [pose_field.wrapping_add(delta)])?;
-        let min_quad = c.bus.read128(pmin);
+        // The getters answer pointers into the rider.
+        let (min_quad, max_quad) = c.peek_at(&[pmin, pmax], |c| {
+            (c.bus.read128(pmin), c.bus.read128(pmax))
+        });
         c.bus.write128(box_, min_quad);
-        let max_quad = c.bus.read128(pmax);
         c.bus.write128(box_.wrapping_add(QUAD_BYTES), max_quad);
 
         for k in 0..CELL_COUNT {

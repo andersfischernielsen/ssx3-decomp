@@ -236,6 +236,11 @@ fn race_event_allowed(c: &mut Cpu, rule: i8, mode: u32, race_state: u32) -> bool
 /// path distance is negative when the race rules allow it; event 11 forwards the index to the
 /// replay's checkpoint list together with the rider's checkpoint query answer.
 pub fn rider_handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
+    // The event is usually one of the rider's own `path_events_cur`.
+    c.lend_at(&[event], |c| handle_race_path_event(c, this, event))
+}
+
+fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let mgr = rd32(c, AI_MANAGER_PTR);

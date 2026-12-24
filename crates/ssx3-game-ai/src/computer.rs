@@ -319,7 +319,7 @@ fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
     // Forward vector and the side axis (forward x up, w cleared).
     let model = rd32(c, rider + R_MODEL);
     let forward_ptr = gvcall(c, model.wrapping_add(M_MOTION), 0, SLOT_FORWARD, &[])?;
-    let forward = rdq(c, forward_ptr);
+    let forward = c.peek_at(&[forward_ptr], |c| rdq(c, forward_ptr));
     let side = vcross(forward, up);
 
     // The motion basis; the velocity relative to it, flattened (z = 0), normalised.
@@ -327,10 +327,10 @@ fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
     let basis_ptr = gvcall(c, model.wrapping_add(M_MOTION), 0, SLOT_BASIS, &[])?;
     let guest = matches!(velocity, Velocity::Guest(_));
     let v = match velocity {
-        Velocity::Guest(at) => rdq(c, at),
+        Velocity::Guest(at) => c.peek_at(&[at], |c| rdq(c, at)),
         Velocity::Value(v) => v,
     };
-    let basis = rdq(c, basis_ptr);
+    let basis = c.peek_at(&[basis_ptr], |c| rdq(c, basis_ptr));
     let mut rel = vsub(v, basis);
     rel[2] = VuF32::ZERO;
     let rel = vnormalize(rel);

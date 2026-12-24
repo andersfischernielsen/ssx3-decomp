@@ -381,7 +381,8 @@ fn clear_nearby_lights(c: &mut Cpu, rider: u64) -> R<u64> {
             (A1, 0),
             (A2, 4 * LIGHT_COUNT as u64),
         ];
-        call(c, MEM_SET, &args)
+        // The clear is a bulk write into the rider's `active_lights`.
+        c.lend_at(&[at.wrapping_add(LIGHTS)], |c| call(c, MEM_SET, &args))
     })
 }
 

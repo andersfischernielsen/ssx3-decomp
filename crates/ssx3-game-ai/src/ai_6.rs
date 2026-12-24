@@ -249,6 +249,11 @@ fn add_to_position(c: &mut Cpu, pose: u32, off: [VuF32; 3]) {
 /// and turned about by `(b + d) / 2`, and applied to the rotation; the offset (negated) is
 /// rotated by the final rotation and added to the position again.
 pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
+    // The spin exit hands over the rider's own pose block (`+0x110`).
+    c.lend_at(&[pose], |c| apply_pose_rotation(c, this, pose))
+}
+
+fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
     framed(c, 0xe0, |c, buf| {
         // The frame offset and the two half angles.
         let rider = rd32(c, this + SPIN_RIDER);

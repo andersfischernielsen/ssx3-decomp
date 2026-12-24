@@ -41,7 +41,11 @@ fn air_predictor_set_launch_state(
 }
 
 fn set_launch_state(c: &mut Cpu) {
-    let (air_time, position) = air_predictor_set_launch_state(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    let (predictor, position, velocity) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    // The launch vectors are usually the rider's own position and velocity.
+    let (air_time, position) = c.peek_at(&[position, velocity], |c| {
+        air_predictor_set_launch_state(c, predictor, position, velocity)
+    });
     c.f[0] = air_time;
     c.g[V0][0] = position as u64;
     ret(c);

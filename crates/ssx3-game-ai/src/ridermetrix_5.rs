@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,8 +71,6 @@ const RM_BANKED_A0: u32 = 0x1a0;
 const RM_RIDER: u32 = 0x1ac;
 const RM_HUDFX: u32 = 0x1b0;
 const HUD_SLOT_SIZE: u32 = 0x9c;
-/// The rider's level (int, +0x2f4).
-const R_LEVEL: u32 = 0x2f4;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
 
@@ -210,7 +209,7 @@ pub fn complete_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
     if id >= 35 {
         let rider = rd32(c, m + RM_RIDER);
         bump(c, m + RM_BIG_TRICKS);
-        let level = rd32(c, rider.wrapping_add(R_LEVEL)) as i32;
+        let level = read_rider(c, rider, |x| x.uber_level);
         if level >= 6 {
             bump(c, m + RM_BIG_TRICKS_HIGH);
         }
@@ -519,6 +518,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const R_LEVEL: u32 = 0x2f4;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};

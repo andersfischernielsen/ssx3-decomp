@@ -427,7 +427,10 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let entries = rider.wrapping_add(R_RACE_ENTRIES);
 
     let n0 = read_rider(c, rider, |x| x.num_path_events_cur) as u32;
-    gcall(c, EA_MEM_COPY, [RACE_EVENTS, entries, n0 << 4])?;
+    // A bulk copy out of the rider's `path_events_cur`.
+    c.peek_at(&[entries], |c| {
+        gcall(c, EA_MEM_COPY, [RACE_EVENTS, entries, n0 << 4])
+    })?;
     let s3 = read_rider(c, rider, |x| x.num_path_events_cur);
     gcall(c, UPDATE_DIST_TO_FINISH, [rider, p_along, p_other, buf])?;
 

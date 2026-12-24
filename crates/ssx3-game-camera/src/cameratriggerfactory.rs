@@ -507,7 +507,7 @@ pub fn camera_sphere_trigger_contains_point(c: &mut Cpu, trigger: u32, point: u3
         let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
         m[3] = vmat_row(&m, translate);
 
-        let pt = rdq(c, point);
+        let pt = c.peek_at(&[point], |c| rdq(c, point));
         let q = vmat_row(&m, pt);
         let fx = FpuF32(q[0].0);
         let fy = FpuF32(q[1].0);

@@ -523,7 +523,7 @@ fn is_ai_or_nonlocal(c: &mut Cpu, rider: u32) -> R<bool> {
 /// the 16-byte vector at `at`.
 fn heading_dot(c: &mut Cpu, dir: [u32; 4], at: u32) -> FpuF32 {
     c.vu0().set_vf(3, dir);
-    c.lqc2(5, at);
+    c.peek_at(&[at], |c| c.lqc2(5, at));
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
     c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
     c.vu0().adda(0b1000, 4, Src::Bc(4, Y));

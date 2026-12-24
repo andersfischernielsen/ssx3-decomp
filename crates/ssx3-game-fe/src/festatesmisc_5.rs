@@ -863,8 +863,9 @@ pub fn race_progress_project_rider(c: &mut Cpu, index: u64, a2: u64, a3: u64) ->
     let position = call(c, target, &[add32(sub, delta as u32), delta, a2, a3])?;
     // `lq`: the aligned quadword holds the position.
     let quad = (position as u32) & !0xf;
-    let x = FpuF32(c.lwu(quad) as u32);
-    let y = FpuF32(c.lwu(quad + 4) as u32);
+    let (x, y) = c.peek_at(&[quad], |c| {
+        (FpuF32(c.lwu(quad) as u32), FpuF32(c.lwu(quad + 4) as u32))
+    });
     let record = record_address(index);
     let segment = c.lw(record + 4);
     let entry = sx(at(segments, 0).wrapping_add((segment as i32).wrapping_mul(0x14) as u32));

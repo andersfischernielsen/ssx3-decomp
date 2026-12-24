@@ -176,9 +176,14 @@ fn rider_rotate_around_axis(c: &mut Cpu, rider: Addr, axis: Addr, angle: FpuF32)
     abi::set_word(c, SP, sp.wrapping_sub(ROTATE_FRAME));
     let (sin, cos) = sin_cos(c, half_angle);
 
-    let z = axis.off(8).read_fpu(c);
-    let x = axis.read_fpu(c);
-    let y = axis.off(4).read_fpu(c);
+    // The axis is often the rider's own (`ground_normal`).
+    let (z, x, y) = c.peek_at(&[axis.0], |c| {
+        (
+            axis.off(8).read_fpu(c),
+            axis.read_fpu(c),
+            axis.off(4).read_fpu(c),
+        )
+    });
     let (dz, dx, dy) = (sin * z, sin * x, sin * y);
     let delta = vector([dx.0, dy.0, dz.0, cos.0]);
     let current = Vec4::from_f32s(read_rider(c, rider.0, |r| r.rotation));

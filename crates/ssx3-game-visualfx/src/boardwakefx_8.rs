@@ -567,7 +567,7 @@ pub fn dynamic_spray_fx_update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let curve1 = c.bus.read32(fx.wrapping_add(FX_CURVE));
         let c0 = rd_f32(c, curve1.wrapping_add(CURVE_730));
-        let vel_vec = rdq(c, vel_ptr);
+        let vel_vec = c.peek_at(&[vel_ptr], |c| rdq(c, vel_ptr));
         let trail = vscale_fpu(vel_vec, c0);
         let dt_spawn = rd_f32(c, gp.wrapping_sub(GP_DT_SPAWN));
         c.f[12] = dt_spawn.0;

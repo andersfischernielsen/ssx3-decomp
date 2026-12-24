@@ -216,7 +216,7 @@ pub fn ssx_audio_system_get_rider_speed_volume(c: &mut Cpu, rider: u32) -> R<u64
     let func = rd32(c, vt.wrapping_add(0x14));
     let recv = audio.wrapping_add(delta);
     let speed_vec = gcall(c, func, [recv, audio])?;
-    c.lqc2(3, speed_vec);
+    c.peek_at(&[speed_vec], |c| c.lqc2(3, speed_vec));
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
     c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
     c.vu0().adda(0b1000, 4, Src::Bc(4, Y));

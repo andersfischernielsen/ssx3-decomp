@@ -278,7 +278,7 @@ fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
         SLOT_GET_POSITION,
         &[],
     )?;
-    let (a, b) = (rdq(c, pos_i), rdq(c, pos_j));
+    let (a, b) = c.peek_at(&[pos_i, pos_j], |c| (rdq(c, pos_i), rdq(c, pos_j)));
     let d = vsub(a, b);
     let (dx, dy) = (fp(d[0]), fp(d[1]));
     let zero = FpuF32::ZERO;
@@ -460,7 +460,10 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
 
 /// `stream->Write(buf, len)`: virtual slot 1 of the replay stream.
 fn stream_write(c: &mut Cpu, stream: u32, buf: u32, len: u32) -> R<()> {
-    gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[buf, len])?;
+    // The stream copies the bytes in bulk: a rider block is written back for it first.
+    c.peek_at(&[buf], |c| {
+        gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[buf, len])
+    })?;
     Ok(())
 }
 

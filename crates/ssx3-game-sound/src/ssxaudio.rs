@@ -339,9 +339,14 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = rd32(c, emitter.wrapping_add(0x68));
     let slot = players.wrapping_add(player.wrapping_shl(2));
-    let z = Addr(pos_ptr.wrapping_add(8)).read_fpu(c);
-    let x = Addr(pos_ptr).read_fpu(c);
-    let y = Addr(pos_ptr.wrapping_add(4)).read_fpu(c);
+    // The emitter keeps a pointer to its source's position, often a rider's own.
+    let (z, x, y) = c.peek_at(&[pos_ptr], |c| {
+        (
+            Addr(pos_ptr.wrapping_add(8)).read_fpu(c),
+            Addr(pos_ptr).read_fpu(c),
+            Addr(pos_ptr.wrapping_add(4)).read_fpu(c),
+        )
+    });
     let listener = rd32(c, slot.wrapping_add(4));
     let m = c.read_object::<GameCamera, _>(listener, |g| g.view_matrix);
     let row = |i: usize| {

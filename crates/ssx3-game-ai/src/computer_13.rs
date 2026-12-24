@@ -571,10 +571,10 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
                         POINT_AT_DISTANCE,
                         [at(fp, SNAP_AHEAD), path, at(fp, SNAP_PARAM)],
                     )?;
-                    let pos = rdq(c, here);
+                    let pos = c.peek_at(&[here], |c| rdq(c, here));
                     let ahead = rdq(c, at(fp, SNAP_AHEAD));
                     let to_ahead = vsub(pos, ahead);
-                    let pos = rdq(c, here);
+                    let pos = c.peek_at(&[here], |c| rdq(c, here));
                     let closest = rdq(c, at(fp, SNAP_CLOSEST));
                     let to_closest = vsub(pos, closest);
                     let score =
@@ -653,7 +653,10 @@ const RESOURCE_RECORD_SIZE: u32 = 0x10;
 
 /// `stream->read(dst, len)`: the stream's virtual `read` (slot 2 of the vtable at `stream + 0`).
 fn stream_read(c: &mut Cpu, stream: u32, dst: u32, len: u32) -> R<()> {
-    gvcall(c, stream, 0, SLOT_STREAM_READ, &[dst, len])?;
+    // The stream fills the bytes in bulk (the rider's first 0x6c0 bytes on a replay load).
+    c.lend_at(&[dst], |c| {
+        gvcall(c, stream, 0, SLOT_STREAM_READ, &[dst, len])
+    })?;
     Ok(())
 }
 

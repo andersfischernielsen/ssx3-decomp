@@ -283,11 +283,14 @@ pub fn rider_update_orientation(
         wr32(c, buf.wrapping_add(FR_AXIS + 12), 0);
         c.f[12] = rate.0;
         c.f[13] = max_turn.0;
-        gcall(
-            c,
-            QUAT_FROM_TWO_VECTORS,
-            [buf.wrapping_add(FR_QUAT), buf.wrapping_add(FR_AXIS), up],
-        )?;
+        // `up` is usually the rider's own `ground_normal`.
+        c.peek_at(&[up], |c| {
+            gcall(
+                c,
+                QUAT_FROM_TWO_VECTORS,
+                [buf.wrapping_add(FR_QUAT), buf.wrapping_add(FR_AXIS), up],
+            )
+        })?;
         let mut target = rdq(c, buf.wrapping_add(FR_QUAT));
 
         // Is `heading` the zero vector?
@@ -347,9 +350,13 @@ pub fn rider_update_orientation(
                 MATH_SIN_COS,
                 [buf.wrapping_add(FR_SIN), buf.wrapping_add(FR_COS)],
             )?;
-            let ux = rdf(c, up);
-            let uy = rdf(c, up.wrapping_add(4));
-            let uz = rdf(c, up.wrapping_add(8));
+            let (ux, uy, uz) = c.peek_at(&[up], |c| {
+                (
+                    rdf(c, up),
+                    rdf(c, up.wrapping_add(4)),
+                    rdf(c, up.wrapping_add(8)),
+                )
+            });
             let sin = rdf(c, buf.wrapping_add(FR_SIN));
             let cos = rdf(c, buf.wrapping_add(FR_COS));
             let yaw_quat: V4 = [vu(sin * ux), vu(sin * uy), vu(sin * uz), vu(cos)];

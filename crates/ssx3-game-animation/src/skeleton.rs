@@ -293,7 +293,7 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
         let index = skel_index(bone);
         let mut rec = skel_record(c, TRANSLATE, MSG, model, bone);
         let old = vec4_of([rec[0], rec[1], rec[2], rec[3]]);
-        let shift = delta.read_vec4(c);
+        let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
         let sum = add(c.vu0(), old, shift);
         rec[..4].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
         if !set_skel_bone(c, model.0, index, rec) {
@@ -307,7 +307,7 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
                 continue;
             };
             let old = vec4_of([m[12], m[13], m[14], m[15]]);
-            let shift = delta.read_vec4(c);
+            let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
             let sum = add(c.vu0(), old, shift);
             m[12..].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
             if !set_skel_matrix(c, model.0, field, mindex, m) {

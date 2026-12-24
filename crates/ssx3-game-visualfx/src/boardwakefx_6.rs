@@ -253,7 +253,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
                 VT_SLOT_GET_POSITION,
                 &[],
             )?;
-            let pos = rdq(c, pos_ptr);
+            let pos = c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr));
 
             // Bone rows: bpos = row 3, up = row 2, side = row 0.
             let rider = rd32(c, this.wrapping_add(SELF_RIDER));

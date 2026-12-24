@@ -974,7 +974,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     wrf(c, at(0xb4), if flip { -lean } else { lean });
 
     let velocity = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 2, &[])?;
-    let speed = vlen(vec_at(c, velocity));
+    let speed = vlen(c.peek_at(&[velocity], |c| vec_at(c, velocity)));
     wrf(c, at(0xb8), speed);
     wrf(c, at(0xbc), speed.abs());
     let heading = Vec4::from_f32s(read_rider(c, rider, |r| r.velocity));

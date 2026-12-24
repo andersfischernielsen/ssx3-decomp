@@ -394,7 +394,7 @@ pub fn rider_compute_lod(c: &mut Cpu, r: u32) -> R<()> {
     let base = r.wrapping_add(R_BASE);
     let v = gvcall(c, base, 0, BASE_SLOT_POSITION, &[base])?;
     let rows = std::array::from_fn(|k| rdq(c, m.wrapping_add(0x10 * k as u32)));
-    let z = depth(&rows, rdq(c, v));
+    let z = depth(&rows, c.peek_at(&[v], |c| rdq(c, v)));
 
     let d = drawer(c);
     let angle = gvcall_f0(c, d, DRAWER_VT, VT_VIEW_ANGLE, &[d])?;
@@ -428,6 +428,11 @@ fn a_rider_compute_lod(c: &mut Cpu) {
 /// the test's `this` before the builder runs, the test's function pointer after it (the
 /// builder may rewrite its slot).
 fn drawer_box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
+    // The box is the rider's own bounds or its model's.
+    c.peek_at(&[min, max], |c| box_on_screen(c, min, max))
+}
+
+fn box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
     framed(c, BOX_RECORD, |c, record| {
         let d = drawer(c);
         let vt = rd32(c, d.wrapping_add(DRAWER_VT));

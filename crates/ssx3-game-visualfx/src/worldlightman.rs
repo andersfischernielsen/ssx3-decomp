@@ -541,9 +541,12 @@ pub fn world_light_man_find_strongest_lights(
     max: i64,
 ) -> R<()> {
     let lights = find_strongest_lights_value(c, a, b, mgr, max)?;
-    for (i, light) in lights.into_iter().enumerate() {
-        c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), light as u64);
-    }
+    // `out` is the rider's `active_lights`.
+    c.lend_at(&[out], |c| {
+        for (i, light) in lights.into_iter().enumerate() {
+            c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), light as u64);
+        }
+    });
     Ok(())
 }
 
