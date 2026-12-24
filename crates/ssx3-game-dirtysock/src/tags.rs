@@ -1043,7 +1043,7 @@ impl TagRecord {
 
     /// `int TagFieldSetAddress(char* record, int len, const char* name, unsigned addr)` (0x3ebfc8).
     /// Write the high octet first, without zero padding.
-    fn set_address(&mut self, c: &mut Cpu, name: u64, address: u64) -> R<u64> {
+    pub(crate) fn set_address(&mut self, c: &mut Cpu, name: u64, address: u64) -> R<u64> {
         let mut field = self.prefix(c, name);
         for (i, octet) in (address as u32).to_be_bytes().into_iter().enumerate() {
             if i != 0 {

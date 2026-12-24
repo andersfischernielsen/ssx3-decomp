@@ -19,23 +19,12 @@
 //! - `ProtoPingResponse` stages its 16-byte reply header in its frame with the old unaligned
 //!   word helpers and re-reads the ping's reply pointer between stores, preserving aliasing.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`; typed
-//! bodies and boundary tests are kept here for the record):
-//! - `NetGameUtilQuery` (0x003e72a0): its old `0x80` frame holds the DirtyRpc request record at
-//!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` (0x003f4c98) and passed on to
-//!   `DirtyRpc_Call` (0x003f4c68), and the reply word at `sp+0x20`, written by legacy
-//!   `DirtyRpc_Call` and read back by typed code as the result.
-//! - `ProtoPingCreate` (0x003e7340): its old `0x40` frame holds the DirtyRpc request record at
-//!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` and passed on to `DirtyRpc_Call`.
-//! - `ProtoPingDestroy` (0x003e73e0): same request record at `sp+0x10` written by
-//!   `DirtyRpc_InitRequest` and passed to `DirtyRpc_Call`.
-//! - `ProtoPingRequest` (0x003e7450): its old `0x80` frame holds the request record at
-//!   `sp+0x10` written by legacy `DirtyRpc_InitRequest` and passed to `DirtyRpc_Call`, plus the
-//!   reply word at `sp+0x20` written by `DirtyRpc_Call` and read back by typed code.
-//! - `LobbyApi_DebugPrintf` (0x003e76a8): its old `0x1090` frame holds the varargs save area at
-//!   `sp+0x1050` (typed code fills it) and the 0x1000-byte formatted text buffer at `sp+0`,
-//!   written by legacy `vsprintf` (0x004186c8) and passed to the debug callback at
-//!   `api+0x548`.
+//! The DirtyRpc functions (`NetGameUtilQuery`, `ProtoPingCreate`, `ProtoPingDestroy`,
+//! `ProtoPingRequest`) bind a fresh request record (zeroed, not the stack leftovers the old body
+//! handed to `DirtyRpc_InitRequest`) in a lent frame and pass it to the one `DirtyRpc_Call`; the
+//! reply word / handle slot is a pointer the transport keeps in its waiter ring and writes
+//! through (a real boundary), cleared before the call. `LobbyApi_DebugPrintf` formats its text
+//! natively (`sprintf_slots`) and lends it to the registered debug callback only.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves
 //! (apart from the scratch frames and stack arguments above), event delivery timing (native code
@@ -49,6 +38,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::sprintf_slots;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,9 +46,7 @@ type R<T> = Result<T, Unwound>;
 
 const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
 const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
-#[cfg(all(test, feature = "ee-reference"))]
 const NET_RPC_ALLOC: u32 = 0x0025_6bb0;
-#[cfg(all(test, feature = "ee-reference"))]
 const NET_RPC_FREE: u32 = 0x0025_6bd8;
 const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
@@ -66,8 +54,6 @@ const MEMSET: u32 = 0x0041_6210;
 const MEMCPY: u32 = 0x0041_605c;
 const INVALID_DCACHE: u32 = 0x0042_47d8;
 const NET_TICK: u32 = 0x003f_4de8;
-#[cfg(all(test, feature = "ee-reference"))]
-const VSPRINTF: u32 = 0x0041_86c8;
 const SPRINTF: u32 = 0x0041_7828;
 const STRCMP: u32 = 0x0041_65a8;
 const LOBBY_API_POP_REQUEST: u32 = 0x003e_77f0;
@@ -85,9 +71,7 @@ const LOBBY_API_TABLES: u32 = 0x310;
 const LOBBY_API_TABLES2: u32 = 0x314;
 const LOBBY_API_REQUESTS: u32 = 0x53c;
 const LOBBY_API_PING_COUNT: u32 = 0x540;
-#[cfg(all(test, feature = "ee-reference"))]
 const LOBBY_API_DEBUG_ARG: u32 = 0x544;
-#[cfg(all(test, feature = "ee-reference"))]
 const LOBBY_API_DEBUG_CB: u32 = 0x548;
 const LOBBY_API_REQ_ID: u32 = 0x54c;
 const LOBBY_SLOT_SIZE: u32 = 0x14;
@@ -120,30 +104,21 @@ const PING_BUFFER: u32 = 0x10;
 
 /// Four-char codes and constants.
 const TAG_PING: u32 = 0x7069_6e67;
-#[cfg(all(test, feature = "ee-reference"))]
 const TAG_GMUT: u32 = 0x676d_7574;
-#[cfg(all(test, feature = "ee-reference"))]
 const TAG_QUER: u32 = 0x7175_6572;
-#[cfg(all(test, feature = "ee-reference"))]
 const TAG_CREA: u32 = 0x6372_6561;
-#[cfg(all(test, feature = "ee-reference"))]
 const TAG_DEST: u32 = 0x6465_7374;
-#[cfg(all(test, feature = "ee-reference"))]
 const TAG_REQU: u32 = 0x7265_7175;
 const TAG_RESP: u32 = 0x7265_7370;
 const TAG_DQUE: u64 = 0x4451_5545;
 const PING_RESPONSE_RECORD: u32 = 0x0051_eee8;
 const PING_RESPONSE_CALLBACK: u32 = 0x003e_74e8;
 const PING_RESPONSE_SIZE: u32 = 0x800;
-#[cfg(all(test, feature = "ee-reference"))]
 const DEFAULT_QUERY_NAME: u32 = 0x004a_4868;
 const ROOM_COUNT_FORMAT: u32 = 0x004a_4870;
-#[cfg(all(test, feature = "ee-reference"))]
 const PING_SIZE: u32 = 0x854;
-#[cfg(all(test, feature = "ee-reference"))]
 const PING_ALIGN: u64 = 0xffff_ffff_ffff_ffc0;
 const REQ_ID_MASK: u64 = 0x7fff_ffff;
-#[cfg(all(test, feature = "ee-reference"))]
 const ALLOC_ONE: u64 = 1;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -169,6 +144,16 @@ fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
         c.g[SP][0] = stack;
     }
     r
+}
+
+/// A fresh `DirtyRpc` request record (`index`, `server`, `key`, `id`: four words) at `at`. The
+/// old bodies handed `DirtyRpc_InitRequest` whatever their frame held there (it compares the
+/// cached words and only rescans the client table on a mismatch); a zeroed record always takes
+/// the scan, which is what the cache-miss path of the old code does.
+fn fresh_request(c: &mut Cpu, at: u32) {
+    for word in 0..4 {
+        c.sw(at.wrapping_add(4 * word), 0);
+    }
 }
 
 /// The old `lwl`/`lwr`/`swl`/`swr` pair at `addr`, returning the 32-bit word.
@@ -199,12 +184,16 @@ fn store_qword_unaligned(c: &mut Cpu, addr: u32, value: u64) {
     c.sdr(T0, addr);
 }
 
-// --- NetGameUtilQuery (0x003e72a0), held under Rule 4. -----------------------------------------
+// --- NetGameUtilQuery (0x003e72a0). ------------------------------------------------------------
 
-/// `long NetGameUtilQuery(long ctx, const char* name, long a, long b)` (0x3e72a0), held under Rule
-/// 4: its stack frame holds the legacy `DirtyRpc_InitRequest` record and the legacy
-/// `DirtyRpc_Call` reply word. Kept as typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `long NetGameUtilQuery(long ctx, const char* name, long a, long b)` (0x3e72a0): bind a fresh
+/// `gmut`/`quer` request and send it with the whole `ctx`, `name` (or the default query name),
+/// `-1`, `a` and `b` lanes; the answer is the reply word the transport stores through the
+/// pointer it is given (cleared first).
+///
+/// Boundary: the request record and the reply word live in a lent frame because
+/// `DirtyRpc_Call` keeps the pointers in its waiter ring and the transport writes the reply
+/// through them (nothing else reads them).
 pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> R<u64> {
     with_frame(c, 0x80, |c, frame| {
         let name_ptr = if name == 0 {
@@ -213,12 +202,14 @@ pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> 
             name
         };
         let req = sx(frame.wrapping_add(0x10));
+        fresh_request(c, frame.wrapping_add(0x10));
         call_full(
             c,
             DIRTY_RPC_INIT_REQUEST,
             [req, TAG_GMUT as u64, TAG_QUER as u64, 0, 0, 0, 0, 0],
         )?;
         let reply_slot = sx(frame.wrapping_add(0x20));
+        c.sw(frame.wrapping_add(0x20), 0);
         c.sw(frame, ALLOC_ONE);
         c.sw(frame.wrapping_add(8), reply_slot);
         call_full(
@@ -230,12 +221,14 @@ pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> 
     })
 }
 
-// --- ProtoPingCreate (0x003e7340), held under Rule 4. ------------------------------------------
+// --- ProtoPingCreate (0x003e7340). -------------------------------------------------------------
 
-/// `ProtoPing* ProtoPingCreate()` (0x3e7340), held under Rule 4: its stack frame holds the
-/// legacy `DirtyRpc_InitRequest` record passed to `DirtyRpc_Call`. Kept as typed code for the
-/// record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `ProtoPing* ProtoPingCreate()` (0x3e7340): allocate and clear a ping object, point its reply
+/// buffer at the 64-byte aligned part of the allocation, and issue the `ping`/`crea` request
+/// that stores the channel handle in the object (`+0xc`).
+///
+/// Boundary: the request record is lent in the frame to the one `DirtyRpc_Call`, which keeps
+/// the handle slot pointer in its waiter ring.
 pub fn proto_ping_create(c: &mut Cpu) -> R<u64> {
     with_frame(c, 0x40, |c, frame| {
         let alloc = call_full(c, NET_RPC_ALLOC, [PING_SIZE as u64, 0, 0, 0, 0, 0, 0, 0])?;
@@ -244,6 +237,7 @@ pub fn proto_ping_create(c: &mut Cpu) -> R<u64> {
         let aligned = sx(alloc_lo.wrapping_add(0x53)) & PING_ALIGN;
         c.sw(alloc_lo.wrapping_add(PING_BUFFER), aligned);
         let req = sx(frame.wrapping_add(0x10));
+        fresh_request(c, frame.wrapping_add(0x10));
         call_full(
             c,
             DIRTY_RPC_INIT_REQUEST,
@@ -257,15 +251,16 @@ pub fn proto_ping_create(c: &mut Cpu) -> R<u64> {
     })
 }
 
-// --- ProtoPingDestroy (0x003e73e0), held under Rule 4. -----------------------------------------
+// --- ProtoPingDestroy (0x003e73e0). ------------------------------------------------------------
 
-/// `void ProtoPingDestroy(ping)` (0x3e73e0), held under Rule 4: its stack frame holds the legacy
-/// `DirtyRpc_InitRequest` record passed to `DirtyRpc_Call`. Kept as typed code for the record
-/// (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `void ProtoPingDestroy(ping)` (0x3e73e0): issue the `ping`/`dest` request for the object's
+/// channel handle (no reply wanted), then free the object.
+///
+/// Boundary: the request record is lent in the frame to the one `DirtyRpc_Call`.
 pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<()> {
     with_frame(c, 0x40, |c, frame| {
         let req = sx(frame.wrapping_add(0x10));
+        fresh_request(c, frame.wrapping_add(0x10));
         call_full(
             c,
             DIRTY_RPC_INIT_REQUEST,
@@ -280,15 +275,19 @@ pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<()> {
     })
 }
 
-// --- ProtoPingRequest (0x003e7450), held under Rule 4. -----------------------------------------
+// --- ProtoPingRequest (0x003e7450). ------------------------------------------------------------
 
-/// `u32 ProtoPingRequest(ping, a1, a2, a3)` (0x3e7450), held under Rule 4: its stack frame holds
-/// the legacy `DirtyRpc_InitRequest` record and the legacy `DirtyRpc_Call` reply word. Kept as
-/// typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `u32 ProtoPingRequest(ping, a1, a2, a3)` (0x3e7450): issue the `ping`/`requ` request for the
+/// object's channel handle with the whole `a1`..`a3` lanes; the answer is the reply word the
+/// transport stores through the pointer it is given (cleared first).
+///
+/// Boundary: the request record and the reply word live in a lent frame because
+/// `DirtyRpc_Call` keeps the pointers in its waiter ring and the transport writes the reply
+/// through them.
 pub fn proto_ping_request(c: &mut Cpu, ping: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     with_frame(c, 0x80, |c, frame| {
         let req = sx(frame.wrapping_add(0x10));
+        fresh_request(c, frame.wrapping_add(0x10));
         call_full(
             c,
             DIRTY_RPC_INIT_REQUEST,
@@ -296,6 +295,7 @@ pub fn proto_ping_request(c: &mut Cpu, ping: u64, a1: u64, a2: u64, a3: u64) -> 
         )?;
         let handle = c.lw((ping as u32).wrapping_add(PING_HANDLE));
         let reply_slot = sx(frame.wrapping_add(0x20));
+        c.sw(frame.wrapping_add(0x20), 0);
         c.sw(frame.wrapping_add(8), reply_slot);
         c.sw(frame, ALLOC_ONE);
         call_full(c, DIRTY_RPC_CALL, [req, 1, handle, a1, a2, a3, 0, 0])?;
@@ -305,46 +305,134 @@ pub fn proto_ping_request(c: &mut Cpu, ping: u64, a1: u64, a2: u64, a3: u64) -> 
 
 // --- ProtoPingResponse (0x003e7500). -----------------------------------------------------------
 
+/// Where a taken ping reply goes: the guest buffers of [`proto_ping_response`], or Rust values
+/// ([`proto_ping_reply`]). The reply buffer is read between the stores, as the old body did.
+trait ReplyTaker {
+    /// Is the 16-byte header wanted?
+    fn wants_header(&self) -> bool;
+    /// Header word `index` (0..4).
+    fn header_word(&mut self, c: &mut Cpu, index: u32, word: u32);
+    /// The payload (the reply's bytes after the header; the reply buffer is `ping+0x10`).
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()>;
+}
+
+/// The old destination: the header at `out`, the payload at `dst` (at most `*lenp` bytes, which
+/// is lowered to the payload's size when that is smaller).
+struct GuestReply {
+    dst: u64,
+    lenp: u64,
+    out: u64,
+}
+
+impl ReplyTaker for GuestReply {
+    fn wants_header(&self) -> bool {
+        self.out != 0
+    }
+
+    fn header_word(&mut self, c: &mut Cpu, index: u32, word: u32) {
+        let at = (self.out as u32).wrapping_add(4 * index);
+        if index == 0 {
+            c.sw(at, word.into());
+        } else {
+            store_word_unaligned(c, at, word);
+        }
+    }
+
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()> {
+        let lenp = self.lenp;
+        if lenp != 0 {
+            let count_word = c.lw(ping);
+            let len_word = c.lw(lenp as u32);
+            let sub = sx((count_word as u32).wrapping_sub(0x10));
+            let cap = (sub as i64) < (len_word as i64);
+            let src_base = if cap {
+                c.sw(lenp as u32, sub);
+                c.lw(ping.wrapping_add(PING_BUFFER))
+            } else {
+                c.lw(ping.wrapping_add(PING_BUFFER))
+            };
+            let len = c.lw(lenp as u32);
+            let src = sx((src_base as u32).wrapping_add(0x10));
+            call_full(c, MEMCPY, [self.dst, src, len, 0, 0, 0, 0, 0])?;
+        }
+        Ok(())
+    }
+}
+
+/// A ping reply as values: the header words and the payload (at most `cap` bytes).
+pub struct PingReply {
+    pub header: [u32; 4],
+    pub payload: Vec<u8>,
+    cap: i64,
+}
+
+impl ReplyTaker for PingReply {
+    fn wants_header(&self) -> bool {
+        true
+    }
+
+    fn header_word(&mut self, _c: &mut Cpu, index: u32, word: u32) {
+        self.header[index as usize] = word;
+    }
+
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()> {
+        let count_word = c.lw(ping);
+        let sub = sx((count_word as u32).wrapping_sub(0x10));
+        let len = if (sub as i64) < self.cap {
+            sub as i64
+        } else {
+            self.cap
+        };
+        let src = c.lw(ping.wrapping_add(PING_BUFFER)).wrapping_add(0x10) as u32;
+        self.payload = (0..len.max(0) as u32)
+            .map(|i| c.lbu(src.wrapping_add(i)) as u8)
+            .collect();
+        Ok(())
+    }
+}
+
 /// `u32 ProtoPingResponse(ping, dst, lenp, out)` (0x3e7500): take a queued ping reply, copy the
 /// 16-byte header to `out` and the payload after it to `dst` (capping `*lenp`), clear the count
 /// and tick, then unless flagged or pending or re-armed under 6 ticks ago issue the `ping/resp`
 /// RPC into the ping's reply buffer and return the header word (0 when nothing was queued).
 pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
+    Ok(take_ping_reply(c, ping, &mut GuestReply { dst, lenp, out })?.0)
+}
+
+/// [`proto_ping_response`] with the reply as values (payload capped at `cap` bytes): the result
+/// word (the header's first word, 0 when nothing was queued) and the reply, if one was queued.
+pub fn proto_ping_reply(c: &mut Cpu, ping: u32, cap: i64) -> R<(u64, Option<PingReply>)> {
+    let mut reply = PingReply {
+        header: [0; 4],
+        payload: Vec::new(),
+        cap,
+    };
+    let (word, took) = take_ping_reply(c, ping, &mut reply)?;
+    Ok((word, took.then_some(reply)))
+}
+
+/// Take the queued reply (if any) into `to`, then the re-arm tail: the result word and whether a
+/// reply was queued.
+fn take_ping_reply(c: &mut Cpu, ping: u32, to: &mut dyn ReplyTaker) -> R<(u64, bool)> {
+    let mut took = false;
+    let word = with_frame(c, 0x50, |c, frame| {
         c.sw(frame.wrapping_add(0x10), 0);
         let count = c.lw(ping.wrapping_add(PING_COUNT)) as i64;
         if count > 0 {
+            took = true;
             let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
             let word = load_word_unaligned(c, reply);
             store_word_unaligned(c, frame.wrapping_add(0x10), word);
             let header = c.lw(frame.wrapping_add(0x10));
-            if out != 0 {
-                c.sw(out as u32, header);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(4));
-                store_word_unaligned(c, (out as u32).wrapping_add(4), w);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(8));
-                store_word_unaligned(c, (out as u32).wrapping_add(8), w);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(0xc));
-                store_word_unaligned(c, (out as u32).wrapping_add(0xc), w);
+            if to.wants_header() {
+                to.header_word(c, 0, header as u32);
+                for index in 1..4u32 {
+                    let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
+                    let w = load_word_unaligned(c, reply.wrapping_add(4 * index));
+                    to.header_word(c, index, w);
+                }
             }
-            if lenp != 0 {
-                let count_word = c.lw(ping);
-                let len_word = c.lw(lenp as u32);
-                let sub = sx((count_word as u32).wrapping_sub(0x10));
-                let cap = (sub as i64) < (len_word as i64);
-                let src_base = if cap {
-                    c.sw(lenp as u32, sub);
-                    c.lw(ping.wrapping_add(PING_BUFFER))
-                } else {
-                    c.lw(ping.wrapping_add(PING_BUFFER))
-                };
-                let len = c.lw(lenp as u32);
-                let src = sx((src_base as u32).wrapping_add(0x10));
-                call_full(c, MEMCPY, [dst, src, len, 0, 0, 0, 0, 0])?;
-            }
+            to.payload(c, ping)?;
             c.sw(ping.wrapping_add(PING_COUNT), 0);
             c.sw(ping.wrapping_add(PING_TICK), 0);
         }
@@ -392,59 +480,42 @@ pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64
             }
         }
         Ok(c.lw(frame.wrapping_add(0x10)))
-    })
+    })?;
+    Ok((word, took))
 }
 
-// --- LobbyApi_DebugPrintf (0x003e76a8), held under Rule 4. -------------------------------------
+// --- LobbyApi_DebugPrintf (0x003e76a8). --------------------------------------------------------
 
-/// `void LobbyApi_DebugPrintf(api, fmt, ...)` (0x3e76a8), held under Rule 4: legacy `vsprintf`
-/// writes the formatted text into the private frame buffer and the callback receives it. Kept
-/// as typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `void LobbyApi_DebugPrintf(api, fmt, ...)` (0x3e76a8): format the text (at most `0xfff`
+/// bytes; `regs` are the arguments in `a2`..`t3`, the rest are at `stack`, the caller's `sp`)
+/// and give it to the debug callback at `api+0x548` with its argument from `api+0x544`.
+///
+/// Boundary: the text is written into a lent `0x1090`-byte frame only for the callback, a
+/// registered guest function pointer that takes the buffer's address.
 pub fn lobby_api_debug_printf(
     c: &mut Cpu,
     api: u32,
-    fmt: u64,
-    a2: u64,
-    a3: u64,
-    t0: u64,
-    t1: u64,
-    t2: u64,
-    t3: u64,
+    fmt: u32,
+    regs: [u64; 6],
+    stack: u32,
 ) -> R<()> {
+    const MAX_TEXT: usize = 0xfff;
+    let mut text = sprintf_slots(c, fmt, &regs, stack);
+    text.truncate(MAX_TEXT);
+    let callback = c.lw(api.wrapping_add(LOBBY_API_DEBUG_CB));
+    let target = callback as u32;
+    if target == 0 {
+        // The old body leaves the (null) callback word in `v0`.
+        c.g[V0][0] = callback;
+        return Ok(());
+    }
     with_frame(c, 0x1090, |c, frame| {
-        c.sd(frame.wrapping_add(0x1060), a2);
-        c.sd(frame.wrapping_add(0x1068), a3);
-        c.sd(frame.wrapping_add(0x1070), t0);
-        c.sd(frame.wrapping_add(0x1078), t1);
-        c.sd(frame.wrapping_add(0x1080), t2);
-        c.sd(frame.wrapping_add(0x1088), t3);
-        c.swc1(12, frame.wrapping_add(0x1050));
-        c.swc1(14, frame.wrapping_add(0x1054));
-        c.swc1(16, frame.wrapping_add(0x1058));
-        c.swc1(18, frame.wrapping_add(0x105c));
-        call_full(
-            c,
-            VSPRINTF,
-            [
-                sx(frame),
-                fmt,
-                sx(frame.wrapping_add(0x1060)),
-                a3,
-                t0,
-                t1,
-                t2,
-                t3,
-            ],
-        )?;
-        let callback = c.lw(api.wrapping_add(LOBBY_API_DEBUG_CB));
-        let target = callback as u32;
-        if target == 0 {
-            c.g[V0][0] = callback;
-        } else {
-            let debug_arg = c.lw(api.wrapping_add(LOBBY_API_DEBUG_ARG));
-            call_full(c, target, [debug_arg, sx(frame), 0, 0, 0, 0, 0, 0])?;
+        for (i, &byte) in text.iter().enumerate() {
+            c.sb(frame.wrapping_add(i as u32), byte.into());
         }
+        c.sb(frame.wrapping_add(text.len() as u32), 0);
+        let debug_arg = c.lw(api.wrapping_add(LOBBY_API_DEBUG_ARG));
+        call_full(c, target, [debug_arg, sx(frame), 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })
 }
@@ -514,68 +585,122 @@ pub fn lobby_api_add_request(c: &mut Cpu, api: u32, tag: u32, a2: u32, a3: u32) 
 /// only the queue head at `api+0x53c`: when its tag is `tag` or `tag` is the `'DQUE'` wildcard,
 /// unlink it, copy it into `out` and free it. Returns whether the queue is non-empty afterwards.
 pub fn lobby_api_pop_request(c: &mut Cpu, api: u32, out_full: u64, tag: u64) -> R<u64> {
-    let out = out_full as u32;
-    call_full(
-        c,
-        MEMSET,
-        [out_full, 0, LOBBY_REQ_SIZE as u64, 0, 0, 0, 0, 0],
-    )?;
+    let (_, pending) = pop_request_inner(c, api, Some(out_full), tag)?;
+    Ok(pending)
+}
+
+/// The first `0x40` bytes of a request taken off the queue by
+/// [`lobby_api_pop_request_value`] (the reply callback at `+0x38` and its argument at `+0x3c`).
+pub struct PoppedRequest {
+    bytes: [u8; 0x40],
+}
+
+impl PoppedRequest {
+    fn word(&self, at: u32) -> u32 {
+        let at = at as usize;
+        u32::from_le_bytes([
+            self.bytes[at],
+            self.bytes[at + 1],
+            self.bytes[at + 2],
+            self.bytes[at + 3],
+        ])
+    }
+
+    /// The reply callback (0 when there is none).
+    pub fn callback(&self) -> u32 {
+        self.word(LOBBY_REQ_ARG2)
+    }
+
+    /// The callback's argument.
+    pub fn callback_arg(&self) -> u32 {
+        self.word(LOBBY_REQ_ARG3)
+    }
+}
+
+/// [`lobby_api_pop_request`] with the taken request as a value, and whether the queue is
+/// non-empty afterwards (the old result). With `out` the old `0x44`-byte record is also written
+/// there (zeroed first, then the node's `0x40` bytes and its next link at `+0x40`); without it
+/// the record exists only as the returned value.
+pub fn lobby_api_pop_request_value(
+    c: &mut Cpu,
+    api: u32,
+    out: Option<u32>,
+    tag: u64,
+) -> R<(Option<PoppedRequest>, u64)> {
+    pop_request_inner(c, api, out.map(sx), tag)
+}
+
+/// Body of [`lobby_api_pop_request_value`] with the `out` lane whole (the old body forwards it
+/// to `memset` as it came; the copy uses its low word).
+fn pop_request_inner(
+    c: &mut Cpu,
+    api: u32,
+    out_full: Option<u64>,
+    tag: u64,
+) -> R<(Option<PoppedRequest>, u64)> {
+    let out = out_full.map(|o| o as u32);
+    if let Some(out_full) = out_full {
+        call_full(
+            c,
+            MEMSET,
+            [out_full, 0, LOBBY_REQ_SIZE as u64, 0, 0, 0, 0, 0],
+        )?;
+    }
     let head = c.lw(api.wrapping_add(LOBBY_API_REQUESTS));
     if head == 0 {
         let v0 = c.lw(api.wrapping_add(LOBBY_API_REQUESTS));
-        return Ok((0u64 < v0) as u64);
+        return Ok((None, (0u64 < v0) as u64));
     }
     let head_tag = c.lw((head as u32).wrapping_add(LOBBY_REQ_TAG));
     if head_tag != tag && tag != TAG_DQUE {
         let v0 = c.lw(api.wrapping_add(LOBBY_API_REQUESTS));
-        return Ok((0u64 < v0) as u64);
+        return Ok((None, (0u64 < v0) as u64));
     }
     let node = head as u32;
     let next = c.lw(node.wrapping_add(LOBBY_REQ_NEXT));
-    let aligned = ((node | out) & 7) == 0;
+    let aligned = ((node | out.unwrap_or(node)) & 7) == 0;
+    let mut bytes = [0u8; 0x40];
     c.sw(api.wrapping_add(LOBBY_API_REQUESTS), next);
-    if aligned {
-        for block in 0..2u32 {
-            let s = node.wrapping_add(0x20 * block);
-            let d = out.wrapping_add(0x20 * block);
-            let w = [
+    for block in 0..2u32 {
+        let s = node.wrapping_add(0x20 * block);
+        let w = if aligned {
+            [
                 c.ld(s),
                 c.ld(s.wrapping_add(8)),
                 c.ld(s.wrapping_add(0x10)),
                 c.ld(s.wrapping_add(0x18)),
-            ];
-            c.sd(d, w[0]);
-            c.sd(d.wrapping_add(8), w[1]);
-            c.sd(d.wrapping_add(0x10), w[2]);
-            c.sd(d.wrapping_add(0x18), w[3]);
-            if block == 0 && event_due(c) {
-                deliver_event_here(c, 0x003e_78bc);
-            }
-        }
-    } else {
-        for block in 0..2u32 {
-            let s = node.wrapping_add(0x20 * block);
-            let d = out.wrapping_add(0x20 * block);
-            let w = [
+            ]
+        } else {
+            [
                 load_qword_unaligned(c, s),
                 load_qword_unaligned(c, s.wrapping_add(8)),
                 load_qword_unaligned(c, s.wrapping_add(0x10)),
                 load_qword_unaligned(c, s.wrapping_add(0x18)),
-            ];
-            store_qword_unaligned(c, d, w[0]);
-            store_qword_unaligned(c, d.wrapping_add(8), w[1]);
-            store_qword_unaligned(c, d.wrapping_add(0x10), w[2]);
-            store_qword_unaligned(c, d.wrapping_add(0x18), w[3]);
-            if block == 0 && event_due(c) {
-                deliver_event_here(c, 0x003e_7864);
+            ]
+        };
+        keep_quads(&mut bytes, block, &w);
+        if let Some(out) = out {
+            let d = out.wrapping_add(0x20 * block);
+            for (i, &q) in w.iter().enumerate() {
+                let at = d.wrapping_add(8 * i as u32);
+                if aligned {
+                    c.sd(at, q);
+                } else {
+                    store_qword_unaligned(c, at, q);
+                }
             }
+        }
+        if block == 0 && event_due(c) {
+            deliver_event_here(c, if aligned { 0x003e_78bc } else { 0x003e_7864 });
         }
     }
     let tail = c.lw(node.wrapping_add(LOBBY_REQ_NEXT));
-    c.sw(out.wrapping_add(0x40), tail);
+    if let Some(out) = out {
+        c.sw(out.wrapping_add(0x40), tail);
+    }
     call_full(c, LOBBY_MEM_FREE, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
     let v0 = c.lw(api.wrapping_add(LOBBY_API_REQUESTS));
-    Ok((0u64 < v0) as u64)
+    Ok((Some(PoppedRequest { bytes }), (0u64 < v0) as u64))
 }
 
 // --- LobbyApi_PopPingRequest (0x003e7918). -----------------------------------------------------
@@ -592,9 +717,62 @@ pub fn lobby_api_pop_ping_request(
     addr: u64,
     now: u64,
 ) -> R<u64> {
+    let taken = pop_ping_request(c, api, Some(out), name, addr, now)?;
+    Ok(taken.is_some() as u64)
+}
+
+/// The first `0x40` bytes of a ping request taken off the queue (the node's fields: address at
+/// `+8`, deadline at `+0xc`, name at `+0x18`, reply callback at `+0x38` and its argument at `+0x3c`).
+pub struct PingRequest {
+    bytes: [u8; 0x40],
+}
+
+impl PingRequest {
+    fn word(&self, at: usize) -> u32 {
+        u32::from_le_bytes([
+            self.bytes[at],
+            self.bytes[at + 1],
+            self.bytes[at + 2],
+            self.bytes[at + 3],
+        ])
+    }
+
+    /// The pinged address.
+    pub fn address(&self) -> u32 {
+        self.word(LOBBY_PINGREQ_ADDR as usize)
+    }
+
+    /// The name text (up to its NUL, at most the 0x20 bytes the field holds).
+    pub fn name(&self) -> &[u8] {
+        let field = &self.bytes[LOBBY_PINGREQ_NAME as usize..LOBBY_PINGREQ_NAME as usize + 0x20];
+        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+        &field[..end]
+    }
+
+    /// The reply callback (0 when there is none).
+    pub fn callback(&self) -> u32 {
+        self.word(LOBBY_REQ_ARG2 as usize)
+    }
+
+    /// The callback's argument.
+    pub fn callback_arg(&self) -> u32 {
+        self.word(LOBBY_REQ_ARG3 as usize)
+    }
+}
+
+/// [`lobby_api_pop_ping_request`] with the taken request as a value; with `out` the node is also
+/// copied there (its `0x40` bytes and the next link at `+0x40`), as the old record copy did.
+pub fn pop_ping_request(
+    c: &mut Cpu,
+    api: u32,
+    out: Option<u32>,
+    name: u64,
+    addr: u64,
+    now: u64,
+) -> R<Option<PingRequest>> {
     let head = c.lw(api.wrapping_add(LOBBY_API_REQUESTS));
     if head == 0 {
-        return Ok(0);
+        return Ok(None);
     }
     let mut link = api.wrapping_add(LOBBY_API_REQUESTS);
     loop {
@@ -664,22 +842,26 @@ pub fn lobby_api_pop_ping_request(
             }
         }
         let next = c.lw(node.wrapping_add(LOBBY_REQ_NEXT));
-        let aligned = ((node | out) & 7) == 0;
+        let aligned = ((node | out.unwrap_or(node)) & 7) == 0;
+        let mut bytes = [0u8; 0x40];
         c.sw(link, next);
         if aligned {
             for block in 0..2u32 {
                 let s = node.wrapping_add(0x20 * block);
-                let d = out.wrapping_add(0x20 * block);
                 let w = [
                     c.ld(s),
                     c.ld(s.wrapping_add(8)),
                     c.ld(s.wrapping_add(0x10)),
                     c.ld(s.wrapping_add(0x18)),
                 ];
-                c.sd(d, w[0]);
-                c.sd(d.wrapping_add(8), w[1]);
-                c.sd(d.wrapping_add(0x10), w[2]);
-                c.sd(d.wrapping_add(0x18), w[3]);
+                keep_quads(&mut bytes, block, &w);
+                if let Some(out) = out {
+                    let d = out.wrapping_add(0x20 * block);
+                    c.sd(d, w[0]);
+                    c.sd(d.wrapping_add(8), w[1]);
+                    c.sd(d.wrapping_add(0x10), w[2]);
+                    c.sd(d.wrapping_add(0x18), w[3]);
+                }
                 if block == 0 && event_due(c) {
                     deliver_event_here(c, 0x003e_7a28);
                 }
@@ -687,31 +869,44 @@ pub fn lobby_api_pop_ping_request(
         } else {
             for block in 0..2u32 {
                 let s = node.wrapping_add(0x20 * block);
-                let d = out.wrapping_add(0x20 * block);
                 let w = [
                     load_qword_unaligned(c, s),
                     load_qword_unaligned(c, s.wrapping_add(8)),
                     load_qword_unaligned(c, s.wrapping_add(0x10)),
                     load_qword_unaligned(c, s.wrapping_add(0x18)),
                 ];
-                store_qword_unaligned(c, d, w[0]);
-                store_qword_unaligned(c, d.wrapping_add(8), w[1]);
-                store_qword_unaligned(c, d.wrapping_add(0x10), w[2]);
-                store_qword_unaligned(c, d.wrapping_add(0x18), w[3]);
+                keep_quads(&mut bytes, block, &w);
+                if let Some(out) = out {
+                    let d = out.wrapping_add(0x20 * block);
+                    store_qword_unaligned(c, d, w[0]);
+                    store_qword_unaligned(c, d.wrapping_add(8), w[1]);
+                    store_qword_unaligned(c, d.wrapping_add(0x10), w[2]);
+                    store_qword_unaligned(c, d.wrapping_add(0x18), w[3]);
+                }
                 if block == 0 && event_due(c) {
                     deliver_event_here(c, 0x003e_79d0);
                 }
             }
         }
         let tail = c.lw(node.wrapping_add(LOBBY_REQ_NEXT));
-        c.sw(out.wrapping_add(0x40), tail);
+        if let Some(out) = out {
+            c.sw(out.wrapping_add(0x40), tail);
+        }
         call_full(c, LOBBY_MEM_FREE, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
         let count = c.lw(api.wrapping_add(LOBBY_API_PING_COUNT));
         let count_next = sx((count as u32).wrapping_sub(1));
         c.sw(api.wrapping_add(LOBBY_API_PING_COUNT), count_next);
-        return Ok(1);
+        return Ok(Some(PingRequest { bytes }));
     }
-    Ok(0)
+    Ok(None)
+}
+
+/// Keep the four quadwords copied for `block` (32 bytes each) in a request's byte image.
+fn keep_quads(bytes: &mut [u8; 0x40], block: u32, quads: &[u64; 4]) {
+    for (i, quad) in quads.iter().enumerate() {
+        let at = 0x20 * block as usize + 8 * i;
+        bytes[at..at + 8].copy_from_slice(&quad.to_le_bytes());
+    }
 }
 
 // --- LobbyApi_FlushRequests (0x003e7ac0). ------------------------------------------------------
@@ -887,54 +1082,50 @@ fn a_lobby_api_sort_lists(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_net_game_util_query(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = net_game_util_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_proto_ping_create(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = proto_ping_create(c);
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_proto_ping_destroy(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = proto_ping_destroy(c, arg64(c, 0));
     done_void(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_proto_ping_request(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = proto_ping_request(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_lobby_api_debug_printf(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_api_debug_printf(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
+    let regs = std::array::from_fn(|i| arg64(c, 2 + i));
+    let stack = c.g[SP][0] as u32;
+    let r = lobby_api_debug_printf(c, arg(c, 0), arg(c, 1), regs, stack);
     done_void(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_72a0, a_net_game_util_query, "NetGameUtilQuery"),
+    (0x003e_7340, a_proto_ping_create, "ProtoPingCreate"),
+    (0x003e_73e0, a_proto_ping_destroy, "ProtoPingDestroy"),
+    (0x003e_7450, a_proto_ping_request, "ProtoPingRequest"),
     (0x003e_7500, a_proto_ping_response, "ProtoPingResponse"),
+    (
+        0x003e_76a8,
+        a_lobby_api_debug_printf,
+        "LobbyApi_DebugPrintf",
+    ),
     (0x003e_7718, a_lobby_api_add_request, "LobbyApi_AddRequest"),
     (0x003e_77f0, a_lobby_api_pop_request, "LobbyApi_PopRequest"),
     (
@@ -1012,7 +1203,6 @@ mod tests {
     const J_ALLOC: u32 = JOURNAL + 0x140;
     const J_FREE: u32 = JOURNAL + 0x180;
     const J_INVDC: u32 = JOURNAL + 0x200;
-    const J_VSPRINTF: u32 = JOURNAL + 0x240;
     const J_STRCMP: u32 = JOURNAL + 0x280;
     const J_SPRINTF: u32 = JOURNAL + 0x2c0;
     const J_HASHFIND: u32 = JOURNAL + 0x300;
@@ -1127,8 +1317,10 @@ mod tests {
         c.g[V0][0] = sx(v);
     });
 
+    // The old body formats through `vsprintf`; the typed side formats natively
+    // (`sprintf_slots`), so this call is dropped from the comparison (`debug_map`). The text lands
+    // in the stack window, which is not compared.
     gated_fake!(fake_004186c8_vsprintf, s15, f_004186c8__generated, |c| {
-        journal(c, J_VSPRINTF, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
     });
 
@@ -1559,9 +1751,19 @@ mod tests {
         );
     }
 
-    // --- LobbyApi_DebugPrintf (held). ----------------------------------------------------------
-    // Branches: debug callback 0 (no callback call) / nonzero (miss FAKE callback with arg from
-    // +0x544 and buffer pointer); varargs save area and fmt/vararg lanes forwarded to vsprintf.
+    // --- LobbyApi_DebugPrintf. -----------------------------------------------------------------
+    // Branches: debug callback 0 (no callback call) / nonzero (FAKE callback with the argument
+    // from +0x544 and the buffer pointer); noncanonical fmt lane. The old body's `vsprintf` is
+    // dropped from the comparison (the typed side formats natively; the formatter has its own
+    // oracle in `ssx3_game_sys::printf`), and the text itself lands in the stack window.
+
+    fn debug_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0041_86c8 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
 
     v0_pair!(
         old_lobby_api_debug_printf,
@@ -1572,14 +1774,17 @@ mod tests {
 
     #[test]
     fn lobby_api_debug_printf_boundary() {
-        run(
+        fakes::boundary_mapped(
             old_lobby_api_debug_printf,
             new_lobby_api_debug_printf,
-            0x003e_76a8,
             32,
-            &|c, r, seed| {
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003e_76a8, 0);
+                c.pc = 0x003e_76a8;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
                 reset_all(c);
-                fill(c, r, API, 0x160);
+                fill(c, &mut r, API, 0x160);
                 let debug_arg = r.next_u32();
                 write32(c, API + LOBBY_API_DEBUG_ARG, debug_arg);
                 write32(
@@ -1592,14 +1797,16 @@ mod tests {
                 } else {
                     sx(ROOM_COUNT_FORMAT)
                 };
-                let a2 = r64(r);
-                let a3 = r64(r);
-                let t0 = r64(r);
-                let t1 = r64(r);
-                let t2 = r64(r);
-                let t3 = r64(r);
+                let a2 = r64(&mut r);
+                let a3 = r64(&mut r);
+                let t0 = r64(&mut r);
+                let t1 = r64(&mut r);
+                let t2 = r64(&mut r);
+                let t3 = r64(&mut r);
                 set_args(c, &[sx(API), fmt, a2, a3, t0, t1, t2, t3]);
             },
+            debug_map,
+            &[],
         );
     }
 

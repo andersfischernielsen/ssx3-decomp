@@ -12,21 +12,14 @@
 //! the old size (`0x40`) below `sp` and lends it to the single terminate-callback call; the frame
 //! is restored when the body completes (left lowered on an unwind, as the old epilogue did).
 //!
-//! Held under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `LobbyApi_ProcessPings` (0x003e7c40): the legacy `ProtoPingResponse` (0x003e7500) writes its
-//!   response record into the private `0x440`-byte frame; typed code reads back the callback
-//!   pointer at `frame+0x168` (and calls it), the callback argument at `frame+0x16c`, the ping
-//!   word at `frame+0`, the field handles at `frame+4`/`frame+0x138`/`frame+0x148` (the last passed
-//!   to `TagFieldSetString`/`TagFieldSetNumber`), and `frame+0x168` is passed to the callback;
-//!   legacy `TagFieldGetString` writes the 0x20-byte name buffer at `frame+0x110` that is passed
-//!   to `strcasecmp` and `LobbyApi_PopPingRequest`; legacy `TagFieldSetString`/`TagFieldSetNumber`
-//!   build the 0x200-byte tag record at `frame+0x190` across calls.
-//! - `LobbyApi_Connect` (0x003e8260): legacy `TagFieldStrnzcpy` (0x003ebb60) copies the login tag
-//!   into the private `0x100`-byte stack buffer at `frame+0`, which is then passed as `a3` to
-//!   legacy `ProtoAriesSend` (0x003f5910).
-//! - `LobbyApi_SelectList` (0x003e8368): the 7-byte name string at `frame+0` is filled by typed
-//!   code from `.rodata`, extended by legacy `strcat` (0x004162d0), read back with `lb` and
-//!   passed as the `a3` payload to legacy `ProtoAriesSend` at `0x003e84a4`/`0x003e8574`.
+//! `LobbyApi_ProcessPings`, `LobbyApi_Connect` and `LobbyApi_SelectList` keep their values in
+//! Rust: the ping reply (`proto_ping_reply`), the popped request (`pop_ping_request`), the
+//! decoded tag fields (`tag_field_find`/`tag_field_get_address`/`string_value`), the copied
+//! login tag (`strnzcpy_value`), the slot names and the callback text records (`TagRecord`).
+//! Buffers are lent in a frame of the old size only to the calls that take a pointer: the
+//! payload to the tag readers, the name to `strcmp`/`strcasecmp`, the event and text records
+//! to the registered reply callbacks, the login tag and the `'sele'` packet to
+//! `ProtoAriesSend`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the outgoing event scratch above), event delivery timing (the 60 Hz boundary
@@ -36,6 +29,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyapi_2::{pop_ping_request, proto_ping_reply};
+use crate::tags::{append_text, strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags_3::{string_value, tag_field_get_address};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -65,6 +61,17 @@ const LOBBY_HASH_CREATE: u32 = 0x003e_e778;
 const LOBBY_LIST_CREATE: u32 = 0x003e_e1e8;
 const LOBBY_LIST_SET_HASH: u32 = 0x003e_e768;
 const LOBBY_LIST_GET_HASH: u32 = 0x003e_e770;
+const LOBBY_API_FLUSH_REQUESTS: u32 = 0x003e_7ac0;
+const LOBBY_API_ADD_REQUEST: u32 = 0x003e_7718;
+const LOBBY_API_DEBUG_PRINTF: u32 = 0x003e_76a8;
+const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
+const PROTO_ARIES_SEND: u32 = 0x003f_5910;
+const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
+const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
+const LOBBY_LIST_VISIBLE_COUNT: u32 = 0x003e_e558;
+const LOBBY_LIST_MARK_DIRTY: u32 = 0x003e_e600;
+const STR_CASE_CMP: u32 = 0x0041_aa88;
+const SPRINTF: u32 = 0x0041_7828;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -88,6 +95,14 @@ const LOBBY_API_CB_FUNC: u32 = 0x514;
 const LOBBY_API_CB_ARG: u32 = 0x518;
 const LOBBY_API_TERM_CB: u32 = 0x52c;
 const LOBBY_API_TERM_ARG: u32 = 0x530;
+const LOBBY_API_TICK: u32 = 0x10;
+const LOBBY_API_TICK2: u32 = 0x14;
+const LOBBY_API_USER_HASH: u32 = 0x324;
+const LOBBY_API_USER_LIST: u32 = 0x328;
+const LOBBY_API_PEER_PORT: u32 = 0x3b0;
+const LOBBY_API_PEER_HOST: u32 = 0x3b4;
+const LOBBY_API_CONNECTED: u32 = 0x3b8;
+const LOBBY_API_CONNECT_WORD: u32 = 0x50c;
 
 /// A list slot is 0x14 bytes: hash (`+0`), list (`+4`), notify callback (`+8`), its arg (`+0xc`).
 const LOBBY_SLOT_SIZE: u32 = 0x14;
@@ -100,6 +115,29 @@ const LOBBY_REQ_NEXT: u32 = 0x40;
 
 /// State tags and the terminate event's constant value.
 const STATE_OFFLINE: u32 = 0x6f66_666c;
+const STATE_REDIR: u32 = 0x7264_6972;
+const STATE_CONNECTING: u32 = 0x636f_6e6e;
+const TAG_SKEY: u64 = 0x736b_6579;
+const TAG_AT_DIR: u64 = 0x4064_6972;
+const TAG_SELE: u64 = 0x7365_6c65;
+const TAG_PING: u32 = 0x7069_6e67;
+/// Debug format of `Connect` (`0x495f30`) and the string table of the lobby (`0x4a4878`..).
+const CONNECT_FORMAT: u32 = 0x0049_5f30;
+const KEY_ADDRESS: u32 = 0x004a_4878;
+const KEY_NAME: u32 = 0x004a_4880;
+const DEFAULT_NAME: u32 = 0x004a_4888;
+const KEY_ADDR_NUMBER: u32 = 0x004a_4890;
+const KEY_HEADER_NUMBER: u32 = 0x004a_4898;
+const ENTRY_FORMAT: u32 = 0x004a_48a0;
+/// The three named list slots' names (7 bytes each) and the suffixes appended on a select and a
+/// deselect.
+const SLOT_NAMES: [u32; 3] = [0x004a_48b0, 0x004a_48c0, 0x004a_48b8];
+const SELECT_SUFFIX: u32 = 0x004a_48c8;
+const DESELECT_SUFFIX: u32 = 0x004a_48d0;
+const PROCESS_PINGS_ENTRY: u32 = 0x003e_7c40;
+const PROCESS_PINGS_END: u32 = 0x003e_7f54;
+const SELECT_LIST_ENTRY: u32 = 0x003e_8368;
+const SELECT_LIST_END: u32 = 0x003e_85ac;
 const STATE_TERM: u32 = 0x7465_726d;
 const DISC_EVENT_TAG: u32 = 0x6469_7363;
 const DISC_V0_NO_CALLBACK: u32 = 0x6469_0000;
@@ -433,6 +471,345 @@ pub fn lobby_api_destroy_list(c: &mut Cpu, api: u32, index: u64, list: u64) -> R
     Ok(sx(notify_slot))
 }
 
+// --- LobbyApi_ProcessPings. --------------------------------------------------------------------
+
+/// `void LobbyApi_ProcessPings(api)` (0x3e7c40): for each reply on the ping channel, pop the
+/// `'ping'` request with the reply's name and address and call its reply callback (when set) with
+/// `api`, a `{0, 'ping', 0, text}` event (text fields: name, address, the reply's first word) and
+/// the request's argument; then print that word into the slot 0 entries with that address and the
+/// user-list entries with that name. Afterwards pop every request whose deadline has passed and
+/// call its callback the same way with -1 as the third event word and 0 as the number.
+///
+/// Boundary: the frame is lent for the payload (to the tag readers), the name (to the string
+/// compares) and the event and text records (to the reply callbacks, registered function
+/// pointers).
+pub fn lobby_api_process_pings(c: &mut Cpu, api: u32) -> R<()> {
+    const PAYLOAD: u32 = 0x10;
+    const NAME: u32 = 0x110;
+    with_frame(c, 0x440, |c, frame| {
+        loop {
+            let ping = c.lw(api.wrapping_add(LOBBY_API_PING_CHAN)) as u32;
+            let (word, reply) = proto_ping_reply(c, ping, 0x100)?;
+            let Some(reply) = reply.filter(|_| word != 0) else {
+                break;
+            };
+            if event_due(c) {
+                deliver_event_here(c, 0x003e_7c88);
+            }
+            // The payload text, for the tag readers.
+            let payload = frame.wrapping_add(PAYLOAD);
+            let mut bytes = reply.payload.clone();
+            if bytes.len() < 0x100 {
+                bytes.push(0);
+            }
+            for (i, &byte) in bytes.iter().enumerate() {
+                c.sb(payload.wrapping_add(i as u32), byte.into());
+            }
+            let found = tag_field_find(c, payload, KEY_ADDRESS);
+            let addr = tag_field_get_address(c, found, sx(reply.header[1]));
+            let found = tag_field_find(c, payload, KEY_NAME);
+            let name = string_value(c, found, 0x20, DEFAULT_NAME);
+            let name_at = frame.wrapping_add(NAME);
+            for (i, &byte) in name.bytes.iter().enumerate() {
+                c.sb(name_at.wrapping_add(i as u32), byte.into());
+            }
+            let popped = pop_ping_request(c, api, None, sx(name_at), addr, 0)?;
+            if let Some(request) = popped.filter(|request| request.callback() != 0) {
+                let mut text = TagRecord::new(0x200);
+                text.set_string(c, sx(KEY_NAME), sx(name_at))?;
+                text.set_number(c, sx(KEY_ADDR_NUMBER), sx(request.address()))?;
+                text.set_number(c, sx(KEY_HEADER_NUMBER), sx(reply.header[0]))?;
+                reply_callback(c, api, frame, &request, 0, &text)?;
+            }
+            refresh_entries(c, api, addr, reply.header[0], name_at)?;
+        }
+        // The requests whose deadline has passed.
+        let aries = c.lw(api.wrapping_add(LOBBY_API_ARIES));
+        let now = call_full(c, PROTO_ARIES_TICK, [aries, 0, 0, 0, 0, 0, 0, 0])?;
+        let name_at = frame.wrapping_add(NAME);
+        loop {
+            let popped = pop_ping_request(c, api, None, sx(name_at), u64::MAX, now)?;
+            let Some(request) = popped else {
+                break;
+            };
+            if event_due(c) {
+                deliver_event_here(c, 0x003e_7e98);
+            }
+            if request.callback() == 0 {
+                continue;
+            }
+            let mut text = TagRecord::new(0x200);
+            text.set_bytes(c, sx(KEY_NAME), request.name())?;
+            text.set_number(c, sx(KEY_ADDR_NUMBER), sx(request.address()))?;
+            text.set_number(c, sx(KEY_HEADER_NUMBER), 0)?;
+            reply_callback(c, api, frame, &request, 0xffff_ffff, &text)?;
+        }
+        Ok(())
+    })
+}
+
+/// Call a ping request's reply callback with `{0, 'ping', number, text}` (lent in the frame) and
+/// its argument.
+fn reply_callback(
+    c: &mut Cpu,
+    api: u32,
+    frame: u32,
+    request: &crate::lobbyapi_2::PingRequest,
+    number: u32,
+    text: &TagRecord,
+) -> R<u64> {
+    let event = frame.wrapping_add(0x180);
+    let text_at = frame.wrapping_add(0x190);
+    text.lend(c, text_at);
+    c.sw(event, 0);
+    c.sw(event.wrapping_add(4), TAG_PING as u64);
+    c.sw(event.wrapping_add(8), number as u64);
+    c.sw(event.wrapping_add(0xc), sx(text_at));
+    call_full(
+        c,
+        request.callback(),
+        [
+            sx(api),
+            sx(event),
+            sx(request.callback_arg()),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )
+}
+
+/// Print `header` into the slot 0 entries whose address (`+0x64`) is `addr` and into the user-list
+/// entries whose name (`+8`) matches `name_at` (case-insensitively), marking their lists dirty.
+fn refresh_entries(c: &mut Cpu, api: u32, addr: u64, header: u32, name_at: u32) -> R<()> {
+    if c.lw(api.wrapping_add(LOBBY_API_TABLES)) != 0 {
+        let mut index = 0u32;
+        loop {
+            let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
+            let entry = call_full(c, LOBBY_LIST_GET_AT, [list, sx(index), 0, 0, 0, 0, 0, 0])?;
+            if entry == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x003e_7d88);
+            }
+            let entry = entry as u32;
+            if c.lw(entry.wrapping_add(0x64)) == addr {
+                call_full(
+                    c,
+                    SPRINTF,
+                    [
+                        sx(entry.wrapping_add(0x5c)),
+                        sx(ENTRY_FORMAT),
+                        sx(header),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
+                let count = call_full(c, LOBBY_LIST_VISIBLE_COUNT, [list, 0, 0, 0, 0, 0, 0, 0])?;
+                if (sx(index) as i64) < (count as i64) {
+                    let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
+                    call_full(c, LOBBY_LIST_MARK_DIRTY, [list, 1, 0, 0, 0, 0, 0, 0])?;
+                }
+            }
+            index += 1;
+        }
+    }
+    if c.lw(api.wrapping_add(LOBBY_API_USER_HASH)) != 0 {
+        let mut index = 0u32;
+        loop {
+            let list = c.lw(api.wrapping_add(LOBBY_API_USER_LIST));
+            let entry = call_full(c, LOBBY_LIST_GET_AT, [list, sx(index), 0, 0, 0, 0, 0, 0])?;
+            if entry == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x003e_7df8);
+            }
+            let entry = entry as u32;
+            let differs = call_full(
+                c,
+                STR_CASE_CMP,
+                [sx(entry.wrapping_add(8)), sx(name_at), 0, 0, 0, 0, 0, 0],
+            )?;
+            if differs == 0 {
+                call_full(
+                    c,
+                    SPRINTF,
+                    [
+                        sx(entry.wrapping_add(0x28)),
+                        sx(ENTRY_FORMAT),
+                        sx(header),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                let list = c.lw(api.wrapping_add(LOBBY_API_USER_LIST));
+                call_full(c, LOBBY_LIST_MARK_DIRTY, [list, 1, 0, 0, 0, 0, 0, 0])?;
+            }
+            index += 1;
+        }
+    }
+    Ok(())
+}
+
+// --- LobbyApi_Connect. -------------------------------------------------------------------------
+
+/// `int LobbyApi_Connect(api, host, port, a3, t0)` (0x3e8260): remember `host`/`port` at
+/// `+0x3b4`/`+0x3b0`, flush the queue, clear `+0x50c`, reset the server ping and queue a `'skey'`
+/// request (`a3`, `t0`); then reconnect ProtoAries to the peer, send the tag buffer as an `'@dir'`
+/// packet, enter `'rdir'` with a deadline 120000 ticks out and clear the byte at `+0x3b8`.
+/// Returns 0, -1 when the request cannot be queued.
+///
+/// Boundary: the copied login tag is lent in the frame to the one `ProtoAriesSend`.
+pub fn lobby_api_connect(c: &mut Cpu, api: u64, host: u64, port: u64, a3: u64, t0: u64) -> R<u64> {
+    let api32 = api as u32;
+    with_frame(c, 0x140, |c, frame| {
+        c.sw(api32.wrapping_add(LOBBY_API_PEER_HOST), host);
+        c.sw(api32.wrapping_add(LOBBY_API_PEER_PORT), port);
+        call_full(c, LOBBY_API_FLUSH_REQUESTS, [api, 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(api32.wrapping_add(LOBBY_API_CONNECT_WORD), 0);
+        call_full(
+            c,
+            LOBBY_API_RESET_SERVER_PING_CALL,
+            [api, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        let queued = call_full(
+            c,
+            LOBBY_API_ADD_REQUEST,
+            [api, TAG_SKEY, a3, t0, 0, 0, 0, 0],
+        )?;
+        if queued == 0 {
+            return Ok(u64::MAX);
+        }
+        let aries = c.lw(api32.wrapping_add(LOBBY_API_ARIES));
+        call_full(c, PROTO_ARIES_UNCONNECT, [aries, 0, 0, 0, 0, 0, 0, 0])?;
+        let host = c.lw(api32.wrapping_add(LOBBY_API_PEER_HOST));
+        let port = c.lw(api32.wrapping_add(LOBBY_API_PEER_PORT));
+        let aries = c.lw(api32.wrapping_add(LOBBY_API_ARIES));
+        call_full(c, PROTO_ARIES_CONNECT, [aries, host, port, 0, 0, 0, 0, 0])?;
+        call_full(
+            c,
+            LOBBY_API_DEBUG_PRINTF,
+            [api, sx(CONNECT_FORMAT), host, port, 0, 0, 0, 0],
+        )?;
+        let login = strnzcpy_value(c, 0x100, api32.wrapping_add(LOBBY_API_TAG_BUF));
+        for (i, &byte) in login.iter().enumerate() {
+            c.sb(frame.wrapping_add(i as u32), byte.into());
+        }
+        let aries = c.lw(api32.wrapping_add(LOBBY_API_ARIES));
+        call_full(
+            c,
+            PROTO_ARIES_SEND,
+            [aries, TAG_AT_DIR, 0, sx(frame), u64::MAX, 0, 0, 0],
+        )?;
+        c.sw(api32.wrapping_add(LOBBY_API_STATE_TAG), STATE_REDIR as u64);
+        let aries = c.lw(api32.wrapping_add(LOBBY_API_ARIES));
+        let tick = call_full(c, PROTO_ARIES_TICK, [aries, 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(
+            api32.wrapping_add(LOBBY_API_TICK),
+            sx((tick as u32).wrapping_add(120_000)),
+        );
+        let aries = c.lw(api32.wrapping_add(LOBBY_API_ARIES));
+        let tick = call_full(c, PROTO_ARIES_TICK, [aries, 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(api32.wrapping_add(LOBBY_API_TICK2), tick);
+        c.sb(api32.wrapping_add(LOBBY_API_CONNECTED), 0);
+        Ok(0)
+    })
+}
+
+// --- LobbyApi_SelectList. ----------------------------------------------------------------------
+
+/// `void* LobbyApi_SelectList(api, i, select)` (0x3e8368): for slot `i` (0-7; slots 0-2 have
+/// names): with `select` set and no hash yet, create its hash and list; with it clear and a hash
+/// present, empty and destroy them. After either change, unless the state is `'offl'`, `'rdir'` or
+/// `'conn'`, announce a named slot in a `'sele'` packet. Returns the slot's list word, 0 for `i` of
+/// 8 or more.
+///
+/// Boundary: the `'sele'` packet text is lent in the frame to the one `ProtoAriesSend`.
+pub fn lobby_api_select_list(c: &mut Cpu, api: u64, index: u64, select: u64) -> R<u64> {
+    if index >= 8 {
+        return Ok(0);
+    }
+    let api32 = api as u32;
+    with_frame(c, 0x180, |c, frame| {
+        // The slot's name: seven bytes of the lobby string table; the slots after the third are
+        // unnamed.
+        let name: Vec<u8> = match SLOT_NAMES.get(index as usize) {
+            Some(&at) => (0..7).map(|i| c.lbu(at + i) as u8).collect(),
+            None => vec![0],
+        };
+        let hashes = api32.wrapping_add(LOBBY_API_TABLES);
+        let lists = api32.wrapping_add(LOBBY_API_TABLES2);
+        let slot = (index as u32).wrapping_mul(LOBBY_SLOT_SIZE);
+        if select != 0 {
+            if c.lw(hashes.wrapping_add(slot)) == 0 {
+                let hash = call_full(c, LOBBY_HASH_CREATE, [0x3e8, 0x7d0, 0, 0, 0, 0, 0, 0])?;
+                c.sw(hashes.wrapping_add(slot), hash);
+                let list = call_full(c, LOBBY_LIST_CREATE, [0x64, 0x64, 0, 0, 0, 0, 0, 0])?;
+                c.sw(lists.wrapping_add(slot), list);
+                announce_slot(c, api32, frame, &name, SELECT_SUFFIX)?;
+            }
+        } else if c.lw(hashes.wrapping_add(slot)) != 0 {
+            let list_at = lists.wrapping_add(slot);
+            loop {
+                let hash = c.lw(hashes.wrapping_add(slot));
+                let popped = call_full(c, LOBBY_HASH_POP_ANY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+                if popped == 0 {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, 0x003e_84d0);
+                }
+                let list = c.lw(list_at);
+                let removed = call_full(c, LOBBY_LIST_REMOVE, [list, popped, 0, 0, 0, 0, 0, 0])?;
+                call_full(c, LOBBY_MEM_FREE, [removed, 0, 0, 0, 0, 0, 0, 0])?;
+            }
+            let hash = c.lw(hashes.wrapping_add(slot));
+            call_full(c, LOBBY_HASH_DESTROY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+            c.sw(hashes.wrapping_add(slot), 0);
+            let list = c.lw(list_at);
+            call_full(c, LOBBY_LIST_DESTROY, [list, 0, 0, 0, 0, 0, 0, 0])?;
+            c.sw(list_at, 0);
+            announce_slot(c, api32, frame, &name, DESELECT_SUFFIX)?;
+        }
+        Ok(c.lw(lists.wrapping_add(slot)))
+    })
+}
+
+/// Send the `'sele'` packet `name` + `suffix` for a slot change, unless the state is `'offl'`,
+/// `'rdir'` or `'conn'` or the slot has no name.
+fn announce_slot(c: &mut Cpu, api: u32, frame: u32, name: &[u8], suffix: u32) -> R<()> {
+    let state = c.lw(api.wrapping_add(LOBBY_API_STATE_TAG)) as u32;
+    if matches!(state, STATE_OFFLINE | STATE_REDIR | STATE_CONNECTING) {
+        return Ok(());
+    }
+    let Some(&first) = name.first().filter(|&&byte| byte != 0) else {
+        return Ok(());
+    };
+    // The old `strcat` appended after the first NUL of the seven copied bytes.
+    let mut text = vec![first];
+    text.extend(name[1..].iter().copied().take_while(|&byte| byte != 0));
+    append_text(c, &mut text, suffix);
+    write_text(c, frame, &text);
+    let aries = c.lw(api.wrapping_add(LOBBY_API_ARIES));
+    call_full(
+        c,
+        PROTO_ARIES_SEND,
+        [aries, TAG_SELE, 0, sx(frame), u64::MAX, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -441,6 +818,48 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lobby_api_process_pings(c: &mut Cpu) {
+    if c.pc != PROCESS_PINGS_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, PROCESS_PINGS_ENTRY, PROCESS_PINGS_END);
+        return;
+    }
+    let ra = c.g[RA][0];
+    let r = lobby_api_process_pings(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_lobby_api_connect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_api_connect(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+    );
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_api_select_list(c: &mut Cpu) {
+    if c.pc != SELECT_LIST_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, SELECT_LIST_ENTRY, SELECT_LIST_END);
+        return;
+    }
+    let ra = c.g[RA][0];
+    let r = lobby_api_select_list(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
 }
 
 fn a_lobby_api_reset_server_ping(c: &mut Cpu) {
@@ -504,6 +923,13 @@ fn a_lobby_api_destroy_list(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x003e_7c40,
+        a_lobby_api_process_pings,
+        "LobbyApi_ProcessPings",
+    ),
+    (0x003e_8260, a_lobby_api_connect, "LobbyApi_Connect"),
+    (0x003e_8368, a_lobby_api_select_list, "LobbyApi_SelectList"),
+    (
         0x003e_7f58,
         a_lobby_api_reset_server_ping,
         "LobbyApi_ResetServerPing",
@@ -533,7 +959,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi_3`).
@@ -610,6 +1036,44 @@ mod tests {
         }
     }
 
+    // Words of the `Connect`/`SelectList`/`ProcessPings` fixtures: DATA + 0x12000...
+    const FOLD_FLAG: u32 = DATA + 0x12000;
+    const ANS_ADD: u32 = DATA + 0x12008;
+    const ANS_TICK: u32 = DATA + 0x12010;
+    const ANS_COUNT: u32 = DATA + 0x12018;
+    const CNT_TICK: u32 = DATA + 0x12020;
+    const CNT_GETAT: u32 = DATA + 0x12024;
+    const CNT_STRCASE: u32 = DATA + 0x12028;
+    const SCRIPT_GETAT: u32 = DATA + 0x12040;
+    const SCRIPT_STRCASE: u32 = DATA + 0x12140;
+
+    fn counted(c: &mut Cpu, counter: u32, script: u32, default: u64) -> u64 {
+        let n = c.bus.read32(counter);
+        c.bus.write32(counter, n.wrapping_add(1));
+        if n < 16 {
+            c.bus.read64(script + 8 * n)
+        } else {
+            default
+        }
+    }
+    fn ans_add(c: &mut Cpu) -> u64 {
+        c.bus.read64(ANS_ADD)
+    }
+    fn ans_tick(c: &mut Cpu) -> u64 {
+        let n = c.bus.read32(CNT_TICK);
+        c.bus.write32(CNT_TICK, n.wrapping_add(1));
+        c.bus.read64(ANS_TICK).wrapping_add(7 * n as u64)
+    }
+    fn ans_count(c: &mut Cpu) -> u64 {
+        c.bus.read64(ANS_COUNT)
+    }
+    fn ans_getat(c: &mut Cpu) -> u64 {
+        counted(c, CNT_GETAT, SCRIPT_GETAT, 0)
+    }
+    fn ans_strcase(c: &mut Cpu) -> u64 {
+        counted(c, CNT_STRCASE, SCRIPT_STRCASE, 1)
+    }
+
     macro_rules! gated_fake {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
@@ -634,8 +1098,44 @@ mod tests {
     gated_fake!(fake_2591e8, s06, f_002591e8__generated, ans_alloc);
     gated_fake!(fake_416210, s15, f_00416210__generated, ans_zero);
     gated_fake!(fake_416404, s15, f_00416404__generated, ans_strchr);
-    gated_fake!(fake_3ebb60, s14, f_003ebb60__generated, ans_zero);
-    gated_fake!(fake_3ec180, s14, f_003ec180__generated, ans_zero);
+    /// A tag function the typed side folds into Rust: with `FOLD_FLAG` set the old body runs the
+    /// real thing (its calls are not compared), else it answers 0 like the other fakes.
+    macro_rules! folding_fake {
+        ($name:ident, $module:ident, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                }
+                if c.bus.read32(FOLD_FLAG) != 0 {
+                    fakes::fold(c, ssx3_ee::$module::$gen);
+                } else {
+                    finish(c, 0);
+                }
+            }
+        };
+    }
+
+    folding_fake!(fake_3ebb60, s14, f_003ebb60__generated);
+    folding_fake!(fake_3ec180, s14, f_003ec180__generated);
+    folding_fake!(fake_3eb6d8, s14, f_003eb6d8__generated);
+    folding_fake!(fake_3ecff8, s14, f_003ecff8__generated);
+    folding_fake!(fake_3ed378, s14, f_003ed378__generated);
+    folding_fake!(fake_3ebe40, s14, f_003ebe40__generated);
+    folding_fake!(fake_3e7500, s14, f_003e7500__generated);
+    folding_fake!(fake_3e7918, s14, f_003e7918__generated);
+    folding_fake!(fake_4162d0, s15, f_004162d0__generated);
+
+    gated_fake!(fake_3e7ac0, s14, f_003e7ac0__generated, ans_zero);
+    gated_fake!(fake_3e7718, s14, f_003e7718__generated, ans_add);
+    gated_fake!(fake_3e76a8, s14, f_003e76a8__generated, ans_zero);
+    gated_fake!(fake_3f5638, s14, f_003f5638__generated, ans_zero);
+    gated_fake!(fake_3f5910, s14, f_003f5910__generated, ans_zero);
+    gated_fake!(fake_3f5d88, s14, f_003f5d88__generated, ans_tick);
+    gated_fake!(fake_3ee560, s14, f_003ee560__generated, ans_getat);
+    gated_fake!(fake_3ee558, s14, f_003ee558__generated, ans_count);
+    gated_fake!(fake_3ee600, s14, f_003ee600__generated, ans_zero);
+    gated_fake!(fake_41aa88, s15, f_0041aa88__generated, ans_strcase);
+    gated_fake!(fake_417828, s15, f_00417828__generated, ans_zero);
     gated_fake!(fake_3f5478, s14, f_003f5478__generated, ans_aries);
     gated_fake!(fake_3e7340, s14, f_003e7340__generated, ans_ping);
     gated_fake!(fake_3e80c0, s14, f_003e80c0__generated, ans_zero);
@@ -753,6 +1253,33 @@ mod tests {
                 fake_3ee770,
                 prev_cell(fake_3ee770),
             );
+            macro_rules! hook_new {
+                ($module:ident, $slot:ident, $fake:ident) => {
+                    hook(
+                        addr_of_mut!(ssx3_ee::$module::$slot),
+                        $fake,
+                        prev_cell($fake),
+                    );
+                };
+            }
+            hook_new!(s14, OVERRIDE_003EB6D8, fake_3eb6d8);
+            hook_new!(s14, OVERRIDE_003ECFF8, fake_3ecff8);
+            hook_new!(s14, OVERRIDE_003ED378, fake_3ed378);
+            hook_new!(s14, OVERRIDE_003EBE40, fake_3ebe40);
+            hook_new!(s14, OVERRIDE_003E7500, fake_3e7500);
+            hook_new!(s14, OVERRIDE_003E7918, fake_3e7918);
+            hook_new!(s15, OVERRIDE_004162D0, fake_4162d0);
+            hook_new!(s14, OVERRIDE_003E7AC0, fake_3e7ac0);
+            hook_new!(s14, OVERRIDE_003E7718, fake_3e7718);
+            hook_new!(s14, OVERRIDE_003E76A8, fake_3e76a8);
+            hook_new!(s14, OVERRIDE_003F5638, fake_3f5638);
+            hook_new!(s14, OVERRIDE_003F5910, fake_3f5910);
+            hook_new!(s14, OVERRIDE_003F5D88, fake_3f5d88);
+            hook_new!(s14, OVERRIDE_003EE560, fake_3ee560);
+            hook_new!(s14, OVERRIDE_003EE558, fake_3ee558);
+            hook_new!(s14, OVERRIDE_003EE600, fake_3ee600);
+            hook_new!(s15, OVERRIDE_0041AA88, fake_41aa88);
+            hook_new!(s15, OVERRIDE_00417828, fake_417828);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -774,6 +1301,10 @@ mod tests {
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             arm(c);
             c.bus.write64(RES, 0);
+            c.bus.write32(FOLD_FLAG, 0);
+            for counter in [POP_COUNTER, CNT_TICK, CNT_GETAT, CNT_STRCASE] {
+                c.bus.write32(counter, 0);
+            }
             fix(c, &mut r, seed);
         });
     }
@@ -1304,6 +1835,323 @@ mod tests {
             0x003e_8688,
             96,
             setup_destroy_list,
+        );
+    }
+
+    // --- LobbyApi_Connect. ---------------------------------------------------------------------
+    // Branches: AddRequest refuses (-1: nothing after it) / queues; the tag buffer empty, short or
+    // 0x100 bytes without a NUL (the copy cuts at 0xff); host/port/a3/t0 whole lanes and a
+    // noncanonical api lane forwarded; the two ProtoAriesTick answers stored. The login tag is
+    // copied natively on the typed side (`TagFieldStrnzcpy` is folded on the old side).
+
+    v0_pair!(
+        old_connect,
+        new_connect,
+        ssx3_ee::s14::f_003e8260__generated,
+        a_lobby_api_connect
+    );
+
+    fn setup_connect(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        c.bus.write32(FOLD_FLAG, 1);
+        fill(c, r, API, 0x560 / 4);
+        let tag = API + LOBBY_API_TAG_BUF;
+        match seed % 3 {
+            0 => c.bus.write8(tag, 0),
+            1 => {
+                for i in 0..8u32 {
+                    c.bus.write8(tag + i, b'a' + i as u8);
+                }
+                c.bus.write8(tag + 8, 0);
+            }
+            _ => {
+                for i in 0..0x100u32 {
+                    c.bus.write8(tag + i, 0x41 + (i % 26) as u8);
+                }
+            }
+        }
+        let queued = match seed % 4 {
+            0 => 0,
+            1 => 1,
+            2 => 0x0000_0001_0000_0000,
+            _ => sx(API),
+        };
+        c.bus.write64(ANS_ADD, queued);
+        c.bus.write64(ANS_TICK, rand64(r) >> (seed % 3 * 8));
+        let api = if seed % 5 == 0 {
+            0x0000_0003_0000_0000 | sx(API)
+        } else {
+            sx(API)
+        };
+        c.g[A0][0] = api;
+        c.g[A1][0] = rand64(r);
+        c.g[A2][0] = rand64(r);
+        c.g[A3][0] = rand64(r);
+        c.g[T0][0] = rand64(r);
+    }
+
+    #[test]
+    fn lobby_api_connect_boundary() {
+        run(old_connect, new_connect, 0x003e_8260, 48, setup_connect);
+    }
+
+    // --- LobbyApi_SelectList. ------------------------------------------------------------------
+    // Branches: index >= 8 (also by a high lane only); select with a hash already there (nothing)
+    // or none (create a hash and list); deselect with no hash (nothing) or a hash (pop loop with
+    // 0..2 entries, destroy both); every state (`offl`, `rdir`, `conn`, other) with named and
+    // unnamed slots (0-2 named by the string table, 3-7 unnamed, a named slot with an empty
+    // name); the returned list word.
+
+    v0_pair!(
+        old_select_list,
+        new_select_list,
+        ssx3_ee::s14::f_003e8368__generated,
+        a_lobby_api_select_list
+    );
+
+    fn put_str(c: &mut Cpu, at: u32, text: &str) {
+        for (i, b) in text.bytes().enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    fn setup_select_list(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        c.bus.write32(FOLD_FLAG, 1);
+        fill(c, r, API, 0x560 / 4);
+        for (at, text) in [
+            (0x004a_48b0u32, "rooms"),
+            (0x004a_48b8, if seed % 7 == 0 { "" } else { "users" }),
+            (0x004a_48c0, "stats"),
+            (0x004a_48c8, "+on"),
+            (0x004a_48d0, "+off"),
+        ] {
+            put_str(c, at, text);
+        }
+        let index = match seed % 11 {
+            n @ 0..=7 => n as u64,
+            8 => 8,
+            9 => 0x0000_0001_0000_0003,
+            _ => u64::MAX,
+        };
+        let select = match (seed / 11) % 3 {
+            0 => 0,
+            1 => 1,
+            _ => 0x0000_0002_0000_0000,
+        };
+        let slot = API + 0x310 + (index as u32 % 8) * LOBBY_SLOT_SIZE;
+        let hash = if (seed / 33) % 2 == 0 {
+            0
+        } else {
+            0x1111_0000 + seed
+        };
+        c.bus.write32(slot, hash);
+        c.bus
+            .write32(slot + 4, if (seed / 66) % 2 == 0 { 0 } else { 0x2222_0000 });
+        let state =
+            [STATE_OFFLINE, STATE_REDIR, STATE_CONNECTING, 0x6964_6c65][(seed / 7) as usize % 4];
+        c.bus.write32(API + LOBBY_API_STATE_TAG, state);
+        for k in 0..64u32 {
+            let v = if k % 3 == (seed % 3) {
+                0
+            } else {
+                0x0000_0001_0000_0000 | (r.next_u32() as u64 | 1)
+            };
+            c.bus.write64(POP_SCRIPT + 8 * k, v);
+        }
+        c.bus.write64(ANS_HASH, 0x3333_0000 + seed as u64);
+        c.bus.write64(ANS_LIST, 0x4444_0000 + seed as u64);
+        c.bus.write64(ANS_LISTREM, rand64(r));
+        c.bus.write64(ANS_FREE, rand64(r));
+        c.g[A0][0] = sx(API);
+        c.g[A1][0] = index;
+        c.g[A2][0] = select;
+        c.g[A3][0] = rand64(r);
+    }
+
+    #[test]
+    fn lobby_api_select_list_boundary() {
+        run(
+            old_select_list,
+            new_select_list,
+            0x003e_8368,
+            264,
+            setup_select_list,
+        );
+    }
+
+    // --- LobbyApi_ProcessPings. ----------------------------------------------------------------
+    // One queued reply per run (`PING_FLAG` set, so the re-arm tail of `ProtoPingResponse` is
+    // covered by its own test). Branches: the payload carries or lacks the `addr` and `name`
+    // fields (the header's second word and the default name are used instead); the popped request
+    // matches or not and has a callback or not; slot 0 and the user list present or not, entries
+    // with and without the reply's address / name, visible count above and below the index; then
+    // one expired and one live `'ping'` request, with and without callbacks. Folded on the old
+    // side: `ProtoPingResponse`, `LobbyApi_PopPingRequest` and the tag readers and writers, whose
+    // calls (and the `strcmp`/`Lobby_MemFree` calls the typed pop makes itself) are dropped.
+
+    fn pings_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0025_9210 | 0x0041_65a8 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn old_process_pings(c: &mut Cpu) {
+        ssx3_ee::s14::f_003e7c40__generated(c);
+    }
+
+    const PING: u32 = DATA + 0x28000;
+    const PBUF: u32 = DATA + 0x28200;
+    const NODE0: u32 = DATA + 0x28800;
+    const NODE1: u32 = DATA + 0x28900;
+    const ENTRY0: u32 = DATA + 0x29000;
+    const ENTRY1: u32 = DATA + 0x29200;
+    const USER0: u32 = DATA + 0x29400;
+    const USER1: u32 = DATA + 0x29600;
+
+    fn put_node(
+        c: &mut Cpu,
+        at: u32,
+        addr: u32,
+        deadline: u32,
+        name: &str,
+        cb: u32,
+        arg: u32,
+        next: u32,
+    ) {
+        c.bus.write32(at + 4, 0x7069_6e67);
+        c.bus.write32(at + 8, addr);
+        c.bus.write32(at + 0xc, deadline);
+        put_str(c, at + 0x18, name);
+        c.bus.write32(at + 0x38, cb);
+        c.bus.write32(at + 0x3c, arg);
+        c.bus.write32(at + 0x40, next);
+    }
+
+    fn setup_process_pings(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        c.bus.write32(FOLD_FLAG, 1);
+        fill(c, r, API, 0x560 / 4);
+        for (at, text) in [
+            (0x004a_4878u32, "addr"),
+            (0x004a_4880, "name"),
+            (0x004a_4888, "?"),
+            (0x004a_4890, "p"),
+            (0x004a_4898, "w"),
+            (0x004a_48a0, "%d"),
+        ] {
+            put_str(c, at, text);
+        }
+        let has_addr = seed % 2 == 0;
+        let has_name = (seed / 2) % 2 == 0;
+        let header1 = 0x0a00_0000 | (r.next_u32() & 0xffff);
+        let wire_addr = 0x0302_0100u32;
+        let addr = if has_addr { wire_addr } else { header1 };
+        let name = if has_name { "bob" } else { "?" };
+        let mut text = String::new();
+        if has_addr {
+            text.push_str("addr=3.2.1.0 ");
+        }
+        if has_name {
+            text.push_str("name=bob");
+        }
+        // The reply: header (word 0 nonzero) and the payload, NUL-terminated.
+        c.bus.write32(PBUF, r.next_u32() | 1);
+        c.bus.write32(PBUF + 4, header1);
+        c.bus.write32(PBUF + 8, r.next_u32());
+        c.bus.write32(PBUF + 12, r.next_u32());
+        put_str(c, PBUF + 0x10, &text);
+        c.bus.write32(PING, 0x10 + text.len() as u32 + 1);
+        c.bus.write32(PING + 4, 1);
+        c.bus.write32(PING + 8, r.next_u32());
+        c.bus.write32(PING + 0x10, PBUF);
+        c.bus.write32(API + LOBBY_API_ARIES, 0x5000_0000);
+        c.bus.write32(API + LOBBY_API_PING_CHAN, PING);
+        // The queue: a request for the reply (or not), then a live or expired one.
+        let matching = (seed / 4) % 3 != 0;
+        let cb0 = if (seed / 12) % 2 == 0 { fakes::FAKE } else { 0 };
+        let cb1 = if (seed / 24) % 2 == 0 { fakes::FAKE } else { 0 };
+        let deadline1 = if (seed / 48) % 2 == 0 {
+            100
+        } else {
+            0x7fff_ffff
+        };
+        put_node(
+            c,
+            NODE0,
+            if matching { addr } else { addr.wrapping_add(1) },
+            50,
+            name,
+            cb0,
+            r.next_u32(),
+            NODE1,
+        );
+        put_node(
+            c,
+            NODE1,
+            0x0909_0909,
+            deadline1,
+            "late",
+            cb1,
+            r.next_u32(),
+            0,
+        );
+        c.bus.write32(API + LOBBY_API_REQUESTS, NODE0);
+        c.bus.write32(API + LOBBY_API_PING_COUNT, 2);
+        c.bus.write64(ANS_TICK, 1000);
+        // The lists.
+        let slot0 = (seed / 96) % 2 == 0;
+        let users = (seed / 192) % 2 == 0;
+        c.bus
+            .write32(API + LOBBY_API_TABLES, if slot0 { 0x1010_0000 } else { 0 });
+        c.bus.write32(API + LOBBY_API_TABLES2, 0x1020_0000);
+        c.bus.write32(
+            API + LOBBY_API_USER_HASH,
+            if users { 0x1030_0000 } else { 0 },
+        );
+        c.bus.write32(API + LOBBY_API_USER_LIST, 0x1040_0000);
+        c.bus.write32(ENTRY0 + 0x64, addr);
+        c.bus.write32(ENTRY1 + 0x64, addr ^ 0x100);
+        put_str(c, USER0 + 8, "BOB");
+        put_str(c, USER1 + 8, "carl");
+        let mut script = Vec::new();
+        if slot0 {
+            script.extend([ENTRY0, ENTRY1, 0]);
+        }
+        if users {
+            script.extend([USER0, USER1, 0]);
+        }
+        for k in 0..16u32 {
+            let v = script.get(k as usize).copied().unwrap_or(0);
+            c.bus.write64(SCRIPT_GETAT + 8 * k, sx(v));
+            c.bus.write64(
+                SCRIPT_STRCASE + 8 * k,
+                if (k + seed) % 2 == 0 { 0 } else { 1 },
+            );
+        }
+        c.bus
+            .write64(ANS_COUNT, if (seed / 384) % 2 == 0 { 0 } else { 5 });
+        c.bus.write64(ANS_FREE, 0);
+        c.g[A0][0] = sx(API);
+    }
+
+    #[test]
+    fn lobby_api_process_pings_boundary() {
+        fakes::boundary_mapped(
+            old_process_pings,
+            a_lobby_api_process_pings,
+            768,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003e_7c40, 0);
+                c.pc = 0x003e_7c40;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                for counter in [POP_COUNTER, CNT_TICK, CNT_GETAT, CNT_STRCASE] {
+                    c.bus.write32(counter, 0);
+                }
+                setup_process_pings(c, &mut r, seed);
+            },
+            pings_map,
+            &[],
         );
     }
 }

@@ -68,12 +68,12 @@ const HASH_POOL_BLOCKS: u32 = 0x18;
 const HASH_FREE_HEAD: u32 = 0x1c;
 const HASH_COMPARE: u32 = 0x20;
 const HASH_HEADER_BYTES: u32 = 0x24;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HASH_ENTRY_NEXT: u32 = 0x00;
 const HASH_ENTRY_VALUE: u32 = 0x04;
 const HASH_ENTRY_KEY: u32 = 0x08;
 const HASH_ENTRY_BYTES: u32 = 12;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HASH_STR_CMP_NO_CASE: u32 = 0x003e_eab8;
 const HASH_STRING_MULTIPLIER: i32 = 131;
 const HASH_STRING_CASE_MASK: u32 = 0x5f;

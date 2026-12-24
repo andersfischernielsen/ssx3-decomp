@@ -8,21 +8,24 @@
 //! bodies'. Whole 64-bit argument lanes are forwarded where the old bodies forward them (keys
 //! compared as 64-bit values, `Utf8Strip` forwarding `a0..a2`).
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
+//! Native since n47 (formerly held under Rule 4):
 //!
-//! - `ds_timezone` (0x003ef090): its `0x90`-byte frame carries the RTC clock struct at
-//!   `frame+0` (8 bytes): typed code fills day/month/year, legacy `sceScfGetGMTfromRTC`
-//!   (0x0040bfd8) writes the clock fields, typed code reads them back to form the GMT seconds,
-//!   then refills the same struct and passes it to legacy `sceScfGetLocalTimefromRTC`
-//!   (0x0040bfe0), whose output bytes typed code reads back to form the local seconds.
-//! - `Lobby_MergeSort` (0x003ef210): its `0x1d00`-byte frame carries the item scratch buffer at
-//!   `frame+0x1810` (`LOBBY_SORT_STACK_ITEM`); legacy `MEMCPY` (0x0041605c) writes the first
-//!   item there and it is later passed back to legacy `MEMCPY` (source of the final move) across
-//!   calls, together with the sorted-run arrays at `frame+0x810..0x1810` and the metadata at
-//!   `frame+0x1c10..0x1c60`.
+//! - `ds_timezone` (0x003ef090): the two `0x10`-byte RTC clock records are a lent scratch frame
+//!   handed to the typed `ssx3_game_sys::scf::get_gmt_from_rtc` /
+//!   `get_local_time_from_rtc` by direct Rust calls (no longer legacy callees).
+//! - `Lobby_MergeSort` (0x003ef210): a bottom-up natural merge sort of `n` records of `size`
+//!   bytes over a guest array, written from the old body (there was no C++). The run list and
+//!   the two pointer arrays are Rust vectors, the item scratch a byte vector; only the
+//!   comparator (a registered guest function pointer: a real boundary) is called. Not
+//!   reproduced on purpose: the old body's `Lobby_MemAlloc`/`Lobby_MemFree` calls for the
+//!   scratch of `n >= 512` or `size >= 1025`, its stack arrays and `memcpy` calls (the items
+//!   move through guest memory directly), and the old run list's two-word overflow past its
+//!   `n * 4`-byte buffer when every record starts a run (`n == 511` clobbered a stack pointer).
+//! - `Utf8_DecodeCodePt` gained the owned core [`utf8_decode_code_pt_value`] for the typed
+//!   `Utf8TranslateTo8Bit` of `lobbyutil_3`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
-//! saves (apart from the held functions' old bodies), event delivery timing (native code charges
+//! saves, event delivery timing (native code charges
 //! no cycles; structured loop checks remain at the old heads), stale argument registers left for
 //! callees that ignore them, and the dead `v0` residues of void bodies. Kernel services: none.
 
@@ -32,6 +35,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::scf;
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,8 +45,6 @@ const LOBBY_HASH_GROW_POOL: u32 = 0x003e_e900;
 const UTF8_GET_SEQ_LEN: u32 = 0x003e_f600;
 const UTF8_ENCODE_FROM_UCS2_CODE_PT: u32 = 0x003e_f6f8;
 const UTF8_REPLACE: u32 = 0x003e_f828;
-const SCE_SCF_GET_GMT_FROM_RTC: u32 = 0x0040_bfd8;
-const SCE_SCF_GET_LOCAL_TIME_FROM_RTC: u32 = 0x0040_bfe0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -255,65 +257,180 @@ pub fn ds_timeinsecs(_c: &mut Cpu) -> u64 {
 /// deriving it from the difference between the local and GMT conversion of a fixed RTC date
 /// when unset.
 ///
-/// Held out of `TYPED` under Rule 4: the RTC clock struct lives on the private guest stack and
-/// is written by the legacy `sceScf*fromRTC` callees before typed code reads its fields back
-/// (see the module comment).
+/// The two RTC clock records are a lent scratch frame (the old frame's size) for the typed
+/// `scf` conversions, called directly.
 pub fn ds_timezone(c: &mut Cpu) -> R<u64> {
     const DS_TIMEZONE_GP: u32 = 0x19a4;
-    const SECONDS_PER_MINUTE: u32 = 60;
-    const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
-    const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+    const DS_TIMEZONE_FRAME: u32 = 0x20;
     let gp_at = (c.g[GP][0] as u32).wrapping_add(DS_TIMEZONE_GP);
     if c.lw(gp_at) == u64::MAX {
-        with_stack(c, 0x20, |c, base| {
+        with_stack(c, DS_TIMEZONE_FRAME, |c, base| {
             let clock1 = base;
             let clock2 = base.wrapping_add(0x10);
             c.sd(clock1, 0);
             c.sb(clock1.wrapping_add(5), 2);
             c.sb(clock1.wrapping_add(6), 1);
             c.sb(clock1.wrapping_add(7), 1);
-            call_u32(c, SCE_SCF_GET_GMT_FROM_RTC, &[clock1])?;
-            let day_bcd = c.lbu(clock1.wrapping_add(5)) as u32;
-            let hour_bcd = c.lbu(clock1.wrapping_add(3)) as u32;
-            let min_bcd = c.lbu(clock1.wrapping_add(2)) as u32;
-            let sec_bcd = c.lbu(clock1.wrapping_add(1)) as u32;
-            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
-            let hour = (hour_bcd >> 4)
-                .wrapping_mul(10)
-                .wrapping_add(hour_bcd & 0xf);
-            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
-            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
-            let gmt = day
-                .wrapping_mul(SECONDS_PER_DAY)
-                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
-                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
-                .wrapping_add(second);
+            scf::get_gmt_from_rtc(c, clock1)?;
+            let gmt = clock_seconds(c, clock1);
             c.sd(clock2, 0);
             c.sb(clock2.wrapping_add(5), 2);
             c.sb(clock2.wrapping_add(6), 1);
             c.sb(clock2.wrapping_add(7), 1);
-            call_u32(c, SCE_SCF_GET_LOCAL_TIME_FROM_RTC, &[clock2])?;
-            let day_bcd = c.lbu(clock2.wrapping_add(5)) as u32;
-            let hour_bcd = c.lbu(clock2.wrapping_add(3)) as u32;
-            let min_bcd = c.lbu(clock2.wrapping_add(2)) as u32;
-            let sec_bcd = c.lbu(clock2.wrapping_add(1)) as u32;
-            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
-            let hour = (hour_bcd >> 4)
-                .wrapping_mul(10)
-                .wrapping_add(hour_bcd & 0xf);
-            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
-            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
-            let local = day
-                .wrapping_mul(SECONDS_PER_DAY)
-                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
-                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
-                .wrapping_add(second);
-            let tz = local.wrapping_sub(gmt);
-            wr32(c, gp_at, tz);
+            scf::get_local_time_from_rtc(c, clock2)?;
+            let local = clock_seconds(c, clock2);
+            wr32(c, gp_at, local.wrapping_sub(gmt));
             Ok(())
         })?;
     }
     Ok(c.lw(gp_at))
+}
+
+/// The day/hour/minute/second BCD bytes of an RTC clock record as seconds.
+fn clock_seconds(c: &mut Cpu, clock: u32) -> u32 {
+    const SECONDS_PER_MINUTE: u32 = 60;
+    const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
+    const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+    let bcd = |c: &mut Cpu, off: u32| {
+        let byte = c.lbu(clock.wrapping_add(off)) as u32;
+        (byte >> 4).wrapping_mul(10).wrapping_add(byte & 0xf)
+    };
+    let day = bcd(c, 5);
+    let hour = bcd(c, 3);
+    let minute = bcd(c, 2);
+    let second = bcd(c, 1);
+    day.wrapping_mul(SECONDS_PER_DAY)
+        .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
+        .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
+        .wrapping_add(second)
+}
+
+// --- Lobby_MergeSort. --------------------------------------------------------------------------
+
+/// Copy `len` guest bytes from `src` to `dst` (the items `memcpy` moved).
+fn copy_guest(c: &mut Cpu, dst: u32, src: u32, len: u32) {
+    for i in 0..len {
+        let byte = c.lbu(src.wrapping_add(i));
+        c.sb(dst.wrapping_add(i), byte);
+    }
+}
+
+/// `void Lobby_MergeSort(void* ctx, void* base, int n, int size, int (*cmp)(void*, void*,
+/// void*))` (0x3ef210): stable sort of the `n` records of `size` bytes at `base` with the guest
+/// comparator `cmp(ctx, a, b)` (positive when `a` sorts after `b`). It finds the maximal
+/// non-descending runs, merges neighbouring runs pass by pass over arrays of record pointers,
+/// then moves the records into place by following the permutation's cycles. The comparator is
+/// the only guest call (a real boundary).
+pub fn lobby_merge_sort(
+    c: &mut Cpu,
+    ctx: u32,
+    base: u32,
+    count: i32,
+    size: u32,
+    cmp: u32,
+) -> R<()> {
+    if count < 2 || size == 0 {
+        return Ok(());
+    }
+    let n = count as usize;
+    let compare = |c: &mut Cpu, a: u32, b: u32| -> R<bool> {
+        Ok((call_full(c, cmp, [sx(ctx), sx(a), sx(b), 0, 0, 0, 0, 0])? as i64) > 0)
+    };
+
+    // Pointers to every record and the lengths of the runs they form (two zero terminators).
+    let mut first: Vec<u32> = Vec::with_capacity(n);
+    first.push(base);
+    let mut runs: Vec<u32> = vec![1];
+    for index in 1..n as u32 {
+        let record = base.wrapping_add(index.wrapping_mul(size));
+        let previous = first[first.len() - 1];
+        if compare(c, previous, record)? {
+            runs.push(1);
+        } else {
+            let last = runs.len() - 1;
+            runs[last] += 1;
+        }
+        first.push(record);
+    }
+    runs.push(0);
+    runs.push(0);
+
+    // Merge neighbouring runs until one is left, alternating between the two pointer arrays.
+    let mut buffers = [first, vec![0u32; n]];
+    let mut passes = 0usize;
+    if runs[1] != 0 {
+        loop {
+            let (from, to) = (passes & 1, (passes & 1) ^ 1);
+            let source = std::mem::take(&mut buffers[from]);
+            let mut target = std::mem::take(&mut buffers[to]);
+            let (mut read, mut write) = (0usize, 0usize);
+            let (mut start, mut out) = (0usize, 0usize);
+            while runs[read] != 0 {
+                let (len1, len2) = (runs[read] as usize, runs[read + 1] as usize);
+                let (mut i1, mut i2) = (start, start + len1);
+                let (end1, end2) = (i2, i2 + len2);
+                while i1 != end1 {
+                    let take_second = i2 != end2 && compare(c, source[i1], source[i2])?;
+                    if take_second {
+                        target[out] = source[i2];
+                        i2 += 1;
+                    } else {
+                        target[out] = source[i1];
+                        i1 += 1;
+                    }
+                    out += 1;
+                }
+                while i2 != end2 {
+                    target[out] = source[i2];
+                    i2 += 1;
+                    out += 1;
+                }
+                runs[write] = (len1 + len2) as u32;
+                write += 1;
+                read += 2;
+                start = end2;
+            }
+            runs[write] = 0;
+            runs[write + 1] = 0;
+            buffers[from] = source;
+            buffers[to] = target;
+            passes += 1;
+            if runs[1] == 0 {
+                break;
+            }
+        }
+    }
+
+    // Move the records to their sorted slots, one permutation cycle at a time.
+    if passes != 0 {
+        let mut order = std::mem::take(&mut buffers[passes & 1]);
+        let slot = |address: u32| (address.wrapping_sub(base) as i32 / size as i32) as usize;
+        let mut scratch = vec![0u8; size as usize];
+        for i in 0..n {
+            let record = order[i];
+            if record == 0 {
+                continue;
+            }
+            for (k, byte) in scratch.iter_mut().enumerate() {
+                *byte = c.lbu(record.wrapping_add(k as u32)) as u8;
+            }
+            let mut at = i;
+            let mut next = slot(record);
+            while next != i {
+                copy_guest(c, order[at], order[next], size);
+                order[at] = 0;
+                let after = slot(order[next]);
+                at = next;
+                next = after;
+            }
+            let destination = order[at];
+            for (k, byte) in scratch.iter().enumerate() {
+                c.sb(destination.wrapping_add(k as u32), *byte as u64);
+            }
+            order[at] = 0;
+        }
+    }
+    Ok(())
 }
 
 // --- UTF-8 helpers. ----------------------------------------------------------------------------
@@ -350,33 +467,51 @@ pub fn utf8_get_seq_len(c: &mut Cpu, lead: u32) -> u64 {
 /// UTF-8 sequence into UCS-2 and return its input width; an unknown lead byte falls back to
 /// `Utf8_GetSeqLen`.
 pub fn utf8_decode_code_pt(c: &mut Cpu, dest: u32, input: u32) -> R<u64> {
+    match utf8_decode_code_pt_value(c, input) {
+        DecodedCodePt::Unit { width, unit } => {
+            c.sh(dest, unit as u64);
+            Ok(width)
+        }
+        DecodedCodePt::Long { lead } => Ok(sx(call_u32(c, UTF8_GET_SEQ_LEN, &[lead])? as u32)),
+    }
+}
+
+/// What one UTF-8 sequence decodes to (the owned core of [`utf8_decode_code_pt`]).
+pub(crate) enum DecodedCodePt {
+    /// A one-, two- or three-byte sequence: its width and the UCS-2 unit.
+    Unit { width: u64, unit: u16 },
+    /// A lead byte of four or more bytes: nothing is stored; the width is `Utf8_GetSeqLen(lead)`.
+    Long { lead: u32 },
+}
+
+/// Owned core of [`utf8_decode_code_pt`]: decode without storing.
+pub(crate) fn utf8_decode_code_pt_value(c: &mut Cpu, input: u32) -> DecodedCodePt {
     let first = c.lbu(input) as u32;
-    let width: u32;
     if (first & UTF8_HIGH_BIT) == 0 {
-        let value = first & 0xff;
-        width = 1;
-        c.sh(dest, value as u64);
+        DecodedCodePt::Unit {
+            width: 1,
+            unit: (first & 0xff) as u16,
+        }
     } else if (first & 0xe0) == UTF8_TWO_BYTE_PREFIX {
-        let b0 = c.lbu(input) as u32;
-        width = 2;
         let b1 = c.lbu(input.wrapping_add(1)) as u32;
-        let value = ((b0 & 0x1f) << UTF8_CONTINUATION_BITS) | (b1 & UTF8_CONTINUATION_MASK);
-        c.sh(dest, value as u64);
+        let value = ((first & 0x1f) << UTF8_CONTINUATION_BITS) | (b1 & UTF8_CONTINUATION_MASK);
+        DecodedCodePt::Unit {
+            width: 2,
+            unit: value as u16,
+        }
     } else if (first & 0xf0) == UTF8_THREE_BYTE_PREFIX {
-        let b0 = c.lbu(input) as u32;
         let b1 = c.lbu(input.wrapping_add(1)) as u32;
         let b2 = c.lbu(input.wrapping_add(2)) as u32;
-        let value = ((b0 & 0x0f) << (UTF8_CONTINUATION_BITS * 2))
+        let value = ((first & 0x0f) << (UTF8_CONTINUATION_BITS * 2))
             | ((b1 & UTF8_CONTINUATION_MASK) << UTF8_CONTINUATION_BITS)
             | (b2 & UTF8_CONTINUATION_MASK);
-        width = 3;
-        c.sh(dest, value as u64);
+        DecodedCodePt::Unit {
+            width: 3,
+            unit: value as u16,
+        }
     } else {
-        let byte = c.lbu(input) as u32;
-        let seq = call_u32(c, UTF8_GET_SEQ_LEN, &[byte])? as u32;
-        width = seq;
+        DecodedCodePt::Long { lead: first }
     }
-    Ok(sx(width))
 }
 
 /// `int Utf8EncodeFromUCS2CodePt(unsigned char* out, unsigned short code)` (0x3ef6f8): encode one
@@ -665,11 +800,26 @@ fn a_ds_timeinsecs(c: &mut Cpu) {
     done_plain_u64(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_ds_timezone(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ds_timezone(c);
     done_u64(c, ra, r);
+}
+
+fn a_lobby_merge_sort(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_merge_sort(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2) as i32,
+        arg(c, 3),
+        arg(c, 4),
+    );
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
 }
 
 fn a_utf8_get_seq_len(c: &mut Cpu) {
@@ -726,6 +876,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_eee8, a_lobby_hash_find_int, "Lobby_HashFindInt"),
     (0x003e_ef40, a_lobby_hash_del_int, "Lobby_HashDelInt"),
     (0x003e_f088, a_ds_timeinsecs, "ds_timeinsecs"),
+    (0x003e_f090, a_ds_timezone, "ds_timezone"),
+    (0x003e_f210, a_lobby_merge_sort, "Lobby_MergeSort"),
     (0x003e_f600, a_utf8_get_seq_len, "Utf8_GetSeqLen"),
     (0x003e_f640, a_utf8_decode_code_pt, "Utf8_DecodeCodePt"),
     (
@@ -752,11 +904,14 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2830;
     const MAGIC: u32 = 0x5e21_0014;
+    /// Gate magic of the `Lobby_MergeSort` fixtures only (the comparator fake sits on
+    /// `Utf8_GetSeqLen`'s slot, which every other test needs real).
+    const SORT_MAGIC: u32 = 0x5e21_0015;
 
     const CFG: u32 = DATA + 0x10100;
     const CFG_GROW_OK: u32 = 0x00;
@@ -842,7 +997,28 @@ mod tests {
         }
     }
 
+    /// The `Lobby_MergeSort` comparator (installed over `Utf8_GetSeqLen`'s slot, which the sort
+    /// fixtures never call): 1 when the first word of the first record is greater (signed) than
+    /// the second's, else 0.
+    fn fake_compare(c: &mut Cpu) {
+        if c.bus.read32(GATE) != SORT_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_compare),
+                ssx3_ee::s14::f_003ef600__generated,
+            );
+        }
+        let a = c.bus.read32(c.g[A1][0] as u32) as i32;
+        let b = c.bus.read32(c.g[A2][0] as u32) as i32;
+        answer(c, (a > b) as u32);
+    }
+
     fn arm(c: &mut Cpu) {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EF600),
+            fake_compare,
+            prev_cell(fake_compare),
+        );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
             fake_hash_grow,
@@ -1045,15 +1221,23 @@ mod tests {
         );
     }
 
-    // --- ds_timezone (held out of TYPED under Rule 4). -----------------------------------------
+    // --- ds_timezone. ---------------------------------------------------------------------------
     // Branches: cached word unset (cold: both SCE conversions run and rewrite the cache) and
-    // cached 0 / 3600 / -18000 (warm: cache returned unchanged). The clock struct is the
-    // legacy callee's out-record on the guest stack, so this is not installed.
+    // cached 0 / 3600 / -18000 (warm: cache returned unchanged). The two `sceScf*fromRTC`
+    // entries of the old body are not compared (the typed side calls the typed conversions
+    // directly; their own callees are compared as they are called).
+
+    fn map_timezone(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0040_bfd8 | 0x0040_bfe0 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
 
     #[test]
     fn ds_timezone_boundary() {
         let entry = 0x003e_f090u32;
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s14::f_003ef090__generated,
             a_ds_timezone,
             64,
@@ -1067,6 +1251,64 @@ mod tests {
                 let cached = [0xffff_ffffu32, 0, 3600, (-18000i32) as u32][(seed % 4) as usize];
                 put32(c, GAME_GP + 0x19a4, cached);
             },
+            map_timezone,
+            &[],
+        );
+    }
+
+    // --- Lobby_MergeSort. ----------------------------------------------------------------------
+    // Branches: n < 2 (nothing), already sorted (one run, no pass, no permutation), reverse
+    // sorted (every record its own run: many passes), duplicate keys (stability), random keys,
+    // n odd/even (a lone last run), record sizes 4/8/12/20. The comparator is a fake on a
+    // register-level slot (a real boundary). Alloc-backed n >= 512 / size >= 1025 paths are
+    // typed-only (Vecs) and not exercised.
+
+    const SORT_ITEMS: u32 = DATA + 0x30000;
+
+    fn map_sort(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // The records move through guest memory directly.
+            0x0041_605c => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    #[test]
+    fn lobby_merge_sort_boundary() {
+        let entry = 0x003e_f210u32;
+        let sp = crate::difftest::SP;
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003ef210__generated,
+            a_lobby_merge_sort,
+            120,
+            &|c, seed| {
+                let mut r = setup(c, seed, entry);
+                let counts = [0u32, 1, 2, 3, 4, 5, 8, 17, 64, 255, 300, 7];
+                let n = counts[(seed % 12) as usize];
+                let size = [4u32, 8, 12, 20, 8][(seed / 12 % 5) as usize];
+                let mode = seed / 60 % 2 + (seed / 12 % 3);
+                for i in 0..n {
+                    let key = match mode % 4 {
+                        0 => i,
+                        1 => n - i,
+                        2 => r.next_u32() % 5,
+                        _ => r.next_u32(),
+                    };
+                    let at = SORT_ITEMS + i * size;
+                    put32(c, at, key);
+                    for w in 1..size / 4 {
+                        put32(c, at + 4 * w, i * 16 + w);
+                    }
+                }
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = sx(SORT_ITEMS);
+                c.g[A2][0] = sx(n);
+                c.g[A3][0] = sx(size);
+                c.g[T0][0] = sx(0x003e_f600);
+                c.bus.write32(GATE, SORT_MAGIC);
+            },
+            map_sort,
+            &[(sp - 0x2000)..(sp - 0x1000)],
         );
     }
 

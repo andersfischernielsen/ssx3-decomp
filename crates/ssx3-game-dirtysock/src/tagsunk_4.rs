@@ -19,24 +19,19 @@
 //! event back-edge delivery in the 60 Hz fixtures (the loop head is kept), and the stale argument
 //! registers left for callees that ignore them. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `cSharedLoginMan_McGetInfo` (0x00266060): its old `0x20`-byte frame lends the private
-//!   port-slot record at `sp+0` to legacy `SLoginMc_GetPortSlot` (0x003fa1d0) and then reads the
-//!   first byte back with typed `lbu`, forwarding it as `a1` to `cPS2MemCard_RequestGetInfoNow`
-//!   (0x002c67e8).
-//! - `cSharedLoginMan_McOpen` (0x002660c8): its old `0xb0` frame holds the 80-byte path
-//!   buffer at `sp+0x10..sp+0x60`, written by legacy `sprintf` (0x00417828) and passed as `a1`
-//!   to `cPS2MemCard_RequestOpen` (0x002c6968).
-//! - `cSharedLoginMan_McMkdir` (0x00266170): its old `0xa0` frame holds the 80-byte path
-//!   buffer at `sp+0x10..sp+0x60`, written by legacy `strcpy` (0x004166f4) and passed as `a1`
-//!   to `cPS2MemCard_RequestMkdir` (0x002c6c50).
-//! - `cSharedLoginMan_McDeleteFile` (0x002661d8): its old `0x90` frame holds the 80-byte path
-//!   buffer at `sp+0x10..sp+0x60`, written by legacy `sprintf` (0x00417828) and passed as `a1`
-//!   to `cPS2MemCard_RequestDelete` (0x002c6ce0).
+//! `cSharedLoginMan_McGetInfo`, `McOpen`, `McMkdir` and `McDeleteFile` lend a port-slot record to
+//! `SLoginMc_GetPortSlot` as the old bodies do (a `with_stack` buffer, never read back): the port
+//! byte `McGetInfo` forwards is `code >> 2`, which is what that call writes for a code below 8
+//! ([`port_of`]; for a code the call rejects the old body forwarded an unwritten stack byte, which
+//! this port forwards as 0). The path buffer of `McOpen`, `McMkdir` and `McDeleteFile` is built
+//! from Rust text values (`"%s/%s"`, the plain copy) and lent to the card request at the old
+//! frame's `sp+0x10`.
 
 use crate::abi::{arg, arg64};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::write_text;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -85,9 +80,14 @@ const GP_APP: i32 = -0x848;
 const GP_SHARED_LOGIN_MANAGER: u32 = 0x2e0;
 const GP_MEMCARD: u32 = 0x2e8;
 const GP_LOGIN_STATE: u32 = 0x2e4;
+const GP_MEMCARD_DEVICE: u32 = 0x2ec;
+const GP_CARD_RETRY: u32 = 0x2f4;
+const PS2_MEMCARD_REQUEST_GET_INFO: u32 = 0x002c_67e8;
+const PS2_MEMCARD_REQUEST_OPEN: u32 = 0x002c_6968;
+const PS2_MEMCARD_REQUEST_MKDIR: u32 = 0x002c_6c50;
+const PS2_MEMCARD_REQUEST_DELETE: u32 = 0x002c_6ce0;
 const GP_CARD_OP: u32 = 0x2f0;
 const GP_CARD_DEVICE: u32 = 0x2ec;
-const GP_CARD_RETRY: u32 = 0x2f4;
 const GP_SLOGIN_INIT_PARAMS: u32 = 0x2a58;
 const GP_SLOGIN_INIT_LEN: u32 = 0x2a5c;
 const SLOGIN_CALLBACK_TABLE: u32 = 0x0044_2a18;
@@ -191,12 +191,55 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// 0 when the read queue is empty. The old signed `% 32` index and its negative remainder quirk
 /// are preserved.
 pub fn c_setup_man_pop_packet(c: &mut Cpu, this_full: u64, dst_full: u64) -> R<u64> {
+    let Some((packet, len)) = pop_packet_take(c, this_full, dst_full)? else {
+        return Ok(0);
+    };
+    let packet_lo = packet as u32;
+    call_lanes(
+        c,
+        EA_MEM_COPY,
+        &[dst_full, sx(packet_lo.wrapping_add(PACKET_DATA)), len],
+    )?;
+    call_lanes(c, CSETUPMAN_FREE_PACKET, &[this_full, packet])?;
+    Ok(len)
+}
+
+/// The packet `cSetupMan_PopPacket` took off the read queue, as a Rust value: the old return
+/// word (`mSize - 4`, sign-extended) and the payload bytes (`mData`, empty for a size below 5).
+pub struct PoppedPacket {
+    pub len: u64,
+    pub payload: Vec<u8>,
+}
+
+/// Owned core of `cSetupMan_PopPacket` (0x002649b0) for typed callers that keep the popped
+/// message in Rust: the same pump (`cSetupMan_ReceivePackets(self, a1_lane)`), queue pop and
+/// `cSetupMan_FreePacket` call as [`c_setup_man_pop_packet`], with the payload read natively
+/// instead of copied through `EA_MemCopy` into a caller buffer. `None` when the queue is empty.
+pub fn c_setup_man_pop_packet_value(
+    c: &mut Cpu,
+    this_full: u64,
+    a1_lane: u64,
+) -> R<Option<PoppedPacket>> {
+    let Some((packet, len)) = pop_packet_take(c, this_full, a1_lane)? else {
+        return Ok(None);
+    };
+    let data = (packet as u32).wrapping_add(PACKET_DATA);
+    let n = if (len as i64) > 0 { len as u32 } else { 0 };
+    let payload = (0..n).map(|i| c.lbu(data.wrapping_add(i)) as u8).collect();
+    call_lanes(c, CSETUPMAN_FREE_PACKET, &[this_full, packet])?;
+    Ok(Some(PoppedPacket { len, payload }))
+}
+
+/// Shared front of both pop forms: pump the channel, and when the read queue is not empty advance
+/// its tail (old signed `% 32` slot quirk kept) and return the packet pointer and the payload
+/// length word.
+fn pop_packet_take(c: &mut Cpu, this_full: u64, a1_lane: u64) -> R<Option<(u64, u64)>> {
     let this = this_full as u32;
-    call_lanes(c, CSETUPMAN_RECEIVE_PACKETS, &[this_full, dst_full])?;
+    call_lanes(c, CSETUPMAN_RECEIVE_PACKETS, &[this_full, a1_lane])?;
     let tail = c.lw(this.wrapping_add(SETUP_READ_TAIL));
     let head = c.lw(this.wrapping_add(SETUP_READ_HEAD));
     if tail == head {
-        return Ok(0);
+        return Ok(None);
     }
     let tail_lo = tail as u32;
     let mut v0 = sx(tail_lo.wrapping_add(0x1f));
@@ -215,13 +258,7 @@ pub fn c_setup_man_pop_packet(c: &mut Cpu, this_full: u64, dst_full: u64) -> R<u
     let packet_lo = packet as u32;
     let size = c.lhu(packet_lo.wrapping_add(PACKET_SIZE));
     let len = sx((size as u32).wrapping_sub(4));
-    call_lanes(
-        c,
-        EA_MEM_COPY,
-        &[dst_full, sx(packet_lo.wrapping_add(PACKET_DATA)), len],
-    )?;
-    call_lanes(c, CSETUPMAN_FREE_PACKET, &[this_full, packet])?;
-    Ok(len)
+    Ok(Some((packet, len)))
 }
 
 /// `void cSetupMan_flushSendQueue(cSetupMan* self)` (0x00264b20): send the queued outgoing
@@ -729,6 +766,124 @@ pub fn c_shared_login_man_mc_close(c: &mut Cpu) -> R<u64> {
     Ok(8)
 }
 
+/// The port byte that `SLoginMc_GetPortSlot` writes for the unit code (`code / 4` below 8).
+fn port_of(code: u64) -> u8 {
+    if code < 8 {
+        (code >> 2) as u8
+    } else {
+        0
+    }
+}
+
+/// `void cSharedLoginMan_McGetInfo(int code)` (0x266060): ask the card for its info on the port
+/// of `code` and set the login state word to 1. Returns 1 in `v0`.
+pub fn c_shared_login_man_mc_get_info(c: &mut Cpu, code_full: u64) -> R<u64> {
+    with_stack(c, 0x20, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
+        let port = u32::from(port_of(code_full));
+        c.sw(gp(c, GP_CARD_RETRY), 9);
+        c.sw(gp(c, GP_MEMCARD_DEVICE), u64::from(port));
+        let card = c.lw(gp(c, GP_MEMCARD));
+        call_lanes(c, PS2_MEMCARD_REQUEST_GET_INFO, &[card, u64::from(port)])?;
+        c.sw(gp(c, GP_LOGIN_STATE), 1);
+        Ok(1)
+    })
+}
+
+/// The card request of `McOpen`, `McMkdir` and `McDeleteFile` on a path that Rust built: the
+/// port-slot lend, the path written to the 80-byte buffer at `sp+0x10`, the request and the
+/// login state.
+fn mc_path_request(
+    c: &mut Cpu,
+    code_full: u64,
+    frame_size: u32,
+    path: impl FnOnce(&mut Cpu) -> Vec<u8>,
+    request: u32,
+    extra: Option<u64>,
+    state: u32,
+) -> R<u64> {
+    with_stack(c, frame_size, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
+        let buffer = frame.wrapping_add(0x10);
+        let text = path(c);
+        write_text(c, buffer, &text);
+        let card = c.lw(gp(c, GP_MEMCARD));
+        let mut lanes = vec![card, sx(buffer)];
+        lanes.extend(extra);
+        call_lanes(c, request, &lanes)?;
+        c.sw(gp(c, GP_LOGIN_STATE), state.into());
+        Ok(state.into())
+    })
+}
+
+/// `void cSharedLoginMan_McOpen(const char* dir, const char* file, int code, int mode)`
+/// (0x2660c8): open `dir/file` on the card with `mode`; login state 4. Returns 4 in `v0`.
+pub fn c_shared_login_man_mc_open(
+    c: &mut Cpu,
+    dir_full: u64,
+    file_full: u64,
+    code_full: u64,
+    mode_full: u64,
+) -> R<u64> {
+    mc_path_request(
+        c,
+        code_full,
+        0xb0,
+        |c| {
+            let mut path = guest_text(c, dir_full as u32);
+            path.push(b'/');
+            path.extend(guest_text(c, file_full as u32));
+            path
+        },
+        PS2_MEMCARD_REQUEST_OPEN,
+        Some(mode_full),
+        4,
+    )
+}
+
+/// `void cSharedLoginMan_McMkdir(const char* name, int mode, int code)` (0x266170): make the
+/// directory `name` on the card; login state 0xb. Returns 0xb in `v0`.
+pub fn c_shared_login_man_mc_mkdir(
+    c: &mut Cpu,
+    name_full: u64,
+    mode_full: u64,
+    code_full: u64,
+) -> R<u64> {
+    mc_path_request(
+        c,
+        code_full,
+        0xa0,
+        |c| guest_text(c, name_full as u32),
+        PS2_MEMCARD_REQUEST_MKDIR,
+        Some(mode_full),
+        0xb,
+    )
+}
+
+/// `void cSharedLoginMan_McDeleteFile(const char* dir, const char* file, int code)` (0x2661d8):
+/// delete `dir/file` on the card; login state 0xc. Returns 0xc in `v0`.
+pub fn c_shared_login_man_mc_delete_file(
+    c: &mut Cpu,
+    dir_full: u64,
+    file_full: u64,
+    code_full: u64,
+) -> R<u64> {
+    mc_path_request(
+        c,
+        code_full,
+        0x90,
+        |c| {
+            let mut path = guest_text(c, dir_full as u32);
+            path.push(b'/');
+            path.extend(guest_text(c, file_full as u32));
+            path
+        },
+        PS2_MEMCARD_REQUEST_DELETE,
+        None,
+        0xc,
+    )
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -932,12 +1087,52 @@ fn a_c_shared_login_man_mc_close(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_c_shared_login_man_mc_get_info(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_shared_login_man_mc_get_info(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_c_shared_login_man_mc_open(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_shared_login_man_mc_open(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_c_shared_login_man_mc_mkdir(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_shared_login_man_mc_mkdir(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_c_shared_login_man_mc_delete_file(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_shared_login_man_mc_delete_file(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `cSharedLoginMan_McGetInfo`, `McOpen`, `McMkdir` and `McDeleteFile` are held out under Rule 4
-/// (private guest-stack scratch written by a legacy callee and read back or passed on; see the
-/// module header).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_6060,
+        a_c_shared_login_man_mc_get_info,
+        "cSharedLoginMan_McGetInfo",
+    ),
+    (
+        0x0026_60c8,
+        a_c_shared_login_man_mc_open,
+        "cSharedLoginMan_McOpen",
+    ),
+    (
+        0x0026_6170,
+        a_c_shared_login_man_mc_mkdir,
+        "cSharedLoginMan_McMkdir",
+    ),
+    (
+        0x0026_61d8,
+        a_c_shared_login_man_mc_delete_file,
+        "cSharedLoginMan_McDeleteFile",
+    ),
     (0x0026_49b0, a_c_setup_man_pop_packet, "cSetupMan_PopPacket"),
     (
         0x0026_4b20,
@@ -1127,6 +1322,7 @@ mod tests {
     const CFG_IFACE_PLAYER: u32 = 0x1c0;
     const CFG_IFACE_NET: u32 = 0x1c8;
     const CFG_RELOAD_CARD: u32 = 0x1d0; // u32
+    const CFG_SPLIT: u32 = 0x1d8; // u32
 
     // Fixture objects: DATA + 0x18000 .. 0x30000.
     const SETUP: u32 = DATA + 0x18000;
@@ -1358,7 +1554,21 @@ mod tests {
             answer_cfg64(c, CFG_CHANGED);
         };
         fake_port_slot s14 OVERRIDE_003FA1D0 f_003fa1d0__generated |c| {
+            if c.bus.read32(CFG + CFG_SPLIT) != 0 {
+                // What the real call writes for a code below 8.
+                let code = c.g[A0][0];
+                let out = c.g[A1][0] as u32;
+                c.bus.write8(out, (code >> 2) as u8);
+                c.bus.write8(out + 1, (code & 3) as u8);
+                return answer(c, 0);
+            }
             answer_cfg64(c, CFG_PORTSLOT);
+        };
+        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
+            if c.bus.read32(CFG + CFG_SPLIT) != 0 {
+                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            }
+            answer(c, 0);
         };
         fake_load s14 OVERRIDE_003F8000 f_003f8000__generated |c| {
             answer_cfg64(c, CFG_LOAD);
@@ -2540,6 +2750,119 @@ mod tests {
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
             },
+        );
+    }
+
+    // --- cSharedLoginMan_McGetInfo / McOpen / McMkdir / McDeleteFile. --------------------------
+    // Branches: none; codes 0..7 (the real port/slot split is written to the lent record),
+    // texts that are empty, short or long (below the 80-byte buffer), whole 64-bit code lanes;
+    // the old `sprintf` and `strcpy` entries are left out (Rust builds the path), the buffer
+    // content is what the card request would read. A code of 8 or more (the old body forwarded an
+    // unwritten byte) is not tried.
+
+    fn mc_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_7828 | 0x0041_66f4 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    wrapped!(old_mc_get_info, ssx3_ee::s07::f_00266060__generated);
+    wrapped!(new_mc_get_info, a_c_shared_login_man_mc_get_info);
+    wrapped!(old_mc_open, ssx3_ee::s07::f_002660c8__generated);
+    wrapped!(new_mc_open, a_c_shared_login_man_mc_open);
+    wrapped!(old_mc_mkdir, ssx3_ee::s07::f_00266170__generated);
+    wrapped!(new_mc_mkdir, a_c_shared_login_man_mc_mkdir);
+    wrapped!(old_mc_delete, ssx3_ee::s07::f_002661d8__generated);
+    wrapped!(new_mc_delete, a_c_shared_login_man_mc_delete_file);
+
+    fn mc_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = base(c, seed, entry);
+        crate::difftest::elf_image(c);
+        put32(c, CFG + CFG_SPLIT, 1);
+        put32(
+            c,
+            gpo(GP_MEMCARD as i32),
+            [0, CARD, 0x8000_0000, r.next_u32()][(seed % 4) as usize],
+        );
+        put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+        put32(c, gpo(GP_MEMCARD_DEVICE as i32), r.next_u32());
+        put32(c, gpo(GP_CARD_RETRY as i32), r.next_u32());
+        let dirs: [&[u8]; 3] = [b"", b"BASLUS-20772", b"dir"];
+        let files: [&[u8]; 3] = [b"icon.sys", b"", b"a-fairly-long-file-name-for-the-card"];
+        for (at, text) in [
+            (NAME, dirs[(seed % 3) as usize]),
+            (DST, files[((seed / 3) % 3) as usize]),
+        ] {
+            for (i, b) in text.iter().chain(&[0u8; 0x40]).enumerate() {
+                c.bus.write8(at + i as u32, *b);
+            }
+        }
+        c.g[A0][0] = sx(NAME);
+        c.g[A1][0] = sx(DST);
+        c.g[A2][0] = u64::from((seed / 9) % 8);
+        c.g[A3][0] = [0u64, 1, 0x1_0000_0003][(seed % 3) as usize];
+        arm(c);
+    }
+
+    #[test]
+    fn c_shared_login_man_mc_get_info_boundary() {
+        fakes::boundary_mapped(
+            old_mc_get_info,
+            new_mc_get_info,
+            24,
+            &|c, seed| {
+                mc_fixture(c, seed, 0x0026_6060);
+                c.g[A0][0] = u64::from((seed / 3) % 8);
+            },
+            mc_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn c_shared_login_man_mc_open_boundary() {
+        fakes::boundary_mapped(
+            old_mc_open,
+            new_mc_open,
+            72,
+            &|c, seed| {
+                mc_fixture(c, seed, 0x0026_60c8);
+            },
+            mc_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn c_shared_login_man_mc_mkdir_boundary() {
+        fakes::boundary_mapped(
+            old_mc_mkdir,
+            new_mc_mkdir,
+            72,
+            &|c, seed| {
+                mc_fixture(c, seed, 0x0026_6170);
+                // (name, mode, code)
+                c.g[A1][0] = [0u64, 1, 0x1_0000_0003][(seed % 3) as usize];
+                c.g[A2][0] = u64::from((seed / 9) % 8);
+            },
+            mc_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn c_shared_login_man_mc_delete_file_boundary() {
+        fakes::boundary_mapped(
+            old_mc_delete,
+            new_mc_delete,
+            72,
+            &|c, seed| {
+                mc_fixture(c, seed, 0x0026_61d8);
+                c.g[A2][0] = u64::from((seed / 9) % 8);
+            },
+            mc_map,
+            &[],
         );
     }
 

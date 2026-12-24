@@ -8,11 +8,10 @@
 //! `cGameComm_SendResync` and `cGameComm_SendSyncCheck` build their small packet buffer in a
 //! scratch frame of the old frame size below `sp` and lend it to their one `SendPacket` call.
 //!
-//! Held under Rule 4 (old body left installed, not in `TYPED`): `cGameComm_UpdateWaitPopup`
-//! (0x00258cb0). Its 0x150-byte frame holds a private 0x100-byte string buffer at `sp+0` written by
-//! the legacy `USTR_COPY` (0x002c2508) from the legacy virtual resolve result (`StrHash` 0x00317670
-//! plus the vtable slot +0x24), and that buffer is then passed as `a2` to the UI state virtual
-//! methods at the show/update/hide call sites (0x00258e3c, 0x00258e78, 0x00258efc) across calls.
+//! `cGameComm_UpdateWaitPopup` (0x00258cb0) is typed too (cluster n47): the popup text is read
+//! from the resolve slot's result into a Rust `Vec<u16>` (the old `USTR_COPY` into the frame's
+//! string buffer) and written, NUL-terminated, to a scratch frame of the old size that is lent to
+//! the one UI-state virtual call that shows it; the string hashes are computed in Rust.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the packet scratch frames), event back-edge delivery, stale argument lanes of
@@ -41,6 +40,7 @@ const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_COPY_PROFILE: u32 = 0x0014_e9c0;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const STRLEN: u32 = 0x0041_6810;
+const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -49,6 +49,24 @@ const STRLEN: u32 = 0x0041_6810;
 const GP_APP: u32 = 0x848;
 const GP_BUDDY_MAN: u32 = 0x238;
 const GP_LOBBY_MAN: u32 = 0xc8;
+/// The net-lobby UI manager (`gp - 0x84c`), whose `+0x550` word is the lobby screen state.
+const GP_UI_MAN: u32 = 0x84c;
+const UI_MAN_LOBBY_STATE: u32 = 0x550;
+/// Wait-popup strings: the UI state's name, and the text keys of the peer-paused and waiting
+/// popups.
+const STR_WAIT_STATE: u32 = 0x004a_2ef0;
+const STR_PEER_PAUSED: u32 = 0x0048_05d8;
+const STR_WAITING: u32 = 0x0048_05f8;
+/// `SSXApp`: the text provider (`+0x8c`); game module: its UI (`+0x48`, state manager at
+/// `+0x18`) and the screen generation (`+0x214`).
+const APP_TEXT_PROVIDER: u32 = 0x8c;
+const GAME_MODULE_UI: u32 = 0x48;
+const UI_STATE_MANAGER: u32 = 0x18;
+/// The wait-popup UI state's virtual slot 24 (show `0xe` / hide `0xf`).
+const POPUP_EVENT_SHOW: u32 = 0xe;
+const POPUP_EVENT_HIDE: u32 = 0xf;
+/// The text buffer length the old frame holds (UTF-16 units, NUL included).
+const POPUP_TEXT_UNITS: usize = 0x80;
 /// UI popup-showing word at `0x530000 + 0x4b38`.
 const POPUP_SHOWING: u32 = 0x0053_4b38;
 
@@ -62,7 +80,7 @@ const GAME_MODULE_RACE_MGR: u32 = 0xc;
 const GAME_MODULE_GENERATION: u32 = 0x214;
 
 /// `cGameComm` fields (C++ names from `include/online/gamecomm.h`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const C_CONNECTED: u32 = 0x0;
 const C_ERROR: u32 = 0x4;
 const C_DESYNC: u32 = 0xc;
@@ -73,6 +91,12 @@ const C_SYNC_INPUT: u32 = 0x40;
 /// `cGameComm_SendResync`'s field at +0x54 (named `SEQUENCE` by the old port).
 const C_RESYNC_SEQUENCE: u32 = 0x54;
 const C_STATE: u32 = 0x70;
+const C_POPUP_RESULT: u32 = 0x60;
+const C_LOCAL_PAUSED: u32 = 0x74;
+const C_PEER_PAUSED: u32 = 0x78;
+const C_SHOW_WAIT: u32 = 0x84;
+const C_POPUP_MODE: u32 = 0x98;
+const C_RESUME_GRACE: u32 = 0x3fc;
 const C_RACE_IN_PROGRESS: u32 = 0x80;
 const C_LINK_TIMEOUT: u32 = 0x94;
 const C_CHECKSUM_SENT: u32 = 0x400;
@@ -402,6 +426,168 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u3
     Ok(())
 }
 
+// --- cGameComm_UpdateWaitPopup. ----------------------------------------------------------------
+
+/// `StrHash` (0x00317670) on a guest string: the signed-char shift/xor hash up to the NUL.
+fn str_hash(c: &mut Cpu, mut string: u32) -> u32 {
+    let mut hash = 0u32;
+    loop {
+        let character = c.lb(string) as u8 as i8;
+        string = string.wrapping_add(1);
+        if character == 0 {
+            return hash;
+        }
+        hash = (hash << 4).wrapping_add(character as i32 as u32);
+        let top = hash & 0xf000_0000;
+        if top != 0 {
+            hash ^= (top >> 23) ^ top;
+        }
+    }
+}
+
+/// What the wait popup does after the text lookup.
+enum Popup {
+    Nothing,
+    /// Show with this new mode (1: peer paused, 2: waiting).
+    Show(u32),
+    Hide,
+}
+
+/// `void cGameComm_UpdateWaitPopup(cGameComm* self)` (0x00258cb0): clear the popup result while
+/// the wait is shown; look up the wait UI state; resolve the popup text for the peer-paused or
+/// waiting message through the text provider's virtual slot; then show it (UI-state event `0xe`
+/// with the text, mode 1 or 2), hide it (event `0xf`, mode 0) or leave it, from the current
+/// mode, the pause flags, the resume grace and the lobby screen state.
+///
+/// The old frame's 0x100-byte string buffer (`USTR_COPY` of the resolved text) is a Rust copy
+/// lent to the show call only; at most `POPUP_TEXT_UNITS - 1` units are copied (the old copy is
+/// unbounded and would overrun the frame).
+pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
+    with_stack(c, 0x150, |c, buffer| {
+        if rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0 {
+            wr32(c, this.wrapping_add(C_POPUP_RESULT), 0);
+        }
+        let app = rd32(c, gp_below(c, GP_APP));
+        let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
+        let ui = rd32(c, game.wrapping_add(GAME_MODULE_UI));
+        if ui == 0 {
+            return Ok(());
+        }
+        let name = str_hash(c, STR_WAIT_STATE);
+        let state = gcall(
+            c,
+            UI_STATE_MGR_FIND_STATE,
+            [ui.wrapping_add(UI_STATE_MANAGER), name],
+        )?;
+        if state == 0 {
+            return Ok(());
+        }
+        let key = if rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0 {
+            STR_PEER_PAUSED
+        } else {
+            STR_WAITING
+        };
+        let app = rd32(c, gp_below(c, GP_APP));
+        let provider = rd32(c, app.wrapping_add(APP_TEXT_PROVIDER));
+        let table = rd32(c, provider.wrapping_add(4));
+        let delta = c.lh(table.wrapping_add(0x20)) as u32;
+        let resolve = rd32(c, table.wrapping_add(0x24));
+        let hash = str_hash(c, key);
+        let text = gcall(c, resolve, [provider.wrapping_add(delta), hash])?;
+        let mut units: Vec<u16> = Vec::new();
+        while units.len() < POPUP_TEXT_UNITS - 1 {
+            let unit = c.lhu(text.wrapping_add(2 * units.len() as u32)) as u16;
+            if unit == 0 {
+                break;
+            }
+            units.push(unit);
+        }
+        let mode = rd32(c, this.wrapping_add(C_POPUP_MODE)) as i32;
+        let local = |c: &mut Cpu| rd32(c, this.wrapping_add(C_LOCAL_PAUSED)) != 0;
+        let peer = |c: &mut Cpu| rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0;
+        let show_wait = |c: &mut Cpu| rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0;
+        // Peer paused and the lobby screen is not the one that already shows it.
+        let peer_view = |c: &mut Cpu| {
+            let app = rd32(c, gp_below(c, GP_APP));
+            let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
+            let race = rd32(c, game.wrapping_add(GAME_MODULE_RACE_MGR));
+            let kind = rd32(c, race).wrapping_sub(4);
+            let manager = rd32(c, gp_below(c, GP_UI_MAN));
+            kind < 2 || rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) != 2
+        };
+        let action = match mode {
+            0 => {
+                if local(c) {
+                    Popup::Nothing
+                } else if peer(c) {
+                    if peer_view(c) {
+                        Popup::Show(1)
+                    } else {
+                        Popup::Nothing
+                    }
+                } else if show_wait(c) {
+                    Popup::Show(2)
+                } else {
+                    Popup::Nothing
+                }
+            }
+            1 => {
+                let app = rd32(c, gp_below(c, GP_APP));
+                let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
+                let generation = rd32(c, game.wrapping_add(GAME_MODULE_GENERATION));
+                let hidden_by_lobby = generation == 2 && {
+                    let manager = rd32(c, gp_below(c, GP_UI_MAN));
+                    rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) == 2
+                };
+                if hidden_by_lobby || !peer(c) {
+                    Popup::Hide
+                } else if !local(c) {
+                    Popup::Nothing
+                } else {
+                    Popup::Hide
+                }
+            }
+            2 => {
+                if local(c) {
+                    Popup::Hide
+                } else if peer(c) {
+                    Popup::Show(1)
+                } else if !show_wait(c) {
+                    Popup::Hide
+                } else if (rd32(c, this.wrapping_add(C_RESUME_GRACE)) as i32) <= 0 {
+                    Popup::Nothing
+                } else {
+                    Popup::Hide
+                }
+            }
+            _ => Popup::Hide,
+        };
+        let table = rd32(c, state.wrapping_add(8));
+        let delta = c.lh(table.wrapping_add(0xc0)) as u32;
+        let slot = rd32(c, table.wrapping_add(0xc4));
+        match action {
+            Popup::Nothing => {}
+            Popup::Show(new_mode) => {
+                for (i, unit) in units.iter().enumerate() {
+                    c.sh(buffer.wrapping_add(2 * i as u32), *unit as u64);
+                }
+                c.sh(buffer.wrapping_add(2 * units.len() as u32), 0);
+                gcall(
+                    c,
+                    slot,
+                    [state.wrapping_add(delta), POPUP_EVENT_SHOW, buffer],
+                )?;
+                wr32(c, this.wrapping_add(C_POPUP_MODE), new_mode);
+            }
+            Popup::Hide => {
+                gcall(c, slot, [state.wrapping_add(delta), POPUP_EVENT_HIDE, 0])?;
+                wr32(c, this.wrapping_add(C_POPUP_MODE), 0);
+            }
+        }
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -447,6 +633,12 @@ fn a_c_game_comm_send_string(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_c_game_comm_update_wait_popup(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_game_comm_update_wait_popup(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_c_game_comm_send_sync_check(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_comm_send_sync_check(c, arg(c, 0), arg(c, 1), arg(c, 2));
@@ -476,6 +668,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0025_8c50,
         a_c_game_comm_send_string,
         "cGameComm_SendString",
+    ),
+    (
+        0x0025_8cb0,
+        a_c_game_comm_update_wait_popup,
+        "cGameComm_UpdateWaitPopup",
     ),
     (
         0x0025_8f20,
@@ -513,10 +710,14 @@ mod tests {
     const CFG_IFACE3: u32 = 0x24;
     const CFG_INSTANCE: u32 = 0x28;
     const CFG_STR_LEN: u32 = 0x2c;
+    const CFG_STATE: u32 = 0x30;
+    const CFG_TEXT: u32 = 0x34;
 
     const J_SETPRES_T0: u32 = 0x40;
     const J_SETPRES_T1: u32 = 0x48;
     const J_PACKET: u32 = 0x80;
+    const J_POPUP_COUNT: u32 = 0x100;
+    const J_POPUP: u32 = 0x110;
 
     const OBJ: u32 = DATA + 0x20000;
     const LOBBY: u32 = DATA + 0x21000;
@@ -613,6 +814,38 @@ mod tests {
             answer(c, 0)
         };
         fake_vtable_target s06 OVERRIDE_00258CB0 f_00258cb0__generated |c| answer(c, 0);
+        fake_find_state s13 OVERRIDE_0039F9D8 f_0039f9d8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_STATE);
+            answer(c, v)
+        };
+        fake_text_resolve s06 OVERRIDE_00258C50 f_00258c50__generated |c| {
+            let v = c.bus.read32(CFG + CFG_TEXT);
+            answer(c, v)
+        };
+        fake_popup_event s06 OVERRIDE_00258C00 f_00258c00__generated |c| {
+            // Journal: event code, then the shown text as a position-weighted sum and its length.
+            let n = c.bus.read32(JOURNAL + J_POPUP_COUNT);
+            c.bus.write32(JOURNAL + J_POPUP_COUNT, n.wrapping_add(1));
+            let at = JOURNAL + J_POPUP + 0x10 * (n & 7);
+            let event = c.g[A1][0] as u32;
+            let mut sum = 0u32;
+            let mut length = 0u32;
+            if event == 0xe {
+                let text = c.g[A2][0] as u32;
+                loop {
+                    let unit = c.lhu(text.wrapping_add(2 * length)) as u32;
+                    if unit == 0 || length >= 0x200 {
+                        break;
+                    }
+                    length += 1;
+                    sum = sum.wrapping_add(unit.wrapping_mul(length));
+                }
+            }
+            c.bus.write32(at, event);
+            c.bus.write32(at + 4, sum);
+            c.bus.write32(at + 8, length);
+            answer(c, 0)
+        };
         fake_get_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
             let a1 = c.g[A1][0] as u32;
             let v = match a1 {
@@ -1078,6 +1311,110 @@ mod tests {
                 c.g[A2][0] = sx(value);
                 c.g[A3][0] = 0;
             },
+        );
+    }
+
+    // --- cGameComm_UpdateWaitPopup. ------------------------------------------------------------
+    // Branches (random per seed, mode forced by `seed % 5` over 0, 1, 2, 3, -1): the show-wait
+    // flag clearing the result; no UI (return); UI state not found (return); peer-paused or
+    // waiting text key; mode 0: local pause (nothing), peer paused with race kind below 6 and
+    // not (show 1), kind above and lobby screen state 2 (nothing) or not (show 1), no peer with
+    // show-wait (show 2) or not; mode 1: screen generation 2 with lobby state 2 (hide), no peer
+    // (hide), peer with local pause (hide) or without (nothing); mode 2: local pause (hide),
+    // peer (show 1), no show-wait (hide), grace <= 0 (nothing) or > 0 (hide); other modes (hide).
+    // The shown text is journaled by the popup fake (sum and length); texts of 0, 1, 5 and 60
+    // units. The old body's `StrHash`s and `USTR_COPY` are Rust on the typed side: dropped.
+
+    const POPUP_STATE: u32 = DATA + 0x25200;
+    const POPUP_STATE_VT: u32 = DATA + 0x25300;
+    const UI_MAN: u32 = DATA + 0x25000;
+    const UI_OBJ: u32 = DATA + 0x25100;
+    const TEXT_PROVIDER: u32 = DATA + 0x25400;
+    const TEXT_PROVIDER_VT: u32 = DATA + 0x25500;
+    const WAIT_TARGET: u32 = 0x0025_8c00;
+    const RESOLVE_TARGET: u32 = 0x0025_8c50;
+    const KEY_STRINGS: [(u32, &[u8]); 3] = [
+        (0x004a_2ef0, b"WaitPopup\0"),
+        (0x0048_05d8, b"PEER_PAUSED_TEXT\0"),
+        (0x0048_05f8, b"WAITING_FOR_PLAYERS\0"),
+    ];
+
+    fn update_wait_popup_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = start(c, seed, 0x0025_8cb0);
+        fill(c, &mut r, OBJ, 0x400 / 4);
+        for (at, bytes) in KEY_STRINGS {
+            for (i, b) in bytes.iter().enumerate() {
+                c.sb(at + i as u32, *b as u64);
+            }
+        }
+        let mut pick = |n: u32| r.next_u32() % n;
+        let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
+        put32(c, OBJ + C_POPUP_MODE, mode);
+        put32(c, OBJ + C_PEER_PAUSED, pick(2));
+        put32(c, OBJ + C_LOCAL_PAUSED, pick(2));
+        put32(c, OBJ + C_SHOW_WAIT, pick(2));
+        put32(c, OBJ + C_POPUP_RESULT, 0xabcd);
+        put32(
+            c,
+            OBJ + C_RESUME_GRACE,
+            [0u32, 5, 0xffff_fffe][pick(3) as usize],
+        );
+        let no_ui = pick(12) == 0;
+        let no_state = pick(12) == 0;
+        put32(c, GAME_GP - GP_APP, APP);
+        put32(c, GAME_GP - GP_UI_MAN, UI_MAN);
+        put32(c, APP + APP_GAME_MODULE, GAME_MODULE);
+        put32(c, APP + APP_TEXT_PROVIDER, TEXT_PROVIDER);
+        put32(
+            c,
+            GAME_MODULE + GAME_MODULE_UI,
+            if no_ui { 0 } else { UI_OBJ },
+        );
+        put32(c, GAME_MODULE + GAME_MODULE_RACE_MGR, RACE_OBJ);
+        put32(
+            c,
+            GAME_MODULE + GAME_MODULE_GENERATION,
+            [2u32, 3][pick(2) as usize],
+        );
+        put32(c, RACE_OBJ, [0u32, 4, 5, 6, 9][pick(5) as usize]);
+        put32(c, UI_MAN + UI_MAN_LOBBY_STATE, [2u32, 0][pick(2) as usize]);
+        put32(c, CFG + CFG_STATE, if no_state { 0 } else { POPUP_STATE });
+        put32(c, POPUP_STATE + 8, POPUP_STATE_VT);
+        let delta = [0u16, 0x10, 0xfff0][pick(3) as usize];
+        c.bus.write16(POPUP_STATE_VT + 0xc0, delta);
+        put32(c, POPUP_STATE_VT + 0xc4, WAIT_TARGET);
+        put32(c, TEXT_PROVIDER + 4, TEXT_PROVIDER_VT);
+        c.bus
+            .write16(TEXT_PROVIDER_VT + 0x20, [0u16, 8][pick(2) as usize]);
+        put32(c, TEXT_PROVIDER_VT + 0x24, RESOLVE_TARGET);
+        let units = [0u32, 1, 5, 60][pick(4) as usize];
+        for i in 0..units {
+            c.bus.write16(TEXT + 2 * i, 0x41 + (i * 7) as u16);
+        }
+        c.bus.write16(TEXT + 2 * units, 0);
+        put32(c, CFG + CFG_TEXT, TEXT);
+        c.g[A0][0] = sx(OBJ);
+    }
+
+    fn update_wait_popup_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7670 | 0x0031_7618 | 0x002c_2508 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn c_game_comm_update_wait_popup_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00258cb0__generated,
+            a_c_game_comm_update_wait_popup,
+            1500,
+            &|c, seed| {
+                update_wait_popup_fixture(c, seed);
+                arm(c);
+            },
+            update_wait_popup_map,
+            &[],
         );
     }
 }

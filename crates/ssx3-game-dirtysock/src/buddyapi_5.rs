@@ -727,7 +727,24 @@ pub fn proto_aries_send(
     })
 }
 
-fn peek_record(c: &mut Cpu, ref_lo: u32, word0_ptr: u64, word1_ptr: u64, data_out: u64) -> R<u64> {
+/// The record `ProtoAriesPeek` looked at: its two header words, the payload (NUL-terminated in
+/// the receive buffer, or the empty string when the record has no payload) and the payload
+/// length, which is the peek result (negative for a record shorter than its header).
+pub struct PeekedRecord {
+    pub len: u64,
+    pub word0: u32,
+    pub word1: u32,
+    pub data: u64,
+}
+
+/// Where `ProtoAriesPeek` stores the record: the old out-pointers (each skipped when null).
+struct PeekOut {
+    word0_ptr: u64,
+    word1_ptr: u64,
+    data_out: u64,
+}
+
+fn peek_record(c: &mut Cpu, ref_lo: u32, out: Option<PeekOut>) -> R<PeekedRecord> {
     let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
     let buf = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
     let record = buf.wrapping_add(read);
@@ -744,18 +761,59 @@ fn peek_record(c: &mut Cpu, ref_lo: u32, word0_ptr: u64, word1_ptr: u64, data_ou
     } else {
         payload_ptr = sx(PROTO_ARIES_EMPTY_STRING);
     }
-    if word0_ptr != 0 {
-        let word = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD0));
-        c.sw(word0_ptr as u32, word as u64);
+    let word0 = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD0));
+    if let Some(out) = &out {
+        if out.word0_ptr != 0 {
+            c.sw(out.word0_ptr as u32, word0 as u64);
+        }
     }
-    if word1_ptr != 0 {
-        let word = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD1));
-        c.sw(word1_ptr as u32, word as u64);
+    let word1 = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD1));
+    if let Some(out) = &out {
+        if out.word1_ptr != 0 {
+            c.sw(out.word1_ptr as u32, word1 as u64);
+        }
+        if out.data_out != 0 {
+            c.sw(out.data_out as u32, payload_ptr);
+        }
     }
-    if data_out != 0 {
-        c.sw(data_out as u32, payload_ptr);
-    }
-    Ok(payload_sx)
+    Ok(PeekedRecord {
+        len: payload_sx,
+        word0,
+        word1,
+        data: payload_ptr,
+    })
+}
+
+/// `ProtoAriesPeek` with its out-record as a value: `(result, word0, word1, data)`. The result is
+/// the old `v0` (`-1` when the receive buffer is drained, else the payload length); the three
+/// values are meaningful only when it is not `-1`. The payload's last byte is NUL-terminated in
+/// the buffer, and `data` is the empty-string pointer when the payload length is 0 or less.
+pub fn proto_aries_peek_value(c: &mut Cpu, ref_: u32) -> R<(u64, u32, u32, u32)> {
+    Ok(match peek_value(c, ref_, None)? {
+        Some(r) => (r.len, r.word0, r.word1, r.data as u32),
+        None => (u64::MAX, 0, 0, 0),
+    })
+}
+
+fn peek_value(c: &mut Cpu, ref_: u32, out: Option<PeekOut>) -> R<Option<PeekedRecord>> {
+    with_frame(c, 0x40, |c, frame| {
+        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
+        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
+        if lt_sw(read, fill) {
+            return peek_record(c, ref_, out).map(Some);
+        }
+        let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
+        if pending != 0 {
+            return Ok(None);
+        }
+        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
+        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
+        if lt_sw(read, fill) {
+            return Ok(None);
+        }
+        aries_request_receive(c, frame, ref_, PROTO_ARIES_PEEK_REQUEST)?;
+        Ok(None)
+    })
 }
 
 /// `int32_t ProtoAriesPeek(ProtoAriesRefT* ref, uint32_t* word0, uint32_t* word1, char**
@@ -770,24 +828,12 @@ pub fn proto_aries_peek(
     word1_ptr: u64,
     data_out: u64,
 ) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| {
-        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
-        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
-        if lt_sw(read, fill) {
-            return peek_record(c, ref_, word0_ptr, word1_ptr, data_out);
-        }
-        let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
-        if pending != 0 {
-            return Ok(u64::MAX);
-        }
-        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
-        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
-        if lt_sw(read, fill) {
-            return Ok(u64::MAX);
-        }
-        aries_request_receive(c, frame, ref_, PROTO_ARIES_PEEK_REQUEST)?;
-        Ok(u64::MAX)
-    })
+    let out = PeekOut {
+        word0_ptr,
+        word1_ptr,
+        data_out,
+    };
+    Ok(peek_value(c, ref_, Some(out))?.map_or(u64::MAX, |record| record.len))
 }
 
 /// `int32_t ProtoAriesRecv(ProtoAriesRefT* ref, uint32_t* word0, uint32_t* word1, char* buf,

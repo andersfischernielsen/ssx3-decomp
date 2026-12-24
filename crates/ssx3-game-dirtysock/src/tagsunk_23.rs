@@ -714,6 +714,25 @@ pub fn buddy_man_change_roster_entry(
     })
 }
 
+/// `BuddyMan_ChangeRosterEntry` with the status out-word as a value: `err_init` is the word's
+/// incoming value (the body reads it back after a callee that leaves it alone) and the result is
+/// its final value. The word is lent (a stack cell) only to the register-level `Find` and
+/// `AddRosterEntry` callees that write it. The pointer form below is the same body on a caller's
+/// own word.
+pub fn buddy_man_change_roster_entry_value(
+    c: &mut Cpu,
+    self_: u64,
+    name: u64,
+    kind: u64,
+    err_init: u32,
+) -> R<u32> {
+    with_stack(c, 0x10, |c, cell| {
+        c.sw(cell, u64::from(err_init));
+        buddy_man_change_roster_entry(c, self_, name, kind, sx(cell))?;
+        Ok(c.lw(cell) as u32)
+    })
+}
+
 // --- BuddyMan_FindRosterEntryNoCase (0x2624f8). ------------------------------------------------
 
 /// `int BuddyMan_FindRosterEntryNoCase(BuddyMan* self, char** name)` (0x2624f8): index of the
@@ -1220,6 +1239,42 @@ mod tests {
 
     fn new_change(c: &mut Cpu) {
         a_buddy_man_change_roster_entry(c);
+    }
+
+    /// Value mode: the old body runs on a stack word as its out-pointer; the typed side runs the
+    /// owned-status core. Both leave the final status in `C_ERR` (only when the body returned:
+    /// an unwound call leaves the status half-written on the old side and unstored on this one).
+    fn old_change_stack_err(c: &mut Cpu) {
+        let ra = c.g[RA][0] as u32;
+        let cell = (c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32).wrapping_sub(0x800);
+        let init = c.lw(C_ERR);
+        c.sw(cell, init);
+        c.g[A3][0] = sx(cell);
+        ssx3_ee::s07::f_00261ef8__generated(c);
+        if c.pc == ra {
+            let v = c.lw(cell);
+            c.sw(C_ERR, v);
+        }
+    }
+
+    fn new_change_value(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let init = c.lw(C_ERR) as u32;
+        let r = buddy_man_change_roster_entry_value(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), init);
+        if let Ok(status) = r {
+            c.sw(C_ERR, u64::from(status));
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
+    #[test]
+    fn buddy_man_change_roster_entry_value_boundary() {
+        // Same fixtures as the pointer form: every branch of the body, with the status word
+        // owned by the core instead of the caller.
+        fakes::boundary(old_change_stack_err, new_change_value, 128, &|c, seed| {
+            change_fixture(c, seed)
+        });
     }
 
     #[test]

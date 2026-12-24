@@ -20,25 +20,19 @@
 //! - `Lobby_HashStrCmpNoCase` (0x003eeab8): case-insensitive compare through the fold table at
 //!   `0x00496a58`.
 //!
-//! Held out of `TYPED` under Rule 4 (typed bodies and boundary tests kept in `held` for the
-//! record; the old register-level bodies stay installed in `ssx3-game`):
-//! - `NetConnConnect` (0x003f3c50): its `0x50` frame holds the DirtyRpc request record at
-//!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` (0x003f4c98) and passed to legacy
-//!   `DirtyRpc_Call` (0x003f4c68), and the reply word at `sp+0x20`, written by `DirtyRpc_Call` and
-//!   read back by typed code as the return value.
-//! - `NetConnStatus` (0x003f3cc0): its `0x80` frame holds the request record at `sp+0x10`
-//!   written by `DirtyRpc_InitRequest` and passed to `DirtyRpc_Call`, and the reply/status words at
-//!   `sp+0x20`/`sp+0x24` written by `DirtyRpc_Call` and read back (boolean / reply / broadband
-//!   bit shift) by typed code.
-//! - `NetConnMAC` (0x003f3f78): its `0x50` frame holds the 16-byte status reply buffer at `sp+0`
-//!   passed as `a1` to legacy `NetConnStatus` (0x003f3cc0); typed code then reads those six bytes
-//!   back to format the cached `$...` adapter address at `0x004512e8`.
-//! - `NetConnDisconnect` (0x003f40b8) and `NetConnShutdown` (0x003f4118): their `0x30` frames hold
-//!   the request record at `sp+0x10` written by `DirtyRpc_InitRequest` and passed on to
-//!   `DirtyRpc_Call`.
-//! - `ds_timetosecs` (0x003eb090): its `0x80` frame holds the `struct tm` out-record at `sp+0`
-//!   written by legacy `ds_secstotime` (0x003eaeb8) and read back by typed code at
-//!   `sp+0x14`, `+0x10`, `+0xc`, `+8`, `+4`, `+0`.
+//! Native since n47 (formerly held under Rule 4):
+//! - `NetConnConnect` (0x003f3c50), `NetConnStatus` (0x003f3cc0), `NetConnDisconnect`
+//!   (0x003f40b8), `NetConnShutdown` (0x003f4118): the request record is filled by the owned core
+//!   `lobbyutil_5::dirty_rpc_init_request` (`DirtyRpc_InitRequest`) and lent to
+//!   `DirtyRpc_Call`. `DirtyRpc_Call` is the SIF/IOP exchange: a real boundary (a plain-address
+//!   register-level body nobody on a list owns), so its two outgoing stack words and the reply
+//!   words it writes (`NetConnConnect`'s result, `NetConnStatus`' reply/status words) are an ABI
+//!   view, a lent scratch frame the typed code reads back after the call.
+//! - `NetConnMAC` (0x003f3f78): calls the typed `net_conn_status` directly with a lent 16-byte
+//!   buffer (the `DirtyRpc_Call` output) and formats the six bytes it reads back.
+//! - `ds_timetosecs` (0x003eb090): the bisection runs on the owned core [`secs_to_tm`]
+//!   (`ds_secstotime`, 0x003eaeb8, which stays a generated body for its other callers); the
+//!   `struct tm` out-record is a Rust value.
 //!
 //! Floats: none (the variadic leaf only spills and discards its FP argument registers). Not
 //! reproduced on purpose: cycle charges, stack frames and register saves (apart from the
@@ -49,6 +43,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyutil_5::dirty_rpc_init_request;
 use crate::waits::advance_to_event;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -81,7 +76,6 @@ const NET_TICK_MILLISECOND_CYCLES: u64 = 0x48000;
 
 /// gp-relative connection state: open flag, connection handle, next idle deadline.
 const NET_CONN_OPEN_GP: u32 = 0x1ab0;
-#[cfg(test)]
 const NET_CONN_HANDLE_GP: u32 = 0x1ab4;
 const NET_CONN_NEXT_IDLE_GP: u32 = 0x1abc;
 
@@ -105,6 +99,34 @@ const LOBBY_ALLOC_HEAP: u64 = 0x2000_0000;
 
 /// The lobby string fold table (byte -> folded byte; 1 means skip, 0 terminates).
 const HASH_STR_FOLD_TABLE: u32 = 0x0049_6a58;
+
+/// `DirtyRpc_Call` (the SIF/IOP exchange) and the `netw` request tags.
+const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
+const NET_RPC_SERVICE: u32 = 0x6e65_7477; // "netw"
+const NET_RPC_START: u32 = 0x7374_6172; // "star"
+const NET_RPC_STOP: u32 = 0x7368_7574; // "shut"
+const NET_RPC_DESTROY: u32 = 0x6465_7374; // "dest"
+const NET_RPC_STAT: u32 = 0x7374_6174; // "stat"
+const RPC_CALL_FLAGS_OUTPUT: u64 = 5;
+const RPC_NUL_TERMINATED: u64 = 0xffff_ffff_ffff_ffff;
+
+/// The selectors `NetConnStatus` understands.
+const NET_STATUS_OPEN: u64 = 0x6f70_656e;
+const NET_STATUS_ONLINE: u64 = 0x6f6e_6c6e;
+const NET_STATUS_CONNECTION: u64 = 0x636f_6e6e;
+const NET_STATUS_HOST: u64 = 0x686f_7374;
+const NET_STATUS_ADDRESS: u64 = 0x6164_6472;
+const NET_STATUS_MAC: u64 = 0x6d61_6378;
+const NET_STATUS_BROADBAND: u64 = 0x6262_6e64;
+const NET_STATUS_TYPE: u64 = 0x7479_7065;
+
+/// The cached `$XXXXXXXXXXXX` adapter address text and the hex digit table.
+const NET_CONN_MAC_CACHE: u32 = 0x0045_12e8;
+const NET_CONN_MAC_HEX: u32 = 0x0049_7028;
+
+/// `LobbyApi_monthDaysTable`: month lengths of a leap year, then of a common year.
+const LEAP_MONTH_DAYS: [i32; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const COMMON_MONTH_DAYS: [i32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -469,6 +491,12 @@ fn a_lobby_hash_str_cmp_no_case(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_b090, a_ds_timetosecs, "ds_timetosecs"),
+    (0x003f_3c50, a_net_conn_connect, "NetConnConnect"),
+    (0x003f_3cc0, a_net_conn_status, "NetConnStatus"),
+    (0x003f_3f78, a_net_conn_mac, "NetConnMAC"),
+    (0x003f_40b8, a_net_conn_disconnect, "NetConnDisconnect"),
+    (0x003f_4118, a_net_conn_shutdown, "NetConnShutdown"),
     (0x003f_4198, a_net_tick_wrapper, "NetTick_Wrapper"),
     (0x003f_41b8, a_net_conn_sleep, "NetConnSleep"),
     (0x003f_42a0, a_net_conn_idle, "NetConnIdle"),
@@ -484,375 +512,348 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// --- Held under Rule 4 (old bodies stay installed; typed bodies/tests for the record). --------
+// --- ds_secstotime (owned core) and ds_timetosecs. ---------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::*;
-    use crate::events::deliver_event;
-    use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
-    use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
+/// The calendar fields `ds_secstotime` writes (weekday and DST are not set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tm {
+    pub sec: i32,
+    pub min: i32,
+    pub hour: i32,
+    pub mday: i32,
+    pub mon: i32,
+    pub year: i32,
+}
 
-    const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
-    const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
-    const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
-    const NET_CONN_STATUS: u32 = 0x003f_3cc0;
-    const DS_SECSTOTIME: u32 = 0x003e_aeb8;
+fn is_leap_year(year: i32) -> bool {
+    year & 3 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
 
-    const NET_RPC_SERVICE: u64 = 0x6e65_7477; // "netw"
-    const NET_RPC_START: u64 = 0x7374_6172; // "star"
-    const NET_RPC_STOP: u64 = 0x7368_7574; // "shut"
-    const NET_RPC_DESTROY: u64 = 0x6465_7374; // "dest"
-    const NET_RPC_STAT: u64 = 0x7374_6174; // "stat"
-    const RPC_CALL_FLAGS_OUTPUT: u64 = 5;
-    const RPC_NUL_TERMINATED: u64 = 0xffff_ffff_ffff_ffff;
-    pub const NET_STATUS_OPEN: u64 = 0x6f70_656e;
-    pub const NET_STATUS_ONLINE: u64 = 0x6f6e_6c6e;
-    pub const NET_STATUS_CONNECTION: u64 = 0x636f_6e6e;
-    pub const NET_STATUS_HOST: u64 = 0x686f_7374;
-    pub const NET_STATUS_ADDRESS: u64 = 0x6164_6472;
-    pub const NET_STATUS_MAC: u64 = 0x6d61_6378;
-    pub const NET_STATUS_BROADBAND: u64 = 0x6262_6e64;
-    pub const NET_STATUS_TYPE: u64 = 0x7479_7065;
-
-    const NET_CONN_STATUS_ENTRY: u32 = 0x003f_3cc0;
-    const NET_CONN_STATUS_HEAD: u32 = 0x003f_3dc0;
-    const NET_CONN_STATUS_END: u32 = 0x003f_3f74;
-    const NET_CONN_STATUS_FRAME: u32 = 0x80;
-
-    pub const NET_CONN_MAC_CACHE: u32 = 0x0045_12e8;
-    const NET_CONN_MAC_HEX: u32 = 0x0049_7028;
-
-    const DS_TIMETOSECS_HEAD: u32 = 0x003e_b0c0;
-
-    fn gp_add(c: &Cpu, off: u32) -> u32 {
-        (c.g[GP][0] as u32).wrapping_add(off)
+/// `ds_secstotime(struct tm*, seconds)` (0x3eaeb8): seconds since 1970 as UTC calendar fields.
+/// Owned core: the typed bisection of [`ds_timetosecs`] keeps the result as a Rust value; the
+/// register-level body stays installed for its other callers.
+pub(crate) fn secs_to_tm(seconds: u32) -> Tm {
+    let mut days = (seconds / 86400) as i32;
+    let rem = (seconds % 86400) as i32;
+    let sec = rem % 60;
+    let rem = rem / 60;
+    let min = rem % 60;
+    let hour = rem / 60;
+    let mut year = 1970i32;
+    let leap = loop {
+        let leap = is_leap_year(year);
+        if days < if leap { 366 } else { 365 } {
+            break leap;
+        }
+        let mut next = year + days / 366;
+        if next == year {
+            next += 1;
+        }
+        days -= (next - year) * 365;
+        days += (year - 1) / 4 - (year - 1) / 100 + (year - 1) / 400;
+        days -= (next - 1) / 4 - (next - 1) / 100 + (next - 1) / 400;
+        year = next;
+    };
+    let table = if leap {
+        &LEAP_MONTH_DAYS
+    } else {
+        &COMMON_MONTH_DAYS
+    };
+    let mut mon = 0usize;
+    while days >= table[mon] {
+        days -= table[mon];
+        mon += 1;
     }
-
-    /// `int NetConnConnect(const char* conn)` (0x3f3c50), held under Rule 4: legacy
-    /// `DirtyRpc_InitRequest` fills the request record at `frame+0x10`, legacy `DirtyRpc_Call`
-    /// fills the reply word at `frame+0x20` read back as the result.
-    pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
-        with_frame(c, 0x50, |c, frame| {
-            let ra = c.g[RA][0];
-            c.sd(frame.wrapping_add(0x30), ra);
-            let req = frame.wrapping_add(0x10);
-            call_full(
-                c,
-                DIRTY_RPC_INIT_REQUEST,
-                [sx(req), NET_RPC_SERVICE, NET_RPC_START, 0, 0, 0, 0, 0],
-            )?;
-            let reply_slot = frame.wrapping_add(0x20);
-            let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-            c.sw(frame, 1);
-            c.sw(frame.wrapping_add(8), sx(reply_slot));
-            call_full(
-                c,
-                DIRTY_RPC_CALL,
-                [sx(req), 1, handle, 0, conn, RPC_NUL_TERMINATED, 0, 0],
-            )?;
-            Ok(c.lw(reply_slot))
-        })
+    Tm {
+        sec,
+        min,
+        hour,
+        mday: days + 1,
+        mon: mon as i32,
+        year: year - 1900,
     }
+}
 
-    /// `int NetConnStatus(const char* selector, void* out, int len)` (0x3f3cc0), held under Rule 4:
-    /// legacy `DirtyRpc_InitRequest` / `DirtyRpc_Call` fill the request record and the reply words
-    /// at `frame+0x20`/`frame+0x24` read back by typed code. The broadband branch's back edge is
-    /// resumable at `0x3f3dc0`.
-    pub fn net_conn_status(c: &mut Cpu, selector: u64, out: u64, len: u64) -> R<u64> {
-        with_frame(c, NET_CONN_STATUS_FRAME, |c, frame| {
-            let ra = c.g[RA][0];
-            c.sd(frame.wrapping_add(0x30), ra);
-            if selector == NET_STATUS_OPEN {
-                return Ok(c.lw(gp_add(c, NET_CONN_OPEN_GP)));
+/// `time_t ds_timetosecs(struct tm* t)` (0x3eb090): bisect the seconds whose calendar fields
+/// equal the six fields of `*t` (year, month, day, hour, minute, second compared in that
+/// order). Returns the matching seconds, 0 when there are none. The bounds keep the old body's
+/// 64-bit sign-extended arithmetic. Two deliberate deviations (#282) keep the search finite: the
+/// midpoint is taken from the distance (for a date past 2038-01-19 03:14:07 the sum of the bounds
+/// does not fit and the original never ends), and a step past the first or the last second
+/// returns 0 (the original wraps and starts over). The back-edge event check of the old loop is
+/// dropped with the cycle charges.
+pub fn ds_timetosecs(c: &mut Cpu, time: u64) -> u64 {
+    let t_ptr = time as u32;
+    let mut s2: u64 = 0xffff_ffff_ffff_ffff;
+    let mut s3: u64 = 0;
+    loop {
+        let (low, high) = (s3 as u32, s2 as u32);
+        let s1 = sx(low.wrapping_add(high.wrapping_sub(low) >> 1));
+        let guess = (s1 << 32) >> 32;
+        let tm = secs_to_tm(guess as u32);
+        let mut diff: u64 = 0;
+        let mut equal = true;
+        for (off, out_word) in [
+            (0x14u32, tm.year),
+            (0x10, tm.mon),
+            (0xc, tm.mday),
+            (8, tm.hour),
+            (4, tm.min),
+            (0, tm.sec),
+        ] {
+            let in_word = c.lw(t_ptr.wrapping_add(off)) as u32;
+            diff = sx((out_word as u32).wrapping_sub(in_word));
+            if diff != 0 {
+                equal = false;
+                break;
             }
-            let req = frame.wrapping_add(0x10);
-            let reply = frame.wrapping_add(0x20);
-            let status_word = frame.wrapping_add(0x24);
-
-            let init = |c: &mut Cpu| -> R<()> {
-                call_full(
-                    c,
-                    DIRTY_RPC_INIT_REQUEST,
-                    [sx(req), NET_RPC_SERVICE, NET_RPC_STAT, 0, 0, 0, 0, 0],
-                )?;
-                Ok(())
-            };
-
-            if selector == NET_STATUS_ONLINE {
-                init(c)?;
-                let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-                c.sw(frame, 1);
-                c.sw(frame.wrapping_add(8), sx(reply));
-                call_full(
-                    c,
-                    DIRTY_RPC_CALL,
-                    [sx(req), 1, handle, NET_STATUS_HOST, 0, 0, 0, 0],
-                )?;
-                return Ok((c.lw(reply) != 0) as u64);
-            }
-            if selector == NET_STATUS_CONNECTION {
-                init(c)?;
-                let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-                c.sw(frame, 1);
-                c.sw(frame.wrapping_add(8), sx(reply));
-                call_full(
-                    c,
-                    DIRTY_RPC_CALL,
-                    [
-                        sx(req),
-                        RPC_CALL_FLAGS_OUTPUT,
-                        handle,
-                        NET_STATUS_CONNECTION,
-                        0,
-                        0,
-                        out,
-                        len,
-                    ],
-                )?;
-                return Ok(c.lw(reply));
-            }
-            if selector == NET_STATUS_HOST || selector == NET_STATUS_ADDRESS {
-                init(c)?;
-                let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-                let tag = if selector == NET_STATUS_ADDRESS {
-                    NET_STATUS_ADDRESS
-                } else {
-                    NET_STATUS_HOST
-                };
-                c.sw(frame, 1);
-                c.sw(frame.wrapping_add(8), sx(status_word));
-                call_full(c, DIRTY_RPC_CALL, [sx(req), 1, handle, tag, 0, 0, 0, 0])?;
-                return Ok(c.lw(status_word));
-            }
-            if selector == NET_STATUS_MAC {
-                init(c)?;
-                let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-                c.sw(frame, 1);
-                c.sw(frame.wrapping_add(8), 0);
-                call_full(
-                    c,
-                    DIRTY_RPC_CALL,
-                    [
-                        sx(req),
-                        RPC_CALL_FLAGS_OUTPUT,
-                        handle,
-                        NET_STATUS_MAC,
-                        0,
-                        0,
-                        out,
-                        len,
-                    ],
-                )?;
-                return Ok(0);
-            }
-            if selector == NET_STATUS_BROADBAND || selector == NET_STATUS_TYPE {
-                init(c)?;
-                let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-                c.sw(frame, 1);
-                c.sw(frame.wrapping_add(8), sx(reply));
-                call_full(
-                    c,
-                    DIRTY_RPC_CALL,
-                    [sx(req), 1, handle, NET_STATUS_TYPE, 0, 0, out, len],
-                )?;
-                let mut word = c.lw(reply);
-                if selector == NET_STATUS_BROADBAND {
-                    let bit = (((word as u32) as i32 >> 2) & 1) as u64;
-                    c.sw(reply, bit);
-                    if event_due(c) && deliver_event(c, NET_CONN_STATUS_HEAD) {
-                        return Err(Unwound);
-                    }
-                    word = c.lw(reply);
-                }
-                return Ok(word);
-            }
-            Ok(u64::MAX)
-        })
-    }
-
-    /// `const char* NetConnMAC(void)` (0x3f3f78), held under Rule 4: legacy `NetConnStatus`
-    /// writes the 16-byte reply buffer at the frame base (`sp+0`), whose first six bytes typed
-    /// code reads back to format the cached address at `0x004512e8`.
-    pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
-        with_frame(c, 0x50, |c, frame| {
-            let cache = NET_CONN_MAC_CACHE;
-            if c.lb(cache) == 0 {
-                call_full(
-                    c,
-                    NET_CONN_STATUS,
-                    [NET_STATUS_MAC, sx(frame), 0x10, 0, 0, 0, 0, 0],
-                )?;
-                let mut digits = [0u8; 12];
-                for index in 0..6u32 {
-                    let byte = c.lbu(frame.wrapping_add(index)) as u32;
-                    let hi = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte >> 4)) as u8;
-                    let lo = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte & 0xf)) as u8;
-                    let at = 2 * index as usize;
-                    digits[at] = hi;
-                    digits[at + 1] = lo;
-                }
-                c.sb(cache, b'$' as u64);
-                for (i, digit) in digits.iter().enumerate() {
-                    c.sb(cache.wrapping_add(1 + i as u32), *digit as u64);
-                }
-                c.sb(cache.wrapping_add(13), 0);
-            }
-            Ok(sx(cache))
-        })
-    }
-
-    /// `void NetConnDisconnect(void)` (0x3f40b8), held under Rule 4: legacy
-    /// `DirtyRpc_InitRequest` writes the request record at `frame+0x10`, passed to
-    /// `DirtyRpc_Call`.
-    pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
-        with_frame(c, 0x30, |c, frame| {
-            let ra = c.g[RA][0];
-            c.sd(frame.wrapping_add(0x20), ra);
-            let req = frame.wrapping_add(0x10);
-            call_full(
-                c,
-                DIRTY_RPC_INIT_REQUEST,
-                [sx(req), NET_RPC_SERVICE, NET_RPC_STOP, 0, 0, 0, 0, 0],
-            )?;
-            let handle = c.lw(gp_add(c, NET_CONN_HANDLE_GP));
-            c.sw(frame, 1);
-            c.sw(frame.wrapping_add(8), 0);
-            call_full(c, DIRTY_RPC_CALL, [sx(req), 1, handle, 0, 0, 0, 0, 0])?;
-            Ok(0)
-        })
-    }
-
-    /// `void NetConnShutdown(void)` (0x3f4118), held under Rule 4: legacy `NetConnDisconnect`,
-    /// then `DirtyRpc_InitRequest` writes the request record at `frame+0x10` and `DirtyRpc_Call`
-    /// sends it; returns -1 when already closed, else 0.
-    pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
-        with_frame(c, 0x30, |c, frame| {
-            let ra = c.g[RA][0];
-            c.sd(frame.wrapping_add(0x20), ra);
-            let gp = c.g[GP][0] as u32;
-            if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) == 0 {
-                return Ok(u64::MAX);
-            }
-            let _ = call_full(c, NET_CONN_DISCONNECT, [0; 8])?;
-            let req = frame.wrapping_add(0x10);
-            call_full(
-                c,
-                DIRTY_RPC_INIT_REQUEST,
-                [sx(req), NET_RPC_SERVICE, NET_RPC_DESTROY, 0, 0, 0, 0, 0],
-            )?;
-            let handle = c.lw(gp.wrapping_add(NET_CONN_HANDLE_GP));
-            c.sw(frame, 1);
-            c.sw(frame.wrapping_add(8), 0);
-            call_full(c, DIRTY_RPC_CALL, [sx(req), 1, handle, 0, 0, 0, 0, 0])?;
-            c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 0);
-            Ok(0)
-        })
-    }
-
-    /// `time_t ds_timetosecs(struct tm* t)` (0x3eb090), held under Rule 4: legacy
-    /// `ds_secstotime` writes the `struct tm` out-record into the private `0x80` frame at `sp+0`
-    /// and typed code reads back the six compared fields.
-    pub fn ds_timetosecs(c: &mut Cpu, time: u64) -> R<u64> {
-        with_frame(c, 0x80, |c, frame| {
-            let t_ptr = time as u32;
-            let mut s2: u64 = 0xffff_ffff_ffff_ffff;
-            let mut s3: u64 = 0;
-            let mut v0 = sx((s3 as u32).wrapping_add(s2 as u32));
-            loop {
-                let s1 = sx((v0 as u32) >> 1);
-                let a1 = (s1 << 32) >> 32;
-                call_full(c, DS_SECSTOTIME, [sx(frame), a1, 0, 0, 0, 0, 0, 0])?;
-                let mut diff: u64 = 0;
-                let mut equal = true;
-                for off in [0x14u32, 0x10, 0xc, 8, 4, 0] {
-                    let out_word = c.lw(frame.wrapping_add(off)) as u32;
-                    let in_word = c.lw(t_ptr.wrapping_add(off)) as u32;
-                    diff = sx(out_word.wrapping_sub(in_word));
-                    if diff != 0 {
-                        equal = false;
-                        break;
-                    }
-                }
-                if equal {
-                    return Ok((s1 << 32) >> 32);
-                }
-                if (diff as i64) <= 0 {
-                    s3 = sx((s1 as u32).wrapping_add(1));
-                } else {
-                    s2 = sx((s1 as u32).wrapping_sub(1));
-                }
-                if !(s2 < s3) {
-                    v0 = sx((s3 as u32).wrapping_add(s2 as u32));
-                    if event_due(c) {
-                        deliver_event_here(c, DS_TIMETOSECS_HEAD);
-                    }
-                    continue;
-                }
-                return Ok(0);
-            }
-        })
-    }
-
-    pub fn a_net_conn_connect(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = net_conn_connect(c, arg64(c, 0));
-        done_u64(c, ra, r);
-    }
-
-    pub fn a_net_conn_status(c: &mut Cpu) {
-        let pc = c.pc;
-        if pc == NET_CONN_STATUS_ENTRY {
-            let ra = c.g[RA][0];
-            let r = net_conn_status(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-            done_u64(c, ra, r);
-        } else if pc == NET_CONN_STATUS_HEAD {
-            let frame = c.g[SP][0] as u32;
-            let result = c.lw(frame.wrapping_add(0x20));
-            let ra = c.ld(frame.wrapping_add(0x30));
-            c.g[SP][0] = sx(frame.wrapping_add(NET_CONN_STATUS_FRAME));
-            c.g[V0][0] = result;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
+        }
+        if equal {
+            return guess;
+        }
+        let at_end = if (diff as i64) <= 0 { u32::MAX } else { 0 };
+        if s1 as u32 == at_end {
+            return 0;
+        }
+        if (diff as i64) <= 0 {
+            s3 = sx((s1 as u32).wrapping_add(1));
         } else {
-            c.jump_out(pc, NET_CONN_STATUS_ENTRY, NET_CONN_STATUS_END);
+            s2 = sx((s1 as u32).wrapping_sub(1));
+        }
+        if s2 < s3 {
+            return 0;
         }
     }
+}
 
-    pub fn a_net_conn_mac(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = net_conn_mac(c);
-        done_u64(c, ra, r);
-    }
+// --- NetConn* over DirtyRpc_Call. ---------------------------------------------------------------
 
-    pub fn a_net_conn_disconnect(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = net_conn_disconnect(c);
-        done_u64(c, ra, r);
-    }
+/// Send the request in `request` through `DirtyRpc_Call` with the connection handle: the two
+/// outgoing stack words (blocking completion `1` at `frame+0`, the reply pointer at `frame+8`)
+/// are the lent frame of the `DirtyRpc_Call` boundary.
+fn rpc_call(
+    c: &mut Cpu,
+    frame: u32,
+    request: u32,
+    flags: u64,
+    tag: u64,
+    reply_ptr: u32,
+    output: Option<(u64, u64)>,
+) -> R<()> {
+    let handle = c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP));
+    c.sw(frame, 1);
+    c.sw(frame.wrapping_add(8), reply_ptr as u64);
+    let (out, len) = output.unwrap_or((0, 0));
+    call_full(
+        c,
+        DIRTY_RPC_CALL,
+        [sx(request), flags, handle, tag, 0, 0, out, len],
+    )?;
+    Ok(())
+}
 
-    pub fn a_net_conn_shutdown(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = net_conn_shutdown(c);
-        done_u64(c, ra, r);
-    }
+/// `int NetConnConnect(const char* conn)` (0x3f3c50): resolve `netw.star` and send the
+/// connection string (blocking); the reply word is the result.
+pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
+    with_frame(c, 0x50, |c, frame| {
+        let request = frame.wrapping_add(0x10);
+        let reply = frame.wrapping_add(0x20);
+        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_START);
+        let handle = c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP));
+        c.sw(frame, 1);
+        c.sw(frame.wrapping_add(8), reply as u64);
+        call_full(
+            c,
+            DIRTY_RPC_CALL,
+            [sx(request), 1, handle, 0, conn, RPC_NUL_TERMINATED, 0, 0],
+        )?;
+        Ok(c.lw(reply))
+    })
+}
 
-    pub fn a_ds_timetosecs(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = ds_timetosecs(c, arg64(c, 0));
-        done_u64(c, ra, r);
+/// `int NetConnStatus(const char* selector, void* out, int len)` (0x3f3cc0): answer a status
+/// query by selector tag: "open" reads the gp flag; "onln", "conn", "host", "addr", "macx",
+/// "bbnd" and "type" resolve `netw.stat` and send the matching tag (`out`/`len` are the
+/// output buffer where the call has one); -1 for an unknown selector. The reply words are the
+/// lent frame of the `DirtyRpc_Call` boundary. The old broadband branch re-entered itself at an
+/// event; native code charges no cycles, so the branch just computes bit 2 of the reply.
+pub fn net_conn_status(c: &mut Cpu, selector: u64, out: u64, len: u64) -> R<u64> {
+    if selector == NET_STATUS_OPEN {
+        return Ok(c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP)));
     }
+    with_frame(c, 0x80, |c, frame| {
+        let request = frame.wrapping_add(0x10);
+        let reply = frame.wrapping_add(0x20);
+        let status_word = frame.wrapping_add(0x24);
+        let known = [
+            NET_STATUS_ONLINE,
+            NET_STATUS_CONNECTION,
+            NET_STATUS_HOST,
+            NET_STATUS_ADDRESS,
+            NET_STATUS_MAC,
+            NET_STATUS_BROADBAND,
+            NET_STATUS_TYPE,
+        ]
+        .contains(&selector);
+        if !known {
+            return Ok(u64::MAX);
+        }
+        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_STAT);
+        match selector {
+            NET_STATUS_ONLINE => {
+                rpc_call(c, frame, request, 1, NET_STATUS_HOST, reply, None)?;
+                Ok((c.lw(reply) != 0) as u64)
+            }
+            NET_STATUS_CONNECTION => {
+                let flags = RPC_CALL_FLAGS_OUTPUT;
+                rpc_call(
+                    c,
+                    frame,
+                    request,
+                    flags,
+                    NET_STATUS_CONNECTION,
+                    reply,
+                    Some((out, len)),
+                )?;
+                Ok(c.lw(reply))
+            }
+            NET_STATUS_HOST | NET_STATUS_ADDRESS => {
+                rpc_call(c, frame, request, 1, selector, status_word, None)?;
+                Ok(c.lw(status_word))
+            }
+            NET_STATUS_MAC => {
+                let flags = RPC_CALL_FLAGS_OUTPUT;
+                rpc_call(
+                    c,
+                    frame,
+                    request,
+                    flags,
+                    NET_STATUS_MAC,
+                    0,
+                    Some((out, len)),
+                )?;
+                Ok(0)
+            }
+            _ => {
+                rpc_call(
+                    c,
+                    frame,
+                    request,
+                    1,
+                    NET_STATUS_TYPE,
+                    reply,
+                    Some((out, len)),
+                )?;
+                let word = c.lw(reply);
+                if selector == NET_STATUS_BROADBAND {
+                    Ok((((word as u32) as i32 >> 2) & 1) as u64)
+                } else {
+                    Ok(word)
+                }
+            }
+        }
+    })
+}
+
+/// `const char* NetConnMAC(void)` (0x3f3f78): the cached `$XXXXXXXXXXXX` adapter address,
+/// formatted on first use from the six bytes `NetConnStatus("macx")` writes into a lent
+/// 16-byte buffer.
+pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
+    with_frame(c, 0x50, |c, frame| {
+        let cache = NET_CONN_MAC_CACHE;
+        if c.lb(cache) == 0 {
+            net_conn_status(c, NET_STATUS_MAC, sx(frame), 0x10)?;
+            let mut digits = [0u8; 12];
+            for index in 0..6u32 {
+                let byte = c.lbu(frame.wrapping_add(index)) as u32;
+                let hi = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte >> 4)) as u8;
+                let lo = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte & 0xf)) as u8;
+                let at = 2 * index as usize;
+                digits[at] = hi;
+                digits[at + 1] = lo;
+            }
+            c.sb(cache, b'$' as u64);
+            for (i, digit) in digits.iter().enumerate() {
+                c.sb(cache.wrapping_add(1 + i as u32), *digit as u64);
+            }
+            c.sb(cache.wrapping_add(13), 0);
+        }
+        Ok(sx(cache))
+    })
+}
+
+/// `void NetConnDisconnect(void)` (0x3f40b8): resolve `netw.shut` and send it.
+pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
+    with_frame(c, 0x30, |c, frame| {
+        let request = frame.wrapping_add(0x10);
+        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_STOP);
+        rpc_call(c, frame, request, 1, 0, 0, None)?;
+        Ok(0)
+    })
+}
+
+/// `int NetConnShutdown(void)` (0x3f4118): -1 when the connection layer is not open; otherwise
+/// disconnect, resolve `netw.dest`, send it and clear the open flag.
+pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
+    with_frame(c, 0x30, |c, frame| {
+        let gp = c.g[GP][0] as u32;
+        if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) == 0 {
+            return Ok(u64::MAX);
+        }
+        net_conn_disconnect(c)?;
+        let request = frame.wrapping_add(0x10);
+        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_DESTROY);
+        rpc_call(c, frame, request, 1, 0, 0, None)?;
+        c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 0);
+        Ok(0)
+    })
+}
+
+fn a_net_conn_connect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_connect(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_conn_status(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_status(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_net_conn_mac(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_mac(c);
+    done_u64(c, ra, r);
+}
+
+fn a_net_conn_disconnect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_disconnect(c);
+    done_u64(c, ra, r);
+}
+
+fn a_net_conn_shutdown(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_shutdown(c);
+    done_u64(c, ra, r);
+}
+
+fn a_ds_timetosecs(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = ds_timetosecs(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -879,12 +880,6 @@ mod tests {
     const CFG_RET64: u32 = CFG + 0x10;
     const CFG_ALLOC64: u32 = CFG + 0x18;
     const CFG_MAC_BYTES: u32 = CFG + 0x20;
-    const CFG_DS_INPUT: u32 = CFG + 0x28;
-    const CFG_DS_MODE: u32 = CFG + 0x2c;
-    const CFG_DS_TARGET: u32 = CFG + 0x30;
-    const CFG_DS_FIELD: u32 = CFG + 0x34;
-    const CFG_DS_CNT: u32 = CFG + 0x38;
-    const CFG_DS_SIGNS: u32 = CFG + 0x40;
 
     // Real game state seeded by the fixtures.
     const DIRTY_RPC_COUNT: u32 = DIRTY_RPC_STATE + NET_TICK_COUNT;
@@ -963,8 +958,11 @@ mod tests {
         };
     }
 
+    // The typed `NetConn*` bodies fill their request record with an owned core; the old body's
+    // `DirtyRpc_InitRequest` runs its real code (and is dropped from the comparison by
+    // `map_native`).
     gated_fake!(fake_init_request, s14, f_003f4c98__generated, |c| {
-        c.g[V0][0] = 0;
+        ssx3_ee::s14::f_003f4c98__generated(c);
     });
 
     gated_fake!(fake_dirty_rpc_call, s14, f_003f4c68__generated, |c| {
@@ -976,6 +974,17 @@ mod tests {
         }
         c.bus.write64(JOURNAL + 0x40, stack0);
         c.bus.write64(JOURNAL + 0x48, stack8);
+        if c.g[A3][0] == NET_STATUS_MAC && c.g[A1][0] == RPC_CALL_FLAGS_OUTPUT {
+            // `netw.stat` "macx": the adapter address bytes land in the caller's buffer (t2).
+            let buf = c.g[T2][0] as u32;
+            let sane = (DATA..DATA + 0x10_0000).contains(&buf)
+                || (crate::difftest::SP - 0x2000..crate::difftest::SP).contains(&buf);
+            let len = if sane { (c.g[T3][0] as u32).min(6) } else { 0 };
+            for i in 0..len {
+                let b = c.bus.read8(CFG_MAC_BYTES + i) as u64;
+                c.sb(buf.wrapping_add(i), b);
+            }
+        }
         if stack0 == 1 && (stack8 as u32) != 0 {
             let reply = c.bus.read32(CFG_REPLY);
             let ptr = stack8 as u32;
@@ -1001,24 +1010,6 @@ mod tests {
         c.g[V0][0] = value;
     });
 
-    gated_fake!(fake_net_conn_status, s14, f_003f3cc0__generated, |c| {
-        let buf = c.g[A1][0] as u32;
-        let len = c.g[A2][0] as u32;
-        if buf != 0 {
-            for i in 0..6u32 {
-                if i < len {
-                    let b = c.bus.read8(CFG_MAC_BYTES + i) as u64;
-                    c.sb(buf.wrapping_add(i), b);
-                }
-            }
-        }
-        c.g[V0][0] = 0;
-    });
-
-    gated_fake!(fake_net_conn_disconnect, s14, f_003f40b8__generated, |c| {
-        c.g[V0][0] = 0;
-    });
-
     gated_fake!(fake_operator_new, s10, f_00317e30__generated, |c| {
         for (i, r) in [A0, A1, A2, A3].iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[*r][0]);
@@ -1037,42 +1028,6 @@ mod tests {
         c.g[V0][0] = c.bus.read64(CFG_RET64);
     });
 
-    gated_fake!(fake_ds_secstotime, s14, f_003eaeb8__generated, |c| {
-        let out = c.g[A0][0] as u32;
-        let guess = c.g[A1][0] as u32;
-        let input = c.bus.read32(CFG_DS_INPUT);
-        let field = c.bus.read32(CFG_DS_FIELD).min(5) as usize;
-        let offsets = [0x14u32, 0x10, 0xc, 8, 4, 0];
-        for off in offsets {
-            let w = c.bus.read32(input.wrapping_add(off));
-            c.sw(out.wrapping_add(off), w as u64);
-        }
-        let off = offsets[field];
-        let base = c.bus.read32(input.wrapping_add(off));
-        let mode = c.bus.read32(CFG_DS_MODE);
-        let word = if mode == 0 {
-            let n = c.bus.read32(CFG_DS_CNT);
-            c.bus.write32(CFG_DS_CNT, n.wrapping_add(1));
-            let signs = c.bus.read32(CFG_DS_SIGNS + 4 * n.min(7));
-            if signs == 0 {
-                base.wrapping_sub(1)
-            } else {
-                base.wrapping_add(1)
-            }
-        } else {
-            let target = c.bus.read32(CFG_DS_TARGET);
-            if guess == target {
-                base
-            } else if guess < target {
-                base.wrapping_sub(1)
-            } else {
-                base.wrapping_add(1)
-            }
-        };
-        c.sw(out.wrapping_add(off), word as u64);
-        c.g[V0][0] = 0;
-    });
-
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -1089,9 +1044,6 @@ mod tests {
             hook_one!(s14, OVERRIDE_003F4C68, fake_dirty_rpc_call);
             hook_one!(s14, OVERRIDE_003F4A78, fake_process_replies);
             hook_one!(s14, OVERRIDE_003F4DE8, fake_net_tick);
-            hook_one!(s14, OVERRIDE_003F3CC0, fake_net_conn_status);
-            hook_one!(s14, OVERRIDE_003F40B8, fake_net_conn_disconnect);
-            hook_one!(s14, OVERRIDE_003EAEB8, fake_ds_secstotime);
             hook_one!(s10, OVERRIDE_00317E30, fake_operator_new);
             hook_one!(s10, OVERRIDE_00317E98, fake_ea_mem_free);
             hook_one!(s15, OVERRIDE_00411538, fake_udivdi3);
@@ -1141,6 +1093,75 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The typed side fills its request records with the owned core and calls the sibling
+    /// `NetConn*` bodies directly: drop those entries (they ran real code on the old side).
+    fn map_native(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003f_4c98 | 0x003f_3cc0 | 0x003f_40b8 | 0x003e_aeb8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn run_native(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+                c.pc = entry;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                put64(c, RESULT, 0);
+                for i in 0..0x40u32 {
+                    put64(c, JOURNAL + 8 * i, 0);
+                }
+                fix(c, &mut r, seed);
+            },
+            map_native,
+            &[],
+        );
+    }
+
+    /// A service directory of the four `netw` requests the `NetConn*` bodies send (`star`,
+    /// `stat`, `shut`, `dest`) and, from `seed`, the state of the request record at `request`:
+    /// untouched, cached and current, cached with a stale id, cached with an out-of-range
+    /// index, and (with an empty directory) unresolvable.
+    fn rpc_fixture(c: &mut Cpu, seed: u32, request: u32, which: usize) {
+        const DIRECTORY: u32 = DATA + 0x28000;
+        const FUNCS: [u32; 4] = [NET_RPC_START, NET_RPC_STAT, NET_RPC_STOP, NET_RPC_DESTROY];
+        for (i, func) in FUNCS.iter().enumerate() {
+            let at = DIRECTORY + 16 * i as u32;
+            put32(c, at, i as u32);
+            put32(c, at + 4, NET_RPC_SERVICE);
+            put32(c, at + 8, *func);
+            put32(c, at + 12, 0x1000 + i as u32);
+        }
+        put32(c, DIRTY_RPC_STATE + 0x4d88, DIRECTORY);
+        let end = if seed % 5 == 2 { 0 } else { 16 * 4 };
+        put32(c, DIRTY_RPC_STATE + 0x4d8c, DIRECTORY + end);
+        let words = match seed % 5 {
+            1 => [
+                which as u32,
+                NET_RPC_SERVICE,
+                FUNCS[which],
+                0x1000 + which as u32,
+            ],
+            3 => [which as u32, NET_RPC_SERVICE, FUNCS[which], 0xdead],
+            4 => [200, NET_RPC_SERVICE, FUNCS[which], 0x1000 + which as u32],
+            _ => [0; 4],
+        };
+        for (i, w) in words.iter().enumerate() {
+            put32(c, request + 4 * i as u32, *w);
+        }
     }
 
     macro_rules! v0_pair {
@@ -1646,7 +1667,7 @@ mod tests {
         );
     }
 
-    // --- Held: NetConnConnect. -----------------------------------------------------------------
+    // --- NetConnConnect. -----------------------------------------------------------------
     // Calls: DirtyRpc_InitRequest then DirtyRpc_Call (all 8 argument lanes, stack words +0/+8,
     // reply written through the stack word8 pointer, whole 64-bit conn in t0); whole 64-bit
     // reply word sign-extended into v0. No branches.
@@ -1655,17 +1676,18 @@ mod tests {
         old_net_conn_connect,
         new_net_conn_connect,
         ssx3_ee::s14::f_003f3c50__generated,
-        held::a_net_conn_connect
+        a_net_conn_connect
     );
 
     #[test]
     fn net_conn_connect_boundary() {
-        run(
+        run_native(
             old_net_conn_connect,
             new_net_conn_connect,
             0x003f_3c50,
             24,
             &|c, r, seed| {
+                rpc_fixture(c, seed, crate::difftest::SP - 0x40, 0);
                 put32(
                     c,
                     GAME_GP + NET_CONN_HANDLE_GP,
@@ -1698,7 +1720,7 @@ mod tests {
         );
     }
 
-    // --- Held: NetConnStatus. ------------------------------------------------------------------
+    // --- NetConnStatus. ------------------------------------------------------------------
     // Branches: "open" (reads gp flag, no calls), "onln" (reply != 0 bool), "conn" (whole reply
     // word with t2/t3 = out/len forwarded), "host" and "addr" (status word at frame+0x24),
     // "macx" (stack word8 = 0, returns 0), "bbnd" (reply bit 2 stored back at frame+0x20 through
@@ -1709,7 +1731,7 @@ mod tests {
         old_net_conn_status,
         new_net_conn_status,
         ssx3_ee::s14::f_003f3cc0__generated,
-        held::a_net_conn_status
+        a_net_conn_status
     );
 
     #[test]
@@ -1724,12 +1746,13 @@ mod tests {
             NET_STATUS_BROADBAND,
             NET_STATUS_TYPE,
         ];
-        run(
+        run_native(
             old_net_conn_status,
             new_net_conn_status,
             0x003f_3cc0,
             180,
             &|c, r, seed| {
+                rpc_fixture(c, seed, crate::difftest::SP - 0x70, 1);
                 put32(
                     c,
                     GAME_GP + NET_CONN_OPEN_GP,
@@ -1793,7 +1816,7 @@ mod tests {
         );
     }
 
-    // --- Held: NetConnMAC. ---------------------------------------------------------------------
+    // --- NetConnMAC. ---------------------------------------------------------------------
     // Branches: cache byte already set (zero/nonzero including sign-bit byte: no call, returns
     // cache pointer) and cache empty (calls NetConnStatus with a1 = frame, a2 = 16; reads the six
     // bytes back, formats `$` + 12 hex digits through the table at 0x497028 plus NUL).
@@ -1802,17 +1825,18 @@ mod tests {
         old_net_conn_mac,
         new_net_conn_mac,
         ssx3_ee::s14::f_003f3f78__generated,
-        held::a_net_conn_mac
+        a_net_conn_mac
     );
 
     #[test]
     fn net_conn_mac_boundary() {
-        run(
+        run_native(
             old_net_conn_mac,
             new_net_conn_mac,
             0x003f_3f78,
             40,
             &|c, r, seed| {
+                rpc_fixture(c, seed, crate::difftest::SP - 0xc0, 1);
                 write_hex_table(c);
                 for i in 0..16u32 {
                     c.bus.write8(NET_CONN_MAC_CACHE.wrapping_add(i), 0);
@@ -1841,7 +1865,7 @@ mod tests {
         );
     }
 
-    // --- Held: NetConnDisconnect. --------------------------------------------------------------
+    // --- NetConnDisconnect. --------------------------------------------------------------
     // Calls: DirtyRpc_InitRequest, then DirtyRpc_Call with all argument lanes, stack words
     // +0 = 1 and +8 = 0; returns 0.
 
@@ -1849,17 +1873,18 @@ mod tests {
         old_net_conn_disconnect,
         new_net_conn_disconnect,
         ssx3_ee::s14::f_003f40b8__generated,
-        held::a_net_conn_disconnect
+        a_net_conn_disconnect
     );
 
     #[test]
     fn net_conn_disconnect_boundary() {
-        run(
+        run_native(
             old_net_conn_disconnect,
             new_net_conn_disconnect,
             0x003f_40b8,
             24,
             &|c, r, seed| {
+                rpc_fixture(c, seed, crate::difftest::SP - 0x20, 2);
                 put32(
                     c,
                     GAME_GP + NET_CONN_HANDLE_GP,
@@ -1874,7 +1899,7 @@ mod tests {
         );
     }
 
-    // --- Held: NetConnShutdown. ----------------------------------------------------------------
+    // --- NetConnShutdown. ----------------------------------------------------------------
     // Branches: closed (gp+0x1ab0 == 0: no calls, returns whole -1) and open (NetConnDisconnect,
     // DirtyRpc_InitRequest "dest", DirtyRpc_Call, clears gp+0x1ab0, returns 0).
 
@@ -1882,17 +1907,19 @@ mod tests {
         old_net_conn_shutdown,
         new_net_conn_shutdown,
         ssx3_ee::s14::f_003f4118__generated,
-        held::a_net_conn_shutdown
+        a_net_conn_shutdown
     );
 
     #[test]
     fn net_conn_shutdown_boundary() {
-        run(
+        run_native(
             old_net_conn_shutdown,
             new_net_conn_shutdown,
             0x003f_4118,
             40,
             &|c, r, seed| {
+                rpc_fixture(c, seed, crate::difftest::SP - 0x20, 3);
+                rpc_fixture(c, seed / 2, crate::difftest::SP - 0x50, 2);
                 let open = match seed % 3 {
                     0 => 0u32,
                     1 => 1,
@@ -1905,62 +1932,158 @@ mod tests {
         );
     }
 
-    // --- Held: ds_timetosecs. ------------------------------------------------------------------
-    // Branches: the bisection's mismatch at each of the six compared struct-tm fields (+0x14,
-    // +0x10, +0xc, +8, +4, +0) with both sign directions (diff > 0 shrinking the upper bound and
-    // diff <= 0 raising the lower bound), exact convergence (all six fields equal, returning the
-    // current midpoint zero-extended) via the target search, and bounds exhaustion returning 0
-    // via the two-sign script (diff <= 0 then diff > 0). Event delivery at the back edge is not
-    // reached in the 60 Hz fixtures.
+    // --- ds_timetosecs. ------------------------------------------------------------------------
+    // The old body's `ds_secstotime` runs its real code (the month table comes from the ELF
+    // image); the typed bisection runs on the owned core. Branches: an exact calendar time
+    // (found, including a leap day and the epoch), a time past 0x7fffffff (replaced by the
+    // exact 0x7fffffff target), each of the six compared fields perturbed in both directions
+    // and random fields, kept only when the (non-returning when unmatched) search terminates.
+    // The back-edge event check is not reached (60 Hz).
 
     v0_pair!(
         old_ds_timetosecs,
         new_ds_timetosecs,
         ssx3_ee::s14::f_003eb090__generated,
-        held::a_ds_timetosecs
+        a_ds_timetosecs
     );
+
+    /// Mirror of [`ds_timetosecs`]'s bisection over the six words `[sec, min, hour, mday, mon,
+    /// year]`, capped: whether the search returns (a match, or `s2 < s3`) within 200 probes.
+    fn search_terminates(words: &[u32; 6]) -> bool {
+        let mut s2: u64 = u64::MAX;
+        let mut s3: u64 = 0;
+        for _ in 0..200 {
+            let s1 = sx(((s3 as u32).wrapping_add(s2 as u32)) >> 1);
+            let tm = secs_to_tm(s1 as u32);
+            let mut diff = 0u64;
+            let mut equal = true;
+            for (i, out) in [tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec]
+                .iter()
+                .enumerate()
+            {
+                diff = sx((*out as u32).wrapping_sub(words[5 - i]));
+                if diff != 0 {
+                    equal = false;
+                    break;
+                }
+            }
+            if equal {
+                return true;
+            }
+            if (diff as i64) <= 0 {
+                s3 = sx((s1 as u32).wrapping_add(1));
+            } else {
+                s2 = sx((s1 as u32).wrapping_sub(1));
+            }
+            if s2 < s3 {
+                return true;
+            }
+        }
+        false
+    }
 
     #[test]
     fn ds_timetosecs_boundary() {
-        run(
+        const TARGETS: [u32; 12] = [
+            0,
+            1,
+            59,
+            3600,
+            86_400,
+            951_782_400,
+            1_000_000,
+            0x1234_5678,
+            0x7fff_fffe,
+            0x7fff_ffff,
+            0x8000_0000,
+            0xdead_beef,
+        ];
+        run_native(
             old_ds_timetosecs,
             new_ds_timetosecs,
             0x003e_b090,
             120,
             &|c, r, seed| {
-                for i in 0..6u32 {
-                    put32(c, INPUT_TM + 4 * i, r.next_u32());
+                elf_image(c);
+                let tm = secs_to_tm(TARGETS[(seed % 12) as usize]);
+                let mut words =
+                    [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
+                match seed / 12 % 4 {
+                    1 => {
+                        let field = (seed / 48 % 6) as usize;
+                        words[field] = words[field].wrapping_add(1);
+                    }
+                    2 => {
+                        let field = (seed / 48 % 6) as usize;
+                        words[field] = words[field].wrapping_sub(1);
+                    }
+                    3 => words = [(); 6].map(|_| r.next_u32()),
+                    _ => {}
                 }
-                put32(c, CFG_DS_INPUT, INPUT_TM);
-                put32(c, CFG_DS_CNT, 0);
-                let field = (seed % 6) as u32;
-                put32(c, CFG_DS_FIELD, field);
-                if seed % 4 == 0 {
-                    put32(c, CFG_DS_MODE, 0);
-                    // sign script: diff <= 0 then diff > 0 exhausts the bounds (returns 0).
-                    put32(c, CFG_DS_SIGNS, 0);
-                    put32(c, CFG_DS_SIGNS + 4, 1);
-                } else {
-                    put32(c, CFG_DS_MODE, 1);
-                    let target = match seed / 4 % 8 {
-                        0 => 0u32,
-                        1 => 1,
-                        2 => 59,
-                        3 => 3600,
-                        4 => 86400,
-                        5 => 1_000_000,
-                        6 => 0x1234_5678,
-                        _ => 0x7fff_ffff,
-                    };
-                    put32(c, CFG_DS_TARGET, target);
+                // The old bisection (and the typed one, faithfully) never returns for a record
+                // with no match whose first probes do not drive `s2` below `s3` (its bounds are
+                // 64-bit sign-extended: `s2` resets to -1 whenever the search runs off the low
+                // end). Only terminating records are fixtures; others use the exact target.
+                if !search_terminates(&words) {
+                    let tm = secs_to_tm(TARGETS[(seed % 12) as usize].min(0x7fff_ffff));
+                    words = [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
+                }
+                for (i, w) in words.iter().enumerate() {
+                    put32(c, INPUT_TM + 4 * i as u32, *w);
                 }
                 let time = match seed % 5 {
-                    0 => sx(INPUT_TM),
                     1 => (0x0000_0002u64 << 32) | INPUT_TM as u64,
                     _ => sx(INPUT_TM),
                 };
                 c.g[A0][0] = time;
             },
         );
+    }
+
+    // The owned core against the old body's seconds-to-calendar, field by field: the epoch,
+    // day/year/leap-day edges and a spread of pseudo-random seconds over the whole 32-bit range.
+    #[test]
+    fn secs_to_tm_matches_ds_secstotime() {
+        const OUT: u32 = DATA + 0x14000;
+        let mut c = crate::difftest::fresh();
+        elf_image(&mut c);
+        let mut seconds: Vec<u32> = vec![
+            0,
+            1,
+            59,
+            60,
+            3599,
+            3600,
+            86_399,
+            86_400,
+            31_535_999,
+            31_536_000,
+            68_083_199,
+            68_169_600,
+            951_782_399,
+            951_782_400,
+            951_868_800,
+            0x7fff_ffff,
+            0x8000_0000,
+            0xffff_ffff,
+        ];
+        let mut x = 0x2545_f491u32;
+        for _ in 0..4000 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seconds.push(x);
+        }
+        for secs in seconds {
+            c.pc = 0x003e_aeb8;
+            c.g[A0][0] = sx(OUT);
+            c.g[A1][0] = sx(secs);
+            ssx3_ee::s14::f_003eaeb8__generated(&mut c);
+            let tm = secs_to_tm(secs);
+            let old: Vec<u32> = [0u32, 4, 8, 0xc, 0x10, 0x14]
+                .iter()
+                .map(|off| c.lw(OUT + off) as u32)
+                .collect();
+            let new = [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
+            assert_eq!(old, new, "seconds {secs:#x}");
+        }
     }
 }

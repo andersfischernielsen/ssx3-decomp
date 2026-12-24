@@ -8,15 +8,9 @@
 //! twins' (same-unit functions included). Whole 64-bit lanes the old bodies forward (pointers,
 //! indices, loaded sign-extended words and incoming arguments) are preserved by [`call_lanes`].
 //!
-//! Held under Rule 4 (the old register-level body stays in `ssx3-game`, not in `TYPED`):
-//! - `BuddyMan_RemoveTempEntryAt` (0x00262ec0): its `0x40`-byte frame holds a `cBXString` object
-//!   at `frame+0` written by legacy `cBXString_cBXString2` (0x003182d8, called at 0x262ef4); its
-//!   data word is read back by typed code at 0x262f20, 0x262f30, 0x262f44, 0x262f68, 0x262f8c,
-//!   0x262f9c and 0x262fa8 (`lw a1, 0(sp)`) and passed across calls to legacy
-//!   `BuddyMan_HasMessageFrom` (0x00262a38), `strcasecmp` (0x004165a8) and
-//!   `BuddyMan_DeleteMessageAt` (0x002635a8) before legacy `cBXString_dtor` (0x00318260) is
-//!   called on `frame+0` at 0x262ffe. Frontier: the `cBXString` object at `frame+0` (its first
-//!   word `name.Str`).
+//! `BuddyMan_RemoveTempEntryAt` (0x00262ec0) keeps the roster name as a Rust text value
+//! (`ssx3_game_bx::bxstring::bx_string_ctor_cstr_value` / `bx_string_dtor_value`), no stack
+//! object.
 //!
 //! The loops check for events. Only the tests of `BuddyMan_OnChallengeReceived` make one due.
 //!
@@ -32,6 +26,7 @@ use crate::tagsunk_23::{add_temporary_entry, lobby_manager, post_buddy_event, pu
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,6 +56,15 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 const LOBBY_MAN_HANDLE_PLAYER_INFO_REPLY: u32 = 0x0025_eb00;
 const LOBBY_MAN_STATIC_INIT: u32 = 0x0026_7468;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const BUDDY_MAN_IS_TEMP_AT: u32 = 0x0026_2400;
+const BUDDY_MAN_HAS_MESSAGE_FROM: u32 = 0x0026_2a38;
+const BUDDY_MAN_GET_MESSAGE_COUNT: u32 = 0x0026_2938;
+const BUDDY_MAN_DELETE_MESSAGE_AT: u32 = 0x0026_35a8;
+const BUDDY_MAN_FIND_CHALLENGER_INDEX: u32 = 0x0026_2e20;
+const LOBBY_MAN_SEND_DECLINE: u32 = 0x0025_fc28;
+const BUDDY_API_DEL: u32 = 0x003f_11f8;
+const ROSTER_REMOVE_REPLY_THUNK: u64 = 0x0026_8f90;
+const MEM_MOVE: u32 = 0x0041_610c;
 
 // --- Guest state, rodata and field offsets. ----------------------------------------------------
 
@@ -75,6 +79,7 @@ const BUDDY_MESSAGES_BEGIN: u32 = 0xac;
 const BUDDY_MESSAGES_END: u32 = 0xb0;
 const BUDDY_CHALLENGERS: u32 = 0xb8;
 const BUDDY_CHALLENGERS_BEGIN: u32 = 0xbc;
+const BUDDY_CHALLENGERS_FINISH: u32 = 0xc0;
 const BUDDY_CHALLENGERS_CAP: u32 = 0xc4;
 const BUDDY_MESSAGES_CAP: u32 = 0xb4;
 const BUDDY_RESOURCE: u32 = 0xec;
@@ -142,6 +147,77 @@ fn call_lanes(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
 fn vec_len_shift2(begin_lw: u64, end_lw: u64) -> u64 {
     let diff = (end_lw as u32).wrapping_sub(begin_lw as u32);
     sx(((diff as i32) >> 2) as u32)
+}
+
+// --- BuddyMan_RemoveTempEntryAt. ---------------------------------------------------------------
+
+/// `void BuddyMan_RemoveTempEntryAt(BuddyMan* self, int idx)` (0x262ec0): for a temporary roster
+/// entry, delete it from the buddy API (reply thunk `0x268f90`, timeout 600), drop every received
+/// message from it (walking the message vector from the end), and when a challenge from it is
+/// pending decline it and take it out of the challenger vector. The entry's name is copied into a
+/// temporary text (a Rust value) that the callees receive and that is released at the end.
+pub fn buddy_man_remove_temp_entry_at(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()> {
+    const MESSAGE_LOOP_HEAD: u32 = 0x0026_2f50;
+    const DELETE_TIMEOUT: u64 = 0x258;
+    if call_wide(c, BUDDY_MAN_IS_TEMP_AT, [this_full, idx_full])? == 0 {
+        return Ok(());
+    }
+    let name = call_wide(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this_full, idx_full])?;
+    if name == 0 {
+        return Ok(());
+    }
+    let this = this_full as u32;
+    let text = bx::bx_string_ctor_cstr_value(c, name)?;
+    let wide = sx(text);
+    let api = c.lw(this.wrapping_add(0xc8));
+    call_wide(
+        c,
+        BUDDY_API_DEL,
+        [
+            api,
+            name,
+            ROSTER_REMOVE_REPLY_THUNK,
+            this_full,
+            DELETE_TIMEOUT,
+        ],
+    )?;
+    if call_wide(c, BUDDY_MAN_HAS_MESSAGE_FROM, [this_full, wide])? != 0 {
+        let count = call_wide(c, BUDDY_MAN_GET_MESSAGE_COUNT, [this_full])?;
+        let mut i = sx((count as u32).wrapping_sub(1));
+        while (i as i64) >= 0 {
+            let message = call_wide(c, BUDDY_MAN_GET_MESSAGE, [this_full, i])?;
+            if message != 0 {
+                let sender = c.lw(message as u32);
+                if call_wide(c, STRCASECMP, [sender, wide])? == 0 {
+                    call_wide(c, BUDDY_MAN_DELETE_MESSAGE_AT, [this_full, i])?;
+                }
+            }
+            i = sx((i as u32).wrapping_sub(1));
+            if (i as i64) >= 0 {
+                poll(c, MESSAGE_LOOP_HEAD);
+            }
+        }
+    }
+    if call_wide(c, BUDDY_MAN_HAS_CHALLENGER, [this_full, wide])? != 0 {
+        let lobby = c.lw(gp_sub(c, GP_LOBBY_MAN_NEG));
+        call_wide(c, LOBBY_MAN_SEND_DECLINE, [lobby, wide])?;
+        let index = call_wide(c, BUDDY_MAN_FIND_CHALLENGER_INDEX, [this_full, wide])?;
+        let start = c.lw(this.wrapping_add(BUDDY_CHALLENGERS_BEGIN)) as u32;
+        let finish = c.lw(this.wrapping_add(BUDDY_CHALLENGERS_FINISH)) as u32;
+        let slot = (index as u32).wrapping_shl(2).wrapping_add(start);
+        let next = slot.wrapping_add(4);
+        if next != finish {
+            let bytes = (((finish.wrapping_sub(next)) as i32) >> 2) as u32;
+            call_wide(c, MEM_MOVE, [sx(slot), sx(next), sx(bytes.wrapping_shl(2))])?;
+        }
+        let finish = c.lw(this.wrapping_add(BUDDY_CHALLENGERS_FINISH)) as u32;
+        wr32(
+            c,
+            this.wrapping_add(BUDDY_CHALLENGERS_FINISH),
+            finish.wrapping_sub(4),
+        );
+    }
+    bx::bx_string_dtor_value(c, text)
 }
 
 // --- BuddyMan_CountMessagesFromAt. -------------------------------------------------------------
@@ -520,6 +596,14 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
+fn a_buddy_man_remove_temp_entry_at(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if buddy_man_remove_temp_entry_at(c, arg64(c, 0), arg64(c, 1)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_buddy_man_count_messages_from_at(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_man_count_messages_from_at(c, arg64(c, 0), arg64(c, 1));
@@ -628,6 +712,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "BuddyMan_OnChallengeReceived",
     ),
     (
+        0x0026_2ec0,
+        a_buddy_man_remove_temp_entry_at,
+        "BuddyMan_RemoveTempEntryAt",
+    ),
+    (
         0x0026_2950,
         a_buddy_man_count_messages_from_at,
         "BuddyMan_CountMessagesFromAt",
@@ -679,7 +768,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -713,6 +802,15 @@ mod tests {
     const CFG_REPLY_RET: u32 = 0xe8;
     const CFG_CTOR_RET: u32 = 0xf0;
     const CFG_ALLOC_RET: u32 = 0xf8;
+    const CFG_IS_TEMP: u32 = 0x100;
+    const CFG_HAS_MESSAGE: u32 = 0x108;
+    const CFG_MESSAGE_COUNT: u32 = 0x110;
+    const CFG_HAS_CHALLENGER: u32 = 0x118;
+    const CFG_FIND_INDEX: u32 = 0x120;
+    const CFG_CASECMP_COUNT: u32 = 0x130;
+    const CFG_CASECMP_MASK: u32 = 0x134;
+    /// Nonzero: the string destructor runs its real body.
+    const CFG_REAL_STR: u32 = 0x138;
 
     const J_CONNECT_T0: u32 = JOURNAL;
 
@@ -843,6 +941,9 @@ mod tests {
             answer(c, v)
         };
         fake_cbxstring_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
+            if cfg32(c, CFG_REAL_STR) != 0 {
+                return fall_back(c, prev_cell(fake_cbxstring_dtor), ssx3_ee::s10::f_00318260__generated);
+            }
             let v = cfg64(c, CFG_DTOR_RET);
             answer(c, v)
         };
@@ -865,6 +966,36 @@ mod tests {
         fake_operator_new_named s10 OVERRIDE_00317E30 f_00317e30__generated |c| {
             let v = cfg64(c, CFG_ALLOC_RET);
             answer(c, v)
+        };
+        fake_is_temp_at s07 OVERRIDE_00262400 f_00262400__generated |c| {
+            let v = cfg64(c, CFG_IS_TEMP);
+            answer(c, v)
+        };
+        fake_has_message_from s07 OVERRIDE_00262A38 f_00262a38__generated |c| {
+            let v = cfg64(c, CFG_HAS_MESSAGE);
+            answer(c, v)
+        };
+        fake_get_message_count s07 OVERRIDE_00262938 f_00262938__generated |c| {
+            let v = cfg64(c, CFG_MESSAGE_COUNT);
+            answer(c, v)
+        };
+        fake_delete_message_at s07 OVERRIDE_002635A8 f_002635a8__generated |c| answer(c, 0);
+        fake_has_challenger s07 OVERRIDE_00263128 f_00263128__generated |c| {
+            let v = cfg64(c, CFG_HAS_CHALLENGER);
+            answer(c, v)
+        };
+        fake_send_decline s06 OVERRIDE_0025FC28 f_0025fc28__generated |c| answer(c, 0);
+        fake_find_challenger_index s07 OVERRIDE_00262E20 f_00262e20__generated |c| {
+            let v = cfg64(c, CFG_FIND_INDEX);
+            answer(c, v)
+        };
+        fake_buddy_api_del s14 OVERRIDE_003F11F8 f_003f11f8__generated |c| answer(c, 0);
+        fake_mem_move s15 OVERRIDE_0041610C f_0041610c__generated |c| answer(c, 0);
+        fake_strcasecmp s15 OVERRIDE_0041AA88 f_0041aa88__generated |c| {
+            let n = cfg32(c, CFG_CASECMP_COUNT);
+            c.bus.write32(CFG + CFG_CASECMP_COUNT, n.wrapping_add(1));
+            let hit = (cfg32(c, CFG_CASECMP_MASK) >> (n % 32)) & 1;
+            answer(c, if hit != 0 { 0 } else { 7 })
         };
     }
 
@@ -895,6 +1026,101 @@ mod tests {
             fix(c, &mut r, seed);
             arm(c);
         });
+    }
+
+    // --- BuddyMan_RemoveTempEntryAt. ----------------------------------------------------------
+    // Branches: IsTempAt zero (also a nonzero answer whose low word is zero: whole-64 test) ->
+    // return; GetRosterEntry null -> return; a name (empty text: shared empty string; two texts:
+    // new buffer, copy, free): Del call, no message from it / messages from it with 0..4 messages
+    // (null GetMessage answers, strcasecmp hits and misses, DeleteMessageAt), no challenger /
+    // challenger declined with the found index at the first, middle and last slot (memmove of the
+    // tail, or none for the last) and the vector end moved down. The temporary's constructor and
+    // destructor entries are dropped from the old call list (the typed side runs the bx cores;
+    // their callees run on both). The event delivery in the message loop is not due at 60 Hz.
+
+    fn remove_temp_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            0x0031_82d8 | 0x0031_8260 | 0x0031_8040 => Map::Drop(0),
+            _ => Map::Keep,
+        }
+    }
+
+    #[test]
+    fn buddy_man_remove_temp_entry_at_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s07::f_00262ec0__generated,
+            a_buddy_man_remove_temp_entry_at,
+            192,
+            &|c, seed| {
+                const OBJ: u32 = DATA + 0x20000;
+                const MSG_BASE: u32 = DATA + 0x20200;
+                const NAME: u32 = DATA + 0x20400;
+                const CH_ARR: u32 = DATA + 0x20600;
+                const ALLOC: u32 = DATA + 0x21000;
+                let mut r = prepare(c, seed, 0x0026_2ec0);
+                fill(c, &mut r, OBJ, 0x120 / 4);
+                fill(c, &mut r, MSG_BASE, 0x100 / 4);
+                fill(c, &mut r, CH_ARR, 0x40 / 4);
+                put32(c, GAME_GP.wrapping_add(0xda0), 0x0048_dcd4);
+                put64(c, CFG + CFG_ALLOC_RET, sx(ALLOC));
+                put32(c, CFG + CFG_REAL_STR, 1);
+                let is_temp = match seed % 8 {
+                    0 => 0u64,
+                    1 => 0x1_0000_0000,
+                    2 => 1,
+                    _ => 1,
+                };
+                put64(c, CFG + CFG_IS_TEMP, is_temp);
+                let roster = match (seed / 8) % 6 {
+                    0 => 0u64,
+                    1 => NAME as u64,
+                    2 => sx(NAME),
+                    3 => 0x0000_0002_0000_0000u64 | NAME as u64,
+                    _ => NAME as u64,
+                };
+                put64(c, CFG + CFG_ROSTER_RET, roster);
+                let text: &[u8] = if (seed / 48) % 2 == 0 {
+                    b"\0"
+                } else {
+                    b"rider\0"
+                };
+                for (i, b) in text.iter().enumerate() {
+                    c.bus.write8(NAME + i as u32, *b);
+                }
+                put64(
+                    c,
+                    CFG + CFG_HAS_MESSAGE,
+                    [0u64, 1, 0x1_0000_0000][(seed / 3 % 3) as usize],
+                );
+                let count = (seed / 5) % 5;
+                put64(c, CFG + CFG_MESSAGE_COUNT, count as u64);
+                for i in 0..4u32 {
+                    let addr = MSG_BASE as u64 + 0x40 * i as u64;
+                    let ans = if (seed / 7 + i) % 3 == 0 { 0 } else { addr };
+                    put64(c, CFG + CFG_GETMSG + 8 * i, ans);
+                }
+                put32(c, CFG + CFG_CASECMP_MASK, r.next_u32());
+                let has_challenger = [0u64, 1, 0x1_0000_0000][(seed / 11 % 3) as usize];
+                put64(c, CFG + CFG_HAS_CHALLENGER, has_challenger);
+                let n = 1 + (seed / 2) % 4;
+                put32(c, OBJ + BUDDY_CHALLENGERS_BEGIN, CH_ARR);
+                put32(c, OBJ + BUDDY_CHALLENGERS_FINISH, CH_ARR + 4 * n);
+                put64(c, CFG + CFG_FIND_INDEX, ((seed / 13) % n) as u64);
+                put32(c, OBJ + 0xc8, 0x0030_0000 + 16 * seed);
+                let this_full = match seed % 4 {
+                    0 => OBJ as u64,
+                    1 => 0x1234_5678_0000_0000u64 | OBJ as u64,
+                    2 => sx(OBJ),
+                    _ => OBJ as u64,
+                };
+                c.g[A0][0] = this_full;
+                c.g[A1][0] = seed as u64 | if seed % 5 == 0 { 0x7_0000_0000 } else { 0 };
+                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN_NEG), OBJ + 0x300);
+                arm(c);
+            },
+            remove_temp_map,
+            &[],
+        );
     }
 
     // --- BuddyMan_CountMessagesFromAt. --------------------------------------------------------

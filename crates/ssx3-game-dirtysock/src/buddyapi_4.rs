@@ -6,17 +6,18 @@
 //! - `DirtyRpc_InitRequest` (0x003f4c98): binds a request header to a cached client-table entry or
 //!   searches the client table (`queue.beg`/`queue.end` in the `DirtyRpc` state block).
 //!
-//! Held out of `TYPED` under Rule 4 (implemented and boundary-tested here for the record):
-//! `BuddyApi_Process` (0x003f17d8). Its private guest-stack frame carries the 0x20-byte user name
-//! buffer at `frame+0` written by the legacy `TagFieldGetString` / `BuddyApi_StripUserName`
-//! callees, read back by typed code (`lb name[0]`, `strlen(name)`) and passed across calls
-//! (`HashFindStr`, `HashAddStr`, `TagFieldDupl`, ...); the 16-byte event record at `frame+0x20`
-//! is built by typed code but its kind/code fields at `frame+0x24`/`frame+0x28` and the data
-//! pointer at `frame+0xf0` are written by the legacy `NetSession_peek` callee and read back by
-//! typed code and passed to the message callbacks / `BuddyApi_ParsePresence` / `BuddyApi_SendPacket`
-//! / `BuddyApi_DispatchMessage`; and the 0xb8-byte old-entry copy at `frame+0x30` is filled by
-//! typed code and passed to legacy `memcmp` (a one-call lent buffer, accepted on its own).
-//! The old body stays installed.
+//! - `BuddyApi_Process` (0x003f17d8): the buddy client's per-tick driver, native. Its old 0x1a0
+//!   frame held the event record, the user-name buffer and a copy of a roster entry; they are
+//!   Rust values now: `Event` (lent to a callee as a fresh guest record, `with_event`; callbacks
+//!   are registered function pointers, so the record is a real boundary), the names
+//!   (`TagFieldGetString` through the owned `tags_3::string_value`, `BuddyApi_StripUserName`
+//!   and the `strchr`/`strlen` checks on the owned text; a name is lent to `HashFindStr`,
+//!   `strcpy` and `TagFieldStrnzcpy` as a NUL-terminated stack string, `with_name`), the roster
+//!   entry copy (compared natively with the entry after `ParsePresence`, in place of the
+//!   `memcmp` call) and the received packet (the owned `buddyapi_5::proto_aries_peek_value`
+//!   core: `(result, word0, word1, data)`). Packet handlers do not re-read the record after a
+//!   callback, so a callback that rewrites its event record is not seen (none does). The
+//!   `strlen >= 0x20` checks are kept though a 32-byte name buffer holds at most 31 characters.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
 //! event back-edge delivery / dispatcher resume entries, and stale argument registers left for
@@ -25,7 +26,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
-use crate::guest::Addr;
+use crate::tags_3::string_value;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -40,7 +41,6 @@ const PROTO_ARIES_NOP: u32 = 0x003f_5908;
 const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
 const PROTO_ARIES_UNCONNECT: u32 = 0x003f_5738;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
-const PROTO_ARIES_PEEK: u32 = 0x003f_5a70;
 const PROTO_ARIES_RECV: u32 = 0x003f_5c38;
 const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
@@ -49,11 +49,9 @@ const BUDDY_API_SET_STATE: u32 = 0x003f_0610;
 const BUDDY_API_SEND_PRESENCE: u32 = 0x003f_0568;
 const BUDDY_API_DISPATCH_MESSAGE: u32 = 0x003f_0198;
 const BUDDY_API_DISCONNECT: u32 = 0x003f_0b50;
-const BUDDY_API_STRIP_USER_NAME: u32 = 0x003f_0150;
 const BUDDY_API_PARSE_PRESENCE: u32 = 0x003f_02d0;
 const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
 const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
 const TAG_FIELD_STRNZCPY: u32 = 0x003e_bb60;
 const LOBBY_HASH_FIND_STR: u32 = 0x003e_ec88;
 const LOBBY_HASH_ADD_STR: u32 = 0x003e_eb30;
@@ -66,11 +64,8 @@ const LOBBY_LIST_MARK_DIRTY: u32 = 0x003e_e600;
 const LOBBY_LIST_SORT: u32 = 0x003e_e620;
 const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
-const LIBC_STRCHR: u32 = 0x0041_6404;
 const LIBC_STRCPY: u32 = 0x0041_66f4;
-const LIBC_STRLEN: u32 = 0x0041_6810;
 const LIBC_MEMSET: u32 = 0x0041_6210;
-const LIBC_MEMCMP: u32 = 0x0041_5fc8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -125,18 +120,7 @@ const BUDDY_OP_SLOT_SEND: u32 = BUDDY_OPS + 2 * BUDDY_OP_SIZE;
 const BUDDY_OP_COUNT: i64 = 3;
 const BUDDY_DEBUG_FN: u32 = 0x508;
 
-/// `BuddyApi_Process`'s private guest frame (held under Rule 4).
-const PROCESS_FRAME: u32 = 0x1a0;
-const PROCESS_NAME: u32 = 0x00;
-const PROCESS_MSG: u32 = 0x20;
-const PROCESS_MSG_KIND: u32 = 0x24;
-const PROCESS_MSG_CODE: u32 = 0x28;
-const PROCESS_MSG_DATA: u32 = 0x2c;
-const PROCESS_ENTRY_COPY: u32 = 0x30;
-const PROCESS_ROSTER_DONE: u32 = 0xf4;
-const PROCESS_PEEK_DATA: u32 = 0xf0;
 const ROSTER_ENTRY_SIZE: u32 = 0xb8;
-const ROSTER_ENTRY_COPY_END: u32 = 0xa0;
 const ROSTER_NAME_SIZE: u32 = 0x20;
 const ROSTER_ENTRY_GROUP: u32 = 0x20;
 const ROSTER_ENTRY_PRODUCT: u32 = 0x40;
@@ -323,190 +307,234 @@ pub fn dirty_rpc_init_request(c: &mut Cpu, req: u64, module_tag: u64, func_tag: 
     Ok(u64::MAX)
 }
 
-// --- BuddyApi_Process (0x003f17d8), held out of TYPED under Rule 4. ---------------------------
+// --- BuddyApi_Process (0x003f17d8). -------------------------------------------------------------
+
+/// The 16-byte event record the application callbacks and `BuddyApi_DeliverChatMessage` /
+/// `ParsePresence` read: type tag, kind, code and data pointer. The old frame kept one record for
+/// the whole call (the type word stays what the last event set); here it is a Rust value that is
+/// lent to each callee as a fresh guest record.
+#[derive(Clone, Copy, Default)]
+struct Event {
+    ty: u32,
+    kind: u32,
+    code: u32,
+    data: u32,
+}
+
+/// What a callee that is handed an event gets: the old frame gave the record room up to the
+/// roster-entry copy that followed it.
+const EVENT_FRAME: u32 = 0x40;
+
+/// Lend `ev` to one callee as a guest record (a real boundary: callbacks are registered function
+/// pointers, and the other callees only read the record).
+fn with_event<T>(c: &mut Cpu, ev: &Event, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_frame(c, EVENT_FRAME, |c, msg| {
+        c.sw(msg, ev.ty as u64);
+        c.sw(msg.wrapping_add(4), ev.kind as u64);
+        c.sw(msg.wrapping_add(8), ev.code as u64);
+        c.sw(msg.wrapping_add(0xc), ev.data as u64);
+        f(c, msg)
+    })
+}
+
+/// Lend a user name to one callee as a NUL-terminated guest string (names are at most 31 bytes).
+fn with_name<T>(c: &mut Cpu, name: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_frame(c, ROSTER_NAME_SIZE, |c, buf| {
+        for (i, b) in name.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(buf.wrapping_add(name.len() as u32), 0);
+        f(c, buf)
+    })
+}
+
+/// `BuddyApi_StripUserName` on an owned name: cut at the first `@`, then at the first `/`.
+fn strip_user_name(name: &mut Vec<u8>) {
+    if let Some(at) = name.iter().position(|&b| b == b'@') {
+        name.truncate(at);
+    }
+    if let Some(slash) = name.iter().position(|&b| b == b'/') {
+        name.truncate(slash);
+    }
+}
+
+/// A user-name field of the packet as an owned name: `TagFieldGetString` (32 bytes, default
+/// `""`) then `BuddyApi_StripUserName`.
+fn field_name(c: &mut Cpu, field: u32) -> Vec<u8> {
+    let value = string_value(c, field, ROSTER_NAME_SIZE as i64, BUDDY_STR_EMPTY);
+    let mut name = value.text().to_vec();
+    strip_user_name(&mut name);
+    name
+}
+
+/// One `ProtoAriesPeek`: the owned core's record (the result is the whole `v0`; the words and
+/// the data pointer are meaningful when it is not -1).
+struct Peeked {
+    len: u64,
+    kind: u32,
+    code: u32,
+    data: u32,
+}
+
+fn peek(c: &mut Cpu, sess: u32) -> R<Peeked> {
+    // The owned core `proto_aries_peek_value` of `buddyapi_5` (the n47 list d8 adds it):
+    // `(result, word0, word1, data)`.
+    let (len, kind, code, data) = crate::buddyapi_5::proto_aries_peek_value(c, sess)?;
+    Ok(Peeked {
+        len,
+        kind,
+        code,
+        data,
+    })
+}
 
 /// One received packet, 0x3f1a10..0x3f2174: debug log, link status, `PING`, `AUTH`, `RECV`,
 /// `SEND`, `ADMN`, roster replies (`RGET`/`ROST`/`PGET`/`RADD`/`RDEL`), the roster-complete
-/// `endr` report, then consume the packet. The private frame at `f` is the old 0x1a0-byte frame;
-/// its legacy-written name buffer and peek record keep the old layout while this body is held.
-#[allow(dead_code)]
-fn process_packet(c: &mut Cpu, this: u32, f: u32, _tick: u64) -> R<()> {
-    let name = f.wrapping_add(PROCESS_NAME);
-    let msg = f.wrapping_add(PROCESS_MSG);
-    let kind_at = f.wrapping_add(PROCESS_MSG_KIND);
-    let code_at = f.wrapping_add(PROCESS_MSG_CODE);
-    let data_at = f.wrapping_add(PROCESS_MSG_DATA);
-    let copy = f.wrapping_add(PROCESS_ENTRY_COPY);
-    let peek_data = f.wrapping_add(PROCESS_PEEK_DATA);
-    let done_at = f.wrapping_add(PROCESS_ROSTER_DONE);
+/// `endr` report, then consume the packet.
+fn process_packet(c: &mut Cpu, this: u32, ev: &mut Event) -> R<()> {
+    let mut roster_done: u32 = 0;
 
-    // 0x3f1a10: copy the peeked data pointer into the event, log it when enabled.
-    let peek_val = c.lw(peek_data);
-    c.sw(data_at, peek_val);
+    // 0x3f1a10: log the packet when enabled.
     if c.lw(this.wrapping_add(BUDDY_DEBUG_FN)) != 0 {
-        gcall(c, BUDDY_API_DEBUG_PACKET, [this, DEBUG_RECV_PREFIX, msg])?;
+        with_event(c, ev, |c, msg| {
+            gcall(c, BUDDY_API_DEBUG_PACKET, [this, DEBUG_RECV_PREFIX, msg])?;
+            Ok(())
+        })?;
     }
 
     // 0x3f1a34: link status (kind -1).
-    let s0 = c.lw(kind_at);
-    if s0 == u64::MAX {
-        if c.lw(code_at) == s0 {
+    if ev.kind == u32::MAX {
+        if ev.code == u32::MAX {
             gcall(c, BUDDY_API_SET_STATE, [this, 5])?;
         }
-        if c.lw(kind_at) == s0 {
-            let code = c.lw(code_at);
-            if code == 0xffff_ffff_fefe_fefe {
-                gcall(c, BUDDY_API_SET_STATE, [this, 6])?;
-            }
+        if ev.code == 0xfefe_fefe {
+            gcall(c, BUDDY_API_SET_STATE, [this, 6])?;
         }
     }
 
     // 0x3f1a8c: PING -> answer it.
-    if c.lw(kind_at) == BUDDY_KIND_PING as u64 {
-        let code = c.lw(code_at) as u32;
-        let data = c.lw(data_at) as u32;
+    if ev.kind == BUDDY_KIND_PING {
         let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
         gcall(
             c,
             PROTO_ARIES_SEND,
-            [sess, BUDDY_KIND_PING, code, data, u32::MAX],
+            [sess, BUDDY_KIND_PING, ev.code, ev.data, u32::MAX],
         )?;
     }
 
     // 0x3f1ac0: AUTH -> the login reply.
-    if c.lw(kind_at) == BUDDY_KIND_AUTH as u64 {
-        c.sw(msg, BUDDY_TYPE_AUTH as u64);
+    if ev.kind == BUDDY_KIND_AUTH {
+        ev.ty = BUDDY_TYPE_AUTH;
         let state_fn = c.lw(this.wrapping_add(BUDDY_STATE_FN)) as u32;
         let state_arg = c.lw(this.wrapping_add(BUDDY_STATE_ARG)) as u32;
-        gcall(c, state_fn, [this, msg, state_arg])?;
-        let code = c.lw(code_at);
+        with_event(c, ev, |c, msg| {
+            gcall(c, state_fn, [this, msg, state_arg])?;
+            Ok(())
+        })?;
         c.sw(this.wrapping_add(BUDDY_LOGIN_DEADLINE), 0);
-        if code != 0 {
+        if ev.code != 0 {
             gcall(c, BUDDY_API_DISCONNECT, [this])?;
         }
     }
 
     // 0x3f1b04: RECV -> deliver the chat message.
-    if c.lw(kind_at) == BUDDY_KIND_RECV as u64 {
-        if c.lw(this.wrapping_add(BUDDY_MESSAGE_FN)) != 0 {
+    if ev.kind == BUDDY_KIND_RECV && c.lw(this.wrapping_add(BUDDY_MESSAGE_FN)) != 0 {
+        with_event(c, ev, |c, msg| {
             gcall(c, BUDDY_API_DISPATCH_MESSAGE, [this, msg])?;
-        }
+            Ok(())
+        })?;
     }
 
     // 0x3f1b30: SEND -> complete the send op.
-    if c.lw(kind_at) == BUDDY_KIND_SEND as u64 {
-        let send_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_SEND + BUDDY_OP_FN));
+    if ev.kind == BUDDY_KIND_SEND {
+        let send_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_SEND + BUDDY_OP_FN)) as u32;
         if send_fn != 0 {
             let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_SEND + BUDDY_OP_ARG)) as u32;
-            c.sw(msg, BUDDY_TYPE_SEND as u64);
-            gcall(c, send_fn as u32, [this, msg, arg])?;
+            ev.ty = BUDDY_TYPE_SEND;
+            with_event(c, ev, |c, msg| {
+                gcall(c, send_fn, [this, msg, arg])?;
+                Ok(())
+            })?;
             c.sw(this.wrapping_add(BUDDY_OP_SLOT_SEND + BUDDY_OP_FN), 0);
         }
     }
 
     // 0x3f1b68: ADMN -> the admin callback.
-    if c.lw(kind_at) == BUDDY_KIND_ADMN as u64 {
-        let msg_fn = c.lw(this.wrapping_add(BUDDY_MESSAGE_FN));
+    if ev.kind == BUDDY_KIND_ADMN {
+        let msg_fn = c.lw(this.wrapping_add(BUDDY_MESSAGE_FN)) as u32;
         if msg_fn != 0 {
             let arg = c.lw(this.wrapping_add(BUDDY_MESSAGE_ARG)) as u32;
-            c.sw(msg, BUDDY_TYPE_ADMN as u64);
-            gcall(c, msg_fn as u32, [this, msg, arg])?;
+            ev.ty = BUDDY_TYPE_ADMN;
+            with_event(c, ev, |c, msg| {
+                gcall(c, msg_fn, [this, msg, arg])?;
+                Ok(())
+            })?;
         }
     }
 
     // 0x3f1ba4: RGET -> the ignore-list size (list id 2 only).
-    if c.lw(kind_at) == BUDDY_KIND_RGET as u64 {
-        let data = c.lw(data_at) as u32;
-        let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_ID])? as u32;
+    if ev.kind == BUDDY_KIND_RGET {
+        let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_ID])? as u32;
         let id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
         if id == 2 {
-            let data2 = c.lw(data_at) as u32;
-            let field = call(c, TAG_FIELD_FIND, &[data2, BUDDY_TAG_SIZE])? as u32;
+            let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_SIZE])? as u32;
             let size = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
             c.sw(this.wrapping_add(BUDDY_ROSTER_LEFT), size);
-            let done = (size < 1) as u64;
-            c.sw(done_at, done);
+            roster_done = (size < 1) as u32;
         }
     }
 
     // 0x3f1c04: ROST -> one roster entry.
-    if c.lw(kind_at) == BUDDY_KIND_ROST as u64 {
-        let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST));
-        if list != 0 {
-            let data = c.lw(data_at) as u32;
-            let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_ID])? as u32;
-            let id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
-            let list_flag_i: u64 = ROSTER_FLAG_LIST_I;
-            let mut flags: u64 = ROSTER_FLAG_LIST_B;
-            if (id ^ 1) != 0 {
-                flags = 0;
+    if ev.kind == BUDDY_KIND_ROST && c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) != 0 {
+        let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_ID])? as u32;
+        let id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
+        let mut flags: u64 = ROSTER_FLAG_LIST_B;
+        if (id ^ 1) != 0 {
+            flags = 0;
+        }
+        if (id ^ 2) == 0 {
+            flags = ROSTER_FLAG_LIST_I;
+        }
+        if flags == ROSTER_FLAG_LIST_I {
+            let left = (c.lw(this.wrapping_add(BUDDY_ROSTER_LEFT)) as u32).wrapping_sub(1);
+            c.sw(this.wrapping_add(BUDDY_ROSTER_LEFT), sx(left));
+            if left == 0 {
+                roster_done = 1;
             }
-            if (id ^ 2) == 0 {
-                flags = list_flag_i;
-            }
-            if flags == list_flag_i {
-                let left = c.lw(this.wrapping_add(BUDDY_ROSTER_LEFT));
-                let left = sx((left as u32).wrapping_sub(1));
-                c.sw(this.wrapping_add(BUDDY_ROSTER_LEFT), left);
-                let mut done = c.lw(done_at);
-                if left == 0 {
-                    done = 1;
-                }
-                c.sw(done_at, done);
-            }
-            // 0x3f1c74: the user name.
-            let data = c.lw(data_at) as u32;
-            let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_USER])? as u32;
-            gcall(
-                c,
-                TAG_FIELD_GET_STRING,
-                [field, name, ROSTER_NAME_SIZE, BUDDY_STR_EMPTY],
-            )?;
-            gcall(c, BUDDY_API_STRIP_USER_NAME, [name])?;
-            let mut skip = false;
-            if c.lw(this.wrapping_add(BUDDY_ACCEPT_DOTTED)) == 0 {
-                let dot = call(c, LIBC_STRCHR, &[name, b'.' as u32])?;
-                if dot != 0 {
-                    skip = true;
-                }
-            }
-            if !skip {
-                // 0x3f1cc8: the user's list node, created when new.
+        }
+        // 0x3f1c74: the user name.
+        let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_USER])? as u32;
+        let name = field_name(c, field);
+        let dotted = c.lw(this.wrapping_add(BUDDY_ACCEPT_DOTTED)) == 0 && name.contains(&b'.');
+        if !dotted {
+            // 0x3f1cc8: the user's list node, created when new.
+            let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
+            let mut node = with_name(c, &name, |c, buf| {
+                call(c, LOBBY_HASH_FIND_STR, &[hash, buf])
+            })?;
+            if node == 0 && (name.len() as u64) < ROSTER_NAME_SIZE as u64 {
+                let entry = call(c, LOBBY_MEM_ALLOC, &[ROSTER_ENTRY_SIZE])? as u32;
+                gcall(c, LIBC_MEMSET, [entry, 0, ROSTER_ENTRY_SIZE])?;
+                with_name(c, &name, |c, buf| gcall(c, LIBC_STRCPY, [entry, buf]))?;
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                node = call(c, LOBBY_LIST_ADD, &[list, entry])?;
                 let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-                let mut node = call(c, LOBBY_HASH_FIND_STR, &[hash, name])?;
-                if node == 0 {
-                    let len = call(c, LIBC_STRLEN, &[name])?;
-                    if len < ROSTER_NAME_SIZE as u64 {
-                        let entry = call(c, LOBBY_MEM_ALLOC, &[ROSTER_ENTRY_SIZE])? as u32;
-                        gcall(c, LIBC_MEMSET, [entry, 0, ROSTER_ENTRY_SIZE])?;
-                        gcall(c, LIBC_STRCPY, [entry, name])?;
-                        let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                        node = call(c, LOBBY_LIST_ADD, &[list, entry])?;
-                        let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-                        gcall(c, LOBBY_HASH_ADD_STR, [hash, entry, node as u32])?;
+                gcall(c, LOBBY_HASH_ADD_STR, [hash, entry, node as u32])?;
+            }
+            if node != 0 {
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                let entry = call(c, LOBBY_LIST_GET_DATA, &[list, node as u32])? as u32;
+                if entry != 0 {
+                    let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_GROUP])? as u32;
+                    let group = string_value(c, field, ROSTER_NAME_SIZE as i64, BUDDY_STR_EMPTY);
+                    let group_at = entry.wrapping_add(ROSTER_ENTRY_GROUP);
+                    for (i, b) in group.bytes.iter().enumerate() {
+                        c.sb(group_at.wrapping_add(i as u32), *b as u64);
                     }
-                }
-                if node != 0 {
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    let entry = call(c, LOBBY_LIST_GET_DATA, &[list, node as u32])? as u32;
-                    if entry != 0 {
-                        let data = c.lw(data_at) as u32;
-                        let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_GROUP])? as u32;
-                        gcall(
-                            c,
-                            TAG_FIELD_GET_STRING,
-                            [
-                                field,
-                                entry.wrapping_add(ROSTER_ENTRY_GROUP),
-                                ROSTER_NAME_SIZE,
-                                BUDDY_STR_EMPTY,
-                            ],
-                        )?;
-                        if flags != 0 {
-                            let old = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
-                            let new = (old | flags) & ROSTER_FLAG_ROST_CLEARS;
-                            c.sw(entry.wrapping_add(ROSTER_ENTRY_FLAGS), new);
-                        }
+                    if flags != 0 {
+                        let old = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
+                        let new = (old | flags) & ROSTER_FLAG_ROST_CLEARS;
+                        c.sw(entry.wrapping_add(ROSTER_ENTRY_FLAGS), new);
                     }
                 }
             }
@@ -514,213 +542,157 @@ fn process_packet(c: &mut Cpu, this: u32, f: u32, _tick: u64) -> R<()> {
     }
 
     // 0x3f1da0: PGET -> refresh one entry's presence.
-    if c.lw(kind_at) == BUDDY_KIND_PGET as u64 {
-        if c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) != 0 {
-            let data = c.lw(data_at) as u32;
-            let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_USER])? as u32;
-            gcall(
-                c,
-                TAG_FIELD_GET_STRING,
-                [field, name, ROSTER_NAME_SIZE, BUDDY_STR_EMPTY],
-            )?;
-            gcall(c, BUDDY_API_STRIP_USER_NAME, [name])?;
-            let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-            let node = call(c, LOBBY_HASH_FIND_STR, &[hash, name])?;
-            if node != 0 {
-                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                let entry = call(c, LOBBY_LIST_GET_DATA, &[list, node as u32])? as u32;
-                // 0x3f1dfc: copy the old entry into the frame (0xa0 bytes, then 0x18).
-                let end = sx(entry.wrapping_add(ROSTER_ENTRY_COPY_END));
-                let mut src: u64 = sx(entry);
-                let mut dst: u64 = sx(copy);
-                if (entry & 7) == 0 {
-                    while src != end {
-                        let s = src as u32;
-                        let d = dst as u32;
-                        let q0 = c.ld(s);
-                        let q1 = c.ld(s.wrapping_add(8));
-                        let q2 = c.ld(s.wrapping_add(0x10));
-                        let q3 = c.ld(s.wrapping_add(0x18));
-                        c.sd(d, q0);
-                        c.sd(d.wrapping_add(8), q1);
-                        c.sd(d.wrapping_add(0x10), q2);
-                        c.sd(d.wrapping_add(0x18), q3);
-                        src = sx((src as u32).wrapping_add(0x20));
-                        dst = sx((dst as u32).wrapping_add(0x20));
-                    }
-                } else {
-                    while src != end {
-                        let s = src as u32;
-                        let d = dst as u32;
-                        let q = [
-                            Addr(s).read_u64_unaligned(c),
-                            Addr(s.wrapping_add(8)).read_u64_unaligned(c),
-                            Addr(s.wrapping_add(0x10)).read_u64_unaligned(c),
-                            Addr(s.wrapping_add(0x18)).read_u64_unaligned(c),
-                        ];
-                        for (i, w) in q.into_iter().enumerate() {
-                            Addr(d.wrapping_add(8 * i as u32)).write_u64_unaligned(c, w);
-                        }
-                        src = sx((src as u32).wrapping_add(0x20));
-                        dst = sx((dst as u32).wrapping_add(0x20));
-                    }
-                }
-                {
-                    let s = src as u32;
-                    let d = dst as u32;
-                    let q = [
-                        Addr(s).read_u64_unaligned(c),
-                        Addr(s.wrapping_add(8)).read_u64_unaligned(c),
-                        Addr(s.wrapping_add(0x10)).read_u64_unaligned(c),
-                    ];
-                    for (i, w) in q.into_iter().enumerate() {
-                        Addr(d.wrapping_add(8 * i as u32)).write_u64_unaligned(c, w);
-                    }
-                }
+    if ev.kind == BUDDY_KIND_PGET && c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) != 0 {
+        let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_USER])? as u32;
+        let name = field_name(c, field);
+        let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
+        let node = with_name(c, &name, |c, buf| {
+            call(c, LOBBY_HASH_FIND_STR, &[hash, buf])
+        })?;
+        if node != 0 {
+            let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+            let entry = call(c, LOBBY_LIST_GET_DATA, &[list, node as u32])? as u32;
+            // 0x3f1dfc: keep the old entry to see whether the presence changed it.
+            let before: Vec<u8> = (0..ROSTER_ENTRY_SIZE)
+                .map(|i| c.lbu(entry.wrapping_add(i)) as u8)
+                .collect();
+            with_event(c, ev, |c, msg| {
                 gcall(c, BUDDY_API_PARSE_PRESENCE, [this, msg, entry])?;
-                let cmp = call(c, LIBC_MEMCMP, &[copy, entry, ROSTER_ENTRY_SIZE])?;
-                if cmp != 0 {
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
-                    let show = c.lb(entry.wrapping_add(ROSTER_ENTRY_SHOW));
-                    let product = entry.wrapping_add(ROSTER_ENTRY_PRODUCT);
-                    let presence = entry.wrapping_add(ROSTER_ENTRY_PRESENCE);
-                    let lang = entry.wrapping_add(ROSTER_ENTRY_LANG);
-                    gcall(
-                        c,
-                        BUDDY_API_DEBUG_PRINTF,
-                        [
-                            this,
-                            FMT_PRESENCE,
-                            entry,
-                            show as u32,
-                            product,
-                            presence,
-                            lang,
-                        ],
-                    )?;
-                }
+                Ok(())
+            })?;
+            let changed = (0..ROSTER_ENTRY_SIZE)
+                .any(|i| c.lbu(entry.wrapping_add(i)) as u8 != before[i as usize]);
+            if changed {
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+                let show = c.lb(entry.wrapping_add(ROSTER_ENTRY_SHOW));
+                let product = entry.wrapping_add(ROSTER_ENTRY_PRODUCT);
+                let presence = entry.wrapping_add(ROSTER_ENTRY_PRESENCE);
+                let lang = entry.wrapping_add(ROSTER_ENTRY_LANG);
+                gcall(
+                    c,
+                    BUDDY_API_DEBUG_PRINTF,
+                    [
+                        this,
+                        FMT_PRESENCE,
+                        entry,
+                        show as u32,
+                        product,
+                        presence,
+                        lang,
+                    ],
+                )?;
             }
         }
     }
 
     // 0x3f1f34: RADD -> the add reply.
-    if c.lw(kind_at) == BUDDY_KIND_RADD as u64 {
-        if c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) != 0 {
-            let data = c.lw(data_at) as u32;
-            c.sw(msg, BUDDY_TYPE_ADDU as u64);
-            let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_ID])? as u32;
-            let req_id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
-            let mut index: u32 = 0;
-            loop {
-                // 0x3f20a8: the entry at `index`.
+    if ev.kind == BUDDY_KIND_RADD && c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) != 0 {
+        ev.ty = BUDDY_TYPE_ADDU;
+        let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_ID])? as u32;
+        let req_id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
+        let mut index: u32 = 0;
+        loop {
+            // 0x3f20a8: the entry at `index`.
+            let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+            let node = call(c, LOBBY_LIST_GET_AT, &[list, index])?;
+            if node == 0 {
                 let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                let node = call(c, LOBBY_LIST_GET_AT, &[list, index])?;
-                if node == 0 {
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
-                    break;
-                }
-                let entry = node as u32;
-                let entry_flags = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
-                let adding = (entry_flags & ROSTER_FLAG_ADDING) != 0;
-                if !adding {
-                    index = index.wrapping_add(1);
-                    continue;
-                }
-                if c.lw(entry.wrapping_add(ROSTER_ENTRY_OP_ID)) != req_id {
-                    index = index.wrapping_add(1);
-                    continue;
-                }
-                // Found: refused when the reply's code is nonzero.
-                let code = c.lw(code_at);
-                if code != 0 {
-                    let add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN));
-                    if add_fn != 0 {
-                        let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_ARG)) as u32;
-                        c.sw(code_at, ADD_REFUSED);
-                        c.sw(data_at, entry as u64);
-                        gcall(c, add_fn as u32, [this, msg, arg])?;
-                    }
-                    let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-                    let removed = call(c, LOBBY_HASH_DEL_STR, &[hash, entry])?;
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    gcall(c, LOBBY_LIST_REMOVE, [list, removed as u32])?;
-                    gcall(c, LOBBY_MEM_FREE, [entry])?;
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
-                } else {
-                    // Accepted: optionally rename to FUSR, then notify and clear the wait.
-                    let data = c.lw(data_at) as u32;
-                    let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_FUSR])? as u32;
-                    gcall(
-                        c,
-                        TAG_FIELD_GET_STRING,
-                        [field, name, ROSTER_NAME_SIZE, BUDDY_STR_EMPTY],
-                    )?;
-                    gcall(c, BUDDY_API_STRIP_USER_NAME, [name])?;
-                    let add_fn;
-                    if c.lb(name) == 0 {
-                        add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN));
-                    } else {
-                        let len = call(c, LIBC_STRLEN, &[name])?;
-                        if len >= ROSTER_NAME_SIZE as u64 {
-                            add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN));
-                        } else {
-                            let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-                            let old_node = call(c, LOBBY_HASH_DEL_STR, &[hash, entry])?;
-                            gcall(c, TAG_FIELD_STRNZCPY, [entry, ROSTER_NAME_SIZE, name])?;
-                            let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
-                            gcall(c, LOBBY_HASH_ADD_STR, [hash, entry, old_node as u32])?;
-                            add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN));
-                        }
-                    }
-                    if add_fn != 0 {
-                        let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_ARG)) as u32;
-                        c.sw(code_at, 0);
-                        c.sw(data_at, entry as u64);
-                        gcall(c, add_fn as u32, [this, msg, arg])?;
-                    }
-                    let flags = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
-                    c.sw(entry.wrapping_add(ROSTER_ENTRY_OP_ID), 0);
-                    let cleared = flags ^ ROSTER_FLAG_ADDING;
-                    c.sw(entry.wrapping_add(ROSTER_ENTRY_FLAGS), cleared);
-                    let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-                    gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
-                }
+                gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
                 break;
             }
+            let entry = node as u32;
+            let entry_flags = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
+            let adding = (entry_flags & ROSTER_FLAG_ADDING) != 0;
+            if !adding || c.lw(entry.wrapping_add(ROSTER_ENTRY_OP_ID)) != req_id {
+                index = index.wrapping_add(1);
+                continue;
+            }
+            // Found: refused when the reply's code is nonzero.
+            if ev.code != 0 {
+                let add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN)) as u32;
+                if add_fn != 0 {
+                    let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_ARG)) as u32;
+                    ev.code = ADD_REFUSED as u32;
+                    ev.data = entry;
+                    with_event(c, ev, |c, msg| {
+                        gcall(c, add_fn, [this, msg, arg])?;
+                        Ok(())
+                    })?;
+                }
+                let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
+                let removed = call(c, LOBBY_HASH_DEL_STR, &[hash, entry])?;
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                gcall(c, LOBBY_LIST_REMOVE, [list, removed as u32])?;
+                gcall(c, LOBBY_MEM_FREE, [entry])?;
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+            } else {
+                // Accepted: optionally rename to FUSR, then notify and clear the wait.
+                let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_FUSR])? as u32;
+                let name = field_name(c, field);
+                if !name.is_empty() && (name.len() as u64) < ROSTER_NAME_SIZE as u64 {
+                    let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
+                    let old_node = call(c, LOBBY_HASH_DEL_STR, &[hash, entry])?;
+                    with_name(c, &name, |c, buf| {
+                        gcall(c, TAG_FIELD_STRNZCPY, [entry, ROSTER_NAME_SIZE, buf])
+                    })?;
+                    let hash = c.lw(this.wrapping_add(BUDDY_ROSTER_HASH)) as u32;
+                    gcall(c, LOBBY_HASH_ADD_STR, [hash, entry, old_node as u32])?;
+                }
+                let add_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN)) as u32;
+                if add_fn != 0 {
+                    let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_ARG)) as u32;
+                    ev.code = 0;
+                    ev.data = entry;
+                    with_event(c, ev, |c, msg| {
+                        gcall(c, add_fn, [this, msg, arg])?;
+                        Ok(())
+                    })?;
+                }
+                let flags = c.lw(entry.wrapping_add(ROSTER_ENTRY_FLAGS));
+                c.sw(entry.wrapping_add(ROSTER_ENTRY_OP_ID), 0);
+                c.sw(
+                    entry.wrapping_add(ROSTER_ENTRY_FLAGS),
+                    flags ^ ROSTER_FLAG_ADDING,
+                );
+                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+                gcall(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+            }
+            break;
         }
     }
 
     // 0x3f20d4: RDEL -> the delete reply, then the roster-complete report.
-    let mut done = c.lw(done_at);
-    if c.lw(kind_at) == BUDDY_KIND_RDEL as u64 {
-        let del_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_DEL + BUDDY_OP_FN));
+    if ev.kind == BUDDY_KIND_RDEL {
+        let del_fn = c.lw(this.wrapping_add(BUDDY_OP_SLOT_DEL + BUDDY_OP_FN)) as u32;
         if del_fn != 0 {
-            let data = c.lw(data_at) as u32;
-            let field = call(c, TAG_FIELD_FIND, &[data, BUDDY_TAG_ID])? as u32;
+            let field = call(c, TAG_FIELD_FIND, &[ev.data, BUDDY_TAG_ID])? as u32;
             let id = call(c, TAG_FIELD_GET_NUMBER, &[field, 0])?;
             let del_id = c.lw(this.wrapping_add(BUDDY_OP_SLOT_DEL + BUDDY_OP_ID));
-            done = c.lw(done_at);
             if id == del_id {
                 let arg = c.lw(this.wrapping_add(BUDDY_OP_SLOT_DEL + BUDDY_OP_ARG)) as u32;
-                c.sw(msg, BUDDY_TYPE_DELU as u64);
-                gcall(c, del_fn as u32, [this, msg, arg])?;
+                ev.ty = BUDDY_TYPE_DELU;
+                with_event(c, ev, |c, msg| {
+                    gcall(c, del_fn, [this, msg, arg])?;
+                    Ok(())
+                })?;
                 c.sw(this.wrapping_add(BUDDY_OP_SLOT_DEL + BUDDY_OP_FN), 0);
-                done = c.lw(done_at);
             }
         }
     }
-    if done != 0 {
-        let roster_fn = c.lw(this.wrapping_add(BUDDY_ROSTER_FN));
+    if roster_done != 0 {
+        let roster_fn = c.lw(this.wrapping_add(BUDDY_ROSTER_FN)) as u32;
         if roster_fn != 0 {
             let arg = c.lw(this.wrapping_add(BUDDY_ROSTER_ARG)) as u32;
-            c.sw(kind_at, 0);
-            c.sw(msg, BUDDY_TYPE_ENDR as u64);
-            c.sw(code_at, 0);
-            c.sw(data_at, 0);
-            gcall(c, roster_fn as u32, [this, msg, arg])?;
+            ev.kind = 0;
+            ev.ty = BUDDY_TYPE_ENDR;
+            ev.code = 0;
+            ev.data = 0;
+            with_event(c, ev, |c, msg| {
+                gcall(c, roster_fn, [this, msg, arg])?;
+                Ok(())
+            })?;
         }
     }
     // 0x3f2174: consume the packet.
@@ -729,185 +701,148 @@ fn process_packet(c: &mut Cpu, this: u32, f: u32, _tick: u64) -> R<()> {
     Ok(())
 }
 
-/// `void BuddyApi_Process(BuddyApiT* self)` (0x3f17d8): the buddy client's per-tick driver.
-///
-/// Held out of `TYPED` under Rule 4 (legacy callee out-records in the private guest frame; see
-/// the module header); implemented and boundary-tested for the record.
-#[allow(dead_code)]
+/// `void BuddyApi_Process(BuddyApiT* self)` (0x3f17d8): the buddy client's per-tick driver:
+/// advance the connection (resolve, connect, login deadline, link-up presence and operation
+/// deadlines, cancelling every pending operation when the link is down), then handle every
+/// received packet and report a re-sorted roster.
 pub fn buddy_api_process(c: &mut Cpu, this: u32) -> R<()> {
-    with_frame(c, PROCESS_FRAME, |c, f| {
-        let msg = f.wrapping_add(PROCESS_MSG);
-        let kind_at = f.wrapping_add(PROCESS_MSG_KIND);
-        let code_at = f.wrapping_add(PROCESS_MSG_CODE);
-        let data_at = f.wrapping_add(PROCESS_MSG_DATA);
-        let _peek_data = f.wrapping_add(PROCESS_PEEK_DATA);
-        let done_at = f.wrapping_add(PROCESS_ROSTER_DONE);
+    let mut ev = Event::default();
 
-        // 0x3f17d8: tick and update the session.
-        let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
-        let tick = call(c, PROTO_ARIES_TICK, &[sess])?;
-        let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
-        gcall(c, PROTO_ARIES_NOP, [sess])?;
-        // zero the event record
-        c.sd(msg, 0);
-        c.sd(msg.wrapping_add(8), 0);
+    // 0x3f17d8: tick and update the session.
+    let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
+    let tick = call(c, PROTO_ARIES_TICK, &[sess])?;
+    let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
+    gcall(c, PROTO_ARIES_NOP, [sess])?;
 
-        let state_fn = c.lw(this.wrapping_add(BUDDY_STATE_FN));
-        let timeout: u64;
-        if state_fn != 0 {
-            let lookup = c.lw(this.wrapping_add(BUDDY_LOOKUP));
-            if lookup == 0 {
-                timeout = c.lw(this.wrapping_add(BUDDY_LOGIN_DEADLINE));
-            } else {
-                // 0x3f1838: poll the connector.
-                let poll_fn = c.lw((lookup as u32).wrapping_add(0x8)) as u32;
-                let poll = call(c, poll_fn, &[lookup as u32])?;
-                if poll == 0 {
-                    timeout = c.lw(this.wrapping_add(BUDDY_LOGIN_DEADLINE));
-                } else {
-                    if (poll as i64) > 0 {
-                        let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
-                        let lookup = c.lw(this) as u32;
-                        let addr = c.lw(lookup.wrapping_add(4)) as u32;
-                        let port = c.lw(this.wrapping_add(BUDDY_PORT)) as u32;
-                        gcall(c, PROTO_ARIES_CONNECT, [sess, addr, port])?;
-                        let lookup = c.lw(this) as u32;
-                        let addr = c.lw(lookup.wrapping_add(4)) as u32;
-                        let port = c.lw(this.wrapping_add(BUDDY_PORT)) as u32;
-                        gcall(
-                            c,
-                            BUDDY_API_DEBUG_PRINTF,
-                            [this, FMT_CONNECTING, addr, port],
-                        )?;
-                        let login = this.wrapping_add(BUDDY_LOGIN);
-                        gcall(c, BUDDY_API_SEND_PACKET, [this, BUDDY_KIND_AUTH, login])?;
-                    }
-                    if (poll as i64) >= 0 {
-                        let lookup = c.lw(this) as u32;
-                        let release = c.lw(lookup.wrapping_add(0xc)) as u32;
-                        gcall(c, release, [lookup])?;
-                        c.sw(this, 0);
-                    } else {
-                        gcall(c, BUDDY_API_SET_STATE, [this, 2])?;
-                        c.sw(this.wrapping_add(BUDDY_STATE_FN), 0);
-                        let lookup = c.lw(this) as u32;
-                        let release = c.lw(lookup.wrapping_add(0xc)) as u32;
-                        gcall(c, release, [lookup])?;
-                        c.sw(this, 0);
-                    }
-                    timeout = c.lw(this.wrapping_add(BUDDY_LOGIN_DEADLINE));
-                }
-            }
-        } else {
-            timeout = c.lw(this.wrapping_add(BUDDY_LOGIN_DEADLINE));
-        }
-
-        // 0x3f18cc: the login deadline.
-        if timeout != 0 && timeout < tick {
-            gcall(c, BUDDY_API_SET_STATE, [this, 3])?;
-            c.sw(this.wrapping_add(BUDDY_STATE_FN), 0);
-        }
-
-        // 0x3f18e8: link-up state: send the presence when due.
-        let state = c.lw(this.wrapping_add(BUDDY_STATE));
-        if state == 5 {
-            let due = c.lw(this.wrapping_add(BUDDY_PRESENCE_DUE));
-            if due != 0 && !(tick < due) {
-                gcall(c, BUDDY_API_SEND_PRESENCE, [this])?;
-            }
-            let state = c.lw(this.wrapping_add(BUDDY_STATE));
-            if state == 5 {
-                // 0x3f195c: pending-op deadline scan.
-                let mut index: u32 = 0;
-                while (sx(index) as i64) < BUDDY_OP_COUNT {
-                    let op = this
-                        .wrapping_add(BUDDY_OPS)
-                        .wrapping_add(index.wrapping_mul(BUDDY_OP_SIZE));
-                    let op_fn = c.lw(op.wrapping_add(BUDDY_OP_FN));
-                    if op_fn == 0 {
-                        index = index.wrapping_add(1);
-                        continue;
-                    }
-                    let deadline = c.lw(op.wrapping_add(BUDDY_OP_DEADLINE));
-                    if deadline == 0 {
-                        index = index.wrapping_add(1);
-                        continue;
-                    }
-                    if !(deadline < tick) {
-                        index = index.wrapping_add(1);
-                        continue;
-                    }
+    let state_fn = c.lw(this.wrapping_add(BUDDY_STATE_FN));
+    if state_fn != 0 {
+        let lookup = c.lw(this.wrapping_add(BUDDY_LOOKUP));
+        if lookup != 0 {
+            // 0x3f1838: poll the connector.
+            let poll_fn = c.lw((lookup as u32).wrapping_add(0x8)) as u32;
+            let poll = call(c, poll_fn, &[lookup as u32])?;
+            if poll != 0 {
+                if (poll as i64) > 0 {
                     let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
-                    gcall(c, PROTO_ARIES_UNCONNECT, [sess])?;
-                    gcall(c, BUDDY_API_SET_STATE, [this, 6])?;
-                    break;
+                    let lookup = c.lw(this) as u32;
+                    let addr = c.lw(lookup.wrapping_add(4)) as u32;
+                    let port = c.lw(this.wrapping_add(BUDDY_PORT)) as u32;
+                    gcall(c, PROTO_ARIES_CONNECT, [sess, addr, port])?;
+                    let lookup = c.lw(this) as u32;
+                    let addr = c.lw(lookup.wrapping_add(4)) as u32;
+                    let port = c.lw(this.wrapping_add(BUDDY_PORT)) as u32;
+                    gcall(
+                        c,
+                        BUDDY_API_DEBUG_PRINTF,
+                        [this, FMT_CONNECTING, addr, port],
+                    )?;
+                    let login = this.wrapping_add(BUDDY_LOGIN);
+                    gcall(c, BUDDY_API_SEND_PACKET, [this, BUDDY_KIND_AUTH, login])?;
+                }
+                if (poll as i64) >= 0 {
+                    let lookup = c.lw(this) as u32;
+                    let release = c.lw(lookup.wrapping_add(0xc)) as u32;
+                    gcall(c, release, [lookup])?;
+                    c.sw(this, 0);
+                } else {
+                    gcall(c, BUDDY_API_SET_STATE, [this, 2])?;
+                    c.sw(this.wrapping_add(BUDDY_STATE_FN), 0);
+                    let lookup = c.lw(this) as u32;
+                    let release = c.lw(lookup.wrapping_add(0xc)) as u32;
+                    gcall(c, release, [lookup])?;
+                    c.sw(this, 0);
                 }
             }
         }
+    }
 
-        // 0x3f19a4: cancel every pending op in state 3 or 6.
-        let state = c.lw(this.wrapping_add(BUDDY_STATE));
-        if state == 6 || state == 3 {
-            let mut fn_addr: u64 = sx(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_FN));
-            let mut arg_addr: u64 = sx(this.wrapping_add(BUDDY_OP_SLOT_ADD + BUDDY_OP_ARG));
-            let end: u64 = sx(this.wrapping_add(BUDDY_OPS + 3 * BUDDY_OP_SIZE + BUDDY_OP_FN));
-            loop {
-                let tag = c.lw(arg_addr as u32 - (BUDDY_OP_ARG - BUDDY_OP_TAG));
-                let op_fn = c.lw(fn_addr as u32);
-                if op_fn != 0 {
-                    let arg = c.lw(arg_addr as u32) as u32;
-                    c.sw(msg, tag);
-                    c.sw(code_at, OP_CANCELLED);
-                    gcall(c, op_fn as u32, [this, msg, arg])?;
-                    c.sw(fn_addr as u32, 0);
+    // 0x3f18cc: the login deadline.
+    let timeout = c.lw(this.wrapping_add(BUDDY_LOGIN_DEADLINE));
+    if timeout != 0 && timeout < tick {
+        gcall(c, BUDDY_API_SET_STATE, [this, 3])?;
+        c.sw(this.wrapping_add(BUDDY_STATE_FN), 0);
+    }
+
+    // 0x3f18e8: link-up state: send the presence when due.
+    if c.lw(this.wrapping_add(BUDDY_STATE)) == 5 {
+        let due = c.lw(this.wrapping_add(BUDDY_PRESENCE_DUE));
+        if due != 0 && !(tick < due) {
+            gcall(c, BUDDY_API_SEND_PRESENCE, [this])?;
+        }
+        if c.lw(this.wrapping_add(BUDDY_STATE)) == 5 {
+            // 0x3f195c: pending-op deadline scan.
+            for index in 0..BUDDY_OP_COUNT as u32 {
+                let op = this
+                    .wrapping_add(BUDDY_OPS)
+                    .wrapping_add(index.wrapping_mul(BUDDY_OP_SIZE));
+                if c.lw(op.wrapping_add(BUDDY_OP_FN)) == 0 {
+                    continue;
                 }
-                fn_addr = sx((fn_addr as u32).wrapping_add(BUDDY_OP_SIZE));
-                let more = (fn_addr as i64) < (end as i64);
-                arg_addr = sx((arg_addr as u32).wrapping_add(BUDDY_OP_SIZE));
-                if !more {
-                    break;
+                let deadline = c.lw(op.wrapping_add(BUDDY_OP_DEADLINE));
+                if deadline == 0 || !(deadline < tick) {
+                    continue;
                 }
+                let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
+                gcall(c, PROTO_ARIES_UNCONNECT, [sess])?;
+                gcall(c, BUDDY_API_SET_STATE, [this, 6])?;
+                break;
             }
         }
+    }
 
-        // 0x3f218c / 0x3f1a10: receive packet loop.
-        loop {
-            let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
-            let len = call(
-                c,
-                PROTO_ARIES_PEEK,
-                &[
-                    sess,
-                    f.wrapping_add(PROCESS_MSG_KIND),
-                    f.wrapping_add(PROCESS_MSG_CODE),
-                    f.wrapping_add(PROCESS_PEEK_DATA),
-                ],
-            )?;
-            if (len as i64) >= 0 {
-                c.sw(done_at, 0);
-                process_packet(c, this, f, tick)?;
-                continue;
+    // 0x3f19a4: cancel every pending op in state 3 or 6.
+    let state = c.lw(this.wrapping_add(BUDDY_STATE));
+    if state == 6 || state == 3 {
+        for index in 0..BUDDY_OP_COUNT as u32 {
+            let op = this
+                .wrapping_add(BUDDY_OPS)
+                .wrapping_add(index.wrapping_mul(BUDDY_OP_SIZE));
+            let tag = c.lw(op.wrapping_add(BUDDY_OP_TAG)) as u32;
+            let op_fn = c.lw(op.wrapping_add(BUDDY_OP_FN)) as u32;
+            if op_fn != 0 {
+                let arg = c.lw(op.wrapping_add(BUDDY_OP_ARG)) as u32;
+                ev.ty = tag;
+                ev.code = OP_CANCELLED as u32;
+                with_event(c, &ev, |c, msg| {
+                    gcall(c, op_fn, [this, msg, arg])?;
+                    Ok(())
+                })?;
+                c.sw(op.wrapping_add(BUDDY_OP_FN), 0);
             }
+        }
+    }
+
+    // 0x3f218c / 0x3f1a10: receive packet loop.
+    loop {
+        let sess = c.lw(this.wrapping_add(BUDDY_ARIES)) as u32;
+        let packet = peek(c, sess)?;
+        if (packet.len as i64) < 0 {
             break;
         }
+        ev.kind = packet.kind;
+        ev.code = packet.code;
+        ev.data = packet.data;
+        process_packet(c, this, &mut ev)?;
+    }
 
-        // 0x3f21a4: report a re-sorted roster.
-        if c.lw(this.wrapping_add(BUDDY_ROSTER_FN)) != 0 {
-            let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
-            let updated = call(c, LOBBY_LIST_SORT, &[list])?;
-            if (updated as i64) > 0 {
-                let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST));
-                c.sw(kind_at, 0);
-                c.sw(msg, BUDDY_TYPE_ROST as u64);
-                c.sw(data_at, list);
-                c.sw(code_at, 0);
-                let roster_fn = c.lw(this.wrapping_add(BUDDY_ROSTER_FN)) as u32;
-                let arg = c.lw(this.wrapping_add(BUDDY_ROSTER_ARG)) as u32;
+    // 0x3f21a4: report a re-sorted roster.
+    if c.lw(this.wrapping_add(BUDDY_ROSTER_FN)) != 0 {
+        let list = c.lw(this.wrapping_add(BUDDY_ROSTER_LIST)) as u32;
+        let updated = call(c, LOBBY_LIST_SORT, &[list])?;
+        if (updated as i64) > 0 {
+            ev.kind = 0;
+            ev.ty = BUDDY_TYPE_ROST;
+            ev.data = list;
+            ev.code = 0;
+            let roster_fn = c.lw(this.wrapping_add(BUDDY_ROSTER_FN)) as u32;
+            let arg = c.lw(this.wrapping_add(BUDDY_ROSTER_ARG)) as u32;
+            with_event(c, &ev, |c, msg| {
                 gcall(c, roster_fn, [this, msg, arg])?;
-            }
+                Ok(())
+            })?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -949,8 +884,6 @@ fn a_dirty_rpc_init_request(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `BuddyApi_Process` (Rule 4); used by the boundary test only.
-#[allow(dead_code)]
 fn a_buddy_api_process(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_api_process(c, arg(c, 0));
@@ -958,10 +891,8 @@ fn a_buddy_api_process(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `BuddyApi_Process` (0x003f17d8) is held out under Rule 4 (legacy out-records in the private
-/// guest frame; see the module header); its old body stays installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_17d8, a_buddy_api_process, "BuddyApi_Process"),
     (0x003f_4c68, a_dirty_rpc_call, "DirtyRpc_Call"),
     (
         0x003f_4c98,
@@ -1015,10 +946,7 @@ mod tests {
     const CFG_LIST_DATA: u32 = 0x54;
     const CFG_LIST_AT: u32 = 0x58;
     const CFG_ALLOC: u32 = 0x64;
-    const CFG_STRLEN: u32 = 0x68;
-    const CFG_STRCHR: u32 = 0x6c;
     const CFG_GROUP_KIND: u32 = 0x70;
-    const CFG_PEEK_COUNTER: u32 = 0x74;
     const CFG_ACCEPT_DOTTED: u32 = 0x78;
     const CFG_ROSTER_LIST: u32 = 0x7c;
     const CFG_ROSTER_LEFT: u32 = 0x80;
@@ -1053,7 +981,7 @@ mod tests {
     const SLOT_FUSR: u32 = 4;
 
     fn field_ptr(slot: u32) -> u32 {
-        FIELD_BASE + slot * 0x10
+        FIELD_BASE + slot * 0x40
     }
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -1072,23 +1000,82 @@ mod tests {
         c.bus.write64(a, v);
     }
 
-    fn write_text(c: &mut Cpu, buf: u32, len: u32, kind: u32) {
+    /// The field text at `at` (a bare value ending at its NUL).
+    fn write_text(c: &mut Cpu, at: u32, kind: u32) {
         let text: &[u8] = match kind {
             0 => b"bob",
             1 => b"a.b",
             2 => b"",
             3 => b"abcdefghijklmnopqrstu",
+            5 => b"bob@host",
+            6 => b"ann/res",
+            7 => b"x@y/z",
+            8 => b"abcdefghijklmnopqrstuvwxyz0123456789ABCD",
             _ => b"zz",
         };
-        if len == 0 {
-            return;
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(at + i as u32, *b);
         }
-        let room = (len as usize).saturating_sub(1);
-        let n = text.len().min(room);
-        for (i, b) in text.iter().take(n).enumerate() {
-            c.bus.write8(buf + i as u32, *b);
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    // The receive side of the session `ProtoAriesPeek` reads.
+    const SOCK_PENDING: u32 = 0x8;
+    const SOCK_READ: u32 = 0xc;
+    const SOCK_FILL: u32 = 0x10;
+    const SOCK_SIZE: u32 = 0x14;
+    const SOCK_BUF: u32 = 0x18;
+    const PKT_BUF: u32 = DATA + 0x1e000;
+    const JOURNAL_EVENTS: u32 = JOURNAL + 0x100;
+
+    fn be32(c: &mut Cpu, a: u32) -> u32 {
+        (0..4).fold(0u32, |v, i| (v << 8) | c.bus.read8(a + i) as u32)
+    }
+
+    fn put_be32(c: &mut Cpu, a: u32, v: u32) {
+        for i in 0..4 {
+            c.bus.write8(a + i, (v >> (24 - 8 * i)) as u8);
         }
-        c.bus.write8(buf + n as u32, 0);
+    }
+
+    /// Journal the event record `msg` a callee was handed (`target`, `this`, the four words, the
+    /// callback argument), so the record contents are compared too.
+    fn journal_event(c: &mut Cpu, target: u32, msg: u32) {
+        let n = c.bus.read32(JOURNAL + 0xf0);
+        if n < 16 {
+            let at = JOURNAL_EVENTS + 0x20 * n;
+            let words = [
+                target,
+                c.g[A0][0] as u32,
+                c.bus.read32(msg),
+                c.bus.read32(msg + 4),
+                c.bus.read32(msg + 8),
+                c.bus.read32(msg + 0xc),
+                // `DispatchMessage(this, msg)` takes two arguments: its `a2` is a stale register.
+                if target == 0x003f_0198 {
+                    0
+                } else {
+                    c.g[A2][0] as u32
+                },
+            ];
+            for (i, w) in words.into_iter().enumerate() {
+                // A pointer into the stack window is a scratch buffer the two sides lay out at
+                // different depths (as the call comparison treats them): journal a marker.
+                let stacky = (crate::difftest::SP - 0x4000..crate::difftest::SP).contains(&w);
+                c.bus
+                    .write32(at + 4 * i as u32, if stacky { 0x5ac0_0000 } else { w });
+            }
+        }
+        c.bus.write32(JOURNAL + 0xf0, n.wrapping_add(1));
+    }
+
+    /// The application callbacks (addresses with no function) get their record journaled.
+    fn journal_miss(c: &mut Cpu, target: u32) {
+        let msg = c.g[A1][0] as u32;
+        if [CALLBACK_STATE, CALLBACK_MSG, CALLBACK_OP, CALLBACK_ROST].contains(&target) {
+            journal_event(c, target, msg);
+        }
+        fakes::fake_call(c, target);
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -1163,25 +1150,9 @@ mod tests {
         OVERRIDE_003F5A70,
         f_003f5a70__generated,
         |c| {
-            let n = cfgv(c, CFG_PEEK_COUNTER);
-            cfg(c, CFG_PEEK_COUNTER, n.wrapping_add(1));
-            if n == 0 && cfgv(c, CFG_PEEK_HAS) != 0 {
-                let kind_out = c.g[A1][0] as u32;
-                let code_out = c.g[A2][0] as u32;
-                let data_out = c.g[A3][0] as u32;
-                let kind = cfgv(c, CFG_PKT_KIND);
-                let code = cfgv(c, CFG_PKT_CODE);
-                let data = cfgv(c, CFG_PKT_DATA);
-                let len = cfgv(c, CFG_PEEK_LEN);
-                c.sw(kind_out, kind as u64);
-                c.sw(code_out, code as u64);
-                c.sw(data_out, data as u64);
-                c.g[V0][0] = sx(len);
-                c.pc = c.g[RA][0] as u32;
-            } else {
-                c.g[V0][0] = sx(u32::MAX);
-                c.pc = c.g[RA][0] as u32;
-            }
+            // The typed side takes the record from the owned core: the real peek runs
+            // unrecorded (the socket always has a receive pending, so it never starts one).
+            fakes::fold(c, ssx3_ee::s14::f_003f5a70__generated);
         }
     );
     gated!(
@@ -1192,6 +1163,12 @@ mod tests {
         |c| {
             let v = c.g[T0][0];
             c.bus.write64(JOURNAL + 0x98, v);
+            // Consume the record the peek showed: step the read cursor past it.
+            let sess = c.g[A0][0] as u32;
+            let read = c.bus.read32(sess + SOCK_READ);
+            let buf = c.bus.read32(sess + SOCK_BUF);
+            let len = be32(c, buf.wrapping_add(read).wrapping_add(8));
+            c.bus.write32(sess + SOCK_READ, read.wrapping_add(len));
             answer(c, 0);
         }
     );
@@ -1216,6 +1193,8 @@ mod tests {
         OVERRIDE_003EFF40,
         f_003eff40__generated,
         |c| {
+            let msg = c.g[A2][0] as u32;
+            journal_event(c, 0x003e_ff40, msg);
             answer(c, 0);
         }
     );
@@ -1255,6 +1234,8 @@ mod tests {
         OVERRIDE_003F0198,
         f_003f0198__generated,
         |c| {
+            let msg = c.g[A1][0] as u32;
+            journal_event(c, 0x003f_0198, msg);
             answer(c, 0);
         }
     );
@@ -1273,7 +1254,7 @@ mod tests {
         OVERRIDE_003F0150,
         f_003f0150__generated,
         |c| {
-            answer(c, 0);
+            fakes::fold(c, ssx3_ee::s14::f_003f0150__generated);
         }
     );
     gated!(
@@ -1282,6 +1263,15 @@ mod tests {
         OVERRIDE_003F02D0,
         f_003f02d0__generated,
         |c| {
+            let msg = c.g[A1][0] as u32;
+            let entry = c.g[A2][0] as u32;
+            journal_event(c, 0x003f_02d0, msg);
+            // A presence that changes the entry (the scripted `changed` flag).
+            if cfgv(c, CFG_MEMCMP) != 0 {
+                let b = c.bus.read8(entry.wrapping_add(ROSTER_ENTRY_PRODUCT));
+                c.bus
+                    .write8(entry.wrapping_add(ROSTER_ENTRY_PRODUCT), b ^ 0x55);
+            }
             answer(c, 0);
         }
     );
@@ -1346,20 +1336,8 @@ mod tests {
         OVERRIDE_003ED378,
         f_003ed378__generated,
         |c| {
-            let field = c.g[A0][0] as u32;
-            let buf = c.g[A1][0] as u32;
-            let len = c.g[A2][0] as u32;
-            let kind = if field == field_ptr(SLOT_USER) {
-                cfgv(c, CFG_NAME_KIND)
-            } else if field == field_ptr(SLOT_FUSR) {
-                cfgv(c, CFG_FUSR_KIND)
-            } else if field == field_ptr(SLOT_GROUP) {
-                cfgv(c, CFG_GROUP_KIND)
-            } else {
-                2
-            };
-            write_text(c, buf, len, kind);
-            answer(c, 0);
+            // The typed side reads the field text itself: the real function runs unrecorded.
+            fakes::fold(c, ssx3_ee::s14::f_003ed378__generated);
         }
     );
     gated!(
@@ -1511,9 +1489,12 @@ mod tests {
         OVERRIDE_00416404,
         f_00416404__generated,
         |c| {
-            let v = cfgv(c, CFG_STRCHR);
-            c.g[V0][0] = sx(v);
-            c.pc = c.g[RA][0] as u32;
+            // `BuddyApi_StripUserName` (0x3f0150..0x3f0198) calls it inside its own fold.
+            let ra = c.g[RA][0] as u32;
+            if (0x003f_0150..0x003f_0198).contains(&ra) {
+                return ssx3_ee::s15::f_00416404__generated(c);
+            }
+            fakes::fold(c, ssx3_ee::s15::f_00416404__generated);
         }
     );
     gated!(
@@ -1542,9 +1523,7 @@ mod tests {
         OVERRIDE_00416810,
         f_00416810__generated,
         |c| {
-            let v = cfgv(c, CFG_STRLEN);
-            c.g[V0][0] = sx(v);
-            c.pc = c.g[RA][0] as u32;
+            fakes::fold(c, ssx3_ee::s15::f_00416810__generated);
         }
     );
     gated!(
@@ -1569,9 +1548,7 @@ mod tests {
         OVERRIDE_00415FC8,
         f_00415fc8__generated,
         |c| {
-            let v = cfgv(c, CFG_MEMCMP);
-            c.g[V0][0] = sx(v);
-            c.pc = c.g[RA][0] as u32;
+            fakes::fold(c, ssx3_ee::s15::f_00415fc8__generated);
         }
     );
     gated!(
@@ -1878,7 +1855,7 @@ mod tests {
         );
     }
 
-    // --- BuddyApi_Process boundary (held under Rule 4). ----------------------------------------
+    // --- BuddyApi_Process boundary. ----------------------------------------
 
     fn reset_buddy(c: &mut Cpu) {
         for i in 0..(0x520u32 / 4) {
@@ -1914,6 +1891,7 @@ mod tests {
     fn setup_process(c: &mut Cpu, seed: u32) {
         let _ = fakes::machine(c, seed, MAGIC as u64 ^ 0x3f17d8, 0);
         c.pc = 0x003f_17d8;
+        c.hooks.miss = journal_miss;
         c.g[A0][0] = BUDDY as u64;
         c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
         // zero the old frame's stack window (stack words the old body never writes)
@@ -1924,7 +1902,7 @@ mod tests {
         for i in 0..0x100u32 {
             put32(c, CFG + 4 * i, 0);
         }
-        for i in 0..0x100u32 {
+        for i in 0..0x200u32 {
             put32(c, JOURNAL + 4 * i, 0);
         }
         put64(c, RESULT, 0);
@@ -1941,8 +1919,6 @@ mod tests {
         cfg(c, CFG_SIZE, 1);
         cfg(c, CFG_NAME_KIND, 0);
         cfg(c, CFG_FUSR_KIND, 0);
-        cfg(c, CFG_STRLEN, 3);
-        cfg(c, CFG_STRCHR, 0);
         cfg(c, CFG_ALLOC, ENTRY2);
         cfg(c, CFG_LIST_ADD, 0x10);
         cfg(c, CFG_LIST_DATA, ENTRY);
@@ -1980,7 +1956,7 @@ mod tests {
         let mut find_mask = 0x1fu32;
         let mut id = 1u32;
         let mut size = 1u32;
-        let name_kind = 0u32;
+        let mut name_kind = 0u32;
         let mut fusr_kind = 0u32;
         let mut hash_find = 0x20u32;
         let hash_del = 0x30u32;
@@ -2180,8 +2156,8 @@ mod tests {
                 hash_find = 0x20;
                 list_data = ENTRY;
                 if variant == 1 {
+                    // A dotted name is accepted.
                     accept_dotted = 1;
-                    strchr = 0;
                 }
             }
             31 => {
@@ -2330,6 +2306,45 @@ mod tests {
             }
         }
 
+        // Names are real field text: a dotted name, a 40-character name (cut to 31) and names
+        // with `@host` / `/resource` suffixes replace the scripted `strchr`/`strlen` answers
+        // (`strlen >= 0x20` cannot happen with a 32-byte name buffer: that branch is unreached).
+        if strchr != 0 {
+            name_kind = 1;
+        }
+        if strlen >= 0x20 {
+            name_kind = 8;
+            fusr_kind = 8;
+        }
+        let strip_kind = [0u32, 5, 6, 7][((seed / 96) % 4) as usize];
+        if name_kind == 0 {
+            name_kind = strip_kind;
+        }
+        if fusr_kind == 0 {
+            fusr_kind = strip_kind;
+        }
+        write_text(c, field_ptr(SLOT_USER), name_kind);
+        write_text(c, field_ptr(SLOT_FUSR), fusr_kind);
+        let group_kind = cfgv(c, CFG_GROUP_KIND);
+        write_text(c, field_ptr(SLOT_GROUP), group_kind);
+
+        // The received packet: one record in the session's receive buffer (with a receive
+        // pending, so a peek of the drained buffer answers -1 and starts nothing).
+        put32(c, SESSION + SOCK_PENDING, 1);
+        put32(c, SESSION + SOCK_READ, 0);
+        put32(c, SESSION + SOCK_SIZE, 0x100);
+        put32(c, SESSION + SOCK_BUF, PKT_BUF);
+        let fill = if peek_has != 0 { 12 + peek_len } else { 0 };
+        put32(c, SESSION + SOCK_FILL, fill);
+        if peek_has != 0 {
+            put_be32(c, PKT_BUF, pkt_kind);
+            put_be32(c, PKT_BUF + 4, pkt_code);
+            put_be32(c, PKT_BUF + 8, 12 + peek_len);
+            for i in 0..peek_len {
+                c.bus.write8(PKT_BUF + 12 + i, b'a' + i as u8);
+            }
+        }
+
         // Write config and object state.
         cfg(c, CFG_POLL, poll as u32);
         cfg(c, CFG_STATE, state);
@@ -2356,8 +2371,6 @@ mod tests {
             cfg(c, CFG_LIST_AT + 4 * i as u32, v);
         }
         cfg(c, CFG_ALLOC, alloc);
-        cfg(c, CFG_STRLEN, strlen);
-        cfg(c, CFG_STRCHR, strchr);
         cfg(c, CFG_ACCEPT_DOTTED, accept_dotted);
         cfg(c, CFG_ROSTER_LEFT, roster_left);
 
@@ -2413,20 +2426,24 @@ mod tests {
 
     #[test]
     fn buddy_api_process_boundary() {
-        // Held under Rule 4 (legacy name buffer / peek out-record in the private frame); the
-        // boundary runs the old body and the typed body over 48 scenarios x 2 variants. Branches:
-        // state_fn/lookup/poll (0, >0, <0) connect/close, login deadline (zero/future/past),
-        // state 5 presence due (zero/future/now), op deadlines (idle/zero/future/past),
-        // cancel loop in states 6 and 3, peek loop no packet, all packet handlers (link up/down/
-        // other, PING, AUTH code 0/1, RECV cb/no cb, SEND cb/no cb, ADMN, RGET id 2 size 0/3 and
-        // other id, ROST existing/new/dotted skip/list 0/long name/unset group, PGET aligned/
-        // unaligned same/changed/list 0/no node/no entry, RADD refused cb/no cb, accepted rename/
-        // empty/long name/no cb/no entry/list 0, RDEL match/mismatch/no fn), endr, roster sort
-        // >0 / <=0, and the post-loop rost report.
+        // The old body against the native one over 48 scenarios x 2 variants x 4 name suffixes
+        // (bare, `@host`, `/res`, both). Branches: state_fn/lookup/poll (0, >0, <0) connect/close,
+        // login deadline (zero/future/past), state 5 presence due (zero/future/now), op deadlines
+        // (idle/zero/future/past), cancel loop in states 6 and 3, peek loop no packet, all packet
+        // handlers (link up/down/other, PING, AUTH code 0/1, RECV cb/no cb, SEND cb/no cb, ADMN,
+        // RGET id 2 size 0/3 and other id, ROST existing/new/dotted skip/list 0/unset group, PGET
+        // aligned/unaligned same/changed/list 0/no node/no entry, RADD refused cb/no cb, accepted
+        // rename/empty/no cb/no entry/list 0, RDEL match/mismatch/no fn), endr, roster sort >0 /
+        // <=0, and the post-loop rost report. The real `ProtoAriesPeek`, `TagFieldGetString`,
+        // `BuddyApi_StripUserName`, `strchr`, `strlen` and `memcmp` run unrecorded on the old
+        // side (`fakes::fold`); the typed side reads the same session buffer, field text and
+        // entry bytes natively. The callbacks' event records are journaled. Not reached: the
+        // `strlen >= 0x20` name branches (a 32-byte buffer holds at most 31 characters) and the
+        // peek's own "start a receive" path (a receive is always pending).
         fakes::boundary(
             old_buddy_api_process,
             new_buddy_api_process,
-            96,
+            384,
             &setup_process,
         );
     }
