@@ -319,17 +319,21 @@ pub fn script_engine_get_rider_pose(
     // `lq`/`sq` ignore the low four address bits.
     let from = got & !0xf;
     let to = pos & !0xf;
-    let mut quad = [0u32; 4];
-    for (i, w) in quad.iter_mut().enumerate() {
-        *w = rd32(c, from.wrapping_add(4 * i as u32));
-    }
+    // The position may sit in a typed rider part: read it through a window.
+    let quad: [u32; 4] = c.peek_at(&[from], |c| {
+        std::array::from_fn(|i| rd32(c, from.wrapping_add(4 * i as u32)))
+    });
     for (i, w) in quad.iter().enumerate() {
         wr32(c, to.wrapping_add(4 * i as u32), *w);
     }
     let row = obj.wrapping_add(POSE_ROW) & !0xf;
-    let dx = rdf(c, row);
-    let dy = rdf(c, row.wrapping_add(4));
-    let dz = rdf(c, row.wrapping_add(8));
+    let (dx, dy, dz) = c.peek_at(&[row], |c| {
+        (
+            rdf(c, row),
+            rdf(c, row.wrapping_add(4)),
+            rdf(c, row.wrapping_add(8)),
+        )
+    });
     let zero = FpuF32::ZERO;
 
     // Yaw.

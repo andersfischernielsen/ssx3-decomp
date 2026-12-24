@@ -7,6 +7,7 @@
 
 use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 #[cfg(test)]
@@ -123,8 +124,10 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         };
         if !net {
             c.sw(input + 4, map as u64);
-            c.sw(obj + 0xdf0, input as u64);
-            c.sw(obj + 0xdf4, device as u64);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = input;
+                p.pad = device;
+            });
             let r = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
             with_rider(c, r, |r| r.view_index = id as i32);
         } else if !remote_pad {
@@ -132,15 +135,19 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7140, [sync, input])?; // InputSync_AddLocalPad
-            c.sw(obj + 0xdf0, v as u64);
-            c.sw(obj + 0xdf4, device as u64);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = v as u32;
+                p.pad = device;
+            });
         } else {
             with_rider(c, rider, |r| r.is_local = 0);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7280, [sync, map])?; // InputSync_AddRemotePad
-            c.sw(obj + 0xdf0, v as u64);
-            c.sw(obj + 0xdf4, 0);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = v as u32;
+                p.pad = 0;
+            });
         }
         let rider = c.lw(obj + 0x18) as u32;
         gcall(c, 0x0011_bb40, [rider])?; // Rider_CreateFocusBox

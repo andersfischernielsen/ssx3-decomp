@@ -44,6 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{GATE_CONTROL, read_gate_control};
 use ssx3_game_base::race::{Rider, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -791,8 +792,9 @@ const RA_SEQ_LIST_COUNT: u32 = 6;
 const STREAM_WRITE_SLOT: u32 = 1;
 const STREAM_READ_SLOT: u32 = 2;
 
-/// Type 08: the speed scale in the rider's handler (`Rider::rider_handler`, left raw).
-const DATA_SCALE: u32 = 0x2a0;
+/// Type 08: the speed scale in the rider's handler (`GateControl::gate_anticipate`).
+#[cfg(all(test, feature = "ee-reference"))]
+const DATA_SCALE: u32 = GATE_CONTROL + 0x10;
 
 /// More `.lit4` 1/60 entries (ticks to seconds), subtracted from `gp`.
 const TICK_SCRUB: u32 = 0x7f70;
@@ -1161,7 +1163,9 @@ pub fn update_seq_type08(
     let rider = rd32(c, this + RA_RIDER);
     let speed = rdf(c, seq + SEQ_LENGTH0);
     let data = read_rider(c, rider, |r| r.rider_handler);
-    let scale = rdf(c, data + DATA_SCALE);
+    let scale = FpuF32::from_f32(read_gate_control(c, data + GATE_CONTROL, |g| {
+        g.gate_anticipate
+    }));
     set_f12(c, speed * scale);
     gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3])?;
     let k = tick(c, TICK_TYPE08);

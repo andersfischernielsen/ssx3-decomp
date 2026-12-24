@@ -28,6 +28,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    read_anger_fx, read_board_spark_fx, read_dynamic_spray_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -106,7 +109,7 @@ pub fn world_painter_query_reset_all(c: &mut Cpu) -> R<()> {
 /// `void cAngerFX_Reset(cAngerFX* this)` (0x2d4be0): zero the 0x58-byte state at `this->state`
 /// (`+4`).
 pub fn anger_reset(c: &mut Cpu, this: u32) -> R<()> {
-    let state = rd32(c, this.wrapping_add(4));
+    let state = read_anger_fx(c, this, |a| a.slots);
     gcall(c, MEM_SET, [state, 0, 0x58])?;
     Ok(())
 }
@@ -251,7 +254,6 @@ const EMITTER_LIVE: u32 = 0x1e0;
 const WAKE_EMITTER: u32 = 0x174;
 const WAKE_SIZE: u32 = 0x210;
 const WAKE_COUNT: u32 = 10;
-const SPRAY_WAKES: u32 = 0x28;
 
 /// `void cDynamicSprayFX_Render(cDynamicSprayFX* this)` (0x2e24d0): when the configuration is
 /// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that has an emitter and
@@ -262,7 +264,7 @@ pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     for i in 0..WAKE_COUNT {
-        let wake = rd32(c, this.wrapping_add(SPRAY_WAKES)).wrapping_add(i * WAKE_SIZE);
+        let wake = read_dynamic_spray_fx(c, this, |s| s.emitters).wrapping_add(i * WAKE_SIZE);
         if rd32(c, wake.wrapping_add(WAKE_EMITTER)) != 0
             && (rd32(c, wake.wrapping_add(EMITTER_LIVE)) as i32) > 0
         {
@@ -272,12 +274,8 @@ pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-const SPARK_EMITTER: u32 = 0x20;
-const SPARK_TRAIL_ARG: u32 = 0x28;
 const SPARK_QUADS: u32 = 0x30;
 const SPARK_SIZES: u32 = 0x60;
-const SPARK_DRAW_TRAIL: u32 = 0x70;
-const SPARK_DRAW_QUADS: u32 = 0x74;
 const SPARK_TRAIL_STATE: u32 = 0x7c;
 const SPARK_QUAD_STATE: u32 = 0x90;
 const SPARK_QUAD_COUNT: u32 = 3;
@@ -338,19 +336,21 @@ fn init_sprite_statics(c: &mut Cpu) {
 /// (slot 78 of the sprite object, with the quad, a two-float size buffer, the texture origin, the
 /// tint in `t0` and the scale vector in `t1`) when `+0x74` is set.
 pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
-    let emitter = rd32(c, this.wrapping_add(SPARK_EMITTER));
+    let emitter = read_board_spark_fx(c, this, |s| s.emitter);
     if (rd32(c, emitter.wrapping_add(EMITTER_LIVE)) as i32) > 0 {
         gcall(c, EMITTER_RENDER, [emitter, 7])?;
     }
-    if rd32(c, this.wrapping_add(SPARK_DRAW_TRAIL)) != 0 {
-        push_state(c, this.wrapping_add(SPARK_TRAIL_STATE));
+    if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
+        let state = this.wrapping_add(SPARK_TRAIL_STATE);
+        c.peek_span(state, 0x14, |c| push_state(c, state));
         let gfx = gp_rd(c, GFX_STATE_OBJECT);
-        let strip = rd32(c, this.wrapping_add(SPARK_TRAIL_ARG));
+        let strip = read_board_spark_fx(c, this, |s| s.spark_emitter);
         gvcall(c, gfx, GFX_SUB, GFX_DRAW_EMITTER, &[strip])?;
         pop_state(c);
     }
-    if rd32(c, this.wrapping_add(SPARK_DRAW_QUADS)) != 0 {
-        push_state(c, this.wrapping_add(SPARK_QUAD_STATE));
+    if read_board_spark_fx(c, this, |s| s.render_spark_flash) != 0 {
+        let state = this.wrapping_add(SPARK_QUAD_STATE);
+        c.peek_span(state, 0x14, |c| push_state(c, state));
         init_sprite_statics(c);
         framed(c, 0x80, |c, buf| {
             for i in 0..SPARK_QUAD_COUNT {
@@ -362,7 +362,9 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
                 c.g[T0][0] = sx(GP_BASE.wrapping_add(TINT as u32));
                 c.g[T1][0] = sx(SCALE);
                 let origin = GP_BASE.wrapping_add(UV_ORIGIN as u32);
-                gvcall(c, gfx, GFX_SUB, GFX_DRAW_SPRITE, &[quad, buf, origin])?;
+                c.peek_at(&[quad], |c| {
+                    gvcall(c, gfx, GFX_SUB, GFX_DRAW_SPRITE, &[quad, buf, origin])
+                })?;
             }
             Ok(())
         })?;

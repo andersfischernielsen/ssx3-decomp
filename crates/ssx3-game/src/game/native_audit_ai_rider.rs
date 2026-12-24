@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,13 +105,16 @@ pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
 /// the controller's method ran.
 pub fn rider_process_control_input(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gvcall(
-        c,
-        owner,
-        OWNER_CONTROLLER,
-        CONTROLLER_SLOT_RECORD,
-        &[record],
-    )?;
+    // The controller's method is register-level: it may read or write the handler's state words.
+    c.lend_at(&[owner.wrapping_add(RIDER_HANDLER_STATE)], |c| {
+        gvcall(
+            c,
+            owner,
+            OWNER_CONTROLLER,
+            CONTROLLER_SLOT_RECORD,
+            &[record],
+        )
+    })?;
     let owner = owner_of(c, rider);
     gcall(c, BASE_HANDLE_SUB_STATE_INPUT, [owner, record])?;
     Ok(())

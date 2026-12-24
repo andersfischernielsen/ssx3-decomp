@@ -37,7 +37,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdf, rdq, vlength, wr32};
+use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
+use ssx3_game_base::race::rider_handler::{
+    RESET_CONTROL, RIDER_HANDLER_STATE, read_rider_handler_state, with_reset_control,
+    with_rider_handler_state,
+};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -69,8 +74,10 @@ const SUB_STATE_RESET: u32 = 9;
 const MAIN_STATE_RESET: u32 = 3;
 
 // The owner (`RiderBase`).
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER_SUB_STATE: u32 = 0xde4;
 /// The reset kind `Rider_CheckResetPath` records (0: the player pressed reset).
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER_AUTO_RESET: u32 = 0x350;
 
 // The AI manager (`AI`): the race state and its object, the previous ones.
@@ -105,13 +112,20 @@ const HUD_REMOVED: u32 = 0x34;
 const CAR_RIDER: u32 = 0x18;
 /// The control block: the desired speed, then the spin and flip analog values at `+0x48` /
 /// `+0x4c`.
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_DESIRED_SPEED: u32 = 0xdf0;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_SPIN: u32 = 0xdf0 + 0x48;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_FLIP: u32 = 0xdf0 + 0x4c;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_SPEED: u32 = 0xdf8;
 /// The scripted pipe jump: the flag, its start and end points.
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_TO_PIPE: u32 = 0xe1c;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_JUMP_START: u32 = 0xe50;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAR_JUMP_END: u32 = 0xe60;
 
 /// `.lit4` constants (`gp - off`): the fast speed and the crouch while cruising; the margin
@@ -168,6 +182,9 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     c.bus.write128(a, lane(0) | lane(1) | lane(2) | lane(3));
 }
 
+/// The size of the computer's own fields, lent to register-level callees.
+const COMPUTER_FIELDS_LEN: u32 = 0x160;
+
 fn sub4(a: V4, b: V4) -> V4 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
 }
@@ -175,11 +192,11 @@ fn sub4(a: V4, b: V4) -> V4 {
 /// `void RiderBase_SetSubState(RiderBase* owner, int state)` (0x111538): leaves the old sub
 /// state, stores the new one, enters it (handed the old one).
 pub fn rider_base_set_sub_state(c: &mut Cpu, owner: u32, state: u32) -> R<()> {
-    gcall(c, BASE_EXIT_SUB_STATE, [owner, state])?;
-    let at = owner.wrapping_add(OWNER_SUB_STATE);
-    let old = rd32(c, at);
-    wr32(c, at, state);
-    gcall(c, BASE_ENTER_SUB_STATE, [owner, old])?;
+    let at = owner.wrapping_add(RIDER_HANDLER_STATE);
+    c.lend_at(&[at], |c| gcall(c, BASE_EXIT_SUB_STATE, [owner, state]))?;
+    let old = read_rider_handler_state(c, at, |x| x.control_state) as u32;
+    with_rider_handler_state(c, at, |x| x.control_state = state as i32);
+    c.lend_at(&[at], |c| gcall(c, BASE_ENTER_SUB_STATE, [owner, old]))?;
     Ok(())
 }
 
@@ -249,11 +266,9 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
         gcall(c, SHOW_WRONG_WAY, [metrix])?;
     }
     let owner = read_rider(c, rider, |r| r.rider_handler);
-    wr32(
-        c,
-        owner.wrapping_add(OWNER_AUTO_RESET),
-        (reason != 0) as u32,
-    );
+    with_reset_control(c, owner.wrapping_add(RESET_CONTROL), |x| {
+        x.is_auto_reset = (reason != 0) as i32;
+    });
     gcall(c, RIDER_SET_SUB_STATE, [rider, SUB_STATE_RESET])?;
     gcall(c, RIDER_SET_MAIN_STATE, [rider, MAIN_STATE_RESET])?;
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
@@ -307,7 +322,12 @@ pub fn computer_actor_rider_set_cruise_crouch(c: &mut Cpu, this: u32, cmd: u32) 
     let rider = rd32(c, this.wrapping_add(CAR_RIDER));
     let speed = vlength(lanes(read_rider(c, rider, |r| r.velocity)));
     let mut crouch = lit(c, LIT_CRUISE_CROUCH);
-    let own_speed = rdf(c, this.wrapping_add(CAR_SPEED));
+    // `+0xdf8`: the computer's `mRiderDifficulty` word, which the old body named its speed.
+    let own_speed = FpuF32::from_f32(read_computer_fields(
+        c,
+        this.wrapping_add(OWN_FIELDS),
+        |x| x.rider_difficulty,
+    ));
     if speed.lt(fast) {
         crouch = FpuF32::ONE;
     }
@@ -353,15 +373,19 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     }
     let buttons = pad.wrapping_add(PAD_BUTTONS);
     let rider = rd32(c, this.wrapping_add(CAR_RIDER));
-    let limit = rdf(c, this.wrapping_add(CAR_DESIRED_SPEED)) - lit(c, LIT_SPEED_MARGIN);
+    let own = this.wrapping_add(OWN_FIELDS);
+    let desired = read_computer_fields(c, own, |x| x.desired_speed);
+    let limit = FpuF32::from_f32(desired) - lit(c, LIT_SPEED_MARGIN);
     if vlength(lanes(read_rider(c, rider, |r| r.velocity))).lt(limit) {
         let w = rd32(c, buttons);
         wr32(c, buttons, w | BUTTON_BOOST);
     }
 
-    if rd32(c, this.wrapping_add(CAR_TO_PIPE)) != 0 {
-        let start = rdq(c, this.wrapping_add(CAR_JUMP_START));
-        let span = sub4(rdq(c, this.wrapping_add(CAR_JUMP_END)), start);
+    let (to_pipe, start, end) = read_computer_fields(c, own, |x| {
+        (x.to_pipe, lanes(x.start_jump_pos), lanes(x.end_jump_pos))
+    });
+    if to_pipe != 0 {
+        let span = sub4(end, start);
         let rider = rd32(c, this.wrapping_add(CAR_RIDER));
         let from = sub4(lanes(read_rider(c, rider, |r| r.position)), start);
         if vlength(from).lt(vlength(span) - FpuF32::from_f32(50.0)) {
@@ -388,16 +412,19 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         gcall(c, PATH_GET_POINT, [out, path, 0])?;
         let point = rdq(c, out);
         wrq(c, target, sub4(point, half));
-        gcall(c, COMPUTE_STEER, [this, target])?;
+        c.lend_span(own, COMPUTER_FIELDS_LEN, |c| {
+            gcall(c, COMPUTE_STEER, [this, target])
+        })?;
         let turn = analog(FpuF32(c.f[0]));
         let w = rd32(c, pad.wrapping_add(PAD_TURN));
         wr32(c, pad.wrapping_add(PAD_TURN), (w & !FIELD_MASK) | turn);
     }
 
-    let spin = analog(rdf(c, this.wrapping_add(CAR_SPIN)));
+    let (spin_axis, flip_axis) = read_computer_fields(c, own, |x| (x.spin_axis, x.flip_axis));
+    let spin = analog(FpuF32::from_f32(spin_axis));
     let w = (rd32(c, buttons) & !(FIELD_MASK << SPIN_SHIFT)) | (spin << SPIN_SHIFT);
     wr32(c, buttons, w);
-    let flip = analog(rdf(c, this.wrapping_add(CAR_FLIP)));
+    let flip = analog(FpuF32::from_f32(flip_axis));
     let w = (w & !(FIELD_MASK << FLIP_SHIFT)) | (flip << FLIP_SHIFT);
     wr32(c, buttons, w);
     Ok(())
