@@ -29,6 +29,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::rider_handler::read_punch_fx;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -92,7 +94,6 @@ const RAIL_BACK_EDGE: u32 = 0x0010_8bb4;
 
 /// `ComputerActorRider` fields (the actor; its view is a `Rider`).
 const ACTOR_VIEW: u32 = 0x18;
-const ACTOR_TARGET: u32 = 0xe70;
 const ENTRY_COUNT: u32 = 6;
 const TARGET_LOOP_HEAD: u32 = 0x0010_be08;
 const FINISH_KEEP_DIST: u32 = 0x4416_0000; // 600.0
@@ -104,13 +105,10 @@ const HALF: u32 = 0x3f00_0000; // 0.5
 const HUD_SCREEN_WIDTH: u32 = 0x4420_0000; // 640.0
 
 /// `AttackFX` fields and renderer offsets.
-const ATTACK_FX_ACTIVE: u32 = 0xa0;
 const ATTACK_FX_POS: u32 = 0x10;
 const ATTACK_FX_COLOUR: u32 = 0x50;
-const ATTACK_FX_SIZE: u32 = 0x90;
 const ATTACK_FX_POS_STRIDE: u32 = 0x10;
 const ATTACK_FX_COLOUR_STRIDE: u32 = 0x10;
-const ATTACK_FX_SIZE_STRIDE: u32 = 0x4;
 const ATTACK_FX_SPRITES: u32 = 4;
 const GFX_STATE_TOP: u32 = 0xe84;
 const GFX_FRAME_BUFFER: u32 = 0xfb0;
@@ -457,12 +455,21 @@ impl RivalOut {
     }
 }
 
+/// The computer's current target (`mTargetID`, its own field; -1 when none).
+fn target_of(c: &mut Cpu, actor: u32) -> i32 {
+    read_computer_fields(c, actor.wrapping_add(OWN_FIELDS), |f| f.target_id)
+}
+
+fn set_target(c: &mut Cpu, actor: u32, v: i32) {
+    with_computer_fields(c, actor.wrapping_add(OWN_FIELDS), |f| f.target_id = v);
+}
+
 fn rider_finish_dist(c: &mut Cpu, rider: u32) -> FpuF32 {
     FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy))
 }
 
 fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
-    let current = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
+    let current = target_of(c, actor);
     if current >= 0 {
         let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
         let max_dist = gp_f(c, GP_TARGET_RANGE);
@@ -473,21 +480,21 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
             drop = FpuF32(FINISH_KEEP_DIST).lt(finish);
         }
         if !drop {
-            let target = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
+            let target = target_of(c, actor);
             return Ok((target >= 0) as u32);
         }
-        wr32(c, actor.wrapping_add(ACTOR_TARGET), u32::MAX);
+        set_target(c, actor, -1);
     }
 
     let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
     let finish = rider_finish_dist(c, view);
     if !finish.lt(FpuF32(FINISH_START_DIST)) {
-        let target = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
+        let target = target_of(c, actor);
         return Ok((target >= 0) as u32);
     }
     let frame = gcall(c, AI_GET_FRAME_COUNTER, [])? as i32;
     if frame % 12 != 0 {
-        let target = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
+        let target = target_of(c, actor);
         return Ok((target >= 0) as u32);
     }
 
@@ -552,7 +559,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 };
                 let score = dist * factor;
                 if score.le(best) {
-                    wr32(c, actor.wrapping_add(ACTOR_TARGET), index);
+                    set_target(c, actor, index as i32);
                     best = score;
                     out.set(c, rival);
                 }
@@ -566,7 +573,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
             deliver_event_here(c, TARGET_LOOP_HEAD);
         }
     }
-    let target = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
+    let target = target_of(c, actor);
     Ok((target >= 0) as u32)
 }
 
@@ -591,7 +598,7 @@ pub fn wp_data_find_cell_index(c: &mut Cpu, wp: u32) -> R<u32> {
 /// 16i`, size `(s, s)` (`s = this + 0x90 + 4i`), uv `(0, 0)..(1, 1)` and colour `this + 0x50 +
 /// 16i`; finally pop the record.
 pub fn rider_base_render_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(ATTACK_FX_ACTIVE)) == 0 {
+    if read_punch_fx(c, this, |p| p.active) == 0 {
         return Ok(());
     }
     framed(c, ATTACK_FX_FRAME, |c, buf| {
@@ -654,19 +661,19 @@ pub fn rider_base_render_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
         let mut gfx = rd32(c, gp(c).wrapping_sub(GP_GFX));
         let mut pos = this.wrapping_add(ATTACK_FX_POS);
         let mut colour = this.wrapping_add(ATTACK_FX_COLOUR);
-        let mut size = this.wrapping_add(ATTACK_FX_SIZE);
+        let mut sprite: usize = 0;
         let mut remaining: i32 = (ATTACK_FX_SPRITES as i32) - 1;
         let one = FpuF32::ONE;
         loop {
             let pos_arg = pos;
-            let size_bits = c.lw(size) as u32;
+            let size_bits = read_punch_fx(c, this, |p| p.sprite_size[sprite]).to_bits();
             let colour_arg = colour;
             let vt = rd32(c, gfx.wrapping_add(GFX_DISPLAY_VTABLE));
             let delta = c.lh(vt.wrapping_add(VT_DRAW_SPRITE)) as u32;
             let this_arg = gfx.wrapping_add(delta);
             pos = pos.wrapping_add(ATTACK_FX_POS_STRIDE);
             colour = colour.wrapping_add(ATTACK_FX_COLOUR_STRIDE);
-            size = size.wrapping_add(ATTACK_FX_SIZE_STRIDE);
+            sprite += 1;
             let uv0 = buf.wrapping_add(0x10);
             let uv1 = buf.wrapping_add(0x20);
             c.f[0] = size_bits;
@@ -678,7 +685,9 @@ pub fn rider_base_render_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
             wr32(c, uv1.wrapping_add(4), one.0);
             let fn_addr = rd32(c, vt.wrapping_add(VT_DRAW_SPRITE_FN));
             remaining -= 1;
-            gcall(c, fn_addr, [this_arg, pos_arg, buf, uv0, uv1, colour_arg])?;
+            c.peek_at(&[pos_arg, colour_arg], |c| {
+                gcall(c, fn_addr, [this_arg, pos_arg, buf, uv0, uv1, colour_arg])
+            })?;
             let continue_loop = remaining >= 0;
             gfx = rd32(c, gp(c).wrapping_sub(GP_GFX));
             if !continue_loop {
@@ -875,6 +884,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const ACTOR_TARGET: u32 = 0xe70;
+    const ATTACK_FX_ACTIVE: u32 = 0xa0;
+    const ATTACK_FX_SIZE: u32 = 0x90;
     use super::*;
     const RIDER_VELOCITY: u32 = 0x1e0;
     const RIDER_PATH: u32 = 0x780;

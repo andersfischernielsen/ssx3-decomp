@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -621,16 +622,10 @@ pub fn wscript_fn_add_uv_scroll_modifier(
 const NA_RAND: u32 = 0x0031_7810;
 const NA_NO_ARGS: [u32; 0] = [];
 
-/// The AI actor: its rider, the trick slot (a byte at the pad's `+2`), the "tricking" word, the two
-/// plan words the step resets, the spin and flip directions.
+/// The AI actor's rider pointer (the virtual-base pointer, raw). The rest of the actor's fields
+/// are `ComputerFields` (`grab_id`, `is_spin_trick`, `is_gonna_mess_up`, `is_natural_air`,
+/// `to_rail`, `spin_axis`, `flip_axis`).
 const NA_AI_RIDER: u32 = 0x18;
-const NA_AI_TRICK: u32 = 0xe0c;
-const NA_AI_IN_TRICK: u32 = 0xe10;
-const NA_AI_E14: u32 = 0xe14;
-const NA_AI_E18: u32 = 0xe18;
-const NA_AI_E20: u32 = 0xe20;
-const NA_AI_SPIN_DIR: u32 = 0xe38;
-const NA_AI_FLIP_DIR: u32 = 0xe3c;
 
 fn na_rd(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -640,15 +635,12 @@ fn na_wr(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-fn na_rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(na_rd(c, a))
-}
-
-/// After `Rand_NextGame`: an odd result negates the direction at `at`.
-fn natural_air_random_sign(c: &mut Cpu, rand: u32, at: u32) {
+/// After `Rand_NextGame`: an odd result negates the direction.
+fn natural_air_random_sign(rand: u32, dir: f32) -> f32 {
     if rand & 1 != 0 {
-        let dir = na_rdf(c, at);
-        na_wr(c, at, (-dir).0);
+        (-FpuF32::from_f32(dir)).to_f32()
+    } else {
+        dir
     }
 }
 
@@ -656,9 +648,10 @@ fn natural_air_random_sign(c: &mut Cpu, rand: u32, at: u32) {
 /// AI's "natural" air (no trick planned). With the air predictor in state 1 or 3 the height above
 /// the landing decides: above 1 unit it spins (random direction), above 3 it also flips; below
 /// 0.5 with neither it steers toward the path target (`-ComputeSteer * 31` into the pad's stick
-/// bits 24..29). The trick slot (`self + 0xe0c`, -1) goes to pad byte 2. Answers the trick byte
+/// bits 24..29). The trick slot (`grab_id`, -1) goes to pad byte 2. Answers the trick byte
 /// (the old body's last `v0`).
 pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) -> R<u32> {
+    let own = ai.wrapping_add(OWN_FIELDS);
     let rider = na_rd(c, ai.wrapping_add(NA_AI_RIDER));
     let air = read_rider(c, rider, |r| r.air_predictor);
     let state = read_air_predictor(c, air, |x| x.sim_state as u32);
@@ -675,52 +668,60 @@ pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) ->
     };
 
     // Defaults: no trick, no spin or flip.
-    na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 0);
     let spin = FpuF32::ONE.lt(height);
-    na_wr(c, ai.wrapping_add(NA_AI_TRICK), u32::MAX);
-    na_wr(c, ai.wrapping_add(NA_AI_E14), 0);
-    na_wr(c, ai.wrapping_add(NA_AI_E18), 1);
-    na_wr(c, ai.wrapping_add(NA_AI_E20), 0);
+    with_computer_fields(c, own, |f| {
+        f.is_spin_trick = 0;
+        f.grab_id = -1;
+        f.is_gonna_mess_up = 0;
+        f.is_natural_air = 1;
+        f.to_rail = 0;
+    });
     if spin {
-        na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 1);
-        na_wr(c, ai.wrapping_add(NA_AI_SPIN_DIR), FpuF32::ONE.0);
+        with_computer_fields(c, own, |f| {
+            f.is_spin_trick = 1;
+            f.spin_axis = 1.0;
+        });
         let rand = gcall(c, NA_RAND, NA_NO_ARGS)?;
-        natural_air_random_sign(c, rand, ai.wrapping_add(NA_AI_SPIN_DIR));
+        with_computer_fields(c, own, |f| {
+            f.spin_axis = natural_air_random_sign(rand, f.spin_axis)
+        });
     } else {
-        na_wr(c, ai.wrapping_add(NA_AI_SPIN_DIR), 0);
+        with_computer_fields(c, own, |f| f.spin_axis = 0.0);
     }
     let flip = FpuF32::from_f32(3.0).lt(height);
     if flip {
-        na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 1);
-        na_wr(c, ai.wrapping_add(NA_AI_FLIP_DIR), FpuF32::ONE.0);
+        with_computer_fields(c, own, |f| {
+            f.is_spin_trick = 1;
+            f.flip_axis = 1.0;
+        });
         let rand = gcall(c, NA_RAND, NA_NO_ARGS)?;
-        natural_air_random_sign(c, rand, ai.wrapping_add(NA_AI_FLIP_DIR));
+        with_computer_fields(c, own, |f| {
+            f.flip_axis = natural_air_random_sign(rand, f.flip_axis)
+        });
     } else {
-        na_wr(c, ai.wrapping_add(NA_AI_FLIP_DIR), 0);
+        with_computer_fields(c, own, |f| f.flip_axis = 0.0);
     }
 
     // Low and neither spinning nor flipping: steer toward the path.
     if height.lt(FpuF32::from_f32(0.5)) {
-        let flip_dir = na_rdf(c, ai.wrapping_add(NA_AI_FLIP_DIR));
-        if flip_dir.eq_s(FpuF32::ZERO) {
-            let spin_dir = na_rdf(c, ai.wrapping_add(NA_AI_SPIN_DIR));
-            if spin_dir.eq_s(FpuF32::ZERO) {
-                let gp = c.g[GP][0] as u32;
-                let (target, _) = ssx3_game_ai::computer_think::steer_target_value(c, ai, gp);
-                let angle = ssx3_game_ai::computer::computer_actor_rider_compute_steer_value(
-                    c, ai, target,
-                )?;
-                let steer = -angle;
-                let word = na_rd(c, pad);
-                let stick = steer * FpuF32::from_f32(31.0);
-                let field = (stick.to_i32() as u32 & 0x3f) << 24;
-                na_wr(c, pad, word & 0xc0ff_ffff | field);
-                na_wr(c, ai.wrapping_add(NA_AI_TRICK), u32::MAX);
-            }
+        let (flip_dir, spin_dir) = read_computer_fields(c, own, |f| {
+            (FpuF32::from_f32(f.flip_axis), FpuF32::from_f32(f.spin_axis))
+        });
+        if flip_dir.eq_s(FpuF32::ZERO) && spin_dir.eq_s(FpuF32::ZERO) {
+            let gp = c.g[GP][0] as u32;
+            let (target, _) = ssx3_game_ai::computer_think::steer_target_value(c, ai, gp);
+            let angle =
+                ssx3_game_ai::computer::computer_actor_rider_compute_steer_value(c, ai, target)?;
+            let steer = -angle;
+            let word = na_rd(c, pad);
+            let stick = steer * FpuF32::from_f32(31.0);
+            let field = (stick.to_i32() as u32 & 0x3f) << 24;
+            na_wr(c, pad, word & 0xc0ff_ffff | field);
+            with_computer_fields(c, own, |f| f.grab_id = -1);
         }
     }
-    let trick = c.lbu(ai.wrapping_add(NA_AI_TRICK));
-    c.sb(pad.wrapping_add(2), trick);
+    let trick = read_computer_fields(c, own, |f| f.grab_id as u8);
+    c.sb(pad.wrapping_add(2), trick as u64);
     Ok(trick as u32)
 }
 

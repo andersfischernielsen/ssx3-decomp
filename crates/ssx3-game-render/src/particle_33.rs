@@ -307,6 +307,12 @@ fn add_flat_guard_pair(c: &mut Cpu, pkt: u32, scale: u32, offset: u32) {
 
 // --- DrawShadowVolume (0x00386e78). ------------------------------------------------------------
 
+/// The mesh and edge passes read the strips (the rider's typed `BoardTrailFx` part) through the
+/// pointer: open it to raw code for the call.
+fn call_over_strips(c: &mut Cpu, strips: u32, target: u32, regs: [u64; 8]) -> R<u64> {
+    c.peek_at(&[strips], |c| call_full(c, target, regs))
+}
+
 /// `void PS2GraphicsMan_v89(PS2GraphicsMan* self, BoardTrailInfoT* strips, int n)` (0x00386e78,
 /// slot `DrawShadowVolume`): reset and patch the draw state, refresh the view matrices when
 /// needed, read the screen width through vtable slot 10, clear the packet scratch, emit the
@@ -410,8 +416,9 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
 
         c.f[12] = 0;
         c.f[13] = 0;
-        let _ = call_full(
+        let _ = call_over_strips(
             c,
+            strips_full as u32,
             DRAW_SHADOW_MESH_PASS,
             [self_full, strips_full, n_lane, 0, 1, 0, 0, 0],
         )?;
@@ -432,8 +439,9 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
 
         c.f[12] = 0;
         c.f[13] = 0;
-        let _ = call_full(
+        let _ = call_over_strips(
             c,
+            strips_full as u32,
             DRAW_SHADOW_MESH_PASS,
             [self_full, strips_full, n_lane, 0, 1, 0, 0, 0],
         )?;
@@ -464,8 +472,9 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
 
         c.f[12] = 0;
         c.f[13] = 0;
-        let _ = call_full(
+        let _ = call_over_strips(
             c,
+            strips_full as u32,
             DRAW_SHADOW_MESH_PASS,
             [self_full, strips_full, n_lane, 0, 1, 0, 0, 0],
         )?;
@@ -493,28 +502,33 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
         let _ = dma_end(c, pkt, self_lo);
     }
 
-    let _ = call_full(
+    let _ = call_over_strips(
         c,
+        strips_full as u32,
         DRAW_SHADOW_EDGE_PASS,
         [self_full, strips_full, n_lane, 2, 0, 1, 0, 0],
     )?;
-    let _ = call_full(
+    let _ = call_over_strips(
         c,
+        strips_full as u32,
         DRAW_SHADOW_EDGE_PASS,
         [self_full, strips_full, n_lane, 0, 3, 1, 0, 0],
     )?;
-    let _ = call_full(
+    let _ = call_over_strips(
         c,
+        strips_full as u32,
         DRAW_SHADOW_EDGE_PASS,
         [self_full, strips_full, n_lane, 3, 4, 1, 0, 0],
     )?;
-    let _ = call_full(
+    let _ = call_over_strips(
         c,
+        strips_full as u32,
         DRAW_SHADOW_EDGE_PASS,
         [self_full, strips_full, n_lane, 4, 1, 1, 0, 0],
     )?;
-    let _ = call_full(
+    let _ = call_over_strips(
         c,
+        strips_full as u32,
         DRAW_SHADOW_EDGE_PASS,
         [self_full, strips_full, n_lane, 1, 5, 1, 0, 0],
     )?;
@@ -533,8 +547,9 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
             direct_end(c, pkt);
             let _ = dma_end(c, pkt, self_lo);
         }
-        let _ = call_full(
+        let _ = call_over_strips(
             c,
+            strips_full as u32,
             DRAW_SHADOW_EDGE_PASS,
             [self_full, strips_full, n_lane, 0, 1, 1, 0, 0],
         )?;

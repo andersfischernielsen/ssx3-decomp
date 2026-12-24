@@ -62,6 +62,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
@@ -991,11 +992,10 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
 const CAJ_CRUISE_FOLLOW_PATH: u32 = 0x0010_0680;
 const CAJ_PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
 const CAJ_CROUCH_AND_BOOST: u32 = 0x0010_c140;
-/// The AI actor: its rider (+0x18), the cruise speed word (+0xdf0, which `FindJumpMarker` fills),
-/// the think state (`short`, +0xf38) and the think handler (+0xf44, an 8-byte member pointer).
+/// The AI actor: its rider (+0x18, raw: the virtual-base pointer), the cruise speed word
+/// (`desired_speed`, which `FindJumpMarker` fills), the think state (`cruise_logic_id`) and the
+/// think handler (+0xf44, an 8-byte member pointer, raw: no declared field).
 const CAJ_AI_RIDER: u32 = 0x18;
-const CAJ_SPEED: u32 = 0xdf0;
-const CAJ_THINK_STATE: u32 = 0xf38;
 const CAJ_THINK_FN: u32 = 0xf44;
 /// The think-handler table; entry 1 (cruise) at +8.
 const CAJ_THINK_TABLE: u32 = 0x0043_cf20;
@@ -1051,7 +1051,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     let Some(marker) = ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value(
         c,
         me,
-        me.wrapping_add(CAJ_SPEED),
+        me.wrapping_add(OWN_FIELDS),
     )?
     else {
         // Back to cruising.
@@ -1060,7 +1060,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
             me.wrapping_add(CAJ_THINK_FN),
             CAJ_THINK_TABLE.wrapping_add(8),
         );
-        c.sh(me.wrapping_add(CAJ_THINK_STATE), 1);
+        with_computer_fields(c, me.wrapping_add(OWN_FIELDS), |f| f.cruise_logic_id = 1);
         gcall(c, CAJ_CRUISE_FOLLOW_PATH, [me, pad])?;
         return Ok(());
     };
@@ -1090,7 +1090,9 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
         caj_wr(c, pad, word | 0xc000);
         return Ok(());
     }
-    let speed = caj_rdf(c, me.wrapping_add(CAJ_SPEED));
+    let speed = FpuF32::from_f32(read_computer_fields(c, me.wrapping_add(OWN_FIELDS), |f| {
+        f.desired_speed
+    }));
     let band = caj_rdf(c, gp.wrapping_sub(CAJ_SPEED_BAND_GP));
     if len.lt(speed - band) {
         gcall(c, CAJ_CROUCH_AND_BOOST, [me, pad])?;

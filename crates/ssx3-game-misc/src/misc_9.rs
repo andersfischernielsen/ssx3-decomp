@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -82,7 +83,6 @@ const GP_BAIL_BLEND: u32 = 0x7f0c; // 0.2
 
 /// The rider's interface subobject (vtable pointer first), reached through calls.
 const RIDER_IFACE: u32 = 0x6c0;
-const HANDLER_MODE: u32 = 0x30;
 
 /// `WallHit` fields.
 const HIT_NORMAL: u32 = 0x10;
@@ -405,7 +405,9 @@ pub fn rider_bounce_off_wall(
                 false
             } else {
                 let handler = read_rider(c, rider, |r| r.rider_handler);
-                rd32(c, handler.wrapping_add(HANDLER_MODE)) == 1
+                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                    m.wipeout_motion_state
+                }) == 1
             }
         };
         if slow_hit_state {
@@ -837,7 +839,7 @@ mod tests {
             put32(c, FIX_RIDER + RIDER_SURFACE_TYPE, r.next_u32() | 1);
             put32(c, FIX_RIDER + RIDER_IFACE, FIX_IFACE_VT);
             put32(c, FIX_RIDER + RIDER_HANDLER, FIX_HANDLER);
-            put32(c, FIX_HANDLER + HANDLER_MODE, handler_mode);
+            put32(c, FIX_HANDLER + WIPEOUT_MOTION, handler_mode);
             put32(c, FIX_RIDER + RIDER_ANIM, FIX_ANIM + 0x20 * (var % 4));
             put32(c, FIX_RIDER + RIDER_AIR_PREDICTOR, FIX_PRED);
             put32(c, FIX_RIDER + RIDER_METRIX, FIX_METRIX);

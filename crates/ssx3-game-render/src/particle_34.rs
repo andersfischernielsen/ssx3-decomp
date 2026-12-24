@@ -197,6 +197,13 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- PS2GraphicsMan_EmitShadowStrips (0x00387ec0). --------------------------------------------
 
+/// One word of the ring-pointer table the strip emitters walk. The table is the rider's typed
+/// part (`BoardWakeFx.wake_verts`, `BoardTrailFx.buf_verts`) passed by pointer, so the read opens
+/// it to raw code first.
+fn peek_slot(c: &mut Cpu, at: u32) -> u32 {
+    c.peek_at(&[at], |c| rd32(c, at))
+}
+
 /// `void cPS2GraphicsMan_sendTrailRibbon(self, tbl, start, n, ia, ib, flag, fa, fb)`
 /// (0x00387ec0): emit the trail ribbon between vertex rings `ia` and `ib` in batches of up to 36
 /// vertices, writing GIF/VIF packet headers, ring unpack descriptors and the last two inline
@@ -316,7 +323,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             v1_h <<= 32;
             vu_addr = sx((head_q as u32).wrapping_add(2));
             c.sd(cursor.wrapping_add(0x18), v1_h);
-            let ring = rd32(c, slot_ia);
+            let ring = peek_slot(c, slot_ia);
             c.sd(cursor.wrapping_add(0x28), 0);
             let addr = sx(ring.wrapping_add(prod as u32));
             c.sd(cursor.wrapping_add(0x20), (addr << 32) | a1_h);
@@ -338,7 +345,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(wrap_q as u32));
             v0_w <<= 32;
             c.sd(cursor.wrapping_add(0x18), v0_w);
-            let ring = c.lwu(slot_ia) as u32;
+            let ring = peek_slot(c, slot_ia);
             c.sd(cursor.wrapping_add(0x28), 0);
             c.sd(cursor.wrapping_add(0x20), ((ring as u64) << 32) | a0_w);
             cursor = cursor.wrapping_add(0x30);
@@ -355,12 +362,12 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(6));
             cursor = cursor.wrapping_add(0x20);
             let prod = mult_low_sx(last_a as u32, VERTEX_STRIDE);
-            let ring = rd32(c, slot_ia);
+            let ring = peek_slot(c, slot_ia);
             let src = sx(ring.wrapping_add(prod as u32)) as u32;
             copy_vertex(c, cursor, src);
             cursor = cursor.wrapping_add(0x30);
             let prod_b = mult_low_sx(last_b as u32, VERTEX_STRIDE);
-            let ring_b = rd32(c, slot_ia);
+            let ring_b = peek_slot(c, slot_ia);
             let src_b = sx(ring_b.wrapping_add(prod_b as u32)) as u32;
             copy_vertex(c, cursor, src_b);
             cursor = cursor.wrapping_add(0x30);
@@ -382,7 +389,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(head_q as u32));
             v1_h <<= 32;
             c.sd(cursor.wrapping_add(0x18), v1_h);
-            let ring = rd32(c, slot_ib);
+            let ring = peek_slot(c, slot_ib);
             c.sd(cursor.wrapping_add(0x28), 0);
             let addr = sx(ring.wrapping_add(prod as u32));
             c.sd(cursor.wrapping_add(0x20), (addr << 32) | a1_h);
@@ -404,7 +411,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(wrap_q as u32));
             v0_w <<= 32;
             c.sd(cursor.wrapping_add(0x18), v0_w);
-            let ring = c.lwu(slot_ib) as u32;
+            let ring = peek_slot(c, slot_ib);
             c.sd(cursor.wrapping_add(0x28), 0);
             c.sd(cursor.wrapping_add(0x20), ((ring as u64) << 32) | a0_w);
             cursor = cursor.wrapping_add(0x30);
@@ -420,12 +427,12 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             c.sd(cursor.wrapping_add(0x18), v0_p3);
             cursor = cursor.wrapping_add(0x20);
             let prod = mult_low_sx(last_a as u32, VERTEX_STRIDE);
-            let ring = rd32(c, slot_ib);
+            let ring = peek_slot(c, slot_ib);
             let src = sx(ring.wrapping_add(prod as u32)) as u32;
             copy_vertex(c, cursor, src);
             cursor = cursor.wrapping_add(0x30);
             let prod_b = mult_low_sx(last_b as u32, VERTEX_STRIDE);
-            let ring_b = rd32(c, slot_ib);
+            let ring_b = peek_slot(c, slot_ib);
             let src_b = sx(ring_b.wrapping_add(prod_b as u32)) as u32;
             copy_vertex(c, cursor, src_b);
             cursor = cursor.wrapping_add(0x30);
@@ -670,7 +677,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             vu_addr = 5;
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             cursor = cursor.wrapping_add(0x20);
-            let ring = rd32(c, slot_ia);
+            let ring = peek_slot(c, slot_ia);
             let src = sx((prod as u32).wrapping_add(ring)) as u32;
             copy_vertex(c, cursor, src);
             cursor = cursor.wrapping_add(0x30);
@@ -692,7 +699,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(v0_3 as u32));
             v1_m <<= 32;
             c.sd(cursor.wrapping_add(0x18), v1_m);
-            let ring = rd32(c, slot_ia);
+            let ring = peek_slot(c, slot_ia);
             c.sd(cursor.wrapping_add(0x28), 0);
             let addr = sx(ring.wrapping_add(prod as u32));
             c.sd(cursor.wrapping_add(0x20), (addr << 32) | a1_m);
@@ -714,7 +721,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(v1_3 as u32));
             v0_r <<= 32;
             c.sd(cursor.wrapping_add(0x18), v0_r);
-            let ring = c.lwu(slot_ia) as u32;
+            let ring = peek_slot(c, slot_ia);
             c.sd(cursor.wrapping_add(0x28), 0);
             c.sd(cursor.wrapping_add(0x20), ((ring as u64) << 32) | a0_r);
             cursor = cursor.wrapping_add(0x30);
@@ -734,7 +741,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(3));
             c.sd(cursor.wrapping_add(0x18), v0_b);
             cursor = cursor.wrapping_add(0x20);
-            let ring = rd32(c, slot_ib);
+            let ring = peek_slot(c, slot_ib);
             let src = sx(ring.wrapping_add(prod as u32)) as u32;
             copy_vertex(c, cursor, src);
             cursor = cursor.wrapping_add(0x30);
@@ -756,7 +763,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             vu_addr = sx((vu_addr as u32).wrapping_add(v0_3 as u32));
             v1_m <<= 32;
             c.sd(cursor.wrapping_add(0x18), v1_m);
-            let ring = rd32(c, slot_ib);
+            let ring = peek_slot(c, slot_ib);
             c.sd(cursor.wrapping_add(0x28), 0);
             let addr = sx(ring.wrapping_add(prod as u32));
             c.sd(cursor.wrapping_add(0x20), (addr << 32) | a1_m);
@@ -777,7 +784,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             v1_c |= UNPACK_CMD;
             v1_c <<= 32;
             c.sd(cursor.wrapping_add(0x18), v1_c);
-            let ring = c.lwu(slot_ib) as u32;
+            let ring = peek_slot(c, slot_ib);
             c.sd(cursor.wrapping_add(0x28), 0);
             c.sd(cursor.wrapping_add(0x20), ((ring as u64) << 32) | v0_low);
             cursor = cursor.wrapping_add(0x30);

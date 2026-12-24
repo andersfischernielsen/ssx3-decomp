@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
@@ -128,8 +129,7 @@ const REQUEST_PREV: u32 = 0x08;
 const REQUEST_NEXT: u32 = 0x0c;
 const REQUEST_SERIAL: u32 = 0x0051_9c18;
 
-/// `ComputerActorRider_RollRandomTrick`: the trick skill (`self + 0xdfc`) and 40.0f / 60.0f.
-const CAR_TRICK_SKILL: u32 = 0x0dfc;
+/// `ComputerActorRider_RollRandomTrick`: 40.0f / 60.0f.
 const CAR_FORTY: u32 = 0x4220_0000;
 const CAR_SIXTY: u32 = 0x4270_0000;
 
@@ -597,11 +597,15 @@ pub fn stream_file_free_request(c: &mut Cpu, file: u32, req_word: u64) -> u64 {
 // --- ComputerActorRider_RollRandomTrick (0x0010c3b8). -----------------------------------------
 
 /// `bool ComputerActorRider_RollRandomTrick(ComputerActorRider* self)` (0x10c3b8): a dice roll
-/// `Rand_NextGame() % 100 < chance * 40.0f + 60.0f` (chance at `self + 0xdfc`).
+/// `Rand_NextGame() % 100 < chance * 40.0f + 60.0f` (chance is `trick_difficulty`).
 pub fn computer_actor_rider_roll_random_trick(c: &mut Cpu, self_ptr: u32) -> R<u64> {
     let rand_full = call_full(c, RAND_NEXT_GAME, [0; 8])?;
     let roll = (rand_full as u32) % 100;
-    let chance = FpuF32(c.bus.read32(self_ptr.wrapping_add(CAR_TRICK_SKILL)));
+    let chance = FpuF32::from_f32(read_computer_fields(
+        c,
+        self_ptr.wrapping_add(OWN_FIELDS),
+        |f| f.trick_difficulty,
+    ));
     let threshold = chance * FpuF32(CAR_FORTY) + FpuF32(CAR_SIXTY);
     let rolled = FpuF32::from_i32(roll as i32);
     Ok(rolled.lt(threshold) as u64)
@@ -2311,7 +2315,7 @@ mod tests {
                     1e30f32.to_bits(),
                 ][(seed % 8) as usize]
             };
-            put32(c, me + CAR_TRICK_SKILL, skill);
+            put32(c, me + OWN_FIELDS + 0xc, skill);
             let rand = match seed % 7 {
                 0 => 0,
                 1 => 99,

@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -547,13 +548,10 @@ const CHASE_SELECT_AI_PATH: u32 = 0x0011_2a50;
 const CHASE_MATH_ATAN: u32 = 0x0031_c228;
 const CHASE_NO_ARGS: [u32; 0] = [];
 
-/// The AI actor: its rider (the model, +0x18), the cruise marker word (+0xdf0, the speed
-/// `FindJumpMarker` fills), the chased rider's slot (+0xe70), the jump state (`short`, +0xf38)
-/// and the 8-byte jump descriptor (+0xf44).
+/// The AI actor: its rider (the model, +0x18) and the 8-byte jump descriptor (+0xf44, after the
+/// computer's own fields). The speed word `FindJumpMarker` fills (+0xdf0), the chased rider's slot
+/// (+0xe70) and the jump state (+0xf38) are the computer's own fields.
 const CHASE_AI_RIDER: u32 = 0x18;
-const CHASE_AI_MARKER: u32 = 0xdf0;
-const CHASE_AI_TARGET: u32 = 0xe70;
-const CHASE_AI_JUMP_STATE: u32 = 0xf38;
 const CHASE_AI_JUMP_DESC: u32 = 0xf44;
 /// The jump descriptors (`0x43cf20`, 8 bytes each): 0 the bounce, 1 the cruise, 3 the selected
 /// rider's.
@@ -578,6 +576,20 @@ const CHASE_TWO_PI_GP: u32 = 0x7fa4;
 const CHASE_HALF_PI_GP: u32 = 0x7fa0;
 const CHASE_HALF_PI2_GP: u32 = 0x7f9c;
 const CHASE_PI_GP: u32 = 0x7f98;
+
+/// The chased rider's slot (`mTargetID`).
+fn chase_target(c: &mut Cpu, this: u32) -> u32 {
+    read_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.target_id) as u32
+}
+
+fn chase_set_target(c: &mut Cpu, this: u32, v: i32) {
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.target_id = v);
+}
+
+/// The jump state (`mCruiseLogicID`, a `short`).
+fn chase_set_cruise_logic(c: &mut Cpu, this: u32, v: i16) {
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.cruise_logic_id = v);
+}
 
 fn chase_rd(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -668,7 +680,7 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     let gp = c.g[GP][0] as u32;
     let inv_two_pi = chase_rdf(c, gp.wrapping_sub(CHASE_INV_TWO_PI_GP));
     let model = chase_rd(c, this.wrapping_add(CHASE_AI_RIDER));
-    let slot = chase_rd(c, this.wrapping_add(CHASE_AI_TARGET));
+    let slot = chase_target(c, this);
     let mgr = chase_rd(c, gp.wrapping_sub(CHASE_MANAGER_GP));
     let model_heading = FpuF32::from_f32(read_rider(c, model, |x| x.path_heading));
     let holder = chase_rd(c, mgr.wrapping_add(CHASE_MGR_HOLDER));
@@ -709,7 +721,7 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
         }
     } else {
         // Ahead: how close the angle must be, from the distance to the target.
-        let slot = chase_rd(c, this.wrapping_add(CHASE_AI_TARGET));
+        let slot = chase_target(c, this);
         let model = chase_rd(c, this.wrapping_add(CHASE_AI_RIDER));
         let (d, _) = chase_relation(c, model, slot);
         let limit = if d.eq_s(FpuF32::ZERO) {
@@ -748,15 +760,15 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     let flags = chase_rd(c, pad) & 0xfc0f_ffff;
     let bits = (steer * FpuF32(0x41f8_0000)).to_i32() as u32 & 0x3f;
     chase_wr(c, pad, flags | bits << 20);
-    let found = ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value(
-        c,
-        this,
-        this.wrapping_add(CHASE_AI_MARKER),
-    )?;
+    // The speed word it fills is the computer's `mDesiredSpeed`.
+    let marker = this.wrapping_add(OWN_FIELDS);
+    let found = c.lend_at(&[marker], |c| {
+        ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value(c, this, marker)
+    })?;
     if found.is_some() {
-        chase_wr(c, this.wrapping_add(CHASE_AI_TARGET), u32::MAX);
+        chase_set_target(c, this, -1);
         chase_copy8(c, this.wrapping_add(CHASE_AI_JUMP_DESC), CHASE_JUMP_DESCS);
-        c.sh(this.wrapping_add(CHASE_AI_JUMP_STATE), 0);
+        chase_set_cruise_logic(c, this, 0);
         return Ok(());
     }
     let (selected, rival) =
@@ -767,14 +779,14 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
             this.wrapping_add(CHASE_AI_JUMP_DESC),
             CHASE_JUMP_DESCS.wrapping_add(8),
         );
-        c.sh(this.wrapping_add(CHASE_AI_JUMP_STATE), 1);
+        chase_set_cruise_logic(c, this, 1);
     } else if rival != 0 {
         chase_copy8(
             c,
             this.wrapping_add(CHASE_AI_JUMP_DESC),
             CHASE_JUMP_DESCS.wrapping_add(0x18),
         );
-        c.sh(this.wrapping_add(CHASE_AI_JUMP_STATE), 3);
+        chase_set_cruise_logic(c, this, 3);
     }
     Ok(())
 }

@@ -36,6 +36,8 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -682,21 +684,29 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- ComputerActorRider_UpdateSpinPlan (0x0010_b0e8). ------------------------------------------
 
 const AI_RIDER: u32 = 0x18;
-const AI_PLANNING: u32 = 0xe10;
-const AI_MUST_LAND: u32 = 0xe20;
-const AI_FLIP: u32 = 0xe38;
-const AI_SPIN: u32 = 0xe3c;
-const SPIN_SUB: u32 = 0x230;
 const GP_MARGIN_FLIP_NEED: u32 = 0x7e20;
 const GP_MARGIN_FLIP_MORE: u32 = 0x7e1c;
 const GP_MARGIN_SPIN_NEED: u32 = 0x7e18;
 const GP_MARGIN_SPIN_MORE: u32 = 0x7e14;
+/// The spin control part's size (the progress cores read its fields up to `+0x5f`).
+const SPIN_CONTROL_SIZE: u32 = 0x60;
 
 /// The spin sub-state of the AI's rider (`ai->rider->state + 0x230`).
 fn ai_spin_sub(c: &mut Cpu, ai: u32) -> u32 {
     let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
     let state = read_rider(c, rider, |r| r.rider_handler);
-    state.wrapping_add(SPIN_SUB)
+    state.wrapping_add(SPIN_CONTROL)
+}
+
+/// The plan reads `mIsSpinTrick` (the old `AI_PLANNING`), `mToRail` (`AI_MUST_LAND`), and holds
+/// the planned flip in `mSpinAxis` (`AI_FLIP`, +0xe38) and the planned spin in `mFlipAxis`
+/// (`AI_SPIN`, +0xe3c): the old names are the other way round, the offsets are the same.
+fn clear_flip(c: &mut Cpu, ai: u32) {
+    with_computer_fields(c, ai.wrapping_add(OWN_FIELDS), |f| f.spin_axis = 0.0);
+}
+
+fn clear_spin(c: &mut Cpu, ai: u32) {
+    with_computer_fields(c, ai.wrapping_add(OWN_FIELDS), |f| f.flip_axis = 0.0);
 }
 
 /// `void ComputerActorRider_UpdateSpinPlan(ComputerActorRider* ai, float height)` (0x10b0e8):
@@ -708,36 +718,44 @@ fn ai_spin_sub(c: &mut Cpu, ai: u32) -> u32 {
 pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu, ai_full: u64, height: FpuF32) -> R<()> {
     let ai = ai_full as u32;
     let sub = ai_spin_sub(c, ai);
-    let (flip_done, flip_full) =
-        ssx3_game_ai::ai_9::rider_spin_sub_get_flip_progress_value(c, sub)?;
+    let (flip_done, flip_full) = c.peek_span(sub, SPIN_CONTROL_SIZE, |c| {
+        ssx3_game_ai::ai_9::rider_spin_sub_get_flip_progress_value(c, sub)
+    })?;
     // The old body reloads ai->rider->state after the first call.
     let sub = ai_spin_sub(c, ai);
-    let (spin_done, spin_full) =
-        ssx3_game_ai::ai_9::rider_spin_sub_get_spin_progress_value(c, sub)?;
-    let must_land = c.lw(ai.wrapping_add(AI_MUST_LAND));
+    let (spin_done, spin_full) = c.peek_span(sub, SPIN_CONTROL_SIZE, |c| {
+        ssx3_game_ai::ai_9::rider_spin_sub_get_spin_progress_value(c, sub)
+    })?;
+    let (must_land, planning) = read_computer_fields(c, ai.wrapping_add(OWN_FIELDS), |f| {
+        (f.to_rail, f.is_spin_trick)
+    });
     if must_land != 0 && height.lt(FpuF32::ONE) {
-        c.sw(ai.wrapping_add(AI_FLIP), 0);
-        c.sw(ai.wrapping_add(AI_SPIN), 0);
+        clear_flip(c, ai);
+        clear_spin(c, ai);
         return Ok(());
     }
-    if c.lw(ai.wrapping_add(AI_PLANNING)) == 0 {
+    if planning == 0 {
         return Ok(());
     }
     let gp = c.g[GP][0] as u32;
-    let flip = FpuF32(c.lw(ai.wrapping_add(AI_FLIP)) as u32);
+    let flip = FpuF32::from_f32(read_computer_fields(c, ai.wrapping_add(OWN_FIELDS), |f| {
+        f.spin_axis
+    }));
     if !flip.eq_s(FpuF32::ZERO) {
         let k0 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_NEED)) as u32);
         let lim = height + k0;
         if lim.lt(flip_done) {
-            c.sw(ai.wrapping_add(AI_FLIP), 0);
+            clear_flip(c, ai);
         } else if lim.lt(flip_full) {
             let k1 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_MORE)) as u32);
             if (flip_done - k1).lt(FpuF32::ZERO) {
-                c.sw(ai.wrapping_add(AI_FLIP), 0);
+                clear_flip(c, ai);
             }
         }
     }
-    let spin = FpuF32(c.lw(ai.wrapping_add(AI_SPIN)) as u32);
+    let spin = FpuF32::from_f32(read_computer_fields(c, ai.wrapping_add(OWN_FIELDS), |f| {
+        f.flip_axis
+    }));
     if !spin.eq_s(FpuF32::ZERO) {
         let k2 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_SPIN_NEED)) as u32);
         let lim = height + k2;
@@ -750,8 +768,8 @@ pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu, ai_full: u64, height: 
             false
         };
         if drop {
-            c.sw(ai.wrapping_add(AI_FLIP), 0);
-            c.sw(ai.wrapping_add(AI_SPIN), 0);
+            clear_flip(c, ai);
+            clear_spin(c, ai);
         }
     }
     Ok(())

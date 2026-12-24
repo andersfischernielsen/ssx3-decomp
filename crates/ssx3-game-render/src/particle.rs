@@ -269,6 +269,13 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
 
 // --- DynamicEmitter_Spawn (0x3710d0). ----------------------------------------------------------
 
+/// A quadword read through a caller's pointer: the position, velocity and colour passed to the
+/// emitters may point into a rider handler's typed `DynamicSprayFx` (`board_pos`, `burst_pos`,
+/// `colour`), so the read opens that object to raw code first.
+fn peek_quad(c: &mut Cpu, at: u32) -> u128 {
+    c.peek_at(&[at], |c| c.bus.read128(at))
+}
+
 /// `void DynamicEmitter_Spawn(Emitter* e, const Vec4* pos, const Vec4* vel, int jitter,
 /// float dt /*f12*/)` (0x0037_10d0): if enabled, write the particle at the ring cursor (position,
 /// velocity with w = 0 or a random `[1, 2)` when `jitter`), keep the live count, move the cursor
@@ -316,14 +323,14 @@ pub fn dynamic_emitter_spawn(
     if pos_lane == 0 {
         pos_lane = sx(e.wrapping_add(EMITTER_DEFAULT_POS));
     } else {
-        let q = c.bus.read128(pos_lane as u32);
+        let q = peek_quad(c, pos_lane as u32);
         c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_POS), q);
     }
     let mut vel_lane = vel_in;
     if vel_lane == 0 {
         vel_lane = sx(e.wrapping_add(EMITTER_DEFAULT_VEL));
     } else {
-        let q = c.bus.read128(vel_lane as u32);
+        let q = peek_quad(c, vel_lane as u32);
         c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_VEL), q);
     }
 
@@ -331,7 +338,7 @@ pub fn dynamic_emitter_spawn(
     let cursor1 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
     let positions = c.lw(e.wrapping_add(EMITTER_POSITIONS)) as u32;
     let pos_slot = cursor1.wrapping_shl(4).wrapping_add(positions);
-    let qp = c.bus.read128(pos_lane as u32);
+    let qp = peek_quad(c, pos_lane as u32);
     c.bus.write128(pos_slot, qp);
 
     let cursor2 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
@@ -342,7 +349,7 @@ pub fn dynamic_emitter_spawn(
     let cursor3 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
     let velocities3 = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
     let vel_slot = cursor3.wrapping_shl(4).wrapping_add(velocities3);
-    let qv = c.bus.read128(vel_lane as u32);
+    let qv = peek_quad(c, vel_lane as u32);
     c.bus.write128(vel_slot, qv);
 
     let cursor4 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
@@ -517,7 +524,7 @@ pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
 fn clamp_colour_channel(c: &mut Cpu, addr: u32) -> u32 {
     let limit = FpuF32(0x437f_0000);
     let zero = FpuF32::ZERO;
-    let scaled = FpuF32(c.bus.read32(addr)) * limit;
+    let scaled = FpuF32(c.peek_at(&[addr], |c| c.bus.read32(addr))) * limit;
     if zero.le(scaled) {
         scaled.min(limit).to_i32() as u32
     } else {
@@ -542,7 +549,7 @@ pub fn dynamic_emitter_spawn_at(
     let colour_ptr = if colour_lane == 0 {
         e.wrapping_add(EMITTER_DEFAULT_COLOUR)
     } else {
-        let q = c.bus.read128(colour_lane as u32);
+        let q = peek_quad(c, colour_lane as u32);
         c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_COLOUR), q);
         colour_lane as u32
     };

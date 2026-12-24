@@ -37,6 +37,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_CONTROL, WIPEOUT_MOTION, read_wipeout_motion, with_wipeout_control,
+};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use std::ops::Neg;
 
@@ -86,11 +90,6 @@ const VT_GET_VELOCITY: u32 = 0x10;
 const VT_GET_POSITION: u32 = 0x28;
 const VT_VIBRATION_BUMP: u32 = 0x88;
 
-/// Handler fields.
-const HANDLER_AIR_STATE: u32 = 0x30;
-const HANDLER_HIT_IN_AIR: u32 = 0x314;
-const HANDLER_HIT_VELOCITY: u32 = 0x320;
-
 /// Animation id meaning "no wipeout: just bump".
 const NO_ANIM: u64 = 0x1b6;
 
@@ -109,16 +108,7 @@ const GP_GROUND_FRONT_SPEED: u32 = 0x7ef0;
 /// `gp + 0x1b94`.
 const GP_FAST_SPEED_POS: u32 = 0x1b94;
 
-/// ComputerActorRider trick fields.
-const CAPAT_TRICK: u32 = 0xe0c;
-const CAPAT_PLANNED: u32 = 0xe10;
-const CAPAT_SKIP: u32 = 0xe14;
-const CAPAT_DONE: u32 = 0xe18;
-const CAPAT_ARG_T0: u32 = 0xe1c;
-const CAPAT_ARG_A3: u32 = 0xe20;
-const CAPAT_SPIN: u32 = 0xe38;
-const CAPAT_FLIP: u32 = 0xe3c;
-/// `1.0f`.
+/// `1.0`.
 const ONE_BITS: u32 = 0x3f80_0000;
 
 /// Anim-object factory statics and layouts.
@@ -184,12 +174,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// The four-lane dot product the old VU0 bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x
@@ -618,13 +602,18 @@ pub fn rider_handle_impact(
     if main_state == 2u64 {
         let handler = read_rider(c, rider, |r| r.rider_handler);
         let mut handler_now = handler;
-        if c.lw(handler.wrapping_add(HANDLER_AIR_STATE)) == 1 {
+        let air_state = read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+            m.wipeout_motion_state
+        });
+        if air_state == 1 {
             impact_prime_air_predictor(c, rider, iface_base)?;
             handler_now = read_rider(c, rider, |r| r.rider_handler);
         }
-        c.sw(handler_now.wrapping_add(HANDLER_HIT_IN_AIR), 1);
-        let vel = read_rider(c, rider, |r| lanes(r.velocity));
-        wrq(c, handler_now.wrapping_add(HANDLER_HIT_VELOCITY), vel);
+        let vel = read_rider(c, rider, |r| r.velocity);
+        with_wipeout_control(c, handler_now.wrapping_add(WIPEOUT_CONTROL), |w| {
+            w.is_new_impact = 1;
+            w.latest_impact = vel;
+        });
         return Ok(());
     }
 
@@ -717,38 +706,38 @@ pub fn computer_actor_rider_plan_air_tricks(
     t0_full: u64,
 ) -> R<()> {
     let this = this_full as u32;
-    wr32(c, this.wrapping_add(CAPAT_TRICK), u32::MAX);
+    let own = this.wrapping_add(OWN_FIELDS);
+    with_computer_fields(c, own, |f| f.grab_id = -1);
     let planned = spin_full != 0 || flip_full != 0;
-    wr32(c, this.wrapping_add(CAPAT_PLANNED), planned as u32);
+    with_computer_fields(c, own, |f| f.is_spin_trick = planned as i32);
     let skip = call_full(c, ROLL_SKIP_TRICKS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    let planned_after = c.lw(this.wrapping_add(CAPAT_PLANNED));
-    wr32(c, this.wrapping_add(CAPAT_SKIP), skip as u32);
-    wr32(c, this.wrapping_add(CAPAT_ARG_A3), a3_full as u32);
-    wr32(c, this.wrapping_add(CAPAT_ARG_T0), t0_full as u32);
-    wr32(c, this.wrapping_add(CAPAT_DONE), 0);
+    let planned_after = read_computer_fields(c, own, |f| f.is_spin_trick);
+    with_computer_fields(c, own, |f| {
+        f.is_gonna_mess_up = skip as u32 as i32;
+        f.to_rail = a3_full as u32 as i32;
+        f.to_pipe = t0_full as u32 as i32;
+        f.is_natural_air = 0;
+    });
     if planned_after == 0 {
         return Ok(());
     }
 
-    wr32(
-        c,
-        this.wrapping_add(CAPAT_SPIN),
-        if spin_full == 0 { 0 } else { ONE_BITS },
-    );
-    wr32(
-        c,
-        this.wrapping_add(CAPAT_FLIP),
-        if flip_full == 0 { 0 } else { ONE_BITS },
-    );
+    // The two wanted axes: the planned spin in `mSpinAxis`, the planned flip in `mFlipAxis`.
+    with_computer_fields(c, own, |f| {
+        f.spin_axis = f32::from_bits(if spin_full == 0 { 0 } else { ONE_BITS });
+        f.flip_axis = f32::from_bits(if flip_full == 0 { 0 } else { ONE_BITS });
+    });
     let r0 = gcall64(c, RAND_NEXT_GAME, &[])?;
     if (r0 & 1) != 0 {
-        let spin = FpuF32(rd32(c, this.wrapping_add(CAPAT_SPIN))).neg();
-        wr32(c, this.wrapping_add(CAPAT_SPIN), spin.0);
+        with_computer_fields(c, own, |f| {
+            f.spin_axis = FpuF32::from_f32(f.spin_axis).neg().to_f32();
+        });
     }
     let r1 = gcall64(c, RAND_NEXT_GAME, &[])?;
     if (r1 & 1) != 0 {
-        let flip = FpuF32(rd32(c, this.wrapping_add(CAPAT_FLIP))).neg();
-        wr32(c, this.wrapping_add(CAPAT_FLIP), flip.0);
+        with_computer_fields(c, own, |f| {
+            f.flip_axis = FpuF32::from_f32(f.flip_axis).neg().to_f32();
+        });
     }
     Ok(())
 }
@@ -885,6 +874,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const CAPAT_PLANNED: u32 = 0xe10;
+    const HANDLER_AIR_STATE: u32 = 0x30;
     /// `GameModule.surf_prop_cache`.
     const GAME_SURFACES: u32 = 0x44;
     use super::*;
