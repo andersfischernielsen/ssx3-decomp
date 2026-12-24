@@ -63,6 +63,8 @@ trait Table: Any {
     fn flush(&self, bus: &mut Bus);
     /// Whether the renderer's frame snapshot reads these objects.
     fn snapshot(&self) -> bool;
+    /// Write back the objects in `[start, end)`; they stay typed.
+    fn flush_range(&self, bus: &mut Bus, start: u32, end: u32);
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, start: u32, end: u32);
@@ -80,6 +82,12 @@ impl<S: Store> Table for Objects<S> {
 
     fn snapshot(&self) -> bool {
         S::SNAPSHOT
+    }
+
+    fn flush_range(&self, bus: &mut Bus, start: u32, end: u32) {
+        for (&a, v) in self.0.range(start..end) {
+            v.put(bus, a);
+        }
     }
 
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
@@ -230,6 +238,16 @@ impl Cpu {
         )
     }
 
+    /// The typed guest array of type `T` at `addr`, if one lives there (nothing is loaded).
+    pub fn live_array<T: GuestArray>(&mut self, addr: u32) -> Option<&mut T> {
+        self.state
+            .objects
+            .get_mut(&TypeId::of::<Arr<T>>())
+            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<Arr<T>>>())
+            .and_then(|t| t.0.get_mut(&addr))
+            .map(|v| &mut v.0)
+    }
+
     /// Read the guest array of type `T` at `addr` (the typed array, else one loaded for this read
     /// only); `None` when `addr` is in no live block.
     pub fn read_array<T: GuestArray, R>(
@@ -295,6 +313,14 @@ impl Cpu {
     pub fn release_object(&mut self, addr: u32) {
         for t in self.state.objects.values_mut() {
             t.release(&mut self.bus, addr, addr.saturating_add(1));
+        }
+    }
+
+    /// Write the view of the object at `addr` into its block and keep it typed (before a callee
+    /// that only reads the block as guest bytes).
+    pub fn sync_object(&mut self, addr: u32) {
+        for t in self.state.objects.values() {
+            t.flush_range(&mut self.bus, addr, addr.saturating_add(1));
         }
     }
 
@@ -411,6 +437,23 @@ mod tests {
             c.array::<Words>(block + 0x10).unwrap().0,
             [1],
             "loaded afresh"
+        );
+    }
+
+    #[test]
+    fn synced_arrays_stay_typed() {
+        let mut c = Cpu::detached();
+        let block = 0x10_0000;
+        c.note_block(block, 0x10);
+        assert!(c.live_array::<Words>(block).is_none(), "nothing is loaded");
+        c.array::<Words>(block).unwrap().0[1] = 5;
+        c.sync_object(block);
+        assert_eq!(c.bus.read32(block + 4), 5, "written into the block");
+        c.bus.write32(block + 4, 1);
+        assert_eq!(
+            c.live_array::<Words>(block).map(|w| w.0[1]),
+            Some(5),
+            "and still the typed value"
         );
     }
 

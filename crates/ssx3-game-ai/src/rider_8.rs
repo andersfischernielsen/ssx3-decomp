@@ -30,7 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
-    BoneRecord, MODEL_BONES, local_pose_entry, set_skel_bone, skel_bone,
+    BoneRecord, MODEL_BONES, expose_skel_bone, local_pose_entry, set_skel_bone, skel_bone,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -404,9 +404,9 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
         let moved = vadd(bone_pos(c, model, foot_index), step);
         set_bone_pos(c, model, foot_index, moved);
         c.f[12] = blend.0;
-        // `Quat_Slerp` is register-level: it reads the foot's rotation from the guest bytes.
+        // `Quat_Slerp` reads the foot's rotation through a pointer: expose that bone.
         let array = rd32(c, model.wrapping_add(MODEL_BONES));
-        c.release_object(array);
+        expose_skel_bone(c, model, foot_index);
         let foot = array.wrapping_add(foot_index << 5);
         gcall(
             c,

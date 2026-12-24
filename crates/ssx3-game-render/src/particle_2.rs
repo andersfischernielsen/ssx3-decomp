@@ -27,7 +27,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::SkelMatrices;
+use ssx3_game_animation::animmodel::record;
 
 const COMPUTE_PROJECTION_ENTRY: u32 = 0x0037_4d00;
 
@@ -380,11 +380,9 @@ pub fn boader_shadow_compute_projection(
     for i in 0..6u32 {
         let idx = rd32(c, obj.wrapping_add(BONE_INDEX + 4 * i));
         // Row 3 (the position) of the bone's matrix, in the typed bone matrix array.
-        let row = match c.read_array::<SkelMatrices, _>(bones, |a| {
-            a.get(idx).map(|m| [m[12], m[13], m[14], m[15]])
-        }) {
-            Some(Some(row)) => row,
-            _ => {
+        let row = match record::<16>(c, bones, idx) {
+            Some(m) => [m[12], m[13], m[14], m[15]],
+            None => {
                 (c.hooks.fatal)(
                     c,
                     COMPUTE_PROJECTION_ENTRY,

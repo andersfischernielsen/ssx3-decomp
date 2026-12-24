@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
-    BoneRecord, MODEL_BONES, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
+    BoneRecord, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -215,13 +215,6 @@ fn rec_pos(r: &BoneRecord) -> V4 {
 /// The rotation quaternion (words 4..8) of a bone record.
 fn rec_rot(r: &BoneRecord) -> V4 {
     [VuF32(r[4]), VuF32(r[5]), VuF32(r[6]), VuF32(r[7])]
-}
-
-/// Write the typed skeleton back to the guest bytes (the next call is a register-level callee
-/// that reads or writes the bones); the next typed access loads them again.
-fn release_bones(c: &mut Cpu, model: u32) {
-    let array = rd32(c, model.wrapping_add(MODEL_BONES));
-    c.release_object(array);
 }
 
 fn set_pose_q(c: &mut Cpu, model: u32, table: u32, index: u32, v: V4) {
@@ -416,7 +409,6 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
 
     // Forward kinematics.
     let model = rd32(c, r.wrapping_add(R_MODEL));
-    release_bones(c, model);
     gcall(c, MODEL_APPLY_POSE, [model, buf + FR_POSE])?;
 
     // The spine: twist, tilt, and the pelvis hung from it.
@@ -461,8 +453,6 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     wrq(c, world, rows[0]);
     wrq(c, world + 0x10, rows[1]);
     wrq(c, world + 0x20, rows[2]);
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    release_bones(c, model);
     gcall(c, UPDATE_SPHERE_TREE, [r])?;
     Ok(())
 }
@@ -620,7 +610,6 @@ fn leg(c: &mut Cpu, r: u32, buf: u32, model: u32, pelvis_bone: u32, desc: u32) -
     wrq(c, target + 0x30, rot);
     wrq(c, target + 0x40, pos);
     c.f[12] = rd32(c, r.wrapping_add(R_LEG_WEIGHT));
-    release_bones(c, model);
     gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])?;
     Ok(())
 }

@@ -110,7 +110,6 @@ const R_BONE_VELOCITY: u32 = 0xafc;
 /// bones (`0x20` each, the position first) and the scale (x, y, z, w words).
 const M_LOCAL_POS: u32 = 0x24;
 const M_LOCAL_ROT: u32 = 0x28;
-const M_BONES: u32 = 0x2c;
 const M_SCALE: u32 = 0x140;
 
 /// The rider animation's frame rate factor.
@@ -530,9 +529,7 @@ fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<(
     let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
     let board = rd32(c, rider.wrapping_add(R_BONE_BOARD_ROOT));
     let before = bone_position(c, model, board);
-    // The animation tick and the skeleton update write the bones in guest memory.
-    let bones = rd32(c, model.wrapping_add(M_BONES));
-    c.release_object(bones);
+    // The animation tick and the skeleton update use the typed skeleton.
     c.f[12] = dt.0;
     gcall(c, TICK_ANIMATION, [rider])?;
     gcall(c, UPDATE_SKELETON, [rider])?;
@@ -668,6 +665,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const M_BONES: u32 = 0x2c;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 

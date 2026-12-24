@@ -158,8 +158,8 @@ fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
     let hip = Addr(bones as u32).off(index << 5);
     abi::set_reg(c, A1, bones);
     abi::set_word(c, A2, hip.0);
-    // The skeleton is a typed array: write it back before reading its block.
-    c.release_object(bones as u32);
+    // The skeleton is a typed array: write it into its block (it stays typed) before reading it.
+    c.sync_object(bones as u32);
     hip.read_vec4(c)
 }
 

@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
+use ssx3_game_animation::animmodel::{BoneRecord, expose_skel_bone, skel_bone};
 
 type R<T> = Result<T, Unwound>;
 
@@ -414,8 +414,8 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     // OverlapList_FindNearestRail(list, bone, &contact, 1), reach 300 in f12.
     let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
     c.f[12] = RAIL_REACH_BITS;
-    // The callee reads the bone from guest memory.
-    c.release_object(bones);
+    // The callee reads the bone through a pointer: expose it; the skeleton stays typed.
+    expose_skel_bone(c, skeleton, index);
     let found = gcall(c, OVERLAP_LIST_FIND_NEAREST_RAIL, [list, bone, contact, 1])?;
     if found == 0 {
         return Ok(0);

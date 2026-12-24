@@ -8,7 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
-use ssx3_game_animation::animmodel::SkelPoses;
+use ssx3_game_animation::animmodel::record;
 
 // RiderSphereTree. A bone transform consists of a position and a quaternion.
 const BONES: u32 = 0;
@@ -26,8 +26,8 @@ const UPDATE_FROM_BONES_ENTRY: u32 = 0x0032_9ae0;
 /// Bone `index`'s position (four raw words) of the skeleton at `bones`; a pointer in no live
 /// block or a bone past the block halts.
 fn bone_position(c: &mut Cpu, bones: u32, index: u32) -> Vec4 {
-    match c.read_array::<SkelPoses, _>(bones, |a| a.get(index).map(|r| [r[0], r[1], r[2], r[3]])) {
-        Some(Some(p)) => Vec4::from_bits(
+    match record::<8>(c, bones, index) {
+        Some(p) => Vec4::from_bits(
             u128::from(p[0])
                 | u128::from(p[1]) << 32
                 | u128::from(p[2]) << 64
