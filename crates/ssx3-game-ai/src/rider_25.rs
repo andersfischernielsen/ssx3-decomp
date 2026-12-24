@@ -31,7 +31,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -387,6 +387,8 @@ pub fn rider_create_rider_metrix(c: &mut Cpu, rider: u32) -> R<()> {
     let mem = gcall(c, MEM_ALLOC_NAMED, [0x1cc, 0x0045_7970, 0, 0])?;
     let metrix = gcall(c, METRIX_CTOR, [mem])?;
     with_rider(c, rider, |x| x.metrix = metrix);
+    // The metrix is a typed object from here on.
+    c.object::<RiderMetrix>(metrix);
     gcall(c, METRIX_INIT_HUD_FX, [metrix, rider])?;
     Ok(())
 }

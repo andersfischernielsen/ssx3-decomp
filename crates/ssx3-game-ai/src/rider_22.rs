@@ -42,7 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
-use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -440,6 +440,8 @@ fn load_alloc(c: &mut Cpu, rider: u32) -> R<()> {
     let mem = gcall(c, ALLOC_TAGGED, [0xb0, NAME_PREDICTOR, 0, 0])?;
     let predictor = gcall(c, AIR_PREDICTOR_CTOR, [mem])?;
     with_rider(c, rider, |x| x.air_predictor = predictor);
+    // The predictor is a typed object from here on.
+    c.object::<AirPredictor>(predictor);
     let mem = gcall(c, ALLOC_TAGGED, [0x160, NAME_MODEL, 0, 0])?;
     let skel = gcall(c, MODEL_CTOR, [mem])?;
     let owner = read_rider(c, rider, |x| x.attached_emitter_fx);
@@ -827,6 +829,8 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let mem = gcall(c, ALLOC_TAGGED, [0x2b0, NAME_PHYS, 0, 0])?;
         let phys = gcall(c, PHYS_CTOR, [mem])?;
         with_rider(c, rider, |x| x.sphere_tree = phys);
+        // The sphere tree is a typed object from here on.
+        c.object::<RiderSphereTree>(phys);
         // `f12` is the rider scale times 92 (the FPU multiply).
         c.f[12] = (scale * FpuF32(PHYS_SCALE)).0;
         let skel_now = read_rider(c, rider, |x| x.anim_model);
