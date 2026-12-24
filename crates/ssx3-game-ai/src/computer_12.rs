@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Rider;
+use ssx3_game_base::race::{AirPredictor, Rider, RiderMetrix, RiderSphereTree, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -319,6 +319,17 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         // only the layouts that stay guest), and its back pointer to the object
         // (`rider_handler`) is its first typed write.
         c.object::<Rider>(vb).rider_handler = this;
+        // Its sub-objects, which the rider's constructor allocated, are typed too.
+        let (metrix, air, tree) = read_rider(c, vb, |r| (r.metrix, r.air_predictor, r.sphere_tree));
+        if metrix != 0 {
+            c.object::<RiderMetrix>(metrix);
+        }
+        if air != 0 {
+            c.object::<AirPredictor>(air);
+        }
+        if tree != 0 {
+            c.object::<RiderSphereTree>(tree);
+        }
         c.sw(plus(this, OBJ_WORD_DE0), sx(WORD_DE0));
         c.sw(plus(this, OBJ_WORD_DE4), sx(WORD_DE4));
         Ok(this)

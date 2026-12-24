@@ -30,7 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_metrix, with_rider};
+use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -228,12 +228,14 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         wr32(c, this.wrapping_add(off), word);
     }
     let state = gcall(c, EA_MEM_ALLOC_NAMED, [0x8e0, 0x0045_7f00, 0, 0])?;
-    with_focus_man(c, state, |f| {
+    // The focus is a typed object from here on.
+    let f = c.object::<FocusMan>(state);
+    {
         f.num_boxes = 0;
         f.last_update_tick = -1;
         f.is_even = 1;
         f.num_focus_instances = 0;
-    });
+    }
     c.object::<Ai>(this).focus_man = state;
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0xb60, 0x0045_7f10, 0, 0])?;
     let danger = gcall(c, DANGERMAN_CTOR, [mem, this])?;
