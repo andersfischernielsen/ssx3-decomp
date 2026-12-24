@@ -22,6 +22,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::ssxapp::CrowdMan2d;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -136,9 +137,6 @@ const LOCALE_VTABLE: u32 = 0x4;
 const LOCALE_SLOT: u32 = 0x18;
 
 /// `CrowdMan2d` fields.
-const CROWD_RENDER: u32 = 0x0;
-const CROWD_ANIM: u32 = 0x4;
-const CROWD_IDS: u32 = 0x8;
 const CROWD_ID_COUNT: u32 = 128;
 const CROWD_ANIM_WORD: u32 = 0x10;
 
@@ -240,8 +238,11 @@ pub fn ssx_app_load_locale(c: &mut Cpu, this: u32) -> R<()> {
 /// initialise the first animation record at `0x536690` and reset the manager. Returns `self`.
 pub fn crowd_man2d_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     let me = this as u32;
-    for i in 0..CROWD_ID_COUNT {
-        wr32(c, me.wrapping_add(CROWD_IDS + 4 * i), 0xffff_ffff);
+    {
+        let m = c.object::<CrowdMan2d>(me);
+        for i in 0..CROWD_ID_COUNT {
+            m.ids[i as usize] = -1;
+        }
     }
     // The old body also counts a 40-entry constructor loop with no store; it has no memory effect.
     let gp = gp_base(c);
@@ -252,9 +253,9 @@ pub fn crowd_man2d_ctor(c: &mut Cpu, this: u64) -> R<u64> {
         [0x10, sx(CROWD_ALLOC_TAG), 0x2000_0000, 0, 0, 0, 0, 0],
     )?;
     let render = call_full(c, CROWD_RENDER_CTOR, [block, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(c, me.wrapping_add(CROWD_RENDER), render as u32);
+    c.object::<CrowdMan2d>(me).render = render as u32;
     let anim = call_full(c, CROWD_ANIM_CREATE, [render, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(c, me.wrapping_add(CROWD_ANIM), anim as u32);
+    c.object::<CrowdMan2d>(me).anim = anim as u32;
     let anim_word = rd32(c, (anim as u32).wrapping_add(CROWD_ANIM_WORD));
     wr16(c, CROWD_ANIM_RECORD + 6, 0xffff);
     wr16(c, CROWD_ANIM_RECORD, anim_word & 0xffff);
@@ -263,6 +264,8 @@ pub fn crowd_man2d_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     wr16(c, CROWD_ANIM_RECORD + 2, 0xffff);
     wr16(c, CROWD_ANIM_RECORD + 4, 0xffff);
     wr32(c, CROWD_ANIM_RECORD + 8, 0);
+    // Reset is called by address and may write the manager in RAM.
+    c.release_object(me);
     let _ = call_full(c, CROWD_MAN2D_RESET, [this, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(this)
 }

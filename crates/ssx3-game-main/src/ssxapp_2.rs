@@ -39,6 +39,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::nash_culling::{CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting};
+use crate::ssxapp::CrowdMan2d;
 use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -133,6 +134,7 @@ const ONE_F32_BITS: u32 = 0x3f80_0000;
 const HUNDRED_F32_BITS: u32 = 0x42c8_0000;
 
 /// Crowd instance slots at `self+8` (`64` words) and the replay save block.
+#[cfg(test)]
 const CROWD_SLOTS: u32 = 0x08;
 const CROWD_SLOT_COUNT: u32 = 64;
 const CROWD_SAVE_OFFSET: u32 = 0x08;
@@ -648,11 +650,9 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
 /// `self+8` for `handle` (whole 64-bit compare of the sign-extended slot word), clear the first
 /// match with `CrowdMan2d_ClearSlot(self, index)` and return its result; 0 when none matches.
 pub fn crowd_man2d_remove(c: &mut Cpu, this: u32, handle: u64) -> R<u64> {
+    let ids = c.read_object::<CrowdMan2d, _>(this, |m| m.ids);
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        if c.lw(slot) == handle {
+        if sx(ids[i as usize] as u32) == handle {
             return call_full(
                 c,
                 CROWD_MAN2D_CLEAR_SLOT,
@@ -669,6 +669,8 @@ pub fn crowd_man2d_remove(c: &mut Cpu, this: u32, handle: u64) -> R<u64> {
 /// virtual write method (vtable slot `{ delta at +8, fn at +0xc }`) with
 /// `this = s + delta`, `data = self+8`, `size = 0x200`.
 pub fn crowd_man2d_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
+    // The stream writes the id words from guest RAM: release the manager to it.
+    c.release_object(this);
     let vt = c.lw(stream) as u32;
     let delta = c.lh(vt.wrapping_add(8));
     let target = c.lw(vt.wrapping_add(0x0c)) as u32;
@@ -1996,7 +1998,25 @@ mod tests {
     // random; `data = self+8`, `size = 0x200`; high garbage in self/stream truncated by the old
     // body's 32-bit address arithmetic.
 
+    /// Where the stream fake's payload copy lands, so the RAM comparison sees the transfer.
+    const SAVE_CAPTURE: u32 = 0x0098_0000;
+
+    /// The fake stream copies the payload out at the call and records whether the
+    /// manager (the payload address minus the id offset) still has an owner then.
+    fn miss_save_capture(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE && c.g[A2][0] as u32 == 0x200 {
+            let src = c.g[A1][0] as u32;
+            let bytes = c.bus.read_bytes(src, 0x200);
+            c.bus.write_bytes(SAVE_CAPTURE, &bytes);
+            let gone = c.live_object::<CrowdMan2d>(src - 8).is_none() as u32;
+            c.bus.write32(SAVE_CAPTURE + 0x300, gone);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The generated side gets the live manager released first, as the typed side does.
     fn old_save_state(c: &mut Cpu) {
+        c.release_object(SELF);
         ssx3_ee::s05::f_00229e20__generated(c);
     }
 
@@ -2021,6 +2041,14 @@ mod tests {
             };
             put16(c, STREAM_VT + 8, delta);
             put32(c, STREAM_VT + 0x0c, FAKE);
+            c.hooks.miss = miss_save_capture;
+            if seed % 2 == 0 {
+                // A live manager whose typed ids disagree with the RAM fill.
+                let m = c.object::<CrowdMan2d>(SELF);
+                for i in 0..4 {
+                    m.ids[i] = 0x1000 + seed as i32 + i as i32;
+                }
+            }
             c.g[A0][0] = if seed % 3 == 0 {
                 0xdead_beef_0000_0000 | SELF as u64
             } else {
