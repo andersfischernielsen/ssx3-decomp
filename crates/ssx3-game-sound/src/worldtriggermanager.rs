@@ -28,6 +28,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use crate::sound_state::{WorldSoundList};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -116,7 +117,6 @@ const TRIGGER_TYPE_SWAP: u32 = 3;
 /// 16-byte shared trigger-data copies are taken from `0x4ff120`.
 const WORLD_SOUND_LIST_SIZE: u32 = 0x120;
 const WORLD_SOUND_TRIGGER_DATA: u32 = 0x004f_f120;
-const WORLD_SOUND_DATA_COPY0: u32 = 0x110;
 const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 const AUDIO_TRIGGER_PA: u64 = 0x4d;
 const HAS_AFTER_COLLISION_STATE_OFFSET: u32 = 0x68;
@@ -1018,9 +1018,12 @@ pub fn world_trigger_manager_flag_all_active(c: &mut Cpu, mgr: u32) {
 pub fn c_world_sound_ctor(c: &mut Cpu, this: u64) -> u64 {
     let mut p = this as u32;
     for i in 0..2 {
-        wr32(c, p, 0);
-        let data = c.bus.read128(WORLD_SOUND_TRIGGER_DATA);
-        c.bus.write128(p.wrapping_add(WORLD_SOUND_DATA_COPY0), data);
+        let data: [u32; 4] = std::array::from_fn(|k| {
+            c.bus.read32(WORLD_SOUND_TRIGGER_DATA.wrapping_add(4 * k as u32))
+        });
+        let list = c.object::<WorldSoundList>(p);
+        list.count = 0;
+        list.pos = data;
         p = sx(p.wrapping_add(WORLD_SOUND_LIST_SIZE)) as u32;
         if i == 0 && event_due(c) {
             deliver_event_here(c, 0x002b_6ab8);
@@ -1097,18 +1100,26 @@ pub fn c_world_sound_insert_emitters(c: &mut Cpu, this: u64, list: u64, count: u
 pub fn c_world_sound_remove_emitter(c: &mut Cpu, this: u32, inst: u64) {
     for list in 0..2u32 {
         let base = this.wrapping_add(list.wrapping_mul(WORLD_SOUND_LIST_SIZE));
-        let count = c.lw(base) as i64;
+        let count = c.read_object::<WorldSoundList, _>(base, |l| l.count)
+            as i32 as i64;
         if count > 0 {
             let mut index: i32 = 0;
-            let mut p = base.wrapping_add(4);
             loop {
-                let v = c.lw(p);
+                // The count is re-read each round, as the old body did: nothing in the loop
+                // writes it, but the view must not outlive a callee that could.
+                let v = crate::sound_state::world_sound_list_entry(c, base, index as u32);
                 index = index.wrapping_add(1);
-                if v == inst {
-                    wr32(c, p, 0);
+                if sx(v) as u64 == inst {
+                    if index <= 67 {
+                        c.object::<WorldSoundList>(base).ids[(index - 1) as usize] = 0;
+                    } else {
+                        let at = base.wrapping_add(4 * index as u32);
+                        c.lend_at(&[at], |c| wr32(c, at, 0));
+                    }
                 }
-                let more = (index as i64) < (c.lw(base) as i64);
-                p = p.wrapping_add(4);
+                let more = (index as i64)
+                    < (c.read_object::<WorldSoundList, _>(base, |l| l.count)
+                        as i32 as i64);
                 if !more {
                     break;
                 }
@@ -1506,6 +1517,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::sound_state::{WorldTriggerManager, adopt_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -3125,7 +3137,11 @@ mod tests {
     #[test]
     fn c_world_sound_remove_emitter_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002b77c0__generated,
+            |c| {
+                c.release_object(FIX + 0x1000);
+                c.release_object(FIX + 0x1000 + WORLD_SOUND_LIST_SIZE);
+                ssx3_ee::s08::f_002b77c0__generated(c);
+            },
             a_c_world_sound_remove_emitter,
             64,
             &|c, r, seed| {
@@ -3146,17 +3162,21 @@ mod tests {
                         1 => 1,
                         2 => 2,
                         3 => 4,
+                        // Past the 67 ids: the position, then the next list.
+                        _ if l == 0 && seed % 2 == 0 => [68, 72][seed as usize / 2 % 2],
                         _ => 6,
                     };
                     put32(c, base, count);
                     for j in 0..count {
                         let mut w = r.next_u32();
-                        if j == 0 || (j == 2 && count > 2) {
+                        if j == 0 || (j == 2 && count > 2) || j == 67 {
                             w = p_word;
                         }
                         put32(c, base + 4 + 4 * j, w);
                     }
                 }
+                adopt_stale::<WorldSoundList>(c, this);
+                adopt_stale::<WorldSoundList>(c, this + WORLD_SOUND_LIST_SIZE);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = p_inst;
             },

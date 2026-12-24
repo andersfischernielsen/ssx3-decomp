@@ -164,7 +164,12 @@ pub fn world_sound_query_tree_node(
             let slot = list
                 .wrapping_add(count.wrapping_shl(2))
                 .wrapping_add(LIST_OVERLAPS);
-            wr32(c, slot, item);
+            // Past the list's 67 ids the word may belong to the next list.
+            if count < 67 {
+                wr32(c, slot, item);
+            } else {
+                c.lend_at(&[slot], |c| wr32(c, slot, item));
+            }
             wr32(c, list + LIST_COUNT, count.wrapping_add(1));
         }
         item = rd32(c, item + ITEM_NEXT);
@@ -331,6 +336,30 @@ mod tests {
         put32(c, key + KEY_Z, z);
     }
 
+    /// The query fills the list past its 67 ids: the words are the position, then the count of
+    /// the next listener's list, which is live.
+    #[test]
+    fn an_id_past_the_list_goes_to_the_object_there() {
+        use crate::sound_state::{WorldSoundList, adopt_stale};
+        const NEXT: u32 = LIST + 0x120;
+        fakes::boundary_mapped(
+            |c| {
+                c.release_object(NEXT);
+                ssx3_ee::s08::f_002b83f8__generated(c);
+            },
+            a_world_sound_query_tree_node,
+            8,
+            &|c, seed| {
+                // One emitter at the root and no children.
+                query_fixture(c, 22);
+                put32(c, LIST + LIST_COUNT, [66, 67, 70, 71][seed as usize % 4]);
+                adopt_stale::<WorldSoundList>(c, NEXT);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
     // Branches: classification outside at each of the six cell edges; crossing at levels 0, 1, 2, 3
     // and 11; typed-node list empty, non-type-5 only, type 5 only, mixed with two appends; leaf
     // level 11 (with non-null children: no recursion); non-leaf with each child slot 0..7 non-null
@@ -343,109 +372,111 @@ mod tests {
             ssx3_ee::s08::f_002b83f8__generated,
             a_world_sound_query_tree_node,
             SEEDS,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x002b_83f8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                c.g[GP][0] = GAME_GP as u64;
-                let inside = seed >= 12;
-                let margin: f32 = if inside && seed % 5 == 4 { 0.25 } else { 0.2 };
-                put32(c, GAME_GP.wrapping_sub(GP_TREE_MARGIN), margin.to_bits());
-
-                let k = if inside { seed - 12 } else { 0 };
-                let (level, pos) = if !inside {
-                    let pos = match seed % 6 {
-                        0 => [-2.0f32, 4.0, 4.0],
-                        1 => [10.0, 4.0, 4.0],
-                        2 => [4.0, -2.0, 4.0],
-                        3 => [4.0, 10.0, 4.0],
-                        4 => [4.0, 4.0, -2.0],
-                        _ => [4.0, 4.0, 10.0],
-                    };
-                    (3u32, pos)
-                } else if k % 7 == 0 {
-                    (11u32, [4.0f32, 4.0, 4.0])
-                } else if k % 17 == 0 {
-                    (0u32, [0.5f32, 0.5, 0.5])
-                } else if k % 13 == 0 {
-                    (1u32, [1.0f32, 1.0, 1.0])
-                } else if k % 11 == 0 {
-                    (2u32, [1.0f32, 1.0, 1.0])
-                } else {
-                    let pos = match k % 4 {
-                        0 => [4.0f32, 4.0, 4.0],
-                        1 => [6.0, 6.0, 6.0],
-                        2 => [6.0, 4.0, 4.0],
-                        _ => [4.0, 6.0, 4.0],
-                    };
-                    (3u32, pos)
-                };
-                node_key(c, KEY, level, 0, 0, 0);
-                put32(c, QUERY + QUERY_POSITION, POSITION);
-                put32(c, POSITION + POSITION_X, pos[0].to_bits());
-                put32(c, POSITION + POSITION_Y, pos[1].to_bits());
-                put32(c, POSITION + POSITION_Z, pos[2].to_bits());
-                put32(c, POSITION + 0xc, r.next_u32());
-                put32(c, PARTIAL + CALLBACK_LIST, LIST);
-                put32(c, INSIDE + CALLBACK_LIST, LIST2);
-                put32(c, LIST + LIST_COUNT, 0);
-                put32(c, LIST2 + LIST_COUNT, 0);
-
-                // Root emitter list: empty, type-4 only, one type 5, or [5, 4, 5].
-                let root_kind = if inside { k % 4 } else { 2 };
-                match root_kind {
-                    0 => {}
-                    1 => {
-                        item(c, ROOT_ITEMS, 0, 4);
-                        put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
-                    }
-                    2 => {
-                        item(c, ROOT_ITEMS, 0, 5);
-                        put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
-                    }
-                    _ => {
-                        item(c, ROOT_ITEMS, ROOT_ITEMS + 0x20, 5);
-                        item(c, ROOT_ITEMS + 0x20, ROOT_ITEMS + 0x40, 4);
-                        item(c, ROOT_ITEMS + 0x40, 0, 5);
-                        put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
-                    }
-                }
-
-                // Child presence: none, one slot 0..7 alone, or all eight.
-                let pattern = if inside { k % 10 } else { 0 };
-                for i in 0..8u32 {
-                    let present = inside
-                        && match pattern {
-                            0 => false,
-                            9 => true,
-                            n => n - 1 == i,
-                        };
-                    let child = CHILDREN + i * 0x40;
-                    let grand = GRANDCHILDREN + i * 0x40;
-                    if present {
-                        put32(c, ROOT + i * CHILD_PTR, child);
-                        // Child: distinct list [5, 4 or 5] and one grandchild in slot i.
-                        let cbase = CHILD_ITEMS + i * 0x60;
-                        item(c, cbase, cbase + 0x20, 5);
-                        item(c, cbase + 0x20, 0, if i % 2 == 0 { 4 } else { 5 });
-                        put32(c, child + NODE_TYPED_LIST, cbase);
-                        put32(c, child + i * CHILD_PTR, grand);
-                        // Grandchild: one type-5 node, no children.
-                        let gbase = GRAND_ITEMS + i * 0x40;
-                        item(c, gbase, gbase + 0x20, 5);
-                        item(c, gbase + 0x20, 0, 4);
-                        put32(c, grand + NODE_TYPED_LIST, gbase);
-                    } else {
-                        put32(c, ROOT + i * CHILD_PTR, 0);
-                    }
-                }
-
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(PARTIAL);
-                c.g[A2][0] = sx(INSIDE);
-                c.g[A3][0] = sx(QUERY);
-                c.g[T0][0] = sx(ROOT);
-                c.g[T1][0] = sx(KEY);
-            },
+            &|c, seed| query_fixture(c, seed),
         );
+    }
+
+    fn query_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x002b_83f8, 0);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        c.g[GP][0] = GAME_GP as u64;
+        let inside = seed >= 12;
+        let margin: f32 = if inside && seed % 5 == 4 { 0.25 } else { 0.2 };
+        put32(c, GAME_GP.wrapping_sub(GP_TREE_MARGIN), margin.to_bits());
+
+        let k = if inside { seed - 12 } else { 0 };
+        let (level, pos) = if !inside {
+            let pos = match seed % 6 {
+                0 => [-2.0f32, 4.0, 4.0],
+                1 => [10.0, 4.0, 4.0],
+                2 => [4.0, -2.0, 4.0],
+                3 => [4.0, 10.0, 4.0],
+                4 => [4.0, 4.0, -2.0],
+                _ => [4.0, 4.0, 10.0],
+            };
+            (3u32, pos)
+        } else if k % 7 == 0 {
+            (11u32, [4.0f32, 4.0, 4.0])
+        } else if k % 17 == 0 {
+            (0u32, [0.5f32, 0.5, 0.5])
+        } else if k % 13 == 0 {
+            (1u32, [1.0f32, 1.0, 1.0])
+        } else if k % 11 == 0 {
+            (2u32, [1.0f32, 1.0, 1.0])
+        } else {
+            let pos = match k % 4 {
+                0 => [4.0f32, 4.0, 4.0],
+                1 => [6.0, 6.0, 6.0],
+                2 => [6.0, 4.0, 4.0],
+                _ => [4.0, 6.0, 4.0],
+            };
+            (3u32, pos)
+        };
+        node_key(c, KEY, level, 0, 0, 0);
+        put32(c, QUERY + QUERY_POSITION, POSITION);
+        put32(c, POSITION + POSITION_X, pos[0].to_bits());
+        put32(c, POSITION + POSITION_Y, pos[1].to_bits());
+        put32(c, POSITION + POSITION_Z, pos[2].to_bits());
+        put32(c, POSITION + 0xc, r.next_u32());
+        put32(c, PARTIAL + CALLBACK_LIST, LIST);
+        put32(c, INSIDE + CALLBACK_LIST, LIST2);
+        put32(c, LIST + LIST_COUNT, 0);
+        put32(c, LIST2 + LIST_COUNT, 0);
+
+        // Root emitter list: empty, type-4 only, one type 5, or [5, 4, 5].
+        let root_kind = if inside { k % 4 } else { 2 };
+        match root_kind {
+            0 => {}
+            1 => {
+                item(c, ROOT_ITEMS, 0, 4);
+                put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
+            }
+            2 => {
+                item(c, ROOT_ITEMS, 0, 5);
+                put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
+            }
+            _ => {
+                item(c, ROOT_ITEMS, ROOT_ITEMS + 0x20, 5);
+                item(c, ROOT_ITEMS + 0x20, ROOT_ITEMS + 0x40, 4);
+                item(c, ROOT_ITEMS + 0x40, 0, 5);
+                put32(c, ROOT + NODE_TYPED_LIST, ROOT_ITEMS);
+            }
+        }
+
+        // Child presence: none, one slot 0..7 alone, or all eight.
+        let pattern = if inside { k % 10 } else { 0 };
+        for i in 0..8u32 {
+            let present = inside
+                && match pattern {
+                    0 => false,
+                    9 => true,
+                    n => n - 1 == i,
+                };
+            let child = CHILDREN + i * 0x40;
+            let grand = GRANDCHILDREN + i * 0x40;
+            if present {
+                put32(c, ROOT + i * CHILD_PTR, child);
+                // Child: distinct list [5, 4 or 5] and one grandchild in slot i.
+                let cbase = CHILD_ITEMS + i * 0x60;
+                item(c, cbase, cbase + 0x20, 5);
+                item(c, cbase + 0x20, 0, if i % 2 == 0 { 4 } else { 5 });
+                put32(c, child + NODE_TYPED_LIST, cbase);
+                put32(c, child + i * CHILD_PTR, grand);
+                // Grandchild: one type-5 node, no children.
+                let gbase = GRAND_ITEMS + i * 0x40;
+                item(c, gbase, gbase + 0x20, 5);
+                item(c, gbase + 0x20, 0, 4);
+                put32(c, grand + NODE_TYPED_LIST, gbase);
+            } else {
+                put32(c, ROOT + i * CHILD_PTR, 0);
+            }
+        }
+
+        c.g[A0][0] = sx(r.next_u32());
+        c.g[A1][0] = sx(PARTIAL);
+        c.g[A2][0] = sx(INSIDE);
+        c.g[A3][0] = sx(QUERY);
+        c.g[T0][0] = sx(ROOT);
+        c.g[T1][0] = sx(KEY);
     }
 }

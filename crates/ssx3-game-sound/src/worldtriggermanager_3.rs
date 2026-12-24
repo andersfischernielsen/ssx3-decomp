@@ -26,6 +26,7 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use crate::sound_state::{WorldSoundList};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
@@ -61,8 +62,10 @@ const TRIGGER_NAME: u32 = 0x40;
 
 /// `cWorldSound`'s nearby-emitter list for one listener: count (`+0`), the position it was built
 /// for (`+0x110`) and its refresh flag (`+0x11c`, 0 = always).
+#[cfg(all(test, feature = "ee-reference"))]
 const NEAR_COUNT: u32 = 0x0;
 const NEAR_POS: u32 = 0x110;
+#[cfg(all(test, feature = "ee-reference"))]
 const NEAR_REFRESH: u32 = 0x11c;
 /// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
 /// `+0x10`, reached through `module + 0x20`.
@@ -535,8 +538,11 @@ pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> 
 /// value. The tree query gets a stack copy of it.
 pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     with_stack(c, 0x40, |c, base| -> R<()> {
-        let flag = rf(c, list.wrapping_add(NEAR_REFRESH));
+        let flag = FpuF32(
+            c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]),
+        );
         if !flag.eq_s(FpuF32::ZERO) {
+            c.sync_object(list);
             for (i, w) in pos.iter().enumerate() {
                 wr32(c, base.wrapping_add(0x10 + 4 * i as u32), *w);
             }
@@ -554,7 +560,10 @@ pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32;
                 return Ok(());
             }
         }
-        wr32(c, list.wrapping_add(NEAR_COUNT), 0);
+        c.object::<WorldSoundList>(list).count = 0;
+        // The tree query appends into the list block itself: write the view back and drop the
+        // object before it runs, then load what it appended.
+        c.release_object(list);
         let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
         let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
         let ctx = base + 0x20;
@@ -587,9 +596,7 @@ pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32;
                 [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
             )?;
         }
-        for (i, w) in pos.iter().enumerate() {
-            wr32(c, list.wrapping_add(NEAR_POS + 4 * i as u32), *w);
-        }
+        c.object::<WorldSoundList>(list).pos = pos;
         Ok(())
     })
 }
@@ -691,6 +698,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::sound_state::adopt_stale;
 
     const GATE: u32 = DATA + 0x2600;
     const MAGIC: u32 = 0x5e20_0051;
@@ -780,6 +788,12 @@ mod tests {
                 c.bus.write32(at, c.g[T0][0] as u32);
                 c.bus.write32(at + 4, c.g[T1][0] as u32);
             }
+            // The query appends to the list block itself, at the count it finds there.
+            let ctx = c.g[A1][0] as u32;
+            let list = c.bus.read32(ctx);
+            let count = c.bus.read32(list);
+            c.bus.write32(list + 4 + 4 * count, 77 + n);
+            c.bus.write32(list, count + 1);
             answer(c, 0)
         };
         fake_falloff s08 OVERRIDE_002B82B8 f_002b82b8__generated |c| {
@@ -894,6 +908,12 @@ mod tests {
 
     // --- cWorldSound_RefreshNearbyEmitters. -----------------------------------------------------
 
+    // The list is live, as in the game.
+    fn old_refresh_nearby_emitters(c: &mut Cpu) {
+        c.release_object(LIST);
+        ssx3_ee::s08::f_002b75d0__generated(c);
+    }
+
     // Branches: refresh flag 0 (always rebuild) and nonzero; distance <= 10 (early return, list
     // untouched) and > 10 (rebuild), including a 10.0 threshold case and moves along each axis;
     // cell 0 subtree null/non-null; each cell 1..7 subtree null/non-null and all-null trees;
@@ -902,7 +922,7 @@ mod tests {
     #[test]
     fn world_sound_refresh_nearby_emitters_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_002b75d0__generated,
+            old_refresh_nearby_emitters,
             a_world_sound_refresh_nearby_emitters,
             120,
             &|c, seed| {
@@ -961,6 +981,7 @@ mod tests {
                         },
                     );
                 }
+                adopt_stale::<WorldSoundList>(c, LIST);
                 c.g[A0][0] = sx(LIST);
                 c.g[A1][0] = sx(POS);
             },
