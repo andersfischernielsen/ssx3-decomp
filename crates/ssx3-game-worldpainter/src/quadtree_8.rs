@@ -23,12 +23,12 @@
 //! Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -772,11 +772,7 @@ pub fn c_ps2_mem_card_set_state(c: &mut Cpu, this_full: u64, state_full: u64) ->
                 let v0 = mc_open(c, this, this.wrapping_add(MC_FILE), 1)?;
                 keep_result(c, v0);
                 c.sw(this.wrapping_add(MC_RESULT), u64::MAX);
-                if v0 == 0 {
-                    Exit::Done
-                } else {
-                    Exit::Fail
-                }
+                if v0 == 0 { Exit::Done } else { Exit::Fail }
             }
             0x1d => {
                 let handle = c.lw(this.wrapping_add(MC_RESULT));
@@ -784,11 +780,7 @@ pub fn c_ps2_mem_card_set_state(c: &mut Cpu, this_full: u64, state_full: u64) ->
                 let size = c.lw(this.wrapping_add(MC_SIZE));
                 let v0 = call_full(c, SCE_MC_READ, [handle, buffer, size, 0, 0, 0, 0, 0])?;
                 keep_result(c, v0);
-                if v0 == 0 {
-                    Exit::Done
-                } else {
-                    Exit::Fail
-                }
+                if v0 == 0 { Exit::Done } else { Exit::Fail }
             }
             0x24 => {
                 c.sw(this.wrapping_add(MC_REQ_18), 0);
@@ -892,9 +884,10 @@ fn finish(c: &mut Cpu, this_full: u64, exit: Exit) -> R<()> {
         return Ok(());
     }
     if let Exit::Refresh = exit
-        && c.lw(this.wrapping_add(MC_BUSY)) == 0 {
-            call_full(c, DO_GET_INFO, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
+        && c.lw(this.wrapping_add(MC_BUSY)) == 0
+    {
+        call_full(c, DO_GET_INFO, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
     Ok(())
 }
 
@@ -994,7 +987,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `quadtree_8`).

@@ -8,12 +8,12 @@
 //! lent to `SetNameBySlot` and `UStr_FromAscii`.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_bytes, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_bytes};
 
 mod state {
     pub const VTABLE: u32 = 8;

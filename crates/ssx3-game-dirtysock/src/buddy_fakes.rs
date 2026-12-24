@@ -1,12 +1,12 @@
 //! The callees of the buddy functions, for [`crate::row_fakes`].
 
-use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 use crate::difftest::GAME_GP;
-use crate::row_fakes::{self, active, answer, callees, heap, on_stack, stand_in, Look, INSIDE};
+use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+use crate::row_fakes::{self, INSIDE, Look, active, answer, callees, heap, on_stack, stand_in};
 use crate::ssx3_ee;
-use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::Cpu;
 use Look::*;
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 
 pub(crate) use crate::row_fakes::*;
 

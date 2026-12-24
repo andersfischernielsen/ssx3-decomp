@@ -39,11 +39,11 @@
 //! (all old callees are guest functions, now native owners in this crate or `ssx3-game-sys`).
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -711,7 +711,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
 

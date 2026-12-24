@@ -75,9 +75,10 @@ impl MemoryCard {
         let mut card = Self::blank();
         card.path = path.to_path_buf();
         if let Some(dir) = path.parent()
-            && !dir.as_os_str().is_empty() {
-                std::fs::create_dir_all(dir)?;
-            }
+            && !dir.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(dir)?;
+        }
         let exists = path.exists();
         let mut f = OpenOptions::new()
             .read(true)

@@ -8,11 +8,11 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 #[cfg(test)]
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::call_indirect;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::call_indirect;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -221,10 +221,10 @@ pub(crate) mod tests {
     use crate::difftest::fakes;
     use crate::difftest::fakes::check_reaching;
 
-    #[allow(unused_imports)]
-    use crate::game::fe::ovstatereplay::tests::oc1526_hook;
     pub(crate) use crate::game::fe::ovstatereplay::tests::OC1526_CTRL;
     pub(crate) use crate::game::fe::ovstatereplay::tests::OC1526_MAGIC;
+    #[allow(unused_imports)]
+    use crate::game::fe::ovstatereplay::tests::oc1526_hook;
 
     /// Fixture for `entry`: the init calls, the main call and `exit` are fakes, the two
     /// kernel syscalls go to the fake syscall hook; the function takes no inputs.

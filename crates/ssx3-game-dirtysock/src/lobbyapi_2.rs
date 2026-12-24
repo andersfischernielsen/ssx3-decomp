@@ -30,14 +30,14 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::debug_print;
-use crate::buddyapi_4::{Request, ANSWER};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::buddyapi_4::{ANSWER, Request};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -697,19 +697,21 @@ pub fn lobby_api_pop_ping_request(
 /// wildcard until the queue at `api+0x53c` is empty. The `out` record passed to
 /// `LobbyApi_PopRequest` is a discarded scratch buffer in a frame of the old size.
 pub fn lobby_api_flush_requests(c: &mut Cpu, api: u32) -> R<()> {
-    with_frame(c, 0x70, |c, frame| loop {
-        call_full(
-            c,
-            LOBBY_API_POP_REQUEST,
-            [sx(api), sx(frame), TAG_DQUE, 0, 0, 0, 0, 0],
-        )?;
-        if c.g[V0][0] != 0 {
-            if event_due(c) {
-                deliver_event_here(c, 0x003e_7ad8);
+    with_frame(c, 0x70, |c, frame| {
+        loop {
+            call_full(
+                c,
+                LOBBY_API_POP_REQUEST,
+                [sx(api), sx(frame), TAG_DQUE, 0, 0, 0, 0, 0],
+            )?;
+            if c.g[V0][0] != 0 {
+                if event_due(c) {
+                    deliver_event_here(c, 0x003e_7ad8);
+                }
+                continue;
             }
-            continue;
+            return Ok(());
         }
-        return Ok(());
     })
 }
 
@@ -936,12 +938,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi_2`).

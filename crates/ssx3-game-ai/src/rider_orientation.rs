@@ -5,13 +5,13 @@
 //! the read-only MAC register. The half-angle and axis products use COP1 arithmetic.
 
 use crate::abi;
-use crate::call::{gcall, Flow};
+use crate::call::{Flow, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-use ssx3_ee_rt::Cpu;
 
 const POSITION: u32 = 0x110;
 const ROTATION: u32 = 0x120;
@@ -223,7 +223,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA, GAME_GP};
+    use crate::difftest::{self, DATA, GAME_GP, fakes};
     use crate::ssx3_ee::s00;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
 

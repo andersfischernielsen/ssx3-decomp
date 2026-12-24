@@ -26,11 +26,11 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, farg};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -437,11 +437,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
         let scaled = squared * factor;
         let lo = lit(c, LIT_MIN);
         let hi = lit(c, LIT_MAX);
-        if lo.le(scaled) {
-            scaled.min(hi)
-        } else {
-            lo
-        }
+        if lo.le(scaled) { scaled.min(hi) } else { lo }
     };
 
     // The cosines of the two lip angles.
@@ -578,7 +574,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
     /// The gate word of this module's fakes and its magic.
@@ -665,11 +661,7 @@ mod tests {
 
     /// A w lane: zero mostly, sometimes a small value.
     fn w_lane(r: &mut Rng) -> u32 {
-        if r.next_u32() % 5 == 0 {
-            r.f32(0.5)
-        } else {
-            0
-        }
+        if r.next_u32() % 5 == 0 { r.f32(0.5) } else { 0 }
     }
 
     fn put_vec(c: &mut Cpu, at: u32, v: [u32; 4]) {

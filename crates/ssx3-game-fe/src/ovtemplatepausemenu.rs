@@ -2,13 +2,13 @@
 //! names, positions and pulse colours are native values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::{str_hash, str_hash_bytes};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 const VTABLE: u32 = 8;
@@ -813,7 +813,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -1005,11 +1005,7 @@ mod tests {
                     c.bus
                         .write8(global(GLOBALS, SELECTED_GLOBAL), (index % 8) as u8);
                 }
-                if present {
-                    wide(seed / 4, widget)
-                } else {
-                    0
-                }
+                if present { wide(seed / 4, widget) } else { 0 }
             }
             FIND_FRAME => {
                 if seed & 2 != 0 {

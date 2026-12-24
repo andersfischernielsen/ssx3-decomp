@@ -15,14 +15,14 @@
 //! every register as the original has it there ([`crate::events`]).
 
 use crate::abi;
-use crate::call::{call_ptr, guest, Callee, Frame};
+use crate::call::{Callee, Frame, call_ptr, guest};
 use crate::game::ai::rider::rate_step_60;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -129,7 +129,7 @@ mod seq_field {
 
 /// Direct calls (same shard).
 mod callee {
-    use super::{ee, Callee};
+    use super::{Callee, ee};
 
     pub const RIDER_BUILD_WORLD_MATRIX: Callee = Callee {
         addr: 0x0011_e098,
@@ -268,8 +268,8 @@ pub fn rider_base_post_update_main_state(c: &mut Cpu) {
 /// `RiderBase_HandleSubStateInput(base, input)` (0x111728): the sub state's
 /// HandleInput with the control-input record (a1 passes through).
 pub fn rider_base_handle_sub_state_input(c: &mut Cpu) {
-    use ee::s00 as s;
     use Handler::{Direct, Table};
+    use ee::s00 as s;
     const fn d(addr: u32, f: GuestFn) -> Handler {
         Direct(Callee { addr, f })
     }
@@ -454,7 +454,7 @@ fn c_eq_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
 /// VU0 macro-mode helpers (the vector library idioms the rider code
 /// inlines). They write the VF lanes, ACC lanes and Q the original leaves.
 mod vu {
-    use crate::ps2f::{vu0_scratch, Vec4, VuF32};
+    use crate::ps2f::{Vec4, VuF32, vu0_scratch};
     use ssx3_ee_rt::Cpu;
 
     pub const X: u8 = 8;
@@ -730,7 +730,7 @@ pub fn rider_anim_update_seq_type02(c: &mut Cpu) {
 /// stance. Returns whether it turned.
 pub fn rider_turn_around_if_backward(c: &mut Cpu) {
     guest(c, |c| {
-        use crate::ps2f::{vu0_scratch, Vec4, VuF32};
+        use crate::ps2f::{Vec4, VuF32, vu0_scratch};
         c.cycles += 10;
         let frame = Frame::open(c, 0x70);
         c.f[2] = 0;
@@ -1141,9 +1141,9 @@ mod tests {
     //! are chosen by the seed so every path is taken.
     use crate::difftest::events::{check_events, schedule};
     use crate::difftest::fakes::*;
-    use crate::difftest::{check, elf_image, fresh, put_words, Rng, GAME_GP, RA};
-    use ssx3_ee_rt::cpu::reg::*;
+    use crate::difftest::{GAME_GP, RA, Rng, check, elf_image, fresh, put_words};
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::reg::*;
 
     const SEEDS: u32 = 300;
 

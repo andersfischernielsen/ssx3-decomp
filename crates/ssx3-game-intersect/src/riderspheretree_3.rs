@@ -32,12 +32,12 @@
 //! machine with a message there).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -890,7 +890,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.

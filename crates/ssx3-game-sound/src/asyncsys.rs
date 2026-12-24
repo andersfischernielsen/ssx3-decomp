@@ -16,12 +16,12 @@
 //! the dropped-argument audit).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::guest_call;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
@@ -562,8 +562,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
-    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B};
 
     /// The gate word of this unit's fakes and its magic.
     const GATE: u32 = DATA + 0x2100;

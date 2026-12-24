@@ -32,11 +32,11 @@
 
 use crate::abi;
 use crate::all_in_one_fe::ov_state_static_init_record;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ui_boundaries::str_hash;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 

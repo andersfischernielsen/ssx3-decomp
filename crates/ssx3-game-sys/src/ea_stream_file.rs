@@ -12,12 +12,12 @@
 //! leaves leave behind.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest_call::{call_words, with_stack};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,11 +127,7 @@ pub fn async_file_from_handle(c: &mut Cpu, handle: u64) -> u32 {
         return 0;
     }
     let slot = rd32(c, ASYNC_SLOTS).wrapping_add(index * ASYNC_SLOT_SIZE);
-    if c.lw(slot) == handle {
-        slot
-    } else {
-        0
-    }
+    if c.lw(slot) == handle { slot } else { 0 }
 }
 
 fn a_from_handle(c: &mut Cpu) {
@@ -470,7 +466,7 @@ fn a_get_ticks(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fresh, ram_diff_skipping, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fresh, ram_diff_skipping};
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x62_8000` ..

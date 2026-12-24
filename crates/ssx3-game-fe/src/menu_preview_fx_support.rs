@@ -5,11 +5,11 @@
 //! omit those lanes. See the n13 `menu_preview_fx_support/audit-proofs.tsv`.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 mod bolt {
     pub const ATTACHED: u32 = 0;
@@ -219,7 +219,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA};
+    use crate::difftest::{DATA, fakes, fill};
     use fakes::{fall_back, hook, prev_cell};
 
     const GATE: u32 = DATA + 0x3f210;

@@ -25,11 +25,11 @@
 //! with a message after a very large number of rounds instead of spinning forever).
 
 use crate::abi::{arg, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -810,7 +810,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP, SP as TSP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as TSP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64f0;

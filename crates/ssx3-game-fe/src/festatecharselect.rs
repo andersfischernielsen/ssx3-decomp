@@ -1,14 +1,14 @@
 //! Character selection, live menu widgets and owned preview values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 mod state {
@@ -1017,8 +1017,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
@@ -2392,11 +2392,7 @@ mod tests {
         for (i, axis) in PREVIEW_AXES.into_iter().enumerate() {
             for lane in 0..3 {
                 let value = if seed / 96 % 2 == 0 {
-                    if i == lane {
-                        1.0f32
-                    } else {
-                        0.0
-                    }
+                    if i == lane { 1.0f32 } else { 0.0 }
                 } else {
                     ((seed % 7) as f32 - 3.0) * 0.125 + (i + lane + 1) as f32 * -0.25
                 };

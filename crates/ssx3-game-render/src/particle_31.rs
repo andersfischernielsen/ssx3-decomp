@@ -23,9 +23,9 @@ use crate::events::{deliver_event_here, event_due};
 use crate::particle_10::{dma_send_gif_normal, fixunssfdi};
 use crate::ps2f::FpuF32;
 use crate::waits::wait_round;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::RA, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,11 +120,7 @@ fn wait_hw(c: &mut Cpu, head: u32, what: &str, mut probe: impl FnMut(&mut Cpu) -
 /// Signed 32-bit division with the EE's divide-by-zero and `MIN / -1` results.
 fn sdiv(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -134,11 +130,7 @@ fn sdiv(n: i32, d: i32) -> i32 {
 
 /// Unsigned 32-bit division with the EE's divide-by-zero quotient.
 fn udiv(n: u32, d: u32) -> u32 {
-    if d == 0 {
-        u32::MAX
-    } else {
-        n / d
-    }
+    if d == 0 { u32::MAX } else { n / d }
 }
 
 /// The old generated unsigned-`int` to float conversion (`cvt.s.w`, doubling the rounded-up half
@@ -666,11 +658,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_31`).
     const GATE: u32 = DATA + 0x3a80;

@@ -7,15 +7,15 @@
 
 use crate::abi;
 use crate::bankmonitor_15::song_stream_status;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::sndstrm::{get_request_status_value, RequestStatus};
+use ssx3_game_sys::sndstrm::{RequestStatus, get_request_status_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1178,7 +1178,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{self, Returns, Row, Script};
     use crate::path_fakes;
 

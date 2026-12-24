@@ -27,11 +27,11 @@
 //! not take them (`AI_GetFrameCounter`, `Math_Atan`, `RandU`, the aggression instance getter).
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
@@ -168,11 +168,7 @@ fn rem_s(n: i32, d: i32) -> i32 {
 /// `cvt.w.s` then `cvt.s.w`, minus one when that rounded up: the FPU floor of the old bodies.
 fn floor_fpu(x: FpuF32) -> FpuF32 {
     let t = FpuF32::from_i32(x.to_i32());
-    if x.lt(t) {
-        t - fc(1.0)
-    } else {
-        t
-    }
+    if x.lt(t) { t - fc(1.0) } else { t }
 }
 
 /// `x - floor(x * inv_two_pi + 0.5) * two_pi` (the angle wrapped into -pi..pi); the two `.lit4`
@@ -319,11 +315,7 @@ pub fn computer_actor_rider_think_gate(c: &mut Cpu, ai: u32, input: u32) -> R<()
 
 /// A skill value source: a `.lit4` offset below `gp`, or 0 for the immediate 100.0.
 fn skill(c: &mut Cpu, off: u32) -> FpuF32 {
-    if off == 0 {
-        fc(100.0)
-    } else {
-        lit(c, off)
-    }
+    if off == 0 { fc(100.0) } else { lit(c, off) }
 }
 
 /// Table A (levels 1..5, every mode): skill A, skill B, the rider's far-behind threshold, far-ahead
@@ -888,7 +880,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, put_words, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec, put_words};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;

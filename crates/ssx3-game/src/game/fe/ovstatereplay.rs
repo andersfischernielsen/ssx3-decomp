@@ -10,11 +10,11 @@ use crate::call::Flow;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::call_indirect;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::call_indirect;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -819,8 +819,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
+    use crate::difftest::scramble;
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -838,11 +838,11 @@ pub(crate) mod tests {
 
     use crate::game::be::belibrary::bolts_load_db;
 
+    use crate::game::lib::libc::tests::DST;
+    use crate::game::lib::libc::tests::REENT_3;
     use crate::game::lib::libc::tests::dbl;
     use crate::game::lib::libc::tests::dbl_2;
     use crate::game::lib::libc::tests::heap_init;
-    use crate::game::lib::libc::tests::DST;
-    use crate::game::lib::libc::tests::REENT_3;
 
     /// Shared fixture of the four jump-table fragments: `t0` points at a
     /// struct whose word at +0x7c is the destination buffer, `a3` the

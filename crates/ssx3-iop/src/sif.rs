@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::irx::layout;
 use crate::kernel::{Status, Wait};
-use crate::{Iop, EXEC_FINISH, RPC_LOOP, UNWIND};
+use crate::{EXEC_FINISH, Iop, RPC_LOOP, UNWIND};
 
 pub const CMD_REND: u32 = 0x8000_0008;
 pub const SERVER_XOR: u32 = 0xACAC_ACAC;

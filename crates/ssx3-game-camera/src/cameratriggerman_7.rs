@@ -42,12 +42,12 @@
 //! that do not read them. Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::cameratriggerman_4::{rd32, remove_from_hash};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -336,10 +336,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::{a_camera_line_bound_obj_clamp_point, a_camera_trigger_man_remove_trigger_regions};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     const SEEDS: u32 = 160;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -514,11 +514,7 @@ mod tests {
         let identity = seed % 3 == 0;
         for i in 0..16u32 {
             let v = if identity {
-                if i / 4 == i % 4 {
-                    0x3f80_0000
-                } else {
-                    0
-                }
+                if i / 4 == i % 4 { 0x3f80_0000 } else { 0 }
             } else {
                 rf(r)
             };

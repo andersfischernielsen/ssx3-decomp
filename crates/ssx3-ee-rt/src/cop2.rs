@@ -4,7 +4,7 @@
 //! recompiler to per-op calls on [`Cpu::vu0`] (see [`crate::vu0`]); the VU
 //! itself lives in the hardware model.
 
-use crate::cpu::{sx, Cpu};
+use crate::cpu::{Cpu, sx};
 
 impl Cpu {
     pub fn qmfc2(&mut self, rt: usize, fd: usize) {

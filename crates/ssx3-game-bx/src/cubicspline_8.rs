@@ -21,10 +21,10 @@
 //! Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -265,8 +265,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 

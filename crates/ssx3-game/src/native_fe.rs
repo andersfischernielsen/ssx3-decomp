@@ -1,6 +1,6 @@
 use ssx3_ee_rt::{
-    cpu::reg::{A0, RA},
     Cpu,
+    cpu::reg::{A0, RA},
 };
 
 pub(crate) const UI_STATE_RENDER: u32 = 0x0039_e6b8;
@@ -20,7 +20,7 @@ pub(crate) fn ui_state_render(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::V0;
     use std::ptr::addr_of_mut;
 

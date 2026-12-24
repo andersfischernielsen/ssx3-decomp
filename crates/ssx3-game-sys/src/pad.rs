@@ -22,11 +22,11 @@
 //! stack words of the old frames.
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -340,11 +340,7 @@ pub fn sce_pad_info_mode(c: &mut Cpu, port: u32, slot: u32, term: i32, offs: i32
     Ok(match term {
         1 => {
             let id = rd8(c, buf.wrapping_add(DMA_ID));
-            if id == 0xf3 {
-                0
-            } else {
-                id >> 4
-            }
+            if id == 0xf3 { 0 } else { id >> 4 }
         }
         2 => {
             if single(c) {
@@ -674,7 +670,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee as ee;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

@@ -18,8 +18,8 @@
 //! function is a leaf (it calls nothing) and is installed in `TYPED`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 // --- Format constants. -------------------------------------------------------------------------
 
@@ -296,8 +296,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;

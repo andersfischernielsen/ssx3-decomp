@@ -2,9 +2,9 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
+use crate::call::Callee;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
 
 use crate::call::Frame;
 
@@ -12,10 +12,10 @@ pub(crate) use crate::game::world::world::oc435_callee;
 pub(crate) use crate::game::wscript::wscriptman::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -196,8 +196,8 @@ pub fn sky_box_set_section_2(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     // ------------------------------------------------------------ SkyBox_Render
 

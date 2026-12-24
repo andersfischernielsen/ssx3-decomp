@@ -12,9 +12,9 @@ use crate::buddyapi::guest_text;
 use crate::buddyapi_4::tag;
 use crate::call::Unwound;
 use crate::lobbyapi_2::{set_ping_text, set_room_count};
-use crate::lobbyapi_3::{notify, NO_TEXT};
-use crate::lobbyapi_4::{clear_list, SNAPSHOT_LISTS};
-use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::lobbyapi_3::{NO_TEXT, notify};
+use crate::lobbyapi_4::{SNAPSHOT_LISTS, clear_list};
+use crate::tags::{TagRecord, strnzcpy_value, tag_field_find, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::{
     string_value, tag_field_decode_hex, tag_field_get_address, tag_field_get_flags,
@@ -22,9 +22,9 @@ use crate::tags_3::{
 };
 use crate::tags_4::tag_field_get_date;
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 

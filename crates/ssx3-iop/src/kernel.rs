@@ -175,11 +175,11 @@ impl Kernel {
         self.timed.push(Reverse((at, self.seq, ev)));
     }
     pub fn next_timed(&self) -> u64 {
-        self.timed.peek().map(|r| r.0 .0).unwrap_or(u64::MAX)
+        self.timed.peek().map(|r| r.0.0).unwrap_or(u64::MAX)
     }
     pub fn pop_due(&mut self, now: u64) -> Option<Timed> {
-        if self.timed.peek().is_some_and(|r| r.0 .0 <= now) {
-            self.timed.pop().map(|r| r.0 .2)
+        if self.timed.peek().is_some_and(|r| r.0.0 <= now) {
+            self.timed.pop().map(|r| r.0.2)
         } else {
             None
         }
@@ -379,9 +379,10 @@ pub fn reschedule(c: &mut Iop) {
             .unwrap_or(false);
     if !c.k.switch_pending && (cur_running || cur == 0) {
         if cur == 0
-            && let Some(b) = c.k.best_ready() {
-                switch_to(c, b);
-            }
+            && let Some(b) = c.k.best_ready()
+        {
+            switch_to(c, b);
+        }
         return;
     }
     c.k.switch_pending = false;
@@ -454,10 +455,11 @@ pub fn exit_thread(c: &mut Iop) {
         t.status = Status::Dormant;
         t.ctx.r[2] = v0;
         if let Some(m) = t.module_start.take()
-            && let Some(module) = c.k.modules.get_mut(&m) {
-                module.result = Some(v0);
-                eprintln!("[iop] module {} started, result {}", module.name, v0 as i32);
-            }
+            && let Some(module) = c.k.modules.get_mut(&m)
+        {
+            module.result = Some(v0);
+            eprintln!("[iop] module {} started, result {}", module.name, v0 as i32);
+        }
     }
     c.k.switch_pending = true;
     c.k.current = 0;

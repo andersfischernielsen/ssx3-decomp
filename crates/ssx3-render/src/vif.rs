@@ -531,11 +531,7 @@ impl Vif1 {
                 }
                 _ => {
                     let x = w as u8;
-                    if usn {
-                        x as u32
-                    } else {
-                        x as i8 as i32 as u32
-                    }
+                    if usn { x as u32 } else { x as i8 as i32 as u32 }
                 }
             }
         };

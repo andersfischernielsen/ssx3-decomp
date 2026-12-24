@@ -25,11 +25,11 @@
 //! registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1675,7 +1675,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 #[test]
 fn string_value_matches_pointer() {
-    use crate::difftest::{elf_image, fresh, DATA};
+    use crate::difftest::{DATA, elf_image, fresh};
     let mut c = fresh();
     elf_image(&mut c);
     let text = DATA + 0x31;

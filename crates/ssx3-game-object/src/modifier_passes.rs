@@ -6,10 +6,10 @@
 
 use crate::abi::arg64;
 use crate::call::{Flow, Unwound};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (UPDATE_BLOCK, a_update_block, "ModifierBlock_Update"),
@@ -271,7 +271,7 @@ fn a_spline_owner_call(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::FAKE;
-    use crate::difftest::{fresh, Rng};
+    use crate::difftest::{Rng, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
 

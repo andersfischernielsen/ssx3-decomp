@@ -30,13 +30,13 @@
 //! have no effect outside it and are not made.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_scanline, At};
+use crate::waits::{At, pass_scanline};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -728,8 +728,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
@@ -1236,7 +1236,7 @@ mod tests {
     /// put back after an event, the halt after sixty frames.
     #[test]
     fn wait_gif_idle_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         use ssx3_ps2::platform::machine_of;
         fn set_busy(c: &mut Cpu, busy: bool) {
             machine_of(&mut c.bus.plat).hw.ch[2].chcr = (busy as u32) << 8;

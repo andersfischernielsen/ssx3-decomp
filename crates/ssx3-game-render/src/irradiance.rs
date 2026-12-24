@@ -17,9 +17,9 @@
 //! (untouched by both bodies). Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
-use ssx3_ee_rt::funcs::GuestFn;
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
@@ -116,7 +116,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0038_acd0, a_irradiance_load, "I
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -2317,7 +2317,9 @@ mod tests {
                 }
             }
         }
-        eprintln!("fuzz meshes: ok {ok} (+ {ok2} chained pass 2) mismatch {bad} not-implemented {ni} (inputs with clipped fans: {clipped})");
+        eprintln!(
+            "fuzz meshes: ok {ok} (+ {ok2} chained pass 2) mismatch {bad} not-implemented {ni} (inputs with clipped fans: {clipped})"
+        );
         assert_eq!(bad, 0);
     }
 

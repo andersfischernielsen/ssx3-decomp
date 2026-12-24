@@ -21,11 +21,11 @@
 //! the stack scratch (`sq v0, sp`). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
@@ -776,7 +776,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x6420;

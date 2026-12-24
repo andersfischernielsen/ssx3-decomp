@@ -101,7 +101,7 @@ pub fn wait_round(c: &mut Cpu, rounds: &mut u32, head: u32, what: &str) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{watch, Watch, LINE, MOVED, NEVER};
+    use super::testing::{LINE, MOVED, NEVER, Watch, watch};
     use super::*;
     use ssx3_ee_rt::exec::Executor;
     use std::{cell::RefCell, rc::Rc};

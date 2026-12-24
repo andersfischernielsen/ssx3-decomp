@@ -3,12 +3,12 @@
 use crate::abi::{arg64, ret};
 use crate::computer_2::computer_actor_rider_find_attack_side;
 use crate::guest::Addr;
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
 use crate::ps2f::vu0_scratch::set_vf;
 use crate::ps2f::{Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -169,8 +169,8 @@ fn think_wipeout(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
-    use crate::difftest::{fill, put_vec, put_words, DATA, GAME_GP, RA as CALLER};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER, fill, put_vec, put_words};
     use crate::motion_steps::vu0_controls;
     use std::cell::Cell;
 

@@ -7,8 +7,8 @@
 use ssx3_core::elf::{Elf, ElfError};
 
 use crate::boundaries::boundaries;
-use crate::r5900::{decode, Instruction};
-use crate::symbols::{index, Function};
+use crate::r5900::{Instruction, decode};
+use crate::symbols::{Function, index};
 
 /// The EE image plus its function table.
 pub struct Program {

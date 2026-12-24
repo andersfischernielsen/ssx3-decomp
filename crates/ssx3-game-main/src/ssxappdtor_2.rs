@@ -22,11 +22,11 @@
 //! and event delivery inside loops (none here). Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ssxappdtor::set_hint_text;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -681,11 +681,7 @@ fn update_ui_finish(c: &mut Cpu, low: u32, mask_loaded: u64) -> R<u64> {
         return Ok(1);
     }
     let current = c.lw(gp_off(c, GP_PAUSE_MASK));
-    if current & 1 == 0 {
-        Ok(0)
-    } else {
-        Ok(1)
-    }
+    if current & 1 == 0 { Ok(0) } else { Ok(1) }
 }
 
 /// `bool GameModule_UpdatePauseAndUI(self)` (0x244b48): the per-frame UI update. Returns 1
@@ -1086,7 +1082,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

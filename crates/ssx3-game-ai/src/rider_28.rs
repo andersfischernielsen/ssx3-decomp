@@ -35,11 +35,11 @@
 //! tests' `map`). Kernel services: none.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -705,8 +705,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 
     const ENTRY_CONTROLLER: u32 = 0xa0;
     const ENTRY_BASE: u32 = 0xa8;

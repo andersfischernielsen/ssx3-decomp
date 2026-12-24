@@ -1,15 +1,15 @@
 //! `src/seg/seg_21a1c0.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Frame;
+use crate::call::guest;
+use crate::call::sp;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -95,10 +95,10 @@ pub fn sprintf(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::DATA;
     use crate::difftest::check;
     use crate::difftest::elf_image;
     use crate::difftest::fakes::machine;
-    use crate::difftest::DATA;
 
     /// sprintf formats through the real vfprintf on short formats: plain
     /// text, an empty format, `%d` and `%s` (integer path, `_vfiprintf_r`).

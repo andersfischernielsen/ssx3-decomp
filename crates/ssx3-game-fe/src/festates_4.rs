@@ -16,12 +16,12 @@
 //! the test-only `CANDIDATES` lists every authored adapter.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -919,11 +919,7 @@ value_adapter!(
 
 /// `cFEStateOptionsController_v21` (0x18cdb0): 0x100 unless the argument is zero.
 pub fn options_controller_v21(_c: &mut Cpu, _this: u64, _a1: u64, flag: u64) -> u64 {
-    if flag == 0 {
-        0
-    } else {
-        0x100
-    }
+    if flag == 0 { 0 } else { 0x100 }
 }
 leaf_adapter!(
     options_controller_v21_a,
@@ -2163,7 +2159,7 @@ pub mod hud_draw {
         elem_size_value,
     };
     use ssx3_game_render::text_draw::measure_text_value;
-    use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+    use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
     const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
     const FONT_DRAW_TEXT_VARARGS: u32 = 0x001d_c990;

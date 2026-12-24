@@ -9,12 +9,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::abi;
-    use crate::call::{gcall, Flow};
-    use crate::difftest::{fakes, fill, DATA};
+    use crate::call::{Flow, gcall};
+    use crate::difftest::{DATA, fakes, fill};
     use fakes::{fall_back, hook, prev_cell};
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     const TEXTURE_TABLE_SNAPSHOT: u32 = 0x18f8;
     const TEXTURE_TABLE_CURRENT: u32 = 0x3838;

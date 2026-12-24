@@ -1,11 +1,11 @@
 //! A rider's seven attributes, and how far each one is along the character's maximum.
 
 use crate::abi::arg64;
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_8410, attrib0, "BECharInt_GetAttrib0"),

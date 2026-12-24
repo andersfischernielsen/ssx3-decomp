@@ -10,7 +10,7 @@
 //! them). Kernel services: none.
 
 use crate::abi::ret;
-use ssx3_ee_rt::cpu::{reg::GP, Cpu};
+use ssx3_ee_rt::cpu::{Cpu, reg::GP};
 use ssx3_ee_rt::funcs::GuestFn;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -92,7 +92,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `bestate`).

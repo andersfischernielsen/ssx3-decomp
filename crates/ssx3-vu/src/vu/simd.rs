@@ -55,11 +55,7 @@ fn norm(x: uint32x4_t) -> uint32x4_t {
 /// identity.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn opnd<const N: bool>(x: uint32x4_t) -> uint32x4_t {
-    if N {
-        norm(x)
-    } else {
-        x
-    }
+    if N { norm(x) } else { x }
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]

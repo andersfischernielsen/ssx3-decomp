@@ -5,12 +5,12 @@
 //! proof that callers can discard them. See n13's audio-lifetime audit.
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const BANK_LOADED: u32 = 0;
 const BANK_HANDLE: u32 = 4;
@@ -270,7 +270,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

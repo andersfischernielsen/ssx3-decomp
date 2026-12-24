@@ -2,11 +2,11 @@
 //! the lobby, for [`crate::row_fakes`].
 
 use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-use crate::row_fakes::{self, active, answer, callees, heap, stand_in, Look};
+use crate::row_fakes::{self, Look, active, answer, callees, heap, stand_in};
 use crate::ssx3_ee;
-use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::Cpu;
 use Look::*;
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 
 pub(crate) use crate::buddyapi_4::tag;
 pub(crate) use crate::row_fakes::*;
@@ -228,11 +228,7 @@ pub(crate) fn fields(text: &[u8]) -> Vec<u8> {
     let mut quoted = false;
     let mut field = |&byte: &u8| {
         quoted ^= byte == b'"';
-        if byte == b' ' && !quoted {
-            b'\t'
-        } else {
-            byte
-        }
+        if byte == b' ' && !quoted { b'\t' } else { byte }
     };
     text.iter().map(&mut field).collect()
 }

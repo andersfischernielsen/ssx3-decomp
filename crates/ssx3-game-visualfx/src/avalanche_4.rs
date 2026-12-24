@@ -48,12 +48,12 @@ use crate::angerfx::{
     avalanche_pack_bytes3, avalanche_pack_clamped255x3, avalanche_pack_snorm3_alpha,
 };
 use crate::avalanche::{avalanche_add_node_event, avalanche_clamp_vector_value};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::lensfx_2::world_painter_sample_surface_colours_value;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -411,11 +411,7 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
                 node_radius
             } else {
                 let r = (node_radius * (length - fi)).div(fade);
-                if FpuF32::ZERO.lt(r) {
-                    r.sqrt()
-                } else {
-                    r
-                }
+                if FpuF32::ZERO.lt(r) { r.sqrt() } else { r }
             };
             radius = radius.min(RADIUS_MAX).max(RADIUS_MIN);
             let pos0 = pos;
@@ -693,7 +689,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 

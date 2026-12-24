@@ -21,11 +21,11 @@
 //! that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -451,11 +451,7 @@ pub fn slogin_begin_sequence(c: &mut Cpu, result_ptr: u32, error_ptr: u32, a3: u
     let login = login_word(c);
     let op = c.lw(login.wrapping_add(LOGIN_OPERATION));
     let next_step: u64 = if op < 3 {
-        if op == 0 {
-            0
-        } else {
-            1
-        }
+        if op == 0 { 0 } else { 1 }
     } else if op == 3 {
         8
     } else {
@@ -1044,7 +1040,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2880;

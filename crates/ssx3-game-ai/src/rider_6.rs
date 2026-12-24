@@ -16,9 +16,9 @@
 
 use crate::abi::arg;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The rider's position (`+0x110`, used as the centre when none is given).
 const R_POS: u32 = 0x110;
@@ -165,7 +165,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
     // Gate word `DATA+0x6570`, magic `0x5e07_0057`: this unit has no callee to fake, so the

@@ -19,14 +19,14 @@
 //! and FPR leftovers and scratch values left in registers. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{
-    local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone, BoneRecord, MODEL_BONES,
+    BoneRecord, MODEL_BONES, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -639,7 +639,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6580;

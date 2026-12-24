@@ -18,10 +18,10 @@
 //! fixtures never make an event due). Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -430,7 +430,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA, GAME_GP, SP as STACK_TOP};
+    use crate::difftest::{DATA, GAME_GP, SP as STACK_TOP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;

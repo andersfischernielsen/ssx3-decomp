@@ -27,13 +27,13 @@
 //! tests.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 

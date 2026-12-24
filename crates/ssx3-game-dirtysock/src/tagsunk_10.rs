@@ -24,12 +24,12 @@
 //!
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -800,7 +800,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_10`).
@@ -1574,7 +1574,7 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod update_tests {
     use super::*;
-    use crate::difftest::{Rng, GAME_GP};
+    use crate::difftest::{GAME_GP, Rng};
     use crate::login_fakes::*;
     use crate::ssx3_ee::s07;
 

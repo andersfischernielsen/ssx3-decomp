@@ -580,9 +580,10 @@ impl Gs {
 
     pub fn write_reg(&mut self, a: u32, v: u64) {
         if matches!(a, 0x50..=0x53)
-            && let Some(label) = &self.trace {
-                self.trace_log.push(format!("{label} reg {a:#x} = {v:#x}"));
-            }
+            && let Some(label) = &self.trace
+        {
+            self.trace_log.push(format!("{label} reg {a:#x} = {v:#x}"));
+        }
         match a {
             0x50 => self.bitbltbuf = v,
             0x52 => self.trxreg = v,

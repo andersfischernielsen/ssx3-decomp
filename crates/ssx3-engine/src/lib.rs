@@ -48,8 +48,8 @@ pub use {ssx3_core, ssx3_game, ssx3_gfx, ssx3_iop, ssx3_plugin, ssx3_ps2};
 /// without the game: `ssx3_render::vujob::run`, the same function).
 pub mod vu {
     pub use ssx3_gfx::{
-        run_vu_job as run_job, set_vu_offload as set_offload, set_vu_store as set_store,
-        VuCollect as Collect, VuOffload as Offload,
+        VuCollect as Collect, VuOffload as Offload, run_vu_job as run_job,
+        set_vu_offload as set_offload, set_vu_store as set_store,
     };
     pub use ssx3_render::vujob::SharedStore;
 }
@@ -662,11 +662,7 @@ impl Engine {
 /// a time and runs a 60 ms ring dry, so the lead is at least 84 ms there.
 fn audio_lead_secs(pacer: f64, front_frames: usize, android: bool) -> f64 {
     let lead = pacer + front_frames as f64 / f64::from(ssx3_iop::audio::RATE);
-    if android {
-        lead.max(0.084)
-    } else {
-        lead
-    }
+    if android { lead.max(0.084) } else { lead }
 }
 
 #[cfg(test)]

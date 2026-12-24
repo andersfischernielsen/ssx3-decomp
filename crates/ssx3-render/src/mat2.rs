@@ -52,9 +52,9 @@
 //! would run pass 2 "flag 0"; anything else is not implemented.
 
 use crate::bezier::{
-    add, bc, emit_strip, gpu, msub, mul, project_xy, rewrite_st, sub, xform, ClipFlags, Mem,
-    Raster, Rgba, Vertex, COLOUR, EOP, FAN_TAG_A, FAN_TAG_B, FAN_TAG_CTX1, FAN_TAG_CTX2,
-    FAN_TOGGLE, LAST_TOP, PACKET_A, PACKET_B, RETURN_SAVE, STRIP_TAG_CTX1, STRIP_TAG_CTX2, V,
+    COLOUR, ClipFlags, EOP, FAN_TAG_A, FAN_TAG_B, FAN_TAG_CTX1, FAN_TAG_CTX2, FAN_TOGGLE, LAST_TOP,
+    Mem, PACKET_A, PACKET_B, RETURN_SAVE, Raster, Rgba, STRIP_TAG_CTX1, STRIP_TAG_CTX2, V, Vertex,
+    add, bc, emit_strip, gpu, msub, mul, project_xy, rewrite_st, sub, xform,
 };
 use ssx3_vu::vu::float;
 

@@ -47,11 +47,11 @@
 //! callees see the caller's values on both sides.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -330,7 +330,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::Cell;
 
@@ -455,11 +455,7 @@ mod tests {
     /// low word and a non-zero high word.
     fn word_reg(r: &mut Rng, v: u32, wide: bool) -> u64 {
         let hi = ((r.next_u32() & 0x7fff_fffe) | 1) as u64;
-        if wide {
-            hi << 32 | v as u64
-        } else {
-            sx(v)
-        }
+        if wide { hi << 32 | v as u64 } else { sx(v) }
     }
 
     fn small(r: &mut Rng) -> u32 {
@@ -693,11 +689,7 @@ mod tests {
             .copied()
             .filter(|&s| {
                 let d = (f32::from_bits(s) - f) * sign;
-                if strict {
-                    d > 0.0
-                } else {
-                    d >= 0.0
-                }
+                if strict { d > 0.0 } else { d >= 0.0 }
             })
             .collect();
         let neighbour = if (f >= 0.0) == up {

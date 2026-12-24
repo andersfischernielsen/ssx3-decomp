@@ -3,10 +3,10 @@
 use crate::abi;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `RiderMetrix` fields.
 const MESSAGES: u32 = 0x1b0;
@@ -100,7 +100,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA, RA as CALLER};
+    use crate::difftest::{DATA, RA as CALLER, fakes, fill};
     use crate::ssx3_ee::s00;
 
     const METRIX: u32 = DATA + 0x5000;

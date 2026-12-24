@@ -19,11 +19,11 @@
 //! their descendant lane contracts remain unresolved, not assumed unary.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const NODE_NEXT: u32 = 4;
 const NODE_VTABLE: u32 = 8;
@@ -141,7 +141,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};

@@ -24,14 +24,14 @@
 //! calls are guest calls).
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
     reg::{RA, V0},
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -419,7 +419,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 

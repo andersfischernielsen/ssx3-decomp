@@ -141,11 +141,7 @@ impl DualShock2 {
                         self.config = b != 0;
                     }
                     // Outside config mode the pad also reports its buttons.
-                    if was_config {
-                        0
-                    } else {
-                        self.poll_byte(i)
-                    }
+                    if was_config { 0 } else { self.poll_byte(i) }
                 }
                 0x44 => {
                     match i {
@@ -227,11 +223,7 @@ impl DualShock2 {
                         }
                         _ => {}
                     }
-                    if i == 8 {
-                        0x5A
-                    } else {
-                        0
-                    }
+                    if i == 8 { 0x5A } else { 0 }
                 }
                 _ => 0,
             };

@@ -21,12 +21,12 @@
 //! callees take what is passed here).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 
@@ -1483,7 +1483,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 

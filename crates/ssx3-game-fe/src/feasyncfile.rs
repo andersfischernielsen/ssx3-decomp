@@ -12,12 +12,12 @@
 //! (owned wide text; only text lent to one setter call).
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring::{bx_string_ctor_copy_value, bx_string_dtor_value};
 
 type R<T> = Result<T, Unwound>;
@@ -2086,7 +2086,7 @@ fn text_fault<T>(c: &mut Cpu, pc: u32, fault: ssx3_game_sys::wprintf::OwnedFault
 /// formatted natively (`%s%d`-style formats over the localised label) and lent to
 /// `setUnicodeString`.
 pub fn net_fe_show_player_stats(c: &mut Cpu, screen: u64, msg: u64) -> Flow {
-    use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
+    use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
     const PC: u32 = 0x001a_fa60;
     let stats = |field: u32| at(msg, 0x18 + field);
     // `cBXString nameStr(LobbyMan_mLobbyMan->mOpponent)`: a copy of the opponent cell at +0x98
@@ -2183,7 +2183,7 @@ pub fn net_fe_show_player_stats(c: &mut Cpu, screen: u64, msg: u64) -> Flow {
 /// tag fields and the UTF-8 decode, the strings and the formats are owned values; only the
 /// wrapped line is lent to `Font_FindLineBreakW` and its pieces to `setUnicodeString`.
 pub fn net_messenger_show_buddy_presence(c: &mut Cpu, this: u64, name: u64, mode: u64) -> Flow {
-    use ssx3_game_sys::wprintf::{ustr_sprintf_checked, WArg};
+    use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked};
     const PC: u32 = 0x001a_7390;
     if rd(c, this, M_SCREEN) == 0 || name == 0 {
         return Ok(());

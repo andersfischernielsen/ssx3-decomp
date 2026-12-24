@@ -5,11 +5,11 @@
 //! scratch registers. A callee that unwound ends the function with the stack still lowered.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 /// `void GameModule_ProcessStateChange(GameModule* module)`.
@@ -111,7 +111,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
 
     const SEEDS: u32 = 600;
     /// The fakes' gate, their call counter, the call index one unwinds at (all ones: none), what

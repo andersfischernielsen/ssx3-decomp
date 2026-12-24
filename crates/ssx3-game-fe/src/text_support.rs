@@ -1,12 +1,12 @@
 //! Text, scroll-line and list-item operations over the live UI compatibility layout.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const OBJECT_VTABLE: u32 = 0x08;
 const OBJECT_FLAGS: u32 = 0x14;
@@ -393,7 +393,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -695,11 +695,7 @@ mod tests {
                 let n = c.bus.read32(TEXT_ALLOC_INDEX);
                 c.bus.write32(TEXT_ALLOC_INDEX, n + 1);
                 assert!(n < 2);
-                if n == 0 {
-                    COPY
-                } else {
-                    LINES
-                }
+                if n == 0 { COPY } else { LINES }
             } else {
                 COPY
             };

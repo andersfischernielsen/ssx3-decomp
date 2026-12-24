@@ -17,14 +17,14 @@
 //! behind a widget's virtual slot `0xa0`) and read back only across that virtual boundary.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1700,8 +1700,8 @@ fn measure_font_value(c: &mut Cpu, text: u64, string: Measured, wide: bool) -> R
         other => other,
     };
     let scale = (rdf(c, font, 0x38), rdf(c, font, 0x3c));
-    c.f[12] = scale.0 .0;
-    c.f[13] = scale.1 .0;
+    c.f[12] = scale.0.0;
+    c.f[13] = scale.1.0;
     Ok(font_rect(c, font, &string, wide, scale))
 }
 
@@ -4113,11 +4113,7 @@ mod tests {
         let real = REAL_CALLEES
             .iter()
             .any(|(e, targets)| *e == entry && targets.contains(&target));
-        if real {
-            Mode::Real
-        } else {
-            Mode::Fake
-        }
+        if real { Mode::Real } else { Mode::Fake }
     }
 
     macro_rules! gated_fakes {
@@ -4955,11 +4951,7 @@ mod tests {
                 // search that need not end, and the cut loop of `CheckAndFixTextEntry` never
                 // fits.
                 let measured = FOLDED_MEASURE.contains(&c.bus.read32(ENTRY_WORD));
-                if h % 9 == 0 && !measured {
-                    0
-                } else {
-                    sx(FONT)
-                }
+                if h % 9 == 0 && !measured { 0 } else { sx(FONT) }
             }
             TEXT_GET_ASCII => string_pointer(h, true),
             TEXT_GET_WIDE => string_pointer(h, false),

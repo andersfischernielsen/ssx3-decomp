@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use ssx3_engine::plugins::{filter, roots};
-use ssx3_engine::ssx3_plugin::discover::{discover, find_disc_by_serial, Found, Status};
-use ssx3_engine::ssx3_plugin::{prepare, workspace, Plugin};
+use ssx3_engine::ssx3_plugin::discover::{Found, Status, discover, find_disc_by_serial};
+use ssx3_engine::ssx3_plugin::{Plugin, prepare, workspace};
 
 const USAGE: &str = "usage: ssx3 plugins list | prepare [id] | build\n\
   list       the plugin folders found and what is missing for each\n\

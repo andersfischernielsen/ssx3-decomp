@@ -26,11 +26,11 @@
 //! stack-temp reload left in `$v0`. Kernel services: none.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -265,11 +265,7 @@ pub fn beoption_int_reset_singleton(c: &mut Cpu) -> R<()> {
 pub fn be_option_int_get_quick_message(c: &mut Cpu, index: u64) -> R<u64> {
     let ptr = QUICK_MESSAGES.wrapping_add((index as u32) << QUICK_MESSAGE_SHIFT);
     let len = call_full(c, STRLEN, [sx(ptr), 0, 0, 0, 0, 0, 0, 0])?;
-    if len == 0 {
-        Ok(0)
-    } else {
-        Ok(sx(ptr))
-    }
+    if len == 0 { Ok(0) } else { Ok(sx(ptr)) }
 }
 
 // --- BEOptionInt_GetQuickMessageKey (0x14f678). -----------------------------------------------
@@ -281,11 +277,7 @@ pub(crate) fn str_hash(s: &[u8]) -> u32 {
     s.iter().take_while(|&&b| b != 0).fold(0u32, |h, &b| {
         let h = (h << 4).wrapping_add(b as i8 as i32 as u32);
         let top = h & 0xf000_0000;
-        if top != 0 {
-            h ^ (top >> 23) ^ top
-        } else {
-            h
-        }
+        if top != 0 { h ^ (top >> 23) ^ top } else { h }
     })
 }
 
@@ -674,7 +666,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 

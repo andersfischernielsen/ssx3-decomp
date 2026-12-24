@@ -25,15 +25,15 @@
 //! `BankMonitor_AddInstance`, the `f1` of `SpeechInstance_IsStreamReady`).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{self, call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::Arg;
 use ssx3_game_sys::speech::bank_type;
 
@@ -1100,7 +1100,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const GATE: u32 = DATA + 0x21b0;
     const MAGIC: u32 = 0x5e20_000c;
@@ -2106,9 +2106,9 @@ mod tests {
 mod value_tests {
     use super::*;
     use crate::audio_fakes;
-    use crate::difftest::{fill, Rng};
+    use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{
-        self, pick, pointer, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B,
+        self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B, pick, pointer,
     };
     use crate::path_fakes::stale_word;
     use crate::ssx3_ee;

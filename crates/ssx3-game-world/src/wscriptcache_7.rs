@@ -20,11 +20,11 @@
 //! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1003,7 +1003,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2267,11 +2267,7 @@ mod tests {
                 for k in 0..blocks {
                     let pal = ((seed >> (k + 1)) & 1) != 0;
                     let fmt = if pal {
-                        if k % 2 == 0 {
-                            0x20
-                        } else {
-                            0x21
-                        }
+                        if k % 2 == 0 { 0x20 } else { 0x21 }
                     } else {
                         match (seed + k) % 4 {
                             0 => 0x6f,

@@ -21,17 +21,17 @@
 //! functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
-use crate::tags::{write_text, TagRecord};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
-use crate::tagsunk_17::{
-    alloc_event, event_list, post_error, post_plain_event, queue_event, reply_field, reply_number,
-    reply_status, reply_text, set_string, GameStats, C_BX_STRING_CTOR_CSTR, TEXT_SIZE,
-};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
+use crate::tagsunk_17::{
+    C_BX_STRING_CTOR_CSTR, GameStats, TEXT_SIZE, alloc_event, event_list, post_error,
+    post_plain_event, queue_event, reply_field, reply_number, reply_status, reply_text, set_string,
+};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -560,8 +560,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -889,7 +889,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, interrupt, name, poke, put32, setup, LOBBY, NAMES,
+        LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup,
     };
 
     // With and without a list for the slot, which each call changes. The numbers have both signs
@@ -1016,8 +1016,8 @@ mod reply_tests {
     use crate::difftest::GAME_GP;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, interrupt, poke, put32, reply, value, INFO, LIST_HEAD, LOBBY, OLD_LIST,
-        ROOM, ROUNDS, VALUES,
+        INFO, LIST_HEAD, LOBBY, OLD_LIST, ROOM, ROUNDS, VALUES, answer, boundary, interrupt, poke,
+        put32, reply, value,
     };
 
     // The news text, both ways to be connected, and every kind of server, resource, port and

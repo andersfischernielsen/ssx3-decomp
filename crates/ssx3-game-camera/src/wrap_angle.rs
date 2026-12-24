@@ -6,8 +6,8 @@
 use crate::abi::{arg, ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 const TWO_PI: FpuF32 = FpuF32(0x40c9_0fdb);
 /// `1 / (2 pi)`.
@@ -46,7 +46,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0016_bce0, a_wrap_angle_pi, "Mat
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{elf_image, DATA};
+    use crate::difftest::{DATA, elf_image};
 
     const MAGIC: u64 = 0x5e0a_4c03;
     const ANGLE: u32 = DATA + 0x1_1004;

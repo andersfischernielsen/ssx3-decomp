@@ -12,17 +12,17 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::tags::{write_text, TagRecord};
-use crate::tagsunk_17::{
-    alloc_event, event_list, post_error, post_plain_event, post_reply_error, queue_event,
-    reply_number, reply_status, reply_string, reply_text, GameStats,
-};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::tags::{TagRecord, write_text};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct};
+use crate::tagsunk_17::{
+    GameStats, alloc_event, event_list, post_error, post_plain_event, post_reply_error,
+    queue_event, reply_number, reply_status, reply_string, reply_text,
+};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -759,7 +759,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1053,7 +1053,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        alone, answer, boundary, interrupt, name, poke, put32, setup, text, INFO, LOBBY, NAMES,
+        INFO, LOBBY, NAMES, alone, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
 
     // Every state from 0 to past the ones used, one with an empty low half, and events that are
@@ -1264,8 +1264,8 @@ mod reply_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, as_reply, boundary, event_at, interrupt, poke, put32, reply, setup, text, value,
-        INFO, LOBBY, ROOM, ROUNDS, VALUES,
+        INFO, LOBBY, ROOM, ROUNDS, VALUES, answer, as_reply, boundary, event_at, interrupt, poke,
+        put32, reply, setup, text, value,
     };
 
     const RECORDS: [Option<&[u8]>; 8] = [
@@ -1431,8 +1431,8 @@ mod reply_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod name_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 

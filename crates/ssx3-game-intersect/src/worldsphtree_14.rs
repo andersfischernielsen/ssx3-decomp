@@ -70,12 +70,12 @@
 //! No kernel service is used.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -497,7 +497,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -948,11 +948,7 @@ mod tests {
             fill(c, r, at, 4);
             put32(c, at, if m + 1 < n { at + ITEM_SIZE } else { 0 });
         }
-        if n == 0 {
-            0
-        } else {
-            base
-        }
+        if n == 0 { 0 } else { base }
     }
 
     /// The column walk's machine: the cell (level, coordinates), the point around the span of

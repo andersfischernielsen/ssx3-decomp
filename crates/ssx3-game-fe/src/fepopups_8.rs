@@ -18,16 +18,16 @@
 //! register-level text and show/hide calls) are typed too.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, GameModule};
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
+use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -1777,11 +1777,7 @@ leaf_value_adapter!(
 /// `OVScreenFreestyleStandings_OnWidgetNotify(this, widget, key)` (0x1e6630): 0x101 for key 6
 /// (compared whole), else 0.
 pub fn freestyle_standings_on_widget_notify(key: u64) -> u64 {
-    if key == 6 {
-        0x101
-    } else {
-        0
-    }
+    if key == 6 { 0x101 } else { 0 }
 }
 pure_adapter!(
     freestyle_standings_on_widget_notify_a,
@@ -3751,7 +3747,7 @@ mod tests {
                 0x002c_2540 => return fakes::fold(c, ssx3_ee::s08::f_002c2540__generated),
                 0x002c_27c0 => return fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated),
                 0x0031_7670 if on_stack => {
-                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
                 }
                 _ => {}
             }
@@ -3764,7 +3760,7 @@ mod tests {
                 0x002c_2508 => return fakes::fold(c, ssx3_ee::s08::f_002c2508__generated),
                 0x002c_26d0 => return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated),
                 0x0031_7670 if on_stack => {
-                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
                 }
                 _ => {}
             }

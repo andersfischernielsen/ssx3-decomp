@@ -2,10 +2,10 @@
 
 use crate::abi::arg64;
 use crate::call::{Flow, Unwound};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0034_1d48, a_step_playback, "AnimObject_v15"),
@@ -154,7 +154,7 @@ fn a_save_base(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::FAKE;
-    use crate::difftest::{fresh, GAME_GP, SP as STACK};
+    use crate::difftest::{GAME_GP, SP as STACK, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
 

@@ -8,17 +8,17 @@
 //! `OpenChallengePopup`); `CANDIDATES` is the rest, still being qualified (`HandleNetEvent` and
 //! `ShowNetErrorPopup`: the out-word and the download text's `cBXString` scratch).
 
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring::{
     bx_string_copy_before_write_value, bx_string_ctor_copy_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
 };
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_guest_format};
 
 /// A typed body's result: `Err(Unwound)` when a callee did not return (host-thread unwind).
 type Res<T> = Result<T, Unwound>;
@@ -1109,11 +1109,7 @@ pub fn c_fe_state_auth_dnas_error_on_widget_action(
 /// `cFEStateAuthDNASError::OnWidgetNotify` (0x1b6ea8): `0x101` for keys below 8 and from 10 on,
 /// `0x100` for 8 and 9.
 pub fn fe_state_auth_dnas_error_on_widget_notify(key: u64) -> u64 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 /// The keyboard request of a register-level `OpenKeyboard*` call: `a1` kind, `a2` static text,
@@ -3196,11 +3192,7 @@ pub fn c_fe_state_online_agreement_update(c: &mut Cpu, this: u64) -> Flow {
 /// `cFEStateOnlineAgreement::OnWidgetNotify(this, widget, event)` (0x1c0b08): the answer is
 /// 0x100 for event 9 (compared whole), else 0x101.
 pub fn fe_state_online_agreement_on_widget_notify(event: u64) -> u64 {
-    if event == 9 {
-        0x100
-    } else {
-        0x101
-    }
+    if event == 9 { 0x100 } else { 0x101 }
 }
 
 /// Look up a named object of the state's screen.

@@ -21,10 +21,10 @@ pub(crate) use crate::game::render::lightman::gp_2 as gp;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -1573,7 +1573,7 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     c.g[V0][0] = c.lw(gml_gp_sub(c, 0x848));
     c.g[A0][0] = c.lw(gml_r(c, V0).wrapping_add(0x8c));
     call_ptr(c, 0x0019_5de0, 0x0022_ec44)?; // locale
-                                            // Graphics manager virtual (slot at +0x160/+0x164 of its vtable).
+    // Graphics manager virtual (slot at +0x160/+0x164 of its vtable).
     c.g[A2][0] = c.lw(gml_gp_sub(c, 0x854));
     c.g[A1][0] = 0;
     c.g[V0][0] = c.lw(gml_r(c, A2).wrapping_add(0x10d8));
@@ -1586,7 +1586,7 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     c.sw(gml_r(c, S1).wrapping_add(GAME_IS_STREAM_PAUSED), 0);
     c.sw(gml_r(c, S1).wrapping_add(GAME_FLUSH_STREAMER), 0);
     call_ptr(c, 0x0027_8358, 0x0022_ec70)?; // cSSXScriptEngine_Load
-                                            // The 168-byte grid ("Nash"): `new` result in v0.
+    // The 168-byte grid ("Nash"): `new` result in v0.
     gml_new(c, 0xa8, 0x4a_0000u32.wrapping_add(0x2a58), 0, 0x0022_ec88)?;
     c.g[T1][0] = u64::MAX;
     c.g[V1][0] = c.g[V0][0];
@@ -2181,7 +2181,7 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     c.g[A0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
     gml_set(c, A0, gml_r(c, A0).wrapping_add(0x18));
     call_ptr(c, 0x0039_f238, 0x0022_f4fc)?; // cUIStateStack_pushExplicit
-                                            // The state machine fields start cleared; `cGameState_mpGame = self`.
+    // The state machine fields start cleared; `cGameState_mpGame = self`.
     for off in [
         0x204, 0x1fc, 0x200, 0x20c, 0x208, 0x218, 0x214, 0x210, 0x21c,
     ] {
@@ -3156,9 +3156,9 @@ pub(crate) mod tests {
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::scramble;
 
     #[test]
     fn game_module_get_transition_man_matches() {
@@ -3190,8 +3190,8 @@ pub(crate) mod tests {
     // + 0x800 per rider
 
     use crate::difftest::fakes::fake;
-    use ssx3_ee_rt::funcs::register_functions;
     use ssx3_ee_rt::funcs::FnEntry;
+    use ssx3_ee_rt::funcs::register_functions;
 
     /// `cGame_load` calls about 90 guest functions, half of them unported and
     /// all of them real code that would run on test data. The test therefore
@@ -3353,7 +3353,7 @@ pub(crate) mod tests {
         c.bus.write8(NEW_RACE + 0x49, (bits >> 9 & 1) as u8);
         c.bus.write8(NEW_RACE + 0x4a, sub);
         c.bus.write32(0x0053_5bfc, 1 + (bits >> 10) % 4); // player count
-                                                          // AI object: vtable slot 2, "already has actors", second player.
+        // AI object: vtable slot 2, "already has actors", second player.
         c.bus.write32(AI_OBJ + 0xcc, AI_VT);
         c.bus.write16(AI_VT + 0x10, 0);
         c.bus.write32(AI_VT + 0x14, 0x4000);

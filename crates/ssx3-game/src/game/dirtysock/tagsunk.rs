@@ -17,10 +17,10 @@ pub(crate) use crate::game::sound::bankmonitor::p as p_m2;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -30,8 +30,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 pub(crate) mod callee {
 
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const SCRIPT_LIST_ADD: Callee = Callee {
         addr: 0x0027_5dd8,
@@ -523,17 +523,17 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::scramble;
 
     pub(crate) use crate::game::dirtysock::tags::tests::put_str;
 
+    use crate::difftest::GAME_GP;
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
     use crate::difftest::fill;
-    use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::be::beintstat::tests::allocator;
 

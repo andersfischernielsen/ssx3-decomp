@@ -15,12 +15,12 @@
 //! `HUD_DrawMeterBar` (0x0021d1a0, n45) is native in `misc_6`.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -263,8 +263,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

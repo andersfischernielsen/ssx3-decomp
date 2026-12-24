@@ -30,11 +30,11 @@
 //! the disassembly; `AIrand` (0x317810) is called with no arguments.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -747,7 +747,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 400;
     /// More `RiderPrewindSub_HandleInput` seeds, each unwinding at one of its calls (at most 12

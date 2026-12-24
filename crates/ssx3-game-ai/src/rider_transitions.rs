@@ -3,15 +3,15 @@
 //! state (cruise, board press, prewind, ...).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret};
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::{
+    Cpu,
     cpu::{
         reg::{A0, A1, GP, V0, V1},
         sx,
     },
     funcs::GuestFn,
-    Cpu,
 };
 use ssx3_game_base::tick;
 
@@ -309,7 +309,7 @@ fn rider_handplant_state_post_update(c: &mut Cpu) {
 #[cfg(test)]
 mod rate_tests {
     use super::*;
-    use crate::difftest::{fresh, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, fresh};
 
     const OBJECT: u32 = DATA + 0x1_0000;
     const ONE: u32 = 0x3f80_0000;
@@ -354,8 +354,8 @@ mod rate_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, Rng, DATA, GAME_GP};
-    use crate::rider_frame::scripted::{entry_tests, pointer, put, Call, Entry, ANSWERS, WORDS};
+    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill};
+    use crate::rider_frame::scripted::{ANSWERS, Call, Entry, WORDS, entry_tests, pointer, put};
     use ssx3_ee_rt::cpu::reg::A2;
 
     /// The rider, its owner or the state object under test.
@@ -479,9 +479,11 @@ mod tests {
         object(c, r);
         put(c, OBJECT, word(seed));
         let state = STATES[seed as usize % 5];
-        let mut calls = vec![Call::new(GET_MAIN_STATE)
-            .answers(state)
-            .writes(OBJECT, 0x9000_0010)];
+        let mut calls = vec![
+            Call::new(GET_MAIN_STATE)
+                .answers(state)
+                .writes(OBJECT, 0x9000_0010),
+        ];
         if state == MAIN_AIR {
             calls.push(Call::new(SET_SUB_STATE));
         }

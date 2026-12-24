@@ -88,8 +88,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     // --------------------------------------------------------------- bolt-on FX
 
@@ -103,8 +103,8 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- world painter
 
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
 
     // (fakes imported above)
 

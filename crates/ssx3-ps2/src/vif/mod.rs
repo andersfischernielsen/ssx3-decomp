@@ -29,9 +29,9 @@
 #[cfg(all(test, feature = "emu-gs"))]
 mod tests;
 
+use crate::Qword;
 use crate::gs::Mtgs as Gs;
 use crate::vu::Vu;
-use crate::Qword;
 
 /// STAT bits.
 pub const STAT_MRK: u32 = 1 << 6;
@@ -99,11 +99,7 @@ fn unpack_plain<const VN: u32, const VL: u32>(
             }
             _ => {
                 let x = (data[e / 4] >> (8 * (e % 4))) as u8;
-                if usn {
-                    x as u32
-                } else {
-                    x as i8 as i32 as u32
-                }
+                if usn { x as u32 } else { x as i8 as i32 as u32 }
             }
         }
     };
@@ -434,18 +430,19 @@ impl Vif {
                 m.kick(p);
             }
             if let Some(w) = watch
-                && let Some((k, q)) = p.iter().enumerate().find(|(_, q)| **q as u64 == w) {
-                    if hit.is_none() {
-                        static ONCE: std::sync::atomic::AtomicBool =
-                            std::sync::atomic::AtomicBool::new(false);
-                        if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                            for (i, x) in p.iter().enumerate().take(48) {
-                                eprintln!("[vu-pkt] {i:3}: {x:#034x}");
-                            }
+                && let Some((k, q)) = p.iter().enumerate().find(|(_, q)| **q as u64 == w)
+            {
+                if hit.is_none() {
+                    static ONCE: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        for (i, x) in p.iter().enumerate().take(48) {
+                            eprintln!("[vu-pkt] {i:3}: {x:#034x}");
                         }
                     }
-                    hit = Some((k, *q));
                 }
+                hit = Some((k, *q));
+            }
             if vif1 {
                 if crate::gifstats::enabled() {
                     crate::gifstats::scan(p);
@@ -458,7 +455,11 @@ impl Vif {
             }
         });
         if let Some((k, q)) = hit {
-            eprintln!("[vu-watch] vu{} program entry {pc:#06x} hash {:#018x} kicked {q:#034x} at packet qword {k}", self.index, vu.segment_hash_pub(pc));
+            eprintln!(
+                "[vu-watch] vu{} program entry {pc:#06x} hash {:#018x} kicked {q:#034x} at packet qword {k}",
+                self.index,
+                vu.segment_hash_pub(pc)
+            );
         }
         if !done {
             eprintln!(
@@ -522,11 +523,7 @@ impl Vif {
                 }
                 _ => {
                     let x = w as u8;
-                    if usn {
-                        x as u32
-                    } else {
-                        x as i8 as i32 as u32
-                    }
+                    if usn { x as u32 } else { x as i8 as i32 as u32 }
                 }
             }
         };

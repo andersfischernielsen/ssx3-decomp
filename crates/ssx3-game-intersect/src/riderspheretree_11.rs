@@ -27,8 +27,8 @@
 
 use crate::abi::{arg, ret};
 use crate::ps2f::{FpuF32, VuF32};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Four VU lanes (x, y, z, w).
 type V4 = [VuF32; 4];
@@ -260,7 +260,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

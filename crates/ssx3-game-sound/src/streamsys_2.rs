@@ -21,13 +21,13 @@
 //! leftovers of void functions.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::stream_buffer_get_status_value;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -729,9 +729,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
-        self, Returns, Row, BIG_ENTRIES, LOCK, OBJECT, OTHER, STREAM_SHAPES, UNLOCK,
+        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Returns, Row, STREAM_SHAPES, UNLOCK,
     };
     use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;

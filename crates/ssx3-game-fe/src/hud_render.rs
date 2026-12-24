@@ -36,7 +36,7 @@
 //! frame. `UNIT` (1, 1) and the shadow colour (1, 0, 0, 0) are constants lent per call.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::festates_4::hud_draw as text_elem_draw;
 use crate::festatesskip_2::{self as hud_text, set_draw_layer};
 use crate::hud_elements::{
@@ -44,14 +44,14 @@ use crate::hud_elements::{
     elem_size_value,
 };
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
-pub use crate::festatesskip_2::{with_stack, Rect, Wrapped};
+pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
 pub use ssx3_game_sys::printf::Arg;
 
 /// A call into register-level code that can unwind.
@@ -1267,7 +1267,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
     use std::cell::Cell;
     use std::ptr::addr_of_mut;

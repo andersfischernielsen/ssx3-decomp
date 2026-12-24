@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 
 use ssx3_iop::irx::{layout, module_name_of};
 use ssx3_iop::sif::Incoming;
-use ssx3_iop::{kernel, Iop};
+use ssx3_iop::{Iop, kernel};
 
 use crate::cpu::Cpu;
 use crate::iso::SECTOR;
@@ -309,9 +309,10 @@ pub fn command(c: &mut Cpu, w: &[u32], data_addr: u32, src: u32) -> bool {
 /// point (called from `sif::vblank`).
 pub fn vblank(c: &mut Cpu) {
     if let Some(side) = m!(c).sif.iop.as_mut()
-        && !side.iop.k.vblank.is_empty() {
-            side.iop.vblank_pending += 1;
-        }
+        && !side.iop.k.vblank.is_empty()
+    {
+        side.iop.vblank_pending += 1;
+    }
 }
 
 /// Run the IOP up to the EE's clock (EE cycles / 8). Called from the EE event

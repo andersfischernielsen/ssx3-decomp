@@ -22,13 +22,13 @@
 //! save area of `cWorldSound_DebugPrintf`, and stale register leftovers. Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::worldtriggermanager_6::region_bounds_value;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
@@ -609,7 +609,7 @@ mod tests {
     use super::*;
     use crate::abi::arg;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
 
     const GATE: u32 = DATA + 0x2640;
     const MAGIC: u32 = 0x5e20_0055;

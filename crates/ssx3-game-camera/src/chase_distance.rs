@@ -5,15 +5,15 @@ use crate::abi;
 use crate::call::call_ptr;
 use crate::camera_dispatch::with_frame;
 use crate::chase_view::{
-    add, gp_float, length, per_tick_factor, per_tick_step, scale, set_vec, sub, vector,
-    CHECK_DISTANCE, WORLD_UP,
+    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, per_tick_step, scale,
+    set_vec, sub, vector,
 };
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::Cpu;
 
 const ZERO: FpuF32 = FpuF32::ZERO;
 const ONE: FpuF32 = FpuF32::ONE;
@@ -244,11 +244,7 @@ fn slope_ramp(c: &mut Cpu, speed: FpuF32) -> FpuF32 {
     }
     let below = speed.le(gp_float(c, 0x6ab8));
     abi::set_fcc(c, below);
-    if below {
-        (speed - low).div(low)
-    } else {
-        ONE
-    }
+    if below { (speed - low).div(low) } else { ONE }
 }
 
 fn camera_height(
@@ -387,8 +383,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::chase_view::tests::{apply_boundary, apply_machine, ALGO, STATE};
-    use crate::difftest::{fresh, put_vec, GAME_GP};
+    use crate::chase_view::tests::{ALGO, STATE, apply_boundary, apply_machine};
+    use crate::difftest::{GAME_GP, fresh, put_vec};
     use crate::ssx3_ee::s01;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_game_base::tick;

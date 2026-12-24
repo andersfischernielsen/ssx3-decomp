@@ -1,8 +1,8 @@
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const PLAYER_PAD_MASKS: u32 = 0x08;
 const INPUT_BINDING: u32 = 0x18;
@@ -288,8 +288,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, Map};
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::fakes::{Map, fall_back, hook};
+    use crate::difftest::{self, DATA, fakes};
     use std::cell::{Cell, RefCell};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

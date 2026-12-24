@@ -16,9 +16,9 @@
 //! Cycle charges are estimates, not the generated code's: runs are
 //! compared by behaviour, not RAM identity.
 
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
-use ssx3_render::direct::{self, Cmd, Recorded, Step, STRIP_BATCH};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_render::direct::{self, Cmd, Recorded, STRIP_BATCH, Step};
 
 use crate::ps2f::FpuF32;
 
@@ -44,7 +44,7 @@ pub(crate) use frame::dispatch_render_frame;
 pub use glyphs::{draw_glyphs, draw_glyphs_w};
 pub use lines::{draw_indexed_triangles, draw_line_shape, draw_line_strip};
 pub use misc2d::{draw_transition, fog_particles};
-pub use model::{draw_model, grid_mesh_draw, set_opaque_blend_hook, OpaqueBlendHook};
+pub use model::{OpaqueBlendHook, draw_model, grid_mesh_draw, set_opaque_blend_hook};
 pub use post::{render_bloom, render_color_filter};
 pub use ribbon::{draw_board_wake, draw_shadow_volume};
 pub use rider::{
@@ -998,9 +998,10 @@ fn checked_ram(c: &mut Cpu, name: &'static str, native: fn(&mut Cpu), packets: f
     direct::put_back(rec_packets.iter().map(|x| {
         let mut x = x.clone();
         if keep_native()
-            && let Some(n) = nat.next() {
-                x.cmd = n.cmd.clone();
-            }
+            && let Some(n) = nat.next()
+        {
+            x.cmd = n.cmd.clone();
+        }
         x
     }));
     report(name, bad, uncovered);
@@ -1080,9 +1081,10 @@ pub(crate) fn checked(
         direct::put_back(r.iter().map(|x| {
             let mut x = x.clone();
             if keep_native()
-                && let Some(n) = nat.next() {
-                    x.cmd = n.cmd.clone();
-                }
+                && let Some(n) = nat.next()
+            {
+                x.cmd = n.cmd.clone();
+            }
             x
         }));
         r

@@ -13,9 +13,9 @@
 //! registers. Kernel services: none.
 
 use crate::abi;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `0x0101_0101_0101_0101`: the "subtract one from every byte" constant of the NUL test.
 const ONES: u64 = 0x0101_0101_0101_0101;
@@ -148,7 +148,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_6b18, a_strncmp, "strncmp")
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 

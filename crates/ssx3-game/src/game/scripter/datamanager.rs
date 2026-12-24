@@ -2,23 +2,23 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
+use crate::call::call_ptr;
+use crate::call::guest;
+use crate::call::sp;
 use crate::events::back_edge_unwinds;
 pub(crate) use crate::game::main::gamestate::gw;
 pub(crate) use crate::game::main::ssxapp::oc429_at;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -68,7 +68,7 @@ pub(crate) mod addr {}
 
 /// The callees of [`script_list_update`].
 mod update_callee {
-    use super::{ee, Callee};
+    use super::{Callee, ee};
     pub(super) const POLL_LOADING: Callee = Callee {
         addr: 0x0027_7778,
         f: ee::s07::ScriptList_PollLoading,
@@ -1776,10 +1776,10 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
     use crate::difftest::RA as TEST_RA;
+    use crate::difftest::Rng;
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 

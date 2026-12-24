@@ -31,14 +31,14 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1629,11 +1629,7 @@ fn meter_draw_racers(
             centre = centre - shown * side;
             let human = meter_rider_is_human(c, rider)?;
             top_edge = fl(c, at(this, meter::BAR_TOP));
-            if human == 0 {
-                (0x0e, 2)
-            } else {
-                (0x0d, 3)
-            }
+            if human == 0 { (0x0e, 2) } else { (0x0d, 3) }
         };
         let icon = icon_entry(entry);
         let height = fl(c, icon.wrapping_add(icon::HEIGHT));
@@ -1706,9 +1702,10 @@ fn meter_draw_markers(
         if !distance.lt(lo2) && !hi2.lt(distance) {
             let kind = rd(c, marker, 0) as u32;
             if (kind != 1 || show)
-                && let Some((handle, quad)) = marker_quad(c, this, kind, distance, lo)? {
-                    draw_meter_quad(c, 0x0b, [0x80; 3], handle, quad)?;
-                }
+                && let Some((handle, quad)) = marker_quad(c, this, kind, distance, lo)?
+            {
+                draw_meter_quad(c, 0x0b, [0x80; 3], handle, quad)?;
+            }
         }
         i = i.wrapping_add(1);
         let count = rd(c, course, 8);
@@ -3150,7 +3147,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod meter_tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use std::ptr::addr_of_mut;
 

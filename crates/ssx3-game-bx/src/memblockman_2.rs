@@ -15,8 +15,8 @@
 //! none.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
-use ssx3_ee_rt::cpu::{reg::RA, Cpu};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::cpu::{Cpu, reg::RA};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
 
@@ -145,7 +145,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -328,15 +328,17 @@ impl Devices {
     pub fn read32(&self, off: u32) -> Option<u32> {
         for (i, &base) in TIMER_BASES.iter().enumerate() {
             if let Some(rel) = off.checked_sub(base)
-                && let Some(v) = self.timers[i].read_offset(rel) {
-                    return Some(v);
-                }
+                && let Some(v) = self.timers[i].read_offset(rel)
+            {
+                return Some(v);
+            }
         }
         for (i, &base) in DMA_CHANNEL_BASES.iter().enumerate() {
             if let Some(rel) = off.checked_sub(base)
-                && let Some(v) = self.dma[i].read_offset(rel) {
-                    return Some(v);
-                }
+                && let Some(v) = self.dma[i].read_offset(rel)
+            {
+                return Some(v);
+            }
         }
         match off {
             DMA_CTRL => Some(self.d_ctrl),
@@ -356,15 +358,17 @@ impl Devices {
     pub fn write32(&mut self, off: u32, val: u32) -> bool {
         for (i, &base) in TIMER_BASES.iter().enumerate() {
             if let Some(rel) = off.checked_sub(base)
-                && self.timers[i].write_offset(rel, val) {
-                    return true;
-                }
+                && self.timers[i].write_offset(rel, val)
+            {
+                return true;
+            }
         }
         for (i, &base) in DMA_CHANNEL_BASES.iter().enumerate() {
             if let Some(rel) = off.checked_sub(base)
-                && self.dma[i].write_offset(rel, val) {
-                    return true;
-                }
+                && self.dma[i].write_offset(rel, val)
+            {
+                return true;
+            }
         }
         match off {
             DMA_CTRL => self.d_ctrl = val,
@@ -512,15 +516,17 @@ fn dma_reg_index(off: u32) -> Option<usize> {
 pub fn register_name(off: u32) -> Option<&'static str> {
     for (i, &base) in TIMER_BASES.iter().enumerate() {
         if let Some(rel) = off.checked_sub(base)
-            && let Some(reg) = timer_reg_index(rel) {
-                return Some(TIMER_REG_NAMES[i][reg]);
-            }
+            && let Some(reg) = timer_reg_index(rel)
+        {
+            return Some(TIMER_REG_NAMES[i][reg]);
+        }
     }
     for (i, &base) in DMA_CHANNEL_BASES.iter().enumerate() {
         if let Some(rel) = off.checked_sub(base)
-            && let Some(reg) = dma_reg_index(rel) {
-                return Some(DMA_REG_NAMES[i][reg]);
-            }
+            && let Some(reg) = dma_reg_index(rel)
+        {
+            return Some(DMA_REG_NAMES[i][reg]);
+        }
     }
     Some(match off {
         DMA_CTRL => "D_CTRL",

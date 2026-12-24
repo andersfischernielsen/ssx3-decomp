@@ -24,12 +24,12 @@
 //! for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -838,7 +838,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1043,7 +1043,11 @@ mod tests {
                 let index = (seed % 4) as u32;
                 let generation = (r.next_u32() & 0xff) as u32;
                 let low = generation;
-                let stored = if seed % 3 == 0 { generation } else { generation + 0x100 };
+                let stored = if seed % 3 == 0 {
+                    generation
+                } else {
+                    generation + 0x100
+                };
                 put32(c, this + POOL_GEN, stored);
                 put32(c, this + POOL_SLOTS, slots);
                 let slot = slots + index * SLOT_STRIDE;

@@ -12,10 +12,10 @@
 //! [`covered`] is `check` plus a requirement that the fakes were reached
 //! and some calls unwound.
 
-use super::{check, fill, scramble, Rng, DATA, GAME_GP, SP};
+use super::{DATA, GAME_GP, Rng, SP, check, fill, scramble};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::prof::trace::BoundaryCall;
-use ssx3_ee_rt::Cpu;
 
 pub const LOG: u32 = 0x0090_0000;
 pub const LOG_NEXT: u32 = LOG;
@@ -767,8 +767,8 @@ pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: 
 /// so the common path is a shared read lock.
 pub fn prev_cell(fake: fn(&mut Cpu)) -> &'static std::sync::atomic::AtomicUsize {
     use std::collections::HashMap;
-    use std::sync::atomic::AtomicUsize;
     use std::sync::RwLock;
+    use std::sync::atomic::AtomicUsize;
     static CELLS: RwLock<Option<HashMap<usize, &'static AtomicUsize>>> = RwLock::new(None);
     let key = fake as usize;
     if let Some(cell) = CELLS
@@ -835,7 +835,12 @@ mod machine_rt_tests {
             fs::remove_file(path).unwrap();
             assert!(status.unwrap().success());
             let rows = rows.unwrap();
-            assert_eq!(rows, format!("00002000 t0 5 6 00001020 0 0 {name}\n00003000 f14 3f800000 0 00001030 0 0 {name}\n"));
+            assert_eq!(
+                rows,
+                format!(
+                    "00002000 t0 5 6 00001020 0 0 {name}\n00003000 f14 3f800000 0 00001030 0 0 {name}\n"
+                )
+            );
             return;
         }
         boundary_inner(

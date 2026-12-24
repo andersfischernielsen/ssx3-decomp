@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::cpu::{sx, Cpu, UNWIND};
+use crate::cpu::{Cpu, UNWIND, sx};
 use ssx3_ee_rt::exec::Regs;
 
 /// Fake return address for nested handler calls; never translated code.

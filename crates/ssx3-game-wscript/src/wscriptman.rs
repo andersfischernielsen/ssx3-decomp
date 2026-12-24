@@ -26,12 +26,12 @@
 //! jump, wipeout and reset events): they are written as zero.
 
 use crate::abi::{arg, ret, set_fcc, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -4386,7 +4386,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.

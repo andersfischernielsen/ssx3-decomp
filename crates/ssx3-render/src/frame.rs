@@ -36,7 +36,7 @@ use ssx3_core::hash::HashMap;
 use std::ops::Range;
 
 use crate::chain::Mem;
-use crate::gif::{reg, GifReader};
+use crate::gif::{GifReader, reg};
 use crate::vif::{Event, Vif1, VifRegs, VuCall};
 
 /// Fixed guest addresses.
@@ -98,11 +98,7 @@ pub mod dm {
 // Memory access.
 
 fn norm(a: u32) -> u32 {
-    if a >> 28 == 7 {
-        a
-    } else {
-        a & 0x1fff_ffff
-    }
+    if a >> 28 == 7 { a } else { a & 0x1fff_ffff }
 }
 
 /// A 32-bit word of EE memory.
@@ -1644,9 +1640,10 @@ pub fn build_cached(
                     (w.m.qword(tadr) == r.first_tag, &r.cmd)
                 {
                     if direct_check()
-                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
-                            issues.push(format!("capture at {tadr:#x}: {e}"));
-                        }
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r)
+                    {
+                        issues.push(format!("capture at {tadr:#x}: {e}"));
+                    }
                     let first = w.vif.events.len();
                     for run in steps.split_inclusive(|s| matches!(s, crate::direct::Step::Chain(_)))
                     {
@@ -1669,9 +1666,10 @@ pub fn build_cached(
                 }
                 if w.m.qword(tadr) == r.first_tag {
                     if direct_check()
-                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
-                            issues.push(format!("capture at {tadr:#x}: {e}"));
-                        }
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r)
+                    {
+                        issues.push(format!("capture at {tadr:#x}: {e}"));
+                    }
                     let header = std::array::from_fn(|i| {
                         u128::from_le_bytes(w.vif.mem[16 * i..16 * i + 16].try_into().unwrap())
                     });
@@ -1847,12 +1845,13 @@ pub fn build_cached(
                     let _ = w.vif.recorded();
                 }
                 if asp == 0
-                    && let Some(d) = w.in_payload.take() {
-                        // Flush VIF codes still pending in the payload.
-                        obs[d].ret_at_end = tadr == plan.draws[d].packets.end;
-                        payload_ranges[d] = Some(payload_start..w.events.len());
-                        region_start = w.events.len();
-                    }
+                    && let Some(d) = w.in_payload.take()
+                {
+                    // Flush VIF codes still pending in the payload.
+                    obs[d].ret_at_end = tadr == plan.draws[d].packets.end;
+                    payload_ranges[d] = Some(payload_start..w.events.len());
+                    region_start = w.events.len();
+                }
             }
             if id == 0 {
                 next = tadr + 16;

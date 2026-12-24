@@ -2,16 +2,16 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
+use crate::call::call_ptr;
+use crate::call::guest;
+use crate::call::sp;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::chase_reset_for_rider;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::BackHeight;
+pub(crate) use crate::game::camera::trigger::cameratriggerfactory::chase_reset_for_rider;
 pub(crate) use crate::game::fe::feasyncfile::sw_7 as sw_2;
 pub(crate) use crate::game::fe::ovstatepause::p;
 pub(crate) use crate::game::render::lightman::gp_2 as gp;
@@ -19,6 +19,7 @@ pub(crate) use crate::game::render::lightman::gp_2 as gp;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -27,7 +28,6 @@ use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 use ssx3_ee_rt::vu0::Z;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -1251,7 +1251,7 @@ pub fn game_camera_avoid_collision(c: &mut Cpu) {
         c.lwc1(3, gp_7(c, -0x6c58)); // the least elevation sine
         qcopy(c, sp_at(c, 0xa0), sp_at(c, 0x90));
         fconst(c, 23, 0x3f80_0000); // f23 = 1
-                                    // The lifted eye, and the look-at point seen from it (+0x90).
+        // The lifted eye, and the look-at point seen from it (+0x90).
         v_add_to(c, cam + CAM_EYE, sp_at(c, 0x90), sp_at(c, 0xa0));
         fconst(c, 4, 0x4396_0000); // 300
         qcopy(c, sp_at(c, 0xa0), sp_at(c, 0x80));
@@ -1340,9 +1340,9 @@ pub fn game_camera_avoid_collision(c: &mut Cpu) {
         c.cycles += 48;
         vscale_q(c, V0, 0, AVOID_UP, sp_at(c, 0x1c0));
         c.lwc1(1, gp_7(c, -0x6c54)); // 0.97
-                                     // The lift decays by this factor per update: at another rate the
-                                     // same share per unit of wall-clock time (`k^(60/rate)`); unchanged
-                                     // at 60.
+        // The lift decays by this factor per update: at another rate the
+        // same share per unit of wall-clock time (`k^(60/rate)`); unchanged
+        // at 60.
         if crate::tick::rate(c) != 60 {
             let k = keep_per_tick(c, FpuF32(c.f[1]));
             c.f[1] = k.0;
@@ -1414,9 +1414,9 @@ fn avoid_collision_correct_lift(c: &mut Cpu, cam: u32) {
     }
     let positive = c.fcc(); // 0 < side
     c.mul_s(0, 21, 0); // e
-                       // The amount: max(0, 50/s - e) when the half and the side agree (far
-                       // half and positive side, or near half and the other), else e + 50/s
-                       // (0 beyond 150). Added on the positive side, subtracted on the other.
+    // The amount: max(0, 50/s - e) when the half and the side agree (far
+    // half and positive side, or near half and the other), else e + 50/s
+    // (0 beyond 150). Added on the positive side, subtracted on the other.
     let raise_rest = far_half == positive;
     let raise = positive;
     if raise_rest {
@@ -2342,9 +2342,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use crate::difftest::RA as SENTINEL;
 

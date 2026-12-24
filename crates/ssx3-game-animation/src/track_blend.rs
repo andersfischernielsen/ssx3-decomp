@@ -5,9 +5,9 @@ use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::{
+    Cpu,
     cpu::reg::{GP, V0},
     funcs::GuestFn,
-    Cpu,
 };
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -196,7 +196,7 @@ fn get_track_blend_weight(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, fresh, require_paths, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use std::collections::BTreeSet;
 

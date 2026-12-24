@@ -427,11 +427,7 @@ fn dtoa_digits(d: u64, mode: u32, ndigits: i32) -> (Vec<u8>, i32) {
     let (k, mut b, s) = decimal_exponent(d, m, e);
     // The digits wanted: mode 2 counts significant digits, mode 3 digits after the point.
     let wanted = if mode == 2 {
-        if ndigits > 0 {
-            ndigits
-        } else {
-            1
-        }
+        if ndigits > 0 { ndigits } else { 1 }
     } else {
         ndigits.wrapping_add(k).wrapping_add(1)
     };

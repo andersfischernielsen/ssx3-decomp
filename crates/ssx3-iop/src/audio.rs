@@ -284,9 +284,10 @@ impl Sink {
         }
         if let Some(r) = &self.ring
             && let Ok(mut q) = r.lock()
-                && q.len() + s.len() <= RING_FRAMES * 2 {
-                    q.extend(s.iter().copied());
-                }
+            && q.len() + s.len() <= RING_FRAMES * 2
+        {
+            q.extend(s.iter().copied());
+        }
     }
 
     /// Stereo frames waiting for the output device (`None` without one or

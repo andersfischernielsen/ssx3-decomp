@@ -19,12 +19,12 @@ use crate::call::Unwound;
 use crate::festatesskip_2 as sk;
 use crate::hud_elements::{elem_colour_value, elem_position_value, elem_scale_value};
 use crate::hud_render::{
-    call_stack, colour_at, draw_text_elem, elem, font_colour, font_offset, font_scale, lerp_colour,
-    pulse, set_layer, HudRender, Item, Res, TextElem,
+    HudRender, Item, Res, TextElem, call_stack, colour_at, draw_text_elem, elem, font_colour,
+    font_offset, font_scale, lerp_colour, pulse, set_layer,
 };
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
@@ -543,7 +543,7 @@ pub fn panel_burst(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::hud_render::tests::{arm_boundary, ArmSetup};
+    use crate::hud_render::tests::{ArmSetup, arm_boundary};
 
     #[test]
     fn meter_bar_item_5_boundary() {

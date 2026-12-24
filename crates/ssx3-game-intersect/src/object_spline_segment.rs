@@ -54,11 +54,11 @@
 
 use crate::abi::{arg, farg, ret};
 use crate::object_matrices::mat_mul_acc;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Four VU lanes (x, y, z, w).
 type V4 = [VuF32; 4];
@@ -308,7 +308,7 @@ mod segment_tests {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
     use std::sync::atomic::{AtomicU32, Ordering};
 

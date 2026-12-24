@@ -169,7 +169,9 @@ fn reads_like_mcman() {
         .collect();
     assert_eq!(
         words,
-        [0x06361100, 0x07e7051f, 0x06361200, 0x07e7051f, 0, 0x8427, 0, 0]
+        [
+            0x06361100, 0x07e7051f, 0x06361200, 0x07e7051f, 0, 0x8427, 0, 0
+        ]
     );
     let recs = fs
         .get_dir("/BASLUS-20772-GAM0001/BASLUS-20772-GAM0001", false, 1)
@@ -181,12 +183,15 @@ fn reads_like_mcman() {
         .collect();
     assert_eq!(
         words,
-        [0x06361200, 0x07e7051f, 0x06361200, 0x07e7051f, 0x9b61, 0x8497]
+        [
+            0x06361200, 0x07e7051f, 0x06361200, 0x07e7051f, 0x9b61, 0x8497
+        ]
     );
-    assert!(fs
-        .get_dir("BASLUS-20772-SET*", false, 6)
-        .unwrap()
-        .is_empty());
+    assert!(
+        fs.get_dir("BASLUS-20772-SET*", false, 6)
+            .unwrap()
+            .is_empty()
+    );
     let fd = fs.open("/BASLUS-20772-GAM0001/icon.sys", O_RDONLY, NOW);
     assert_eq!(fd, 0);
     let d = fs.read(fd, 0x3c4).unwrap();

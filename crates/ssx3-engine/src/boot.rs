@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use ssx3_ps2::{machine, Cpu};
+use ssx3_ps2::{Cpu, machine};
 
 /// The checkout this crate was built from (the defaults for the disc image,
 /// `orig/` and `generated/entries.txt` when no root or override names them).
@@ -166,9 +166,10 @@ fn read_elf(c: &mut Cpu) -> Vec<u8> {
         repo_root().join("orig/SLUS_207.72"),
     );
     if !ssx3_core::platform_paths::is_standalone()
-        && let Ok(v) = std::fs::read(&path) {
-            return v;
-        }
+        && let Ok(v) = std::fs::read(&path)
+    {
+        return v;
+    }
     let d = ssx3_ps2::m!(c)
         .sif
         .disc

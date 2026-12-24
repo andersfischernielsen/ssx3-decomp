@@ -20,9 +20,9 @@
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::cpu::{reg::*, Cpu};
+use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
@@ -130,11 +130,7 @@ fn mc_mode6(err: u64) -> u32 {
     if err == NEG4 {
         4
     } else if (err as i64) < -3 {
-        if err == NEG5 {
-            13
-        } else {
-            3
-        }
+        if err == NEG5 { 13 } else { 3 }
     } else if err == NEG2 {
         9
     } else {
@@ -147,11 +143,7 @@ fn mc_mode11(err: u64) -> u32 {
     if err == NEG3 {
         14
     } else if (err as i64) < -2 {
-        if err == NEG4 {
-            8
-        } else {
-            3
-        }
+        if err == NEG4 { 8 } else { 3 }
     } else if err == NEG2 {
         9
     } else {
@@ -164,11 +156,7 @@ fn mc_mode12(err: u64) -> u32 {
     if err == NEG5 {
         5
     } else if (err as i64) < -4 {
-        if err == NEG6 {
-            6
-        } else {
-            3
-        }
+        if err == NEG6 { 6 } else { 3 }
     } else if err == NEG4 {
         4
     } else if err == NEG2 {
@@ -445,7 +433,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

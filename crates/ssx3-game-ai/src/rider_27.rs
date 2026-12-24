@@ -22,11 +22,11 @@
 //! `(this, flags)`. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -324,7 +324,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0012_5eb8, a_player_dtor, "Playe
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, DATA, GAME_GP, SP as TEST_SP};
+    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
 
     const STAGE_REPLAY: u32 = 0x28;
 

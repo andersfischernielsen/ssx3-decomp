@@ -5,10 +5,10 @@
 //! and cycle charges are not reproduced.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const UI_STATE_CTOR: u32 = 0x0039_e2a0;
 const UI_STATE_DTOR: u32 = 0x0039_e390;
@@ -326,7 +326,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{self, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

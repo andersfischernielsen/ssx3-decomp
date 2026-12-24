@@ -21,13 +21,13 @@ use crate::hud_elements::{
     elem_size_value,
 };
 use crate::hud_render::{
-    colour_at, draw_text_elem, draw_text_elem_rect, draw_text_lerp_rect, elem, font_offset, pulse,
-    set_layer, sprintf_text, HudRender, Item, Res, TextElem, TextLerp,
+    HudRender, Item, Res, TextElem, TextLerp, colour_at, draw_text_elem, draw_text_elem_rect,
+    draw_text_lerp_rect, elem, font_offset, pulse, set_layer, sprintf_text,
 };
 use crate::messagecenter::format_money;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_game_sys::printf::Arg;
 
 const ONE: FpuF32 = FpuF32::ONE;
@@ -478,7 +478,7 @@ pub fn points_icon(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::hud_render::tests::{arm_boundary, ArmSetup};
+    use crate::hud_render::tests::{ArmSetup, arm_boundary};
 
     // Branches: the kit's seeds pick `t`, count, param, M, flags and the unwinds; the kind of
     // the entered item is the arm's own (A13 38, A14 48, A15 3, A16 2).

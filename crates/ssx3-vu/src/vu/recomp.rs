@@ -10,11 +10,11 @@
 //! runtime can re-dispatch (e.g. a JR into another upload).
 
 use super::decode::{
-    decode_lower, decode_macro, decode_upper, lower_waits_q, pair_reads, Flow, Fmac, Lower, Macro,
-    Upper,
+    Flow, Fmac, Lower, Macro, Upper, decode_lower, decode_macro, decode_upper, lower_waits_q,
+    pair_reads,
 };
 use super::exec::{lower_call, upper_call};
-use super::{program_hash, Src};
+use super::{Src, program_hash};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -287,9 +287,10 @@ pub fn translate(code: &[u8], base_pc: u32) -> Translation {
     for (i, s) in succ.iter().enumerate() {
         for x in s {
             if let Node::P(j) = *x
-                && !preds[j].contains(&i) {
-                    preds[j].push(i);
-                }
+                && !preds[j].contains(&i)
+            {
+                preds[j].push(i);
+            }
         }
     }
 
@@ -784,7 +785,12 @@ impl Emitter<'_> {
                     let unk = |r: u8| r != 0 && fields(r, 0b1110) & !st.known != 0;
                     format!("<0b1110, {}, {}>", unk(fs), unk(ft))
                 };
-                o(out, &format!("let (u, um) = {pre}mul4::{g}(&[s[1], s[2], s[0], 0], &[t[2], t[0], t[1], 0]);"));
+                o(
+                    out,
+                    &format!(
+                        "let (u, um) = {pre}mul4::{g}(&[s[1], s[2], s[0], 0], &[t[2], t[0], t[1], 0]);"
+                    ),
+                );
                 write!(commit, "vu.put_acc::<0b1110>(&u);").unwrap();
                 has_mac = true;
             }
@@ -802,7 +808,12 @@ impl Emitter<'_> {
                         unk(ft)
                     )
                 };
-                o(out, &format!("let (u, um) = {pre}msub4::{g}(&vu.acc, &[s[1], s[2], s[0], 0], &[t[2], t[0], t[1], 0]);"));
+                o(
+                    out,
+                    &format!(
+                        "let (u, um) = {pre}msub4::{g}(&vu.acc, &[s[1], s[2], s[0], 0], &[t[2], t[0], t[1], 0]);"
+                    ),
+                );
                 if fd != 0 {
                     write!(commit, "vu.put_vf::<0b1110>({fd}, &u);{}", ready(f.wu, fd)).unwrap();
                 }
@@ -896,7 +907,10 @@ impl Emitter<'_> {
                     }
                 }
                 Lower::Sq { dest, fs, it, imm } => {
-                    format!("let sv = vu.vf[{fs}]; vu.stq::<0b{dest:04b}>({}, &sv);", addr(it, imm))
+                    format!(
+                        "let sv = vu.vf[{fs}]; vu.stq::<0b{dest:04b}>({}, &sv);",
+                        addr(it, imm)
+                    )
                 }
                 Lower::Ilw { dest, it, is, imm } => format!(
                     "let lv = vu.ldq({}); vu.vi_set({it}, lv[{}] as u16);",
@@ -918,18 +932,40 @@ impl Emitter<'_> {
                     vi(it),
                     vi(is)
                 ),
-                Lower::Iaddiu { it, is, imm } => format!("let x = {}.wrapping_add({imm:#x}); {}", vi(is), bk(it, "x".into())),
-                Lower::Isubiu { it, is, imm } => format!("let x = {}.wrapping_sub({imm:#x}); {}", vi(is), bk(it, "x".into())),
-                Lower::Iadd { id, is, it } => format!("let x = {}.wrapping_add({}); {}", vi(is), vi(it), bk(id, "x".into())),
-                Lower::Isub { id, is, it } => format!("let x = {}.wrapping_sub({}); {}", vi(is), vi(it), bk(id, "x".into())),
+                Lower::Iaddiu { it, is, imm } => format!(
+                    "let x = {}.wrapping_add({imm:#x}); {}",
+                    vi(is),
+                    bk(it, "x".into())
+                ),
+                Lower::Isubiu { it, is, imm } => format!(
+                    "let x = {}.wrapping_sub({imm:#x}); {}",
+                    vi(is),
+                    bk(it, "x".into())
+                ),
+                Lower::Iadd { id, is, it } => format!(
+                    "let x = {}.wrapping_add({}); {}",
+                    vi(is),
+                    vi(it),
+                    bk(id, "x".into())
+                ),
+                Lower::Isub { id, is, it } => format!(
+                    "let x = {}.wrapping_sub({}); {}",
+                    vi(is),
+                    vi(it),
+                    bk(id, "x".into())
+                ),
                 Lower::Iaddi { it, is, imm } => format!(
                     "let x = {}.wrapping_add({}); {}",
                     vi(is),
                     imm as i16 as u16,
                     bk(it, "x".into())
                 ),
-                Lower::Iand { id, is, it } => format!("let x = {} & {}; {}", vi(is), vi(it), bk(id, "x".into())),
-                Lower::Ior { id, is, it } => format!("let x = {} | {}; {}", vi(is), vi(it), bk(id, "x".into())),
+                Lower::Iand { id, is, it } => {
+                    format!("let x = {} & {}; {}", vi(is), vi(it), bk(id, "x".into()))
+                }
+                Lower::Ior { id, is, it } => {
+                    format!("let x = {} | {}; {}", vi(is), vi(it), bk(id, "x".into()))
+                }
                 Lower::Lqi { dest, ft, is } => format!(
                     "let a = {}; let lv = vu.ldq(a as u32);{} {}",
                     vi(is),
@@ -978,10 +1014,21 @@ impl Emitter<'_> {
                     fsf & 3,
                     bk(it, "x".into())
                 ),
-                Lower::Rnext { dest, ft } => format!("let x = vu.r_next(); let lv = [x; 4];{}", lw("lv", ft, dest)),
-                Lower::Rget { dest, ft } => format!("let x = vu.r; let lv = [x; 4];{}", lw("lv", ft, dest)),
-                Lower::Mfp { dest, ft } => format!("vu.p_sync(); let x = vu.p; let lv = [x; 4];{}", lw("lv", ft, dest)),
-                Lower::Fseq { .. } | Lower::Fsand { .. } | Lower::Fsor { .. } | Lower::Fsset { .. } => {
+                Lower::Rnext { dest, ft } => format!(
+                    "let x = vu.r_next(); let lv = [x; 4];{}",
+                    lw("lv", ft, dest)
+                ),
+                Lower::Rget { dest, ft } => {
+                    format!("let x = vu.r; let lv = [x; 4];{}", lw("lv", ft, dest))
+                }
+                Lower::Mfp { dest, ft } => format!(
+                    "vu.p_sync(); let x = vu.p; let lv = [x; 4];{}",
+                    lw("lv", ft, dest)
+                ),
+                Lower::Fseq { .. }
+                | Lower::Fsand { .. }
+                | Lower::Fsor { .. }
+                | Lower::Fsset { .. } => {
                     format!("vu.q_sync(); vu.flags_sync(); {}", lower_call(&l).unwrap())
                 }
                 Lower::Fmeq { .. }
@@ -995,7 +1042,10 @@ impl Emitter<'_> {
                 Lower::B { .. } => String::new(),
                 Lower::Bal { it, .. } => format!("vu.link({it}, {:#06x});", pc + 16),
                 Lower::Jr { is } => format!("let target = vu.jr_target({is});"),
-                Lower::Jalr { it, is } => format!("let target = vu.jr_target({is}); vu.link({it}, {:#06x});", pc + 16),
+                Lower::Jalr { it, is } => format!(
+                    "let target = vu.jr_target({is}); vu.link({it}, {:#06x});",
+                    pc + 16
+                ),
                 Lower::Ibeq { it, is, .. } => format!("let taken = {} == {};", br(is), br(it)),
                 Lower::Ibne { it, is, .. } => format!("let taken = {} != {};", br(is), br(it)),
                 Lower::Ibltz { is, .. } => format!("let taken = ({} as i16) < 0;", br(is)),

@@ -33,13 +33,13 @@
 //! forever; its old resumable entry at `0x0037c0f8` is no longer a separate entry point.
 
 use crate::abi::{arg, arg64, farg, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::waits::wait_round;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -258,25 +258,27 @@ pub fn renderer_set_display_mode(
     c.sw(gm.wrapping_add(WIDTH_PAGES), width_pages);
     c.sw(gm.wrapping_add(DISP_WIDTH_PAGES), disp_width_pages);
     if disp_psm_w < 0x3b
-        && let Some(rows) = gs_page_rows(disp_psm_w) {
-            let disp_height_w = c.lw(gm.wrapping_add(DISP_HEIGHT));
-            let disp_width_pages_w = c.lw(gm.wrapping_add(DISP_WIDTH_PAGES));
-            let sixteen = (rows == 64) as u64;
-            c.sw(gm.wrapping_add(DISP_16BIT), sixteen);
-            let hp = gs_pages_up(disp_height_w, rows);
-            let pages = sx((disp_width_pages_w as u32).wrapping_mul(hp as u32));
-            c.sw(gm.wrapping_add(DISP_PAGES), pages);
-        }
+        && let Some(rows) = gs_page_rows(disp_psm_w)
+    {
+        let disp_height_w = c.lw(gm.wrapping_add(DISP_HEIGHT));
+        let disp_width_pages_w = c.lw(gm.wrapping_add(DISP_WIDTH_PAGES));
+        let sixteen = (rows == 64) as u64;
+        c.sw(gm.wrapping_add(DISP_16BIT), sixteen);
+        let hp = gs_pages_up(disp_height_w, rows);
+        let pages = sx((disp_width_pages_w as u32).wrapping_mul(hp as u32));
+        c.sw(gm.wrapping_add(DISP_PAGES), pages);
+    }
 
     let draw_psm_w = c.lw(gm.wrapping_add(DRAW_PSM));
     if draw_psm_w < 0x3b
-        && let Some(rows) = gs_page_rows(draw_psm_w) {
-            let height_w = c.lw(gm.wrapping_add(HEIGHT));
-            let width_pages_w = c.lw(gm.wrapping_add(WIDTH_PAGES));
-            let hp = gs_pages_up(height_w, rows);
-            let pages = sx((width_pages_w as u32).wrapping_mul(hp as u32));
-            c.sw(gm.wrapping_add(DRAW_PAGES), pages);
-        }
+        && let Some(rows) = gs_page_rows(draw_psm_w)
+    {
+        let height_w = c.lw(gm.wrapping_add(HEIGHT));
+        let width_pages_w = c.lw(gm.wrapping_add(WIDTH_PAGES));
+        let hp = gs_pages_up(height_w, rows);
+        let pages = sx((width_pages_w as u32).wrapping_mul(hp as u32));
+        c.sw(gm.wrapping_add(DRAW_PAGES), pages);
+    }
 
     let mode_w = c.lw(gm.wrapping_add(MODE));
     let z_rows = if mode_w < 0x30 {
@@ -725,11 +727,7 @@ pub fn ps2_graphics_man_v87(
                 4
             } else {
                 let near = FpuF32(c.bus.read32(gp.wrapping_sub(V87_NEAR)));
-                if !near.lt(z) {
-                    1
-                } else {
-                    2
-                }
+                if !near.lt(z) { 1 } else { 2 }
             }
         };
 
@@ -894,12 +892,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_14`).

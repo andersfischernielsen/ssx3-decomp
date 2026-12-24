@@ -1,6 +1,6 @@
 //! Tests for the runtime state and the native SDK boundary.
 
-use ssx3_runtime::{sdk, Cpu};
+use ssx3_runtime::{Cpu, sdk};
 
 #[test]
 fn init_heap_sets_and_returns_heap_end() {

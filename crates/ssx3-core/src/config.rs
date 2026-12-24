@@ -45,9 +45,10 @@ pub fn set_default(key: &str, value: impl Into<String>) {
 
 fn fallback(key: &str) -> Option<String> {
     if let Some(v) = PROVIDER.get().and_then(|p| p(key))
-        && !v.is_empty() {
-            return Some(v);
-        }
+        && !v.is_empty()
+    {
+        return Some(v);
+    }
     let d = DEFAULTS.read().unwrap_or_else(|e| e.into_inner());
     d.iter()
         .find(|(k, v)| k == key && !v.is_empty())

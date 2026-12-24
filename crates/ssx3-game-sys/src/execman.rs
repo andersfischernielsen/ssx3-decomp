@@ -20,11 +20,11 @@
 //! for the loop jobs to call; their register adapters halt ("runs as a job").
 
 use crate::abi::{self, ret};
-use crate::call::{gcall, gvcall, Flow};
+use crate::call::{Flow, gcall, gvcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::exec::{Ctx, JobFn};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 // -- The object's fields -----------------------------------------------------------------------
 
@@ -553,8 +553,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, kernel_map, stub_name, Map};
-    use crate::difftest::{run_job, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map, stub_name};
+    use crate::difftest::{DATA, GAME_GP, Rng, run_job};
     use ssx3_ee as ee;
     use std::cell::Cell;
     use std::ops::Range;
@@ -598,11 +598,7 @@ mod tests {
         c.bus.write32(APP + 8, THIS);
         let flag = |r: &mut Rng, bit: u32| {
             let v = r.next_u32() | 1;
-            if seed >> bit & 1 == 0 {
-                0
-            } else {
-                v
-            }
+            if seed >> bit & 1 == 0 { 0 } else { v }
         };
         let vt = fakes::vtable(c, &mut r, &[0x28, 0x58, 0x60]);
         c.bus.write32(THIS + VT, vt);

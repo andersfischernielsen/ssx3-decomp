@@ -21,16 +21,16 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyapi_2::set_ping_text;
-use crate::tags::{append_text, strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags::{TagRecord, append_text, strnzcpy_value, tag_field_find, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_address};
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -885,7 +885,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

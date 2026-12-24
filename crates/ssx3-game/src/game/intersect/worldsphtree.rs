@@ -1,8 +1,8 @@
 //! `src/intersect/worldsphtree.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::guest;
 use crate::call::Callee;
+use crate::call::guest;
 
 use crate::call::Frame;
 
@@ -11,11 +11,11 @@ use crate::events;
 use crate::guest::Addr;
 
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -24,8 +24,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees.
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const RAIL_MODIFIER_FIND_CLOSEST_POINT: Callee = Callee {
         addr: 0x0035_c698,

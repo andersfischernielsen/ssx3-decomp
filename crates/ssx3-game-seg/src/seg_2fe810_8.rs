@@ -30,12 +30,12 @@
 //! held out of `TYPED`.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::seg_2fe810_5::{read_words, write_words, MbVectors};
+use crate::seg_2fe810_5::{MbVectors, read_words, write_words};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1090,11 +1090,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fake_call, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_8`).
     const GATE: u32 = DATA + 0x4610;

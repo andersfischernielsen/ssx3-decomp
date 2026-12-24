@@ -27,12 +27,12 @@
 //! left in `a1` of the virtual calls, the zero-argument BE calls).
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -492,9 +492,10 @@ const ENTER_SUB_STATE: [(u32, u32); 14] = [
 fn call_sub_state(c: &mut Cpu, this: u32, table: &[(u32, u32); 14], a1: u32, a3: u32) -> R<()> {
     let state = rd32(c, this.wrapping_add(RB_SUB_STATE)) as usize;
     if let Some(&(off, f)) = table.get(state)
-        && f != 0 {
-            gcall(c, f, [this.wrapping_add(off), a1, this, a3])?;
-        }
+        && f != 0
+    {
+        gcall(c, f, [this.wrapping_add(off), a1, this, a3])?;
+    }
     Ok(())
 }
 
@@ -930,7 +931,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, fill, put_vec};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off); the words where
     /// the wrappers store `f0` and `v0` and the call counters of the fakes live in the fixture

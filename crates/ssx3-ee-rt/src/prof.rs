@@ -173,7 +173,7 @@ pub fn frame(n: u64) {
 
 #[cfg(feature = "callprof")]
 mod imp {
-    use crate::cpu::{reg::RA, Cpu};
+    use crate::cpu::{Cpu, reg::RA};
     use crate::funcs::funcs;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,7 +1,7 @@
 //! Walking the section manager's queue of sections to load.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_e348, a_next_queued, "SectionMan_NextQueued")];
 
@@ -28,7 +28,7 @@ fn a_next_queued(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA, RA};
+    use crate::difftest::{DATA, RA, fakes, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
     use ssx3_ee_rt::cpu::sx;
 

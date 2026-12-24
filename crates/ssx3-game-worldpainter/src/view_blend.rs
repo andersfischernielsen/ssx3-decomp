@@ -1,12 +1,12 @@
 //! Camera and fog gradient updates and the painter's wide string copy.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002b_cea8, a_camera_blend, "tWPIGD_Camera_Blend"),
@@ -109,7 +109,7 @@ fn a_ustr_copy(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, DATA, SP as STACK};
+    use crate::difftest::{DATA, SP as STACK, elf_image, fakes};
     use ssx3_ee::s08;
     use ssx3_ee_rt::cpu::reg::A1;
     use std::ptr::addr_of_mut;

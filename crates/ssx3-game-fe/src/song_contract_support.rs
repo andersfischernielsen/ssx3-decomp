@@ -50,11 +50,11 @@
 //! and aliases. Opaque lanes exist only at legacy call boundaries.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const PATH_ENABLED: u32 = 0x0044_f42c;
 const PATH_BUSY: u32 = 0x0044_f430;
@@ -268,17 +268,18 @@ pub fn add_map(c: &mut Cpu, file: u64) -> Result<u64, Unwound> {
     }
     let mut result = u64::MAX;
     if let Some(index) = free
-        && c.lw(file as u32) == 0x5046_4478 && c.lbu(field(file, 4)) == 4 {
-            let map = MAPS + index * MAP_SIZE;
-            legacy_call(c, MEMSET, &[sx(map), 0, u64::from(MAP_SIZE)])?;
-            let flags =
-                0x1000_0000u32.wrapping_shl(same_kind) | 0x0100_0000u32.wrapping_shl(kind & 31);
-            c.sw(map + MAP_DATA, file);
-            c.sw(map + MAP_FLAGS, sx(flags));
-            legacy_call(c, FIND_MAP, &[sx(flags)])?;
-            initialize_sections(c);
-            result = u64::from(kind);
-        }
+        && c.lw(file as u32) == 0x5046_4478
+        && c.lbu(field(file, 4)) == 4
+    {
+        let map = MAPS + index * MAP_SIZE;
+        legacy_call(c, MEMSET, &[sx(map), 0, u64::from(MAP_SIZE)])?;
+        let flags = 0x1000_0000u32.wrapping_shl(same_kind) | 0x0100_0000u32.wrapping_shl(kind & 31);
+        c.sw(map + MAP_DATA, file);
+        c.sw(map + MAP_FLAGS, sx(flags));
+        legacy_call(c, FIND_MAP, &[sx(flags)])?;
+        initialize_sections(c);
+        result = u64::from(kind);
+    }
     c.sw(PATH_BUSY, 0);
     c.sw(CURRENT_MAP, 0);
     Ok(result)
@@ -344,7 +345,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA};
+    use crate::difftest::{DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

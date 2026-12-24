@@ -118,7 +118,9 @@ fn main() {
                     e.1 += inp;
                     e.2 += sh;
                 }
-                eprintln!("[vif-stats] frame {i}: (material layer entry): calls, decoded input qwords, replayed qwords");
+                eprintln!(
+                    "[vif-stats] frame {i}: (material layer entry): calls, decoded input qwords, replayed qwords"
+                );
                 for (k, v) in &by {
                     eprintln!("[vif-stats]   {k}: {v:?}");
                 }
@@ -243,7 +245,10 @@ fn main() {
     }
     if ssx3_core::config::var_os("SSX3_GPU_STATS").is_some() {
         let s = r.stats();
-        eprintln!("[gpu-stats] native draws {}, VU calls {} ({} without a program), batches {}, frames {}", s.native_draws, s.vu_calls, s.vu_missing, s.batches, s.frames);
+        eprintln!(
+            "[gpu-stats] native draws {}, VU calls {} ({} without a program), batches {}, frames {}",
+            s.native_draws, s.vu_calls, s.vu_missing, s.batches, s.frames
+        );
         for ((h, e, i, g), n) in ssx3_render::gpu::STATS.lock().unwrap().iter() {
             eprintln!("[gpu-stats] {h:016x} entry {e:#06x} itop {i} gpu {g}: {n}");
         }

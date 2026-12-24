@@ -38,13 +38,13 @@
 //! incidental GPR quad/return scratch. Kernel services: none.
 
 use crate::abi::{arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4};
+use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
+use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1051,11 +1051,7 @@ fn resolve_instance(c: &mut Cpu, world: u32, refs: u32, i: u32) -> u32 {
     let slots = c.lw(entry.wrapping_add(ENTRY_SLOTS)) as u32;
     let word = c.lw(slots.wrapping_add(slot << 2));
     let index = (word as u32) >> 8;
-    if index == 0 {
-        0
-    } else {
-        sx(index << 2) as u32
-    }
+    if index == 0 { 0 } else { sx(index << 2) as u32 }
 }
 
 /// `void MultiParticle_EmitAtInstances(MultiParticle* self)` (0x00358260): for each world
@@ -1370,11 +1366,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     const GATE: u32 = DATA + 0x2d00;
     const MAGIC: u32 = 0x5e22_0021;

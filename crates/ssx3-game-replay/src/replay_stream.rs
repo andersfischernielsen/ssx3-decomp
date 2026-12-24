@@ -2,7 +2,7 @@
 //! replay state.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_e5d0, a_push_snapshot, "SnapshotList_PushBack"),
@@ -76,7 +76,7 @@ fn a_set_state(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, require_paths, Rng, DATA, RA};
+    use crate::difftest::{DATA, RA, Rng, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
     use std::cell::Cell;
 

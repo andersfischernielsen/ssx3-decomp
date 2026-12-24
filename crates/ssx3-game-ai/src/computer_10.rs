@@ -31,12 +31,12 @@
 //! its low 32 bits. No tick-rate conversion applies: no value here is a time step.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -807,7 +807,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, elf_image, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
     const GATE: u32 = DATA + 0x6240;

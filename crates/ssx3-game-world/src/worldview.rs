@@ -20,12 +20,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound};
+use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -672,11 +672,7 @@ pub fn cps2_chunk_resolve_v17(c: &mut Cpu, this: u32, node: u32) -> u32 {
         let idx = h >> 8;
         let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
         let i = word >> 8;
-        if i != 0 {
-            i.wrapping_shl(2)
-        } else {
-            0
-        }
+        if i != 0 { i.wrapping_shl(2) } else { 0 }
     } else {
         0
     };
@@ -726,11 +722,7 @@ pub fn cps2_chunk_resolve_v10(c: &mut Cpu, this: u32, n: i64, data: u32) -> u32 
                     let idx = h >> 8;
                     let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
                     let i = word >> 8;
-                    if i != 0 {
-                        i.wrapping_shl(2)
-                    } else {
-                        0
-                    }
+                    if i != 0 { i.wrapping_shl(2) } else { 0 }
                 } else {
                     0
                 };
@@ -790,11 +782,7 @@ pub fn cps2_chunk_resolve_base_v13(c: &mut Cpu, this: u32, node: u32) -> u32 {
         let idx = id >> 8;
         let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
         let i = word >> 8;
-        if i != 0 {
-            i.wrapping_shl(2)
-        } else {
-            0
-        }
+        if i != 0 { i.wrapping_shl(2) } else { 0 }
     } else {
         0
     };
@@ -914,11 +902,7 @@ pub fn cps2_chunk_resolve_v22(c: &mut Cpu, node: u32) -> u32 {
         return 0;
     }
     let state = c.lw(node.wrapping_add(OBJ_STATE)) as i64;
-    if state < 3 && state > 0 {
-        1
-    } else {
-        0
-    }
+    if state < 3 && state > 0 { 1 } else { 0 }
 }
 
 /// `void* cPS2ChunkResolve_Create(void)` (0x3aad98): allocate and construct a chunk resolver,
@@ -1388,8 +1372,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

@@ -4,14 +4,14 @@
 //! in guest RAM for the other lobby routines.
 
 use crate::abi::{arg64, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::{tag_field_find, write_text, TagRecord};
-use crate::tags_3::{string_value, tag_field_get_number, FieldString};
+use crate::tags::{TagRecord, tag_field_find, write_text};
+use crate::tags_3::{FieldString, string_value, tag_field_get_number};
 use crate::tags_4::{binary_words, text_words};
-use ssx3_ee_rt::cpu::{reg::*, sx, Cpu};
+use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -732,7 +732,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -1118,7 +1118,7 @@ mod tests {
     // Normal cases include a name too long for the record, null (delete), empty, and escaped.
     // At the end, leave v0 intact at each call in turn, on both return and unwind.
     fn setup_request(c: &mut Cpu, seed: u32, entry: u32, normal: u32, calls: u32) {
-        use crate::difftest::{elf_image, GAME_GP};
+        use crate::difftest::{GAME_GP, elf_image};
         const INFO: u32 = MSG + 0x28;
         const NAME: u32 = DATA + 0x2_6044;
         const PASS: u32 = DATA + 0x2_6408;
@@ -1284,11 +1284,11 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 pub(crate) mod lobby_fixture {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee::{s01, s06, s07, s10, s14, s15};
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::funcs::GuestFn;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2c40;

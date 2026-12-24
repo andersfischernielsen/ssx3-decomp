@@ -23,12 +23,12 @@
 //! of these void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::GP, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -141,11 +141,7 @@ fn clutch_index(v: i32) -> i32 {
 /// The R5900 `div` quotient (signed, truncating, with the hardware's zero/-1 edges).
 fn div_signed(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -583,8 +579,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE, LOG_UNWIND_AT};
-    use crate::difftest::{fill, fresh, run_generated, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh, run_generated};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use std::ptr::addr_of_mut;

@@ -2,10 +2,10 @@
 //! engines, hashes and screen handles are ordinary Rust locals. No guest frames or cycles.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_ID: u32 = 0x0c;
@@ -234,8 +234,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

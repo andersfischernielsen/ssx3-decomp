@@ -4,13 +4,13 @@
 //! Both make the same driver calls with the same bytes, in the same order. So the power can go, or
 //! the card can fail, at any call: the card holds the same afterwards.
 
-use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
+use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
 use crate::difftest::{self, DATA, GAME_GP};
 use crate::ssx3_ee;
 use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::call_indirect;
-use ssx3_ee_rt::Cpu;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 

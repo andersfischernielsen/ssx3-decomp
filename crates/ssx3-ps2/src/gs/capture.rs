@@ -11,7 +11,7 @@
 //! Format (little endian): magic `GSTR`, version u32, snapshot length u64,
 //! snapshot bytes, then events, each a tag byte followed by its payload.
 
-use super::{gif::GifPath, transfer::Xfer, Ctx, Gs, Priv, Regs, Vertex};
+use super::{Ctx, Gs, Priv, Regs, Vertex, gif::GifPath, transfer::Xfer};
 use crate::Qword;
 
 const MAGIC: &[u8; 4] = b"GSTR";

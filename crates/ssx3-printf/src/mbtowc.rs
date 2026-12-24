@@ -35,11 +35,7 @@ fn jis_class(ch: u32) -> usize {
     // The class of everything else: printable ASCII is 7, the rest 8.
     let other = |ch: u32| {
         let d = ch.wrapping_sub(0x21) as i32 as i64 as u64;
-        if 0x5d < d {
-            8
-        } else {
-            7
-        }
+        if 0x5d < d { 8 } else { 7 }
     };
     if ch == 0x28 {
         return 2; // '('

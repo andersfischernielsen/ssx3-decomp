@@ -4,16 +4,16 @@
 
 use crate::abi;
 use crate::animmodel::{
-    set_skel_bone, set_skel_matrix, skel_bone, skel_matrix, BonePose, MODEL_SKEL, MODEL_SKEL_SCALED,
+    BonePose, MODEL_SKEL, MODEL_SKEL_SCALED, set_skel_bone, set_skel_matrix, skel_bone, skel_matrix,
 };
 use crate::bone_matrix::BoneTransform;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_0200, a_apply_pose, "RiderModel_ApplyPose"),
@@ -450,7 +450,7 @@ fn a_get_at(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, put_vec, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use std::ptr::addr_of_mut;

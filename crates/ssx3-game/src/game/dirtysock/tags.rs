@@ -2,10 +2,10 @@
 
 use crate::call::guest;
 use crate::events::back_edge_unwinds;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
@@ -257,15 +257,15 @@ pub fn ds_secstotime(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::GAME_GP;
     use crate::difftest::elf_image;
     use crate::difftest::events::{driven, schedule};
-    use crate::difftest::GAME_GP;
     use crate::game::dirtysock::lobbyapi::tests::{check_resumes, count_resume};
 
     use crate::difftest::scramble;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     pub(crate) use crate::game::ai::computer::tests::wb;
 

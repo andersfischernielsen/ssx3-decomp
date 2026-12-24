@@ -22,10 +22,10 @@
 use crate::abi::arg;
 use crate::call::Unwound;
 use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::softfp::truncdfsf2;
 
 type R<T> = Result<T, Unwound>;
@@ -494,8 +494,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::config_fakes::{self, PARSER, PARSER_HEADS};
-    use crate::difftest::{self, seed_count, Rng, DATA};
-    use crate::driver_fakes::{self, pick, pointer, rand64, Returns, Row, Script, OBJECT, OTHER};
+    use crate::difftest::{self, DATA, Rng, seed_count};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, pick, pointer, rand64};
     use crate::ssx3_ee::s08::*;
     use std::cell::RefCell;
 

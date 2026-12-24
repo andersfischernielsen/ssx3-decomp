@@ -3,11 +3,11 @@
 
 use crate::abi::r32;
 
-use crate::call::call_ptr;
-use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
+use crate::call::call_ptr;
+use crate::call::guest;
 
 pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
 
@@ -17,8 +17,8 @@ use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -27,8 +27,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const RESET_FOR_RIDER: Callee = Callee {
         addr: 0x0016_6c60,
@@ -281,12 +281,12 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_RESULTS;
+    use crate::difftest::fakes::vtable;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     pub(crate) use crate::game::camera::camera::mid_left_chase_camera_reset_for_rider;
 

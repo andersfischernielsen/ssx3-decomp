@@ -135,10 +135,12 @@ fn ring_share(queued: Option<usize>, lead: usize, front: usize) -> (Option<usize
 /// buffer.
 pub fn note_dma(c: &mut Cpu, dst: u32, size: u32) {
     let o = dst & 0x1F_FFFF;
-    if o <= TAG_RX && TAG_RX < o + size.max(1)
-        && let Some(s) = m!(c).sif.native_snd.as_mut() {
-            s.tag_fresh = true;
-        }
+    if o <= TAG_RX
+        && TAG_RX < o + size.max(1)
+        && let Some(s) = m!(c).sif.native_snd.as_mut()
+    {
+        s.tag_fresh = true;
+    }
 }
 
 /// Run the ticks that are due. Returns the EE cycle of the next one.

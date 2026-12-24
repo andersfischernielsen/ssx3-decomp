@@ -4,9 +4,9 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const LEVEL: u32 = 4;
 const DIRECTION: u32 = 8;
@@ -53,7 +53,7 @@ fn a_update_fade(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fresh, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, fakes, fresh};
     use crate::ssx3_ee::s06;
     use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0, V1};
     use ssx3_game_base::tick;

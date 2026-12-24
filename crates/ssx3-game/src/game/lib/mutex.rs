@@ -7,8 +7,8 @@
 //! message, like every wait that has no resume point.
 
 use crate::abi::ret;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
 
 fn thread(c: &mut Cpu) -> u32 {
     (c.hooks.thread_id)(c)

@@ -17,12 +17,12 @@
 //! the old bodies left behind, and the `FCC` bit the compares left.
 
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -343,25 +343,13 @@ pub fn pan_lookup(c: &mut Cpu, azimuth: u32, out: u32) {
 /// when the two regions disagree. The gain compare is the FPU's (`c.lt.s`).
 pub fn pan_fix_quadrant(c: &mut Cpu, ang: u32, x_p: u32, y_p: u32, dx: i32, dy: i32) {
     let delta_region = if dx < 0 && dy < 0 {
-        if dx < dy {
-            1
-        } else {
-            2
-        }
+        if dx < dy { 1 } else { 2 }
     } else if dx >= 0 && dy >= 0 {
-        if dx < dy {
-            2
-        } else {
-            1
-        }
+        if dx < dy { 2 } else { 1 }
     } else {
         let ax = if dx > -1 { dx } else { dx.wrapping_neg() };
         let ay = if dy < 0 { dy.wrapping_neg() } else { dy };
-        if ay < ax {
-            4
-        } else {
-            3
-        }
+        if ay < ax { 4 } else { 3 }
     };
     let x = rf(c, x_p);
     let y = rf(c, y_p);
@@ -548,9 +536,10 @@ pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -
     }
     if (need as i32) > 0
         && let Some(r) = resample_upstream(c, o, need, out, cur)?
-            && r <= 0 {
-                return Ok(resample_ended(c, o, r));
-            }
+        && r <= 0
+    {
+        return Ok(resample_ended(c, o, r));
+    }
     // The samples start `4 - taken` before the cursor (the frame's untaken ones).
     if lh(c, o.wrapping_add(RS_STARTED)) == 0 {
         sh(c, o.wrapping_add(RS_STARTED), 1);
@@ -2061,9 +2050,10 @@ pub fn dsp_stretch_process(c: &mut Cpu, this: u32, n: u32, buf: u32, dst: u32) -
         }
     }
     if (need as i32) > 0
-        && let Some(r) = call_upstream(c, this, need, dst, buf)? {
-            return Ok(r);
-        }
+        && let Some(r) = call_upstream(c, this, need, dst, buf)?
+    {
+        return Ok(r);
+    }
     let got = gcall(c, STRETCH_RUN, [this, n, buf, dst])?;
     if (got as i32) < (n as i32) {
         gcall(
@@ -3321,7 +3311,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

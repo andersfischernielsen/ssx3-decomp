@@ -71,9 +71,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fresh;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     pub(crate) use crate::game::render::particle::tests::gp_at;
 

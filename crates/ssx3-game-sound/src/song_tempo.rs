@@ -6,8 +6,8 @@
 use crate::abi::{arg, ret, set_fret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// The song record's tempo, in beats a minute.
 const SONG_BPM: u32 = 0x90;
@@ -37,7 +37,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
 
     const MAGIC: u64 = 0x5e0a_4c05;
     const INSTANCE: u32 = DATA + 0x1_1004;

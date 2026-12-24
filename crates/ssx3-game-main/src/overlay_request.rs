@@ -1,7 +1,7 @@
 //! Asking the game module to switch its overlay state.
 
 use crate::abi::{arg, ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
@@ -23,7 +23,7 @@ fn a_request_overlay_state(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA, RA};
+    use crate::difftest::{DATA, RA, fakes, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
 
     const MODULE: u32 = DATA;

@@ -35,12 +35,12 @@
 //! Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::{skel_bone, BoneRecord};
+use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 
 type R<T> = Result<T, Unwound>;
 
@@ -847,7 +847,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "R
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64c0;

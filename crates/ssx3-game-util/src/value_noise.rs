@@ -7,8 +7,8 @@
 use crate::abi::{farg, ret, set_fret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 const TABLE: Addr = Addr(0x0044_5ab0);
 const PERIOD: i32 = 160;
@@ -39,8 +39,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x002d_18b0, a_sample_1d, "Noise_S
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, kernel_map};
 
     const MAGIC: u64 = 0x5e0a_4c02;
     const RESULT: u32 = DATA + 0x1_1000;

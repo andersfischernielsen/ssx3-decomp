@@ -21,13 +21,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_10::finish_checksum;
 use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1204,8 +1204,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2779,7 +2779,7 @@ pub(crate) mod checksum_tests {
     /// Both forms of the hash, on the game's own checksum, with and without its table.
     #[test]
     fn store_digest_matches_pointer() {
-        use crate::difftest::{elf_image, fresh, DATA, GAME_GP};
+        use crate::difftest::{DATA, GAME_GP, elf_image, fresh};
         /// The running checksum starts with the address of its table.
         const RUNNING: u32 = 0x0045_1518;
         const STATE: u32 = DATA + 0x100;

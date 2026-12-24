@@ -5,12 +5,12 @@ use crate::call::Callee;
 
 use ssx3_ee as ee;
 #[cfg(test)]
+use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -19,8 +19,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Direct-call targets (the generated body's `c.pc = addr; Name(c)` calls).
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const SEQ_LISTENER_ON_START: Callee = Callee {
         addr: 0x0028_29d0,
@@ -102,12 +102,12 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use crate::difftest::fakes::machine;
     use crate::difftest::fakes::FAKE;
+    use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 

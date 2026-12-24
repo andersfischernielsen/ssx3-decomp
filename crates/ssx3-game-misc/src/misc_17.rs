@@ -31,13 +31,13 @@
 //! is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1240,8 +1240,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{elf_image, DATA, GAME_GP, SP};
+    use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, SP, elf_image};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_17`).

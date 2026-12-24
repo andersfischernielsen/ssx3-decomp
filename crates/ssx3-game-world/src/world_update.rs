@@ -2,9 +2,9 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::Flow;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::object_calls::{call, enter};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

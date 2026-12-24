@@ -167,7 +167,11 @@ fn reference(tree: &Path) -> String {
             path.display().to_string()
         );
     }
-    let _ = writeln!(out, "#[allow(unused_imports)]\n#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS}};", table.display().to_string());
+    let _ = writeln!(
+        out,
+        "#[allow(unused_imports)]\n#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS}};",
+        table.display().to_string()
+    );
     out
 }
 

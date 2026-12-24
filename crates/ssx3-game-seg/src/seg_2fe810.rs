@@ -18,13 +18,13 @@
 //! `seg_2fe810_2` and called here by address.
 
 use crate::abi::{arg, farg};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,11 +110,7 @@ pub fn ieee754_rem_pio2f(c: &mut Cpu, y: u32, x: FpuF32) -> R<u64> {
             let near_half = (ix & 0xffff_fff0) == 0x3fc9_0fd0;
             let z = if positive { x - PIO2_1 } else { x + PIO2_1 };
             let z = if near_half {
-                if positive {
-                    z - PIO2_2
-                } else {
-                    z + PIO2_2
-                }
+                if positive { z - PIO2_2 } else { z + PIO2_2 }
             } else {
                 z
             };
@@ -299,7 +295,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary};
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

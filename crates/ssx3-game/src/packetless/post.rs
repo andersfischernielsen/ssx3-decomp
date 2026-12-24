@@ -30,11 +30,7 @@ fn f(c: &mut Cpu, a: u32) -> FpuF32 {
 /// `div` as the runtime does it (quotient only).
 fn idiv(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else {
         n.wrapping_div(d)
     }
@@ -49,11 +45,7 @@ fn div32(x: i32) -> i32 {
 /// FBW).
 fn units64(x: i32) -> i32 {
     let u = (if x < 0 { x.wrapping_add(0x3f) } else { x }) >> 6;
-    if u > 0 {
-        u
-    } else {
-        1
-    }
+    if u > 0 { u } else { 1 }
 }
 
 /// The graphics manager's virtual getter at `slot` (0x54: frame width,

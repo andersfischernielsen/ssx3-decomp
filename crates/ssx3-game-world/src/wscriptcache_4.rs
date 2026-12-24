@@ -26,12 +26,12 @@
 //! cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::wscriptcache::read_cache;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
@@ -160,11 +160,7 @@ fn wsc_resolve(c: &mut Cpu, world: u32, slot: u32, index: u32, table_off: u32) -
     let table = rd32(c, set.wrapping_add(table_off));
     let word = rd32(c, table.wrapping_add(index.wrapping_mul(4)));
     let v = word >> 8;
-    if v == 0 {
-        0
-    } else {
-        v.wrapping_shl(2)
-    }
+    if v == 0 { 0 } else { v.wrapping_shl(2) }
 }
 
 // --- tWScriptCache_Relocate (0x3accd8). -------------------------------------------------------
@@ -712,7 +708,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;

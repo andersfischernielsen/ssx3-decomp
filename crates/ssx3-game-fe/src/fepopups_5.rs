@@ -16,13 +16,13 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -606,11 +606,7 @@ pub fn buy_popup_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> Ret {
 /// `cUIStateBuyPopup::OnWidgetNotify(_, key)` (0x1caed8): the occlusion key class.
 pub fn buy_popup_on_widget_notify(_c: &mut Cpu, key: u64) -> u64 {
     if key < 10 {
-        if key < 7 {
-            0x101
-        } else {
-            0x100
-        }
+        if key < 7 { 0x101 } else { 0x100 }
     } else {
         0x101
     }
@@ -953,11 +949,7 @@ pub fn reward_gallery_toys_get_item_name(c: &mut Cpu, _this: u64, item: u64) -> 
 
 /// `OVScreenPeakChallengeResults::OnWidgetNotify(_, key)` (0x1e8e98).
 pub fn peak_results_on_widget_notify(_c: &mut Cpu, key: u64) -> u64 {
-    if key == 6 {
-        0x101
-    } else {
-        0
-    }
+    if key == 6 { 0x101 } else { 0 }
 }
 
 /// `OVScreenPeakChallengeResults::Update()` (0x1e8e70): `0x20e900(this)`.
@@ -4725,11 +4717,7 @@ mod tests {
 
     fn widget_or_zero(rng: &mut difftest::Rng) -> u32 {
         let r = rng.next_u32();
-        if r % 6 == 0 {
-            0
-        } else {
-            widget(r / 6)
-        }
+        if r % 6 == 0 { 0 } else { widget(r / 6) }
     }
 
     /// The message-center object: every pointer field points at a widget (or is empty), the

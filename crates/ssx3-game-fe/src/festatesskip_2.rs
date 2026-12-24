@@ -23,14 +23,14 @@
 //! The sprite and panel draws still get their input vectors lent for one call each.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::hud_elements;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::text_layout;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::text_draw::measure_text_value;
 
@@ -2072,7 +2072,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
@@ -2751,11 +2751,7 @@ mod tests {
     }
 
     fn pointer_or_null(seed: u32, k: u32, address: u32) -> u32 {
-        if digit(seed, k, 3) == 0 {
-            0
-        } else {
-            address
-        }
+        if digit(seed, k, 3) == 0 { 0 } else { address }
     }
 
     /// Alignment overrides: `0x7f` takes the element's byte.

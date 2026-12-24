@@ -2,11 +2,11 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
+use crate::call::Callee;
+use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
-use crate::call::Callee;
-use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -15,6 +15,7 @@ pub(crate) use crate::game::fe::splashmanager::gpo;
 pub(crate) use crate::game::movie::movieplayer::at;
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -22,7 +23,6 @@ use ssx3_ee_rt::vu0::Src;
 use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::vu0::Y;
 use ssx3_ee_rt::vu0::Z;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -3804,7 +3804,7 @@ pub(crate) fn cruise_body_anim(c: &mut Cpu) -> crate::call::Flow {
             c.g[A1][0] = 0x2;
             c.g[A0][0] = c.lw(at(c, V0, ANIM));
             call_ptr(c, 0x0031_2aa0, 0x0013_1888)?; // AnimController_GetLayerAnimId
-                                                    // s0 = the anim to play, s2 = the current one.
+            // s0 = the anim to play, s2 = the current one.
             c.g[S0][0] = c.g[V0][0];
             c.g[V0][0] = 0x16;
             c.g[S2][0] = c.g[S0][0];
@@ -5170,9 +5170,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 
@@ -5246,8 +5246,8 @@ pub(crate) mod tests {
 
     // ------------------------------------------------- AI_SetTrackPathsBuffer
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::oc428_gate;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::OC428_AUX;
+    pub(crate) use crate::game::scripter::ssxscriptengine::tests::oc428_gate;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::OC428_FORCE;
 

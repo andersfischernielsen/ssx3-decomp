@@ -11,11 +11,11 @@
 //! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,11 +74,7 @@ fn lt_sx(a: u32, b: u32) -> bool {
 }
 
 fn divu(n: u32, d: u32) -> u32 {
-    if d == 0 {
-        u32::MAX
-    } else {
-        n / d
-    }
+    if d == 0 { u32::MAX } else { n / d }
 }
 
 // --- HUFF_analysis (0x002c8e48). ---------------------------------------------------------------
@@ -1028,7 +1024,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x002c_8e48, a_huff_analysis, "HUF
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA};
 

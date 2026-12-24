@@ -1,13 +1,13 @@
 //! Scratchpad transfer channels and the renderer's ring of scratch buffers.
 
 use crate::abi::{self, arg, arg64};
-use crate::call::{call_ptr, Flow, Unwound};
+use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::waits::wait_round;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const TO_SPR: u32 = 0x0037_1d10;
 const FROM_SPR: u32 = 0x0037_1dd8;
@@ -312,7 +312,7 @@ fn a_upload(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, fresh, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, SP as STACK, fakes, fill, fresh};
     use ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
     use ssx3_ps2::platform::machine_of;

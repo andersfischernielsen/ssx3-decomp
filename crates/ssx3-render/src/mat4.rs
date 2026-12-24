@@ -516,11 +516,7 @@ enum Ring {
 
 impl Ring {
     fn half_max(self) -> u32 {
-        if self == Ring::Dynamic {
-            F64
-        } else {
-            F128
-        }
+        if self == Ring::Dynamic { F64 } else { F128 }
     }
 }
 
@@ -1640,7 +1636,7 @@ pub(crate) fn min1(a: u32, b: u32) -> u32 {
 /// The helpers above that the glitter hash uses, always the PS2 ops (also
 /// under `SSX3_FAST_MATH`).
 mod exact {
-    use super::{bc, V};
+    use super::{V, bc};
     use crate::render_math::exact::fast;
 
     pub(super) fn add(a: V, b: V) -> V {

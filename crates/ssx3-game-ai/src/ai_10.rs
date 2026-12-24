@@ -34,13 +34,13 @@
 //! `a1` (the old body leaves the rider there; it is passed on).
 
 use crate::abi::{arg, set_ret};
-use crate::ai::{list_count, list_get, RiderList};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::ai::{RiderList, list_count, list_get};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::{skel_bone, BoneRecord, MODEL_BONES};
+use ssx3_game_animation::animmodel::{BoneRecord, MODEL_BONES, skel_bone};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -914,7 +914,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 300;
     const SEEDS_PHASE0: u32 = 900;

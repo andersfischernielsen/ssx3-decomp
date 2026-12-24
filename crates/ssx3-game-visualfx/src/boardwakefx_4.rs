@@ -20,11 +20,11 @@
 //! old body's callers observe. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -419,11 +419,7 @@ pub fn c_transition_man_get_time_remaining(c: &mut Cpu, this: u32) -> FpuF32 {
     let f3 = rd_fpu(c, this.wrapping_add(TM_FADE_OUT));
     let f4 = rd_fpu(c, this.wrapping_add(TM_TIME));
     let v = (f1 + f0) + f3 - f4;
-    if v.lt(FpuF32::ZERO) {
-        FpuF32::ZERO
-    } else {
-        v
-    }
+    if v.lt(FpuF32::ZERO) { FpuF32::ZERO } else { v }
 }
 
 // --- cTransitionMan_Update (0x2e46c8). ---------------------------------------------------------
@@ -1182,8 +1178,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`

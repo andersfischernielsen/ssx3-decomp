@@ -20,9 +20,9 @@
 pub mod events;
 pub mod fakes;
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::prof::trace::BoundaryCall;
-use ssx3_ee_rt::Cpu;
 
 /// Where tests put their data (inside RAM, away from the stack).
 pub const DATA: u32 = 0x0080_0000;

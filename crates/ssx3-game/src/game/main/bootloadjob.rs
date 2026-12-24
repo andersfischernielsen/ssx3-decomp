@@ -5,10 +5,10 @@
 //! `ssxapp.rs` (`ssx_load_net_modules`, `ssxapp_boot_load_body`) stay as the differential
 //! references (`boundary` tests below).
 
-use crate::call::{gcall, Flow};
+use crate::call::{Flow, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
-use ssx3_ee_rt::Cpu;
 
 /// `0x480000`: the string and constant pool the code addresses as `HI_DATA - off`.
 const HI_DATA: u32 = 0x0048_0000;
@@ -321,8 +321,8 @@ pub fn init_load_screen_enter_native(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{boundary, machine, mix};
-    use crate::difftest::{fill, run_job, DATA};
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use crate::difftest::{DATA, fill, run_job};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
 
     /// Child-process switch (the stub table and override slots are process-global).
     const CHILD_ENV: &str = "SSX3_BOOTLOADJOB_CHILD";

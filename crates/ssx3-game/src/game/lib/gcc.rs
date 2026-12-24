@@ -12,8 +12,8 @@ use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -104,11 +104,11 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
 
-    use crate::difftest::fakes::machine;
     use crate::difftest::fakes::FAKE;
+    use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 
@@ -363,11 +363,7 @@ pub(crate) mod tests {
             0 => k_zero,
             1 => {
                 let e = 1 + (r.next_u32() % 0x7fe) as u64;
-                if e == k_zero {
-                    e + 1
-                } else {
-                    e
-                }
+                if e == k_zero { e + 1 } else { e }
             }
             _ => [1, 0x7fe][side as usize],
         }
@@ -435,11 +431,7 @@ pub(crate) mod tests {
                     4 => 0x7fe,
                     _ => {
                         let e = 1 + (r.next_u32() % 0x7fe) as u64;
-                        if e == 0x3ff {
-                            0x3fd
-                        } else {
-                            e
-                        }
+                        if e == 0x3ff { 0x3fd } else { e }
                     }
                 };
                 e << 52

@@ -26,11 +26,11 @@
 //! source) keeps the old chunk widths exactly, on the bus path.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -232,11 +232,12 @@ pub fn ea_mem_copy(c: &mut Cpu, dst: u32, src: u32, n: i32) {
     }
     let len = n as u32;
     if let (Some(d), Some(s)) = (ram_span(dst, len), ram_span(src, len))
-        && (d <= s || d >= s + len as usize) {
-            c.bus.ram.copy_within(s..s + len as usize, d);
-            mark_span(c, d, len as usize);
-            return;
-        }
+        && (d <= s || d >= s + len as usize)
+    {
+        c.bus.ram.copy_within(s..s + len as usize, d);
+        mark_span(c, d, len as usize);
+        return;
+    }
     ea_mem_copy_bus(c, dst, src, n);
 }
 
@@ -573,7 +574,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.

@@ -37,17 +37,17 @@
 //! make an event due), and incidental `v0` leftovers on this void path. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::splinemodifier_3::{
-    bump_cell_counter, call_full, guest_box_key, hash_remove_pruned, rail_insert_entry,
-    rail_remove_segments, stream_call, with_frame, RAIL_MODIFIER_VTABLE, STREAM_SLOT_INSTANCE,
-    STREAM_SLOT_READ,
+    RAIL_MODIFIER_VTABLE, STREAM_SLOT_INSTANCE, STREAM_SLOT_READ, bump_cell_counter, call_full,
+    guest_box_key, hash_remove_pruned, rail_insert_entry, rail_remove_segments, stream_call,
+    with_frame,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type V4 = [VuF32; 4];
 type R<T> = Result<T, Unwound>;
@@ -507,7 +507,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::splinemodifier_3::nash_fx;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};

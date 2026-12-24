@@ -10,8 +10,8 @@
 //! ps2-web-recomp's `dmac::ipu_pull`/`ipu_push`.
 
 use super::{Ipu, IpuDma};
-use crate::hw::{mem_q, mem_q_write, Channel};
 use crate::Qword;
+use crate::hw::{Channel, mem_q, mem_q_write};
 
 /// Index of the fromIPU / toIPU channels in `Hw::ch`.
 const FROM_IPU: usize = 3;

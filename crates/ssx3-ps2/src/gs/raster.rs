@@ -433,8 +433,16 @@ impl Draw {
             if set.len() < 4000 && set.insert((tex0, ctx.clamp, ctx.tex1)) {
                 eprintln!(
                     "[tex] tbp {:#x} tbw {} psm {:#x} tw {} th {} cbp {:#x} cpsm {:#x} csm {} | clamp {:#x} | tex1 {:#x} | attr {attr:#x}",
-                    tex0 & 0x3fff, (tex0 >> 14) & 0x3f, (tex0 >> 20) & 0x3f, (tex0 >> 26) & 0xf, (tex0 >> 30) & 0xf,
-                    (tex0 >> 37) & 0x3fff, (tex0 >> 51) & 0xf, (tex0 >> 55) & 1, ctx.clamp, ctx.tex1
+                    tex0 & 0x3fff,
+                    (tex0 >> 14) & 0x3f,
+                    (tex0 >> 20) & 0x3f,
+                    (tex0 >> 26) & 0xf,
+                    (tex0 >> 30) & 0xf,
+                    (tex0 >> 37) & 0x3fff,
+                    (tex0 >> 51) & 0xf,
+                    (tex0 >> 55) & 1,
+                    ctx.clamp,
+                    ctx.tex1
                 );
             }
         }
@@ -1413,11 +1421,7 @@ fn wrap_span_i(lo: i64, hi: i64, mode: u32, size_log: i32, min: i32, max: i32) -
                 return full;
             }
             let (a, b) = ((lo & (size - 1)) as u32, (hi & (size - 1)) as u32);
-            if a <= b {
-                (a, b)
-            } else {
-                full
-            }
+            if a <= b { (a, b) } else { full }
         }
         1 => (lo.clamp(0, size - 1) as u32, hi.clamp(0, size - 1) as u32),
         2 => {

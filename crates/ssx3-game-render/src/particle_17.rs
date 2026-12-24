@@ -28,14 +28,14 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{call_ptr, Unwound as CallUnwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound as CallUnwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::particle_12::gs_upload_image;
 use crate::particle_4::ps2_graphics_man_update_view_matrices;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::particle_12::gs_upload_image;
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, CallUnwound>;
 type V4 = [VuF32; 4];
@@ -1112,11 +1112,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_17`).
@@ -1148,7 +1148,11 @@ mod tests {
 
     // --- Gated fakes. -------------------------------------------------------------------------
 
-    fn gate_off(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) -> bool {
+    fn gate_off(
+        c: &mut Cpu,
+        prev: &std::sync::atomic::AtomicUsize,
+        generated: fn(&mut Cpu),
+    ) -> bool {
         if c.bus.read32(GATE) != MAGIC {
             fall_back(c, prev, generated);
             return true;
@@ -1718,8 +1722,8 @@ mod tests {
                 c.bus.write32(table + LIGHT_TABLE_UPDATE, 0x0039_3008);
                 let word_miss = (seed % 5) as u32; // 4 = no word mismatch
                 let half_miss = ((seed / 5) % 3) as u32; // 2 = no half mismatch
-                                                         // Result block n is returned by hook call n; word call i reads block i + 4*i,
-                                                         // half call j reads block 4+j + 0x10 + 2*j.
+                // Result block n is returned by hook call n; word call i reads block i + 4*i,
+                // half call j reads block 4+j + 0x10 + 2*j.
                 for i in 0..4u32 {
                     let stored = c.bus.read32(current + 4 * i);
                     let block = LIGHT_RESULTS + 0x40 * i;

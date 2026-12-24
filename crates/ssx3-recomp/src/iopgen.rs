@@ -364,9 +364,10 @@ pub fn generate(mods: &[Irx]) -> Output {
         }
         for (&a, &w) in words.range(m.text_start()..m.text_end()) {
             if let Ctl::Call { target } = classify(a, w)
-                && in_code(target) {
-                    starts.insert(target);
-                }
+                && in_code(target)
+            {
+                starts.insert(target);
+            }
         }
         for &(s, e) in &ranges {
             let v: Vec<u32> = starts.range(s..e).copied().collect();
@@ -431,9 +432,10 @@ pub fn generate(mods: &[Irx]) -> Output {
         }
         // A load in a branch delay slot is followed by the branch target.
         if let Some(&pw) = words.get(&(a.wrapping_sub(4)))
-            && classify(a - 4, pw) != Ctl::None {
-                continue;
-            }
+            && classify(a - 4, pw) != Ctl::None
+        {
+            continue;
+        }
         let Some(&nw) = words.get(&(a + 4)) else {
             continue;
         };
@@ -456,7 +458,9 @@ pub fn generate(mods: &[Irx]) -> Output {
     let call_code = |target: u32, ret: u32, stubs: &BTreeMap<u32, Stub>| -> String {
         match stubs.get(&target) {
             Some(Stub::Native(lib, idx)) => {
-                format!("ssx3_iop::imports::call(c, {lib}, {idx}); if c.pc != {ret:#010x} {{ return; }}")
+                format!(
+                    "ssx3_iop::imports::call(c, {lib}, {idx}); if c.pc != {ret:#010x} {{ return; }}"
+                )
             }
             Some(Stub::Missing(idx)) => {
                 format!("c.fatal({target:#010x}, \"call to an unresolved import #{idx}\"); return;")
@@ -515,7 +519,10 @@ pub fn generate(mods: &[Irx]) -> Output {
                         }
                         None => {
                             invalid += 1;
-                            let _ = writeln!(body, "                c.fatal({pc:#010x}, \"invalid instruction {w:#010x}\"); return;");
+                            let _ = writeln!(
+                                body,
+                                "                c.fatal({pc:#010x}, \"invalid instruction {w:#010x}\"); return;"
+                            );
                             done = true;
                             break;
                         }
@@ -533,15 +540,16 @@ pub fn generate(mods: &[Irx]) -> Output {
                     delay
                 };
                 let ds = match delay {
-                    Some(d) if classify(pc + 4, d) == Ctl::None => {
-                        match lower(d) {
-                            Some(s) => s,
-                            None => {
-                                invalid += 1;
-                                format!("c.fatal({:#010x}, \"invalid instruction in delay slot\"); return;", pc + 4)
-                            }
+                    Some(d) if classify(pc + 4, d) == Ctl::None => match lower(d) {
+                        Some(s) => s,
+                        None => {
+                            invalid += 1;
+                            format!(
+                                "c.fatal({:#010x}, \"invalid instruction in delay slot\"); return;",
+                                pc + 4
+                            )
                         }
-                    }
+                    },
                     Some(_) => {
                         let _ = writeln!(
                             report,
@@ -724,7 +732,10 @@ fn direct_call(target: u32, ret: u32, container: &dyn Fn(u32) -> Option<u32>) ->
 
 fn tail(target: u32, container: &dyn Fn(u32) -> Option<u32>) -> String {
     match container(target) {
-        Some(f) => format!("if !c.enter({target:#010x}) {{ return; }} {}(c); c.leave(); return;", fn_name(f)),
+        Some(f) => format!(
+            "if !c.enter({target:#010x}) {{ return; }} {}(c); c.leave(); return;",
+            fn_name(f)
+        ),
         None => format!(
             "if !c.enter({target:#010x}) {{ return; }} ssx3_iop::call_indirect(c, {target:#010x}); c.leave(); return;"
         ),

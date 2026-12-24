@@ -3,10 +3,10 @@
 //! The size goes on as a whole 64-bit register, and `a3`, `t0`..`t3` and `v0` as they came in.
 //! Left out on purpose: cycle charges and the saved `ra`.
 
-use crate::call::{call_ptr, Flow, JOB_RA};
+use crate::call::{Flow, JOB_RA, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `void EA_MemSet(void* block, int value, unsigned size)`.
 const EA_MEM_SET: u32 = 0x003e_6448;
@@ -40,7 +40,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003e_6220, a_mem_zero, "EA_MemZe
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 600;
     /// The fakes' gate, their call counter, the call index one unwinds at (all ones: none), what

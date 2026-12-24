@@ -26,12 +26,12 @@
 //! `Rider_SelectAIPath`, `Rider_OnSplitMarker`, `AirPredictor_Reset`, `Math_Atan`, `RandU`).
 
 use crate::abi::{arg, arg64, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
@@ -1009,7 +1009,7 @@ mod tests {
     const AI_COUNT: u32 = 0x78;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off), the words where
     /// the wrappers store `f0` and `v0`, and the call counters of the fakes.

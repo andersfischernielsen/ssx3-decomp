@@ -53,14 +53,14 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_fe::hud_elements::{
@@ -1181,11 +1181,7 @@ fn pr_within(v: Pq, near: FpuF32) -> bool {
 /// Clamp the parameter `u` of a point on the probe to `[lo, hi]`: `lo` when `u < lo`, else
 /// `min(u, hi)` (the old body's `c.le.s lo, u` then `min.s`).
 fn pr_clamp(u: FpuF32, lo: FpuF32, hi: FpuF32) -> FpuF32 {
-    if lo.le(u) {
-        u.min(hi)
-    } else {
-        lo
-    }
+    if lo.le(u) { u.min(hi) } else { lo }
 }
 
 /// A scratch quadword below `sp`, lent to the rail search for one call.
@@ -1540,7 +1536,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -2861,8 +2857,8 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod approach_jump_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
-    use crate::difftest::{elf_image, fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -3183,7 +3179,7 @@ mod approach_jump_tests {
 mod probe_rail_tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{elf_image, put_vec, DATA};
+    use crate::difftest::{DATA, elf_image, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -3319,7 +3315,7 @@ mod probe_rail_tests {
 mod release_chunk_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 

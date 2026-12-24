@@ -13,10 +13,10 @@ pub(crate) use crate::game::visualfx::boardtrailfx::add32 as add32_2;
 pub(crate) use crate::game::visualfx::boardtrailfx::shl32_2;
 use crate::guest::Addr;
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -956,11 +956,11 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::put_words;
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
+    use crate::difftest::put_words;
+    use crate::difftest::scramble;
 
     pub(crate) use crate::game::movie::movieplayer::tests::STUB;
 
@@ -1132,8 +1132,8 @@ pub(crate) mod tests {
 
     // ------------------------------------------------ RiderBase_EnterSubState
 
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
 
     // -- 0x0010def0 ComputerActorRider_ComputeRubberBand ---------------------
 

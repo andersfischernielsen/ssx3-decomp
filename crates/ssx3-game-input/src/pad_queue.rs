@@ -2,7 +2,7 @@
 //! each pad. The timer writes frames and the game reads one per tick.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0032_6b48, a_advance_read, "PadQueue_AdvanceWrite"),
@@ -73,7 +73,7 @@ fn a_pad_channels(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, require_paths, Rng, DATA, RA};
+    use crate::difftest::{DATA, RA, Rng, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
 
     const QUEUE: u32 = DATA + 0x1000;

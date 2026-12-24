@@ -1,10 +1,10 @@
 //! Fixtures for the tests of the audio system: its queue of sounds to play, the paths of its files,
 //! and an avalanche near a listener.
 
-use crate::difftest::{self, elf_image, fill, Rng};
-use crate::driver_fakes::{method, pick, pointer, record, Script, BASE, OBJECT, VIRTUAL_A};
-use ssx3_ee_rt::cpu::reg::{A2, GP};
+use crate::difftest::{self, Rng, elf_image, fill};
+use crate::driver_fakes::{BASE, OBJECT, Script, VIRTUAL_A, method, pick, pointer, record};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::{A2, GP};
 use std::ops::Range;
 use std::sync::OnceLock;
 

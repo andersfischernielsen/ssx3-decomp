@@ -2,10 +2,10 @@
 //! guest layout for the remaining front-end readers; temporary values are native locals.
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const NUM_STATES: u32 = 0;
 const MENU_SELECTIONS: u32 = 4;
@@ -112,7 +112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

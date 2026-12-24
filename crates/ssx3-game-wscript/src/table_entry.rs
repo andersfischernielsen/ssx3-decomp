@@ -21,8 +21,8 @@
 //! reads nothing past its state halfword.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 // --- Guest layouts. --------------------------------------------------------------------------
 
@@ -67,7 +67,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fakes, fill};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

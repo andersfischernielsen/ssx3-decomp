@@ -20,16 +20,16 @@
 //! leftover of a void function, stale argument registers for callees that do not read them, and
 //! FPU scratch residue (`f0`, `f1`, `f2`). Kernel services: none.
 
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_23::load_trigger_bank_core;
 use crate::worldtriggermanager::{trigger_to_patch_value, world_trigger_is_type5};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(all(test, feature = "ee-reference"))]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -458,8 +458,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, fill};
 
     const GATE: u32 = DATA + 0x2620;
     const MAGIC: u32 = 0x5e20_0053;

@@ -26,21 +26,21 @@
 
 use crate::abi::{arg64, set_ret};
 use crate::buddyapi::{
-    guest_text, ENTRY_FLAGS, ENTRY_GROUP, ENTRY_PRODUCT_NAME, ROSTER_ENTRY_SIZE,
+    ENTRY_FLAGS, ENTRY_GROUP, ENTRY_PRODUCT_NAME, ROSTER_ENTRY_SIZE, guest_text,
 };
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::{tag_field_find, write_text, TagRecord};
+use crate::tags::{TagRecord, tag_field_find, write_text};
 use crate::tags_2::poll;
-use crate::tags_3::{string_value, FieldString};
+use crate::tags_3::{FieldString, string_value};
 use crate::tags_4::date_value;
 use crate::tagsunk::unescaped_string;
-use crate::tagsunk_17::{event_list, post_event};
 use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_17::{event_list, post_event};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -888,7 +888,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -24,13 +24,13 @@
 
 use crate::abi::{arg, arg64};
 use crate::board_loops::LoopOutput;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -700,7 +700,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -962,11 +962,7 @@ mod tests {
                 put32(c, CFG_READY, if group == 7 { 0 } else { 1 });
                 put32(c, CFG_VIEW_CTR, 0);
                 let range_b = if group == 8 {
-                    if k % 2 == 0 {
-                        0xffff_ffff
-                    } else {
-                        0x8000_0000
-                    }
+                    if k % 2 == 0 { 0xffff_ffff } else { 0x8000_0000 }
                 } else if k % 5 == 1 && group >= 12 {
                     0xffff_ffff
                 } else if k % 5 == 2 && group >= 12 {
@@ -975,11 +971,7 @@ mod tests {
                     (r.next_u32() & 0x7fff_ffff) as u32
                 };
                 let range_a = if group == 8 {
-                    if k % 2 == 0 {
-                        0xffff_ffff
-                    } else {
-                        0x8000_0000
-                    }
+                    if k % 2 == 0 { 0xffff_ffff } else { 0x8000_0000 }
                 } else if k % 5 == 3 && group >= 12 {
                     0xffff_ffff
                 } else if k % 5 == 4 && group >= 12 {
@@ -1049,20 +1041,12 @@ mod tests {
                     false
                 };
                 let local_a = if chk_a {
-                    if comp_a {
-                        r.next_u32() | 1
-                    } else {
-                        0
-                    }
+                    if comp_a { r.next_u32() | 1 } else { 0 }
                 } else {
                     r.next_u32() | 1
                 };
                 let local_b = if chk_b {
-                    if comp_b {
-                        r.next_u32() | 1
-                    } else {
-                        0
-                    }
+                    if comp_b { r.next_u32() | 1 } else { 0 }
                 } else {
                     r.next_u32() | 1
                 };
@@ -1090,11 +1074,7 @@ mod tests {
                         0x0000_0002_1234_5678
                     }
                 } else if chk_a && chk_b {
-                    if k % 2 == 0 {
-                        atk64
-                    } else {
-                        vic64
-                    }
+                    if k % 2 == 0 { atk64 } else { vic64 }
                 } else {
                     match k % 3 {
                         0 => atk64,

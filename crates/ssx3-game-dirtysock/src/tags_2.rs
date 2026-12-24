@@ -5,13 +5,13 @@
 //! The packed and split date setters lend a complete broken-down time to ds_timetosecs.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::{append_text, find_in_text, store_field, TagRecord};
+use crate::tags::{TagRecord, append_text, find_in_text, store_field};
 use crate::tags_3::string_in_text;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,11 +144,7 @@ impl TagRecord {
         // The zero token skips the loop and leaves the end of the prefix in v0.
         let len = field.len() as u32;
         self.finish(c, field, TOKEN_FRAME, 0, |base| {
-            if empty {
-                sx(base.wrapping_add(len))
-            } else {
-                0
-            }
+            if empty { sx(base.wrapping_add(len)) } else { 0 }
         })
     }
 
@@ -348,7 +344,7 @@ impl TagRecord {
     /// `int TagFieldSetDate(char* record, int len, const char* name, unsigned seconds)` (0x3ec7e0).
     /// Store calendar date and time, using the lobby clock when the seconds word is zero.
     pub(crate) fn set_date(&mut self, c: &mut Cpu, name: u64, seconds: u64) -> R<u64> {
-        use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+        use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
         let mut seconds = seconds as u32;
         if seconds == 0 {
             seconds = with_stack(c, DATE_FRAME, |c, _| {
@@ -778,7 +774,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 

@@ -21,7 +21,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::iso::{Source, SECTOR};
+use crate::iso::{SECTOR, Source};
 
 pub const MAGIC: &[u8; 8] = b"SSX3PAK1";
 pub const TRAILER: &[u8; 8] = b"SSX3PAKT";
@@ -280,10 +280,11 @@ impl Pack {
                 let i = scanned + s;
                 if !skip[i as usize] && sector != zero {
                     if let Some(last) = extents.last_mut()
-                        && last.0 + last.1 == i {
-                            last.1 += 1;
-                            continue;
-                        }
+                        && last.0 + last.1 == i
+                    {
+                        last.1 += 1;
+                        continue;
+                    }
                     extents.push((i, 1));
                 }
             }

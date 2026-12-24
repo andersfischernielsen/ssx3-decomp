@@ -3,12 +3,12 @@
 //! Only the phase transition is installed. The other cores' passing boundaries omit unresolved
 //! downstream argument lanes, so those cores remain prototypes with test-only adapters.
 
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const BE_LIBRARY_GP: i32 = -0x1ef8;
 const BE_PHASE_GP: i32 = -0x1efc;
@@ -628,8 +628,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0014_de68, phase_adapter, "BELib
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{self, fill, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{self, DATA, GAME_GP, fill};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T3};
 
     const GATE: u32 = DATA + 0x3f190;

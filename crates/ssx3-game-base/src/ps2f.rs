@@ -160,11 +160,7 @@ impl FpuF32 {
             self.0
         };
         let m = (x & 0x7fff_ffff) as i32;
-        if x & 0x8000_0000 != 0 {
-            -m
-        } else {
-            m
-        }
+        if x & 0x8000_0000 != 0 { -m } else { m }
     }
     /// `c.lt.s`.
     #[inline]

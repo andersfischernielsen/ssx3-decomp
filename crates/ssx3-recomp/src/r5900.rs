@@ -996,9 +996,10 @@ fn mmi_mnemonic(mmiop: u8, fct: u8) -> Option<&'static str> {
         _ => Option::None,
     };
     if let Some(t) = table
-        && let Some((_, name)) = t.iter().find(|(m, _)| *m == mmiop) {
-            return Some(name);
-        }
+        && let Some((_, name)) = t.iter().find(|(m, _)| *m == mmiop)
+    {
+        return Some(name);
+    }
     mmi_base_name(fct)
 }
 

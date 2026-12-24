@@ -15,8 +15,8 @@
 //! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -176,7 +176,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0031_c350, a_md5_transform, "MD5
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 

@@ -25,14 +25,14 @@
 //! steppers (the 16-bit duration is zero-extended). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::{call_indirect, GuestFn};
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 type R<T> = Result<T, Unwound>;
 
@@ -765,7 +765,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x22b0;
@@ -1300,11 +1300,7 @@ mod tests {
         fill(c, r, arr, 0x400 / 4);
         let alias = seed % 5 == 0;
         let kind = if alias {
-            if push {
-                2
-            } else {
-                3
-            }
+            if push { 2 } else { 3 }
         } else if push {
             (seed % 3) as u32
         } else {

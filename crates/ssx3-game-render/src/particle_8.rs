@@ -24,15 +24,15 @@
 //! are passed). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
     reg::{GP, V0},
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -590,8 +590,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, FAKE};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, Map};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -1,7 +1,7 @@
 //! GPU backend tests against the CPU rasterizer. They skip (pass with a
 //! note) when no wgpu adapter is available, e.g. on headless CI.
 
-use super::super::diff_tests::{random_state, random_vertex, Rng};
+use super::super::diff_tests::{Rng, random_state, random_vertex};
 use super::super::swizzle::*;
 use super::super::{Backend, Gs, Vertex};
 
@@ -225,7 +225,7 @@ fn random_scenes_mostly_match() {
 
 // ---------------------------------------------------------------- native runs
 
-use super::{NativeRecord, NativeSurface, NativeSurfaces, DEPTH_SCALE};
+use super::{DEPTH_SCALE, NativeRecord, NativeSurface, NativeSurfaces};
 
 /// A GPU GS over random VRAM, and a copy of that VRAM.
 fn gpu_random(seed: u64) -> Option<(Gs, Vec<u32>)> {
@@ -1337,7 +1337,10 @@ fn hires_keeps_vram_exact_and_renders_finer() {
     }
     let mean = sum / (640.0 * 448.0 * 3.0);
     let nu = non_uniform(w, &px);
-    eprintln!("hires 2x: mean |2x2 avg - 1x| {mean:.2}, channels off by >48: {big}, non-uniform blocks {:.1}%", nu * 100.0);
+    eprintln!(
+        "hires 2x: mean |2x2 avg - 1x| {mean:.2}, channels off by >48: {big}, non-uniform blocks {:.1}%",
+        nu * 100.0
+    );
     assert!(
         mean < 6.0,
         "N× copy drifted from the 1× frame (mean {mean:.2})"

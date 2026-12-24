@@ -18,15 +18,15 @@
 //! leftovers of void functions, and the FPU scratch registers (`f1`/`f20`).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, Ai};
+use ssx3_game_base::race::{Ai, ai_table_word};
 
 type R<T> = Result<T, Unwound>;
 
@@ -793,7 +793,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     const RACE_COUNT: u32 = 0x78;
 

@@ -16,11 +16,11 @@
 //! ignore them, and incidental `v0`/`v1` leftovers of the void entry. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound};
+use crate::call::{Unwound, call_ptr};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -889,10 +889,12 @@ fn body(c: &mut Cpu, this_full: u64, frame: u32) -> R<Tail> {
         return Ok(Tail::Return);
     }
     let state = rd(c, this.wrapping_add(MCU_STATE));
-    if sx(state.wrapping_sub(2)) < 0x4d && sync_polls(state)
-        && let Some(tail) = poll_request(c, this_full, gp)? {
-            return Ok(tail);
-        }
+    if sx(state.wrapping_sub(2)) < 0x4d
+        && sync_polls(state)
+        && let Some(tail) = poll_request(c, this_full, gp)?
+    {
+        return Ok(tail);
+    }
     if rd(c, this.wrapping_add(MCU_REQ_1E)) != 0 {
         wr(c, this.wrapping_add(MCU_REQ_1E), 0);
         set_state(c, this_full, 0x1e, 0x002c_58c4)?;
@@ -974,7 +976,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use std::ptr::addr_of_mut;

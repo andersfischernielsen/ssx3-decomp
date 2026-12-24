@@ -8,9 +8,9 @@
 //! renderer takes the captures.
 
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
-use ssx3_render::direct::{self, Cmd, PostKind, Recorded, Step, STRIP_BATCH};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_render::direct::{self, Cmd, PostKind, Recorded, STRIP_BATCH, Step};
 
 const DRAW_TRI_STRIP: u32 = 0x0037_9860;
 const EMIT_BOARD_WAKE_STRIPS: u32 = 0x0038_85e0;
@@ -48,9 +48,10 @@ fn remember_previous() {
     let mut g = PREVIOUS.lock().unwrap();
     for &a in HOOKED {
         if g.iter().all(|(x, _)| *x != a)
-            && let Some(f) = ssx3_ee::get_override(a) {
-                g.push((a, f));
-            }
+            && let Some(f) = ssx3_ee::get_override(a)
+        {
+            g.push((a, f));
+        }
     }
 }
 

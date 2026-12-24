@@ -17,8 +17,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 #[allow(dead_code)]
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     /// `WorldObj_RunKillScript` (0x34fcc0).
     pub const WORLD_OBJ_RUN_KILL_SCRIPT: Callee = Callee {

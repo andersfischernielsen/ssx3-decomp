@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use ssx3_core::elf::Elf;
 use ssx3_recomp::eegen::{
-    emit_function, emit_function_named, extend_runs, fn_name, targets, Ctx, Func, Image, Stats,
+    Ctx, Func, Image, Stats, emit_function, emit_function_named, extend_runs, fn_name, targets,
 };
 use ssx3_recomp::{boundaries, index, write_if_changed};
 
@@ -91,12 +91,14 @@ fn main() {
     let mut a = 0x0043_ce00u32;
     while a + 4 <= 0x004a_5bbc {
         if let Some(v) = img.word(a)
-            && v & 3 == 0 && (0x0010_0000..text_end).contains(&v) {
-                text_ptrs.insert(v);
-                if !covered(&funcs, v) {
-                    new_entries.insert(v);
-                }
+            && v & 3 == 0
+            && (0x0010_0000..text_end).contains(&v)
+        {
+            text_ptrs.insert(v);
+            if !covered(&funcs, v) {
+                new_entries.insert(v);
             }
+        }
         a += 4;
     }
     // Address constants built in code: `lui rt, hi` followed (within a few
@@ -148,9 +150,10 @@ fn main() {
             let mut it = line.split('\t');
             if let (Some(a), Some(n)) = (it.next(), it.next())
                 && let Ok(a) = u32::from_str_radix(a.trim_start_matches("0x"), 16)
-                    && !n.starts_with("NOTFUNC_") {
-                        discovered_names.insert(a, n.to_string());
-                    }
+                && !n.starts_with("NOTFUNC_")
+            {
+                discovered_names.insert(a, n.to_string());
+            }
         }
     }
     for e in new_entries {
@@ -184,9 +187,11 @@ fn main() {
         let mut a = lo;
         while a + 4 <= hi {
             if let Some(v) = img.word(a)
-                && v & 3 == 0 && all_insns.contains(&v) {
-                    data_refs.insert(v);
-                }
+                && v & 3 == 0
+                && all_insns.contains(&v)
+            {
+                data_refs.insert(v);
+            }
             a += 4;
         }
     }
@@ -321,9 +326,10 @@ fn main() {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if let Some(n) = name.strip_prefix('s').and_then(|n| n.parse::<usize>().ok())
-                && n >= shards {
-                    let _ = fs::remove_dir_all(e.path());
-                }
+                && n >= shards
+            {
+                let _ = fs::remove_dir_all(e.path());
+            }
         }
     }
     let mut totals = Stats::default();
@@ -432,7 +438,11 @@ fn main() {
     let renamed = prefix != "ssx3-ee";
     let mut toml = format!(
         "[package]\nname = \"{prefix}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n{}[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
-        if renamed { "[lib]\nname = \"ssx3_ee\"\n\n" } else { "" }
+        if renamed {
+            "[lib]\nname = \"ssx3_ee\"\n\n"
+        } else {
+            ""
+        }
     );
     for s in 0..shards {
         if renamed {
@@ -550,13 +560,13 @@ fn add_prof_hooks(code: &str) -> String {
         out.push_str(line);
         if let Some(rest) = line.strip_prefix("pub fn f_")
             && rest.len() >= 8
-                && rest[8..].starts_with("(c: &mut Cpu) {")
-                && rest[..8].bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                out.push_str("ssx3_ee_rt::prof::enter(c, 0x");
-                out.push_str(&rest[..8]);
-                out.push_str(");\n");
-            }
+            && rest[8..].starts_with("(c: &mut Cpu) {")
+            && rest[..8].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            out.push_str("ssx3_ee_rt::prof::enter(c, 0x");
+            out.push_str(&rest[..8]);
+            out.push_str(");\n");
+        }
     }
     out
 }

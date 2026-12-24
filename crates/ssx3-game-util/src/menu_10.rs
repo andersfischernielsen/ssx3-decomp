@@ -11,10 +11,10 @@
 //! Not reproduced on purpose: cycle charges, the 0x10 / 0x30 stack frames and the saved registers.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -285,7 +285,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, SP as TEST_SP};
+    use crate::difftest::{DATA, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.

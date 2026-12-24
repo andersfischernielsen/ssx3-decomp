@@ -10,11 +10,11 @@
 //! [`check`] runs a [`Row`] as it is; with callees that leave `v0` alone and an event due at every
 //! loop head; and with every call unwinding in turn.
 
-use crate::difftest::fakes::{self, mix, Map};
-use crate::difftest::{self, Rng, DATA};
+use crate::difftest::fakes::{self, Map, mix};
+use crate::difftest::{self, DATA, Rng};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

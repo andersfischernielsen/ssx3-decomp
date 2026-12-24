@@ -1,11 +1,11 @@
 //! Completion callbacks of file requests.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow};
+use crate::call::{Flow, call_ptr};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, RA, SP, T0, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Pointer to the request records, and its page, which a register keeps.
 const REQUESTS: Addr = Addr(0x0051_9ad8);
@@ -65,7 +65,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA, RA as CALLER, SP as STACK};
+    use crate::difftest::{DATA, RA as CALLER, SP as STACK, fakes, fill};
     use crate::ssx3_ee::s14;
     use ssx3_ee_rt::cpu::reg::{A0, T1, T2, T3};
     use std::ptr::addr_of_mut;

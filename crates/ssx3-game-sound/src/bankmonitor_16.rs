@@ -28,12 +28,12 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_17::beat_pos;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -896,8 +896,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
-    use crate::driver_fakes::{self, Returns, Row, Script, LOCK, UNLOCK};
+    use crate::difftest::{DATA, Rng, fill};
+    use crate::driver_fakes::{self, LOCK, Returns, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, V0};

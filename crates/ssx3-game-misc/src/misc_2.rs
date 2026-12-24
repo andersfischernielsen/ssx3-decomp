@@ -20,13 +20,13 @@
 //! make an event due). Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
@@ -513,11 +513,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 } else {
                     let up = FpuF32::ZERO.le(vy);
                     let neg = gp_f(c, GP_NEG_HALF_PI);
-                    if up {
-                        gp_f(c, GP_HALF_PI)
-                    } else {
-                        neg
-                    }
+                    if up { gp_f(c, GP_HALF_PI) } else { neg }
                 };
 
                 let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
@@ -867,7 +863,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1216,11 +1212,7 @@ mod tests {
                 }
                 for k in 0..4u32 {
                     let x = if k == 0 {
-                        if seed % 6 == 1 {
-                            1.0f32
-                        } else {
-                            -1.0f32
-                        }
+                        if seed % 6 == 1 { 1.0f32 } else { -1.0f32 }
                     } else {
                         0.0f32
                     };

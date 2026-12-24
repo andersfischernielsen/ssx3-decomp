@@ -11,12 +11,12 @@
 //! functions are the thin register adapters of [`TYPED`]. Not reproduced on purpose: cycle
 //! charges, the frame bookkeeping, register garbage the old body left.
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 use crate::abi;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -173,8 +173,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{boundary, fake_syscall, machine};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{boundary, fake_syscall, machine};
     use std::cell::RefCell;
 
     thread_local! {

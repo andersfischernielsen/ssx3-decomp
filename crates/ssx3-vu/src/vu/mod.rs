@@ -83,7 +83,7 @@ pub mod generated {
 
 use crate::Qword;
 use decode::EfuLatency;
-use float::{Exc, ABS, MAX, ONE, SIGN};
+use float::{ABS, Exc, MAX, ONE, SIGN};
 use std::collections::{HashMap, VecDeque};
 
 /// Field indices and the FMAC operand type are shared with the EE core
@@ -777,15 +777,17 @@ impl Vu {
 
     fn advance(&mut self) {
         if let Some(p) = self.q_pend
-            && p.ready <= self.cycle {
-                self.q_pend = None;
-                self.apply_q(p);
-            }
+            && p.ready <= self.cycle
+        {
+            self.q_pend = None;
+            self.apply_q(p);
+        }
         if let Some(p) = self.p_pend
-            && p.ready <= self.cycle {
-                self.p_pend = None;
-                self.p = p.value;
-            }
+            && p.ready <= self.cycle
+        {
+            self.p_pend = None;
+            self.p = p.value;
+        }
         while let Some(f) = self.flag_pipe.front() {
             if f.ready > self.cycle {
                 break;

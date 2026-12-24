@@ -4,9 +4,9 @@
 //! and `LO`, and the scratch registers (no caller reads anything but the product).
 
 use crate::abi::{arg64, ret};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `long long __muldi3(long long a, long long b)` (0x4114d0): the low 64 bits of the product.
 fn a_muldi3(c: &mut Cpu) {
@@ -21,8 +21,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_14d0, a_muldi3, "__muldi3")
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, kernel_map};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
 
     const MAGIC: u64 = 0x5e0a_4c08;

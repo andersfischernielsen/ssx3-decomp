@@ -1,10 +1,10 @@
 //! Calls from typed code into guest functions, with whole registers and the original's stack.
 
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 /// Call `target` with whole 64-bit arguments in `a0..a3`, then `t0..t3`, and return its whole
 /// `v0`. As with [`gcall`](crate::call::gcall), `a0..a3` are zero where `args` ends, and

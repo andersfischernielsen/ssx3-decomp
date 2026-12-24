@@ -1,6 +1,6 @@
 //! Checks of the IOP runtime that need no generated code.
 
-use ssx3_iop::{imports, irx, spu2, Iop};
+use ssx3_iop::{Iop, imports, irx, spu2};
 
 #[test]
 fn memory_and_unaligned_access() {

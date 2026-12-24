@@ -5,10 +5,10 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Flow, Unwound};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (NEXT_PROCESS, a_next, "ProcessList_Next"),
@@ -59,11 +59,7 @@ fn bucket(c: &mut Cpu, list: u32, priority: u32) -> u32 {
 fn next_process(c: &mut Cpu, list: u32, process: u32, priority: u32) -> u32 {
     let tail = bucket(c, list, priority).wrapping_add(ACTIVE_TAIL);
     let next = c.bus.read32(process.wrapping_add(NEXT));
-    if next == tail {
-        0
-    } else {
-        next
-    }
+    if next == tail { 0 } else { next }
 }
 
 /// The first process waiting to join a priority, or null. Leaves the original's difference of
@@ -73,11 +69,7 @@ fn pending_first(c: &mut Cpu, list: u32, priority: u32) -> u32 {
     let first = c.bus.read32(bucket.wrapping_add(PENDING_HEAD + NEXT));
     let tail = bucket.wrapping_add(PENDING_TAIL);
     c.g[A1][0] = sx(first ^ tail);
-    if first == tail {
-        0
-    } else {
-        first
-    }
+    if first == tail { 0 } else { first }
 }
 
 /// Update every process of a priority. The successor is read first, so a process may delete
@@ -258,7 +250,7 @@ fn a_merge_pending(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use crate::difftest::fresh;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};

@@ -173,20 +173,21 @@ impl KeyCache {
     pub fn key(&mut self, m: &dyn Mem, info: u32, texa: u64) -> TexKey {
         let snap = m.snapshot();
         if snap != 0
-            && let Some(&(k, bytes, clut_bytes, seen)) = self.0.get(&(info, texa)) {
-                let same = (
-                    word(m, info + ti::PIXELS),
-                    word(m, info + ti::CLUT),
-                    word(m, info + ti::FORMAT),
-                ) == (k.pixels, k.clut, k.format)
-                    && tex0(m, info) & !((0x3fff) | (0x3fffu64 << 37)) == k.tex0
-                    && sizes(m, info) == (bytes, clut_bytes)
-                    && m.unchanged(k.pixels, k.pixels + bytes.max(4), seen)
-                    && (clut_bytes == 0 || m.unchanged(k.clut, k.clut + clut_bytes, seen));
-                if same {
-                    return k;
-                }
+            && let Some(&(k, bytes, clut_bytes, seen)) = self.0.get(&(info, texa))
+        {
+            let same = (
+                word(m, info + ti::PIXELS),
+                word(m, info + ti::CLUT),
+                word(m, info + ti::FORMAT),
+            ) == (k.pixels, k.clut, k.format)
+                && tex0(m, info) & !((0x3fff) | (0x3fffu64 << 37)) == k.tex0
+                && sizes(m, info) == (bytes, clut_bytes)
+                && m.unchanged(k.pixels, k.pixels + bytes.max(4), seen)
+                && (clut_bytes == 0 || m.unchanged(k.clut, k.clut + clut_bytes, seen));
+            if same {
+                return k;
             }
+        }
         let k = key(m, info, texa);
         if snap != 0 {
             if self.0.len() > 8192 {

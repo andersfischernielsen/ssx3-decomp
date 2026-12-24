@@ -12,10 +12,10 @@ use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
 use crate::ini_parser::IniParser;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -237,12 +237,12 @@ mod tests {
     use super::*;
     use crate::audio_fakes::record_text;
     use crate::config_fakes::{
-        self, buffer, disc_file, Text, ATOF, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE,
+        self, ATOF, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE, Text, buffer, disc_file,
     };
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
-        check_folded, pick, pointer, rand64, record, run_alone, saw, Returns, Row, Script, BASE,
-        OBJECT,
+        BASE, OBJECT, Returns, Row, Script, check_folded, pick, pointer, rand64, record, run_alone,
+        saw,
     };
     use crate::ssx3_ee::s08::*;
     use std::ops::Range;

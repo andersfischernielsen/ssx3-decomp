@@ -31,12 +31,12 @@
 //! services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, gvcall, Unwound};
+use crate::call::{Unwound, call_ptr, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -354,11 +354,7 @@ pub fn pack_vertex(c: &mut Cpu, out: u32, col: u32, u: FpuF32, v: FpuF32) {
 
 /// `clampBT`: `lo` below the range, else the smaller of `v` and `hi`.
 fn clamp_bt(v: FpuF32, lo: FpuF32, hi: FpuF32) -> FpuF32 {
-    if lo.le(v) {
-        v.min(hi)
-    } else {
-        lo
-    }
+    if lo.le(v) { v.min(hi) } else { lo }
 }
 
 /// One `TransitionEffect_DrawRect(pos, rect, this+4, 0.0)` through a lent `0x20`-byte buffer
@@ -553,7 +549,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -818,8 +814,8 @@ mod tests {
     // `swc1`/`lq`/`sq` sequence of 0x2ebf48..0x2ec058, read from the executable). The draw's
     // oracle is the generated body, whose packer calls hit the miss hook and run `old_pack`.
 
-    use crate::difftest::fakes::{boundary_mapped, Map, FAKE};
     use crate::difftest::GAME_GP;
+    use crate::difftest::fakes::{FAKE, Map, boundary_mapped};
 
     const PACK: u32 = 0x002e_bf48;
     const VFN: u32 = FAKE + 0x80;

@@ -37,14 +37,14 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the stale a0 of `getBE`.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::cameratriggerman_4::with_stack;
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::eafile::ea_file_load_file_get_size_value;
 
@@ -607,7 +607,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 120;
@@ -964,11 +964,7 @@ mod tests {
             0x0017_9fc8 => {
                 let j = a(1) as u32;
                 let v = if (wl_ctl(c, C_SELECT) >> (j & 31)) & 1 != 0 {
-                    if j % 2 == 0 {
-                        1
-                    } else {
-                        1 << 32
-                    }
+                    if j % 2 == 0 { 1 } else { 1 << 32 }
                 } else {
                     0
                 };

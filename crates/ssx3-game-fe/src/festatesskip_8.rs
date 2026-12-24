@@ -25,16 +25,16 @@
 //! the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::hud_elements::elem_scale_value;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::text_draw::measure_text_value;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
 
 type R<T> = Result<T, Unwound>;
@@ -1418,7 +1418,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x001e_a930, hud1p_update_a, "cOVS
 #[cfg(feature = "ee-reference")]
 mod update_tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use std::ptr::addr_of_mut;
 

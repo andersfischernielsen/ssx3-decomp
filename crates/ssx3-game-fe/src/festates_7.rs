@@ -20,11 +20,11 @@
 //! `TYPED` lists the installed entries; the test-only `CANDIDATES` lists every authored adapter.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -280,11 +280,7 @@ mod p0 {
 fn div_lo(n: u64, d: u64) -> u64 {
     let (n, d) = (n as i32, d as i32);
     let quotient = if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -378,11 +374,7 @@ pub fn replay_count_check(c: &mut Cpu, a0: u64, a2: u64) -> u64 {
     if rd(c, a0, 0x9c) == 0 {
         return 0;
     }
-    if 3 < addi(a2, -2) {
-        0
-    } else {
-        0x101
-    }
+    if 3 < addi(a2, -2) { 0 } else { 0x101 }
 }
 leaf_adapter!(replay_count_check_a, replay_count_check, a0 = 0, a2 = 2);
 
@@ -7829,11 +7821,7 @@ mod tests {
         /// from 16 on, uncorrelated with the unwind index `seed % 12`.
         fn knob(seed: u32) -> u32 {
             let h = scramble(seed);
-            if seed < 16 {
-                (h & !0xf) | seed
-            } else {
-                h
-            }
+            if seed < 16 { (h & !0xf) | seed } else { h }
         }
 
         fn bit(k: u32, n: u32) -> bool {

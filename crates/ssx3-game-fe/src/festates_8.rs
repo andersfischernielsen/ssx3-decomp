@@ -17,14 +17,14 @@
 //! (`OVScreenBEOptions_Init` and `_OnWidgetAction` wait for an owned `cVoipMan_GetStatus` core).
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{GameCamera, GameModule};
-use ssx3_game_sys::wprintf::{ustr_sprintf_checked, ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -796,29 +796,17 @@ pub fn options_sound_on_widget_notify(event: u64) -> u64 {
 
 /// `cFEStateOptionsSound_v21(this, widget, event)`: 0 for event 0, else 0x100.
 pub fn options_sound_v21(event: u64) -> u64 {
-    if event == 0 {
-        0
-    } else {
-        0x100
-    }
+    if event == 0 { 0 } else { 0x100 }
 }
 
 /// `OVScreenBEOptions_v21(this, widget, event)`: 0x100 for event 0, else 0x101.
 pub fn be_options_v21(event: u64) -> u64 {
-    if event == 0 {
-        0x100
-    } else {
-        0x101
-    }
+    if event == 0 { 0x100 } else { 0x101 }
 }
 
 /// `OVScreenBEOptions_v22(this, widget, event)`: 0x100 for event 4, else 0x101.
 pub fn be_options_v22(event: u64) -> u64 {
-    if event == 4 {
-        0x100
-    } else {
-        0x101
-    }
+    if event == 4 { 0x100 } else { 0x101 }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1990,11 +1978,7 @@ pub fn rival_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
 
 /// `OVScreenRivalPre_OnWidgetNotify(this, widget, event)`: 0x101 for event 6, else 0.
 pub fn rival_pre_on_widget_notify(event: u64) -> u64 {
-    if event == 6 {
-        0x101
-    } else {
-        0
-    }
+    if event == 6 { 0x101 } else { 0 }
 }
 
 /// `OVScreenRivalPre_OnWidgetAction(this, widget, event)`: event 5 (the button) arms the pending
@@ -4273,7 +4257,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

@@ -3,19 +3,19 @@
 
 use crate::abi;
 use crate::call;
-use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
+use crate::call::guest;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::lib::gcc::frame_ld;
 pub(crate) use crate::game::lib::gcc::frame_sd;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -24,8 +24,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees (address, readable alias in the generated shard).
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     /// Copies a literal run / a padding chunk into the output buffer.
     #[cfg(test)]
@@ -1778,18 +1778,18 @@ pub(crate) mod tests {
     use crate::difftest::check;
 
     use crate::difftest::elf_image;
+    use crate::difftest::events::Events;
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
-    use crate::difftest::fakes::machine;
     use crate::difftest::fakes::LOG_RESULTS;
+    use crate::difftest::fakes::machine;
 
     use crate::difftest::check_paths;
     use crate::difftest::scramble;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     // ------------------------------------------------- reentrant wrappers
 
@@ -2066,7 +2066,7 @@ pub(crate) mod tests {
     #[test]
     fn fflush_matches() {
         use crate::difftest::fakes::{
-            fake_call, fake_jump_out, fake_syscall, FAKE, LOG_RESULTS, LOG_UNWIND_AT,
+            FAKE, LOG_RESULTS, LOG_UNWIND_AT, fake_call, fake_jump_out, fake_syscall,
         };
         check(ee::s15::f_0041fe30__generated, fflush, 200, &|c, seed| {
             let mut r = file_fixture_2(c, seed, 0xfe30, 3);
@@ -2142,7 +2142,7 @@ pub(crate) mod tests {
     #[test]
     fn fflush_events() {
         use crate::difftest::fakes::{
-            fake_call, fake_jump_out, fake_syscall, FAKE, LOG_RESULTS, LOG_UNWIND_AT,
+            FAKE, LOG_RESULTS, LOG_UNWIND_AT, fake_call, fake_jump_out, fake_syscall,
         };
         // A FAKE cookie returning a partial count keeps `S0 > 0`, so the
         // partial-write back edge (`0x41fef8`) sees a due VBlank.
@@ -2195,7 +2195,7 @@ pub(crate) mod tests {
     #[test]
     fn fseek_matches() {
         use crate::difftest::fakes::{
-            fake_call, fake_jump_out, fake_syscall, FAKE, LOG_RESULTS, LOG_UNWIND_AT,
+            FAKE, LOG_RESULTS, LOG_UNWIND_AT, fake_call, fake_jump_out, fake_syscall,
         };
         check(ee::s15::f_00417008__generated, fseek, 200, &|c, seed| {
             let mut r = file_fixture(c, seed, 0x7008, 3);
@@ -2541,13 +2541,13 @@ pub(crate) mod tests {
 
     use crate::difftest::fresh;
 
-    use crate::difftest::run_generated;
     use crate::difftest::CYCLE_BUDGET;
-    use std::cell::RefCell;
-    use std::collections::BTreeSet;
+    use crate::difftest::run_generated;
     use VfprintfRArg::Int;
     use VfprintfRArg::Null;
     use VfprintfRArg::Str;
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
 
     /// The generated body.
     pub(crate) const DTOA_R_GENERATED: GuestFn = ee::s15::f_00422780__generated;

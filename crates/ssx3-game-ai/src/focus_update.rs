@@ -54,15 +54,15 @@
 //! `incFocusCount(tInstanceRecord*)`, `decFocusCount(tInstanceRecord*)` and `loseFocus()`.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::focus_nodes::{
-    collect_node_objects_native, collect_octree_node_native, grow_slot, script_man_slot,
-    NativeFocusBox, NativeFocusKey,
+    NativeFocusBox, NativeFocusKey, collect_node_objects_native, collect_octree_node_native,
+    grow_slot, script_man_slot,
 };
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
@@ -527,8 +527,8 @@ mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const SYSTEMS_OCTREE: u32 = 0x20;
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fresh, Rng, DATA, GAME_GP, RA as TEST_RA, SP as STACK_TOP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, RA as TEST_RA, Rng, SP as STACK_TOP, fresh};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::RefCell;
 

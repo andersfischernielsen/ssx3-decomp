@@ -22,14 +22,14 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, mult, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{self, call_method, call_words, put_text};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -969,7 +969,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2141,10 +2141,10 @@ mod tests {
 mod value_tests {
     use super::*;
     use crate::audio_fakes;
-    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        self, pick, pointer, rand64, record, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A,
-        VIRTUAL_B,
+        self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B, pick, pointer, rand64,
+        record,
     };
     use crate::ssx3_ee;
 

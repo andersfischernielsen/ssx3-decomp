@@ -7,8 +7,8 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::guest::Addr;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 const HEAD: u32 = 0x0;
 const TAIL: u32 = 0x4;
@@ -65,7 +65,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 

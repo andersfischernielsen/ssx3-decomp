@@ -3,9 +3,9 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const FINISHED: u32 = 0x34;
 const UNTIMED: FpuF32 = FpuF32(0xbf80_0000);
@@ -101,7 +101,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, fresh, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh};
     use crate::ssx3_ee::{s00, s09};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0};
     use ssx3_game_base::tick;

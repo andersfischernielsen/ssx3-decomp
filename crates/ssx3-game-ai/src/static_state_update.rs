@@ -3,9 +3,9 @@
 use crate::abi;
 use crate::call::call_ptr;
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, SP};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const AFTER_BUILD: u32 = 0x0013_6968;
@@ -32,7 +32,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0013_6958, a_update, "RiderStati
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA, SP as STACK};
+    use crate::difftest::{DATA, SP as STACK, fakes};
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use std::ptr::addr_of_mut;

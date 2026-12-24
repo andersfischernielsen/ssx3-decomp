@@ -22,12 +22,12 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -285,11 +285,7 @@ fn resolve_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     let tags = rd32(c, entry.wrapping_add(0x1c));
     let memloc = rd32(c, tags.wrapping_add((id >> 8).wrapping_shl(2)));
     let inst = memloc >> 8;
-    if inst == 0 {
-        0
-    } else {
-        inst.wrapping_shl(2)
-    }
+    if inst == 0 { 0 } else { inst.wrapping_shl(2) }
 }
 
 /// Run the static init (once), the `MEM_copy` call (with the old frame's `frame+0x10` scratch
@@ -662,7 +658,7 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;

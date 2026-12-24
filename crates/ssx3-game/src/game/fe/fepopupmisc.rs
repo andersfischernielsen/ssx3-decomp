@@ -14,10 +14,10 @@ pub(crate) use crate::game::main::ssxappdtor::vtable_dtor;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -27,8 +27,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 pub(crate) mod callee {
 
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     // Same-shard direct calls (`jal`, emitted by the generator as the shard's
     // readable alias).
@@ -507,10 +507,10 @@ pub(crate) mod tests {
 
     use crate::difftest::elf_image;
 
+    use crate::difftest::SP as TEST_SP;
     use crate::difftest::fakes::machine_rt as machine_m2;
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
-    use crate::difftest::SP as TEST_SP;
 
     use std::ptr::addr_of_mut;
 

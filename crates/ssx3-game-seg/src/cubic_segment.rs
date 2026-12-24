@@ -6,8 +6,8 @@
 use crate::abi::{arg, farg, ret, set_fret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// A spline segment: the coefficients of `a t^3 + b t^2 + c t + d` and the knot `t` counts from.
 #[derive(Clone, Copy)]
@@ -55,8 +55,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, kernel_map};
 
     const MAGIC: u64 = 0x5e0a_4c04;
     const SEGMENT: u32 = DATA + 0x1_1004;

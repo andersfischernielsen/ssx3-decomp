@@ -28,12 +28,12 @@
 //! No kernel service is used.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -335,7 +335,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     const SEEDS: u32 = 400;
@@ -404,11 +404,7 @@ mod tests {
 
     /// The item `j`, or none past the pool (items only link forward: no cycles).
     fn link(j: u32) -> u32 {
-        if j >= ITEM_COUNT {
-            0
-        } else {
-            item_at(j)
-        }
+        if j >= ITEM_COUNT { 0 } else { item_at(j) }
     }
 
     /// Argument registers as given (doublewords that need not be sign-extended words).
@@ -422,11 +418,7 @@ mod tests {
     /// low word and a non-zero high word (not a sign extension for the addresses used here).
     fn reg(r: &mut Rng, v: u32, wide: bool) -> u64 {
         let hi = ((r.next_u32() & 0x7fff_fffe) | 1) as u64;
-        if wide {
-            hi << 32 | v as u64
-        } else {
-            sx(v)
-        }
+        if wide { hi << 32 | v as u64 } else { sx(v) }
     }
 
     fn pick(r: &mut Rng, of: &[u32]) -> u32 {

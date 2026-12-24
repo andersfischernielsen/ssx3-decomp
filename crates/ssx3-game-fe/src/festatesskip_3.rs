@@ -17,16 +17,16 @@
 //! adapters are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1279,7 +1279,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
@@ -1438,7 +1438,7 @@ mod tests {
             }
             SPRINTF if fold_text => return fold_real(c, ssx3_ee::s15::f_00417828__generated),
             WIDE_FROM_ASCII if fold_text => {
-                return fold_real(c, ssx3_ee::s08::f_002c2540__generated)
+                return fold_real(c, ssx3_ee::s08::f_002c2540__generated);
             }
             WIDE_FORMAT if fold_text => return fold_real(c, ssx3_ee::s08::f_002c27c0__generated),
             SPRINTF => {

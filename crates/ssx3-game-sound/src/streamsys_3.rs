@@ -38,17 +38,17 @@
 //! offset below `sp` (the content is written as the old body wrote it). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::{
-    stream_buffer_get_request_status_value, stream_buffer_get_status_value, STATE_PLAYING,
-    STATE_QUEUED,
+    STATE_PLAYING, STATE_QUEUED, stream_buffer_get_request_status_value,
+    stream_buffer_get_status_value,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -1026,10 +1026,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
-        self, Returns, Row, Script, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES,
-        STREAM_SHAPES, UNLOCK,
+        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES, Returns, Row, STREAM_SHAPES,
+        Script, UNLOCK,
     };
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2};

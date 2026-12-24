@@ -18,13 +18,13 @@
 //! services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::slogin_7::{directory_checksum, store_digest, ALIGNMENT_FIRST};
+use crate::slogin_7::{ALIGNMENT_FIRST, directory_checksum, store_digest};
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -469,13 +469,15 @@ pub fn slogin_store_poll(c: &mut Cpu, status_ptr: u64, detail_ptr: u64) -> R<u64
         }
         note_created(c);
         if operation(c) == OP_WRITE
-            && let Some(answer) = poll_write(c, status, detail, card)? {
-                return Ok(answer);
-            }
+            && let Some(answer) = poll_write(c, status, detail, card)?
+        {
+            return Ok(answer);
+        }
         if operation(c) == OP_READ
-            && let Some(answer) = poll_read(c, status, detail)? {
-                return Ok(answer);
-            }
+            && let Some(answer) = poll_read(c, status, detail)?
+        {
+            return Ok(answer);
+        }
         if matches!(operation(c), OP_OPEN | OP_CHECK) {
             return poll_directory(c, status, card);
         }
@@ -870,7 +872,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;

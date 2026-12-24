@@ -13,9 +13,9 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::ret;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 // --- Guest globals and field offsets. ----------------------------------------------------------
 
@@ -81,7 +81,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;

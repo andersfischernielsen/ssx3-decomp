@@ -1,7 +1,7 @@
 //! Small object interfaces used by the matrix and construction boundaries.
 
 use crate::abi;
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 const INSTANCE_RECORD: u32 = 0x18;
 const RECORD_MATRIX: u32 = 0x10;
@@ -90,7 +90,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA};
+    use crate::difftest::{DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
     const GATE: u32 = DATA + 0x8390;

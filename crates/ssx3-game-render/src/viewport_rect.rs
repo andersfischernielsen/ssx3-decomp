@@ -1,13 +1,13 @@
 //! The graphics manager's scissor rectangle and viewport, given as floats.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const MANAGER_VTABLE: u32 = 0x10d8;
 const SCREEN_WIDTH: u32 = 0x50;
@@ -50,11 +50,7 @@ fn clip_origin(c: &mut Cpu, origin: FpuF32, size: FpuF32) -> (FpuF32, FpuF32) {
 
 /// `a` if it is smaller as a signed 64-bit value, else `b`.
 fn smaller(a: u64, b: u64) -> u64 {
-    if abi::slt(a, b) != 0 {
-        a
-    } else {
-        b
-    }
+    if abi::slt(a, b) != 0 { a } else { b }
 }
 
 /// Clamp the rectangle to the screen and store it. The origin stays on the last
@@ -152,7 +148,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, DATA, RA as CALLER, SP as STACK};
+    use crate::difftest::{DATA, RA as CALLER, SP as STACK, elf_image, fakes};
     use crate::ssx3_ee::{s12, s13};
     use ssx3_ee_rt::cpu::reg::{T2, T3};
     use std::ptr::addr_of_mut;

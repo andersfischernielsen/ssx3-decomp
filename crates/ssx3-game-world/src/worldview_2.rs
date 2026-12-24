@@ -25,12 +25,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
@@ -128,11 +128,7 @@ fn lookup_v05(c: &mut Cpu, this: u32, rid: u32) -> u32 {
     let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES_04));
     let word = rd32(c, entries.wrapping_add((rid >> 8).wrapping_shl(2)));
     let inner = word >> 8;
-    if inner == 0 {
-        0
-    } else {
-        inner.wrapping_shl(2)
-    }
+    if inner == 0 { 0 } else { inner.wrapping_shl(2) }
 }
 
 /// `int cPS2ChunkResolve_v05(self, void* chunk)` (0x3abe40): relocate the chunk's two offsets
@@ -200,11 +196,7 @@ pub fn cps2_chunk_resolve_v13(c: &mut Cpu, this: u64, node: u64) -> R<u32> {
         let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES_14));
         let word = rd32(c, entries.wrapping_add((rid >> 8).wrapping_shl(2)));
         let inner = word >> 8;
-        if inner != 0 {
-            inner.wrapping_shl(2)
-        } else {
-            0
-        }
+        if inner != 0 { inner.wrapping_shl(2) } else { 0 }
     } else {
         0
     };
@@ -836,8 +828,8 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

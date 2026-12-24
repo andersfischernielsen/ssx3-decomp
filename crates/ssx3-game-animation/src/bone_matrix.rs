@@ -30,14 +30,14 @@
 
 use crate::abi::{arg, ret, set_word};
 use crate::animmodel::{
-    set_skel_matrix as set_skel_matrix_words, skel_bone, BoneMatrix, MODEL_BONES, MODEL_SKEL,
-    MODEL_SKEL_SCALED,
+    BoneMatrix, MODEL_BONES, MODEL_SKEL, MODEL_SKEL_SCALED,
+    set_skel_matrix as set_skel_matrix_words, skel_bone,
 };
 use crate::guest::Addr;
-use crate::ps2f::{vu0_scratch, Vec4, VuF32};
+use crate::ps2f::{Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `cAnimModel::unk_030`: the local bone matrices, 0x40 bytes per bone.
 const LOCAL_MATRICES: u32 = 0x30;
@@ -212,12 +212,13 @@ fn read_transform(c: &mut Cpu, model: Addr, xform: Addr) -> (Vec4, Vec4) {
     let bones = model.off(MODEL_BONES).lw(c) as u32;
     let delta = xform.0.wrapping_sub(bones);
     if delta.is_multiple_of(0x20)
-        && let Some(rec) = skel_bone(c, model.0, delta / 0x20) {
-            return (
-                vec4([rec[0], rec[1], rec[2], rec[3]]),
-                vec4([rec[4], rec[5], rec[6], rec[7]]),
-            );
-        }
+        && let Some(rec) = skel_bone(c, model.0, delta / 0x20)
+    {
+        return (
+            vec4([rec[0], rec[1], rec[2], rec[3]]),
+            vec4([rec[4], rec[5], rec[6], rec[7]]),
+        );
+    }
     let rot = xform.off(BONE_ROT).read_vec4(c);
     let pos = xform.off(BONE_POS).read_vec4(c);
     (pos, rot)
@@ -283,7 +284,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, fresh, put_vec, scramble, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill, fresh, put_vec, scramble};
     use ssx3_ee_rt::cpu::reg::{A0, A2};
 
     // Fixture memory, all inside DATA+0x10000..0x40000.

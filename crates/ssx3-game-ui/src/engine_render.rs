@@ -2,10 +2,10 @@
 
 use crate::abi::arg64;
 use crate::call::Flow;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0039_7df8, a_render, "UIEngine_Render")];
 
@@ -128,7 +128,13 @@ fn render(c: &mut Cpu, engine: u64) -> Flow {
 
     // A UI state's own render method finds what the original leaves in `v0` and `a1` to `t4`.
     c.g[V0][0] = sx(flags);
-    let [_, (_, second), (third_mask, _), (fourth_mask, fourth), (fifth_mask, _)] = UI_FIELDS;
+    let [
+        _,
+        (_, second),
+        (third_mask, _),
+        (fourth_mask, fourth),
+        (fifth_mask, _),
+    ] = UI_FIELDS;
     let args = [
         (engine as u32).wrapping_add(STATES),
         tops[3],
@@ -158,8 +164,8 @@ fn a_render(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
     use crate::difftest::GAME_GP;
+    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use ssx3_ee::s13;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};

@@ -11,8 +11,8 @@
 //! `v0` and `ra`).
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Offset of the channel word (all kinds).
 const TRACK_CHANNEL: u32 = 0xc;
@@ -203,7 +203,7 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

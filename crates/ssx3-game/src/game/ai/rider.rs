@@ -3,10 +3,10 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
+use crate::call::call_ptr;
+use crate::call::guest;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_6;
@@ -14,6 +14,7 @@ pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -27,7 +28,6 @@ use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 #[cfg(test)]
 use ssx3_ee_rt::vu0::Z;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -36,8 +36,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Direct-call targets (the generated body's `c.pc = addr; Name(c)` calls).
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 
@@ -1085,9 +1085,9 @@ pub(crate) mod tests {
     use crate::difftest::put_words;
     use crate::difftest::scramble;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 
@@ -1526,8 +1526,8 @@ pub(crate) mod tests {
 
     // ---- Rider_UpdateImpacts (0x1210b0) ----
 
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
 
     // ----------------------------------------------------- Player_SaveState
 

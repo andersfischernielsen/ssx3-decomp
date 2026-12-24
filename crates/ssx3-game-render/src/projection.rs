@@ -3,10 +3,10 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
-use ssx3_ee_rt::Cpu;
 
 /// Advance the 23-bit random state carried in the seed's mantissa. The next
 /// sample lies in `[1, 2)`, independent of the previous R.
@@ -94,7 +94,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng, fakes};
     use crate::ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP};
 

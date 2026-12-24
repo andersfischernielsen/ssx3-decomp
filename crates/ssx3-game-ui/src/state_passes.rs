@@ -7,10 +7,10 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{Flow, Frame, Unwound};
 use crate::events::back_edge_unwinds;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -501,9 +501,9 @@ fn a_get_active_state(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::events::UNWIND;
-    use crate::difftest::fakes::{boundary, boundary_mapped, Map, FAKE};
     use crate::difftest::Rng;
+    use crate::difftest::events::UNWIND;
+    use crate::difftest::fakes::{FAKE, Map, boundary, boundary_mapped};
     use ssx3_ee::s13;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};

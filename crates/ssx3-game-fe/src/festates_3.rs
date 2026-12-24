@@ -16,11 +16,11 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -632,9 +632,10 @@ pub mod small {
                 Some(call(c, PEAK_LOCKED, &[player, 0, peak])?)
             };
             if let Some(locked) = locked
-                && locked != 0 {
-                    c.sw(slot as u32, 0);
-                }
+                && locked != 0
+            {
+                c.sw(slot as u32, 0);
+            }
             peak = add32(peak, 1);
             slot = add32(slot, 4);
             if (peak as i64) >= 3 {
@@ -2876,7 +2877,15 @@ pub mod peaklist {
     /// game never shows 100). The result is the `s0` register: sign-extended into the format's
     /// argument.
     fn completion_percent(c: &mut Cpu, totals: [u64; 7]) -> u64 {
-        let [done, gold, completed, missions, collected, collectibles, highlights] = totals;
+        let [
+            done,
+            gold,
+            completed,
+            missions,
+            collected,
+            collectibles,
+            highlights,
+        ] = totals;
         let float = |v: u64| FpuF32::from_i32(v as u32 as i32);
         let recip_14 = FpuF32(gpw(c, GP_RECIP_14) as u32);
         let recip_12 = FpuF32(gpw(c, GP_RECIP_12) as u32);
@@ -5378,7 +5387,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;

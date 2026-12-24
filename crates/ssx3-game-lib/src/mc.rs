@@ -13,10 +13,10 @@
 //! `GetRpcBuffers` still latches whatever the word holds, as the old body did.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `libmc_client`: the RPC client block every `sceMc*` shares.
 const CLIENT: u32 = 0x0052_71c0;
@@ -130,7 +130,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

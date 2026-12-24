@@ -2,10 +2,10 @@
 //! object and publishes it in a global. When the global is written differs between them: two are
 //! visible to their own initialiser, two publish the pointer their constructor answers.
 
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_5970, new_player, "BENewPlayerInt_GetInstance"),
@@ -165,7 +165,7 @@ fn aggression(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER};
 
     /// The fakes run while this word holds `MAGIC`; the real bodies run otherwise.

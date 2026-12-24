@@ -1,7 +1,7 @@
 //! Queries on two global objects: whether the debug menu is up, and the world.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::{cpu::reg::GP, funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_c098, a_menu_is_active, "MenuSys_IsActive"),
@@ -39,7 +39,7 @@ fn a_world_instance(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, require_paths, Rng, DATA, GAME_GP, RA};
+    use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, SP, V0};
 
     const RESULT: u32 = DATA + 0x30000;

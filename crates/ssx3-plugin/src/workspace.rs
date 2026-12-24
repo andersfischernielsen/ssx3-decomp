@@ -144,7 +144,7 @@ pub fn build(found: &[Found], repo: &Path, out: &Path) -> Result<Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discover::{discover, testutil::Tmp, Filter, Roots};
+    use crate::discover::{Filter, Roots, discover, testutil::Tmp};
 
     fn found(t: &Tmp) -> Vec<Found> {
         for (id, code) in [
@@ -196,10 +196,12 @@ mod tests {
         let deps = manifest["dependencies"].as_table().unwrap();
         assert_eq!(deps["ssx3"]["path"].as_str(), Some("/the/repo/crates/ssx3"));
         assert!(deps.contains_key("ssx3-plugin"));
-        assert!(deps["ssx3-plugin-alpha"]["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("plugins/alpha"));
+        assert!(
+            deps["ssx3-plugin-alpha"]["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("plugins/alpha")
+        );
         assert!(
             manifest.get("workspace").is_some(),
             "stand-alone, not a member of another workspace"

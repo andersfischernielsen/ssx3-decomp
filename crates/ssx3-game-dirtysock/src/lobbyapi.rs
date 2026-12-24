@@ -36,17 +36,17 @@
 //! none (the RPC/libc calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::buddyapi_4::{answer_at, Request, ANSWER};
+use crate::buddyapi_4::{ANSWER, Request, answer_at};
 use crate::buddyapi_5::received;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::tags::write_text;
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -435,15 +435,17 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
         if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
             let record = c.lw(field(L_RECV_BUF));
             if let Ok((seq, len)) = received(c, record)
-                && seq as i64 >= 0 && seq != c.lw(field(L_RECV_SEQ)) {
-                    wr32(c, field(L_RECV_READ), RECORD_SIZE);
-                    wr32(c, field(L_RECV_SEQ), seq as u32);
-                    wr32(
-                        c,
-                        field(L_RECV_WRITE),
-                        (len as u32).wrapping_add(RECORD_SIZE),
-                    );
-                }
+                && seq as i64 >= 0
+                && seq != c.lw(field(L_RECV_SEQ))
+            {
+                wr32(c, field(L_RECV_READ), RECORD_SIZE);
+                wr32(c, field(L_RECV_SEQ), seq as u32);
+                wr32(
+                    c,
+                    field(L_RECV_WRITE),
+                    (len as u32).wrapping_add(RECORD_SIZE),
+                );
+            }
         }
         let [read, write] = [L_RECV_READ, L_RECV_WRITE].map(|offset| rd32(c, field(offset)));
         let left = write.wrapping_sub(read);
@@ -834,7 +836,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;

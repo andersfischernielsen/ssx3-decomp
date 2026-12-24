@@ -8,9 +8,9 @@
 
 use crate::game::lib::sif;
 use crate::game::seg::seg_325220 as packets;
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{SifRpc, sx};
 
 // `sSifClient` words.
 const PACKET: u32 = 0x00;

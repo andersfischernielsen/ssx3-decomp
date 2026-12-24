@@ -26,7 +26,7 @@
 //! inside VCALLMS; the EE cannot observe them).
 
 use super::float::value::{add4 as add, madd4 as madd, msub4 as msub, mul4 as mul};
-use super::{fast, Vu, VuExit};
+use super::{Vu, VuExit, fast};
 use crate::Qword;
 
 pub const HASH: u64 = 0x2764_9fa5_5223_cbbf;

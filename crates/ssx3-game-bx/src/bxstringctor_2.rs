@@ -23,12 +23,12 @@
 
 use crate::abi::{arg, arg64, farg};
 use crate::bxstringctor_3::load_raw_u32;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1048,7 +1048,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::Map;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row

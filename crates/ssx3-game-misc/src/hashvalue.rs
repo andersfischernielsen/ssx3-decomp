@@ -13,19 +13,15 @@
 //! registers left behind by the loop. Kernel services: none.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// One step of the game's ELF string hash: add the sign-extended character and fold the top
 /// nibble back in at bit 5 (`>> 23`).
 pub fn hash_step(h: u32, ch: u8) -> u32 {
     let h = (h << 4).wrapping_add(ch as i8 as i32 as u32);
     let top = h & 0xf000_0000;
-    if top != 0 {
-        h ^ (top >> 23) ^ top
-    } else {
-        h
-    }
+    if top != 0 { h ^ (top >> 23) ^ top } else { h }
 }
 
 /// `u32 StrHashElf(u32 *out, const char *s)` (0x00317618): hash the NUL-terminated guest
@@ -62,7 +58,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0031_7618, a_str_hash_elf, "StrH
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 

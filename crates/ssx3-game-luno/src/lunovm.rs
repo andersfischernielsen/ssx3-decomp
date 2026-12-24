@@ -26,9 +26,9 @@
 //! use, the stale words of their temporaries).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_cycles, At};
+use crate::waits::{At, pass_cycles};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -256,11 +256,7 @@ fn div_rem(n: i32, d: i32) -> (i32, i32) {
 
 /// `n % d` unsigned as `divu` answers (a zero divisor leaves `n`).
 fn divu_rem(n: u32, d: u32) -> u32 {
-    if d == 0 {
-        n
-    } else {
-        n % d
-    }
+    if d == 0 { n } else { n % d }
 }
 
 /// The address of the value `i` of the register file `*vm` (12 bytes each).
@@ -874,11 +870,7 @@ fn for_continues(c: &mut Cpu, ap: u32, bp: u32, up: bool) -> bool {
     } else if at == T_FLOAT && bt == T_INT {
         let x = FpuF32(aw);
         let y = FpuF32::from_i32(bw as i32);
-        if up {
-            x.le(y)
-        } else {
-            y.le(x)
-        }
+        if up { x.le(y) } else { y.le(x) }
     } else if at == T_INT && bt == T_FLOAT {
         pick(cmp, aw as i32, FpuF32(bw).to_i32())
     } else if at == T_ID && bt == T_INT {
@@ -1628,20 +1620,22 @@ pub fn table_find_int(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) == 0 {
         return Ok(NIL);
     }
-    framed(c, 0x10, |c, tmp| loop {
-        wr32(c, tmp.wrapping_add(V_TYPE), T_ID);
-        let slot = gcall(c, AS_ID, [tmp])?;
-        wr32(c, slot, key);
-        let tmp_type = rd32(c, tmp.wrapping_add(V_TYPE));
-        let node_type = rd32(c, node.wrapping_add(V_TYPE));
-        let hit = tmp_type == node_type && rd32(c, node) == rd32(c, tmp);
-        gcall(c, REG_DTOR, [tmp, 2])?;
-        if hit {
-            return Ok(node.wrapping_add(ND_VALUE));
-        }
-        node = rd32(c, node.wrapping_add(ND_NEXT));
-        if node == 0 {
-            return Ok(NIL);
+    framed(c, 0x10, |c, tmp| {
+        loop {
+            wr32(c, tmp.wrapping_add(V_TYPE), T_ID);
+            let slot = gcall(c, AS_ID, [tmp])?;
+            wr32(c, slot, key);
+            let tmp_type = rd32(c, tmp.wrapping_add(V_TYPE));
+            let node_type = rd32(c, node.wrapping_add(V_TYPE));
+            let hit = tmp_type == node_type && rd32(c, node) == rd32(c, tmp);
+            gcall(c, REG_DTOR, [tmp, 2])?;
+            if hit {
+                return Ok(node.wrapping_add(ND_VALUE));
+            }
+            node = rd32(c, node.wrapping_add(ND_NEXT));
+            if node == 0 {
+                return Ok(NIL);
+            }
         }
     })
 }
@@ -2055,8 +2049,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.
@@ -3367,7 +3361,7 @@ mod tests {
     /// after two seconds of them.
     #[test]
     fn vm_execute_lets_time_pass_on_a_backward_jump() {
-        use crate::waits::testing::{watch, NEVER};
+        use crate::waits::testing::{NEVER, watch};
         const JUMP_TO_0: u32 = 0;
         const NO_OP: u32 = 0xff;
         let mut c = crate::difftest::fresh();

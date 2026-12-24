@@ -23,11 +23,11 @@
 //! channels see it. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::tick;
 
@@ -547,7 +547,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
 
     /// The gate word of this module's fakes and its magic.
@@ -739,11 +739,7 @@ mod tests {
                 let mut r = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120378);
                 let aligned = r.next_u32() % 3 == 0;
                 let mode = |r: &mut Rng| {
-                    if aligned {
-                        0
-                    } else {
-                        1 + r.next_u32() % 2
-                    }
+                    if aligned { 0 } else { 1 + r.next_u32() % 2 }
                 };
                 // The model and its bones.
                 c.bus.write32(RIDER + R_MODEL, MODEL);

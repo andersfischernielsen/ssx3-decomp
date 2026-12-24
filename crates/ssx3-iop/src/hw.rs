@@ -5,7 +5,7 @@
 //! 3 DMA, 9 SPU2, ...); 32+ch are DMA channels 0..6 and 40+(ch-7) channels 7..12.
 //! Ported from ps2-web-recomp `runtime/src/iop/hw.cpp` (MIT).
 
-use crate::{kernel::Timed, Iop};
+use crate::{Iop, kernel::Timed};
 
 pub const LINE_VBLANK: u32 = 0;
 pub const LINE_DMA: u32 = 3;

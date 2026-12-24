@@ -28,7 +28,7 @@
 //! in registers.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::pad::{self, MAX_BUTTONS};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
@@ -835,7 +835,7 @@ mod rate_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 200;
     /// The map / the parser / the pad under test, the VM's pad, the statement table and code.

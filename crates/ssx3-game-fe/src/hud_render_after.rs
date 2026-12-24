@@ -21,17 +21,17 @@
 //! Replace that one function when the core is reachable.
 
 use crate::festatesskip_2::{
-    at, call, gp_float, gp_word, rd, rdf, sub, with_stack, FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE,
-    TWO,
+    FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE, TWO, at, call, gp_float, gp_word, rd, rdf, sub,
+    with_stack,
 };
 use crate::hud_elements;
 use crate::hud_render::{
-    call_stack, draw_elem_sprite, draw_text_elem, elem, font_colour, font_offset, font_scale,
-    pulse, set_layer, sprintf_text, HudRender, Res, TextElem,
+    HudRender, Res, TextElem, call_stack, draw_elem_sprite, draw_text_elem, elem, font_colour,
+    font_offset, font_scale, pulse, set_layer, sprintf_text,
 };
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
@@ -723,8 +723,8 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::hud_render::tests::{arm_boundary, ArmSetup};
     use crate::hud_render::Item;
+    use crate::hud_render::tests::{ArmSetup, arm_boundary};
 
     #[test]
     fn after_items_arm_entry_matches() {

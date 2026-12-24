@@ -40,8 +40,8 @@ pub fn plugin() -> Box<dyn Plugin> {
 mod tests {
     use std::collections::HashMap;
 
-    use ssx3_plugin::hooks::{GuestFn, Owners};
     use ssx3_plugin::Slots;
+    use ssx3_plugin::hooks::{GuestFn, Owners};
 
     use super::*;
 

@@ -39,9 +39,9 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// 2/pi (`.lit4` 0x4a0230).
 pub const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
@@ -278,7 +278,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{elf_image, fresh, seed_count, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fresh, seed_count};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use std::cell::Cell;
 

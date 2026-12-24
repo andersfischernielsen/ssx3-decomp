@@ -15,8 +15,8 @@
 
 use crate::abi::{arg, ret};
 use crate::guest::Addr;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// The id of the thread that holds the mutex, 0 when it is free.
 const OWNER: u32 = 0x4;
@@ -80,7 +80,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{fresh, DATA};
+    use crate::difftest::{DATA, fresh};
     use ssx3_ee::s14;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 

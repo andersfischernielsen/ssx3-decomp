@@ -13,8 +13,8 @@ use crate::abi::{farg, ret, set_fret};
 use crate::guest::Addr;
 use crate::math_sincos::HALF_PI;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// The four series coefficients, lowest power first.
 const COEFFICIENTS: Addr = Addr(0x004a_3ee0);
@@ -60,11 +60,7 @@ fn atan(k: &Coefficients, x: FpuF32) -> FpuF32 {
         HALF_PI - arc_of_root(k, ONE.div(square + ONE))
     } else {
         let angle = arc_of_root(k, square.div(square + ONE));
-        if x.lt(FpuF32::ZERO) {
-            -angle
-        } else {
-            angle
-        }
+        if x.lt(FpuF32::ZERO) { -angle } else { angle }
     }
 }
 
@@ -93,7 +89,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{elf_image, fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fresh};
 
     const SEEDS: u32 = 200;
     const MAGIC: u64 = 0x5e0a_4c01;

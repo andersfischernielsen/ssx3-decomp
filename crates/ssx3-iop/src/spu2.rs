@@ -16,9 +16,9 @@
 
 use std::collections::VecDeque;
 
+use crate::Iop;
 use crate::hw::LINE_SPU2;
 use crate::kernel::Timed;
-use crate::Iop;
 
 const RAM_WORDS: usize = 1 << 20;
 const RAM_MASK: u32 = (RAM_WORDS - 1) as u32;

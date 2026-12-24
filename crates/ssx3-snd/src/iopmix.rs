@@ -680,16 +680,17 @@ impl Rs {
                 off = h;
             }
             if (need as i32) > 0
-                && let Some(d) = dec {
-                    // The decoder writes into our input buffer; our output
-                    // buffer is its scratch.
-                    let r = d.process(need as i32, ram, &mut a[off..]);
-                    if r < 1 {
-                        self.primed = true;
-                        self.hist = [0; 2];
-                        return r;
-                    }
+                && let Some(d) = dec
+            {
+                // The decoder writes into our input buffer; our output
+                // buffer is its scratch.
+                let r = d.process(need as i32, ram, &mut a[off..]);
+                if r < 1 {
+                    self.primed = true;
+                    self.hist = [0; 2];
+                    return r;
                 }
+            }
             self.primed = true;
             if self.linear {
                 self.rs16linear(n, a, b);
@@ -1017,9 +1018,10 @@ impl IopMixer {
                     let g = vo.tgt_dry[k];
                     if g != 0
                         && let Some(bus) = buses.get_mut(k)
-                            && let Some(dst) = bus.get_mut(off..) {
-                                mixiop(r as u32, g, &self.buf_b, dst);
-                            }
+                        && let Some(dst) = bus.get_mut(off..)
+                    {
+                        mixiop(r as u32, g, &self.buf_b, dst);
+                    }
                 }
             }
         }
@@ -1135,7 +1137,7 @@ mod tests {
             .collect();
         assert_eq!(&out[..10], &want[..]);
         assert_eq!(d.frame(), 2); // wrapped twice: 6 -> 2
-                                  // Through the mixer: header loop end > 0 selects the looped node.
+        // Through the mixer: header loop end > 0 selects the looped node.
         let mut m = IopMixer::new(1, 2);
         m.play(0, HDR, &ram);
         assert!(matches!(m.voices[0].dec, Some(Decoder::UnpackLoop(_))));

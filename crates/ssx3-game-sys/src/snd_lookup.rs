@@ -11,9 +11,9 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -233,7 +233,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill, fresh};
     use ssx3_ee_rt::cpu::sx;
     use std::collections::BTreeSet;
 

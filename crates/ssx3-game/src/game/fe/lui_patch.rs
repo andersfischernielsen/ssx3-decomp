@@ -14,7 +14,7 @@
 //! memory (`native_files::register_generator`): nothing derived from the game
 //! is stored.
 
-use crate::game::fe::pluginmenu::{names, MenuPlan, FREESTYLE, RACE};
+use crate::game::fe::pluginmenu::{FREESTYLE, MenuPlan, RACE, names};
 use crate::game::hashvalue::str_hash;
 
 /// The Event Select screen.

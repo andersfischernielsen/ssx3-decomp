@@ -1,10 +1,10 @@
 //! Lookups in the back end's player, track and rivalry tables.
 
 use crate::abi::{arg64, ret};
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_4c98, track_peak, "BENewRaceInt_GetTrackPeak"),

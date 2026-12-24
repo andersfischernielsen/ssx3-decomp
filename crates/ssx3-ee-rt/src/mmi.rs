@@ -4,7 +4,7 @@
 //! Lane conventions: `w` = 32-bit word lanes (4), `h` = halfwords (8),
 //! `b` = bytes (16); lane 0 is least significant.
 
-use crate::cpu::{sx, Cpu};
+use crate::cpu::{Cpu, sx};
 
 #[inline]
 fn q(r: [u64; 2]) -> u128 {

@@ -28,12 +28,12 @@
 //! value here is a time step.
 
 use crate::abi::{arg, arg64, farg, set_fret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -426,7 +426,7 @@ mod tests {
     // The guest layout the fixture writes (the code reads `race::GameModule`/`race::Ai`).
     const GAME_AI: u32 = 0xc;
     const AI_RIDERS: u32 = 0x28;
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
     const GATE: u32 = DATA + 0x6250;

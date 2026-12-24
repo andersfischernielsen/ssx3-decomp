@@ -26,11 +26,11 @@
 //! event due).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -150,11 +150,7 @@ fn reward_record(profile: u32, character: u32) -> u32 {
 /// sign-extended into the 64-bit register; a zero divisor returns the dividend.
 #[inline]
 fn divu_remainder(n: u32, d: u32) -> u64 {
-    if d == 0 {
-        sx(n)
-    } else {
-        sx(n % d)
-    }
+    if d == 0 { sx(n) } else { sx(n % d) }
 }
 
 /// `Flag_6EE0` / `Flag_6C70`: the item flag entry at `record + 0x290 + s * 4` when the lookup
@@ -959,7 +955,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;

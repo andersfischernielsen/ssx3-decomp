@@ -5,11 +5,11 @@ use crate::abi;
 use crate::abi::r32;
 use crate::abi::ret;
 use crate::call;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
+use crate::call::guest;
+use crate::call::sp;
 
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
@@ -18,6 +18,7 @@ use crate::events::event_due;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -26,7 +27,6 @@ use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 use ssx3_ee_rt::vu0::Z;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] =
@@ -2086,16 +2086,16 @@ pub fn f_00421f08(c: &mut Cpu) {
 pub(crate) mod tests {
     use crate::difftest::check;
 
+    use crate::difftest::DATA;
+    use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
+    use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::fake_call;
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::FAKE;
     use crate::difftest::scramble;
-    use crate::difftest::Rng;
-    use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
 
     // ----------------------------------------------------------------- sun
 
@@ -2550,7 +2550,7 @@ pub(crate) mod tests {
     /// (and at 60 the gain is the original `1 - max(n . impulse, 0)`).
     #[test]
     fn rider_handle_impact_accumulator_follows_the_rate() {
-        use crate::difftest::{put_vec, DATA};
+        use crate::difftest::{DATA, put_vec};
         use impact::*;
         let run = |hz: u32, ticks: u32| -> f32 {
             let mut c = crate::difftest::fresh();
@@ -2587,7 +2587,7 @@ pub(crate) mod tests {
     /// 240 add what one adds at 60 (`(2.5 - facing) * max(n.z, 0.2)`).
     #[test]
     fn rider_bounce_off_wall_accumulator_follows_the_rate() {
-        use crate::difftest::{put_vec, DATA, GAME_GP};
+        use crate::difftest::{DATA, GAME_GP, put_vec};
         let run = |hz: u32, ticks: u32| -> f32 {
             let mut c = crate::difftest::fresh();
             crate::tick::set_for_test(&mut c, hz);
@@ -2632,7 +2632,7 @@ pub(crate) mod tests {
     /// NaN/signalling-NaN encodings.
     #[test]
     fn isnan_matches() {
-        use crate::difftest::{check, scramble, Rng};
+        use crate::difftest::{Rng, check, scramble};
         check(ee::s15::f_0040f840__generated, isnan, 200, &|c, seed| {
             let mut r = Rng(0x5eed_0bad ^ seed as u64);
             scramble(c, &mut r);
@@ -3065,8 +3065,8 @@ pub(crate) mod tests {
 }
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     /// `char *strcpy(char*, const char*)` (`a0`, `a1` in, `v0` out).
     pub const STRCPY: Callee = Callee {

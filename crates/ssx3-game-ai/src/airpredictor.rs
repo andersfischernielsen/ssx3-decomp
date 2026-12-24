@@ -34,12 +34,12 @@
 //! and the scratch values left in registers.
 
 use crate::abi::{arg, farg, ret, set_fret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
@@ -727,7 +727,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, put_vec, Rng, DATA, GAME_GP, SP as STACK_TOP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
     /// The gate word of this unit's fakes, its magic, where the wrappers store `f0`, and the fake

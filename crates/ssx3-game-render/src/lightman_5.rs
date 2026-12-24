@@ -15,10 +15,10 @@
 
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::lightman_4::{swizzle_page, PageKind, PAGE_T4, PAGE_T8};
+use crate::lightman_4::{PAGE_T4, PAGE_T8, PageKind, swizzle_page};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -206,7 +206,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

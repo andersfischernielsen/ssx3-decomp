@@ -33,12 +33,12 @@
 //! do not read (`a3` and up of most calls). Kernel services: none.
 
 use crate::abi::{arg, farg};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -364,11 +364,7 @@ pub fn rider_air_state_play_land_anim2(c: &mut Cpu, this: u32, vy: FpuF32) -> R<
         0x43
     } else {
         let medium = lit(c, LIT_MEDIUM_LANDING);
-        if vy.lt(medium) {
-            0x3e
-        } else {
-            0x3d
-        }
+        if vy.lt(medium) { 0x3e } else { 0x3d }
     };
     let anim = rd32(c, rider.wrapping_add(R_ANIM));
     c.f[12] = 0xbf80_0000;
@@ -875,7 +871,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 

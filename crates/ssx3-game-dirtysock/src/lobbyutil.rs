@@ -16,11 +16,11 @@
 //! that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -363,11 +363,7 @@ pub fn lobby_list_update(c: &mut Cpu, list: u32, entry: u32, new_data: u64) -> R
 /// `void* Lobby_ListGetData(void* entry)` (0x3ee468): the entry's data word, or 0 for a null
 /// entry (a full 64-bit null check in the old body).
 pub fn lobby_list_get_data(c: &mut Cpu, entry: u64) -> u32 {
-    if entry == 0 {
-        0
-    } else {
-        rd32(c, entry as u32)
-    }
+    if entry == 0 { 0 } else { rd32(c, entry as u32) }
 }
 
 /// `void* Lobby_ListRemove(List* list, void* entry)` (0x3ee480): unlink `entry`, adjust the
@@ -492,11 +488,7 @@ pub fn lobby_list_mark_dirty(c: &mut Cpu, list: u32, mark: u64) -> u32 {
         wr32(c, list.wrapping_add(LIST_NOTIFY_DIRTY), inc);
         notify = rd32(c, list.wrapping_add(LIST_NOTIFY_DIRTY));
     }
-    if (notify as i32) > 0 {
-        1
-    } else {
-        0
-    }
+    if (notify as i32) > 0 { 1 } else { 0 }
 }
 
 /// `int Lobby_ListSort(List* list)` (0x3ee620): partition entries into visible and hidden (the
@@ -1173,7 +1165,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2820;

@@ -7,7 +7,7 @@
 //! ```
 
 use ssx3_ps2::frame_sink;
-use ssx3_ps2::gs::{swizzle, Gs};
+use ssx3_ps2::gs::{Gs, swizzle};
 
 fn main() {
     let path = std::env::args().nth(1).expect("dump");

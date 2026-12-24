@@ -2,16 +2,16 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
+use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Frame;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::p_8 as p_5;
 pub(crate) use crate::game::fe::fereal::gp;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

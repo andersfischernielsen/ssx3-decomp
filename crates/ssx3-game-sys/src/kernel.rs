@@ -17,14 +17,14 @@
 //! Every function here is `fn(&mut Cpu, ..) -> R<..>` over typed values; the `*_a` functions are
 //! the thin register adapters of [`TYPED`].
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_scanline, At};
+use crate::waits::{At, pass_scanline};
 
 type R<T> = Result<T, Unwound>;
 
@@ -848,7 +848,11 @@ fn sce_sif_rpc_request_rdata_a(c: &mut Cpu) {
 pub fn ssx_install_power_off_handler(c: &mut Cpu) -> R<()> {
     let module = gcall(c, SCE_SIF_SEARCH_MODULE_BY_NAME, [0x004a_3eb0])? as i32;
     if module >= 0 {
-        halt(c, 0x0031_9930, "ssx_InstallPowerOffHandler: the dev9 module is present (power-off thread is not native)");
+        halt(
+            c,
+            0x0031_9930,
+            "ssx_InstallPowerOffHandler: the dev9 module is present (power-off thread is not native)",
+        );
     }
     Ok(())
 }
@@ -1993,9 +1997,10 @@ fn putc(c: &mut Cpu, ch: u8) -> R<()> {
 /// the terminator.
 fn print_buf(c: &mut Cpu, buf: &[u8; 32], zero_fill: Option<usize>, mut cur: usize) -> R<()> {
     if let Some(z) = zero_fill
-        && z < cur {
-            cur = z;
-        }
+        && z < cur
+    {
+        cur = z;
+    }
     while buf[cur] != 0 {
         putc(c, buf[cur])?;
         cur += 1;
@@ -2088,11 +2093,7 @@ pub fn libkernl_vprintf(c: &mut Cpu, fmt: u32, ap: u32) -> R<u32> {
                                 b'o' => (v & 7) as u8 + b'0',
                                 b'x' => {
                                     let d = (v & 0xf) as u8;
-                                    if d < 10 {
-                                        d + b'0'
-                                    } else {
-                                        d + 0x57
-                                    }
+                                    if d < 10 { d + b'0' } else { d + 0x57 }
                                 }
                                 _ => ((v % 10) as u8).wrapping_add(b'0'),
                             };
@@ -2885,9 +2886,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        boundary_mapped, fall_back, hook, kernel_map, machine, mix, prev_cell, stub_name, Map, FAKE,
+        FAKE, Map, boundary_mapped, fall_back, hook, kernel_map, machine, mix, prev_cell, stub_name,
     };
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const GATE: u32 = 0x00a1_0000;
     const MAGIC: u32 = 0x6b65_726e;
@@ -5694,7 +5695,7 @@ mod tests {
     /// 20,000 rounds.
     #[test]
     fn wait_round_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(

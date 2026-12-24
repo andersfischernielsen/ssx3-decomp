@@ -1,13 +1,13 @@
 //! Simple model submission and the graphics manager's cached view matrices.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, VSlot};
+use crate::call::{Flow, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::scratchpad::with_stack;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const MANAGER_VTABLE: u32 = 0x10d8;
 const DRAW_MODEL_SLOT: u32 = 0x2f8;
@@ -132,7 +132,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, fill, put_vec, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fakes, fill, put_vec};
     use crate::ssx3_ee::{s12, s13};
     use ssx3_ee_rt::cpu::reg::{A1, RA, SP};
     use ssx3_ee_rt::vu0::Src;

@@ -3,7 +3,7 @@
 //! register states, primitives and VRAM contents. VRAM must match bit for bit.
 
 use super::swizzle::*;
-use super::{ref_raster, Gs, Vertex};
+use super::{Gs, Vertex, ref_raster};
 
 /// xorshift64*
 pub(super) struct Rng(pub(super) u64);

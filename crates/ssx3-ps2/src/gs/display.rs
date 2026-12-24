@@ -1,7 +1,7 @@
 //! PCRTC output: PMODE / DISPFB / DISPLAY -> RGBA8 image.
 
-use super::swizzle::{self, Surface};
 use super::Gs;
+use super::swizzle::{self, Surface};
 
 struct Circuit {
     surf: Surface,

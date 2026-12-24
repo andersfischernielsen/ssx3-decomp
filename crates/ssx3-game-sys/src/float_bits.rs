@@ -8,8 +8,8 @@
 
 use crate::abi::{farg, ret, set_fret, set_ret};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 const SIGN: u32 = 0x8000_0000;
 /// Exponent 255 with no fraction: IEEE infinity.
@@ -112,7 +112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fresh};
     use ssx3_ee::s15;
     use ssx3_ee_rt::cpu::reg::V0;
 

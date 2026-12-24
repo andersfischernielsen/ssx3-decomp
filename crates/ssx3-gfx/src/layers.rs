@@ -14,8 +14,8 @@
 //! positions with UV2 as the UVs.
 
 use crate::draw::{BatchU, PipeKey};
-use crate::gs::{gpu_params, GpuBatch, GpuFrame, ARENA_BIT};
-use ssx3_render::bezier::gpu::{uni, DATA_STRIDE, FANS, STRIPS};
+use crate::gs::{ARENA_BIT, GpuBatch, GpuFrame, gpu_params};
+use ssx3_render::bezier::gpu::{DATA_STRIDE, FANS, STRIPS, uni};
 use ssx3_render::gpu::Program;
 
 /// Batch flag bits (`draw.wgsl` `Batch::flags`).
@@ -476,12 +476,14 @@ mod tests {
         };
         assert!(moved(|items| items[0].batch = 1).is_empty());
         assert!(moved(|items| items[4].batch = 2).is_empty());
-        assert!(moved(|items| {
-            for it in &mut items[2..] {
-                it.batch += 1;
-            }
-        })
-        .is_empty());
+        assert!(
+            moved(|items| {
+                for it in &mut items[2..] {
+                    it.batch += 1;
+                }
+            })
+            .is_empty()
+        );
         // Too few draws left for a pair.
         assert!(paired(&frame_items()[..3]).is_empty());
     }

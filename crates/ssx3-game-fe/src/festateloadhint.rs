@@ -5,14 +5,14 @@
 //! `TYPED` installs the typed bodies; `CANDIDATES` (test only) lists the ones still held.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
@@ -328,9 +328,10 @@ pub fn setup_mp_widget(c: &mut Cpu, widget: u64, backend_context: u64) -> Flow {
         _ => None,
     };
     if let Some(name) = name
-        && is_widget(c, widget, name)? {
-            widget_flag(c, widget, SET_VISIBLE, 1)?;
-        }
+        && is_widget(c, widget, name)?
+    {
+        widget_flag(c, widget, SET_VISIBLE, 1)?;
+    }
     Ok(())
 }
 
@@ -520,9 +521,10 @@ pub fn setup_qp_widget(c: &mut Cpu, this: u64, widget: u64) -> Flow {
         .ok()
         .and_then(|mode| QP_MODE_LINES.get(mode).copied().flatten());
     if let Some(name) = line
-        && is_widget(c, widget, name)? {
-            return activate(c, widget);
-        }
+        && is_widget(c, widget, name)?
+    {
+        return activate(c, widget);
+    }
     let track = bridge(c, GET_TRACK, &[interface0])?;
     let kind = bridge(c, GET_TRACK_KIND, &[interface0, track])?;
     let location = match kind {
@@ -532,9 +534,10 @@ pub fn setup_qp_widget(c: &mut Cpu, this: u64, widget: u64) -> Flow {
         _ => None,
     };
     if let Some(name) = location
-        && is_widget(c, widget, name)? {
-            return activate(c, widget);
-        }
+        && is_widget(c, widget, name)?
+    {
+        return activate(c, widget);
+    }
     if is_widget(c, widget, 0x0047_bc18)? {
         return qp_track_table_line(c, widget, interface0, TRACK_STATS_B);
     }
@@ -694,10 +697,9 @@ pub fn update_player_ranking(c: &mut Cpu, this: u64, player: i8) -> Flow {
 /// The widget name `template` with its first byte replaced by `'2'` for the second player.
 fn mp_name(c: &mut Cpu, template: u32, second: bool) -> Vec<u8> {
     let mut name = ascii_string(c, u64::from(template));
-    if second
-        && let Some(first) = name.first_mut() {
-            *first = b'2';
-        }
+    if second && let Some(first) = name.first_mut() {
+        *first = b'2';
+    }
     name
 }
 
@@ -919,11 +921,7 @@ pub fn progressive_init(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn progressive_on_widget_notify(action: u64) -> u32 {
-    if action == 6 {
-        0x101
-    } else {
-        0
-    }
+    if action == 6 { 0x101 } else { 0 }
 }
 
 pub fn hint_init(c: &mut Cpu, this: u64, counter_address: u32) -> Flow {
@@ -2723,7 +2721,7 @@ mod tests {
             | 0x0041_3068 | 0x0041_2778 | 0x003a_0c50 | 0x003a_0c70 | 0x0039_7ad8 | 0x0031_7618
             | 0x0041_b658 | 0x0041_b728 | 0x0041_ca70 | 0x0041_8958 | 0x0041_605c | 0x0041_c788
             | 0x0041_c938 | 0x0041_ec70 | 0x0041_65a8 | 0x0042_dad8 | 0x0041_1538 => {
-                return fakes::Map::Drop(0)
+                return fakes::Map::Drop(0);
             }
             _ => {}
         }

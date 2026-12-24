@@ -18,7 +18,7 @@
 //! SPU access goes through LIBSD-style helpers that map to the SPU2 register
 //! file (`ssx3_iop::spu2::Spu2::write_reg16` / `read`).
 
-use ssx3_iop::spu2::{Spu2, BATCH};
+use ssx3_iop::spu2::{BATCH, Spu2};
 
 use crate::iopmix::IopMixer;
 use crate::output::Resampler;
@@ -281,11 +281,7 @@ impl SndDriver {
             let rate = VOL_RAMP[(d >> 1) as usize] as u16;
             let value = if c16 < t16 {
                 if c16 < 0 {
-                    if t16 >= 0 {
-                        0xB01B
-                    } else {
-                        0xB000 | rate
-                    }
+                    if t16 >= 0 { 0xB01B } else { 0xB000 | rate }
                 } else {
                     0x8000 | rate
                 }

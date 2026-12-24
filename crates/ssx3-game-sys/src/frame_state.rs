@@ -2,9 +2,9 @@
 
 use crate::abi;
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V1;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const PKT_FLIP: u32 = 0x5a10;
 const SWAP_STATE: u32 = 0x5a8c;
@@ -68,7 +68,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA};
+    use crate::difftest::{DATA, fakes};
     use crate::ssx3_ee::{s12, s15};
     use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0};
 

@@ -21,14 +21,14 @@ use crate::tags::write_text;
 use crate::tags_3::tag_field_get_address;
 use crate::tags_4::tag_field_get_date;
 use crate::tagsunk::unescaped_string;
-use crate::tagsunk_17::{
-    post_plain_event, reply_field, reply_number, reply_text, set_string, C_BX_STRING_ASSIGN_CSTR,
-    EMPTY_STRING,
-};
 use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_17::{
+    C_BX_STRING_ASSIGN_CSTR, EMPTY_STRING, post_plain_event, reply_field, reply_number, reply_text,
+    set_string,
+};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -543,8 +543,8 @@ mod reply_tests {
     use crate::difftest::GAME_GP;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, calls, clock, interrupt, poke, put32, reply, run_abort, value, Clock,
-        Field, EVENT, LIST, LOBBY, NODE, ROOM, ROUNDS, VALUES,
+        Clock, EVENT, Field, LIST, LOBBY, NODE, ROOM, ROUNDS, VALUES, answer, boundary, calls,
+        clock, interrupt, poke, put32, reply, run_abort, value,
     };
 
     const RACE: u32 = ROOM + 0x100;
@@ -897,8 +897,8 @@ mod scan_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod message_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use std::cell::Cell;
 

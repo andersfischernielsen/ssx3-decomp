@@ -17,12 +17,12 @@ use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
 use crate::ps2f::FpuF32;
-use crate::ssxaudio::{ssx_audio_system_compute_3d_pan_value, Pan3D};
-use crate::streamsys::{locked_request_status, STATE_PLAYING, STATE_UNKNOWN};
+use crate::ssxaudio::{Pan3D, ssx_audio_system_compute_3d_pan_value};
+use crate::streamsys::{STATE_PLAYING, STATE_UNKNOWN, locked_request_status};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -598,7 +598,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::sync::atomic::AtomicUsize;
@@ -1699,9 +1699,9 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod update_3d_tests {
     use super::*;
-    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        self, pick, rand64, Returns, Row, Script, LOCK, OBJECT, OTHER, UNLOCK,
+        self, LOCK, OBJECT, OTHER, Returns, Row, Script, UNLOCK, pick, rand64,
     };
 
     const POSITION: u32 = OBJECT + 0x200;

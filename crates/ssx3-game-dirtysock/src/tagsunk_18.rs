@@ -28,18 +28,18 @@
 //! the void functions. Kernel services: none (all callees are guest functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
-use crate::tags::{write_text, TagRecord};
+use crate::call::{Unwound, gcall};
+use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
+use crate::tagsunk_2::{call_wide, request_frame, send_request};
 use crate::tagsunk_17::{
+    C_BX_STRING_ASSIGN_CSTR, C_BX_STRING_CTOR_CSTR, EMPTY_STRING, GameStats, NameLoops, TEXT_SIZE,
     alloc_event, assign_names, event_list, post_event, post_plain_event, post_reply_error,
     queue_event, reply_field, reply_number, reply_status, reply_string, reply_text, set_string,
-    GameStats, NameLoops, C_BX_STRING_ASSIGN_CSTR, C_BX_STRING_CTOR_CSTR, EMPTY_STRING, TEXT_SIZE,
 };
-use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -491,7 +491,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -720,11 +720,7 @@ mod tests {
                     2 => 0x102,
                     _ => {
                         let v = r.next_u32() | 1;
-                        if v == STATUS_DUPL {
-                            v ^ 0x100
-                        } else {
-                            v
-                        }
+                        if v == STATUS_DUPL { v ^ 0x100 } else { v }
                     }
                 };
                 init_msg(c, r, status);
@@ -744,7 +740,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, interrupt, name, poke, put32, setup, text, LOBBY, NAMES,
+        LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
 
     // Every kind of name, with and without the device token, which the MAC query switches.
@@ -807,11 +803,11 @@ mod request_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod reply_tests {
     use super::*;
-    use crate::difftest::{fresh, SP as STACK};
+    use crate::difftest::{SP as STACK, fresh};
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        boundary, interrupt, poke, put32, reply, value, INFO, LIST_HEAD, LOBBY, OLD_LIST, ROUNDS,
-        VALUES,
+        INFO, LIST_HEAD, LOBBY, OLD_LIST, ROUNDS, VALUES, boundary, interrupt, poke, put32, reply,
+        value,
     };
 
     /// Where the original keeps the second consent.

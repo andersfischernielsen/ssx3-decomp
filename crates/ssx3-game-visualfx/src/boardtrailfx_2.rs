@@ -21,13 +21,13 @@
 //! event due), and the void function's incidental final `v0`. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL_SCALED};
+use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -588,19 +588,11 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let mut k = if pi4.lt(f12) {
         let scale = rdf_gp(c, GP_ATAN_SCALE_TOP);
         let v = FpuF32(0x4000_0000) - f12 * scale;
-        if zero.le(v) {
-            v.min(one)
-        } else {
-            zero
-        }
+        if zero.le(v) { v.min(one) } else { zero }
     } else {
         let scale = rdf_gp(c, GP_ATAN_SCALE_BOTTOM);
         let v = f12 * scale;
-        if zero.le(v) {
-            v.min(one)
-        } else {
-            zero
-        }
+        if zero.le(v) { v.min(one) } else { zero }
     };
     let speed_scaled = speed * rdf_gp(c, GP_SPEED_SCALE);
     if speed_scaled.le(one) {
@@ -964,7 +956,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row

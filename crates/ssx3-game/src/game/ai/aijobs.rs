@@ -5,7 +5,7 @@
 //! the frame sleep between rider load steps. They replace the register-level bodies as the job's
 //! code; those stay as the differential references (`boundary` tests).
 
-use crate::call::{gcall, gvcall, Flow, Unwound};
+use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_game_base::race::{Ai, GameModule};
 
@@ -62,7 +62,7 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
         a.computers = [0; 5];
     }
     gcall(c, 0x0012_b280, [this])?; // cAI_loadAnims
-                                    // `vt[6]`: cAI::initPlayers.
+    // `vt[6]`: cAI::initPlayers.
     let vt = c.lw(this + 0xcc) as u32;
     let delta = c.lh(vt + 0x30) as u32;
     let f = c.lw(vt + 0x34) as u32;
@@ -118,11 +118,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         let net = c.lw(NET_OPT) != 0;
         let remote_pad = net && {
             let host = c.lw(NET_OPT + 8) != 0;
-            if host {
-                i == 1
-            } else {
-                i == 0
-            }
+            if host { i == 1 } else { i == 0 }
         };
         if !net {
             c.sw(input + 4, map as u64);

@@ -21,7 +21,9 @@ pub(crate) fn install_renderer(
 ) -> Option<ssx3_gfx::Renderer> {
     let mode = s.get("SSX3_RENDER").unwrap_or_else(|| "native".into());
     let mode = if mode != "native" && !ssx3_ps2::vu::VU1_MICROCODE {
-        eprintln!("SSX3_RENDER={mode}: the emulated GS needs the VU1 microcode (build with --features vu1-microcode); using native");
+        eprintln!(
+            "SSX3_RENDER={mode}: the emulated GS needs the VU1 microcode (build with --features vu1-microcode); using native"
+        );
         "native".to_string()
     } else {
         mode
@@ -341,8 +343,8 @@ pub fn resolution(s: &dyn Settings) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        game_screen, lensfx_visibility, menu_aspect, menu_rect, MenuAspect, GAME_GP,
-        MENU_FILL_HEIGHT,
+        GAME_GP, MENU_FILL_HEIGHT, MenuAspect, game_screen, lensfx_visibility, menu_aspect,
+        menu_rect,
     };
     use crate::Settings;
 

@@ -8,9 +8,9 @@ pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
 #[cfg(test)]
 use crate::guest::Addr;
 use ssx3_ee as ee;
-use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -19,8 +19,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const SET_TIMED_EVENT: Callee = Callee {
         addr: 0x0010_e028,

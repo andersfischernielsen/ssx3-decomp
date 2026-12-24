@@ -24,11 +24,11 @@
 //! and the stack temporaries the old body kept its values in. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -877,7 +877,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use std::cell::Cell;
     use std::thread::LocalKey;
 
@@ -1450,11 +1450,7 @@ mod tests {
     /// A float with the given sign and a random magnitude below `range` (or an edge value).
     fn signed(r: &mut Rng, negative: bool, range: f32) -> u32 {
         let mag = rf(r, range) & 0x7fff_ffff;
-        if negative {
-            mag | 0x8000_0000
-        } else {
-            mag
-        }
+        if negative { mag | 0x8000_0000 } else { mag }
     }
 
     /// A direction component: zero (either sign or a denormal), positive, negative, or any.

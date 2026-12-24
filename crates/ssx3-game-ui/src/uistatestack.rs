@@ -23,12 +23,12 @@
 //! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event, deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -471,11 +471,7 @@ pub fn uiobject_apply_alignment_value(
 /// id word at `+0x38` equals the whole 64-bit `id`, otherwise 0.
 pub fn uiobject_find_by_id(c: &mut Cpu, this: u64, id: u64) -> u64 {
     let word = c.lw((this as u32).wrapping_add(THING_ID));
-    if (word ^ id) == 0 {
-        this
-    } else {
-        0
-    }
+    if (word ^ id) == 0 { this } else { 0 }
 }
 
 // --- UIObject_GetStateData (0x0039ff50). -------------------------------------------------------
@@ -882,7 +878,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

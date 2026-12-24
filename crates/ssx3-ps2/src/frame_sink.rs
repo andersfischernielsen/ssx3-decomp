@@ -7,8 +7,8 @@
 //! little memory a renderer still reads ([`FrameMem`]: the textures), so
 //! the sink can render while the game goes on.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ssx3_render::chain::Mem;
 use ssx3_render::frame::{self, Built, Carry};

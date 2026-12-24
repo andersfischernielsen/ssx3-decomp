@@ -18,15 +18,15 @@
 //! loop back edges, and stale caller-saved argument registers a callee does not read.
 
 use crate::abi::{self, arg, arg64, farg, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::soundsys_7::IniParser;
 use crate::streamsys::{STATE_INACTIVE, STATE_PLAYING, STATE_QUEUED};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::snd_util::get_sound_info_value;
 use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
@@ -200,11 +200,7 @@ pub fn ini_parser_at_section_end(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, INI_PARSER_SKIP_WHITESPACE, [this])?;
     let ptr = rd32(c, this.wrapping_add(FP_PTR));
     let ch = c.lb(ptr);
-    if ch == 0 || ch == 0x5b {
-        Ok(1)
-    } else {
-        Ok(0)
-    }
+    if ch == 0 || ch == 0x5b { Ok(1) } else { Ok(0) }
 }
 
 // --- Bank monitor: instance loops. --------------------------------------------------------------
@@ -1136,8 +1132,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
-    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

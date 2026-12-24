@@ -16,12 +16,12 @@ use crate::crowd_config::crowd_audio_load;
 use crate::guest_call::{
     call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
 };
-use crate::ini_parser::{cut, IniParser};
+use crate::ini_parser::{IniParser, cut};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -492,12 +492,12 @@ mod tests {
     use super::*;
     use crate::audio_fakes::record_text;
     use crate::config_fakes::{
-        self, buffer, disc_file, Text, ATOF, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE, STRTOL,
+        self, ATOF, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE, STRTOL, Text, buffer, disc_file,
     };
-    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        check_folded, method, pick, pointer, run_alone, saw, Returns, Row, Script, BASE, VIRTUAL_A,
-        VIRTUAL_B,
+        BASE, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B, check_folded, method, pick, pointer,
+        run_alone, saw,
     };
     use crate::ssx3_ee::s07::*;
 

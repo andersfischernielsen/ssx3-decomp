@@ -23,11 +23,11 @@
 //! last callee result untouched). Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -478,11 +478,7 @@ pub fn gm_handler0_v06(c: &mut Cpu, seconds_full: u64) -> u32 {
     let new_deadline = deadline.wrapping_add(delta);
     let limit = c.read_object::<Ai, _>(race, |a| a.tick) as u32;
     c.sw(gm.wrapping_add(GM_DEADLINE), new_deadline as u64);
-    if new_deadline < limit {
-        0
-    } else {
-        1
-    }
+    if new_deadline < limit { 0 } else { 1 }
 }
 
 // --- GameModeMan_HandlerV06 / V07 / V09 (0x00238510 / 0x00238550 / 0x00238590). --------------
@@ -984,7 +980,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 

@@ -14,7 +14,7 @@ pub mod generated;
 pub mod sdk;
 pub mod syscall;
 
-use ssx3_core::{memory_map, Memory};
+use ssx3_core::{Memory, memory_map};
 
 /// ABI register names, index 0..31.
 pub const REG_NAMES: [&str; 32] = [

@@ -11,10 +11,10 @@ use crate::abi::{arg, arg64, ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::ssxapp_2::{
-    read_vi, section_active, write_vi, NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE,
-    SRC_INSTANCE_HEAD,
+    NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE, SRC_INSTANCE_HEAD, read_vi,
+    section_active, write_vi,
 };
-use ssx3_ee_rt::{cpu::reg::GP, funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
 use ssx3_vu::vu::{fast, vu0lib};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -375,7 +375,7 @@ fn collect_instances(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, put_vec, put_words, scramble, Rng, DATA, GAME_GP, RA};
+    use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, fill, put_vec, put_words, scramble};
     use ssx3_ee_rt::cpu::{
         reg::{A0, A1, A2},
         sx,

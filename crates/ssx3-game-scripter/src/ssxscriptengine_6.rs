@@ -30,12 +30,12 @@
 //! the old bodies left in registers (and `v0` of the void functions).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -922,11 +922,7 @@ pub fn script_engine_get_locator_pose(
         let refs = rd32(c, model.wrapping_add(0x1c));
         let word = rd32(c, refs.wrapping_add((code >> 8) << 2));
         let index = word >> 8;
-        if index != 0 {
-            index << 2
-        } else {
-            0
-        }
+        if index != 0 { index << 2 } else { 0 }
     };
     let at = |k: u32| bone.wrapping_add(k);
     let p = [rd32(c, at(0x40)), rd32(c, at(0x44)), rd32(c, at(0x48)), ONE];
@@ -1718,8 +1714,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, Map};
-    use crate::difftest::{put_words, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, put_words};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 

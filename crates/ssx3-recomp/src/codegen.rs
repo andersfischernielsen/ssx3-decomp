@@ -559,11 +559,12 @@ impl<'a> Emit<'a> {
         // `cvt.w` (to word): the result is a 32-bit integer in the FPU register,
         // not a float, so store the raw bits.
         if base == "cvt.w"
-            && let Operands::Cop1Arith { fd, fs, .. } = inst.operands {
-                self.line(pc, &format!("let x = {read}({fs}) as i32 as u32;"));
-                self.line(pc, &format!("c.set_fpr_bits({fd}, x as u64);"));
-                return true;
-            }
+            && let Operands::Cop1Arith { fd, fs, .. } = inst.operands
+        {
+            self.line(pc, &format!("let x = {read}({fs}) as i32 as u32;"));
+            self.line(pc, &format!("c.set_fpr_bits({fd}, x as u64);"));
+            return true;
+        }
 
         match inst.operands {
             Cop1Arith { fd, fs, ft } => {
@@ -1161,25 +1162,26 @@ impl<'a> Struct<'a> {
 
             // Enter a natural loop when we reach its header from outside.
             if let Some(info) = self.headers.get(&cur).copied()
-                && !loops.contains(&cur) {
-                    let start_addr = self.blocks[cur].start;
-                    self.e.line(start_addr, "loop {");
-                    self.e.indent += 1;
-                    self.e.line(start_addr, "if c.trap.is_some() { return; }");
-                    let mut inner = loops.to_vec();
-                    inner.push(cur);
-                    self.region(cur, stop, &inner)?;
-                    self.e.indent -= 1;
-                    self.e.line(start_addr, "}");
-                    // Continue the enclosing region at the loop's exit.
-                    match info.exit {
-                        Some(x) if !stop.contains(&x) => {
-                            cur = x;
-                            continue;
-                        }
-                        _ => return Ok(Flow::End),
+                && !loops.contains(&cur)
+            {
+                let start_addr = self.blocks[cur].start;
+                self.e.line(start_addr, "loop {");
+                self.e.indent += 1;
+                self.e.line(start_addr, "if c.trap.is_some() { return; }");
+                let mut inner = loops.to_vec();
+                inner.push(cur);
+                self.region(cur, stop, &inner)?;
+                self.e.indent -= 1;
+                self.e.line(start_addr, "}");
+                // Continue the enclosing region at the loop's exit.
+                match info.exit {
+                    Some(x) if !stop.contains(&x) => {
+                        cur = x;
+                        continue;
                     }
+                    _ => return Ok(Flow::End),
                 }
+            }
 
             self.emitted.insert(cur);
             let b = &self.blocks[cur];
@@ -1402,10 +1404,12 @@ fn emit_dispatcher(
             let fall = pc.wrapping_add(8);
             let mut ok = true;
             if let Some((dpc, dinst)) = delay
-                && dpc == pc.wrapping_add(4) && !is_control(dinst.mnemonic) {
-                    e.line(dpc, &format!("c.tick({dpc:#010x}, {:#010x});", dinst.word));
-                    ok = e.lower(dpc, &dinst);
-                }
+                && dpc == pc.wrapping_add(4)
+                && !is_control(dinst.mnemonic)
+            {
+                e.line(dpc, &format!("c.tick({dpc:#010x}, {:#010x});", dinst.word));
+                ok = e.lower(dpc, &dinst);
+            }
             if ok {
                 e.emit_control(pc, &inst, fall);
             } else {

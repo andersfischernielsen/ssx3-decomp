@@ -117,11 +117,7 @@ pub fn add(a: u32, b: u32) -> (u32, Exc) {
     let cancel = sub && ma == mb;
     let special = ba == 0 || aa == 0 || cancel;
     let sp = if ba == 0 {
-        if aa != 0 {
-            a
-        } else {
-            a & b
-        }
+        if aa != 0 { a } else { a & b }
     } else if aa == 0 {
         b
     } else {
@@ -209,21 +205,13 @@ fn raw_key(x: u32) -> i32 {
 /// unchanged (PCSX2 microVU `MIN_MAX_PS`; the VU does not flush here).
 #[inline]
 pub fn max(a: u32, b: u32) -> u32 {
-    if raw_key(a) > raw_key(b) {
-        a
-    } else {
-        b
-    }
+    if raw_key(a) > raw_key(b) { a } else { b }
 }
 
 /// MINI: like [`max`], raw bits.
 #[inline]
 pub fn min(a: u32, b: u32) -> u32 {
-    if raw_key(b) > raw_key(a) {
-        a
-    } else {
-        b
-    }
+    if raw_key(b) > raw_key(a) { a } else { b }
 }
 
 /// FTOIn: truncate toward zero, saturate to i32.
@@ -244,11 +232,7 @@ pub fn to_fixed(x: u32, fraction: i32) -> u32 {
     let shift = e - 150;
     let m = mantissa(x);
     let v = if shift >= 0 { m << shift } else { m >> -shift };
-    if negative {
-        v.wrapping_neg()
-    } else {
-        v
-    }
+    if negative { v.wrapping_neg() } else { v }
 }
 
 /// Convert an f64 to PS2 float bits, truncating the mantissa.

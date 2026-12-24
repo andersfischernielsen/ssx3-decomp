@@ -29,12 +29,12 @@
 //! none.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -249,11 +249,7 @@ fn load_screen_try_exit(c: &mut Cpu, this: u32, done_off: u32) -> u32 {
     c.sw(this.wrapping_add(done_off), 1);
     let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
     let level = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
-    if level.eq_s(FpuF32::ZERO) {
-        1
-    } else {
-        0
-    }
+    if level.eq_s(FpuF32::ZERO) { 1 } else { 0 }
 }
 
 /// The shared fade update of the init and pre-game/pre-FE load screens: advance the indicator,
@@ -394,11 +390,7 @@ pub fn pre_start_screen_render(c: &mut Cpu) -> R<u32> {
 pub fn pre_start_screen_try_exit(c: &mut Cpu, this: u32) -> u32 {
     let timer = rd_f(c, this.wrapping_add(PRESTART_TIMER));
     let threshold = FpuF32::from_f32(0.75);
-    if timer.lt(threshold) {
-        0
-    } else {
-        1
-    }
+    if timer.lt(threshold) { 0 } else { 1 }
 }
 
 // --- InitLoadScreen_dtor (0x00232538). ---------------------------------------------------------
@@ -1139,7 +1131,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).

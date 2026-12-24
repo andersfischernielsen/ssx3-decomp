@@ -2,8 +2,8 @@
 //! vertices, ADC (no-kick) vertices and primitives per path, to diagnose
 //! culling/clipping problems in geometry produced by VU1 microcode.
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::Qword;
 

@@ -5,8 +5,8 @@
 //! blend with.
 
 use ssx3_core::hash::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::options::{Aa, Ao, Bloom, Options};
 

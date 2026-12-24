@@ -23,13 +23,13 @@
 //! reproduced.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest_call;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::eafile::{ea_file_load_file_get_size_value, LoadedFile};
+use ssx3_game_sys::eafile::{LoadedFile, ea_file_load_file_get_size_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -619,8 +619,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
-    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B};
     use crate::ssx3_ee as ee;
 
     /// The gate word of this module's fakes (the old bodies run when it is off) and magic.

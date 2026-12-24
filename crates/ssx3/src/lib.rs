@@ -34,8 +34,8 @@ mod settings;
 mod state_log;
 
 use present::Presenter;
-use ssx3_ps2::gpu_wait::{self, Site};
 use ssx3_ps2::Cpu;
+use ssx3_ps2::gpu_wait::{self, Site};
 
 struct App {
     /// The game: machine, renderer, pacing.
@@ -155,9 +155,10 @@ impl App {
                     gilrs::Button::West,
                 ] {
                     if let Some(bit) = gamepad_bit(b)
-                        && pad.is_pressed(b) {
-                            *buttons |= bit;
-                        }
+                        && pad.is_pressed(b)
+                    {
+                        *buttons |= bit;
+                    }
                 }
                 // PS2 sticks: 0 = left/up, 0xFF = right/down; gilrs Y is up-positive.
                 let axis = |a: gilrs::Axis, flip: bool| {
@@ -303,14 +304,17 @@ impl ApplicationHandler for App {
                         return;
                     }
                     // F11: borderless fullscreen on and off.
-                    if code == KeyCode::F11 && event.state == ElementState::Pressed && !event.repeat
-                        && let Some(w) = self.window.as_ref() {
-                            w.set_fullscreen(if w.fullscreen().is_some() {
-                                None
-                            } else {
-                                Some(Fullscreen::Borderless(None))
-                            });
-                        }
+                    if code == KeyCode::F11
+                        && event.state == ElementState::Pressed
+                        && !event.repeat
+                        && let Some(w) = self.window.as_ref()
+                    {
+                        w.set_fullscreen(if w.fullscreen().is_some() {
+                            None
+                        } else {
+                            Some(Fullscreen::Borderless(None))
+                        });
+                    }
                     if code == KeyCode::F12 && pressed && !event.repeat {
                         // The image on screen: the native renderer's while it is active.
                         let (w, h) = match self.engine.read_image() {
@@ -432,9 +436,10 @@ impl App {
             return false;
         }
         if let Some(n) = self.exit_after
-            && self.engine.frames() >= n {
-                event_loop.exit();
-            }
+            && self.engine.frames() >= n
+        {
+            event_loop.exit();
+        }
         true
     }
 

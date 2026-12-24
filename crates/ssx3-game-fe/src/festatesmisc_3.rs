@@ -17,19 +17,19 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::festates_2::with_stack;
 use crate::ps2f::FpuF32;
 use crate::text_support::{
     set_string, set_string_bytes, state_hide_object_bytes, state_show_object_bytes,
 };
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2585,7 +2585,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod n35_pages {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -2703,7 +2703,7 @@ mod n35_pages {
                 return ee::s10::f_00317670__generated(c);
             }
             HIDE_OBJECT | SHOW_OBJECT | SET_STRING | BUILD_NAME | MEM_SET => {
-                return run_generated(c, target)
+                return run_generated(c, target);
             }
             BONUS_NAME => return fakes::fold(c, ee::s00::f_00116e08__generated),
             _ => {}

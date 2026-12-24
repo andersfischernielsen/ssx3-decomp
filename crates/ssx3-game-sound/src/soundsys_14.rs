@@ -25,14 +25,14 @@
 
 use crate::abi::{arg, arg64, farg};
 use crate::board_loops::LoopOutput;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -955,7 +955,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1415,11 +1415,7 @@ mod tests {
                     .write32(GAME_GP.wrapping_sub(GP_WIPEOUT_SPLIT), split.to_bits());
                 let v = if seed % 11 == 0 {
                     let bits = r.edge_f32();
-                    if bits == 0 {
-                        0x3f80_0000
-                    } else {
-                        bits
-                    }
+                    if bits == 0 { 0x3f80_0000 } else { bits }
                 } else {
                     values[(seed % 8) as usize]
                 };

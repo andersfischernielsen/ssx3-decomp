@@ -18,11 +18,11 @@
 //! (`qsort`) or a virtual slot.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -352,11 +352,7 @@ flow_adapter!(
 /// `cFEStateOptionsGame_OnWidgetNotify(this, sender, event)` (0x189958): 0x100 for event 9 (the
 /// whole register), else 0x101.
 pub fn opt_game_on_widget_notify(_c: &mut Cpu, event: u64) -> u64 {
-    if event ^ 9 == 0 {
-        0x100
-    } else {
-        0x101
-    }
+    if event ^ 9 == 0 { 0x100 } else { 0x101 }
 }
 leaf_adapter!(
     opt_game_on_widget_notify_a,
@@ -366,11 +362,7 @@ leaf_adapter!(
 /// `cFEStateOptionsGame_v21(this, a1, a2)` (0x189970): 0 when `a2` is zero (the whole register),
 /// else 0x100.
 pub fn opt_game_v21(_c: &mut Cpu, a2: u64) -> u64 {
-    if a2 == 0 {
-        0
-    } else {
-        0x100
-    }
+    if a2 == 0 { 0 } else { 0x100 }
 }
 leaf_adapter!(opt_game_v21_a, opt_game_v21, a2 = 2);
 /// `cFEStateOptionsSaveLoad_ctor(this, a1, a2, a3)` (0x18d240): the UI state base constructor with
@@ -3066,11 +3058,7 @@ pub fn galb_quotient(n: u64, d: u64) -> u64 {
     let n = n as i32;
     let d = d as i32;
     let q = if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -5510,7 +5498,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
@@ -7581,11 +7569,7 @@ mod tests {
         }
     }
     fn opt_taken_save_action(target: u32) -> usize {
-        if target == OPT_CONFIRM_CTOR {
-            4
-        } else {
-            0
-        }
+        if target == OPT_CONFIRM_CTOR { 4 } else { 0 }
     }
     boundary_test!(
         opt_save_on_widget_action_boundary,
@@ -9083,11 +9067,7 @@ mod tests {
         }
     }
     fn gal_taken_request_shape(target: u32) -> usize {
-        if target == GAL_SHAPE_REQUEST {
-            2
-        } else {
-            0
-        }
+        if target == GAL_SHAPE_REQUEST { 2 } else { 0 }
     }
     boundary_test!(
         gal_request_shape_boundary,
@@ -10383,11 +10363,7 @@ mod tests {
         );
     }
     fn galb_taken_purchase_item(target: u32) -> usize {
-        if target == GALB_PURCHASE {
-            2
-        } else {
-            0
-        }
+        if target == GALB_PURCHASE { 2 } else { 0 }
     }
     boundary_test!(
         galb_purchase_item_boundary,
@@ -10992,11 +10968,7 @@ mod tests {
     }
     /// The request takes `t0` and `t1`: journal both.
     fn prev_taken_request_image(target: u32) -> usize {
-        if target == PREV_BOLT_REQUEST {
-            2
-        } else {
-            0
-        }
+        if target == PREV_BOLT_REQUEST { 2 } else { 0 }
     }
     boundary_test!(
         prev_request_image_boundary,

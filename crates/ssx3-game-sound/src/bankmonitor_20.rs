@@ -22,14 +22,14 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_2::plat_status;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -506,14 +506,15 @@ fn set_grid_times(c: &mut Cpu, map: u32, status: &mut PathStatus) {
 
 fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
     if let Some(track) = found.unknown_to
-        && rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0 {
-            let name = track.wrapping_add(TRACK_NAME);
-            gcall(
-                c,
-                PATH_DEBUG_PRINTF,
-                [HANDLE_FORMAT, name, found.code as u32],
-            )?;
-        }
+        && rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0
+    {
+        let name = track.wrapping_add(TRACK_NAME);
+        gcall(
+            c,
+            PATH_DEBUG_PRINTF,
+            [HANDLE_FORMAT, name, found.code as u32],
+        )?;
+    }
     wr32(c, PATH_BUSY, 0);
     wr32(c, PATH_PLAYER, 0);
     Ok(found.code)
@@ -764,11 +765,7 @@ pub fn fixup_copy_bytes(c: &mut Cpu, raw_buf: u32) -> u32 {
             }
         }
     }
-    if count2 < 0 {
-        count2 as u32
-    } else {
-        0
-    }
+    if count2 < 0 { count2 as u32 } else { 0 }
 }
 
 /// `void func_0040A440(void* recvBlock)` (0x0040a440): copies `+0`, `+4` and `+0x90` of the
@@ -1052,8 +1049,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
-    use crate::driver_fakes::{self, Returns, Row, Script, BASE};
+    use crate::difftest::{DATA, Rng, fill};
+    use crate::driver_fakes::{self, BASE, Returns, Row, Script};
     use crate::path_fakes;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
@@ -1354,11 +1351,7 @@ mod tests {
                 } else if sc == 12 {
                     2
                 } else if sc == 9 {
-                    if (seed / 16) % 2 == 0 {
-                        1
-                    } else {
-                        0
-                    }
+                    if (seed / 16) % 2 == 0 { 1 } else { 0 }
                 } else if sc == 10 || sc == 13 {
                     0
                 } else {

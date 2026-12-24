@@ -2,10 +2,10 @@
 
 use crate::abi::{self, arg, arg64};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use std::sync::OnceLock;
 
 const CLAMP_1: u64 = 0x08;
@@ -243,7 +243,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use crate::ssx3_ee::{s11, s12};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0};
 

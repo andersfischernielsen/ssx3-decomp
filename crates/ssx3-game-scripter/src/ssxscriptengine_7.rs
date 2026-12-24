@@ -41,12 +41,12 @@
 //! other than 0 and 1 (the colour is then the stack's previous contents; here it is zero).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -1259,8 +1259,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, Map};
-    use crate::difftest::{Rng, DATA, GAME_GP, SP as TEST_SP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 

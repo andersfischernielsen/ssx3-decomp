@@ -18,10 +18,10 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -633,11 +633,7 @@ fn ovfl(c: &mut Cpu, st: &mut St) -> R<Step> {
     c.sw(st.ptr, ERANGE);
     let have = st.bd0 != 0;
     st.rv = c.ld(HUGE);
-    if have {
-        Ok(Step::Free)
-    } else {
-        Ok(Step::Out)
-    }
+    if have { Ok(Step::Free) } else { Ok(Step::Out) }
 }
 
 fn undfl(c: &mut Cpu, st: &mut St) -> R<Step> {
@@ -1245,7 +1241,7 @@ mod tests {
     use super::*;
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 

@@ -19,8 +19,8 @@
 
 pub mod dma;
 
+use ssx3_mpeg::{DEFAULT_INTRA, DctLookup, Lookup, NON_LINEAR_SCALE, dequantise, luts};
 pub use ssx3_mpeg::{csc, idct, tables};
-use ssx3_mpeg::{dequantise, luts, DctLookup, Lookup, DEFAULT_INTRA, NON_LINEAR_SCALE};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -534,11 +534,7 @@ impl Ctx<'_> {
                 }
             } else {
                 let v = self.get(12)? as i32;
-                if v & 0x800 != 0 {
-                    v - 0x1000
-                } else {
-                    v
-                }
+                if v & 0x800 != 0 { v - 0x1000 } else { v }
             };
             return Ok((run, level));
         }
@@ -929,18 +925,20 @@ impl Ctx<'_> {
                 }
                 3 => {
                     // Consume zero bytes up to the 00 00 01 prefix.
-                    let r = self.atomic(|c| loop {
-                        let (code, avail) = c.peek_soft(24);
-                        if avail < 24 {
-                            return Err(Stop::NeedData);
+                    let r = self.atomic(|c| {
+                        loop {
+                            let (code, avail) = c.peek_soft(24);
+                            if avail < 24 {
+                                return Err(Stop::NeedData);
+                            }
+                            if code == 1 {
+                                return Ok(());
+                            }
+                            if code != 0 {
+                                return Err(Stop::BadCode);
+                            }
+                            c.ipu.bit += 8;
                         }
-                        if code == 1 {
-                            return Ok(());
-                        }
-                        if code != 0 {
-                            return Err(Stop::BadCode);
-                        }
-                        c.ipu.bit += 8;
                     })?;
                     if r.is_some() {
                         self.ipu.phase = 4;
