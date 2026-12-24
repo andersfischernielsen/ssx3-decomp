@@ -2,7 +2,7 @@
 //! file, and the real files where there is a disc image.
 
 use crate::difftest::{self, elf_image, Rng};
-use crate::driver_fakes::{pick, Script};
+use crate::driver_fakes::{pick, record, Script};
 use ssx3_core::iso::{Disc, SECTOR};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
@@ -102,11 +102,13 @@ pub(crate) fn files(s: &mut Script, files: Vec<Vec<u8>>) {
     s.compare_kept_v0();
 }
 
-/// The game's functions that make a number of a text must get the right one.
+/// The game's functions that make a number of a text must get the right one, and find its length in
+/// `v0`.
 pub(crate) fn record_numbers(s: &mut Script) {
     for number in [ATOF, STRTOL] {
         s.effect(number, |c, _| {
             crate::audio_fakes::record_text(c, c.g[A0][0] as u32);
+            record([c.g[V0][0] as u32]);
         });
     }
 }
@@ -221,12 +223,11 @@ pub(crate) const NUMBERS: [&str; 14] = [
 /// which the test then says.
 pub(crate) fn disc_files() -> Option<Vec<(String, Vec<u8>)>> {
     const FOLDER: &str = "/DATA/CONFIG/";
-    let image = ssx3_core::config::var_os("SSX3_ISO");
-    let disc = image.and_then(|path| Disc::open(path.as_ref()).ok());
-    let Some(mut disc) = disc else {
+    let Some(image) = ssx3_core::config::var_os("SSX3_ISO") else {
         eprintln!("SKIPPED: no disc image; set SSX3_ISO to read the game's configuration files");
         return None;
     };
+    let mut disc = Disc::open(image.as_ref()).expect("the disc image that SSX3_ISO names");
     let mut files = disc.files();
     files.retain(|file| file.path.starts_with(FOLDER) && file.path.ends_with(".INF"));
     let read = files.into_iter().map(|file| {
