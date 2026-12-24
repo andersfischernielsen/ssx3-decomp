@@ -178,7 +178,7 @@ fn copy16(c: &mut Cpu, src: u32, dst: u32) {
 
 /// Raw little-endian 4-byte word from an arbitrary (possibly unaligned) address, as the old
 /// `PathData_ReadInt` memcpy followed by an EE `lw` reads it.
-fn load_raw_u32(c: &mut Cpu, addr: u32) -> u32 {
+pub(crate) fn load_raw_u32(c: &mut Cpu, addr: u32) -> u32 {
     let mut v = 0u32;
     for i in 0..4u32 {
         v |= (c.bus.read8(addr.wrapping_add(i)) as u32) << (8 * i);

@@ -523,6 +523,8 @@ const CHUNK_WRAP: u32 = 0x0;
 const CHUNK_TAG_SIZE: u32 = 0x4;
 const CHUNK_SIZE_MASK: u32 = 0x00ff_ffff;
 const CHUNK_TAG_MASK: u32 = 0xff00_0000;
+/// Loop back-edge head of the ring walk.
+const CHUNK_LOOP_HEAD: u32 = 0x003e_13a0;
 
 /// `u8* StreamFile_GetChunk(StreamFile* handle)` (0x3e12e0): takes the channel's next queued
 /// chunk. Null for an invalid handle or an empty queue. Otherwise clears the chunk's tag byte
@@ -533,8 +535,7 @@ const CHUNK_TAG_MASK: u32 = 0xff00_0000;
 /// The validated stream and channel are Rust values (the old body kept them in out-word scratch
 /// at `sp+0..8`). The handle is tested as a whole 64-bit register, as the callee does.
 ///
-/// Not reproduced on purpose: cycle charges, the frame and saved registers, and event back-edge
-/// delivery in the ring walk.
+/// Not reproduced on purpose: cycle charges, the frame and saved registers.
 pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
     let Some(valid) = stream_file_validate_value(c, handle) else {
         return Ok(0);
@@ -566,6 +567,9 @@ pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
                     break;
                 }
                 wrap = rd32(c, at.wrapping_add(CHUNK_WRAP));
+                if event_due(c) {
+                    deliver_event_here(c, CHUNK_LOOP_HEAD);
+                }
             }
         }
         wr32(c, channel.wrapping_add(CH_NEXT), at);
@@ -1674,5 +1678,41 @@ mod tests {
     #[test]
     fn stream_file_get_chunk_boundary() {
         fakes::boundary(old_get_chunk, new_get_chunk, 220, &sf_setup);
+    }
+
+    /// An event in the ring walk is delivered at the loop head. It makes the chunk the walk
+    /// stands on longer, so both sides pass the next chunk of the channel and take the one after.
+    #[test]
+    fn stream_file_get_chunk_delivers_events() {
+        const EVENTS: u32 = F + 0x7010;
+        const THIRD: u32 = SF_RING_BASE + 0x40;
+        fn event(c: &mut Cpu) -> bool {
+            assert_eq!(c.pc, CHUNK_LOOP_HEAD);
+            let n = c.bus.read32(EVENTS);
+            c.bus.write32(EVENTS, n + 1);
+            let word = c.bus.read32(THIRD + CHUNK_TAG_SIZE);
+            c.bus.write32(THIRD + CHUNK_TAG_SIZE, word + 0x20);
+            true
+        }
+        fn new(c: &mut Cpu) {
+            new_get_chunk(c);
+            assert_eq!(c.bus.read32(EVENTS), 1);
+            assert_eq!(c.bus.read32(SF_CHANNEL + CH_NEXT), SF_RING_BASE + 0x80);
+        }
+        fakes::boundary(old_get_chunk, new, 1, &|c, _| {
+            sf_setup(c, 4);
+            // The channel's chunk, two of others, then two of the channel's, 0x20 bytes each.
+            for (i, tag) in [1u32, 2, 3, 1, 1].into_iter().enumerate() {
+                let at = SF_RING_BASE + 0x20 * i as u32;
+                c.bus.write32(at + CHUNK_WRAP, 0);
+                c.bus.write32(at + CHUNK_TAG_SIZE, tag << 24 | 0x20);
+            }
+            c.bus.write32(SF_CHANNEL + CH_TAG, 1);
+            c.bus.write32(SF_CHANNEL + CH_NEXT, SF_RING_BASE);
+            c.bus.write32(SF_CHANNEL + CH_QUEUED, 0x60);
+            c.bus.write32(EVENTS, 0);
+            c.hooks.event = event;
+            c.next_event = 0;
+        });
     }
 }

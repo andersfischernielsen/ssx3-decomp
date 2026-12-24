@@ -5419,6 +5419,33 @@ mod tests {
             );
         }
     }
+    /// The skeleton's typed array has moved on from its block: the light goes where the bone is.
+    #[test]
+    fn preview_light_is_at_the_typed_root_bone() {
+        use ssx3_game_animation::animmodel::SkelPoses;
+        /// The generated body reads the block: it is written back first.
+        fn old(c: &mut Cpu) {
+            c.release_object(BONE_TABLE);
+            ee::s03::f_0019ee88__generated(c);
+        }
+        fakes::boundary_mapped(
+            old,
+            rider_preview_render_a,
+            60,
+            &|c, seed| {
+                let mut rng = setup(c, seed, 0x0019_ee88);
+                rider(c, seed);
+                render_scene(c, seed, &mut rng);
+                c.note_block(BONE_TABLE, 0x400);
+                c.array::<SkelPoses>(BONE_TABLE).unwrap();
+                for i in 0..64 {
+                    c.bus.write32(BONE_TABLE + 0x10 * i, rng.f32(100.0));
+                }
+            },
+            keep,
+            &[],
+        );
+    }
     boundary_test!(
         get_anim_id_boundary,
         0x0019_f740,

@@ -5678,4 +5678,40 @@ mod tests {
         assert_eq!(dialog_module_word(&mut c, |g| g.replay), REPLAY as u64);
         assert_eq!(dialog_rider(&mut c), RIDER as u64);
     }
+
+    /// The restart of the event gives the live AI's first player to both of the player's calls,
+    /// while the module's and the AI's blocks name others.
+    #[test]
+    fn yn_dialog_restart_takes_the_live_ais_player() {
+        use ssx3_game_base::race::Ai;
+        // In the splash object's place, which the dialog does not use.
+        const AI: u32 = SPLASH;
+        const OLD_AI: u32 = SPLASH + 0x100;
+        const PLAYER: u32 = SPLASH + 0x200;
+        const OLD_PLAYER: u32 = SPLASH + 0x300;
+        const RIDER: u32 = SPLASH + 0x400;
+        const OLD_RIDER: u32 = SPLASH + 0x500;
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0x0020_d590);
+        put(&mut c, MODULE_OBJ, 0x0c, OLD_AI);
+        put(&mut c, OLD_AI, 0x40, OLD_PLAYER);
+        put(&mut c, AI, 0x40, OLD_PLAYER);
+        put(&mut c, PLAYER, PLAYER_RIDER, RIDER);
+        put(&mut c, OLD_PLAYER, PLAYER_RIDER, OLD_RIDER);
+        c.object::<GameModule>(MODULE_OBJ).ai = AI;
+        c.object::<Ai>(AI).players[0] = PLAYER;
+        // "Yes" on a type-4 dialog.
+        c.g[A1][0] = widget(1) as u64;
+        c.g[A2][0] = 5;
+        put(&mut c, widget(1), WIDGET_ACTION_VALUE, 0);
+        put(&mut c, THIS, YN_MODE, 4);
+        yn_dialog_on_widget_action_a(&mut c);
+        let targets = fakes::logged_targets(&mut c);
+        for target in [RIDER_SET_STATE, RIDER_SET_FLAG] {
+            let n = targets.iter().position(|&t| t == target);
+            let n = n.expect("the restart sets the rider") as u32;
+            let a0 = fakes::LOG_START + 0x220 * n + 0x10 + 16 * A0 as u32;
+            assert_eq!(c.bus.read32(a0), RIDER);
+        }
+    }
 }
