@@ -110,13 +110,13 @@ const IPU_DMA_CHCR_START: u32 = 0x100;
 const IPU_DMA_START_CMD: u32 = 0x101;
 
 const CH8_BASE: u32 = 0x1000_d000;
-const CH8_CHCR: u32 = CH8_BASE + 0x00;
+const CH8_CHCR: u32 = CH8_BASE;
 const CH8_MADR: u32 = CH8_BASE + 0x10;
 const CH8_QWC: u32 = CH8_BASE + 0x20;
 const CH8_SADR: u32 = CH8_BASE + 0x80;
 
 const CH9_BASE: u32 = 0x1000_d400;
-const CH9_CHCR: u32 = CH9_BASE + 0x00;
+const CH9_CHCR: u32 = CH9_BASE;
 const CH9_MADR: u32 = CH9_BASE + 0x10;
 const CH9_QWC: u32 = CH9_BASE + 0x20;
 const CH9_SADR: u32 = CH9_BASE + 0x80;
@@ -320,7 +320,7 @@ fn a_libmpeg_extra_bit_information(c: &mut Cpu) {
             if r.is_ok() {
                 let ra = c.ld(frame.wrapping_add(EB_SAVED_RA));
                 c.g[RA][0] = ra;
-                c.g[SP][0] = sx((frame as u32).wrapping_add(EB_FRAME));
+                c.g[SP][0] = sx(frame.wrapping_add(EB_FRAME));
                 c.pc = ra as u32;
             }
         }
@@ -334,7 +334,7 @@ fn a_libmpeg_extra_bit_information(c: &mut Cpu) {
             if r.is_ok() {
                 let ra = c.ld(frame.wrapping_add(EB_SAVED_RA));
                 c.g[RA][0] = ra;
-                c.g[SP][0] = sx((frame as u32).wrapping_add(EB_FRAME));
+                c.g[SP][0] = sx(frame.wrapping_add(EB_FRAME));
                 c.pc = ra as u32;
             }
         }

@@ -2754,7 +2754,7 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_49b0, uber_trick_init_a, "cFEStateUberTrick_Init"),
     (
         0x0018_4b70,

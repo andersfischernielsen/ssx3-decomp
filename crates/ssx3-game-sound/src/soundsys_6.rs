@@ -542,7 +542,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                     .wrapping_add(BM_POSITION)
                     .wrapping_add(inst.wrapping_mul(4));
                 wr32(c, pos_slot, voice.wrapping_add(V_CROWD_POS));
-                let prod = (best as i32).wrapping_mul(out_b as i32);
+                let prod = best.wrapping_mul(out_b as i32);
                 let base_vol = ((prod as u32 as i32) >> 12) as u32;
                 let base_ptr = rd32(c, bm.wrapping_add(BM_BASE_VOL));
                 wr32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)), base_vol);
@@ -590,7 +590,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             best as u32
         } else {
             gcall(c, BANK_MONITOR_INSTANCE_SET_PITCH, [inst_ptr, out_a])?;
-            let prod = (best as i32).wrapping_mul(out_b as i32);
+            let prod = best.wrapping_mul(out_b as i32);
             ((prod as u32 as i32) >> 12) as u32
         };
         wr32(c, inst_ptr.wrapping_add(INSTANCE_VOL), vol);

@@ -202,14 +202,13 @@ fn gp_below(c: &Cpu, off: u32) -> u32 {
 /// local-disconnected, race-in-progress and peer-pause words. Returns 1.
 pub fn reset_race_sync(c: &mut Cpu, this: u32, force: u64) -> u32 {
     let mut tail = force != 0;
-    if !tail {
-        if rd32(c, this.wrapping_add(C_ERROR)) == 0 {
+    if !tail
+        && rd32(c, this.wrapping_add(C_ERROR)) == 0 {
             let state = c.lw(this.wrapping_add(C_STATE)) as i64;
             if state < 15 {
                 tail = true;
             }
         }
-    }
     if tail && c.lw(this.wrapping_add(C_LOCAL_END_TIME)) == 0 {
         let app = rd32(c, gp_below(c, GP_APP));
         let hz = rd32(c, app.wrapping_add(0x10));
@@ -279,17 +278,17 @@ pub fn tick_countdowns(c: &mut Cpu, this: u32) {
         return;
     }
     let v1 = rd32(c, this.wrapping_add(C_OVERLAY_TIMEOUT));
-    let v0;
-    if (v1 as i32) <= 0 {
-        v0 = rd32(c, this.wrapping_add(C_PAUSE_TIMEOUT));
+    
+    let v0 = if (v1 as i32) <= 0 {
+        rd32(c, this.wrapping_add(C_PAUSE_TIMEOUT))
     } else {
         let overlay_paused = rd32(c, this.wrapping_add(C_PAUSE_MENU)) != 0
             && rd32(c, this.wrapping_add(C_PAUSE_MENU_PEER)) != 0;
         if !overlay_paused {
             wr32(c, this.wrapping_add(C_OVERLAY_TIMEOUT), v1.wrapping_sub(1));
         }
-        v0 = rd32(c, this.wrapping_add(C_PAUSE_TIMEOUT));
-    }
+        rd32(c, this.wrapping_add(C_PAUSE_TIMEOUT))
+    };
     if (v0 as i32) <= 0 {
         return;
     }
@@ -435,7 +434,7 @@ pub fn tick_quit_countdown(c: &mut Cpu, this: u32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
     let chain = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
     let chain_missing = chain == 0;
-    let state_arg = (chain as u32).wrapping_add(0x18);
+    let state_arg = chain.wrapping_add(0x18);
     if chain_missing || state_arg == 0 {
         return Ok(());
     }

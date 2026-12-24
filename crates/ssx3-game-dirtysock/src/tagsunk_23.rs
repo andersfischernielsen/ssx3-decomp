@@ -591,6 +591,7 @@ fn finish_found(c: &mut Cpu, self_: u64, name: u64, err_lo: u32, has_challenger:
 ///   with the old frame base as the throwaway `*err` out-word. On success, a temporary old entry
 ///   drops the challenger flag before cleanup.
 /// - any other kind only deletes and cleans up.
+///
 /// Cleanup drops a pending challenger and clears `*err`. Whole-register argument lanes are kept
 /// as the generated body passes them; `kind` is compared whole 64-bit.
 pub fn buddy_man_change_roster_entry(

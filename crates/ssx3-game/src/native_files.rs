@@ -336,7 +336,7 @@ impl State {
             let ok = self.read(idx, 0, &mut original);
             self.files.truncate(idx);
             if ok {
-                generate(&original).map(|v| Arc::<[u8]>::from(v))
+                generate(&original).map(Arc::<[u8]>::from)
             } else {
                 None
             }

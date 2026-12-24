@@ -732,7 +732,7 @@ pub fn reward_list_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
                     WIDE_SPRINTF,
                     &[buffer(RL_BUF_TITLE), buffer(RL_BUF_FORMAT), name],
                 )?;
-            } else if kind >= 5 && kind < 12 {
+            } else if (5..12).contains(&kind) {
                 let text = call(c, EVENT_NAME_TEXT, &[kind as u64])?;
                 call(c, WIDE_COPY, &[buffer(RL_BUF_TITLE), text])?;
             } else {
@@ -1252,7 +1252,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001f_cec0,
         mfpre_transition_in_a,

@@ -3247,7 +3247,7 @@ fn a_bool_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_bool_item_measure);
 }
 
-/// The replacements of this unit: (address, adapter, name).
+// The replacements of this unit: (address, adapter, name).
 // --- List 7: the enum, callback, label, spacer and int8 items' constructors, draws and input. ---
 
 /// Vtables of the enum, callback, label, spacer and int8 items.

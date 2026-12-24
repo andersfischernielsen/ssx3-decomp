@@ -259,7 +259,7 @@ fn step_target(state: u32) -> u32 {
         9 => STEP_TO_B,
         10 => STEP_SJIS,
         11 => STEP_CHECK_HEADER,
-        12 | 13 | 14 => STEP_CHECK_WORD,
+        12..=14 => STEP_CHECK_WORD,
         15 | 16 => STEP_NEXT_SLOT,
         17 => STEP_FORMAT,
         19 => STEP_DELETE_SAVE,
@@ -337,16 +337,16 @@ fn collect_request(c: &mut Cpu, this_full: u64, frame: u32) -> R<bool> {
         return Ok(true);
     }
     let changed = sx(result) == u64::MAX || sx(result) == sx(0xffff_fffe);
-    let v0_after;
-    if changed {
+    
+    let v0_after = if changed {
         let port2 = rd(c, this.wrapping_add(MCU_PORT2));
         let base = this.wrapping_add(port2.wrapping_mul(MCU_PORT_STRIDE));
         wr(c, base.wrapping_add(MCU_PORTS + PORTS_CHANGED), 1);
         result = rd(c, gp.wrapping_add(GP_RESULT));
-        v0_after = sx(result.wrapping_add(0x13));
+        sx(result.wrapping_add(0x13))
     } else {
-        v0_after = sx(result.wrapping_add(0x13));
-    }
+        sx(result.wrapping_add(0x13))
+    };
     let mut card_error = v0_after < 9;
     if !card_error {
         for bias in [0x31u32, 0x3b, 0x4f] {

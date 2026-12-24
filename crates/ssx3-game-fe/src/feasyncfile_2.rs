@@ -1286,11 +1286,10 @@ pub fn net_fe_state_on_child_event_default(c: &mut Cpu, this: u64, sender: u64, 
                 &[sx(field(engine, ENGINE_STATE_MANAGER)), 1],
             )?;
         }
-        7 => {
-            if sender == c.lw(field(this, NETFE_POPUP)) {
+        7
+            if sender == c.lw(field(this, NETFE_POPUP)) => {
                 c.sw(field(this, NETFE_POPUP), 0);
             }
-        }
         _ => {}
     }
     Ok(())
@@ -3547,7 +3546,7 @@ adapter_void!(
     a | ps2_sound_manager_init(c, a[0], a[1])
 );
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_8cb0,
         ps2_sound_manager_init_a,

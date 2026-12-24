@@ -218,8 +218,8 @@ pub fn mem_heap_alloc_aligned(
         }
         let need = sx((nb as u32).wrapping_add(align_slack as u32));
         let mut threshold = sx((need as u32).wrapping_sub(1));
-        let found: u32;
-        if !top {
+        
+        let found: u32 = if !top {
             let mut t1;
             if back {
                 t1 = rd32(c, sentinel.wrapping_add(FREE_PREV));
@@ -243,16 +243,16 @@ pub fn mem_heap_alloc_aligned(
                 }
             }
             let tag = c.lhu(t1);
-            found = if tag != 0x4253 { t1 } else { 0 };
+            if tag != 0x4253 { t1 } else { 0 }
         } else {
             if !((-1i64) < (threshold as i64)) {
                 threshold = 0;
             }
             let mut t1: u32 = 0;
-            let s0_res: u32;
-            if back {
+            
+            let s0_res: u32 = if back {
                 let mut v1 = rd32(c, cls.wrapping_add(CLS_PREV));
-                s0_res = 'walk2: loop {
+                'walk2: loop {
                     loop {
                         let v0 = sx(rd32(c, v1.wrapping_add(BLK_SIZE)).wrapping_sub(0x10));
                         if (threshold as i64) < (v0 as i64) {
@@ -268,9 +268,9 @@ pub fn mem_heap_alloc_aligned(
                     } else {
                         break 'walk2 t1;
                     }
-                };
+                }
             } else {
-                s0_res = 'walk1: {
+                'walk1: {
                     let mut v1 = rd32(c, cls.wrapping_add(CLS_NEXT));
                     let sz_first = sx(rd32(c, v1.wrapping_add(BLK_SIZE)).wrapping_sub(0x10));
                     if !((threshold as i64) < (sz_first as i64)) {
@@ -300,10 +300,10 @@ pub fn mem_heap_alloc_aligned(
                             break 'walk1 t1;
                         }
                     }
-                };
-            }
-            found = s0_res;
-        }
+                }
+            };
+            s0_res
+        };
         if found == 0 {
             let cb = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_OOM_HOOK));
             if cb != 0 {

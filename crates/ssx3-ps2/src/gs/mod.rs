@@ -142,7 +142,7 @@ fn render_native_type3_cached() -> bool {
 /// `SSX3_N3_EXACT_2D=0` uses the blend unit.
 fn exact_2d() -> bool {
     static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *E.get_or_init(|| ssx3_core::config::var("SSX3_N3_EXACT_2D").map_or(true, |v| v != "0"))
+    *E.get_or_init(|| ssx3_core::config::var("SSX3_N3_EXACT_2D").is_none_or(|v| v != "0"))
 }
 
 /// `SSX3_RENDER_NATIVE` lists `2d` (or `all`): VIF1 DIRECT/DIRECTHL
@@ -168,5 +168,5 @@ fn clamp_trace() -> bool {
 /// MSKPATH3/M3R (the old behaviour).
 fn path3_mask_enabled() -> bool {
     static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *E.get_or_init(|| ssx3_core::config::var("SSX3_PATH3_MASK").map_or(true, |v| v != "0"))
+    *E.get_or_init(|| ssx3_core::config::var("SSX3_PATH3_MASK").is_none_or(|v| v != "0"))
 }

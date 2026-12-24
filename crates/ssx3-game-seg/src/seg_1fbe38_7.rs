@@ -294,7 +294,7 @@ pub fn wscript_fn_add_parent_modifier(
         }
         let mut rec = copy_template(c, PARENT_TEMPLATE, 7);
         let buf_ptr = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf_ptr, PARENT_TEMPLATE, 0x1c])?;
+        gcall(c, MEM_COPY, [buf_ptr, PARENT_TEMPLATE, 0x1c])?;
         fill_record(c, &mut rec, count, params, PARENT_TYPES, PARENT_FILL_HEAD)?;
 
         // Child instance (id word 0); a missing instance is not checked before reading its node
@@ -413,7 +413,7 @@ fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, para
         }
         let mut rec = copy_template(c, site.template, site.words);
         let buf_ptr = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf_ptr, site.template, site.copy_len])?;
+        gcall(c, MEM_COPY, [buf_ptr, site.template, site.copy_len])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, gp, rec[0]);
         let node = rd32(c, inst.wrapping_add(INSTANCE_ACTIVE_NODE));
@@ -510,7 +510,7 @@ fn wsc_rail_factory(
         }
         let mut rec = copy_template(c, site.template, 22);
         let buf_ptr = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf_ptr, site.template, 0x58])?;
+        gcall(c, MEM_COPY, [buf_ptr, site.template, 0x58])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, gp, rec[0]);
         if inst != 0 {

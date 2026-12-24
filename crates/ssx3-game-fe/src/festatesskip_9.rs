@@ -1015,7 +1015,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0020_fb40,
         draw_progress_meter_mp_a,

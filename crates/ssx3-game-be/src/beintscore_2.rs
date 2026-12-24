@@ -342,8 +342,8 @@ pub fn be_score_int_update_records(
                     }
                 }
             }
-            9 => {
-                if (event_points as i64) > 0 {
+            9
+                if (event_points as i64) > 0 => {
                     let in_range = sx((mode as u32).wrapping_sub(1)) < 3;
                     if in_range || kind == 6 {
                         let slot_score = c.lw(slot);
@@ -359,7 +359,6 @@ pub fn be_score_int_update_records(
                         }
                     }
                 }
-            }
             _ => {}
         }
         i = i.wrapping_add(1);

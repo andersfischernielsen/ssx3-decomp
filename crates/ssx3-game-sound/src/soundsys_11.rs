@@ -317,8 +317,8 @@ pub fn ssx_audio_system_on_race_position_change(
     }
 
     let ahead = (position as i64) < (limit as i64);
-    if position == 0 {
-        if gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
+    if position == 0
+        && gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
             && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
         {
             let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
@@ -334,7 +334,6 @@ pub fn ssx_audio_system_on_race_position_change(
             let deadline = time.wrapping_add(0xc8);
             gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
         }
-    }
 
     if ahead {
         if passed != 0 {

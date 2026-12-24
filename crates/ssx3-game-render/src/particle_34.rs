@@ -333,7 +333,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v0_w |= 0x8000;
             let a0_w = wrap_q | S4_UNCACHED;
-            v0_w = vu_addr | v0_w;
+            v0_w |= vu_addr;
             v0_w |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(wrap_q as u32));
             v0_w <<= 32;
@@ -376,7 +376,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v1_h |= 0x8000;
             let prod = mult_low_sx(start, VERTEX_STRIDE);
-            v1_h = vu_addr | v1_h;
+            v1_h |= vu_addr;
             let a1_h = head_q | S4_UNCACHED;
             v1_h |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(head_q as u32));
@@ -399,7 +399,7 @@ pub fn ps2_graphics_man_emit_shadow_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v0_w |= 0x8000;
             let a0_w = wrap_q | S4_UNCACHED;
-            v0_w = vu_addr | v0_w;
+            v0_w |= vu_addr;
             v0_w |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(wrap_q as u32));
             v0_w <<= 32;
@@ -641,7 +641,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
         let v1_prim = WAKE_PRIM;
         a1 <<= 32;
         let mut a2 = v0 | v1_prim;
-        a1 = fb_bits | a1;
+        a1 |= fb_bits;
         v0 = VIF_C000_46;
         let v1_t8_sh = t8 << 32;
         a2 |= v0;
@@ -686,7 +686,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v1_m |= 0x8000;
             let prod = mult_low_sx(start as u32, VERTEX_STRIDE);
-            v1_m = vu_addr | v1_m;
+            v1_m |= vu_addr;
             let a1_m = v0_3 | S4_UNCACHED;
             v1_m |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(v0_3 as u32));
@@ -709,7 +709,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v0_r |= 0x8000;
             let a0_r = v1_3 | S4_UNCACHED;
-            v0_r = vu_addr | v0_r;
+            v0_r |= vu_addr;
             v0_r |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(v1_3 as u32));
             v0_r <<= 32;
@@ -726,7 +726,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             c.sd(cursor, P0_INLINE4);
             v0_b |= 0x8000;
             c.sd(cursor.wrapping_add(0x08), 0);
-            v0_b = vu_addr | v0_b;
+            v0_b |= vu_addr;
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v0_b |= UNPACK_CMD;
             let prod = mult_low_sx(lead as u32, VERTEX_STRIDE);
@@ -750,7 +750,7 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
             c.sd(cursor.wrapping_add(0x10), P2_DMA);
             v1_m |= 0x8000;
             let prod = mult_low_sx(start as u32, VERTEX_STRIDE);
-            v1_m = vu_addr | v1_m;
+            v1_m |= vu_addr;
             let a1_m = v0_3 | S4_UNCACHED;
             v1_m |= UNPACK_CMD;
             vu_addr = sx((vu_addr as u32).wrapping_add(v0_3 as u32));

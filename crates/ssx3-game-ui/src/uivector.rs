@@ -599,18 +599,18 @@ pub fn ui_vector_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<
         c.sh(ds2.wrapping_add(0x10), u64::MAX);
 
         let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS)) as u32;
-        let count = sx((counts as u32) >> 17);
+        let count = sx(counts >> 17);
         if counts & 1 != 0 {
             // Indexed triangles.
             let posx = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X)));
             let posy = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X + 4)));
-            let mode = ((counts as u32) >> 2) & 0x7fff;
+            let mode = (counts >> 2) & 0x7fff;
             c.bus.write32(base.wrapping_add(8), 0);
             let px = posx + x;
             let py = posy + y;
             let t4 = c.lw(gp.wrapping_sub(GRMAN_GP)) as u32;
             let colours = c.lw(this.wrapping_add(UI_VECTOR_COLOURS));
-            let count_arg = sx((counts as u32) >> 17);
+            let count_arg = sx(counts >> 17);
             c.bus.write32(base, px.0);
             c.bus.write32(base.wrapping_add(4), py.0);
             let vt = c.lw(t4.wrapping_add(GRMAN_VTABLE)) as u32;

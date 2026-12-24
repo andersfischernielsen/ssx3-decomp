@@ -395,7 +395,7 @@ pub fn usbkb_copy_report(c: &mut Cpu) -> u32 {
     let mut src = USB_KB_REPORT;
     let mut remaining: i32 = 6;
     loop {
-        let byte = c.lbu(src) as u64;
+        let byte = c.lbu(src);
         remaining = remaining.wrapping_sub(1);
         src = src.wrapping_add(1);
         c.sb(dst, byte);

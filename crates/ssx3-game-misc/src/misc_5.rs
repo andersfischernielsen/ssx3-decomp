@@ -519,7 +519,7 @@ pub fn tanf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
         return Ok(nan);
     } else {
         let ([y0, y1], n) = ssx3_game_seg::seg_2fe810::ieee754_rem_pio2f_value(c, x)?;
-        (y0, y1, 1u64.wrapping_sub(((n & 1) << 1) as u64))
+        (y0, y1, 1u64.wrapping_sub((n & 1) << 1))
     };
     c.f[12] = a.0;
     c.f[13] = b.0;

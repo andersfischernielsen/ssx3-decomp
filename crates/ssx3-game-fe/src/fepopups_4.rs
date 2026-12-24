@@ -1855,7 +1855,7 @@ leaf_adapter!(get_next_in_group_a, get_next_in_group, message_index = 0);
 
 /// This unit's replacements: none yet. The orchestrator installs a candidate only after its
 /// boundary test, its argument audit and the runtime gate pass.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001d_f580, chat_room_ctor_2_a, "cFEStateChatRoom_ctor_2"),
     (0x001d_f5c0, chat_room_v13_a, "cFEStateChatRoom_v13"),
     (0x001d_f780, lobby_menu_ctor_2_a, "cFEStateLobbyMenu_ctor_2"),

@@ -202,11 +202,11 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
             s2 = s0;
         }
         let live = a0 != 0;
-        let v0b;
-        if live {
-            v0b = rd32(c, s.wrapping_add(DCLUES));
+        
+        let v0b = if live {
+            rd32(c, s.wrapping_add(DCLUES))
         } else if !(s0 < 0x100) {
-            v0b = rd32(c, s.wrapping_add(DCLUES));
+            rd32(c, s.wrapping_add(DCLUES))
         } else {
             let mut v1 = count_base.wrapping_add(s0.wrapping_add(1).wrapping_mul(4));
             loop {
@@ -224,8 +224,8 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
                     deliver_event_here(c, 0x002c_9020);
                 }
             }
-            v0b = rd32(c, s.wrapping_add(DCLUES));
-        }
+            rd32(c, s.wrapping_add(DCLUES))
+        };
         if !lt_sx(s3, v0b) {
             let clues = rd32(c, s.wrapping_add(CLUES));
             wr32(c, s.wrapping_add(DCLUE), a2);
@@ -278,9 +278,9 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
         wr32(c, s.wrapping_add(DCLUES), 0);
     } else {
         let dclues = rd32(c, s.wrapping_add(DCLUES));
-        let clues_v;
-        if lt_sx(dclues, 0xb) {
-            clues_v = rd32(c, s.wrapping_add(CLUES));
+        
+        let clues_v = if lt_sx(dclues, 0xb) {
+            rd32(c, s.wrapping_add(CLUES))
         } else {
             let a2s = rd32(c, s.wrapping_add(CLUE));
             let s3s = rd32(c, s.wrapping_add(CLUES));
@@ -289,8 +289,8 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
             wr32(c, s.wrapping_add(CLUE), v0s);
             wr32(c, s.wrapping_add(DCLUE), a2s);
             wr32(c, s.wrapping_add(DCLUES), s3s);
-            clues_v = rd32(c, s.wrapping_add(CLUES));
-        }
+            rd32(c, s.wrapping_add(CLUES))
+        };
         let a0h = rd32(c, s.wrapping_add(DCLUES));
         let cond_h = lt_sx(clues_v.wrapping_shl(2), a0h);
         let v0q = a0h >> 2;
@@ -322,15 +322,15 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
             let mut s0p = 1u32;
             loop {
                 let v1 = rd32(c, a0p);
-                let v0r;
-                if lt_sx(threshold, v1) {
+                
+                let v0r = if lt_sx(threshold, v1) {
                     let dclue = rd32(c, s.wrapping_add(DCLUE));
                     let addr = count_base.wrapping_add(dclue.wrapping_add(a1p).wrapping_mul(4));
                     wr32(c, addr, v1);
-                    v0r = rd32(c, s.wrapping_add(MAXDELTA));
+                    rd32(c, s.wrapping_add(MAXDELTA))
                 } else {
-                    v0r = rd32(c, s.wrapping_add(MAXDELTA));
-                }
+                    rd32(c, s.wrapping_add(MAXDELTA))
+                };
                 s0p = s0p.wrapping_add(1);
                 a1p = a1p.wrapping_add(2);
                 a0p = a0p.wrapping_add(4);
@@ -350,16 +350,16 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
             let mut s0h = 1u32;
             loop {
                 let v1 = rd32(c, a0h);
-                let v0r;
-                if lt_sx(threshold, v1) {
+                
+                let v0r = if lt_sx(threshold, v1) {
                     let dclue = rd32(c, s.wrapping_add(DCLUE));
                     let addr = count_base
                         .wrapping_add(dclue.wrapping_add(a1h).wrapping_add(1).wrapping_mul(4));
                     wr32(c, addr, v1);
-                    v0r = rd32(c, s.wrapping_add(MINDELTA));
+                    rd32(c, s.wrapping_add(MINDELTA))
                 } else {
-                    v0r = rd32(c, s.wrapping_add(MINDELTA));
-                }
+                    rd32(c, s.wrapping_add(MINDELTA))
+                };
                 s0h = s0h.wrapping_add(1);
                 a1h = a1h.wrapping_add(2);
                 let neg = 0u32.wrapping_sub(v0r);
@@ -657,9 +657,9 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
             // 0x002c96cc: pick the delta index for this byte.
             let dclues_now = rd32(c, s.wrapping_add(DCLUES));
             let t0_diff = byte.wrapping_sub(fill);
-            let v1_idx;
-            if dclues_now == 0 {
-                v1_idx = byte.wrapping_shl(2);
+            
+            let v1_idx = if dclues_now == 0 {
+                byte.wrapping_shl(2)
             } else {
                 let maxd = rd32(c, s.wrapping_add(MAXDELTA));
                 let cond1 = (maxd as i32) < (t0_diff as i32);
@@ -706,12 +706,12 @@ pub fn huff_analysis(c: &mut Cpu, s: u32, opt: u32, chainsaw: u32) -> R<()> {
                         }
                     }
                 }
-                v1_idx = if s2 != 0 {
+                if s2 != 0 {
                     di.wrapping_shl(2)
                 } else {
                     byte.wrapping_shl(2)
-                };
-            }
+                }
+            };
             let addr = count_base.wrapping_add(v1_idx);
             let v = rd32(c, addr).wrapping_add(1);
             wr32(c, addr, v);

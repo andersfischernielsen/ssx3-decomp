@@ -797,7 +797,7 @@ fn script_list_add_choice_resume(c: &mut Cpu) {
                     }
                     .call(c, 0x00275ff4)?;
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20));
-                    c.g[V1][0] = c.g[V1][0] ^ 0x4;
+                    c.g[V1][0] ^= 0x4;
                     let t = true;
                     c.g[V0][0] = (c.g[V1][0] < 0x1u64) as u64;
                     if t {

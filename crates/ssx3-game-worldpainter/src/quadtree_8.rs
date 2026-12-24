@@ -835,7 +835,7 @@ pub fn c_ps2_mem_card_set_state(c: &mut Cpu, this_full: u64, state_full: u64) ->
                 keep_result(c, v0);
                 Exit::Check(v0)
             }
-            0x36 | 0x37..=0x3b => {
+            0x36..=0x3b => {
                 let port = c.lw(this.wrapping_add(MC_PORT));
                 let target = match state {
                     0x36 => {

@@ -140,7 +140,7 @@ fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
 /// Link the block at `block` to the next block `offset` bytes later: its first word keeps the
 /// low tag byte and gets the offset in bits 8..31 (32-bit store).
 fn link_block(c: &mut Cpu, block: u32, offset: u64) {
-    let link = (c.lbu(block) as u64) | sx((offset as u32) << 8);
+    let link = c.lbu(block) | sx((offset as u32) << 8);
     c.sw(block, link);
 }
 
@@ -213,7 +213,7 @@ pub fn shp_init_header(
         let diff = (cursor as u32).wrapping_sub(last as u32);
         let aligned = sx(diff.wrapping_add(0xf)) & !0xf;
         let palette_base = sx((last as u32).wrapping_add(aligned as u32));
-        let link = (c.lbu(last as u32) as u64) | sx((aligned as u32) << 8);
+        let link = c.lbu(last as u32) | sx((aligned as u32) << 8);
         c.sw(last as u32, link);
         cursor = palette_base;
         call_full(

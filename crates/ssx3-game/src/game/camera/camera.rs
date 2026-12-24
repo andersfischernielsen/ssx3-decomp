@@ -1621,8 +1621,6 @@ pub fn game_camera_ctor(c: &mut Cpu) {
         frame.save_ra(c, 0);
         let this = c.g[S0][0];
         c.g[S1][0] = c.g[A1][0];
-
-        c.g[A1][0] = c.g[S1][0];
         Callee {
             addr: 0x0015_d698,
             f: ee::s01::CameraBase_ctor,
@@ -2102,13 +2100,6 @@ pub(crate) fn update_heading(c: &mut Cpu, frame: Frame, this: u32, info: u32) ->
 
 // ----------------------------------------------- CameraWobble_UpdateTarget
 
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 // At install the orchestrator switches this to the generated twin; until
 // then the unwind form (not built for staging) has no name for it.
 
@@ -2153,7 +2144,7 @@ pub(crate) const VTABLE_BASE: u32 = 0x0046_0000;
 /// delete(this)`, the call returning to `ret`. Two cycles are charged only
 /// when it frees.
 pub(crate) fn delete_when_flagged(c: &mut Cpu, ret: u32) -> Flow {
-    c.g[A1][0] = c.g[A1][0] & 0x1;
+    c.g[A1][0] &= 0x1;
     if c.g[A1][0] != 0 {
         c.cycles += 2;
         call_ptr(c, OPERATOR_DELETE, ret)?;
@@ -2254,7 +2245,7 @@ pub fn manual_chase_camera_algorithm_reset_for_rider(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        return Ok(());
+        Ok(())
     });
 }
 

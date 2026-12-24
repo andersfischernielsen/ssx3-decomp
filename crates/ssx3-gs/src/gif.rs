@@ -315,10 +315,8 @@ impl Gs {
 
     /// Copy image bytes into VRAM and advance the transfer cursor.
     fn write_image(&mut self, bytes: &[u8]) {
-        let mut off = self.gif.image_offset();
-        for &b in bytes {
+        for (off, &b) in (self.gif.image_offset()..).zip(bytes) {
             self.vram[off % VRAM_SIZE] = b;
-            off += 1;
         }
         self.gif.written = self.gif.written.wrapping_add(bytes.len());
     }

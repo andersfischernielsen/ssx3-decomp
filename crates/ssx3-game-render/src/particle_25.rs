@@ -334,14 +334,14 @@ pub fn ps2_graphics_man_draw_skinned_model_shadow(
                         let batches = c.lw(group.wrapping_add(GROUP_BATCHES)) as u32;
                         let batch_at = (batches).wrapping_add(t4);
                         let elem = c.lw(batch_at) as u32;
-                        let elem_word = c.lwu(elem) as u64;
+                        let elem_word = c.lwu(elem);
                         let chain = (elem_word << 32) | s1;
                         c.sd(p, chain);
                         c.sd(p.wrapping_add(8), 0);
                         p = p.wrapping_add(0x10);
                         let count_now = c.lw(group.wrapping_add(GROUP_BATCH_COUNT)) as i64;
                         batch_idx = next_batch_idx;
-                        let more = (batch_idx as i64) < count_now;
+                        let more = batch_idx < count_now;
                         palette = next_palette;
                         if more {
                             if event_due(c) {
@@ -392,7 +392,7 @@ pub fn ps2_graphics_man_draw_skinned_model_shadow(
         copy_state20(c, rs_t0, rec);
         c.sh(rec.wrapping_add(REC_FLAG), 1);
         c.sw(rec.wrapping_add(REC_NEXT), p_final as u64);
-        c.sw(rec.wrapping_add(REC_BUF), buf as u64);
+        c.sw(rec.wrapping_add(REC_BUF), buf);
         c.sh(rec.wrapping_add(REC_KEY), matrix);
     }
 
@@ -465,7 +465,7 @@ pub fn ps2_graphics_man_set_shadow_char_matrices(
     let f0 = (c.lw(rs.wrapping_add(RS_F0)) & 0xffff_ffff_ffff_fc3f) | 0x1c0;
     c.sw(rs.wrapping_add(RS_F0), f0);
     let rs2 = c.lw(self_.wrapping_add(GM_RENDER_STATE)) as u32;
-    let v0 = (c.lw(rs2.wrapping_add(RS_FC)) & 0xffff_ffff_c000_0000) | (t1 as u64);
+    let v0 = (c.lw(rs2.wrapping_add(RS_FC)) & 0xffff_ffff_c000_0000) | t1;
     c.sw(rs2.wrapping_add(RS_FC), v0);
     v0
 }
@@ -663,7 +663,7 @@ pub fn draw_transition(c: &mut Cpu, gm: u32, tex: u32) -> R<u64> {
         );
         copy_state20(c, rs, rec);
         c.sw(rec.wrapping_add(REC_NEXT), t1_next as u64);
-        c.sw(rec.wrapping_add(REC_BUF), buf as u64);
+        c.sw(rec.wrapping_add(REC_BUF), buf);
         c.sh(rec.wrapping_add(REC_KEY), matrix);
         c.sh(rec.wrapping_add(REC_FLAG), 0);
     }
@@ -681,7 +681,7 @@ pub fn draw_transition(c: &mut Cpu, gm: u32, tex: u32) -> R<u64> {
 fn a_draw_transition(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = draw_transition(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r.map(|v| v));
+    done_ret(c, ra, r);
 }
 
 // --- PS2GraphicsMan_SetRenderTargetTexture (0x0037d348). ---------------------------------------
@@ -726,7 +726,7 @@ pub fn ps2_graphics_man_set_render_target_texture(
                 sx(count.wrapping_add(1)) as u64,
             );
             copy_state20(c, rs, rec);
-            c.sw(rec.wrapping_add(REC_BUF), buf as u64);
+            c.sw(rec.wrapping_add(REC_BUF), buf);
             c.sw(rec.wrapping_add(REC_NEXT), t1 as u64);
             c.sh(rec.wrapping_add(REC_KEY), matrix);
             c.sh(rec.wrapping_add(REC_FLAG), 0);

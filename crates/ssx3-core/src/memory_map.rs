@@ -21,6 +21,9 @@ impl Segment {
     pub const fn len(&self) -> u32 {
         self.end - self.start + 1
     }
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub const fn contains(&self, addr: u32) -> bool {
         addr >= self.start && addr <= self.end
     }

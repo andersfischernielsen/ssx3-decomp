@@ -170,11 +170,10 @@ pub(crate) fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool, head: u32) ->
                 load_u64_unaligned(c, a)
             };
         }
-        if block + 1 < 8 {
-            if event_due(c) {
+        if block + 1 < 8
+            && event_due(c) {
                 deliver_event_here(c, head);
             }
-        }
     }
     for k in 0..2u32 {
         let a = src.wrapping_add(0x100 + k * 8);
@@ -197,11 +196,10 @@ pub(crate) fn restore_voice(c: &mut Cpu, dst: u32, aligned: bool, head: u32, sna
                 store_u64_unaligned(c, a, v);
             }
         }
-        if block + 1 < 8 {
-            if event_due(c) {
+        if block + 1 < 8
+            && event_due(c) {
                 deliver_event_here(c, head);
             }
-        }
     }
     for k in 0..2u32 {
         let a = dst.wrapping_add(0x100 + k * 8);
@@ -228,7 +226,7 @@ fn cond_tail(c: &mut Cpu, event: u32, item: u32) -> R<()> {
     let kind = a1 & FLAG_BLOCK_MASK;
     if kind == BLOCK_IF || kind == BLOCK_ELSE {
         if a1 & FLAG_SKIP != 0 {
-            let n = ((a1 >> 26) & 1) as u32;
+            let n = (a1 >> 26) & 1;
             let limit = event
                 .wrapping_add((c.lhu(event.wrapping_add(EVENT_ITEM_COUNT)) as u32 & 0x3f) << 4);
             gcall(c, PATHI_SKIP_TO_BLOCK_END, [item, n, limit])?;
@@ -774,7 +772,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             }
             6 => {
                 let state = rd32(c, PATH_SELECTED_PLAYER);
-                let v1 = (item_value.wrapping_shl(17) as i32 >> 25) as i32;
+                let v1 = item_value.wrapping_shl(17) as i32 >> 25;
                 let v0 = item_value >> 16;
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x14), v0);
@@ -816,7 +814,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                         item_value = (item_value & 0xffff_0000) | (field & 0xffff);
                     }
                     let state = rd32(c, PATH_SELECTED_PLAYER);
-                    let s8 = (item_value.wrapping_shl(8) as i32 >> 24) as i32;
+                    let s8 = item_value.wrapping_shl(8) as i32 >> 24;
                     let off = s8.wrapping_shl(1) as u32;
                     let at = state.wrapping_add(off).wrapping_add(PATH_STATE_SHORTS);
                     c.sh(at, item_value as u64);
@@ -825,7 +823,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             }
             11 => {
                 let state = rd32(c, PATH_SELECTED_PLAYER);
-                let v1 = (item_value.wrapping_shl(17) as i32 >> 25) as i32;
+                let v1 = item_value.wrapping_shl(17) as i32 >> 25;
                 let v0 = item_value >> 16;
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x1c), v0);
@@ -848,7 +846,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             }
             13..=15 => {
                 let state = rd32(c, PATH_SELECTED_PLAYER);
-                let idx = (item_value.wrapping_shl(24) as i32 >> 24) as i32;
+                let idx = item_value.wrapping_shl(24) as i32 >> 24;
                 if idx != -1 {
                     let f40 = rd32(c, state.wrapping_add(PATH_EVENT_OFFSETS));
                     let hdr = rd32(c, state.wrapping_add(PATH_DATA));
@@ -864,7 +862,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             }
             16 => {
                 let state = rd32(c, PATH_SELECTED_PLAYER);
-                let v1 = (item_value.wrapping_shl(17) as i32 >> 25) as i32;
+                let v1 = item_value.wrapping_shl(17) as i32 >> 25;
                 let v0 = item_value >> 16;
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x24), v0);

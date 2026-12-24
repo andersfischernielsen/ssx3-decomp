@@ -609,7 +609,7 @@ pub fn libmpeg_slice_header_value(
 /// then stores the command table word for `cmd >> 28` at `d+0x818`. Leaves (returns) the table
 /// word in `v0`, sign-extended as the old `lw` did.
 pub fn libmpeg_ipu_command(c: &mut Cpu, dec: u32, cmd: u32) -> u32 {
-    let index = (cmd >> 28) as u32;
+    let index = cmd >> 28;
     c.sw(IPU_CMD, cmd as u64);
     let table_addr = index.wrapping_shl(2).wrapping_add(IPU_CMD_TABLE);
     let word = rd32(c, table_addr);
@@ -710,10 +710,10 @@ pub fn libmpeg_ipu_vdec(c: &mut Cpu, dec: u32, typ: u32) -> R<u32> {
 /// `d+0x83c`. Returns `window >> ((-n) & 31)` (sign-extended as `sx` in `v0`).
 pub fn libmpeg_show_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
     let dec = dec_full as u32;
-    let window;
+    
     let need_wait = rd32(c, dec.wrapping_add(DEC_CMD_WORD)) != 0
         || (rd32(c, dec.wrapping_add(DEC_BITS)) as i32 as i64) < (n_full as i64);
-    if need_wait {
+    let window = if need_wait {
         wait_ipu_idle(c, dec, 0x0040_7150, "libmpeg_ShowBits: the IPU stays busy")?;
         c.sw(IPU_CMD, 0x4000_0000);
         let table_word = rd32(c, IPU_CMD_TABLE.wrapping_add(0x10));
@@ -722,10 +722,10 @@ pub fn libmpeg_show_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
         let res_low = res as u32;
         c.sw(dec.wrapping_add(DEC_WINDOW), (res_low as i32 as i64) as u64);
         c.sw(dec.wrapping_add(DEC_BITS), 0x20);
-        window = rd32(c, dec.wrapping_add(DEC_WINDOW));
+        rd32(c, dec.wrapping_add(DEC_WINDOW))
     } else {
-        window = rd32(c, dec.wrapping_add(DEC_WINDOW));
-    }
+        rd32(c, dec.wrapping_add(DEC_WINDOW))
+    };
     let shift = 0u32.wrapping_sub(n_full as u32) & 31;
     Ok(window.wrapping_shr(shift))
 }
@@ -742,7 +742,7 @@ pub fn libmpeg_flush_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<()> {
     wait_ipu_idle(c, dec, 0x0040_7240, "libmpeg_FlushBits: the IPU stays busy")?;
     let command = n_full | 0x4000_0000;
     c.sw(IPU_CMD, (command as u32) as u64);
-    let index = ((command as u32) >> 28) as u32;
+    let index = (command as u32) >> 28;
     let table_addr = index.wrapping_shl(2).wrapping_add(IPU_CMD_TABLE);
     let table_word = rd32(c, table_addr);
     c.sw(dec.wrapping_add(DEC_CMD_WORD), table_word as u64);

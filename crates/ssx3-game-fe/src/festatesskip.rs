@@ -1236,7 +1236,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001a_2208, fe_module_render_a, "FEModule_Render"),
     (
         0x0023_43b0,

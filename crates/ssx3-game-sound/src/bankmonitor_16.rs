@@ -363,7 +363,7 @@ pub fn path_broadcast_event(c: &mut Cpu, mask: u64, val: u64) -> R<i32> {
         let mut slot: u32 = PATH_MAPS.wrapping_add(MAP_FLAGS);
         loop {
             if rd32(c, slot.wrapping_add(4)) != 0 {
-                let flags = c.lw(slot) as u64;
+                let flags = c.lw(slot);
                 let high = (flags & 0xffff_ffff_f000_0000) & mask;
                 if high != 0 {
                     let low = (flags & 0x0f00_0000) & mask;
@@ -464,7 +464,7 @@ pub fn path_add_event_to_maps(c: &mut Cpu, mask: u64, ev: u32) -> R<i32> {
     loop {
         let loaded = rd32(c, slot.wrapping_sub(0x8e8));
         if loaded != 0 {
-            let flags = c.lw(slot.wrapping_sub(0x8ec)) as u64;
+            let flags = c.lw(slot.wrapping_sub(0x8ec));
             if (flags & filtered) == filtered {
                 let count = c.lw(slot);
                 if (count as i64) >= 16 {

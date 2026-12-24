@@ -397,7 +397,7 @@ const WORLD_STORES: &[(u32, WorldSource)] = &[
     (D_004FFAA0_V + VEC_W, Const(0x00000000)),
     (D_004FFAB0_V + VEC_X, Const(0x3f800000)),
     (D_004FFAB0_V + VEC_W, Const(0x00000000)),
-    (CATMULL_ROM_M + 0x00, Const(0xbf000000)),
+    (CATMULL_ROM_M, Const(0xbf000000)),
     (CATMULL_ROM_M + 0x10, Const(0x3fc00000)),
     (CATMULL_ROM_M + 0x20, Const(0xbfc00000)),
     (CATMULL_ROM_M + 0x14, Const(0xc0200000)),

@@ -691,9 +691,9 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
         let direction = load_q(c, rider.wrapping_add(RIDER_DIRECTION));
         let due = ssx3_game_base::tick::frame60_due(c, fx, 0);
-        let count_after: i64;
-        if !due {
-            count_after = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64;
+        
+        let count_after: i64 = if !due {
+            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
         } else if on {
             let first_old = c.bus.read32(fx.wrapping_add(BOOST_FIRST));
             let next = first_old.wrapping_add(1);
@@ -739,7 +739,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
                     deliver_event_here(c, 0x002e_6950);
                 }
             }
-            count_after = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64;
+            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
         } else {
             let count = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32;
             let new_count: i32 = if count > 1 {
@@ -751,8 +751,8 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             };
             c.bus
                 .write32(fx.wrapping_add(BOOST_COUNT), new_count as u32);
-            count_after = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64;
-        }
+            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
+        };
 
         if count_after > 0 {
             let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));

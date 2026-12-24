@@ -191,7 +191,7 @@ pub fn irradiance_add_dynamic_light(c: &mut Cpu, ctx_full: u64, surf: u32, light
             let mut f5 = (shaped * intensity) * falloff;
             let inner = rd_float(c, light.wrapping_add(LIGHT_INNER));
             let cone = c.lb(light.wrapping_add(LIGHT_CONE_EXP)) as i8;
-            let table = (cone >= 0 && cone < 5).then_some(cone as u32);
+            let table = (0..5).contains(&cone).then_some(cone as u32);
             if inner.le(plane) {
                 let k = match table {
                     Some(k) => pow_small(plane, k),
@@ -623,13 +623,13 @@ fn publish_acc(c: &mut Cpu, v: V4) {
 fn store_vec3(c: &mut Cpu, out: u32, x: u32, y: u32, z: u32) {
     let rt = (x as u64) | ((y as u64) << 32);
     let a = out.wrapping_add(7);
-    let s = (a & 7) as u32;
+    let s = a & 7;
     let mem = c.bus.read64(a);
     let mask = if s == 7 { 0 } else { u64::MAX << ((s + 1) * 8) };
     let v = (mem & mask) | (rt >> (56 - s * 8));
     c.bus.write64(a & !7, v);
     let a = out;
-    let s = (a & 7) as u32;
+    let s = a & 7;
     let mem = c.bus.read64(a);
     let mask = if s == 0 { 0 } else { u64::MAX >> ((8 - s) * 8) };
     let v = (mem & mask) | (rt << (s * 8));

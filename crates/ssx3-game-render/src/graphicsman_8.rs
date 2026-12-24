@@ -717,13 +717,10 @@ fn a_graphics_man_acquire_texture_ref(c: &mut Cpu) {
 
 fn a_morton_encode_8x8(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    match morton_encode_8x8(c, arg64(c, 0), arg64(c, 1)) {
-        Ok(v) => {
-            c.g[V0][0] = sx(v);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-        Err(_) => {}
+    if let Ok(v) = morton_encode_8x8(c, arg64(c, 0), arg64(c, 1)) {
+        c.g[V0][0] = sx(v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 

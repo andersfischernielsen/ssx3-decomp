@@ -1320,8 +1320,8 @@ fn game_module_load_resume(c: &mut Cpu) {
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1c));
                     c.g[A0][0] = 0xffffffffffffc0ff;
                     c.g[A1][0] = c.g[V0][0];
-                    c.g[V1][0] = c.g[V1][0] & c.g[A0][0];
-                    c.g[V1][0] = c.g[V1][0] | 0x500;
+                    c.g[V1][0] &= c.g[A0][0];
+                    c.g[V1][0] |= 0x500;
                     c.sw((c.g[V0][0] as u32).wrapping_add(0x1c), c.g[V1][0]);
                     c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x48));
                     c.g[RA][0] = sx(0x0022f4fc);

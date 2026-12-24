@@ -275,7 +275,7 @@ pub fn world_obj_replace_with_dead_node(c: &mut Cpu, this: u64) -> R<u64> {
 pub fn instance_has_anim_nodes(c: &mut Cpu, this: u64) -> R<u64> {
     let model = c.lw((this as u32).wrapping_add(RECORD_MODEL)) as u32;
     let count = c.lw(model.wrapping_add(MODEL_MESH_COUNT)) as i64;
-    let mut entry = c.lw(model.wrapping_add(MODEL_MESH_HEIRARCHY)) as u64;
+    let mut entry = c.lw(model.wrapping_add(MODEL_MESH_HEIRARCHY));
     if count <= 0 {
         return Ok(0);
     }

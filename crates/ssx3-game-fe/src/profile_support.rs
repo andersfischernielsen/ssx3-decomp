@@ -321,6 +321,7 @@ fn finish(c: &mut Cpu, return_address: u64, result: Option<u64>) {
 
 macro_rules! adapter {
     ($name:ident |$c:ident| $body:expr) => {
+        #[allow(clippy::redundant_closure_call)] // the closure scopes `?` in the body
         fn $name($c: &mut Cpu) {
             let return_address = $c.g[RA][0];
             let result: Result<Option<u64>, Unwound> = (|| $body)();
@@ -330,6 +331,7 @@ macro_rules! adapter {
         }
     };
     ($name:ident |$c:ident, $arguments:ident| $body:expr) => {
+        #[allow(clippy::redundant_closure_call)] // the closure scopes `?` in the body
         fn $name($c: &mut Cpu) {
             let return_address = $c.g[RA][0];
             let $arguments = [$c.g[A0][0], $c.g[A1][0], $c.g[A2][0], $c.g[A3][0]];
@@ -643,7 +645,8 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $generated:ident
             $target:ident [$($argument:literal),*] |$c:ident, $at:ident| $body:expr;)*) => {
             $(
-                fn $name($c: &mut Cpu) {
+                #[allow(clippy::redundant_closure_call)] // the closure scopes `?` in the body
+        fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
                     }

@@ -494,16 +494,16 @@ pub fn lobby_man_update(c: &mut Cpu, self_: u64) -> R<u32> {
                 sort_pending = rd32(c, s.wrapping_add(LOBBY_SORT_PENDING));
             }
         }
-        let app;
-        if sort_pending != 0 {
+        
+        let app = if sort_pending != 0 {
             let list1 = rd32(c, s.wrapping_add(LOBBY_ROOM_LIST));
             let _ = call_full(c, LOBBY_LIST_SORT, [sx(list1), 0, 0, 0, 0, 0, 0, 0])?;
             let list2 = rd32(c, s.wrapping_add(LOBBY_USER_LIST));
             let _ = call_full(c, LOBBY_LIST_SORT, [sx(list2), 0, 0, 0, 0, 0, 0, 0])?;
-            app = rd_gp_minus(c, GP_APP);
+            rd_gp_minus(c, GP_APP)
         } else {
-            app = rd_gp_minus(c, GP_APP);
-        }
+            rd_gp_minus(c, GP_APP)
+        };
         let f0 = FpuF32(rd32(c, s.wrapping_add(LOBBY_TIMER)));
         let f1 = FpuF32(rd32(c, app.wrapping_add(0x14)));
         let f2 = FpuF32(rd32(c, s.wrapping_add(LOBBY_TIMER2)));

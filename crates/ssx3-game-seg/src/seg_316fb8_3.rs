@@ -209,7 +209,7 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
     let mut s0_pos: u32;
     let mut a1 = s00;
     let mut esign = false;
-    let nd0: i32;
+    
     let ch: i64;
 
     // Blank skipping and the sign switch.
@@ -302,7 +302,7 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
     }
 
     // The point and fraction.
-    nd0 = nd;
+    let nd0: i32 = nd;
     let mut ch_p = ch_m;
     let mut to_frac = false;
     if ch_p == 0x2e {
@@ -386,19 +386,19 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
     }
     s = s.wrapping_add(1);
     let mut a0c = lb(c, s);
-    let v0: i64;
-    if a0c == 0x2b {
+    
+    let v0: i64 = if a0c == 0x2b {
         s = s.wrapping_add(1);
         a0c = lb(c, s);
-        v0 = sx((a0c as u32).wrapping_sub(0x30)) as i64;
+        sx((a0c as u32).wrapping_sub(0x30)) as i64
     } else if a0c == 0x2d {
         esign = true;
         s = s.wrapping_add(1);
         a0c = lb(c, s);
-        v0 = sx((a0c as u32).wrapping_sub(0x30)) as i64;
+        sx((a0c as u32).wrapping_sub(0x30)) as i64
     } else {
-        v0 = sx((a0c as u32).wrapping_sub(0x30)) as i64;
-    }
+        sx((a0c as u32).wrapping_sub(0x30)) as i64
+    };
     if (v0 as u64) >= 10 {
         s = a1;
         return digend(sign, s, a1, s0_pos, y, z, nd, nd0, nf, e, nz, nz0);
@@ -434,9 +434,9 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
                 let mut v0e = v1.wrapping_shl(2);
                 v0e = v0e.wrapping_add(v1);
                 v0e <<= 1;
-                v0e = v0e.wrapping_add(a0c as i64);
+                v0e = v0e.wrapping_add(a0c);
                 a0c = lb(c, s);
-                let new_e = v0e.wrapping_sub(0x30) as i64;
+                let new_e = v0e.wrapping_sub(0x30);
                 let below = a0c < 48;
                 e = new_e;
                 if !below {
@@ -550,7 +550,7 @@ fn convert(c: &mut Cpu, st: &mut St) -> R<Step> {
     }
     st.bd0 = 0;
     if (st.nd as i64) >= 16 {
-        let diff = (st.nd.wrapping_sub(st.k)) as i32;
+        let diff = st.nd.wrapping_sub(st.k);
         return Ok(Step::Scale(diff));
     }
     let v0 = st.e;

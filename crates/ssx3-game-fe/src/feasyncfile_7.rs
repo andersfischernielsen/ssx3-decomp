@@ -1135,7 +1135,7 @@ pub fn chal_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> Flow {
                 let ai = c.lbu(global(c, GP_AI_COUNT));
                 bridge(c, UI_LIST_SET_SELECTION, &[widget, ai])?;
             }
-            12 | 13 | 14 => {
+            12..=14 => {
                 add_id(c, 0x0045_dcc8, 0)?;
                 add_id(c, 0x0045_fcd8, 1)?;
                 list_ready(c)?;
@@ -2316,7 +2316,7 @@ pub fn cs2_set_year_selection(c: &mut Cpu, this: u64) -> Flow {
     })?;
     let account = read(c, this, cs2::ACCOUNT);
     let year = c.lbu(at(account, cs2::ACCOUNT_YEAR));
-    let selection = sx(((year as u32).wrapping_sub(0x6c)) as u32) & 0xff;
+    let selection = sx((year as u32).wrapping_sub(0x6c)) & 0xff;
     bridge(c, UI_LIST_SET_SELECTION, &[list, selection])?;
     Ok(())
 }
@@ -3291,7 +3291,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 /// Nothing is registered by this unit yet: every candidate waits for the batch qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001a_77a0, rmp_ctor_a, "cFEStateReadMessagePopup_ctor"),
     (0x001a_7848, rmp_dtor_a, "cFEStateReadMessagePopup_dtor"),
     (0x001a_7970, rmp_init_a, "cFEStateReadMessagePopup_Init"),

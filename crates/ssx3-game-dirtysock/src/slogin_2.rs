@@ -121,7 +121,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn rd64(c: &mut Cpu, a: u32) -> u64 {
     let mut v = 0u64;
     for i in 0..8u32 {
-        v |= (c.lbu(a.wrapping_add(i)) as u64) << (8 * i);
+        v |= c.lbu(a.wrapping_add(i)) << (8 * i);
     }
     v
 }

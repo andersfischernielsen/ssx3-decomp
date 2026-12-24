@@ -325,7 +325,7 @@ pub fn c_ps2_grid_mesh_build_strips(c: &mut Cpu, this: u32, rows_lane: u64, row_
             verts_walk = verts_walk.wrapping_add(GMESH_STRIP_STRIDE);
             rows_walk = rows_walk.wrapping_add(GMESH_STRIP_STRIDE);
             let updated = packet.wrapping_add(a3_add);
-            batch_count = (batch_count as u32).wrapping_sub(1);
+            batch_count = batch_count.wrapping_sub(1);
             let more = batch_count != 0;
             c.sw(this.wrapping_add(GMESH_PACKET_QWC), updated as u64);
             if !more {

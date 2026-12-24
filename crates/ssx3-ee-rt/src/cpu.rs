@@ -424,7 +424,7 @@ impl Cpu {
         }
     }
     pub fn ldl(&mut self, rt: usize, a: u32) {
-        let s = (a & 7) as u32;
+        let s = a & 7;
         let mem = self.bus.read64(a & !7);
         let mask = if s == 7 { 0 } else { u64::MAX >> ((s + 1) * 8) };
         let shift = 56 - s * 8;
@@ -433,7 +433,7 @@ impl Cpu {
         }
     }
     pub fn ldr(&mut self, rt: usize, a: u32) {
-        let s = (a & 7) as u32;
+        let s = a & 7;
         let mem = self.bus.read64(a & !7);
         let mask = if s == 0 { 0 } else { u64::MAX << ((8 - s) * 8) };
         if rt != 0 {
@@ -457,14 +457,14 @@ impl Cpu {
         self.bus.write32(a & !3, v);
     }
     pub fn sdl(&mut self, rt: usize, a: u32) {
-        let s = (a & 7) as u32;
+        let s = a & 7;
         let mem = self.bus.read64(a & !7);
         let mask = if s == 7 { 0 } else { u64::MAX << ((s + 1) * 8) };
         let v = (mem & mask) | (self.g[rt][0] >> (56 - s * 8));
         self.bus.write64(a & !7, v);
     }
     pub fn sdr(&mut self, rt: usize, a: u32) {
-        let s = (a & 7) as u32;
+        let s = a & 7;
         let mem = self.bus.read64(a & !7);
         let mask = if s == 0 { 0 } else { u64::MAX >> ((8 - s) * 8) };
         let v = (mem & mask) | (self.g[rt][0] << (s * 8));

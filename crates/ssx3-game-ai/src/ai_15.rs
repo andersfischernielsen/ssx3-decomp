@@ -485,8 +485,8 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
 }
 
 /// `void AI_ApplyPlayerRiderSettings(AI *ai, Player *obj, int i)` (0x12b498): the boost setting
-/// from the option bits (global bit 3: 3; else global bit 0: 0; else the player's bit 5: 2; else
-/// 1) and the boost meter reset, then the player's own bits: the full meter (3), the boost mode
+/// from the option bits (global bit 3: 3; else global bit 0: 0; else the player's bit 5: 2; else 1)
+/// and the boost meter reset, then the player's own bits: the full meter (3), the boost mode
 /// (global bit 4), the boost enable (the player's bit 4: off; else global bit 1: on), the flag
 /// word (bit 0), the handicap, the second flag word (split-screen: 8 when the second flag is
 /// set; else the player's bit 1: 1) and the metrics (bit 2: scale 0.5, the base score last).

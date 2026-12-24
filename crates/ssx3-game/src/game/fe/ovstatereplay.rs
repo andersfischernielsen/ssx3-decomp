@@ -268,11 +268,11 @@ pub fn lbl_003a01fc(c: &mut Cpu) {
     c.mfc1(2, 0);
     c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x14));
     c.g[V1][0] = 0xffff_ffff_fff8_0000;
-    c.g[V1][0] = c.g[V1][0] | 0x1fff;
-    c.g[V0][0] = c.g[V0][0] & 0x3f;
-    c.g[A0][0] = c.g[A0][0] & c.g[V1][0];
+    c.g[V1][0] |= 0x1fff;
+    c.g[V0][0] &= 0x3f;
+    c.g[A0][0] &= c.g[V1][0];
     c.g[V0][0] = sx((c.g[V0][0] as u32) << 13);
-    c.g[A0][0] = c.g[A0][0] | c.g[V0][0];
+    c.g[A0][0] |= c.g[V0][0];
     c.sw((c.g[A3][0] as u32).wrapping_add(0x14), c.g[A0][0]);
     c.pc = 0x003a_0274;
     ee::s13::f_003a0274(c);
@@ -455,11 +455,11 @@ pub fn lbl_3a3968_pack_field(c: &mut Cpu) {
     c.g[A0][0] = c.lw(field);
     // All bits except 13..18 (0xfffffffffff80000 | 0x1fff).
     c.g[V1][0] = !0x0007_ffff;
-    c.g[V1][0] = c.g[V1][0] | 0x1fff;
-    c.g[V0][0] = c.g[V0][0] & 0x3f;
-    c.g[A0][0] = c.g[A0][0] & c.g[V1][0];
+    c.g[V1][0] |= 0x1fff;
+    c.g[V0][0] &= 0x3f;
+    c.g[A0][0] &= c.g[V1][0];
     c.g[V0][0] = sx((c.g[V0][0] as u32) << 13);
-    c.g[A0][0] = c.g[A0][0] | c.g[V0][0];
+    c.g[A0][0] |= c.g[V0][0];
     c.sw(field, c.g[A0][0]);
     c.pc = 0x003a_39e0;
     ee::s13::f_003a39e0(c);
@@ -666,9 +666,9 @@ pub fn dma_label_tail_0372154(c: &mut Cpu) {
     c.cycles += 9;
     c.g[V1][0] = sx((c.g[T2][0] as u32).wrapping_add(c.g[A3][0] as u32));
     c.g[V0][0] = (!0xffff_u64) >> 32;
-    c.g[V0][0] = c.g[T0][0] & c.g[V0][0];
-    c.g[V1][0] = c.g[V1][0] << 32;
-    c.g[V1][0] = c.g[V1][0] | c.g[V0][0];
+    c.g[V0][0] &= c.g[T0][0];
+    c.g[V1][0] <<= 32;
+    c.g[V1][0] |= c.g[V0][0];
     let store = c.g[A1][0] as u32;
     let packed = c.g[V1][0];
     c.sd(store, packed);

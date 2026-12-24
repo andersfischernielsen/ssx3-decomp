@@ -690,7 +690,7 @@ pub fn serialize_write_string(c: &mut Cpu) -> R<Option<u64>> {
     loop {
         let len_full = gcall64(c, STRLEN, &[base])?;
         if (sx(index) as u64) < len_full {
-            let ch = c.lb(cursor as u32) as u32;
+            let ch = c.lb(cursor) as u32;
             if event_due(c) {
                 *c.state::<WStrState>() = WStrState {
                     stream,

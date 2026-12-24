@@ -149,7 +149,8 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc_x, b[1], a[2]),
         VuF32::msub(acc_y, b[2], a[0]),
         VuF32::msub(acc_z, b[0], a[1]),
-        VuF32::ZERO - VuF32::ZERO,
+        // A lane minus itself: +0 - +0 is +0.
+        VuF32::ZERO,
     ]
 }
 
@@ -256,7 +257,8 @@ pub fn roller_modifier_integrate(c: &mut Cpu, body: u32, force: u32, torque: u32
     let q = rdq(c, body.wrapping_add(BODY_QUAT));
     let ang_vel = rdq(c, body.wrapping_add(BODY_ANG_VEL));
     let half = VuF32(0x3f00_0000);
-    let zero_prod = VuF32::ONE - VuF32::ONE;
+    // 1 - 1 is +0.
+    let zero_prod = VuF32::ZERO;
     let neg_half = VuF32::msub(zero_prod, VuF32::ONE, half);
     let prod_xyz = [q[0] * ang_vel[0], q[1] * ang_vel[1], q[2] * ang_vel[2]];
     let w_scaled = [ang_vel[0] * q[3], ang_vel[1] * q[3], ang_vel[2] * q[3]];

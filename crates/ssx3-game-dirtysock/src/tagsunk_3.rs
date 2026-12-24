@@ -483,7 +483,7 @@ pub fn buddy_man_has_message_from(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
 pub fn buddy_man_find_challenger_index(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let end = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH));
     let start = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_START));
-    let count = ((end.wrapping_sub(start)) as i32 >> 2) as i32;
+    let count = (end.wrapping_sub(start)) as i32 >> 2;
     if count == 0 {
         return Ok(0xffff_ffff);
     }
@@ -492,17 +492,17 @@ pub fn buddy_man_find_challenger_index(c: &mut Cpu, this: u32, name: u32) -> R<u
     loop {
         let slot = base.wrapping_add(index.wrapping_shl(2));
         let challenger = rd32(c, slot);
-        let end_now;
-        if challenger == 0 {
-            end_now = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH));
+        
+        let end_now = if challenger == 0 {
+            rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH))
         } else {
             let entry_name = rd32(c, challenger.wrapping_add(CHALLENGER_NAME));
             let same = gcall(c, STRCASECMP, [entry_name, name])?;
             if same == 0 {
                 return Ok(index);
             }
-            end_now = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH));
-        }
+            rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH))
+        };
         index = index.wrapping_add(1);
         let start_now = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_START));
         let total = ((end_now.wrapping_sub(start_now)) as i32 >> 2) as i64;

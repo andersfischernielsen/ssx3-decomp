@@ -186,7 +186,7 @@ pub fn sce_sif_bind_rpc(c: &mut Cpu) {
                             c.cycles += 10;
                             c.g[A0][0] = 0xffffffff80000000;
                             c.g[A1][0] = c.g[S0][0];
-                            c.g[A0][0] = c.g[A0][0] | 0x9;
+                            c.g[A0][0] |= 0x9;
                             c.g[A2][0] = 0x40;
                             c.g[A3][0] = 0u64;
                             c.g[T0][0] = 0u64;
@@ -233,7 +233,7 @@ pub fn sce_sif_bind_rpc(c: &mut Cpu) {
                 c.g[V0][0] = 0xffffffffffffffff;
                 c.g[A0][0] = 0xffffffff80000000;
                 c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                c.g[A0][0] = c.g[A0][0] | 0x9;
+                c.g[A0][0] |= 0x9;
                 c.g[A1][0] = c.g[S0][0];
                 c.g[A2][0] = 0x40;
                 c.g[A3][0] = 0u64;
@@ -264,7 +264,7 @@ pub fn sce_sif_bind_rpc(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
         c.pc = t;
-        return Ok(());
+        Ok(())
     })
 }
 
@@ -425,7 +425,7 @@ pub fn sce_sif_call_rpc(c: &mut Cpu) {
                                 c.g[A3][0] = c.g[S5][0];
                                 c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
                                 c.g[T1][0] = c.g[S2][0];
-                                c.g[A0][0] = c.g[A0][0] | 0xa;
+                                c.g[A0][0] |= 0xa;
                                 c.g[A1][0] = c.g[S0][0];
                                 c.g[RA][0] = sx(0x00426e44);
                                 c.g[A2][0] = 0x40;
@@ -476,7 +476,7 @@ pub fn sce_sif_call_rpc(c: &mut Cpu) {
                         c.g[A3][0] = c.g[S5][0];
                         c.g[T1][0] = c.g[S2][0];
                         c.g[T0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x14));
-                        c.g[A0][0] = c.g[A0][0] | 0xa;
+                        c.g[A0][0] |= 0xa;
                         c.g[A1][0] = c.g[S0][0];
                         c.g[RA][0] = sx(0x00426ea0);
                         c.g[A2][0] = 0x40;
@@ -529,7 +529,7 @@ pub fn sce_sif_call_rpc(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xc0));
         c.pc = t;
-        return Ok(());
+        Ok(())
     })
 }
 
@@ -554,7 +554,7 @@ pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
             } else {
                 c.cycles += 4;
                 c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x10));
-                c.g[V0][0] = c.g[V0][0] & 0x1;
+                c.g[V0][0] &= 0x1;
                 let t = c.g[V0][0] != 0u64;
                 if t {
                     c.cycles += 2;
@@ -572,7 +572,6 @@ pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
     let t = c.g[RA][0] as u32;
     c.g[V0][0] = 0u64;
     c.pc = t;
-    return;
 }
 
 #[cfg(test)]

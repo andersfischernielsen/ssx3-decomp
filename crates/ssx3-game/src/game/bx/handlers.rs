@@ -125,7 +125,7 @@ fn sif_cmd_intr(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
     }
     c.sb(recv, 0);
     let packet = (c.g[29][0] as u32).wrapping_sub(0x100) & !0xf;
-    for q in 0..(size + 15) / 16 {
+    for q in 0..size.div_ceil(16) {
         c.lq(2, recv + 16 * q);
         c.sq(2, packet + 16 * q);
     }

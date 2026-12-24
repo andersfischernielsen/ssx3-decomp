@@ -254,7 +254,6 @@ fn main() {
             frame_sink::frame_mem_misses()
         );
     }
-    let dumps = &dumps[..];
     let (w, h, px) = r.read_image().expect("image");
     let img: Vec<u32> = px.iter().map(|p| p | 0xFF00_0000).collect();
     std::fs::write(out, png::encode(w, h, &img)).unwrap();

@@ -695,7 +695,7 @@ impl<'a> Emit<'a> {
                     &format!("c.stop({pc:#010x}, 0, \"indirect jump\"); return;"),
                 );
             }
-            ("jalr", RdRs { rs: _, .. }) => {
+            ("jalr", RdRs { .. }) => {
                 self.line(pc, &format!("c.set_reg(31, {fall:#010x});"));
                 self.line(
                     pc,

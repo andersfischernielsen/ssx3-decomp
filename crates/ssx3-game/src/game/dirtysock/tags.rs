@@ -42,9 +42,9 @@ pub fn ds_secstotime(c: &mut Cpu) {
                 0x003e_aeb8 => {
                     c.cycles += 9;
                     c.g[V1][0] = 0x10000;
-                    c.g[A1][0] = c.g[A1][0] << 32;
+                    c.g[A1][0] <<= 32;
                     c.g[A1][0] = ((c.g[A1][0] as i64) >> 32) as u64;
-                    c.g[V1][0] = c.g[V1][0] | 0x5180;
+                    c.g[V1][0] |= 0x5180;
                     c.g[A2][0] = 0x3c;
                     c.divu(0, 5, 3);
                     c.g[V0][0] = 0x10000;
@@ -52,7 +52,7 @@ pub fn ds_secstotime(c: &mut Cpu) {
                 }
                 0x003e_aedc => {
                     c.cycles += 20;
-                    c.g[V0][0] = c.g[V0][0] | 0x5180;
+                    c.g[V0][0] |= 0x5180;
                     c.g[T6][0] = c.g[A0][0];
                     c.g[T0][0] = 0x3c;
                     c.g[T1][0] = 0x3c;
@@ -198,7 +198,7 @@ pub fn ds_secstotime(c: &mut Cpu) {
                 }
                 0x003e_b030 => {
                     c.cycles += 9;
-                    c.g[A0][0] = c.g[A0][0] & 0x1;
+                    c.g[A0][0] &= 0x1;
                     c.mult(0, 4, 4, 2);
                     c.g[V1][0] = sx((c.g[T5][0] as u32).wrapping_sub(YEAR_BASE));
                     c.g[V0][0] =

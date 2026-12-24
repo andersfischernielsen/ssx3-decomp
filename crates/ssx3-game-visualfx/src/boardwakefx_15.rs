@@ -265,9 +265,7 @@ pub fn player_pulse_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) ->
         let _ = call_full(c, PLAYER_PULSE_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })();
-    if let Err(e) = body {
-        return Err(e);
-    }
+    body?;
     if zero {
         c.g[SP][0] = saved_sp;
     }
@@ -578,9 +576,7 @@ pub fn c_speed_boost_streamer_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_ful
         let _ = call_full(c, SPEED_BOOST_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })();
-    if let Err(e) = body {
-        return Err(e);
-    }
+    body?;
     if zero {
         c.g[SP][0] = saved_sp;
     }

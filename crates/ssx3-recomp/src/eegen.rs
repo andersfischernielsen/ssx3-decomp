@@ -623,11 +623,10 @@ pub fn emit_function_named(
                     labels.insert(pc + 8);
                 }
             }
-            Ctl::Jump { target } => {
-                if inside(target) {
+            Ctl::Jump { target }
+                if inside(target) => {
                     labels.insert(target);
                 }
-            }
             _ => {}
         }
     }

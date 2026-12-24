@@ -60,7 +60,7 @@ pub fn tag_field_copy_tag(c: &mut Cpu, buf: u32, dst: u64, name: u32) -> u64 {
         let mut ch = c.lbu(n);
         loop {
             c.sb(d as u32, ch);
-            n = sx((n as u32).wrapping_add(1)) as u32;
+            n = sx(n.wrapping_add(1)) as u32;
             d = sx((d as u32).wrapping_add(1));
             if c.lb(n) == 0 {
                 break;
@@ -136,7 +136,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
                     let limit = sx(record.wrapping_add(len).wrapping_sub(1));
                     if sx(s0) < limit {
                         c.sb(s0, divider_byte as u64);
-                        s0 = sx((s0 as u32).wrapping_add(1)) as u32;
+                        s0 = sx(s0.wrapping_add(1)) as u32;
                         c.sb(s0, 0);
                         s1 = s0;
                     } else {
@@ -170,13 +170,12 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
                     break;
                 }
                 let divider_byte = c.lbu(divider_ptr(c)) as u32;
-                if (prev as u64) != c.lb(divider_ptr(c)) {
-                    if sx(s0) < limit {
+                if (prev as u64) != c.lb(divider_ptr(c))
+                    && sx(s0) < limit {
                         c.sb(s0, divider_byte as u64);
-                        s0 = sx((s0 as u32).wrapping_add(1)) as u32;
+                        s0 = sx(s0.wrapping_add(1)) as u32;
                         c.sb(s0, 0);
                     }
-                }
                 t1 = c.lbu(temp) as u32;
                 s1 = s0;
                 s4 = s0;
@@ -186,7 +185,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
                 deliver_event_here(c, SET_RAW_SCAN);
             }
             if b < 0x21 {
-                s0 = sx((s0 as u32).wrapping_add(1)) as u32;
+                s0 = sx(s0.wrapping_add(1)) as u32;
                 continue;
             }
             // 0x3eb2f0: a class-1 byte is a bare delimiter field.
@@ -209,7 +208,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
                 let mut s3: u32 = 1;
                 let mut a3 = temp;
                 loop {
-                    a3 = sx((a3 as u32).wrapping_add(1)) as u32;
+                    a3 = sx(a3.wrapping_add(1)) as u32;
                     let rec_byte = c.lbu(s0.wrapping_add(s3)) as u32;
                     let temp_char = c.lb(a3) as u32;
                     let temp_i = c.lbu(TAG_CLASS_TABLE.wrapping_add(temp_char)) as u32;
@@ -228,13 +227,13 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
             };
             if class_sum != 2 {
                 // 0x3eb36c: skip the rest of this field.
-                s0 = sx((s0 as u32).wrapping_add(1)) as u32;
+                s0 = sx(s0.wrapping_add(1)) as u32;
                 loop {
                     let ch = c.lbu(s0) as u32;
                     if ch < 0x20 {
                         break;
                     }
-                    s0 = sx((s0 as u32).wrapping_add(1)) as u32;
+                    s0 = sx(s0.wrapping_add(1)) as u32;
                     if event_due(c) {
                         deliver_event_here(c, SET_RAW_SKIP_FIELD);
                     }
@@ -245,26 +244,26 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
             s4 = s0;
             s1 = s0;
             if c.lbu(s4) >= 0x20 {
-                s1 = sx((s1 as u32).wrapping_add(1)) as u32;
+                s1 = sx(s1.wrapping_add(1)) as u32;
                 loop {
                     if c.lbu(s1) < 0x20 {
                         break;
                     }
-                    s1 = sx((s1 as u32).wrapping_add(1)) as u32;
+                    s1 = sx(s1.wrapping_add(1)) as u32;
                     if event_due(c) {
                         deliver_event_here(c, SET_RAW_END_SCAN);
                     }
                 }
             }
             if c.lbu(s1) != 0 {
-                s1 = sx((s1 as u32).wrapping_add(1)) as u32;
+                s1 = sx(s1.wrapping_add(1)) as u32;
             }
             t1 = c.lbu(temp) as u32;
             break;
         }
     }
     // 0x3eb434: count the temp term length.
-    let old_len = sx((s1.wrapping_sub(s0)) as u32) as i64;
+    let old_len = sx(s1.wrapping_sub(s0)) as i64;
     let first_signed = (t1 as u8 as i8) as i64;
     let mut n: u32 = 0;
     if first_signed >= 32 {
@@ -285,12 +284,12 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
     let term_len = n.wrapping_add(1);
     let size_delta = term_len.wrapping_sub(old_len as u32) as i32;
     if c.lbu(cur) != 0 {
-        cur = sx((cur as u32).wrapping_add(1)) as u32;
+        cur = sx(cur.wrapping_add(1)) as u32;
         loop {
             if c.lbu(cur) == 0 {
                 break;
             }
-            cur = sx((cur as u32).wrapping_add(1)) as u32;
+            cur = sx(cur.wrapping_add(1)) as u32;
             if event_due(c) {
                 deliver_event_here(c, SET_RAW_RECORD_END);
             }
@@ -364,7 +363,7 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         if c.lbu(term) == 0 {
             break;
         }
-        term = sx((term as u32).wrapping_add(1)) as u32;
+        term = sx(term.wrapping_add(1)) as u32;
         if event_due(c) {
             deliver_event_here(c, FIND_NAME_END);
         }
@@ -377,18 +376,18 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         if b == 0 {
             return 0;
         }
-        let sep_byte: u32;
-        if b == b'=' as u32 {
-            sep_byte = c.lbu(p.wrapping_add(1)) as u32;
+        
+        let sep_byte: u32 = if b == b'=' as u32 {
+            c.lbu(p.wrapping_add(1)) as u32
         } else if b == b':' as u32 {
-            sep_byte = c.lbu(p.wrapping_add(1)) as u32;
+            c.lbu(p.wrapping_add(1)) as u32
         } else {
-            p = sx((p as u32).wrapping_add(1)) as u32;
+            p = sx(p.wrapping_add(1)) as u32;
             if event_due(c) {
                 deliver_event_here(c, FIND_SCAN);
             }
             continue;
-        }
+        };
         // 0x3eb80c
         let a2 = p.wrapping_sub(1);
         let proceed = if sep_byte >= 0x20 {
@@ -457,7 +456,7 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
             return v;
         }
         // 0x3eb7e8
-        p = sx((p as u32).wrapping_add(1)) as u32;
+        p = sx(p.wrapping_add(1)) as u32;
     }
 }
 
@@ -657,7 +656,7 @@ pub fn tag_field_rename(c: &mut Cpu, record: u32, len: u32, name: u32, value: u3
             c.sb(s0, 0);
         } else {
             let v1 = sx(s0.wrapping_add(delta as u32)) as u32;
-            c.sb(v1, ch as u64);
+            c.sb(v1, ch);
             // The original loops here forever: neither S0 nor V1 advances.
             (c.hooks.fatal)(c, 0x003e_ba88, "TagFieldRename shrink with non-empty tail");
             return Ok(0);
@@ -685,7 +684,7 @@ pub fn tag_field_rename(c: &mut Cpu, record: u32, len: u32, name: u32, value: u3
         }
         if a2 != s0 {
             loop {
-                let ch = c.lbu(a2) as u64;
+                let ch = c.lbu(a2);
                 let dst = a2.wrapping_add(delta as u32);
                 a2 = a2.wrapping_sub(1);
                 let more = a2 != s0;
@@ -707,8 +706,8 @@ pub fn tag_field_rename(c: &mut Cpu, record: u32, len: u32, name: u32, value: u3
         let mut ch = c.lbu(src);
         loop {
             c.sb(dstp, ch);
-            src = sx((src as u32).wrapping_add(1)) as u32;
-            dstp = sx((dstp as u32).wrapping_add(1)) as u32;
+            src = sx(src.wrapping_add(1)) as u32;
+            dstp = sx(dstp.wrapping_add(1)) as u32;
             let v0 = c.lb(src);
             let more = v0 != 0;
             ch = c.lbu(src);
@@ -757,8 +756,8 @@ fn copy_text(c: &mut Cpu, len: u32, src: u32, mut write: impl FnMut(&mut Cpu, u3
             let ch = c.lbu(s);
             write(c, d, ch);
             left = sx((left as u32).wrapping_sub(1));
-            s = sx((s as u32).wrapping_add(1)) as u32;
-            d = sx((d as u32).wrapping_add(1)) as u32;
+            s = sx(s.wrapping_add(1)) as u32;
+            d = sx(d.wrapping_add(1)) as u32;
             if (left as i64) < 2 {
                 break;
             }

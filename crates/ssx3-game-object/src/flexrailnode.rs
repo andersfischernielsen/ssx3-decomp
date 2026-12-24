@@ -417,8 +417,8 @@ pub fn spring_rail_apply_impulse(c: &mut Cpu, this: u64, node: u64, dir: u64) ->
         let d1 = rdq(c, dir_lo);
         vscale(d1, VuF32(scale.0))
     } else {
-        let d1 = rdq(c, dir_lo);
-        d1
+        
+        rdq(c, dir_lo)
     };
 
     if (c.lw(node_lo.wrapping_add(FLOAT_RAIL_IDX)) as i64) < 0 {

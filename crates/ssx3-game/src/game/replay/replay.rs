@@ -45,7 +45,7 @@ pub fn replay_highlight_slot_clear(c: &mut Cpu) {
         let flags = Addr(slot as u32).off(SLOT_FLAGS).lbu(c);
         c.g[A0][0] = flags;
         c.g[V1][0] = sx(1u32 << (index as u32 & 31));
-        c.g[V1][0] = !(0u64 | c.g[V1][0]);
+        c.g[V1][0] = !c.g[V1][0];
         c.g[A0][0] = flags & c.g[V1][0];
         Addr(slot as u32).off(SLOT_FLAGS).sb(c, c.g[A0][0]);
         replay.off(SLOT_PTR).sw(c, 0);
@@ -889,7 +889,7 @@ _ => { c.jump_out(t, 0x0026ded8, 0x0026e33c); return Ok(()); }
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        return Ok(());
+        Ok(())
     });
 }
 

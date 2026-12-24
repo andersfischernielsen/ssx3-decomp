@@ -313,10 +313,10 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
     let density_slot = gp.wrapping_add(GP_CACHE_DENSITY).wrapping_add(slot);
 
     let mut hit = false;
-    if c.lw(valid_slot) != 0 {
-        if sx(n0 as u32) == c.lw(n0_slot) {
-            if sx(n1 as u32) == c.lw(n1_slot) {
-                if col64 == c.lw(col_slot) {
+    if c.lw(valid_slot) != 0
+        && sx(n0 as u32) == c.lw(n0_slot)
+            && sx(n1 as u32) == c.lw(n1_slot)
+                && col64 == c.lw(col_slot) {
                     let mode_pre = c.lw(fog.wrapping_add(FOG_MODE));
                     if mode_pre == c.lw(mode_slot) {
                         let density_f = FpuF32(c.bus.read32(fog.wrapping_add(FOG_DENSITY)));
@@ -326,9 +326,6 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
                         }
                     }
                 }
-            }
-        }
-    }
     if hit {
         return Ok(());
     }
@@ -527,7 +524,7 @@ pub fn ps2_graphics_man_emit_depth_fog_z_copy_value(
 
     let base = cursor;
     let diff = p.wrapping_sub(base);
-    let sign = (diff >> 31) as u32;
+    let sign = diff >> 31;
     let mut q = (diff as i32) >> 3;
     q = q.wrapping_add(sign as i32);
     q >>= 1;

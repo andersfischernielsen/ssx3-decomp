@@ -54,7 +54,7 @@ pub fn script_obj_dtor(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 13;
         let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x4825_58;
+        c.g[V0][0] = 0x0048_2558;
         frame.save(c, S0, 0x20);
         frame.save(c, S1, 0x10);
         c.g[S0][0] = c.g[A0][0];
@@ -449,7 +449,7 @@ fn script_engine_kill_process_resume(c: &mut Cpu) {
                     c.g[V1][0] = c.lhu((c.g[V0][0] as u32).wrapping_add(0x4));
                     c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1));
                     c.sh((c.g[V0][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-                    c.g[V1][0] = c.g[V1][0] & 0xffff;
+                    c.g[V1][0] &= 0xffff;
                     let t = c.g[V1][0] != 0u64;
                     c.g[V0][0] = 0x7;
                     if t {

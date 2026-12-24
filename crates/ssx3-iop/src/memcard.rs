@@ -196,7 +196,7 @@ impl MemoryCard {
                 let src: Vec<u8> = (0..n).map(|i| at(3 + i)).collect();
                 out.push(0);
                 out.push(0x2B);
-                out.extend(std::iter::repeat(0).take(n));
+                out.extend(std::iter::repeat_n(0, n));
                 out.push(src.iter().fold(0, |a, b| a ^ b));
                 out.push(self.term);
                 let a = self.addr.min(CARD_BYTES);
@@ -240,7 +240,7 @@ impl MemoryCard {
                 0x01 | 0x02 | 0x04 | 0x0F | 0x11 | 0x13 => {
                     out.push(0);
                     out.push(0x2B);
-                    out.extend(std::iter::repeat(0).take(8));
+                    out.extend(std::iter::repeat_n(0, 8));
                     out.push((3..11).map(at).fold(0, |a, b| a ^ b));
                     out.push(self.term);
                 }

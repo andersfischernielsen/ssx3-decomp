@@ -493,13 +493,13 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 let velocity = rdq(c, view.wrapping_add(VIEW_VELOCITY));
                 let vy = FpuF32(velocity[1].0);
                 let vx = FpuF32(velocity[0].0);
-                let heading;
-                if !vx.eq_s(FpuF32::ZERO) {
+                
+                let heading = if !vx.eq_s(FpuF32::ZERO) {
                     let ratio = vy.div(vx);
                     c.f[12] = ratio.0;
                     gcall(c, ATANF, [])?;
                     let atan = FpuF32(c.f[0]);
-                    heading = if vx.lt(FpuF32::ZERO) {
+                    if vx.lt(FpuF32::ZERO) {
                         if FpuF32::ZERO.lt(vy) {
                             atan + pi
                         } else {
@@ -507,14 +507,14 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                         }
                     } else {
                         atan
-                    };
+                    }
                 } else if vy.eq_s(FpuF32::ZERO) {
-                    heading = vy;
+                    vy
                 } else {
                     let up = FpuF32::ZERO.le(vy);
                     let neg = gp_f(c, GP_NEG_HALF_PI);
-                    heading = if up { gp_f(c, GP_HALF_PI) } else { neg };
-                }
+                    if up { gp_f(c, GP_HALF_PI) } else { neg }
+                };
 
                 let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
                 let entry = view.wrapping_add(offset);

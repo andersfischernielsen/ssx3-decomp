@@ -139,11 +139,10 @@ pub fn vram_heap_evict_range(
                 if (shifted & 1) == 0 {
                     let owner = lw_i32(c, start_ptr.wrapping_add(LINK_OWNER));
                     let owner_full = (owner as i64) as u64;
-                    if owner_full != skip_a {
-                        if owner_full != skip_b {
+                    if owner_full != skip_a
+                        && owner_full != skip_b {
                             advance = false;
                         }
-                    }
                 }
                 if !advance {
                     break;
@@ -210,11 +209,10 @@ pub fn vram_heap_evict_range(
                                 if (shifted & 1) == 0 {
                                     let owner = lw_i32(c, start_ptr.wrapping_add(LINK_OWNER));
                                     let owner_full = (owner as i64) as u64;
-                                    if owner_full != skip_a {
-                                        if owner_full != skip_b {
+                                    if owner_full != skip_a
+                                        && owner_full != skip_b {
                                             advance = false;
                                         }
-                                    }
                                 }
                                 if !advance {
                                     break;

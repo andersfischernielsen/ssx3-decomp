@@ -321,7 +321,7 @@ pub fn decode(m: &dyn Mem, info: u32, texa: u64) -> Option<Decoded> {
             // Scratch VRAM big enough for the texture (4 MiB words max).
             let pages = ((w * h * if format == 10 { 8 } else { 4 } / 8) / 8192 + 2) as usize;
             let mut vram = vec![0u32; (pages * 2048).max(4096) * 2];
-            let wsurf = Surface::new(swizzle::PSMCT32, 0, (uw + 63) / 64);
+            let wsurf = Surface::new(swizzle::PSMCT32, 0, uw.div_ceil(64));
             for y in 0..uh {
                 for x in 0..uw {
                     let i = ((y * uw + x) * 4) as usize;

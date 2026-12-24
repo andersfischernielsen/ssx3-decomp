@@ -1064,9 +1064,9 @@ pub fn be_options_on_render(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
     call(c, BE_INTERFACE, &[game, 7])?;
-    let mode_byte;
-    if c.lw(OPTIONS_WORD) == 0 && (c.lb(OPTIONS_BYTES + OPTIONS_BYTE_LOCK) ^ 2) == 0 {
-        mode_byte = c.lb(OPTIONS_BYTES + OPTIONS_BYTE_MODE);
+    
+    let mode_byte = if c.lw(OPTIONS_WORD) == 0 && (c.lb(OPTIONS_BYTES + OPTIONS_BYTE_LOCK) ^ 2) == 0 {
+        c.lb(OPTIONS_BYTES + OPTIONS_BYTE_MODE)
     } else {
         let hash = call(c, STR_HASH, &[sx(BE_OPTIONS_NAME_A)])?;
         let screen = rd(c, this, STATE_SCREEN);
@@ -1076,8 +1076,8 @@ pub fn be_options_on_render(c: &mut Cpu, this: u64) -> R<u64> {
         }
         be_options_brighten(c, this, BE_OPTIONS_NAME_B)?;
         be_options_brighten(c, this, BE_OPTIONS_NAME_C)?;
-        mode_byte = c.lb(OPTIONS_BYTES + OPTIONS_BYTE_MODE);
-    }
+        c.lb(OPTIONS_BYTES + OPTIONS_BYTE_MODE)
+    };
     if (mode_byte ^ 4) == 0 {
         return Ok(0);
     }
@@ -3018,7 +3018,7 @@ pub fn options_sound_refresh_controls(c: &mut Cpu, this: u64) -> R<()> {
     let list = find_widget(c, this, TAG_SFX_SUB_CHANNELS)?;
     if list != 0 {
         options_sound_fill_list(c, list, &OFF_ON_TEXTS)?;
-        let flag = u64::from(c.lhu(OPTIONS_WORD_0 + 2) & 1);
+        let flag = c.lhu(OPTIONS_WORD_0 + 2) & 1;
         options_sound_select(c, list, flag);
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
         let flag = c.lh(OPTIONS_WORD_0 + 2) & 1;
@@ -3671,7 +3671,7 @@ value_adapter!(
 );
 
 /// This unit installs nothing until the orchestrator qualifies it.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0018_a258,
         options_sound_ctor_a,

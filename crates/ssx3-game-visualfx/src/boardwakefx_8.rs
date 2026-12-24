@@ -557,7 +557,7 @@ pub fn dynamic_spray_fx_update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let obj6 = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let base6c0 = obj6.wrapping_add(RIDER_VTABLE_6C0);
-        let vt = c.bus.read32(base6c0) as u32;
+        let vt = c.bus.read32(base6c0);
         let delta16 = c.lh(vt.wrapping_add(RIDER_VT_SLOT_VELOCITY));
         let func = c.bus.read32(vt.wrapping_add(RIDER_VT_SLOT_VELOCITY + 4));
         let this = sx(base6c0.wrapping_add(delta16 as u32));

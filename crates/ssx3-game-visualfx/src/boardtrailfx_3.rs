@@ -328,7 +328,7 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
     with_frame(c, 0xc0, |c, base| {
         let gp = c.g[GP][0] as u32;
         let override_on = rd32(c, gp.wrapping_add(GP_TRAIL_OVERRIDE)) != 0;
-        let rider = rd32(c, this) as u32;
+        let rider = rd32(c, this);
         let speed = if override_on {
             FpuF32::from_f32(10.0)
         } else {

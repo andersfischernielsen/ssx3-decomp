@@ -3431,7 +3431,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// The replacements of this unit: (address, adapter, name). Empty until the combined n15
 /// boundary and argument audit qualifies the candidates.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_83d8,
         text_scroll_trim_and_scroll_a,

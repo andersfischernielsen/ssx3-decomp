@@ -427,7 +427,7 @@ pub fn world_painter_query_ctor(c: &mut Cpu, self_full: u64, type_full: u64) -> 
     let shifted = sx(((type_full as u32) >> 8) << 8);
     let dist_at = gp_minus(c, GP_CTOR_DIST);
     let dist_bits = rd32(c, dist_at);
-    let flags_byte = c.lbu(self_lo.wrapping_add(QUERY_TYPE)) as u64;
+    let flags_byte = c.lbu(self_lo.wrapping_add(QUERY_TYPE));
     let combined_full = flags_byte | shifted;
     c.sw(self_lo.wrapping_add(QUERY_VTABLE), QUERY_CTOR_VTABLE as u64);
     c.sw(self_lo.wrapping_add(QUERY_Y), dist_bits as u64);

@@ -312,11 +312,11 @@ pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
     let frame_time = FpuF32::ONE.div(FpuF32::from_i32(hz));
     let desc = sx(this.wrapping_add(EMITTER_DESC));
 
-    let rate;
-    if life.lt(FpuF32::ZERO) {
+    
+    let rate = if life.lt(FpuF32::ZERO) {
         c.f[12] = frame_time.0;
         call_full(c, EMITTER_UPDATE_DESCRIPTOR, [desc, 0, 0, 0, 0, 0, 0, 0])?;
-        rate = rd_f32(c, this.wrapping_add(EMITTER_RATE));
+        rd_f32(c, this.wrapping_add(EMITTER_RATE))
     } else {
         c.f[12] = frame_time.0;
         call_full(c, EMITTER_ADVANCE_DESC_TIME, [desc, 0, 0, 0, 0, 0, 0, 0])?;
@@ -331,8 +331,8 @@ pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
         if negative {
             wr_f32(c, this.wrapping_add(EMITTER_LIFE), FpuF32::ZERO);
         }
-        rate = rd_f32(c, this.wrapping_add(EMITTER_RATE));
-    }
+        rd_f32(c, this.wrapping_add(EMITTER_RATE))
+    };
 
     let progress = rd_f32(c, this.wrapping_add(EMITTER_PROGRESS));
     let delta = rate * dt;

@@ -752,7 +752,7 @@ pub fn collide_mesh_leaf_triangles(
                 }
             }
         }
-        let boxes = (count + TRIS_PER_BOX - 1) / TRIS_PER_BOX;
+        let boxes = count.div_ceil(TRIS_PER_BOX);
         let mut b = 0u32;
         loop {
             let vtable = rd32(c, this.wrapping_add(CO_VTABLE));

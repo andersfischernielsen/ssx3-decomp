@@ -909,7 +909,7 @@ pub fn transition_in_adapter(c: &mut Cpu) {
     abi::ret(c);
 }
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0019_2d80, init_adapter, "cFEStateBraggingRights_Init"),
     (
         0x0019_41b0,

@@ -1300,7 +1300,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     ),
 ];
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0024_5c60,
         load_transition_in_a,

@@ -441,21 +441,21 @@ struct PopState {
 }
 
 fn tracked_pop_step(c: &mut Cpu, this: u32, first: bool, reload: bool, st: &mut PopState) -> i64 {
-    let idx: u32;
-    if first {
+    
+    let idx: u32 = if first {
         let read = c.lw(this.wrapping_add(RING_READ)) as i64;
         st.a0 = st.v1;
         st.a1 = read;
         if st.v1 == read {
             return -1;
         }
-        idx = rd32(c, this.wrapping_add(RING_READ));
+        rd32(c, this.wrapping_add(RING_READ))
     } else {
         if st.a0 == st.a1 {
             return -1;
         }
-        idx = rd32(c, this.wrapping_add(RING_READ));
-    }
+        rd32(c, this.wrapping_add(RING_READ))
+    };
     st.a1 = (st.a1 as u32).wrapping_add(1) as i32 as i64;
     let buf = rd32(c, this.wrapping_add(RING_BUF));
     let count = c.lw(this.wrapping_add(RING_COUNT)) as i64;

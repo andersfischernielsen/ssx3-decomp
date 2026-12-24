@@ -117,7 +117,7 @@ impl Pack {
             Ok((w, h, rgba)) => {
                 let px: Vec<u32> = rgba
                     .chunks(4)
-                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], ((c[3] as u32 + 1) / 2) as u8]))
+                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], (c[3] as u32).div_ceil(2) as u8]))
                     .collect();
                 Some(mips(Decoded {
                     width: w,

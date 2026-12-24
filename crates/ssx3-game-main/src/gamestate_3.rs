@@ -42,7 +42,7 @@ const GAMEMODULE_RESET_SCRIPTS_AND_WORLD: u32 = 0x0023_00f0;
 const GAMESTATE_GOTO_NEXT: u32 = 0x0023_3aa0;
 const GAMESTATE_PLAY_SCRIPT_EVENT: u32 = 0x0023_4be8;
 const GAMESTATE_LOAD_STATE: u32 = 0x0023_3b28;
-const GAMECOMM_START: u32 = 0x0027_aa_f8;
+const GAMECOMM_START: u32 = 0x0027_aaf8;
 const GAMEMODEMAN_HANDLER_V06: u32 = 0x0023_8510;
 const REPLAY_F228: u32 = 0x0026_f228;
 const REPLAY_F7B8: u32 = 0x0026_f7b8;
@@ -1022,7 +1022,7 @@ mod tests {
         fake_gamecomm_start s07 OVERRIDE_0027AAF8 f_0027aaf8__generated |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
-            if !fake_enter(c, 0x0027_aa_f8, &[a0, a1]) { return; }
+            if !fake_enter(c, 0x0027_aaf8, &[a0, a1]) { return; }
             ret_cfg(c, CFG_RET_27AAF8);
         };
         fake_char_profile_flag_clear s01 OVERRIDE_00145D38 f_00145d38__generated |c| {

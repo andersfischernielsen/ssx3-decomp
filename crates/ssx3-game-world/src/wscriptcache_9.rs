@@ -672,10 +672,10 @@ pub(crate) fn av_player_start_with(
     wr32(c, me.wrapping_add(AV_PLAYER_BASE), a2_full as u32);
     v = v.wrapping_sub(accum);
     wr32(c, me.wrapping_add(AV_PLAYER_LAST), 0);
-    v = v << 2;
+    v <<= 2;
     wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), 0);
     v = v.wrapping_add(accum);
-    v = v << 35;
+    v <<= 35;
     v = ((v as i64) >> 32) as u64;
     let (quot, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
     wr32(c, me.wrapping_add(AV_PLAYER_OFFSET), quot);
@@ -737,9 +737,9 @@ pub(crate) fn av_player_get_time_ms_with(
     let accum = c.ld((timer as u32).wrapping_add(TIMER_ACCUM));
     let mut v = accum << 5;
     v = v.wrapping_sub(accum);
-    v = v << 2;
+    v <<= 2;
     v = v.wrapping_add(accum);
-    v = v << 35;
+    v <<= 35;
     v = ((v as i64) >> 32) as u64;
     let (quot, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
     let s2 = sx(quot);

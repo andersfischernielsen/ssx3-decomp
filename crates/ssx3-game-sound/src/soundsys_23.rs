@@ -404,7 +404,7 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
     if status == 1 {
         return Ok(1);
     }
-    if status >= 2 || status < 0 {
+    if !(0..2).contains(&status) {
         return Ok(0xffff_ffff);
     }
 
@@ -449,6 +449,7 @@ pub fn ssx_audio_system_empty_trigger_update() {}
 /// - `mode == 1`: when no song is active (`self+0x530 == 0`) or the tag is one of those four, and
 ///   `self+0x627c` is set, selects a random song, starts the music (`PlayMusic(self, 0, 0, -1, 0)`)
 ///   and pauses it (`MusicPlayer_Pause(&self->music)`).
+///
 /// The compares of `mode` and the song tag keep the whole 64-bit register value.
 pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
     let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;

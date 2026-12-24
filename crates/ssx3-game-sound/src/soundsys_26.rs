@@ -216,9 +216,9 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
             0,
         ],
     )?;
-    let final_v0;
-    if (handle as i64) < 0 {
-        final_v0 = handle;
+    
+    let final_v0 = if (handle as i64) < 0 {
+        handle
     } else {
         let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
         let monitor = owner.wrapping_add(CROWD_OWNER_MONITOR);
@@ -226,8 +226,8 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
         let table = rd32(c, monitor.wrapping_add(MONITOR_TABLE_64));
         let word = c.lw(table.wrapping_add(kind.wrapping_shl(2)));
         let shifted = sx((handle as u32).wrapping_shl(8));
-        final_v0 = shifted | word;
-    }
+        shifted | word
+    };
     let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
     let count = rd32(c, owner.wrapping_add(CROWD_PUSH_COUNT)).wrapping_sub(1);
     wr32(c, owner.wrapping_add(CROWD_PUSH_COUNT), count);
@@ -308,8 +308,8 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
         let owner = rd32(c, this);
         wr32(c, owner.wrapping_add(0x1d4), VT_MIDI_BANKMANAGER);
 
-        let sndmidi_args;
-        if s3 == 0 {
+        
+        let sndmidi_args = if s3 == 0 {
             let v1 = c.ld(VT_MIDI_SOUNDREF.wrapping_add(0x10));
             let t4 = frame.wrapping_add(0x20);
             let a0 = c.ld(VT_MIDI_SOUNDREF.wrapping_add(0x18));
@@ -349,9 +349,9 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
             let delta2 = this.wrapping_sub(owner3.wrapping_sub(0x1c));
             let v1 = sx(lhu_b.wrapping_add(delta2));
             c.sh(frame.wrapping_add(0x28), v1 as u64);
-            sndmidi_args = [a0_reg, a1, a2, a3, 0, 0, 0, 0];
+            [a0_reg, a1, a2, a3, 0, 0, 0, 0]
         } else {
-            sndmidi_args = [
+            [
                 VT_BANK_MONITOR as u64,
                 0x0048_0000,
                 VT_MIDI_SOUNDREF as u64,
@@ -360,8 +360,8 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
                 0,
                 0,
                 0,
-            ];
-        }
+            ]
+        };
         wr32(c, this.wrapping_add(0x0c), VT_BANKSYS);
         call_full(c, SNDMIDI_INIT, sndmidi_args)?;
         let alloc = call_full(

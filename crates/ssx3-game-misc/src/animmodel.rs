@@ -487,9 +487,10 @@ fn blend_body(
     let mut pri = rd_i32(c, layers.wrapping_add(L_PRIORITY));
 
     let mut groups: Vec<Group> = Vec::with_capacity(MAX_GROUPS);
-    let mut first = Group::default();
-    first.mask = u64::MAX;
-    groups.push(first);
+    groups.push(Group {
+        mask: u64::MAX,
+        ..Default::default()
+    });
     let mut bci_cache: Option<(u32, BoneChannelIndex)> = None;
     let mut rot_done = [false; MAX_BONES];
     let mut pos_done = [false; MAX_BONES];
@@ -583,10 +584,12 @@ fn blend_body(
                                 );
                                 return Ok(());
                             }
-                            let mut newg = Group::default();
-                            newg.mask = out_mask;
-                            newg.acc = groups[g_idx].acc;
-                            newg.sum = groups[g_idx].sum;
+                            let mut newg = Group {
+                                mask: out_mask,
+                                acc: groups[g_idx].acc,
+                                sum: groups[g_idx].sum,
+                                ..Default::default()
+                            };
                             if i != 0 {
                                 let n = i as usize;
                                 newg.w[..n].copy_from_slice(&groups[g_idx].w[..n]);
@@ -806,7 +809,7 @@ fn blend_body(
                                                 );
                                                 return Ok(());
                                             };
-                                            let mut chan = (raw as u32).wrapping_sub(base_c as u32);
+                                            let mut chan = raw.wrapping_sub(base_c);
                                             let flags =
                                                 c.lhu(info_ptr.wrapping_add(BI_FLAGS)) as u32;
 

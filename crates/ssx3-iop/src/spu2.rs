@@ -307,14 +307,14 @@ impl Spu2 {
             }
             let voice = &mut self.cores[c].voices[v];
             update_envelope(voice);
-            let out = sample * voice.env.level >> 15;
+            let out = (sample * voice.env.level) >> 15;
             if let Some(r) = raw.as_deref_mut() {
                 r[n] = clamp16(out);
             }
             let l = volume(voice.voll, &mut voice.vol[0]);
             let r = volume(voice.volr, &mut voice.vol[1]);
-            sum[n][0] += out * l >> 15;
-            sum[n][1] += out * r >> 15;
+            sum[n][0] += (out * l) >> 15;
+            sum[n][1] += (out * r) >> 15;
         }
     }
 
@@ -364,8 +364,8 @@ impl Spu2 {
         }
         let slot = k.input_read;
         let [l, r] = k.input[slot];
-        *left += l as i32 * (k.bvol[0] as i16 as i32) >> 15;
-        *right += r as i32 * (k.bvol[1] as i16 as i32) >> 15;
+        *left += (l as i32 * (k.bvol[0] as i16 as i32)) >> 15;
+        *right += (r as i32 * (k.bvol[1] as i16 as i32)) >> 15;
         k.input_read = (k.input_read + 1) % INPUT_FRAMES;
         k.input_count -= 1;
         self.check_irq(INPUT_BASE[core] + slot as u32, 1);
@@ -797,12 +797,12 @@ impl Spu2 {
         for n in 0..BATCH {
             // Core 0's output (after its MVOL) is core 1's external input; core
             // 1's output (after its MVOL) is the DAC.
-            let l0 = clamp16(sum[0][n][0] * master(s.cores[0].mvol[0]) >> 15) as i32;
-            let r0 = clamp16(sum[0][n][1] * master(s.cores[0].mvol[1]) >> 15) as i32;
+            let l0 = clamp16((sum[0][n][0] * master(s.cores[0].mvol[0])) >> 15) as i32;
+            let r0 = clamp16((sum[0][n][1] * master(s.cores[0].mvol[1])) >> 15) as i32;
             rings[1][0][n] = l0 as i16;
             rings[1][1][n] = r0 as i16;
-            let l = (sum[1][n][0] + l0) * master(s.cores[1].mvol[0]) >> 15;
-            let r = (sum[1][n][1] + r0) * master(s.cores[1].mvol[1]) >> 15;
+            let l = ((sum[1][n][0] + l0) * master(s.cores[1].mvol[0])) >> 15;
+            let r = ((sum[1][n][1] + r0) * master(s.cores[1].mvol[1])) >> 15;
             out[n * 2] = clamp16(l);
             out[n * 2 + 1] = clamp16(r);
         }

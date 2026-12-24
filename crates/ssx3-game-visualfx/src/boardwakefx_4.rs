@@ -710,8 +710,8 @@ pub fn c_transition_man_script_activate(c: &mut Cpu, this: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let global = lw_ext(c, gp_at(gp, GP_TRANSITION_CONTEXT));
 
-    let last;
-    if !captured {
+    
+    let last = if !captured {
         let arg2 = lw_ext(c, this_lo.wrapping_add(TM_START_ARG2));
         let r1 = call_full(
             c,
@@ -733,7 +733,7 @@ pub fn c_transition_man_script_activate(c: &mut Cpu, this: u64) -> R<u64> {
         c.f[12] = f12.0;
         c.f[13] = f13.0;
         c.f[14] = f14.0;
-        last = call_full(c, TRANSITION_MAN_START, [this, 2, r1, r2, 0, 0, 0, 0])?;
+        call_full(c, TRANSITION_MAN_START, [this, 2, r1, r2, 0, 0, 0, 0])?
     } else {
         let arg2 = lw_ext(c, this_lo.wrapping_add(TM_START_ARG2));
         let r = call_full(
@@ -743,12 +743,12 @@ pub fn c_transition_man_script_activate(c: &mut Cpu, this: u64) -> R<u64> {
         )?;
         let f12 = rd_fpu(c, this_lo.wrapping_add(TM_START_F12));
         c.f[12] = f12.0;
-        last = call_full(
+        call_full(
             c,
             TRANSITION_MAN_START_CAPTURED,
             [this, 2, r, 0, 0, 0, 0, 0],
-        )?;
-    }
+        )?
+    };
 
     let level = c.bus.read32(this_lo.wrapping_add(TM_START_LEVEL));
     c.f[0] = level;

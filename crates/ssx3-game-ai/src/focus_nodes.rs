@@ -455,7 +455,7 @@ impl Scan<'_> {
                 walk_nodes(c, script_man, &mut Out::Guest(list), node, recurse)
             }
             Scan::Native { out, .. } => {
-                walk_nodes(c, script_man, &mut Out::Native(&mut **out), node, recurse)
+                walk_nodes(c, script_man, &mut Out::Native(out), node, recurse)
             }
         }
     }

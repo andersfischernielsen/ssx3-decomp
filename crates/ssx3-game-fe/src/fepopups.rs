@@ -3396,7 +3396,7 @@ const DESC_TO_STRING: u32 = 0x001c_80e8;
 /// The replacements of this unit. The size, measuring and wrapping results are owned values
 /// (`*_value` cores); the only buffers lent to a callee are the vec3/colour of one call and the
 /// 0x10-byte record behind the widgets' virtual size slot `0xa0` (a real boundary).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001c_58e8,
         popup_confirm_base_ctor_a,

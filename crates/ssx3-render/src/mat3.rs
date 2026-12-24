@@ -1687,7 +1687,7 @@ pub fn plan_strip_cmd(
         let mut outs = Vec::new();
         for (r, &top) in crate::direct::strip_batches(verts.len()).zip(tops) {
             let k = r.len() as u128;
-            let mut m = Mem(&mut **mem);
+            let mut m = Mem(mem);
             for (i, &q) in header.iter().enumerate() {
                 m.st(i as u16, q4(q));
             }
@@ -1708,7 +1708,7 @@ pub fn plan_strip_cmd(
                 Some(c) => outs.push(Out::Gpu(c)),
                 None => {
                     let mut gif = Vec::new();
-                    if float_strip(&mut Mem(&mut **mem), t, &mut |p| gif.extend_from_slice(p)) {
+                    if float_strip(&mut Mem(mem), t, &mut |p| gif.extend_from_slice(p)) {
                         outs.push(Out::Gif(gif));
                     }
                 }
@@ -1740,7 +1740,7 @@ pub fn plan_ribbon_cmd(
     SCRATCH.with_borrow_mut(|mem| {
         let mut outs = Vec::new();
         for (writes, &top) in calls.iter().zip(tops) {
-            let mut m = Mem(&mut **mem);
+            let mut m = Mem(mem);
             for (i, &q) in header.iter().enumerate() {
                 m.st(i as u16, q4(q));
             }
@@ -1754,7 +1754,7 @@ pub fn plan_ribbon_cmd(
                 Some(c) => outs.push(Out::Gpu(c)),
                 None => {
                     let mut gif = Vec::new();
-                    if ribbon(&mut Mem(&mut **mem), t, &mut |p| gif.extend_from_slice(p)) {
+                    if ribbon(&mut Mem(mem), t, &mut |p| gif.extend_from_slice(p)) {
                         outs.push(Out::Gif(gif));
                     }
                 }

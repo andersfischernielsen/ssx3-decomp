@@ -244,14 +244,13 @@ pub fn libmpeg_decode_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHe
     };
 
     let mut dct_val = 0u64;
-    if picture_structure == 3 {
-        if c.lw(dec.wrapping_add(DEC_FRAME_PRED_FRAME_DCT)) == 0 {
+    if picture_structure == 3
+        && c.lw(dec.wrapping_add(DEC_FRAME_PRED_FRAME_DCT)) == 0 {
             let m = io.mb_type & 3;
             if m != 0 {
                 dct_val = call_full(c, LIBMPEG_GET_BITS, [dec_full, 1, 0, 0, 0, 0, 0, 0])?;
             }
         }
-    }
     io.dct_type = dct_val as u32;
 
     if (io.mb_type & 0x10) != 0 {
@@ -350,8 +349,8 @@ pub fn libmpeg_decode_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHe
         call_full(c, LIBMPEG_FLUSH_BITS, [dec_full, 1, 0, 0, 0, 0, 0, 0])?;
     }
 
-    let v0_err;
-    if (io.mb_type & 3) != 0 {
+    
+    let v0_err = if (io.mb_type & 3) != 0 {
         let idx_word = c.lw(dec.wrapping_add(DEC_SLOT_INDEX));
         let prod = (idx_word as u32 as i32).wrapping_mul(0x140) as u32;
         let base = prod.wrapping_add(dec);
@@ -370,14 +369,14 @@ pub fn libmpeg_decode_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHe
             | 0x2000_0000u64
             | sx(io.dct_type << 25);
         call_full(c, LIBMPEG_IPU_COMMAND, [dec_full, a1, 0, 0, 0, 0, 0, 0])?;
-        v0_err = c.lw(dec.wrapping_add(DEC_FAULT));
+        c.lw(dec.wrapping_add(DEC_FAULT))
     } else {
         let idx_word = c.lw(dec.wrapping_add(DEC_SLOT_INDEX));
         let prod = (idx_word as u32 as i32).wrapping_mul(0x140) as u32;
         let base = prod.wrapping_add(dec);
         c.sw(base.wrapping_add(DEC_SKIP_OFFSET), 1);
-        v0_err = c.lw(dec.wrapping_add(DEC_FAULT));
-    }
+        c.lw(dec.wrapping_add(DEC_FAULT))
+    };
     c.sw(dec.wrapping_add(DEC_DCT_FIELD), 0);
     if v0_err != 0 {
         return Ok(0);

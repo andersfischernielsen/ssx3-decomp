@@ -98,7 +98,7 @@ const GS_EVENT_SWITCH_LOAD_VTABLE: u32 = 0x0047_d2c8;
 /// The world/game links (`world + 0x84` is the `GameModule`).
 const WORLD_GAME: u32 = 0x84;
 
-/// `D_004A2C68` (state manager): `+0x0c` is the AI manager, `+0x48` the UI manager.
+// `D_004A2C68` (state manager): `+0x0c` is the AI manager, `+0x48` the UI manager.
 
 /// AI manager fields and its vtable slot 5 (`AI_Restart`).
 const AI_VTABLE_CC: u32 = 0xcc;

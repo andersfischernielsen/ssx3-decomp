@@ -477,24 +477,24 @@ pub fn rider_ground_state_compute_friction_accel(
     let m4 = rdf(c, gs + GS_FRICTION_A);
     let m8 = rdf(c, gs + GS_FRICTION_B);
     let mut slip_a = a;
-    let r;
-    if zero.lt(a) {
+    
+    let r = if zero.lt(a) {
         // Sliding at constant speed: `p0 * (a * slope)`, less the second coefficient's drag.
         let slope = lit(c, LIT_FRICTION_SLOPE);
         let p0 = rdf(c, p + P_COEFF_A);
         let product = p0 * (a * slope);
-        r = if zero.lt(b) {
+        if zero.lt(b) {
             let p7 = rdf(c, p + P_COEFF_B);
             product - p7 * b
         } else {
             product
-        };
+        }
     } else if (-m4).lt(a) {
         // `-m4 < a <= 0`: `-p0 * a / m4`.
         let p0 = rdf(c, p + P_COEFF_A);
         let p7 = rdf(c, p + P_COEFF_B);
         let quotient = ((-p0) * a).div(m4);
-        r = quotient - p7 * b;
+        quotient - p7 * b
     } else {
         // The deep-slip curve from m4 to m8.
         let p7 = rdf(c, p + P_COEFF_B);
@@ -505,8 +505,8 @@ pub fn rider_ground_state_compute_friction_accel(
         let doubled = sum + sum;
         let ratio = doubled.div(m8 - m4);
         let remaining = FpuF32::ONE - ratio;
-        r = p0 * remaining - p7 * b;
-    }
+        p0 * remaining - p7 * b
+    };
     let rider = rd32(c, gs + GS_RIDER);
     let slip = (-slip_a).div(m8).max(zero);
     wrf(c, rider + R_SLIP, slip);

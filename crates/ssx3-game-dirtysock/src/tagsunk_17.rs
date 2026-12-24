@@ -77,9 +77,9 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
     let msg_lo = msg as u32;
     c.sw(this_lo.wrapping_add(L_STATE), 1);
     let status = rd32(c, msg_lo.wrapping_add(8));
-    let head;
-    let list_node;
-    if status == 0 {
+    
+    
+    let (head, list_node) = if status == 0 {
         let api = rd32(c, this_lo.wrapping_add(L_LOBBY_API));
         gcall(
             c,
@@ -95,8 +95,7 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
         if probe != 0 {
             wr32(c, probe, event);
         }
-        head = h;
-        list_node = node;
+        (h, node)
     } else {
         let event = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
         let status2 = rd32(c, msg_lo.wrapping_add(8));
@@ -109,9 +108,8 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
         if probe != 0 {
             wr32(c, probe, event);
         }
-        head = h;
-        list_node = node;
-    }
+        (h, node)
+    };
     let h = head;
     wr32(c, list_node, h);
     let next = rd32(c, h.wrapping_add(4));
@@ -137,9 +135,9 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
     let msg_lo = msg as u32;
     c.sw(this_lo.wrapping_add(L_STATE), 1);
     let status = rd32(c, msg_lo.wrapping_add(8));
-    let head;
-    let list_node;
-    if status == 0 {
+    
+    
+    let (head, list_node) = if status == 0 {
         let node = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, node, 0xcb);
@@ -149,8 +147,7 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
         if probe != 0 {
             wr32(c, probe, node);
         }
-        head = h;
-        list_node = list;
+        (h, list)
     } else if status == STATUS_TOOY {
         let field_ptr = rd32(c, msg_lo.wrapping_add(0xc));
         let field = gcall(c, TAG_FIELD_FIND, [field_ptr, KEY_AGE])?;
@@ -166,8 +163,7 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
         if probe != 0 {
             wr32(c, probe, node);
         }
-        head = h;
-        list_node = list;
+        (h, list)
     } else {
         if status == STATUS_DUPL {
             call_full(
@@ -187,9 +183,8 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
         if probe != 0 {
             wr32(c, probe, node);
         }
-        head = h;
-        list_node = list;
-    }
+        (h, list)
+    };
     let h = head;
     wr32(c, list_node, h);
     let next = rd32(c, h.wrapping_add(4));

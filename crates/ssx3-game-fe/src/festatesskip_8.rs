@@ -1405,7 +1405,7 @@ pub fn hud1p_update_a(c: &mut Cpu) {
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[];
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &'static str)] =
+pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x001e_a930, hud1p_update_a, "cOVStateHUD1P_Update")];
 
 /// Boundary test of `cOVStateHUD1P_Update` (its own fixture range, gate word and magic).

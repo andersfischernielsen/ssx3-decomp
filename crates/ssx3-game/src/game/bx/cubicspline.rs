@@ -118,7 +118,7 @@ pub fn mem_validate_block(c: &mut Cpu) {
                     } else {
                         c.cycles += 4;
                         c.g[V0][0] = c.lhu((c.g[S0][0] as u32).wrapping_add(MEM_BLK_FLAGS));
-                        c.g[V0][0] = c.g[V0][0] & 0x8000;
+                        c.g[V0][0] &= 0x8000;
                         if c.g[V0][0] != 0 {
                             // Allocated small block: valid.
                             c.g[T0][0] = 1;
@@ -135,7 +135,7 @@ pub fn mem_validate_block(c: &mut Cpu) {
                     if !t {
                         c.cycles += 4;
                         c.g[V0][0] = c.lhu((c.g[S0][0] as u32).wrapping_add(MEM_BLK_FLAGS));
-                        c.g[V0][0] = c.g[V0][0] & 0x4000;
+                        c.g[V0][0] &= 0x4000;
                         if c.g[V0][0] == 0 {
                             // Plain block, never on the free list.
                             frame.restore(c, S0, 0x10);
@@ -164,7 +164,7 @@ pub fn mem_validate_block(c: &mut Cpu) {
                     }
                     c.cycles += 4;
                     c.g[V0][0] = c.lhu((c.g[S0][0] as u32).wrapping_add(MEM_BLK_FLAGS));
-                    c.g[V0][0] = c.g[V0][0] & 0x2000;
+                    c.g[V0][0] &= 0x2000;
                     let t = c.g[V0][0] == 0;
                     c.g[A2][0] = 0x4245_0000;
                     if !t {
@@ -172,7 +172,7 @@ pub fn mem_validate_block(c: &mut Cpu) {
                         // word at `blk + size + 0x10`.
                         c.cycles += 16;
                         c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(MEM_BLK_SIZE));
-                        c.g[A2][0] = c.g[A2][0] | 0x4e44;
+                        c.g[A2][0] |= 0x4e44;
                         c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[S0][0] as u32));
                         c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x10));
                         c.g[V0][0] = c.lbu(c.g[V1][0] as u32);
@@ -181,10 +181,10 @@ pub fn mem_validate_block(c: &mut Cpu) {
                         c.g[V0][0] = sx((c.g[V0][0] as u32) << 24);
                         c.g[A0][0] = sx((c.g[A0][0] as u32) << 16);
                         c.g[A3][0] = c.lbu((c.g[V1][0] as u32).wrapping_add(0x3));
-                        c.g[V0][0] = c.g[V0][0] | c.g[A0][0];
+                        c.g[V0][0] |= c.g[A0][0];
                         c.g[A1][0] = sx((c.g[A1][0] as u32) << 8);
-                        c.g[V0][0] = c.g[V0][0] | c.g[A1][0];
-                        c.g[V0][0] = c.g[V0][0] | c.g[A3][0];
+                        c.g[V0][0] |= c.g[A1][0];
+                        c.g[V0][0] |= c.g[A3][0];
                         let t = c.g[V0][0] != c.g[A2][0];
                         c.g[V0][0] = 0x3;
                         if t {

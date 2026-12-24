@@ -547,7 +547,7 @@ fn pause_player_obj(c: &mut Cpu, p: u32) -> u64 {
     let app = c.lw(gp_minus(c, GP_APP));
     let slot = (app as u32)
         .wrapping_add(APP_PLAYER_OBJECTS)
-        .wrapping_add((p & 0xffff_ffff) << 2);
+        .wrapping_add(p << 2);
     c.lw(slot)
 }
 

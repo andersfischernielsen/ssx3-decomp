@@ -368,9 +368,9 @@ pub fn avalanche_apply_history_data(c: &mut Cpu) -> R<()> {
         if indices != 0 {
             let mut src = cursor;
             for i in 0..indices {
-                let first = c.bus.read16(src) as u16;
+                let first = c.bus.read16(src);
                 src = src.wrapping_add(2);
-                let second = c.bus.read16(src) as u16;
+                let second = c.bus.read16(src);
                 src = src.wrapping_add(2);
                 let at = group
                     .wrapping_add(GROUP_INDEX_ARRAY)

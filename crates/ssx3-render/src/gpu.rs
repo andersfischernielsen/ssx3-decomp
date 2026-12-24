@@ -174,7 +174,7 @@ impl Link {
 /// Whether calls go to the GPU (`SSX3_GPU_VU=0`: the CPU programs).
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| ssx3_core::config::var("SSX3_GPU_VU").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| ssx3_core::config::var("SSX3_GPU_VU").is_none_or(|v| v != "0"))
 }
 
 /// `SSX3_GPU_VU_SKIP` key of the type 3 strips (entries 0x12b8 / 0x3a08).
@@ -314,7 +314,7 @@ pub fn encode(c: &GpuCall, w: &mut Vec<u8>) {
     let (t, k) = c.link.code();
     w.extend_from_slice(&t.to_le_bytes());
     w.extend_from_slice(&k.to_le_bytes());
-    w.extend_from_slice(&c.mesh_key.map_or(u64::MAX, |k| k).to_le_bytes());
+    w.extend_from_slice(&c.mesh_key.unwrap_or(u64::MAX).to_le_bytes());
 }
 
 /// Decode what [`encode`] wrote; returns the call and the bytes used.

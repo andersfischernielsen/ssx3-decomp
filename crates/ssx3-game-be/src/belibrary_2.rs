@@ -290,11 +290,10 @@ pub fn beb_bolt_int_get_bolt_texture_name(
                     let s_at = name_low.wrapping_add(offset);
                     let s_ch = c.lb(s_at) as u32;
                     let s_byte = c.lbu(s_at);
-                    if s_ch != b'$' as u32 {
-                        if c.lb(p) as u32 == b'$' as u32 {
+                    if s_ch != b'$' as u32
+                        && c.lb(p) as u32 == b'$' as u32 {
                             c.sb(p, s_byte);
                         }
-                    }
                     p = p.wrapping_add(1);
                     offset = offset.wrapping_add(1);
                     let next = c.lb(p) as u32;
@@ -323,11 +322,10 @@ pub fn beb_bolt_int_get_bolt_texture_name(
         }
         i = i.wrapping_add(1);
         entry = entry.wrapping_add(ENTRY_STRIDE);
-        if (i as i64) < count {
-            if event_due(c) {
+        if (i as i64) < count
+            && event_due(c) {
                 deliver_event_here(c, 0x0014_ba60);
             }
-        }
     }
     Ok(1)
 }

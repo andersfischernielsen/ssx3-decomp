@@ -295,7 +295,7 @@ pub fn new_race_get_interface_adapter(c: &mut Cpu) {
 }
 
 // Qualification and installation belong to the orchestrator.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0015_6338,
         post_race_get_state_adapter,

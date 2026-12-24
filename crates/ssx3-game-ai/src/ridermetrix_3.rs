@@ -678,11 +678,10 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         *slot = ((p0 + p1) + p2) + p3;
     }
 
-    let result;
-    let count;
-    if main == 1 {
-        result = lit(c, LIT_TARGET_MAIN_1);
-        count = rd32(c, rider + R_COUNT_2F4);
+    
+    
+    let (result, count) = if main == 1 {
+        (lit(c, LIT_TARGET_MAIN_1), rd32(c, rider + R_COUNT_2F4))
     } else {
         let inv_t = one - t;
         let upper_part = t * out[1];
@@ -706,9 +705,8 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         };
         let keep = a * cur;
         let rest = (one - a) * target;
-        result = rest + keep;
-        count = rd32(c, rider + R_COUNT_2F4);
-    }
+        (rest + keep, rd32(c, rider + R_COUNT_2F4))
+    };
     wrf(c, rider + R_TARGET_SPEED, result);
     if (count as i32) >= 11 && zero.lt(rdf(c, rider + R_SPEED)) {
         let limit = rdf(c, rider + R_SPEED_LIMIT);

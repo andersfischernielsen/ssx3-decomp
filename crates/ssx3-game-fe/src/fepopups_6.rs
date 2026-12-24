@@ -1980,9 +1980,9 @@ fn fs_with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R
 
 /// `UStr_SprintfAsciiFmt` over an owned format: an old-code fault halts.
 fn fs_format_ascii(c: &mut Cpu, format: &[u8], args: &[WArg]) -> R<Vec<u16>> {
-    ustr_sprintf_ascii_checked(format, args).or_else(|fault| {
+    ustr_sprintf_ascii_checked(format, args).map_err(|fault| {
         c.fatal(0x001e_6718, &format!("UStr_SprintfAsciiFmt: {fault:?}"));
-        Err(Unwound)
+        Unwound
     })
 }
 
@@ -2461,7 +2461,7 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_0508, keyboard_screen_ctor_a, "KeyboardScreen_ctor"),
     (
         0x0018_0678,

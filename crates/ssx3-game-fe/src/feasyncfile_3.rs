@@ -2699,8 +2699,8 @@ pub fn dup_on_created_popup_event(
             }
             7 => {
                 call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
-                let last;
-                if rd(c, this, dup::F6D4) != 0 {
+                
+                let last = if rd(c, this, dup::F6D4) != 0 {
                     let built = call(c, POPUP_BUILD, &[this])?;
                     wr(c, built, 0xbc, 2);
                     let list = sx(at(built, 0xbc));
@@ -2714,10 +2714,10 @@ pub fn dup_on_created_popup_event(
                     wr(c, built, 0x168, 0);
                     wr(c, built, 0x164, 0);
                     wr(c, built, 0x150, 0x81f);
-                    last = call(c, POPUP_SHOW, &[this, built])?;
+                    call(c, POPUP_SHOW, &[this, built])?
                 } else {
-                    last = show_saved_names(c, this)?;
-                }
+                    show_saved_names(c, this)?
+                };
                 wr(c, this, dup::F6D4, 0);
                 return Ok(last);
             }
@@ -3358,7 +3358,7 @@ flow_adapter!(async_file_shutdown_a, async_file_shutdown);
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_36e8,
         fe_async_manager_request_texture_a,

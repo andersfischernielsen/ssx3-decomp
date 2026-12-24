@@ -95,7 +95,7 @@ fn entry(c: &mut Cpu) {
         let e = t.get_mut(&addr).expect("shadowed function");
         e.calls += 1;
         let check =
-            !INSIDE.load(Ordering::Relaxed) && (e.calls <= first() || e.calls % every() == 0);
+            !INSIDE.load(Ordering::Relaxed) && (e.calls <= first() || e.calls.is_multiple_of(every()));
         (e.native, e.generated, e.name, check)
     };
     if !check {
@@ -386,6 +386,6 @@ pub fn report() -> Vec<String> {
             )
         })
         .collect();
-    v.sort_by(|x, y| y.0.cmp(&x.0));
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
     v.into_iter().map(|x| x.1).collect()
 }

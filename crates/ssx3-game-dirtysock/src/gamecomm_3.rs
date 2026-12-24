@@ -695,7 +695,7 @@ pub fn c_game_comm_ping_server(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<()
         let product = crate::abi::mult(c, a2 as u32, 0x3c);
         let timer = sx(product);
         let slot_off = sx((count as u32) << 2);
-        let slot = (lo as u32).wrapping_add(slot_off as u32);
+        let slot = lo.wrapping_add(slot_off as u32);
         let next_count = sx((count as u32).wrapping_add(1));
         c.sw(slot.wrapping_add(C_PING_ID), v0);
         c.sw(lo.wrapping_add(C_PING_COUNT), next_count);
@@ -1009,14 +1009,14 @@ fn send_pause_state_body(c: &mut Cpu, self_whole: u64, pausing: u64) -> R<()> {
         } else {
             let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
             let was_started = started != 0;
-            let pause_count;
-            if was_started {
+            
+            let pause_count = if was_started {
                 c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 1);
-                pause_count = c.lw(lo.wrapping_add(C_PAUSE_COUNT));
+                c.lw(lo.wrapping_add(C_PAUSE_COUNT))
             } else {
                 let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0xe4c, 1, 0])?;
-                pause_count = c.lw(lo.wrapping_add(C_PAUSE_COUNT));
-            }
+                c.lw(lo.wrapping_add(C_PAUSE_COUNT))
+            };
             c.sw(lo.wrapping_add(C_PAUSE_MENU), 1);
             cmd_record(c, frame, 0);
             let next_count = sx((pause_count as u32).wrapping_add(1));
@@ -1069,16 +1069,16 @@ pub fn c_game_comm_update_idle_kick_timer(c: &mut Cpu, this: u32) {
     }
     let race_manager = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
     let race_state = c.read_object::<Ai, _>(race_manager, |a| a.state);
-    let idle;
-    if race_state != 4 {
-        idle = c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer);
+    
+    let idle = if race_state != 4 {
+        c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer)
     } else {
         let cool = c.read_object::<Ai, _>(race_manager, |a| a.countdown_ticks_left);
         if cool >= 151 {
             return;
         }
-        idle = c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer);
-    }
+        c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer)
+    };
     if idle > 0 {
         return;
     }

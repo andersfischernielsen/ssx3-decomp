@@ -287,7 +287,7 @@ fn rewards_fixup_table(
         let count = c.lw(self_low.wrapping_add(cnt_off)) as i64;
         index = sx((index as u32).wrapping_add(1));
         let more = (index as i64) < count;
-        offset = sx((offset as u32).wrapping_add(stride)) as u32;
+        offset = sx(offset.wrapping_add(stride)) as u32;
         if !more {
             return 0;
         }

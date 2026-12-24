@@ -89,17 +89,17 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 #[inline]
 fn is_ascii_upper(b: u8) -> bool {
-    (b'A'..=b'Z').contains(&b)
+    b.is_ascii_uppercase()
 }
 
 #[inline]
 fn is_ascii_lower(b: u8) -> bool {
-    (b'a'..=b'z').contains(&b)
+    b.is_ascii_lowercase()
 }
 
 #[inline]
 fn is_ascii_digit(b: u8) -> bool {
-    (b'0'..=b'9').contains(&b)
+    b.is_ascii_digit()
 }
 
 // --- BigFile_ctor (0x316898). ------------------------------------------------------------------
@@ -434,14 +434,14 @@ pub fn big_file_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// 64-bit result is nonzero; otherwise report 1. Always clears the mounted word.
 pub fn big_file_unmount(c: &mut Cpu, this: u32) -> R<u64> {
     let mounted = c.lw(this.wrapping_add(BIGFILE_MOUNTED));
-    let result;
-    if mounted != 0 {
+    
+    let result = if mounted != 0 {
         let handle = c.lw(this.wrapping_add(BIGFILE_HANDLE));
         let v0 = call_full(c, EA_FILE_UNMOUNT_BIG, [handle, 0x64, 0, 0, 0, 0, 0, 0])?;
-        result = (v0 != 0) as u64;
+        (v0 != 0) as u64
     } else {
-        result = 1;
-    }
+        1
+    };
     c.sw(this.wrapping_add(BIGFILE_MOUNTED), 0);
     Ok(result)
 }

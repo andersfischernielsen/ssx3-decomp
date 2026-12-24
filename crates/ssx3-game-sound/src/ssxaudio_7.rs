@@ -622,13 +622,12 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
     let in_race_mode = mode.wrapping_sub(2) < 2;
     let music = this.wrapping_add(MUSIC_SYS);
     let mut flag = 1u32;
-    if in_race_mode && (heat as i64) < (next_heat as i64) {
-        if gcall(c, IS_GAME_MUSIC_ENABLED, [this])? != 0 {
+    if in_race_mode && (heat as i64) < (next_heat as i64)
+        && gcall(c, IS_GAME_MUSIC_ENABLED, [this])? != 0 {
             gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0x24])?;
             flag = 0;
             wr32(c, this.wrapping_add(RACE_MUSIC_FLAG), 0);
         }
-    }
     if flag != 0 && gcall(c, IS_GAME_MUSIC_ENABLED, [this])? != 0 {
         gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0xa])?;
     }

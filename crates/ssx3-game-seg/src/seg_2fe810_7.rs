@@ -216,7 +216,7 @@ pub fn libmpeg_wait_bdec(c: &mut Cpu, dec_full: u64) -> R<u64> {
         let n = if (top as i64) >= 0 {
             0x20u64
         } else {
-            let rem = (bp as u64) & 0x1f;
+            let rem = bp & 0x1f;
             if rem == 0 {
                 0
             } else {

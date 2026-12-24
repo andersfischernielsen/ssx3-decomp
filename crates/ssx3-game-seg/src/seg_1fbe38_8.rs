@@ -450,8 +450,8 @@ fn rider_at_object(
         let instance = resolve_instance(c, gp, words[0]);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let rider_index = rd32(c, manager.wrapping_add(MANAGER_BEING));
-        if (rider_index as i32) >= 0 {
-            if instance != 0 {
+        if (rider_index as i32) >= 0
+            && instance != 0 {
                 let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
                 let root = if active == 0 {
                     sx(instance.wrapping_add(INSTANCE_XFORM))
@@ -465,7 +465,6 @@ fn rider_at_object(
                 let core = rider.wrapping_add(RIDER_CORE);
                 vcall(c, core, 0, slot, &[root])?;
             }
-        }
         write_nil(c, sret);
         Ok(sret_full)
     })

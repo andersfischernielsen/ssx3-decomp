@@ -3016,7 +3016,7 @@ pub fn splash_update_drop_a(c: &mut Cpu) {
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0019_4aa8, main_menu_init_a, "cFEStateMainMenu_Init"),
     (
         0x0019_4ea8,

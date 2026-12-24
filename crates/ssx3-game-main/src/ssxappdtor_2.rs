@@ -744,7 +744,7 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     // `not v0` is zero only when the pending word was all ones; otherwise the pending
     // overlay block runs.
-    let inverted = !(0u64 | pending_word);
+    let inverted = !pending_word;
     if inverted != 0 {
         call_full(c, GAME_UI_OPEN_SCREEN, [0x22, 0, 0, 0, 0, 0, 0, 0])?;
         push_pause(c, PAUSE_ID_12);

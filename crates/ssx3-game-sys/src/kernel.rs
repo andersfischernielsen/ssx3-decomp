@@ -341,7 +341,7 @@ fn snd_mutex_delete_a(c: &mut Cpu) {
 /// module load or the bind fails. Not written any more: the id words of the semaphore
 /// (`SND_DRV + 0x1aa4`) and of the thread (`0x512b20` is the job id).
 pub fn snd_iop_init(c: &mut Cpu) -> R<u32> {
-    with_frame(c, 0x100, |c, sp| snd_iop_init_in(c, sp))
+    with_frame(c, 0x100, snd_iop_init_in)
 }
 
 fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {

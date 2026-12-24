@@ -316,7 +316,7 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             c.sd(base.wrapping_add(8), 0);
             c.sd(base.wrapping_add(0x10), 0);
             c.sd(base.wrapping_add(0x18), a1_const);
-            let prod = (i as i32).wrapping_mul(SEG_MAX);
+            let prod = i.wrapping_mul(SEG_MAX);
             let hv =
                 (fstep * FpuF32::from_i32(prod)) * FpuF32(rd32(c, obj.wrapping_add(MITTER_SCALE)));
             let count_full = c.lw(obj.wrapping_add(MITTER_COUNT));

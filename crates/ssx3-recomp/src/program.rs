@@ -43,7 +43,7 @@ impl Program {
                 let mut out = Vec::new();
                 for &(lo, hi) in runs {
                     if let Some(code) = self.elf.read(lo, hi - lo) {
-                        for (k, c) in code.chunks_exact(4).enumerate() {
+                        for (k, c) in code.as_chunks::<4>().0.iter().enumerate() {
                             let addr = lo + (k as u32) * 4;
                             let word = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
                             out.push((addr, decode(word)));
@@ -55,7 +55,7 @@ impl Program {
             None => self
                 .code(f)
                 .map(|code| {
-                    code.chunks_exact(4)
+                    code.as_chunks::<4>().0.iter()
                         .enumerate()
                         .map(|(k, c)| {
                             let addr = f.address + (k as u32) * 4;

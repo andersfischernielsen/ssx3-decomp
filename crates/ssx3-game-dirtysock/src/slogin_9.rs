@@ -270,7 +270,7 @@ pub fn dnas_rel_find_section(c: &mut Cpu, rel: u32, name: u32) -> R<u64> {
         let count = c.lhu(image.wrapping_add(ELF_SECTION_COUNT));
         index = sx((index as u32).wrapping_add(1));
         let more = (index < count) as u64;
-        header = sx(header.wrapping_add(ELF_SECTION_SIZE as u32)) as u32;
+        header = sx(header.wrapping_add(ELF_SECTION_SIZE)) as u32;
         if more == 0 {
             return Ok(0);
         }
@@ -881,11 +881,11 @@ fn mc_sync_phase(c: &mut Cpu) -> u64 {
 }
 
 fn mc_phase_in(phase: u64, allowed: &[u64]) -> bool {
-    allowed.iter().any(|&p| p == phase)
+    allowed.contains(&phase)
 }
 
 fn mc_accepted(result: u64, allowed: &[u64]) -> bool {
-    allowed.iter().any(|&r| r == result)
+    allowed.contains(&result)
 }
 
 fn mc_translate(result: u64, phase: u64, phases: &[u64], accepted: &[u64]) -> u64 {

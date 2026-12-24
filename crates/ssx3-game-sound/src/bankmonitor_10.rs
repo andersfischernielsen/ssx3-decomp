@@ -200,8 +200,8 @@ pub fn path_service_queue(c: &mut Cpu, queue: u32) -> R<u32> {
             .wrapping_add(index.wrapping_shl(4));
         loop {
             let time = rd32(c, entry.wrapping_add(PATH_QUEUE_TIME));
-            let due;
-            if time != 0 {
+            
+            let due = if time != 0 {
                 let start_time = rd32(c, state.wrapping_add(PATH_QUEUE_START_TIME));
                 if time < start_time {
                     let tick = rd32(c, PATH_TICK);
@@ -221,11 +221,11 @@ pub fn path_service_queue(c: &mut Cpu, queue: u32) -> R<u32> {
                 } else {
                     rd32(c, entry.wrapping_add(PATH_QUEUE_FLAGS))
                 };
-                due = (flags & PATH_QUEUE_DUE_FLAG) != 0;
+                (flags & PATH_QUEUE_DUE_FLAG) != 0
             } else {
                 let flags = rd32(c, entry.wrapping_add(PATH_QUEUE_FLAGS));
-                due = (flags & PATH_QUEUE_DUE_FLAG) != 0;
-            }
+                (flags & PATH_QUEUE_DUE_FLAG) != 0
+            };
             if !due {
                 let result = gcall(c, PATH_EXECUTE_ACTION, [state, entry])?;
                 if result == 0 {

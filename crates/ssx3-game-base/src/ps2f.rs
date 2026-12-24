@@ -32,6 +32,8 @@ impl VuF32 {
     }
     /// `a / b` as DIV (the value that lands in Q).
     #[inline]
+    // PS2 division has its own rounding; it is not `std::ops::Div`.
+    #[allow(clippy::should_implement_trait)]
     pub fn div(a: VuF32, b: VuF32) -> VuF32 {
         VuF32(float::div(a.0, b.0).value)
     }
@@ -99,6 +101,8 @@ impl FpuF32 {
     }
     /// `div.s`.
     #[inline]
+    // PS2 division has its own rounding; it is not `std::ops::Div`.
+    #[allow(clippy::should_implement_trait)]
     pub fn div(self, b: FpuF32) -> FpuF32 {
         FpuF32(float::div(self.0, b.0).value)
     }

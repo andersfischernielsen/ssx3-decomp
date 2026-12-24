@@ -12,7 +12,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_8a48,
         ai_set_rider_order_mode_adapter,
@@ -552,11 +552,10 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
             legacy_call(c, 0x001f_36d8, &[hud, 4])?;
             c.sw(field(this, state::PHASE), 2);
         }
-        2 => {
-            if c.lb(RACE_STATE + 0x49) == 0 && c.lb(RACE_STATE + 0x48) == 4 {
+        2
+            if c.lb(RACE_STATE + 0x49) == 0 && c.lb(RACE_STATE + 0x48) == 4 => {
                 game_state_goto_next(c, this)?;
             }
-        }
         _ => {}
     }
     Ok(())

@@ -31,8 +31,8 @@ type Mat4 = [V4; 4];
 // --- Guest layouts and globals. ----------------------------------------------------------------
 
 /// `sDeferMan` camera selector and camera records.
-const CUR_CAMERA: u32 = 0x0069_cc0;
-const CAMERAS: u32 = 0x0069_cd0;
+const CUR_CAMERA: u32 = 0x0006_9cc0;
+const CAMERAS: u32 = 0x0006_9cd0;
 const CAMERA_STRIDE: u32 = 0x180;
 
 /// `sDmCamera` offsets.

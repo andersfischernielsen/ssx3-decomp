@@ -639,7 +639,7 @@ pub fn debug_menu_free_backgrounds(c: &mut Cpu, this: u32, flags: u32) -> R<u32>
             let mut i = 0u32;
             let mut ids = rd32(c, this.wrapping_add(BG_IDS));
             loop {
-                let entry = ids.wrapping_add((i as u32).wrapping_shl(2));
+                let entry = ids.wrapping_add(i.wrapping_shl(2));
                 let id = c.lw(entry) as i32;
                 let mgr = rd32(c, BACKGROUND_MANAGER);
                 if id >= 0 {

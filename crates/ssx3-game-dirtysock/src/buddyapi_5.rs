@@ -329,11 +329,10 @@ fn wait_iop_loop(
         c.g[S2][0] = sx(DIRTY_RPC_BOOT_TIMEOUT);
         c.g[S3][0] = sx(DIRTY_RPC_STATE);
         c.g[V0][0] = 0;
-        if event_due(c) {
-            if deliver_event(c, DIRTY_RPC_WAIT_IOP_POLL) {
+        if event_due(c)
+            && deliver_event(c, DIRTY_RPC_WAIT_IOP_POLL) {
                 return Err(Unwound);
             }
-        }
         advance_to_event(c);
         call_regs(c, FLUSH_CACHE, &[0])?;
         reply = c.lb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY));
@@ -423,7 +422,7 @@ fn be_word(c: &mut Cpu, at: u32) -> u32 {
     let b1 = c.lbu(at.wrapping_add(1)) as u32;
     let b2 = c.lbu(at.wrapping_add(2)) as u32;
     let b3 = c.lbu(at.wrapping_add(3)) as u32;
-    ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) as u32
+    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
 }
 
 /// `DirtyRpc_InitRequest(request, 'sess', code)` with the request record address in `a0`.
@@ -584,7 +583,7 @@ pub fn proto_aries_connect(c: &mut Cpu, ref_: u32, addr: u32, port: u32) -> R<u6
             SYNC_DCACHE,
             &[
                 addrs as u64,
-                sx((addrs as u32).wrapping_add(PROTO_ARIES_ADDRS_SIZE)),
+                sx(addrs.wrapping_add(PROTO_ARIES_ADDRS_SIZE)),
             ],
         )?;
         let request = PROTO_ARIES_CONNECT_REQUEST;
@@ -721,7 +720,7 @@ pub fn proto_aries_send(
         c.sw(list, PROTO_ARIES_RECORD_HEADER as u64);
         c.sw(list.wrapping_add(4), sx(header));
         c.sw(list.wrapping_add(8), sx(payload_len));
-        c.sw(list.wrapping_add(0xc), data as u64);
+        c.sw(list.wrapping_add(0xc), data);
         c.sw(list.wrapping_add(0x10), 0);
         let request = PROTO_ARIES_SEND_REQUEST;
         init_aries_request(c, request, PROTO_ARIES_CMD_SEND)?;

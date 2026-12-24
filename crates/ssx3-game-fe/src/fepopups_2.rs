@@ -326,7 +326,7 @@ pub fn keyboard_popup_update(c: &mut Cpu, this: u64) -> Flow {
 /// `cKeyboardPopup_OnWidgetAction(this, widget, action)` (0x1cb290): close the popups above on
 /// the two "back" actions (5 and 6 of the whole register).
 pub fn keyboard_popup_on_widget_action(c: &mut Cpu, this: u64, _widget: u64, action: u64) -> Flow {
-    if action < 7 && action >= 5 {
+    if (5..7).contains(&action) {
         let engine = rd(c, this, f::ENGINE);
         call(c, CLOSE_TOP_STATES, &[sx(at(engine, 0x18)), 1])?;
     }
@@ -2589,7 +2589,7 @@ pure_unit_adapter!(
 /// The replacements of this unit (the measuring is the owned `Font_MeasureText` core; the only
 /// buffers lent to a callee are typed-filled: the cursor position record behind the cursor
 /// widget's virtual slot `0xa8`, and the message `AppendQuickMessage` hands to `strcat`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001c_b138, keyboard_popup_dtor_a, "cKeyboardPopup_dtor"),
     (0x001c_b1a0, keyboard_popup_init_a, "cKeyboardPopup_Init"),
     (

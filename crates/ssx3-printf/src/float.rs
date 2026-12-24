@@ -433,7 +433,7 @@ pub(crate) fn insert_thousands_sep(s: &[u8]) -> Option<Vec<u8>> {
             rev.push(b);
         }
         if integer {
-            if digits % 3 == 0 {
+            if digits.is_multiple_of(3) {
                 let first = digits == 0;
                 digits += 1;
                 if !first {

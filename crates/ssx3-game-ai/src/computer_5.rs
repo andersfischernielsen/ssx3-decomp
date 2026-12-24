@@ -131,8 +131,8 @@ const PATH_AHEAD: FpuF32 = FpuF32(0x4447_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI manager is `race::Ai` (`tick`, the `riders` table, `race_rank_type`, `riders_allocated`
-/// and `actors_allocated`, the number of riders that take no part).
+// The AI manager is `race::Ai` (`tick`, the `riders` table, `race_rank_type`, `riders_allocated`
+// and `actors_allocated`, the number of riders that take no part).
 
 /// The rider: the per-other-rider relation records (`0x24` bytes each, from offset 0) and their
 /// fields; the distance window; the position (race rank); the score object; the finished flag;

@@ -407,7 +407,7 @@ pub fn gm_handler4_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     }
     let gm = gm_ptr(c) as u32;
     let mode_arg = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL)) as u64;
+    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL));
     let seconds = call_full(
         c,
         RACE_MEDAL_SECONDS,
@@ -520,7 +520,7 @@ pub fn gm_handler4_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
     let ok = !((state as i64) < 17) && (state as i64) < 22;
     if ok {
         let event_mode = c.lb(EVENT_MODE);
-        let medal = c.lh(this.wrapping_add(HANDLER_MEDAL)) as u64;
+        let medal = c.lh(this.wrapping_add(HANDLER_MEDAL));
         let counter = c.lhu(this.wrapping_add(HANDLER_COUNTER));
         let d = call_full(
             c,
@@ -707,7 +707,7 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     }
     let gm = gm_ptr(c) as u32;
     let mode_arg = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL)) as u64;
+    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL));
     let seconds = call_full(
         c,
         RACE_MEDAL_SECONDS,
@@ -718,7 +718,7 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     c.sw(this.wrapping_add(HANDLER_TIME_LIMIT), target as u64);
     c.sw(gm.wrapping_add(GM_F7C), target as u64);
     let type_arg2 = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg2 = c.lh(this.wrapping_add(HANDLER_MEDAL)) as u64;
+    let medal_arg2 = c.lh(this.wrapping_add(HANDLER_MEDAL));
     let limit_secs = call_full(
         c,
         RACE_LIMIT_SECONDS,

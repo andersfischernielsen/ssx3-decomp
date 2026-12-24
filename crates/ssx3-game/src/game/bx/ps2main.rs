@@ -77,7 +77,7 @@ pub fn ssx_main(c: &mut Cpu) {
                     c.g[A2][0] = 0u64;
                     c.g[A3][0] = 0u64;
                     c.g[RA][0] = sx(0x0031afc4);
-                    c.g[A0][0] = c.g[A0][0] | 0x42c0;
+                    c.g[A0][0] |= 0x42c0;
                     Callee {
                         addr: 0x00317d70,
                         f: ee::s10::EA_MemAllocNamed,

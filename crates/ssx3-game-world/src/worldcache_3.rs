@@ -1080,7 +1080,7 @@ pub fn cworld_cache_evict_lowest_priority_hull(c: &mut Cpu, self_full: u64) -> R
             let state = rd(c, slot);
             if state != 0 {
                 let signed = state as i64;
-                if signed > 0 && signed >= 3 && signed < 5 {
+                if signed > 0 && (3..5).contains(&signed) {
                     let pinned = rd(c, slot.wrapping_add(HULL_PINNED));
                     if pinned == 0 {
                         let pri = FpuF32(c.bus.read32(slot.wrapping_add(CACHE_PRIORITY)));

@@ -452,8 +452,8 @@ fn play_sound(c: &mut Cpu, this: u64, name: u32) -> R<()> {
 /// `cFEStateCareerStats_HandleInput` (0x1f56c8): left/right on the pad turn the page (wrapping
 /// 0..3) and rebuild it; up/down scroll the current page's list (highlights: rows 0..21, race and
 /// freestyle: while the last of five rows is inside the list) and rebuild it, each with its
-/// navigation sound. A finished scroll that cannot move sends sound arg 4, a move 2 (a page turn
-/// 1) to the engine's sound object (`+0x14`, or the global at `gp + 0x2968`). Returns whether
+/// navigation sound. A finished scroll that cannot move sends sound arg 4, a move 2 (a page turn 1)
+/// to the engine's sound object (`+0x14`, or the global at `gp + 0x2968`). Returns whether
 /// anything changed (0/1).
 pub fn career_stats_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     let mut sound = 0u64;
@@ -950,23 +950,23 @@ pub fn career_stats_show_freestyle_page(c: &mut Cpu, this: u64) -> R<u64> {
             let name = text_of(c, FS_FORMAT_TRACK, &[slot_arg]);
             let widget = find_named_bytes(c, this, &name)?;
             let event_at = FREESTYLE_EVENTS.wrapping_add((index as u32) << 2);
-            let record;
-            if index & 3 != 0 {
+            
+            let record = if index & 3 != 0 {
                 let event = c.lw(event_at);
                 let track = call(c, GET_TRACK_NAME, &[race, event])?;
                 set_string(c, widget, track)?;
                 let event = c.lw(event_at);
                 let kind = call(c, MAP_EVENT_TYPE, &[race, event])?;
                 let event = c.lw(event_at);
-                record = call(c, GET_EVENT_RECORD, &[race, event, kind])?;
+                call(c, GET_EVENT_RECORD, &[race, event, kind])?
             } else {
                 let event = c.lw(event_at);
                 let track = call(c, GET_TRACK_NAME, &[race, event])?;
                 let text = text_of(c, FMT_JAM, &[Arg::GuestStr(track as u32)]);
                 set_string_bytes(c, widget, &text)?;
                 let event = c.lw(event_at);
-                record = call(c, GET_EVENT_RECORD, &[race, event, 5])?;
-            }
+                call(c, GET_EVENT_RECORD, &[race, event, 5])?
+            };
             let text = text_of(c, FMT_INT, &[Arg::Int(record)]);
             let name = text_of(c, FS_FORMAT_POINTS, &[slot_arg]);
             let widget = find_named_bytes(c, this, &name)?;
@@ -1525,7 +1525,7 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0019_1c48,
         rule_select_on_activate_a,

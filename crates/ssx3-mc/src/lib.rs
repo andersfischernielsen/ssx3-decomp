@@ -204,6 +204,9 @@ impl Entry {
     pub fn len(&self) -> u32 {
         u32_at(&self.0, 4)
     }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn set_len(&mut self, v: u32) {
         put32(&mut self.0, 4, v)
     }
@@ -511,7 +514,7 @@ impl Fs {
         }) {
             return Ok(Loc { dir, index });
         }
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             let last = *self.chain(dir).last().unwrap();
             self.alloc(Some(last)).ok_or(FULL)?;
         }
@@ -570,7 +573,7 @@ impl Fs {
                 if e.is_dir() {
                     return DENIED;
                 }
-                if flags & O_TRUNC != 0 && flags & O_WRONLY != 0 && e.len() > 0 {
+                if flags & O_TRUNC != 0 && flags & O_WRONLY != 0 && !e.is_empty() {
                     self.free_chain(e.cluster());
                     e.set_cluster(FAT_EOC);
                     e.set_len(0);
@@ -712,7 +715,7 @@ impl Fs {
             return NO_ENTRY;
         };
         // (An empty file has no chain to follow, whatever its cluster says.)
-        let mut ch = if e.cluster() == FAT_EOC || e.len() == 0 {
+        let mut ch = if e.cluster() == FAT_EOC || e.is_empty() {
             Vec::new()
         } else {
             self.chain(e.cluster())
@@ -826,7 +829,7 @@ impl Fs {
                 return NOT_EMPTY;
             }
             self.free_chain(d);
-        } else if e.cluster() != FAT_EOC && e.len() > 0 {
+        } else if e.cluster() != FAT_EOC && !e.is_empty() {
             self.free_chain(e.cluster());
         }
         e.set_mode(e.mode() & !M_EXISTS);

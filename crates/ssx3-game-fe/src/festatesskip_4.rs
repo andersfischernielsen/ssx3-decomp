@@ -242,9 +242,9 @@ pub fn char_equip_update_help_text(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     let item_addr = sx((this as u32).wrapping_add((selected as u32) << 2));
     let item = rd(c, item_addr, ce::ITEMS);
     let flags = rd(c, item, ce::ITEM_FLAGS);
-    let string;
-    if flags & 0x20 != 0 {
-        string = STR_HELP_920;
+    
+    let string = if flags & 0x20 != 0 {
+        STR_HELP_920
     } else if rd(c, this, ce::EQUIP_MODE) == 1 {
         let raw_price = c.lh(at(item, ce::ITEM_PRICE)) as i64;
         let price = if raw_price > 0 {
@@ -253,11 +253,11 @@ pub fn char_equip_update_help_text(c: &mut Cpu, this: u64) -> R<Option<u64>> {
             raw_price
         };
         let money = rd(c, this, ce::MONEY) as i64;
-        string = if money < price {
+        if money < price {
             STR_HELP_958
         } else {
             STR_HELP_940
-        };
+        }
     } else {
         let instance = call(c, BE_GET_INSTANCE, &[])?;
         let iface = call(c, BE_GET_INTERFACE, &[instance, 9])?;
@@ -273,12 +273,12 @@ pub fn char_equip_update_help_text(c: &mut Cpu, this: u64) -> R<Option<u64>> {
         let row_cost = rd(c, row_addr, ce::ROW_POINTS);
         let sum = sx((used as u32).wrapping_add(row_cost as u32));
         let budget = gpw(c, GP_EQUIP_BUDGET);
-        string = if (budget as i64) < (sum as i64) {
+        if (budget as i64) < (sum as i64) {
             STR_HELP_988
         } else {
             STR_HELP_970
-        };
-    }
+        }
+    };
     let hash = call(c, STR_HASH, &[string])?;
     let menu = rd(c, this, ce::WIDGET_4C);
     call(c, UI_TEXT_SET_TEXT_ID, &[menu, hash])?;
@@ -772,7 +772,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001f_f3b0,
         ov_screen_save_records_on_widget_action_a,

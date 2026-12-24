@@ -472,7 +472,7 @@ pub fn take_menu() -> Option<Menu> {
 /// Captures are recorded (a renderer takes them); `SSX3_DIRECT=0` keeps
 /// them off.
 pub fn set_active(on: bool) {
-    let on = on && ssx3_core::config::var("SSX3_DIRECT").map_or(true, |v| v != "0");
+    let on = on && ssx3_core::config::var("SSX3_DIRECT").is_none_or(|v| v != "0");
     ACTIVE.store(on, Ordering::Relaxed);
     if !on {
         LIST.lock().unwrap().clear();
@@ -540,7 +540,7 @@ static PACKETLESS: AtomicBool = AtomicBool::new(false);
 /// building packets (a native renderer takes the captures; the emulated
 /// GS would draw nothing of them). `SSX3_PACKETS=1` keeps the packets.
 pub fn set_packetless(on: bool) {
-    let on = on && ssx3_core::config::var("SSX3_PACKETS").map_or(true, |v| v != "1");
+    let on = on && ssx3_core::config::var("SSX3_PACKETS").is_none_or(|v| v != "1");
     PACKETLESS.store(on, Ordering::Relaxed);
 }
 
@@ -572,6 +572,7 @@ pub fn plan(cmd: &Cmd, regs: VifRegs, header: &[u128; 6], vu: &[u8; 16384]) -> V
 
 /// One output of [`plan`], in kick order.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // boxing would add an allocation per call
 pub enum Out {
     Gpu(crate::gpu::GpuCall),
     Gif(Vec<u128>),

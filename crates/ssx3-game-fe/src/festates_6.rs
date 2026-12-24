@@ -411,7 +411,7 @@ flow_adapter!(opt_save_init_a, opt_save_init, this = 0);
 /// `cFEStateOptionsSaveLoad_OnWidgetNotify(this, sender, event)` (0x18d438): events 8 and 9
 /// (unsigned, whole register) answer 0x100, every other event 0x101.
 pub fn opt_save_on_widget_notify(_c: &mut Cpu, event: u64) -> u64 {
-    if event >= 10 || event < 8 {
+    if !(8..10).contains(&event) {
         0x101
     } else {
         0x100
@@ -1331,7 +1331,7 @@ pub fn bolt_find_free_slot(c: &mut Cpu, file: u64, bank: u64) -> u64 {
             return index as u64;
         }
         let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
-        if oldest.map_or(true, |(_, best)| stamp < best) {
+        if oldest.is_none_or(|(_, best)| stamp < best) {
             oldest = Some((index, stamp));
         }
     }
@@ -1754,7 +1754,7 @@ pub fn bolt_ensure_budget(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64
                 continue;
             }
             let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
-            if oldest.map_or(true, |(_, best)| stamp < best) {
+            if oldest.is_none_or(|(_, best)| stamp < best) {
                 oldest = Some((index, stamp));
             }
         }
@@ -1813,7 +1813,7 @@ pub fn bolt_evict_bytes(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64> 
                 continue;
             }
             let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
-            if oldest.map_or(true, |(_, best)| stamp < best) {
+            if oldest.is_none_or(|(_, best)| stamp < best) {
                 oldest = Some((index, stamp));
             }
         }
@@ -5160,7 +5160,7 @@ flow_adapter!(fs_pre_init_a, fs_pre_init, this = 0);
 // Installation.
 
 /// Installed replacements.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_8ee8, opt_game_ctor_a, "cFEStateOptionsGame_ctor"),
     (
         0x0018_95f0,

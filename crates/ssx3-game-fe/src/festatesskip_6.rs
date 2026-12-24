@@ -984,7 +984,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] =
+pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x001e_9ad0, c_ov_state_hud1p_init_a, "cOVStateHUD1P_Init")];
 
 // ---------------------------------------------------------------------------------------------

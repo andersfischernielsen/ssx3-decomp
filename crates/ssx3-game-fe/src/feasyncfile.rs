@@ -536,7 +536,7 @@ pub fn net_messenger_on_widget_action(c: &mut Cpu, this: u64, widget: u64, messa
                 let id = rd(c, widget, W_NAME_HASH);
                 if id == name_hash("persona", row) {
                     let top = rd(c, this, M_LIST_TOP);
-                    let slot = sx((row as u32).wrapping_add(top as u32));
+                    let slot = sx(row.wrapping_add(top as u32));
                     bridge(c, SHOW_BUDDY_INFO, &[this, slot])?;
                     bridge(c, HIGHLIGHT_ROW, &[this, u64::from(row)])?;
                     let end = rd(c, this, M_LIST_END);
@@ -2154,7 +2154,7 @@ pub fn net_fe_show_player_stats(c: &mut Cpu, screen: u64, msg: u64) -> Flow {
         let wins = c.lw(stats(4)) as u32;
         let games = c.lw(stats(8)) as u32;
         // `fptodp`: the single widened to a double.
-        let double = f64::from(f32::from_bits(percent.0 as u32));
+        let double = f64::from(f32::from_bits(percent.0));
         let format = guest_c_string(c, 0x0046_3590);
         let units = match ustr_sprintf_ascii_checked(
             &format,
@@ -2276,7 +2276,7 @@ pub fn net_messenger_show_buddy_presence(c: &mut Cpu, this: u64, name: u64, mode
             out.extend(room_units);
             set_unicode(c, status_widget, &out)
         }
-        7 | 8 | 9 => {
+        7..=9 => {
             let literal = match state {
                 8 => 0x0046_1910,
                 7 => 0x0046_1930,
@@ -2779,7 +2779,7 @@ flow_adapter!(
 );
 
 /// The installed replacements (each has a passing boundary test).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_7390,
         net_messenger_show_buddy_presence_a,

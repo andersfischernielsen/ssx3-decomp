@@ -312,7 +312,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         return Ok(());
     }
 
-    if matches!(cue, 0x0e | 0x0f | 0x10 | 0x11) {
+    if matches!(cue, 0x0e..=0x11) {
         let changed = gcall(c, SSX_SET_MUSIC_STATE, [self_, cue])?;
         if changed == 0 {
             return Ok(());

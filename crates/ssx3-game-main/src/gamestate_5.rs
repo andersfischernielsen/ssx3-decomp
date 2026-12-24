@@ -373,7 +373,7 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     }
 
     let mode_signed = mode as i64;
-    if mode_signed < 0 || mode_signed >= 4 {
+    if !(0..4).contains(&mode_signed) {
         return Ok(());
     }
     if mode != 1 {

@@ -355,18 +355,18 @@ pub fn font_find_line_break_w(
     let mut t5: u32 = 0;
     let mut t9: i32 = 0;
 
-    let first_char = c.lhu(src) as u64;
+    let first_char = c.lhu(src);
     if first_char != 0 {
         let limit = max.wrapping_sub(1);
         let mut t7 = src.wrapping_sub(2);
         let mut t6 = dst;
-        let mut v0 = c.lhu(src) as u64;
+        let mut v0 = c.lhu(src);
         loop {
             let s0 = v0;
             let is_space = (v0 ^ 0x20) == 0;
-            let v1: u64;
-            if !is_space {
-                v1 = c.lhu(src) as u64;
+            
+            let v1: u64 = if !is_space {
+                c.lhu(src)
             } else {
                 let off = t8 << 1;
                 if width.le(f3) {
@@ -376,7 +376,7 @@ pub fn font_find_line_break_w(
                     c.sh(term, 0);
                     let mut a0 = line_src.wrapping_add(off).wrapping_add(2);
                     loop {
-                        let ch = c.lhu(a0) as u64;
+                        let ch = c.lhu(a0);
                         if ch == 0x20 {
                             a0 = a0.wrapping_add(2);
                         } else {
@@ -387,13 +387,13 @@ pub fn font_find_line_break_w(
                 let fresh = t9 <= 0;
                 let candidate = (t9 as u32).wrapping_sub(1);
                 if !fresh {
-                    let prev = (c.lhu(t7) as u64) ^ 0x20;
+                    let prev = c.lhu(t7) ^ 0x20;
                     if prev != 0 {
                         t8 = candidate;
                     }
                 }
-                v1 = c.lhu(src) as u64;
-            }
+                c.lhu(src)
+            };
 
             let t2: u64;
             let first = c.lw(font.wrapping_add(FONT_GLYPH_FIRST));
@@ -476,9 +476,9 @@ pub fn font_find_line_break_w(
             if at_max {
                 break;
             }
-            let next = c.lhu(src) as u64;
+            let next = c.lhu(src);
             if next != 0 {
-                v0 = c.lhu(src) as u64;
+                v0 = c.lhu(src);
                 continue;
             }
             break;
@@ -498,7 +498,7 @@ pub fn font_find_line_break_w(
     c.sh(term, 0);
     let mut a0 = line_src.wrapping_add(off).wrapping_add(2);
     loop {
-        let ch = c.lhu(a0) as u64;
+        let ch = c.lhu(a0);
         if ch == 0x20 {
             a0 = a0.wrapping_add(2);
         } else {

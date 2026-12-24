@@ -573,7 +573,7 @@ impl Gs {
             }
             0xf => {}
             // TEX0_1/2, CLAMP_1/2 by their register numbers.
-            0x6 | 0x7 | 0x8 | 0x9 => self.write_reg(r as u32, d as u64),
+            0x6..=0x9 => self.write_reg(r as u32, d as u64),
             _ => {}
         }
     }
@@ -821,13 +821,13 @@ impl Gs {
             // snapshot of the colour target.
             Some(FRAME_TEX)
         } else if p & (1 << 4) != 0
-            && tbp % 32 == 0
+            && tbp.is_multiple_of(32)
             && matches!(psm, 0 | 1 | 2 | 0xa)
             && self.rts.contains_key(&(tbp / 32))
         {
             // (PSMT8H/T4HL/T4HH textures live in the alpha bits of a
             // colour buffer: those are TexMan textures, not the target.)
-            Some(RT_TEX | tbp / 32)
+            Some(RT_TEX | (tbp / 32))
         } else if p & (1 << 4) != 0 {
             match self.tex_map.get(&tbp) {
                 Some(&t) => Some(t),

@@ -251,7 +251,7 @@ fn ring_copy_iteration(
     let writepos = c.lw(pad.wrapping_add(PAD_WRITEPOS)) as u32;
     let (_, rem) = div(c, writepos, latency);
     let samples = c.lw(pad.wrapping_add(PAD_SAMPLES)) as u32;
-    let dest_sum = sx((samples as u32).wrapping_add(rem.wrapping_mul(SAMPLE_SIZE))) as u32;
+    let dest_sum = sx(samples.wrapping_add(rem.wrapping_mul(SAMPLE_SIZE))) as u32;
     let aligned = dest_sum & 7 == 0;
     let head = if aligned {
         aligned_head
@@ -423,11 +423,10 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                     // Remote pad: network while ring is short, or neutral sample otherwise.
                     let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
                     let mut net = false;
-                    if c.lw((gc_now as u32).wrapping_add(GC_SYNC_INPUT)) != 0 {
-                        if c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0 {
+                    if c.lw((gc_now as u32).wrapping_add(GC_SYNC_INPUT)) != 0
+                        && c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0 {
                             net = c.lw((gc_now as u32).wrapping_add(GC_CONNECTED)) != 0;
                         }
-                    }
                     if net {
                         loop {
                             let (cond, _ns) = network_condition(c, this, pad);

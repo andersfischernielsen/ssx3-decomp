@@ -133,7 +133,7 @@ pub fn render2d_draw_wipe_quad(c: &mut Cpu) {
                 c.cycles += 9;
                 c.g[AT][0] = 0x43000000;
                 c.mtc1(1, 4);
-                c.g[A3][0] = c.g[A3][0] & 0x4;
+                c.g[A3][0] &= 0x4;
                 c.g[AT][0] = 0x437f0000;
                 c.mtc1(1, 2);
                 c.g[V1][0] = c.g[T1][0];
@@ -280,7 +280,7 @@ pub fn render2d_draw_sprite_xform(c: &mut Cpu) {
             c.cycles += 3;
             c.g[V0][0] = c.g[T0][0] & 0x2;
             let t = c.g[V0][0] == 0u64;
-            c.g[T0][0] = c.g[T0][0] & 0x4;
+            c.g[T0][0] &= 0x4;
             if t {
                 break 'b_3a2ae4;
             } else {

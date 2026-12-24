@@ -3331,7 +3331,7 @@ fn ds_action_close(c: &mut Cpu, this: u64) -> R<u64> {
         return Ok(busy);
     }
     wr(c, this, pc::ds::ENTERED, 1);
-    if matches!(phase, 0 | 1 | 2) {
+    if matches!(phase, 0..=2) {
         vcall(c, world, pc::world::MODE_TABLE, 8, &[0, world])?;
     }
     wr(c, this, pc::ds::PHASE, 6);
@@ -3870,8 +3870,8 @@ fn ds_init_slots(c: &mut Cpu, this: u64) -> R<()> {
 // --- cFEPopupConfirm --------------------------------------------------------------------------
 
 /// `cFEPopupConfirm_Rebuild(this)` (0x1c5dd8): with a configuration word (`+0x2bc`) set, resets
-/// the layout, applies the configuration (`this + 0xbc`) and the 12-byte background scale (`this
-/// + 0x278`, handed through a scratch vector) and calls the popup's vtable slot `0x30` with 0.
+/// the layout, applies the configuration (`this + 0xbc`) and the 12-byte background scale (`this +
+/// 0x278`, handed through a scratch vector) and calls the popup's vtable slot `0x30` with 0.
 /// Without it answers 0.
 pub fn popup_confirm_rebuild(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let config = rd(c, this, pc::popup::CONFIG);
@@ -5266,7 +5266,7 @@ value_adapter!(
 );
 
 /// The installed entries of this unit (each has a boundary test below).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_0ea8, attribute_raise_level_bdf_a, "lbl_00150EA8"),
     (0x0015_0ed0, attribute_raise_level_be0_a, "lbl_00150ED0"),
     (0x0015_0ef8, attribute_raise_level_be1_a, "lbl_00150EF8"),

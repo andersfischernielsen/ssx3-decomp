@@ -834,7 +834,7 @@ static TEXTURES: [Texture; 11] = [
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0020_e8e0,
         ov_state_overlay_render_a,

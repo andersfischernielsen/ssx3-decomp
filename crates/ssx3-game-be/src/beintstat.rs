@@ -484,7 +484,7 @@ pub fn belibrary_load_char_db(c: &mut Cpu) -> R<()> {
         [RACE_DB as u64, 0, RACE_DB_CLEAR as u64, 0, 0, 0, 0, 0],
     )?;
     for i in 0..RACE_DB_COUNT {
-        let offset = 4 * i as u32;
+        let offset = 4 * i;
         c.sw(RACE_DB.wrapping_add(offset), i as u64);
         c.sw(
             RACE_DB.wrapping_add(RACE_DB_RIDER_IDS).wrapping_add(offset),

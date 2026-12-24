@@ -451,7 +451,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 c.sw(part.wrapping_add(PART_MORPH_OFFSET), morph_sum);
                 let part_id = rd32(c, part.wrapping_add(PART_ID));
                 let off_now = c.lw(frame.wrapping_add(0x30f4));
-                c.sw(tbl.wrapping_add(part_id.wrapping_shl(2)), off_now as u64);
+                c.sw(tbl.wrapping_add(part_id.wrapping_shl(2)), off_now);
                 let next_off = sx((off_now as u32).wrapping_add(num_bones as u32));
                 c.sw(frame.wrapping_add(0x30f4), next_off as u64);
                 let parts_now = rd32(c, this.wrapping_add(MODEL_PARTS));
@@ -488,9 +488,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         let minus1 = sx((total_bits_lw as u32).wrapping_sub(1));
         c.sw(frame.wrapping_add(0x3118), shifted6 as u64);
         c.sw(frame.wrapping_add(0x310c), minus1 as u64);
-        let s2 = ((total_bits_lw as u32).wrapping_shl(5)) as u32;
-        let s3 = ((total_bits_lw as u32).wrapping_shl(4)) as u32;
-        let s4 = ((total_bits_lw as u32).wrapping_shl(2)) as u32;
+        let s2 = (total_bits_lw as u32).wrapping_shl(5);
+        let s3 = (total_bits_lw as u32).wrapping_shl(4);
+        let s4 = (total_bits_lw as u32).wrapping_shl(2);
         let mask_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
         if mask_count > 0 {
             let mut a3: u32 = 0;

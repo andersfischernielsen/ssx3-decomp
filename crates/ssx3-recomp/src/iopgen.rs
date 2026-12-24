@@ -417,7 +417,7 @@ pub fn generate(mods: &[Irx]) -> Output {
     for &a in &code_refs {
         add_label(&mut labels, a);
     }
-    for (_, s) in &stubs {
+    for s in stubs.values() {
         if let Stub::Link(t) = s {
             add_label(&mut labels, *t);
         }

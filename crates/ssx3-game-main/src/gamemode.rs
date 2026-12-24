@@ -434,7 +434,7 @@ pub fn gm_handler0_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     }
 
     let gm = gm_ptr(c);
-    let mode = c.lw(gm) as u64;
+    let mode = c.lw(gm);
     let seconds = call_full(c, RACE_MODE_SECONDS, [race, mode, 0, 0, 0, 0, 0, 0])?;
     let rate = updates_per_second(c);
     let deadline = (seconds as u32).wrapping_mul(rate);

@@ -1040,7 +1040,7 @@ pub fn anim_delta_save(c: &mut Cpu, this_full: u64, stream_full: u64, a2: u64, a
 fn resolve_instance(c: &mut Cpu, world: u32, refs: u32, i: u32) -> u32 {
     let tables = c.lw(world.wrapping_add(WORLD_TABLES)) as u32;
     let handle = c.lw(refs.wrapping_add(i.wrapping_mul(4)));
-    let slot = ((handle as u32) >> 8) as u32;
+    let slot = (handle as u32) >> 8;
     let table = c.lw(tables.wrapping_add(TABLES_SLOTS)) as u32;
     let entry_at = ((handle as u32 & 0xff) << 2).wrapping_add(table);
     let entry = c.lw(entry_at);

@@ -590,7 +590,7 @@ pub fn challenge_popup_transition_in(c: &mut Cpu, this: u64, active: u64) -> Res
 }
 
 pub fn challenge_popup_on_widget_notify(key: u64) -> u32 {
-    if key < 10 && key >= 8 {
+    if (8..10).contains(&key) {
         0x100
     } else {
         0x101
@@ -3006,7 +3006,7 @@ value_adapter!(
 
 /// The adapters with a passing boundary test; the orchestrator registers further entries of
 /// `CANDIDATES` after qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_fe08,
         challenge_popup_ctor_a,

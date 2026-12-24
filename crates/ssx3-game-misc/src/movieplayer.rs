@@ -317,7 +317,7 @@ fn mc_manager_v01(c: &mut Cpu, this: u32, state: u32) -> R<()> {
             let can = card_call(c, this, VT_CAN_SAVE, &[])?;
             if can == 0 {
                 let curr = rd32(c, this.wrapping_add(CURR_CHECK));
-                let prod = curr.wrapping_mul(DEVICE_SIZE as u32);
+                let prod = curr.wrapping_mul(DEVICE_SIZE);
                 let a = this.wrapping_add(prod).wrapping_add(DEVICE_PLUGGED_IN);
                 wr32(c, a, 0);
             }

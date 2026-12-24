@@ -70,8 +70,6 @@ pub mod rider_logic;
 /// The configurable tick rate.
 pub mod tick;
 
-/// Detail distance (terrain grids, rider LOD).
-
 /// Replacements outside the work-package modules: (address, function, name).
 const CORE: &[(u32, GuestFn, &str)] = &[];
 

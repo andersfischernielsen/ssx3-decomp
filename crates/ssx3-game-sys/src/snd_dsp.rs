@@ -1174,14 +1174,14 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
             gcall(c, SPU_MEM_CLAMP_BLOCK, [blk, sz])?;
             Ok(!((lw(c, sz) as i32) < units))
         };
-        let slot;
-        if count == 0 {
+        
+        let slot = if count == 0 {
             let start = lhu(c, SPU_STATE + SPUMEM_LIMIT1);
             let end = lhu(c, SPU_STATE + SPUMEM_LIMIT2);
             if !fits(c, start, end)? {
                 return Ok(0);
             }
-            slot = 0;
+            0
         } else {
             let mut i = 0u32;
             let mut gap = false;
@@ -1227,8 +1227,8 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
                     return Ok(0);
                 }
             }
-            slot = i;
-        }
+            i
+        };
         let key = lhu(c, blk);
         let list = lw(c, SPU_STATE + SPUMEM_LIST);
         let at = list.wrapping_add(4 * slot);

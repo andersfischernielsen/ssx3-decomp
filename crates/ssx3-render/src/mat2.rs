@@ -410,7 +410,7 @@ fn exec(
             // The draw returns through qw511.x (the previous call's).
             if back == RET_09A0_PASS2 {
                 tags(&mut m, STRIP_TAG_CTX2, None);
-                pass2_st(&mut m, top, ret(0x0a10), kick, gpu.as_deref_mut());
+                pass2_st(&mut m, top, ret(0x0a10), kick, gpu);
             }
         }
         _ => return false,
