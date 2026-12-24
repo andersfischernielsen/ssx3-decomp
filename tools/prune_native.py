@@ -168,7 +168,7 @@ def table_entries(text, name):
             mask_rust(text),
         )
     }
-    pattern = r'\(\s*(0x[0-9a-fA-F_]+|\w+),\s*(\w+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
+    pattern = r'\(\s*(0x[0-9a-fA-F_]+|\w+),\s*([\w:]+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
     entries = []
     for m in re.finditer(pattern, text[opening:end]):
         token = m[1]
