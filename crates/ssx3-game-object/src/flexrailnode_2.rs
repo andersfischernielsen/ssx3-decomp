@@ -2,9 +2,12 @@
 //! `list-n22-object-flexrailnode-2`): the flag destructor/save writer, the flag-set group's
 //! add-flag member, the float rail's matrix rebuild and node physics step.
 //!
-//! The flag objects, flag-set groups, float-rail nodes, matrices, node arrays and the shared
+//! The flag objects, float-rail nodes, matrices, node arrays and the shared
 //! zero vector at `0x004f_f120` stay in guest RAM at their real layouts and are reached through
-//! the named offsets below. Calls into code that is still register-level stay `call_full` calls
+//! the named offsets below. The flag-set groups are typed state ([`crate::flagstate`]):
+//! `GroupAddFlag` takes the descriptor's bytes into the typed header, and a member count that
+//! would leave the 60-entry roster halts with a message (the old body wrote a 61st flag over
+//! the group's vtable word). Calls into code that is still register-level stay `call_full` calls
 //! by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
 //! match the generated bodies'.
 //!
@@ -33,6 +36,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::flagstate::{FlagGroup, ROSTER_LEN};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -56,6 +60,9 @@ const MEM_ALLOC: u32 = 0x0031_7d70;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
 const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 
+/// The entry of `cFlagManager_GroupAddFlag`, which its roster halt names.
+const GROUP_ADD_FLAG: u32 = 0x0034_b038;
+
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// The flag / flag-set / rail vtables installed by the destructor and `Flag_ctor`.
@@ -64,15 +71,6 @@ const FLAG_VTABLE_VALUE: u32 = 0x0048_fc10;
 /// `Flag` / `cFlagNode` fields.
 const FLAG_VTABLE: u32 = 0x0c;
 const FLAG_INSTANCE: u32 = 0x18;
-
-/// `cFlagSet` fields.
-const SET_COUNT: u32 = 0x5c;
-const SET_TRACK: u32 = 0x58;
-const SET_ROSTER: u32 = 0x94;
-const SET_DEF_BYTES: u32 = 0x40;
-const SET_CHUNK_BYTES: u32 = 0x20;
-const SET_UNALIGNED_LOOP_HEAD: u32 = 0x0034_b06c;
-const SET_ALIGNED_LOOP_HEAD: u32 = 0x0034_b0c4;
 
 /// `cFloatRailNode` / `cSpringRailNode` fields and node stride.
 const RAIL_MATS: u32 = 0x50;
@@ -205,93 +203,48 @@ pub fn flag_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
 
 // --- cFlagManager_GroupAddFlag. ---------------------------------------------------------------
 
-/// Copy one `0x20`-byte chunk with the old aligned `ld`/`sd` sequence (all four loads, then all
-/// four stores).
-fn copy_chunk_aligned(c: &mut Cpu, src: u32, dst: u32) {
-    let words = [
-        c.bus.read64(src),
-        c.bus.read64(src.wrapping_add(8)),
-        c.bus.read64(src.wrapping_add(16)),
-        c.bus.read64(src.wrapping_add(24)),
-    ];
-    for (i, w) in words.into_iter().enumerate() {
-        c.bus.write64(dst.wrapping_add(8 * i as u32), w);
-    }
-}
-
-/// Copy one `0x20`-byte chunk with the old `ldl`/`ldr` then `sdl`/`sdr` pairs (all four unaligned
-/// loads before the four unaligned stores).
-fn copy_chunk_unaligned(c: &mut Cpu, src: u32, dst: u32) {
-    let words = [
-        crate::guest::Addr(src).read_u64_unaligned(c),
-        crate::guest::Addr(src.wrapping_add(8)).read_u64_unaligned(c),
-        crate::guest::Addr(src.wrapping_add(16)).read_u64_unaligned(c),
-        crate::guest::Addr(src.wrapping_add(24)).read_u64_unaligned(c),
-    ];
-    for (i, w) in words.into_iter().enumerate() {
-        crate::guest::Addr(dst.wrapping_add(8 * i as u32)).write_u64_unaligned(c, w);
-    }
-}
-
-fn copy_definition(c: &mut Cpu, def: u32, dst: u32) {
-    let aligned = ((def | dst) & 7) == 0;
-    let head = if aligned {
-        SET_ALIGNED_LOOP_HEAD
-    } else {
-        SET_UNALIGNED_LOOP_HEAD
-    };
-    for chunk in 0..(SET_DEF_BYTES / SET_CHUNK_BYTES) {
-        let off = chunk * SET_CHUNK_BYTES;
-        let s = def.wrapping_add(off);
-        let d = dst.wrapping_add(off);
-        if aligned {
-            copy_chunk_aligned(c, s, d);
-        } else {
-            copy_chunk_unaligned(c, s, d);
-        }
-        if chunk + 1 < SET_DEF_BYTES / SET_CHUNK_BYTES && event_due(c) {
-            deliver_event_here(c, head);
-        }
-    }
-    // The old body always finishes with one 24-byte unaligned tail copy at +0x40..+0x57.
-    let tail = SET_DEF_BYTES;
-    let words = [
-        crate::guest::Addr(def.wrapping_add(tail)).read_u64_unaligned(c),
-        crate::guest::Addr(def.wrapping_add(tail).wrapping_add(8)).read_u64_unaligned(c),
-        crate::guest::Addr(def.wrapping_add(tail).wrapping_add(0x10)).read_u64_unaligned(c),
-    ];
-    for (i, w) in words.into_iter().enumerate() {
-        crate::guest::Addr(dst.wrapping_add(tail).wrapping_add(8 * i as u32))
-            .write_u64_unaligned(c, w);
-    }
-}
-
 /// `void cFlagManager_GroupAddFlag(FlagGroup* self, Def* def, Mesh* mesh)` (0x34b038): when the
-/// group is empty, copy the `0x40`-byte flag definition into it (aligned or unaligned byte
-/// copy), record the mesh's first key word at `self+0x58` and build the group mesh; then append
-/// the mesh to `self+0x94[self+0x5c]` and increment the count. Returns the old body's `v0`
-/// (`self + (pre-increment count << 2)`, sign-extended).
+/// group is empty, take the `0x58`-byte flag definition into its header, record the mesh's
+/// first key word at `self+0x58` and build the group mesh; then append the mesh to
+/// `self+0x94[self+0x5c]` and increment the count. Returns the old body's `v0`
+/// (`self + (pre-increment count << 2)`, sign-extended). A count outside `0..60` halts: the
+/// roster is full or corrupt, and the old store would have written past it.
 pub fn c_flag_manager_group_add_flag(c: &mut Cpu, this_full: u64, def: u64, mesh: u64) -> R<u64> {
     let this = this_full as u32;
     let def_lo = def as u32;
     let mesh_lo = mesh as u32;
-    let mut count = rd32(c, this.wrapping_add(SET_COUNT));
+    let mut count = c.read_object::<FlagGroup, _>(this, |g| g.count);
     if count == 0 {
-        copy_definition(c, def_lo, this);
+        // The descriptor stays a guest buffer; its bytes become the typed header.
+        let bytes = c.bus.read_bytes(def_lo, FlagGroup::HEADER_SIZE);
+        c.object::<FlagGroup>(this).set_header(&bytes);
         let key_ptr = rd32(c, mesh_lo.wrapping_add(0x80));
         let key = rd32(c, key_ptr);
-        c.sw(this.wrapping_add(SET_TRACK), key as u64);
+        c.object::<FlagGroup>(this).track = key;
         call_full(
             c,
             FLAG_MANAGER_GROUP_BUILD_MESH,
             [this_full, mesh, 0, 0, 0, 0, 0, 0],
         )?;
-        count = rd32(c, this.wrapping_add(SET_COUNT));
+        count = c.read_object::<FlagGroup, _>(this, |g| g.count);
     }
-    let addr = this.wrapping_add(count.wrapping_shl(2));
-    c.sw(addr.wrapping_add(SET_ROSTER), mesh);
-    let next = rd32(c, this.wrapping_add(SET_COUNT)).wrapping_add(1);
-    c.sw(this.wrapping_add(SET_COUNT), next as u64);
+    let room = (0..ROSTER_LEN as i64).contains(&(count as i64));
+    if !room {
+        (c.hooks.fatal)(
+            c,
+            GROUP_ADD_FLAG,
+            &format!(
+                "cFlagManager_GroupAddFlag: roster count {count} leaves no room for a flag (0..=59)"
+            ),
+        );
+        return Err(Unwound);
+    }
+    let addr = this.wrapping_add((count as u32).wrapping_shl(2));
+    {
+        let g = c.object::<FlagGroup>(this);
+        g.roster[count as usize] = mesh_lo;
+        g.count = count + 1;
+    }
     Ok(sx(addr))
 }
 
@@ -691,6 +644,9 @@ mod tests {
     const CFG_MUT_COUNT: u32 = CFG + 0x10;
     const CFG_WORLD: u32 = CFG + 0x18;
 
+    /// `cFlagSet` fields.
+    const SET_COUNT: u32 = 0x5c;
+
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
@@ -782,6 +738,10 @@ mod tests {
             let this = c.g[A0][0] as u32;
             let new_count = c.bus.read32(CFG_MUT_COUNT);
             c.bus.write32(this.wrapping_add(SET_COUNT), new_count);
+            // A live typed group keeps its count in the Rust value, not the block.
+            if let Some(g) = c.live_object::<FlagGroup>(this) {
+                g.count = new_count as i32;
+            }
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1055,7 +1015,8 @@ mod tests {
     // Branches: initial count nonzero (skip copy/build) and zero; zero path with aligned
     // definition (both pointers 8-aligned) and every unaligned definition offset 1..7; the
     // 0x40-byte copy's two chunks; group mesh build call; the BuildMesh fake can change the
-    // count so the post-call reload is exercised; negative and large counts in the table append.
+    // count so the post-call reload is exercised; counts 1..59 in the table append (a 61st
+    // flag halts: `group_add_flag_halts_when_the_roster_is_full`).
 
     pair_u64!(
         old_group_add_flag,
@@ -1082,11 +1043,12 @@ mod tests {
             let count = if seed % 3 == 0 {
                 0u32
             } else {
+                // The roster holds 60 flags; counts the game can reach.
                 match (seed / 3) % 5 {
                     0 => 1,
                     1 => 3,
-                    2 => 0xffff_ffff,
-                    3 => 0x8000_0000,
+                    2 => 59,
+                    3 => 42,
                     _ => r.next_u32() % 8,
                 }
             };
@@ -1284,5 +1246,106 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    /// `GroupAddFlag` appends to a live group whose block holds other bytes: no descriptor
+    /// is copied and no mesh is built on the append path.
+    #[test]
+    fn group_add_flag_appends_to_the_live_group() {
+        use crate::flagstate::FlagGroup;
+        let group = DATA + 0x40000;
+        let mesh = DATA + 0x41000;
+        let mut c = crate::difftest::fresh();
+        put32(&mut c, group + SET_COUNT, 1);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.count = 1;
+            g.roster[0] = 0x555;
+            g.speeds = [9, 9, 9, 9];
+        }
+        // The block now claims the group is empty, which would copy and build.
+        put32(&mut c, group + SET_COUNT, 0);
+        let v0 = c_flag_manager_group_add_flag(&mut c, group as u64, 0, mesh as u64).unwrap();
+        assert_eq!(v0, sx(group + 4));
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(group, |g| (g.count, g.roster[0], g.roster[1], g.speeds)),
+            (2, 0x555, mesh, [9, 9, 9, 9])
+        );
+        c.flush_objects();
+        assert_eq!(c.bus.read32(group + SET_COUNT), 2);
+    }
+
+    /// The last roster slot takes the 60th flag of a live group, and an empty live group
+    /// takes its first after the mesh build.
+    #[test]
+    fn group_add_flag_fills_the_roster() {
+        use crate::flagstate::FlagGroup;
+        let group = F + 0x1000;
+        let mesh = F + 0x3000;
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_b038);
+        for count in [59, 0] {
+            {
+                let g = c.object::<FlagGroup>(group);
+                g.count = count;
+                g.roster[59] = 0x777;
+            }
+            // The block claims another count.
+            put32(&mut c, group + SET_COUNT, 7);
+            let v0 = c_flag_manager_group_add_flag(&mut c, group as u64, 0, mesh as u64).unwrap();
+            assert_eq!(
+                v0,
+                sx(group.wrapping_add(4 * count as u32)),
+                "the old v0: self + count << 2"
+            );
+            let g = c.read_object::<FlagGroup, _>(group, |g| {
+                (g.count, g.roster[count as usize], g.roster[59])
+            });
+            let last = if count == 59 { mesh } else { 0x777 };
+            assert_eq!(g, (count + 1, mesh, last));
+        }
+    }
+
+    /// A 61st flag halts, naming the function and the count, and leaves the group alone; so
+    /// does a corrupt negative count.
+    #[test]
+    fn group_add_flag_halts_when_the_roster_is_full() {
+        use crate::flagstate::FlagGroup;
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        let group = F + 0x1000;
+        let mesh = F + 0x3000;
+        for count in [60i32, -1] {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, 0x0034_b038);
+            c.object::<FlagGroup>(group).count = count;
+            put32(&mut c, group + 0x184, 0x48f_bf8);
+            c.hooks.fatal = halting;
+            let r = c_flag_manager_group_add_flag(&mut c, group as u64, 0, mesh as u64);
+            assert!(r.is_err(), "count {count} halted");
+            let halt = HALT.with(|h| h.borrow().clone());
+            assert_eq!(
+                halt.as_ref().map(|(pc, _)| *pc),
+                Some(GROUP_ADD_FLAG),
+                "the halt names the function"
+            );
+            assert_eq!(
+                halt.as_ref()
+                    .map(|(_, m)| m.contains(&format!("roster count {count}"))),
+                Some(true),
+                "the halt names the count: {halt:?}"
+            );
+            c.flush_objects();
+            assert_eq!(c.bus.read32(group + SET_COUNT) as i32, count);
+            assert_eq!(
+                c.bus.read32(group + 0x184),
+                0x48f_bf8,
+                "the vtable word is untouched"
+            );
+        }
     }
 }
