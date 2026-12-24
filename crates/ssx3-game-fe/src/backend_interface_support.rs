@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::BERace;
 
 const ALLOCATE: u32 = 0x0031_7d70;
 const STATE_CONTEXT: u32 = 0;
@@ -171,8 +172,14 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwou
 fn get_state(c: &mut Cpu, context: u64, phase: Phase) -> Result<u64, Unwound> {
     if c.lw(global(c, phase.global_offset())) == 0 {
         let block = legacy_call(c, ALLOCATE, &[8, sx(phase.allocation_name()), 0, 0])?;
-        // Publication is last, even if the allocator returns an aliased word.
-        c.sw(field(block, STATE_CONTEXT), context);
+        // Publication is last, even if the allocator returns an aliased word. The race
+        // state's context is typed state; its vtable word stays in RAM, as the pre/post
+        // states keep both words in RAM.
+        if matches!(phase, Phase::Race) {
+            c.object::<BERace>(block as u32).context = context as u32;
+        } else {
+            c.sw(field(block, STATE_CONTEXT), context);
+        }
         c.sw(field(block, STATE_VTABLE), sx(phase.table()));
         c.sw(global(c, phase.global_offset()), block);
     }
@@ -618,7 +625,7 @@ mod tests {
             }
             2 => OBJECT,
             3 | 4 => 0,
-            5 => singleton,
+            5 => singleton.wrapping_add(8),
             6 => singleton.wrapping_sub(if entry == 0x0014_48d8 { 12 } else { 4 }),
             _ => {
                 c.bus.write32(UNWIND_AT, 0);
