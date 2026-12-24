@@ -224,10 +224,10 @@ const GAME_GP_ADDR: u32 = 0x004a_30f0;
 /// The `hud` string hashed to find the HUD UI state (`0x4a0000 + 0x34a0`).
 const STR_HUD: u32 = 0x004a_34a0;
 /// `Game`: the UI (`+0x48`, its state stack at `+0x18`) and the cut-scene transition manager (`+0x64`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI: u32 = 0x48;
 const UI_STATE_STACK: u32 = 0x18;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_CUTSCENE: u32 = 0x64;
 /// The HUD UI state: its vtable at `+8`, the event slot 24.
 const HUD_VTABLE: u32 = 0x8;

@@ -120,13 +120,13 @@ const GP_VIEW_RESET_FLOAT: i32 = -0x4788;
 const GP_SCRIPT_DB: i32 = 0x3f8;
 /// World to race, race to the rider array (`+0x84` both).
 const WORLD_RACE: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_RIDERS: u32 = 0x84;
 /// A rider: the script object (`+0xa0`), the cleanup argument (`+0xa8`), the controller (`+0xac`);
 /// the controller's attached flag (`+0x18`); the rider's position (`+0x20`, 16 bytes).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RIDER_SCRIPT_OBJ: u32 = 0xa0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RIDER_CONTROLLER: u32 = 0xac;
 const CONTROLLER_ATTACHED: u32 = 0x18;
 /// The rider's script object: the vtable (`+0x14`; slot 4 is called at the end of a camera's
