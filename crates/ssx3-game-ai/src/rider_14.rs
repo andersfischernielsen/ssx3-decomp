@@ -72,7 +72,7 @@ const R_MATRIX_UP: u32 = 0x1c0;
 /// The rider's model (`+0x780`; its `+0x30` is the bone table, 0x40 bytes a bone, the translation
 /// at `+0x30`).
 const R_MODEL: u32 = 0x780;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const M_BONES: u32 = 0x30;
 /// The two bones the shadow centre is taken between (indices at `+0x8e8` and `+0x918`).
 const R_BONE_A: u32 = 0x8e8;

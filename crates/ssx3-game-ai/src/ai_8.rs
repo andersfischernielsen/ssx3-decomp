@@ -103,15 +103,15 @@ const RACE_MODE: u32 = 0x0053_5c12;
 /// waiting for the session), the race ticks, the countdown after the first finisher (-1: done)
 /// and the player list with its count. An entry points at its rider at `+0x18`; the rider holds
 /// its finish time (`+0x470`, negative: not finished) and the forced-finish flag (`+0x480`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_STATE: u32 = 0x0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_TIMER: u32 = 0x8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_COUNTDOWN: u32 = 0x18;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS: u32 = 0x40;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDER_COUNT: u32 = 0x7c;
 const ACTOR_RIDER: u32 = 0x18;
 const RIDER_FINISH_TIME: u32 = 0x470;
