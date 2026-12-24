@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::Ai;
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -142,9 +142,6 @@ const RIDER_DTOR_TABLE: u32 = 0x6e8;
 /// The load-state interface's vtable (`+0xde8`).
 const INTERFACE_VTABLE: u32 = 0xde8;
 /// The air predictor: the two heights (`+0x98`, `+0xa0`) and the kind (`+0xac`).
-const AIR_HEIGHT_TOP: u32 = 0x98;
-const AIR_HEIGHT_BOTTOM: u32 = 0xa0;
-const AIR_KIND: u32 = 0xac;
 /// An animation sequence: its two times (`+8`, `+0x10`), the rate written back (`+0x90`) and the
 /// flag word (`+0xb0`).
 const SEQ_START: u32 = 0x08;
@@ -652,14 +649,18 @@ fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     let holder = rd32(c, this + HP_RIDER);
     let air = read_rider(c, holder, |x| x.air_predictor);
-    let kind = rd32(c, air + AIR_KIND);
+    let kind = read_air_predictor(c, air, |x| x.sim_state as u32);
     if kind != 1 && kind != 3 {
         return Ok(());
     }
     let holder = rd32(c, this + HP_RIDER);
     let air = read_rider(c, holder, |x| x.air_predictor);
-    let bottom = rdf(c, air + AIR_HEIGHT_BOTTOM);
-    let top = rdf(c, air + AIR_HEIGHT_TOP);
+    let (bottom, top) = read_air_predictor(c, air, |x| {
+        (
+            FpuF32::from_f32(x.cur_air_time),
+            FpuF32::from_f32(x.total_air_time),
+        )
+    });
     let descent = top - bottom;
     if !FpuF32::ZERO.lt(descent) {
         return Ok(());
@@ -822,6 +823,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The air predictor's word at this offset (the fixtures write it raw).
+    const AIR_HEIGHT_TOP: u32 = 0x98;
+    /// The air predictor's word at this offset (the fixtures write it raw).
+    const AIR_HEIGHT_BOTTOM: u32 = 0xa0;
+    /// The air predictor's word at this offset (the fixtures write it raw).
+    const AIR_KIND: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};

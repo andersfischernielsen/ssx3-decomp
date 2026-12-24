@@ -34,7 +34,8 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
+use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::race::{GameModule, TrickNameDef, read_metrix, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,8 +50,6 @@ const GP_BASE: u32 = 0x004a_30f0;
 const M_HISTORY: u32 = 0xa8;
 /// `totals.tricks_at_level` (a grade past the six counters lands on the words after them).
 const T_TRICKS_AT_LEVEL: u32 = 0x16c;
-/// `totals.best_trick` (8 bytes, unnamed), raw.
-const T_BEST_TRICK: u32 = 0x190;
 /// The bytes of the metrics block `SaveState` writes.
 const SAVED_BYTES: u32 = 0x1ac;
 
@@ -197,16 +196,10 @@ fn copy8(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// Whether the 8 bytes at `a` and `b` are equal.
-fn same8(c: &mut Cpu, a: u32, b: u32) -> bool {
-    for k in 0..8u32 {
-        let x = c.lbu(a.wrapping_add(k));
-        let y = c.lbu(b.wrapping_add(k));
-        if x != y {
-            return false;
-        }
-    }
-    true
+/// The 8-byte trick name at `a` (guest memory outside the metrix: a definition or a scratch
+/// buffer).
+fn name_at(c: &mut Cpu, a: u32) -> TrickNameDef {
+    TrickNameDef::from_le(&c.bus.read_bytes(a, 8))
 }
 
 /// Whether the event is a career free ride (event kind 4 and game path 0: the world circuit).
@@ -373,7 +366,8 @@ pub fn finish_trick(
                 });
             }
             if new_best {
-                copy8(c, buf, m + T_BEST_TRICK);
+                let name = name_at(c, buf);
+                with_metrix(c, m, |x| x.totals.best_trick = name);
             }
             if has_ubers {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -757,21 +751,26 @@ pub fn count_trick_repeats(c: &mut Cpu, m: u32, def: u32) -> u32 {
         return 0;
     }
     let flags = rd32(c, def.wrapping_add(4)) & 0x3_f800;
-    let mut repeats = 0u32;
-    if flags != 0x800 {
-        let kind = rd32(c, def) & 0x0fc0_0000;
-        if kind != 0x0040_0000 {
-            for i in 0..10u32 {
-                let entry = m.wrapping_add(M_HISTORY).wrapping_add(i << 3);
-                if same8(c, def, entry) {
-                    repeats += 1;
-                }
-            }
-        }
+    let name = name_at(c, def);
+    let counted = flags != 0x800 && rd32(c, def) & 0x0fc0_0000 != 0x0040_0000;
+    let repeats = if counted {
+        read_metrix(c, m, |x| {
+            x.trick_history.iter().filter(|&&e| e == name).count() as u32
+        })
+    } else {
+        0
+    };
+    // The position is kept modulo 10; an out-of-range one (never seen) writes where the old body
+    // did, outside the history.
+    let in_range = (position as usize) < 10;
+    if !in_range {
+        let at = m.wrapping_add(position << 3).wrapping_add(M_HISTORY);
+        copy8(c, def, at);
     }
-    let at = m.wrapping_add(position << 3).wrapping_add(M_HISTORY);
-    copy8(c, def, at);
     with_metrix(c, m, |x| {
+        if in_range {
+            x.trick_history[position as usize] = name;
+        }
         let next = (x.trick_history_ptr as u32).wrapping_add(1);
         let (_, rem) = sdiv(next as i32, 10);
         x.trick_history_ptr = rem;

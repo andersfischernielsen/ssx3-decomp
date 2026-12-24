@@ -169,7 +169,8 @@ pub fn check_score_milestone(
     kind: u32,
     x: FpuF32,
 ) -> R<i32> {
-    let n = rd32(c, index);
+    // `index` points at a word of the typed metrix: read and write it through a window.
+    let n = c.peek_span(index, 4, |c| rd32(c, index));
     let entry = table.wrapping_add(n << 3);
     let threshold = rdf(c, entry);
     if threshold.lt(FpuF32::ZERO) {
@@ -180,7 +181,7 @@ pub fn check_score_milestone(
     }
     let multiplier = FpuF32::from_f32(read_metrix(c, m, |x| x.points_multiplier));
     let mult = rdf(c, entry.wrapping_add(4));
-    wr32(c, index, n.wrapping_add(1));
+    c.lend_span(index, 4, |c| wr32(c, index, n.wrapping_add(1)));
     let bonus = (mult * multiplier + FpuF32(F_0_5)).to_i32();
     for id in 0x1c..=0x20u32 {
         gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;

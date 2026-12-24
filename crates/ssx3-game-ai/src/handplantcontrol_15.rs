@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,7 +120,6 @@ const HP_VEL_Z: u32 = 0x18;
 /// The air predictor: two quads and the state (1 and 3 are landed).
 const AP_VEC10: u32 = 0x10;
 const AP_VEC20: u32 = 0x20;
-const AP_STATE: u32 = 0xac;
 
 /// The frames of the old bodies.
 const UPDATE_FRAME: u32 = 0xa0;
@@ -306,7 +305,7 @@ fn read_pos(c: &mut Cpu, pos: u32) -> [u32; 3] {
 
 /// The air predictor has landed (state 1 or 3).
 fn landed(c: &mut Cpu, ap: u32) -> bool {
-    let st = rd32(c, ap.wrapping_add(AP_STATE));
+    let st = read_air_predictor(c, ap, |x| x.sim_state);
     st == 1 || st == 3
 }
 
@@ -480,7 +479,9 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])?;
                 } else {
                     let ap = read_rider(c, rider, |x| x.air_predictor);
-                    let n = rdq(c, ap + AP_VEC20);
+                    let n = read_air_predictor(c, ap, |x| {
+                        x.guess_land_normal.map(|f| VuF32(f.to_bits()))
+                    });
                     let vel = rdq(c, hp + HP_VEL);
                     let d = fp(vdot(n, vel));
                     if FpuF32::ZERO.lt(d) {
@@ -488,11 +489,14 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                         c.f[12] = (s + s).0;
                         let k = lit(c, LIT_ORIENT_SCALE);
                         c.f[13] = (s * k).0;
-                        gcall(
-                            c,
-                            RIDER_UPDATE_ORIENTATION,
-                            [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
-                        )?;
+                        // The landing normal and velocity are fields of the typed predictor.
+                        c.peek_at(&[ap + AP_VEC20, ap + AP_VEC10], |c| {
+                            gcall(
+                                c,
+                                RIDER_UPDATE_ORIENTATION,
+                                [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
+                            )
+                        })?;
                     }
                 }
             }
@@ -824,6 +828,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The air predictor's word at this offset (the fixtures write it raw).
+    const AP_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
