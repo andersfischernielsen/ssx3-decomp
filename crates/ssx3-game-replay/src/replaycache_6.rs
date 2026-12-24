@@ -436,9 +436,25 @@ pub fn replay_save_write_snapshot(c: &mut Cpu, this: u32) -> R<()> {
 /// of the current state (0 to 9 the twelve-entry table's real targets, 10 advances to 11, the
 /// rest do nothing); hands back the block (`+0x63c`) and its used size (true).
 pub fn replay_write_save_block(c: &mut Cpu, this: u32, out_buffer: u32, out_size: u32) -> R<bool> {
+    match replay_write_save_block_value(c, this)? {
+        None => {
+            wr32(c, out_size, 0);
+            Ok(false)
+        }
+        Some((buffer, used)) => {
+            wr32(c, out_size, used);
+            wr32(c, out_buffer, buffer);
+            Ok(true)
+        }
+    }
+}
+
+/// `Replay_WriteSaveBlock` as an owned result: `None` at the last state (nothing written; also
+/// when the save state never finishes, which halts), else the block (`+0x63c`) and its used size.
+/// The typed memory-card write callback consumes this instead of two out-pointers.
+pub fn replay_write_save_block_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u32)>> {
     if rd32(c, this.wrapping_add(R_SAVE_STATE)) == SAVE_STATE_DONE {
-        wr32(c, out_size, 0);
-        return Ok(false);
+        return Ok(None);
     }
     let buffer = rd32(c, this.wrapping_add(R_SAVE_BUFFER));
     wr32(c, this.wrapping_add(R_SAVE_USED), 0);
@@ -468,14 +484,12 @@ pub fn replay_write_save_block(c: &mut Cpu, this: u32, out_buffer: u32, out_size
                 0x0027_10a8,
                 "Replay_WriteSaveBlock: the save state never finishes",
             );
-            return Ok(false);
+            return Ok(None);
         }
     }
     let used = rd32(c, this.wrapping_add(R_SAVE_USED));
-    wr32(c, out_size, used);
     let buffer = rd32(c, this.wrapping_add(R_SAVE_BUFFER));
-    wr32(c, out_buffer, buffer);
-    Ok(true)
+    Ok(Some((buffer, used)))
 }
 
 /// `bool RampTrack::Start(this, keys, seq, flags)` (0x273530): starts a ramp track. Stores
