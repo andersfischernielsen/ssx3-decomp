@@ -3398,11 +3398,75 @@ pub fn get_status_text(c: &mut Cpu, this: u32, out: u32, _n: u32) -> R<()> {
     })
 }
 
-/// `void MCManager_GetCardErrorText(this, slot, dst)` (0x241710): the text of a slot's state.
+/// `void MCManager_GetCardErrorText(this, slot, dst)` (0x241710): the text of a slot's state,
+/// written to `dst`.
 pub fn get_card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: u32) -> R<()> {
+    card_error_text(c, this, idx, Some(dst)).map(|_| ())
+}
+
+/// [`get_card_error_text`] as an owned result: the text of the slot's state (`None`: the card
+/// answers nothing, `dst` would stay as it was). The card's predicates, the slot name and the
+/// locale string are asked exactly as in the adapter's body; only the last step (the copy of the
+/// device name or the `%s` substitution into `dst`) is done in Rust.
+pub fn get_card_error_text_value(c: &mut Cpu, this: u32, idx: u32) -> R<Option<Vec<u16>>> {
+    card_error_text(c, this, idx, None)
+}
+
+/// The wide string at `at` (up to its terminator, at most `0x400` units).
+fn read_wide(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    while units.len() < 0x400 {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    units
+}
+
+/// `UStr_Sprintf(format, arg)` for a format with `%s` (the wide argument) and `%%` only, which
+/// every error text of the card has; any other conversion halts the machine with a message.
+fn format_wide_s(c: &mut Cpu, format: u32, arg: &[u16]) -> Vec<u16> {
+    let format = read_wide(c, format);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < format.len() {
+        let unit = format[i];
+        i += 1;
+        if unit != u16::from(b'%') {
+            out.push(unit);
+            continue;
+        }
+        match format.get(i).copied() {
+            Some(u) if u == u16::from(b's') => out.extend_from_slice(arg),
+            Some(u) if u == u16::from(b'%') => out.push(u),
+            other => {
+                let pc = c.pc;
+                c.fatal(
+                    pc,
+                    &format!("MCManager_GetCardErrorText: format conversion {other:?}"),
+                );
+                return out;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The shared body: with `dst` the old text routine (the copy or `UStr_Sprintf` into `dst`, the
+/// calls the boundary test compares); without it the text as an owned value.
+fn card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: Option<u32>) -> R<Option<Vec<u16>>> {
     let card = rd32(c, this + mgr::CARD);
     // The first call leaves the incoming `dst` in `a2` and the card in `a3`.
-    let has = gvcall(c, card, 0, card_slot::SLOT_HAS_CARD, &[idx, dst, card])? != 0;
+    let has = gvcall(
+        c,
+        card,
+        0,
+        card_slot::SLOT_HAS_CARD,
+        &[idx, dst.unwrap_or(0), card],
+    )? != 0;
     scratch(c, 0x200, |c, buf| {
         let (key, copy_name) = 'pick: {
             if !has {
@@ -3418,7 +3482,7 @@ pub fn get_card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: u32) -> R<()> 
                 break 'pick (Some(text::NOT_FORMATTED), false);
             }
             if card_call_1(c, this, card_8::SLOT_V57, idx)? == 0 {
-                return Ok(());
+                return Ok(None);
             }
             (None, true)
         };
@@ -3427,17 +3491,30 @@ pub fn get_card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: u32) -> R<()> 
             let name = this
                 .wrapping_add(idx.wrapping_mul(dev_rec::SIZE))
                 .wrapping_add(DEV_NAME);
+            let Some(dst) = dst else {
+                let device_name = read_wide(c, name);
+                if !device_name.is_empty() {
+                    return Ok(Some(device_name));
+                }
+                let s = locale_string(c, text::NO_NAME)?;
+                let slot_name = read_wide(c, buf);
+                return Ok(Some(format_wide_s(c, s, &slot_name)));
+            };
             if gcall(c, USTR_LENGTH, [name])? != 0 {
                 gcall(c, USTR_COPY, [dst, name])?;
-                return Ok(());
+                return Ok(None);
             }
             let s = locale_string(c, text::NO_NAME)?;
             gcall(c, USTR_SPRINTF, [dst, s, buf])?;
-            return Ok(());
+            return Ok(None);
         }
         let s = locale_string(c, key.unwrap_or(text::NO_CARD))?;
+        let Some(dst) = dst else {
+            let slot_name = read_wide(c, buf);
+            return Ok(Some(format_wide_s(c, s, &slot_name)));
+        };
         gcall(c, USTR_SPRINTF, [dst, s, buf])?;
-        Ok(())
+        Ok(None)
     })
 }
 
