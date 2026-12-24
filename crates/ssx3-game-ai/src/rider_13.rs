@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_animation::animmodel::expose_skel_bone;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
@@ -665,8 +666,8 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
             let bone = rd32(c, r + BOARD_ROOT_BONE);
             let bones = rd32(c, model + MODEL_BONES);
             at = bones.wrapping_add(bone << 5);
-            // The probe reads the bone from guest memory.
-            c.release_object(bones);
+            // The probe reads the bone through a pointer: expose it; the skeleton stays typed.
+            expose_skel_bone(c, model, bone);
         }
         gcall(c, PROBE_GROUND, [r, at])?;
     }

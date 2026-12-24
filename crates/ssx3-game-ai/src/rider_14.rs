@@ -521,9 +521,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
     let model = rd32(c, rider.wrapping_add(R_MODEL));
     let bones = rd32(c, model.wrapping_add(MODEL_SKEL));
-    // The projection is register-level and gets the bone matrices' pointer: the typed array (if
-    // there is one) is written back and dropped first.
-    c.release_object(bones);
+    // The projection reads the bone matrices through the typed array: it stays typed.
     c.g[T0][0] = sx(bones);
     c.g[T1][0] = 0;
     gcall(

@@ -494,8 +494,8 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     c.f[12] = radius_scale.0;
     c.f[13] = ninety.0;
     c.g[T0][0] = sx(bone);
-    // The sphere tree reads the bone from guest memory.
-    c.release_object(bones);
+    // `t0` keeps the bone's address, as the old body leaves it; `SetSpheres` reads the points
+    // and radii only.
     gcall(c, SPHERE_TREE_UPDATE, [tree, 4, buf + POINTS, buf + RADII])?;
     Ok(())
 }

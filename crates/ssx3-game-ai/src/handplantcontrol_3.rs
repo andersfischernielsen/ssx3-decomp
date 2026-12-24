@@ -43,7 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -393,8 +393,8 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let list = rd32(c, rider + R_OVERLAP);
     let point = table.wrapping_add(node << 5);
     let hit = sp;
-    // The search reads the pose point from guest memory.
-    c.release_object(table);
+    // The search reads the pose point through a pointer: expose it; the skeleton stays typed.
+    expose_skel_bone(c, pose, node);
     let found = gcall(c, FIND_NEAREST_RAIL, [list, point, hit, 1])?;
     if found != 0 {
         let search = Search {

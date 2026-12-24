@@ -40,7 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{BoneRecord, MODEL_BONES, skel_bone};
+use ssx3_game_animation::animmodel::{BoneRecord, MODEL_BONES, expose_skel_bone, skel_bone};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -457,9 +457,9 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             wrq(c, buf + 0x30, ang);
             let rider = rd32(c, this + WIPEOUT_RIDER);
             let owner = rd32(c, rider + RIDER_OWNER);
-            // The callee reads the pose from guest memory.
+            // The callee reads the pose through a pointer: expose it; the skeleton stays typed.
             let poses = rd32(c, model + MODEL_BONES);
-            c.release_object(poses);
+            expose_skel_bone(c, model, node2);
             let pose2_at = poses.wrapping_add(node2 << 5);
             gcall(
                 c,
