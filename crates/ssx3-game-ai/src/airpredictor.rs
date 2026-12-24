@@ -322,7 +322,32 @@ pub fn air_predictor_step(
     out_vel: u32,
 ) -> FpuF32 {
     let max = FpuF32::from_f32(read_air_predictor(c, ap, |x| x.terminal_vel));
-    // The vectors are usually the predictor's own (`+0x50`..`+0x80`) or the rider's fields.
+    // In place on the predictor's own vectors (the simulation, the 1/60 s ticks): typed.
+    let sim = (ap.wrapping_add(AP_SIM_POS), ap.wrapping_add(AP_SIM_VEL));
+    let tick = (ap.wrapping_add(AP_TICK_POS), ap.wrapping_add(AP_TICK_VEL));
+    if (pos, vel) == (out_pos, out_vel) && ((pos, vel) == sim || (pos, vel) == tick) {
+        let own_sim = (pos, vel) == sim;
+        let (p, v) = read_air_predictor(c, ap, |x| {
+            if own_sim {
+                (lanes(x.cur_sim_pos), lanes(x.cur_sim_vel))
+            } else {
+                (lanes(x.prev_tick_pos), lanes(x.prev_tick_vel))
+            }
+        });
+        let (p, v, speed) = step_values(c, p, v, max);
+        with_air_predictor(c, ap, |x| {
+            let (xp, xv) = if own_sim {
+                (&mut x.cur_sim_pos, &mut x.cur_sim_vel)
+            } else {
+                (&mut x.prev_tick_pos, &mut x.prev_tick_vel)
+            };
+            *xp = floats(p);
+            *xv = floats(v);
+        });
+        return speed;
+    }
+    // Other vectors (the rider's fields, a caller's buffer) may alias: the old order of reads
+    // and writes.
     c.lend_at(&[pos, vel, out_pos, out_vel], |c| {
         let step = lit(c, GP_STEP_STEP);
         let moved = vscale(rdq(c, vel), vu(step));
@@ -351,6 +376,26 @@ pub fn air_predictor_step(
         }
         speed
     })
+}
+
+/// `AirPredictor_Step` on values, for distinct input and output vectors: the next position,
+/// the next velocity (capped at `max`) and the speed.
+fn step_values(c: &mut Cpu, pos: V4, vel: V4, max: FpuF32) -> (V4, V4, FpuF32) {
+    let step = lit(c, GP_STEP_STEP);
+    let next_pos = vadd(pos, vscale(vel, vu(step)));
+    let drag = lit(c, GP_STEP_DRAG);
+    let gravity = if FpuF32::ZERO.lt(fp(vel[2])) {
+        lit(c, GP_STEP_GRAVITY_RISING)
+    } else {
+        lit(c, GP_STEP_GRAVITY_FALLING)
+    };
+    let (dx, dy) = (fp(vel[0]) * drag, fp(vel[1]) * drag);
+    let next_vel = vadd(vel, [vu(dx), vu(dy), vu(gravity), VuF32::ZERO]);
+    let speed = fp(VuF32::sqrt(vdot(next_vel, next_vel)));
+    if max.lt(speed) {
+        return (next_pos, vscale(next_vel, vu(max.div(speed))), max);
+    }
+    (next_pos, next_vel, speed)
 }
 
 // --- Simulate. ---------------------------------------------------------------------------------

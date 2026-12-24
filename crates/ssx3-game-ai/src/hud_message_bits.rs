@@ -84,7 +84,17 @@ fn is_active(c: &mut Cpu, metrix: u64) -> bool {
     abi::set_reg(c, V1, word);
     abi::set_reg(c, A0, mask);
     let at = word as u32;
-    c.peek_at(&[at], |c| Addr(at).lw(c)) & mask != 0
+    // A word of the metrix's own bit set (ids below 64) is a typed field; any other address
+    // (a larger id, registers an event changed) is read through a window.
+    let slot = at.wrapping_sub(base.off(ACTIVE_BITS).0);
+    let value = if slot == 0 || slot == 4 {
+        sx(read_metrix(c, base.0, |m| {
+            m.active_fx_list_cache[slot as usize / 4]
+        }))
+    } else {
+        c.peek_at(&[at], |c| Addr(at).lw(c))
+    };
+    value & mask != 0
 }
 
 fn a_is_active(c: &mut Cpu) {
