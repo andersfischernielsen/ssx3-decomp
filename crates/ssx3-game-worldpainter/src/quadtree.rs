@@ -19,24 +19,11 @@
 //! each sibling after the preceding subtree returns and each node's `self+0x20` base pointer at
 //! the original points.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `cPS2MemCard_RequestListDirW` (0x002c4198): its `0x410`-byte frame holds the 1000-byte
-//!   ASCII buffer at `frame+0` written by legacy `UStr_ToAscii` (0x002c2580) with
-//!   `a0 = frame+0` (call return 0x002c41b0), then passed as `a1 = frame+0` to virtual slot 6 of
-//!   `*self` (`delta` at `self->vt + 0x30`, `fn` at `self->vt + 0x34`, call return 0x002c41c8).
-//!   Frontier: the callee-written 1000-byte buffer at `frame+0`.
-//! - `cPS2MemCard_v38` (0x002c46c0): its `0x80`-byte frame holds the 64-byte name buffer at
-//!   `frame+0` written through `a2 = frame+0` by legacy `cPS2MemCard_GetSaveName` (0x002c54d0,
-//!   call return 0x002c46e8), then passed as `a1 = frame+0` to virtual slot 36 of `self`
-//!   (`delta` at `vt + 0x120`, `fn` at `vt + 0x124`, call return 0x002c4708). Frontier: the
-//!   callee-written 64-byte name buffer at `frame+0`.
-//! - `cPS2MemCard_v29` (0x002c4800): its `0x80`-byte frame holds the 64-byte name buffer at
-//!   `frame+0` written through `a2 = frame+0` by legacy `cPS2MemCard_GetSaveName` (0x002c54d0,
-//!   call return 0x002c4828), then passed as `a1 = frame+0` to legacy
-//!   `cPS2MemCard_RequestReadSave` (0x002c4788, call return 0x002c483c). Frontier: the
-//!   callee-written 64-byte name buffer at `frame+0`.
+//! `cPS2MemCard_RequestListDirW`, `cPS2MemCard_v38` and `cPS2MemCard_v29` are native: the ASCII
+//! text they pass on (the narrowed wide name, the slot's save name) is built as a Rust `Vec<u8>`
+//! by the owned cores `quadtree_9::ustr_to_ascii_bytes` and `quadtree_8::save_name_bytes`, and
+//! lent to the one callee that takes it in a scratch buffer below `sp` (`with_text_buffer`).
+//! `quad_tree_flatten_node_value` is the owned-count form of the flattener for `QuadTree_Compact`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the stack scratch above), event back-edge delivery timing (native code charges no cycles, so
@@ -65,6 +52,7 @@ const MEM_CARD_CTOR: u32 = 0x002c_3fa8;
 const MEM_CARD_INIT: u32 = 0x002c_4050;
 const MEM_CARD_SET_STATE: u32 = 0x002c_48c0;
 const MEM_CARD_CLOSE: u32 = 0x002c_6360;
+const MEM_CARD_REQUEST_READ_SAVE: u32 = 0x002c_4788;
 const MEM_FREE_2523A8: u32 = 0x0025_23a8;
 const BUILTIN_DELETE_317E50: u32 = 0x0031_7e50;
 const STRCPY: u32 = 0x0041_66f4;
@@ -162,25 +150,61 @@ fn sx_add(lo: u32, hi: u32) -> u64 {
 
 // --- QuadTree_FlattenNode (0x2c2088). ----------------------------------------------------------
 
+/// Where `QuadTree_FlattenNode` keeps its running node count: the guest word its `a2` points at
+/// (the register entry), or a Rust value (typed callers whose count is private to them).
+trait Counter {
+    fn get(&mut self, c: &mut Cpu) -> u32;
+    fn set(&mut self, c: &mut Cpu, v: u32);
+}
+
+struct GuestCounter(u32);
+
+impl Counter for GuestCounter {
+    fn get(&mut self, c: &mut Cpu) -> u32 {
+        rd32(c, self.0)
+    }
+    fn set(&mut self, c: &mut Cpu, v: u32) {
+        wr32(c, self.0, v);
+    }
+}
+
+struct OwnedCounter(u32);
+
+impl Counter for OwnedCounter {
+    fn get(&mut self, _c: &mut Cpu) -> u32 {
+        self.0
+    }
+    fn set(&mut self, _c: &mut Cpu, v: u32) {
+        self.0 = v;
+    }
+}
+
 /// Write one flattened node entry (`out[*count] = {node->f0, node->f4}`), record its index in
 /// `map[((node - self->base) >> 3) & 0xffff]`, bump `*count`, and answer whether its first child
 /// word has bit 0 set. Reads and stores happen in the generated body's exact order.
-fn flatten_visit(c: &mut Cpu, this: u32, out: u32, count: u32, map: u32, node: u32) -> bool {
-    let count_a = rd32(c, count);
+fn flatten_visit<K: Counter>(
+    c: &mut Cpu,
+    this: u32,
+    out: u32,
+    count: &mut K,
+    map: u32,
+    node: u32,
+) -> bool {
+    let count_a = count.get(c);
     let payload4 = rd32(c, node.wrapping_add(4));
     let out_a = out.wrapping_add(count_a << 3);
     wr32(c, out_a.wrapping_add(4), payload4);
 
-    let count_b = rd32(c, count);
+    let count_b = count.get(c);
     let payload0 = rd32(c, node);
     let out_b = out.wrapping_add(count_b << 3);
     wr32(c, out_b, payload0);
 
     let base = rd32(c, this.wrapping_add(0x20));
-    let count_c = rd32(c, count);
+    let count_c = count.get(c);
     let entry = (((node.wrapping_sub(base)) >> 3) & 0xffff) << 2;
     wr32(c, map.wrapping_add(entry), count_c);
-    wr32(c, count, count_c.wrapping_add(1));
+    count.set(c, count_c.wrapping_add(1));
 
     (c.lhu(node) & 1) != 0
 }
@@ -190,13 +214,7 @@ struct FlattenFrame {
     next: u32,
 }
 
-/// `void QuadTree_FlattenNode(self, out, count, map, node)` (0x2c2088): emit a quadtree node into
-/// the flat array (`out[*count] = {node->f0, node->f4}`), record its index in `map`
-/// (`((node - self->base) >> 3) & 0xffff`), then visit the four children (`base + (word >> 1) * 8`)
-/// when the node's first child word has bit 0 set. Iterative preorder with an explicit frame
-/// stack (no host-stack recursion); each sibling word and base pointer is re-read when its turn
-/// comes.
-pub fn quad_tree_flatten_node(c: &mut Cpu, this: u32, out: u32, count: u32, map: u32, node: u32) {
+fn flatten_walk<K: Counter>(c: &mut Cpu, this: u32, out: u32, count: &mut K, map: u32, node: u32) {
     let mut stack: Vec<FlattenFrame> = Vec::new();
     if flatten_visit(c, this, out, count, map, node) {
         stack.push(FlattenFrame { node, next: 0 });
@@ -227,6 +245,54 @@ pub fn quad_tree_flatten_node(c: &mut Cpu, this: u32, out: u32, count: u32, map:
             });
         }
     }
+}
+
+/// `void QuadTree_FlattenNode(self, out, count, map, node)` (0x2c2088): emit a quadtree node into
+/// the flat array (`out[*count] = {node->f0, node->f4}`), record its index in `map`
+/// (`((node - self->base) >> 3) & 0xffff`), then visit the four children (`base + (word >> 1) * 8`)
+/// when the node's first child word has bit 0 set. Iterative preorder with an explicit frame
+/// stack (no host-stack recursion); each sibling word and base pointer is re-read when its turn
+/// comes. `count` is the guest word holding the running count.
+pub fn quad_tree_flatten_node(c: &mut Cpu, this: u32, out: u32, count: u32, map: u32, node: u32) {
+    flatten_walk(c, this, out, &mut GuestCounter(count), map, node);
+}
+
+/// [`quad_tree_flatten_node`] with the running count as a Rust value (no guest word): the same
+/// reads and stores, the count starts at `count` and the final one is returned.
+pub fn quad_tree_flatten_node_value(
+    c: &mut Cpu,
+    this: u32,
+    out: u32,
+    map: u32,
+    node: u32,
+    count: u32,
+) -> u32 {
+    let mut counter = OwnedCounter(count);
+    flatten_walk(c, this, out, &mut counter, map, node);
+    counter.0
+}
+
+/// Run `f` with `text` and a terminating NUL laid out in a scratch buffer just below `sp`, lent to
+/// the callee `f` makes (the accepted bridge: typed code fills it and lends it to one call). `sp`
+/// is restored on success and left lowered on an unwind, as the old prologue/epilogue.
+pub(crate) fn with_text_buffer<T>(
+    c: &mut Cpu,
+    text: &[u8],
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    let old = c.g[SP][0];
+    let size = (text.len() as u32 + 1 + 15) & !15;
+    let base = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(base);
+    for (i, b) in text.iter().enumerate() {
+        c.sb(base.wrapping_add(i as u32), *b as u64);
+    }
+    c.sb(base.wrapping_add(text.len() as u32), 0);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
 }
 
 // --- MemCard_AsciiToSjisString (0x2c2210). -----------------------------------------------------
@@ -572,6 +638,69 @@ pub fn c_ps2_mem_card_request_list_dir(c: &mut Cpu, self_full: u64, name_full: u
     call_full(c, STRCPY, [dst, name_full, 0, 0, 0, 0, 0, 0])?;
     call_full(c, MEM_CARD_SET_STATE, [self_full, 5, 0, 0, 0, 0, 0, 0])?;
     Ok(())
+}
+
+// --- cPS2MemCard_RequestListDirW (0x2c4198). ---------------------------------------------------
+
+/// `void cPS2MemCard_RequestListDirW(cPS2MemCard* self, const u16* name)` (0x2c4198): narrow the
+/// wide name to ASCII and pass it to virtual slot 6 of `*self` (`{ i16 delta; i16; u32 fn }` at
+/// `vt + 0x30`), `this = self + delta`.
+pub fn c_ps2_mem_card_request_list_dir_w(c: &mut Cpu, self_full: u64, name_full: u64) -> R<()> {
+    let text = crate::quadtree_9::ustr_to_ascii_bytes(c, name_full);
+    let this = self_full as u32;
+    let vt = c.lw(this) as u32;
+    let delta = c.lh(vt.wrapping_add(0x30)) as u32;
+    let func = c.lw(vt.wrapping_add(0x34)) as u32;
+    let adjusted = sx_add(this, delta);
+    with_text_buffer(c, &text, |c, buf| {
+        call_full(c, func, [adjusted, sx(buf), 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
+// --- cPS2MemCard_v38 (0x2c46c0). ---------------------------------------------------------------
+
+/// `void cPS2MemCard_v38(cPS2MemCard* self, int slot, a2, a3)` (0x2c46c0): the slot's save name
+/// goes to virtual slot 36 of `*self` (`vt + 0x120`) with the incoming `a2`/`a3` lanes forwarded.
+pub fn c_ps2_mem_card_v38(
+    c: &mut Cpu,
+    self_full: u64,
+    slot_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<()> {
+    let name = crate::quadtree_8::save_name_bytes(c, self_full, slot_full);
+    let this = self_full as u32;
+    let vt = c.lw(this) as u32;
+    let delta = c.lh(vt.wrapping_add(0x120)) as u32;
+    let func = c.lw(vt.wrapping_add(0x124)) as u32;
+    let adjusted = sx_add(this, delta);
+    with_text_buffer(c, &name, |c, buf| {
+        call_full(c, func, [adjusted, sx(buf), a2_full, a3_full, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
+// --- cPS2MemCard_v29 (0x2c4800). ---------------------------------------------------------------
+
+/// `void cPS2MemCard_v29(cPS2MemCard* self, int slot, a2, a3)` (0x2c4800): the slot's save name
+/// goes to `cPS2MemCard_RequestReadSave` (0x2c4788) with the incoming `a2`/`a3` lanes forwarded.
+pub fn c_ps2_mem_card_v29(
+    c: &mut Cpu,
+    self_full: u64,
+    slot_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<()> {
+    let name = crate::quadtree_8::save_name_bytes(c, self_full, slot_full);
+    with_text_buffer(c, &name, |c, buf| {
+        call_full(
+            c,
+            MEM_CARD_REQUEST_READ_SAVE,
+            [self_full, sx(buf), a2_full, a3_full, 0, 0, 0, 0],
+        )?;
+        Ok(())
+    })
 }
 
 // --- cPS2MemCard_DoListDir (0x2c4210). ----------------------------------------------------------
@@ -973,6 +1102,24 @@ fn a_c_ps2_mem_card_dtor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_c_ps2_mem_card_request_list_dir_w(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ps2_mem_card_request_list_dir_w(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_c_ps2_mem_card_v38(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ps2_mem_card_v38(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_c_ps2_mem_card_v29(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ps2_mem_card_v29(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
 fn a_c_ps2_mem_card_request_list_dir(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_ps2_mem_card_request_list_dir(c, arg64(c, 0), arg64(c, 1));
@@ -1101,6 +1248,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_3fa8, a_c_ps2_mem_card_ctor, "cPS2MemCard_ctor"),
     (0x002c_3fe0, a_c_ps2_mem_card_dtor, "cPS2MemCard_dtor"),
     (
+        0x002c_4198,
+        a_c_ps2_mem_card_request_list_dir_w,
+        "cPS2MemCard_RequestListDirW",
+    ),
+    (0x002c_46c0, a_c_ps2_mem_card_v38, "cPS2MemCard_v38"),
+    (0x002c_4800, a_c_ps2_mem_card_v29, "cPS2MemCard_v29"),
+    (
         0x002c_41d8,
         a_c_ps2_mem_card_request_list_dir,
         "cPS2MemCard_RequestListDir",
@@ -1189,6 +1343,9 @@ mod tests {
     const MAIL_FORMAT: u32 = CFG + 0x20;
     const MAIL_GETINFO: u32 = CFG + 0x28;
     const COUNT_WORD: u32 = CFG + 0x30;
+    /// Set by the text tests: the old side's `UStr_ToAscii` and `strcpy` run real, unrecorded.
+    const REAL_TEXT: u32 = CFG + 0x38;
+    const J_TEXT: u32 = JOURNAL + 0x100;
 
     const J_T0: u32 = JOURNAL;
     const J_T1: u32 = JOURNAL + 0x08;
@@ -1308,6 +1465,10 @@ mod tests {
                 ssx3_ee::s15::f_004166f4__generated,
             );
         }
+        if c.bus.read32(REAL_TEXT) != 0 {
+            // The typed side builds the text itself: the real copy runs unrecorded.
+            return fakes::fold(c, ssx3_ee::s15::f_004166f4__generated);
+        }
         fakes::fake_call(c, 0x0041_66f4);
     }
 
@@ -1391,7 +1552,49 @@ mod tests {
                 ssx3_ee::s08::f_002c2580__generated,
             );
         }
+        if c.bus.read32(REAL_TEXT) != 0 {
+            return fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
+        }
         fakes::fake_call(c, 0x002c_2580);
+    }
+
+    /// The callee that takes the lent text (virtual slot targets and `RequestReadSave`): records
+    /// the call and journals the C string at `a1`.
+    fn journal_text(c: &mut Cpu) {
+        let src = c.g[A1][0] as u32;
+        let mut n = 0u32;
+        while n < 0x200 {
+            let b = c.bus.read8(src.wrapping_add(n));
+            c.bus.write8(J_TEXT + n, b);
+            if b == 0 {
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    fn fake_text_sink(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_text_sink),
+                ssx3_ee::s08::f_002c4720__generated,
+            );
+        }
+        fakes::fake_call(c, 0x002c_4720);
+        journal_text(c);
+    }
+
+    fn fake_read_save(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_read_save),
+                ssx3_ee::s08::f_002c4788__generated,
+            );
+        }
+        fakes::fake_call(c, 0x002c_4788);
+        journal_text(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -1465,6 +1668,16 @@ mod tests {
             addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2580),
             fake_ustr_to_ascii,
             prev_cell(fake_ustr_to_ascii),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4720),
+            fake_text_sink,
+            prev_cell(fake_text_sink),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4788),
+            fake_read_save,
+            prev_cell(fake_read_save),
         );
         c.bus.write32(GATE, MAGIC);
     }
@@ -2231,6 +2444,136 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+        );
+    }
+
+    // --- cPS2MemCard_RequestListDirW / v38 / v29. ----------------------------------------------
+    // The old bodies run with the real `UStr_ToAscii` and `strcpy` (unrecorded: the typed side
+    // builds the text as a Rust value) and the real `cPS2MemCard_GetSaveName` entry, whose record
+    // `text_map` drops; the callee that takes the lent text journals the string it was given.
+    // Branches: names of length 0, 3 and 17 (wide units with set high bytes), slots 0..2 with
+    // stray high lane bits, vtable deltas 0, 4, -4, 0x40, the whole `a2`/`a3` lanes forwarded
+    // (v38, v29), the callee's answer left in `v0`.
+
+    fn text_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == 0x002c_54d0 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    fn text_delta(seed: u32) -> i16 {
+        [0i16, 4, -4, 0x40][((seed / 3) % 4) as usize]
+    }
+
+    /// A card at `SELF` whose vtable slot at `slot_off` points at `target`, and three slot names.
+    fn text_card(c: &mut Cpu, r: &mut Rng, seed: u32, slot_off: u32, target: u32) -> u32 {
+        let this = SELF + 0x40;
+        fill(c, r, this, 0x40 / 4);
+        put32(c, this, VTABLE);
+        put16(c, VTABLE + slot_off, text_delta(seed) as u16);
+        put32(c, VTABLE + slot_off + 4, target);
+        for slot in 0..3u32 {
+            let at = this + 0x1a4 + 0x0c + slot * 0x78;
+            let name: &[u8] = match (seed / 5 + slot) % 3 {
+                0 => b"",
+                1 => b"BASCUS-97481",
+                _ => b"BASCUS-97481SSX3SAVE",
+            };
+            put_ascii(c, at, name);
+        }
+        put32(c, REAL_TEXT, 1);
+        this
+    }
+
+    pair_void!(
+        old_request_list_dir_w,
+        new_request_list_dir_w,
+        ssx3_ee::s08::f_002c4198__generated,
+        a_c_ps2_mem_card_request_list_dir_w
+    );
+
+    #[test]
+    fn c_ps2_mem_card_request_list_dir_w_boundary() {
+        fakes::boundary_mapped(
+            old_request_list_dir_w,
+            new_request_list_dir_w,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002c_4198, 0);
+                let this = text_card(c, &mut r, seed, 0x30, 0x002c_4720);
+                let name = BUF + 0x2000;
+                let units: &[u16] = match seed % 3 {
+                    0 => &[],
+                    1 => &[0x0053, 0x0141, 0x0156],
+                    _ => &[
+                        0x0042, 0x4143, 0x0053, 0x2d55, 0x0039, 0x0037, 0x0034, 0x0038, 0x0031,
+                        0x0053, 0x0053, 0x0058, 0x0033, 0x8001, 0x00ff, 0x0100, 0x7f7f,
+                    ],
+                };
+                put_units(c, name, units);
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(name, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            text_map,
+            &[],
+        );
+    }
+
+    pair_void!(
+        old_v38,
+        new_v38,
+        ssx3_ee::s08::f_002c46c0__generated,
+        a_c_ps2_mem_card_v38
+    );
+
+    #[test]
+    fn c_ps2_mem_card_v38_boundary() {
+        fakes::boundary_mapped(
+            old_v38,
+            new_v38,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002c_46c0, 0);
+                let this = text_card(c, &mut r, seed, 0x120, 0x002c_4720);
+                let slot = [0u64, 1, 2, 0xdead_beef_0000_0001][(seed % 4) as usize];
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = slot;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            text_map,
+            &[],
+        );
+    }
+
+    pair_void!(
+        old_v29,
+        new_v29,
+        ssx3_ee::s08::f_002c4800__generated,
+        a_c_ps2_mem_card_v29
+    );
+
+    #[test]
+    fn c_ps2_mem_card_v29_boundary() {
+        fakes::boundary_mapped(
+            old_v29,
+            new_v29,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002c_4800, 0);
+                let this = text_card(c, &mut r, seed, 0x120, 0x002c_4720);
+                let slot = [0u64, 1, 2, 0xdead_beef_0000_0002][(seed % 4) as usize];
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = slot;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            text_map,
+            &[],
         );
     }
 
