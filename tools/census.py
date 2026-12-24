@@ -15,11 +15,18 @@ each entry is classified:
 Without --tag: one row per allocation tag (instances summed), the accesses by class and the
 number of distinct held and legacy entries; sorted by total accesses. With --tag: that struct's
 accessors (entry, class, name, reads, writes) and, per 16-byte offset, the classes touching it.
+
+With --own: one row per tag counting only its own accessors. An accessor that touches --noise
+tags or more (default 25: the allocator, the file reader, RefPack, the UI list helpers, blocks
+freed and reused under another owner) is left out. Columns: own accesses, own accessor count,
+all accesses, the crates holding the accessors (share of own accesses; `game` is a typed module
+still in crates/ssx3-game/src/game) and the top accessors. This is the table of issue #217.
 """
 import argparse
 import bisect
 import collections
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +67,47 @@ def root_ports():
     return out
 
 
+def typed_crates():
+    """Installed TYPED entry -> the crate holding it (mirrors prune_native.installed_typed_addresses)."""
+    out = {}
+    game = ROOT / "crates/ssx3-game/src/lib.rs"
+    text = game.read_text()
+    for crate in re.findall(r"\bv\.extend\(ssx3_game_(\w+)::typed\(\)\)", text):
+        src = ROOT / "crates" / f"ssx3-game-{crate.replace('_', '-')}" / "src"
+        for module in re.findall(r"\b([\w:]+)::TYPED\b", (src / "lib.rs").read_text()):
+            path = src / (module.replace("::", "/") + ".rs")
+            for address, *_ in prune_native.table_entries(path.read_text(), "TYPED"):
+                out[address] = crate
+    for module in re.findall(r"\bv\.extend_from_slice\(game::([\w:]+)::TYPED\)", text):
+        path = game.parent / "game" / (module.replace("::", "/") + ".rs")
+        for address, *_ in prune_native.table_entries(path.read_text(), "TYPED"):
+            out[address] = "game"
+    return out
+
+
+def own_report(entries, by_tag, syms, noise):
+    """Per tag: accesses and accessors without the ones that touch `noise` tags or more."""
+    spread = collections.Counter(e for tag in entries for e in entries[tag])
+    common = {e for e, n in spread.items() if n >= noise}
+    crate_of = typed_crates()
+    rows = []
+    for tag, accessors in entries.items():
+        own = {e: r + w for e, (r, w) in accessors.items() if e and e not in common}
+        if not own:
+            continue
+        total = sum(own.values())
+        crates = collections.Counter()
+        for e, n in own.items():
+            crates[crate_of.get(e, "?")] += n
+        top = sorted(own, key=lambda e: -own[e])[:5]
+        rows.append((total, tag, len(own), sum(by_tag[tag].values()),
+                     " ".join(f"{k}:{100 * v // total}%" for k, v in crates.most_common(3)),
+                     ", ".join(syms.get(e, f"{e:08x}") for e in top)))
+    print("tag\town\taccessors\ttotal\tcrates\ttop")
+    for total, tag, n, everything, crates, top in sorted(rows, reverse=True):
+        print(f"{tag}\t{total}\t{n}\t{everything}\t{crates}\t{top}")
+
+
 def allocations(path):
     rows = []
     for line in Path(path).read_text().splitlines():
@@ -94,6 +142,8 @@ def main():
     ap.add_argument("--all", action="store_true", help="every tag, not only the top N")
     ap.add_argument("--tag")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--own", action="store_true", help="per tag, only its own accessors (#217's table)")
+    ap.add_argument("--noise", type=int, default=25, help="with --own: accessors touching this many tags are left out")
     args = ap.parse_args()
     typed = prune_native.installed_typed_addresses(ROOT)
     holds, syms, root = held(), names(), root_ports()
@@ -128,6 +178,10 @@ def main():
             entries[tag][entry][1] += w
             if args.tag == tag:
                 offsets[off & ~15][k].add(entry)
+
+    if args.own:
+        own_report(entries, by_tag, syms, args.noise)
+        return
 
     if args.tag:
         rows = sorted(entries[args.tag].items(), key=lambda kv: -sum(kv[1]))
