@@ -26,6 +26,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -35,6 +36,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const DIRTY_RPC_SEND: u32 = 0x003f_4528;
+const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
 const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
 const PROTO_ARIES_NOP: u32 = 0x003f_5908;
 const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
@@ -288,39 +290,100 @@ pub fn dirty_rpc_init_request(c: &mut Cpu, req: u64, module_tag: u64, func_tag: 
         c.sw(r.wrapping_add(REQ_KEY), func_tag);
     }
     c.sw(r.wrapping_add(REQ_SERVER), module_tag);
-    let end = c.lw(base.wrapping_add(DIRTY_RPC_CLIENTS_END));
-    let mut cur = c.lw(base.wrapping_add(DIRTY_RPC_CLIENTS));
-    if cur != end {
-        let a0 = end;
-        let a1 = module_tag;
-        let mut v0 = c.lw((cur as u32).wrapping_add(CLIENT_SERVER));
-        loop {
-            // 0x3f4d30
-            if v0 != a1 {
-                cur = sx((cur as u32).wrapping_add(CLIENT_SIZE));
-            } else {
-                let entry_key = c.lw((cur as u32).wrapping_add(CLIENT_KEY));
-                let handle_key = c.lw(r.wrapping_add(REQ_KEY));
-                if entry_key == handle_key {
-                    let entry_index = c.lw((cur as u32).wrapping_add(CLIENT_INDEX));
-                    c.sw(r, entry_index);
-                    let entry_id = c.lw((cur as u32).wrapping_add(CLIENT_ID));
-                    c.sw(r.wrapping_add(REQ_ID), entry_id);
-                    return Ok(1);
-                }
-                cur = sx((cur as u32).wrapping_add(CLIENT_SIZE));
-            }
-            // 0x3f4d4c
-            if cur != a0 {
-                v0 = c.lw((cur as u32).wrapping_add(CLIENT_SERVER));
-                continue;
-            }
-            break;
+    let key = c.lw(r.wrapping_add(REQ_KEY));
+    let found = find_client(c, module_tag, key);
+    let (index, id) = found.unwrap_or_default();
+    c.sw(r, index);
+    c.sw(r.wrapping_add(REQ_ID), id);
+    Ok(if found.is_some() { 1 } else { u64::MAX })
+}
+
+/// The index and the id of the first client of this module and function.
+fn find_client(c: &mut Cpu, module: u64, function: u64) -> Option<(u64, u64)> {
+    let end = c.lw(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_CLIENTS_END));
+    let mut at = c.lw(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_CLIENTS));
+    while at != end {
+        let entry = at as u32;
+        if c.lw(entry.wrapping_add(CLIENT_SERVER)) == module
+            && c.lw(entry.wrapping_add(CLIENT_KEY)) == function
+        {
+            let index = c.lw(entry.wrapping_add(CLIENT_INDEX));
+            return Some((index, c.lw(entry.wrapping_add(CLIENT_ID))));
         }
+        at = sx(entry.wrapping_add(CLIENT_SIZE));
     }
-    c.sw(r.wrapping_add(REQ_ID), 0);
-    c.sw(r, 0);
-    Ok(u64::MAX)
+    None
+}
+
+// --- Requests that wait for their answer. ------------------------------------------------------
+
+/// Where most senders keep the answer in their frame.
+pub(crate) const ANSWER: u32 = 0x20;
+
+/// A request to a module on the I/O processor. The sender waits until it completes. Its frame
+/// holds the request record and the two stack words of `DirtyRpc_Call`.
+pub(crate) struct Request {
+    sp: u32,
+    record: u32,
+}
+
+impl Request {
+    /// Where most senders keep the record in their frame.
+    const RECORD: u32 = 0x10;
+
+    pub(crate) fn new(c: &mut Cpu, sp: u32, module: &[u8; 4], function: &[u8; 4]) -> Self {
+        Self::at(c, sp, Self::RECORD, module, function)
+    }
+
+    pub(crate) fn at(
+        c: &mut Cpu,
+        sp: u32,
+        offset: u32,
+        module: &[u8; 4],
+        function: &[u8; 4],
+    ) -> Self {
+        let [module, function] = [module, function].map(|tag| sx(u32::from_be_bytes(*tag)));
+        let (index, id) = find_client(c, module, function).unwrap_or_default();
+        let record = sp.wrapping_add(offset);
+        c.sw(record.wrapping_add(REQ_INDEX), index);
+        c.sw(record.wrapping_add(REQ_SERVER), module);
+        c.sw(record.wrapping_add(REQ_KEY), function);
+        c.sw(record.wrapping_add(REQ_ID), id);
+        Self { sp, record }
+    }
+
+    /// Send it with `args` in `a1`..`t3`. The answer goes to the word at `answer`, unless that
+    /// is 0. Returns what the send returns.
+    pub(crate) fn send(&self, c: &mut Cpu, answer: u32, args: [u64; 7]) -> R<u64> {
+        const WAIT: u64 = 1;
+        c.sw(self.sp, WAIT);
+        c.sw(self.sp.wrapping_add(8), sx(answer));
+        let [a1, a2, a3, t0, t1, t2, t3] = args;
+        let record = sx(self.record);
+        call_wide(c, DIRTY_RPC_CALL, [record, a1, a2, a3, t0, t1, t2, t3])
+    }
+
+    /// Send it and return its answer, which it writes to the word at `at` in the sender's frame.
+    pub(crate) fn ask(&self, c: &mut Cpu, at: u32, args: [u64; 7]) -> R<u64> {
+        let answer = answer_at(c, at, |c| self.send(c, at, args))?;
+        Ok(sx(u32::from_le_bytes(answer)))
+    }
+}
+
+/// What `request` writes to `at`, or zeros: a request that cannot be sent writes nothing.
+pub(crate) fn answer_at<const N: usize>(
+    c: &mut Cpu,
+    at: u32,
+    request: impl FnOnce(&mut Cpu) -> R<u64>,
+) -> R<[u8; N]> {
+    let bytes = at..at.wrapping_add(N as u32);
+    bytes.clone().for_each(|at| c.sb(at, 0));
+    request(c)?;
+    let mut answer = [0; N];
+    for (byte, at) in answer.iter_mut().zip(bytes) {
+        *byte = c.lbu(at) as u8;
+    }
+    Ok(answer)
 }
 
 // --- BuddyApi_Process (0x003f17d8), held out of TYPED under Rule 4. ---------------------------
@@ -1736,7 +1799,15 @@ mod tests {
                     put32(c, e + CLIENT_SERVER, mods[i as usize]);
                     put32(c, e + CLIENT_KEY, funcs[i as usize]);
                     put32(c, e + CLIENT_ID, 0x100 + i);
+                    // The same client outside the table.
+                    let e = CLIENTS - (i + 1) * CLIENT_SIZE;
+                    put32(c, e + CLIENT_INDEX, 0x40 + i);
+                    put32(c, e + CLIENT_SERVER, mods[i as usize]);
+                    put32(c, e + CLIENT_KEY, funcs[i as usize]);
+                    put32(c, e + CLIENT_ID, 0x200 + i);
                 }
+                // An index that needs the whole word.
+                put32(c, CLIENTS + CLIENT_SIZE + CLIENT_INDEX, 0x1_0002);
                 let case = seed % 16;
                 let mut n_entries = 3u32;
                 let mut req_idx = 0u32;

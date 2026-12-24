@@ -45,6 +45,8 @@ mod login_card;
 #[cfg(all(test, feature = "ee-reference"))]
 mod login_fakes;
 #[cfg(all(test, feature = "ee-reference"))]
+mod net_fakes;
+#[cfg(all(test, feature = "ee-reference"))]
 mod row_fakes;
 pub mod slogin;
 pub mod slogin_10;

@@ -14,7 +14,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::festatetrophyroom::callee::MEMSET;
     pub(crate) use crate::game::fe::festatetrophyroom::callee::SPRINTF;
     pub(crate) use crate::game::fe::ovstatehud::callee::STRCPY;
-    pub(crate) use crate::game::lib::libc::callee::MEMCPY;
 
     pub(crate) use crate::game::movie::movieplayer::callee::TAG_FIELD_GET_STRING;
 
@@ -33,11 +32,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_SET_STRING: Callee = Callee {
         addr: 0x003e_c180,
         f: ee::s14::TagFieldSetString,
-    };
-
-    pub const DS_SECSTOTIME: Callee = Callee {
-        addr: 0x003e_aeb8,
-        f: ee::s14::ds_secstotime,
     };
 
     pub const STRCAT: Callee = Callee {

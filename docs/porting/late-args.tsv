@@ -261,7 +261,6 @@ target	name	lane	status	sites	evidence
 003edb08	TagFieldGetDate	t3	HARMLESS	003eddb0	No read before return 003edd64 or write 003eaf68.
 003ee620	Lobby_ListSort	t1	OPEN	0025b518,003e93e4	Live at indirect call 003ee694 in Lobby_ListSort.
 003ee620	Lobby_ListSort	t0	OPEN	003e93e4	Live at indirect call 003ee694 in Lobby_ListSort.
-003eeee8	Lobby_HashFindInt	t0	HARMLESS	003e7b28	No read before return 003eef30,003eef38.
 003efed0	BuddyApi_DebugPrintf	t0	HARMLESS	003f0060,003f0080,003f00a0,003f00b8	00496b70/80/90 have no conversions. 004a4ad0 uses one string in a2.
 003f08e8	BuddyApi_Connect	t0,t1	HARMLESS	00261388	Real arguments. The caller sets them and its test compares them.
 003f4c98	DirtyRpc_InitRequest	t2,t3	HARMLESS	003f5b10	No read before return 003f4cf4,003f4d08,003f4d5c.

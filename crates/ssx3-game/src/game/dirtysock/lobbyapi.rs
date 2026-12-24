@@ -21,24 +21,12 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x003e_66f0, net_game_link_create, "NetGameLinkCreate"),
-    (0x003e_6b10, net_game_link_recv, "NetGameLinkRecv"),
     (0x003e_6d78, net_game_link_control, "NetGameLinkControl"),
-    (0x003e_6e08, net_game_util_create, "NetGameUtilCreate"),
-    (0x003e_6e70, net_game_util_destroy, "NetGameUtilDestroy"),
     (0x003e_6ed8, net_game_util_reset, "NetGameUtilReset"),
-    (0x003e_6f40, net_game_util_connect, "NetGameUtilConnect"),
-    (0x003e_6fc8, net_game_util_complete, "NetGameUtilComplete"),
     (0x003e_7038, net_game_util_status, "NetGameUtilStatus"),
     (0x003e_70b8, net_game_util_stat, "NetGameUtilStat"),
-    (0x003e_7120, net_game_util_advert, "NetGameUtilAdvert"),
     (0x003e_71b0, net_game_util_withdraw, "NetGameUtilWithdraw"),
-    (0x003e_7218, net_game_util_locate, "NetGameUtilLocate"),
     (0x003e_72a0, net_game_util_query, "NetGameUtilQuery"),
-    (0x003e_7340, proto_ping_create, "ProtoPingCreate"),
-    (0x003e_73e0, proto_ping_destroy, "ProtoPingDestroy"),
-    (0x003e_7450, proto_ping_request, "ProtoPingRequest"),
-    (0x003e_76a8, lobby_api_debug_printf, "LobbyApi_DebugPrintf"),
     (
         0x003e_7c40,
         lobby_api_process_pings,
@@ -59,12 +47,12 @@ pub(crate) mod callee {
         DIRTY_RPC_CALL, DIRTY_RPC_INIT_REQUEST, LOBBY_HASH_ADD_STR, LOBBY_HASH_CREATE,
         LOBBY_HASH_DEL_STR, LOBBY_HASH_DESTROY, LOBBY_HASH_FIND_STR, LOBBY_HASH_POP_ANY,
         LOBBY_LIST_ADD, LOBBY_LIST_CREATE, LOBBY_LIST_DESTROY, LOBBY_LIST_GET_DATA,
-        LOBBY_LIST_MARK_DIRTY, LOBBY_LIST_REMOVE, LOBBY_MEM_ALLOC, LOBBY_MEM_FREE, NET_RPC_ALLOC,
-        NET_RPC_FREE, NET_TICK, PROTO_ARIES_CONNECT, PROTO_ARIES_SEND, PROTO_ARIES_TICK,
-        PROTO_ARIES_UNCONNECT, TAG_FIELD_STRNZCPY, VSPRINTF,
+        LOBBY_LIST_MARK_DIRTY, LOBBY_LIST_REMOVE, LOBBY_MEM_ALLOC, LOBBY_MEM_FREE,
+        PROTO_ARIES_CONNECT, PROTO_ARIES_SEND, PROTO_ARIES_TICK, PROTO_ARIES_UNCONNECT,
+        TAG_FIELD_STRNZCPY,
     };
     pub(crate) use crate::game::dirtysock::tags::callee::{
-        MEMCPY, MEMSET, SPRINTF, STRCAT, STRCPY, TAG_FIELD_FIND, TAG_FIELD_GET_STRING,
+        MEMSET, SPRINTF, STRCAT, STRCPY, TAG_FIELD_FIND, TAG_FIELD_GET_STRING,
         TAG_FIELD_SET_ADDRESS, TAG_FIELD_SET_NUMBER, TAG_FIELD_SET_STRING,
     };
     pub(crate) use crate::game::dirtysock::tagsunk::callee::{
@@ -80,14 +68,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_GET_ADDRESS: Callee = Callee {
         addr: 0x003e_cff8,
         f: ee::s14::TagFieldGetAddress,
-    };
-    pub const DIRTY_RPC_SYNC_DCACHE: Callee = Callee {
-        addr: 0x003f_4e80,
-        f: ee::s14::DirtyRpc_SyncDCache,
-    };
-    pub const NET_GAME_LINK_CHECK_RECV_BUF: Callee = Callee {
-        addr: 0x003f_4ea0,
-        f: ee::s14::NetGameLink_CheckRecvBuf,
     };
 
     pub const LOBBY_ENCRYPT_STRING: Callee = Callee {
@@ -113,11 +93,6 @@ pub(crate) mod callee {
     };
 
     // This unit's own functions, called through their slots.
-
-    pub const NET_GAME_LINK_PEEK_PACKET: Callee = Callee {
-        addr: 0x003e_6a70,
-        f: ee::s14::NetGameLink_PeekPacket,
-    };
 
     pub const PROTO_PING_REQUEST: Callee = Callee {
         addr: 0x003e_7450,
@@ -301,8 +276,10 @@ pub(crate) const LOBBY_API_PING_COUNT: u32 = 0x540;
 
 /// `+0x544`/`+0x548`: debug-print callback argument and function
 /// (`Create`'s `a1`/`a2`) (`?`).
+#[cfg(test)]
 pub(crate) const LOBBY_API_DEBUG_ARG: u32 = 0x544;
 
+#[cfg(test)]
 pub(crate) const LOBBY_API_DEBUG_CB: u32 = 0x548;
 
 /// `+0x54c`: next request id (31 bits) (`?`).
@@ -346,313 +323,6 @@ pub(crate) const LOBBY_PINGREQ_NAME: u32 = 0x18;
 // Link-object words read by more than one port. The buffers are shared with
 // the IOP and accessed through uncached (`0x2000_0000 |`) addresses. Names
 // are provisional, inferred from use.
-
-/// `+0x04`: the stats state: -1 never fetched, 0 idle, else a request in
-/// flight (`?`).
-pub(crate) const NET_GAME_LINK_STATS_STATE: u32 = 0x04;
-
-/// The stats block's size in bytes.
-pub(crate) const NET_GAME_LINK_STATS_SIZE: u64 = 0x150;
-
-/// `+0x158`: the 0x150-byte stats block the IOP fills (`?`).
-pub(crate) const NET_GAME_LINK_STATS: u32 = 0x158;
-
-/// `+0x160`: receive read cursor, a byte offset into the receive buffer
-/// (`?`).
-pub(crate) const NET_GAME_LINK_RECV_READ: u32 = 0x160;
-
-/// `+0x164`: receive write cursor; negative while the buffer needs a refill
-/// (`?`).
-pub(crate) const NET_GAME_LINK_RECV_WRITE: u32 = 0x164;
-
-/// `+0x168`: receive buffer size in bytes (`?`).
-pub(crate) const NET_GAME_LINK_RECV_SIZE: u32 = 0x168;
-
-/// `+0x16c`: the receive buffer (`?`).
-pub(crate) const NET_GAME_LINK_RECV_BUF: u32 = 0x16c;
-
-/// `+0x170`: the tick the receive buffer was last handed back (`?`).
-pub(crate) const NET_GAME_LINK_RECV_TICK: u32 = 0x170;
-
-/// `+0x174`: send window size in bytes (`?`).
-pub(crate) const NET_GAME_LINK_SEND_SIZE: u32 = 0x174;
-
-/// `+0x15c`: the sequence number of the last receive block taken (`?`).
-pub(crate) const NET_GAME_LINK_RECV_SEQ: u32 = 0x15c;
-
-/// `+0x17c`: the word where the IOP counts the sent bytes it has consumed
-/// (`?`).
-pub(crate) const NET_GAME_LINK_SEND_DONE: u32 = 0x17c;
-
-/// `NetGameLink* NetGameLinkCreate(int ctx, int unused, int size)` (0x3e66f0):
-/// allocate a `size + 0x394`-byte link object and zero it, carve the
-/// 64-byte-aligned receive buffer (`size` bytes), stats block and
-/// sent-bytes word out of it, store `size` as the receive and send sizes,
-/// mark the stats never fetched (`+4 = -1`) and issue the `gmlk/crea` RPC
-/// with `ctx` and `size`. Returns the object.
-pub fn net_game_link_create(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 66;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S2, 0x40);
-        frame.save(c, S1, 0x50);
-        c.g[S2][0] = c.g[A2][0];
-        frame.save(c, S3, 0x30);
-        c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x394));
-        c.g[S3][0] = c.g[A0][0];
-        frame.save(c, S0, 0x60);
-        frame.save_ra(c, 0x20);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, callee::NET_RPC_ALLOC.addr, 0x003e_671c)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 0u64;
-        call_ptr(c, callee::MEMSET.addr, 0x003e_6730)?;
-        c.g[V1][0] = 0xffffffffffffffc0;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1bf));
-        c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-        c.g[A0][0] = 0xffffffffffffffff;
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_RECV_BUF),
-            c.g[V0][0],
-        );
-        c.g[A1][0] = NET_GAME_LINK_STATS_SIZE;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_STATS_STATE),
-            c.g[A0][0],
-        );
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x3f));
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_RECV_SIZE),
-            c.g[S2][0],
-        );
-        c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_SEND_SIZE),
-            c.g[S2][0],
-        );
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_STATS),
-            c.g[V0][0],
-        );
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x18f));
-        c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_STATS));
-        c.sw(
-            (c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_SEND_DONE),
-            c.g[V0][0],
-        );
-        callee::DIRTY_RPC_SYNC_DCACHE.call(c, 0x003e_6778)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_RECV_BUF));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_RECV_SIZE));
-        callee::DIRTY_RPC_SYNC_DCACHE.call(c, 0x003e_6784)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_SEND_DONE));
-        c.g[A1][0] = 0x4;
-        callee::DIRTY_RPC_SYNC_DCACHE.call(c, 0x003e_6790)?;
-        c.g[A1][0] = 0x676d0000;
-        c.g[A2][0] = 0x63720000;
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.g[A1][0] | 0x6c6b;
-        c.g[A2][0] = c.g[A2][0] | 0x6561;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_67a8)?;
-        c.g[V1][0] = 0x1;
-        c.g[A2][0] = c.g[S3][0];
-        c.g[A3][0] = c.g[S2][0];
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[S0][0]);
-        c.g[T0][0] = sx((c.g[S0][0] as u32).wrapping_add(NET_GAME_LINK_SEND_DONE));
-        c.sw(c.g[SP][0] as u32, c.g[V1][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = 0x1;
-        c.g[T1][0] = 0x4;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_67d8)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S2, 0x40);
-        frame.restore(c, S3, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `long NetGameLinkRecv(NetGameLink* link, void* out, long maxlen)`
-/// (0x3e6b10): drain queued bytes into `out`. With a negative write cursor
-/// the receive buffer is checked first (`NetGameLink_CheckRecvBuf`): a
-/// block with a new sequence number sets the cursors to its data, the
-/// sequence already taken leaves them alone. With `maxlen == 1` one packet
-/// is peeked into `out` and the read cursor advanced past it; otherwise all
-/// queued bytes are copied when they fit in `maxlen`, none when they do
-/// not. When the cursors meet, the buffer is handed back (cursors reset,
-/// the tick stored at `+0x170`, the `gmlk/recv` RPC). Returns the bytes
-/// moved (or 0).
-pub fn net_game_link_recv(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = c.g[A2][0];
-        frame.save(c, S2, 0x30);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0x20);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x14), c.g[A1][0]);
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE));
-        let refill = (c.g[V0][0] as i64) < 0;
-        c.g[S2][0] = 0u64;
-        if refill {
-            c.cycles += 6;
-            c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_BUF));
-            c.g[A1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-            callee::NET_GAME_LINK_CHECK_RECV_BUF.call(c, 0x003e_6b48)?;
-            c.g[A0][0] = c.g[V0][0];
-            if (c.g[A0][0] as i64) < 0 {
-                // Refused: rejoin at the drain check (no tail charge).
-                c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_SEQ));
-                let same = c.g[A0][0] == c.g[V0][0];
-                c.g[V1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x10));
-                if !same {
-                    c.cycles += 5;
-                    c.g[V0][0] = 0x10;
-                    c.sw(
-                        (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ),
-                        c.g[V0][0],
-                    );
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x10));
-                    c.sw(
-                        (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_SEQ),
-                        c.g[A0][0],
-                    );
-                    c.sw(
-                        (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE),
-                        c.g[V1][0],
-                    );
-                }
-                // Both refill arms rejoin through the inner break: reload the
-                // read cursor (the refill arm just stored it).
-                c.cycles += 1;
-                c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-            }
-        } else {
-            c.cycles += 1;
-            c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-        }
-        c.cycles += 4;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE));
-        c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
-        let drained = c.g[V0][0] == 0;
-        c.g[V0][0] = 0x1;
-        if !drained {
-            c.cycles += 2;
-            let peek = c.g[S0][0] == c.g[V0][0];
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(c.g[V1][0] as u32));
-            if peek {
-                c.cycles += 9;
-                c.g[A0][0] = c.g[S1][0];
-                c.g[A1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x14));
-                callee::NET_GAME_LINK_PEEK_PACKET.call(c, 0x003e_6b9c)?;
-                c.g[V1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x14));
-                c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-                c.g[S2][0] = c.lh(c.g[V1][0] as u32);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                c.sw(
-                    (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ),
-                    c.g[V0][0],
-                );
-                // Peek arm rejoins through the cursor-reload tail.
-                c.cycles += 1;
-                c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[A0][0] as i64)) as u64;
-                if c.g[V0][0] != 0 {
-                    // Too much queued for `maxlen`: rejoin at the sync check
-                    // (no tail charge).
-                    c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-                } else {
-                    c.cycles += 13;
-                    c.g[A1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_BUF));
-                    c.g[V0][0] = 0xfff0000;
-                    c.g[S2][0] = c.g[A0][0];
-                    c.g[V0][0] = c.g[V0][0] | 0xffff;
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                    c.g[A0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x14));
-                    c.g[V1][0] = 0x20000000;
-                    c.g[A1][0] = c.g[A1][0] & c.g[V0][0];
-                    c.g[A1][0] = c.g[A1][0] | c.g[V1][0];
-                    c.g[A2][0] = c.g[S2][0];
-                    call_ptr(c, callee::MEMCPY.addr, 0x003e_6bec)?;
-                    c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE));
-                    c.sw(
-                        (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ),
-                        c.g[V1][0],
-                    );
-                    // Memcpy arm rejoins through the cursor-reload tail.
-                    c.cycles += 1;
-                    c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-                }
-            }
-        } else {
-            c.cycles += 1;
-            c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ));
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE));
-        let synced = c.g[V1][0] == c.g[V0][0];
-        c.g[V0][0] = c.g[S2][0];
-        if synced {
-            c.cycles += 25;
-            c.g[V0][0] = 0xffffffffffffffff;
-            c.sw(
-                (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_READ),
-                0u64,
-            );
-            c.sw(
-                (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_WRITE),
-                c.g[V0][0],
-            );
-            callee::NET_TICK.call(c, 0x003e_6c14)?;
-            c.g[S0][0] = RPC_REQUESTS_PAGE;
-            c.g[A1][0] = 0x676d0000;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x1148));
-            c.g[A2][0] = 0x72650000;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[A1][0] | 0x6c6b;
-            c.g[A2][0] = c.g[A2][0] | 0x6376;
-            c.sw(
-                (c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_TICK),
-                c.g[V0][0],
-            );
-            callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_6c38)?;
-            c.g[A3][0] = c.lw((c.g[S1][0] as u32).wrapping_add(NET_GAME_LINK_RECV_BUF));
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A2][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A1][0] = 0x1;
-            c.sw(c.g[SP][0] as u32, 0u64);
-            c.g[T0][0] = 0u64;
-            c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
-            c.g[T1][0] = 0u64;
-            c.g[T2][0] = 0u64;
-            c.g[T3][0] = 0u64;
-            callee::DIRTY_RPC_CALL.call(c, 0x003e_6c64)?;
-            c.g[V0][0] = c.g[S2][0];
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `long NetGameLinkControl(NetGameLink* link, long op, long arg)`
 /// (0x3e6d78): issue the `gmlk/ctrl` RPC with the link word, `op` and a
@@ -702,39 +372,6 @@ pub fn net_game_link_control(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // NetGameUtil* (matchmaking RPC wrappers).
 
-/// `long NetGameUtilCreate()` (0x3e6e08): issue the `gmut/crea` RPC.
-/// Returns the reply word the RPC left on the frame.
-pub fn net_game_util_create(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 25;
-        let frame = Frame::open(c, 0x40);
-        c.g[A1][0] = 0x676d0000;
-        c.g[A2][0] = 0x63720000;
-        frame.save_ra(c, 0x30);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.g[A1][0] | 0x7574;
-        c.g[A2][0] = c.g[A2][0] | 0x6561;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_6e28)?;
-        c.g[V1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V0][0] = 0x1;
-        c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-        c.g[A1][0] = 0x1;
-        c.g[A2][0] = 0u64;
-        c.g[A3][0] = 0u64;
-        c.g[T0][0] = 0u64;
-        c.g[T1][0] = 0u64;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_6e5c)?;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x20));
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// The body of the `NetGameUtil*` calls that issue `gmut/<tag>` for `ctx` (`a0`)
 /// and read no reply; `entry` is the port's address.
 fn net_game_util_ctx_rpc(c: &mut Cpu, entry: u32, tag: u32) {
@@ -769,94 +406,10 @@ fn net_game_util_ctx_rpc(c: &mut Cpu, entry: u32, tag: u32) {
     })
 }
 
-/// `void NetGameUtilDestroy(long ctx)` (0x3e6e70): issue the `gmut/dest`
-/// RPC for `ctx`.
-pub fn net_game_util_destroy(c: &mut Cpu) {
-    net_game_util_ctx_rpc(c, 0x003e_6e70, u32::from_be_bytes(*b"dest"));
-}
-
 /// `void NetGameUtilReset(long ctx)` (0x3e6ed8): issue the `gmut/rset`
 /// RPC for `ctx`.
 pub fn net_game_util_reset(c: &mut Cpu) {
     net_game_util_ctx_rpc(c, 0x003e_6ed8, u32::from_be_bytes(*b"rset"));
-}
-
-/// `long NetGameUtilConnect(long a, long b, long c)` (0x3e6f40): issue the
-/// `gmut/conn` RPC. Returns the reply word the RPC left on the frame.
-pub fn net_game_util_connect(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 34;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S1, 0x50);
-        frame.save(c, S2, 0x40);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save(c, S0, 0x60);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A1][0] = 0x676d0000;
-        c.g[A2][0] = 0x636f0000;
-        frame.save_ra(c, 0x30);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.g[A1][0] | 0x7574;
-        c.g[A2][0] = c.g[A2][0] | 0x6e6e;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_6f78)?;
-        c.g[V1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V0][0] = 0x1;
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A3][0] = c.g[S1][0];
-        c.g[T0][0] = c.g[S2][0];
-        c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = 0x1;
-        c.g[T1][0] = 0xffffffffffffffff;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_6fac)?;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x20));
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `long NetGameUtilComplete(long ctx)` (0x3e6fc8): issue the `gmut/comp`
-/// RPC. Returns the reply word the RPC left on the frame.
-pub fn net_game_util_complete(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x50);
-        c.g[A1][0] = 0x676d0000;
-        frame.save(c, S0, 0x40);
-        c.g[A2][0] = 0x636f0000;
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x30);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.g[A1][0] | 0x7574;
-        c.g[A2][0] = c.g[A2][0] | 0x6d70;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_6ff0)?;
-        c.g[V1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V0][0] = 0x1;
-        c.g[A2][0] = c.g[S0][0];
-        c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = 0x1;
-        c.g[A3][0] = 0u64;
-        c.g[T0][0] = 0u64;
-        c.g[T1][0] = 0u64;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_7024)?;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x20));
-        frame.restore(c, S0, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `long NetGameUtilStatus(long ctx, long arg)` (0x3e7038): issue the
@@ -905,103 +458,10 @@ pub fn net_game_util_stat(c: &mut Cpu) {
     net_game_util_ctx_rpc(c, 0x003e_70b8, u32::from_be_bytes(*b"stat"));
 }
 
-/// `void NetGameUtilAdvert(long ctx, const char* a, const char* b)`
-/// (0x3e7120): format `a` and `b` with `"%s\t%s"` and issue the
-/// `gmut/advt` RPC for `ctx` with the result.
-pub fn net_game_util_advert(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 36;
-        let frame = Frame::open(c, 0x150);
-        c.g[V0][0] = c.g[A1][0];
-        frame.save(c, S1, 0x130);
-        c.g[A3][0] = c.g[A2][0];
-        c.g[S1][0] = c.g[A0][0];
-        c.g[A1][0] = LOBBY_STRINGS_PAGE;
-        frame.save(c, S0, 0x140);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        frame.save_ra(c, 0x120);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4860));
-        c.g[A2][0] = c.g[V0][0];
-        call_ptr(c, callee::SPRINTF.addr, 0x003e_7150)?;
-        c.g[S0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x110));
-        c.g[A1][0] = 0x676d0000;
-        c.g[A2][0] = 0x61640000;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[A1][0] | 0x7574;
-        c.g[A2][0] = c.g[A2][0] | 0x7674;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_716c)?;
-        c.g[V1][0] = 0x1;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.sw(c.g[SP][0] as u32, c.g[V1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
-        c.g[A1][0] = 0x1;
-        c.g[A3][0] = 0u64;
-        c.g[T0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[T1][0] = 0xffffffffffffffff;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_719c)?;
-        frame.restore(c, S0, 0x140);
-        frame.restore(c, S1, 0x130);
-        frame.restore_ra(c, 0x120);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void NetGameUtilWithdraw(long ctx)` (0x3e71b0): issue the `gmut/with`
 /// RPC for `ctx`.
 pub fn net_game_util_withdraw(c: &mut Cpu) {
     net_game_util_ctx_rpc(c, 0x003e_71b0, u32::from_be_bytes(*b"with"));
-}
-
-/// `long NetGameUtilLocate(long ctx, ?, const char* name)` (0x3e7218):
-/// issue the `gmut/loca` RPC with `ctx` and `name` (read from `a2`; `a1` is
-/// not read); a null `name` falls back to the default string. Returns the
-/// reply word the RPC left on the frame.
-pub fn net_game_util_locate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = c.g[A2][0];
-        frame.save_ra(c, 0x30);
-        let have_name = c.g[S0][0] != 0;
-        c.g[S1][0] = c.g[A0][0];
-        if !have_name {
-            c.cycles += 2;
-            c.g[V0][0] = LOBBY_STRINGS_PAGE;
-            c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4868));
-        }
-        c.cycles += 25;
-        c.g[A1][0] = 0x676d0000;
-        c.g[A2][0] = 0x6c6f0000;
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.g[A1][0] | 0x7574;
-        c.g[A2][0] = c.g[A2][0] | 0x6361;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_7254)?;
-        c.g[V1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V0][0] = 0x1;
-        c.g[A2][0] = c.g[S1][0];
-        c.g[T0][0] = c.g[S0][0];
-        c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-        c.g[A1][0] = 0x1;
-        c.g[A3][0] = 0u64;
-        c.g[T1][0] = 0xffffffffffffffff;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_7288)?;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x20));
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `long NetGameUtilQuery(long ctx, const char* name, long a, long b)`
@@ -1057,183 +517,8 @@ pub fn net_game_util_query(c: &mut Cpu) {
     })
 }
 
-/// `ProtoPing* ProtoPingCreate()` (0x3e7340): allocate a 0x854-byte ping
-/// object and zero it, store its reply buffer (the first 64-byte boundary
-/// at or after `obj + 0x14`) at `obj + 0x10`, and issue the `ping/crea` RPC
-/// with its handle reply going to `obj + 0xc`. Returns the object.
-pub fn proto_ping_create(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 39;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save_ra(c, 0x20);
-        c.g[A0][0] = 0x854;
-        call_ptr(c, callee::NET_RPC_ALLOC.addr, 0x003e_7354)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A1][0] = 0u64;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = 0x854;
-        call_ptr(c, callee::MEMSET.addr, 0x003e_7368)?;
-        c.g[V1][0] = 0xffffffffffff0000;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x53));
-        c.g[V1][0] = c.g[V1][0] | 0xffc0;
-        c.g[A1][0] = 0x70690000;
-        c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-        c.g[A2][0] = 0x63720000;
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-        c.g[A1][0] = c.g[A1][0] | 0x6e67;
-        c.g[A2][0] = c.g[A2][0] | 0x6561;
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_7394)?;
-        c.g[V1][0] = 0x1;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0xc));
-        c.sw(c.g[SP][0] as u32, c.g[V1][0]);
-        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-        c.g[A1][0] = 0x1;
-        c.g[A2][0] = 0u64;
-        c.g[A3][0] = 0u64;
-        c.g[T0][0] = 0u64;
-        c.g[T1][0] = 0u64;
-        c.g[T2][0] = 0u64;
-        c.g[T3][0] = 0u64;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_73c8)?;
-        c.g[V0][0] = c.g[S0][0];
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        frame.restore(c, S0, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ProtoPing* (the ping channel).
-
-/// `void ProtoPingDestroy(ping)` (0x3e73e0): issue the `ping/dest` RPC with
-/// the handle at `ping+0xc`, then free the object.
-pub fn proto_ping_destroy(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x40);
-        c.g[A1][0] = 0x7069_0000;
-        frame.save(c, S0, 0x30);
-        c.g[A2][0] = 0x6465_0000;
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x20);
-        c.g[A0][0] = sx(frame.at(c, 0x10));
-        c.g[A1][0] |= 0x6e67; // 'ping'
-        c.g[A2][0] |= 0x7374; // 'dest'
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_7408)?;
-        // The ping handle at ping+0xc, re-read from s0 after the call.
-        c.g[A2][0] = Addr((c.g[S0][0] as u32).wrapping_add(0xc)).lw(c);
-        c.g[V0][0] = 0x1;
-        c.g[A0][0] = sx(frame.at(c, 0x10));
-        c.g[A3][0] = 0;
-        c.g[T0][0] = 0;
-        c.g[T1][0] = 0;
-        c.g[T2][0] = 0;
-        c.g[T3][0] = 0;
-        c.sw(frame.at(c, 0), c.g[V0][0]);
-        c.g[A1][0] = 0;
-        c.sw(frame.at(c, 8), 0);
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_7438)?;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, callee::NET_RPC_FREE.addr, 0x003e_7440)?;
-        frame.restore(c, S0, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `u32 ProtoPingRequest(ping, a1, a2, a3)` (0x3e7450): issue the
-/// `ping/requ` RPC with the handle at `ping+0xc` and `a1..a3`, and return
-/// the reply word.
-pub fn proto_ping_request(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 37;
-        let frame = Frame::open(c, 0x80);
-        frame.save(c, S2, 0x50);
-        frame.save(c, S3, 0x40);
-        c.g[S2][0] = c.g[A1][0];
-        frame.save(c, S0, 0x70);
-        c.g[S3][0] = c.g[A2][0];
-        frame.save(c, S1, 0x60);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A1][0] = 0x7069_0000;
-        c.g[A2][0] = 0x7265_0000;
-        frame.save_ra(c, 0x30);
-        c.g[S1][0] = c.g[A3][0];
-        c.g[A0][0] = sx(frame.at(c, 0x10));
-        c.g[A1][0] |= 0x6e67; // 'ping'
-        c.g[A2][0] |= 0x7175; // 'requ'
-        callee::DIRTY_RPC_INIT_REQUEST.call(c, 0x003e_7490)?;
-        // The ping handle at ping+0xc, re-read from s0 after the call.
-        c.g[A2][0] = Addr((c.g[S0][0] as u32).wrapping_add(0xc)).lw(c);
-        c.g[V0][0] = sx(frame.at(c, 0x20));
-        c.g[V1][0] = 0x1;
-        c.g[A3][0] = c.g[S2][0];
-        c.g[T0][0] = c.g[S3][0];
-        c.g[T1][0] = c.g[S1][0];
-        c.sw(frame.at(c, 8), c.g[V0][0]);
-        c.g[A0][0] = sx(frame.at(c, 0x10));
-        c.sw(frame.at(c, 0), c.g[V1][0]);
-        c.g[A1][0] = 0x1;
-        c.g[T2][0] = 0;
-        c.g[T3][0] = 0;
-        callee::DIRTY_RPC_CALL.call(c, 0x003e_74c4)?;
-        c.g[V0][0] = c.lw(frame.at(c, 0x20));
-        frame.restore(c, S0, 0x70);
-        frame.restore(c, S1, 0x60);
-        frame.restore(c, S2, 0x50);
-        frame.restore(c, S3, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void LobbyApi_DebugPrintf(api, fmt, ...)` (0x3e76a8): format into a
-/// 0x1000-byte frame buffer, then pass it to the debug callback at
-/// `api+0x548` (with the argument at `api+0x544`) when one is set.
-pub fn lobby_api_debug_printf(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0x1090);
-        frame.save(c, S0, 0x1010);
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(frame.at(c, 0x1060), c.g[A2][0]);
-        frame.save_ra(c, 0x1000);
-        c.g[A0][0] = c.g[SP][0];
-        c.sd(frame.at(c, 0x1068), c.g[A3][0]);
-        c.g[A2][0] = sx(frame.at(c, 0x1060));
-        c.sd(frame.at(c, 0x1070), c.g[T0][0]);
-        c.sd(frame.at(c, 0x1078), c.g[T1][0]);
-        c.sd(frame.at(c, 0x1080), c.g[T2][0]);
-        c.sd(frame.at(c, 0x1088), c.g[T3][0]);
-        c.swc1(12, frame.at(c, 0x1050));
-        c.swc1(14, frame.at(c, 0x1054));
-        c.swc1(16, frame.at(c, 0x1058));
-        c.swc1(18, frame.at(c, 0x105c));
-        call_ptr(c, callee::VSPRINTF.addr, 0x003e_76ec)?;
-        c.g[V0][0] = Addr((c.g[S0][0] as u32).wrapping_add(LOBBY_API_DEBUG_CB)).lw(c);
-        let no_callback = c.g[V0][0] == 0;
-        if no_callback {
-            frame.restore(c, S0, 0x1010);
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(LOBBY_API_DEBUG_ARG)).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, target, 0x003e_7704)?;
-            frame.restore(c, S0, 0x1010);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0x1000);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void LobbyApi_ProcessPings(api)` (0x3e7c40): for each reply on the ping
 /// channel, pop the `'ping'` request with the reply's name and address and
@@ -6133,49 +5418,6 @@ pub(crate) mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
-    /// The main heap over 256 KiB of test RAM, so `Net_RpcAlloc` has an
-    /// arena to allocate from.
-    pub(crate) fn link_arena(c: &mut Cpu) {
-        c.g[GP][0] = GAME_GP as u64;
-        c.g[A0][0] = 0x004f_f250;
-        c.g[A1][0] = (DATA + 0x6_0000) as u64;
-        c.g[A2][0] = 0x4_0000;
-        c.g[ssx3_ee_rt::cpu::reg::RA][0] = TEST_RA as u64;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        assert_eq!(c.pc, TEST_RA, "arena init did not return");
-    }
-
-    /// A refill block at `buf` as `NetGameLink_CheckRecvBuf` accepts it:
-    /// header {end pointer, -, sequence, length}, `len` data bytes, then a
-    /// trailer {uncached start, -, sequence} at the 16-byte-rounded end.
-    fn link_recv_block(c: &mut Cpu, buf: u32, len: u32, seq: u32) {
-        let end = buf + ((len + 0xf) & !0xf) + 0x10;
-        c.bus.write32(buf, end);
-        c.bus.write32(buf + 8, seq);
-        c.bus.write32(buf + 0xc, len);
-        c.bus.write32(end, (buf & 0x0fff_ffff) | 0x2000_0000);
-        c.bus.write32(end + 8, seq);
-    }
-
-    #[test]
-    fn net_game_link_create_matches() {
-        check(
-            ee::s14::f_003e66f0__generated,
-            net_game_link_create,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x3e66f0, 0);
-                link_arena(c);
-                c.pc = 0x003e_66f0;
-                c.g[A0][0] = (DATA + 0x100) as u64;
-                c.bus.write32(DATA + 0x100, 0x5555_0000 + seed);
-                c.g[A1][0] = (seed as u64).wrapping_mul(0x9e37);
-                c.g[A2][0] = (0x40 + (seed % 4) * 0x40) as u64;
-            },
-        );
-    }
-
     driven!(gen_copy_stats, ee::s14::f_003e6878__generated);
 
     // Totals: in flight 21, idle 114, first call 256 (aligned stats copy)
@@ -6187,91 +5429,6 @@ pub(crate) mod tests {
     // 321/363 (by length); copy too small 30; copy 282/490 (source aligned or
     // not); refill refused 41, same sequence 69, new sequence 78 (copy too
     // small) and 330 (copied).
-    #[test]
-    fn net_game_link_recv_matches() {
-        check_paths(
-            ee::s14::f_003e6b10__generated,
-            net_game_link_recv,
-            64,
-            &[30, 41, 69, 78, 112, 154, 235, 282, 321, 330, 363, 490],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3e6b10, 0);
-                c.pc = 0x003e_6b10;
-                let link = DATA + 0x100;
-                let base = DATA + 0x3000;
-                let out = DATA + 0x400;
-                c.bus.write32(link + NET_GAME_LINK_RECV_BUF, base);
-                c.bus.write32(link, 0x2222_0000 + seed);
-                for i in 0..0x20u32 {
-                    c.bus.write32(out + 4 * i, 0xA5A5_0000 + seed + i);
-                }
-                for i in 0..0x40u32 {
-                    c.bus.write32(base + 4 * i, r.next_u32() | 0x0404_0404);
-                }
-                // A non-zero read cursor with a packet length there, and a
-                // different length at the buffer start, so a missing
-                // `buf + read` copies the wrong bytes.
-                let read = 0x10 + 4 * (seed / 8 % 4);
-                let len = 4 + seed / 32 % 2 * 6;
-                c.bus.write16(base, 0x3c);
-                c.bus.write16(base + read, len as u16);
-                let (maxlen, write) = match seed % 8 {
-                    // Drained: cursors meet, buffer handed back.
-                    0 => (0x10, read),
-                    // Peek: advance past one packet, bytes remain.
-                    1 => (1, read + len + 0x10),
-                    // Peek: the packet was the last one, buffer handed back.
-                    2 => (1, read + len),
-                    // Copy: too much queued for `maxlen`, return 0.
-                    3 => (8, read + 0x20),
-                    // Copy: all queued bytes (room to spare or exactly
-                    // `maxlen`), then buffer handed back.
-                    4 => ([0x40, 0x20][seed as usize / 32 % 2], read + 0x20),
-                    // Refill refused (no block): return 0.
-                    5 => {
-                        c.bus.write32(base, 0);
-                        (8, 0xffff_ffff)
-                    }
-                    // Refill reports the sequence already taken: cursors
-                    // untouched, return 0.
-                    6 => {
-                        // Sequence 0 (the refusal test is `< 0`) or another.
-                        let seq = if seed / 32 % 2 == 1 {
-                            0
-                        } else {
-                            0x1111_0000 + seed
-                        };
-                        link_recv_block(c, base, 0x20, seq);
-                        c.bus.write32(link + NET_GAME_LINK_RECV_SEQ, seq);
-                        (8, 0xffff_ffff)
-                    }
-                    // Refill reports a new sequence: cursors set to the
-                    // block, then a copy too small (return 0) or of all 0x20
-                    // bytes.
-                    _ => {
-                        let seq = 0x1111_0000 + seed;
-                        link_recv_block(c, base, 0x20, seq);
-                        c.bus.write32(link + NET_GAME_LINK_RECV_SEQ, seq ^ 0x1111);
-                        ([8, 0x40][seed as usize / 8 % 2], 0xffff_ffff)
-                    }
-                };
-                if seed % 8 >= 5 {
-                    c.bus.write32(link + NET_GAME_LINK_RECV_READ, 0);
-                } else {
-                    c.bus.write32(link + NET_GAME_LINK_RECV_READ, read);
-                }
-                c.bus.write32(link + NET_GAME_LINK_RECV_WRITE, write);
-                if seed % 8 == 0 && seed / 32 % 2 == 1 {
-                    // Drained at cursor 0 (the refill test is `write < 0`).
-                    c.bus.write32(link + NET_GAME_LINK_RECV_READ, 0);
-                    c.bus.write32(link + NET_GAME_LINK_RECV_WRITE, 0);
-                }
-                c.g[A0][0] = link as u64;
-                c.g[A1][0] = out as u64;
-                c.g[A2][0] = maxlen;
-            },
-        );
-    }
 
     // Totals: window full 36 (packet 40), sent 125 (packet 129).
 
@@ -6301,40 +5458,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn net_game_util_create_matches() {
-        check(
-            ee::s14::f_003e6e08__generated,
-            net_game_util_create,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x3e6e08, 0);
-                c.pc = 0x003e_6e08;
-                c.bus
-                    .write32(crate::difftest::SP - 0x40 + 0x20, 0x2345_0000 + seed);
-            },
-        );
-    }
-
-    #[test]
-    fn net_game_util_destroy_matches() {
-        check(
-            ee::s14::f_003e6e70__generated,
-            net_game_util_destroy,
-            16,
-            &|c, seed| {
-                machine(c, seed, 0x3e6e70, 0);
-                c.pc = 0x003e_6e70;
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100, 0x7777_0000 + seed);
-                    c.g[A0][0] = (DATA + 0x100) as u64;
-                } else {
-                    c.g[A0][0] = 0;
-                }
-            },
-        );
-    }
-
-    #[test]
     fn net_game_util_reset_matches() {
         check(
             ee::s14::f_003e6ed8__generated,
@@ -6349,50 +5472,6 @@ pub(crate) mod tests {
                 } else {
                     c.g[A0][0] = 0;
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn net_game_util_connect_matches() {
-        check(
-            ee::s14::f_003e6f40__generated,
-            net_game_util_connect,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x3e6f40, 0);
-                c.pc = 0x003e_6f40;
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100, 0x9999_0000 + seed);
-                    c.g[A0][0] = (DATA + 0x100) as u64;
-                } else {
-                    c.g[A0][0] = 0;
-                }
-                c.g[A1][0] = (0x3000 + seed) as u64;
-                c.g[A2][0] = (0x4000 + seed) as u64;
-                c.bus
-                    .write32(crate::difftest::SP - 0x70 + 0x20, 0x3456_0000 + seed);
-            },
-        );
-    }
-
-    #[test]
-    fn net_game_util_complete_matches() {
-        check(
-            ee::s14::f_003e6fc8__generated,
-            net_game_util_complete,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x3e6fc8, 0);
-                c.pc = 0x003e_6fc8;
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100, 0xAAAA_0000 + seed);
-                    c.g[A0][0] = (DATA + 0x100) as u64;
-                } else {
-                    c.g[A0][0] = 0;
-                }
-                c.bus
-                    .write32(crate::difftest::SP - 0x50 + 0x20, 0x4567_0000 + seed);
             },
         );
     }
@@ -6435,31 +5514,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn net_game_util_advert_matches() {
-        check(
-            ee::s14::f_003e7120__generated,
-            net_game_util_advert,
-            24,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3e7120, 0);
-                elf_image(c);
-                // The format buffer at sp+0x10 of the 0x150 frame: non-zero
-                // below the part `machine` fills, so a missing NUL shows.
-                fill(c, &mut r, crate::difftest::SP - 0x150, 0x14);
-                c.pc = 0x003e_7120;
-                c.bus.write32(DATA + 0x100, 0xDDDD_0000 + seed);
-                c.g[A0][0] = (DATA + 0x100) as u64;
-                let names: [&[u8]; 4] = [b"srv1", b"a-longer-name", b"", b"x"];
-                let rooms: [&[u8]; 4] = [b"room", b"r2", b"the-lobby", b""];
-                lobby_str(c, DATA + 0x500, names[seed as usize % 4]);
-                lobby_str(c, DATA + 0x600, rooms[seed as usize / 4 % 4]);
-                c.g[A1][0] = (DATA + 0x500) as u64;
-                c.g[A2][0] = (DATA + 0x600) as u64;
-            },
-        );
-    }
-
-    #[test]
     fn net_game_util_withdraw_matches() {
         check(
             ee::s14::f_003e71b0__generated,
@@ -6479,29 +5533,6 @@ pub(crate) mod tests {
     }
 
     // Totals: default name 101, given name 99.
-    #[test]
-    fn net_game_util_locate_matches() {
-        check_paths(
-            ee::s14::f_003e7218__generated,
-            net_game_util_locate,
-            24,
-            &[99, 101],
-            &|c, seed| {
-                machine(c, seed, 0x3e7218, 0);
-                c.pc = 0x003e_7218;
-                c.bus.write32(DATA + 0x100, 0xFFFF_0000 + seed);
-                c.g[A0][0] = (DATA + 0x100) as u64;
-                if seed % 2 == 0 {
-                    c.g[A2][0] = 0;
-                } else {
-                    lobby_str(c, DATA + 0x500, b"arena-7");
-                    c.g[A2][0] = (DATA + 0x500) as u64;
-                }
-                c.bus
-                    .write32(crate::difftest::SP - 0x60 + 0x20, 0x6789_0000 + seed);
-            },
-        );
-    }
 
     // Totals: default name 107, given name 105.
     #[test]
@@ -6526,20 +5557,6 @@ pub(crate) mod tests {
                 c.g[A3][0] = (0x6000 + seed / 4 % 0x100) as u64;
                 c.bus
                     .write32(crate::difftest::SP - 0x80 + 0x20, 0x789A_0000 + seed);
-            },
-        );
-    }
-
-    #[test]
-    fn proto_ping_create_matches() {
-        check(
-            ee::s14::f_003e7340__generated,
-            proto_ping_create,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x3e7340, 0);
-                link_arena(c);
-                c.pc = 0x003e_7340;
             },
         );
     }
@@ -6874,43 +5891,6 @@ pub(crate) mod tests {
         c.bus.write32(buckets, head);
     }
 
-    #[test]
-    fn proto_ping_destroy_matches() {
-        check(
-            ee::s14::f_003e73e0__generated,
-            proto_ping_destroy,
-            32,
-            &|c, seed| {
-                let _r = lobby_base(c, seed, 0x3e73_e0, 2);
-                lobby_zero(c, LOBBY, 4);
-                c.g[A0][0] = LOBBY as u64;
-                c.bus.write32(LOBBY + 0xc, 0x1000 + seed);
-            },
-        );
-    }
-
-    #[test]
-    fn proto_ping_request_matches() {
-        check(
-            ee::s14::f_003e7450__generated,
-            proto_ping_request,
-            32,
-            &|c, seed| {
-                let _r = lobby_base(c, seed, 0x3e74_50, 2);
-                lobby_zero(c, LOBBY, 4);
-                c.g[A0][0] = LOBBY as u64;
-                c.g[A1][0] = (0x100 + seed % 5) as u64;
-                c.g[A2][0] = (0x200 + seed / 5 % 7) as u64;
-                c.g[A3][0] = (seed / 35) as u64;
-                c.bus.write32(LOBBY + 0xc, 0x2000 + seed);
-                // The reply word slot on the frame: pre-filled non-zero so
-                // a missing load changes RAM.
-                c.bus
-                    .write32(crate::difftest::SP - 0x80 + 0x20, 0x89AB_0000 + seed);
-            },
-        );
-    }
-
     // Seed digits: count (% 3), flag (/ 3 % 2), re-arm tick (/ 6 % 4: never,
     // 3 or exactly 6 ticks ago, long ago), `lenp` (/ 24 % 3), `out`
     // (/ 72 % 2). Totals: flagged 17; a reply taken with
@@ -6919,50 +5899,6 @@ pub(crate) mod tests {
     // same six, plus the cache invalidate); no reply: re-arm too recent 147,
     // re-arm 236 (never armed) and 360 (stale), with an empty buffer 1872
     // and 1996 (plus the invalidate).
-
-    #[test]
-    fn lobby_api_debug_printf_matches() {
-        check(
-            ee::s14::f_003e76a8__generated,
-            lobby_api_debug_printf,
-            40,
-            &|c, seed| {
-                let _r = lobby_base(c, seed, 0x3e76_a8, 1);
-                lobby_zero(c, LOBBY, 4);
-                c.g[A0][0] = LOBBY as u64;
-                match seed % 3 {
-                    0 => {
-                        lobby_str(c, LOBBY_STR, b"v=%d x=%x");
-                        c.g[A1][0] = LOBBY_STR as u64;
-                        c.g[A2][0] = (0x1100 + seed) as u64;
-                        c.g[A3][0] = (0x2200 + seed * 3) as u64;
-                    }
-                    1 => {
-                        lobby_str(c, LOBBY_STR, b"s=%s!");
-                        lobby_str(c, LOBBY_STR + 0x40, b"hi");
-                        c.g[A1][0] = LOBBY_STR as u64;
-                        c.g[A2][0] = (LOBBY_STR + 0x40) as u64;
-                        c.g[A3][0] = (0x3300 + seed) as u64;
-                    }
-                    _ => {
-                        lobby_str(c, LOBBY_STR, b"m=%d%d%d");
-                        c.g[A1][0] = LOBBY_STR as u64;
-                        c.g[A2][0] = (0x4400 + seed) as u64;
-                        c.g[A3][0] = (0x5500 + seed * 5) as u64;
-                    }
-                }
-                c.g[T0][0] = seed as u64;
-                c.g[T1][0] = (seed * 7) as u64;
-                // Callback: none vs the miss-hook fake.
-                if seed / 3 % 2 == 0 {
-                    c.bus.write32(LOBBY + LOBBY_API_DEBUG_CB, 0);
-                } else {
-                    c.bus.write32(LOBBY + LOBBY_API_DEBUG_CB, FAKE);
-                }
-                c.bus.write32(LOBBY + LOBBY_API_DEBUG_ARG, 0x6600 + seed);
-            },
-        );
-    }
 
     /// Build ping-request nodes: (tag, id, gen, name) each 0x44 bytes.
     pub(crate) fn lobby_ping_chain(c: &mut Cpu, nodes: &[(u32, u32, u32, &[u8])]) {
