@@ -13,15 +13,10 @@
 //! whole 64-bit argument lanes, so the call logs match the generated bodies'. The float path
 //! length is summed with [`FpuF32`] (the PS2 `add.s` order).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee; the old register-level body stays in `ssx3-game`):
-//!
-//! - `SplineModifier_IsNodeVisible` (0x00345638): its `0xb0`-byte frame holds the view-data
-//!   buffer at `frame+0x20` (the `0x40` bytes up to the saved `ra` at `frame+0x60`). The graphics
-//!   manager's virtual slot `vt+0x158` writes the view data there with `a0 = frame+0x20`, and
-//!   the visibility test slot `vt+0x2e8` then receives that same pointer as `a3`. (The two
-//!   `sV4` min/max boxes at `frame+0` and `frame+0x10` are typed-fillable.) Frontier: the
-//!   callee-written view-data buffer at `frame+0x20`.
+//! `SplineModifier_IsNodeVisible` (0x00345638) is native: the node's two box corners (`+0x6c`,
+//! `+0x78`) go through the shared graphics-manager box test (`deadfadenode::view_cull`), whose
+//! view-data buffer is a `with_stack` buffer of the old frame's size (`0x60` bytes) lent to the
+//! slot-43 and slot-93 calls and not read back.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them (the world getter and path-length call), the
@@ -31,6 +26,7 @@
 
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::deadfadenode::{view_cull, with_stack, write_boxes, GP_GRAPHICS, RENDER_FRAME};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -45,6 +41,9 @@ const WORLD_GET_INSTANCE: u32 = 0x002d_1bd8;
 const SPLINE_MODIFIER_GET_PATH_LENGTH: u32 = 0x0034_54e8;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
+
+/// The node's bounds: min `x y z` at `+0x6c`, max `x y z` at `+0x78`.
+const NODE_BOUNDS: u32 = 0x6c;
 
 /// Stream virtual slots: `{ short delta; short; u32 fn }` at `+8` (`WriteBytes`) and `+0x10`
 /// (`v02`).
@@ -201,6 +200,23 @@ pub fn spline_modifier_get_path_length(c: &mut Cpu, this: u32) -> FpuF32 {
         + FpuF32(rd32(c, segment.wrapping_add(SEGMENT_LENGTH)))
 }
 
+// --- SplineModifier_IsNodeVisible (0x345638). --------------------------------------------------
+
+/// `bool SplineModifier_IsNodeVisible(Node* self)` (0x345638, `cSpline_isVisible`): the graphics
+/// manager's box test on the node's bounds (`+0x6c..0x74` min, `+0x78..0x80` max) is not "culled".
+pub fn spline_modifier_is_node_visible(c: &mut Cpu, this: u32) -> R<bool> {
+    let gp = c.g[GP][0] as u32;
+    let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
+    with_stack(c, RENDER_FRAME, |c, buf| {
+        let mut b = [0u32; 6];
+        for (i, w) in b.iter_mut().enumerate() {
+            *w = rd32(c, this.wrapping_add(NODE_BOUNDS + 4 * i as u32));
+        }
+        write_boxes(c, buf, [b[0], b[1], b[2]], [b[3], b[4], b[5]]);
+        Ok(view_cull(c, gfx, buf)? ^ 1 != 0)
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -220,6 +236,15 @@ fn a_spline_modifier_save_path(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = spline_modifier_save_path(c, arg64(c, 0), arg64(c, 1));
     done_void(c, ra, r);
+}
+
+fn a_spline_modifier_is_node_visible(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = spline_modifier_is_node_visible(c, arg(c, 0)) {
+        c.g[V0][0] = v as u64;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
 }
 
 fn a_spline_modifier_get_path_length(c: &mut Cpu) {
@@ -244,6 +269,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0034_54e8,
         a_spline_modifier_get_path_length,
         "SplineModifier_GetPathLength",
+    ),
+    (
+        0x0034_5638,
+        a_spline_modifier_is_node_visible,
+        "SplineModifier_IsNodeVisible",
     ),
 ];
 
@@ -497,4 +527,60 @@ mod tests {
             &[],
         );
     }
+
+    // --- SplineModifier_IsNodeVisible. ----------------------------------------------------------
+    // Branches: the cull test answers 1 (culled: not visible) and anything else (visible); the
+    // view call gets the hidden out pointer that the cull test receives in a3 (stack pointers
+    // compare equal); random corner words are copied raw into the boxes (w = 1.0).
+
+    const NV: u32 = DATA + 0x13400;
+    const NV_CULL: u32 = NV;
+    const NV_NODE: u32 = NV + 0x100;
+    const NV_GFX: u32 = NV + 0x300;
+    const NV_VT: u32 = NV + 0x400;
+    const NV_CULL_FN: u32 = FAKE + 0x10;
+
+    fn node_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == NV_CULL_FN {
+            match c.bus.read32(NV_CULL) {
+                1 => return fakes::Map::AsWith(*r, 1),
+                2 => return fakes::Map::AsWith(*r, 0x0000_0001_0000_0000),
+                3 => return fakes::Map::AsWith(*r, 0),
+                _ => {}
+            }
+        }
+        fakes::Map::Keep
+    }
+
+    #[test]
+    fn spline_modifier_is_node_visible_boundary() {
+        fakes::boundary_mapped(
+            old_is_node_visible,
+            new_is_node_visible,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_5638);
+                put32(c, GAME_GP + 0x2a90, NV_GFX);
+                put32(c, NV_GFX + 0x10d8, NV_VT);
+                for (off, f) in [(0x158u32, FAKE), (0x2e8, NV_CULL_FN)] {
+                    put16(c, NV_VT + off, delta_for(seed + off, &mut r) as u16);
+                    put32(c, NV_VT + off + 4, f);
+                }
+                for i in 0..0x30u32 {
+                    put32(c, NV_NODE + 4 * i, r.next_u32());
+                }
+                put32(c, NV_CULL, seed % 4);
+                c.g[A0][0] = high_bits(&mut r, seed) | NV_NODE as u64;
+            },
+            node_map,
+            &[],
+        );
+    }
+
+    pair!(
+        old_is_node_visible,
+        new_is_node_visible,
+        ssx3_ee::s11::f_00345638__generated,
+        a_spline_modifier_is_node_visible
+    );
 }

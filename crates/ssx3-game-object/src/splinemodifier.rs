@@ -13,14 +13,12 @@
 //! stay `call_full` calls by address with whole 64-bit argument lanes, so the call logs match
 //! the generated bodies' (same-unit calls included).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee; the old register-level body stays in `ssx3-game`):
-//!
-//! - `MultiSplineModifier_v11` (0x0035b418): its `0xd0`-byte frame's `0x40`-byte matrix buffer at
-//!   `frame+0` is written by the virtual slot-43 method (`vt+0x158` on the object at
-//!   `[self->model+0xc]`, returning its matrix through the hidden `a0 = frame+0` pointer) and
-//!   then passed as `a3` to the virtual slot-93 hit test (`vt+0x2e8` on the world at
-//!   `gp+0x2a90 -> +0x10d8`). Frontier: the callee-written 0x40-byte matrix buffer at `frame+0`.
+//! `MultiSplineModifier_v11` (0x0035b418) is native since n47: its `0x40`-byte matrix buffer
+//! (the old frame's `frame+0`, written by the virtual slot-43 method on the world
+//! (`vt+0x158`, returning its matrix through the hidden `a0` pointer) and passed on as `a3` to
+//! the slot-93 hit test (`vt+0x2e8`)) is a four-quadword frame cell lent to those two virtual
+//! calls (accepted bridge: both targets are register-level virtuals with no owned core; typed
+//! code never reads the matrix).
 //!
 //! Floats: scalar arithmetic (`mul_s`, `div_s`, `sqrt_s`, `add_s`, `sub_s`, `neg_s`, `abs_s`,
 //! comparisons) uses [`FpuF32`] in the old operation order; VU0 vector arithmetic uses
@@ -38,7 +36,7 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -59,6 +57,7 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
 const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
+const MULTI_SPLINE_DEBUG_DRAW_PATH: u32 = 0x0034_5430;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -122,6 +121,30 @@ const MS_INST_BOX_MAX: u32 = 0x6c;
 const MULTI_SPLINE_VTABLE: u32 = 0x0048_f168;
 /// `D_004913F8`: the vtable installed by the destructor before the delete.
 const MULTI_SPLINE_VTABLE_DELETED: u32 = 0x0049_13f8;
+
+/// `MultiSplineModifier` fields read by `v11`: render mode (`+0x38`), model (`+0x40`), the draw
+/// path flag (`+0x1c`) and the spline follow state (`+0x48`, with the colour quad at `+0x20`).
+const MS_MODE: u32 = 0x38;
+const MS_MODEL: u32 = 0x40;
+const MS_DRAW_PATH: u32 = 0x1c;
+const MS_QUAD: u32 = 0x20;
+const MS_FOLLOW: u32 = 0x48;
+/// `gp + 0x2a90`: the world object; its vtable at `+0x10d8` (slot 43 returns the view matrix
+/// through a hidden pointer, slot 93 is the box hit test).
+const GP_WORLD: u32 = 0x2a90;
+const WORLD_VTABLE: u32 = 0x10d8;
+const WORLD_SLOT_MATRIX: u32 = 43;
+const WORLD_SLOT_HIT_TEST: u32 = 93;
+/// The element's world-space box (`boxes[i]`: minimum `+0x30`, maximum `+0x40`); the model's
+/// object (`model+0xc`), whose vtable (`+0xc`) slot 33 places the instance (`insts[i]+0x10`, mode)
+/// and slot 5 sets the draw flags (`0x420` when the box hit test answers non-zero, else `0x400`).
+const MODEL_OBJECT: u32 = 0x0c;
+const OBJECT_VTABLE: u32 = 0x0c;
+const OBJECT_SLOT_PLACE: u32 = 33;
+const OBJECT_SLOT_FLAGS: u32 = 5;
+const INSTANCE_MATRIX: u32 = 0x10;
+const FLAGS_HIT: u32 = 0x420;
+const FLAGS_MISS: u32 = 0x400;
 
 /// Vtable slot 3 (callback invoked while dirty) and its `{delta, fn}` entry.
 const VTABLE_DIRTY_SLOT: u32 = 0x18;
@@ -575,6 +598,95 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
     })
 }
 
+// --- MultiSplineModifier_v11 (0x0035b418). -----------------------------------------------------
+
+/// `void MultiSplineModifier_v11(MultiSplineModifier* self)` (0x35b418, `render`): invoke the
+/// dirty callback (vtable slot 3) when `+0x30` is set; then for every element `1..count` ask the
+/// world for its matrix (slot 43, into a frame cell) and run the box hit test (slot 93, box
+/// `boxes[i]+0x30`/`+0x40`, that matrix). A hit test answering exactly `1` does nothing more;
+/// otherwise the model's object places the instance (`insts[i]+0x10`, mode at `+0x38`, slot 33)
+/// and sets its draw flags (slot 5: `0x420` when the test answered non-zero, else `0x400`).
+/// Finally, when `+0x1c` is set, draw the spline path (`0x345430(self+0x48, self+0x20)`).
+pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
+    if rd32(c, this.wrapping_add(MS_DIRTY)) != 0 {
+        gvcall(c, this, MS_VTABLE, 3, &[])?;
+    }
+    let model = rd32(c, this.wrapping_add(MS_MODEL));
+    let object = rd32(c, model.wrapping_add(MODEL_OBJECT));
+    let count = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+    let world_at = (c.g[GP][0] as u32).wrapping_add(GP_WORLD);
+    let world = rd32(c, world_at);
+    if (1i64) < count {
+        with_frame(c, 0x40, |c, matrix| {
+            let mut i: i32 = 1;
+            loop {
+                let vt = rd32(c, world.wrapping_add(WORLD_VTABLE));
+                let boxes = rd32(c, this.wrapping_add(MS_DATA));
+                let elem = boxes.wrapping_add((i as u32).wrapping_mul(MS_ELEM_SIZE));
+                let hit_delta = c.lh(vt.wrapping_add(WORLD_SLOT_HIT_TEST * 8)) as u32;
+                let matrix_delta = c.lh(vt.wrapping_add(WORLD_SLOT_MATRIX * 8)) as u32;
+                let matrix_fn = rd32(c, vt.wrapping_add(WORLD_SLOT_MATRIX * 8 + 4));
+                call_full(
+                    c,
+                    matrix_fn,
+                    [
+                        sx(matrix),
+                        sx(world.wrapping_add(matrix_delta)),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                let hit_fn = rd32(c, vt.wrapping_add(WORLD_SLOT_HIT_TEST * 8 + 4));
+                let hit = call_full(
+                    c,
+                    hit_fn,
+                    [
+                        sx(world.wrapping_add(hit_delta)),
+                        sx(elem.wrapping_add(MS_ELEM_BOX_MIN)),
+                        sx(elem.wrapping_add(MS_ELEM_BOX_MAX)),
+                        sx(matrix),
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                if hit != 1 {
+                    let insts = rd32(c, this.wrapping_add(MS_INSTS));
+                    let mode = rd32(c, this.wrapping_add(MS_MODE));
+                    let item = rd32(c, insts.wrapping_add((i as u32) << 2));
+                    gvcall(
+                        c,
+                        object,
+                        OBJECT_VTABLE,
+                        OBJECT_SLOT_PLACE,
+                        &[item.wrapping_add(INSTANCE_MATRIX), mode],
+                    )?;
+                    let mode = rd32(c, this.wrapping_add(MS_MODE));
+                    let flags = if hit == 0 { FLAGS_MISS } else { FLAGS_HIT };
+                    gvcall(c, object, OBJECT_VTABLE, OBJECT_SLOT_FLAGS, &[mode, flags])?;
+                }
+                i = i.wrapping_add(1);
+                if !((i as i64) < (c.lw(this.wrapping_add(MS_COUNT)) as i64)) {
+                    return Ok(());
+                }
+            }
+        })?;
+    }
+    if rd32(c, this.wrapping_add(MS_DRAW_PATH)) != 0 {
+        gcall(
+            c,
+            MULTI_SPLINE_DEBUG_DRAW_PATH,
+            [this.wrapping_add(MS_FOLLOW), this.wrapping_add(MS_QUAD)],
+        )?;
+    }
+    Ok(())
+}
+
 // --- MultiSplineModifier_Release (0x0035aae0). ------------------------------------------------
 
 /// `void* MultiSplineModifier_Release(MultiSplineModifier* self)` (0x35aae0): decrement the
@@ -662,6 +774,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_multi_spline_modifier_v11(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_spline_modifier_v11(c, arg(c, 0));
+    done_void(c, ra, r);
 }
 
 fn a_spline_modifier_ctor_2(c: &mut Cpu) {
@@ -764,6 +882,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "MultiSplineModifier_Release",
     ),
     (
+        0x0035_b418,
+        a_multi_spline_modifier_v11,
+        "MultiSplineModifier_v11",
+    ),
+    (
         0x0035_b670,
         a_rail_modifier_list_push_front,
         "RailModifier_ListPushFront",
@@ -810,6 +933,8 @@ mod tests {
     const CFG_NASH_RET: u32 = 0xe0;
     const CFG_J_OLD_BOX: u32 = 0x100;
     const CFG_J_NEW_BOX: u32 = 0x120;
+    const CFG_HIT_CNT: u32 = 0x140;
+    const CFG_HIT_RES: u32 = 0x148;
 
     // Fixture objects: DATA + 0x40000 .. 0x4ffff.
     const SELF: u32 = DATA + 0x40000;
@@ -932,6 +1057,10 @@ mod tests {
         };
         fake_get_instance_man s09 OVERRIDE_002D1CE0 f_002d1ce0__generated |c| {
             c.g[V0][0] = next_ret(c, CFG_INSTANCE_MAN_CNT, CFG_INSTANCE_MAN_RES);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_debug_draw_path s11 OVERRIDE_00345430 f_00345430__generated |c| {
+            c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
         fake_spatial_hash_update s10 OVERRIDE_003291E0 f_003291e0__generated |c| {
@@ -1572,6 +1701,123 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+    // --- MultiSplineModifier_v11. -------------------------------------------------------------
+    // The world's slot-43 matrix and slot-93 hit test, the model object's slot-33 placement and
+    // slot-5 flags are synthetic virtuals; the map forces the hit test's answer.
+
+    const V_MODEL: u32 = DATA + 0x46000;
+    const V_OBJ: u32 = DATA + 0x46100;
+    const V_OVT: u32 = DATA + 0x46200;
+    const V_WORLD: u32 = DATA + 0x46800;
+    const V_WVT: u32 = DATA + 0x46c00;
+    const HIT_FN: u32 = fakes::FAKE + 0x60;
+
+    fn hit_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == HIT_FN {
+            let n = c.bus.read32(CFG + CFG_HIT_CNT);
+            c.bus.write32(CFG + CFG_HIT_CNT, n.wrapping_add(1));
+            return fakes::Map::AsWith(*r, c.bus.read64(CFG + CFG_HIT_RES + 8 * (n as u32 % 8)));
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    pair_void!(
+        old_multi_spline_modifier_v11,
+        new_multi_spline_modifier_v11,
+        ssx3_ee::s11::f_0035b418__generated,
+        a_multi_spline_modifier_v11
+    );
+
+    /// `MultiSplineModifier_v11` against the generated body. Branches: dirty zero / non-zero (the
+    /// slot-3 callback with a `this` delta of either sign); count -1, 0, 1 (no element), 2..4;
+    /// the hit test answering exactly 1 (nothing more), 0 (flags `0x400`) and other values
+    /// including `0x1_0000_0001` (flags `0x420`); every virtual's `this` delta of both signs;
+    /// the draw-path word zero / non-zero (the path draw with `self+0x48`, `self+0x20`). Not
+    /// reached: none.
+    #[test]
+    fn multi_spline_modifier_v11_boundary() {
+        const ENTRY: u32 = 0x0035_b418;
+        fakes::boundary_mapped(
+            old_multi_spline_modifier_v11,
+            new_multi_spline_modifier_v11,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x80 / 4);
+                fill(c, &mut r, VT, 0x40 / 4);
+                fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
+                fill(c, &mut r, INSTS, 0x20 / 4);
+                for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
+                    fill(c, &mut r, a, 0x80 / 4);
+                    put32(c, INSTS + 4 * n as u32, a);
+                }
+                let delta = |k: u32| -> u16 {
+                    [0i16, 4, -4, 0x7ffc, i16::MIN, 0x100][((seed / 3 + k) % 6) as usize] as u16
+                };
+                c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta(0));
+                put32(c, VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
+                put32(c, SELF + MS_VTABLE, VT);
+                put32(
+                    c,
+                    SELF + MS_DIRTY,
+                    [0u32, 1, r.next_u32() | 1][(seed % 3) as usize],
+                );
+                let count = match (seed / 3) % 6 {
+                    0 => -1i32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    _ => 4,
+                };
+                put32(c, SELF + MS_COUNT, count as u32);
+                put32(c, SELF + MS_DATA, BOXES);
+                put32(c, SELF + MS_INSTS, INSTS);
+                put32(c, SELF + MS_MODE, r.next_u32());
+                put32(
+                    c,
+                    SELF + MS_DRAW_PATH,
+                    [0u32, 1, 0x8000_0000][((seed / 7) % 3) as usize],
+                );
+                put32(c, SELF + MS_MODEL, V_MODEL);
+                fill(c, &mut r, V_MODEL, 0x20 / 4);
+                put32(c, V_MODEL + MODEL_OBJECT, V_OBJ);
+                fill(c, &mut r, V_OBJ, 0x20 / 4);
+                put32(c, V_OBJ + OBJECT_VTABLE, V_OVT);
+                c.bus.write16(V_OVT + OBJECT_SLOT_PLACE * 8, delta(1));
+                put32(c, V_OVT + OBJECT_SLOT_PLACE * 8 + 4, fakes::FAKE + 0x30);
+                c.bus.write16(V_OVT + OBJECT_SLOT_FLAGS * 8, delta(2));
+                put32(c, V_OVT + OBJECT_SLOT_FLAGS * 8 + 4, fakes::FAKE + 0x40);
+                let world_slot = gp_minus(c, 0).wrapping_add(GP_WORLD);
+                put32(c, world_slot, V_WORLD);
+                fill(c, &mut r, V_WORLD, 0x20 / 4);
+                put32(c, V_WORLD + WORLD_VTABLE, V_WVT);
+                c.bus.write16(V_WVT + WORLD_SLOT_MATRIX * 8, delta(3));
+                put32(c, V_WVT + WORLD_SLOT_MATRIX * 8 + 4, fakes::FAKE + 0x50);
+                c.bus.write16(V_WVT + WORLD_SLOT_HIT_TEST * 8, delta(4));
+                put32(c, V_WVT + WORLD_SLOT_HIT_TEST * 8 + 4, HIT_FN);
+                for n in 0..8u32 {
+                    let v = [
+                        1u64,
+                        0,
+                        2,
+                        0xffff_ffff_ffff_ffff,
+                        0x1_0000_0001,
+                        1,
+                        0,
+                        0x8000_0000,
+                    ][((n + seed) % 8) as usize];
+                    put64(c, CFG + CFG_HIT_RES + 8 * n, v);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            hit_map,
             &[],
         );
     }

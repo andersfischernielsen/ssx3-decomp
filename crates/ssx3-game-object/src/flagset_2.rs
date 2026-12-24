@@ -7,15 +7,11 @@
 //! code that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes (same-unit calls included), so the call logs match the generated bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee; the old register-level body stays in `ssx3-game`):
-//!
-//! - `Fence_Render` (0x0034d778): its `0xd0`-byte frame holds the renderer's view-data buffer at
-//!   `frame+0x20` (the `0x40` bytes up to the saved `ra` at `frame+0x60`). The renderer virtual
-//!   slot 43 (`vt+0x158`/`0x15c`) is called with the hidden sret pointer `a0 = frame+0x20` and
-//!   writes that buffer; the cull slot 93 (`vt+0x2e8`/`0x2ec`) then receives the same pointer in
-//!   `a3` (with the typed-fillable box vectors at `frame+0` and `frame+0x10` in `a1`/`a2`).
-//!   Frontier: the callee-written `0x40`-byte buffer at `frame+0x20..0x60`, passed between calls.
+//! `Fence_Render` (0x0034d778) is typed here: its `0xd0`-byte frame lends the culling box at
+//! `frame+0`/`+0x10` and the hidden `0x40`-byte matrix the renderer's virtual slot 43 writes at
+//! `frame+0x20`, which is passed on in `a3` to the cull slot 93 (a `with_stack` buffer, the
+//! accepted bridge: typed code never reads it back). The render-state push and the fence model
+//! load check are the group renderer's helpers in `flagset`.
 //!
 //! Floats: `AnimObject_BuildMatrices` scales each bone matrix's translation row with FPU `mul_s`
 //! on [`FpuF32`] (including the `w * 1.0f` lane) and multiplies the matrices with the VU0
@@ -27,6 +23,7 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::flagset::{copy_render_state, model_loaded, with_stack};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -67,6 +64,28 @@ const NO_PARENT: u64 = u64::MAX;
 /// A matrix row is `0x10` bytes and a matrix `0x40` bytes.
 const MATRIX_ROW: u32 = 0x10;
 const MATRIX_BYTES: u32 = 0x40;
+
+/// `Fence` fields read by `Fence_Render`: the fence model (`+0x18`) and the draw handler (`+0x40`).
+const FENCE_MODEL: u32 = 0x18;
+const FENCE_HANDLER: u32 = 0x40;
+/// The fence model: culling box (`+0x60`, `+0x6c`), position (`+0x10`), draw argument (`+0x94`).
+const FMODEL_POS: u32 = 0x10;
+const FMODEL_BOX_MIN: u32 = 0x60;
+const FMODEL_BOX_MAX: u32 = 0x6c;
+const FMODEL_DRAW_ARG: u32 = 0x94;
+/// The render context (`gp + 0x2a90`): state-stack top `+0xe84`, virtual table `+0x10d8` (slot 43
+/// `+0x158`, cull slot 93 `+0x2e8`, draw slot 96 `+0x300`); the handler's draw slot 7 is at `+0x38`.
+const GP_RENDER_CTX: u32 = 0x2a90;
+const CTX_STACK_TOP: u32 = 0xe84;
+const CTX_VTABLE: u32 = 0x10d8;
+const CTX_SLOT_MATRIX: u32 = 0x158;
+const CTX_SLOT_CULL: u32 = 0x2e8;
+const CTX_SLOT_DRAW: u32 = 0x300;
+const HANDLER_VTABLE: u32 = 0x04;
+const HANDLER_DRAW_SLOT: u32 = 0x38;
+const RENDER_STATE_SIZE: u32 = 0x14;
+/// The old `Fence_Render` frame.
+const FENCE_RENDER_FRAME: u32 = 0xd0;
 
 /// Loop back-edge of `AnimObject_BuildMatrices` (event resume point).
 const BUILD_MATRICES_BACK_EDGE: u32 = 0x0034_dda8;
@@ -241,6 +260,124 @@ pub fn anim_object_build_matrices(
     Ok(0)
 }
 
+// --- Fence_Render (0x0034d778). ----------------------------------------------------------------
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// `void Fence_Render(Fence* self)` (0x0034d778): return when the fence model is not loaded;
+/// cull the model's box (the camera matrix from slot 43 lent to cull slot 93; an answer of 1
+/// skips the draw); otherwise push a render state with blend word `0x14`, draw the model through
+/// the fence's handler (slot 7) or the context (slot 96) and pop the state. Returns the whole
+/// `v0` the old body left: 0 when not loaded, 1 when culled, otherwise the popped stack top.
+///
+/// Not reproduced on purpose: cycle charges.
+pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let model = rd32(c, this.wrapping_add(FENCE_MODEL));
+    if !model_loaded(c, gp, model) {
+        return Ok(0);
+    }
+    let ctx = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
+    let top_at = ctx.wrapping_add(CTX_STACK_TOP);
+    with_stack(c, FENCE_RENDER_FRAME, |c, frame| {
+        let vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+        let model = rd32(c, this.wrapping_add(FENCE_MODEL));
+        let cull_delta = c.lh(vt.wrapping_add(CTX_SLOT_CULL)) as u32;
+        let cull_this = ctx.wrapping_add(cull_delta);
+        for k in 0..3u32 {
+            let lo = rd32(c, model.wrapping_add(FMODEL_BOX_MIN + 4 * k));
+            wr32(c, frame.wrapping_add(4 * k), lo);
+            let hi = rd32(c, model.wrapping_add(FMODEL_BOX_MAX + 4 * k));
+            wr32(c, frame.wrapping_add(0x10 + 4 * k), hi);
+        }
+        wr32(c, frame.wrapping_add(0xc), FpuF32::ONE.0);
+        wr32(c, frame.wrapping_add(0x1c), FpuF32::ONE.0);
+        let matrix_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+        let matrix_delta = c.lh(matrix_vt.wrapping_add(CTX_SLOT_MATRIX)) as u32;
+        let matrix_fn = rd32(c, matrix_vt.wrapping_add(CTX_SLOT_MATRIX + 4));
+        call_full(
+            c,
+            matrix_fn,
+            [
+                sx(frame.wrapping_add(0x20)),
+                sx(ctx.wrapping_add(matrix_delta)),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let cull_fn = rd32(c, vt.wrapping_add(CTX_SLOT_CULL + 4));
+        let culled = call_full(
+            c,
+            cull_fn,
+            [
+                sx(cull_this),
+                sx(frame),
+                sx(frame.wrapping_add(0x10)),
+                sx(frame.wrapping_add(0x20)),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        if culled == 1 {
+            return Ok(1);
+        }
+
+        // `*(top + 1) = *top; *++top` with the new state's blend word set to 5.
+        let top = rd32(c, top_at);
+        copy_render_state(c, top, top.wrapping_add(RENDER_STATE_SIZE));
+        let top = rd32(c, top_at);
+        wr32(c, top_at, top.wrapping_add(RENDER_STATE_SIZE));
+        let word = rd32(c, top.wrapping_add(0x18));
+        wr32(c, top.wrapping_add(0x18), (word & !0x7c) | 0x14);
+
+        let model = rd32(c, this.wrapping_add(FENCE_MODEL));
+        let handler = rd32(c, this.wrapping_add(FENCE_HANDLER));
+        let pos = model.wrapping_add(FMODEL_POS);
+        if handler != 0 {
+            let handler_vt = rd32(c, handler.wrapping_add(HANDLER_VTABLE));
+            let draw_arg = rd32(c, model.wrapping_add(FMODEL_DRAW_ARG));
+            let delta = c.lh(handler_vt.wrapping_add(HANDLER_DRAW_SLOT)) as u32;
+            let target = rd32(c, handler_vt.wrapping_add(HANDLER_DRAW_SLOT + 4));
+            call_full(
+                c,
+                target,
+                [
+                    sx(handler.wrapping_add(delta)),
+                    sx(pos),
+                    sx(draw_arg),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+        } else {
+            let draw_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+            let delta = c.lh(draw_vt.wrapping_add(CTX_SLOT_DRAW)) as u32;
+            let target = rd32(c, draw_vt.wrapping_add(CTX_SLOT_DRAW + 4));
+            call_full(
+                c,
+                target,
+                [sx(ctx.wrapping_add(delta)), sx(model), 0, 0, 0, 0, 0, 0],
+            )?;
+        }
+        let popped = rd32(c, top_at).wrapping_sub(RENDER_STATE_SIZE);
+        wr32(c, top_at, popped);
+        Ok(sx(popped))
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -264,6 +401,12 @@ fn a_fence_save(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_fence_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = fence_render(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 fn a_anim_object_build_matrices(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = anim_object_build_matrices(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -272,6 +415,7 @@ fn a_anim_object_build_matrices(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0034_d778, a_fence_render, "Fence_Render"),
     (0x0034_d960, a_fence_save, "Fence_Save"),
     (
         0x0034_dd18,
@@ -286,7 +430,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -576,5 +720,178 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    // --- n47: Fence_Render. --------------------------------------------------------------------
+
+    /// Second gate for the real-address cull fake.
+    const GATE2: u32 = DATA + 0x2ba8;
+    const MAGIC2: u32 = 0x5e47_0002;
+    const CFG2: u32 = FIX + 0x200;
+    const CFG2_CULL_N: u32 = CFG2;
+    const CFG2_CULL: u32 = CFG2 + 0x10;
+    const CFG2_DRAW_N: u32 = CFG2 + 0x8;
+    const LOG2: u32 = FIX + 0x8000;
+    const JOURNAL2: u32 = FIX + 0x300;
+    /// A real function address standing in for the render context's cull slot.
+    const CULL_FN: u32 = 0x0034_b168;
+    /// The same for the handler's draw slot.
+    const DRAW_FN: u32 = 0x0034_c2e0;
+
+    const RF_FENCE: u32 = FIX + 0x1000;
+    const RF_MODEL: u32 = FIX + 0x1400;
+    const RF_CTX: u32 = FIX + 0x2000;
+    const RF_CVT: u32 = FIX + 0x4000;
+    const RF_STATES: u32 = FIX + 0x4400;
+    const RF_HOLDER: u32 = FIX + 0x4800;
+    const RF_BASE: u32 = FIX + 0x5000;
+    const RF_HANDLER: u32 = FIX + 0x6000;
+    const RF_HVT: u32 = FIX + 0x6100;
+
+    /// Copy `len` guest bytes (the stack buffers a typed body fills and lends to a callee) out of
+    /// the stack window, where the RAM comparison can see them.
+    fn copy_guest(c: &mut Cpu, src: u32, dst: u32, len: u32) {
+        for i in 0..len {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+    }
+
+    fn fake_cull(c: &mut Cpu) {
+        if c.bus.read32(GATE2) != MAGIC2 {
+            return fall_back(c, prev_cell(fake_cull), ssx3_ee::s11::f_0034b168__generated);
+        }
+        let n = c.bus.read32(CFG2_CULL_N);
+        let answer = c.bus.read64(CFG2_CULL + 8 * (n % 8));
+        c.bus.write32(CFG2_CULL_N, n + 1);
+        let at = JOURNAL2 + 0x20 * (n % 8);
+        for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+            let v = c.g[r][0];
+            c.bus.write64(at + 8 * i as u32, v);
+        }
+        // The box (`a1`, `a2` = `a1 + 0x10`) and the hidden matrix (`a3`).
+        let (box_at, matrix_at) = (c.g[A1][0] as u32, c.g[A3][0] as u32);
+        copy_guest(c, box_at, LOG2 + 0x80 * (n % 8), 0x20);
+        copy_guest(c, matrix_at, LOG2 + 0x80 * (n % 8) + 0x20, 0x40);
+        c.g[V0][0] = answer;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_draw(c: &mut Cpu) {
+        if c.bus.read32(GATE2) != MAGIC2 {
+            return fall_back(c, prev_cell(fake_draw), ssx3_ee::s11::f_0034c2e0__generated);
+        }
+        let n = c.bus.read32(CFG2_DRAW_N);
+        c.bus.write32(CFG2_DRAW_N, n + 1);
+        let at = JOURNAL2 + 0x100 + 0x20 * (n % 8);
+        for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+            let v = c.g[r][0];
+            c.bus.write64(at + 8 * i as u32, v);
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm2(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
+                fake_cull,
+                prev_cell(fake_cull),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
+                fake_draw,
+                prev_cell(fake_draw),
+            );
+        });
+        c.bus.write32(GATE2, MAGIC2);
+    }
+
+    fn old_fence_render(c: &mut Cpu) {
+        ssx3_ee::s11::f_0034d778__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_fence_render(c: &mut Cpu) {
+        a_fence_render(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    // --- Fence_Render. -------------------------------------------------------------------------
+    // Branches: model not loaded (load byte 0xff loaded; byte 1..3 loaded only when the table
+    // state is 6 and the slot state 3: not-loaded returns 0 with no call); cull answers 1 (return
+    // 1 after the matrix and cull calls), 0, 2 and 0x1_0000_0001 (drawn); handler present (slot 7
+    // with the model position, the draw argument and a3 = 0) and absent (context slot 96 with the
+    // model); signed deltas; the compared result is the whole v0 (0, 1 or the popped stack top).
+
+    #[test]
+    fn fence_render_boundary() {
+        const ENTRY: u32 = 0x0034_d778;
+        fakes::boundary(old_fence_render, new_fence_render, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            arm2(c);
+            fill(c, &mut r, RF_STATES, 0x80 / 4);
+            put32(c, GAME_GP + 0x16c8, RF_HOLDER);
+            put32(c, RF_HOLDER, RF_BASE);
+            for b in 0..4u32 {
+                let state = if (seed + b) % 3 == 0 { 5 } else { 6 };
+                put32(c, RF_BASE + 8 * b + 0x24, state);
+            }
+            for h in -1i32..=2 {
+                let state = if ((seed / 3) as i32 + h).rem_euclid(2) == 0 {
+                    3
+                } else {
+                    4
+                };
+                put32(c, RF_BASE.wrapping_add((0x3f0 + 0x18 * h) as u32), state);
+            }
+            put32(c, GAME_GP + GP_RENDER_CTX, RF_CTX);
+            put32(c, RF_CTX + CTX_STACK_TOP, RF_STATES + RENDER_STATE_SIZE);
+            put32(c, RF_CTX + CTX_VTABLE, RF_CVT);
+            put16(c, RF_CVT + CTX_SLOT_MATRIX, delta_for(seed, &mut r) as u16);
+            put32(c, RF_CVT + CTX_SLOT_MATRIX + 4, fakes::FAKE);
+            put16(
+                c,
+                RF_CVT + CTX_SLOT_CULL,
+                delta_for(seed / 2, &mut r) as u16,
+            );
+            put32(c, RF_CVT + CTX_SLOT_CULL + 4, CULL_FN);
+            put16(
+                c,
+                RF_CVT + CTX_SLOT_DRAW,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, RF_CVT + CTX_SLOT_DRAW + 4, fakes::FAKE + 0x10);
+            for k in 0..8u32 {
+                let answer: u64 = [1, 0, 2, 0x1_0000_0001, 0][((seed + k) % 5) as usize];
+                c.bus.write64(CFG2_CULL + 8 * k, answer);
+            }
+
+            fill(c, &mut r, RF_FENCE, 0x60 / 4);
+            fill(c, &mut r, RF_MODEL, 0x100 / 4);
+            put32(c, RF_FENCE + FENCE_MODEL, RF_MODEL);
+            let handler = if seed % 2 == 0 { RF_HANDLER } else { 0 };
+            put32(c, RF_FENCE + FENCE_HANDLER, handler);
+            put32(c, RF_HANDLER + HANDLER_VTABLE, RF_HVT);
+            put16(
+                c,
+                RF_HVT + HANDLER_DRAW_SLOT,
+                delta_for(seed / 5, &mut r) as u16,
+            );
+            put32(c, RF_HVT + HANDLER_DRAW_SLOT + 4, DRAW_FN);
+            let byte = [0xffu8, 1, 2, 3][((seed / 4) % 4) as usize];
+            c.bus.write8(RF_MODEL + 0x7d, byte);
+            let slot = [-1i16, 0, 1, 2][((seed / 7) % 4) as usize];
+            put16(c, RF_MODEL + 0x7e, slot as u16);
+            c.g[A0][0] = high_bits(&mut r, seed) | RF_FENCE as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

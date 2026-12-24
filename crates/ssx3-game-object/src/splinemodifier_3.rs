@@ -7,36 +7,19 @@
 //! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
 //! calls included), so the call logs match the generated bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee, read
-//! back by the caller and passed on to another callee; the old register-level bodies stay in
-//! `ssx3-game`):
-//!
-//! - `RailModifier_ctor` (0x0035b708): its `0xc0`-byte frame is handed to `nash_Nash_findkey`
-//!   (0x00328f28) as the output pointer (`a0 = frame+0`, `a1 = self+0x10`) for the whole-rail
-//!   insertion; the callee writes the 16-byte key record at `frame+0..frame+0x10`, the old body
-//!   reads `frame+4`, `frame+8` and `frame+0xc` to pick the octant root (`nash + 0x50/0x28/0x14`)
-//!   and passes the same `frame+0` as `a3` to `nash_Octant_addnode` (0x00328c20). In the segment
-//!   loop the bounds are built at `frame+0..frame+0x20` and the key output moves to
-//!   `frame+0x20..frame+0x30` (`a0 = frame+0x20`, `a1 = frame+0`), read back at `frame+0x24`,
-//!   `frame+0x28`, `frame+0x2c` to pick the root and passed as `a3` to `nash_Cell_remnode`
-//!   (0x003284b8), followed by the node-empty walk (8 children and 3 list words) and
-//!   `operator_delete` (0x00317e50). Frontier: the callee-written key records at
-//!   `frame+0..frame+0x10` and `frame+0x20..frame+0x30`.
-//! - `MultiSplineModifier_InsertNodeInstances` (0x0035a5f8): its `0xe0`-byte frame holds the
-//!   16-byte key output at `frame+0x30..frame+0x40` passed to `nash_Nash_findkey` (0x00328f28)
-//!   with `a0 = frame+0x30`, `a1 = boxes[i]+0x30`; the old body reads back `frame+0x34`,
-//!   `frame+0x38`, `frame+0x3c` to choose the root from `nash` and passes `frame+0x30` as `a3`
-//!   to `nash_Octant_addnode` (0x00328c20). (The `frame+0` bound box written by
-//!   `WorldObj_GetBoundBox` at 0x00350570 is never read back; the held frontier is the key
-//!   record.)
-//! - `RailModifier_v01` (0x0035bd70): its `0xd0`-byte frame holds the 16-byte key record at
-//!   `frame+0..frame+0x10`. First `nash_Nash_findkey` (`a0 = frame+0`, `a1 = self+0x10`) writes
-//!   it; the caller reads `frame+4/8/c` to pick the root and passes `frame+0` as `a3` to
-//!   `nash_Cell_remnode` (0x003284b8) with `t0 = root`; after the node-empty walk the segment
-//!   loop rebuilds the bounds at `frame+0x10..frame+0x30`, calls `nash_Nash_findkey` again
-//!   (`a0 = frame+0`, `a1 = frame+0x10`), reads `frame+4/8/c` for the root and passes
-//!   `frame+0` as `a3` to `nash_Octant_addnode` (0x00328c20). Frontier: the callee-written key
-//!   record at `frame+0..frame+0x10`.
+//! `RailModifier_ctor` (0x0035b708), `MultiSplineModifier_InsertNodeInstances` (0x0035a5f8) and
+//! `RailModifier_v01` (0x0035bd70) are native since n47: the 16-byte key records the legacy
+//! callee `nash_Nash_findkey` (`SpatialKey_FromAABB`, 0x00328f28) wrote into their frames and
+//! the bodies read back (to pick the octant root and to pass on as `a3` to
+//! `nash_Octant_addnode` / `nash_Cell_remnode`, i.e. `SpatialHash_Insert` / `SpatialHash_Remove`)
+//! are now Rust values: the key is the owned result of
+//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`, the octant root is computed
+//! from it in Rust, and the key is lent to the one register-level hash call in a one-call
+//! `with_frame` cell that typed code fills (accepted bridge; `SpatialHash_Insert` / `Remove` are
+//! still register-level and have no owned core). `InsertNodeInstances`'s `0x20`-byte bound-box
+//! frame is lent to `WorldObj_GetBoundBox` and never read back (accepted bridge). The shared
+//! helpers ([`hash_insert`], [`hash_remove_pruned`], [`rail_remove_segments`], ...) are
+//! `pub(crate)` for `splinemodifier_4`.
 //!
 //! Floats: `MultiSplineModifier_ctor` converts `desc+0x10` with the `gp - 0x2a2c` scale using
 //! [`FpuF32`] `mul_s`; its speed sign, `desc+0x14` zero test and start-offset clamps use the
@@ -49,12 +32,14 @@
 //! so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::multiparticle::rail_ref_part;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,6 +56,16 @@ const OPERATOR_NEW_ARRAY: u32 = 0x0031_7e30;
 const GET_INSTANCE_MAN: u32 = 0x002d_1ce0;
 const INSTANCES_MAN_COPY_INSTANCE: u32 = 0x0035_1270;
 const EA_MEM_COPY: u32 = 0x003e_6574;
+const WORLD_GET_NASH: u32 = 0x002d_1be0;
+const WORLD_OBJ_GET_BOUND_BOX: u32 = 0x0035_0570;
+const RAIL_MODIFIER_BUILD_NODES: u32 = 0x0035_c0e8;
+const RAIL_MODIFIER_UPDATE_BOUNDS: u32 = 0x0035_c040;
+const RAIL_MODIFIER_LIST_UNLINK: u32 = 0x0035_b6d0;
+/// `SpatialHash_Insert(root, kind, item, key)`, `SpatialHash_Remove(table, kind, item, key,
+/// root)` and `__builtin_delete(ptr)`, still register-level.
+pub(crate) const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
+pub(crate) const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
+pub(crate) const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -123,6 +118,53 @@ const INSTANCE_KEEP: u32 = 0x78;
 const INSTANCE_BYTES: u32 = 0xa0;
 const ELEMENT_BYTES: u32 = 0x60;
 
+/// `RailModifier` fields: vtable (`+8`), the bounds box (`+0x10` minimum, `+0x20` maximum), the
+/// rail reference id (`+0x30`), the descriptor value (`+0x34`), the model (`+0x40`) and the
+/// spatial-hash entry (`+0x44`); `desc+4` / `desc+8` are the id and the value.
+const RAIL_VTABLE_FIELD: u32 = 0x08;
+const RAIL_BOX: u32 = 0x10;
+const RAIL_REF: u32 = 0x30;
+const RAIL_VALUE: u32 = 0x34;
+const RAIL_MODEL: u32 = 0x40;
+const RAIL_ENTRY: u32 = 0x44;
+const RAIL_DESC_ID: u32 = 0x04;
+const RAIL_DESC_VALUE: u32 = 0x08;
+/// `D_004911D0` (the `RailModifier` vtable) and `0x491200` (the `RailLink` vtable).
+pub(crate) const RAIL_MODIFIER_VTABLE: u32 = 0x0049_11d0;
+const RAIL_LINK_VTABLE: u32 = 0x0049_1200;
+/// The model's object (`model+0xc`); its vtable slot 44 (`+0x160`) answers whether the model has
+/// a bound box; the model's own box words (`+0x60` minimum, `+0x6c` maximum).
+const MODEL_OBJECT: u32 = 0x0c;
+const OBJECT_VTABLE: u32 = 0x0c;
+const SLOT_HAS_BOUND_BOX: u32 = 44;
+const MODEL_BOX_MIN: u32 = 0x60;
+const MODEL_BOX_MAX: u32 = 0x6c;
+/// The model's box is grown by this on each side (`w` stays).
+const MODEL_BOX_MARGIN: u32 = 0x42c8_0000;
+/// A rail track (`tSplineRecord`): segment count (`+0x20`) and first segment (`+0x24`); a
+/// segment: next (`+0x64`), minimum corner (`+0x6c`), maximum corner (`+0x78`).
+pub(crate) const TRACK_COUNT: u32 = 0x20;
+pub(crate) const TRACK_FIRST: u32 = 0x24;
+pub(crate) const SEG_NEXT: u32 = 0x64;
+pub(crate) const SEG_BOX_MIN: u32 = 0x6c;
+pub(crate) const SEG_BOX_MAX: u32 = 0x78;
+/// The world's spatial hash cell: eight octant roots (`0x14` bytes each, picked by the signs of
+/// the key's cell: x `0x50`, y `0x28`, z `0x14`); the root's hash table at `+0x10`; the update
+/// counter at `+0xa0`. A table holds eight child words and three list words.
+const CELL_ROOT_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
+const ROOT_TABLE: u32 = 0x10;
+const ROOT_TABLE_WORDS: u32 = 11;
+const CELL_COUNTER: u32 = 0xa0;
+/// Stream virtual slots (`{ i16 delta; i16; u32 fn }`): `read` (`+0x10`) and `readReplayInstance`
+/// (`+0x18`).
+pub(crate) const STREAM_SLOT_READ: u32 = 0x10;
+pub(crate) const STREAM_SLOT_INSTANCE: u32 = 0x18;
+/// An element's box (`MultiSplineModifier` node array, stride 0x60): minimum `+0x30`, maximum
+/// `+0x40`.
+const NODE_BOX_MIN: u32 = 0x30;
+const NODE_BOX_MAX: u32 = 0x40;
+const INSTANCE_POS: u32 = 0x40;
+
 /// Cloning loop back-edge resume point (event delivery uses the old loop head).
 const CLONE_INSTANCES_LOOP_HEAD: u32 = 0x0035_a4c8;
 /// Flag masks applied to every cloned instance: clear 0x40/dirty-flag, clear 0x100, set 0x20.
@@ -150,7 +192,7 @@ fn gp_minus(c: &Cpu, off: u32) -> u32 {
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
-fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+pub(crate) fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
         c.g[r][0] = v;
     }
@@ -404,6 +446,357 @@ pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
+// --- Shared spatial-hash helpers (native since n47). -------------------------------------------
+
+#[inline]
+fn rdq(c: &mut Cpu, a: u32) -> [VuF32; 4] {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+#[inline]
+fn wrq(c: &mut Cpu, a: u32, v: [VuF32; 4]) {
+    let q = (v[0].0 as u128)
+        | ((v[1].0 as u128) << 32)
+        | ((v[2].0 as u128) << 64)
+        | ((v[3].0 as u128) << 96);
+    c.bus.write128(a, q);
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp` (a buffer typed code fills or lends to
+/// one register-level call); `sp` is restored when `f` completes normally and left lowered when
+/// it unwinds (the old prologue/epilogue).
+pub(crate) fn with_frame<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// `stream->slot(a1, a2)`: the stream's virtual method at vtable offset `slot`, `this` adjusted
+/// by the entry's delta; its whole 64-bit `v0`.
+pub(crate) fn stream_call(c: &mut Cpu, stream: u32, slot: u32, a1: u64, a2: u64) -> R<u64> {
+    let vt = c.lw(stream) as u32;
+    let delta = c.lh(vt.wrapping_add(slot)) as u32;
+    let f = c.lw(vt.wrapping_add(slot + 4)) as u32;
+    call_full(
+        c,
+        f,
+        [sx(stream.wrapping_add(delta)), a1, a2, 0, 0, 0, 0, 0],
+    )
+}
+
+/// The hash cell's octant root for the signs of the key's cell.
+fn octant_root(cell: u32, key: Key) -> u32 {
+    let mut root = cell;
+    for (negative, stride) in [key.x < 0, key.y < 0, key.z < 0]
+        .into_iter()
+        .zip(CELL_ROOT_STRIDE)
+    {
+        if negative {
+            root = root.wrapping_add(stride);
+        }
+    }
+    root
+}
+
+/// The key of the box held in guest memory (minimum corner at `at`, maximum at `at + 0x10`).
+pub(crate) fn guest_box_key(c: &mut Cpu, at: u32) -> R<Key> {
+    let min = [0, 4, 8].map(|o| rd32(c, at.wrapping_add(o)));
+    let max = [0, 4, 8].map(|o| rd32(c, at.wrapping_add(0x10 + o)));
+    spatial_key_from_aabb_value(c, min, max)
+}
+
+/// Lend `key` to one register-level call: a `with_frame` cell that this code fills.
+fn lend_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_frame(c, 0x10, |c, buf| {
+        c.sw(buf, key.level as u32 as u64);
+        c.sw(buf.wrapping_add(4), key.x as u32 as u64);
+        c.sw(buf.wrapping_add(8), key.y as u32 as u64);
+        c.sw(buf.wrapping_add(0xc), key.z as u32 as u64);
+        f(c, buf)
+    })
+}
+
+/// `SpatialHash_Insert(root, kind, item, key)` for the octant root `key` picks in `cell`.
+pub(crate) fn hash_insert(c: &mut Cpu, cell: u32, kind: u32, item: u32, key: Key) -> R<()> {
+    let root = octant_root(cell, key);
+    lend_key(c, key, |c, buf| {
+        gcall(c, SPATIAL_HASH_INSERT, [root, kind, item, buf]).map(|_| ())
+    })
+}
+
+/// The counter the old bodies bump in the cell before each removal key (`cell+0xa0`).
+pub(crate) fn bump_cell_counter(c: &mut Cpu, cell: u32) {
+    let at = cell.wrapping_add(CELL_COUNTER);
+    let n = rd32(c, at);
+    c.sw(at, n.wrapping_add(1) as u64);
+}
+
+/// `SpatialHash_Remove(table, kind, item, key, root)` for the octant root `key` picks in `cell`,
+/// then free the root's table when it is left empty (and clear the pointer). The table pointer
+/// is read before the call and again after it, as the old bodies do.
+pub(crate) fn hash_remove_pruned(c: &mut Cpu, cell: u32, kind: u32, item: u32, key: Key) -> R<()> {
+    let root = octant_root(cell, key);
+    let table = rd32(c, root.wrapping_add(ROOT_TABLE));
+    lend_key(c, key, |c, buf| {
+        gcall(c, SPATIAL_HASH_REMOVE, [table, kind, item, buf, root]).map(|_| ())
+    })?;
+    let table = rd32(c, root.wrapping_add(ROOT_TABLE));
+    if (0..ROOT_TABLE_WORDS).all(|i| rd32(c, table.wrapping_add(4 * i)) == 0) {
+        gcall(c, BUILTIN_DELETE, [table])?;
+        c.sw(root.wrapping_add(ROOT_TABLE), 0);
+    }
+    Ok(())
+}
+
+/// The corners of a rail segment's box (`seg+0x6c`, `seg+0x78`) as float bits.
+fn segment_box(c: &mut Cpu, seg: u32) -> ([u32; 3], [u32; 3]) {
+    let min = [0, 4, 8].map(|o| rd32(c, seg.wrapping_add(SEG_BOX_MIN + o)));
+    let max = [0, 4, 8].map(|o| rd32(c, seg.wrapping_add(SEG_BOX_MAX + o)));
+    (min, max)
+}
+
+/// Visit every segment of the rail track `id` names (`rail_ref_part`: the world's two-level
+/// reference table): `f(seg)` for each, the count re-read after every segment as the old loops
+/// do, the next segment read after `f`. A track with no segments (or a missing one, read as the
+/// null page) visits none.
+pub(crate) fn rail_for_each_segment(
+    c: &mut Cpu,
+    id: u32,
+    mut f: impl FnMut(&mut Cpu, u32) -> R<()>,
+) -> R<()> {
+    let track = rail_ref_part(c, id)?;
+    let count = c.lw(track.wrapping_add(TRACK_COUNT)) as i64;
+    let mut seg = rd32(c, track.wrapping_add(TRACK_FIRST));
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut done: i32 = 0;
+    loop {
+        f(c, seg)?;
+        done = done.wrapping_add(1);
+        let count = c.lw(track.wrapping_add(TRACK_COUNT)) as i64;
+        seg = rd32(c, seg.wrapping_add(SEG_NEXT));
+        if !((done as i64) < count) {
+            return Ok(());
+        }
+    }
+}
+
+/// Take every segment of the rail track out of the world's spatial hash (counting each removal,
+/// freeing the octant tables that are left empty).
+pub(crate) fn rail_remove_segments(c: &mut Cpu, id: u32) -> R<()> {
+    rail_for_each_segment(c, id, |c, seg| {
+        let (min, max) = segment_box(c, seg);
+        let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+        bump_cell_counter(c, cell);
+        let key = spatial_key_from_aabb_value(c, min, max)?;
+        hash_remove_pruned(c, cell, 2, seg, key)
+    })
+}
+
+/// Put every segment of the rail track into the world's spatial hash.
+fn rail_insert_segments(c: &mut Cpu, id: u32) -> R<()> {
+    rail_for_each_segment(c, id, |c, seg| {
+        let (min, max) = segment_box(c, seg);
+        let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+        let key = spatial_key_from_aabb_value(c, min, max)?;
+        hash_insert(c, cell, 2, seg, key)
+    })
+}
+
+/// Hash the rail's own box (`self+0x10`) under its entry node (`self+0x44`).
+pub(crate) fn rail_insert_entry(c: &mut Cpu, this: u32) -> R<()> {
+    let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+    let item = rd32(c, this.wrapping_add(RAIL_ENTRY));
+    let key = guest_box_key(c, this.wrapping_add(RAIL_BOX))?;
+    hash_insert(c, cell, 2, item, key)
+}
+
+// --- RailModifier_ctor (0x0035b708). -----------------------------------------------------------
+
+/// The model's box (`model+0x60` minimum, `+0x6c` maximum, `w = 1`) grown by 100 on each side
+/// (`w` unchanged), stored as the modifier's box (`+0x10` minimum, `+0x20` maximum).
+fn rail_model_box(c: &mut Cpu, this: u32) {
+    let model = rd32(c, this.wrapping_add(RAIL_MODEL));
+    let corner = |c: &mut Cpu, at: u32| {
+        [
+            VuF32(rd32(c, at)),
+            VuF32(rd32(c, at.wrapping_add(4))),
+            VuF32(rd32(c, at.wrapping_add(8))),
+            VuF32::ONE,
+        ]
+    };
+    let min = corner(c, model.wrapping_add(MODEL_BOX_MIN));
+    let max = corner(c, model.wrapping_add(MODEL_BOX_MAX));
+    let m = VuF32(MODEL_BOX_MARGIN);
+    let ext = [m, m, m, VuF32::ZERO];
+    wrq(
+        c,
+        this.wrapping_add(RAIL_BOX),
+        std::array::from_fn(|l| min[l] - ext[l]),
+    );
+    wrq(
+        c,
+        this.wrapping_add(RAIL_BOX + 0x10),
+        std::array::from_fn(|l| max[l] + ext[l]),
+    );
+}
+
+/// `RailModifier* RailModifier_ctor(RailModifier* self, RailDesc* desc, Model* model)` (0x35b708):
+/// set the vtable, the rail reference id and value from `desc` and the model; unless the model's
+/// object says it has a bound box (vtable slot 44) take the model's box grown by 100; build the
+/// rail nodes and bounds, hash the rail's own box under its entry node, then take every segment
+/// of its rail track out of the hash. Returns the whole incoming `self`.
+pub fn rail_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64, model_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let desc = desc_full as u32;
+    let model = model_full as u32;
+    c.sw(this.wrapping_add(RAIL_REF), 0xffff_ffff);
+    c.sw(
+        this.wrapping_add(RAIL_VTABLE_FIELD),
+        RAIL_MODIFIER_VTABLE as u64,
+    );
+    c.sw(this, 0);
+    c.sw(this.wrapping_add(4), 0);
+    c.sw(this.wrapping_add(RAIL_MODEL), model_full);
+    let id = c.lw(desc.wrapping_add(RAIL_DESC_ID));
+    c.sw(this.wrapping_add(RAIL_REF), id);
+    let value = c.lw(desc.wrapping_add(RAIL_DESC_VALUE));
+    c.sw(this.wrapping_add(RAIL_VALUE), value);
+    let object = rd32(c, model.wrapping_add(MODEL_OBJECT));
+    let has_box = gvcall(c, object, OBJECT_VTABLE, SLOT_HAS_BOUND_BOX, &[])?;
+    if has_box == 0 {
+        rail_model_box(c, this);
+    }
+    call_full(
+        c,
+        RAIL_MODIFIER_BUILD_NODES,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        RAIL_MODIFIER_UPDATE_BOUNDS,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    rail_insert_entry(c, this)?;
+    let id = rd32(c, this.wrapping_add(RAIL_REF));
+    rail_remove_segments(c, id)?;
+    Ok(this_full)
+}
+
+// --- MultiSplineModifier_InsertNodeInstances (0x0035a5f8). --------------------------------------
+
+/// `void MultiSplineModifier_InsertNodeInstances(MultiSplineModifier* self)` (0x35a5f8): fetch the
+/// model object's bound box (`WorldObj_GetBoundBox(obj, buf, &self->radius)`, the box itself is
+/// not read back; the call also fills the radius at `+0x18`), then for every element `1..count`
+/// build its box around the instance position (`insts[i]+0x40`) with `+-radius` in the node
+/// array (`+0x3c`, stride 0x60: minimum `+0x30`, maximum `+0x40`) and hash the instance in
+/// (`SpatialHash_Insert(root, 0, item, key)`).
+pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<()> {
+    let model = rd32(c, this.wrapping_add(MS_MODEL));
+    let object = rd32(c, model.wrapping_add(MODEL_OBJECT));
+    with_frame(c, 0x20, |c, buf| {
+        gcall(
+            c,
+            WORLD_OBJ_GET_BOUND_BOX,
+            [object, buf, this.wrapping_add(MS_RADIUS)],
+        )
+        .map(|_| ())
+    })?;
+    if !((1i64) < (c.lw(this.wrapping_add(MS_COUNT)) as i64)) {
+        return Ok(());
+    }
+    let mut i: i32 = 1;
+    loop {
+        let r = VuF32(rd32(c, this.wrapping_add(MS_RADIUS)));
+        let ext = [r, r, r, VuF32::ZERO];
+        let off = (i as u32) << 2;
+        let node_off = (i as u32).wrapping_mul(ELEMENT_BYTES);
+        i = i.wrapping_add(1);
+        // box.min = instance position - extent
+        let insts = rd32(c, this.wrapping_add(MS_INSTS));
+        let inst = rd32(c, insts.wrapping_add(off));
+        let nodes = rd32(c, this.wrapping_add(MS_DATA));
+        let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
+        wrq(
+            c,
+            nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN),
+            std::array::from_fn(|l| pos[l] - ext[l]),
+        );
+        // box.max = instance position + extent (pointers and position reloaded)
+        let insts = rd32(c, this.wrapping_add(MS_INSTS));
+        let nodes = rd32(c, this.wrapping_add(MS_DATA));
+        let inst = rd32(c, insts.wrapping_add(off));
+        let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
+        wrq(
+            c,
+            nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MAX),
+            std::array::from_fn(|l| pos[l] + ext[l]),
+        );
+        // Hash the instance under the key of the box.
+        let insts = rd32(c, this.wrapping_add(MS_INSTS));
+        let item = rd32(c, insts.wrapping_add(off));
+        let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+        let nodes = rd32(c, this.wrapping_add(MS_DATA));
+        let key = guest_box_key(c, nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN))?;
+        hash_insert(c, cell, 0, item, key)?;
+        if !((i as i64) < (c.lw(this.wrapping_add(MS_COUNT)) as i64)) {
+            return Ok(());
+        }
+    }
+}
+
+// --- RailModifier_v01 (0x0035bd70). ------------------------------------------------------------
+
+/// `void RailModifier::~RailModifier(RailModifier* self, int flags)` (0x35bd70): set the rail
+/// vtable, take the entry node out of the hash (counting the removal, freeing an octant table
+/// left empty), free the node, put every segment of the rail track back into the hash, restore
+/// the `RailLink` vtable, unlink the modifier and, with `flags & 1`, free it.
+pub fn rail_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    c.sw(
+        this.wrapping_add(RAIL_VTABLE_FIELD),
+        RAIL_MODIFIER_VTABLE as u64,
+    );
+    let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+    let node = rd32(c, this.wrapping_add(RAIL_ENTRY));
+    bump_cell_counter(c, cell);
+    let key = guest_box_key(c, this.wrapping_add(RAIL_BOX))?;
+    hash_remove_pruned(c, cell, 2, node, key)?;
+    let node = rd32(c, this.wrapping_add(RAIL_ENTRY));
+    gcall(c, BUILTIN_DELETE, [node])?;
+    let id = rd32(c, this.wrapping_add(RAIL_REF));
+    rail_insert_segments(c, id)?;
+    c.sw(
+        this.wrapping_add(RAIL_VTABLE_FIELD),
+        RAIL_LINK_VTABLE as u64,
+    );
+    call_full(
+        c,
+        RAIL_MODIFIER_LIST_UNLINK,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    if flags_full & 1 != 0 {
+        call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -439,6 +832,24 @@ fn a_multi_spline_modifier_clone_instances(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_rail_modifier_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rail_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_multi_spline_modifier_insert_node_instances(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_spline_modifier_insert_node_instances(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_rail_modifier_v01(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rail_modifier_v01(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -456,7 +867,178 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_multi_spline_modifier_clone_instances,
         "MultiSplineModifier_CloneInstances",
     ),
+    (0x0035_b708, a_rail_modifier_ctor, "RailModifier_ctor"),
+    (
+        0x0035_a5f8,
+        a_multi_spline_modifier_insert_node_instances,
+        "MultiSplineModifier_InsertNodeInstances",
+    ),
+    (0x0035_bd70, a_rail_modifier_v01, "RailModifier_v01"),
 ];
+
+/// Shared test fixture for the spatial-hash users (`splinemodifier_3`, `splinemodifier_4`): the
+/// world's hash cell with its eight octant roots and tables, the world's two-level rail
+/// reference table, a rail track with segments, the gated fake bodies for the world getters and
+/// the register-level hash calls (they log what they are lent), and the box builders.
+#[cfg(all(test, feature = "ee-reference"))]
+pub(crate) mod nash_fx {
+    use crate::difftest::{Rng, DATA, GAME_GP};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::Cpu;
+
+    /// Private range for the shared fixture: `DATA + 0x30_0000 .. DATA + 0x30_4000`.
+    pub(crate) const NX: u32 = DATA + 0x30_0000;
+    /// The hash cell (`World_GetNash()`): eight roots, update counter at `+0xa0`.
+    pub(crate) const CELL: u32 = NX;
+    /// `World_GetInstance()` answers `HOLDER`; `[HOLDER]` is the manager, `[manager+8]` the sets.
+    pub(crate) const HOLDER: u32 = NX + 0x400;
+    pub(crate) const MANAGER: u32 = NX + 0x420;
+    pub(crate) const SETS: u32 = NX + 0x440;
+    pub(crate) const SET: u32 = NX + 0x500;
+    pub(crate) const REFS: u32 = NX + 0x600;
+    /// The hash-call log: count at `LOG`, `0x30`-byte records from `LOG + 0x10`.
+    pub(crate) const LOG: u32 = NX + 0x800;
+    /// The eight octant tables (`0x100` apart).
+    pub(crate) const TABLES: u32 = NX + 0x1000;
+    /// A rail track and its (up to four) segments.
+    pub(crate) const TRACK: u32 = NX + 0x2000;
+    pub(crate) const SEGS: u32 = NX + 0x2100;
+    /// A hash entry node the fixtures hand out.
+    pub(crate) const ENTRY: u32 = NX + 0x3000;
+
+    pub(crate) fn answer(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    pub(crate) fn fake_nash(c: &mut Cpu) {
+        answer(c, CELL as u64);
+    }
+
+    pub(crate) fn fake_world_instance(c: &mut Cpu) {
+        answer(c, HOLDER as u64);
+    }
+
+    /// `SpatialHash_Insert` / `SpatialHash_Remove`: log the key words the lent buffer holds, the
+    /// other arguments and (for a removal) `t0`.
+    pub(crate) fn fake_hash(c: &mut Cpu, remove: bool) {
+        let n = c.bus.read32(LOG);
+        c.bus.write32(LOG, n.wrapping_add(1));
+        let at = LOG + 0x10 + 0x30 * (n & 0xf);
+        let key = c.g[A3][0] as u32;
+        c.bus.write32(at, remove as u32);
+        for i in 0..4 {
+            let v = c.bus.read32(key.wrapping_add(4 * i));
+            c.bus.write32(at + 4 + 4 * i, v);
+        }
+        let (a0, a1, a2) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        c.bus.write32(at + 0x14, a0);
+        c.bus.write32(at + 0x18, a1);
+        c.bus.write32(at + 0x1c, a2);
+        if remove {
+            let t0 = c.g[T0][0];
+            c.bus.write64(at + 0x20, t0);
+        }
+        answer(c, 0);
+    }
+
+    /// The `SpatialKey_FromAABB` scale and margin `gp` floats.
+    pub(crate) fn key_globals(c: &mut Cpu, seed: u32) {
+        let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+        let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+        c.bus.write32(GAME_GP - 0x2df8, factor.to_bits());
+        c.bus.write32(GAME_GP - 0x2df4, margin.to_bits());
+    }
+
+    /// A box that has a key: per axis a centre whose sign follows the seed, and a half extent.
+    /// Minimum corner words at `min_at`, maximum at `max_at`; `w` words (`+0xc`) are `1.0` when
+    /// asked (quad layout).
+    pub(crate) fn put_box(c: &mut Cpu, r: &mut Rng, seed: u32, min_at: u32, max_at: u32, w: bool) {
+        let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+        for ax in 0..3u32 {
+            let sign = if (seed >> ax) & 1 == 0 { 1.0f32 } else { -1.0 };
+            let centre = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
+            let half = 0.5 + f32::from_bits(r.f32(span * 0.1)).abs();
+            c.bus.write32(min_at + 4 * ax, (centre - half).to_bits());
+            c.bus.write32(max_at + 4 * ax, (centre + half).to_bits());
+        }
+        if w {
+            c.bus.write32(min_at + 0xc, 1.0f32.to_bits());
+            c.bus.write32(max_at + 0xc, 1.0f32.to_bits());
+        }
+    }
+
+    /// The hash cell: update counter, eight roots (root `k`: bit 2 = x negative `0x50`, bit 1 = y
+    /// `0x28`, bit 0 = z `0x14`) each with a table that is empty or holds one live word (a
+    /// child, the last child or a list word), and the key globals.
+    pub(crate) fn world(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        key_globals(c, seed);
+        for w in 0..0x2c {
+            c.bus.write32(CELL + 4 * w, 0);
+        }
+        c.bus.write32(CELL + 0xa0, r.next_u32());
+        for k in 0..8u32 {
+            let root = CELL + (k >> 2) * 0x50 + ((k >> 1) & 1) * 0x28 + (k & 1) * 0x14;
+            let table = TABLES + 0x100 * k;
+            c.bus.write32(root + 0x10, table);
+            for w in 0..12u32 {
+                c.bus.write32(table + 4 * w, 0);
+            }
+            let at = match (seed + k) % 6 {
+                0 => None,
+                1 => Some(0),
+                2 => Some(7),
+                3 => Some(8),
+                4 => Some(10),
+                _ => Some(9),
+            };
+            if let Some(w) = at {
+                c.bus.write32(table + 4 * w, 0x1000 + w);
+            }
+        }
+        c.bus.write32(LOG, 0);
+    }
+
+    /// The world's rail reference table and a track with `0..=4` segments; returns the reference
+    /// id (set index in the low byte, entry index above it). The set or the entry is sometimes
+    /// absent (the track is then the null page, whose count word is zero).
+    pub(crate) fn rail_track(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        let set_idx = 1 + seed % 2;
+        let entry_idx = 2 + (seed / 2) % 2;
+        c.bus.write32(HOLDER, MANAGER);
+        c.bus.write32(MANAGER + 8, SETS);
+        for i in 0..4u32 {
+            c.bus.write32(SETS + 4 * i, 0);
+        }
+        if (seed / 4) % 5 != 0 {
+            c.bus.write32(SETS + 4 * set_idx, SET);
+        }
+        c.bus.write32(SET + 0x44, REFS);
+        for i in 0..4u32 {
+            c.bus.write32(REFS + 4 * i, 0);
+        }
+        if (seed / 20) % 6 != 0 {
+            c.bus
+                .write32(REFS + 4 * entry_idx, ((TRACK >> 2) << 8) | 0x55);
+        }
+        let count = [3u32, 0, 1, 2, 4, 3][((seed / 3) % 6) as usize];
+        c.bus.write32(TRACK + 0x20, count);
+        c.bus.write32(TRACK + 0x24, SEGS);
+        for j in 0..4u32 {
+            let seg = SEGS + 0x100 * j;
+            c.bus.write32(seg + 0x64, SEGS + 0x100 * ((j + 1) % 4));
+            put_box(
+                c,
+                r,
+                seed.wrapping_add(7 * j),
+                seg + 0x6c,
+                seg + 0x78,
+                false,
+            );
+        }
+        (entry_idx << 8) | set_idx
+    }
+}
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -488,8 +1070,10 @@ mod tests {
     const CFG_INIT_LEN: u32 = 0x180;
     const CFG_J_SET_SPEED_A0: u32 = 0x188;
     const CFG_J_INSERT_A0: u32 = 0x190;
+    const CFG_RADIUS: u32 = 0x1c0;
+    const CFG_HAS_BOX: u32 = 0x1c8;
 
-    // Fixture objects.
+    // Fixture objects (the n47 native bodies use `F + 0x6000 ..` and `nash_fx`).
     const SELF: u32 = F + 0x1000;
     const DESC: u32 = F + 0x2000;
     const MODEL: u32 = F + 0x3000;
@@ -615,6 +1199,37 @@ mod tests {
             c.bus.write32(dst.wrapping_add(0x08), 0x0000_0141);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_nash s09 OVERRIDE_002D1BE0 f_002d1be0__generated |c| nash_fx::fake_nash(c);
+        fake_world_get_instance s09 OVERRIDE_002D1BD8 f_002d1bd8__generated |c| {
+            nash_fx::fake_world_instance(c)
+        };
+        fake_spatial_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
+            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+        };
+        fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
+            nash_fx::fake_hash(c, false)
+        };
+        fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
+            nash_fx::fake_hash(c, true)
+        };
+        fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
+            nash_fx::answer(c, 0)
+        };
+        fake_rail_build_nodes s11 OVERRIDE_0035C0E8 f_0035c0e8__generated |c| {
+            nash_fx::answer(c, 0)
+        };
+        fake_rail_update_bounds s11 OVERRIDE_0035C040 f_0035c040__generated |c| {
+            nash_fx::answer(c, 0)
+        };
+        fake_rail_list_unlink s11 OVERRIDE_0035B6D0 f_0035b6d0__generated |c| {
+            nash_fx::answer(c, 0)
+        };
+        fake_world_obj_get_bound_box s11 OVERRIDE_00350570 f_00350570__generated |c| {
+            let at = c.g[A2][0] as u32;
+            let radius = c.bus.read32(CFG + CFG_RADIUS);
+            c.bus.write32(at, radius);
+            nash_fx::answer(c, 0)
         };
         fake_ea_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| {
             let dst = c.g[A0][0] as u32;
@@ -838,5 +1453,187 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+    // --- n47: the spatial-hash users. ----------------------------------------------------------
+
+    const R_SELF: u32 = F + 0x6000;
+    const R_DESC: u32 = F + 0x6200;
+    const R_MODEL: u32 = F + 0x6400;
+    const R_OBJ: u32 = F + 0x6600;
+    const R_OVT: u32 = F + 0x6800;
+    const R_NODES: u32 = F + 0x7000;
+    const R_INSTS: u32 = F + 0x7400;
+    const R_INST: u32 = F + 0x7500;
+    /// The model object's `hasBoundBox` virtual (vtable slot 44); the map forces its answer.
+    const HAS_BOX_FN: u32 = fakes::FAKE + 0x70;
+
+    fn has_box_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == HAS_BOX_FN {
+            return fakes::Map::AsWith(*r, c.bus.read64(CFG + CFG_HAS_BOX));
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    fn old_rail_modifier_ctor(c: &mut Cpu) {
+        ssx3_ee::s11::f_0035b708__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_rail_modifier_ctor(c: &mut Cpu) {
+        a_rail_modifier_ctor(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    /// `RailModifier_ctor` against the generated body. Fakes: the world getters, the rail node and
+    /// bounds builders, `hasBoundBox` (forced to 0 / non-zero), the hash calls (log), the real
+    /// `SpatialKey_FromAABB` (folded on the old side) and `__builtin_delete`.
+    /// Branches: model has a bound box (the rail's own box stays) and has none (the model's box
+    /// grown by 100); virtual `this` delta sign; all eight octants for the entry and for the
+    /// segments; tables empty (freed, root cleared) or holding one live word (a child, the last
+    /// child, a list word); tracks of 0..4 segments, a missing set, a missing entry; the
+    /// descriptor id and value copied; whole incoming lanes of `self`.
+    #[test]
+    fn rail_modifier_ctor_boundary() {
+        const ENTRY: u32 = 0x0035_b708;
+        fakes::boundary_mapped(
+            old_rail_modifier_ctor,
+            new_rail_modifier_ctor,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                nash_fx::world(c, &mut r, seed);
+                let id = nash_fx::rail_track(c, &mut r, seed);
+                fill(c, &mut r, R_SELF, 0x80 / 4);
+                fill(c, &mut r, R_DESC, 0x10 / 4);
+                put32(c, R_DESC + 4, id);
+                fill(c, &mut r, R_MODEL, 0x80 / 4);
+                nash_fx::put_box(c, &mut r, seed / 5, R_SELF + 0x10, R_SELF + 0x20, true);
+                nash_fx::put_box(c, &mut r, seed / 5, R_MODEL + 0x60, R_MODEL + 0x6c, false);
+                put32(c, R_SELF + 0x44, nash_fx::ENTRY);
+                put32(c, R_MODEL + 0x0c, R_OBJ);
+                fill(c, &mut r, R_OBJ, 0x20 / 4);
+                put32(c, R_OBJ + 0x0c, R_OVT);
+                let delta: i16 = [0, 4, -4, 0x7ffc][(seed % 4) as usize];
+                c.bus.write16(R_OVT + 0x160, delta as u16);
+                put32(c, R_OVT + 0x164, HAS_BOX_FN);
+                put64(
+                    c,
+                    CFG + CFG_HAS_BOX,
+                    [0u64, 1, 5][((seed / 3) % 3) as usize],
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | R_DESC as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 4) | R_MODEL as u64;
+                c.g[A3][0] = full64(&mut r);
+            },
+            has_box_map,
+            &[],
+        );
+    }
+
+    fn old_insert_node_instances(c: &mut Cpu) {
+        ssx3_ee::s11::f_0035a5f8__generated(c);
+    }
+
+    fn new_insert_node_instances(c: &mut Cpu) {
+        a_multi_spline_modifier_insert_node_instances(c);
+    }
+
+    /// `MultiSplineModifier_InsertNodeInstances` against the generated body. The bound-box call
+    /// (`WorldObj_GetBoundBox`) is a fake that writes the radius through its `a2`.
+    /// Branches: count -1, 0, 1 (loop skipped), 2..4; element boxes around instance positions in
+    /// all eight octants; positive radii; tables empty or live; whole lanes of `self`.
+    #[test]
+    fn multi_spline_modifier_insert_node_instances_boundary() {
+        const ENTRY: u32 = 0x0035_a5f8;
+        fakes::boundary(
+            old_insert_node_instances,
+            new_insert_node_instances,
+            128,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                nash_fx::world(c, &mut r, seed);
+                fill(c, &mut r, R_SELF, 0x80 / 4);
+                fill(c, &mut r, R_NODES, (4 * ELEMENT_BYTES) / 4);
+                fill(c, &mut r, R_INSTS, 0x20 / 4);
+                let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+                for i in 0..4u32 {
+                    let inst = R_INST + 0x100 * i;
+                    fill(c, &mut r, inst, 0x80 / 4);
+                    put32(c, R_INSTS + 4 * i, inst);
+                    for ax in 0..3u32 {
+                        let sign = if ((seed + i) >> ax) & 1 == 0 {
+                            1.0f32
+                        } else {
+                            -1.0
+                        };
+                        let v = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
+                        put32(c, inst + 0x40 + 4 * ax, v.to_bits());
+                    }
+                    put32(c, inst + 0x4c, 1.0f32.to_bits());
+                }
+                let radius = 0.5 + f32::from_bits(r.f32(span * 0.05)).abs();
+                put32(c, CFG + CFG_RADIUS, radius.to_bits());
+                let count = match seed % 8 {
+                    0 => -1i32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    5 => 4,
+                    6 => 4,
+                    _ => 3,
+                };
+                put32(c, R_SELF + 4, count as u32);
+                put32(c, R_SELF + 0x40, R_MODEL);
+                put32(c, R_SELF + 0x3c, R_NODES);
+                put32(c, R_SELF + 0x44, R_INSTS);
+                fill(c, &mut r, R_MODEL, 0x20 / 4);
+                put32(c, R_MODEL + 0x0c, R_OBJ);
+                c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    fn old_rail_modifier_v01(c: &mut Cpu) {
+        ssx3_ee::s11::f_0035bd70__generated(c);
+    }
+
+    fn new_rail_modifier_v01(c: &mut Cpu) {
+        a_rail_modifier_v01(c);
+    }
+
+    /// `RailModifier_v01` (the destructor) against the generated body.
+    /// Branches: the entry node's key in all eight octants, its table freed when empty and kept
+    /// when it holds a word; the segments' re-insertion for tracks of 0..4 segments, a missing
+    /// set and a missing entry; `flags & 1` clear and set (including whole-lane flags whose low
+    /// bit is set only in the high word: not set).
+    #[test]
+    fn rail_modifier_v01_boundary() {
+        const ENTRY: u32 = 0x0035_bd70;
+        fakes::boundary(
+            old_rail_modifier_v01,
+            new_rail_modifier_v01,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                nash_fx::world(c, &mut r, seed);
+                let id = nash_fx::rail_track(c, &mut r, seed);
+                fill(c, &mut r, R_SELF, 0x80 / 4);
+                nash_fx::put_box(c, &mut r, seed / 5, R_SELF + 0x10, R_SELF + 0x20, true);
+                put32(c, R_SELF + 0x30, id);
+                put32(c, R_SELF + 0x44, nash_fx::ENTRY);
+                c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+                c.g[A1][0] =
+                    [0u64, 1, 2, 3, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][(seed % 6) as usize];
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
     }
 }

@@ -2,19 +2,16 @@
 //! `list-n22-object-flexbridgenode-1`): the bridge midpoint/update/save helpers and the rail
 //! update/updateSpaceNode/save helpers.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! consumed by a later callee or read back by the caller; the old register-level bodies stay in
-//! `ssx3-game`):
-//!
-//! - `FlexBridge_Render` (0x00347b80): the first virtual call (render-context vtable slot 43,
-//!   `vt+0x158`/`0x15c`, hidden sret pointer in `a0 = frame+0`) writes the 0x40-byte `sPair`
-//!   matrix into the old frame, and the next call (slot 93, `vt+0x2e8`/`0x2ec`) receives that
-//!   buffer in `a3`. Frontier: the 0x40-byte callee-written pair at `frame+0`.
-//! - `FlexBridge_BuildMesh` (0x003466a0): `world->GetMeshQuad` (slot 97, `world+0x308`/`0x30c`)
-//!   writes the stack arrays `pos[4]` (`0x30` bytes at `frame+0`), `uvs[4]` (`0x20` bytes at
-//!   `frame+0x30`) and `cols[4]` (`0x40` bytes at `frame+0x50`); the bridge loop reads them back
-//!   and the mesh vertex-fill call (mesh slot 6) receives `pos` (`frame+0`) in `a1`. Frontier:
-//!   the 0x90-byte callee-written arrays at `frame+0..frame+0x90`.
+//! `FlexBridge_Render` (0x00347b80) and `FlexBridge_BuildMesh` (0x003466a0) are typed here too.
+//! Both lend a `with_frame` buffer (sized as the old frame) to virtual render-context slots
+//! whose targets are not known statically: `Render` lends the 0x40-byte `sPair` that slot 43
+//! (`vt+0x158`/`0x15c`) writes through its hidden `a0` pointer to the cull slot 93
+//! (`vt+0x2e8`/`0x2ec`) in `a3`; `BuildMesh` lends the `pos[4]`/`uvs[4]`/`cols[4]` arrays that
+//! `world->GetMeshQuad` (slot 97, `world+0x308`/`0x30c`) fills at `frame+0`/`0x30`/`0x50`, reads
+//! them back as Rust values to interpolate the grid, and passes `pos` on to the grid mesh's
+//! vertex-fill slot 6. The old-box snapshot at `frame+0x90` is typed-filled and lent to the
+//! single `SpatialHash_Update` call. The per-segment loops and the busy-work of the old body
+//! (pipeline-delay loops, event delivery on the back edges) are not reproduced.
 //!
 //! The installed bodies keep guest layouts where other register-level code reads them, compute
 //! vector arithmetic with [`VuF32`] in the original VU0 operation order, and call code that is
@@ -31,7 +28,7 @@
 
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
-use crate::ps2f::{Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -54,6 +51,9 @@ const FLEX_RAIL_UPDATE_SPACE_NODE: u32 = 0x0034_8058;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
 /// `SpatialHash_Update(key, type, id, box, old)` (0x3291e0).
 const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
+/// `operator new(size, name, flags, 0)` (0x317e30) and `operator delete(ptr)` (0x317e98).
+const OPERATOR_NEW: u32 = 0x0031_7e30;
+const OPERATOR_DELETE: u32 = 0x0031_7e98;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
@@ -82,6 +82,69 @@ const RAIL_SLOT_UPDATE1: u32 = 0x178;
 const RAIL_SLOT_UPDATE2: u32 = 0x180;
 const RAIL_SLOT_SPACE: u32 = 0x190;
 const BOX_OLD_MAX: u32 = 0x10;
+
+/// `gp + 0x16c8`: the world's resource-state table pointer; `gp + 0x2a90`: the graphics manager.
+const GP_WORLD_STATE: u32 = 0x16c8;
+const GP_GFX_MANAGER: u32 = 0x2a90;
+/// Graphics manager: the render-context object's v-table at `+0x10d8`, the draw-state stack top
+/// at `+0xe84` (records of `STATE_RECORD` bytes; the 5-bit mode field is bits 2..6 of the word
+/// at `+4` of a record).
+const GFX_WORLD: u32 = 0x10d8;
+const GFX_STATE_TOP: u32 = 0xe84;
+const STATE_RECORD: u32 = 0x14;
+const STATE_MODE_WORD: u32 = 0x04;
+const STATE_MODE_MASK: u32 = 0x7c;
+const STATE_MODE_BRIDGE: u32 = 5 << 2;
+/// Render-context v-table slots (`{ i16 delta; i16; fn }`): 43 builds the view matrix through a
+/// hidden out pointer, 93 culls a box against it, 96 draws a model, 97 is `GetMeshQuad` and
+/// 76 (`+0x260`) creates a grid mesh.
+const WORLD_VIEW: u32 = 0x158;
+const WORLD_CULL: u32 = 0x2e8;
+const WORLD_DRAW_MODEL: u32 = 0x300;
+const WORLD_GET_QUAD: u32 = 0x308;
+const WORLD_GRID_MESH: u32 = 0x260;
+/// Resource states: a model's page byte (`+0x7d`, 0xff = always loaded) indexes the 8-byte page
+/// records at `table + (page << 3) + 0x24` (state 6 = ready); its slot (`+0x7e`) indexes the
+/// 0x18-byte records at `table + slot * 0x18 + 0x3f0` (state 3 = ready). `+0x94` is its mesh.
+const MODEL_PAGE: u32 = 0x7d;
+const MODEL_SLOT: u32 = 0x7e;
+const MODEL_MESH: u32 = 0x94;
+const PAGE_ALWAYS_LOADED: u32 = 0xff;
+const PAGE_STATE: u32 = 0x24;
+const PAGE_READY: u32 = 6;
+const SLOT_STRIDE: i32 = 0x18;
+const SLOT_STATE: u32 = 0x3f0;
+const SLOT_READY: u32 = 3;
+/// `cFlexBridgeNode`: the node v-table at `+0xc` (slot 24 at `+0xc0`/`0xc4` yields the draw
+/// matrix), the instance record at `+0x18`, the grid mesh/handler object at `+0x78` (its v-table
+/// at `+4`, slot 7 at `+0x38`/`0x3c` draws, slot 6 at `+0x30`/`0x34` fills vertices), the point,
+/// normal and index buffers at `+0x7c`/`+0x80`/`+0x84` and the bound box at `+0x90`/`+0xa0`.
+const NODE_VT: u32 = 0x0c;
+const NODE_DEF: u32 = 0x18;
+const NODE_MESH: u32 = 0x78;
+const NODE_NRM: u32 = 0x80;
+const NODE_IDX: u32 = 0x84;
+const NODE_BOX: u32 = 0x90;
+const NODE_BOX_MAX: u32 = 0xa0;
+const NODE_SLOT_MATRIX: u32 = 0xc0;
+const HANDLER_VT: u32 = 0x04;
+const HANDLER_DRAW: u32 = 0x38;
+const MESH_FILL: u32 = 0x30;
+/// Instance record: bound box corners at `+0x60` (min) and `+0x6c` (max).
+const DEF_MIN: u32 = 0x60;
+const DEF_MAX: u32 = 0x6c;
+/// Allocation names (`0x490000 - k`) of the grid buffers.
+const NAME_BASE: u32 = 0x0049_0000;
+const NAME_PTS0: u32 = NAME_BASE - 0x1888;
+const NAME_PTS1: u32 = NAME_BASE - 0x1878;
+const NAME_IDX: u32 = NAME_BASE - 0x1868;
+const NAME_UV: u32 = NAME_BASE - 0x1858;
+const NAME_COL: u32 = NAME_BASE - 0x1848;
+const ALLOC_PERSISTENT: u64 = 0x2000_0000;
+const ALLOC_TEMP: u64 = 0x100;
+/// The box is grown by this much on every side.
+const BOX_MARGIN_BITS: u32 = 0x42c8_0000;
+const ONE_BITS: u32 = 0x3f80_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -151,6 +214,386 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = stack;
     }
     r
+}
+
+// --- FlexBridge_Render (0x347b80). -------------------------------------------------------------
+
+/// `void FlexBridge_Render(FlexBridge* self)` (0x347b80): draw the bridge's model unless its
+/// resources are not streamed in or the view cull rejects its box (`self + 0x90`/`+0xa0`). The
+/// cull slot gets the view matrix the view slot wrote into a 0x40-byte buffer (a `with_frame`
+/// buffer sized as the old 0xb0-byte frame, lent to the two calls); a culled node returns when
+/// the cull answers exactly 1. Otherwise a draw-state record (mode 5) is pushed on the
+/// graphics manager's stack, the node's own handler (`self + 0x78`) draws the model with the
+/// node's matrix (node slot 24), or the render context's draw-model slot does when it has none,
+/// and the record is popped.
+pub fn flex_bridge_render(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let states = rd32(c, gp.wrapping_add(GP_WORLD_STATE));
+    let model = rd32(c, this.wrapping_add(NODE_DEF));
+    let table = rd32(c, states);
+    let page = c.lbu(model.wrapping_add(MODEL_PAGE)) as u32;
+    let loaded = if page == PAGE_ALWAYS_LOADED {
+        true
+    } else if rd32(c, table.wrapping_add(page << 3).wrapping_add(PAGE_STATE)) != PAGE_READY {
+        false
+    } else {
+        let slot = c.lh(model.wrapping_add(MODEL_SLOT)) as i32;
+        let at = table
+            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE) as u32)
+            .wrapping_add(SLOT_STATE);
+        rd32(c, at) == SLOT_READY
+    };
+    let gfx = rd32(c, gp.wrapping_add(GP_GFX_MANAGER));
+    if !loaded {
+        return Ok(());
+    }
+
+    let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
+    let cull_delta = c.lh(world.wrapping_add(WORLD_CULL)) as u32;
+    let view_delta = c.lh(world.wrapping_add(WORLD_VIEW)) as u32;
+    let view_fn = rd32(c, world.wrapping_add(WORLD_VIEW + 4));
+    let culled = with_frame(c, 0xb0, |c, view| {
+        call_full(
+            c,
+            view_fn,
+            [sx(view), sx(gfx.wrapping_add(view_delta)), 0, 0, 0, 0, 0, 0],
+        )?;
+        let cull_fn = rd32(c, world.wrapping_add(WORLD_CULL + 4));
+        call_full(
+            c,
+            cull_fn,
+            [
+                sx(gfx.wrapping_add(cull_delta)),
+                sx(this.wrapping_add(NODE_BOX)),
+                sx(this.wrapping_add(NODE_BOX_MAX)),
+                sx(view),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(c.g[V0][0] == 1)
+    })?;
+    if culled {
+        return Ok(());
+    }
+
+    let node_vt = rd32(c, this.wrapping_add(NODE_VT));
+    let matrix_delta = c.lh(node_vt.wrapping_add(NODE_SLOT_MATRIX)) as u32;
+    let matrix_fn = rd32(c, node_vt.wrapping_add(NODE_SLOT_MATRIX + 4));
+    let matrix = call_full(
+        c,
+        matrix_fn,
+        [sx(this.wrapping_add(matrix_delta)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    // Push a copy of the top draw-state record with the bridge mode.
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    for i in 0..STATE_RECORD {
+        let b = c.lbu(top.wrapping_add(i));
+        c.sb(top.wrapping_add(STATE_RECORD + i), b);
+    }
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    c.sw(
+        gfx.wrapping_add(GFX_STATE_TOP),
+        top.wrapping_add(STATE_RECORD) as u64,
+    );
+    let mode_at = top.wrapping_add(STATE_MODE_WORD + STATE_RECORD);
+    let word = rd32(c, mode_at);
+    c.sw(
+        mode_at,
+        ((word & !STATE_MODE_MASK) | STATE_MODE_BRIDGE) as u64,
+    );
+
+    let handler = rd32(c, this.wrapping_add(NODE_MESH));
+    if handler != 0 {
+        let handler_vt = rd32(c, handler.wrapping_add(HANDLER_VT));
+        let model = rd32(c, this.wrapping_add(NODE_DEF));
+        let delta = c.lh(handler_vt.wrapping_add(HANDLER_DRAW)) as u32;
+        let draw_fn = rd32(c, handler_vt.wrapping_add(HANDLER_DRAW + 4));
+        let mesh = rd32(c, model.wrapping_add(MODEL_MESH));
+        call_full(
+            c,
+            draw_fn,
+            [
+                sx(handler.wrapping_add(delta)),
+                matrix,
+                sx(mesh),
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+    } else {
+        let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
+        let model = rd32(c, this.wrapping_add(NODE_DEF));
+        let delta = c.lh(world.wrapping_add(WORLD_DRAW_MODEL)) as u32;
+        let draw_fn = rd32(c, world.wrapping_add(WORLD_DRAW_MODEL + 4));
+        call_full(
+            c,
+            draw_fn,
+            [sx(gfx.wrapping_add(delta)), sx(model), 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    c.sw(
+        gfx.wrapping_add(GFX_STATE_TOP),
+        top.wrapping_sub(STATE_RECORD) as u64,
+    );
+    Ok(())
+}
+
+// --- FlexBridge_BuildMesh (0x3466a0). ----------------------------------------------------------
+
+/// `operator new(size, name, flags, 0)`: the allocation's address.
+fn alloc(c: &mut Cpu, size: u32, name: u32, flags: u64) -> R<u32> {
+    call_full(c, OPERATOR_NEW, [sx(size), sx(name), flags, 0, 0, 0, 0, 0])?;
+    Ok(c.g[V0][0] as u32)
+}
+
+/// `a + ((b - a) * t) * inv`, the FPU interpolation of the old grid loop.
+fn lerp(a: FpuF32, b: FpuF32, t: FpuF32, inv: FpuF32) -> FpuF32 {
+    a + ((b - a) * t) * inv
+}
+
+fn fpu(c: &mut Cpu, at: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(at))
+}
+
+fn vec_of(x: FpuF32, y: FpuF32, z: FpuF32, w: u32) -> Vec4 {
+    Vec4 {
+        x: VuF32(x.0),
+        y: VuF32(y.0),
+        z: VuF32(z.0),
+        w: VuF32(w),
+    }
+}
+
+/// `void FlexBridge_BuildMesh(FlexBridge* self)` (0x3466a0): build the grid mesh of a bridge of
+/// `n = self->count` spring nodes: `2n` vertices in two rows and `2(n - 1)` triangles. The grid
+/// mesh (world slot 76) and the point, normal and index buffers are allocated; the two end
+/// quads of the instance (`GetMeshQuad`, world slot 97, filling `pos[4]`, `uvs[4]` and `cols[4]`
+/// in a lent 0x1b0-byte frame at `+0`/`+0x30`/`+0x50`) are interpolated with `t = i / (n - 1)`
+/// into the points, uvs and colours of both rows; the mesh fills its vertices (mesh slot 6, with
+/// `pos` in `a1`); the temporary uv and colour buffers are freed; the box is the instance's box
+/// grown by 100 on every side, and the spatial hash is updated with the box and the unexpanded
+/// copy (typed-filled at `frame+0x90`); the indices are two triangles per quad.
+pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let gfx = rd32(c, gp.wrapping_add(GP_GFX_MANAGER));
+    let n = rd32(c, this.wrapping_add(NODE_COUNT));
+    let ntris = n.wrapping_sub(1).wrapping_shl(1);
+    let nverts = n.wrapping_shl(1);
+    with_frame(c, 0x1b0, |c, frame| {
+        let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
+        let grid_delta = c.lh(world.wrapping_add(WORLD_GRID_MESH)) as u32;
+        let grid_fn = rd32(c, world.wrapping_add(WORLD_GRID_MESH + 4));
+        let mesh = call_full(
+            c,
+            grid_fn,
+            [
+                sx(gfx.wrapping_add(grid_delta)),
+                sx(n),
+                2,
+                ALLOC_PERSISTENT,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        c.sw(this.wrapping_add(NODE_MESH), mesh);
+        let pts0 = alloc(c, n.wrapping_shl(5), NAME_PTS0, ALLOC_PERSISTENT)?;
+        c.sw(this.wrapping_add(NODE_PTS), pts0 as u64);
+        let pts1 = alloc(c, nverts.wrapping_shl(4), NAME_PTS1, ALLOC_PERSISTENT)?;
+        c.sw(this.wrapping_add(NODE_NRM), pts1 as u64);
+        let idx = alloc(c, ntris.wrapping_mul(3), NAME_IDX, ALLOC_PERSISTENT)?;
+        c.sw(this.wrapping_add(NODE_IDX), idx as u64);
+        let uv = alloc(c, nverts.wrapping_shl(3), NAME_UV, ALLOC_TEMP)?;
+        let col = alloc(c, nverts.wrapping_shl(4), NAME_COL, ALLOC_TEMP)?;
+
+        // The end quads: `pos[4]` (3 floats each) at frame+0, `uvs[4]` (2 floats) at +0x30,
+        // `cols[4]` (a, r, g, b) at +0x50, filled by the render context.
+        let (pos, uvs, cols) = (frame, frame.wrapping_add(0x30), frame.wrapping_add(0x50));
+        let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
+        let def = rd32(c, this.wrapping_add(NODE_DEF));
+        let quad_delta = c.lh(world.wrapping_add(WORLD_GET_QUAD)) as u32;
+        let quad_fn = rd32(c, world.wrapping_add(WORLD_GET_QUAD + 4));
+        call_full(
+            c,
+            quad_fn,
+            [
+                sx(gfx.wrapping_add(quad_delta)),
+                sx(def),
+                0,
+                sx(pos),
+                sx(uvs),
+                sx(cols),
+                0,
+                0,
+            ],
+        )?;
+
+        if (n as i32) > 0 {
+            let inv = FpuF32::ONE.div(FpuF32::from_i32((n as i32).wrapping_sub(1)));
+            let mut i: u32 = 0;
+            loop {
+                let t = FpuF32::from_i32(i as i32);
+                let at = i.wrapping_shl(4);
+                let row2 = n.wrapping_shl(4).wrapping_add(at);
+                // Points: row 0 between pos[0] and pos[1], row 1 between pos[2] and pos[3].
+                for (dst, a, b) in [(at, 0u32, 0xcu32), (row2, 0x18, 0x24)] {
+                    let mut lane = [FpuF32::ZERO; 3];
+                    for (k, l) in lane.iter_mut().enumerate() {
+                        let k = 4 * k as u32;
+                        let from = fpu(c, pos.wrapping_add(a + k));
+                        let to = fpu(c, pos.wrapping_add(b + k));
+                        *l = lerp(from, to, t, inv);
+                    }
+                    let v = vec_of(lane[0], lane[1], lane[2], ONE_BITS);
+                    c.bus.write128(pts0.wrapping_add(dst), v.to_bits());
+                }
+                // Texture coordinates: row 0 between uvs[0] and uvs[1], row 1 between uvs[2]
+                // and uvs[3].
+                for (dst, a, b) in [
+                    (i.wrapping_shl(3), 0u32, 8u32),
+                    (
+                        n.wrapping_shl(3).wrapping_add(i.wrapping_shl(3)),
+                        0x10,
+                        0x18,
+                    ),
+                ] {
+                    for k in 0..2u32 {
+                        let from = fpu(c, uvs.wrapping_add(a + 4 * k));
+                        let to = fpu(c, uvs.wrapping_add(b + 4 * k));
+                        let v = lerp(from, to, t, inv);
+                        c.sw(uv.wrapping_add(dst).wrapping_add(4 * k), v.0 as u64);
+                    }
+                }
+                // Colours: alpha 1.0, then r, g, b; row 0 between cols[0] and cols[1], row 1
+                // between cols[2] and cols[3].
+                for (dst, a, b) in [(at, 0u32, 0x10u32), (row2, 0x20, 0x30)] {
+                    let to = col.wrapping_add(dst);
+                    c.sw(to, ONE_BITS as u64);
+                    for k in 1..4u32 {
+                        let from = fpu(c, cols.wrapping_add(a + 4 * k));
+                        let end = fpu(c, cols.wrapping_add(b + 4 * k));
+                        let v = lerp(from, end, t, inv);
+                        c.sw(to.wrapping_add(4 * k), v.0 as u64);
+                    }
+                }
+                i = i.wrapping_add(1);
+                if !((i as i32) < (n as i32)) {
+                    break;
+                }
+            }
+        }
+
+        // The mesh fills its vertices from `pos`, `col` and `uv`; the temporaries go.
+        let mesh = rd32(c, this.wrapping_add(NODE_MESH));
+        let mesh_vt = rd32(c, mesh.wrapping_add(HANDLER_VT));
+        let fill_delta = c.lh(mesh_vt.wrapping_add(MESH_FILL)) as u32;
+        let fill_fn = rd32(c, mesh_vt.wrapping_add(MESH_FILL + 4));
+        call_full(
+            c,
+            fill_fn,
+            [
+                sx(mesh.wrapping_add(fill_delta)),
+                sx(pos),
+                sx(col),
+                sx(uv),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        if uv != 0 {
+            call_full(c, OPERATOR_DELETE, [sx(uv), 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        if col != 0 {
+            call_full(c, OPERATOR_DELETE, [sx(col), 0, 0, 0, 0, 0, 0, 0])?;
+        }
+
+        // The box: the instance's box (w = 1) grown by 100; the spatial hash gets the new box
+        // and the unexpanded copy at `frame+0x90`.
+        let def = rd32(c, this.wrapping_add(NODE_DEF));
+        let lane = |c: &mut Cpu, at: u32, k: u32| VuF32(c.bus.read32(at.wrapping_add(4 * k)));
+        let min = Vec4 {
+            x: lane(c, def.wrapping_add(DEF_MIN), 0),
+            y: lane(c, def.wrapping_add(DEF_MIN), 1),
+            z: lane(c, def.wrapping_add(DEF_MIN), 2),
+            w: VuF32(ONE_BITS),
+        };
+        let max = Vec4 {
+            x: lane(c, def.wrapping_add(DEF_MAX), 0),
+            y: lane(c, def.wrapping_add(DEF_MAX), 1),
+            z: lane(c, def.wrapping_add(DEF_MAX), 2),
+            w: VuF32(ONE_BITS),
+        };
+        let old_box = frame.wrapping_add(0x90);
+        wrq(c, old_box, min);
+        wrq(c, old_box.wrapping_add(VEC_SIZE), max);
+        let margin = Vec4 {
+            x: VuF32(BOX_MARGIN_BITS),
+            y: VuF32(BOX_MARGIN_BITS),
+            z: VuF32(BOX_MARGIN_BITS),
+            w: VuF32::ZERO,
+        };
+        wrq(c, this.wrapping_add(NODE_BOX), vsub(min, margin));
+        wrq(c, this.wrapping_add(NODE_BOX_MAX), vadd(max, margin));
+        let def = rd32(c, this.wrapping_add(NODE_DEF));
+        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+        call_full(
+            c,
+            SPATIAL_HASH_UPDATE,
+            [
+                nash,
+                0,
+                sx(def),
+                sx(this.wrapping_add(NODE_BOX)),
+                sx(old_box),
+                0,
+                0,
+                0,
+            ],
+        )?;
+
+        // Indices: per quad of the strip, (v, v + n, v + 1) and (v + n, v + n + 1, v + 1).
+        if (ntris.wrapping_sub(1) as i32) > 0 {
+            let limit = ntris.wrapping_sub(1) as i32;
+            let idx = rd32(c, this.wrapping_add(NODE_IDX));
+            let (mut at, mut v, mut seen) = (idx, 0u32, 0i32);
+            loop {
+                let base = v.wrapping_add(n);
+                for (k, b) in [
+                    v,
+                    base,
+                    v.wrapping_add(1),
+                    base,
+                    base.wrapping_add(1),
+                    v.wrapping_add(1),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    c.sb(at.wrapping_add(k as u32), b as u64);
+                }
+                seen = seen.wrapping_add(2);
+                v = v.wrapping_add(1);
+                at = at.wrapping_add(6);
+                if !(seen < limit) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 // --- FlexBridge_InitSegmentMidpoints (0x346d38). -----------------------------------------------
@@ -351,6 +794,18 @@ fn a_flex_bridge_init_segment_midpoints(c: &mut Cpu) {
     done_u64(c, ra, v);
 }
 
+fn a_flex_bridge_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = flex_bridge_render(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_flex_bridge_build_mesh(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = flex_bridge_build_mesh(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_flex_bridge_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = flex_bridge_update(c, arg64(c, 0));
@@ -388,7 +843,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_flex_bridge_init_segment_midpoints,
         "FlexBridge_InitSegmentMidpoints",
     ),
+    (
+        0x0034_66a0,
+        a_flex_bridge_build_mesh,
+        "FlexBridge_BuildMesh",
+    ),
     (0x0034_75a8, a_flex_bridge_update, "FlexBridge_Update"),
+    (0x0034_7b80, a_flex_bridge_render, "FlexBridge_Render"),
     (0x0034_7d38, a_flex_bridge_save, "FlexBridge_Save"),
     (0x0034_8008, a_flex_rail_update, "FlexRail_Update"),
     (
@@ -404,8 +865,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -589,6 +1050,30 @@ mod tests {
         finish(c, ret, unwind);
     }
 
+    fn fake_operator_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, OPERATOR_NEW, ra);
+    }
+
+    fn fake_operator_delete(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_delete),
+                ssx3_ee::s10::f_00317e98__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, OPERATOR_DELETE, ra);
+    }
+
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -672,6 +1157,16 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_003291E0),
                 fake_spatial_hash_update,
                 prev_cell(fake_spatial_hash_update),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_operator_new,
+                prev_cell(fake_operator_new),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_operator_delete,
+                prev_cell(fake_operator_delete),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -1007,5 +1502,275 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+
+    // --- Render / BuildMesh fixtures. ---------------------------------------------------------
+
+    // Fixture range: DATA + 0x73000 .. 0x78000.
+    const BM_PTS0: u32 = DATA + 0x73000;
+    const BM_PTS1: u32 = DATA + 0x73200;
+    const BM_IDX: u32 = DATA + 0x73400;
+    const BM_UV: u32 = DATA + 0x73600;
+    const BM_COL: u32 = DATA + 0x73800;
+    const GFX: u32 = DATA + 0x74000;
+    const WVT: u32 = DATA + 0x75200;
+    const MESH: u32 = DATA + 0x75600;
+    const MVT: u32 = DATA + 0x75700;
+    const DEF: u32 = DATA + 0x75800;
+    const RING: u32 = DATA + 0x75900;
+    const MODEL: u32 = DATA + 0x75a00;
+    const STATES: u32 = DATA + 0x75b00;
+    const WC: u32 = DATA + 0x76000;
+    const HANDLER: u32 = DATA + 0x77000;
+    const HVT: u32 = DATA + 0x77100;
+    const NVT: u32 = DATA + 0x77200;
+
+    const T_VIEW: u32 = fakes::FAKE + 0x100;
+    const T_CULL: u32 = fakes::FAKE + 0x110;
+    const T_MATRIX: u32 = fakes::FAKE + 0x120;
+    const T_HDRAW: u32 = fakes::FAKE + 0x130;
+    const T_MDRAW: u32 = fakes::FAKE + 0x140;
+    const T_GRID: u32 = fakes::FAKE + 0x150;
+    const T_QUAD: u32 = fakes::FAKE + 0x160;
+    const T_FILL: u32 = fakes::FAKE + 0x170;
+
+    /// Fixture words (in `CFG`) the maps read.
+    const CFG_CULL_ANSWER: u32 = 0x90;
+    const CFG_MATRIX_ANSWER: u32 = 0x98;
+    const CFG_UV_NULL: u32 = 0xa0;
+    const CFG_COL_NULL: u32 = 0xa4;
+
+    fn set_slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, target: u32) {
+        c.bus.write16(vt.wrapping_add(off), delta as u16);
+        put32(c, vt.wrapping_add(off + 4), target);
+    }
+
+    /// The old and typed runs see the same forced answers: the cull's whole 64-bit result and the
+    /// node matrix's whole 64-bit result.
+    fn render_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            T_CULL => Map::AsWith(*r, c.bus.read64(CFG + CFG_CULL_ANSWER)),
+            T_MATRIX => Map::AsWith(*r, c.bus.read64(CFG + CFG_MATRIX_ANSWER)),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// The old body leaves stale `f12`/`f13` in the loops' float registers; the callees after
+    /// the loops ignore them, so they are normalised away. The grid mesh and the allocations
+    /// answer fixture buffers (the null answers of the temporary uv/colour buffers by name).
+    fn mesh_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let mut n = *r;
+        n[5] = 0;
+        n[6] = 0;
+        match r[0] as u32 {
+            T_GRID => Map::AsWith(n, MESH as u64),
+            OPERATOR_NEW => {
+                let at = match r[2] as u32 {
+                    NAME_PTS0 => BM_PTS0,
+                    NAME_PTS1 => BM_PTS1,
+                    NAME_IDX => BM_IDX,
+                    NAME_UV if c.bus.read32(CFG + CFG_UV_NULL) != 0 => 0,
+                    NAME_UV => BM_UV,
+                    NAME_COL if c.bus.read32(CFG + CFG_COL_NULL) != 0 => 0,
+                    NAME_COL => BM_COL,
+                    _ => 0x0080_0000,
+                };
+                Map::AsWith(n, at as u64)
+            }
+            _ => Map::As(n),
+        }
+    }
+
+    fn unwind_target(c: &mut Cpu, seed: u32, targets: &[u32]) {
+        for (i, t) in targets.iter().enumerate() {
+            let period = [11, 13, 17, 19][i % 4];
+            if seed % period == 0 {
+                put32(c, CFG + CFG_MISS_UNWIND_TARGET, *t);
+                break;
+            }
+        }
+        c.hooks.miss = miss_action;
+    }
+
+    // --- FlexBridge_Render. -------------------------------------------------------------------
+    // Branches: the model is always loaded (page byte 0xff), its page is not ready (state != 6),
+    // its slot is not ready (state != 3), both ready; the cull answers exactly 1 (return) or
+    // anything else (including a value whose low word is 1 but whose high word is not); the
+    // node has its own handler (slot 7 draw with the matrix, the mesh and a3 = 0) or none
+    // (render-context slot 96 with the model); the draw-state record is copied (byte-wise, with
+    // the mode field replaced) and popped; whole 64-bit matrix passed on; signed deltas of every
+    // slot; unwinds after the view, cull, matrix and draw calls. The cull's `a3` is the view
+    // buffer (a stack pointer the oracle treats as equal on both sides).
+
+    fn render_setup(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x0034_7b80);
+        fill(c, &mut r, SELF, 0x100 / 4);
+        fill(c, &mut r, MODEL, 0xa0 / 4);
+        fill(c, &mut r, WC, 0x1000 / 4);
+        fill(c, &mut r, GFX, 0x1100 / 4);
+        fill(c, &mut r, WVT, 0x400 / 4);
+        fill(c, &mut r, NVT, 0x100 / 4);
+        fill(c, &mut r, RING, 0x100 / 4);
+        fill(c, &mut r, HVT, 0x100 / 4);
+        put32(c, GAME_GP + GP_WORLD_STATE, STATES);
+        put32(c, STATES, WC);
+        put32(c, GAME_GP + GP_GFX_MANAGER, GFX);
+        put32(c, SELF + NODE_DEF, MODEL);
+        put32(c, SELF + NODE_VT, NVT);
+        let mode = seed % 5;
+        let page: u8 = if mode == 0 { 0xff } else { 3 };
+        let slot: i16 = if seed % 13 == 0 {
+            -2
+        } else {
+            (seed % 12) as i16
+        };
+        c.bus.write8(MODEL + MODEL_PAGE, page);
+        c.bus.write16(MODEL + MODEL_SLOT, slot as u16);
+        let page_state = if mode == 1 { 5 } else { 6 };
+        let slot_state = if mode == 2 { 7 } else { 3 };
+        put32(c, WC + ((page as u32) << 3) + PAGE_STATE, page_state);
+        put32(
+            c,
+            WC.wrapping_add((slot as i32 * SLOT_STRIDE) as u32) + SLOT_STATE,
+            slot_state,
+        );
+        put32(c, GFX + GFX_WORLD, WVT);
+        put32(c, GFX + GFX_STATE_TOP, RING + 0x40);
+        set_slot(c, WVT, WORLD_VIEW, delta_for(seed, &mut r), T_VIEW);
+        set_slot(c, WVT, WORLD_CULL, delta_for(seed / 7, &mut r), T_CULL);
+        set_slot(
+            c,
+            WVT,
+            WORLD_DRAW_MODEL,
+            delta_for(seed / 5, &mut r),
+            T_MDRAW,
+        );
+        set_slot(
+            c,
+            NVT,
+            NODE_SLOT_MATRIX,
+            delta_for(seed / 3, &mut r),
+            T_MATRIX,
+        );
+        let handler = (seed / 3) % 2 == 0;
+        put32(c, SELF + NODE_MESH, if handler { HANDLER } else { 0 });
+        put32(c, HANDLER + HANDLER_VT, HVT);
+        set_slot(c, HVT, HANDLER_DRAW, delta_for(seed / 11, &mut r), T_HDRAW);
+        let cull = match (seed / 5) % 4 {
+            0 => 1,
+            1 => 0,
+            2 => 0x0000_0001_0000_0001,
+            _ => 2,
+        };
+        put64(c, CFG + CFG_CULL_ANSWER, cull);
+        put64(c, CFG + CFG_MATRIX_ANSWER, full64(&mut r));
+        unwind_target(
+            c,
+            seed,
+            &[
+                T_VIEW,
+                T_CULL,
+                T_MATRIX,
+                if handler { T_HDRAW } else { T_MDRAW },
+            ],
+        );
+        c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+    }
+
+    pair_void!(
+        old_bridge_render,
+        new_bridge_render,
+        ssx3_ee::s11::f_00347b80__generated,
+        a_flex_bridge_render
+    );
+
+    #[test]
+    fn flex_bridge_render_boundary() {
+        fakes::boundary_mapped(
+            old_bridge_render,
+            new_bridge_render,
+            160,
+            &render_setup,
+            render_map,
+            &[],
+        );
+    }
+
+    // --- FlexBridge_BuildMesh. ----------------------------------------------------------------
+    // Branches: node counts -1, 0 (the quad loop, the index loop and the interpolation are
+    // skipped), 1 (one point, `1 / 0` interpolation factor, no index quad), 2, 3, 6 and 7
+    // (several segments, loop back edge taken and not taken); random and edge-case floats in
+    // the lent `pos`/`uvs`/`cols` arrays (the render-context fake writes nothing, so the arrays
+    // are the fixture's stack words, read by both sides at the same addresses); the temporary
+    // uv and colour buffers null (no free) or not; the fill slot, `GetMeshQuad` and grid
+    // creation with signed deltas; unwinds after the quad, fill, `GetNash` and the hash update.
+    // Not reached: unwinds inside the allocations and the frees (the fakes of this module cannot
+    // unwind there).
+
+    fn mesh_setup(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x0034_66a0);
+        fill(c, &mut r, SELF, 0x100 / 4);
+        fill(c, &mut r, GFX, 0x1100 / 4);
+        fill(c, &mut r, WVT, 0x400 / 4);
+        fill(c, &mut r, MVT, 0x100 / 4);
+        fill(c, &mut r, DEF, 0x80 / 4);
+        put32(c, GAME_GP + GP_GFX_MANAGER, GFX);
+        put32(c, GFX + GFX_WORLD, WVT);
+        set_slot(c, WVT, WORLD_GRID_MESH, delta_for(seed, &mut r), T_GRID);
+        set_slot(c, WVT, WORLD_GET_QUAD, delta_for(seed / 3, &mut r), T_QUAD);
+        put32(c, MESH + HANDLER_VT, MVT);
+        set_slot(c, MVT, MESH_FILL, delta_for(seed / 5, &mut r), T_FILL);
+        put32(c, SELF + NODE_DEF, DEF);
+        let n: i32 = [-1, 0, 1, 2, 3, 6, 7][(seed % 7) as usize];
+        put32(c, SELF + NODE_COUNT, n as u32);
+        for k in 0..3u32 {
+            put32(c, DEF + DEF_MIN + 4 * k, r.f32(500.0));
+            put32(c, DEF + DEF_MAX + 4 * k, r.f32(500.0));
+        }
+        let frame = SP - 0x1b0;
+        for k in 0..(0x90 / 4) {
+            let v = if seed % 3 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(3.0)
+            };
+            put32(c, frame + 4 * k, v);
+        }
+        put32(c, CFG + CFG_UV_NULL, (seed % 4 == 1) as u32);
+        put32(c, CFG + CFG_COL_NULL, (seed % 5 == 2) as u32);
+        put64(c, CFG + CFG_NASH_RET, full64(&mut r));
+        put32(c, CFG + CFG_NASH_UNWIND, (seed % 19 == 0) as u32);
+        put32(
+            c,
+            CFG + CFG_HASH_UNWIND,
+            (seed % 23 == 0 && seed % 19 != 0) as u32,
+        );
+        unwind_target(c, seed, &[T_QUAD, T_FILL, T_GRID]);
+        c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+    }
+
+    pair_void!(
+        old_bridge_build_mesh,
+        new_bridge_build_mesh,
+        ssx3_ee::s11::f_003466a0__generated,
+        a_flex_bridge_build_mesh
+    );
+
+    #[test]
+    fn flex_bridge_build_mesh_boundary() {
+        fakes::boundary_mapped(
+            old_bridge_build_mesh,
+            new_bridge_build_mesh,
+            210,
+            &mesh_setup,
+            mesh_map,
+            &[],
+        );
     }
 }

@@ -9,14 +9,11 @@
 //! the conveyor's vtable getter goes through `call_full` with the computed `this` and zero
 //! trailing lanes.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee; the old register-level body stays in `ssx3-game`):
-//!
-//! - `Conveyor_Render` (0x00343588): its `0xd0`-byte frame's `0x40`-byte matrix buffer at
-//!   `frame+0x20` is written by the virtual slot-43 method (`vt+0x158` on the graphics manager at
-//!   `gp+0x2a90 -> +0x10d8`, returning the matrix through the hidden `a0 = frame+0x20` pointer) and
-//!   then passed as `a3` to the virtual slot-93 cull test (`vt+0x2e8` on the same table).
-//!   Frontier: the callee-written 0x40-byte matrix buffer at `frame+0x20..frame+0x5f`.
+//! `Conveyor_Render` (0x00343588) is native: the visibility test and box cull go through the shared
+//! graphics-manager helpers (`deadfadenode::instance_visible`, `view_cull`), whose view-data buffer
+//! is a `with_stack` buffer of the old frame's size (`0x60` bytes) lent to the slot-43 and slot-93
+//! calls and not read back; the draw (slot 96) gets the global matrix with the belt's UV scroll in
+//! its translation row's `x`/`y`.
 //!
 //! Floats: `Conveyor_v42` performs the PS2 VU0 matrix/vector operations (`vmula`/`vmadda`/
 //! `vmadd`, `vsub`, `vadd`, `vmul`, `vsqrt`, `vrsqrt`, `vopmula`/`vopmsub`) through [`VuF32`], and
@@ -29,10 +26,14 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, VU0 MAC/clip flags, event back-edge delivery
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
-//! and incidental `v0` leftovers of these void functions. Kernel services: none.
+//! the VU0 registers vf1..vf4 the old inline matrix copy left, and incidental `v0` leftovers of these void functions. Kernel services: none.
 
-use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::abi::{arg, arg64};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::deadfadenode::{
+    copy_global_matrix, instance_visible, view_cull, with_stack, write_boxes, GFX_VTABLE,
+    GP_GRAPHICS, GP_WORLD, RENDER_FRAME,
+};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -54,6 +55,9 @@ const NODE_VTABLE: u32 = 0x0c;
 const NODE_INSTANCE: u32 = 0x18;
 const CONVEYOR_PUSH: u32 = 0x1c;
 const CONVEYOR_FLAGS: u32 = 0x20;
+/// The belt's UV scroll, written into the draw matrix's translation row.
+const CONVEYOR_SCROLL_U: u32 = 0x40;
+const CONVEYOR_SCROLL_V: u32 = 0x44;
 const VT_GET_WORLD: u32 = 0xc0;
 const VT_GET_WORLD_FN: u32 = 0xc4;
 const INST_MODEL: u32 = 0x80;
@@ -524,6 +528,45 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
+// --- Conveyor_Render (0x343588). ---------------------------------------------------------------
+
+/// `void Conveyor_Render(Conveyor* self)` (0x343588, `cConveyorNode_render`): when the instance is
+/// visible and the graphics manager's box test does not cull its box (`inst+0x60..0x74`), draw it
+/// through slot 96 with the global matrix whose translation row `x`/`y` are the belt's UV scroll
+/// (`self+0x40`, `self+0x44`), `a2 = 0` and `t0 = 2`.
+pub fn conveyor_render(c: &mut Cpu, this: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let cell = rd32(c, gp.wrapping_add(GP_WORLD));
+    let inst = rd32(c, this.wrapping_add(NODE_INSTANCE));
+    let table = rd32(c, cell);
+    if !instance_visible(c, inst, table) {
+        return Ok(());
+    }
+    let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
+    with_stack(c, RENDER_FRAME, |c, buf| {
+        let inst = rd32(c, this.wrapping_add(NODE_INSTANCE));
+        let mut b = [0u32; 6];
+        for (i, w) in b.iter_mut().enumerate() {
+            *w = rd32(c, inst.wrapping_add(0x60 + 4 * i as u32));
+        }
+        write_boxes(c, buf, [b[0], b[1], b[2]], [b[3], b[4], b[5]]);
+        if view_cull(c, gfx, buf)? == 1 {
+            return Ok(());
+        }
+        copy_global_matrix(c, buf);
+        let u = rd32(c, this.wrapping_add(CONVEYOR_SCROLL_U));
+        let v = rd32(c, this.wrapping_add(CONVEYOR_SCROLL_V));
+        c.sw(buf.wrapping_add(0x30), u as u64);
+        c.sw(buf.wrapping_add(0x34), v as u64);
+        let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
+        let draw_this = gfx.wrapping_add(c.lh(vt.wrapping_add(0x300)) as u32);
+        let draw_fn = rd32(c, vt.wrapping_add(0x304));
+        let inst = rd32(c, this.wrapping_add(NODE_INSTANCE));
+        gcall(c, draw_fn, [draw_this, inst, 0, buf, 2])?;
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -531,6 +574,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_conveyor_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = conveyor_render(c, arg(c, 0));
+    done_void(c, ra, r);
 }
 
 fn a_conveyor_v42(c: &mut Cpu) {
@@ -548,6 +597,7 @@ fn a_crowd_man3d_group_build_matrices(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0034_3130, a_conveyor_v42, "Conveyor_v42"),
+    (0x0034_3588, a_conveyor_render, "Conveyor_Render"),
     (
         0x0034_4aa0,
         a_crowd_man3d_group_build_matrices,
@@ -823,6 +873,81 @@ mod tests {
                 c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
                 c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             },
+        );
+    }
+
+    // --- Conveyor_Render. -----------------------------------------------------------------------
+    // Branches: the state byte 0xff (visible), a table word != 6 (hidden), a table word 6 with the
+    // record word != 3 (hidden) and == 3 (visible); the cull answer 1 (culled) and others (matrix
+    // copy, UV scroll in the translation row, slot-96 draw with `a2 = 0`, `t0 = 2`). The view call
+    // gets the hidden out pointer that the cull test receives in a3 (stack pointers compare
+    // equal).
+
+    const CR: u32 = DATA + 0x2b_a000;
+    const CR_CULL: u32 = CR;
+    const CR_SELF: u32 = CR + 0x100;
+    const CR_INST: u32 = CR + 0x200;
+    const CR_CELL: u32 = CR + 0x400;
+    const CR_GFX: u32 = CR + 0x500;
+    const CR_VT: u32 = CR + 0x600;
+    const CR_TABLE: u32 = CR + 0x1000;
+    const CR_CULL_FN: u32 = fakes::FAKE + 0x10;
+
+    fn render_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == CR_CULL_FN && c.bus.read32(CR_CULL) == 1 {
+            fakes::Map::AsWith(*r, 1)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    #[test]
+    fn conveyor_render_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s11::f_00343588__generated,
+            a_conveyor_render,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_3588);
+                let gp = crate::difftest::GAME_GP;
+                c.bus.write32(gp + 0x16c8, CR_CELL);
+                c.bus.write32(CR_CELL, CR_TABLE);
+                c.bus.write32(gp + 0x2a90, CR_GFX);
+                c.bus.write32(CR_GFX + 0x10d8, CR_VT);
+                for (off, f) in [
+                    (0x158u32, fakes::FAKE),
+                    (0x2e8, CR_CULL_FN),
+                    (0x300, fakes::FAKE + 0x20),
+                ] {
+                    let d = (r.next_u32() as i16 as i32 & !3) as u32;
+                    c.bus.write16(CR_VT + off, d as u16);
+                    c.bus.write32(CR_VT + off + 4, f);
+                }
+                for i in 0..0x40u32 / 4 {
+                    c.bus.write32(CR_SELF + 4 * i, r.next_u32());
+                }
+                c.bus.write32(CR_SELF + NODE_INSTANCE, CR_INST);
+                for i in 0..0x100u32 / 4 {
+                    c.bus.write32(CR_INST + 4 * i, r.next_u32());
+                }
+                let state = match seed % 4 {
+                    0 => 0xffu8,
+                    n => n as u8 - 1,
+                };
+                let index = (seed / 4 % 5) as u16;
+                c.bus.write8(CR_INST + 0x7d, state);
+                c.bus.write16(CR_INST + 0x7e, index);
+                let word = if seed / 20 % 3 == 1 { 5 } else { 6 };
+                c.bus.write32(CR_TABLE + ((state as u32) << 3) + 0x24, word);
+                c.bus.write32(
+                    CR_TABLE + index as u32 * 0x18 + 0x3f0,
+                    if seed / 7 % 3 == 0 { 2 } else { 3 },
+                );
+                c.bus.write32(CR_CULL, (seed / 3 % 2) as u32);
+                c.g[A0][0] = high_bits(&mut r, seed) | CR_SELF as u64;
+            },
+            render_map,
+            &[],
         );
     }
 }

@@ -301,16 +301,25 @@ pub fn instance_has_anim_nodes(c: &mut Cpu, this: u64) -> R<u64> {
 // --- Instance_GetNodeMatrix. -------------------------------------------------------------------
 
 /// `void cInstanceNode::buildMeshMat(Instance* inst, int mesh, Mat4* out)` (0x34fed8): the world
-/// matrix of one mesh. With an active node, `mesh != -1` and `hasAnimMats()` (slot 26) true, copy
-/// `getAnimMat(mesh)` (slot 29, `this` and the whole mesh index). Otherwise the base is the
-/// node's `getRootTransform()` (slot 24) or the record's own transform (`inst+0x10`). Negative
-/// mesh copies the base; a mesh index copies its local matrix, scales the translation row by the
-/// record scale, walks the parent chain multiplying `out = out * parent_scaled`, then multiplies
-/// `out = out * base`. The old VU0 scratch state is published as the old copies and multiplies
-/// wrote it.
+/// matrix of one mesh, stored to `out`. A thin wrapper over [`instance_node_matrix_value`].
 pub fn instance_get_node_matrix(c: &mut Cpu, inst: u64, mesh: u64, out: u64) -> R<()> {
+    let rows = instance_node_matrix_value(c, inst, mesh)?;
+    write_mat(c, out as u32, rows);
+    Ok(())
+}
+
+/// The owned core of `Instance_GetNodeMatrix`: the world matrix of one mesh as four rows, kept in
+/// Rust (a typed caller needs no guest `out` buffer). With an active node, `mesh != -1` and
+/// `hasAnimMats()` (slot 26) true, it is the copy of `getAnimMat(mesh)` (slot 29, `this` and the
+/// whole mesh index). Otherwise the base is the node's `getRootTransform()` (slot 24) or the
+/// record's own transform (`inst+0x10`). A negative mesh is the base; a mesh index copies its
+/// local matrix, scales the translation row by the record scale, walks the parent chain
+/// multiplying `out = out * parent_scaled`, then multiplies `out = out * base`. The old VU0
+/// scratch state is published as the old copies and multiplies wrote it. (The old body read its
+/// own `out` rows back between steps; the rows are the same Rust values here, the buffer never
+/// aliases the sources.)
+pub fn instance_node_matrix_value(c: &mut Cpu, inst: u64, mesh: u64) -> R<[[VuF32; 4]; 4]> {
     let inst_lo = inst as u32;
-    let out_lo = out as u32;
     let mut base: u64 = sx(inst_lo.wrapping_add(RECORD_TRANSFORM));
     let owner = c.lw(inst_lo.wrapping_add(RECORD_ACTIVE_NODE));
     let model = c.lw(inst_lo.wrapping_add(RECORD_MODEL)) as u32;
@@ -326,9 +335,8 @@ pub fn instance_get_node_matrix(c: &mut Cpu, inst: u64, mesh: u64, out: u64) -> 
                 let vtable2 = c.lw((owner2 as u32).wrapping_add(NODE_VTABLE));
                 let anim = call_virtual(c, vtable2, VT_GET_ANIM_MAT, owner2, &[mesh])?;
                 let rows = read_mat(c, anim as u32);
-                write_mat(c, out_lo, rows);
                 publish_copy(c, rows);
-                return Ok(());
+                return Ok(rows);
             }
             let owner2 = c.lw(inst_lo.wrapping_add(RECORD_ACTIVE_NODE));
             let vtable2 = c.lw((owner2 as u32).wrapping_add(NODE_VTABLE));
@@ -338,20 +346,16 @@ pub fn instance_get_node_matrix(c: &mut Cpu, inst: u64, mesh: u64, out: u64) -> 
     let nodes = c.lw(model.wrapping_add(MODEL_MESH_HEIRARCHY)) as u32;
     if (mesh as i64) < 0 {
         let base_rows = read_mat(c, base as u32);
-        write_mat(c, out_lo, base_rows);
         publish_copy(c, base_rows);
-        return Ok(());
+        return Ok(base_rows);
     }
 
     let scale = FpuF32(c.lw(inst_lo.wrapping_add(RECORD_SCALE)) as u32);
     let entry = (mesh as u32).wrapping_shl(4).wrapping_add(nodes);
     let mesh_matrix = c.lw(entry.wrapping_add(MESH_MATRIX)) as u32;
-    let mesh_rows = read_mat(c, mesh_matrix);
-    write_mat(c, out_lo, mesh_rows);
-    // Scale the copy's translation row (read back from `out`, as the old CPU `lq`/`sq` pair did).
-    let translation = rdq(c, out_lo.wrapping_add(0x30));
-    let scaled = scale_row(translation, scale);
-    wrq(c, out_lo.wrapping_add(0x30), scaled);
+    let mut out_rows = read_mat(c, mesh_matrix);
+    // Scale the copy's translation row.
+    out_rows[3] = scale_row(out_rows[3], scale);
 
     let mut parent = c.lw(entry);
     if parent != u64::MAX {
@@ -360,10 +364,9 @@ pub fn instance_get_node_matrix(c: &mut Cpu, inst: u64, mesh: u64, out: u64) -> 
             let matrix = c.lw(parent_entry.wrapping_add(MESH_MATRIX)) as u32;
             let m_rows = read_mat(c, matrix);
             let local = [m_rows[0], m_rows[1], m_rows[2], scale_row(m_rows[3], scale)];
-            let out_rows = read_mat(c, out_lo);
             let product = mul_vu(local, out_rows);
-            write_mat(c, out_lo, product.rows);
             publish_mul(c, local, out_rows, &product);
+            out_rows = product.rows;
             parent = c.lw(parent_entry.wrapping_add(MESH_PARENT));
             if parent == u64::MAX {
                 break;
@@ -376,11 +379,9 @@ pub fn instance_get_node_matrix(c: &mut Cpu, inst: u64, mesh: u64, out: u64) -> 
     }
 
     let base_rows = read_mat(c, base as u32);
-    let out_rows = read_mat(c, out_lo);
     let product = mul_vu(base_rows, out_rows);
-    write_mat(c, out_lo, product.rows);
     publish_mul(c, base_rows, out_rows, &product);
-    Ok(())
+    Ok(product.rows)
 }
 
 // --- WorldObj_Kill. ----------------------------------------------------------------------------

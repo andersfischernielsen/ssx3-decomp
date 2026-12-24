@@ -8,16 +8,13 @@
 //! by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
 //! match the generated bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee, read
-//! back by the caller and passed on to another callee; the old register-level body stays in
-//! `ssx3-game`):
-//!
-//! - `FlexRail_RegisterSpaceNode` (0x00348b90): its `0x50`-byte frame at `sp+0` is handed to
-//!   `nash_Nash_findkey` (0x00328f28) as the output pointer (`a0`); the callee writes the 16-byte
-//!   key record at `frame+0..frame+0x10`, the old body reads back `frame+4`, `frame+8` and
-//!   `frame+0xc` to pick one of the eight octant cells (`S1 + 0x50/0x28/0x14`), and the same
-//!   `frame+0` is passed as `a3` to `nash_Octant_addnode` (0x00328c20). Frontier: the
-//!   callee-written key record at `frame+0..frame+0x10`.
+//! `FlexRail_RegisterSpaceNode` (0x00348b90) is typed here too: the 16-byte key record the old
+//! body had `nash_Nash_findkey` (`SpatialKey_FromAABB`, 0x00328f28) write at `sp+0` is now the
+//! owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` (the node's
+//! box read as Rust values); the octant cell is picked from its sign bits, and the key is lent to
+//! `nash_Octant_addnode` (`SpatialHash_Insert`, 0x00328c20) in a one-call `with_frame` buffer
+//! (accepted bridge). The old body's `findkey` call is no longer made: a key no cell holds halts
+//! with a message instead of spinning.
 //!
 //! Floats: `cFloatRailNode_updateMats` performs the old three VU0 MAC passes (`mula`, `madda`,
 //! `madda`, `madd`) through [`VuF32`] in the original lane order and transposes the completed
@@ -40,6 +37,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -54,6 +52,9 @@ const FLAG_MANAGER_GROUP_BUILD_MESH: u32 = 0x0034_b228;
 const WORLD_GET_INSTANCE: u32 = 0x002d_1bd8;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const FLOAT_RAIL_RESET_POS: u32 = 0x0034_9220;
+const MEM_ALLOC: u32 = 0x0031_7d70;
+const WORLD_GET_NASH: u32 = 0x002d_1be0;
+const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -96,6 +97,22 @@ const ZERO_QUAD: u32 = 0x004f_f120;
 const ONE_BITS: u32 = 0x3f80_0000;
 const UPDATE_MATS_LOOP_HEAD: u32 = 0x0034_9440;
 const UPDATE_NODES_LOOP_HEAD: u32 = 0x0034_9930;
+
+/// `FlexRail`: the bounding box at `+0x30` (min) and `+0x40` (max), the space-node at `+0x54`.
+const RAIL_BOX_MIN: u32 = 0x30;
+const RAIL_BOX_MAX: u32 = 0x40;
+const RAIL_SPACE_NODE: u32 = 0x54;
+/// The 0x10-byte space node: the type (3) at `+8`, its owner at `+0xc`; its allocation name.
+const SPACE_NODE_SIZE: u64 = 0x10;
+const SPACE_NODE_NAME: u32 = 0x0049_0000 - 0x17f8;
+const SPACE_NODE_TYPE: u32 = 0x08;
+const SPACE_NODE_OWNER: u32 = 0x0c;
+const SPACE_NODE_KIND: u32 = 3;
+const ALLOC_PERSISTENT: u64 = 0x2000_0000;
+/// The spatial hash's eight octant cells hang off the nash object: a negative x, y or z coordinate
+/// of the key moves the cell by `0x50`, `0x28` and `0x14` bytes. `SpatialHash_Insert` type 2.
+const NASH_CELL_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
+const SPATIAL_TYPE_RAIL: u64 = 2;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -505,6 +522,70 @@ pub fn float_rail_node_update_nodes(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+// --- FlexRail_RegisterSpaceNode (0x348b90). ----------------------------------------------------
+
+/// `void FlexRail_RegisterSpaceNode(FlexRail* self)` (0x348b90): allocate the 0x10-byte space
+/// node (owner `self`, type 3), store it at `self + 0x54`, and add it to the octant cell of the
+/// nash object that the sign bits of the key of the node's box (`self + 0x30`/`0x40`) pick; the
+/// key record is lent to `SpatialHash_Insert` with type 2 and the node.
+pub fn flex_rail_register_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let node = call_full(
+        c,
+        MEM_ALLOC,
+        [
+            SPACE_NODE_SIZE,
+            sx(SPACE_NODE_NAME),
+            ALLOC_PERSISTENT,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )? as u32;
+    c.sw(node.wrapping_add(SPACE_NODE_OWNER), this_full);
+    c.sw(node.wrapping_add(SPACE_NODE_TYPE), SPACE_NODE_KIND as u64);
+    c.sw(this.wrapping_add(RAIL_SPACE_NODE), node as u64);
+    let cell = call_full(c, WORLD_GET_NASH, [0; 8])? as u32;
+    let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE));
+    let mut min = [0u32; 3];
+    let mut max = [0u32; 3];
+    for k in 0..3u32 {
+        min[k as usize] = rd32(c, this.wrapping_add(RAIL_BOX_MIN + 4 * k));
+        max[k as usize] = rd32(c, this.wrapping_add(RAIL_BOX_MAX + 4 * k));
+    }
+    let key = spatial_key_from_aabb_value(c, min, max)?;
+    let signs = key.signs();
+    let root = (0..3).fold(cell, |at, k| {
+        at.wrapping_add(signs[k].wrapping_mul(NASH_CELL_STRIDE[k]))
+    });
+    with_frame(c, 0x50, |c, frame| {
+        for (i, word) in [key.level, key.x, key.y, key.z].into_iter().enumerate() {
+            c.sw(frame.wrapping_add(4 * i as u32), word as u32 as u64);
+        }
+        call_full(
+            c,
+            SPATIAL_HASH_INSERT,
+            [sx(root), SPATIAL_TYPE_RAIL, node, sx(frame), 0, 0, 0, 0],
+        )?;
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -520,6 +601,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_flex_rail_register_space_node(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = flex_rail_register_space_node(c, arg64(c, 0));
+    done_void(c, ra, r);
 }
 
 fn a_flag_dtor(c: &mut Cpu) {
@@ -556,6 +643,11 @@ fn a_float_rail_node_update_nodes(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0034_aea0, a_flag_dtor, "Flag_dtor"),
+    (
+        0x0034_8b90,
+        a_flex_rail_register_space_node,
+        "FlexRail_RegisterSpaceNode",
+    ),
     (0x0034_aef8, a_flag_save, "Flag_Save"),
     (
         0x0034_b038,
@@ -731,6 +823,69 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    const OBJ: u32 = F + 0x9000;
+    const NODE_BUF: u32 = F + 0x9400;
+    const JOURNAL: u32 = F + 0x200;
+    const CFG_NASH: u32 = CFG + 0x40;
+    const CFG_ALLOC: u32 = CFG + 0x48;
+
+    fn fake_mem_alloc(c: &mut Cpu) {
+        if !gated_fake_generated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_alloc),
+                ssx3_ee::s10::f_00317d70__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, MEM_ALLOC, ra);
+        c.g[V0][0] = c.bus.read64(CFG_ALLOC);
+    }
+
+    fn fake_world_get_nash(c: &mut Cpu) {
+        if !gated_fake_generated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_world_get_nash),
+                ssx3_ee::s09::f_002d1be0__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, WORLD_GET_NASH, ra);
+        c.g[V0][0] = c.bus.read64(CFG_NASH);
+    }
+
+    /// The old side's `SpatialKey_FromAABB` runs for real (its own entry is not compared: the
+    /// typed side computes the key in Rust).
+    fn fake_spatial_key(c: &mut Cpu) {
+        if !gated_fake_generated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_spatial_key),
+                ssx3_ee::s10::f_00328f28__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+    }
+
+    /// `SpatialHash_Insert`: journals the key record it was handed (a3) outside the stack window.
+    fn fake_hash_insert(c: &mut Cpu) {
+        if !gated_fake_generated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_hash_insert),
+                ssx3_ee::s10::f_00328c20__generated,
+            );
+        }
+        let key = c.g[A3][0] as u32;
+        for i in 0..4u32 {
+            let v = c.bus.read32(key.wrapping_add(4 * i));
+            c.bus.write32(JOURNAL + 4 * i, v);
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, SPATIAL_HASH_INSERT, ra);
+    }
+
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -774,6 +929,26 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349220),
                 fake_reset_pos,
                 prev_cell(fake_reset_pos),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                fake_mem_alloc,
+                prev_cell(fake_mem_alloc),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+                fake_world_get_nash,
+                prev_cell(fake_world_get_nash),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
+                fake_spatial_key,
+                prev_cell(fake_spatial_key),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20),
+                fake_hash_insert,
+                prev_cell(fake_hash_insert),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -1050,6 +1225,60 @@ mod tests {
                 put32(c, CFG_DT, r.edge_f32());
                 put64(c, CFG_WORLD, high_bits(&mut r, seed) | world as u64);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- FlexRail_RegisterSpaceNode. ----------------------------------------------------------
+    // No branches in the function itself: the allocation (whole 64-bit result, the node written
+    // through its low word), `World_GetNash()` (whole result, low word used for the cell), the
+    // key of the node's box (in Rust on the typed side, the real `SpatialKey_FromAABB` on the old
+    // side) and the octant cell the key's three sign bits pick: every one of the eight
+    // combinations is reached by seed (boxes lie wholly on one side of each axis). The key record
+    // `SpatialHash_Insert` receives is journaled. Not reached: a box no key holds (the old body
+    // spins; the typed one halts with a message).
+
+    pair_void!(
+        old_register_space_node,
+        new_register_space_node,
+        ssx3_ee::s11::f_00348b90__generated,
+        a_flex_rail_register_space_node
+    );
+
+    #[test]
+    fn flex_rail_register_space_node_boundary() {
+        fakes::boundary(
+            old_register_space_node,
+            new_register_space_node,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_8b90);
+                fill(c, &mut r, OBJ, 0x80 / 4);
+                for k in 0..3u32 {
+                    let a = 1.0 + (r.next_u32() % 100) as f32;
+                    let len = 1.0 + (r.next_u32() % 40) as f32;
+                    let (lo, hi) = if (seed >> k) & 1 == 1 {
+                        (-a - len, -a)
+                    } else {
+                        (a, a + len)
+                    };
+                    put32(c, OBJ + RAIL_BOX_MIN + 4 * k, lo.to_bits());
+                    put32(c, OBJ + RAIL_BOX_MAX + 4 * k, hi.to_bits());
+                }
+                put64(c, CFG_NASH, full64(&mut r));
+                put64(
+                    c,
+                    CFG_ALLOC,
+                    if seed % 4 == 0 {
+                        0xffff_ffff_0000_0000 | NODE_BUF as u64
+                    } else {
+                        NODE_BUF as u64
+                    },
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);

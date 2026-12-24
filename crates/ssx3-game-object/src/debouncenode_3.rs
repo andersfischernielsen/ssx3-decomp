@@ -8,15 +8,11 @@
 //! `call_full` by address with whole 64-bit argument lanes (same-unit calls included), so the call
 //! logs match the generated bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee across calls; the old register-level body stays in `ssx3-game`):
-//! - `SplineModifier_IsPathVisible` (0x0034_5320): its `0xb0`-byte frame holds the view result at
-//!   `frame+0x20` (bytes `0x20..0x30`), produced by the virtual call at
-//!   `[lw(lw(gp+0x2a90)+0x10d8)+0x15c]` through its hidden `a0 = frame+0x20` pointer (the old body's
-//!   `a0 = sp+0x20`, `a1 = lw(gp+0x2a90) + lh(world+0x158)`). The next virtual call — the cull
-//!   slot at `[..+0x2ec]` — receives that same `frame+0x20` pointer in `a3`, together with the
-//!   typed-fillable box corners at `frame+0`/`frame+0x10`. Frontier: the callee-written view
-//!   result at `frame+0x20..0x30`, between the view call and the cull call.
+//! `SplineModifier_IsPathVisible` (0x0034_5320) is native: the path's track record is resolved
+//! through the world's model-set tables, its two box corners go through the shared
+//! graphics-manager box test (`deadfadenode::view_cull`), whose view-data buffer is a
+//! `with_stack` buffer of the old frame's size (`0x60` bytes) lent to the slot-43 and slot-93
+//! calls and not read back.
 //!
 //! Floats: `CrowdMan3d_GroupRender` only copies the raw float `1.0f` bits into `f12` for the
 //! multi-instance draw slot; no arithmetic is performed. Not reproduced on purpose: cycle
@@ -26,8 +22,9 @@
 //! `self+0x118` material-state pointer passed to `EA_MemSet` and the draw slots is a live guest
 //! object field, not a private stack buffer. Kernel services: none.
 
-use crate::abi::arg64;
+use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::deadfadenode::{view_cull, with_stack, write_boxes, GP_GRAPHICS, RENDER_FRAME};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -60,6 +57,8 @@ const GP_WORLD: u32 = 0x16c8;
 /// World object: the instance lookup table at `+8`; its entries hold the refs table at `+0x1c`.
 const WORLD_SETS: u32 = 0x08;
 const SET_REFS: u32 = 0x1c;
+/// A model set's reference table (`SplineModifier_IsPathVisible`'s lookup).
+const PATH_SET_REFS: u32 = 0x44;
 /// An instance record's model definition pointer at `+0x80` and material list at `+0x94`.
 const INSTANCE_MODEL: u32 = 0x80;
 const INSTANCE_MATERIALS: u32 = 0x94;
@@ -497,7 +496,35 @@ pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
-// SplineModifier_IsPathVisible (0x00345320) is held; see the module comment.
+// --- SplineModifier_IsPathVisible (0x345320). --------------------------------------------------
+
+/// `bool SplineModifier_IsPathVisible(SplineModifier* self)` (0x345320, `cSpline_isVisible`):
+/// `self->get()` resolves the modifier's reference word (`sets[ref & 0xff]`, then
+/// `refs[ref >> 8] >> 8 << 2`, or 0 when either is missing) to a record whose floats at `+4..+0x18`
+/// are the path's box; the graphics manager's box test must not cull it.
+pub fn spline_modifier_is_path_visible(c: &mut Cpu, this: u32) -> R<bool> {
+    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let world = rd32(c, cell);
+    let key = rd32(c, this);
+    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
+    let set = rd32(c, sets.wrapping_add((key & 0xff) << 2));
+    let record = if set == 0 {
+        0
+    } else {
+        let refs = rd32(c, set.wrapping_add(PATH_SET_REFS));
+        (rd32(c, refs.wrapping_add((key >> 8) << 2)) >> 8) << 2
+    };
+    let gp = c.g[GP][0] as u32;
+    let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
+    with_stack(c, RENDER_FRAME, |c, buf| {
+        let mut b = [0u32; 6];
+        for (i, w) in b.iter_mut().enumerate() {
+            *w = rd32(c, record.wrapping_add(4 + 4 * i as u32));
+        }
+        write_boxes(c, buf, [b[0], b[1], b[2]], [b[3], b[4], b[5]]);
+        Ok(view_cull(c, gfx, buf)? ^ 1 != 0)
+    })
+}
 
 // --- CrowdMan3d_GroupRemoveSection (0x344898). ------------------------------------------------
 
@@ -771,6 +798,15 @@ fn a_crowd_man3d_group_render(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_spline_modifier_is_path_visible(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = spline_modifier_is_path_visible(c, arg(c, 0)) {
+        c.g[V0][0] = v as u64;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_conveyor_ctor_2(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = conveyor_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
@@ -800,6 +836,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "CrowdMan3d_GroupRender",
     ),
     (0x0034_30d0, a_conveyor_ctor_2, "Conveyor_ctor_2"),
+    (
+        0x0034_5320,
+        a_spline_modifier_is_path_visible,
+        "SplineModifier_IsPathVisible",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1047,6 +1088,85 @@ mod tests {
                 $adm(c);
             }
         };
+    }
+
+    // --- SplineModifier_IsPathVisible. ----------------------------------------------------------
+    // Branches: World_GetInstance's whole 64-bit answer (high bits truncated); the model set
+    // missing (record 0), the reference high bits zero (record 0) and a valid record; the cull test
+    // answering 1 (culled), a value whose low word is 1 (visible: whole `v0` compared), 0 and the
+    // default pointer. The view call gets the hidden out pointer that the cull test receives in a3
+    // (stack pointers compare equal).
+
+    const PV: u32 = F + 0x4000;
+    const PV_CULL: u32 = PV;
+    const PV_BND: u32 = PV + 0x100;
+    const PV_WORLD: u32 = PV + 0x200;
+    const PV_SETS: u32 = PV + 0x300;
+    const PV_SET: u32 = PV + 0x400;
+    const PV_REFS: u32 = PV + 0x500;
+    const PV_BOX: u32 = PV + 0x600;
+    const PV_SELF: u32 = PV + 0x700;
+    const PV_GFX: u32 = PV + 0x800;
+    const PV_VT: u32 = PV + 0x900;
+    const PV_CULL_FN: u32 = fakes::FAKE + 0x10;
+
+    fn path_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == PV_CULL_FN {
+            match c.bus.read32(PV_CULL) {
+                1 => return fakes::Map::AsWith(*r, 1),
+                2 => return fakes::Map::AsWith(*r, 0x0000_0001_0000_0000),
+                3 => return fakes::Map::AsWith(*r, 0),
+                _ => {}
+            }
+        }
+        fakes::Map::Keep
+    }
+
+    pair_u64!(
+        old_is_path_visible,
+        new_is_path_visible,
+        ssx3_ee::s11::f_00345320__generated,
+        a_spline_modifier_is_path_visible
+    );
+
+    #[test]
+    fn spline_modifier_is_path_visible_boundary() {
+        const ENTRY: u32 = 0x0034_5320;
+        fakes::boundary_mapped(
+            old_is_path_visible,
+            new_is_path_visible,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                put64(c, CFG_WORLD_RET, high_bits(&mut r, seed) | PV_BND as u64);
+                put32(c, PV_BND, PV_WORLD);
+                put32(c, PV_WORLD + 8, PV_SETS);
+                let key = (seed % 3) | (seed / 3 % 3) << 8;
+                put32(c, PV_SELF, key);
+                let set = if seed / 9 % 4 == 0 { 0 } else { PV_SET };
+                put32(c, PV_SETS + 4 * (key & 0xff), set);
+                put32(c, PV_SET + 0x44, PV_REFS);
+                let word = if seed / 36 % 3 == 0 {
+                    r.next_u32() & 0xff
+                } else {
+                    ((PV_BOX >> 2) << 8) | (r.next_u32() & 0xff)
+                };
+                put32(c, PV_REFS + 4 * (key >> 8), word);
+                for i in 0..8u32 {
+                    put32(c, PV_BOX + 4 * i, r.next_u32());
+                }
+                put32(c, GAME_GP + 0x2a90, PV_GFX);
+                put32(c, PV_GFX + 0x10d8, PV_VT);
+                for (off, f) in [(0x158u32, fakes::FAKE), (0x2e8, PV_CULL_FN)] {
+                    put16(c, PV_VT + off, delta_for(seed + off, &mut r) as u16);
+                    put32(c, PV_VT + off + 4, f);
+                }
+                put32(c, PV_CULL, seed % 4);
+                c.g[A0][0] = high_bits(&mut r, seed / 2) | PV_SELF as u64;
+            },
+            path_map,
+            &[],
+        );
     }
 
     // --- CrowdMan3d_GroupCreateMeshes. --------------------------------------------------------

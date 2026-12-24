@@ -110,7 +110,7 @@ const NODE_MODEL_80: u32 = 0x80;
 const MODEL_PART_COUNT: u32 = 0x04;
 
 /// Modifier block layout.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODIFIER_BLOCK_IMPL: u32 = 0x00;
 const MODIFIER_BLOCK_UV_SCROLL: u32 = 0x04;
 const MODIFIER_BLOCK_PARTICLE_LIST: u32 = 0x10;
