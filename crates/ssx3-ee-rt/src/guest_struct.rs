@@ -60,6 +60,62 @@ impl<T: GuestField, const N: usize> GuestField for [T; N] {
 }
 
 /// Copy `src` into `dst` except the `skip` ranges (`(offset, len)`).
+/// The bytes of a field at offset `off` that fall in the offsets `[lo, hi)`, as a range of its
+/// own bytes (`None`: none do).
+fn clip(off: u32, size: usize, lo: u32, hi: u32) -> Option<(usize, usize)> {
+    let (s, e) = (off.max(lo), off.saturating_add(size as u32).min(hi));
+    (s < e).then(|| ((s - off) as usize, (e - off) as usize))
+}
+
+/// Run `f` on a scratch buffer of `n` bytes (on the stack when small).
+fn with_buf<R>(n: usize, f: impl FnOnce(&mut [u8]) -> R) -> R {
+    let mut small = [0u8; 256];
+    if n <= small.len() {
+        f(&mut small[..n])
+    } else {
+        f(&mut vec![0u8; n])
+    }
+}
+
+/// Write back the bytes of `field` (at offset `off` of the block at `addr`) inside the offsets
+/// `[lo, hi)`: only those, so a window on one element of a large array writes that element.
+pub fn store_field_range<T: GuestField>(
+    field: &T,
+    bus: &mut crate::Bus,
+    addr: u32,
+    off: u32,
+    lo: u32,
+    hi: u32,
+) {
+    let Some((s, e)) = clip(off, T::SIZE, lo, hi) else {
+        return;
+    };
+    with_buf(T::SIZE, |b| {
+        field.to_le(b);
+        bus.write_bytes(addr.wrapping_add(off + s as u32), &b[s..e]);
+    });
+}
+
+/// Load again the bytes of `field` inside the offsets `[lo, hi)` from the block; its other bytes
+/// keep their typed value.
+pub fn load_field_range<T: GuestField>(
+    field: &mut T,
+    bus: &mut crate::Bus,
+    addr: u32,
+    off: u32,
+    lo: u32,
+    hi: u32,
+) {
+    let Some((s, e)) = clip(off, T::SIZE, lo, hi) else {
+        return;
+    };
+    with_buf(T::SIZE, |b| {
+        field.to_le(b);
+        b[s..e].copy_from_slice(&bus.read_bytes(addr.wrapping_add(off + s as u32), e - s));
+        *field = T::from_le(b);
+    });
+}
+
 pub fn copy_skipping(dst: &mut [u8], src: &[u8], skip: &[(usize, usize)]) {
     let mut at = 0;
     let mut ranges: Vec<(usize, usize)> = skip.to_vec();
@@ -154,30 +210,11 @@ macro_rules! guest_struct {
             }
 
             fn store_range(&self, bus: &mut $crate::Bus, addr: u32, lo: u32, hi: u32) {
-                let mut b = [0u8; 256];
-                $(
-                    let n = <$ty as $crate::guest_struct::GuestField>::SIZE;
-                    if ($off as u32) < hi && lo < ($off + n) as u32 {
-                        if n <= b.len() {
-                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut b[..n]);
-                            bus.write_bytes(addr.wrapping_add($off), &b[..n]);
-                        } else {
-                            let mut v = vec![0u8; n];
-                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut v);
-                            bus.write_bytes(addr.wrapping_add($off), &v);
-                        }
-                    }
-                )*
+                $( $crate::guest_struct::store_field_range(&self.$field, bus, addr, $off, lo, hi); )*
             }
 
             fn load_range(&mut self, bus: &mut $crate::Bus, addr: u32, lo: u32, hi: u32) {
-                $(
-                    let n = <$ty as $crate::guest_struct::GuestField>::SIZE;
-                    if ($off as u32) < hi && lo < ($off + n) as u32 {
-                        let v = bus.read_bytes(addr.wrapping_add($off), n);
-                        self.$field = <$ty as $crate::guest_struct::GuestField>::from_le(&v);
-                    }
-                )*
+                $( $crate::guest_struct::load_field_range(&mut self.$field, bus, addr, $off, lo, hi); )*
                 // The unnamed bytes there too: a later `store` writes them back as raw code left them.
                 let (lo, hi) = (lo.min($size) as usize, hi.min($size) as usize);
                 if lo < hi {
@@ -295,12 +332,15 @@ mod tests {
         d.store_range(&mut c.bus, base, 4, 9);
         assert_eq!(c.bus.read32(base), 0);
         assert_eq!(c.bus.read8(base + 6), 3);
-        assert_eq!(c.bus.read32(base + 0xc), 5, "a field is written whole");
+        assert_eq!(c.bus.read32(base + 0xc), 0, "only the bytes in the range");
+        assert_eq!(c.bus.read32(base + 8), 4);
         c.bus.write32(base, 9);
         c.bus.write32(base + 8, 8);
         c.bus.write8(base + 0x1c, 7);
-        d.load_range(&mut c.bus, base, 8, 0x20);
+        // Offsets 8..0xc: the first element of `v` only.
+        d.load_range(&mut c.bus, base, 8, 0xc);
         assert_eq!((d.a, d.v), (1, [8, 5]));
+        d.load_range(&mut c.bus, base, 0x1c, 0x20);
         d.store(&mut c.bus, base);
         assert_eq!(
             c.bus.read8(base + 0x1c),
