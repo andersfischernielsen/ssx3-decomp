@@ -715,7 +715,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
         let idx = (sx(focus as u32) < 1) as u64;
         if state == 1 {
             let cache = c.lw(world);
-            call_full(
+            let answered = call_full(
                 c,
                 STREAMER_CLEARANCE,
                 [
@@ -729,6 +729,11 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
                     0,
                 ],
             )?;
+            // 0: the view is not in use and no distance was written (the game compares whatever its
+            // stack holds), or the distance is not above 0. Keep waiting.
+            if answered == 0 {
+                return Ok(());
+            }
             let dist = c.bus.read32(frame.wrapping_add(0x10));
             let limit = c.bus.read32(gp.wrapping_sub(GP_STREAM_CLEARANCE_LIMIT));
             if FpuF32(dist).lt(FpuF32(limit)) {
@@ -1703,12 +1708,17 @@ mod tests {
 
     const COMM: u32 = F + 0x6000;
     const SEND_CFG_LEN: u32 = 0x30;
+    /// Not 0: the clearance call answers 0 and writes no distance.
+    const VIEW_NOT_IN_USE: u32 = 0x58;
 
     fn pick_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
             INPUT_SYNC_PACK_SAMPLE => fakes::Map::AsWith(*r, c.bus.read64(CFG + SEND_CFG_LEN)),
             SECTION_MAN_IS_LOADED => fakes::Map::AsWith(*r, c.bus.read64(CFG + 0x38)),
             SCRIPT_ENGINE_IS_ACTIVE => fakes::Map::AsWith(*r, c.bus.read64(CFG + 0x40)),
+            STREAMER_CLEARANCE if c.bus.read32(CFG + VIEW_NOT_IN_USE) != 0 => {
+                fakes::Map::AsWith(*r, 0)
+            }
             STREAMER_CLEARANCE => {
                 let a3 = r[4] as u32;
                 let dist = c.bus.read32(CFG + 0x48);
@@ -1754,7 +1764,10 @@ mod tests {
     // loaded vs loaded (view slot flag and set-view call with f12 = 45000.0f and idx 0 or 1 from
     // the camera stream focus 0 / other); state 1: distance below / not below the clearance limit,
     // transition busy / not, transition playing / not, script engine active / not (the
-    // activation path). Event delivery is not reached.
+    // activation path); the view not in use. Event delivery is not reached.
+    //
+    // For a view not in use the original compares what its stack holds. It gets a distance of 0
+    // there, so it waits; the typed side gets one past the limit and has to wait all the same.
 
     const BUSY_FN: u32 = F + 0x7000;
     const VIEWS: u32 = F + 0x6100;
@@ -1763,11 +1776,28 @@ mod tests {
     const CACHE_OBJ: u32 = F + 0x6400;
     const TRANS_VT: u32 = F + 0x6c00;
 
+    fn fill_stack(c: &mut Cpu, distance: f32) {
+        let sp = c.g[SP][0] as u32;
+        for i in 1..=0x40u32 {
+            put32(c, sp.wrapping_sub(4 * i), distance.to_bits());
+        }
+    }
+
+    fn old_switch_load_update(c: &mut Cpu) {
+        fill_stack(c, 0.0);
+        ssx3_ee::s06::f_00236960__generated(c);
+    }
+
+    fn new_switch_load_update(c: &mut Cpu) {
+        fill_stack(c, 30000.0);
+        a_game_state_event_switch_load_update(c);
+    }
+
     #[test]
     fn game_state_event_switch_load_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236960__generated,
-            a_game_state_event_switch_load_update,
+            old_switch_load_update,
+            new_switch_load_update,
             192,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0023_6960);
@@ -1822,6 +1852,7 @@ mod tests {
                     _ => 30000.0,
                 };
                 put32(c, CFG + 0x48, dist.to_bits());
+                put32(c, CFG + VIEW_NOT_IN_USE, (case == 12) as u32);
                 // Busy: nonzero for case 6, zero otherwise; playing: nonzero for case 7;
                 // script engine active: nonzero for case 8.
                 put64(c, CFG + 0x50, (case == 6) as u64);
