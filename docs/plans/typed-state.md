@@ -133,18 +133,34 @@ bytes (a callee's out parameter, a getter returning `&rider.position`, an emitte
 source's position) is an escape. Each one is resolved where the pointer is used, not where it
 is made, so the call protocols and the boundary tests stay as they are:
 
-- `c.lend_at(&[ptr, ...], f)`: `f` may read and write the bytes (the path search writing
-  `path_pos`, the air predictor moving `position`, the stick quantizer, a bulk stream read or
-  clear). Each live object holding one of the pointers is written back and taken out of its table
-  while `f` runs (typed accessors inside `f` see the block), then loaded again.
-- `c.peek_at(&[ptr, ...], f)`: `f` only reads (a getter's answer, a kept position, a box handed
-  to the overlap gather). The view is written back and the object stays typed; `f` must not
-  change it.
-- `c.lend_object::<T, _>(addr, f)` (`lend_rider`): the same by the object's own address.
+- `c.lend_at(&[ptr, ...], f)` (`lend_span` for a length): `f` may read and write the bytes (the
+  path search writing `path_pos`, the air predictor moving `position`, the stick quantizer, a bulk
+  stream read or clear). A window of the object's bytes at each pointer (0x40, clipped to the
+  object's extent) is written back and opened to raw code while `f` runs; the objects stay typed.
+- `c.peek_at(&[ptr, ...], f)` (`peek_span`): `f` only reads (a getter's answer, a kept position,
+  a box handed to the overlap gather). The window is written back; `f` must not change it.
+- `c.lend_object::<T, _>(addr, f)` (`lend_rider`) and `c.lend_whole`: the whole object is written
+  back and out of its table while `f` runs (typed accessors inside see the block), then loaded
+  again; for callees that use typed accessors on bytes they also write raw.
+
+Windows nest, and typed code runs inside them (a raw callee calling a typed one), so both sides
+stay coherent through a snapshot of each open window, the bytes as the object last had them:
+
+- a typed access (`read_object`, `with_view`, `object`) first loads the window bytes raw code
+  changed since the snapshot; `with_view` then writes the view back into the open windows, so
+  raw code later in the lend reads the typed change;
+- a window opened inside another first loads what raw code wrote in the outer one;
+- a window closing loads what raw code changed in it, and what it wrote into the windows around
+  it, inside its own bytes or not.
+
+Only bytes that differ from the snapshot are loaded, so a typed change is never reverted by a
+stale copy in RAM (the rider's `DynamicSprayFx::is_player`, set by a typed callee between two
+nested lends, and `path_pos`, written by a raw path search past an inner window, were lost before).
 
 The object's extent is its last owned byte (`GuestObject::guard_ranges`), so a pointer past the
-owned fields lends nothing. Bulk copies (`Bus::read_bytes`/`write_bytes`, `EA_MemSet`, stream
-reads and writes) get past the raw-access guard, so their sites are checked by hand.
+owned fields lends nothing. The raw-access guard also checks bulk copies (`Bus::read_bytes` and
+`write_bytes`, the native `memcpy`, `memset` and `strcpy`); object flushes are not raw accesses
+and stay quiet.
 
 ## Done
 
@@ -161,6 +177,7 @@ reads and writes) get past the raw-access guard, so their sites are checked by h
 | `GameModule` (`cGame`, 0x22c) | `ssx3_game_base::race::GameModule` | every reader and writer of its own fields in the area crates (cluster n46): the module's managers, view manager, replay, state words; the AppModule base (vtable, fade timer, exit flag) and the overlay state objects stay guest (`skip`) | the renderer's snapshot reads it, so it flushes before every frame snapshot (`snapshot: true`); the register-level bodies left in `ssx3-game` that read its fields (menus, load states, the camera trigger manager, the wait popup) release it before each group of raw reads; the replay menu, which runs every frame, reads it typed |
 | `AI` (`cAI`, the race manager, 0xd0) | `ssx3_game_base::race::Ai` | state, ticks, the rider/player/computer/actor tables and counts, the handler words, focus and danger managers (n46) | the embedded state handlers and the vtable stay guest; an index past a table (rider -1, riders 6 and 7) reads the neighbouring table's word (`Ai::table_word`), and outside the tables `ai_table_word` reads the written-back block; the register-level menus and load states release it before each group of raw reads |
 | `GameCamera` (0x4b0) and `CameraBase` (its first 0xa0 bytes) | `ssx3_game_base::race::{GameCamera, CameraBase}` | the camera crate (compute view, shake, safe position, stream view, controllers), the sound listeners, the snowfall, the FE preview cameras (n46) | the chase algorithm at `+0xc0` and the collision hint stay guest. The front end embeds plain `CameraBase`s in its modules with the module's fields right after: the base methods use `camera_base`/`read_camera_base`, which change the live `GameCamera` when one is typed there and otherwise only the 0xa0 base bytes, never adopting a whole camera; the avalanche render releases the view before `setRot` gets its matrix, the register-level options menu and event switch before their raw reads |
+| `Rider` (`cRiderState` plus `cRider`, the virtual base), the rider handler's 27 parts (five motion states, ten controls, eleven FX mixins' logic fields, `RiderHandlerState`), `PlayerFields` (0x20) and `ComputerFields` (0x160) after the handler, and the sub-objects `RiderMetrix`, `AirPredictor`, `FocusMan`, `RiderSphereTree`, `SurfPropCache` | `ssx3_game_base::race::{rider, rider_handler, rider_owner, rider_parts}` | the 543 typed functions on the `Player` and `ComputerRider` tags (13.4M and 28.2M accesses per census run) | all partial structs (`guest_struct!` with `partial`); adopted where they are constructed (`RiderBase_ctor` adopts the parts, the player and computer ctors their own fields, the load the sub-objects); the vtables, the script object, the FX vertex and particle buffers and the protocol records other code takes by pointer (irradiance, collide and intersect infos) stay guest; raw callees given pointers into them run in windows; replay RAM identical |
 
 ## Blocked (as of the census)
 
@@ -219,8 +236,8 @@ text, and `cOVStateHUD1P_Render` itself: its ~50 item arms are typed in six `hud
 value-taking draw cores) and moved `GameModule`, `AI` and `GameCamera` (table above). The replay is
 deterministic and its RAM equals the n45 run except for the two pad bytes of some replay records,
 which the recorder copies from its stack (dead stack bytes, like the stacks themselves).
-`ChaseAlgorithm` is declared but still guest; `Player`/`ComputerRider` (the rider base and its
-sub-objects) come next.
+`ChaseAlgorithm` is declared but still guest. `Player`/`ComputerRider` (the rider base, its
+handler parts, own fields and sub-objects) moved next (#305, table above).
 
 With n46 and brad-richardson's lobby and sound batches merged (#274–#289), 467 held entries are
 left in `docs/porting/*-held.tsv` (FE 221, dirtysock 55, camera/misc 34, object 32, render 20, bx

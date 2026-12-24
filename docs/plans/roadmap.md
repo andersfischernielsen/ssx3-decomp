@@ -175,7 +175,9 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    only while a register-level reader remains. Shared structs move into Rust one at a time once
    every accessor is typed (held accessors are typed first), with their layout kept only as views
    at real boundaries; the guest-RAM census picks them (`typed-state.md`). The first is `cInputPad`: a Rust value
-   per pad, flushed into its block only at the RAM dump, on free and in tests. The AI cleanup removes 557 replaced bodies;
+   per pad, flushed into its block only at the RAM dump, on free and in tests. The race objects
+   followed (`GameModule`, `AI`, `GameCamera`, then the rider: its base, handler parts, own
+   fields and sub-objects, #305). The AI cleanup removes 557 replaced bodies;
    nine remain for direct register-level callers. Rider placement keeps only pointer-taking
    callees' ABI buffers in its adapter, not its locals. The library follow-up removes 56
    replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
