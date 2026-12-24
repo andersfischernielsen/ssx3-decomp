@@ -91,12 +91,12 @@ const MEDALS: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets (`sApp::game` -> `sGame::race`).
 const WORLD_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE: u32 = 0x0c;
 /// Race fields: race clock (ticks) and the rider pointer array.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_CLOCK: u32 = 0x0c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_RIDERS: u32 = 0x28;
 /// `cRider` fields used here.
 const RIDER_FINISH_TIMER: u32 = 0x470;

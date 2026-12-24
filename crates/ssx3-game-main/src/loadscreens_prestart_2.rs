@@ -15,17 +15,10 @@
 //! and returns its whole 64-bit `self`; the game load screen's try-exit normalises the whole
 //! 64-bit result of `AppModule_TryExitWhenLoaded` to 0/1.
 //!
-//! Held out of `TYPED` under Rule 4 / the unbounded text/archive frontier:
-//!
-//! - `cGameLoadScreen_LoadPictures` (0x00233048): its old `0x110`-byte frame keeps a `0x70`-byte
-//!   name buffer at `frame+0` that legacy `sprintf` (0x00417828) fills with the format
-//!   `D_0047BD90` and character-table/location-table entries, and that same buffer pointer is
-//!   passed across calls to legacy `FILE_loadpackz` (0x003E2190); the `cBigFile` object at
-//!   `frame+0x70` is written by legacy `cBigFile` ctor (0x003168B0) and passed on to legacy
-//!   `cBigFile` close (0x003168E8). The format is an unbounded `|%s%s.ssh` copy and neither the
-//!   old `0x70`-byte local nor the character tables prove a name bound. Frontier: the callee-
-//!   written `0x70`-byte name buffer at `frame+0..frame+0x70` and the callee-written `cBigFile`
-//!   at `frame+0x70..frame+0x80`.
+//! `cGameLoadScreen_LoadPictures` formats the picture file names with the owned `sprintf`
+//! (`ssx3_game_sys::printf`) into a `with_stack` frame of the old size (`0x110` bytes: the
+//! `0x70`-byte name buffer at `frame+0` and the `cBigFile` object at `frame+0x70`); the name
+//! buffer and the `cBigFile` are lent to `FILE_loadpackz` and the `cBigFile` ctor/close.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them (the old bodies leave the graphics manager or
@@ -38,6 +31,7 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,6 +48,12 @@ const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const MEM_FREE: u32 = 0x0031_7e98;
+const BIG_FILE_CTOR: u32 = 0x0031_68b0;
+const BIG_FILE_CLOSE: u32 = 0x0031_68e8;
+const FILE_LOAD_PACKZ: u32 = 0x003e_2190;
+const PLAYER_CHAR_ID: u32 = 0x0014_7488;
+const EVENT_LEVEL: u32 = 0x0014_4be0;
 
 const UI_ENGINE_CTOR: u32 = 0x0039_7b08;
 const UI_ENGINE_LOAD_FILE: u32 = 0x0039_7c40;
@@ -119,6 +119,29 @@ const CONQUER_STATE_VTABLE: u32 = 0x0047_c7a8;
 const PICTURE_STATE_VTABLE: u32 = 0x0047_c948;
 const STATE_SELF: u32 = 0x48;
 
+/// `D_00535C11`: the race-setup byte (2 is the two-player screen).
+const SETUP_PLAYERS: u32 = 0x0053_5c11;
+/// `gp - 0x5b4` (`D_004A2B3C`): the string both picture names carry.
+const GP_PICTURE_SUFFIX: i32 = -0x5b4;
+/// The character picture names (`D_00442928`) and course picture names (`D_00442950`), the
+/// big-file names and name formats, and the texture-set names.
+const CHAR_PICTURE_NAMES: u32 = 0x0044_2928;
+const COURSE_PICTURE_NAMES: u32 = 0x0044_2950;
+const CHAR_BIG_FILE: u32 = 0x0047_bd78;
+const CHAR_NAME_FORMAT: u32 = 0x0047_bd90;
+const CHAR_TEXTURE_SET: u32 = 0x0047_bda0;
+const COURSE_BIG_FILE: u32 = 0x0047_bdb0;
+const COURSE_NAME_FORMAT: u32 = 0x004a_2c30;
+const COURSE_TEXTURE_SET: u32 = 0x0047_bdc8;
+/// The load-picture frame: `0x70` name bytes, then the `cBigFile`; frame size `0x110`.
+const PICTURE_NAME_BYTES: usize = 0x70;
+const PICTURE_BIG_FILE: u32 = 0x70;
+const PICTURE_FRAME: u32 = 0x110;
+/// The graphics manager's texture-load slot (`vt+0x170`/`vt+0x174`) and the `FILE_loadpackz`
+/// flags.
+const SLOT_LOAD_TEXTURE: u32 = 0x170;
+const PACK_FLAGS: u64 = 0x0300_0100;
+
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -149,6 +172,19 @@ fn vslot(c: &mut Cpu, obj: u32, vtable_field: u32, slot: u32) -> (u64, u32) {
     let delta = c.lh(at) as u32;
     let func = rd32(c, at.wrapping_add(4));
     (sx(obj.wrapping_add(delta)), func)
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
 }
 
 // --- cGameLoadScreen_Render (0x00233390). ------------------------------------------------------
@@ -341,6 +377,113 @@ pub fn c_game_load_screen_load(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
+// --- cGameLoadScreen_LoadPictures (0x00233048). ------------------------------------------------
+
+/// Format `format` with `args` into the picture-name buffer at `name` (NUL-terminated). A name
+/// that does not fit the old `0x70`-byte buffer would run into the `cBigFile` object: halt.
+fn write_picture_name(c: &mut Cpu, name: u32, format: u32, args: &[Arg]) {
+    let text = sprintf_guest_format(c, format, args);
+    if text.len() + 1 > PICTURE_NAME_BYTES {
+        let pc = c.pc;
+        c.fatal(
+            pc,
+            "load screen: a picture file name overran its 0x70-byte buffer",
+        );
+        return;
+    }
+    for (i, b) in text.iter().enumerate() {
+        c.bus.write8(name.wrapping_add(i as u32), *b);
+    }
+    c.bus.write8(name.wrapping_add(text.len() as u32), 0);
+}
+
+/// Load one picture: `FILE_loadpackz(name, 0x3000100)`, the graphics manager's texture-load
+/// slot on the file's data (`data + *(data+0x14)`, read even for a null `data`) and the texture
+/// set name, store the texture handle in `slot` and free the file.
+fn load_picture_texture(c: &mut Cpu, name: u32, texture_set: u32, slot: u32) -> R<()> {
+    let data = call_full(c, FILE_LOAD_PACKZ, [sx(name), PACK_FLAGS, 0, 0, 0, 0, 0, 0])?;
+    let gfx = rd32(c, gp_at(c, GP_GRAPHICS_MAN));
+    let header = c.lw((data as u32).wrapping_add(0x14));
+    let (load_this, load_fn) = vslot(c, gfx, GRAPHICS_VTABLE, SLOT_LOAD_TEXTURE);
+    let texture = call_full(
+        c,
+        load_fn,
+        [
+            load_this,
+            sx((data as u32).wrapping_add(header as u32)),
+            sx(texture_set),
+            0,
+            1,
+            u64::MAX,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(slot, texture);
+    if data != 0 {
+        call_full(c, MEM_FREE, [data, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+/// `void cGameLoadScreen_LoadPictures(cGameLoadScreen* self)` (0x00233048): load the character
+/// pictures of both players (`charpic.big`, slots `self+0x10`/`+0x14`) when the setup byte is 2,
+/// otherwise the picture of the current course (`courspic.big`, slot `self+0x10`, the event level
+/// clamped to 0 from 17 up).
+pub fn c_game_load_screen_load_pictures(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    with_stack(c, PICTURE_FRAME, |c, frame| {
+        let name = frame;
+        let big_file = frame.wrapping_add(PICTURE_BIG_FILE);
+        let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;
+        let players = call_full(c, BE_GET_INTERFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
+        let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;
+        let front_end = call_full(c, BE_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+        if c.lb(SETUP_PLAYERS) as i64 == 2 {
+            call_full(
+                c,
+                BIG_FILE_CTOR,
+                [sx(big_file), sx(CHAR_BIG_FILE), 0x100, 0, 0, 0, 0, 0],
+            )?;
+            for i in 0..2u32 {
+                let id = call_full(
+                    c,
+                    PLAYER_CHAR_ID,
+                    [players, (i > 0) as u64, 0, 0, 0, 0, 0, 0],
+                )?;
+                let picture =
+                    c.lw(CHAR_PICTURE_NAMES.wrapping_add((id as u32).wrapping_shl(2))) as u32;
+                let suffix = c.lw(gp_at(c, GP_PICTURE_SUFFIX)) as u32;
+                write_picture_name(
+                    c,
+                    name,
+                    CHAR_NAME_FORMAT,
+                    &[Arg::GuestStr(picture), Arg::GuestStr(suffix)],
+                );
+                load_picture_texture(c, name, CHAR_TEXTURE_SET, this.wrapping_add(0x10 + 4 * i))?;
+            }
+            call_full(c, BIG_FILE_CLOSE, [sx(big_file), 2, 0, 0, 0, 0, 0, 0])?;
+            return Ok(());
+        }
+        call_full(
+            c,
+            BIG_FILE_CTOR,
+            [sx(big_file), sx(COURSE_BIG_FILE), 0x100, 0, 0, 0, 0, 0],
+        )?;
+        let level = call_full(c, EVENT_LEVEL, [front_end, 0, 0, 0, 0, 0, 0, 0])?;
+        let mut level = level as u8 as i8 as i32;
+        if level >= 17 {
+            level = 0;
+        }
+        let picture =
+            c.lw(COURSE_PICTURE_NAMES.wrapping_add((level as u32).wrapping_shl(2))) as u32;
+        write_picture_name(c, name, COURSE_NAME_FORMAT, &[Arg::GuestStr(picture)]);
+        load_picture_texture(c, name, COURSE_TEXTURE_SET, this.wrapping_add(0x10))?;
+        call_full(c, BIG_FILE_CLOSE, [sx(big_file), 2, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
 // --- cGameLoadScreen_TryExit (0x002332c8). -----------------------------------------------------
 
 /// `bool cGameLoadScreen_TryExit(cGameLoadScreen* self)` (0x002332c8): true when
@@ -413,6 +556,12 @@ fn a_c_game_load_screen_load(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_c_game_load_screen_load_pictures(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_game_load_screen_load_pictures(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_c_game_load_screen_try_exit(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_load_screen_try_exit(c, arg64(c, 0));
@@ -454,6 +603,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0023_2e20,
         a_c_game_load_screen_load,
         "cGameLoadScreen_Load",
+    ),
+    (
+        0x0023_3048,
+        a_c_game_load_screen_load_pictures,
+        "cGameLoadScreen_LoadPictures",
     ),
     (
         0x0023_32c8,
@@ -1116,6 +1270,233 @@ mod tests {
     #[test]
     fn c_game_load_screen_load_boundary() {
         fakes::boundary(old_load, new_load, 140, &|c, seed| setup_load(c, seed));
+    }
+
+    // --- cGameLoadScreen_LoadPictures (0x00233048). -------------------------------------------
+    // Branches: setup byte 2 (two character pictures; the picture name format reads the table
+    // entry for each character id) vs other (course picture, event level -3, 0, 5, 16, 17, 40 and
+    // a byte-wrapped value so the clamp to 0 and the negative index run); file data present vs
+    // null (null skips the free and reads the header word at address 0x14); high words on the
+    // whole `self` lane. The real `sprintf` is folded into the old body, so the name buffer's text
+    // is checked through a hash of the string `FILE_loadpackz` receives.
+
+    const J_PICTURE_NAMES: u32 = 0x200;
+    const C_CHAR_ID: u32 = F + 0x3b00;
+    const C_EVENT_LEVEL: u32 = F + 0x3c00;
+    const C_LOADPACK: u32 = F + 0x3d00;
+    const PICTURE_STRINGS: u32 = F + 0x30000;
+    const PICTURE_DATA: u32 = F + 0x31000;
+
+    fn cstring_hash(c: &mut Cpu, at: u32) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for i in 0..0x80u32 {
+            let b = c.bus.read8(at.wrapping_add(i));
+            if b == 0 {
+                break;
+            }
+            h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    fake_callee!(
+        fake_pic_char_id,
+        PLAYER_CHAR_ID,
+        s01,
+        f_00147488__generated,
+        |c| {
+            c.g[V0][0] = scripted(c, C_CHAR_ID);
+        }
+    );
+    fake_callee!(
+        fake_pic_event_level,
+        EVENT_LEVEL,
+        s01,
+        f_00144be0__generated,
+        |c| {
+            c.g[V0][0] = scripted(c, C_EVENT_LEVEL);
+        }
+    );
+    fake_callee!(
+        fake_pic_big_file_ctor,
+        BIG_FILE_CTOR,
+        s10,
+        f_003168b0__generated,
+        |c| {
+            c.g[V0][0] = 0;
+        }
+    );
+    fake_callee!(
+        fake_pic_big_file_close,
+        BIG_FILE_CLOSE,
+        s10,
+        f_003168e8__generated,
+        |c| {
+            c.g[V0][0] = 0;
+        }
+    );
+    fake_callee!(
+        fake_pic_loadpackz,
+        FILE_LOAD_PACKZ,
+        s14,
+        f_003e2190__generated,
+        |c| {
+            let name = c.g[A0][0] as u32;
+            let h = cstring_hash(c, name);
+            let n = c.bus.read32(JOURNAL + J_PICTURE_NAMES);
+            put32(c, JOURNAL + J_PICTURE_NAMES, n.wrapping_add(1));
+            put64(c, JOURNAL + J_PICTURE_NAMES + 8 + 8 * (n & 3), h);
+            c.g[V0][0] = scripted(c, C_LOADPACK);
+        }
+    );
+    fake_callee!(
+        fake_pic_mem_free,
+        MEM_FREE,
+        s10,
+        f_00317e98__generated,
+        |c| {
+            c.g[V0][0] = 0;
+        }
+    );
+
+    /// `sprintf` runs for real inside the old body (its call subtree is folded away); the typed
+    /// side formats natively.
+    fn fold_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+    }
+
+    fn arm_pictures() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147488),
+                fake_pic_char_id,
+                prev_cell(fake_pic_char_id),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BE0),
+                fake_pic_event_level,
+                prev_cell(fake_pic_event_level),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003168B0),
+                fake_pic_big_file_ctor,
+                prev_cell(fake_pic_big_file_ctor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003168E8),
+                fake_pic_big_file_close,
+                prev_cell(fake_pic_big_file_close),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E2190),
+                fake_pic_loadpackz,
+                prev_cell(fake_pic_loadpackz),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_pic_mem_free,
+                prev_cell(fake_pic_mem_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fold_sprintf,
+                prev_cell(fold_sprintf),
+            );
+        });
+    }
+
+    fn put_cstr(c: &mut Cpu, at: u32, s: &str) {
+        for (i, b) in s.bytes().chain(Some(0)).enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+    }
+
+    fn setup_pictures(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x0023_3048);
+        arm_pictures();
+        put32(c, GAME_GP.wrapping_sub(0x854), GFX);
+        put32(c, GFX + GRAPHICS_VTABLE, VT);
+        let delta = [0i16, 4, -4, 0x7ffc][(seed / 5 % 4) as usize];
+        vslot(c, VT, SLOT_LOAD_TEXTURE, delta, 3);
+        vans(c, 3, r.next_u32() as u64 | 0x8000_0000_0000_0000);
+        put_cstr(c, CHAR_NAME_FORMAT, "|%s%s.ssh");
+        put_cstr(c, COURSE_NAME_FORMAT, "|%s.ssh");
+        // Name tables: entry `i` points at the string "name<i>".
+        for i in 0..64u32 {
+            let at = PICTURE_STRINGS + 0x10 * i;
+            put_cstr(c, at, &format!("p{i}"));
+            put32(c, CHAR_PICTURE_NAMES + 4 * i, at);
+        }
+        for i in 0..20u32 {
+            let at = PICTURE_STRINGS + 0x400 + 0x10 * i;
+            put_cstr(c, at, &format!("c{i}"));
+            put32(c, COURSE_PICTURE_NAMES + 4 * i, at);
+        }
+        // The pre-table byte-wrapped / negative levels index below the table: give them words too.
+        for k in 1..8u32 {
+            put32(c, COURSE_PICTURE_NAMES - 4 * k, PICTURE_STRINGS + 0x400);
+        }
+        let suffix = PICTURE_STRINGS + 0x800;
+        put_cstr(c, suffix, "sfx");
+        put32(c, GAME_GP.wrapping_sub(0x5b4), suffix);
+        let two = seed % 3 != 2;
+        c.bus.write8(
+            SETUP_PLAYERS,
+            if two {
+                2
+            } else {
+                [0u8, 1, 3][(seed / 3 % 3) as usize]
+            },
+        );
+        let id0 = (r.next_u32() % 60) as u64 | high_bits(&mut r, seed);
+        let id1 = (r.next_u32() % 60) as u64;
+        script(c, C_CHAR_ID, &[id0, id1]);
+        let level =
+            [0u64, 5, 16, 17, 40, 0xffff_ff03, 0xffff_fffd, 0x1_0000_0003][(seed / 7 % 8) as usize];
+        script(c, C_EVENT_LEVEL, &[level]);
+        let data0 = if seed % 4 == 0 {
+            0
+        } else {
+            PICTURE_DATA as u64 | high_bits(&mut r, seed + 2)
+        };
+        let data1 = if seed % 6 == 0 {
+            0
+        } else {
+            (PICTURE_DATA + 0x100) as u64
+        };
+        script(c, C_LOADPACK, &[data0, data1]);
+        put32(c, PICTURE_DATA + 0x14, 0x20);
+        put32(c, PICTURE_DATA + 0x114, 0x40);
+        script(c, C_GET_BE, &[BE_OBJ as u64, BE_OBJ as u64]);
+        script(
+            c,
+            C_GET_IFACE,
+            &[IFACE_OBJ as u64, (IFACE_OBJ + 0x100) as u64],
+        );
+        c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed + 6));
+    }
+
+    pair_void!(
+        old_pictures,
+        new_pictures,
+        ssx3_ee::s06::f_00233048__generated,
+        a_c_game_load_screen_load_pictures
+    );
+
+    #[test]
+    fn c_game_load_screen_load_pictures_boundary() {
+        fakes::boundary(old_pictures, new_pictures, 144, &|c, seed| {
+            setup_pictures(c, seed)
+        });
     }
 
     // --- cGameLoadScreen_TryExit (0x002332c8). ------------------------------------------------

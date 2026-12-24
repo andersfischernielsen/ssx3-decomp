@@ -9,28 +9,21 @@
 //! included, so the call logs match the generated bodies').
 //!
 //! Floats: the two load-state hint transitions convert the timer word to an integer with
-//! [`FpuF32::to_i32`] (`cvt.w.s`); `GameModule_UpdatePauseAndUI` sets `f12 = 1.0f` for the audio
-//! fade call. No other function does float arithmetic.
+//! `FpuF32::to_i32` (`cvt.w.s`, in `ssxappdtor::set_hint_text`); `GameModule_UpdatePauseAndUI`
+//! sets `f12 = 1.0f` for the audio fade call. No other function does float arithmetic.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed across calls; the old bodies stay installed in `ssx3-game`):
-//!
-//! - `cGameLoadStateOutLodge_TransitionIn` (0x0024_5698) and
-//!   `cGameLoadStateConquer_TransitionIn` (0x0024_58b8): legacy `sprintf` (0x002c_27c0) formats the
-//!   hint text into the `0xd0`-byte stack buffer at `frame+0x00..frame+0xcf`, and the same
-//!   buffer is passed on to legacy `UIText_SetWideStringInternal` (0x003a_0e90). Exact frontier:
-//!   the callee-written `0xd0`-byte buffer at `frame+0x00..frame+0xd0`. Implemented and
-//!   boundary-tested for the record, but not installed in `TYPED`.
+//! The load-state hint transitions put an owned UTF-16 line (`ssxappdtor::set_hint_text`) into
+//! the hint text object; only the register-level setter sees a lent stack buffer.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the held transitions' scratch frame), stale argument registers for callees that ignore them,
+//! the hint line's lent buffer), stale argument registers for callees that ignore them,
 //! the incidental `v0` of void paths where the old epilogue leaves a callee result (the
 //! adapters leave the last callee result untouched, except where a function returns a value),
 //! and event delivery inside loops (none here). Kernel services: none.
 
 use crate::abi::{arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::ps2f::FpuF32;
+use crate::ssxappdtor::set_hint_text;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -49,8 +42,6 @@ const STR_HASH: u32 = 0x0031_7670;
 const UI_ENGINE_ADD_SCREEN: u32 = 0x0039_7cc0;
 const UI_SCREEN_PLAY_FRAME: u32 = 0x0039_c870;
 const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-const SPRINTF: u32 = 0x002c_27c0;
-const UI_TEXT_SET_WIDE_STRING: u32 = 0x003a_0e90;
 const APP_MODULE_CTOR: u32 = 0x0023_1cd0;
 const VIEW_MAN_UPDATE_STREAM_FOCUS: u32 = 0x0022_e8b8;
 const VIEW_MAN_IS_STREAM_READY: u32 = 0x0022_e920;
@@ -144,8 +135,6 @@ const APP_MAN_TIMER: u32 = 0x38;
 
 /// `GameModule::ResetAllRiders` list layout.
 #[cfg(all(test, feature = "ee-reference"))]
-const LIST_ENTRIES: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
 const LIST_COUNT: u32 = 0x78;
 const ENTRY_RIDER: u32 = 0x6c0;
 const RIDER_DELTA: u32 = 0x98;
@@ -192,7 +181,6 @@ const PROGRESSIVE_YES: u32 = 0x004a_2ac8;
 const PROGRESSIVE_FIND_NAME: u32 = 0x0047_b798;
 const PROGRESSIVE_ALLOC_TAG: u32 = 0x0047_b9c0;
 const HINT_LOOKUP_NAME: u32 = 0x004a_2bc8;
-const HINT_FORMAT: u32 = 0x004a_2bd0;
 
 /// The pause-mask table and pause stack.
 const PAUSE_FLAG_TABLE: u32 = 0x0044_28f0;
@@ -218,19 +206,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` and put `sp` back; the buffer is
-/// lent to register-level callees as the old body's frame was.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Push `id` on the pause flag stack (`gp-0x69c` depth, `gp-0x6a0` cached mask, `0x5366e8` ids).
@@ -325,40 +300,29 @@ pub fn c_game_load_state_out_lodge_init(c: &mut Cpu, this_full: u64) -> R<()> {
     ui_init_screen(c, this_full, OUT_LODGE_HASH)
 }
 
-// --- Load-state hint transitions (held, Rule 4). -----------------------------------------------
+// --- Load-state hint transitions. --------------------------------------------------------------
 
 /// Shared `TransitionIn` body of the load states: look the hint object up by hash on the
-/// screen at `self + 0x40`, and when found format the timer percentage with `sprintf` into the
-/// old `0xd0`-byte stack buffer and pass it to `UIText_SetWideStringInternal`; returns 0.
-///
-/// Held out of `TYPED`: the buffer is written by legacy `sprintf` and consumed by legacy
-/// `UIText_SetWideStringInternal` across calls.
+/// screen at `self + 0x40`, and when found put the timer percentage text into it (the line is
+/// an owned value, see `ssxappdtor::set_hint_text`); returns 0.
 fn load_state_transition_in(c: &mut Cpu, this_full: u64) -> R<u64> {
-    with_stack(c, 0xd0, |c, buf| {
-        let hash = call_full(c, STR_HASH, [HINT_LOOKUP_NAME as u64, 0, 0, 0, 0, 0, 0, 0])?;
-        let screen = c.lw((this_full as u32).wrapping_add(STATE_SCREEN));
-        let obj = call_full(c, UI_SCREEN_FIND_OBJECT, [screen, hash, 0, 0, 0, 0, 0, 0])?;
+    let hash = call_full(c, STR_HASH, [HINT_LOOKUP_NAME as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    let screen = c.lw((this_full as u32).wrapping_add(STATE_SCREEN));
+    let obj = call_full(c, UI_SCREEN_FIND_OBJECT, [screen, hash, 0, 0, 0, 0, 0, 0])?;
+    if obj != 0 {
         let clock = c.lw(gp_off(c, GP_APP_MAN));
-        if obj != 0 {
-            let raw = c.lw((clock as u32).wrapping_add(APP_MAN_TIMER)) as u32;
-            let converted = FpuF32(raw).to_i32() as u32;
-            call_full(
-                c,
-                SPRINTF,
-                [sx(buf), HINT_FORMAT as u64, sx(converted), 0, 0, 0, 0, 0],
-            )?;
-            call_full(c, UI_TEXT_SET_WIDE_STRING, [obj, sx(buf), 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(0)
-    })
+        let raw = c.lw((clock as u32).wrapping_add(APP_MAN_TIMER)) as u32;
+        set_hint_text(c, obj, raw)?;
+    }
+    Ok(0)
 }
 
-/// `int cGameLoadStateOutLodge_TransitionIn(self)` (0x245698); held out of `TYPED` (Rule 4).
+/// `int cGameLoadStateOutLodge_TransitionIn(self)` (0x245698).
 pub fn c_game_load_state_out_lodge_transition_in(c: &mut Cpu, this_full: u64) -> R<u64> {
     load_state_transition_in(c, this_full)
 }
 
-/// `int cGameLoadStateConquer_TransitionIn(self)` (0x2458b8); held out of `TYPED` (Rule 4).
+/// `int cGameLoadStateConquer_TransitionIn(self)` (0x2458b8).
 pub fn c_game_load_state_conquer_transition_in(c: &mut Cpu, this_full: u64) -> R<u64> {
     load_state_transition_in(c, this_full)
 }
@@ -892,8 +856,6 @@ fn a_c_game_load_state_out_lodge_init(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `cGameLoadStateOutLodge_TransitionIn` (Rule 4); boundary test only.
-#[allow(dead_code)]
 fn a_c_game_load_state_out_lodge_transition_in(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_load_state_out_lodge_transition_in(c, arg64(c, 0));
@@ -906,8 +868,6 @@ fn a_c_game_load_state_conquer_dtor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `cGameLoadStateConquer_TransitionIn` (Rule 4); boundary test only.
-#[allow(dead_code)]
 fn a_c_game_load_state_conquer_transition_in(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_load_state_conquer_transition_in(c, arg64(c, 0));
@@ -1014,11 +974,17 @@ fn a_game_module_update_pause_and_ui(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// Held out under Rule 4 (see the module header, the old bodies stay installed):
-/// `cGameLoadStateOutLodge_TransitionIn` (0x0024_5698) and
-/// `cGameLoadStateConquer_TransitionIn` (0x0024_58b8).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0024_5698,
+        a_c_game_load_state_out_lodge_transition_in,
+        "cGameLoadStateOutLodge_TransitionIn",
+    ),
+    (
+        0x0024_58b8,
+        a_c_game_load_state_conquer_transition_in,
+        "cGameLoadStateConquer_TransitionIn",
+    ),
     (
         0x0024_5598,
         a_c_game_load_state_on_widget_created,
@@ -1342,7 +1308,9 @@ mod tests {
             c.g[V0][0] = c.bus.read64(CFG + CFG_OBJ);
         };
         fake_sprintf s08 OVERRIDE_002C27C0 f_002c27c0__generated |c| {
-            c.g[V0][0] = 0;
+            // The typed side formats the hint line natively: run the real producer here and
+            // leave its call out of the comparison (its text lands in the stack window).
+            fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated);
         };
         fake_ui_set_wide s13 OVERRIDE_003A0E90 f_003a0e90__generated |c| {
             c.g[V0][0] = 0;
@@ -1608,10 +1576,10 @@ mod tests {
         });
     }
 
-    // --- Load-state hint transitions (0x245698 / 0x2458b8, held Rule 4). --------------------
+    // --- Load-state hint transitions (0x245698 / 0x2458b8). --------------------
     // Branches: hint object null vs non-null (including high-only noncanonical non-null); the
     // clock float conversions through cvt.w.s (positive, negative fractional, signed zero, large
-    // values); sign-extended screen word; stack buffer pointer forwarded to sprintf and setWide.
+    // values); sign-extended screen word; the lent buffer pointer forwarded to setWide (the old sprintf runs folded).
 
     fn transition_fixture(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = prepare(c, seed, entry);

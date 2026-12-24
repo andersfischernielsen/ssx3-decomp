@@ -27,7 +27,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -164,6 +164,8 @@ const GFX_SLOT_SET_VIEWPORT_RECT: u32 = 0xc0;
 const GFX_SLOT_SET_PERSPECTIVE: u32 = 0xc8;
 const GFX_SLOT_SET_ORTHO: u32 = 0xd0;
 const GFX_SLOT_LOAD_MATRIX: u32 = 0x110;
+/// `PS2GraphicsMan_LoadMatrix`, the typed implementation of the load-matrix slot.
+const LOAD_MATRIX: u32 = 0x0039_5c38;
 
 /// `RenderState` fields in `PS2GraphicsMan::curState`.
 const RENDER_STATE_BITS0: u32 = 0x00;
@@ -394,13 +396,23 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
                 let cam_mat = sx((cam as u32).wrapping_add(CAMERA_MATRIX));
-                // the register-level matrix loader reads the view matrix from guest RAM
-                c.release_object(cam as u32);
                 let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
                 let this_mat = sx((gr as u32).wrapping_add(delta as u32));
-                call_full(c, fnptr as u32, [this_mat, cam_mat, 0, 0, 0, 0, 0, 0])?;
+                if fnptr as u32 == LOAD_MATRIX {
+                    // The typed loader takes the camera's view matrix by value.
+                    let rows = c.read_object::<GameCamera, _>(cam as u32, |k| {
+                        std::array::from_fn(|r| {
+                            std::array::from_fn(|i| VuF32(k.view_matrix[r * 4 + i]))
+                        })
+                    });
+                    ssx3_game_render::font::load_matrix_rows(c, this_mat as u32, rows);
+                } else {
+                    // Any other loader reads the view matrix from guest RAM.
+                    c.release_object(cam as u32);
+                    call_full(c, fnptr as u32, [this_mat, cam_mat, 0, 0, 0, 0, 0, 0])?;
+                }
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
                 let index = c.lw((gr as u32).wrapping_add(GFX_LAYER_INDEX));
@@ -1094,7 +1106,10 @@ mod tests {
             answer(c, 0);
         };
         fake_load_matrix s13 OVERRIDE_00395C38 f_00395c38__generated |c| {
-            answer(c, 0);
+            // The real loader, uncounted: the typed side loads the camera matrix by value without
+            // a call (`load_matrix_rows`), so the matrix is compared through RAM and this call
+            // (dropped by `render_ui_map`) neither counts nor unwinds.
+            ssx3_ee::s13::f_00395c38__generated(c);
         };
         fake_end_frame s12 OVERRIDE_00377A10 f_00377a10__generated |c| {
             answer(c, 0);
@@ -1371,118 +1386,140 @@ mod tests {
 
     #[test]
     fn game_module_render_ui_boundary() {
-        fakes::boundary(old_render_ui, new_render_ui, 160, &|c, seed| {
-            let mut r = probe(c, seed, 0x0022_c830);
-            let me = F + 0x8000;
-            let viewman = F + 0x9000;
-            let cams = [F + 0xa000, F + 0xb000, F + 0xc000];
-            let gr = F + 0xd000;
-            let state_top = F + 0xe000;
-            let vt = F + 0xf000;
-            let font = F + 0x10000;
-            let ui = F + 0x10100;
-            let indicator = F + 0x10200;
-            let menu = F + 0x10300;
-            let script = F + 0x10400;
+        fakes::boundary_mapped(
+            old_render_ui,
+            new_render_ui,
+            160,
+            &|c, seed| {
+                let mut r = probe(c, seed, 0x0022_c830);
+                let me = F + 0x8000;
+                let viewman = F + 0x9000;
+                let cams = [F + 0xa000, F + 0xb000, F + 0xc000];
+                let gr = F + 0xd000;
+                let state_top = F + 0xe000;
+                let vt = F + 0xf000;
+                let font = F + 0x10000;
+                let ui = F + 0x10100;
+                let indicator = F + 0x10200;
+                let menu = F + 0x10300;
+                let script = F + 0x10400;
 
-            c.g[A0][0] = high_bits(&mut r, seed) | me as u64;
-            c.bus.write32(GAME_GP.wrapping_sub(GP_GFX_MAN), gr);
-            c.bus
-                .write32(GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
-            c.bus
-                .write32(GAME_GP.wrapping_add(GP_SSX_AUDIO), F + 0x10500);
-            c.bus
-                .write32(GAME_GP.wrapping_add(GP_WORLD_TRIGGER), F + 0x10600);
-            c.bus
-                .write32(GAME_GP.wrapping_add(GP_DEPTH_FOG_ENABLE), r.next_u32());
-            c.bus
-                .write32(GAME_GP.wrapping_sub(GP_FRAME_DT), r.edge_f32());
-            c.bus
-                .write32(GAME_GP.wrapping_sub(GP_FONT_SCALE), r.edge_f32());
-
-            c.bus.write32(gr + GFX_VTABLE, vt);
-            c.bus.write32(gr + GFX_CUR_STATE, state_top);
-            c.bus.write32(gr + GFX_LAYER_INDEX, r.next_u32() % 4);
-            fill(c, &mut r, gr + GFX_LAYER_ARRAY, 16);
-            fill(c, &mut r, state_top, 8);
-
-            let slots = [
-                (GFX_SLOT_SET_VIEWPORT_RECT, 0x0039_5370u32),
-                (GFX_SLOT_SET_PERSPECTIVE, 0x0037_6c58),
-                (GFX_SLOT_LOAD_MATRIX, 0x0039_5c38),
-                (GFX_SLOT_GET_WIDTH, 0x0039_5330),
-                (GFX_SLOT_GET_HEIGHT, 0x0039_5350),
-                (GFX_SLOT_SET_VIEWPORT, 0x0037_6a70),
-                (GFX_SLOT_SET_ORTHO, 0x0037_7458),
-                (GFX_SLOT_END_FRAME, 0x0037_7a10),
-                (GFX_SLOT_SET_CLEAR_COLOUR, 0x0038_9098),
-            ];
-            for (off, addr) in slots {
-                let delta = (r.next_u32() as i16) & !3i16;
-                c.bus.write16(vt + off, delta as u16);
-                c.bus.write32(vt + off + 4, addr);
-            }
-
-            let count = seed % 4;
-            c.bus.write32(me + GM_VIEW_MAN, viewman);
-            c.bus.write32(viewman + VIEWMAN_COUNT, count);
-            c.bus.write32(viewman + VIEWMAN_CUR, r.next_u32() % 4);
-            for i in 0..3u32 {
+                c.g[A0][0] = high_bits(&mut r, seed) | me as u64;
+                c.bus.write32(GAME_GP.wrapping_sub(GP_GFX_MAN), gr);
                 c.bus
-                    .write32(viewman + VIEWMAN_CAMS + 4 * i, cams[i as usize]);
-                let cam = cams[i as usize];
-                c.bus.write32(cam + CAMERA_VIEW, r.next_u32());
-                c.bus.write32(cam + CAMERA_NEAR, r.next_u32());
-                c.bus.write32(cam + CAMERA_FAR, r.next_u32());
-                fill(c, &mut r, cam + CAMERA_MATRIX, 16);
-                let view = viewman + VIEWMAN_VIEW_OFF + VIEWMAN_VIEW_STRIDE * i;
-                for k in 0..4u32 {
-                    c.bus.write32(view + 4 * k, r.next_u32());
+                    .write32(GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
+                c.bus
+                    .write32(GAME_GP.wrapping_add(GP_SSX_AUDIO), F + 0x10500);
+                c.bus
+                    .write32(GAME_GP.wrapping_add(GP_WORLD_TRIGGER), F + 0x10600);
+                c.bus
+                    .write32(GAME_GP.wrapping_add(GP_DEPTH_FOG_ENABLE), r.next_u32());
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_FRAME_DT), r.edge_f32());
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_FONT_SCALE), r.edge_f32());
+
+                c.bus.write32(gr + GFX_VTABLE, vt);
+                c.bus.write32(gr + GFX_CUR_STATE, state_top);
+                c.bus.write32(gr + GFX_LAYER_INDEX, r.next_u32() % 4);
+                fill(c, &mut r, gr + GFX_LAYER_ARRAY, 16);
+                fill(c, &mut r, state_top, 8);
+
+                let slots = [
+                    (GFX_SLOT_SET_VIEWPORT_RECT, 0x0039_5370u32),
+                    (GFX_SLOT_SET_PERSPECTIVE, 0x0037_6c58),
+                    (GFX_SLOT_LOAD_MATRIX, 0x0039_5c38),
+                    (GFX_SLOT_GET_WIDTH, 0x0039_5330),
+                    (GFX_SLOT_GET_HEIGHT, 0x0039_5350),
+                    (GFX_SLOT_SET_VIEWPORT, 0x0037_6a70),
+                    (GFX_SLOT_SET_ORTHO, 0x0037_7458),
+                    (GFX_SLOT_END_FRAME, 0x0037_7a10),
+                    (GFX_SLOT_SET_CLEAR_COLOUR, 0x0038_9098),
+                ];
+                for (off, addr) in slots {
+                    let delta = (r.next_u32() as i16) & !3i16;
+                    c.bus.write16(vt + off, delta as u16);
+                    c.bus.write32(vt + off + 4, addr);
                 }
-            }
 
-            c.bus.write32(gr + 0x24, r.next_u32() % 4);
-            c.bus.write32(me + GM_DEBUG_FONT, font);
-            fill(c, &mut r, font, 0x60 / 4);
-            c.bus.write32(me + GM_UI, ui);
-            c.bus.write32(me + GM_LOAD_INDICATOR, indicator);
-            c.bus.write32(me + GM_MENU_SYS, menu);
-            c.bus.write32(me + GM_FRAME_TICKS, r.next_u32() % 1000);
+                let count = seed % 4;
+                c.bus.write32(me + GM_VIEW_MAN, viewman);
+                c.bus.write32(viewman + VIEWMAN_COUNT, count);
+                c.bus.write32(viewman + VIEWMAN_CUR, r.next_u32() % 4);
+                for i in 0..3u32 {
+                    c.bus
+                        .write32(viewman + VIEWMAN_CAMS + 4 * i, cams[i as usize]);
+                    let cam = cams[i as usize];
+                    c.bus.write32(cam + CAMERA_VIEW, r.next_u32());
+                    c.bus.write32(cam + CAMERA_NEAR, r.next_u32());
+                    c.bus.write32(cam + CAMERA_FAR, r.next_u32());
+                    fill(c, &mut r, cam + CAMERA_MATRIX, 16);
+                    let view = viewman + VIEWMAN_VIEW_OFF + VIEWMAN_VIEW_STRIDE * i;
+                    for k in 0..4u32 {
+                        c.bus.write32(view + 4 * k, r.next_u32());
+                    }
+                }
 
-            let width = match (seed / 4) % 8 {
-                0 => 0u64,
-                1 => 512u64,
-                2 => 0x0000_0000_8000_0000u64,
-                3 => 0xffff_ffff_8000_0000u64,
-                4 => 0xffff_ffff_ffff_ffffu64,
-                5 => 0x0000_0001_0000_0000u64,
-                6 => 0xffff_ffff_0000_0001u64,
-                _ => 0x0000_0000_7fff_ffffu64,
-            };
-            let height = match (seed / 20) % 8 {
-                0 => 0u64,
-                1 => 448u64,
-                2 => 0x0000_0000_8000_0001u64,
-                3 => 0xffff_ffff_8000_0001u64,
-                4 => 0x0000_0001_0000_0000u64,
-                5 => 0xffff_ffff_ffff_ffffu64,
-                6 => 0xffff_ffff_0000_0000u64,
-                _ => 0x0000_0000_00ff_ffffu64,
-            };
-            c.bus.write64(CFG + CFG_WIDTH, width);
-            c.bus.write64(CFG + CFG_HEIGHT, height);
-            let menu_active = match (seed / 40) % 4 {
-                0 => 0u64,
-                1 => 1u64,
-                2 => 0x0000_0001_0000_0000u64,
-                _ => 0xffff_ffff_ffff_ffffu64,
-            };
-            c.bus.write64(CFG + CFG_MENU_ACTIVE, menu_active);
-            if seed % 13 == 12 {
-                c.bus
-                    .write32(CFG + CFG_UNWIND_AT, ((seed / 13) % 10) as u32);
-            }
-        });
+                c.bus.write32(gr + 0x24, r.next_u32() % 4);
+                c.bus.write32(me + GM_DEBUG_FONT, font);
+                fill(c, &mut r, font, 0x60 / 4);
+                c.bus.write32(me + GM_UI, ui);
+                c.bus.write32(me + GM_LOAD_INDICATOR, indicator);
+                c.bus.write32(me + GM_MENU_SYS, menu);
+                c.bus.write32(me + GM_FRAME_TICKS, r.next_u32() % 1000);
+
+                let width = match (seed / 4) % 8 {
+                    0 => 0u64,
+                    1 => 512u64,
+                    2 => 0x0000_0000_8000_0000u64,
+                    3 => 0xffff_ffff_8000_0000u64,
+                    4 => 0xffff_ffff_ffff_ffffu64,
+                    5 => 0x0000_0001_0000_0000u64,
+                    6 => 0xffff_ffff_0000_0001u64,
+                    _ => 0x0000_0000_7fff_ffffu64,
+                };
+                let height = match (seed / 20) % 8 {
+                    0 => 0u64,
+                    1 => 448u64,
+                    2 => 0x0000_0000_8000_0001u64,
+                    3 => 0xffff_ffff_8000_0001u64,
+                    4 => 0x0000_0001_0000_0000u64,
+                    5 => 0xffff_ffff_ffff_ffffu64,
+                    6 => 0xffff_ffff_0000_0000u64,
+                    _ => 0x0000_0000_00ff_ffffu64,
+                };
+                c.bus.write64(CFG + CFG_WIDTH, width);
+                c.bus.write64(CFG + CFG_HEIGHT, height);
+                let menu_active = match (seed / 40) % 4 {
+                    0 => 0u64,
+                    1 => 1u64,
+                    2 => 0x0000_0001_0000_0000u64,
+                    _ => 0xffff_ffff_ffff_ffffu64,
+                };
+                c.bus.write64(CFG + CFG_MENU_ACTIVE, menu_active);
+                if seed % 13 == 12 {
+                    c.bus
+                        .write32(CFG + CFG_UNWIND_AT, ((seed / 13) % 10) as u32);
+                }
+            },
+            render_ui_map,
+            &[],
+        );
+    }
+
+    /// The typed side loads the camera's view matrix by value (no call): drop the old body's
+    /// `LoadMatrix` call that lends `camera + CAMERA_MATRIX` (its effect is in the RAM compare).
+    fn render_ui_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let cams = [F + 0xa000, F + 0xb000, F + 0xc000];
+        if r[0] as u32 == 0x0039_5c38
+            && cams
+                .iter()
+                .any(|cam| r[2] as u32 == cam.wrapping_add(CAMERA_MATRIX))
+        {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
     }
 
     // --- SectionMan_IsEventSwitchOverlayDone. -------------------------------------------------

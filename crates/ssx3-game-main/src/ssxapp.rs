@@ -14,17 +14,9 @@
 //! `Nash_ClassifyInstance`/`Nash_ClassifyPatch` publish VF20..VF22 and VI14 and
 //! run the VU microprogram at `0xdb8`, reading the previous result from VI1.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in
-//! `ssx3-game`):
-//!
-//! - `CrowdMan2d_LoadState` (0x0022_9e58): its virtual stream read
-//!   (`method = *(state_vt + 0x14)`, `this = state + *(state_vt + 0x10)`) is
-//!   given `a1 = frame` (the old `0x250` frame base) and `a2 = 0x200` and writes
-//!   the 128-entry `ids` array into that private guest-stack buffer; the caller
-//!   reads the ids back from `frame + 0..frame + 0x200` to skip `-1` entries and
-//!   pass each live id on to the legacy `CrowdMan2d_InitSlot` (0x0022_9910)
-//!   across subsequent calls. Frontier: the 0x200-byte callee-written `ids`
-//!   buffer at `frame + 0`.
+//! `CrowdMan2d_LoadState` keeps its old `0x250`-byte frame as the `ids` buffer (128 words at
+//! `frame+0`) filled with `-1` and then written by the state's virtual stream read; the live ids
+//! are read back and handed to `CrowdMan2d_InitSlot` (still register-level).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers (apart from the lent sprite quad above), event back-edge delivery
@@ -928,6 +920,45 @@ pub fn nash_classify_patch(
     )
 }
 
+// --- CrowdMan2d_LoadState (0x00229e58). --------------------------------------------------------
+
+/// `void CrowdMan2d_LoadState(CrowdMan2d* self, State* state)` (0x229e58): empty the manager
+/// (`CrowdMan2d_RemoveAll`, `CrowdMan2d_Reset`), read the 128 slot ids from `state` through its
+/// virtual `read(ids, 0x200)` (entries it does not write stay `-1`) and call
+/// `CrowdMan2d_InitSlot(self, i, id)` for every id that is not `-1`.
+pub fn crowd_man2d_load_state(c: &mut Cpu, this_full: u64, state_full: u64) -> R<()> {
+    with_frame(c, 0x250, |c, ids| {
+        call_full(c, CROWD_MAN2D_REMOVE_ALL, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, CROWD_MAN2D_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        for i in 0..128u32 {
+            c.sw(ids.wrapping_add(4 * i), 0xffff_ffff);
+        }
+        let state = state_full as u32;
+        let vt = c.lw(state) as u32;
+        let delta = c.lh(vt.wrapping_add(0x10)) as u32;
+        let read = c.lw(vt.wrapping_add(0x14)) as u32;
+        call_full(
+            c,
+            read,
+            [sx(state.wrapping_add(delta)), sx(ids), 0x200, 0, 0, 0, 0, 0],
+        )?;
+        for i in 0..128u32 {
+            let id = c.lw(ids.wrapping_add(4 * i));
+            if id != u64::MAX {
+                call_full(
+                    c,
+                    CROWD_MAN2D_INIT_SLOT,
+                    [this_full, i as u64, id, 0, 0, 0, 0, 0],
+                )?;
+            }
+            if i != 127 && event_due(c) {
+                deliver_event_here(c, 0x0022_9ee8);
+            }
+        }
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -1045,6 +1076,12 @@ fn a_crowd_man2d_add(c: &mut Cpu) {
     }
 }
 
+fn a_crowd_man2d_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_man2d_load_state(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_crowd_man2d_clear_slot(c: &mut Cpu) {
     let ra = c.g[RA][0];
     crowd_man2d_clear_slot(c, arg64(c, 0), arg64(c, 1));
@@ -1077,6 +1114,11 @@ fn a_nash_classify_patch(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0022_9e58,
+        a_crowd_man2d_load_state,
+        "CrowdMan2d_LoadState",
+    ),
     (0x0022_7e98, a_ssx_app_next_tick, "SSXApp_NextTick"),
     (0x0022_7f80, a_mc_manager_get, "MCManager_Get"),
     (
@@ -2568,6 +2610,126 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- CrowdMan2d_LoadState (0x00229e58). ---------------------------------------------------
+    // Branches: the stream read writes no ids (all -1: no InitSlot call), a few ids, all 128
+    // ids (the loop runs to the end), ids mixing 0, positive and `-1` entries; whole `self`
+    // and `state` lanes with high words; the state's v-table delta 0, 4, negative. RemoveAll and
+    // Reset are fakes (their own boundary tests cover them); InitSlot is the fake above.
+
+    const MAN_LOADSTATE: u32 = FIX + 0x10000;
+    const STATE_LOADSTATE: u32 = FIX + 0x10400;
+    const STATE_VT: u32 = FIX + 0x10500;
+    const IDS_CFG: u32 = FIX + 0x10600;
+
+    fn fake_load_remove_all(c: &mut Cpu) {
+        if c.bus.read32(IDS_CFG + 0x400) == 0 {
+            return fall_back(
+                c,
+                prev_cell(fake_load_remove_all),
+                ssx3_ee::s05::f_00229398__generated,
+            );
+        }
+        answer(c, 0);
+    }
+
+    fn fake_load_reset(c: &mut Cpu) {
+        if c.bus.read32(IDS_CFG + 0x400) == 0 {
+            return fall_back(
+                c,
+                prev_cell(fake_load_reset),
+                ssx3_ee::s05::f_002292e0__generated,
+            );
+        }
+        answer(c, 0);
+    }
+
+    fn arm_load_state() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229398),
+                fake_load_remove_all,
+                prev_cell(fake_load_remove_all),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_002292E0),
+                fake_load_reset,
+                prev_cell(fake_load_reset),
+            );
+        });
+    }
+
+    /// The state's virtual stream read (`FAKE`): writes the fixture's ids through `a1`.
+    fn load_state_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == fakes::FAKE {
+            let dst = r[2] as u32;
+            for i in 0..128u32 {
+                let v = c.bus.read32(IDS_CFG + 4 * i);
+                if v != 0xdead_dead {
+                    c.bus.write32(dst + 4 * i, v);
+                }
+            }
+        }
+        fakes::Map::Keep
+    }
+
+    #[test]
+    fn crowd_man2d_load_state_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s05::f_00229e58__generated,
+            a_crowd_man2d_load_state,
+            48,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0022_9e58);
+                arm_load_state();
+                put32(c, IDS_CFG + 0x400, 1);
+                fill(c, &mut r, MAN_LOADSTATE, 0x100 / 4);
+                put32(c, STATE_LOADSTATE, STATE_VT);
+                let delta = [0u16, 4, 0xfffc, 8][(seed / 3 % 4) as usize];
+                c.bus.write16(STATE_VT + 0x10, delta);
+                put32(c, STATE_VT + 0x14, fakes::FAKE);
+                for i in 0..128u32 {
+                    let v = match seed % 6 {
+                        0 => 0xdead_dead,
+                        1 => {
+                            if i == 5 || i == 127 {
+                                i + 1
+                            } else {
+                                0xdead_dead
+                            }
+                        }
+                        2 => i,
+                        3 => {
+                            if i % 3 == 0 {
+                                0xffff_ffff
+                            } else {
+                                i * 7
+                            }
+                        }
+                        4 => 0xffff_ffff,
+                        _ => {
+                            if i & 1 == 0 {
+                                0x8000_0000 | i
+                            } else {
+                                0xdead_dead
+                            }
+                        }
+                    };
+                    put32(c, IDS_CFG + 4 * i, v);
+                }
+                let hi = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000u64
+                } else {
+                    0
+                };
+                c.g[A0][0] = hi | MAN_LOADSTATE as u64;
+                c.g[A1][0] = hi | STATE_LOADSTATE as u64;
+            },
+            load_state_map,
             &[],
         );
     }

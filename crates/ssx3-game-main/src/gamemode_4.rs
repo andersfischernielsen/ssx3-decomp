@@ -8,14 +8,9 @@
 //! code that is still register-level go through `call_full` by address with whole 64-bit
 //! argument lanes (same-unit calls included, so the call logs match the generated bodies').
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//!
-//! - `GMHandler1_PickOpponents` (0x0023a4f0): its `0x70`-byte frame holds the ten-word `arr`
-//!   buffer at `frame+0..frame+0x27`, filled by the body (`arr[0]`, `arr[1]` and the character
-//!   list) and rewritten in place by legacy `GameRand_Shuffle` (0x0023c770) with
-//!   `(arr, 10)`; the ten words are then read back to fill the handler's row fields.
-//!   Frontier: `frame+0..frame+0x27` (the shuffled array).
+//! `GMHandler1_PickOpponents` (0x0023a4f0) keeps its ten-word `arr` in a `with_stack` scratch
+//! frame of the old frame's size lent to the installed native `GameRand_Shuffle` and read back
+//! (the same shape as the other handlers' opponent picks in `gamemode_7`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, and the incidental `v0` of void paths
@@ -47,6 +42,9 @@ const PROFILE_CHAR: u32 = 0x0015_77e0;
 const PROFILE_USE: u32 = 0x0015_a2e0;
 const PROFILE_SET: u32 = 0x0015_9cd0;
 const RACE_TIME_SUBMIT: u32 = 0x0015_4ee8;
+const RACE_RIVAL: u32 = 0x0014_5750;
+const GAME_RAND_NEXT: u32 = 0x0023_7cd8;
+const GAME_RAND_SHUFFLE: u32 = 0x0023_c770;
 
 // --- Guest data, globals and layouts. ----------------------------------------------------------
 
@@ -63,7 +61,7 @@ const CHAR_RANK_TABLE: u32 = 0x0053_6708;
 const RANKING_TABLE: u32 = 0x0053_6730;
 
 /// `cGameModeMan` fields (`D_004A2C70`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MODE: u32 = 0x00;
 const GM_HANDLER: u32 = 0x04;
 const GM_TYPE: u32 = 0x08;
@@ -113,6 +111,19 @@ const RANK_BYTES: u64 = 0x28;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -137,6 +148,72 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+// --- GMHandler1_PickOpponents (0x0023a4f0). ----------------------------------------------------
+
+/// `void GMHandler1_PickOpponents(GMHandler1* self)` (0x23a4f0): picks the opponents of a
+/// single-player event. `arr[0] = GMrand() % 7 + 10`, `arr[1] = GMrand() % 6 + 10` (+1 when not
+/// below `arr[0]`), `arr[2..]` = the characters 0..9 except the human's and the peak rival's
+/// (while there is room); the array is shuffled (`GameRand_Shuffle(arr, 10)`) and the human's
+/// character and the ten words fill the handler's row fields (`+0x10`, `+0x14..+0x24`,
+/// `+0x34..+0x3c`, `+0x50`, `+0x54`).
+pub fn gm_handler1_pick_opponents(c: &mut Cpu, self_full: u64) -> R<()> {
+    let this = self_full as u32;
+    with_stack(c, 0x70, |c, arr| {
+        let be = call_full(c, BE_GET, [0; 8])?;
+        let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
+        let be = call_full(c, BE_GET, [0; 8])?;
+        let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+        let human = call_full(c, HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
+        let char_a = call_full(c, RIDER_CHAR, [player, human, 0, 0, 0, 0, 0, 0])?;
+        let char_b = call_full(c, RACE_RIVAL, [race, 0, 0, 0, 0, 0, 0, 0])?;
+
+        let r0 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
+        let first = (r0 % 7).wrapping_add(10);
+        c.sw(arr, first as u64);
+        let r1 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
+        let rem = r1 % 6;
+        let mut second = rem.wrapping_add(10);
+        if !((second as i32) < (first as i32)) {
+            second = rem.wrapping_add(11);
+        }
+        c.sw(arr.wrapping_add(4), second as u64);
+
+        // arr[n + 2] = i for every character i in 0..10 other than the two, while n + 2 < 10.
+        let mut n: u32 = 0;
+        for i in 0..10u32 {
+            let id = i as u64;
+            if id != char_a && id != char_b {
+                c.sw(arr.wrapping_add(8).wrapping_add(4 * n), id);
+                n += 1;
+            }
+            if n + 2 >= 10 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0023_a5b8);
+            }
+        }
+
+        call_full(c, GAME_RAND_SHUFFLE, [arr as u64, 10, 0, 0, 0, 0, 0, 0])?;
+        let mut w = [0u64; 10];
+        for (k, slot) in w.iter_mut().enumerate() {
+            *slot = c.lw(arr.wrapping_add(4 * k as u32));
+        }
+        c.sw(this.wrapping_add(0x10), char_a);
+        c.sw(this.wrapping_add(0x54), w[9]);
+        c.sw(this.wrapping_add(0x14), w[0]);
+        c.sw(this.wrapping_add(0x18), w[1]);
+        c.sw(this.wrapping_add(0x1c), w[2]);
+        c.sw(this.wrapping_add(0x20), w[3]);
+        c.sw(this.wrapping_add(0x24), w[4]);
+        c.sw(this.wrapping_add(0x34), w[5]);
+        c.sw(this.wrapping_add(0x38), w[6]);
+        c.sw(this.wrapping_add(0x3c), w[7]);
+        c.sw(this.wrapping_add(0x50), w[8]);
+        Ok(())
+    })
 }
 
 // --- GMHandler1_SetupRiderSlots (0x0023a668). --------------------------------------------------
@@ -416,6 +493,12 @@ fn a_gm_handler1_setup_rider_slots(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_gm_handler1_pick_opponents(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler1_pick_opponents(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_game_mode_man_on_rider_finished(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = game_mode_man_on_rider_finished(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -442,6 +525,11 @@ fn a_game_mode_man_load_state(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0023_a4f0,
+        a_gm_handler1_pick_opponents,
+        "GMHandler1_PickOpponents",
+    ),
     (
         0x0023_a668,
         a_gm_handler1_setup_rider_slots,
@@ -501,6 +589,8 @@ mod tests {
     const CTRL_R: u32 = 0x0c;
     const CTRL_1577: u32 = 0x10;
     const CTRL_15A2: u32 = 0x14;
+    const CTRL_RIVAL: u32 = 0x18;
+    const CTRL_CHAR64: u32 = 0x20;
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
@@ -557,6 +647,9 @@ mod tests {
     gated_fake!(fake_human_rider, 0x0014_6e98, s01, f_00146e98__generated);
     gated_fake!(fake_rider_char, 0x0014_7398, s01, f_00147398__generated);
     gated_fake!(fake_rider_alt_char, 0x0014_7410, s01, f_00147410__generated);
+    gated_fake!(fake_race_rival, 0x0014_5750, s01, f_00145750__generated);
+    gated_fake!(fake_game_rand, 0x0023_7cd8, s06, f_00237cd8__generated);
+    gated_fake!(fake_game_shuffle, 0x0023_c770, s06, f_0023c770__generated);
     gated_fake!(fake_mode_level, 0x0014_4bc0, s01, f_00144bc0__generated);
     gated_fake!(fake_score_submit, 0x0015_4ab8, s01, f_00154ab8__generated);
     gated_fake!(fake_profile_index, 0x0014_a0e0, s01, f_0014a0e0__generated);
@@ -599,6 +692,21 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147410),
                 fake_rider_alt_char,
                 prev_cell(fake_rider_alt_char),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
+                fake_race_rival,
+                prev_cell(fake_race_rival),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CD8),
+                fake_game_rand,
+                prev_cell(fake_game_rand),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023C770),
+                fake_game_shuffle,
+                prev_cell(fake_game_shuffle),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
@@ -664,6 +772,50 @@ mod tests {
             PROFILE_CHAR => Map::AsWith(*r, c.bus.read32(CTRL + CTRL_1577) as u64),
             PROFILE_USE => Map::AsWith(*r, c.bus.read32(CTRL + CTRL_15A2) as u64),
             _ => Map::Keep,
+        }
+    }
+
+    // --- GMHandler1_PickOpponents. ------------------------------------------------------------
+    // Branches: human/rival characters distinct, equal, out of 0..9 and with nonzero high words
+    // (list length 8, 9, 10 so the `n + 2 >= 10` exit and the loop end); `arr[1] >= arr[0]` or
+    // not from the varied GMrand answers; GMrand and GameRand_Shuffle are logging fakes (the
+    // shuffle does not permute). Event delivery is not reached.
+
+    #[test]
+    fn gm_handler1_pick_opponents_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_0023a4f0__generated,
+            a_gm_handler1_pick_opponents,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_a4f0);
+                let (a, b) = match seed % 8 {
+                    0 => (2u64, 5u64),
+                    1 => (2, 2),
+                    2 => (12, 13),
+                    3 => (0, 9),
+                    4 => (9, 0),
+                    5 => ((0xdead_beefu64 << 32) | 4, 6),
+                    6 => (4, 0x1_0000_0006),
+                    _ => (7, 1),
+                };
+                put64(c, CTRL + CTRL_ID, 3);
+                put64(c, CTRL + CTRL_CHAR64, a);
+                put64(c, CTRL + CTRL_RIVAL, b);
+                fill(c, &mut r, SELF, 0x60 / 4);
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            },
+            pick_map,
+            &[],
+        );
+    }
+
+    /// The pick's own answers: whole 64-bit character ids for the human and the peak rival.
+    fn pick_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            RIDER_CHAR => Map::AsWith(*r, c.bus.read64(CTRL + CTRL_CHAR64)),
+            RACE_RIVAL => Map::AsWith(*r, c.bus.read64(CTRL + CTRL_RIVAL)),
+            _ => boundary_map(c, r),
         }
     }
 

@@ -16,25 +16,11 @@
 //! (through the saved `f20`); the typed body writes those exact IEEE-754 bit patterns to
 //! `c.f[12..14]` before the call and does not touch the incoming `f20`. No arithmetic is done.
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old body):
-//! - `InputSync_SendSample` (0x00237a98): its `0x60`-byte frame holds a `0x20`-byte packed-sample
-//!   buffer at `frame+0x00..frame+0x20`, passed as `a2` to legacy `InputSync_PackSample`
-//!   (0x00237b28), which writes the packed bytes and returns their length; the same buffer is
-//!   then passed as `a2` to legacy `InputSync_UnpackSample` (0x00237be8) and as the packet
-//!   payload `a2` to legacy `cGameComm_SendPacket` (0x00257e98) with that length in `a3`. It is
-//!   private guest-stack scratch written by a legacy callee and consumed across calls.
-//!   Exact frontier: the `0x20`-byte buffer at `frame+0x00` (`PackSample`/`UnpackSample`/
-//!   `SendPacket`).
-//! - `GameStateEventSwitchLoad_Update` (0x00236960): its `0x80`-byte frame holds the event
-//!   switch scratch at `frame+0x00..frame+0x20`. In state 0, legacy
-//!   `Rider_GetEventSwitchStartPos` (0x00123f38) writes the `sVec4` at `frame+0x00..frame+0x10`
-//!   (passed as `a0`) and legacy `cWorldCache_StreamerSetView` (0x003a9658) reads it through
-//!   `a2`. In state 1, legacy `cWorldCache_StreamerGetViewClearanceAll` (0x003a9770) writes the
-//!   `sVec4` at `frame+0x00..frame+0x10` (`a2`) and the `float dist` at `frame+0x10` (`a3`),
-//!   and the old body reads `dist` back from `frame+0x10` for its `dist < 20000.0f` compare.
-//!   Exact frontier: `frame+0x00..frame+0x20` (state-0 start position written by
-//!   `Rider_GetEventSwitchStartPos` and read by `cWorldCache_StreamerSetView`; state-1 clearance
-//!   vector and distance written by `cWorldCache_StreamerGetViewClearanceAll` and read back).
+//! Scratch bridges: `InputSync_SendSample` keeps its old `0x60`-byte frame as the packed-sample
+//! buffer (`frame+0..0x20`) written by the installed native `InputSync_PackSample`, read by
+//! `InputSync_UnpackSample` and handed to `cGameComm_SendPacket`; `GameStateEventSwitchLoad_Update`
+//! keeps its old `0x80`-byte frame as the start-position vector (`frame+0`) and clearance
+//! distance (`frame+0x10`) lent to the streamer calls and read back for the compare.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -46,10 +32,11 @@
 use crate::abi::{arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,6 +72,16 @@ const LOAD_INDICATOR_SET_BUSY: u32 = 0x001f_36c0;
 const REPLAY_RESET: u32 = 0x0026_f228;
 const BENEW_PLAYER_INT_SET_FIRST_TIME_WC_FLAG: u32 = 0x0014_5cb0;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
+const INPUT_SYNC_PACK_SAMPLE: u32 = 0x0023_7b28;
+const INPUT_SYNC_UNPACK_SAMPLE: u32 = 0x0023_7be8;
+const GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
+const SECTION_MAN_IS_LOADED: u32 = 0x0022_d278;
+const SECTION_MAN_ACTIVATE: u32 = 0x0022_d088;
+const RIDER_GET_EVENT_SWITCH_START_POS: u32 = 0x0012_3f38;
+const STREAMER_SET_VIEW: u32 = 0x003a_9658;
+const STREAMER_CLEARANCE: u32 = 0x003a_9770;
+const SCRIPT_ENGINE_IS_ACTIVE: u32 = 0x0027_9298;
+const SCRIPT_ENGINE_END_TRANSPORT: u32 = 0x0027_a9f0;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
@@ -105,6 +102,27 @@ const GP_EVENT_SELECT_RESULT: u32 = 0xb5c;
 const GP_PAUSE_DEPTH: u32 = 0x69c;
 /// Pause-stack top mask (`gp - 0x6a0`, 0x4a2a50).
 const GP_PAUSE_MASK: u32 = 0x6a0;
+
+/// `gp - 0x204`: the `cGameComm*` singleton.
+const GP_GAME_COMM: u32 = 0x204;
+/// `gp - 0x5168` / `gp - 0x5164`: the streamer view distance (45000.0f) and clearance limit
+/// (20000.0f).
+const GP_STREAM_VIEW_DISTANCE: u32 = 0x5168;
+const GP_STREAM_CLEARANCE_LIMIT: u32 = 0x5164;
+/// `cGameComm` fields: packet count `+0`, error flag `+4`, connected flag `+0x40`.
+const COMM_COUNT: u32 = 0x00;
+const COMM_ERROR: u32 = 0x04;
+const COMM_CONNECTED: u32 = 0x40;
+/// `cWorldCache`: view slot stride, slot active flag `+0x250`, streamer object `+0x10`.
+const CACHE_SLOT_STRIDE: u32 = 0x50;
+const CACHE_SLOT_ACTIVE: u32 = 0x250;
+const CACHE_STREAMER: u32 = 0x10;
+/// `GameViewMan+4` = camera 0; `SectionMan+0x1bc` = location, `+0x1c8` = wait-transport flag.
+const VIEWS_CAMERA0: u32 = 0x4;
+const SECTION_LOCATION: u32 = 0x1bc;
+const SECTION_WAIT_TRANSPORT: u32 = 0x1c8;
+/// `TransitionMan` busy slot (`vt+0x40`/`vt+0x44`), vtable pointer `+0x1c`, playing flag `+0x44`.
+const TRANSITION_BUSY_SLOT: u32 = 0x40;
 
 /// `SSXApp+0x84` = `GameModule*`, and `+0xc0` = `GameModeMan*`.
 const APP_GAME_MODULE: u32 = 0x84;
@@ -176,6 +194,19 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
 }
 
 /// Push pause entry `2` with mask `masks[2]`: mask store, id store, depth store (the old order).
@@ -622,6 +653,181 @@ pub fn game_state_event_switch_load_enter(c: &mut Cpu, self_full: u64) -> R<()> 
     Ok(())
 }
 
+// --- InputSync_SendSample (0x00237a98). --------------------------------------------------------
+
+/// `void InputSync_SendSample(InputSync* self, Sample* src)` (0x237a98, `cInputSync::sendClientInput`):
+/// pack the sample into a 0x20-byte scratch buffer, unpack it back into `self` (the local copy)
+/// and send the packet through `cGameComm` when it is connected, error-free and has a nonzero
+/// count (`sltu 0 < count`: a negative count sends too).
+pub fn input_sync_send_sample(c: &mut Cpu, self_full: u64, src_full: u64) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    with_stack(c, 0x60, |c, buf| {
+        let len = call_full(
+            c,
+            INPUT_SYNC_PACK_SAMPLE,
+            [self_full, src_full, sx(buf), 0, 0, 0, 0, 0],
+        )?;
+        call_full(
+            c,
+            INPUT_SYNC_UNPACK_SAMPLE,
+            [self_full, src_full, sx(buf), 0, 0, 0, 0, 0],
+        )?;
+        let comm = c.lw(gp.wrapping_sub(GP_GAME_COMM));
+        let comm_lo = comm as u32;
+        let ready = c.lw(comm_lo.wrapping_add(COMM_CONNECTED)) != 0
+            && c.lw(comm_lo.wrapping_add(COMM_ERROR)) == 0
+            && c.lw(comm_lo.wrapping_add(COMM_COUNT)) != 0;
+        let comm = c.lw(gp.wrapping_sub(GP_GAME_COMM));
+        if ready {
+            call_full(
+                c,
+                GAME_COMM_SEND_PACKET,
+                [comm, 0, sx(buf), len, 0, 0, 0, 0],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+// --- GameStateEventSwitchLoad_Update (0x00236960). ---------------------------------------------
+
+/// `void GameStateEventSwitchLoad_Update(GameState* self)` (0x236960, `cGFSectionLoadState_update`):
+/// while the section manager waits for the transport (`+0x1c8`) it steps `self->state` (`+0x10`):
+/// state 0 waits for the section to be loaded, then puts the world-view stream focus (slot
+/// `idx`, the one the player camera does not use) at the NIS end position (view distance
+/// 45000) and moves to state 1; state 1 waits until the focus is closer than 20000 and the
+/// transition manager, the NIS transition and the script engine are idle, then ends the
+/// transport sequence, activates the section (7) and moves to state 2.
+pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()> {
+    let this = self_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let app = c.lw(gp.wrapping_sub(GP_APP));
+    let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE)) as u32;
+    let section_man = c.read_object::<GameModule, _>(game, |g| g.section_man);
+    if c.lw(section_man.wrapping_add(SECTION_WAIT_TRANSPORT)) == 0 {
+        return Ok(());
+    }
+    with_stack(c, 0x80, |c, frame| {
+        let state = c.lw(this.wrapping_add(GS_STATE));
+        let (views, world) = c.read_object::<GameModule, _>(game, |g| (g.view_man, g.world));
+        let cam0 = c.lw(views.wrapping_add(VIEWS_CAMERA0)) as u32;
+        let focus = c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id);
+        let idx = (sx(focus as u32) < 1) as u64;
+        if state == 1 {
+            let cache = c.lw(world);
+            call_full(
+                c,
+                STREAMER_CLEARANCE,
+                [
+                    sx((cache as u32).wrapping_add(CACHE_STREAMER)),
+                    idx,
+                    sx(frame),
+                    sx(frame.wrapping_add(0x10)),
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+            let dist = c.bus.read32(frame.wrapping_add(0x10));
+            let limit = c.bus.read32(gp.wrapping_sub(GP_STREAM_CLEARANCE_LIMIT));
+            if FpuF32(dist).lt(FpuF32(limit)) {
+                return Ok(());
+            }
+            let app = c.lw(gp.wrapping_sub(GP_APP));
+            let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
+            let trans = call_full(
+                c,
+                GAME_MODULE_GET_TRANSITION_MAN,
+                [game, 0, 0, 0, 0, 0, 0, 0],
+            )? as u32;
+            let vt = c.lw(trans.wrapping_add(0x1c)) as u32;
+            let delta = c.lh(vt.wrapping_add(TRANSITION_BUSY_SLOT));
+            let func = c.lw(vt.wrapping_add(TRANSITION_BUSY_SLOT + 4)) as u32;
+            let object = trans.wrapping_add(0x10);
+            let busy = call_full(
+                c,
+                func,
+                [sx(object.wrapping_add(delta as u32)), 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            if busy != 0 {
+                return Ok(());
+            }
+            if c.lw(trans.wrapping_add(0x44)) != 0 {
+                return Ok(());
+            }
+            let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+            let active = call_full(c, SCRIPT_ENGINE_IS_ACTIVE, [engine, 0, 0, 0, 0, 0, 0, 0])?;
+            if active != 0 {
+                return Ok(());
+            }
+            let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+            call_full(
+                c,
+                SCRIPT_ENGINE_END_TRANSPORT,
+                [engine, 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(section_man.wrapping_add(SECTION_WAIT_TRANSPORT), 0);
+            let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
+            call_full(
+                c,
+                SECTION_MAN_ACTIVATE,
+                [sx(section_man), location, 7, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(this.wrapping_add(GS_STATE), 2);
+            return Ok(());
+        }
+        if state != 0 {
+            return Ok(());
+        }
+        // State 0: wait for the section to be loaded, then focus the NIS end position.
+        let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
+        let loaded = call_full(
+            c,
+            SECTION_MAN_IS_LOADED,
+            [sx(section_man), location, 0, 0, 0, 0, 0, 0],
+        )?;
+        if loaded == 0 {
+            return Ok(());
+        }
+        let app = c.lw(gp.wrapping_sub(GP_APP));
+        let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE)) as u32;
+        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let player = c.read_object::<Ai, _>(ai, |a| a.players[0]);
+        let rider = c.lw(player.wrapping_add(PLAYER_RIDER));
+        call_full(
+            c,
+            RIDER_GET_EVENT_SWITCH_START_POS,
+            [sx(frame), rider, 0, 0, 0, 0, 0, 0],
+        )?;
+        let view_distance = c.bus.read32(gp.wrapping_sub(GP_STREAM_VIEW_DISTANCE));
+        let cache = c.lw(world) as u32;
+        c.sw(
+            cache
+                .wrapping_add(CACHE_SLOT_STRIDE.wrapping_mul(idx as u32))
+                .wrapping_add(CACHE_SLOT_ACTIVE),
+            1,
+        );
+        c.f[12] = view_distance;
+        call_full(
+            c,
+            STREAMER_SET_VIEW,
+            [
+                sx(cache.wrapping_add(CACHE_STREAMER)),
+                idx,
+                sx(frame),
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        c.sw(this.wrapping_add(GS_STATE), 1);
+        Ok(())
+    })
+}
+
 // --- Leaf exits (0x00236af0, 0x00237030). ------------------------------------------------------
 
 /// `void GameStateEventSwitchLoad_Exit(GameStateEventSwitchLoad* self)` (0x00236af0): leaf
@@ -671,6 +877,18 @@ fn a_game_state_event_switch_load_enter(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_input_sync_send_sample(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_sync_send_sample(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_game_state_event_switch_load_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_state_event_switch_load_update(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_game_state_event_switch_load_exit(c: &mut Cpu) {
     game_state_event_switch_load_exit();
     ret(c);
@@ -703,6 +921,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0023_68a0,
         a_game_state_event_switch_load_enter,
         "GameStateEventSwitchLoad_Enter",
+    ),
+    (
+        0x0023_7a98,
+        a_input_sync_send_sample,
+        "InputSync_SendSample",
+    ),
+    (
+        0x0023_6960,
+        a_game_state_event_switch_load_update,
+        "GameStateEventSwitchLoad_Update",
     ),
     (
         0x0023_6af0,
@@ -946,8 +1174,51 @@ mod tests {
         };
     }
 
+    // Logging fakes (`fakes::fake`): the boundary oracle compares their calls and arguments; their
+    // answers come from `pick_map`.
+    macro_rules! logged_fakes {
+        ($($name:ident $target:expr, $shard:ident $slot:ident $gen:ident;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let ra = c.g[RA][0] as u32;
+                    fakes::fake(c, $target, ra);
+                }
+            )*
+
+            fn install_logged_fakes() {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+            }
+        };
+    }
+
+    logged_fakes! {
+        fake_pack_sample INPUT_SYNC_PACK_SAMPLE, s06 OVERRIDE_00237B28 f_00237b28__generated;
+        fake_unpack_sample INPUT_SYNC_UNPACK_SAMPLE, s06 OVERRIDE_00237BE8 f_00237be8__generated;
+        fake_send_packet GAME_COMM_SEND_PACKET, s06 OVERRIDE_00257E98 f_00257e98__generated;
+        fake_is_loaded SECTION_MAN_IS_LOADED, s05 OVERRIDE_0022D278 f_0022d278__generated;
+        fake_section_activate SECTION_MAN_ACTIVATE, s05 OVERRIDE_0022D088 f_0022d088__generated;
+        fake_start_pos RIDER_GET_EVENT_SWITCH_START_POS, s00 OVERRIDE_00123F38 f_00123f38__generated;
+        fake_set_view STREAMER_SET_VIEW, s13 OVERRIDE_003A9658 f_003a9658__generated;
+        fake_clearance STREAMER_CLEARANCE, s13 OVERRIDE_003A9770 f_003a9770__generated;
+        fake_is_active SCRIPT_ENGINE_IS_ACTIVE, s07 OVERRIDE_00279298 f_00279298__generated;
+        fake_end_transport SCRIPT_ENGINE_END_TRANSPORT, s07 OVERRIDE_0027A9F0 f_0027a9f0__generated;
+    }
+
     fn arm(c: &mut Cpu) {
         install_fakes();
+        install_logged_fakes();
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -959,7 +1230,7 @@ mod tests {
         for i in 0..0x40u32 {
             put32(c, CFG + 4 * i, 0);
         }
-        for i in 0..0x100u32 {
+        for i in 0..0x200u32 {
             put32(c, JOURNAL + 4 * i, 0);
         }
         arm(c);
@@ -1422,6 +1693,145 @@ mod tests {
             put32(c, SWITCH_GLOBAL + SWITCH_COUNT, count as u32);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
         });
+    }
+
+    // --- InputSync_SendSample. -----------------------------------------------------------------
+    // Branches: connected flag zero / nonzero, error flag nonzero / zero, packet count zero / nonzero
+    // (a negative count sends too: `sltu 0 < count`; all three guards), so the send is skipped on each
+    // guard and taken once; pack returns a varied length (forced by the map); whole incoming `self`/`src` lanes carry high bits. The
+    // pack/unpack/send fakes log their arguments (the buffer is a stack address on both sides).
+
+    const COMM: u32 = F + 0x6000;
+    const SEND_CFG_LEN: u32 = 0x30;
+
+    fn pick_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            INPUT_SYNC_PACK_SAMPLE => fakes::Map::AsWith(*r, c.bus.read64(CFG + SEND_CFG_LEN)),
+            SECTION_MAN_IS_LOADED => fakes::Map::AsWith(*r, c.bus.read64(CFG + 0x38)),
+            SCRIPT_ENGINE_IS_ACTIVE => fakes::Map::AsWith(*r, c.bus.read64(CFG + 0x40)),
+            STREAMER_CLEARANCE => {
+                let a3 = r[4] as u32;
+                let dist = c.bus.read32(CFG + 0x48);
+                c.bus.write32(a3, dist);
+                fakes::Map::Keep
+            }
+            BUSY_FN => fakes::Map::AsWith(*r, c.bus.read64(CFG + 0x50)),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn input_sync_send_sample_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00237a98__generated,
+            a_input_sync_send_sample,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_7a98);
+                put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), COMM);
+                let case = seed % 12;
+                let connected = [0u32, 1, 1, 1, 1, 1][(case % 6) as usize];
+                let error = [0u32, 0, 1, 0, 0, 0][(case % 6) as usize];
+                let count = [1u32, 1, 1, 0, 0xffff_ffff, 5][(case % 6) as usize];
+                put32(c, COMM + COMM_CONNECTED, connected);
+                put32(c, COMM + COMM_ERROR, error);
+                put32(c, COMM + COMM_COUNT, count);
+                put64(
+                    c,
+                    CFG + SEND_CFG_LEN,
+                    (r.next_u32() as u64) | (case as u64 & 1) << 32,
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed + 1) | (F + 0x6800) as u64;
+            },
+            pick_map,
+            &[],
+        );
+    }
+
+    // --- GameStateEventSwitchLoad_Update. ------------------------------------------------------
+    // Branches: wait-transport flag zero (return); state 0 / 1 / 2 / -1; state 0: section not
+    // loaded vs loaded (view slot flag and set-view call with f12 = 45000.0f and idx 0 or 1 from
+    // the camera stream focus 0 / other); state 1: distance below / not below the clearance limit,
+    // transition busy / not, transition playing / not, script engine active / not (the
+    // activation path). Event delivery is not reached.
+
+    const BUSY_FN: u32 = F + 0x7000;
+    const VIEWS: u32 = F + 0x6100;
+    const CAMERA: u32 = F + 0x6200;
+    const WORLD_OBJ: u32 = F + 0x6300;
+    const CACHE_OBJ: u32 = F + 0x6400;
+    const TRANS_VT: u32 = F + 0x6c00;
+
+    #[test]
+    fn game_state_event_switch_load_update_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00236960__generated,
+            a_game_state_event_switch_load_update,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_6960);
+                put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
+                put32(c, APP + APP_GAME_MODULE, GAME_MODULE);
+                put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), SCRIPT_ENGINE);
+                put32(c, GAME_MODULE + 0x78, SECTION);
+                put32(c, GAME_MODULE + 0x84, VIEWS);
+                put32(c, GAME_MODULE + 0x10, WORLD_OBJ);
+                put32(c, GAME_MODULE + GAME_MODULE_AI, AI);
+                put32(c, AI + AI_PLAYERS, PLAYER);
+                put32(c, PLAYER + PLAYER_RIDER, RIDER);
+                put32(c, VIEWS + VIEWS_CAMERA0, CAMERA);
+                put32(c, WORLD_OBJ, CACHE_OBJ);
+                put32(c, GAME_MODULE + GAME_MODULE_TRANSITION, TRANSITION);
+                put32(c, TRANSITION + 0x1c, TRANS_VT);
+                put32(
+                    c,
+                    GAME_GP.wrapping_sub(GP_STREAM_VIEW_DISTANCE),
+                    45000.0f32.to_bits(),
+                );
+                put32(
+                    c,
+                    GAME_GP.wrapping_sub(GP_STREAM_CLEARANCE_LIMIT),
+                    20000.0f32.to_bits(),
+                );
+                c.bus
+                    .write16(TRANS_VT + 0x40, [0u16, 8, 0xfff8][(seed % 3) as usize]);
+                put32(c, TRANS_VT + 0x44, BUSY_FN);
+                put32(c, SECTION + SECTION_LOCATION, r.next_u32());
+                let case = seed % 16;
+                let waiting = case != 0;
+                put32(c, SECTION + SECTION_WAIT_TRANSPORT, waiting as u32);
+                let state =
+                    [0u32, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 0xffff_ffff, 1, 1, 0, 3][case as usize];
+                put32(c, SELF + GS_STATE, state);
+                put32(
+                    c,
+                    CAMERA + 0xb0,
+                    [0u32, 1, 0xffff_ffff, 2][(seed / 16 % 4) as usize],
+                );
+                put64(
+                    c,
+                    CFG + 0x38,
+                    [0u64, 1, 0x1_0000_0000][(seed / 3 % 3) as usize],
+                );
+                // Distance: below the limit for cases 3 and 4, otherwise at/above.
+                let dist = match case {
+                    3 => 100.0f32,
+                    4 => 19999.0,
+                    5 => 20000.0,
+                    _ => 30000.0,
+                };
+                put32(c, CFG + 0x48, dist.to_bits());
+                // Busy: nonzero for case 6, zero otherwise; playing: nonzero for case 7;
+                // script engine active: nonzero for case 8.
+                put64(c, CFG + 0x50, (case == 6) as u64);
+                put32(c, TRANSITION + 0x44, (case == 7) as u32);
+                put64(c, CFG + 0x40, if case == 8 { 1 } else { 0 });
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            },
+            pick_map,
+            &[],
+        );
     }
 
     // --- Leaf exits. ---------------------------------------------------------------------------

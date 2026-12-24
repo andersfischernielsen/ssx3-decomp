@@ -153,7 +153,7 @@ const NET_OPT_LATENCY: u32 = 0x10;
 const NEW_RACE: u32 = 0x0053_5bc8;
 const RACE_PLAYER_COUNT: u32 = 0x34;
 const RACE_MODE: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_GAME_PATH: u32 = 0x49;
 const RACE_SUB_MODE: u32 = 0x4a;
 
