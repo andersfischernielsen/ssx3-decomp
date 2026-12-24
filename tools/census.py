@@ -15,6 +15,8 @@ each entry is classified:
 Without --tag: one row per allocation tag (instances summed), the accesses by class and the
 number of distinct held and legacy entries; sorted by total accesses. With --tag: that struct's
 accessors (entry, class, name, reads, writes) and, per 16-byte offset, the classes touching it.
+With --tag and --lines: per accessor, the 16-byte offsets of the struct it touches (the worklist of
+a struct's move); --range LO:HI keeps only offsets in [LO, HI).
 
 With --own: one row per tag counting only its own accessors. An accessor that touches --noise
 tags or more (default 25: the allocator, the file reader, RefPack, the UI list helpers, blocks
@@ -142,6 +144,8 @@ def main():
     ap.add_argument("--all", action="store_true", help="every tag, not only the top N")
     ap.add_argument("--tag")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--lines", action="store_true", help="with --tag: per accessor, the offsets it touches")
+    ap.add_argument("--range", help="with --lines: LO:HI, only offsets in [LO, HI)")
     ap.add_argument("--own", action="store_true", help="per tag, only its own accessors (#217's table)")
     ap.add_argument("--noise", type=int, default=25, help="with --own: accessors touching this many tags are left out")
     args = ap.parse_args()
@@ -162,6 +166,7 @@ def main():
     by_tag = collections.defaultdict(lambda: collections.Counter())
     entries = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
     offsets = collections.defaultdict(lambda: collections.defaultdict(set))
+    lines = collections.defaultdict(collections.Counter)
     for prefix in args.prefix:
         starts, spans = allocations(f"{prefix}-alloc.tsv")
         for line in Path(f"{prefix}-access.tsv").read_text().splitlines():
@@ -178,9 +183,23 @@ def main():
             entries[tag][entry][1] += w
             if args.tag == tag:
                 offsets[off & ~15][k].add(entry)
+                lines[entry][off & ~15] += r + w
 
     if args.own:
         own_report(entries, by_tag, syms, args.noise)
+        return
+
+    if args.tag and args.lines:
+        lo, hi = (int(x, 0) for x in (args.range or "0:0x7fffffff").split(":"))
+        print("entry\tclass\taccesses\tname\toffsets")
+        rows = []
+        for entry, c in lines.items():
+            offs = sorted(o for o in c if lo <= o < hi)
+            if offs:
+                rows.append((sum(c[o] for o in offs), entry, offs))
+        for n, entry, offs in sorted(rows, reverse=True):
+            print(f"{entry:08x}\t{klass(entry)}\t{n}\t{syms.get(entry, '')}\t"
+                  + " ".join(f"{o - lo:#x}" for o in offs))
         return
 
     if args.tag:

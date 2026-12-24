@@ -11,6 +11,7 @@ use ssx3_ee_rt::{
     funcs::GuestFn,
 };
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_9310, get_score_tier, "RiderMetrix_GetScoreTier"),
@@ -22,17 +23,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_0e30, update_focus_box, "Rider_UpdateFocusBox"),
     (0x0031_15c8, get_anim_table_entry, "AnimTable_GetEntry"),
 ];
-
-// The rider.
-const POSITION: u32 = 0x110;
-const BOOST_METER: u32 = 0x2f8;
-const BOOST_MODE: u32 = 0x304;
-const OWNER: u32 = 0x77c;
-const MODEL: u32 = 0x780;
-const FOCUS_BOX: u32 = 0x78c;
-const LOAD_STEP: u32 = 0x880;
-const HIPS_BONE: u32 = 0x89c;
-const BOOST_METER_START: u32 = 0xb24;
 
 // The player or computer rider that owns it and runs its states.
 const OWNER_MAIN_STATE: u32 = 0xde0;
@@ -51,8 +41,8 @@ fn get_score_tier(c: &mut Cpu) {
 
 /// Whether the rider's step-by-step loading has finished.
 fn rider_is_loaded(c: &mut Cpu, rider: u32) -> bool {
-    const LOADED: u32 = 7;
-    Addr(rider).off(LOAD_STEP).read_u32(c) == LOADED
+    const LOADED: i32 = 7;
+    read_rider(c, rider, |r| r.load_step) == LOADED
 }
 
 fn is_loaded(c: &mut Cpu) {
@@ -61,7 +51,7 @@ fn is_loaded(c: &mut Cpu) {
 }
 
 fn rider_main_state(c: &mut Cpu, rider: u32) -> u32 {
-    let owner = Addr(Addr(rider).off(OWNER).read_u32(c));
+    let owner = Addr(read_rider(c, rider, |r| r.rider_handler));
     owner.off(OWNER_MAIN_STATE).read_u32(c)
 }
 
@@ -72,7 +62,7 @@ fn get_main_state(c: &mut Cpu) {
 }
 
 fn rider_sub_state(c: &mut Cpu, rider: u32) -> u32 {
-    let owner = Addr(Addr(rider).off(OWNER).read_u32(c));
+    let owner = Addr(read_rider(c, rider, |r| r.rider_handler));
     owner.off(OWNER_SUB_STATE).read_u32(c)
 }
 
@@ -85,9 +75,7 @@ fn get_sub_state(c: &mut Cpu) {
 /// The translation of the hips bone, all four lanes. A skeleton array missing or a bone past its
 /// block halts.
 pub(crate) fn rider_hips_position(c: &mut Cpu, rider: u32) -> Vec4 {
-    let rider = Addr(rider);
-    let model = rider.off(MODEL).read_u32(c);
-    let hips = rider.off(HIPS_BONE).read_u32(c);
+    let (model, hips) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
     match skel_bone(c, model, hips) {
         Some(bone) => Vec4 {
             x: VuF32(bone[0]),
@@ -119,14 +107,14 @@ const BOOST_DISABLED: u32 = 3;
 /// Start the boost meter at the rider's configured level, except empty when
 /// boost is disabled and full when it is unlimited.
 fn rider_reset_boost_meter(c: &mut Cpu, rider: u32) {
-    let rider = Addr(rider);
-    let start = rider.off(BOOST_METER_START).read_fpu(c);
-    let level = match rider.off(BOOST_MODE).read_u32(c) {
-        BOOST_UNLIMITED => FpuF32::ONE,
-        BOOST_DISABLED => FpuF32::ZERO,
-        _ => start,
-    };
-    rider.off(BOOST_METER).write_fpu(c, level);
+    with_rider(c, rider, |r| {
+        let level = match r.boost_mode as u32 {
+            BOOST_UNLIMITED => FpuF32::ONE,
+            BOOST_DISABLED => FpuF32::ZERO,
+            _ => FpuF32::from_f32(r.boost_meter_start),
+        };
+        r.boost_power_bar = level.to_f32();
+    });
 }
 
 fn reset_boost_meter(c: &mut Cpu) {
@@ -139,12 +127,11 @@ fn reset_boost_meter(c: &mut Cpu) {
 /// Copy the rider's position to its camera focus box and return it. A rider
 /// without a box does nothing.
 fn rider_update_focus_box(c: &mut Cpu, rider: u32) -> Option<Vec4> {
-    let rider = Addr(rider);
-    let focus_box = rider.off(FOCUS_BOX).read_u32(c);
+    let (focus_box, position) = read_rider(c, rider, |r| (r.focus_box, r.position));
     if focus_box == 0 {
         return None;
     }
-    let position = rider.off(POSITION).read_vec4(c);
+    let position = Vec4::from_f32s(position);
     Addr(focus_box).write_vec4(c, position);
     Some(position)
 }
@@ -176,6 +163,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     const RIDER: u32 = DATA + 0x1_0000;
+
+    // The rider's fields the fixtures fill.
+    const POSITION: u32 = 0x110;
+    const BOOST_METER: u32 = 0x2f8;
+    const BOOST_MODE: u32 = 0x304;
+    const OWNER: u32 = 0x77c;
+    const MODEL: u32 = 0x780;
+    const FOCUS_BOX: u32 = 0x78c;
+    const LOAD_STEP: u32 = 0x880;
+    const HIPS_BONE: u32 = 0x89c;
+    const BOOST_METER_START: u32 = 0xb24;
     const OTHER: u32 = DATA + 0x2_0000;
     const BONES: u32 = DATA + 0x3_0000;
     const RESULT: u32 = DATA + 0x30_0000;
@@ -379,8 +377,9 @@ mod tests {
             let mut r = start(c, seed, 0x12_0e30);
             fill(c, &mut r, RIDER + POSITION - 0x20, 0x18);
             fill(c, &mut r, RIDER + FOCUS_BOX - 0x10, 0x10);
-            // An unaligned rider still loads the quadword around its position.
-            let rider = RIDER + 8 * (seed / 7);
+            // Riders are 16-byte aligned (the typed rider reads its fields at their offsets, not
+            // the quadword `lq` would round an unaligned address down to).
+            let rider = RIDER + 16 * (seed / 7);
             set_low(c, A0, rider);
             c.bus.write32(rider + FOCUS_BOX, BOXES[seed as usize % 7]);
         };

@@ -12,6 +12,12 @@
 //!   pointer: the lighting family), `CollideIntersectInfo` (`0x9e0`) and `CollideInfo`
 //!   (`0xa60`, filled by the intersect calls through pointers: the `tIntHint` batch);
 //! - the bytes the reference does not name (`unk_*`).
+//!
+//! Accessors go through [`read_rider`] and [`with_rider`]: the typed rider when one lives at the
+//! address, else a value loaded from the block for that access (and written straight back), so
+//! they agree with code that still reads the block raw.
+
+use ssx3_ee_rt::Cpu;
 
 ssx3_ee_rt::guest_record! {
     /// `sRiderPair`.
@@ -604,6 +610,18 @@ ssx3_ee_rt::guest_struct! {
             pub stats_index: i32,
     }
     partial: true
+}
+
+/// Read the rider at `rider`.
+#[inline]
+pub fn read_rider<R>(c: &mut Cpu, rider: u32, f: impl FnOnce(&Rider) -> R) -> R {
+    c.read_object::<Rider, R>(rider, f)
+}
+
+/// Change the rider at `rider`.
+#[inline]
+pub fn with_rider<R>(c: &mut Cpu, rider: u32, f: impl FnOnce(&mut Rider) -> R) -> R {
+    c.with_view::<Rider, R>(rider, f)
 }
 
 impl Rider {
