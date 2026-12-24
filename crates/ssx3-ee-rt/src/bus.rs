@@ -292,6 +292,7 @@ impl Bus {
             let a = addr.wrapping_add(i as u32);
             match target(a) {
                 Target::Ram(o) => {
+                    self.guard.bulk(o, 1, true);
                     self.mark(o);
                     self.ram[o] = *b;
                 }
@@ -305,7 +306,10 @@ impl Bus {
     pub fn read_bytes(&self, addr: u32, len: usize) -> Vec<u8> {
         (0..len)
             .map(|i| match target(addr.wrapping_add(i as u32)) {
-                Target::Ram(o) => self.ram[o],
+                Target::Ram(o) => {
+                    self.guard.bulk(o, 1, false);
+                    self.ram[o]
+                }
                 Target::Spr(o) => self.spr[o],
                 _ => 0,
             })

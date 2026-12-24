@@ -11,14 +11,18 @@
 //!
 //! The site is the first frame of the backtrace outside this crate, so a log build wants line
 //! tables (`CARGO_PROFILE_GAME_DEBUG=line-tables-only`). Bulk copies (`Bus::read_bytes`,
-//! `Bus::write_bytes`, direct `bus.ram` slices) are not checked: the objects load and store
-//! through them. Without the feature every hook is an empty inline function.
+//! `Bus::write_bytes`, the native memcpy and memset) are checked too ([`Guard::bulk`]), but while
+//! the objects flush their views; direct `bus.ram` slices elsewhere are not. Without the feature
+//! every hook is an empty inline function.
 
 /// The owned bytes of one bus, one bit per RAM byte.
 #[derive(Default)]
 pub struct Guard {
     #[cfg(feature = "guard")]
     bits: Vec<u64>,
+    /// Set while typed objects write their views back in bulk (a flush): not raw accesses.
+    #[cfg(feature = "guard")]
+    quiet: std::cell::Cell<bool>,
 }
 
 impl Guard {
@@ -35,6 +39,25 @@ impl Guard {
             }
         }
         let _ = (o, n, write);
+    }
+
+    /// A bulk copy of `n` bytes at physical offset `o` (`Bus::read_bytes`, a native memcpy):
+    /// checked like a raw access but while typed objects flush their views.
+    #[inline(always)]
+    pub fn bulk(&self, o: usize, n: usize, write: bool) {
+        #[cfg(feature = "guard")]
+        if !self.quiet.get() {
+            self.check(o, n, write);
+        }
+        let _ = (o, n, write);
+    }
+
+    /// Typed objects are (`on`) or are no longer writing their views back.
+    #[inline(always)]
+    pub fn quiet(&self, on: bool) {
+        #[cfg(feature = "guard")]
+        self.quiet.set(on);
+        let _ = on;
     }
 
     /// Own (`on`) or release the `len` bytes at guest address `addr`.
@@ -144,7 +167,9 @@ mod tests {
         g.own(0x8000_0100, 4, true);
         g.check(0x0f0, 0x10, false);
         g.check(0x104, 4, true);
-        assert!(std::panic::catch_unwind(|| g.check(0x102, 4, false)).is_err());
+        let caught =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.check(0x102, 4, false)));
+        assert!(caught.is_err());
         g.own(0x100, 4, false);
         g.check(0x100, 4, true);
     }
