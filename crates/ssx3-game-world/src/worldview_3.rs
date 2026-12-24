@@ -33,6 +33,7 @@ mod native {
     use crate::call::{call_ptr, Unwound, JOB_RA};
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::Cpu;
+    use ssx3_game_base::race::GameModule;
     use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
     type R<T> = Result<T, Unwound>;
@@ -349,7 +350,8 @@ mod native {
                 }
                 13 => {
                     let module = call_full(c, GET_GAME_MODULE, [0; 8])?;
-                    let sound = c.lw((module as u32).wrapping_add(0x4c));
+                    let sound =
+                        sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_sound));
                     let _ = call_full(
                         c,
                         UNLOAD_SECTION_SOUND,
@@ -361,7 +363,7 @@ mod native {
                     let world = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_WORLD_NEG));
                     let arg = param_full & 0xff;
                     let wrap = c.lw((world as u32).wrapping_add(0x84));
-                    let handle = c.lw((wrap as u32).wrapping_add(0xc));
+                    let handle = sx(c.read_object::<GameModule, _>(wrap as u32, |g| g.ai));
                     let _ = call_full(c, SET_TRACK_PATHS, [handle, arg, 0, 0, 0, 0, 0, 0])?;
                     Ok(0)
                 }
@@ -442,6 +444,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_game_base::race::GameModule;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_3`).
     const GATE: u32 = DATA + 0x4330;
@@ -469,7 +472,8 @@ mod tests {
     const MISSION: u32 = F + 0x5000;
     const MISSION_VT: u32 = F + 0x6200;
     const WORLD: u32 = F + 0x7000;
-    const WORLD_WRAP: u32 = F + 0x7100;
+    const WORLD_WRAP: u32 = F + 0xa000;
+    const MODULE_OBJ: u32 = F + 0x9000;
     const WPF: u32 = F + 0x7200;
     const WPF_TABLE: u32 = F + 0x7300;
     const WPF_ENTRIES: u32 = F + 0x7400;
@@ -955,7 +959,7 @@ mod tests {
         };
         c.bus.write64(CFG_VIRT6, virt6);
         c.bus
-            .write64(CFG_MODULE, high_bits(&mut r, variant) | AUDIO as u64);
+            .write64(CFG_MODULE, high_bits(&mut r, variant) | MODULE_OBJ as u64);
         c.bus
             .write64(CFG_BE, high_bits(&mut r, variant + 1) | BE_OBJ as u64);
         c.bus
@@ -972,6 +976,12 @@ mod tests {
             _ => 0x8000_0000,
         };
         c.bus.write32(AUDIO + 0x4c, sound);
+        c.bus.write32(MODULE_OBJ + 0x4c, sound);
+        // The game modules are live; their blocks hold other words.
+        c.object::<GameModule>(MODULE_OBJ);
+        c.object::<GameModule>(WORLD_WRAP);
+        c.bus.write32(MODULE_OBJ + 0x4c, sound ^ 0x1000);
+        c.bus.write32(WORLD_WRAP + 0xc, world_arg ^ 0x2000);
 
         // Entry arguments: noncanonical high lanes forwarded whole where the old body does.
         let byte = [0u32, 1, 0x7f, 0x80, 0xff][variant as usize % 5];
@@ -987,6 +997,9 @@ mod tests {
     }
 
     fn old_release(c: &mut Cpu) {
+        // The generated body reads the blocks: the live modules are written back first.
+        c.release_object(MODULE_OBJ);
+        c.release_object(WORLD_WRAP);
         ssx3_ee::s13::f_003ab498__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
