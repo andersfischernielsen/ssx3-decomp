@@ -6,32 +6,25 @@
 //! register-level; its fields are accessed through the named offsets below. Calls to every other
 //! function stay `gcall`s by address so the call logs match the generated body's.
 //!
-//! Held out of `TYPED` under Rule 4 (`docs/porting/native-brief.md`): the constructor owns the
-//! legacy `FileParser` (`IniParser`) object on its private guest stack at frame `sp - 0x940`:
-//!
-//! - parser object at `frame + 0x60` (0x810 bytes): `IniParser_ctor` constructs it, the parser
-//!   methods mutate it, the typed code copies its `base` word (`+4`) to its `cursor` word (`+8`)
-//!   twice and lends the parser pointer to `FindSection`/`ReadToken`/`GetString`/`GetInt`/
-//!   `GetFloat`/`AtSectionEnd`/`NextSection`/`dtor` across the whole function;
-//! - string scratch buffer at `frame + 0x870` (0x20 bytes): `IniParser_GetString` writes the
-//!   path/key value there and the typed code passes it on to `strcpy` in the same loop body;
-//! - out-records at `frame + 0x890` (`int` ADDTOFE), `+0x894` (`int` CATEGORY), `+0x898`
-//!   (`int` BeatsPerMeasure .. SONGBIG) and `+0x89c` (`float` BPM): legacy `IniParser_GetInt`/
-//!   `GetFloat` write them and typed code reads them back to update the music system/song config.
-//!
-//! The stack copies of the sound-system and bank-manager vtables (`frame + 0x00..0x58`) that the
-//! not-in-charge path fills from `.rodata` (0x483928/0x483948) and stores in the bases are the
-//! accepted stack-vtable bridge. The legacy `cMusicSys`/`cSongConfiguration` fields stay in
-//! guest RAM at their offsets because other code still reads them.
+//! The music ini is read through the owned `IniParser` value (`soundsys_7`; `open` in
+//! `ssxaudio_2`, `close` in `bankmonitor`): keys, section names and values are Rust strings, and
+//! the old frame's int/float out-records and string buffer are Rust locals that keep their last
+//! value across keys, as the old frame words did (zero/empty before the first read; the old
+//! frame was uninitialised there). The stack copies of the sound-system and bank-manager vtables
+//! (`frame + 0x00..0x58`) that the not-in-charge path fills from `.rodata` (0x483928/0x483948)
+//! and stores in the bases are the accepted stack-vtable bridge (the frame keeps the old size, so
+//! the stored pointers are the old frame addresses). The legacy `cMusicSys`/`cSongConfiguration`
+//! fields stay in guest RAM at their offsets because other code still reads them.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the parser/out-record scratch above), register leftovers for ignored argument lanes, and
+//! the vtable scratch frame above), register leftovers for ignored argument lanes, and
 //! FPU residue (`f0` from the BPM bit copy; the 32-bit float is copied verbatim, no FPU
 //! arithmetic runs). Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::back_edge_unwinds;
+use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -44,30 +37,13 @@ type R<T> = Result<T, Unwound>;
 const SOUNDSYS_CTOR: u32 = 0x002a_de88;
 const BANK_MANAGER_CTOR: u32 = 0x0028_b9b8;
 const STREAM_SYS_CTOR: u32 = 0x002a_a490;
-const INI_CTOR: u32 = 0x002a_77f8;
-const INI_FIND_SECTION: u32 = 0x002a_7bf8;
-const INI_READ_TOKEN: u32 = 0x002a_7da0;
-const INI_GET_STRING: u32 = 0x002a_7ff8;
-const INI_AT_SECTION_END: u32 = 0x002a_7f90;
-const INI_GET_INT: u32 = 0x002a_80d8;
-const INI_GET_FLOAT: u32 = 0x002a_8070;
-const INI_NEXT_SECTION: u32 = 0x002a_7b08;
-const INI_DTOR: u32 = 0x002a_7890;
 const SONG_CONFIG_CTOR: u32 = 0x002b_1a98;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
 const C_MEMMAN_ALLOC: u32 = 0x0031_7d70;
-const STRCPY: u32 = 0x0041_66f4;
-const STRCASECMP: u32 = 0x0041_aa88;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 const FRAME_SIZE: u32 = 0x940;
-const PARSER_OFFSET: u32 = 0x60;
-const BUF_OFFSET: u32 = 0x870;
-const OUT_ADDTOFE: u32 = 0x890;
-const OUT_CATEGORY: u32 = 0x894;
-const OUT_INT: u32 = 0x898;
-const OUT_FLOAT: u32 = 0x89c;
 
 /// `cMusicSys` fields (`include/sound/musicsys.h`).
 const MUSIC_SONG_CONFIG: u32 = 0x4;
@@ -238,30 +214,78 @@ fn display_dest(c: &mut Cpu, this: u32, field: u32) -> u32 {
         .wrapping_add(n.wrapping_mul(MUSIC_DISPLAY_STRIDE))
 }
 
-fn set_config_int_from_parser(
-    c: &mut Cpu,
-    parser: u32,
-    key: u32,
-    out: u32,
-    this: u32,
-    field: u32,
-) -> R<()> {
-    gcall(c, INI_GET_INT, [parser, key, out])?;
-    let value = rd32(c, out);
-    let cfg = song_config(c, this);
-    wr32(c, cfg.wrapping_add(field), value);
-    Ok(())
+/// The NUL-terminated guest string at `at`.
+fn guest_cstr(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut p = at;
+    loop {
+        let b = c.lbu(p) as u8;
+        if b == 0 || out.len() >= 0x1_0000 {
+            return out;
+        }
+        out.push(b);
+        p = p.wrapping_add(1);
+    }
 }
+
+/// Store `bytes` and a NUL at `at`.
+fn put_cstr(c: &mut Cpu, at: u32, bytes: &[u8]) {
+    for (i, b) in bytes.iter().enumerate() {
+        c.sb(at.wrapping_add(i as u32), *b as u64);
+    }
+    c.sb(at.wrapping_add(bytes.len() as u32), 0);
+}
+
+/// What a song key of the music ini sets.
+#[derive(Clone, Copy)]
+enum SongKey {
+    /// A display string at this `cMusicSys` array base.
+    Display(u32),
+    AddToFe,
+    Category,
+    PathData,
+    MusData,
+    LoopData,
+    /// An int of the song configuration at this offset.
+    Int(u32),
+    Bpm,
+}
+
+/// The song keys in the order the constructor tests them (the first match wins).
+const SONG_KEYS: [(u32, SongKey); 25] = [
+    (STR_TITLE, SongKey::Display(MUSIC_DISPLAY_NAME)),
+    (STR_ARTIST, SongKey::Display(MUSIC_DISPLAY_ARTIST)),
+    (STR_ALBUM, SongKey::Display(MUSIC_DISPLAY_ALBUM)),
+    (STR_ADDTOFE, SongKey::AddToFe),
+    (STR_CATEGORY, SongKey::Category),
+    (STR_PATHDATA, SongKey::PathData),
+    (STR_MUSDATA, SongKey::MusData),
+    (STR_LOOPDATA, SongKey::LoopData),
+    (STR_BEATS_PER_MEASURE, SongKey::Int(SONG_BEATS_PER_MEASURE)),
+    (STR_MEASURES_PER_BAR, SongKey::Int(SONG_MEASURES_PER_BAR)),
+    (STR_PHRASES_PER_BANK, SongKey::Int(SONG_PHRASES_PER_BANK)),
+    (STR_BEATS_PER_PHRASE, SongKey::Int(SONG_BEATS_PER_PHRASE)),
+    (STR_PHRASE_ALIGN, SongKey::Int(SONG_PHRASE_ALIGN)),
+    (STR_DELAY_COUNT, SongKey::Int(SONG_DELAY_COUNT)),
+    (STR_DELAY_FEEDBACK, SongKey::Int(SONG_DELAY_FEEDBACK)),
+    (STR_DELAY_TIME, SongKey::Int(SONG_DELAY_TIME)),
+    (STR_DELAY_LEVEL, SongKey::Int(SONG_DELAY_LEVEL)),
+    (STR_PATHLEVEL, SongKey::Int(SONG_PATHLEVEL)),
+    (STR_ASYNCELEVEL, SongKey::Int(SONG_ASYNCELEVEL)),
+    (STR_BPM, SongKey::Bpm),
+    (STR_SEDVALUE, SongKey::Int(SONG_SED_VALUE)),
+    (STR_LOWPASS, SongKey::Int(SONG_LOW_PASS)),
+    (STR_DUCKTOLOOPS, SongKey::Int(SONG_DUCK_TO_LOOPS)),
+    (STR_PREVIEW, SongKey::Int(SONG_PREVIEW)),
+    (STR_SONGBIG, SongKey::Int(SONG_SONG_BIG)),
+];
 
 /// `cMusicSys* cMusicSys_cMusicSys(cMusicSys* self, int inchrg, int maxBanks, int maxStreams,
 /// int heap)` (0x002b28c0): when in charge, builds the sound-system/bank-manager/stream-system
 /// virtual bases; installs the compatible vtables (stack copies when not in charge); clears the
 /// counts, categories and display strings, allocates the MPF buffer, points `gMusicSys` at self;
 /// then parses the music ini (`GLOBAL/BASEPATH` and up to 64 song sections with all their
-/// configuration keys) and destroys the parser. Returns `self`.
-///
-/// Held out of `TYPED` under Rule 4: the legacy parser object, its string buffer and its
-/// int/float out-records live on the private guest stack (see the module comment).
+/// configuration keys) and frees the parser's file. Returns `self`.
 pub fn music_player_ctor(
     c: &mut Cpu,
     this: u32,
@@ -407,46 +431,47 @@ pub fn music_player_ctor(
             back_edge(c, 0x002b_2b30)?;
         }
 
-        // 0x002b2b54..0x002b2bb0: open the ini parser, read the GLOBAL BASEPATH keys.
-        let parser = frame.wrapping_add(PARSER_OFFSET);
-        let buf = frame.wrapping_add(BUF_OFFSET);
+        // 0x002b2b54..0x002b2bb0: open the ini parser (an owned value), read the GLOBAL BASEPATH
+        // keys.
         let path_addr = gp(c, GP_MUSIC_INF_PATH);
         let path = rd32(c, path_addr);
-        gcall(c, INI_CTOR, [parser, path, 0x100])?;
-        let base = rd32(c, frame.wrapping_add(PARSER_OFFSET + 4));
-        wr32(c, frame.wrapping_add(PARSER_OFFSET + 8), base);
-        let found = gcall(c, INI_FIND_SECTION, [parser, STR_GLOBAL])?;
-        if found != 0 {
+        let mut parser = IniParser::open(c, path, 0x100)?;
+        let global = guest_cstr(c, STR_GLOBAL);
+        if parser.find_section(c, &global) {
+            let base_key = guest_cstr(c, STR_BASEPATH);
             loop {
-                let ended = gcall(c, INI_AT_SECTION_END, [parser])?;
-                if ended != 0 {
+                if parser.at_section_end(c) {
                     break;
                 }
                 back_edge(c, 0x002b_2b88)?;
-                gcall(c, INI_READ_TOKEN, [parser])?;
-                gcall(
-                    c,
-                    INI_GET_STRING,
-                    [parser, STR_BASEPATH, this.wrapping_add(MUSIC_BASE_PATH)],
-                )?;
+                parser.read_token(c);
+                if let Some(v) = parser.get_string(c, &base_key) {
+                    put_cstr(c, this.wrapping_add(MUSIC_BASE_PATH), &v);
+                }
             }
         }
-        let base = rd32(c, frame.wrapping_add(PARSER_OFFSET + 4));
         wr32(c, this.wrapping_add(MUSIC_NUM_SONGS), 0);
-        wr32(c, frame.wrapping_add(PARSER_OFFSET + 8), base);
+        parser.ptr = parser.base;
         wr32(c, this.wrapping_add(MUSIC_NUM_FE_SONGS), 0);
+
+        // The old frame's out-records and string buffer persist across keys (a failed read left
+        // the previous value): owned values here, zero/empty before the first read.
+        let mut out_addtofe = 0u32;
+        let mut out_category = 0u32;
+        let mut out_int = 0u32;
+        let mut out_float = 0u32;
+        let mut buf_text: Vec<u8> = Vec::new();
 
         // 0x002b3330..0x002b3360: parse up to 64 song sections.
         loop {
             if !((rd32s(c, this.wrapping_add(MUSIC_NUM_SONGS)) as i64) < 64) {
                 break;
             }
-            let section = gcall(c, INI_NEXT_SECTION, [parser])?;
-            if section == 0 {
+            let Some(section) = parser.next_section(c) else {
                 break;
-            }
+            };
             back_edge(c, 0x002b_2bd0)?;
-            if gcall(c, STRCASECMP, [section, STR_GLOBAL])? == 0 {
+            if section.eq_ignore_ascii_case(&global) {
                 continue;
             }
             let n = rd32(c, this.wrapping_add(MUSIC_NUM_SONGS));
@@ -456,7 +481,7 @@ pub fn music_player_ctor(
             let name = this
                 .wrapping_add(MUSIC_SONG_NAME)
                 .wrapping_add(n.wrapping_mul(MUSIC_SONG_NAME_STRIDE));
-            gcall(c, STRCPY, [name, section])?;
+            put_cstr(c, name, &section);
             let alloc = gcall(c, C_MEMMAN_ALLOC, [SONG_CONFIG_SIZE, SONG_CONFIG_TAG, 0, 0])?;
             let config = gcall(c, SONG_CONFIG_CTOR, [alloc])?;
             let n = rd32(c, this.wrapping_add(MUSIC_NUM_SONGS));
@@ -467,214 +492,103 @@ pub fn music_player_ctor(
 
             // 0x002b3314..0x002b3324: each key of the song until the section ends.
             loop {
-                let ended = gcall(c, INI_AT_SECTION_END, [parser])?;
-                if ended != 0 {
+                if parser.at_section_end(c) {
                     break;
                 }
                 back_edge(c, 0x002b_2c48)?;
-                let key = gcall(c, INI_READ_TOKEN, [parser])?;
-                if gcall(c, STRCASECMP, [key, STR_TITLE])? == 0 {
-                    let dest = display_dest(c, this, MUSIC_DISPLAY_NAME);
-                    gcall(c, INI_GET_STRING, [parser, STR_TITLE, dest])?;
-                } else if gcall(c, STRCASECMP, [key, STR_ARTIST])? == 0 {
-                    let dest = display_dest(c, this, MUSIC_DISPLAY_ARTIST);
-                    gcall(c, INI_GET_STRING, [parser, STR_ARTIST, dest])?;
-                } else if gcall(c, STRCASECMP, [key, STR_ALBUM])? == 0 {
-                    let dest = display_dest(c, this, MUSIC_DISPLAY_ALBUM);
-                    gcall(c, INI_GET_STRING, [parser, STR_ALBUM, dest])?;
-                } else if gcall(c, STRCASECMP, [key, STR_ADDTOFE])? == 0 {
-                    let out = frame.wrapping_add(OUT_ADDTOFE);
-                    gcall(c, INI_GET_INT, [parser, STR_ADDTOFE, out])?;
-                    if rd32s(c, out) == 1 {
-                        let n = rd32(c, this.wrapping_add(MUSIC_NUM_FE_SONGS));
-                        wr32(c, this.wrapping_add(MUSIC_NUM_FE_SONGS), n.wrapping_add(1));
+                let key = parser.read_token(c).to_vec();
+                for (addr, kind) in SONG_KEYS {
+                    let name = guest_cstr(c, addr);
+                    if !key.eq_ignore_ascii_case(&name) {
+                        continue;
                     }
-                } else if gcall(c, STRCASECMP, [key, STR_CATEGORY])? == 0 {
-                    let out = frame.wrapping_add(OUT_CATEGORY);
-                    gcall(c, INI_GET_INT, [parser, STR_CATEGORY, out])?;
-                    let cat = rd32(c, out);
-                    if (cat as i32 as i64) < 5 {
-                        let n = rd32(c, this.wrapping_add(MUSIC_NUM_SONGS));
-                        let at = this
-                            .wrapping_add(MUSIC_CATEGORY)
-                            .wrapping_add(n.wrapping_mul(20))
-                            .wrapping_add(cat.wrapping_shl(2));
-                        wr32(c, at, 1);
+                    match kind {
+                        SongKey::Display(field) => {
+                            if let Some(v) = parser.get_string(c, &name) {
+                                let dest = display_dest(c, this, field);
+                                put_cstr(c, dest, &v);
+                            }
+                        }
+                        SongKey::AddToFe => {
+                            if let Some(v) = parser.get_int(c, &name) {
+                                out_addtofe = v as u32;
+                            }
+                            if out_addtofe as i32 == 1 {
+                                let n = rd32(c, this.wrapping_add(MUSIC_NUM_FE_SONGS));
+                                wr32(c, this.wrapping_add(MUSIC_NUM_FE_SONGS), n.wrapping_add(1));
+                            }
+                        }
+                        SongKey::Category => {
+                            if let Some(v) = parser.get_int(c, &name) {
+                                out_category = v as u32;
+                            }
+                            if (out_category as i32 as i64) < 5 {
+                                let n = rd32(c, this.wrapping_add(MUSIC_NUM_SONGS));
+                                let at = this
+                                    .wrapping_add(MUSIC_CATEGORY)
+                                    .wrapping_add(n.wrapping_mul(20))
+                                    .wrapping_add(out_category.wrapping_shl(2));
+                                wr32(c, at, 1);
+                            }
+                        }
+                        SongKey::PathData | SongKey::MusData => {
+                            if let Some(v) = parser.get_string(c, &name) {
+                                buf_text = v;
+                            }
+                            let cfg = song_config(c, this);
+                            let field = if matches!(kind, SongKey::PathData) {
+                                SONG_PATH_DATA
+                            } else {
+                                SONG_MUS_DATA
+                            };
+                            put_cstr(c, cfg.wrapping_add(field), &buf_text);
+                        }
+                        SongKey::LoopData => {
+                            if let Some(v) = parser.get_string(c, &name) {
+                                buf_text = v;
+                            }
+                            let cfg = song_config(c, this);
+                            let count = rd32(c, cfg.wrapping_add(SONG_NUM_BANK_DATA));
+                            let dest = cfg
+                                .wrapping_add(SONG_BANK_DATA)
+                                .wrapping_add(count.wrapping_shl(5));
+                            put_cstr(c, dest, &buf_text);
+                            let cfg = song_config(c, this);
+                            let count = rd32(c, cfg.wrapping_add(SONG_NUM_BANK_DATA));
+                            wr32(
+                                c,
+                                cfg.wrapping_add(SONG_NUM_BANK_DATA),
+                                count.wrapping_add(1),
+                            );
+                        }
+                        SongKey::Int(field) => {
+                            if let Some(v) = parser.get_int(c, &name) {
+                                out_int = v as u32;
+                            }
+                            let cfg = song_config(c, this);
+                            wr32(c, cfg.wrapping_add(field), out_int);
+                        }
+                        SongKey::Bpm => {
+                            if let Some(v) = parser.get_float(c, &name) {
+                                out_float = v.0;
+                            }
+                            let cfg = song_config(c, this);
+                            wr32(c, cfg.wrapping_add(SONG_BPM), out_float);
+                        }
                     }
-                } else if gcall(c, STRCASECMP, [key, STR_PATHDATA])? == 0 {
-                    gcall(c, INI_GET_STRING, [parser, STR_PATHDATA, buf])?;
-                    let cfg = song_config(c, this);
-                    gcall(c, STRCPY, [cfg.wrapping_add(SONG_PATH_DATA), buf])?;
-                } else if gcall(c, STRCASECMP, [key, STR_MUSDATA])? == 0 {
-                    gcall(c, INI_GET_STRING, [parser, STR_MUSDATA, buf])?;
-                    let cfg = song_config(c, this);
-                    gcall(c, STRCPY, [cfg.wrapping_add(SONG_MUS_DATA), buf])?;
-                } else if gcall(c, STRCASECMP, [key, STR_LOOPDATA])? == 0 {
-                    gcall(c, INI_GET_STRING, [parser, STR_LOOPDATA, buf])?;
-                    let cfg = song_config(c, this);
-                    let count = rd32(c, cfg.wrapping_add(SONG_NUM_BANK_DATA));
-                    let dest = cfg
-                        .wrapping_add(SONG_BANK_DATA)
-                        .wrapping_add(count.wrapping_shl(5));
-                    gcall(c, STRCPY, [dest, buf])?;
-                    let cfg = song_config(c, this);
-                    let count = rd32(c, cfg.wrapping_add(SONG_NUM_BANK_DATA));
-                    wr32(
-                        c,
-                        cfg.wrapping_add(SONG_NUM_BANK_DATA),
-                        count.wrapping_add(1),
-                    );
-                } else if gcall(c, STRCASECMP, [key, STR_BEATS_PER_MEASURE])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_BEATS_PER_MEASURE,
-                        out,
-                        this,
-                        SONG_BEATS_PER_MEASURE,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_MEASURES_PER_BAR])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_MEASURES_PER_BAR,
-                        out,
-                        this,
-                        SONG_MEASURES_PER_BAR,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_PHRASES_PER_BANK])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_PHRASES_PER_BANK,
-                        out,
-                        this,
-                        SONG_PHRASES_PER_BANK,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_BEATS_PER_PHRASE])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_BEATS_PER_PHRASE,
-                        out,
-                        this,
-                        SONG_BEATS_PER_PHRASE,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_PHRASE_ALIGN])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_PHRASE_ALIGN,
-                        out,
-                        this,
-                        SONG_PHRASE_ALIGN,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_DELAY_COUNT])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_DELAY_COUNT,
-                        out,
-                        this,
-                        SONG_DELAY_COUNT,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_DELAY_FEEDBACK])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_DELAY_FEEDBACK,
-                        out,
-                        this,
-                        SONG_DELAY_FEEDBACK,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_DELAY_TIME])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_DELAY_TIME,
-                        out,
-                        this,
-                        SONG_DELAY_TIME,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_DELAY_LEVEL])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_DELAY_LEVEL,
-                        out,
-                        this,
-                        SONG_DELAY_LEVEL,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_PATHLEVEL])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_PATHLEVEL,
-                        out,
-                        this,
-                        SONG_PATHLEVEL,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_ASYNCELEVEL])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_ASYNCELEVEL,
-                        out,
-                        this,
-                        SONG_ASYNCELEVEL,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_BPM])? == 0 {
-                    let out = frame.wrapping_add(OUT_FLOAT);
-                    gcall(c, INI_GET_FLOAT, [parser, STR_BPM, out])?;
-                    let bits = rd32(c, out);
-                    let cfg = song_config(c, this);
-                    wr32(c, cfg.wrapping_add(SONG_BPM), bits);
-                } else if gcall(c, STRCASECMP, [key, STR_SEDVALUE])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(c, parser, STR_SEDVALUE, out, this, SONG_SED_VALUE)?;
-                } else if gcall(c, STRCASECMP, [key, STR_LOWPASS])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(c, parser, STR_LOWPASS, out, this, SONG_LOW_PASS)?;
-                } else if gcall(c, STRCASECMP, [key, STR_DUCKTOLOOPS])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(
-                        c,
-                        parser,
-                        STR_DUCKTOLOOPS,
-                        out,
-                        this,
-                        SONG_DUCK_TO_LOOPS,
-                    )?;
-                } else if gcall(c, STRCASECMP, [key, STR_PREVIEW])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(c, parser, STR_PREVIEW, out, this, SONG_PREVIEW)?;
-                } else if gcall(c, STRCASECMP, [key, STR_SONGBIG])? == 0 {
-                    let out = frame.wrapping_add(OUT_INT);
-                    set_config_int_from_parser(c, parser, STR_SONGBIG, out, this, SONG_SONG_BIG)?;
+                    break;
                 }
             }
             let n = rd32(c, this.wrapping_add(MUSIC_NUM_SONGS));
             wr32(c, this.wrapping_add(MUSIC_NUM_SONGS), n.wrapping_add(1));
         }
-        gcall(c, INI_DTOR, [parser, 2])?;
+        parser.close(c)?;
         Ok(())
     })
 }
 
 // --- Register adapter. -------------------------------------------------------------------------
 
-#[allow(dead_code)]
 fn a_music_player_ctor(c: &mut Cpu) {
     let this64 = arg64(c, 0);
     let this = this64 as u32;
@@ -688,11 +602,8 @@ fn a_music_player_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `MusicPlayer_ctor` is held out of this table under Rule 4 (private guest-stack parser
-/// object, string buffer and int/float out-records written by legacy callees and read back /
-/// passed on by typed code); the old body stays installed.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] =
+    &[(0x002b_28c0, a_music_player_ctor, "MusicPlayer_ctor")];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -703,67 +614,25 @@ mod tests {
     use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
 
-    const GATE: u32 = DATA + 0x2230;
-    const MAGIC: u32 = 0x5e20_0014;
+    const GATE: u32 = DATA + 0x2fe0;
+    const MAGIC: u32 = 0x5e20_00a2;
     const ENTRY: u32 = 0x002b_28c0;
     const SEEDS: u32 = 120;
 
     const CFG: u32 = DATA + 0x10000;
-    const CFG_FIND: u32 = 0x00;
-    const CFG_ADDTOFE: u32 = 0x04;
-    const CFG_CATEGORY: u32 = 0x08;
-    const CFG_BPM: u32 = 0x0c;
-    const CFG_SALT: u32 = 0x10;
-    const CFG_INI_BASE: u32 = 0x14;
-    const CFG_GETSTR_IDX: u32 = 0x18;
-    const CFG_ALLOC_IDX: u32 = 0x1c;
+    const CFG_ALLOC_IDX: u32 = 0x00;
+    const CFG_INI_SIZE: u32 = 0x04;
+    const J_T0: u32 = DATA + 0x12000;
+    const J_MEM_FREE: u32 = DATA + 0x12010;
+    const RESULT: u32 = DATA + 0x12020;
 
-    const SCRIPT_ATC: u32 = DATA + 0x10200;
-    const SCRIPT_TOKEN: u32 = DATA + 0x10a00;
-    const SCRIPT_NEXT: u32 = DATA + 0x11200;
-
-    const JOURNALS: u32 = DATA + 0x12000;
-    const J_T0: u32 = JOURNALS;
-    const J_PARSER: u32 = JOURNALS + 8;
-    const RESULT: u32 = JOURNALS + 0x20;
-
+    const INI_TEXT: u32 = DATA + 0x2_0000;
+    const INI_BUF: u32 = DATA + 0x3_0000;
     const SELF: u32 = DATA + 0x14000;
     const CONFIGS: u32 = DATA + 0x20000;
     const CONFIG_STRIDE: u32 = 0x200;
-    const STR_UNKNOWN: u32 = DATA + 0x28000;
-    const STR_SONG_A: u32 = DATA + 0x28020;
-    const STR_SONG_B: u32 = DATA + 0x28040;
-    const STR_TOKEN: u32 = DATA + 0x28060;
     const STR_INF_PATH: u32 = DATA + 0x28080;
     const NEW_PTR: u32 = DATA + 0x29000;
-
-    const ALL_KEYS: [u32; 25] = [
-        STR_TITLE,
-        STR_ARTIST,
-        STR_ALBUM,
-        STR_ADDTOFE,
-        STR_CATEGORY,
-        STR_PATHDATA,
-        STR_MUSDATA,
-        STR_LOOPDATA,
-        STR_BEATS_PER_MEASURE,
-        STR_MEASURES_PER_BAR,
-        STR_PHRASES_PER_BANK,
-        STR_BEATS_PER_PHRASE,
-        STR_PHRASE_ALIGN,
-        STR_DELAY_COUNT,
-        STR_DELAY_FEEDBACK,
-        STR_DELAY_TIME,
-        STR_DELAY_LEVEL,
-        STR_PATHLEVEL,
-        STR_ASYNCELEVEL,
-        STR_BPM,
-        STR_SEDVALUE,
-        STR_LOWPASS,
-        STR_DUCKTOLOOPS,
-        STR_PREVIEW,
-        STR_SONGBIG,
-    ];
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -780,40 +649,17 @@ mod tests {
         c.bus.write8(at.wrapping_add(s.len() as u32), 0);
     }
 
-    fn write_script(c: &mut Cpu, base: u32, vals: &[u32]) {
-        put32(c, base, 0);
-        put32(c, base + 4, vals.len() as u32);
-        for (i, v) in vals.iter().enumerate() {
-            put64(c, base + 8 + 8 * i as u32, *v as u64);
+    fn text_at(c: &mut Cpu, at: u32) -> String {
+        let mut out = String::new();
+        let mut p = at;
+        loop {
+            let b = c.bus.read8(p);
+            if b == 0 {
+                return out;
+            }
+            out.push(b as char);
+            p = p.wrapping_add(1);
         }
-    }
-
-    fn script_next(c: &mut Cpu, base: u32) -> u32 {
-        let i = c.bus.read32(base);
-        let len = c.bus.read32(base + 4);
-        let v = if len == 0 {
-            0
-        } else {
-            let at = if i < len { i } else { len - 1 };
-            c.bus.read64(base + 8 + 8 * at) as u32
-        };
-        c.bus.write32(base, i.wrapping_add(1));
-        v
-    }
-
-    fn push_song(
-        section: u32,
-        keys: &[u32],
-        atc: &mut Vec<u32>,
-        toks: &mut Vec<u32>,
-        nexts: &mut Vec<u32>,
-    ) {
-        nexts.push(section);
-        for k in keys {
-            atc.push(0);
-            toks.push(*k);
-        }
-        atc.push(1);
     }
 
     fn ret_v0(c: &mut Cpu, v: u32) {
@@ -855,105 +701,6 @@ mod tests {
         }
     );
     gated_fake!(
-        fake_ini_ctor,
-        s08::OVERRIDE_002A77F8 / f_002a77f8__generated,
-        |c| {
-            let parser = c.g[A0][0] as u32;
-            let base = c.bus.read32(CFG + CFG_INI_BASE);
-            c.sw(parser.wrapping_add(4), sx(base));
-            ret_v0(c, 0);
-        }
-    );
-    gated_fake!(
-        fake_ini_find_section,
-        s08::OVERRIDE_002A7BF8 / f_002a7bf8__generated,
-        |c| {
-            let parser = c.g[A0][0] as u32;
-            let base = c.bus.read32(parser.wrapping_add(8));
-            c.bus.write32(J_PARSER, base);
-            let v = c.bus.read32(CFG + CFG_FIND);
-            ret_v0(c, v);
-        }
-    );
-    gated_fake!(
-        fake_ini_at_section_end,
-        s08::OVERRIDE_002A7F90 / f_002a7f90__generated,
-        |c| {
-            let v = script_next(c, SCRIPT_ATC);
-            ret_v0(c, v);
-        }
-    );
-    gated_fake!(
-        fake_ini_read_token,
-        s08::OVERRIDE_002A7DA0 / f_002a7da0__generated,
-        |c| {
-            let v = script_next(c, SCRIPT_TOKEN);
-            ret_v0(c, v);
-        }
-    );
-    gated_fake!(
-        fake_ini_get_string,
-        s08::OVERRIDE_002A7FF8 / f_002a7ff8__generated,
-        |c| {
-            let dst = c.g[A2][0] as u32;
-            let n = c.bus.read32(CFG + CFG_GETSTR_IDX);
-            c.bus.write32(CFG + CFG_GETSTR_IDX, n.wrapping_add(1));
-            let bytes = [
-                b'T',
-                b'x',
-                b'0' + (n % 10) as u8,
-                b'0' + ((n / 10) % 10) as u8,
-                0,
-            ];
-            for (i, b) in bytes.iter().enumerate() {
-                c.bus.write8(dst.wrapping_add(i as u32), *b);
-            }
-            ret_v0(c, 0);
-        }
-    );
-    gated_fake!(
-        fake_ini_get_int,
-        s08::OVERRIDE_002A80D8 / f_002a80d8__generated,
-        |c| {
-            let key = c.g[A1][0] as u32;
-            let out = c.g[A2][0] as u32;
-            let v = if key == STR_ADDTOFE {
-                c.bus.read32(CFG + CFG_ADDTOFE)
-            } else if key == STR_CATEGORY {
-                c.bus.read32(CFG + CFG_CATEGORY)
-            } else {
-                key ^ c.bus.read32(CFG + CFG_SALT) ^ 0x1000_0000
-            };
-            c.bus.write32(out, v);
-            ret_v0(c, 0);
-        }
-    );
-    gated_fake!(
-        fake_ini_get_float,
-        s08::OVERRIDE_002A8070 / f_002a8070__generated,
-        |c| {
-            let out = c.g[A2][0] as u32;
-            let bits = c.bus.read32(CFG + CFG_BPM);
-            c.bus.write32(out, bits);
-            ret_v0(c, 0);
-        }
-    );
-    gated_fake!(
-        fake_ini_next_section,
-        s08::OVERRIDE_002A7B08 / f_002a7b08__generated,
-        |c| {
-            let v = script_next(c, SCRIPT_NEXT);
-            ret_v0(c, v);
-        }
-    );
-    gated_fake!(
-        fake_ini_dtor,
-        s08::OVERRIDE_002A7890 / f_002a7890__generated,
-        |c| {
-            ret_v0(c, 0);
-        }
-    );
-    gated_fake!(
         fake_memman_alloc,
         s10::OVERRIDE_00317D70 / f_00317d70__generated,
         |c| {
@@ -966,11 +713,17 @@ mod tests {
             ret_v0(c, base);
         }
     );
+    // The MPF buffer (tagged `MPF_ALLOC_TAG`) and the ini file buffer.
     gated_fake!(
         fake_operator_new,
         s10::OVERRIDE_00317E30 / f_00317e30__generated,
         |c| {
-            ret_v0(c, NEW_PTR);
+            let v = if c.g[A1][0] as u32 == MPF_ALLOC_TAG {
+                NEW_PTR
+            } else {
+                INI_BUF
+            };
+            ret_v0(c, v);
         }
     );
     gated_fake!(
@@ -986,139 +739,267 @@ mod tests {
         }
     );
     gated_fake!(
-        fake_strcpy,
-        s15::OVERRIDE_004166F4 / f_004166f4__generated,
+        fake_bxfile_size,
+        s10::OVERRIDE_00317F98 / f_00317f98__generated,
         |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            let mut i = 0u32;
-            loop {
-                let b = c.bus.read8(src.wrapping_add(i));
-                c.bus.write8(dst.wrapping_add(i), b);
-                if b == 0 || i >= 255 {
-                    break;
-                }
-                i += 1;
-            }
-            ret_v0(c, dst);
+            let v = c.bus.read32(CFG + CFG_INI_SIZE);
+            ret_v0(c, v);
         }
     );
     gated_fake!(
-        fake_strcasecmp,
-        s15::OVERRIDE_0041AA88 / f_0041aa88__generated,
+        fake_file_loadat,
+        s14::OVERRIDE_003E1B68 / f_003e1b68__generated,
         |c| {
-            let a = c.g[A0][0] as u32;
-            let b = c.g[A1][0] as u32;
-            let mut i = 0u32;
-            let res: i32 = loop {
-                let ca = c.bus.read8(a.wrapping_add(i)).to_ascii_lowercase();
-                let cb = c.bus.read8(b.wrapping_add(i)).to_ascii_lowercase();
-                if ca != cb {
-                    break if ca < cb { -1 } else { 1 };
-                }
-                if ca == 0 {
-                    break 0;
-                }
-                i += 1;
-                if i >= 255 {
-                    break 0;
-                }
-            };
-            ret_v0(c, res as u32);
+            let dst = c.g[A1][0] as u32;
+            let n = c.bus.read32(CFG + CFG_INI_SIZE);
+            for i in 0..n {
+                let b = c.bus.read8(INI_TEXT.wrapping_add(i));
+                c.bus.write8(dst.wrapping_add(i), b);
+            }
+            ret_v0(c, 0);
+        }
+    );
+    gated_fake!(
+        fake_mem_free,
+        s10::OVERRIDE_00317E98 / f_00317e98__generated,
+        |c| {
+            let n = c.bus.read32(J_MEM_FREE);
+            c.bus.write32(J_MEM_FREE, n.wrapping_add(1));
+            let p = c.g[A0][0] as u32;
+            c.bus.write32(J_MEM_FREE + 4, p);
+            ret_v0(c, 0);
         }
     );
 
+    // The old body's parser methods and libc leaves run for real, folded (nothing inside is
+    // recorded, which also keeps the trace under its 4096-call cap): the typed side does the
+    // same work in Rust with an owned `IniParser`. A producer reached inside a folded one runs
+    // its body directly. The constructor and destructor are not folded: `music_map` drops their
+    // entries, so their file, alloc and free calls still compare with `open` and `close`.
+    const IN_FOLD: u32 = DATA + 0x12040;
+
+    fn folded(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(IN_FOLD, 1);
+        fakes::fold(c, body);
+        c.bus.write32(IN_FOLD, 0);
+    }
+
+    macro_rules! fold_fakes {
+        ($(($fake:ident, $shard:ident, $slot:ident, $gen:ident)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$gen);
+                    }
+                    if c.bus.read32(IN_FOLD) != 0 {
+                        return ssx3_ee::$shard::$gen(c);
+                    }
+                    folded(c, ssx3_ee::$shard::$gen);
+                }
+            )*
+            fn hook_folds() {
+                $(
+                    hook(
+                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        $fake,
+                        prev_cell($fake),
+                    );
+                )*
+            }
+        };
+    }
+
+    fold_fakes!(
+        (
+            fold_next_section,
+            s08,
+            OVERRIDE_002A7B08,
+            f_002a7b08__generated
+        ),
+        (
+            fold_find_section,
+            s08,
+            OVERRIDE_002A7BF8,
+            f_002a7bf8__generated
+        ),
+        (
+            fold_read_token,
+            s08,
+            OVERRIDE_002A7DA0,
+            f_002a7da0__generated
+        ),
+        (
+            fold_at_section_end,
+            s08,
+            OVERRIDE_002A7F90,
+            f_002a7f90__generated
+        ),
+        (
+            fold_get_string,
+            s08,
+            OVERRIDE_002A7FF8,
+            f_002a7ff8__generated
+        ),
+        (
+            fold_get_float,
+            s08,
+            OVERRIDE_002A8070,
+            f_002a8070__generated
+        ),
+        (fold_get_int, s08, OVERRIDE_002A80D8, f_002a80d8__generated),
+        (
+            fold_strcasecmp,
+            s15,
+            OVERRIDE_0041AA88,
+            f_0041aa88__generated
+        ),
+        (fold_strcpy, s15, OVERRIDE_004166F4, f_004166f4__generated),
+    );
+
     fn arm(c: &mut Cpu) {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADE88),
-                fake_soundsys_ctor,
-                prev_cell(fake_soundsys_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B9B8),
-                fake_bankmanager_ctor,
-                prev_cell(fake_bankmanager_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA490),
-                fake_streamsys_ctor,
-                prev_cell(fake_streamsys_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A77F8),
-                fake_ini_ctor,
-                prev_cell(fake_ini_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7BF8),
-                fake_ini_find_section,
-                prev_cell(fake_ini_find_section),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7F90),
-                fake_ini_at_section_end,
-                prev_cell(fake_ini_at_section_end),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7DA0),
-                fake_ini_read_token,
-                prev_cell(fake_ini_read_token),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7FF8),
-                fake_ini_get_string,
-                prev_cell(fake_ini_get_string),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A80D8),
-                fake_ini_get_int,
-                prev_cell(fake_ini_get_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A8070),
-                fake_ini_get_float,
-                prev_cell(fake_ini_get_float),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7B08),
-                fake_ini_next_section,
-                prev_cell(fake_ini_next_section),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7890),
-                fake_ini_dtor,
-                prev_cell(fake_ini_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_memman_alloc,
-                prev_cell(fake_memman_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B1A98),
-                fake_song_config_ctor,
-                prev_cell(fake_song_config_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
-                fake_strcasecmp,
-                prev_cell(fake_strcasecmp),
-            );
-        });
+        use std::ptr::addr_of_mut;
+        macro_rules! h {
+            ($shard:ident :: $slot:ident, $fake:ident) => {
+                hook(
+                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    $fake,
+                    prev_cell($fake),
+                );
+            };
+        }
+        h!(s08::OVERRIDE_002ADE88, fake_soundsys_ctor);
+        h!(s07::OVERRIDE_0028B9B8, fake_bankmanager_ctor);
+        h!(s08::OVERRIDE_002AA490, fake_streamsys_ctor);
+        h!(s10::OVERRIDE_00317D70, fake_memman_alloc);
+        h!(s10::OVERRIDE_00317E30, fake_operator_new);
+        h!(s08::OVERRIDE_002B1A98, fake_song_config_ctor);
+        h!(s10::OVERRIDE_00317F98, fake_bxfile_size);
+        h!(s14::OVERRIDE_003E1B68, fake_file_loadat);
+        h!(s10::OVERRIDE_00317E98, fake_mem_free);
+        hook_folds();
         c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The parser, libc and ini-file work the typed side does in Rust (not compared); the file
+    /// size, allocation, load and free calls under the parser's constructor and destructor are.
+    fn music_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let t = r[0] as u32;
+        if (0x0041_0000..0x0044_0000).contains(&t) || (0x002a_77f8..0x002a_8200).contains(&t) {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    /// `key = "value"` lines for the song keys, in the given order.
+    fn song_lines(c: &mut Cpu, keys: &[u32], seed: u32) -> String {
+        let mut out = String::new();
+        for (i, k) in keys.iter().enumerate() {
+            let name = text_at(c, *k);
+            let n = seed.wrapping_add(i as u32);
+            let value = if *k == STR_BPM {
+                "120.5".to_string()
+            } else if *k == STR_ADDTOFE {
+                (1 + n % 2).to_string()
+            } else if *k == STR_CATEGORY {
+                ["0", "3", "4", "5", "7", "-1"][(n % 6) as usize].to_string()
+            } else if [
+                STR_TITLE,
+                STR_ARTIST,
+                STR_ALBUM,
+                STR_PATHDATA,
+                STR_MUSDATA,
+                STR_LOOPDATA,
+            ]
+            .contains(k)
+            {
+                format!("\"v{n}\"")
+            } else {
+                (n * 7 % 90).to_string()
+            };
+            out.push_str(&format!("{name} = {value}\r\n"));
+        }
+        out
+    }
+
+    const SONG_KEY_ADDRS: [u32; 25] = [
+        STR_TITLE,
+        STR_ARTIST,
+        STR_ALBUM,
+        STR_ADDTOFE,
+        STR_CATEGORY,
+        STR_PATHDATA,
+        STR_MUSDATA,
+        STR_LOOPDATA,
+        STR_BEATS_PER_MEASURE,
+        STR_MEASURES_PER_BAR,
+        STR_PHRASES_PER_BANK,
+        STR_BEATS_PER_PHRASE,
+        STR_PHRASE_ALIGN,
+        STR_DELAY_COUNT,
+        STR_DELAY_FEEDBACK,
+        STR_DELAY_TIME,
+        STR_DELAY_LEVEL,
+        STR_PATHLEVEL,
+        STR_ASYNCELEVEL,
+        STR_BPM,
+        STR_SEDVALUE,
+        STR_LOWPASS,
+        STR_DUCKTOLOOPS,
+        STR_PREVIEW,
+        STR_SONGBIG,
+    ];
+
+    fn ini_text(c: &mut Cpu, seed: u32) -> String {
+        let global = text_at(c, STR_GLOBAL);
+        let base = text_at(c, STR_BASEPATH);
+        let mut out = String::from("; music\r\n");
+        if seed % 2 == 0 {
+            out.push_str(&format!("[{global}]\r\n{base} = \"audio\\music\\\"\r\n"));
+        }
+        let all = SONG_KEY_ADDRS;
+        let mut reversed = all;
+        reversed.reverse();
+        match seed % 8 {
+            0 => {
+                out.push_str("[SONG_A]\r\n");
+                out.push_str(&song_lines(c, &all, seed));
+            }
+            1 => {
+                out.push_str("[SONG_B]\r\n");
+                out.push_str(&song_lines(c, &reversed, seed));
+            }
+            2 => {
+                // The 64-song cap.
+                for i in 0..66 {
+                    out.push_str(&format!("[SONG_{i}]\r\n"));
+                }
+            }
+            3 => {}
+            4 => {
+                out.push_str("[SONG_A]\r\n");
+                out.push_str(&song_lines(c, &all[..5], seed));
+                out.push_str("[SONG_B]\r\n");
+                out.push_str(&song_lines(c, &all[5..], seed + 1));
+            }
+            5 => {
+                // A second GLOBAL section is skipped by the outer loop.
+                out.push_str(&format!("[{global}]\r\n"));
+                out.push_str("[SONG_A]\r\n");
+                out.push_str(&song_lines(c, &all, seed));
+            }
+            6 => {
+                out.push_str("[SONG_A]\r\nFOO = 1\r\n");
+            }
+            _ => {
+                let mut keys = all.to_vec();
+                keys.push(STR_LOOPDATA);
+                out.push_str("[SONG_A]\r\n");
+                out.push_str(&song_lines(c, &keys, seed));
+                out.push_str("FOO = 1\r\n");
+            }
+        }
+        out
     }
 
     fn fixture(c: &mut Cpu, seed: u32) {
@@ -1129,10 +1010,6 @@ mod tests {
         arm(c);
         put64(c, RESULT, 0);
 
-        write_cstr(c, STR_UNKNOWN, b"NOPE_UNKNOWN");
-        write_cstr(c, STR_SONG_A, b"SONG_A");
-        write_cstr(c, STR_SONG_B, b"SONG_B");
-        write_cstr(c, STR_TOKEN, b"TOK");
         write_cstr(c, STR_INF_PATH, b"MUSIC.INF");
         put32(c, GAME_GP + GP_MUSIC_INF_PATH, STR_INF_PATH);
 
@@ -1152,102 +1029,13 @@ mod tests {
             SELF.wrapping_add(MUSIC_SOUNDSYS),
         );
 
-        let find = if seed % 2 == 0 { 1 } else { 0 };
-        put32(c, CFG + CFG_FIND, find);
-        put32(
-            c,
-            CFG + CFG_ADDTOFE,
-            if (seed / 2) % 2 == 0 {
-                1
-            } else {
-                r.next_u32() | 2
-            },
-        );
-        let cats = [0u32, 3, 4, 5, 0x7fff_ffff, 0xffff_ffff];
-        put32(
-            c,
-            CFG + CFG_CATEGORY,
-            cats[((seed / 3) as usize) % cats.len()],
-        );
-        put32(c, CFG + CFG_BPM, r.edge_f32());
-        put32(c, CFG + CFG_SALT, r.next_u32());
-        put32(c, CFG + CFG_INI_BASE, 0x1350_0000u32.wrapping_add(seed));
-        put32(c, CFG + CFG_GETSTR_IDX, 0);
         put32(c, CFG + CFG_ALLOC_IDX, 0);
         put64(c, J_T0, 0);
-        put32(c, J_PARSER, 0);
-
-        let mut atc: Vec<u32> = Vec::new();
-        let mut toks: Vec<u32> = Vec::new();
-        let mut nexts: Vec<u32> = Vec::new();
-        if find != 0 {
-            let global_entries = (seed / 2) % 3;
-            for _ in 0..global_entries {
-                atc.push(0);
-                toks.push(STR_TOKEN);
-            }
-            atc.push(1);
-        }
-        let mode = seed % 8;
-        match mode {
-            0 => {
-                push_song(STR_SONG_A, &ALL_KEYS, &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-            1 => {
-                let mut keys: Vec<u32> = ALL_KEYS.to_vec();
-                keys.reverse();
-                push_song(STR_SONG_B, &keys, &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-            2 => {
-                // Hit the 64-song cap directly.
-                for _ in 0..64 {
-                    push_song(STR_SONG_A, &[], &mut atc, &mut toks, &mut nexts);
-                }
-            }
-            3 => {
-                nexts.push(0);
-            }
-            4 => {
-                let k1 = [STR_TITLE, STR_ADDTOFE, STR_CATEGORY, STR_PATHDATA, STR_BPM];
-                let k2 = [
-                    STR_ARTIST,
-                    STR_ALBUM,
-                    STR_MUSDATA,
-                    STR_LOOPDATA,
-                    STR_SEDVALUE,
-                    STR_LOWPASS,
-                    STR_DUCKTOLOOPS,
-                    STR_PREVIEW,
-                    STR_SONGBIG,
-                    STR_UNKNOWN,
-                ];
-                push_song(STR_SONG_A, &k1, &mut atc, &mut toks, &mut nexts);
-                push_song(STR_SONG_B, &k2, &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-            5 => {
-                // A GLOBAL section is skipped by the outer loop.
-                nexts.push(STR_GLOBAL);
-                push_song(STR_SONG_A, &ALL_KEYS, &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-            6 => {
-                push_song(STR_SONG_A, &[STR_UNKNOWN], &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-            _ => {
-                let mut keys: Vec<u32> = ALL_KEYS.to_vec();
-                keys.push(STR_LOOPDATA);
-                keys.push(STR_UNKNOWN);
-                push_song(STR_SONG_A, &keys, &mut atc, &mut toks, &mut nexts);
-                nexts.push(0);
-            }
-        }
-        write_script(c, SCRIPT_ATC, &atc);
-        write_script(c, SCRIPT_TOKEN, &toks);
-        write_script(c, SCRIPT_NEXT, &nexts);
+        put32(c, J_MEM_FREE, 0);
+        put32(c, J_MEM_FREE + 4, 0);
+        let text = ini_text(c, seed);
+        write_cstr(c, INI_TEXT, text.as_bytes());
+        put32(c, CFG + CFG_INI_SIZE, text.len() as u32);
 
         let in_charge: u64 = if seed % 4 == 0 {
             0
@@ -1278,16 +1066,27 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    // Branches: in-charge and not-in-charge (stack vtable copies and this-adjust deltas),
-    // in-charge nonzero with low word zero; FindSection found/absent; GLOBAL loop 0..2 entries;
-    // NextSection early 0, GLOBAL skip, 1..2 songs and the 64-song cap; every key branch
-    // (TITLE/ARTIST/ALBUM, ADDTOFE 1 and other, CATEGORY < 5 / >= 5 / negative, PATHDATA,
-    // MUSDATA, LOOPDATA once and twice, the 11 int config keys, BPM float bits, SEDVALUE,
-    // LOWPASS, DUCKTOLOOPS, PREVIEW, SONGBIG and an unknown key); parser dtor; return value.
-    // The out-record reads are exercised because the fakes write through the stack pointers and
-    // the resulting song-config/self writes are compared in RAM outside the stack window.
+    // The old body parses a real ini text (the ini constructor, readers and destructor run as
+    // generated code; their entries and the libc calls under them are not compared, the file
+    // size/alloc/load/free calls are). Branches: in-charge and not-in-charge (stack vtable copies
+    // and this-adjust deltas), in-charge nonzero with low word zero; the GLOBAL section present
+    // and absent (BASEPATH read); no sections, the 64-song cap, a repeated GLOBAL
+    // section, one and two songs; every key (TITLE/ARTIST/ALBUM, ADDTOFE 1 and 2, CATEGORY
+    // below, at and above 5 and negative, PATHDATA, MUSDATA, LOOPDATA once and twice, the 11 int
+    // config keys, BPM, SEDVALUE, LOWPASS, DUCKTOLOOPS, PREVIEW, SONGBIG) and an unknown one;
+    // return value. Not covered: a key whose value fails to read before the first success
+    // (the old frame words were uninitialised there).
     #[test]
     fn music_player_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, SEEDS, &|c, seed| fixture(c, seed));
+        fakes::boundary_mapped(
+            old_ctor,
+            new_ctor,
+            SEEDS,
+            &|c, seed| fixture(c, seed),
+            music_map,
+            // The old `sscanf` (under `GetInt`/`GetFloat`) initialises newlib's stdio/reent
+            // statics, which the owned-value parser never touches.
+            &[0x0045_4000..0x0045_5000],
+        );
     }
 }

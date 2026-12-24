@@ -7,13 +7,10 @@
 //! below. Calls to every other function stay `gcall`/`gvcall` by address, so the call logs match
 //! the generated bodies'.
 //!
-//! The two dispatcher-shaped bodies (`LoadFrontEndAudio`, `LoadPlaylist`) keep their guest
-//! frame only for the legacy `IniParser` object and its string buffers; their loop state is Rust
-//! locals. At a loop back edge the resumable state is spilled into the callee-saved registers the
-//! generated body uses (`s3`; `s2`, `s4`, `s0` for `LoadPlaylist`) before delivering the event,
-//! and the adapter accepts the loop-head PCs as resume entries, as `events.rs` describes. The
-//! original callee-saved registers and return address are kept in the frame and restored at the
-//! end.
+//! `LoadFrontEndAudio` and `LoadPlaylist` read their ini files with an owned [`IniParser`] and
+//! keep the base path, name and value strings as Rust byte strings; their loop state is Rust
+//! locals and the event check at each back edge is delivered in place. Only the text of one
+//! bank message or song name at a time is lent to the register-level callee, in a stack buffer.
 //!
 //! Floats: the only float values that reach `SetFadeMode` / `sprintf`-style calls or RAM are
 //! bit patterns copied through memory or `f0 -> f12`; they are kept bit-exact, and the `0.5` /
@@ -25,12 +22,14 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{gcall, gvcall, Unwound};
-use crate::events::{deliver_event, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
+use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -40,18 +39,6 @@ const NO_ARGS: [u32; 0] = [];
 
 const SETUP_CHANNEL_GAINS: u32 = 0x0028_8d18;
 const SET_MODE: u32 = 0x0028_5be0;
-const INI_CTOR: u32 = 0x002a_77f8;
-const INI_DTOR: u32 = 0x002a_7890;
-const INI_FIND_SECTION: u32 = 0x002a_7bf8;
-const INI_FIND_SECTION_PREFIX: u32 = 0x002a_7c68;
-const INI_SKIP_SECTION_HEADERS: u32 = 0x002a_7a20;
-const INI_AT_SECTION_END: u32 = 0x002a_7f90;
-const INI_READ_TOKEN: u32 = 0x002a_7da0;
-const INI_GET_STRING: u32 = 0x002a_7ff8;
-const STRCPY: u32 = 0x0041_66f4;
-const STRCASECMP: u32 = 0x0041_aa88;
-const STRCMP: u32 = 0x0041_65a8;
-const SPRINTF: u32 = 0x0041_7828;
 const SND_BANK_MAN_LOAD_BANK: u32 = 0x0028_bc58;
 const SET_FADE_MODE: u32 = 0x0028_7f00;
 const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
@@ -140,39 +127,21 @@ const RIDER_VTABLE2_SLOT: u32 = 7;
 const WORLD_MODULE: u32 = 0x84;
 const UI_PAINTER: u32 = 0x8;
 
-/// Constants the `LoadFrontEndAudio` body passes to `IniParser_GetString` / `SND_BANK_MAN_LOAD_BANK`.
-const LFE_SECTION_GLOBAL: u32 = 0x004a_3570;
-const LFE_SECTION_FE: u32 = 0x004a_3578;
-const LFE_KEY_BASE: u32 = 0x0048_28c0;
-const LFE_KEY_MAIN: u32 = 0x004a_3580;
+/// Constants of `LoadFrontEndAudio`: the `sprintf` format and its `data/` argument (read from
+/// the guest as the old body passed them), the gain-pointer key and the event-check loop heads.
 const LFE_SPRINTF_A1: u32 = 0x004a_3588;
 const LFE_SPRINTF_A2: u32 = 0x004a_3590;
 const LFE_GAIN_PTR_KEY: u32 = 0x4a0000 + 0x3598;
 const LFE_SONG_TAG: u32 = 0x12d;
 const LFE_CHANNEL_GAIN_IDX: u32 = 0xc;
-const LFE_FRAME: u32 = 0xa20;
-const LFE_SAVE_S3: u32 = 0x9e0;
-const LFE_SAVE_RA: u32 = 0x9b0;
-#[allow(dead_code)]
-const LFE_ENTRY: u32 = 0x0028_5fb0;
 const LFE_BODY1: u32 = 0x0028_6028;
 const LFE_BODY2: u32 = 0x0028_6088;
-#[allow(dead_code)]
-const LFE_END: u32 = 0x0028_61cc;
 
-const LPLAY_SECTION_SONG: u32 = 0x004a_3608;
-const LPLAY_FRAME: u32 = 0x8b0;
-const LPLAY_SAVE_RA: u32 = 0x850;
-const LPLAY_SAVE_S4: u32 = 0x860;
-const LPLAY_SAVE_S2: u32 = 0x880;
-const LPLAY_SAVE_S0: u32 = 0x8a0;
-#[allow(dead_code)]
-const LPLAY_ENTRY: u32 = 0x0028_9520;
+/// The flags both ini readers open their file with.
+const INI_FLAGS: u64 = 0x100;
+/// The event-check loop heads of `LoadPlaylist` and its name table.
 const LPLAY_BODY1: u32 = 0x0028_9588;
 const LPLAY_SEARCH: u32 = 0x0028_95e8;
-#[allow(dead_code)]
-const LPLAY_END: u32 = 0x0028_9650;
-const LPLAY_STRING_SIZE: u32 = 0x100;
 const LPLAY_NAME_STRIDE: u32 = 20;
 const LPLAY_NAME_COUNT: i64 = 20;
 
@@ -495,115 +464,92 @@ fn a_ssx_audio_system_reset_race_sounds(c: &mut Cpu) {
 
 // --- SSXAudioSystem_LoadFrontEndAudio (0x285fb0). ---------------------------------------------
 
-fn lfe_spill(c: &mut Cpu, this: u32) {
-    // Resume interface: the generated body keeps `this` in s3 across the loop.
-    c.g[S3][0] = sx(this);
+/// `void SSXAudioSystem_LoadFrontEndAudio(SSXAudioSystem* this)` (0x285fb0): set up the channel
+/// gains and audio mode 1, open the audio ini, scan `GLOBAL` for `BASEPATH` into the string
+/// buffer, scan `FE` for `MAIN` keys, format and load each bank, then duck to the stream, set
+/// the channel gain through the music system's vtable entry, send tag 301, store channel-gain
+/// index 10 and the radio mode, resume the audio and close the parser.
+///
+/// The parser is an owned [`IniParser`] and the base path, name and value strings are Rust byte
+/// strings; the message of each bank is lent to `SND_BANK_MAN_LOAD_BANK` in a stack buffer (one
+/// call). The old body's buffers were never cleared: an `FE` section after a `GLOBAL` with no
+/// `BASEPATH`, or a `MAIN` whose value fails to parse, read them uninitialised there; here they
+/// start empty.
+pub fn ssx_audio_system_load_front_end_audio(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, SETUP_CHANNEL_GAINS, [this, 0])?;
+    gcall(c, SET_MODE, [this, 1])?;
+    let path = rd32(c, gp(c).wrapping_add(GP_INI_FE_PATH));
+    let mut parser = IniParser::open(c, path, INI_FLAGS)?;
+    parser.ptr = parser.base;
+
+    let mut key: Vec<u8> = Vec::new();
+    if parser.find_section(c, b"GLOBAL") {
+        while !parser.at_section_end(c) {
+            if event_due(c) {
+                deliver_event_here(c, LFE_BODY1);
+            }
+            parser.read_token(c);
+            if let Some(path) = parser.get_string(c, b"BASEPATH") {
+                key = path;
+            }
+        }
+    }
+    parser.ptr = parser.base;
+    if parser.find_section(c, b"FE") {
+        let mut name = key.clone();
+        let mut val: Vec<u8> = Vec::new();
+        while !parser.at_section_end(c) {
+            if event_due(c) {
+                deliver_event_here(c, LFE_BODY2);
+            }
+            parser.read_token(c);
+            if let Some(path) = parser.get_string(c, b"BASEPATH") {
+                name = path;
+            }
+            // The token buffer, as `BASEPATH = "x"` left it (the value when it matched).
+            if parser.token().eq_ignore_ascii_case(b"MAIN") {
+                if let Some(value) = parser.get_string(c, b"MAIN") {
+                    val = value;
+                }
+                let msg = sprintf_guest_format(
+                    c,
+                    LFE_SPRINTF_A1,
+                    &[
+                        Arg::GuestStr(LFE_SPRINTF_A2),
+                        Arg::Str(&name),
+                        Arg::Str(&val),
+                    ],
+                );
+                let music = rd32(c, this.wrapping_add(AUD_MUSIC));
+                let bank_man = rd32(c, music);
+                // A lent buffer: the message text for one `SND_BANK_MAN_LOAD_BANK` call.
+                lend_text(c, &msg, |c, buf| {
+                    gcall(c, SND_BANK_MAN_LOAD_BANK, [bank_man, 0, buf, 0])
+                })?;
+            }
+        }
+    }
+    lfe_tail(c, this)?;
+    parser.close(c)
 }
 
-fn lfe_close(c: &mut Cpu, local: u32, r: R<()>) -> R<()> {
+/// Write `text` and a NUL into a stack buffer, lent to `f` (one guest call); the frame goes
+/// back when the call returns.
+fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let size = (text.len() as u32 + 0x10) & !0xf;
+    let buf = open_frame(c, size);
+    for (i, b) in text.iter().enumerate() {
+        c.sb(buf.wrapping_add(i as u32), u64::from(*b));
+    }
+    c.sb(buf.wrapping_add(text.len() as u32), 0);
+    let r = f(c, buf);
     if r.is_ok() {
-        c.g[S3][0] = rd64(c, local.wrapping_add(LFE_SAVE_S3));
-        let ra = rd64(c, local.wrapping_add(LFE_SAVE_RA));
-        c.g[RA][0] = ra;
-        close_frame(c, local, LFE_FRAME);
-        c.pc = ra as u32;
+        close_frame(c, buf, size);
     }
     r
 }
 
-fn lfe_loop1(c: &mut Cpu, this: u32, local: u32, mut in_body: bool) -> R<()> {
-    loop {
-        if !in_body {
-            let ended = gcall(c, INI_AT_SECTION_END, [local])? != 0;
-            let _ = rd32(c, local.wrapping_add(4));
-            if ended {
-                return Ok(());
-            }
-            if event_due(c) {
-                lfe_spill(c, this);
-                if deliver_event(c, LFE_BODY1) {
-                    return Err(Unwound);
-                }
-            }
-        } else {
-            in_body = false;
-        }
-        gcall(c, INI_READ_TOKEN, [local])?;
-        gcall(
-            c,
-            INI_GET_STRING,
-            [local, LFE_KEY_BASE, local.wrapping_add(0x810)],
-        )?;
-    }
-}
-
-fn lfe_loop2(c: &mut Cpu, this: u32, local: u32, mut in_body: bool) -> R<()> {
-    loop {
-        if !in_body {
-            let ended = gcall(c, INI_AT_SECTION_END, [local])? != 0;
-            if ended {
-                return Ok(());
-            }
-            if event_due(c) {
-                lfe_spill(c, this);
-                if deliver_event(c, LFE_BODY2) {
-                    return Err(Unwound);
-                }
-            }
-        } else {
-            in_body = false;
-        }
-        let token = gcall(c, INI_READ_TOKEN, [local])?;
-        gcall(
-            c,
-            INI_GET_STRING,
-            [local, LFE_KEY_BASE, local.wrapping_add(0x890)],
-        )?;
-        let cmp = gcall(c, STRCASECMP, [token, LFE_KEY_MAIN])?;
-        if cmp == 0 {
-            gcall(
-                c,
-                INI_GET_STRING,
-                [local, LFE_KEY_MAIN, local.wrapping_add(0x910)],
-            )?;
-            gcall(
-                c,
-                SPRINTF,
-                [
-                    local.wrapping_add(0x970),
-                    LFE_SPRINTF_A1,
-                    LFE_SPRINTF_A2,
-                    local.wrapping_add(0x890),
-                    local.wrapping_add(0x910),
-                ],
-            )?;
-            let music = rd32(c, this.wrapping_add(AUD_MUSIC));
-            let bank_man = rd32(c, music);
-            gcall(
-                c,
-                SND_BANK_MAN_LOAD_BANK,
-                [bank_man, 0, local.wrapping_add(0x970), 0],
-            )?;
-        }
-    }
-}
-
-fn lfe_loop2_entry_after_loop1(c: &mut Cpu, this: u32, local: u32) -> R<()> {
-    let section = rd32(c, local.wrapping_add(4));
-    wr32(c, local.wrapping_add(8), section);
-    let found = gcall(c, INI_FIND_SECTION, [local, LFE_SECTION_FE])?;
-    if found != 0 {
-        gcall(
-            c,
-            STRCPY,
-            [local.wrapping_add(0x890), local.wrapping_add(0x810)],
-        )?;
-        lfe_loop2(c, this, local, false)?;
-    }
-    lfe_tail(c, this, local)
-}
-
-fn lfe_tail(c: &mut Cpu, this: u32, local: u32) -> R<()> {
+fn lfe_tail(c: &mut Cpu, this: u32) -> R<()> {
     let location = this.wrapping_add(AUD_MUSIC);
     c.f[12] = 0x3f00_0000;
     c.f[13] = 0x3f80_0000;
@@ -623,158 +569,87 @@ fn lfe_tail(c: &mut Cpu, this: u32, local: u32) -> R<()> {
     wr32(c, this.wrapping_add(AUD_CHANNEL_GAIN_SET_IDX), 0xa);
     wr32(c, this.wrapping_add(AUD_RADIO_MODE), radio);
     gcall(c, RESUME_GAME_AUDIO, [this])?;
-    gcall(c, INI_DTOR, [local, 2])?;
     Ok(())
 }
 
-fn lfe_flow(c: &mut Cpu, this: u32, local: u32, resume: Option<u32>) -> R<()> {
-    match resume {
-        None => {
-            gcall(c, SETUP_CHANNEL_GAINS, [this, 0])?;
-            gcall(c, SET_MODE, [this, 1])?;
-            let path = rd32(c, gp(c).wrapping_add(GP_INI_FE_PATH));
-            gcall(c, INI_CTOR, [local, path, LPLAY_STRING_SIZE])?;
-            let size = rd32(c, local.wrapping_add(4));
-            wr32(c, local.wrapping_add(8), size);
-            let found = gcall(c, INI_FIND_SECTION, [local, LFE_SECTION_GLOBAL])?;
-            let _ = rd32(c, local.wrapping_add(4));
-            if found != 0 {
-                lfe_loop1(c, this, local, false)?;
-            }
-            lfe_loop2_entry_after_loop1(c, this, local)
-        }
-        Some(LFE_BODY1) => {
-            lfe_loop1(c, this, local, true)?;
-            lfe_loop2_entry_after_loop1(c, this, local)
-        }
-        Some(LFE_BODY2) => {
-            lfe_loop2(c, this, local, true)?;
-            lfe_tail(c, this, local)
-        }
-        Some(_) => Ok(()),
-    }
-}
-
-/// `void SSXAudioSystem_LoadFrontEndAudio(SSXAudioSystem* this)` (0x285fb0): set up the channel
-/// gains and audio mode 1, open the audio ini, scan `GLOBAL` for `BASEPATH` into the string
-/// buffer, scan `FE` for `MAIN` keys, format and load each bank, then duck to the stream, set
-/// the channel gain through the music system's vtable entry, send tag 301, store channel-gain
-/// index 10 and the radio mode, resume the audio and destroy the parser.
-pub fn ssx_audio_system_load_front_end_audio(c: &mut Cpu, this: u32, ra: u64) -> R<()> {
-    let local = open_frame(c, LFE_FRAME);
-    c.sd(local.wrapping_add(LFE_SAVE_RA), ra);
-    c.sd(local.wrapping_add(LFE_SAVE_S3), c.g[S3][0]);
-    let r = lfe_flow(c, this, local, None);
-    lfe_close(c, local, r)
-}
-
-#[allow(dead_code)]
-fn ssx_audio_system_load_front_end_audio_resume(
-    c: &mut Cpu,
-    pc: u32,
-    this: u32,
-    local: u32,
-) -> R<()> {
-    let r = lfe_flow(c, this, local, Some(pc));
-    lfe_close(c, local, r)
-}
-
-#[allow(dead_code)]
 fn a_ssx_audio_system_load_front_end_audio(c: &mut Cpu) {
-    if c.pc == LFE_ENTRY {
-        let ra = c.g[RA][0];
-        let _ = ssx_audio_system_load_front_end_audio(c, arg(c, 0), ra);
-    } else {
-        let pc = c.pc;
-        match pc {
-            LFE_BODY1 | LFE_BODY2 => {
-                let this = c.g[S3][0] as u32;
-                let local = c.g[SP][0] as u32;
-                let _ = ssx_audio_system_load_front_end_audio_resume(c, pc, this, local);
-            }
-            _ => c.jump_out(pc, LFE_ENTRY, LFE_END),
-        }
-    }
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_load_front_end_audio(c, arg(c, 0));
+    done_void(c, ra, r);
 }
 
 // --- SSXAudioSystem_LoadPlaylist (0x289520). ---------------------------------------------------
 
-fn lplay_spill(c: &mut Cpu, this: u32, name: u32, index: Option<u32>) {
-    c.g[S2][0] = sx(this);
-    c.g[S4][0] = sx(name);
-    if let Some(i) = index {
-        c.g[S0][0] = sx(i);
+/// The NUL-terminated guest string at `at` (a null pointer reads as empty).
+fn read_cstr(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    if at == 0 {
+        return text;
     }
+    for i in 0..0x400u32 {
+        let b = c.lbu(at.wrapping_add(i)) as u8;
+        if b == 0 {
+            break;
+        }
+        text.push(b);
+    }
+    text
 }
 
-fn lplay_close(c: &mut Cpu, local: u32, r: R<()>) -> R<()> {
-    if r.is_ok() {
-        c.g[S0][0] = rd64(c, local.wrapping_add(LPLAY_SAVE_S0));
-        c.g[S2][0] = rd64(c, local.wrapping_add(LPLAY_SAVE_S2));
-        c.g[S4][0] = rd64(c, local.wrapping_add(LPLAY_SAVE_S4));
-        let ra = rd64(c, local.wrapping_add(LPLAY_SAVE_RA));
-        c.g[RA][0] = ra;
-        close_frame(c, local, LPLAY_FRAME);
-        c.pc = ra as u32;
-    }
-    r
-}
-
-fn lplay_loop1(c: &mut Cpu, this: u32, name: u32, local: u32, mut in_body: bool) -> R<()> {
-    loop {
-        if !in_body {
-            let ended = gcall(c, INI_AT_SECTION_END, [local])? != 0;
-            if ended {
-                return Ok(());
-            }
+/// `void SSXAudioSystem_LoadPlaylist(SSXAudioSystem* this, const char* name)` (0x289520): clear
+/// the music player's playlist, open the playlist ini, find the section `name` and add every
+/// `SONG` key to the music player, then store the matching name index (20 when none) at
+/// `+0x6238`, finish with the empty-playlist hook, copy the active playlist map from `+0x510` to
+/// `+0x518` and close the parser.
+///
+/// The parser is an owned [`IniParser`]; each song name is lent to `EnableSongByName` in a stack
+/// buffer (one call). A `SONG` key whose value fails to parse reads the old body's uninitialised
+/// buffer there; here the buffer holds the previous song (empty at first).
+pub fn ssx_audio_system_load_playlist(c: &mut Cpu, this: u32, name: u32) -> R<()> {
+    gcall(
+        c,
+        MUSIC_PLAYER_CLEAR_PLAYLIST,
+        [this.wrapping_add(AUD_MUSIC)],
+    )?;
+    let path = rd32(c, gp(c).wrapping_add(GP_INI_PLAYLIST_PATH));
+    let mut parser = IniParser::open(c, path, INI_FLAGS)?;
+    let wanted = read_cstr(c, name);
+    if parser.find_section_prefix(c, &wanted) {
+        parser.skip_section_headers(c);
+        let mut song: Vec<u8> = Vec::new();
+        while !parser.at_section_end(c) {
             if event_due(c) {
-                lplay_spill(c, this, name, None);
-                if deliver_event(c, LPLAY_BODY1) {
-                    return Err(Unwound);
-                }
+                deliver_event_here(c, LPLAY_BODY1);
             }
-        } else {
-            in_body = false;
-        }
-        let token = gcall(c, INI_READ_TOKEN, [local])?;
-        let cmp = gcall(c, STRCASECMP, [LPLAY_SECTION_SONG, token])?;
-        if cmp == 0 {
-            let buffer = local.wrapping_add(0x810);
-            gcall(c, INI_GET_STRING, [local, LPLAY_SECTION_SONG, buffer])?;
-            gcall(
-                c,
-                MUSIC_PLAYER_ENABLE_SONG_BY_NAME,
-                [this.wrapping_add(AUD_MUSIC), buffer],
-            )?;
+            if parser.read_token(c).eq_ignore_ascii_case(b"SONG") {
+                if let Some(value) = parser.get_string(c, b"SONG") {
+                    song = value;
+                }
+                // A lent buffer: the song name for one `EnableSongByName` call.
+                lend_text(c, &song, |c, buf| {
+                    gcall(
+                        c,
+                        MUSIC_PLAYER_ENABLE_SONG_BY_NAME,
+                        [this.wrapping_add(AUD_MUSIC), buf],
+                    )
+                })?;
+            }
         }
     }
-}
-
-fn lplay_search(c: &mut Cpu, this: u32, name: u32, local: u32, mut idx: u32) -> R<()> {
-    loop {
-        let _ = local;
-        if !((sx(idx) as i64) < LPLAY_NAME_COUNT) {
-            return Ok(());
-        }
+    wr32(c, this.wrapping_add(AUD_PLAYLIST_INDEX), 20);
+    let wanted = read_cstr(c, name);
+    for idx in 0..LPLAY_NAME_COUNT as u32 {
         let entry = this
             .wrapping_add(AUD_PLAYLIST_NAMES)
             .wrapping_add(idx.wrapping_mul(LPLAY_NAME_STRIDE));
-        let cmp = gcall(c, STRCMP, [entry, name])?;
-        if cmp == 0 {
+        if read_cstr(c, entry) == wanted {
             wr32(c, this.wrapping_add(AUD_PLAYLIST_INDEX), idx);
-            return Ok(());
+            break;
         }
-        idx = idx.wrapping_add(1);
         if event_due(c) {
-            lplay_spill(c, this, name, Some(idx));
-            if deliver_event(c, LPLAY_SEARCH) {
-                return Err(Unwound);
-            }
+            deliver_event_here(c, LPLAY_SEARCH);
         }
     }
-}
-
-fn lplay_tail(c: &mut Cpu, this: u32, local: u32) -> R<()> {
     gcall(
         c,
         MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK,
@@ -782,100 +657,13 @@ fn lplay_tail(c: &mut Cpu, this: u32, local: u32) -> R<()> {
     )?;
     let active = rd64(c, this.wrapping_add(AUD_PLAYLIST_ACTIVE));
     wr64(c, this.wrapping_add(AUD_PLAYLIST_ACTIVE + 8), active);
-    gcall(c, INI_DTOR, [local, 2])?;
-    Ok(())
+    parser.close(c)
 }
 
-fn lplay_flow(
-    c: &mut Cpu,
-    this: u32,
-    name: u32,
-    local: u32,
-    resume: Option<u32>,
-    resume_index: u32,
-) -> R<()> {
-    match resume {
-        None => {
-            gcall(
-                c,
-                MUSIC_PLAYER_CLEAR_PLAYLIST,
-                [this.wrapping_add(AUD_MUSIC)],
-            )?;
-            let path = rd32(c, gp(c).wrapping_add(GP_INI_PLAYLIST_PATH));
-            gcall(c, INI_CTOR, [local, path, LPLAY_STRING_SIZE])?;
-            let found = gcall(c, INI_FIND_SECTION_PREFIX, [local, name])?;
-            if found != 0 {
-                gcall(c, INI_SKIP_SECTION_HEADERS, [local])?;
-                lplay_loop1(c, this, name, local, false)?;
-            }
-            wr32(c, this.wrapping_add(AUD_PLAYLIST_INDEX), 20);
-            lplay_search(c, this, name, local, 0)?;
-            lplay_tail(c, this, local)
-        }
-        Some(LPLAY_BODY1) => {
-            lplay_loop1(c, this, name, local, true)?;
-            wr32(c, this.wrapping_add(AUD_PLAYLIST_INDEX), 20);
-            lplay_search(c, this, name, local, 0)?;
-            lplay_tail(c, this, local)
-        }
-        Some(LPLAY_SEARCH) => {
-            lplay_search(c, this, name, local, resume_index)?;
-            lplay_tail(c, this, local)
-        }
-        Some(_) => Ok(()),
-    }
-}
-
-/// `void SSXAudioSystem_LoadPlaylist(SSXAudioSystem* this, const char* name)` (0x289520): clear
-/// the music player's playlist, open the playlist ini, find the section `name` and add every
-/// `SONG` key to the music player, then store the matching name index (20 when none) at
-/// `+0x6238`, finish with the empty-playlist hook, copy the active playlist map from `+0x510` to
-/// `+0x518` and destroy the parser.
-pub fn ssx_audio_system_load_playlist(c: &mut Cpu, this: u32, name: u32, ra: u64) -> R<()> {
-    let local = open_frame(c, LPLAY_FRAME);
-    c.sd(local.wrapping_add(LPLAY_SAVE_RA), ra);
-    c.sd(local.wrapping_add(LPLAY_SAVE_S0), c.g[S0][0]);
-    c.sd(local.wrapping_add(LPLAY_SAVE_S2), c.g[S2][0]);
-    c.sd(local.wrapping_add(LPLAY_SAVE_S4), c.g[S4][0]);
-    let r = lplay_flow(c, this, name, local, None, 0);
-    lplay_close(c, local, r)
-}
-
-#[allow(dead_code)]
-fn ssx_audio_system_load_playlist_resume(
-    c: &mut Cpu,
-    pc: u32,
-    this: u32,
-    name: u32,
-    local: u32,
-    index: u32,
-) -> R<()> {
-    let r = lplay_flow(c, this, name, local, Some(pc), index);
-    lplay_close(c, local, r)
-}
-
-#[allow(dead_code)]
 fn a_ssx_audio_system_load_playlist(c: &mut Cpu) {
-    if c.pc == LPLAY_ENTRY {
-        let ra = c.g[RA][0];
-        let _ = ssx_audio_system_load_playlist(c, arg(c, 0), arg(c, 1), ra);
-    } else {
-        let pc = c.pc;
-        match pc {
-            LPLAY_BODY1 | LPLAY_SEARCH => {
-                let this = c.g[S2][0] as u32;
-                let name = c.g[S4][0] as u32;
-                let local = c.g[SP][0] as u32;
-                let index = if pc == LPLAY_SEARCH {
-                    c.g[S0][0] as u32
-                } else {
-                    0
-                };
-                let _ = ssx_audio_system_load_playlist_resume(c, pc, this, name, local, index);
-            }
-            _ => c.jump_out(pc, LPLAY_ENTRY, LPLAY_END),
-        }
-    }
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_load_playlist(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
 }
 
 // --- SSXAudioSystem_RiderInitStub (0x289af0). --------------------------------------------------
@@ -901,6 +689,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0028_71b0,
         a_ssx_audio_system_reset_race_sounds,
         "SSXAudioSystem_ResetRaceSounds",
+    ),
+    (
+        0x0028_5fb0,
+        a_ssx_audio_system_load_front_end_audio,
+        "SSXAudioSystem_LoadFrontEndAudio",
+    ),
+    (
+        0x0028_9520,
+        a_ssx_audio_system_load_playlist,
+        "SSXAudioSystem_LoadPlaylist",
     ),
     (
         0x0028_8d18,
@@ -935,15 +733,24 @@ mod tests {
     const RESULT: u32 = DATA + 0x10008;
     const ANS: u32 = DATA + 0x10100;
     const JOURNAL: u32 = DATA + 0x12000;
-    const JOURNAL_SPRINTF_T0: u32 = JOURNAL;
     const JOURNAL_PLAY_MUSIC_T0: u32 = JOURNAL + 8;
+    /// The texts lent to `SND_BANK_MAN_LOAD_BANK` and `EnableSongByName`: a counter word and
+    /// eight entries of the first argument and the text, per callee.
+    const LOAD_N: u32 = JOURNAL + 0x20;
+    const SONG_N: u32 = JOURNAL + 0x24;
+    const LOAD_JOURNAL: u32 = DATA + 0x12100;
+    const SONG_JOURNAL: u32 = DATA + 0x12500;
+    const TEXT_ENTRY: u32 = 0x60;
+    /// Set while a folded producer runs: nested leaf fakes then run their real body unfolded.
+    const IN_FOLD: u32 = JOURNAL + 0x28;
+    /// The ini text the fakes serve and the buffer `operator new` answers.
+    const INI_TEXT: u32 = DATA + 0x13000;
+    const INI_BUF: u32 = DATA + 0x14000;
+    const INI_CTOR: u32 = 0x002a_77f8;
+    const INI_DTOR: u32 = 0x002a_7890;
     const JOURNAL_VIRTUAL_T0: u32 = JOURNAL + 16;
 
     // Scripted fakes: word 0 = call index, word 1 = length, then u64 answers at +8.
-    const SCRIPT_FINDSECTION: u32 = DATA + 0x11000;
-    const SCRIPT_ATC_END: u32 = DATA + 0x11100;
-    const SCRIPT_STRCASECMP: u32 = DATA + 0x11200;
-    const SCRIPT_STRCMP: u32 = DATA + 0x11300;
     const SCRIPT_WORLDQUERY: u32 = DATA + 0x11400;
     const SCRIPT_NEWPLAYER: u32 = DATA + 0x11500;
 
@@ -968,16 +775,10 @@ mod tests {
     // Generic fixed-answer slots.
     const I_SETUP_CHANNEL_GAINS: u32 = 0;
     const I_SET_MODE: u32 = 1;
-    const I_INI_CTOR: u32 = 2;
-    const I_INI_READ_TOKEN: u32 = 3;
-    const I_INI_GET_STRING: u32 = 4;
-    const I_STRCPY: u32 = 5;
     const I_MUSIC_SET_TAG: u32 = 6;
     const I_GET_GAIN_PTR: u32 = 7;
-    const I_LOAD_BANK: u32 = 8;
     const I_SET_FADE_MODE: u32 = 9;
     const I_RESUME_AUDIO: u32 = 10;
-    const I_INI_DTOR: u32 = 11;
     const I_BE_INSTANCE: u32 = 12;
     const I_BE_INTERFACE: u32 = 13;
     const I_GET_RACE_MAN: u32 = 14;
@@ -998,15 +799,14 @@ mod tests {
     const I_STOP_WIPEOUT2: u32 = 29;
     const I_BANKMON_STOP_HANDLE: u32 = 30;
     const I_CLEAR_PLAYLIST: u32 = 31;
-    const I_FIND_SECTION_PREFIX: u32 = 32;
-    const I_SKIP_SECTION_HEADERS: u32 = 33;
-    const I_ENABLE_SONG_BY_NAME: u32 = 34;
     const I_EMPTY_PLAYLIST_HOOK: u32 = 35;
     const I_GET_CHANNEL_VOLUME: u32 = 36;
     const I_SET_CHANNEL_VOLUME: u32 = 37;
     const I_VIRTUAL: u32 = 38;
-    const I_SPRINTF: u32 = 39;
     const I_PLAY_MUSIC: u32 = 40;
+    const I_BXFILE_SIZE: u32 = 41;
+    const I_OPERATOR_NEW: u32 = 42;
+    const I_MEM_FREE: u32 = 43;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1067,16 +867,10 @@ mod tests {
     gated_v0_fakes! {
         fake_setup_channel_gains s07 OVERRIDE_00288D18 f_00288d18__generated I_SETUP_CHANNEL_GAINS;
         fake_set_mode s07 OVERRIDE_00285BE0 f_00285be0__generated I_SET_MODE;
-        fake_ini_ctor s08 OVERRIDE_002A77F8 f_002a77f8__generated I_INI_CTOR;
-        fake_ini_read_token s08 OVERRIDE_002A7DA0 f_002a7da0__generated I_INI_READ_TOKEN;
-        fake_ini_get_string s08 OVERRIDE_002A7FF8 f_002a7ff8__generated I_INI_GET_STRING;
-        fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated I_STRCPY;
         fake_music_set_tag s08 OVERRIDE_002B49C0 f_002b49c0__generated I_MUSIC_SET_TAG;
         fake_get_gain_ptr s07 OVERRIDE_00287968 f_00287968__generated I_GET_GAIN_PTR;
-        fake_load_bank s07 OVERRIDE_0028BC58 f_0028bc58__generated I_LOAD_BANK;
         fake_set_fade_mode s07 OVERRIDE_00287F00 f_00287f00__generated I_SET_FADE_MODE;
         fake_resume_audio s07 OVERRIDE_00289BB8 f_00289bb8__generated I_RESUME_AUDIO;
-        fake_ini_dtor s08 OVERRIDE_002A7890 f_002a7890__generated I_INI_DTOR;
         fake_be_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated I_BE_INSTANCE;
         fake_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated I_BE_INTERFACE;
         fake_get_race_man s07 OVERRIDE_0028B1D8 f_0028b1d8__generated I_GET_RACE_MAN;
@@ -1097,12 +891,12 @@ mod tests {
         fake_stop_wipeout2 s08 OVERRIDE_00297438 f_00297438__generated I_STOP_WIPEOUT2;
         fake_bankmon_stop_handle s08 OVERRIDE_002AD5F0 f_002ad5f0__generated I_BANKMON_STOP_HANDLE;
         fake_clear_playlist s08 OVERRIDE_002B3EB0 f_002b3eb0__generated I_CLEAR_PLAYLIST;
-        fake_find_section_prefix s08 OVERRIDE_002A7C68 f_002a7c68__generated I_FIND_SECTION_PREFIX;
-        fake_skip_section_headers s08 OVERRIDE_002A7A20 f_002a7a20__generated I_SKIP_SECTION_HEADERS;
-        fake_enable_song s08 OVERRIDE_002B3EE8 f_002b3ee8__generated I_ENABLE_SONG_BY_NAME;
         fake_empty_playlist_hook s08 OVERRIDE_002B4060 f_002b4060__generated I_EMPTY_PLAYLIST_HOOK;
         fake_get_channel_volume s07 OVERRIDE_00287920 f_00287920__generated I_GET_CHANNEL_VOLUME;
         fake_set_channel_volume s07 OVERRIDE_00287700 f_00287700__generated I_SET_CHANNEL_VOLUME;
+        fake_bxfile_size s10 OVERRIDE_00317F98 f_00317f98__generated I_BXFILE_SIZE;
+        fake_operator_new s10 OVERRIDE_00317E30 f_00317e30__generated I_OPERATOR_NEW;
+        fake_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated I_MEM_FREE;
     }
 
     macro_rules! scripted_v0_fake {
@@ -1127,26 +921,6 @@ mod tests {
     }
 
     scripted_v0_fake!(
-        fake_find_section,
-        s08::OVERRIDE_002A7BF8 / f_002a7bf8__generated,
-        SCRIPT_FINDSECTION
-    );
-    scripted_v0_fake!(
-        fake_at_section_end,
-        s08::OVERRIDE_002A7F90 / f_002a7f90__generated,
-        SCRIPT_ATC_END
-    );
-    scripted_v0_fake!(
-        fake_strcasecmp,
-        s15::OVERRIDE_0041AA88 / f_0041aa88__generated,
-        SCRIPT_STRCASECMP
-    );
-    scripted_v0_fake!(
-        fake_strcmp,
-        s15::OVERRIDE_004165A8 / f_004165a8__generated,
-        SCRIPT_STRCMP
-    );
-    scripted_v0_fake!(
         fake_world_query,
         s08::OVERRIDE_002C0A58 / f_002c0a58__generated,
         SCRIPT_WORLDQUERY
@@ -1157,13 +931,191 @@ mod tests {
         SCRIPT_NEWPLAYER
     );
 
-    fn fake_sprintf(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sprintf), ee::s15::f_00417828__generated);
+    // The texts the loaders lend: journalled with the first argument, so the formatted bank
+    // message and each song name are compared as well as the call.
+    fn journal_text(c: &mut Cpu, counter: u32, journal: u32, first: u64, text: u32) {
+        let n = c.bus.read32(counter);
+        c.bus.write32(counter, n.wrapping_add(1));
+        let entry = journal + TEXT_ENTRY * (n & 7);
+        c.bus.write64(entry, first);
+        for k in 0..0x50u32 {
+            let b = c.bus.read8(text.wrapping_add(k));
+            c.bus.write8(entry + 8 + k, b);
+            if b == 0 {
+                break;
+            }
         }
-        c.bus.write64(JOURNAL_SPRINTF_T0, c.g[T0][0]);
-        c.g[V0][0] = c.bus.read64(ANS + 16 * I_SPRINTF);
+    }
+
+    fn fake_load_bank(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_load_bank), ee::s07::f_0028bc58__generated);
+        }
+        let (a1, a2) = (c.g[A1][0], c.g[A2][0] as u32);
+        journal_text(c, LOAD_N, LOAD_JOURNAL, a1, a2);
+        c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_enable_song(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_enable_song),
+                ee::s08::f_002b3ee8__generated,
+            );
+        }
+        let (a0, a1) = (c.g[A0][0], c.g[A1][0] as u32);
+        journal_text(c, SONG_N, SONG_JOURNAL, a0, a1);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // `FILE_loadat`: the fixture's text into the buffer `operator new` gave.
+    fn fake_file_loadat(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_file_loadat),
+                ee::s14::f_003e1b68__generated,
+            );
+        }
+        let dst = c.g[A1][0] as u32;
+        let n = c.g[A2][0] as u32;
+        for i in 0..n.min(0x400) {
+            let b = c.bus.read8(INI_TEXT + i);
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // The old body's parser methods and libc string calls run for real, folded: the typed side
+    // does the same work in Rust (an owned `IniParser`, direct comparisons, `sprintf_bytes`). A
+    // leaf reached inside a folded method (`strcasecmp` from `GetString`) runs its body directly.
+    // The constructor and destructor are not folded: `parser_map` drops their entries, so their
+    // file and free calls still compare with those of `IniParser::open` and `close`.
+    fn folded(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(IN_FOLD, 1);
+        fakes::fold(c, body);
+        c.bus.write32(IN_FOLD, 0);
+    }
+
+    macro_rules! fold_fakes {
+        ($(($fake:ident, $shard:ident, $slot:ident, $gen:ident, $leaf:expr)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($fake), ee::$shard::$gen);
+                    }
+                    // Any producer reached inside a folded one (a method calling another method
+                    // or a leaf) runs directly: it is part of the outer fold.
+                    if c.bus.read32(IN_FOLD) != 0 {
+                        return ee::$shard::$gen(c);
+                    }
+                    folded(c, ee::$shard::$gen);
+                }
+            )*
+            fn hook_folds() {
+                $(
+                    hook(
+                        addr_of_mut!(ee::$shard::$slot),
+                        $fake,
+                        prev_cell($fake),
+                    );
+                )*
+            }
+        };
+    }
+
+    fold_fakes!(
+        (
+            fold_find_section,
+            s08,
+            OVERRIDE_002A7BF8,
+            f_002a7bf8__generated,
+            false
+        ),
+        (
+            fold_find_section_prefix,
+            s08,
+            OVERRIDE_002A7C68,
+            f_002a7c68__generated,
+            false
+        ),
+        (
+            fold_skip_section_headers,
+            s08,
+            OVERRIDE_002A7A20,
+            f_002a7a20__generated,
+            false
+        ),
+        (
+            fold_is_eof,
+            s08,
+            OVERRIDE_002A7F90,
+            f_002a7f90__generated,
+            false
+        ),
+        (
+            fold_read_token,
+            s08,
+            OVERRIDE_002A7DA0,
+            f_002a7da0__generated,
+            false
+        ),
+        (
+            fold_get_string,
+            s08,
+            OVERRIDE_002A7FF8,
+            f_002a7ff8__generated,
+            false
+        ),
+        (
+            fold_strcasecmp,
+            s15,
+            OVERRIDE_0041AA88,
+            f_0041aa88__generated,
+            true
+        ),
+        (
+            fold_strcmp,
+            s15,
+            OVERRIDE_004165A8,
+            f_004165a8__generated,
+            true
+        ),
+        (
+            fold_strcpy,
+            s15,
+            OVERRIDE_004166F4,
+            f_004166f4__generated,
+            true
+        ),
+        (
+            fold_sprintf,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            true
+        ),
+    );
+
+    fn parser_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            INI_CTOR | INI_DTOR => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// Serve `text` as the ini file (`BXFILE_size`, `operator new`, `FILE_loadat`).
+    fn serve_text(c: &mut Cpu, text: &str) {
+        for (i, b) in text.bytes().enumerate() {
+            c.bus.write8(INI_TEXT + i as u32, b);
+        }
+        set_ans(c, I_BXFILE_SIZE, text.len() as u64, 0);
+        set_ans(c, I_OPERATOR_NEW, INI_BUF as u64, 0);
+        set_ans(c, I_MEM_FREE, 0, 0);
     }
 
     fn fake_play_music(c: &mut Cpu) {
@@ -1191,26 +1143,6 @@ mod tests {
     fn arm(c: &mut Cpu) {
         arm_generic();
         hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7BF8),
-            fake_find_section,
-            prev_cell(fake_find_section),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7F90),
-            fake_at_section_end,
-            prev_cell(fake_at_section_end),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_0041AA88),
-            fake_strcasecmp,
-            prev_cell(fake_strcasecmp),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004165A8),
-            fake_strcmp,
-            prev_cell(fake_strcmp),
-        );
-        hook(
             addr_of_mut!(ee::s08::OVERRIDE_002C0A58),
             fake_world_query,
             prev_cell(fake_world_query),
@@ -1219,11 +1151,6 @@ mod tests {
             addr_of_mut!(ee::s01::OVERRIDE_00145D38),
             fake_new_player_flag,
             prev_cell(fake_new_player_flag),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00417828),
-            fake_sprintf,
-            prev_cell(fake_sprintf),
         );
         hook(
             addr_of_mut!(ee::s07::OVERRIDE_0028CF98),
@@ -1235,6 +1162,25 @@ mod tests {
             fake_virtual,
             prev_cell(fake_virtual),
         );
+        hook_folds();
+        hook(
+            addr_of_mut!(ee::s07::OVERRIDE_0028BC58),
+            fake_load_bank,
+            prev_cell(fake_load_bank),
+        );
+        hook(
+            addr_of_mut!(ee::s08::OVERRIDE_002B3EE8),
+            fake_enable_song,
+            prev_cell(fake_enable_song),
+        );
+        hook(
+            addr_of_mut!(ee::s14::OVERRIDE_003E1B68),
+            fake_file_loadat,
+            prev_cell(fake_file_loadat),
+        );
+        put32(c, IN_FOLD, 0);
+        put32(c, LOAD_N, 0);
+        put32(c, SONG_N, 0);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1435,116 +1381,115 @@ mod tests {
 
     // --- LoadFrontEndAudio. ----------------------------------------------------------------
 
+    /// The front-end ini text of fixture `p`. Every file with an `FE` section has a `GLOBAL`
+    /// `BASEPATH` and every `MAIN` has a value (the old body reads its uninitialised buffers
+    /// otherwise).
+    fn fe_text(p: u32) -> String {
+        match p {
+            0 => String::new(),
+            1 => "[GLOBAL]\n".into(),
+            2 => "[GLOBAL]\nBASEPATH = \"d\"\n".into(),
+            3 => "[GLOBAL]\nBASEPATH = \"d\"\n[FE]\n".into(),
+            4 => "[GLOBAL]\nBASEPATH = \"d\"\n[FE]\nMAIN = \"fe\"\n".into(),
+            5 => "[GLOBAL]\nBASEPATH = \"base\"\n[FE]\nFOO = \"x\"\nBASEPATH = \"own\"\nMAIN = \"two\"\nmain = \"three\"\n"
+                .into(),
+            6 => "[OTHER]\n[GLOBAL]\nBASEPATH = \"g\"\nMISC = \"y\"\n[FE]\nMAIN = \"m\"\n".into(),
+            _ => "# c\n[GLOBAL]\nBASEPATH = \"g\"\n# d\n[FE]\n# e\nMAIN = \"m\"\n".into(),
+        }
+    }
+
     #[test]
     fn ssx_audio_system_load_front_end_audio_boundary() {
-        // Branches: GLOBAL section found/absent, loop iterations 0..2, FE section found/absent,
-        // FE loop iterations 0..2 with strcasecmp equal (sprintf + SndBankMan_LoadBank) or not,
-        // both vtable deltas, and T0 recorded for sprintf and the vtable call.
+        // Branches: an empty file; GLOBAL absent / present with and without BASEPATH and with
+        // other keys; FE absent / empty / with MAIN keys (several, one in lower case, one after
+        // a BASEPATH key of its own: the message uses the newest path), other keys and
+        // comments; both vtable deltas; the formatted bank messages are journalled with their
+        // arguments (so is the t0 of the vtable call). Not covered: an FE section after a GLOBAL
+        // with no BASEPATH (the old body reads its buffer uninitialised).
         fakes::boundary_mapped(
             old_load_front_end_audio,
             new_load_front_end_audio,
             128,
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_5fb0);
+                crate::difftest::elf_image(c);
                 fill(c, &mut r, SELF, 0x6500 / 4);
                 put32(c, SELF + 0x118, BANK_ROOT);
                 put32(c, BANK_ROOT, BANK_MAN);
                 put32(c, SELF + 0x5558, HOOK_OBJ);
-                let delta: i16 = if (seed / 16) % 2 == 0 { 0x7c } else { -0x18 };
+                let delta: i16 = if (seed / 8) % 2 == 0 { 0x7c } else { -0x18 };
                 c.bus.write16(HOOK_OBJ + 0x10, delta as u16);
                 put32(c, HOOK_OBJ + 0x14, 0x0028_9650);
                 put32(c, GAME_GP + 0x464, DATA + 0x2b200 + (r.next_u32() & 0x3c));
-                let global_found = seed % 2 == 0;
-                let fe_found = (seed / 2) % 2 == 0;
-                let k1 = if global_found { (seed / 4) % 3 } else { 0 };
-                let k2 = if fe_found { (seed / 12) % 3 } else { 0 };
-                let mut endv = Vec::new();
-                if global_found {
-                    for _ in 0..k1 {
-                        endv.push(0);
-                    }
-                    endv.push(1);
-                }
-                if fe_found {
-                    for _ in 0..k2 {
-                        endv.push(0);
-                    }
-                    endv.push(1);
-                }
-                set_queue(c, SCRIPT_ATC_END, &endv);
-                set_queue(
-                    c,
-                    SCRIPT_FINDSECTION,
-                    &[
-                        if global_found { 1 } else { 0 },
-                        if fe_found { 1 } else { 0 },
-                    ],
-                );
-                let mut cmps = Vec::new();
-                for i in 0..k2 {
-                    let equal = (((seed / 3) + i) % 2) == 0;
-                    cmps.push(if equal { 0 } else { 1 });
-                }
-                if cmps.is_empty() {
-                    cmps.push(0);
-                }
-                set_queue(c, SCRIPT_STRCASECMP, &cmps);
-                set_ans(c, I_INI_READ_TOKEN, sx(DATA + 0x2b300) as u64, 0);
+                serve_text(c, &fe_text(seed % 8));
                 set_ans(c, I_GET_GAIN_PTR, sx(DATA + 0x2b400) as u64, 0);
                 set_ans(c, I_VIRTUAL, r.next_u32() as u64, 0);
-                set_ans(c, I_SPRINTF, 0, 0);
                 set_args(c, &[SELF]);
             },
-            fakes::kernel_map,
+            parser_map,
             &[],
         );
     }
 
     // --- LoadPlaylist. ---------------------------------------------------------------------
 
+    const PLAYLIST_NAME: u32 = DATA + 0x2b700;
+
+    /// The playlist ini text of fixture `p` (the searched name is `rock`). Every `SONG` has a
+    /// value (the old body lends its uninitialised buffer otherwise).
+    fn playlist_text(p: u32) -> String {
+        match p {
+            0 => String::new(),
+            1 => "[other]\nSONG = \"a\"\n".into(),
+            2 => "[rock]\n".into(),
+            3 => "[rock]\nSONG = \"a\"\nSONG = \"b\"\n".into(),
+            4 => "[rock_mix]\nSONG = \"x\"\nFOO = \"y\"\nsong = \"z\"\n[next]\nSONG = \"no\"\n"
+                .into(),
+            5 => "# c\n[ro]\nFOO = \"1\"\n".into(),
+            _ => "[rock]\nBASEPATH\nSONG = \"a\"\n".into(),
+        }
+    }
+
     #[test]
     fn ssx_audio_system_load_playlist_boundary() {
-        // Branches: section found/absent, SONG-scan loop 0..2 keys with strcasecmp equal or not,
-        // name search match at each index 0..19 or none (20), and the 64-bit active-map copy.
+        // Branches: an empty file; no section for the name; a section found by exact name, by a
+        // longer name and by a shorter prefix; SONG keys 0..2 (one in lower case, one after the
+        // section's own keys, none past the next section), the song names journalled; the name
+        // search matching at each index 0..19 or none (20), and the 64-bit active-map copy.
+        // Not covered: a SONG key whose value fails to parse (the old body lends an
+        // uninitialised buffer).
         fakes::boundary_mapped(
             old_load_playlist,
             new_load_playlist,
             168,
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_9520);
+                crate::difftest::elf_image(c);
                 fill(c, &mut r, SELF, 0x6300 / 4);
                 put32(c, GAME_GP + 0x46c, DATA + 0x2b500 + (r.next_u32() & 0x3c));
                 put32(c, SELF + 0x510, r.next_u32());
                 put32(c, SELF + 0x514, r.next_u32());
-                let found = seed % 2 == 0;
-                set_ans(c, I_FIND_SECTION_PREFIX, if found { 5 } else { 0 }, 0);
-                let k1 = if found { (seed / 2) % 3 } else { 0 };
-                let mut endv = Vec::new();
-                if found {
-                    for _ in 0..k1 {
-                        endv.push(0);
-                    }
-                    endv.push(1);
+                serve_text(c, &playlist_text(seed % 7));
+                for (i, b) in b"rock\0".iter().enumerate() {
+                    c.bus.write8(PLAYLIST_NAME + i as u32, *b);
                 }
-                set_queue(c, SCRIPT_ATC_END, &endv);
-                let mut cmps = Vec::new();
-                for i in 0..k1 {
-                    let song = (((seed / 7) + i) % 2) == 0;
-                    cmps.push(if song { 0 } else { 1 });
-                }
-                if cmps.is_empty() {
-                    cmps.push(0);
-                }
-                set_queue(c, SCRIPT_STRCASECMP, &cmps);
+                // The name table: `rock` at the matching index, other names elsewhere.
                 let match_idx = seed % 21;
-                let sr: Vec<u32> = (0..20)
-                    .map(|i| if i == match_idx { 0 } else { 1 })
-                    .collect();
-                set_queue(c, SCRIPT_STRCMP, &sr);
-                set_ans(c, I_INI_READ_TOKEN, sx(DATA + 0x2b600) as u64, 0);
-                set_args(c, &[SELF, DATA + 0x2b700]);
+                for i in 0..20u32 {
+                    let name = if i == match_idx {
+                        "rock".to_string()
+                    } else {
+                        format!("pl{i}")
+                    };
+                    let at = SELF + 0x60a4 + 20 * i;
+                    for (k, b) in name.bytes().enumerate() {
+                        c.bus.write8(at + k as u32, b);
+                    }
+                    c.bus.write8(at + name.len() as u32, 0);
+                }
+                set_args(c, &[SELF, PLAYLIST_NAME]);
             },
-            fakes::kernel_map,
+            parser_map,
             &[],
         );
     }

@@ -124,9 +124,9 @@ const SYS_RING_WRITE: u32 = 0x5984;
 const SYS_RING_READ: u32 = 0x5988;
 
 /// `RaceMan`: rider count and rider pointer array.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_COUNT: u32 = 0x78;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_RIDERS: u32 = 0x28;
 
 /// `Rider` / `cController` fields.
@@ -146,7 +146,7 @@ const ANIM_AIR_MODE: u32 = 0xac;
 const F_TWO: FpuF32 = FpuF32(0x4000_0000);
 
 /// `SSXAudioSystem` speech/uber mode fields.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const UBER_GAME_MODE: u32 = 0x214;
 const UBER_RIDER_PLAYER_ID: u32 = 0x870;
 

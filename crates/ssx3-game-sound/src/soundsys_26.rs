@@ -19,11 +19,10 @@
 //! `deliver_event_here` at the old back-edge heads; the adapter sends non-entry resumes through
 //! `jump_out` (same convention as the other dispatcher-shaped sound functions).
 //!
-//! Held out of `TYPED` under Rule 4: `IniParser_ReadFloat` (0x002a7e60) skips whitespace and
-//! reads a token via legacy callees and then calls legacy `sscanf` (0x004178b0) with the guest
-//! stack slot at `sp + 0` as its float out-record and loads `f0` back from that slot. The out-
-//! record is private guest-stack scratch written by a legacy callee and read back by the typed
-//! body; the old body is kept and the frontier is exactly that `sp+0` out-record.
+//! `IniParser_ReadFloat` (0x002a7e60) skips whitespace, reads a token through the parser's own
+//! methods and returns the float [`scan_float`] makes of it (what `sscanf(token, "%f", &v)`
+//! stores), as an owned value instead of a stack slot lent to the register-level `sscanf`; a
+//! token with no number gives 0.0 (the old body returned a stale stack word).
 //!
 //! Floats: none of the implemented functions does FPU arithmetic (`CrowdAudio_StopAll` sets
 //! `f12` to zero bits before each source-removal call). Not reproduced on purpose: cycle
@@ -32,10 +31,11 @@
 //! stale argument registers for callees that ignore them, and `v0` leftovers of void functions.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::{arg, arg64, set_fret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -47,6 +47,8 @@ type R<T> = Result<T, Unwound>;
 
 const CROWD_INSTANCE_ADD_SOURCE: u32 = 0x002a_5d08;
 const CROWD_INSTANCE_REMOVE_ALL_SOURCES: u32 = 0x002a_6430;
+const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
+const INI_READ_TOKEN: u32 = 0x002a_7da0;
 const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
 const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
 const MIDI_BANKS_BASE_CTOR: u32 = 0x0028_fd00;
@@ -284,12 +286,68 @@ pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
     Ok(result)
 }
 
-// --- IniParser_ReadFloat: held out of TYPED under Rule 4 (see module docs). --------------------
+// --- IniParser_ReadFloat (0x002a7e60). ---------------------------------------------------------
 
-// `float IniParser_ReadFloat(IniParser* self)` (0x002a7e60): legacy `SkipWhitespace`,
-// `ReadToken` and `sscanf` with a stack out-record at `sp+0`, read back as `f0`. Held out of
-// `TYPED` under Rule 4 (legacy callee-written out-record on the private guest frame); the old
-// body stays installed.
+/// What `sscanf(text, "%f", &v)` stores in `v` (newlib: leading white space, then the longest
+/// `[sign] digits [. digits] [e [sign] digits]` with at least one mantissa digit goes through
+/// `strtod`, and the double is cut to a float): its bits; `None` when the text holds no number.
+/// Hexadecimal, `inf` and `nan` spellings are not read.
+pub(crate) fn scan_float(text: &[u8]) -> Option<u32> {
+    let mut i = 0;
+    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
+        i += 1;
+    }
+    let start = i;
+    if matches!(text.get(i), Some(b'-' | b'+')) {
+        i += 1;
+    }
+    let digits = |i: &mut usize| {
+        let from = *i;
+        while text.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - from
+    };
+    let mut mantissa = digits(&mut i);
+    if text.get(i) == Some(&b'.') {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return None;
+    }
+    if matches!(text.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(text.get(j), Some(b'-' | b'+')) {
+            j += 1;
+        }
+        if digits(&mut j) != 0 {
+            i = j;
+        }
+    }
+    let number = std::str::from_utf8(&text[start..i]).ok()?;
+    let value: f64 = number.parse().ok()?;
+    // The old `sscanf` negates by subtraction from zero: a zero result is +0.0 whatever the sign
+    // ("-0.0" reads as 0.0).
+    let value = value as f32;
+    Some(if value == 0.0 { 0 } else { value.to_bits() })
+}
+
+/// `float IniParser_ReadFloat(IniParser* self)` (0x002a7e60, `FileParser_GetFloat`): skip blanks,
+/// read the next token into the buffer at `self+0xc` and return the float in it (0.0 for none).
+pub fn ini_parser_read_float(c: &mut Cpu, parser: u32) -> R<FpuF32> {
+    call_full(c, INI_SKIP_WHITESPACE, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, INI_READ_TOKEN, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
+    let mut text = Vec::new();
+    for i in 0..0x1000u32 {
+        let b = c.lbu(parser.wrapping_add(0xc).wrapping_add(i)) as u8;
+        if b == 0 {
+            break;
+        }
+        text.push(b);
+    }
+    Ok(FpuF32(scan_float(&text).unwrap_or(0)))
+}
 
 // --- MIDIBanks_ctor. ---------------------------------------------------------------------------
 
@@ -830,6 +888,15 @@ fn a_crowd_audio_stop_all(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_ini_parser_read_float(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = ini_parser_read_float(c, arg(c, 0)) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_midi_banks_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = midi_banks_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
@@ -867,6 +934,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002a_7718, a_crowd_audio_stop_all, "CrowdAudio_StopAll"),
     (0x002a_8140, a_midi_banks_ctor, "MIDIBanks_ctor"),
+    (0x002a_7e60, a_ini_parser_read_float, "IniParser_ReadFloat"),
     (
         0x0029_4f78,
         a_ssx_audio_system_play_fe_sound,
@@ -1033,6 +1101,28 @@ mod tests {
             let v = cfg64(c, CFG_RET_2906B8);
             answer(c, v)
         };
+        fake_skip_whitespace s08 OVERRIDE_002A78F8 f_002a78f8__generated |c| {
+            answer(c, 0)
+        };
+        fake_read_token s08 OVERRIDE_002A7DA0 f_002a7da0__generated |c| {
+            // The next token: the text at READ_FLOAT_TEXT, copied into the parser's buffer.
+            let p = c.g[A0][0] as u32;
+            let mut i = 0;
+            loop {
+                let b = c.bus.read8(READ_FLOAT_TEXT + i);
+                c.bus.write8(p.wrapping_add(0xc).wrapping_add(i), b);
+                if b == 0 {
+                    break;
+                }
+                i += 1;
+            }
+            answer(c, 0)
+        };
+        fake_sscanf s15 OVERRIDE_004178B0 f_004178b0__generated |c| {
+            // The typed `ReadFloat` scans the token itself (`scan_float`): the old body's call
+            // runs for real, folded, its out-record being the old frame's private slot.
+            fakes::fold(c, ssx3_ee::s15::f_004178b0__generated)
+        };
         fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| {
             let t0 = c.g[T0][0];
             c.bus.write64(J_MEMSET_T0, t0);
@@ -1070,6 +1160,82 @@ mod tests {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
+    }
+
+    // --- IniParser_ReadFloat -------------------------------------------------------------------
+
+    const READ_FLOAT_PARSER: u32 = DATA + 0x24000;
+    const READ_FLOAT_TEXT: u32 = DATA + 0x24400;
+
+    // The result is `f0`: stored whole next to the integer result.
+    fn old_read_float(c: &mut Cpu) {
+        ssx3_ee::s08::f_002a7e60__generated(c);
+        let f0 = c.f[0] as u64;
+        c.bus.write64(RESULT, f0);
+    }
+
+    fn new_read_float(c: &mut Cpu) {
+        a_ini_parser_read_float(c);
+        let f0 = c.f[0] as u64;
+        c.bus.write64(RESULT, f0);
+    }
+
+    // Branches: a token with a number (plain, signed, padded with white space, fraction only,
+    // exponent, an exponent without digits, trailing text) and a token with none (letters, empty,
+    // a lone sign or point). The old frame's out slot is zero, so a token without a number
+    // gives 0.0 on both sides.
+    const READ_FLOAT_TOKENS: &[&[u8]] = &[
+        b"1.5",
+        b"-2",
+        b"0.1",
+        b"3.14159",
+        b"1e3",
+        b"1e-3",
+        b".5",
+        b"5.",
+        b"abc",
+        b"",
+        b"-",
+        b".",
+        b"1e",
+        b"+7.25e1",
+        b"123456789.123",
+        b"0.000001",
+        b"16777217",
+        b"  2.5x",
+        b"-0.0",
+    ];
+
+    #[test]
+    fn ini_parser_read_float_boundary() {
+        // The old body's `sscanf` initialises newlib's stdio/reent statics (0x454690.., 0x454834..);
+        // the owned-value scan never touches them and only libc code reads them (lazily
+        // initialised), so that range is skipped. The parser object itself is compared.
+        fakes::boundary_mapped(
+            old_read_float,
+            new_read_float,
+            38,
+            &|c, seed| {
+                let mut r = fakes::machine_rt(c, seed, MAGIC as u64 ^ 0x2a7e60, 0);
+                crate::difftest::elf_image(c);
+                c.pc = 0x002a_7e60;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                c.bus.write64(RESULT, 0);
+                for a in (crate::difftest::SP - 0x100..crate::difftest::SP).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
+                fill(c, &mut r, READ_FLOAT_PARSER, 0x40 / 4);
+                let token = READ_FLOAT_TOKENS[seed as usize % READ_FLOAT_TOKENS.len()];
+                for (i, b) in token.iter().enumerate() {
+                    c.bus.write8(READ_FLOAT_TEXT + i as u32, *b);
+                }
+                c.bus.write8(READ_FLOAT_TEXT + token.len() as u32, 0);
+                c.g[A0][0] = sx(READ_FLOAT_PARSER);
+            },
+            fakes::kernel_map,
+            &[0x0045_4000..0x0045_5000],
+        );
     }
 
     // --- CrowdAudio_AddSource ------------------------------------------------------------------

@@ -77,7 +77,7 @@ const VT_BONE_TRANSFORM: u32 = 0xe8;
 const SLOTS: u32 = 0x5a00;
 const SLOT_SIZE: u32 = 0x30;
 const SLOT_COUNT: u32 = 30;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const SLOT_ACTIVE: u32 = 0x0;
 const SLOT_OBJECT: u32 = 0x4;
 const SLOT_BONE: u32 = 0x8;

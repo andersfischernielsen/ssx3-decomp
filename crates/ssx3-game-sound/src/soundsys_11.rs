@@ -76,11 +76,11 @@ const RIDER_PENDING: u32 = 0x874;
 const RIDER_PENDING_COUNT: u32 = 0x87c;
 
 /// `GameModule.raceType` (`+0x214`, 4 is a race) and `SSXRaceMan`'s two racer counts.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_RACE_TYPE: u32 = 0x214;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_MAN_COUNT_A: u32 = 0x7c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_MAN_COUNT_B: u32 = 0x80;
 
 /// `BankMonitor`: the push queue (`+0x1d8`), its inline 24-byte record template (`+0x1dc`), the

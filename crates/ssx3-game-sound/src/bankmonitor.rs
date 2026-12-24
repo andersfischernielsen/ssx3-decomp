@@ -22,6 +22,7 @@ use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::soundsys_7::IniParser;
 use crate::streamsys::{STATE_INACTIVE, STATE_PLAYING, STATE_QUEUED};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -163,13 +164,27 @@ fn bank_slot(index: u32) -> u32 {
 /// of `flags` is set. Returns the delete result when called, otherwise 0.
 pub fn ini_parser_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     let base = rd32(c, this.wrapping_add(FP_BASE_PTR));
-    if base != 0 {
-        gcall(c, EA_MEM_FREE, [base])?;
-    }
+    free_ini_file(c, base)?;
     if flags & 1 == 0 {
         return Ok(0);
     }
     gcall(c, OPERATOR_DELETE, [this])
+}
+
+/// Free the file buffer of a parser (`mBasePtr`) when there is one.
+fn free_ini_file(c: &mut Cpu, base: u32) -> R<()> {
+    if base != 0 {
+        gcall(c, EA_MEM_FREE, [base])?;
+    }
+    Ok(())
+}
+
+impl IniParser {
+    /// The destructor's free of an owned parser (`FileParser::~FileParser`, 0x2a7890, without the
+    /// `delete this`): free the file buffer `IniParser::open` allocated.
+    pub fn close(self, c: &mut Cpu) -> R<()> {
+        free_ini_file(c, self.base)
+    }
 }
 
 /// `FileParser_IsEOF` (0x2a7f90): at the end of a section: 1 when the file position is at or past

@@ -2,11 +2,12 @@
 //! name reader, the audio-system destructor and the music event helper, as typed native Rust
 //! (cluster n20, list `list-n20-sound-ssxaudio-6`).
 //!
-//! The audio system (`cSSXAudio`) and its `FileParser` scratch stay in guest RAM at their
-//! original layout; fields are accessed through named offsets below. Calls into functions that
-//! are still register-level (the `FileParser` methods, `strcasecmp`/`strcpy`, the subsystem
-//! destructors, `SetChannelVolume`/`SetSfxSubChannelsEnabled`) stay `gcall`s by address, so the
-//! call logs match the old bodies'.
+//! The audio system (`cSSXAudio`) stays in guest RAM at its original layout; fields are accessed
+//! through named offsets below. The mix and play-list loaders read their `.inf` files with an
+//! owned [`IniParser`] value (no guest parser object) and compare keys in Rust. Calls into
+//! functions that are still register-level (`BXFILE_exists`, the subsystem destructors,
+//! `SetChannelVolume`/`SetSfxSubChannelsEnabled`) stay `gcall`s by address, so the call logs
+//! match the old bodies'.
 //!
 //! Floats: the mix `TIME` conversion uses [`FpuF32`] (`cvt.s.w` then `mul.s` in the old order).
 //! The preset constants are loaded from `.lit4` through `gp` exactly where the old body loads
@@ -23,6 +24,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -33,14 +35,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const BXFILE_EXISTS: u32 = 0x0031_7f38;
-const FILE_PARSER_CTOR: u32 = 0x002a_77f8;
-const FILE_PARSER_DTOR: u32 = 0x002a_7890;
-const FILE_PARSER_FIND_NEXT_SECTION: u32 = 0x002a_7b08;
-const FILE_PARSER_GET_NAME: u32 = 0x002a_7da0;
-const FILE_PARSER_IS_EOF: u32 = 0x002a_7f90;
-const FILE_PARSER_ASSIGN_INT: u32 = 0x002a_80d8;
-const STRCASECMP: u32 = 0x0041_aa88;
-const STRCPY: u32 = 0x0041_66f4;
 
 const SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
 const SSX_AUDIO_SYSTEM_SET_SFX_SUB_CHANNELS_ENABLED: u32 = 0x0028_75d0;
@@ -111,30 +105,18 @@ const GP_PRESET_NO_MUSIC: i32 = -0x45ec;
 const GP_PRESET_EFFECTS_ONLY: i32 = -0x45e8;
 const GP_PRESET_MUSIC_ONLY: i32 = -0x45e4;
 
-/// The string constants the mix loader matches (two `.rodata` clusters: `0x4a0000` and
-/// `0x480000`; the generated twin builds them from those bases, e.g. `0x480000 + 0x2930`).
-const KEY_MUSIC: u32 = 0x004a_35d8;
-const KEY_DJ: u32 = 0x004a_35e0;
-const KEY_PA: u32 = 0x004a_35e8;
-const KEY_CHARACTER: u32 = 0x0048_2930;
-const KEY_BOARD: u32 = 0x004a_35b0;
-const KEY_COLLISION: u32 = 0x0048_2940;
-const KEY_AMBIENT: u32 = 0x004a_35f0;
-const KEY_ARCADE_SFX: u32 = 0x0048_2950;
-const KEY_ARCADE_SPEECH: u32 = 0x0048_2960;
-const KEY_TIME: u32 = 0x004a_35f8;
-
-/// `(key string, mAudioMixes field offset)`, in the old body's comparison order.
-const MIX_KEYS: [(u32, u32); 9] = [
-    (KEY_MUSIC, 0x00),
-    (KEY_DJ, 0x04),
-    (KEY_PA, 0x08),
-    (KEY_CHARACTER, 0x0c),
-    (KEY_BOARD, 0x10),
-    (KEY_COLLISION, 0x14),
-    (KEY_AMBIENT, 0x18),
-    (KEY_ARCADE_SFX, 0x1c),
-    (KEY_ARCADE_SPEECH, 0x20),
+/// The mix keys the loader matches without case, with the `mAudioMixes` field each fills; the
+/// `TIME` key is read separately.
+const MIX_KEYS: [(&[u8], u32); 9] = [
+    (b"MUSIC", 0x00),
+    (b"DJ", 0x04),
+    (b"PA", 0x08),
+    (b"CHARACTER", 0x0c),
+    (b"BOARD", 0x10),
+    (b"COLLISION", 0x14),
+    (b"AMBIENT", 0x18),
+    (b"ARCADESFX", 0x1c),
+    (b"ARCADESPEECH", 0x20),
 ];
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -190,94 +172,62 @@ fn init_audio_mixes(c: &mut Cpu, this: u32) {
     }
 }
 
-/// One matched integer key: `AssignInt(&parser, key, &val)` then store `val` into the field
-/// named by `field_off` of mix `mNumAudioMixes` (count read after the call, as the old body).
-fn assign_mix_level(
-    c: &mut Cpu,
-    parser: u32,
-    val_slot: u32,
-    this: u32,
-    key: u32,
-    field_off: u32,
-) -> R<()> {
-    gcall(c, FILE_PARSER_ASSIGN_INT, [parser, key, val_slot])?;
-    let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
-    let val = rd32(c, val_slot);
-    let at = this
-        .wrapping_add(AUD_MIXES)
-        .wrapping_add(count.wrapping_mul(AUD_MIX_STRIDE))
-        .wrapping_add(field_off);
-    wr32(c, at, val);
-    Ok(())
-}
-
-/// The TIME key: `AssignInt`, then `(float)val * .lit4[gp - 0x461c]` stored into `mix.time`.
-fn assign_mix_time(c: &mut Cpu, parser: u32, val_slot: u32, this: u32) -> R<()> {
-    gcall(c, FILE_PARSER_ASSIGN_INT, [parser, KEY_TIME, val_slot])?;
-    let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
-    let val = rd32(c, val_slot) as i32;
-    let scale = FpuF32(lit4_bits(c, GP_TIME_SCALE));
-    let time = FpuF32::from_i32(val) * scale;
-    let at = this
-        .wrapping_add(AUD_MIXES)
-        .wrapping_add(count.wrapping_mul(AUD_MIX_STRIDE))
-        .wrapping_add(AUD_MIX_TIME);
-    c.sw(at, time.0 as u64);
-    Ok(())
-}
-
-/// `void cSSXAudio::LoadMixes()` (0x287fc8): read `data/config/mix.inf` with a `FileParser`,
-/// fill all 25 mixes with defaults 100/0, then up to 25 sections whose keys fill the nine
-/// levels and the millisecond TIME (stored in seconds). Finally destroy the parser.
+/// `void cSSXAudio::LoadMixes()` (0x287fc8): read `data/config/mix.inf` with an owned
+/// [`IniParser`], fill all 25 mixes with defaults 100/0, then up to 25 sections whose keys fill
+/// the nine levels and the millisecond TIME (stored in seconds). Finally close the parser.
+///
+/// `val` is the old frame's `int` out slot: a key whose `= value` fails to parse leaves it as the
+/// previous key set it (the old slot was never cleared, so before the first key it was stale
+/// stack; here it starts at 0).
 pub fn ssx_audio_system_load_volume_config(c: &mut Cpu, this: u32) -> R<()> {
     let filename_at = gp(c).wrapping_add(GP_AUDIO_MIX_FILENAME as u32);
     let filename = rd32(c, filename_at);
     wr32(c, this.wrapping_add(AUD_NUM_MIXES), 0);
-    with_stack(c, 0x8d0, |c, frame| -> R<()> {
-        let val_slot = frame.wrapping_add(0x810);
-        gcall(c, FILE_PARSER_CTOR, [frame, filename, 0x100])?;
-        // The old body copies `mBasePtr` into `mPtr` (`parser.cur = parser.start`).
-        let base = rd32(c, frame.wrapping_add(0x4));
-        wr32(c, frame.wrapping_add(0x8), base);
-        init_audio_mixes(c, this);
-        loop {
-            let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
-            if !((count as i32 as i64) < AUD_NUM_MAX_MIXES) {
-                break;
-            }
-            gcall(c, FILE_PARSER_FIND_NEXT_SECTION, [frame])?;
-            if c.g[V0][0] == 0 {
-                break;
-            }
-            loop {
-                gcall(c, FILE_PARSER_IS_EOF, [frame])?;
-                if c.g[V0][0] != 0 {
-                    break;
-                }
-                gcall(c, FILE_PARSER_GET_NAME, [frame])?;
-                let name = c.g[V0][0] as u32;
-                let mut matched = false;
-                for &(key, off) in MIX_KEYS.iter() {
-                    gcall(c, STRCASECMP, [name, key])?;
-                    if c.g[V0][0] == 0 {
-                        assign_mix_level(c, frame, val_slot, this, key, off)?;
-                        matched = true;
-                        break;
-                    }
-                }
-                if !matched {
-                    gcall(c, STRCASECMP, [name, KEY_TIME])?;
-                    if c.g[V0][0] == 0 {
-                        assign_mix_time(c, frame, val_slot, this)?;
-                    }
-                }
-            }
-            let next = rd32(c, this.wrapping_add(AUD_NUM_MIXES)).wrapping_add(1);
-            wr32(c, this.wrapping_add(AUD_NUM_MIXES), next);
+    let mut parser = IniParser::open(c, filename, 0x100)?;
+    // The old body copies `mBasePtr` into `mPtr` (`parser.cur = parser.start`).
+    parser.ptr = parser.base;
+    init_audio_mixes(c, this);
+    let mut val: i32 = 0;
+    loop {
+        let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
+        if !((count as i32 as i64) < AUD_NUM_MAX_MIXES) {
+            break;
         }
-        gcall(c, FILE_PARSER_DTOR, [frame, 2])?;
-        Ok(())
-    })
+        if parser.next_section(c).is_none() {
+            break;
+        }
+        while !parser.at_section_end(c) {
+            let name = parser.read_token(c).to_vec();
+            if let Some(&(key, field)) = MIX_KEYS
+                .iter()
+                .find(|(key, _)| name.eq_ignore_ascii_case(key))
+            {
+                if let Some(level) = parser.get_int(c, key) {
+                    val = level;
+                }
+                let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
+                wr32(c, mix_field(this, count, field), val as u32);
+            } else if name.eq_ignore_ascii_case(b"TIME") {
+                if let Some(millis) = parser.get_int(c, b"TIME") {
+                    val = millis;
+                }
+                let count = rd32(c, this.wrapping_add(AUD_NUM_MIXES));
+                let scale = FpuF32(lit4_bits(c, GP_TIME_SCALE));
+                let time = FpuF32::from_i32(val) * scale;
+                wr32(c, mix_field(this, count, AUD_MIX_TIME), time.0);
+            }
+        }
+        let next = rd32(c, this.wrapping_add(AUD_NUM_MIXES)).wrapping_add(1);
+        wr32(c, this.wrapping_add(AUD_NUM_MIXES), next);
+    }
+    parser.close(c)
+}
+
+/// The address of field `field` of mix number `count`.
+fn mix_field(this: u32, count: u32, field: u32) -> u32 {
+    this.wrapping_add(AUD_MIXES)
+        .wrapping_add(count.wrapping_mul(AUD_MIX_STRIDE))
+        .wrapping_add(field)
 }
 
 // --- SSXAudioSystem_SetDebugMode (cSSXAudio_SetPreset). ---------------------------------------
@@ -392,30 +342,28 @@ pub fn ssx_audio_system_read_playlist_names(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this.wrapping_add(AUD_NUM_PLAYLISTS), 0);
         return Ok(());
     }
-    with_stack(c, 0x840, |c, parser| -> R<()> {
-        gcall(c, FILE_PARSER_CTOR, [parser, filename, 0x100])?;
-        wr32(c, this.wrapping_add(AUD_NUM_PLAYLISTS), 0);
-        loop {
-            let count = rd32(c, this.wrapping_add(AUD_NUM_PLAYLISTS));
-            if !((count as i32 as i64) < AUD_MAX_PLAYLISTS) {
-                break;
-            }
-            gcall(c, FILE_PARSER_FIND_NEXT_SECTION, [parser])?;
-            if c.g[V0][0] == 0 {
-                break;
-            }
-            let section = c.g[V0][0] as u32;
-            let count = rd32(c, this.wrapping_add(AUD_NUM_PLAYLISTS));
-            let dst = this
-                .wrapping_add(AUD_PLAYLIST_NAMES)
-                .wrapping_add(count.wrapping_mul(AUD_PLAYLIST_STRIDE));
-            gcall(c, STRCPY, [dst, section])?;
-            let next = rd32(c, this.wrapping_add(AUD_NUM_PLAYLISTS)).wrapping_add(1);
-            wr32(c, this.wrapping_add(AUD_NUM_PLAYLISTS), next);
+    let mut parser = IniParser::open(c, filename, 0x100)?;
+    wr32(c, this.wrapping_add(AUD_NUM_PLAYLISTS), 0);
+    loop {
+        let count = rd32(c, this.wrapping_add(AUD_NUM_PLAYLISTS));
+        if !((count as i32 as i64) < AUD_MAX_PLAYLISTS) {
+            break;
         }
-        gcall(c, FILE_PARSER_DTOR, [parser, 2])?;
-        Ok(())
-    })
+        let Some(section) = parser.next_section(c) else {
+            break;
+        };
+        // `strcpy` into the 20-byte slot (a longer name runs on into the next slot, as before).
+        let dst = this
+            .wrapping_add(AUD_PLAYLIST_NAMES)
+            .wrapping_add(count.wrapping_mul(AUD_PLAYLIST_STRIDE));
+        for (i, b) in section.iter().enumerate() {
+            c.sb(dst.wrapping_add(i as u32), u64::from(*b));
+        }
+        c.sb(dst.wrapping_add(section.len() as u32), 0);
+        let next = rd32(c, this.wrapping_add(AUD_NUM_PLAYLISTS)).wrapping_add(1);
+        wr32(c, this.wrapping_add(AUD_NUM_PLAYLISTS), next);
+    }
+    parser.close(c)
 }
 
 // --- SSXAudioSystem_dtor. ---------------------------------------------------------------------
@@ -556,7 +504,6 @@ pub fn ssx_audio_system_set_music_event1(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-#[allow(dead_code)]
 fn a_load_volume_config(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_load_volume_config(c, arg(c, 0));
@@ -569,7 +516,6 @@ fn a_set_debug_mode(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_read_playlist_names(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_read_playlist_names(c, arg(c, 0));
@@ -590,6 +536,16 @@ fn a_set_music_event1(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0028_7fc8,
+        a_load_volume_config,
+        "SSXAudioSystem_LoadVolumeConfig",
+    ),
+    (
+        0x0028_9470,
+        a_read_playlist_names,
+        "SSXAudioSystem_ReadPlaylistNames",
+    ),
     (0x0028_8f60, a_set_debug_mode, "SSXAudioSystem_SetDebugMode"),
     (0x0028_5210, a_dtor, "SSXAudioSystem_dtor"),
     (
@@ -616,25 +572,20 @@ mod tests {
 
     // Fixture data, all in DATA+0x10000..0x40000.
     const CFG: u32 = DATA + 0x11000;
-    const FIND_CTR: u32 = CFG + 0x00;
-    const ISEOF_CTR: u32 = CFG + 0x04;
-    const GETNAME_CTR: u32 = CFG + 0x08;
-    const ASSIGN_CTR: u32 = CFG + 0x0c;
     const EXISTS_ANS: u32 = CFG + 0x10;
     const DELBIG_ADDR: u32 = CFG + 0x18;
     const DELBIG_VAL: u32 = CFG + 0x1c;
     const JOURNAL_ADDR: u32 = CFG + 0x20;
     const MUTATE_ADDR: u32 = CFG + 0x24;
     const MUTATE_VAL: u32 = CFG + 0x28;
-    const VALS: u32 = DATA + 0x11100;
-    const NAMES: u32 = DATA + 0x11200;
-    const FIND_SCRIPT: u32 = DATA + 0x11280;
-    const ISEOF_SCRIPT: u32 = DATA + 0x11400;
     const STRINGS: u32 = DATA + 0x11800;
-    const VALUE_LEN: u32 = 16;
-    const NAME_LEN: u32 = 32;
-    const FIND_LEN: usize = 32;
-    const ISEOF_LEN: usize = 128;
+    /// Set while a folded producer runs: nested leaf fakes then run their real body unfolded.
+    const IN_FOLD: u32 = CFG + 0x30;
+    /// The `.inf` text the fakes serve: its length (a 64-bit word), the text and the buffer
+    /// `operator new` answers.
+    const INI_LEN: u32 = CFG + 0x38;
+    const INI_TEXT: u32 = DATA + 0x12000;
+    const INI_BUF: u32 = DATA + 0x14000;
     const THIS: u32 = DATA + 0x16000;
     const OBJ: u32 = DATA + 0x22000;
     const BM: u32 = DATA + 0x24000;
@@ -644,7 +595,6 @@ mod tests {
     const HISTORY: u32 = DATA + 0x27100;
     const HISTORY2: u32 = DATA + 0x27180;
     const STACK_JOURNAL: u32 = DATA + 0x27500;
-    const UNKNOWN_NAME: u32 = STRINGS + 0x800;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -694,20 +644,6 @@ mod tests {
 
     // --- Simple callees: always return zero, leave f12/f13 and guest RAM alone. -----------------
 
-    gated_fake!(
-        fake_parser_ctor,
-        s08,
-        OVERRIDE_002A77F8,
-        f_002a77f8__generated,
-        ok0
-    );
-    gated_fake!(
-        fake_parser_dtor,
-        s08,
-        OVERRIDE_002A7890,
-        f_002a7890__generated,
-        ok0
-    );
     gated_fake!(
         fake_set_channel,
         s07,
@@ -800,96 +736,6 @@ mod tests {
         ok0
     );
 
-    // FileParser_GetName answers the next name pointer from NAMES.
-    fn get_name_body(c: &mut Cpu) {
-        let n = c.bus.read32(GETNAME_CTR);
-        c.bus.write32(GETNAME_CTR, n.wrapping_add(1));
-        let idx = n % NAME_LEN;
-        let v = c.bus.read32(NAMES + 4 * idx);
-        answer(c, v as u64);
-    }
-    gated_fake!(
-        fake_get_name,
-        s08,
-        OVERRIDE_002A7DA0,
-        f_002a7da0__generated,
-        get_name_body
-    );
-
-    // strcasecmp: equal only for the same string address; a mismatch is a high-only nonzero
-    // (the old body checks the whole 64-bit v0).
-    fn strcasecmp_body(c: &mut Cpu) {
-        let a0 = c.g[A0][0] as u32;
-        let a1 = c.g[A1][0] as u32;
-        if a0 == a1 {
-            answer(c, 0);
-        } else {
-            answer(c, 1u64 << 32);
-        }
-    }
-    gated_fake!(
-        fake_strcasecmp,
-        s15,
-        OVERRIDE_0041AA88,
-        f_0041aa88__generated,
-        strcasecmp_body
-    );
-
-    // AssignInt writes the next scripted value through a2.
-    fn assign_int_body(c: &mut Cpu) {
-        let n = c.bus.read32(ASSIGN_CTR);
-        c.bus.write32(ASSIGN_CTR, n.wrapping_add(1));
-        let v = c.bus.read32(VALS + 4 * (n % VALUE_LEN));
-        let out = c.g[A2][0] as u32;
-        c.bus.write32(out, v);
-        answer(c, 1);
-    }
-    gated_fake!(
-        fake_assign_int,
-        s08,
-        OVERRIDE_002A80D8,
-        f_002a80d8__generated,
-        assign_int_body
-    );
-
-    // FindNextSection answers the next 64-bit script entry (zero past the script).
-    fn find_section_body(c: &mut Cpu) {
-        let n = c.bus.read32(FIND_CTR);
-        c.bus.write32(FIND_CTR, n.wrapping_add(1));
-        let v = if (n as usize) < FIND_LEN {
-            c.bus.read64(FIND_SCRIPT + 8 * n)
-        } else {
-            0
-        };
-        answer(c, v);
-    }
-    gated_fake!(
-        fake_find_section,
-        s08,
-        OVERRIDE_002A7B08,
-        f_002a7b08__generated,
-        find_section_body
-    );
-
-    // IsEOF answers the next 64-bit script entry (nonzero past the script ends every loop).
-    fn iseof_body(c: &mut Cpu) {
-        let n = c.bus.read32(ISEOF_CTR);
-        c.bus.write32(ISEOF_CTR, n.wrapping_add(1));
-        let v = if (n as usize) < ISEOF_LEN {
-            c.bus.read64(ISEOF_SCRIPT + 8 * n)
-        } else {
-            1
-        };
-        answer(c, v);
-    }
-    gated_fake!(
-        fake_iseof,
-        s08,
-        OVERRIDE_002A7F90,
-        f_002a7f90__generated,
-        iseof_body
-    );
-
     // BXFILE_exists answers the configured 64-bit word and optionally mutates a guest word
     // (the destructor-like reload of the file-name global after the call).
     fn bxfile_exists_body(c: &mut Cpu) {
@@ -909,28 +755,139 @@ mod tests {
         bxfile_exists_body
     );
 
-    // strcpy: bounded byte copy including the terminating NUL, returns dst.
-    fn strcpy_body(c: &mut Cpu) {
-        let dst = c.g[A0][0] as u32;
-        let src = c.g[A1][0] as u32;
-        let mut i = 0u32;
-        loop {
-            let b = c.bus.read8(src.wrapping_add(i));
-            c.bus.write8(dst.wrapping_add(i), b);
-            i += 1;
-            if b == 0 || i >= 0x40 {
-                break;
-            }
-        }
-        answer(c, dst as u64);
+    // The file the loaders read: `BXFILE_size`, `operator new` and `FILE_loadat` serve the fixture's
+    // text, so the constructor (run for real on the old side) and `IniParser::open` make the same
+    // calls with the same answers.
+    fn bxfile_size_body(c: &mut Cpu) {
+        let v = c.bus.read64(INI_LEN);
+        answer(c, v);
     }
     gated_fake!(
-        fake_strcpy,
-        s15,
-        OVERRIDE_004166F4,
-        f_004166f4__generated,
-        strcpy_body
+        fake_bxfile_size,
+        s10,
+        OVERRIDE_00317F98,
+        f_00317f98__generated,
+        bxfile_size_body
     );
+    fn operator_new_body(c: &mut Cpu) {
+        answer(c, INI_BUF as u64);
+    }
+    gated_fake!(
+        fake_operator_new,
+        s10,
+        OVERRIDE_00317E30,
+        f_00317e30__generated,
+        operator_new_body
+    );
+    fn file_loadat_body(c: &mut Cpu) {
+        let dst = c.g[A1][0] as u32;
+        let n = c.g[A2][0] as u32;
+        for i in 0..n.min(0x2000) {
+            let b = c.bus.read8(INI_TEXT + i);
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        answer(c, 0);
+    }
+    gated_fake!(
+        fake_file_loadat,
+        s14,
+        OVERRIDE_003E1B68,
+        f_003e1b68__generated,
+        file_loadat_body
+    );
+
+    // The old body's parser methods and `strcpy` run for real, folded: the typed side does the
+    // same work in Rust (an owned `IniParser`, a direct byte copy). A leaf reached inside a folded
+    // method (`strcasecmp` from `GetInt`) runs its body directly. The constructor and destructor
+    // are not folded: `parser_map` drops their entries, so their file and free calls still compare
+    // with those of `IniParser::open` and `close`.
+    fn folded(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(IN_FOLD, 1);
+        fakes::fold(c, body);
+        c.bus.write32(IN_FOLD, 0);
+    }
+
+    macro_rules! fold_fakes {
+        ($(($fake:ident, $shard:ident, $slot:ident, $gen:ident, $leaf:expr)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($fake), ee::$shard::$gen);
+                    }
+                    // Any producer reached inside a folded one (a method calling another method
+                    // or a leaf) runs directly: it is part of the outer fold.
+                    if c.bus.read32(IN_FOLD) != 0 {
+                        return ee::$shard::$gen(c);
+                    }
+                    folded(c, ee::$shard::$gen);
+                }
+            )*
+            fn hook_folds() {
+                $(
+                    hook(
+                        addr_of_mut!(ee::$shard::$slot),
+                        $fake,
+                        prev_cell($fake),
+                    );
+                )*
+            }
+        };
+    }
+
+    fold_fakes!(
+        (
+            fold_next_section,
+            s08,
+            OVERRIDE_002A7B08,
+            f_002a7b08__generated,
+            false
+        ),
+        (
+            fold_is_eof,
+            s08,
+            OVERRIDE_002A7F90,
+            f_002a7f90__generated,
+            false
+        ),
+        (
+            fold_read_token,
+            s08,
+            OVERRIDE_002A7DA0,
+            f_002a7da0__generated,
+            false
+        ),
+        (
+            fold_get_int,
+            s08,
+            OVERRIDE_002A80D8,
+            f_002a80d8__generated,
+            false
+        ),
+        (
+            fold_strcasecmp,
+            s15,
+            OVERRIDE_0041AA88,
+            f_0041aa88__generated,
+            true
+        ),
+        (
+            fold_strcpy,
+            s15,
+            OVERRIDE_004166F4,
+            f_004166f4__generated,
+            true
+        ),
+    );
+
+    const INI_CTOR: u32 = 0x002a_77f8;
+    const INI_DTOR: u32 = 0x002a_7890;
+
+    fn parser_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            INI_CTOR | INI_DTOR => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
 
     // FILESYS_delbigsync: optionally writes a configuration word into a configured address so
     // the destructor's reload of the play-history field after the call is exercised.
@@ -951,46 +908,6 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A77F8),
-            fake_parser_ctor,
-            prev_cell(fake_parser_ctor),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7890),
-            fake_parser_dtor,
-            prev_cell(fake_parser_dtor),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7B08),
-            fake_find_section,
-            prev_cell(fake_find_section),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7DA0),
-            fake_get_name,
-            prev_cell(fake_get_name),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A7F90),
-            fake_iseof,
-            prev_cell(fake_iseof),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A80D8),
-            fake_assign_int,
-            prev_cell(fake_assign_int),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_0041AA88),
-            fake_strcasecmp,
-            prev_cell(fake_strcasecmp),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            prev_cell(fake_strcpy),
-        );
         hook(
             addr_of_mut!(ee::s10::OVERRIDE_00317F38),
             fake_bxfile_exists,
@@ -1056,6 +973,23 @@ mod tests {
             fake_delete,
             prev_cell(fake_delete),
         );
+        hook_folds();
+        hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317F98),
+            fake_bxfile_size,
+            prev_cell(fake_bxfile_size),
+        );
+        hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
+            fake_operator_new,
+            prev_cell(fake_operator_new),
+        );
+        hook(
+            addr_of_mut!(ee::s14::OVERRIDE_003E1B68),
+            fake_file_loadat,
+            prev_cell(fake_file_loadat),
+        );
+        c.bus.write32(IN_FOLD, 0);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1069,19 +1003,71 @@ mod tests {
 
     // --- Boundary tests. ----------------------------------------------------------------------
 
+    /// The `mix.inf` text of fixture `seed`: sections of zero to three lines; the nine level keys
+    /// and `TIME` (upper and lower case), a line of an unknown key, and integer values at the
+    /// edges. Every key has a number after its `=` (the old body reads its stack slot
+    /// uninitialised when a value fails to parse).
+    fn mix_text(seed: u32) -> String {
+        let keys = [
+            "MUSIC",
+            "DJ",
+            "PA",
+            "CHARACTER",
+            "BOARD",
+            "COLLISION",
+            "AMBIENT",
+            "ARCADESFX",
+            "ARCADESPEECH",
+            "TIME",
+            "NOT_A_KEY",
+            "music",
+            "time",
+        ];
+        let values = [
+            "0",
+            "1",
+            "100",
+            "-5",
+            "2147483647",
+            "-2147483648",
+            "1000",
+            "12345",
+        ];
+        let sections = [0usize, 1, 2, 3, 5, 10, 23, 24, 25, 26][(seed as usize / 6) % 10];
+        let mut text = String::new();
+        for s in 0..sections {
+            text.push_str(&format!("[S{s}]\n"));
+            for line in 0..(seed as usize + s) % 4 {
+                let k = keys[(seed as usize + 3 * s + line) % keys.len()];
+                let v = values[(seed as usize + s + 5 * line) % values.len()];
+                text.push_str(&format!("{k} = {v}\n"));
+            }
+        }
+        text
+    }
+
+    fn serve_text(c: &mut Cpu, text: &str) {
+        for (i, b) in text.bytes().enumerate() {
+            c.bus.write8(INI_TEXT + i as u32, b);
+        }
+        c.bus.write64(INI_LEN, text.len() as u64);
+    }
+
     #[test]
     fn ssx_audio_system_load_volume_config_boundary() {
-        // Branches: missing-file? (no, LoadMixes always constructs the parser), FindNextSection
-        // zero immediately / after some sections / count reaching 25; FindNextSection high-only
-        // nonzero entries; IsEOF nonzero immediately (zero keys) / high-only EOF / keys before
-        // EOF; every key (nine integer levels + TIME) and an unmatched name; TIME int values with
-        // edge bit patterns and varied .lit4 scale.
+        // Branches: an empty file (size 0, nothing loaded); zero, one, a few, 23 to 26 sections
+        // (the 25-mix limit stops the loop with the file unread); sections with zero to three
+        // lines; every key (nine integer levels, TIME in both cases, a lower-case level key) and
+        // an unknown key; integer values at the edges (negative, int max/min) and varied .lit4
+        // TIME scales. Not covered: a key whose value is not a number (the old body reads its
+        // uninitialised stack slot there).
         fakes::boundary_mapped(
             ee::s07::f_00287fc8__generated,
             a_load_volume_config,
-            64,
+            120,
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_7fc8);
+                crate::difftest::elf_image(c);
                 fill(c, &mut r, THIS, 0x1b40);
                 let filename = STRINGS + 0x700;
                 write_name_string(c, filename, "data/config/mix.inf");
@@ -1100,87 +1086,14 @@ mod tests {
                     0x0000_0001,
                 ][(seed as usize) % 6];
                 put32(c, GAME_GP.wrapping_add(GP_TIME_SCALE as u32), scale);
-                // Integer values AssignInt returns (read back with lw, sign-extended).
-                let vals: [u32; 10] = [
-                    0,
-                    1,
-                    100,
-                    0xffff_fffb,
-                    0x7fff_ffff,
-                    0x8000_0000,
-                    0xffff_ffff,
-                    1000,
-                    0x1234_5678,
-                    0xffff_ff9c,
-                ];
-                for (i, &v) in vals.iter().enumerate() {
-                    put32(c, VALS + 4 * i as u32, v);
-                }
-                // GetName's script: the ten key strings and an unknown string, rotated by seed.
-                let keys: [u32; 11] = [
-                    KEY_MUSIC,
-                    KEY_DJ,
-                    KEY_PA,
-                    KEY_CHARACTER,
-                    KEY_BOARD,
-                    KEY_COLLISION,
-                    KEY_AMBIENT,
-                    KEY_ARCADE_SFX,
-                    KEY_ARCADE_SPEECH,
-                    KEY_TIME,
-                    UNKNOWN_NAME,
-                ];
-                write_name_string(c, UNKNOWN_NAME, "NOT_A_KEY");
-                for i in 0..NAME_LEN {
-                    let k = keys[((seed as usize) + i as usize) % keys.len()];
-                    put32(c, NAMES + 4 * i, k);
-                }
-                put32(c, GETNAME_CTR, 0);
-                put32(c, ASSIGN_CTR, 0);
-                put32(c, ISEOF_CTR, 0);
-                put32(c, FIND_CTR, 0);
-                // Outer sections: zero, small, near and at the 25-mix limit.
-                let sections = [0usize, 1, 2, 3, 5, 10, 23, 24, 25][(seed as usize / 6) % 9];
-                for i in 0..FIND_LEN {
-                    let v = if i < sections {
-                        if (i + seed as usize) % 3 == 0 {
-                            1u64 << 33 // high-only nonzero
-                        } else {
-                            (i + 1) as u64
-                        }
-                    } else {
-                        0
-                    };
-                    put64(c, FIND_SCRIPT + 8 * i as u32, v);
-                }
-                // Inner key loops: 0, 1 or 2 keys per section, terminated by a normal or
-                // high-only nonzero IsEOF answer.
-                let mut at = 0usize;
-                for s in 0..sections.min(AUD_NUM_MAX_MIXES as usize) {
-                    let k = (seed as usize + s) % 3;
-                    for _ in 0..k {
-                        if at < ISEOF_LEN {
-                            put64(c, ISEOF_SCRIPT + 8 * at as u32, 0);
-                            at += 1;
-                        }
-                    }
-                    if at < ISEOF_LEN {
-                        let term = if (s + seed as usize) % 2 == 0 {
-                            1u64
-                        } else {
-                            1u64 << 32
-                        };
-                        put64(c, ISEOF_SCRIPT + 8 * at as u32, term);
-                        at += 1;
-                    }
-                }
-                for i in at..ISEOF_LEN {
-                    put64(c, ISEOF_SCRIPT + 8 * i as u32, 1);
-                }
+                serve_text(c, &mix_text(seed));
                 set_args(c, &[THIS]);
             },
-            fakes::kernel_map,
-            &[],
+            parser_map,
+            // The old `sscanf` (under `GetInt`) initialises newlib's stdio/reent statics
+            // (0x454690.., 0x454834..); the owned-value scan never touches them (as in
+            // `soundsys_22`'s `ini_parser_read_int_boundary`).
+            &[0x0045_4000..0x0045_5000],
         );
     }
 
@@ -1256,17 +1169,36 @@ mod tests {
         );
     }
 
+    /// The `playlist.inf` text of fixture `n_sections`: names of every shape (empty, one letter,
+    /// words, one that runs past its 20-byte slot into the next) and comment lines between.
+    fn playlist_text(n_sections: usize, seed: u32) -> String {
+        let mut text = String::new();
+        for i in 0..n_sections {
+            let name = match (i + seed as usize) % 5 {
+                0 => "",
+                1 => "A",
+                2 => "name",
+                3 if i < 18 => "a_very_long_playlist_name_over_twenty",
+                _ => "section",
+            };
+            text.push_str(&format!("# {i}\n[{name}]\nSONG = \"s{i}\"\n"));
+        }
+        text
+    }
+
     #[test]
     fn ssx_audio_system_read_playlist_names_boundary() {
-        // Branches: missing file (whole-64 zero result; high-only nonzero takes the open path),
-        // sections present / none / 20-name limit reached; empty and non-empty names copied at
-        // `mPlayListName[count]` (count*0x14 stride), parser destroyed.
+        // Branches: missing file (whole-64 zero result; high-only nonzero takes the open path);
+        // an existing but empty file; sections present / none / 20-name limit reached (19, 20 and
+        // 25 sections); empty, short and over-long names copied at `mPlayListName[count]`
+        // (count*0x14 stride), the parser closed; the file name reloaded after `BXFILE_exists`.
         fakes::boundary_mapped(
             ee::s07::f_00289470__generated,
             a_read_playlist_names,
             64,
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_9470);
+                crate::difftest::elf_image(c);
                 fill(c, &mut r, THIS, 0x18c0);
                 let filename = STRINGS + 0x700;
                 write_name_string(c, filename, "data/config/playlist.inf");
@@ -1275,7 +1207,6 @@ mod tests {
                     GAME_GP.wrapping_add(GP_PLAYLIST_FILENAME as u32),
                     filename,
                 );
-                put32(c, FIND_CTR, 0);
                 // Missing on a quarter of seeds (all bits zero); open otherwise, including
                 // high-only nonzero answers.
                 let exists: u64 = match seed % 8 {
@@ -1299,24 +1230,10 @@ mod tests {
                     put32(c, MUTATE_VAL, filename2);
                 }
                 let n_sections = [0usize, 1, 2, 5, 19, 20, 25][(seed as usize / 8) % 7];
-                for i in 0..FIND_LEN {
-                    if i < n_sections {
-                        let slot = STRINGS + 0x20 * i as u32;
-                        let s = match (i + seed as usize) % 4 {
-                            0 => "",
-                            1 => "A",
-                            2 => "name",
-                            _ => "section",
-                        };
-                        write_name_string(c, slot, s);
-                        put64(c, FIND_SCRIPT + 8 * i as u32, slot as u64);
-                    } else {
-                        put64(c, FIND_SCRIPT + 8 * i as u32, 0);
-                    }
-                }
+                serve_text(c, &playlist_text(n_sections, seed));
                 set_args(c, &[THIS]);
             },
-            fakes::kernel_map,
+            parser_map,
             &[],
         );
     }

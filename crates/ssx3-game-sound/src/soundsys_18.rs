@@ -78,11 +78,11 @@ const METER_VALUES: u32 = 0x3a8;
 
 /// The race manager's rider pointer slots (`+0x28`), the game module's replay pointer
 /// (`+0x28`) and race state (`+0x214`), the gp-relative race flags word (`gp - 0x6a0`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_MAN_RIDERS: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_REPLAY: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_STATE: u32 = 0x214;
 const GP_RACE_FLAGS: u32 = 0x6a0;
 

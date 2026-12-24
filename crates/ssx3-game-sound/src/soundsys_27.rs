@@ -9,57 +9,48 @@
 //! Calls to every other function stay `gcall`s by address, so the call logs match the old
 //! bodies' (same-unit calls included).
 //!
-//! **Held (rule 4; not in `TYPED`).**
+//! `CrowdAudio_ParseConfig` (`0x002a7040`) is native: the ini reader is the owned
+//! [`IniParser`] value (`soundsys_7`), the formatted keys (`TRICK%d`, ...) are Rust byte strings
+//! from the owned `sprintf` and compared with `eq_ignore_ascii_case`, and each sample path is a
+//! Rust byte string handed to `CrowdAudio_AddSampleFile`'s owned core
+//! (`soundsys_25::crowd_audio_add_sample_file_value`, which lends the one `EAFile_LoadFile`
+//! call its path). [`crowd_audio_parse_config_value`] is the core over an owned parser (what
+//! `CrowdAudio_Load` calls); the installed adapter loads the guest parser object it is given and
+//! stores it back. Where `IniParser_GetString` fails (no `=` after the key) the old body passed
+//! its stale stack buffer on to `CrowdAudio_AddSampleFile`; the native code passes the last
+//! string a successful read produced (empty at first), and the boundary test keeps off that path.
 //!
-//! - `CrowdAudio_ParseConfig` (`0x002a7040`): its old frame has two private guest-stack
-//!   buffers. `IniParser_GetString` writes a C string into the buffer at `sp+0` and the
-//!   returned buffer is passed on to `CrowdAudio_AddSampleFile`; `sprintf` writes the
-//!   formatted key into the 0x200-byte buffer at `sp+0x200` and `strcasecmp` reads it back
-//!   across calls. Until those legacy producers/consumers own the buffer/result as typed
-//!   values, the old body stays installed and this entry stays out of `TYPED`. The exact
-//!   frontier is the `sp+0` `IniParser_GetString` -> `CrowdAudio_AddSampleFile` buffer and
-//!   the `sp+0x200` `sprintf` -> `strcasecmp` buffer; the only guest calls are those six
-//!   parser/crowd/string routines.
-//! - `PS2SoundManager_SetOutputMode` (`0x002a8d90`): `SND_GetConfig` (`0x003b4dd8`) fills the
-//!   0xc0-byte config record in the old frame at `sp`; the typed code writes the mode fields
-//!   into that legacy out-record and passes it on to `SND_SetConfig` (`0x003b4fc0`), and mode
-//!   3 additionally calls `SNDENC_InstallDts` (`0x003bc930`). Until the SND config record is a
-//!   typed value owned by the SND layer, the old body stays installed and this entry stays
-//!   out of `TYPED`. Exact frontier: `SND_GetConfig(sp)` -> `SND_SetConfig(sp)` record (and
-//!   the `SNDENC_InstallDts` call on the same mode-3 path).
+//! `PS2SoundManager_SetOutputMode` (`0x002a8d90`) is native: the options record is an owned
+//! `ssx3_game_sys::snd::SndOptions` from `snd::get_config_value`, patched in Rust and applied
+//! with `snd::set_config_value` (no scratch frame, no `SND_GetConfig`/`SND_SetConfig` guest
+//! calls); mode 3 also calls `SNDENC_InstallDts`.
 //!
-//! The four installed functions use no guest-stack scratch. Floats: none of the installed
+//! The other installed functions use no guest-stack scratch. Floats: none of the installed
 //! functions performs FPU arithmetic; `SSXAudioSystem_RestartHandleSound` preserves the old
 //! `clear f12` (`mtc1 $0,$f12`) on the non-playing `BankMonitor_StopHandle` path and leaves
 //! f12/f13 untouched elsewhere. Not reproduced on purpose: cycle charges, stack frames and
-//! saved registers (apart from the held entries' bridge frames above), event delivery at the
-//! held parser loop back edge, the stale argument/FPU register lanes left for callees that do
+//! saved registers, event delivery at the parser loop back edge, the stale argument/FPU register lanes left for callees that do
 //! not read them, and `v0` leftovers of void functions. Kernel services: none (the sound-lock
 //! calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
+use crate::soundsys_25::crowd_audio_add_sample_file_value;
+use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::snd::{get_config_value, set_config_value};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const INI_READ_TOKEN: u32 = 0x002a_7da0;
-const INI_GET_STRING: u32 = 0x002a_7ff8;
-const INI_GET_FLOAT: u32 = 0x002a_8070;
 const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
 const INI_GET_CHAR: u32 = 0x002a_78e0;
-const INI_AT_SECTION_END: u32 = 0x002a_7f90;
-const CROWD_ADD_SAMPLE_FILE: u32 = 0x002a_4c28;
-const SPRINTF: u32 = 0x0041_7828;
-const STRCASECMP: u32 = 0x0041_aa88;
-const SND_GET_CONFIG: u32 = 0x003b_4dd8;
-const SND_SET_CONFIG: u32 = 0x003b_4fc0;
 const SNDENC_INSTALL_DTS: u32 = 0x003b_c930;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_HANDLE_IS_DONE: u32 = 0x003b_8ab8;
@@ -155,18 +146,6 @@ fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// `table[count] = value` with a fresh count/pointer read (and the 16-byte `0x70` table's
@@ -294,85 +273,66 @@ fn clamp_record(c: &mut Cpu, monitor: u32, queue: u32) -> (u32, u32) {
     (record, byte)
 }
 
-// --- CrowdAudio_ParseConfig (held, rule 4). ----------------------------------------------------
+// --- CrowdAudio_ParseConfig. -------------------------------------------------------------------
 
-/// `void CrowdAudio_ParseConfig(CrowdAudio* self, IniParser* parser)` (0x2a7040): read the
-/// per-index keys `name<1..4>` and fill the crowd source tables (`+0x1c`, `+0x34`, `+0x4c`
-/// string paths and `+0x64/+0x68/+0x6c` float values) until the section ends. Held under
-/// Rule 4: see the module note for the two legacy guest-stack buffers.
+/// `void CrowdAudio_ParseConfig(CrowdAudio* self, IniParser* parser)` (0x2a7040): the parser
+/// object at `parser` read into an owned [`IniParser`], parsed by
+/// [`crowd_audio_parse_config_value`] and stored back.
 pub fn crowd_audio_parse_config(c: &mut Cpu, this: u32, parser: u32) -> R<()> {
-    with_stack(c, 0x4a0, |c, frame| {
-        let str_buf = frame;
-        let fmt_buf = frame.wrapping_add(0x200);
-        let formats = [
-            CROWD_FMT_1C,
-            CROWD_FMT_34,
-            CROWD_FMT_4C,
-            CROWD_FMT_64,
-            CROWD_FMT_68,
-            CROWD_FMT_6C,
-        ];
-        loop {
-            let done = gcall(c, INI_AT_SECTION_END, [parser])?;
-            if done != 0 {
-                break;
-            }
-            let token = gcall(c, INI_READ_TOKEN, [parser])?;
-            let mut index: u32 = 0;
-            loop {
-                let next = index.wrapping_add(1);
-                if (index as i64) >= 3 {
+    let mut ini = IniParser::load(c, parser);
+    crowd_audio_parse_config_value(c, this, &mut ini)?;
+    ini.store(c, parser);
+    Ok(())
+}
+
+/// `CrowdAudio_ParseConfig` over an owned parser: read the per-index keys `TRICK<n>`, `FALL<n>`,
+/// `ANTICIPATE<n>` (sample paths, `+0x1c`, `+0x34`, `+0x4c` of source `n - 1`) and `ATTACK<n>`,
+/// `DECAY<n>`, `MAXBEND<n>` (floats, `+0x64`, `+0x68`, `+0x6c`), `n` in 1..=3, until the section
+/// ends. Keys that match no index are skipped (their value tokens are read as keys, as the old
+/// body did).
+pub fn crowd_audio_parse_config_value(c: &mut Cpu, this: u32, parser: &mut IniParser) -> R<()> {
+    let formats = [
+        CROWD_FMT_1C,
+        CROWD_FMT_34,
+        CROWD_FMT_4C,
+        CROWD_FMT_64,
+        CROWD_FMT_68,
+        CROWD_FMT_6C,
+    ];
+    // The old frame's string buffer: the last path `IniParser_GetString` produced.
+    let mut path: Vec<u8> = Vec::new();
+    while !parser.at_section_end(c) {
+        let token = parser.read_token(c).to_vec();
+        for index in 0..3u32 {
+            let mut matched = None;
+            for (which, &format) in formats.iter().enumerate() {
+                let key = sprintf_guest_format(c, format, &[Arg::Int(u64::from(index + 1))]);
+                if token.eq_ignore_ascii_case(&key) {
+                    matched = Some(which);
                     break;
                 }
-                let mut matched = false;
-                for (fi, &fmt) in formats.iter().enumerate() {
-                    let _ = gcall(c, SPRINTF, [fmt_buf, fmt, next])?;
-                    let cmp = gcall(c, STRCASECMP, [token, fmt_buf])?;
-                    if cmp == 0 {
-                        match fi {
-                            0 | 1 | 2 => {
-                                let base =
-                                    this.wrapping_add(index.wrapping_mul(CROWD_SAMPLE_STRIDE));
-                                let off = match fi {
-                                    0 => CROWD_SFX_BASE,
-                                    1 => CROWD_F_34,
-                                    _ => CROWD_F_4C,
-                                };
-                                let _ = gcall(c, INI_GET_STRING, [parser, token, str_buf])?;
-                                let _ = gcall(
-                                    c,
-                                    CROWD_ADD_SAMPLE_FILE,
-                                    [base.wrapping_add(off), str_buf, 0],
-                                )?;
-                            }
-                            3 | 4 | 5 => {
-                                let base =
-                                    this.wrapping_add(index.wrapping_mul(CROWD_SAMPLE_STRIDE));
-                                let off = match fi {
-                                    3 => CROWD_F_64,
-                                    4 => CROWD_F_68,
-                                    _ => CROWD_F_6C,
-                                };
-                                let _ = gcall(
-                                    c,
-                                    INI_GET_FLOAT,
-                                    [parser, token, base.wrapping_add(off)],
-                                )?;
-                            }
-                            _ => unreachable!(),
-                        }
-                        matched = true;
-                        break;
+            }
+            let Some(which) = matched else { continue };
+            let source = this.wrapping_add(index.wrapping_mul(CROWD_SAMPLE_STRIDE));
+            match which {
+                0..=2 => {
+                    let field = [CROWD_SFX_BASE, CROWD_F_34, CROWD_F_4C][which];
+                    if let Some(read) = parser.get_string(c, &token) {
+                        path = read;
+                    }
+                    crowd_audio_add_sample_file_value(c, source.wrapping_add(field), &path, 0)?;
+                }
+                _ => {
+                    let field = [CROWD_F_64, CROWD_F_68, CROWD_F_6C][which - 3];
+                    if let Some(value) = parser.get_float(c, &token) {
+                        wr32(c, source.wrapping_add(field), value.0);
                     }
                 }
-                if matched {
-                    break;
-                }
-                index = next;
             }
+            break;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- IniParser_ReadToken. ----------------------------------------------------------------------
@@ -398,103 +358,115 @@ pub fn ini_parser_read_token(c: &mut Cpu, parser: u32) -> R<u32> {
     Ok(buffer)
 }
 
-// --- PS2SoundManager_SetOutputMode (held, rule 4). ---------------------------------------------
+// --- PS2SoundManager_SetOutputMode. ------------------------------------------------------------
 
-const OUT_RECORD_SIZE: u32 = 0x120;
+/// Option record fields `PS2SoundManager_SetOutputMode` writes (byte offsets in `SndOptions`).
+mod opt {
+    pub const SAMPLES_28: usize = 0x28;
+    pub const RATE_2A: usize = 0x2a;
+    pub const RATE_2C: usize = 0x2c;
+    pub const FORMAT_2E: usize = 0x2e;
+    pub const FORMAT_2F: usize = 0x2f;
+    pub const FORMAT_30: usize = 0x30;
+    pub const FLAG_3F: usize = 0x3f;
+    pub const FLAG_40: usize = 0x40;
+    pub const FLAG_41: usize = 0x41;
+    pub const MODE_47: usize = 0x47;
+    pub const MODE_49: usize = 0x49;
+    pub const MODE_4C: usize = 0x4c;
+    pub const LEVEL_4E: usize = 0x4e;
+    pub const LEVEL_50: usize = 0x50;
+    pub const LEVEL_52: usize = 0x52;
+    pub const LEVEL_54: usize = 0x54;
+    pub const LEVEL_56: usize = 0x56;
+    pub const LEVEL_58: usize = 0x58;
+}
 
 /// `int PS2SoundManager_SetOutputMode(PS2SoundManager* self, int mode)` (0x2a8d90): read the
 /// sound config, fill the output-mode option fields for `mode` (0..3), install DTS on mode 3
 /// and write the config back; store the mode at `self+8` and return 1 (unchanged) or 2
-/// (reconfigured). Held under Rule 4: see the module note for the legacy config out-record.
-pub fn ps2_sound_manager_set_output_mode(c: &mut Cpu, this64: u64, mode64: u64) -> R<u32> {
-    let this = this64 as u32;
-    let mode = mode64;
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    with_stack(c, OUT_RECORD_SIZE, |c, frame| {
-        let frame64 = sx(frame);
-        // SND_GetConfig(frame); the old body leaves incoming a1..a3 untouched for the call.
-        let _ = call_words(c, SND_GET_CONFIG, &[frame64, mode, a2, a3])?;
-        // Initial option fields (written before the mode branch).
-        c.sh(frame.wrapping_add(0x2a), 0x8ca0);
-        c.sh(frame.wrapping_add(0x2c), 0x5dc0);
-        c.sb(frame.wrapping_add(0x41), 0x32);
-        c.sh(frame.wrapping_add(0x28), 0x14);
-        c.sb(frame.wrapping_add(0x3f), 0);
-        c.sb(frame.wrapping_add(0x40), 0x32);
-        if mode == 2 {
-            // 0x2a8e5c
-            let stored = c.lw(this.wrapping_add(8));
-            if stored != mode {
-                // 0x2a8e70: switch to mode 1
-                wr32(c, this.wrapping_add(8), 1);
-                c.sb(frame.wrapping_add(0x2e), 0x10);
-                c.sb(frame.wrapping_add(0x2f), 0x08);
-                c.sb(frame.wrapping_add(0x30), 0x30);
-                c.sb(frame.wrapping_add(0x49), 0x01);
-                c.sb(frame.wrapping_add(0x47), mode as u8 as u64);
-                c.sb(frame.wrapping_add(0x4c), 0x06);
-                c.sh(frame.wrapping_add(0x4e), 0x48);
-                c.sh(frame.wrapping_add(0x50), 0x140);
-                c.sh(frame.wrapping_add(0x52), 0x44);
-                c.sh(frame.wrapping_add(0x54), 0x28);
-                c.sh(frame.wrapping_add(0x56), 0x120);
-                c.sh(frame.wrapping_add(0x58), 0x24);
-                let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-                return Ok(2);
-            }
-            return Ok(1);
-        }
-        // 0x2a8de4: signed 64-bit comparisons on the full mode register.
-        if (mode as i64) < 3 {
-            if (mode as i64) < 0 {
-                let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-                return Ok(2);
-            }
-            // 0x2a8df8 / 0x2a8ed4
-            let stored_word = c.lw(this.wrapping_add(8));
-            if stored_word == 2 {
-                return Ok(1);
-            }
-            // 0x2a8ee0: mode 0/1 (or any other <3 value with stored != 2)
-            c.sb(frame.wrapping_add(0x2e), 0x10);
+/// (reconfigured). The options record is an owned value (module note).
+pub fn ps2_sound_manager_set_output_mode(c: &mut Cpu, this: u32, mode: u64) -> R<u32> {
+    let (mut o, _caps) = get_config_value(c)?;
+    // Initial option fields (written before the mode branch).
+    o.set_u16(opt::RATE_2A, 0x8ca0);
+    o.set_u16(opt::RATE_2C, 0x5dc0);
+    o.set_u8(opt::FLAG_41, 0x32);
+    o.set_u16(opt::SAMPLES_28, 0x14);
+    o.set_u8(opt::FLAG_3F, 0);
+    o.set_u8(opt::FLAG_40, 0x32);
+    if mode == 2 {
+        // 0x2a8e5c
+        let stored = c.lw(this.wrapping_add(8));
+        if stored != mode {
+            // 0x2a8e70: switch to mode 1
             wr32(c, this.wrapping_add(8), 1);
-            c.sb(frame.wrapping_add(0x2f), 0x08);
-            c.sb(frame.wrapping_add(0x30), 0x30);
-            c.sb(frame.wrapping_add(0x49), 0x01);
-            c.sb(frame.wrapping_add(0x47), 0x02);
-            c.sb(frame.wrapping_add(0x4c), 0x03);
-            c.sh(frame.wrapping_add(0x4e), 0x28);
-            c.sh(frame.wrapping_add(0x50), 0x120);
-            c.sh(frame.wrapping_add(0x52), 0x24);
-            let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
+            o.set_u8(opt::FORMAT_2E, 0x10);
+            o.set_u8(opt::FORMAT_2F, 0x08);
+            o.set_u8(opt::FORMAT_30, 0x30);
+            o.set_u8(opt::MODE_49, 0x01);
+            o.set_u8(opt::MODE_47, mode as u8);
+            o.set_u8(opt::MODE_4C, 0x06);
+            o.set_u16(opt::LEVEL_4E, 0x48);
+            o.set_u16(opt::LEVEL_50, 0x140);
+            o.set_u16(opt::LEVEL_52, 0x44);
+            o.set_u16(opt::LEVEL_54, 0x28);
+            o.set_u16(opt::LEVEL_56, 0x120);
+            o.set_u16(opt::LEVEL_58, 0x24);
+            set_config_value(c, &o)?;
             return Ok(2);
         }
-        // 0x2a8e00: mode >= 3
-        if mode != 3 {
-            let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
+        return Ok(1);
+    }
+    // 0x2a8de4: signed 64-bit comparisons on the full mode register.
+    if (mode as i64) < 3 {
+        if (mode as i64) < 0 {
+            set_config_value(c, &o)?;
             return Ok(2);
         }
-        // mode == 3
+        // 0x2a8df8 / 0x2a8ed4
         let stored_word = c.lw(this.wrapping_add(8));
-        if stored_word == 1 {
+        if stored_word == 2 {
             return Ok(1);
         }
-        // 0x2a8e14
-        c.sb(frame.wrapping_add(0x2e), 0x10);
-        c.sb(frame.wrapping_add(0x2f), 0x08);
-        c.sb(frame.wrapping_add(0x30), 0x18);
-        c.sb(frame.wrapping_add(0x47), 0x04);
-        c.sb(frame.wrapping_add(0x4c), mode as u8 as u64);
-        c.sh(frame.wrapping_add(0x4e), 0x28);
-        c.sh(frame.wrapping_add(0x50), 0x120);
-        c.sh(frame.wrapping_add(0x52), 0x24);
-        c.sb(frame.wrapping_add(0x49), 0x02);
-        let _ = call_words(c, SNDENC_INSTALL_DTS, &[0x18])?;
-        wr32(c, this.wrapping_add(8), 2);
-        let _ = call_words(c, SND_SET_CONFIG, &[frame64])?;
-        Ok(2)
-    })
+        // 0x2a8ee0: mode 0/1 (or any other <3 value with stored != 2)
+        o.set_u8(opt::FORMAT_2E, 0x10);
+        wr32(c, this.wrapping_add(8), 1);
+        o.set_u8(opt::FORMAT_2F, 0x08);
+        o.set_u8(opt::FORMAT_30, 0x30);
+        o.set_u8(opt::MODE_49, 0x01);
+        o.set_u8(opt::MODE_47, 0x02);
+        o.set_u8(opt::MODE_4C, 0x03);
+        o.set_u16(opt::LEVEL_4E, 0x28);
+        o.set_u16(opt::LEVEL_50, 0x120);
+        o.set_u16(opt::LEVEL_52, 0x24);
+        set_config_value(c, &o)?;
+        return Ok(2);
+    }
+    // 0x2a8e00: mode >= 3
+    if mode != 3 {
+        set_config_value(c, &o)?;
+        return Ok(2);
+    }
+    // mode == 3
+    let stored_word = c.lw(this.wrapping_add(8));
+    if stored_word == 1 {
+        return Ok(1);
+    }
+    // 0x2a8e14
+    o.set_u8(opt::FORMAT_2E, 0x10);
+    o.set_u8(opt::FORMAT_2F, 0x08);
+    o.set_u8(opt::FORMAT_30, 0x18);
+    o.set_u8(opt::MODE_47, 0x04);
+    o.set_u8(opt::MODE_4C, mode as u8);
+    o.set_u16(opt::LEVEL_4E, 0x28);
+    o.set_u16(opt::LEVEL_50, 0x120);
+    o.set_u16(opt::LEVEL_52, 0x24);
+    o.set_u8(opt::MODE_49, 0x02);
+    let _ = call_words(c, SNDENC_INSTALL_DTS, &[0x18])?;
+    wr32(c, this.wrapping_add(8), 2);
+    set_config_value(c, &o)?;
+    Ok(2)
 }
 
 // --- SSXAudioSystem_OnCountdownEnter. ----------------------------------------------------------
@@ -628,7 +600,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-#[allow(dead_code)]
 fn a_crowd_audio_parse_config(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = crowd_audio_parse_config(c, arg(c, 0), arg(c, 1));
@@ -641,10 +612,9 @@ fn a_ini_parser_read_token(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_ps2_sound_manager_set_output_mode(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ps2_sound_manager_set_output_mode(c, arg64(c, 0), arg64(c, 1));
+    let r = ps2_sound_manager_set_output_mode(c, arg(c, 0), arg64(c, 1));
     done_u32(c, ra, r);
 }
 
@@ -664,11 +634,19 @@ fn a_ssx_audio_system_restart_handle_sound(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `CrowdAudio_ParseConfig` and
-/// `PS2SoundManager_SetOutputMode` are held (rule 4: legacy guest-stack out-records), so their
-/// entries are not installed yet.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002a_7040,
+        a_crowd_audio_parse_config,
+        "CrowdAudio_ParseConfig",
+    ),
     (0x002a_7da0, a_ini_parser_read_token, "IniParser_ReadToken"),
+    (
+        0x002a_8d90,
+        a_ps2_sound_manager_set_output_mode,
+        "PS2SoundManager_SetOutputMode",
+    ),
     (
         0x0029_c418,
         a_oc817_ssx_audio_system_on_countdown_enter,
@@ -689,7 +667,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
@@ -707,16 +685,13 @@ mod tests {
     const CFG_GAIN: u32 = CFG + 0x08;
     const CFG_PLAY64: u32 = CFG + 0x10;
     const CFG_GAIN_MUTATE: u32 = CFG + 0x18;
-    const CFG_STRCMP_CTR: u32 = CFG + 0x20;
-    const CFG_ATC_CTR: u32 = CFG + 0x24;
-    const CFG_ATC_SECTIONS: u32 = CFG + 0x28;
-    const CFG_FLOAT: u32 = CFG + 0x2c;
-    const CFG_TOKEN: u32 = CFG + 0x30;
-    const CFG_STRCMP_SCRIPT: u32 = CFG + 0x100;
-    const J_STRCMP_BUF: u32 = DATA + 0x12000;
-    const J_STRCMP_TOK: u32 = DATA + 0x13000;
-    const J_ADD: u32 = DATA + 0x14000;
-    const J_CONFIG: u32 = DATA + 0x14200;
+    const CFG_EA_CTR: u32 = CFG + 0x20;
+    const CFG_DEFAULT_CAPS: u32 = CFG + 0x24;
+    /// The names `EAFile_LoadFile` was asked for (0x40 bytes each, NUL included).
+    const J_LOAD: u32 = DATA + 0x14000;
+    /// The gate of the folded parser callees (the old side runs them for real, unlogged).
+    const FGATE: u32 = DATA + 0x2488;
+    const FMAGIC: u32 = 0x5e20_0049;
     const MON_TABLE_238: u32 = 0x238;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -731,13 +706,6 @@ mod tests {
     fn answer64(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
-    }
-
-    fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
-        for i in 0..len {
-            let b = c.bus.read8(src.wrapping_add(i));
-            c.bus.write8(dst.wrapping_add(i), b);
-        }
     }
 
     macro_rules! gated_fakes {
@@ -765,73 +733,12 @@ mod tests {
             c.bus.write32(parser.wrapping_add(INI_CURSOR), cur.wrapping_add(1));
             answer64(c, ch)
         };
-        // --- CrowdAudio_ParseConfig fixtures. ---
-        fake_ini_read_token s08 OVERRIDE_002A7DA0 f_002a7da0__generated |c| {
-            let v = c.bus.read32(CFG_TOKEN);
+        // --- PS2SoundManager_SetOutputMode / CrowdAudio_ParseConfig fixtures. ---
+        fake_snd_default_config s13 OVERRIDE_003C0C90 f_003c0c90__generated |c| {
+            let v = c.bus.read32(CFG_DEFAULT_CAPS);
             answer(c, v)
         };
-        fake_ini_get_string s08 OVERRIDE_002A7FF8 f_002a7ff8__generated |c| {
-            let ptr = c.g[A2][0] as u32;
-            for i in 0..8u32 {
-                c.bus.write8(ptr.wrapping_add(i), (0x41 + i) as u8);
-            }
-            answer(c, 1)
-        };
-        fake_ini_get_float s08 OVERRIDE_002A8070 f_002a8070__generated |c| {
-            let ptr = c.g[A2][0] as u32;
-            let v = c.bus.read32(CFG_FLOAT);
-            c.bus.write32(ptr, v);
-            answer(c, 1)
-        };
-        fake_ini_at_section_end s08 OVERRIDE_002A7F90 f_002a7f90__generated |c| {
-            let n = c.bus.read32(CFG_ATC_CTR);
-            c.bus.write32(CFG_ATC_CTR, n.wrapping_add(1));
-            let sections = c.bus.read32(CFG_ATC_SECTIONS);
-            let v = if n < sections { 0 } else { 1 };
-            answer(c, v)
-        };
-        fake_crowd_add_sample_file s08 OVERRIDE_002A4C28 f_002a4c28__generated |c| {
-            let ptr = c.g[A1][0] as u32;
-            let n = c.bus.read32(CFG + 0x34);
-            c.bus.write32(CFG + 0x34, n.wrapping_add(1));
-            let at = J_ADD.wrapping_add(8 * (n % 64));
-            copy_bytes(c, ptr, at, 8);
-            answer(c, 0)
-        };
-        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
-            let ptr = c.g[A0][0] as u32;
-            let fmt = c.g[A1][0] as u32;
-            let idx = c.g[A2][0] as u32;
-            for i in 0..8u32 {
-                let b = (fmt as u8) ^ (idx as u8) ^ (i as u8);
-                c.bus.write8(ptr.wrapping_add(i), b);
-            }
-            answer(c, 0)
-        };
-        fake_strcasecmp s15 OVERRIDE_0041AA88 f_0041aa88__generated |c| {
-            let n = c.bus.read32(CFG_STRCMP_CTR);
-            c.bus.write32(CFG_STRCMP_CTR, n.wrapping_add(1));
-            let tok = c.g[A0][0] as u32;
-            let buf = c.g[A1][0] as u32;
-            let slot = (n % 64) as u32;
-            copy_bytes(c, tok, J_STRCMP_TOK.wrapping_add(8 * slot), 8);
-            copy_bytes(c, buf, J_STRCMP_BUF.wrapping_add(8 * slot), 8);
-            let script_idx = (n % 128) as u32;
-            let v = c.bus.read32(CFG_STRCMP_SCRIPT.wrapping_add(4 * script_idx));
-            answer(c, v)
-        };
-        // --- PS2SoundManager_SetOutputMode fixtures. ---
-        fake_snd_get_config s13 OVERRIDE_003B4DD8 f_003b4dd8__generated |c| {
-            let ptr = c.g[A0][0] as u32;
-            for i in 0..0xc0u32 {
-                let b = ((i * 37 + 0x5a) & 0xff) as u8;
-                c.bus.write8(ptr.wrapping_add(i), b);
-            }
-            answer(c, 0)
-        };
-        fake_snd_set_config s13 OVERRIDE_003B4FC0 f_003b4fc0__generated |c| {
-            let ptr = c.g[A0][0] as u32;
-            copy_bytes(c, ptr, J_CONFIG, 0xc0);
+        fake_snd_apply_config s13 OVERRIDE_003C0E28 f_003c0e28__generated |c| {
             answer(c, 0)
         };
         fake_sndenc_install_dts s13 OVERRIDE_003BC930 f_003bc930__generated |c| {
@@ -875,6 +782,95 @@ mod tests {
         };
     }
 
+    thread_local! {
+        static FOLD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// `fakes::fold`, except inside a fold already (a folded producer calling another one: the
+    /// inner call is part of the outer one's unlogged subtree and runs as it is).
+    fn fold_once(c: &mut Cpu, body: fn(&mut Cpu)) {
+        if FOLD_DEPTH.with(|d| d.get()) > 0 {
+            return body(c);
+        }
+        FOLD_DEPTH.with(|d| d.set(1));
+        fakes::fold(c, body);
+        FOLD_DEPTH.with(|d| d.set(0));
+    }
+
+    /// Producers the typed side folds into Rust (the owned parser, `sprintf`, `strcasecmp`): the
+    /// old body runs them for real and they are left out of the call comparison.
+    macro_rules! fold_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(FGATE) != FMAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    fold_once(c, ssx3_ee::$shard::$gen)
+                }
+            )*
+
+            fn hook_folds() {
+                $(hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    $name,
+                    prev_cell($name),
+                );)*
+            }
+        };
+    }
+
+    fold_fakes! {
+        fold_read_token s08 OVERRIDE_002A7DA0 f_002a7da0__generated;
+        fold_get_string s08 OVERRIDE_002A7FF8 f_002a7ff8__generated;
+        fold_get_float s08 OVERRIDE_002A8070 f_002a8070__generated;
+        fold_at_section_end s08 OVERRIDE_002A7F90 f_002a7f90__generated;
+        fold_find_section s08 OVERRIDE_002A7BF8 f_002a7bf8__generated;
+        fold_sprintf s15 OVERRIDE_00417828 f_00417828__generated;
+        fold_strcasecmp s15 OVERRIDE_0041AA88 f_0041aa88__generated;
+    }
+
+    /// `EAFile_LoadFile(name, flags)` for the parse tests: journal the name text; every third
+    /// call fails (answers 0).
+    fn fold_ea_load_file(c: &mut Cpu) {
+        if c.bus.read32(FGATE) != FMAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_ea_load_file),
+                ssx3_ee::s14::f_003e1908__generated,
+            );
+        }
+        let n = c.bus.read32(CFG_EA_CTR);
+        c.bus.write32(CFG_EA_CTR, n.wrapping_add(1));
+        let name = c.g[A0][0] as u32;
+        let at = J_LOAD.wrapping_add(0x40 * (n % 32));
+        for i in 0..0x3fu32 {
+            let b = c.bus.read8(name.wrapping_add(i));
+            c.bus.write8(at.wrapping_add(i), b);
+            if b == 0 {
+                break;
+            }
+        }
+        let v = if n % 3 == 2 { 0 } else { 0x0100_0000 + n };
+        answer(c, v)
+    }
+
+    /// Run the parse fixtures' old side with the parser producers folded; the new side needs no
+    /// fakes but `EAFile_LoadFile`.
+    pub(crate) fn arm_fold(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook_folds();
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1908),
+                fold_ea_load_file,
+                prev_cell(fold_ea_load_file),
+            );
+        });
+        c.bus.write32(FGATE, FMAGIC);
+        c.bus.write32(CFG_EA_CTR, 0);
+    }
+
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -889,49 +885,14 @@ mod tests {
                 prev_cell(fake_ini_get_char),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7DA0),
-                fake_ini_read_token,
-                prev_cell(fake_ini_read_token),
+                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C0C90),
+                fake_snd_default_config,
+                prev_cell(fake_snd_default_config),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7FF8),
-                fake_ini_get_string,
-                prev_cell(fake_ini_get_string),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A8070),
-                fake_ini_get_float,
-                prev_cell(fake_ini_get_float),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7F90),
-                fake_ini_at_section_end,
-                prev_cell(fake_ini_at_section_end),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4C28),
-                fake_crowd_add_sample_file,
-                prev_cell(fake_crowd_add_sample_file),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
-                fake_strcasecmp,
-                prev_cell(fake_strcasecmp),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4DD8),
-                fake_snd_get_config,
-                prev_cell(fake_snd_get_config),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4FC0),
-                fake_snd_set_config,
-                prev_cell(fake_snd_set_config),
+                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C0E28),
+                fake_snd_apply_config,
+                prev_cell(fake_snd_apply_config),
             );
             hook(
                 std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BC930),
@@ -1049,85 +1010,156 @@ mod tests {
         });
     }
 
-    // --- CrowdAudio_ParseConfig (0x2a7040, held rule 4). ----------------------------------------
+    // --- CrowdAudio_ParseConfig (0x2a7040). -------------------------------------------------------
     //
-    // Branches: AtSectionEnd stop/continue; ReadToken; index 0..3 loop; six format matches
-    // (three GetString/AddSampleFile + three GetFloat destinations); no-match index advance
-    // through all formats and indices; multiple tokens (outer section loop). The fixture
-    // journals the stack buffers passed across calls so a wrong frame offset still differs.
+    // The old body runs against the real parser: `IniParser_ReadToken`/`GetString`/`GetFloat`/
+    // `AtSectionEnd`, `sprintf` and `strcasecmp` run for real and unlogged (`fold_fakes!`: the
+    // typed side owns them), `CrowdAudio_AddSampleFile` runs for real with its own entry dropped
+    // from the comparison, so the `EAFile_LoadFile` call inside it (journalling the path text,
+    // every third call failing) is what both sides are compared on, with the sample lists in RAM.
+    //
+    // Branches: keys of all six kinds for every index 1..3 (paths: GetString + AddSampleFile;
+    // floats: GetFloat store), mixed case, keys that match no index (`BOGUS`, `TRICK4`: all
+    // 3 x 6 formats tried, the value tokens then read as keys), the section ending at `[`, at the
+    // NUL and at the file size (an empty section: no key at all), repeated path keys until the
+    // 5-entry sample list is full (no call), and a failing/succeeding `EAFile_LoadFile`.
+    // Kept off: a path key without `=` (the old body passed a stale stack buffer on).
 
     const C_THIS: u32 = DATA + 0x20000;
     const C_PARSER: u32 = DATA + 0x2f000;
-    const C_TOKEN: u32 = DATA + 0x30000;
+    const C_TEXT: u32 = DATA + 0x30000;
 
-    fn setup_crowd(c: &mut Cpu, seed: u32) {
-        let mut r = base(c, seed, 0x002a_7040, 0x002a_7040);
-        fill(c, &mut r, C_THIS, 0x300 / 4);
-        fill(c, &mut r, C_PARSER, 0x40 / 4);
-        for i in 0..8u32 {
-            c.bus.write8(C_TOKEN.wrapping_add(i), (0x61 + i) as u8);
+    /// The ini text of a parse fixture: a few `key = value` lines picked by the seed.
+    fn parse_text(seed: u32) -> Vec<u8> {
+        let lines: [&str; 14] = [
+            "TRICK1 = \"trick_a.wav\"",
+            "FALL2 = \"fall_b\"",
+            "ANTICIPATE3 = \"anticipate_c.wav\"",
+            "ATTACK1 = 1.5",
+            "DECAY2 = 0.25",
+            "MAXBEND3 = 30",
+            "trick2 = \"lower_case\"",
+            "Attack3 = 7",
+            "TRICK1 = \"again\"",
+            "BOGUS = 1",
+            "TRICK4 = \"nothing\"",
+            "DECAY1 = 12.75",
+            "FALL3 = \"fall_c\"",
+            "MAXBEND1 = -2.5",
+        ];
+        let mut text = String::new();
+        let count = 1 + (seed % 7) as usize;
+        for i in 0..count {
+            let pick = (seed as usize / 3 + i * 5 + (seed as usize % 11) * i) % lines.len();
+            text.push_str(lines[pick]);
+            text.push_str(if i % 2 == 0 { "\r\n" } else { "\n" });
         }
-        put32(c, CFG_TOKEN, C_TOKEN);
-        put32(c, CFG_TOKEN + 4, 0);
-        put32(c, CFG_FLOAT, r.f32(100.0));
-        put32(c, CFG_ATC_CTR, 0);
-        put32(c, CFG_STRCMP_CTR, 0);
-        let sections: u32 = 1 + (seed % 2);
-        put32(c, CFG_ATC_SECTIONS, sections);
-        // Script: 0 = match, 1 = mismatch.
-        for i in 0..128u32 {
-            put32(c, CFG_STRCMP_SCRIPT + 4 * i, 1);
-        }
-        let mode = seed % 8;
-        let mut cursor: u32 = 0;
-        for section in 0..sections {
-            let m = if section == 0 { mode } else { (seed / 6) % 8 };
-            if m == 0 {
-                // No format matches; all 4 indices try all 6 formats.
-                cursor = cursor.wrapping_add(24);
-            } else if m == 7 {
-                // Index 0 no match (6 formats), then index 1 matches format 2.
-                let pos = cursor.wrapping_add(8);
-                put32(c, CFG_STRCMP_SCRIPT + 4 * pos, 0);
-                cursor = pos.wrapping_add(1);
-            } else {
-                // Index 0 matches format (m - 1).
-                let f = (m - 1) as u32;
-                put32(c, CFG_STRCMP_SCRIPT + 4 * (cursor + f), 0);
-                cursor = cursor.wrapping_add(f + 1);
+        // Repeat one path key past the sample list's capacity on some seeds.
+        if seed % 5 == 0 {
+            for _ in 0..6 {
+                text.push_str("TRICK1 = \"filler\"\n");
             }
         }
+        match seed % 4 {
+            0 => text.push_str("[NEXT]\nTRICK2 = \"other\"\n"),
+            1 => text.push_str("; comment\n"),
+            _ => {}
+        }
+        text.into_bytes()
+    }
+
+    fn put_bytes(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (i, b) in bytes.iter().enumerate() {
+            c.bus.write8(at.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(at.wrapping_add(bytes.len() as u32), 0);
+    }
+
+    fn setup_parse(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, FMAGIC as u64 ^ 0x002a_7040, 0);
+        crate::difftest::elf_image(c);
+        arm_fold(c);
+        for i in 0..0x300u32 / 4 {
+            put32(c, C_THIS + 4 * i, 0);
+        }
+        // The parser object: random token bytes, the text behind it.
+        fill(c, &mut r, C_PARSER, 0x810 / 4);
+        let text = if seed % 13 == 12 {
+            Vec::new()
+        } else {
+            parse_text(seed)
+        };
+        put_bytes(c, C_TEXT, &text);
+        put32(c, C_PARSER, text.len() as u32);
+        put32(c, C_PARSER + 4, C_TEXT);
+        put32(c, C_PARSER + 8, C_TEXT);
+        put32(c, CFG_EA_CTR, 0);
+        c.pc = 0x002a_7040;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.g[A0][0] = sx(C_THIS);
         c.g[A1][0] = sx(C_PARSER);
         c.bus.write64(RES, 0);
     }
 
-    v0_pair!(
-        old_crowd,
-        new_crowd,
-        ssx3_ee::s08::f_002a7040__generated,
-        a_crowd_audio_parse_config
-    );
+    /// The old side's calls to `CrowdAudio_AddSampleFile` itself (typed side: a Rust call).
+    fn parse_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x002a_4c28 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
 
     #[test]
     fn crowd_audio_parse_config_boundary() {
-        fakes::boundary(old_crowd, new_crowd, 192, &|c, seed| setup_crowd(c, seed));
+        fakes::boundary_mapped(
+            // `void` function: the leftover `v0` is not compared.
+            ssx3_ee::s08::f_002a7040__generated,
+            a_crowd_audio_parse_config,
+            192,
+            &|c, seed| setup_parse(c, seed),
+            parse_map,
+            // newlib's stdio/reent statics the old body's `sscanf` initialises (see soundsys_22).
+            &[0x0045_4000..0x0045_5000],
+        );
     }
 
-    // --- PS2SoundManager_SetOutputMode (0x2a8d90, held rule 4). ---------------------------------
+    // --- PS2SoundManager_SetOutputMode (0x2a8d90). ---------------------------------
     //
     // Branches: mode 2 stored==2 (return 1) / stored!=2 (switch to 1, apply, return 2);
     // mode 0/1 stored==2 (return 1) / stored!=2 (write 0x64.. fields, store 1, apply, 2);
     // negative mode (apply initial record, 2); mode>=3 and !=3 (apply initial record, 2);
     // mode 3 stored==1 (return 1) / stored!=1 (write mode-3 fields, install DTS, store 2,
-    // apply, 2); noncanonical 64-bit mode values. The fake SND_SetConfig journals the whole
-    // 0xc0-byte config record into RAM so every field write is compared.
+    // apply, 2); noncanonical 64-bit mode values. `SND_GetConfig`/`SND_SetConfig` run for real on
+    // the old side over a random SND state block (the capabilities cache loaded or not), so the
+    // whole applied record is compared through the state block in RAM; the typed side's owned
+    // cores must leave the same state and make the same inner `SND_SetDefaultConfig`/
+    // `SND_ApplyConfig` calls.
 
     const O_THIS: u32 = DATA + 0x20000;
+    /// The SND state block, the capabilities cache and its flag (`ssx3_game_sys::snd`).
+    const SND_STATE: u32 = 0x0050_a8e8;
+    const SND_CAPS_SEEN: u32 = 0x0044_c45c;
+    const SND_CAPS: u32 = 0x0044_c460;
+
+    /// The old body's `SND_GetConfig`/`SND_SetConfig` calls (typed side: owned cores); their
+    /// inner `SND_SetDefaultConfig`/`SND_ApplyConfig` calls stay compared.
+    fn outmode_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003b_4dd8 | 0x003b_4fc0 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
 
     fn setup_outmode(c: &mut Cpu, seed: u32) {
         let mut r = base(c, seed, 0x002a_8d90, 0x002a_8d90);
         fill(c, &mut r, O_THIS, 0x20 / 4);
+        // The SND state block `SND_GetConfig`/`SND_SetConfig` read and write (they run for
+        // real): random words, the capabilities cache loaded or not (the first-call defaults).
+        fill(c, &mut r, SND_STATE, 0x1a0 / 4);
+        put32(c, SND_CAPS_SEEN, (seed / 3) % 2);
+        put32(c, SND_CAPS, r.next_u32());
+        put32(c, CFG_DEFAULT_CAPS, r.next_u32());
         let stored_vals = [0u32, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
         put32(
             c,
@@ -1169,9 +1201,14 @@ mod tests {
 
     #[test]
     fn ps2_sound_manager_set_output_mode_boundary() {
-        fakes::boundary(old_outmode, new_outmode, 160, &|c, seed| {
-            setup_outmode(c, seed)
-        });
+        fakes::boundary_mapped(
+            old_outmode,
+            new_outmode,
+            160,
+            &|c, seed| setup_outmode(c, seed),
+            outmode_map,
+            &[],
+        );
     }
 
     // --- SSXAudioSystem_OnCountdownEnter (0x29c418). --------------------------------------------
