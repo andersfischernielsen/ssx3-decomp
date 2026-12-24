@@ -10,28 +10,21 @@
 //! one-call stack buffer as the hidden out pointer to their legacy callee and never read it back
 //! (accepted Rule 4 one-call out bridge); their whole 64-bit result lanes are preserved.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! passed on / read back by typed code; the typed bodies and boundary tests are kept below in
-//! `held`/`tests` for the record):
-//! - `MD5_HashString64` (0x00317690): `MD5_Init` writes the 0x58-byte `MD5_CTX` at
-//!   `frame+0x00..frame+0x57`, `MD5_Update` rewrites it and passes it on to `MD5_Transform`,
-//!   `MD5_Final` reads it and writes the 16-byte digest at `frame+0x60..frame+0x6f`; the body
-//!   reads the low 8 bytes (`frame+0x60..frame+0x67`) back and stores them at `*out` (and returns
-//!   them). Exact frontier: `frame+0x00..frame+0x57` (context across `MD5_Init`/`MD5_Update`/
-//!   `MD5_Final`) and `frame+0x60..frame+0x6f` (digest; the high 8 bytes are written but not
-//!   read).
-//! - `MD5_HashString` (0x00317710): the same context and digest scratch (`frame+0x00..frame+0x57`,
-//!   `frame+0x60..frame+0x6f`); the full 16-byte digest is read back and stored at both out
-//!   pointers, with the high word reloaded from `out1+8` after the first three stores. Exact
-//!   frontier: `frame+0x00..frame+0x57` and `frame+0x60..frame+0x6f`.
+//! `MD5_HashString64` (0x00317690) and `MD5_HashString` (0x00317710) are native: the context
+//! and digest scratch the old bodies kept on their frames (`MD5_Init`/`MD5_Update`/`MD5_Final`
+//! chain) are a Rust value. `md5_string_digest_value` reads the NUL-terminated string and returns
+//! the 16 digest bytes (`md5_value`, RFC 1321 over `md5_2::md5_transform_rounds`); the two bodies
+//! store them at their out pointers in the old store order (aliasing of the outputs with each
+//! other or with the string is visible in RAM, so the order stays). They make no guest calls.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved registers
-//! (apart from the scratch frames above), stale argument registers for callees that ignore them,
+//! (apart from the one-call out scratch of the discard wrappers), stale argument registers for callees that ignore them,
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and register leftovers other than `v0`. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::md5_2::md5_transform_rounds;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -61,6 +54,9 @@ const MD5_INIT_A: u32 = 0x6745_2301;
 const MD5_INIT_B: u32 = 0xefcd_ab89;
 const MD5_INIT_C: u32 = 0x98ba_dcfe;
 const MD5_INIT_D: u32 = 0x1032_5476;
+
+/// MD5 block size in bytes.
+const MD5_BLOCK: usize = 64;
 
 /// Old frame sizes of the two discard wrappers (the hidden out scratch at `sp+0`).
 const DISCARD64_FRAME: u32 = 0x20;
@@ -160,10 +156,106 @@ fn a_md5_hash_string_discard(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). The two held hash bodies
-/// (`MD5_HashString64`, `MD5_HashString`, see the module header) are not installed.
+// --- Owned MD5 value. --------------------------------------------------------------------------
+
+/// The 16 digest bytes `MD5_Init`, `MD5_Update` and `MD5_Final` leave for `data` (RFC 1321).
+pub fn md5_value(data: &[u8]) -> [u8; 16] {
+    let mut state = [MD5_INIT_A, MD5_INIT_B, MD5_INIT_C, MD5_INIT_D];
+    let bits = (data.len() as u64).wrapping_mul(8);
+    // Message, the 0x80 pad byte, zeros up to 56 mod 64, then the little-endian bit count.
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    while padded.len() % MD5_BLOCK != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bits.to_le_bytes());
+    for block in padded.chunks_exact(MD5_BLOCK) {
+        let words: [u32; 16] = std::array::from_fn(|i| {
+            u32::from_le_bytes([
+                block[4 * i],
+                block[4 * i + 1],
+                block[4 * i + 2],
+                block[4 * i + 3],
+            ])
+        });
+        let round = md5_transform_rounds(state, &words);
+        for i in 0..4 {
+            state[i] = state[i].wrapping_add(round[i]);
+        }
+    }
+    let mut digest = [0u8; 16];
+    for (i, word) in state.iter().enumerate() {
+        digest[4 * i..4 * i + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    digest
+}
+
+/// The digest of the NUL-terminated guest string at `str_ptr`.
+pub fn md5_string_digest_value(c: &mut Cpu, str_ptr: u32) -> [u8; 16] {
+    let mut bytes = Vec::new();
+    let mut p = str_ptr;
+    loop {
+        let b = c.lbu(p) as u8;
+        if b == 0 {
+            break;
+        }
+        bytes.push(b);
+        p = p.wrapping_add(1);
+    }
+    md5_value(&bytes)
+}
+
+fn low_word(digest: &[u8; 16]) -> u64 {
+    u64::from_le_bytes(digest[..8].try_into().unwrap())
+}
+
+fn high_word(digest: &[u8; 16]) -> u64 {
+    u64::from_le_bytes(digest[8..].try_into().unwrap())
+}
+
+// --- MD5_HashString64 (0x00317690). ------------------------------------------------------------
+
+/// `ulong MD5_HashString64(ulong *out, char *str)` (0x317690): store the low 8 digest bytes at
+/// `*out` and return them (whole 64-bit `v0`).
+pub fn md5_hash_string64(c: &mut Cpu, out: u32, str_ptr: u32) -> u64 {
+    let hash = low_word(&md5_string_digest_value(c, str_ptr));
+    c.sd(out, hash);
+    hash
+}
+
+fn a_md5_hash_string64(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let hash = md5_hash_string64(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, Ok(hash));
+}
+
+// --- MD5_HashString (0x00317710). --------------------------------------------------------------
+
+/// `sHash128 MD5_HashString(sHash128 *sret, ulong *out, char *str)` (0x317710): write the digest
+/// at both `sret` and `out` (high word reloaded from `out+8` after the first three stores, as the
+/// old body did), and return the whole 64-bit `sret` lane.
+pub fn md5_hash_string(c: &mut Cpu, sret_full: u64, out: u32, str_ptr: u32) -> u64 {
+    let digest = md5_string_digest_value(c, str_ptr);
+    let sret = sret_full as u32;
+    c.sd(out.wrapping_add(8), high_word(&digest));
+    c.sd(out, low_word(&digest));
+    c.sd(sret, low_word(&digest));
+    let high2 = c.ld(out.wrapping_add(8));
+    c.sd(sret.wrapping_add(8), high2);
+    sret_full
+}
+
+fn a_md5_hash_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = md5_hash_string(c, arg64(c, 0), arg(c, 1), arg(c, 2));
+    done_u64(c, ra, Ok(v));
+}
+
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_d368, a_md5_init, "MD5_Init"),
+    (0x0031_7690, a_md5_hash_string64, "MD5_HashString64"),
+    (0x0031_7710, a_md5_hash_string, "MD5_HashString"),
     (
         0x0031_76f0,
         a_md5_hash_string64_discard,
@@ -176,96 +268,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// --- Held typed bodies (Rule 4; test-only for the record). ------------------------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::{call_full, done_u64, with_stack, R};
-    use crate::abi::{arg, arg64};
-    use ssx3_ee_rt::cpu::reg::*;
-    use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
-
-    /// `MD5_Init` (`0x0031d368`), `MD5_Update` (`0x0031d3a8`), `MD5_Final` (`0x0031d4d0`) and
-    /// `strlen` (`0x00416810`).
-    const MD5_INIT: u32 = 0x0031_d368;
-    const MD5_UPDATE: u32 = 0x0031_d3a8;
-    const MD5_FINAL: u32 = 0x0031_d4d0;
-    const STRLEN: u32 = 0x0041_6810;
-
-    /// Old frame sizes of the two hash bodies (context at `sp+0`, digest at `sp+0x60`).
-    const HASH64_FRAME: u32 = 0xa0;
-    const HASH_FRAME: u32 = 0xb0;
-    const DIGEST_OFF: u32 = 0x60;
-
-    /// `ulong MD5_HashString64(ulong *out, char *str)` (0x317690). Held under Rule 4: the legacy
-    /// `MD5_Init`/`MD5_Update`/`MD5_Final` chain writes the context at `frame+0x00..frame+0x57`
-    /// and digest at `frame+0x60..frame+0x6f`, and the low digest word is read back at
-    /// `frame+0x60..frame+0x67`.
-    pub(crate) fn md5_hash_string64(c: &mut Cpu, out: u32, str_full: u64) -> R<u64> {
-        with_stack(c, HASH64_FRAME, |c, frame| -> R<u64> {
-            let ctx = c.g[SP][0];
-            call_full(c, MD5_INIT, [ctx, 0, 0, 0, 0, 0, 0, 0])?;
-            let len = call_full(c, STRLEN, [str_full, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(c, MD5_UPDATE, [ctx, str_full, len, 0, 0, 0, 0, 0])?;
-            let digest = sx(frame.wrapping_add(DIGEST_OFF));
-            call_full(c, MD5_FINAL, [ctx, digest, 0, 0, 0, 0, 0, 0])?;
-            let hash = c.ld(frame.wrapping_add(DIGEST_OFF));
-            c.sd(out, hash);
-            Ok(hash)
-        })
-    }
-
-    pub(crate) fn a_md5_hash_string64(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = md5_hash_string64(c, arg(c, 0), arg64(c, 1));
-        done_u64(c, ra, r);
-    }
-
-    /// `sHash128 MD5_HashString(sHash128 *sret, ulong *out, char *str)` (0x317710): write the
-    /// digest at both `sret` and `out` (high word reloaded from `out+8` after the first three
-    /// stores), and return the whole 64-bit `sret` lane. Held under Rule 4: the legacy MD5 chain
-    /// writes the context at `frame+0x00..frame+0x57` and digest at `frame+0x60..frame+0x6f`,
-    /// both read back.
-    pub(crate) fn md5_hash_string(
-        c: &mut Cpu,
-        sret_full: u64,
-        out_full: u64,
-        str_full: u64,
-    ) -> R<u64> {
-        with_stack(c, HASH_FRAME, |c, frame| -> R<u64> {
-            let ctx = c.g[SP][0];
-            call_full(c, MD5_INIT, [ctx, 0, 0, 0, 0, 0, 0, 0])?;
-            let len = call_full(c, STRLEN, [str_full, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(c, MD5_UPDATE, [ctx, str_full, len, 0, 0, 0, 0, 0])?;
-            let digest = sx(frame.wrapping_add(DIGEST_OFF));
-            call_full(c, MD5_FINAL, [ctx, digest, 0, 0, 0, 0, 0, 0])?;
-            let high = c.ld(frame.wrapping_add(DIGEST_OFF + 8));
-            let low = c.ld(frame.wrapping_add(DIGEST_OFF));
-            let sret = sret_full as u32;
-            let out = out_full as u32;
-            c.sd(out.wrapping_add(8), high);
-            c.sd(out, low);
-            c.sd(sret, low);
-            let high2 = c.ld(out.wrapping_add(8));
-            c.sd(sret.wrapping_add(8), high2);
-            Ok(sret_full)
-        })
-    }
-
-    pub(crate) fn a_md5_hash_string(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = md5_hash_string(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-        done_u64(c, ra, r);
-    }
-}
-
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
-    use super::{a_md5_hash_string64_discard, a_md5_hash_string_discard, a_md5_init};
+    use super::{
+        a_md5_hash_string, a_md5_hash_string64, a_md5_hash_string64_discard,
+        a_md5_hash_string_discard, a_md5_init,
+    };
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, Rng, DATA};
     use crate::ssx3_ee;
@@ -320,10 +330,11 @@ mod tests {
         ssx3_ee::s10::f_0031d368__generated,
         a_md5_init
     );
+    // The typed hash bodies make no guest calls: the old chain runs real and folded.
     pair!(
         old_hash64,
         new_hash64,
-        ssx3_ee::s10::f_00317690__generated,
+        |c: &mut Cpu| fakes::fold(c, ssx3_ee::s10::f_00317690__generated),
         a_md5_hash_string64
     );
     pair!(
@@ -335,7 +346,7 @@ mod tests {
     pair!(
         old_hash,
         new_hash,
-        ssx3_ee::s10::f_00317710__generated,
+        |c: &mut Cpu| fakes::fold(c, ssx3_ee::s10::f_00317710__generated),
         a_md5_hash_string
     );
     pair!(
@@ -346,30 +357,6 @@ mod tests {
     );
 
     // Gated unwind fakes on the legacy MD5 callees (fall back to the generated body otherwise).
-    fn fake_update(c: &mut Cpu) {
-        if c.bus.read32(GATE) == MAGIC && c.bus.read32(CFG_UNWIND) == 1 {
-            c.pc = 0xdead_0001;
-            return;
-        }
-        fall_back(
-            c,
-            prev_cell(fake_update),
-            ssx3_ee::s10::f_0031d3a8__generated,
-        );
-    }
-
-    fn fake_final(c: &mut Cpu) {
-        if c.bus.read32(GATE) == MAGIC && c.bus.read32(CFG_UNWIND) == 2 {
-            c.pc = 0xdead_0002;
-            return;
-        }
-        fall_back(
-            c,
-            prev_cell(fake_final),
-            ssx3_ee::s10::f_0031d4d0__generated,
-        );
-    }
-
     fn fake_hash64(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC && c.bus.read32(CFG_UNWIND) == 3 {
             c.pc = 0xdead_0003;
@@ -393,16 +380,6 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D3A8),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D4D0),
-                fake_final,
-                prev_cell(fake_final),
-            );
             hook(
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317690),
                 fake_hash64,
@@ -488,32 +465,51 @@ mod tests {
         );
     }
 
-    /// Held `MD5_HashString64`. Branches: no body branches; unwind at `MD5_Update` (level 1) and
-    /// `MD5_Final` (level 2); string lengths 0, 1, 54..57, 63..65, 119, 127, 128 and random
-    /// cover the padding/transform arms of the real legacy chain; output pointer and incoming
-    /// high lanes varied; whole 64-bit digest `v0` and pc compared. Frontier:
-    /// `frame+0x00..frame+0x57` and `frame+0x60..frame+0x6f`.
+    /// `MD5_HashString64` (the old chain `MD5_Init`/`strlen`/`MD5_Update`/`MD5_Final` runs real and
+    /// folded; the typed body makes no calls). Branches: no body branches; string lengths 0, 1,
+    /// 54..57, 63..65, 119, 127, 128 and random cover the padding/transform arms of the old
+    /// chain; output pointer and incoming high lanes varied; whole 64-bit digest `v0` and pc
+    /// compared. Not reproduced: the old unwind levels inside the chain (no calls left).
     #[test]
     fn md5_hash_string64_boundary() {
-        fakes::boundary(old_hash64, new_hash64, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_HASH64);
-            elf_image(c);
-            let base = put_string(c, &mut r, seed);
-            let out = OUT0 + 8 * (seed % 16);
-            fill(c, &mut r, OUT0, 0x200 / 4);
-            c.bus.write32(
-                CFG_UNWIND,
-                match seed % 16 {
-                    14 => 1,
-                    15 => 2,
-                    _ => 0,
-                },
-            );
-            c.g[A0][0] = high(&mut r, seed) | out as u64;
-            c.g[A1][0] = high(&mut r, seed / 2 + 1) | base as u64;
-            c.g[A2][0] = full(&mut r);
-            c.g[A3][0] = full(&mut r);
-        });
+        fakes::boundary_mapped(
+            old_hash64,
+            new_hash64,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_HASH64);
+                elf_image(c);
+                let base = put_string(c, &mut r, seed);
+                let out = OUT0 + 8 * (seed % 16);
+                fill(c, &mut r, OUT0, 0x200 / 4);
+                c.g[A0][0] = high(&mut r, seed) | out as u64;
+                c.g[A1][0] = high(&mut r, seed / 2 + 1) | base as u64;
+                c.g[A2][0] = full(&mut r);
+                c.g[A3][0] = full(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The owned digest equals the RFC 1321 vectors.
+    #[test]
+    fn md5_value_vectors() {
+        let hex = |d: [u8; 16]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(super::md5_value(b"")),
+            "d41d8cd98f00b204e9800998ecf8427e"
+        );
+        assert_eq!(
+            hex(super::md5_value(b"abc")),
+            "900150983cd24fb0d6963f7d28e17f72"
+        );
+        assert_eq!(
+            hex(super::md5_value(
+                b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"
+            )),
+            "57edf4a22be3c955ac49da2e2107b67a"
+        );
     }
 
     /// Installed `MD5_HashString64Discard`. Branches: no body branches; unwind at
@@ -534,41 +530,39 @@ mod tests {
         });
     }
 
-    /// Held `MD5_HashString`. Branches: no body branches; unwind at `MD5_Update` (level 1) and
+    /// `MD5_HashString` (old chain real and folded; the typed body makes no calls). Branches: no body branches; unwind at `MD5_Update` (level 1) and
     /// `MD5_Final` (level 2); output aliasing covers distinct, swapped, equal, `sret == out+8`
     /// (the post-store high reload), `sret == string` and `out == string`; string lengths across
-    /// the padding boundary; whole 64-bit `v0` and pc compared. Frontier:
-    /// `frame+0x00..frame+0x57` and `frame+0x60..frame+0x6f`.
+    /// the padding boundary; whole 64-bit `v0` and pc compared.
     #[test]
     fn md5_hash_string_boundary() {
-        fakes::boundary(old_hash, new_hash, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_HASH);
-            elf_image(c);
-            let base = put_string(c, &mut r, seed);
-            fill(c, &mut r, OUT0, 0x300 / 4);
-            let (out0, out1) = match seed % 8 {
-                0 => (OUT0, OUT1),
-                1 => (OUT1, OUT0),
-                2 => (OUT0, OUT0),
-                3 => (OUT1 + 8, OUT1),
-                4 => (OUT1, OUT1 - 8),
-                5 => (base, OUT1),
-                6 => (OUT0, base),
-                _ => (OUT0 + 0x80, OUT1 + 0x80),
-            };
-            c.bus.write32(
-                CFG_UNWIND,
-                match seed % 16 {
-                    14 => 1,
-                    15 => 2,
-                    _ => 0,
-                },
-            );
-            c.g[A0][0] = high(&mut r, seed) | out0 as u64;
-            c.g[A1][0] = high(&mut r, seed / 2 + 1) | out1 as u64;
-            c.g[A2][0] = high(&mut r, seed / 3 + 2) | base as u64;
-            c.g[A3][0] = full(&mut r);
-        });
+        fakes::boundary_mapped(
+            old_hash,
+            new_hash,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_HASH);
+                elf_image(c);
+                let base = put_string(c, &mut r, seed);
+                fill(c, &mut r, OUT0, 0x300 / 4);
+                let (out0, out1) = match seed % 8 {
+                    0 => (OUT0, OUT1),
+                    1 => (OUT1, OUT0),
+                    2 => (OUT0, OUT0),
+                    3 => (OUT1 + 8, OUT1),
+                    4 => (OUT1, OUT1 - 8),
+                    5 => (base, OUT1),
+                    6 => (OUT0, base),
+                    _ => (OUT0 + 0x80, OUT1 + 0x80),
+                };
+                c.g[A0][0] = high(&mut r, seed) | out0 as u64;
+                c.g[A1][0] = high(&mut r, seed / 2 + 1) | out1 as u64;
+                c.g[A2][0] = high(&mut r, seed / 3 + 2) | base as u64;
+                c.g[A3][0] = full(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 
     /// Installed `MD5_HashStringDiscard`. Branches: no body branches; unwind at `MD5_HashString`

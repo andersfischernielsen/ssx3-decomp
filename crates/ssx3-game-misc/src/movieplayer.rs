@@ -1,683 +1,742 @@
-//! `movieplayer` (misc), native (cluster n32, list `list-n32-misc-movieplayer-1`):
+//! `movieplayer` (misc), native (cluster n32, list `list-n32-misc-movieplayer-1`; n47):
 //! `MCManager_v01` (0x0023cf38) and `MCManager_State07_Check` (0x0023f698).
 //!
-//! Both functions are held out of `TYPED` under Rule 4 (private guest-stack scratch written by
-//! legacy callees and passed on to another legacy callee); the old register-level bodies stay in
-//! `ssx3-game`. The typed bodies and boundary tests are kept below in `held`/`tests` for the
-//! record:
+//! Both are typed and installed. `MCManager_v01` dispatches on the state number directly (the
+//! old body jumped through the table at `0x47c1a0`; the table groups states 7, 8, 16, ... into one
+//! block that only records the state). Neither function has a result (both are `void`).
 //!
-//! - `MCManager_v01` (0x0023cf38): state 0xf builds the save file name through three callee-written
-//!   UTF-16 stack buffers: `MCManager_GetSaveTypeTag` (0x241d40) writes the 4-unit type tag into
-//!   `frame+0x00..frame+0x07` (mode 0/1) or `frame+0x200..frame+0x207` (mode 2),
-//!   `MCManager_GetProductCode` (0x241aa0) writes the 13-unit product code into
-//!   `frame+0x200..frame+0x219` (mode 0/1) or `frame+0x00..frame+0x19` (mode 2), and
-//!   `UStr_FromAscii_2` (0x2c2540) widens `"%s-%s%04d"` (11 units) at `frame+0x400..frame+0x415`;
-//!   the body then passes those buffers on to `UStr_Sprintf` (0x2c26d0), which consumes them. The
-//!   buffers are lent with sizes 0x100/0x200 (`frame+0x00..frame+0x1ff`,
-//!   `frame+0x200..frame+0x3ff`) and the remaining `frame+0x400..frame+0x5ff` before the saved
-//!   `ra` at `frame+0x600`. Exact frontier: `frame+0x00..frame+0x5ff` (the three scratch buffer
-//!   spans; current callee writes are the smaller ranges above).
-//! - `MCManager_State07_Check` (0x0023f698): the slot-name loop in the allowed-save path calls card
-//!   vtable slot 0x70 (`cPS2MemCard_GetStatusString`, 0x2c6128) with `a2 = frame+0x00`, which
-//!   writes up to 32 UTF-16 units plus the terminator (`frame+0x00..frame+0x41`), and then passes
-//!   that buffer on to `UStr_Cmp` (0x3dbdb0). Exact frontier: `frame+0x00..frame+0x41`.
+//! Owned results instead of callee-written scratch (n47):
 //!
-//! No cycles are charged, guest saved-register spills and register leftovers are not reproduced
-//! (the held test-only bodies reproduce only the old frame size needed for the scratch
-//! pointers), and no kernel service is used. Floats: the two ramp words in `MCManager_v01` and
-//! the two ramp words in `MCManager_State07_Check` are raw 32-bit copies (no FPU arithmetic).
+//! - State 0xf builds the save file name `"%s-%s%04d"` from the product code and the save-type
+//!   tag. The old body had `MCManager_GetSaveTypeTag` (0x241d40), `MCManager_GetProductCode`
+//!   (0x241aa0) and `UStr_FromAscii_2` (0x2c2540) widen constant ASCII strings into three stack
+//!   buffers and passed those to `UStr_Sprintf` (0x2c26d0). Here the strings are read from their
+//!   guest constants, widened in Rust (a signed byte to one unit, as `UStr_FromAscii_2` does),
+//!   and formatted with the owned `ssx3_game_sys::wprintf::ustr_sprintf_ascii_checked`; only the
+//!   result is stored, at the save-name field. The slot-name loop of `MCManager_State07_Check`
+//!   lends one 0x42-byte buffer to the card's vtable slot 0x70 (`GetStatusString`; a real
+//!   boundary: a virtual slot), reads the name back as a Rust value and compares it with the
+//!   current name in Rust (`UStr_Cmp(a, b) == 0` is "equal up to the terminator").
+//!
+//! No cycles are charged, guest saved-register spills and register leftovers are not reproduced,
+//! and no kernel service is used. Floats: the two ramp words in each function are raw 32-bit
+//! copies (no FPU arithmetic). Event back-edge delivery in the slot-name loop is not reproduced
+//! (native code charges no cycles).
 
+use crate::abi::arg;
+use crate::call::{gcall, gvcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
 
-/// The replacements of this unit: (address, adapter, name). Both functions are held under Rule 4;
-/// see the module documentation.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+type R<T> = Result<T, Unwound>;
 
-// --- Held typed bodies (Rule 4; test-only for the record). ------------------------------------
+// --- Guest functions still called by address. ---------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use crate::abi::{arg, arg64};
-    use crate::call::{gcall, gvcall, Unwound};
-    use crate::events::{deliver_event_here, event_due};
-    use ssx3_ee_rt::cpu::reg::*;
-    use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
+const SET_MODE: u32 = 0x0023_d570;
+const REQUEST_CARD_INFO: u32 = 0x0023_fb20;
+const READ_CURRENT_DIR_INFO: u32 = 0x0024_1fb0;
+const BUILD_SAVE_TITLE: u32 = 0x0023_cdb0;
+const POLL_CARD_STATUS: u32 = 0x0024_1cd8;
+const SET_STATE_NO_CARD: u32 = 0x0023_eb50;
+const RETURN_TO_SLOT_STATE: u32 = 0x0024_2050;
 
-    type R<T> = Result<T, Unwound>;
+// --- MCManager layout and fixed data. -----------------------------------------------------
 
-    // --- Guest functions still called by address. ---------------------------------------------
+const STATE: u32 = 0x130;
+const RAMP: u32 = 0x110;
+const RAMP_STEP: u32 = 0x114;
+const WAIT: u32 = 0x108;
+const SAVE: u32 = 0xbc;
+const DELETE: u32 = 0xc0;
+const CARD_CHANGED: u32 = 0xc8;
+const FILE_CURSOR: u32 = 0xf8;
+const SAVE_OK: u32 = 0xcc;
+const DELETE_OK: u32 = 0xd4;
+const SAVE_MODE: u32 = 0xb4;
+const CHECK_CARD: u32 = 0x338;
+const SELECTED: u32 = 0x428;
+const CURR_CHECK: u32 = 0x42c;
+const CARD: u32 = 0x434;
+const CARD_STATUS: u32 = 0x43c;
+const MSG: u32 = 0x748;
+const CB_SAVE_PRESSED: u32 = 0x64;
+const CB_DELETE_PRESSED: u32 = 0x68;
+const DEVICE_PLUGGED_IN: u32 = 0x350;
+const DEVICE_SIZE: u32 = 0xe0;
+const SAVE_NAME: u32 = 0x134;
+const TITLE: u32 = 0x234;
+const CURRENT_NAME: u32 = 0x276;
 
-    pub(crate) const SET_MODE: u32 = 0x0023_d570;
-    pub(crate) const REQUEST_CARD_INFO: u32 = 0x0023_fb20;
-    pub(crate) const READ_CURRENT_DIR_INFO: u32 = 0x0024_1fb0;
-    pub(crate) const BUILD_SAVE_TITLE: u32 = 0x0023_cdb0;
-    pub(crate) const GET_SAVE_TYPE_TAG: u32 = 0x0024_1d40;
-    pub(crate) const GET_PRODUCT_CODE: u32 = 0x0024_1aa0;
-    pub(crate) const USTR_FROM_ASCII: u32 = 0x002c_2540;
-    pub(crate) const USTR_SPRINTF: u32 = 0x002c_26d0;
-    pub(crate) const POLL_CARD_STATUS: u32 = 0x0024_1cd8;
-    pub(crate) const SET_STATE_NO_CARD: u32 = 0x0023_eb50;
-    pub(crate) const RETURN_TO_SLOT_STATE: u32 = 0x0024_2050;
-    pub(crate) const USTR_CMP: u32 = 0x003d_bdb0;
+const NAME_FORMAT: u32 = 0x0047_c178;
+/// The save-type tags (new, current, other) and the product code, as ASCII constants.
+const STR_TAG_NEW: u32 = 0x004a_2ca8;
+const STR_TAG_CURRENT: u32 = 0x004a_2cb0;
+const STR_TAG_OTHER: u32 = 0x004a_2cb8;
+const STR_PRODUCT_CODE: u32 = 0x0047_c3a8;
+const ICON_PATH: u32 = 0x0047_c188;
 
-    // --- MCManager layout and fixed data. -----------------------------------------------------
+// Card vtable byte offsets.
+const VT_REQUEST_INFO: u32 = 0x28;
+const VT_LIST_DIR: u32 = 0x38;
+const VT_FORMAT: u32 = 0x40;
+const VT_DELETE_FILE: u32 = 0x50;
+const VT_BUSY: u32 = 0x58;
+const VT_SLOT_NAME: u32 = 0x70;
+const VT_FREE_SPACE: u32 = 0xa0;
+const VT_SAVE_SIZE: u32 = 0xb8;
+const VT_QUERY_C8: u32 = 0xc8;
+const VT_PLAYING: u32 = 0x118;
+const VT_ICON: u32 = 0x138;
+const VT_STATUS_BIT1_A: u32 = 0x198;
+const VT_CAN_SAVE: u32 = 0x1a8;
+const VT_CAN_LOAD: u32 = 0x1b8;
+const VT_STATUS_BIT4: u32 = 0x1d0;
+const VT_STATUS_BIT1_B: u32 = 0x1d8;
+const VT_QUERY_208: u32 = 0x208;
+const VT_QUERY_210: u32 = 0x210;
+const VT_FILE_EXISTS: u32 = 0x218;
 
-    pub(crate) const STATE: u32 = 0x130;
-    pub(crate) const RAMP: u32 = 0x110;
-    pub(crate) const RAMP_STEP: u32 = 0x114;
-    pub(crate) const WAIT: u32 = 0x108;
-    pub(crate) const SAVE: u32 = 0xbc;
-    pub(crate) const DELETE: u32 = 0xc0;
-    pub(crate) const CARD_CHANGED: u32 = 0xc8;
-    pub(crate) const FILE_CURSOR: u32 = 0xf8;
-    pub(crate) const SAVE_OK: u32 = 0xcc;
-    pub(crate) const DELETE_OK: u32 = 0xd4;
-    pub(crate) const SAVE_MODE: u32 = 0xb4;
-    pub(crate) const CHECK_CARD: u32 = 0x338;
-    pub(crate) const SELECTED: u32 = 0x428;
-    pub(crate) const CURR_CHECK: u32 = 0x42c;
-    pub(crate) const CARD: u32 = 0x434;
-    pub(crate) const CARD_STATUS: u32 = 0x43c;
-    pub(crate) const MSG: u32 = 0x748;
-    pub(crate) const CB_SAVE_PRESSED: u32 = 0x64;
-    pub(crate) const CB_DELETE_PRESSED: u32 = 0x68;
-    pub(crate) const DEVICE_PLUGGED_IN: u32 = 0x350;
-    pub(crate) const DEVICE_SIZE: u32 = 0xe0;
-    pub(crate) const SAVE_NAME: u32 = 0x134;
-    pub(crate) const TITLE: u32 = 0x234;
-    pub(crate) const CURRENT_NAME: u32 = 0x276;
+// --- Small helpers. -----------------------------------------------------------------------
 
-    pub(crate) const NAME_FORMAT: u32 = 0x0047_c178;
-    pub(crate) const ICON_PATH: u32 = 0x0047_c188;
-    pub(crate) const V01_ENTRY: u32 = 0x0023_cf38;
-    pub(crate) const V01_END: u32 = 0x0023_d570;
-    pub(crate) const V01_JUMP_TABLE: u32 = 0x0047_c1a0;
-    pub(crate) const S07_NAME_LOOP: u32 = 0x0023_f8ec;
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
 
-    // Card vtable byte offsets.
-    pub(crate) const VT_REQUEST_INFO: u32 = 0x28;
-    pub(crate) const VT_LIST_DIR: u32 = 0x38;
-    pub(crate) const VT_FORMAT: u32 = 0x40;
-    pub(crate) const VT_DELETE_FILE: u32 = 0x50;
-    pub(crate) const VT_BUSY: u32 = 0x58;
-    pub(crate) const VT_SLOT_NAME: u32 = 0x70;
-    pub(crate) const VT_FREE_SPACE: u32 = 0xa0;
-    pub(crate) const VT_SAVE_SIZE: u32 = 0xb8;
-    pub(crate) const VT_QUERY_C8: u32 = 0xc8;
-    pub(crate) const VT_PLAYING: u32 = 0x118;
-    pub(crate) const VT_ICON: u32 = 0x138;
-    pub(crate) const VT_STATUS_BIT1_A: u32 = 0x198;
-    pub(crate) const VT_CAN_SAVE: u32 = 0x1a8;
-    pub(crate) const VT_CAN_LOAD: u32 = 0x1b8;
-    pub(crate) const VT_STATUS_BIT4: u32 = 0x1d0;
-    pub(crate) const VT_STATUS_BIT1_B: u32 = 0x1d8;
-    pub(crate) const VT_QUERY_208: u32 = 0x208;
-    pub(crate) const VT_QUERY_210: u32 = 0x210;
-    pub(crate) const VT_FILE_EXISTS: u32 = 0x218;
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
 
-    // --- Small helpers. -----------------------------------------------------------------------
-
-    #[inline]
-    fn rd32(c: &mut Cpu, a: u32) -> u32 {
-        c.lw(a) as u32
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
     }
+    r
+}
 
-    #[inline]
-    fn wr32(c: &mut Cpu, a: u32, v: u32) {
-        c.sw(a, v as u64);
-    }
+fn call(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
+    gcall(c, target, args)?;
+    Ok(c.g[V0][0])
+}
 
-    fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-        let stack = c.g[SP][0];
-        let base = (stack as u32).wrapping_sub(bytes);
-        c.g[SP][0] = sx(base);
-        let r = f(c, base);
-        if r.is_ok() {
-            c.g[SP][0] = stack;
+fn callback(c: &mut Cpu, this: u32, off: u32) -> R<u64> {
+    let target = rd32(c, this.wrapping_add(off));
+    call(c, target, &[])
+}
+
+fn card_call(c: &mut Cpu, this: u32, off: u32, args: &[u32]) -> R<u64> {
+    let card = rd32(c, this.wrapping_add(CARD));
+    gvcall(c, card, 0, off / 8, args)?;
+    Ok(c.g[V0][0])
+}
+
+/// The manager's state notifier: its table sits inline at `*(this + MSG)` (`+8` delta,
+/// `+0xc` function), called with `(this + delta, code)`.
+fn report(c: &mut Cpu, this: u32, key: u32, code: u32) -> R<u64> {
+    let msg = rd32(c, this.wrapping_add(key));
+    let delta = c.lh(msg.wrapping_add(8)) as u32;
+    let target = rd32(c, msg.wrapping_add(0xc));
+    call(c, target, &[this.wrapping_add(delta), code])
+}
+
+fn gp_addr(c: &Cpu, off: u32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_sub(off)
+}
+
+fn gp_flag(c: &mut Cpu, value: u32) {
+    let a = gp_addr(c, 0x478);
+    wr32(c, a, value);
+}
+
+fn gp_word(c: &mut Cpu, off: u32) -> u32 {
+    let a = gp_addr(c, off);
+    rd32(c, a)
+}
+
+fn set_ramp(c: &mut Cpu, this: u32, value: u32, step: u32) {
+    wr32(c, this.wrapping_add(RAMP), value);
+    wr32(c, this.wrapping_add(RAMP_STEP), step);
+}
+
+fn record(c: &mut Cpu, this: u32, state: u32) {
+    wr32(c, this.wrapping_add(STATE), state);
+}
+
+fn callback_record(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
+    let v = callback(c, this, off)?;
+    record(c, this, state);
+    Ok(v)
+}
+
+fn callback_clear(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
+    let v = callback(c, this, off)?;
+    gp_flag(c, 0);
+    record(c, this, state);
+    Ok(v)
+}
+
+fn callback_ramp(c: &mut Cpu, this: u32, off: u32, step_off: u32, state: u32) -> R<u64> {
+    let v = callback(c, this, off)?;
+    let step = gp_word(c, step_off);
+    set_ramp(c, this, 0x3f80_0000, step);
+    record(c, this, state);
+    Ok(v)
+}
+
+fn card_record(c: &mut Cpu, this: u32, off: u32, args: &[u32], state: u32) -> R<u64> {
+    let v = card_call(c, this, off, args)?;
+    record(c, this, state);
+    Ok(v)
+}
+
+fn wait_record(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
+    wr32(c, this.wrapping_add(WAIT), 0x3c);
+    let v = callback(c, this, off)?;
+    record(c, this, state);
+    Ok(v)
+}
+
+/// The units of the guest ASCII string at `at`, each (signed) byte widened to one unit, as
+/// `UStr_FromAscii_2` does (the terminator is not included).
+fn widened_ascii(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    loop {
+        let b = c.lbu(at.wrapping_add(out.len() as u32)) as u8;
+        if b == 0 {
+            return out;
         }
-        r
-    }
-
-    fn call(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
-        gcall(c, target, args)?;
-        Ok(c.g[V0][0])
-    }
-
-    fn callback(c: &mut Cpu, this: u32, off: u32) -> R<u64> {
-        let target = rd32(c, this.wrapping_add(off));
-        call(c, target, &[])
-    }
-
-    fn card_call(c: &mut Cpu, this: u32, off: u32, args: &[u32]) -> R<u64> {
-        let card = rd32(c, this.wrapping_add(CARD));
-        gvcall(c, card, 0, off / 8, args)?;
-        Ok(c.g[V0][0])
-    }
-
-    /// The manager's state notifier: its table sits inline at `*(this + MSG)` (`+8` delta,
-    /// `+0xc` function), called with `(this + delta, code)`.
-    fn report(c: &mut Cpu, this: u32, key: u32, code: u32) -> R<u64> {
-        let msg = rd32(c, this.wrapping_add(key));
-        let delta = c.lh(msg.wrapping_add(8)) as u32;
-        let target = rd32(c, msg.wrapping_add(0xc));
-        call(c, target, &[this.wrapping_add(delta), code])
-    }
-
-    fn gp_addr(c: &Cpu, off: u32) -> u32 {
-        (c.g[GP][0] as u32).wrapping_sub(off)
-    }
-
-    fn gp_flag(c: &mut Cpu, value: u32) {
-        let a = gp_addr(c, 0x478);
-        wr32(c, a, value);
-    }
-
-    fn gp_word(c: &mut Cpu, off: u32) -> u32 {
-        let a = gp_addr(c, off);
-        rd32(c, a)
-    }
-
-    fn set_ramp(c: &mut Cpu, this: u32, value: u32, step: u32) {
-        wr32(c, this.wrapping_add(RAMP), value);
-        wr32(c, this.wrapping_add(RAMP_STEP), step);
-    }
-
-    fn record(c: &mut Cpu, this: u32, state: u32) {
-        wr32(c, this.wrapping_add(STATE), state);
-    }
-
-    fn callback_record(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
-        let v = callback(c, this, off)?;
-        record(c, this, state);
-        Ok(v)
-    }
-
-    fn callback_clear(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
-        let v = callback(c, this, off)?;
-        gp_flag(c, 0);
-        record(c, this, state);
-        Ok(v)
-    }
-
-    fn callback_ramp(c: &mut Cpu, this: u32, off: u32, step_off: u32, state: u32) -> R<u64> {
-        let v = callback(c, this, off)?;
-        let step = gp_word(c, step_off);
-        set_ramp(c, this, 0x3f80_0000, step);
-        record(c, this, state);
-        Ok(v)
-    }
-
-    fn card_record(c: &mut Cpu, this: u32, off: u32, args: &[u32], state: u32) -> R<u64> {
-        let v = card_call(c, this, off, args)?;
-        record(c, this, state);
-        Ok(v)
-    }
-
-    fn wait_record(c: &mut Cpu, this: u32, off: u32, state: u32) -> R<u64> {
-        wr32(c, this.wrapping_add(WAIT), 0x3c);
-        let v = callback(c, this, off)?;
-        record(c, this, state);
-        Ok(v)
-    }
-
-    /// State 0xf of `MCManager_v01`: save-name formatting through the three scratch buffers.
-    fn v01_state0f(c: &mut Cpu, this: u32, sp: u32, state: u32) -> R<u64> {
-        let mode = rd32(c, this.wrapping_add(SAVE_MODE));
-        let dest = this.wrapping_add(SAVE_NAME);
-        let fmt = sp.wrapping_add(0x400);
-        let base = sp;
-        let code = sp.wrapping_add(0x200);
-        if mode == 0 {
-            let _ = call(c, GET_SAVE_TYPE_TAG, &[this, 0, base, 0x100])?;
-            let _ = call(c, USTR_FROM_ASCII, &[fmt, NAME_FORMAT])?;
-        } else if mode != 2 {
-            let _ = call(c, GET_SAVE_TYPE_TAG, &[this, 1, base, 0x100])?;
-            let _ = call(c, USTR_FROM_ASCII, &[fmt, NAME_FORMAT])?;
-        } else {
-            let _ = call(c, USTR_FROM_ASCII, &[fmt, NAME_FORMAT])?;
-            let _ = call(c, GET_PRODUCT_CODE, &[base, 0x200])?;
-            let _ = call(c, GET_SAVE_TYPE_TAG, &[this, 2, code, 0x200])?;
-        }
-        if mode != 2 {
-            let _ = call(c, GET_PRODUCT_CODE, &[code, 0x100])?;
-            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR)).wrapping_add(1);
-            let _ = gcall(c, USTR_SPRINTF, [dest, fmt, code, base, cursor])?;
-        } else {
-            let _ = gcall(c, USTR_SPRINTF, [dest, fmt, base, code, 1])?;
-        }
-        let _ = card_call(c, this, VT_ICON, &[ICON_PATH])?;
-        gp_flag(c, 1);
-        wr32(c, this.wrapping_add(VT_PLAYING), 1);
-        let v = card_call(c, this, VT_PLAYING, &[dest])?;
-        record(c, this, state);
-        Ok(v)
-    }
-
-    /// `void MCManager_v01(MCManager* self, int state)` (0x0023cf38).
-    pub(crate) fn mc_manager_v01(c: &mut Cpu, this: u32, state: u64) -> R<u64> {
-        let st = state as u32;
-        with_stack(c, 0x660, |c, sp| {
-            if !(1..=0x38).contains(&st) {
-                record(c, this, st);
-                return Ok(0);
-            }
-            loop {
-                let block = rd32(
-                    c,
-                    V01_JUMP_TABLE.wrapping_add(st.wrapping_sub(1).wrapping_mul(4)),
-                );
-                let out = match block {
-                    V01_ENTRY => {
-                        if event_due(c) {
-                            deliver_event_here(c, V01_ENTRY);
-                        }
-                        continue;
-                    }
-                    0x0023_cf84 => {
-                        gp_flag(c, 0);
-                        let _ = call(c, SET_MODE, &[this, 1])?;
-                        wr32(c, this.wrapping_add(0xc4), 0);
-                        wr32(c, this.wrapping_add(0xfc), 0xffff_ffff);
-                        wr32(c, this.wrapping_add(SAVE), 0);
-                        wr32(c, this.wrapping_add(DELETE), 0);
-                        record(c, this, st);
-                        u64::MAX
-                    }
-                    0x0023_cfac => {
-                        wr32(c, this.wrapping_add(CARD_CHANGED), 0);
-                        let selected = rd32(c, this.wrapping_add(SELECTED));
-                        let _ = call(c, REQUEST_CARD_INFO, &[this, selected])?;
-                        wr32(c, this.wrapping_add(CHECK_CARD), 1);
-                        record(c, this, st);
-                        1
-                    }
-                    0x0023_cfc4 => {
-                        let selected = rd32(c, this.wrapping_add(SELECTED));
-                        wr32(c, this.wrapping_add(CURR_CHECK), selected);
-                        let _ = call(c, READ_CURRENT_DIR_INFO, &[this])?;
-                        let can = card_call(c, this, VT_CAN_SAVE, &[])?;
-                        if can == 0 {
-                            let curr = rd32(c, this.wrapping_add(CURR_CHECK));
-                            let prod = curr.wrapping_mul(DEVICE_SIZE as u32);
-                            let a = this.wrapping_add(prod).wrapping_add(DEVICE_PLUGGED_IN);
-                            wr32(c, a, 0);
-                        }
-                        callback(c, this, 0x90)?
-                    }
-                    0x0023_d01c => {
-                        wr32(c, this.wrapping_add(CARD_CHANGED), 0);
-                        let busy = card_call(c, this, VT_BUSY, &[])?;
-                        if busy != 0 {
-                            report(c, this, MSG, 0x35)?
-                        } else {
-                            let buf = this.wrapping_add(0x1b4);
-                            let v = card_call(c, this, VT_LIST_DIR, &[buf])?;
-                            record(c, this, st);
-                            v
-                        }
-                    }
-                    0x0023_d074 => callback(c, this, 0x94)?,
-                    0x0023_d088 => {
-                        let step = gp_word(c, 0x5148);
-                        wr32(c, this.wrapping_add(WAIT), 0x5a);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        record(c, this, st);
-                        0x5a
-                    }
-                    0x0023_d0a0 => {
-                        let busy = card_call(c, this, VT_BUSY, &[])?;
-                        if busy != 0 {
-                            record(c, this, st);
-                            busy
-                        } else {
-                            let check = rd32(c, this.wrapping_add(CHECK_CARD));
-                            if check != 0 {
-                                record(c, this, st);
-                                sx(check)
-                            } else {
-                                let selected = rd32(c, this.wrapping_add(SELECTED));
-                                let _ = card_call(c, this, VT_REQUEST_INFO, &[selected])?;
-                                wr32(c, this.wrapping_add(CHECK_CARD), 1);
-                                record(c, this, st);
-                                1
-                            }
-                        }
-                    }
-                    0x0023_d0f4 => {
-                        wr32(c, this.wrapping_add(DELETE), 1);
-                        let step = gp_word(c, 0x5144);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        let v = callback(c, this, 0x54)?;
-                        record(c, this, st);
-                        v
-                    }
-                    0x0023_d120 => {
-                        wr32(c, this.wrapping_add(CARD_CHANGED), 0);
-                        let buf = this.wrapping_add(0x1b4);
-                        card_record(c, this, VT_LIST_DIR, &[buf], st)?
-                    }
-                    0x0023_d13c => {
-                        gp_flag(c, 1);
-                        let _ = card_call(c, this, VT_FORMAT, &[])?;
-                        let step = gp_word(c, 0x5140);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        wr32(c, this.wrapping_add(WAIT), 0x78);
-                        record(c, this, st);
-                        0x78
-                    }
-                    0x0023_d17c => {
-                        gp_flag(c, 1);
-                        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-                        let v = call(c, BUILD_SAVE_TITLE, &[this, cursor])?;
-                        wr32(c, this.wrapping_add(0x10c), 0);
-                        wr32(c, this.wrapping_add(0xe4), 0);
-                        wr32(c, this.wrapping_add(WAIT), 0);
-                        record(c, this, st);
-                        v
-                    }
-                    0x0023_d198 => {
-                        wr32(c, this.wrapping_add(WAIT), 0);
-                        record(c, this, st);
-                        0x0047_c1a0
-                    }
-                    0x0023_d1a0 => {
-                        wr32(c, this.wrapping_add(DELETE), 1);
-                        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-                        gp_flag(c, 1);
-                        card_record(c, this, VT_DELETE_FILE, &[cursor], st)?
-                    }
-                    0x0023_d1bc => v01_state0f(c, this, sp, st)?,
-                    0x0023_d2f8 => wait_record(c, this, 0, st)?,
-                    0x0023_d304 => {
-                        let step = gp_word(c, 0x513c);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-                        let title = this.wrapping_add(TITLE);
-                        let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
-                        wr32(c, this.wrapping_add(0x10c), 0);
-                        wr32(c, this.wrapping_add(0xe8), 0x4d);
-                        let v = callback(c, this, 0x14)?;
-                        record(c, this, st);
-                        v
-                    }
-                    0x0023_d354 => wait_record(c, this, 0x18, st)?,
-                    0x0023_d36c => {
-                        wr32(c, this.wrapping_add(DELETE), 1);
-                        gp_flag(c, 1);
-                        wr32(c, this.wrapping_add(WAIT), 0x3c);
-                        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-                        card_record(c, this, VT_DELETE_FILE, &[cursor], st)?
-                    }
-                    0x0023_d3a4 => {
-                        wr32(c, this.wrapping_add(DELETE), 0);
-                        gp_flag(c, 0);
-                        record(c, this, st);
-                        0x0047_c1a0
-                    }
-                    0x0023_d3ac => {
-                        wr32(c, this.wrapping_add(DELETE), 0);
-                        let v = callback(c, this, 0x34)?;
-                        gp_flag(c, 0);
-                        record(c, this, st);
-                        v
-                    }
-                    0x0023_d3c4 => {
-                        gp_flag(c, 0);
-                        wr32(c, this.wrapping_add(0xdc), 1);
-                        wr32(c, this.wrapping_add(0xfc), 0xffff_ffff);
-                        record(c, this, st);
-                        1
-                    }
-                    0x0023_d3dc => callback_ramp(c, this, 0x48, 0x5138, st)?,
-                    0x0023_d3e4 => callback_clear(c, this, 0x4c, st)?,
-                    0x0023_d3ec => callback_ramp(c, this, 0x44, 0x5138, st)?,
-                    0x0023_d410 => callback_clear(c, this, 0x10, st)?,
-                    0x0023_d418 => callback_record(c, this, 0x60, st)?,
-                    0x0023_d42c => callback_record(c, this, 0x5c, st)?,
-                    0x0023_d440 => callback_record(c, this, 0x3c, st)?,
-                    0x0023_d454 => {
-                        let v = callback(c, this, 0x24)?;
-                        wr32(c, this.wrapping_add(WAIT), 0);
-                        record(c, this, st);
-                        v
-                    }
-                    0x0023_d468 => callback_record(c, this, 0x40, st)?,
-                    0x0023_d47c => callback_record(c, this, 0x8c, st)?,
-                    0x0023_d490 => callback_clear(c, this, 0x48, st)?,
-                    0x0023_d498 => {
-                        gp_flag(c, 1);
-                        let step = gp_word(c, 0x5134);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        wr32(c, this.wrapping_add(WAIT), 0x78);
-                        card_record(c, this, VT_FORMAT, &[], st)?
-                    }
-                    0x0023_d4dc => callback_clear(c, this, 0x4c, st)?,
-                    0x0023_d4e4 => callback_clear(c, this, 0x50, st)?,
-                    0x0023_d4ec => callback_clear(c, this, 0x54, st)?,
-                    0x0023_d4f4 => {
-                        gp_flag(c, 1);
-                        let step = gp_word(c, 0x5130);
-                        set_ramp(c, this, 0x3f80_0000, step);
-                        wr32(c, this.wrapping_add(WAIT), 0x3c);
-                        wr32(c, this.wrapping_add(0x438), 0);
-                        record(c, this, st);
-                        1
-                    }
-                    0x0023_d520 => callback_record(c, this, 0x58, st)?,
-                    0x0023_d534 => callback_clear(c, this, 0xa0, st)?,
-                    0x0023_d53c => callback_clear(c, this, 0xa8, st)?,
-                    0x0023_d548 => {
-                        gp_flag(c, 0);
-                        record(c, this, st);
-                        0x0047_c1a0
-                    }
-                    0x0023_d54c => {
-                        record(c, this, st);
-                        0x0047_c1a0
-                    }
-                    _ => {
-                        c.g[A0][0] = sx(block);
-                        c.jump_out(block, V01_ENTRY, V01_END);
-                        c.g[V0][0]
-                    }
-                };
-                return Ok(out);
-            }
-        })
-    }
-
-    // --- MCManager_State07_Check (0x0023f698). ------------------------------------------------
-
-    enum S07End {
-        Return(u64),
-        Report(u32),
-        DeleteCheck,
-    }
-
-    fn s07_delete_check(c: &mut Cpu, this: u32) -> R<u64> {
-        let hook = rd32(c, this.wrapping_add(CB_DELETE_PRESSED));
-        let v = call(c, hook, &[])?;
-        if v == 0 {
-            return Ok(v);
-        }
-        let delete_ok = rd32(c, this.wrapping_add(DELETE_OK));
-        if delete_ok != 0 {
-            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-            let title = this.wrapping_add(TITLE);
-            let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
-            return report(c, this, MSG, 0x18);
-        }
-        Ok(sx(delete_ok))
-    }
-
-    fn s07_body(c: &mut Cpu, this: u32) -> R<S07End> {
-        if rd32(c, this.wrapping_add(0x128)) != 0 && rd32(c, this.wrapping_add(CARD_CHANGED)) != 0 {
-            return Ok(S07End::Report(0x38));
-        }
-        let ready = call(c, POLL_CARD_STATUS, &[this])?;
-        let cb = rd32(c, this.wrapping_add(CB_SAVE_PRESSED));
-        let h = call(c, cb, &[])?;
-        if h == 0 && ready != 0 {
-            let flags = rd32(c, this.wrapping_add(CARD_STATUS));
-            if flags & 8 != 0 {
-                let v = call(c, SET_STATE_NO_CARD, &[this])?;
-                return Ok(S07End::Return(v));
-            }
-            if flags & 0x10 != 0 {
-                return Ok(S07End::Report(0x27));
-            }
-            if flags & 2 != 0 {
-                return Ok(S07End::Report(0x30));
-            }
-            if flags & 1 != 0 {
-                return Ok(S07End::Report(5));
-            }
-            if flags & 4 != 0 {
-                return Ok(S07End::Report(0x17));
-            }
-        }
-        if rd32(c, this.wrapping_add(CARD_CHANGED)) != 0 {
-            wr32(c, this.wrapping_add(CARD_CHANGED), 0);
-            let v = call(c, RETURN_TO_SLOT_STATE, &[this])?;
-            return Ok(S07End::Return(v));
-        }
-        let h6c = rd32(c, this.wrapping_add(0x6c));
-        if call(c, h6c, &[])? != 0 {
-            return Ok(S07End::Report(1));
-        }
-        let cb2 = rd32(c, this.wrapping_add(CB_SAVE_PRESSED));
-        if call(c, cb2, &[])? == 0 {
-            return Ok(S07End::DeleteCheck);
-        }
-        let save_ok = rd32(c, this.wrapping_add(SAVE_OK));
-        let step = gp_word(c, 0x5124);
-        wr32(c, this.wrapping_add(RAMP), 0x3f80_0000);
-        wr32(c, this.wrapping_add(RAMP_STEP), step);
-        if save_ok == 0 {
-            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-            let q = card_call(c, this, VT_QUERY_208, &[cursor])?;
-            if q != 0 {
-                let _ = report(c, this, MSG, 0x16)?;
-                return Ok(S07End::DeleteCheck);
-            }
-            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-            let q = card_call(c, this, VT_QUERY_210, &[cursor])?;
-            if q != 0 {
-                let _ = report(c, this, MSG, 0x17)?;
-                return Ok(S07End::DeleteCheck);
-            }
-            let can = card_call(c, this, VT_CAN_SAVE, &[])?;
-            if can == 0 {
-                let _ = report(c, this, MSG, 0x14)?;
-            }
-            return Ok(S07End::DeleteCheck);
-        }
-        for (slot, want) in [
-            (VT_CAN_LOAD, true),
-            (VT_STATUS_BIT4, true),
-            (VT_STATUS_BIT1_A, false),
-            (VT_STATUS_BIT1_B, false),
-        ] {
-            let r = card_call(c, this, slot, &[])?;
-            if (r != 0) != want {
-                return Ok(S07End::Report(0xa));
-            }
-        }
-        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-        let used = card_call(c, this, VT_FILE_EXISTS, &[cursor])?;
-        if used == 0 {
-            let size = card_call(c, this, VT_SAVE_SIZE, &[])?;
-            let free = card_call(c, this, VT_FREE_SPACE, &[])?;
-            let mut full = (free as i64) < (size as i64);
-            if !full {
-                let room = card_call(c, this, VT_QUERY_C8, &[])?;
-                full = room == 0;
-            }
-            if full {
-                return Ok(S07End::Report(0x15));
-            }
-        }
-        let mut s0 = 0u32;
-        loop {
-            let exists = card_call(c, this, VT_FILE_EXISTS, &[s0])?;
-            if exists != 0 {
-                let sp = c.g[SP][0] as u32;
-                let _ = card_call(c, this, VT_SLOT_NAME, &[s0, sp])?;
-                let cmp = call(c, USTR_CMP, &[this.wrapping_add(CURRENT_NAME), sp])?;
-                if cmp == 0 {
-                    let cur = rd32(c, this.wrapping_add(FILE_CURSOR));
-                    if s0 != cur {
-                        return Ok(S07End::Report(0x37));
-                    }
-                }
-            }
-            s0 = s0.wrapping_add(1);
-            if s0 >= 6 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, S07_NAME_LOOP);
-            }
-        }
-        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
-        let exists = card_call(c, this, VT_FILE_EXISTS, &[cursor])?;
-        if exists != 0 {
-            let title = this.wrapping_add(TITLE);
-            let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
-            return Ok(S07End::Report(9));
-        }
-        let _ = report(c, this, MSG, 0xd)?;
-        Ok(S07End::DeleteCheck)
-    }
-
-    /// `void MCManager_State07_Check(MCManager* self)` (0x0023f698).
-    pub(crate) fn mc_manager_state07_check(c: &mut Cpu, this: u32) -> R<u64> {
-        with_stack(c, 0x230, |c, _sp| {
-            let check = rd32(c, this.wrapping_add(CHECK_CARD));
-            if check != 0 {
-                return Ok(sx(check));
-            }
-            match s07_body(c, this)? {
-                S07End::Return(v) => Ok(v),
-                S07End::Report(code) => report(c, this, MSG, code),
-                S07End::DeleteCheck => s07_delete_check(c, this),
-            }
-        })
-    }
-
-    // --- Adapters. ----------------------------------------------------------------------------
-
-    fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-        if let Ok(v) = r {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    }
-
-    pub(crate) fn a_mc_manager_v01(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = mc_manager_v01(c, arg(c, 0), arg64(c, 1));
-        done_u64(c, ra, r);
-    }
-
-    pub(crate) fn a_mc_manager_state07_check(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = mc_manager_state07_check(c, arg(c, 0));
-        done_u64(c, ra, r);
+        out.push(b as i8 as i16 as u16);
     }
 }
+
+/// The guest ASCII bytes at `at` up to the NUL.
+fn ascii_bytes(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let b = c.lbu(at.wrapping_add(out.len() as u32)) as u8;
+        if b == 0 {
+            return out;
+        }
+        out.push(b);
+    }
+}
+
+/// State 0xf of `MCManager_v01`: format the save file name `"%s-%s%04d"` into the name field.
+/// Save mode 2 prints the product code, the "other" tag and 1; the other modes the product code,
+/// the "new" (mode 0) or "current" tag and the file cursor + 1.
+fn v01_state0f(c: &mut Cpu, this: u32, state: u32) -> R<()> {
+    let mode = rd32(c, this.wrapping_add(SAVE_MODE));
+    let dest = this.wrapping_add(SAVE_NAME);
+    let product = widened_ascii(c, STR_PRODUCT_CODE);
+    let format = ascii_bytes(c, NAME_FORMAT);
+    let name = if mode == 2 {
+        let tag = widened_ascii(c, STR_TAG_OTHER);
+        ustr_sprintf_ascii_checked(
+            &format,
+            &[
+                WArg::Wide(Some(&product)),
+                WArg::Wide(Some(&tag)),
+                WArg::Int(1),
+            ],
+        )
+    } else {
+        let tag = widened_ascii(
+            c,
+            if mode == 0 {
+                STR_TAG_NEW
+            } else {
+                STR_TAG_CURRENT
+            },
+        );
+        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR)).wrapping_add(1);
+        ustr_sprintf_ascii_checked(
+            &format,
+            &[
+                WArg::Wide(Some(&product)),
+                WArg::Wide(Some(&tag)),
+                WArg::Int(cursor),
+            ],
+        )
+    };
+    match name {
+        Ok(units) => {
+            for (i, unit) in units.iter().enumerate() {
+                c.sh(dest.wrapping_add(2 * i as u32), *unit as u64);
+            }
+            c.sh(dest.wrapping_add(2 * units.len() as u32), 0);
+        }
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(pc, "MCManager_v01: the save name does not format");
+            return Ok(());
+        }
+    }
+    let _ = card_call(c, this, VT_ICON, &[ICON_PATH])?;
+    gp_flag(c, 1);
+    wr32(c, this.wrapping_add(VT_PLAYING), 1);
+    let _ = card_call(c, this, VT_PLAYING, &[dest])?;
+    record(c, this, state);
+    Ok(())
+}
+
+/// `void MCManager_v01(MCManager* self, int state)` (0x0023cf38): the memory-card manager's
+/// per-state entry action. A state outside 1..=0x38 only records itself; each state in range runs
+/// its block (several states share the record-only block) and records the state unless its block
+/// ends in a callback (states 0x32 and 0x34).
+fn mc_manager_v01(c: &mut Cpu, this: u32, state: u32) -> R<()> {
+    let st = state;
+    match st {
+        1 => {
+            gp_flag(c, 0);
+            let _ = call(c, SET_MODE, &[this, 1])?;
+            wr32(c, this.wrapping_add(0xc4), 0);
+            wr32(c, this.wrapping_add(0xfc), 0xffff_ffff);
+            wr32(c, this.wrapping_add(SAVE), 0);
+            wr32(c, this.wrapping_add(DELETE), 0);
+            record(c, this, st);
+        }
+        49 => {
+            wr32(c, this.wrapping_add(CARD_CHANGED), 0);
+            let selected = rd32(c, this.wrapping_add(SELECTED));
+            let _ = call(c, REQUEST_CARD_INFO, &[this, selected])?;
+            wr32(c, this.wrapping_add(CHECK_CARD), 1);
+            record(c, this, st);
+        }
+        50 => {
+            let selected = rd32(c, this.wrapping_add(SELECTED));
+            wr32(c, this.wrapping_add(CURR_CHECK), selected);
+            let _ = call(c, READ_CURRENT_DIR_INFO, &[this])?;
+            let can = card_call(c, this, VT_CAN_SAVE, &[])?;
+            if can == 0 {
+                let curr = rd32(c, this.wrapping_add(CURR_CHECK));
+                let prod = curr.wrapping_mul(DEVICE_SIZE as u32);
+                let a = this.wrapping_add(prod).wrapping_add(DEVICE_PLUGGED_IN);
+                wr32(c, a, 0);
+            }
+            let _ = callback(c, this, 0x90)?;
+        }
+        51 => {
+            wr32(c, this.wrapping_add(CARD_CHANGED), 0);
+            let busy = card_call(c, this, VT_BUSY, &[])?;
+            if busy != 0 {
+                let _ = report(c, this, MSG, 0x35)?;
+            } else {
+                let buf = this.wrapping_add(0x1b4);
+                let _ = card_call(c, this, VT_LIST_DIR, &[buf])?;
+                record(c, this, st);
+            }
+        }
+        52 => {
+            let _ = callback(c, this, 0x94)?;
+        }
+        2 => {
+            let step = gp_word(c, 0x5148);
+            wr32(c, this.wrapping_add(WAIT), 0x5a);
+            set_ramp(c, this, 0x3f80_0000, step);
+            record(c, this, st);
+        }
+        3 => {
+            let busy = card_call(c, this, VT_BUSY, &[])?;
+            if busy != 0 {
+                record(c, this, st);
+            } else {
+                let check = rd32(c, this.wrapping_add(CHECK_CARD));
+                if check != 0 {
+                    record(c, this, st);
+                } else {
+                    let selected = rd32(c, this.wrapping_add(SELECTED));
+                    let _ = card_call(c, this, VT_REQUEST_INFO, &[selected])?;
+                    wr32(c, this.wrapping_add(CHECK_CARD), 1);
+                    record(c, this, st);
+                }
+            }
+        }
+        24 => {
+            wr32(c, this.wrapping_add(DELETE), 1);
+            let step = gp_word(c, 0x5144);
+            set_ramp(c, this, 0x3f80_0000, step);
+            let _ = callback(c, this, 0x54)?;
+            record(c, this, st);
+        }
+        6 => {
+            wr32(c, this.wrapping_add(CARD_CHANGED), 0);
+            let buf = this.wrapping_add(0x1b4);
+            let _ = card_record(c, this, VT_LIST_DIR, &[buf], st)?;
+        }
+        11 => {
+            gp_flag(c, 1);
+            let _ = card_call(c, this, VT_FORMAT, &[])?;
+            let step = gp_word(c, 0x5140);
+            set_ramp(c, this, 0x3f80_0000, step);
+            wr32(c, this.wrapping_add(WAIT), 0x78);
+            record(c, this, st);
+        }
+        13 => {
+            gp_flag(c, 1);
+            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+            let _ = call(c, BUILD_SAVE_TITLE, &[this, cursor])?;
+            wr32(c, this.wrapping_add(0x10c), 0);
+            wr32(c, this.wrapping_add(0xe4), 0);
+            wr32(c, this.wrapping_add(WAIT), 0);
+            record(c, this, st);
+        }
+        35 => {
+            wr32(c, this.wrapping_add(WAIT), 0);
+            record(c, this, st);
+        }
+        14 => {
+            wr32(c, this.wrapping_add(DELETE), 1);
+            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+            gp_flag(c, 1);
+            let _ = card_record(c, this, VT_DELETE_FILE, &[cursor], st)?;
+        }
+        15 => v01_state0f(c, this, st)?,
+        17 => {
+            let _ = wait_record(c, this, 0, st)?;
+        }
+        31 => {
+            let step = gp_word(c, 0x513c);
+            set_ramp(c, this, 0x3f80_0000, step);
+            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+            let title = this.wrapping_add(TITLE);
+            let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
+            wr32(c, this.wrapping_add(0x10c), 0);
+            wr32(c, this.wrapping_add(0xe8), 0x4d);
+            let _ = callback(c, this, 0x14)?;
+            record(c, this, st);
+        }
+        32 => {
+            let _ = wait_record(c, this, 0x18, st)?;
+        }
+        25 => {
+            wr32(c, this.wrapping_add(DELETE), 1);
+            gp_flag(c, 1);
+            wr32(c, this.wrapping_add(WAIT), 0x3c);
+            let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+            let _ = card_record(c, this, VT_DELETE_FILE, &[cursor], st)?;
+        }
+        27 => {
+            wr32(c, this.wrapping_add(DELETE), 0);
+            gp_flag(c, 0);
+            record(c, this, st);
+        }
+        28 => {
+            wr32(c, this.wrapping_add(DELETE), 0);
+            let _ = callback(c, this, 0x34)?;
+            gp_flag(c, 0);
+            record(c, this, st);
+        }
+        19 => {
+            gp_flag(c, 0);
+            wr32(c, this.wrapping_add(0xdc), 1);
+            wr32(c, this.wrapping_add(0xfc), 0xffff_ffff);
+            record(c, this, st);
+        }
+        10 => {
+            let _ = callback_ramp(c, this, 0x48, 0x5138, st)?;
+        }
+        12 | 42 | 41 | 43 => {
+            let off = match st {
+                12 | 41 => 0x4c,
+                42 => 0x50,
+                _ => 0x54,
+            };
+            let _ = callback_clear(c, this, off, st)?;
+        }
+        9 => {
+            let _ = callback_ramp(c, this, 0x44, 0x5138, st)?;
+        }
+        20 => {
+            let _ = callback_clear(c, this, 0x10, st)?;
+        }
+        21 => {
+            let _ = callback_record(c, this, 0x60, st)?;
+        }
+        23 => {
+            let _ = callback_record(c, this, 0x5c, st)?;
+        }
+        4 => {
+            let _ = callback_record(c, this, 0x3c, st)?;
+        }
+        36 => {
+            let _ = callback(c, this, 0x24)?;
+            wr32(c, this.wrapping_add(WAIT), 0);
+            record(c, this, st);
+        }
+        37 => {
+            let _ = callback_record(c, this, 0x40, st)?;
+        }
+        22 => {
+            let _ = callback_record(c, this, 0x8c, st)?;
+        }
+        39 => {
+            let _ = callback_clear(c, this, 0x48, st)?;
+        }
+        40 => {
+            gp_flag(c, 1);
+            let step = gp_word(c, 0x5134);
+            set_ramp(c, this, 0x3f80_0000, step);
+            wr32(c, this.wrapping_add(WAIT), 0x78);
+            let _ = card_record(c, this, VT_FORMAT, &[], st)?;
+        }
+        44 => {
+            gp_flag(c, 1);
+            let step = gp_word(c, 0x5130);
+            set_ramp(c, this, 0x3f80_0000, step);
+            wr32(c, this.wrapping_add(WAIT), 0x3c);
+            wr32(c, this.wrapping_add(0x438), 0);
+            record(c, this, st);
+        }
+        5 | 48 => {
+            let _ = callback_record(c, this, 0x58, st)?;
+        }
+        55 => {
+            let _ = callback_clear(c, this, 0xa0, st)?;
+        }
+        56 => {
+            let _ = callback_clear(c, this, 0xa8, st)?;
+        }
+        45 | 46 => {
+            gp_flag(c, 0);
+            record(c, this, st);
+        }
+        // The states that only record themselves (7, 8, 16, 18, 26, 29, 30, 33, 34, 38, 47, 53,
+        // 54), and every state outside 1..=0x38.
+        _ => record(c, this, st),
+    }
+    Ok(())
+}
+
+// --- MCManager_State07_Check (0x0023f698). ------------------------------------------------
+
+enum S07End {
+    Return,
+    Report(u32),
+    DeleteCheck,
+}
+
+fn s07_delete_check(c: &mut Cpu, this: u32) -> R<u64> {
+    let hook = rd32(c, this.wrapping_add(CB_DELETE_PRESSED));
+    let v = call(c, hook, &[])?;
+    if v == 0 {
+        return Ok(v);
+    }
+    let delete_ok = rd32(c, this.wrapping_add(DELETE_OK));
+    if delete_ok != 0 {
+        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+        let title = this.wrapping_add(TITLE);
+        let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
+        return report(c, this, MSG, 0x18);
+    }
+    Ok(sx(delete_ok))
+}
+
+fn s07_body(c: &mut Cpu, this: u32) -> R<S07End> {
+    if rd32(c, this.wrapping_add(0x128)) != 0 && rd32(c, this.wrapping_add(CARD_CHANGED)) != 0 {
+        return Ok(S07End::Report(0x38));
+    }
+    let ready = call(c, POLL_CARD_STATUS, &[this])?;
+    let cb = rd32(c, this.wrapping_add(CB_SAVE_PRESSED));
+    let h = call(c, cb, &[])?;
+    if h == 0 && ready != 0 {
+        let flags = rd32(c, this.wrapping_add(CARD_STATUS));
+        if flags & 8 != 0 {
+            let _ = call(c, SET_STATE_NO_CARD, &[this])?;
+            return Ok(S07End::Return);
+        }
+        if flags & 0x10 != 0 {
+            return Ok(S07End::Report(0x27));
+        }
+        if flags & 2 != 0 {
+            return Ok(S07End::Report(0x30));
+        }
+        if flags & 1 != 0 {
+            return Ok(S07End::Report(5));
+        }
+        if flags & 4 != 0 {
+            return Ok(S07End::Report(0x17));
+        }
+    }
+    if rd32(c, this.wrapping_add(CARD_CHANGED)) != 0 {
+        wr32(c, this.wrapping_add(CARD_CHANGED), 0);
+        let _ = call(c, RETURN_TO_SLOT_STATE, &[this])?;
+        return Ok(S07End::Return);
+    }
+    let h6c = rd32(c, this.wrapping_add(0x6c));
+    if call(c, h6c, &[])? != 0 {
+        return Ok(S07End::Report(1));
+    }
+    let cb2 = rd32(c, this.wrapping_add(CB_SAVE_PRESSED));
+    if call(c, cb2, &[])? == 0 {
+        return Ok(S07End::DeleteCheck);
+    }
+    let save_ok = rd32(c, this.wrapping_add(SAVE_OK));
+    let step = gp_word(c, 0x5124);
+    wr32(c, this.wrapping_add(RAMP), 0x3f80_0000);
+    wr32(c, this.wrapping_add(RAMP_STEP), step);
+    if save_ok == 0 {
+        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+        let q = card_call(c, this, VT_QUERY_208, &[cursor])?;
+        if q != 0 {
+            let _ = report(c, this, MSG, 0x16)?;
+            return Ok(S07End::DeleteCheck);
+        }
+        let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+        let q = card_call(c, this, VT_QUERY_210, &[cursor])?;
+        if q != 0 {
+            let _ = report(c, this, MSG, 0x17)?;
+            return Ok(S07End::DeleteCheck);
+        }
+        let can = card_call(c, this, VT_CAN_SAVE, &[])?;
+        if can == 0 {
+            let _ = report(c, this, MSG, 0x14)?;
+        }
+        return Ok(S07End::DeleteCheck);
+    }
+    for (slot, want) in [
+        (VT_CAN_LOAD, true),
+        (VT_STATUS_BIT4, true),
+        (VT_STATUS_BIT1_A, false),
+        (VT_STATUS_BIT1_B, false),
+    ] {
+        let r = card_call(c, this, slot, &[])?;
+        if (r != 0) != want {
+            return Ok(S07End::Report(0xa));
+        }
+    }
+    let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+    let used = card_call(c, this, VT_FILE_EXISTS, &[cursor])?;
+    if used == 0 {
+        let size = card_call(c, this, VT_SAVE_SIZE, &[])?;
+        let free = card_call(c, this, VT_FREE_SPACE, &[])?;
+        let mut full = (free as i64) < (size as i64);
+        if !full {
+            let room = card_call(c, this, VT_QUERY_C8, &[])?;
+            full = room == 0;
+        }
+        if full {
+            return Ok(S07End::Report(0x15));
+        }
+    }
+    let mut s0 = 0u32;
+    loop {
+        let exists = card_call(c, this, VT_FILE_EXISTS, &[s0])?;
+        if exists != 0 {
+            // A real boundary: the card's vtable slot 0x70 writes the slot's name (up to 32 units
+            // and the terminator) into the buffer lent to it, which is then read back in place.
+            let same = with_stack(c, 0x50, |c, name| {
+                let _ = card_call(c, this, VT_SLOT_NAME, &[s0, name])?;
+                Ok(wide_eq(c, this.wrapping_add(CURRENT_NAME), name))
+            })?;
+            if same {
+                let cur = rd32(c, this.wrapping_add(FILE_CURSOR));
+                if s0 != cur {
+                    return Ok(S07End::Report(0x37));
+                }
+            }
+        }
+        s0 = s0.wrapping_add(1);
+        if s0 >= 6 {
+            break;
+        }
+    }
+    let cursor = rd32(c, this.wrapping_add(FILE_CURSOR));
+    let exists = card_call(c, this, VT_FILE_EXISTS, &[cursor])?;
+    if exists != 0 {
+        let title = this.wrapping_add(TITLE);
+        let _ = card_call(c, this, VT_SLOT_NAME, &[cursor, title])?;
+        return Ok(S07End::Report(9));
+    }
+    let _ = report(c, this, MSG, 0xd)?;
+    Ok(S07End::DeleteCheck)
+}
+
+/// `void MCManager_State07_Check(MCManager* self)` (0x0023f698): the save-menu state's per-tick
+/// check. Nothing while a card check is pending; otherwise the first failing condition reports
+/// its code to the notifier (or hands over to the no-card / slot states), and a clean pass runs
+/// the delete check.
+fn mc_manager_state07_check(c: &mut Cpu, this: u32) -> R<()> {
+    let check = rd32(c, this.wrapping_add(CHECK_CARD));
+    if check != 0 {
+        return Ok(());
+    }
+    match s07_body(c, this)? {
+        S07End::Return => {}
+        S07End::Report(code) => {
+            let _ = report(c, this, MSG, code)?;
+        }
+        S07End::DeleteCheck => {
+            let _ = s07_delete_check(c, this)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the guest UTF-16 strings at `a` and `b` are equal up to their terminator
+/// (`UStr_Cmp(a, b) == 0`).
+fn wide_eq(c: &mut Cpu, a: u32, b: u32) -> bool {
+    let mut i = 0u32;
+    loop {
+        let x = c.lhu(a.wrapping_add(2 * i));
+        let y = c.lhu(b.wrapping_add(2 * i));
+        if x != y {
+            return false;
+        }
+        if x == 0 {
+            return true;
+        }
+        i = i.wrapping_add(1);
+    }
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_mc_manager_v01(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = mc_manager_v01(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_mc_manager_state07_check(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = mc_manager_state07_check(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0023_cf38, a_mc_manager_v01, "MCManager_v01"),
+    (
+        0x0023_f698,
+        a_mc_manager_state07_check,
+        "MCManager_State07_Check",
+    ),
+];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
+    use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
@@ -733,13 +792,6 @@ mod tests {
                 c.bus.write64(SCRIPT.wrapping_add(8 * i as u32), *v);
             }
         }
-    }
-
-    fn wide_write(c: &mut Cpu, dst: u32, s: &[u8]) {
-        for (i, b) in s.iter().enumerate() {
-            c.bus.write16(dst.wrapping_add(2 * i as u32), *b as u16);
-        }
-        c.bus.write16(dst.wrapping_add(2 * s.len() as u32), 0);
     }
 
     fn answer(c: &mut Cpu, v: u64) {
@@ -903,6 +955,18 @@ mod tests {
         answer(c, 0);
     }
 
+    /// Set while a folded producer runs: the fakes of its inner callees run plain real code.
+    const FOLD_FLAG: u32 = F + 0x40;
+
+    fn fold_real(c: &mut Cpu, body: fn(&mut Cpu)) {
+        if c.bus.read32(FOLD_FLAG) != 0 {
+            return body(c);
+        }
+        c.bus.write32(FOLD_FLAG, 1);
+        fakes::fold(c, body);
+        c.bus.write32(FOLD_FLAG, 0);
+    }
+
     fn fake_get_save_type_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -911,18 +975,8 @@ mod tests {
                 ssx3_ee::s06::f_00241d40__generated,
             );
         }
-        if unwind_now(c) {
-            return;
-        }
-        let mode = c.g[A1][0];
-        let dst = c.g[A2][0] as u32;
-        match mode {
-            0 => wide_write(c, dst, b"REP"),
-            1 => wide_write(c, dst, b"GAM"),
-            2 => wide_write(c, dst, b"SET"),
-            _ => {}
-        }
-        answer(c, sx(dst));
+        // The typed side owns this producer: the old side runs it for real, unrecorded.
+        fold_real(c, ssx3_ee::s06::f_00241d40__generated);
     }
 
     fn fake_get_product_code(c: &mut Cpu) {
@@ -933,12 +987,8 @@ mod tests {
                 ssx3_ee::s06::f_00241aa0__generated,
             );
         }
-        if unwind_now(c) {
-            return;
-        }
-        let dst = c.g[A0][0] as u32;
-        wide_write(c, dst, b"BASLUS-20772");
-        answer(c, sx(dst));
+        // The typed side owns this producer: the old side runs it for real, unrecorded.
+        fold_real(c, ssx3_ee::s06::f_00241aa0__generated);
     }
 
     fn fake_ustr_from_ascii(c: &mut Cpu) {
@@ -949,22 +999,8 @@ mod tests {
                 ssx3_ee::s08::f_002c2540__generated,
             );
         }
-        if unwind_now(c) {
-            return;
-        }
-        let dst = c.g[A0][0] as u32;
-        let src = c.g[A1][0] as u32;
-        let mut i = 0u32;
-        loop {
-            let b = c.bus.read8(src.wrapping_add(i));
-            c.bus.write16(dst.wrapping_add(2 * i), b as u16);
-            if b == 0 || i >= 63 {
-                break;
-            }
-            i += 1;
-        }
-        c.bus.write16(dst.wrapping_add(2 * i), 0);
-        answer(c, sx(dst));
+        // The typed side owns this producer: the old side runs it for real, unrecorded.
+        fold_real(c, ssx3_ee::s08::f_002c2540__generated);
     }
 
     fn fake_ustr_sprintf(c: &mut Cpu) {
@@ -975,28 +1011,8 @@ mod tests {
                 ssx3_ee::s08::f_002c26d0__generated,
             );
         }
-        if unwind_now(c) {
-            return;
-        }
-        let dst = c.g[A0][0] as u32;
-        let fmt = c.g[A1][0] as u32;
-        let a2 = c.g[A2][0] as u32;
-        let a3 = c.g[A3][0] as u32;
-        let t0 = c.g[T0][0] as u32;
-        let units = [
-            c.bus.read16(fmt),
-            b'-' as u16,
-            c.bus.read16(a2),
-            b'-' as u16,
-            c.bus.read16(a3),
-            b'-' as u16,
-            (t0 & 0xff) as u16,
-            0,
-        ];
-        for (i, u) in units.iter().enumerate() {
-            c.bus.write16(dst.wrapping_add(2 * i as u32), *u);
-        }
-        answer(c, sx(dst));
+        // The typed side owns this producer: the old side runs it for real, unrecorded.
+        fold_real(c, ssx3_ee::s08::f_002c26d0__generated);
     }
 
     fn fake_ustr_cmp(c: &mut Cpu) {
@@ -1007,24 +1023,8 @@ mod tests {
                 ssx3_ee::s14::f_003dbdb0__generated,
             );
         }
-        if unwind_now(c) {
-            return;
-        }
-        let a = c.g[A0][0] as u32;
-        let b = c.g[A1][0] as u32;
-        let mut diff = 0i32;
-        for i in 0..64u32 {
-            let ua = c.bus.read16(a.wrapping_add(2 * i)) as i32;
-            let ub = c.bus.read16(b.wrapping_add(2 * i)) as i32;
-            if ua != ub {
-                diff = ua - ub;
-                break;
-            }
-            if ua == 0 {
-                break;
-            }
-        }
-        answer(c, sx(diff as u32));
+        // The typed side owns this producer: the old side runs it for real, unrecorded.
+        fold_real(c, ssx3_ee::s14::f_003dbdb0__generated);
     }
 
     fn arm(c: &mut Cpu) {
@@ -1117,10 +1117,9 @@ mod tests {
         r
     }
 
+    /// Both functions are `void`: only where the call ended (a return or an unwind) is compared.
     fn record_result(c: &mut Cpu) {
-        let v = c.g[V0][0];
         let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
         c.bus.write64(RESULT_PC, pc);
     }
 
@@ -1179,16 +1178,16 @@ mod tests {
         0x60, 0x8c, 0x90, 0x94, 0xa0, 0xa8, 0xac,
     ];
 
-    /// Held `MCManager_v01` boundary against the generated twin. Branches: every jump-table state
-    /// 1..=0x38 plus out-of-range (0, 0x39, -1, 0x80000000), noncanonical high state bits, the
-    /// unknown-block jump_out (state 0x21 with its table word changed to 0x4800), state 3 busy /
+    /// `MCManager_v01` boundary against the generated twin (n47: the save name is formatted
+    /// natively; the old side's tag, product-code, widening and `UStr_Sprintf` calls are folded
+    /// real code). Branches: every jump-table state 1..=0x38 plus out-of-range (0, 0x39, -1,
+    /// 0x80000000), noncanonical high state bits, state 3 busy /
     /// check pending / idle, state 0x32 CAN_SAVE true/false (including full-64-bit nonzero and
     /// the device plugged-in clear), state 0x33 busy/idle, state 0xf save modes 0/1/2, non-empty
-    /// callback returns, unwind at the first or second fake call on some seeds. Frontier:
-    /// `frame+0x00..frame+0x5ff`. Not reached: the jump-table entry pointing back at 0x23cf38
-    /// itself.
+    /// callback returns, unwind at the first or second fake call on some seeds. The save name
+    /// (`"%s-%s%04d"`) is compared as RAM for modes 0, 1 and 2.
     #[test]
-    fn mc_manager_v01_held_boundary() {
+    fn mc_manager_v01_boundary() {
         const SEEDS: u32 = V01_CASES * 4;
         fakes::boundary(old_v01, new_v01, SEEDS, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V01);
@@ -1277,9 +1276,6 @@ mod tests {
                 (6, _) | (0xb, _) | (0xe, _) | (0x19, _) | (0x28, _) => vals.push(full),
                 _ => {}
             }
-            if st == 0x21 && variant == 1 {
-                put32(c, 0x0047_c1a0u32.wrapping_add(4 * (0x21 - 1)), 0x4800);
-            }
             set_script(c, &vals);
             c.g[A0][0] = sx(THIS);
             let high = (r.next_u32() as u64) << 32;
@@ -1289,7 +1285,8 @@ mod tests {
 
     // --- MCManager_State07_Check. -------------------------------------------------------------
 
-    /// Held `MCManager_State07_Check` boundary against the generated twin. Branches: early
+    /// `MCManager_State07_Check` boundary against the generated twin (the old side's `UStr_Cmp` is
+    /// folded real code; the name buffer is lent to the card's slot 0x70 fake). Branches: early
     /// CHECK_CARD return with sign-extended v0; 0x38 report; poll flags (no card, 0x27, 0x30, 5,
     /// 0x17, none) with ready/hook gating; changed-card return; hook 0x6c report 1; delete hook
     /// quiet/pressed with DELETE_OK 0/nonzero; save-not-allowed (0x16, 0x17, 0x14, no report);
@@ -1297,9 +1294,8 @@ mod tests {
     /// check (0x15); name loop free / nonmatching / matching cursor / clash (0x37); final cursor
     /// free (0xd) or used (9); the scratch name buffer is written by the card slot 0x70 fake and
     /// compared by the UStr_Cmp fake; unwind at the first or second fake call on some seeds.
-    /// Frontier: `frame+0x00..frame+0x41`.
     #[test]
-    fn mc_manager_state07_check_held_boundary() {
+    fn mc_manager_state07_check_boundary() {
         const SCENARIOS: u32 = 25;
         const SEEDS: u32 = SCENARIOS * 5;
         fakes::boundary(old_s07, new_s07, SEEDS, &|c, seed| {

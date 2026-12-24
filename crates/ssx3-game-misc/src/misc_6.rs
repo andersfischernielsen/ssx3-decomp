@@ -1,6 +1,6 @@
 //! `misc_6` (misc), native (cluster n32, list `list-n32-misc-misc-6`): `logf`, `EIntr`,
 //! `memcmp`, `RaceStateRace_Update`, `HUD_DrawStretchedPanel`, `WorldLightMan_LightInstanceCB`,
-//! `PATH_TrackSetVolume` and `StreamFile_ConsumeBytes`.
+//! `PATH_TrackSetVolume`, `StreamFile_ConsumeBytes` and `StreamFile_ReleaseChunk`.
 //!
 //! Guest objects and globals stay in guest RAM at their real layouts, reached through the named
 //! offsets below. Calls into code that is still register-level stay `gcall` / `call_full` calls
@@ -30,13 +30,9 @@
 //! same order, and [`hud_draw_meter_bar_with`] hands the `(offset, value)` pairs to a callback at
 //! the point the original stores them. `cOVStateHUD1P_Render` calls the value core.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a callee and read
-//! back / passed on; the old register-level bodies stay in `ssx3-game`):
-//! - `StreamFile_ReleaseChunk` (0x003e13e8): the `StreamFile_Validate` (0x003dfbd0) out-words at
-//!   frame+0x00..frame+0x07 (`a1=frame`, `a2=frame+4`); the stream header at frame+0x00..+0x03
-//!   is read back and passed on to `StreamFile_ConsumeBytes` (0x3dfc48), `EAMutex_Lock` /
-//!   `EAMutex_Unlock` (0x3e5700 / 0x3e5760) and `StreamFile_IssueRead` (0x3e03d0). Frontier:
-//!   frame+0x00..frame+0x07.
+//! `StreamFile_ReleaseChunk` (0x003e13e8, n47) is native: the stream block comes from the owned
+//! `ssx3_game_sys::ea_stream_file::stream_file_validate_value` core (no out-word scratch), and
+//! `StreamFile_ConsumeBytes`, the stream mutex and `StreamFile_IssueRead` stay `gcall`s by address.
 //!
 //! `ComputerActorRider_CruiseApproachJump` (0x001009e0) is typed (test-only `CANDIDATES`, not yet
 //! in `TYPED`): `ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value` answers
@@ -70,6 +66,7 @@ use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
 };
+use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 const RIDER_PROBE_RAIL_ENTRY: u32 = 0x0010_86b8;
 
@@ -98,6 +95,14 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = old;
     }
     r
+}
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
 }
 
 // --- Guest functions still called by address. --------------------------------------------------
@@ -155,7 +160,7 @@ const STATUS_EIE: u32 = 0x0001_0000;
 
 /// `RaceStateRace_Update`: AI frame counter (`+0xc`), the world (`gp-0x848`) and game module
 /// (`+0x84`), the finished AI state (6) and the end-of-race module state (5).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_STATE_FRAMES: u32 = 0x0c;
 const RACE_WORLD_GP: u32 = 0x848;
 const RACE_WORLD_GAME_MODULE: u32 = 0x84;
@@ -181,7 +186,7 @@ const HUD_TWO: u32 = 0x4000_0000;
 /// (`+0x90`) and the instance flags word (`+0x8`).
 const LIGHT_WORLD_GP: u32 = 0x848;
 const LIGHT_GAME_MODULE: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const LIGHT_MAN: u32 = 0x90;
 const INSTANCE_FLAGS: u32 = 0x08;
 
@@ -1413,9 +1418,87 @@ fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). The three held functions above are
-/// not installed; the old register-level bodies stay in `ssx3-game`.
+// --- StreamFile_ReleaseChunk (0x003e13e8). -----------------------------------------------------
+
+/// `StreamFile_ConsumeBytes` and `StreamFile_IssueRead` (the mutex calls are `EA_MUTEX_*`).
+const SF_CONSUME_BYTES: u32 = 0x003d_fc48;
+const SF_ISSUE_READ: u32 = 0x003e_03d0;
+/// Stream block (`SF_MUTEX` above): the chunk buffer's start and end, the read state (2 = stalled for
+/// space, set to 1 = reading again), the two read sizes and the low-water flag choosing one.
+const SF_BUFFER_START: u32 = 0x30;
+const SF_BUFFER_END: u32 = 0x34;
+const SF_READ_STATE: u32 = 0x38;
+const SF_READ_SIZE: u32 = 0x3c;
+const SF_READ_SIZE_LOW: u32 = 0x40;
+const SF_LOW_WATER_HIT: u32 = 0x48;
+const SF_STALLED: u32 = 2;
+/// Chunk header: the status word (-2 = released) and the chunk's size in bytes.
+const SF_CHUNK_STATUS: u32 = 0x0;
+const SF_CHUNK_BYTES: u32 = 0x4;
+const SF_CHUNK_RELEASED: u32 = 0xffff_fffe;
+
+/// `void StreamFile_ReleaseChunk(StreamFile* handle, Chunk* chunk)` (0x3e13e8): gives a consumed
+/// chunk's bytes back to the stream's ring buffer. For a valid handle and a chunk inside the
+/// buffer (`[start, end - 8]`, compared as whole 64-bit registers) that is not released yet: marks
+/// it released, consumes its bytes, and when the reader was stalled for space sets it reading
+/// again (under the stream's mutex) and issues the next read (the low-water size when the flag is
+/// set).
+///
+/// The validated stream is a Rust value (the old body kept it in out-word scratch at `sp+0..8`).
+///
+/// Not reproduced on purpose: cycle charges, the frame and saved registers.
+pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> {
+    let Some(valid) = stream_file_validate_value(c, handle) else {
+        return Ok(());
+    };
+    let stream = valid.stream;
+    let start = sx(rd32(c, stream.wrapping_add(SF_BUFFER_START)));
+    if chunk < start {
+        return Ok(());
+    }
+    let end = rd32(c, stream.wrapping_add(SF_BUFFER_END));
+    if sx(end.wrapping_sub(8)) < chunk {
+        return Ok(());
+    }
+    let at = chunk as u32;
+    if rd32(c, at.wrapping_add(SF_CHUNK_STATUS)) == SF_CHUNK_RELEASED {
+        return Ok(());
+    }
+    let bytes = rd32(c, at.wrapping_add(SF_CHUNK_BYTES));
+    wr32(c, at.wrapping_add(SF_CHUNK_STATUS), SF_CHUNK_RELEASED);
+    gcall(c, SF_CONSUME_BYTES, [stream, bytes])?;
+    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    let state = rd32(c, stream.wrapping_add(SF_READ_STATE));
+    if state == SF_STALLED {
+        wr32(c, stream.wrapping_add(SF_READ_STATE), 1);
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    if state != SF_STALLED {
+        return Ok(());
+    }
+    let size_at = if rd32(c, stream.wrapping_add(SF_LOW_WATER_HIT)) == 0 {
+        SF_READ_SIZE
+    } else {
+        SF_READ_SIZE_LOW
+    };
+    let size = rd32(c, stream.wrapping_add(size_at));
+    gcall(c, SF_ISSUE_READ, [stream, size])?;
+    Ok(())
+}
+
+fn a_stream_file_release_chunk(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = stream_file_release_chunk(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x003e_13e8,
+        a_stream_file_release_chunk,
+        "StreamFile_ReleaseChunk",
+    ),
     (0x0040_da10, a_logf, "logf"),
     (0x0042_c0c0, a_e_intr, "EIntr"),
     (0x0041_5fc8, a_memcmp, "memcmp"),
@@ -3225,5 +3308,131 @@ mod probe_rail_tests {
             c.g[A2][0] = sx(dir);
             c.pc = 0x0010_86b8;
         });
+    }
+}
+
+/// `StreamFile_ReleaseChunk` against the generated body (n47), the old side's
+/// `StreamFile_Validate` folded and every other callee faked (compared by arguments).
+///
+/// Branches reached: null handle; a block without the signature; a high-bit handle; the chunk
+/// below the buffer start, above `end - 8` (both exact edges) and inside; already released;
+/// the reader not stalled (state 0 and 1: no change, no read) and stalled (state 2: set to 1,
+/// next read issued with the normal size, or the low-water size when the flag is set).
+#[cfg(all(test, feature = "ee-reference"))]
+mod release_chunk_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{Rng, DATA};
+    use crate::ssx3_ee;
+    use std::ptr::addr_of_mut;
+
+    /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
+    const GATE: u32 = DATA + 0x4e80;
+    const MAGIC: u32 = 0x5e47_f202;
+    const F: u32 = DATA + 0x174_0000 + 0x3_4000;
+    const ENTRY: u32 = 0x003e_13e8;
+    const STREAM: u32 = F;
+    const CHANNEL: u32 = F + 0x400;
+    const BUFFER: u32 = F + 0x1000;
+    const BUFFER_BYTES: u32 = 0x400;
+    const SIGNATURE: u32 = 0x4d52_5453;
+    const RESULT: u32 = F + 0x800;
+
+    macro_rules! release_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    release_fakes! {
+        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        fake_consume s14 OVERRIDE_003DFC48 f_003dfc48__generated |c| fakes::fake_call(c, 0x003d_fc48);
+        fake_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
+        fake_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
+        fake_issue_read s14 OVERRIDE_003E03D0 f_003e03d0__generated |c| fakes::fake_call(c, 0x003e_03d0);
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r: Rng = fakes::machine(c, seed, 0x5e47_f202_0000, 0);
+        c.pc = ENTRY;
+        arm(c);
+        c.bus.write32(STREAM, SIGNATURE);
+        c.bus.write32(STREAM + SF_BUFFER_START, BUFFER);
+        c.bus.write32(STREAM + SF_BUFFER_END, BUFFER + BUFFER_BYTES);
+        c.bus.write32(STREAM + SF_MUTEX, r.next_u32());
+        let state = [0, 1, 2, 2, 2, 3][r.next_u32() as usize % 6];
+        c.bus.write32(STREAM + SF_READ_STATE, state);
+        c.bus
+            .write32(STREAM + SF_READ_SIZE, 0x1000 + r.next_u32() % 0x1000);
+        c.bus
+            .write32(STREAM + SF_READ_SIZE_LOW, 0x100 + r.next_u32() % 0x100);
+        c.bus.write32(STREAM + SF_LOW_WATER_HIT, r.next_u32() % 2);
+        c.bus.write32(CHANNEL, STREAM);
+        // The chunk: inside, below the start, at the exact upper edge (end - 8) or past it.
+        let chunk = match seed % 7 {
+            0 => BUFFER - 4 * (1 + r.next_u32() % 4),
+            1 => BUFFER + BUFFER_BYTES - 8,
+            2 => BUFFER + BUFFER_BYTES - 4,
+            3 => BUFFER,
+            _ => BUFFER + 4 * (r.next_u32() % ((BUFFER_BYTES - 8) / 4)),
+        };
+        if (BUFFER - 0x10..BUFFER + BUFFER_BYTES + 8).contains(&chunk) {
+            let status = if seed % 5 == 4 {
+                SF_CHUNK_RELEASED
+            } else {
+                r.next_u32() % 3
+            };
+            c.bus.write32(chunk + SF_CHUNK_STATUS, status);
+            c.bus
+                .write32(chunk + SF_CHUNK_BYTES, 8 + 4 * (r.next_u32() % 16));
+        }
+        let handle = match seed % 13 {
+            5 => 0,
+            8 => {
+                c.bus.write32(STREAM, r.next_u32() | 1);
+                CHANNEL as u64
+            }
+            11 => CHANNEL as u64 | 1 << 40,
+            _ => CHANNEL as u64,
+        };
+        c.g[A0][0] = handle;
+        // The chunk as a whole register, sign-extended as a pointer is.
+        c.g[A1][0] = sx(chunk);
+    }
+
+    fn old(c: &mut Cpu) {
+        ssx3_ee::s14::f_003e13e8__generated(c);
+        c.bus.write32(RESULT, 1);
+    }
+
+    fn new(c: &mut Cpu) {
+        a_stream_file_release_chunk(c);
+        c.bus.write32(RESULT, 1);
+    }
+
+    #[test]
+    fn stream_file_release_chunk_boundary() {
+        fakes::boundary(old, new, 260, &setup);
     }
 }
