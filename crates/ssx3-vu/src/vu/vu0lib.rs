@@ -25,7 +25,7 @@
 //! flags of that op. Cycle counts are not modelled (VU0 runs to completion
 //! inside VCALLMS; the EE cannot observe them).
 
-use super::float::value::{add4 as add, madd4 as madd, msub4 as msub, mul4 as mul};
+use super::float::value::{self, add4 as add, madd4 as madd, msub4 as msub, mul4 as mul};
 use super::{Vu, VuExit, fast};
 use crate::Qword;
 
@@ -74,6 +74,8 @@ use To::{Acc, Vf};
 
 /// Sign of x in the MAC flags (FMAND with 0x80, as the plane tests use).
 const SIGN_X: u16 = 0x80;
+/// The data qword of the first plane group (0xdb8, 0xef0).
+const PLANE_GROUPS: u32 = 80;
 /// The status flags' S bit (FSAND 2).
 const STATUS_S: u16 = 2;
 
@@ -169,8 +171,13 @@ impl Vu0<'_> {
     }
     /// BAL: the link register holds the pair after the delay slot.
     fn link(&mut self, bal_pc: u32) {
-        self.setvi(15, ((bal_pc + 16) / 8) as u16);
+        self.setvi(15, return_pair(bal_pc));
     }
+}
+
+/// The pair a BAL at `bal_pc` returns to.
+fn return_pair(bal_pc: u32) -> u16 {
+    ((bal_pc + 16) / 8) as u16
 }
 
 /// Run the program from `pc` to its end.
@@ -661,8 +668,8 @@ fn box_test_at(vu: &mut Vu0, m: u32, bal: u32) {
 /// tested against the matrix at qword 64; then the sphere VF22 against the
 /// plane groups VI14 (from qword 80); if the box crossed the clip volume,
 /// the box again against the matrix at qword 68. VI1: 1 = box outside, 2 =
-/// in a plane group, 0 = visible inside, 3 = second box test crosses, 4 =
-/// second box test passes (see `second_box_test`).
+/// in a plane group, 0 = visible inside, 3 = inside the second volume too, 4 =
+/// crosses it (see `second_box_test`).
 fn object_visibility(vu: &mut Vu0) -> u32 {
     box_test_at(vu, 64, 0xde8);
     let culled = vu.vi[2] != 0;
@@ -676,7 +683,7 @@ fn object_visibility(vu: &mut Vu0) -> u32 {
         let s = vu.f(22);
         vu.mov(6, XYZW, s);
         vu.link(0xe28);
-        vu.setvi(10, 80);
+        vu.setvi(10, PLANE_GROUPS as u16);
         plane_groups(vu);
         if vu.vi[1] != 0 {
             vu.setvi(1, 2);
@@ -716,7 +723,7 @@ fn plane_groups_only(vu: &mut Vu0) -> u32 {
         return 0xf40;
     }
     vu.link(0xf00);
-    vu.setvi(10, 80);
+    vu.setvi(10, PLANE_GROUPS as u16);
     plane_groups(vu);
     if vu.vi[1] == 0 {
         vu.setvi(1, 0);
@@ -730,10 +737,10 @@ fn plane_groups_only(vu: &mut Vu0) -> u32 {
 // ---------------------------------------------------------------------------
 // Typed entry points: the routines' arithmetic on plain values, for callers
 // whose EE side is hand-written too (no microprogram runs, no VU state is
-// touched). They return everything the routine leaves in VF, ACC and VI,
-// which such a caller writes back; `typed_tests` checks them against the
-// routines above. The flags are not modelled (VCALLMS callers read results
-// from VI).
+// touched). They give back everything the routine leaves in VF, ACC, VI and
+// the clip flags, which such a caller writes back; `typed_tests` checks them
+// against the routines above. The MAC and status flags are not modelled
+// (VCALLMS callers read results from VI).
 
 /// `to` with the lanes `d` of `v`.
 fn with(mut to: V, d: u8, v: V) -> V {
@@ -859,6 +866,128 @@ pub fn sphere_against_planes_typed(planes: [V; 5], s: V, vf7: V, acc: V, vf0: V)
     done(p, acc, vi)
 }
 
+/// The registers of the culling routines 0xdb8 and 0xef0, on values. What a
+/// routine does not write stays. The clip flags are kept for their next reader:
+/// no answer depends on the flags before the test.
+#[derive(Debug, PartialEq)]
+pub struct CullRegs {
+    /// VF0-22. The caller sets the object: VF20/21 the box, VF22 the sphere.
+    pub vf: [V; 23],
+    /// VI14 is the mask of plane groups to test, VI1 the answer.
+    pub vi: [u16; 16],
+    pub acc: V,
+    pub clip: u32,
+}
+
+impl CullRegs {
+    /// The box VF20..VF21 through `m`, as `box_test_at`.
+    fn box_test(&mut self, m: &[V; 4], bal: u32) {
+        let (lo, hi) = (self.vf[20], self.vf[21]);
+        let r = box_clip_typed(lo, hi, *m, self.vf[0], self.clip);
+        self.vf[1..=8].copy_from_slice(&r.corners);
+        self.vf[10..=13].copy_from_slice(m);
+        self.vf[15] = lo;
+        self.vf[16] = hi;
+        self.vi[1..=5].copy_from_slice(&r.vi);
+        self.vi[15] = return_pair(bal);
+        self.acc = r.acc;
+        self.clip = r.clip;
+    }
+
+    /// `sphere_in_five_planes`: VF1-5 the planes, VF6 the sphere. The signs of
+    /// planes 1 to 3 are read two planes later, so ACC then holds the x, y and
+    /// z terms of the later plane.
+    fn sphere_in_five_planes(&mut self) -> bool {
+        let s = self.vf[6];
+        let one = value::add(self.vf[0][0], self.vf[0][3]);
+        self.vf[7][0] = one;
+        for p in &mut self.vf[1..=5] {
+            *p = with(*p, XYZ, mul(*p, s));
+        }
+        self.vi[1] = SIGN_X;
+        let mut behind = [0; 5];
+        for k in 0..5 {
+            let [x, y, z, w] = self.vf[1 + k];
+            let xyz = value::madd(value::add(x, y), one, z);
+            if k >= 2 {
+                self.vi[2] = behind[k - 2];
+                if self.vi[2] != 0 {
+                    self.acc[0] = xyz;
+                    return false;
+                }
+            }
+            let distance = value::madd(xyz, one, w);
+            self.acc[0] = distance;
+            behind[k] = (value::msub(distance, one, s[3]) >> 24) as u16 & SIGN_X;
+        }
+        for sign in [behind[3], behind[4]] {
+            self.vi[2] = sign;
+            if sign != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `plane_groups` from data qword 80: is the sphere VF22 inside all five
+    /// planes of one of the groups in VI14?
+    fn in_plane_group(&mut self, bal: u32, mut group: impl FnMut(u32) -> [V; 5]) -> bool {
+        self.vi[15] = return_pair(bal);
+        self.vi[10] = PLANE_GROUPS as u16;
+        self.vi[11] = 1;
+        while self.vi[14] != 0 {
+            let bit = self.vi[14] & self.vi[11];
+            self.vi[14] -= bit;
+            if bit != 0 {
+                self.vf[1..=5].copy_from_slice(&group(self.vi[10] as u32));
+                if self.sphere_in_five_planes() {
+                    return true;
+                }
+            }
+            self.vi[10] += 5;
+            self.vi[11] <<= 1;
+        }
+        false
+    }
+}
+
+/// 0xdb8 on values. `view` and `second` are the matrices at data qwords 64
+/// and 68, `group` reads the five planes at a data qword.
+pub fn object_visibility_typed(
+    r: &mut CullRegs,
+    view: &[V; 4],
+    second: &[V; 4],
+    group: impl FnMut(u32) -> [V; 5],
+) {
+    r.box_test(view, 0xde8);
+    let crossing = r.vi[1];
+    r.vi[13] = crossing;
+    if r.vi[2] != 0 {
+        r.vi[1] = 1;
+        return;
+    }
+    r.vf[6] = r.vf[22];
+    r.vi[1] = if r.vi[14] != 0 && r.in_plane_group(0xe28, group) {
+        2
+    } else if crossing == 0 {
+        0
+    } else {
+        r.box_test(second, 0xeb0);
+        if r.vi[1] != 0 { 4 } else { 3 }
+    };
+}
+
+/// 0xef0 on values: VI1 = 2 if the sphere VF22 is inside one of the plane
+/// groups VI14, else 0.
+pub fn plane_groups_typed(r: &mut CullRegs, group: impl FnMut(u32) -> [V; 5]) {
+    r.vf[6] = r.vf[22];
+    r.vi[1] = if r.vi[14] != 0 && r.in_plane_group(0xf00, group) {
+        2
+    } else {
+        0
+    };
+}
+
 #[cfg(test)]
 mod typed_tests {
     use super::*;
@@ -954,6 +1083,182 @@ mod typed_tests {
             results[(t.vi[0] as usize).min(2)] += 1;
         }
         assert!(results.iter().all(|&n| n > 100), "outcomes: {results:?}");
+    }
+
+    fn set_qword(vu: &mut Vu, q: u32, v: V) {
+        for (l, x) in v.into_iter().enumerate() {
+            let at = 16 * q as usize + 4 * l;
+            vu.data[at..at + 4].copy_from_slice(&x.to_le_bytes());
+        }
+    }
+    fn matrix(vu: &Vu, q: u32) -> [V; 4] {
+        std::array::from_fn(|k| vu.ldq(q + k as u32))
+    }
+    fn regs(vu: &Vu) -> CullRegs {
+        CullRegs {
+            vf: std::array::from_fn(|k| vu.vf[k]),
+            vi: vu.vi,
+            acc: vu.acc,
+            clip: vu.clip,
+        }
+    }
+    /// A float in -range..range.
+    fn within(seed: &mut u64, range: f32) -> f32 {
+        ((rng(seed) % 200_001) as f32 / 100_000.0 - 1.0) * range
+    }
+    /// `x` moved by up to three units in the last place.
+    fn nudge(seed: &mut u64, x: f32) -> u32 {
+        (x.to_bits() + 3).wrapping_sub((rng(seed) % 7) as u32)
+    }
+
+    /// A matrix whose w column is only the translation's, so that w can be
+    /// put on or next to a corner's x, y or z (`edge`), or far outside or
+    /// inside of all of them.
+    fn volume(seed: &mut u64, lo: V, hi: V, edge: bool) -> [V; 4] {
+        let mut m: [V; 4] =
+            std::array::from_fn(|_| [0; 4].map(|_: u32| within(seed, 2.0).to_bits()));
+        for row in &mut m[..3] {
+            row[3] = 0;
+        }
+        let mut vu = Vu::new(0);
+        vu.vf[0] = [0, 0, 0, 1f32.to_bits()];
+        vu.vf[10..14].copy_from_slice(&m);
+        (vu.vf[15], vu.vf[16]) = (lo, hi);
+        run_routine(&mut vu, 0x570);
+        m[3][3] = if edge {
+            let corner = vu.vf[1 + rng(seed) as usize % 8];
+            let lane = corner[rng(seed) as usize % 3];
+            nudge(seed, f32::from_bits(lane).abs())
+        } else {
+            [1e-3f32, 10.0, 1e5][rng(seed) as usize % 3].to_bits()
+        };
+        m
+    }
+
+    /// Objects one after the other on the same registers, as the game tests
+    /// them: boxes and spheres of which many lie within a few units in the
+    /// last place of a plane, with no, some and all plane groups.
+    #[test]
+    fn culling_typed_matches_routines() {
+        let mut seed = 0x0cc1_5eed_u64;
+        let mut answers = [[0u32; 5]; 2];
+        let mut hidden = [0u32; 2];
+        let mut vu = state(&mut seed);
+        for n in 0..20000 {
+            if n % 16 == 0 {
+                vu = state(&mut seed);
+                for q in 64..160 {
+                    let v = vec(&mut seed);
+                    set_qword(&mut vu, q, v);
+                }
+            }
+            vu.vi[14] = match rng(&mut seed) % 4 {
+                0 | 1 => 0,
+                2 => 1 << (rng(&mut seed) % 16),
+                _ => rng(&mut seed) as u16,
+            };
+            for r in 20..=22 {
+                vu.vf[r] = vec(&mut seed);
+            }
+            if rng(&mut seed) % 8 != 0 {
+                let lo = [0; 3].map(|_: u32| within(&mut seed, 100.0));
+                let size = [0; 3].map(|_: u32| within(&mut seed, 5.0).abs());
+                let one = 1f32.to_bits();
+                let [x, y, z] = lo.map(f32::to_bits);
+                vu.vf[20] = [x, y, z, one];
+                let [x, y, z] = [0, 1, 2].map(|l| (lo[l] + size[l]).to_bits());
+                vu.vf[21] = [x, y, z, one];
+                for q in [64, 68] {
+                    let edge = rng(&mut seed) % 2 == 0;
+                    let m = volume(&mut seed, vu.vf[20], vu.vf[21], edge);
+                    for (k, row) in m.into_iter().enumerate() {
+                        set_qword(&mut vu, q + k as u32, row);
+                    }
+                }
+                let centre = [0; 3].map(|_: u32| within(&mut seed, 100.0));
+                let radius = within(&mut seed, 5.0).abs();
+                let [x, y, z] = centre.map(f32::to_bits);
+                vu.vf[22] = [x, y, z, radius.to_bits()];
+                // Groups that hold the sphere but for at most one plane, which
+                // touches it.
+                for g in 0..16 {
+                    let touching = rng(&mut seed) as u32 % 10;
+                    for k in 0..5 {
+                        let normal = [0; 3].map(|_: u32| within(&mut seed, 1.0));
+                        let along: f32 = (0..3).map(|l| normal[l] * centre[l]).sum();
+                        let [x, y, z] = normal.map(f32::to_bits);
+                        let w = if k == touching {
+                            nudge(&mut seed, radius - along)
+                        } else {
+                            (radius - along + 50.0).to_bits()
+                        };
+                        set_qword(&mut vu, PLANE_GROUPS + 5 * g + k, [x, y, z, w]);
+                    }
+                }
+            }
+            let occluded = (vu.vi[14] != 0) as usize;
+            let (view, second) = (matrix(&vu, 64), matrix(&vu, 68));
+            let mut r = regs(&vu);
+            let data = vu.data.clone();
+            let group = |q: u32| {
+                std::array::from_fn(|k| {
+                    let at = 16 * (q as usize + k);
+                    std::array::from_fn(|l| {
+                        u32::from_le_bytes(data[at + 4 * l..at + 4 * l + 4].try_into().unwrap())
+                    })
+                })
+            };
+            if rng(&mut seed) % 4 == 0 {
+                plane_groups_typed(&mut r, group);
+                run_routine(&mut vu, 0xef0);
+                hidden[(r.vi[1] == 2) as usize] += occluded as u32;
+            } else {
+                object_visibility_typed(&mut r, &view, &second, group);
+                run_routine(&mut vu, 0xdb8);
+                answers[occluded][r.vi[1] as usize] += 1;
+            }
+            assert_eq!(r, regs(&vu), "object {n}");
+        }
+        assert!(
+            answers[0][2] == 0
+                && answers.as_flattened().iter().filter(|&&n| n > 50).count() == 9
+                && hidden.iter().all(|&n| n > 100),
+            "answers: {answers:?}, plane groups: {hidden:?}"
+        );
+    }
+
+    /// Real calls: `SSX3_VU0_CAPTURE` names the `SSX3_VU_CAPTURE` output of a
+    /// race, from a build that still runs the two programs.
+    #[test]
+    #[ignore = "needs a capture, see SSX3_VU0_CAPTURE"]
+    fn culling_typed_matches_captures() {
+        use super::super::capture::{Reader, Record};
+        let path = std::env::var_os("SSX3_VU0_CAPTURE").expect("SSX3_VU0_CAPTURE names a capture");
+        let bytes = std::fs::read(path).expect("a readable capture");
+        let mut reader = Reader::new(&bytes);
+        let mut calls = [0; 2];
+        while reader.pos < bytes.len() {
+            let rec = Record::read(&mut reader).expect("a whole record");
+            if rec.unit != 0 || rec.hash != HASH || !matches!(rec.pc, 0xdb8 | 0xef0) {
+                continue;
+            }
+            let (mut start, mut end) = (Vu::new(0), Vu::new(0));
+            rec.start.apply(&mut start);
+            start.data = rec.data_in.clone();
+            rec.end.apply(&mut end);
+            let mut r = regs(&start);
+            let group = |q: u32| std::array::from_fn(|k| start.ldq(q + k as u32));
+            if rec.pc == 0xdb8 {
+                let (view, second) = (matrix(&start, 64), matrix(&start, 68));
+                object_visibility_typed(&mut r, &view, &second, group);
+            } else {
+                plane_groups_typed(&mut r, group);
+            }
+            assert_eq!(r, regs(&end), "capture {}", rec.seq);
+            calls[(rec.pc == 0xef0) as usize] += 1;
+        }
+        assert_ne!(calls, [0; 2], "no call of the two programs");
+        eprintln!("captured calls that match: {calls:?}");
     }
 }
 
