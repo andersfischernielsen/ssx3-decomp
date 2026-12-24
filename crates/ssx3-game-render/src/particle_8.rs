@@ -347,7 +347,7 @@ pub fn ps2_graphics_man_set_ortho(
 /// The exact 126-operation FPU sequence for one channel: the two 3x3 bands are linear except
 /// that the middle three rows (0x40..0x60) double the three band-0 coefficients in the old
 /// schedule (`k + k` before the multiply). Every operation is [`FpuF32`] in the old order.
-fn rotate_channel(k: [FpuF32; 9], m: [FpuF32; 9]) -> [FpuF32; 9] {
+pub(crate) fn rotate_channel(k: [FpuF32; 9], m: [FpuF32; 9]) -> [FpuF32; 9] {
     let k0 = k[0];
     let k1 = k[1];
     let k2 = k[2];

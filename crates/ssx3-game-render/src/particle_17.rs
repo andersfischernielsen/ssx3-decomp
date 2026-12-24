@@ -16,12 +16,10 @@
 //! VF/ACC/Q/VI leftovers the old bodies leave behind through `ps2f::vu0_scratch`. The screen
 //! projection's w clamp uses the VU raw `max`/`min` and `ftoi` conversions.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written through `pp` by a
-//! callee, read back and passed across calls): `PS2GraphicsMan_EmitModelHeader` (0x0037_e120).
-//! Its local packet-cursor cell at `frame+0x10..frame+0x13` is written through `pp` by
-//! `PS2GraphicsMan_EmitModelMatrix2`/`EmitModelLighting`, read back and passed on between calls.
-//! Frontier: `frame+0x10..frame+0x13` (the `frame+0..frame+0x0f` translation quad is a
-//! body-filled one-call bridge). The old register-level body stays in `ssx3-game`.
+//! `PS2GraphicsMan_EmitModelHeader` (0x0037_e120): the packet cursor is a Rust value threaded
+//! through the owned cursor cores of `EmitModelMatrix2` and `EmitModelLighting` (`particle_4`);
+//! no cursor cell is lent. The old body also filled a translation quad it passed to the lighting
+//! call, which ignores that argument, so it is not built.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, FPU/VU0
 //! scratch leftovers not published above, incidental `v0` of void leaf bodies, stale argument
@@ -148,11 +146,99 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+// --- PS2GraphicsMan_EmitModelHeader (0x37e120). -------------------------------------------------
+
+/// `void PS2GraphicsMan_EmitModelHeader(void*, const Mat4* mat, const void* hdr, const Mat4*
+/// extra, const void* src, u64 flags, char** pp)` (0x0037_e120): append the model header at
+/// `*pp`: the `0x70`-byte header packet (tag words, `mat`, `flags << 32`), the extra matrix
+/// upload when `extra` is set and, when `flags & 1`, the lighting block of `src`/`hdr`; then
+/// store the advanced cursor.
+pub fn ps2_graphics_man_emit_model_header(
+    c: &mut Cpu,
+    mat: u32,
+    hdr: u32,
+    extra: u64,
+    src: u32,
+    flags: u64,
+    pp: u32,
+) {
+    let cursor = c.lw(pp) as u32;
+    let end = ps2_graphics_man_emit_model_header_value(c, mat, hdr, extra, src, flags, cursor);
+    c.sw(pp, end as u64);
+}
+
+/// Value core of [`ps2_graphics_man_emit_model_header`]: the packet cursor goes in and the
+/// advanced cursor comes out; no cell is involved.
+pub fn ps2_graphics_man_emit_model_header_value(
+    c: &mut Cpu,
+    mat: u32,
+    hdr: u32,
+    extra: u64,
+    src: u32,
+    flags: u64,
+    cursor: u32,
+) -> u32 {
+    let rows = [
+        c.bus.read128(mat),
+        c.bus.read128(mat.wrapping_add(0x10)),
+        c.bus.read128(mat.wrapping_add(0x20)),
+        c.bus.read128(mat.wrapping_add(0x30)),
+    ];
+    ps2_graphics_man_emit_model_header_rows(c, rows, hdr, extra, src, flags, cursor)
+}
+
+/// Core of the header emitter with the matrix passed as its four row quadwords (for callers that
+/// hold the matrix as a value).
+pub fn ps2_graphics_man_emit_model_header_rows(
+    c: &mut Cpu,
+    rows: [u128; 4],
+    hdr: u32,
+    extra: u64,
+    src: u32,
+    flags: u64,
+    cursor: u32,
+) -> u32 {
+    let mut cursor = cursor;
+    c.bus.write128(cursor, 0x1000_0006u128);
+    c.sd(cursor.wrapping_add(0x10), 0x2000_0000);
+    c.sd(cursor.wrapping_add(0x18), 0x6c05_8000_0100_0101);
+    for (i, q) in rows.into_iter().enumerate() {
+        c.bus
+            .write128(cursor.wrapping_add(0x20 + 0x10 * i as u32), q);
+    }
+    c.sd(cursor.wrapping_add(0x60), 0);
+    c.sd(cursor.wrapping_add(0x68), flags << 32);
+    cursor = cursor.wrapping_add(0x70);
+    if extra != 0 {
+        cursor =
+            crate::particle_4::ps2_graphics_man_emit_model_matrix2_value(c, extra as u32, cursor);
+    }
+    if flags & 1 != 0 {
+        let (next, _) =
+            crate::particle_4::ps2_graphics_man_emit_model_lighting_value(c, src, hdr, cursor);
+        cursor = next;
+    }
+    cursor
+}
+
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_ps2_graphics_man_emit_model_header(c: &mut Cpu) {
+    ps2_graphics_man_emit_model_header(
+        c,
+        arg(c, 1),
+        arg(c, 2),
+        arg64(c, 4),
+        arg(c, 5),
+        arg64(c, 6),
+        arg(c, 7),
+    );
+    ret(c);
 }
 
 fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -967,6 +1053,11 @@ fn a_rail_tube_render(c: &mut Cpu) {
 ///
 /// `PS2GraphicsMan_EmitModelHeader` (0x0037_e120) is held under Rule 4 (see module comment).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0037_e120,
+        a_ps2_graphics_man_emit_model_header,
+        "PS2GraphicsMan_EmitModelHeader",
+    ),
     (
         0x0037_39d0,
         a_bezier_patch_cache_reset,
@@ -1908,5 +1999,75 @@ mod tests {
     fn put_vec(c: &mut Cpu, addr: u32, v: [u32; 4]) {
         let q = (v[0] as u128) | (v[1] as u128) << 32 | (v[2] as u128) << 64 | (v[3] as u128) << 96;
         c.bus.write128(addr, q);
+    }
+
+    // --- PS2GraphicsMan_EmitModelHeader. ------------------------------------------------------
+    // The two packet emitters run for real on both sides (the old body through the generated code,
+    // the typed body through their cursor cores), so the whole packet chain and the cursor between
+    // them are compared as RAM. Branches: extra matrix absent / present (a dirty-lane nonzero `t0`),
+    // flags bit 0 clear / set, with whole 64-bit flag words (high bits shift into the `flags << 32`
+    // word).
+
+    const MH_MAT: u32 = F + 0x1_0000;
+    const MH_EXTRA: u32 = F + 0x1_0100;
+    const MH_SRC: u32 = F + 0x1_0200;
+    const MH_HDR: u32 = F + 0x1_0400;
+    const MH_PP: u32 = F + 0x1_0500;
+    const MH_PKT: u32 = F + 0x1_1000;
+
+    fn mh_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0037_e040 | 0x0037_e098 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn old_emit_model_header(c: &mut Cpu) {
+        ssx3_ee::s12::f_0037e120__generated(c);
+    }
+
+    fn new_emit_model_header(c: &mut Cpu) {
+        a_ps2_graphics_man_emit_model_header(c);
+    }
+
+    #[test]
+    fn ps2_graphics_man_emit_model_header_boundary() {
+        fakes::boundary_mapped(
+            old_emit_model_header,
+            new_emit_model_header,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0037_e120, 0);
+                c.pc = 0x0037_e120;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                fill(c, &mut r, MH_MAT, 0x40 / 4);
+                fill(c, &mut r, MH_EXTRA, 0x40 / 4);
+                fill(c, &mut r, MH_SRC, 0xa0 / 4);
+                fill(c, &mut r, MH_HDR, 0x40 / 4);
+                fill(c, &mut r, MH_PKT, 0x400 / 4);
+                c.bus.write32(MH_PP, MH_PKT + 0x10 * (seed % 4));
+                let flags = match seed % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => full64(&mut r) & !1,
+                    _ => full64(&mut r) | 1,
+                };
+                let extra = match (seed / 4) % 3 {
+                    0 => 0u64,
+                    1 => MH_EXTRA as u64,
+                    _ => 0x1_0000_0000 | MH_EXTRA as u64,
+                };
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r, seed) | MH_MAT as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 2) | MH_HDR as u64;
+                c.g[A3][0] = full64(&mut r);
+                c.g[T0][0] = extra;
+                c.g[T1][0] = high_bits(&mut r, seed / 3) | MH_SRC as u64;
+                c.g[T2][0] = flags;
+                c.g[T3][0] = high_bits(&mut r, seed / 5) | MH_PP as u64;
+            },
+            mh_map,
+            &[],
+        );
     }
 }

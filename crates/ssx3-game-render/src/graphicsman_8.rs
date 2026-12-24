@@ -19,19 +19,10 @@
 //! `PS2GraphicsMan_EmitBloomComposite` reproduces the packet words' exact 64-bit shifts and
 //! sign-extension order (including the `lw`-extended stack/object words).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back / passed on across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `PS2GraphicsMan_RenderDepthFog` (0x0036_ac00): its `0xb0`-byte frame holds the 4-byte
-//!   packet cursor `pkt` at `frame+0`. The body stores `SprStream_BeginBlock`'s returned cursor
-//!   there (0x36_acc0), passes `&pkt` (`a3 = frame`) to legacy `PS2GraphicsMan_EmitDepthFogClutUpload`
-//!   (0x36_aa60), reads the callee-updated cursor back and passes it to `SprStream_EndBlockAligned`
-//!   (0x36_ad28); then repeats the cell through `SprStream_BeginBlock` (0x36_ad40),
-//!   `PS2GraphicsMan_EmitDepthFogZCopy` (0x36_ad7c), `SprStream_EndBlockAligned` (0x36_ad8c),
-//!   `SprStream_BeginBlock` (0x36_ada4), `PS2GraphicsMan_EmitDepthFogBlend` (0x36_adc0) and
-//!   `SprStream_EndBlockAligned` (0x36_add0), and finally updates `*handle`. Frontier: the
-//!   4-byte `pkt` cell at `frame+0..frame+3` (written through `pp` by the three depth-fog packet
-//!   emitters and consumed by the stream block calls).
+//! `PS2GraphicsMan_RenderDepthFog` (0x0036_ac00): the sequencing, the early-outs and the stream
+//! blocks are typed; the packet cursor is a Rust value threaded through the owned cursor-in,
+//! cursor-out cores of the three packet emitters (`..._clut_upload_value`, `..._z_copy_value`,
+//! `..._blend_value`), so no cursor cell is lent.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the spline's typed-owned vertex scratch frame), stale argument registers for callees that
@@ -56,6 +47,15 @@ type Mat4 = [V4; 4];
 const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
 const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
+/// `PS2GraphicsMan_ResetDepthFogParams(self, idx)` (0x0036_aba0).
+const RESET_DEPTH_FOG_PARAMS: u32 = 0x0036_aba0;
+/// `PS2GraphicsMan_BuildDepthFogClut(self, mat, idx)` (0x0036_a428).
+const BUILD_DEPTH_FOG_CLUT: u32 = 0x0036_a428;
+/// `VramHeap_Alloc(heap, size, max, 0, 0, 1)` (0x0036_6ce0) and `VramHeap_FreeBlock` (0x0036_63d8).
+const VRAM_HEAP_ALLOC: u32 = 0x0036_6ce0;
+const VRAM_HEAP_FREE_BLOCK: u32 = 0x0036_63d8;
+/// `TexMan_EmitPath3Window(texMan, flag)` (0x0036_8138).
+const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
 /// `Morton_Spread8(uint x)` (0x0036_a3b0).
 const MORTON_SPREAD8: u32 = 0x0036_a3b0;
 
@@ -63,6 +63,20 @@ const MORTON_SPREAD8: u32 = 0x0036_a3b0;
 
 /// `gp + 0x1384`: `D_004A4474`, the scratchpad command stream.
 const GP_STREAM: u32 = 0x1384;
+
+/// Depth-fog state: the enabled and params-dirty flags (`gp+0x1234`/`gp+0x1238`), the per-view
+/// entry table (`self+0x6c64`, 32 bytes each, `w` at +0xc and `z` at +8), the matrix blocks, the
+/// texture manager at `self+0x18f4` (VRAM heap at +0x1f60, record table pointer at +0x3f50, 0x1c
+/// bytes per record), the frame-buffer pages (`self+0x5a80`/`0x5a84`) and view slot 11 (height).
+const GP_DEPTH_FOG_ENABLED: u32 = 0x1234;
+const GP_DEPTH_FOG_DIRTY: u32 = 0x1238;
+const FOG_ENTRIES: u32 = 0x6c64;
+const FOG_MATRICES: u32 = 0x0050_7b80;
+const GM_TEX_MAN: u32 = 0x18f4;
+const TEX_MAN_VRAM_HEAP: u32 = 0x1f60;
+const TEX_MAN_RECORDS: u32 = 0x3f50;
+const GM_FB_PAGE: u32 = 0x5a84;
+const VIEW_HEIGHT_SLOT: u32 = 0x58; // slot 11
 
 /// `D_004FF120`: the constant acceleration/GS-state quadword.
 const ZERO_ACCEL: u32 = 0x004f_f120;
@@ -513,6 +527,132 @@ pub fn morton_encode_8x8(c: &mut Cpu, even: u64, odd: u64) -> R<u32> {
     })
 }
 
+// --- PS2GraphicsMan_RenderDepthFog (0x0036ac00). -----------------------------------------------
+
+/// `void RenderDepthFog(PS2GraphicsMan* self, int idx, int flag, int* handle)` (0x0036_ac00):
+/// rebuild the fog colour table, then emit three stream blocks (palette upload, depth copy,
+/// blend), each started at `*handle` and ending in the new `*handle`, around one VRAM heap
+/// allocation; finish with the path-3 window.
+pub fn ps2_graphics_man_render_depth_fog(
+    c: &mut Cpu,
+    this_full: u64,
+    idx_full: u64,
+    flag_full: u64,
+    handle: u32,
+) -> R<()> {
+    let this = this_full as u32;
+    let idx = idx_full as u32;
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(GP_DEPTH_FOG_ENABLED)) as u32 == 0 {
+        return Ok(());
+    }
+    if c.lw(gp.wrapping_add(GP_DEPTH_FOG_DIRTY)) as u32 != 0 {
+        call_full(
+            c,
+            RESET_DEPTH_FOG_PARAMS,
+            [this_full, idx_full, 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    let entry = this.wrapping_add(idx << 5).wrapping_add(FOG_ENTRIES);
+    let w = FpuF32(c.lw(entry.wrapping_add(0xc)) as u32);
+    if w.eq_s(FpuF32(0)) && c.lw(entry.wrapping_add(8)) as u32 != 0 {
+        return Ok(());
+    }
+    let mat = (idx << 10).wrapping_add(FOG_MATRICES);
+    call_full(
+        c,
+        BUILD_DEPTH_FOG_CLUT,
+        [this_full, sx(mat), idx_full, 0, 0, 0, 0, 0],
+    )?;
+    let stream = c.lw(gp.wrapping_add(GP_STREAM)) as u32;
+    let tex_man = |c: &mut Cpu| c.lw(this.wrapping_add(GM_TEX_MAN)) as u32;
+    // Begin a block at the whole 64-bit lane `at`; the block's first packet is the cursor.
+    let begin = |c: &mut Cpu, at: u64| -> R<u32> {
+        let pkt = call_full(
+            c,
+            SPR_STREAM_BEGIN_BLOCK,
+            [sx(stream), at, u64::MAX, 0, 0, 0, 0, 0],
+        )?;
+        Ok(pkt as u32)
+    };
+    // End the block at `cursor`; `*handle` takes (and returns) the aligned end.
+    let end = |c: &mut Cpu, cursor: u32| -> R<u64> {
+        let at = call_full(
+            c,
+            SPR_STREAM_END_BLOCK_ALIGNED,
+            [sx(stream), sx(cursor), 4, 0, 0, 0, 0, 0],
+        )?;
+        c.sw(handle, at);
+        Ok(at)
+    };
+    let start = c.lw(handle);
+    let cursor = begin(c, start)?;
+    let heap = tex_man(c).wrapping_add(TEX_MAN_VRAM_HEAP);
+    let slot_full = call_full(
+        c,
+        VRAM_HEAP_ALLOC,
+        [sx(heap), 0x400, 0x7fff_ffff, 0, 0, 1, 0, 0],
+    )?;
+    let slot = slot_full as u32;
+    let tm = tex_man(c);
+    let table = c.lw(tm.wrapping_add(TEX_MAN_RECORDS)) as u32;
+    let rec = table.wrapping_add(0x1cu32.wrapping_mul(slot));
+    let clut_base = |c: &mut Cpu| (c.lw(rec) as u32 as i32 >> 8) as u32;
+    let base = clut_base(c);
+    let cursor =
+        crate::graphicsman::ps2_graphics_man_emit_depth_fog_clut_upload_value(c, mat, base, cursor);
+    let at = end(c, cursor)?;
+    let cursor = begin(c, at)?;
+    let vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
+    let zbp = c.lw(this.wrapping_add(GM_ZBUF_PAGE)) as u32;
+    let delta = c.lh(vt.wrapping_add(VIEW_HEIGHT_SLOT)) as u32;
+    let height_fn = c.lw(vt.wrapping_add(VIEW_HEIGHT_SLOT + 4)) as u32;
+    let fbp = c.lw(this.wrapping_add(GM_FB_PAGE));
+    let height = call_full(
+        c,
+        height_fn,
+        [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let cursor = crate::graphicsman_5::ps2_graphics_man_emit_depth_fog_z_copy_value(
+        c,
+        this,
+        idx,
+        zbp,
+        fbp,
+        (height as u32) << 1,
+        cursor,
+    )?;
+    let at = end(c, cursor)?;
+    let cursor = begin(c, at)?;
+    let base = clut_base(c);
+    let (cursor, _) = crate::graphicsman_6::ps2_graphics_man_emit_depth_fog_blend_value(
+        c, this, idx, base, cursor,
+    )?;
+    end(c, cursor)?;
+    let tm = tex_man(c);
+    call_full(
+        c,
+        VRAM_HEAP_FREE_BLOCK,
+        [
+            sx(tm.wrapping_add(TEX_MAN_VRAM_HEAP)),
+            slot_full,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let tm = tex_man(c);
+    call_full(
+        c,
+        TEX_MAN_EMIT_PATH3_WINDOW,
+        [sx(tm), flag_full, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -544,6 +684,12 @@ fn a_ps2_graphics_man_emit_bloom_composite(c: &mut Cpu) {
         alpha,
         handle,
     );
+    done_void(c, ra, r);
+}
+
+fn a_ps2_graphics_man_render_depth_fog(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_graphics_man_render_depth_fog(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3));
     done_void(c, ra, r);
 }
 
@@ -583,6 +729,11 @@ fn a_morton_encode_8x8(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0036_ac00,
+        a_ps2_graphics_man_render_depth_fog,
+        "PS2GraphicsMan_RenderDepthFog",
+    ),
     (
         0x0036_c398,
         a_ps2_graphics_man_emit_bloom_composite,
@@ -1087,6 +1238,140 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- PS2GraphicsMan_RenderDepthFog. -------------------------------------------------------
+    // The stream, heap and path-3 callees are gated fakes that log their arguments; the three packet
+    // emitters run for real on both sides (the old body through the generated code, the typed body
+    // through their cursor cores), so the packets and the cursors threaded between the blocks are
+    // compared as RAM. Branches: fog disabled; params-dirty reset call; entry weight zero (+0.0,
+    // -0.0) with a zero/nonzero `z` (return / continue), nonzero and NaN weights; the clut base
+    // from the record word (signed shift), the slot from the heap fake, dirty upper lanes of
+    // `self`/`idx`/`flag`, and view slot deltas 0/+-0x20.
+
+    const DF_GM: u32 = F + 0x2_4000;
+    const DF_TEX: u32 = F + 0x3_0000;
+    const DF_RECS: u32 = F + 0x3_4000;
+    const DF_VT: u32 = F + 0x3_6000;
+    const DF_SLOT: u32 = F + 0x3_7000;
+
+    fn df_gated(c: &mut Cpu) -> bool {
+        c.bus.read32(GATE) == MAGIC
+    }
+
+    /// Log the call; the heap allocation answers the slot fixture.
+    fn df_fake(c: &mut Cpu, target: u32, _cell_reg: Option<usize>) {
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, target, ra);
+        if target == VRAM_HEAP_ALLOC {
+            c.g[V0][0] = c.bus.read64(DF_SLOT);
+        }
+    }
+
+    /// The three packet emitters run for real on both sides (the typed body calls their cursor
+    /// cores): their entries are not compared.
+    fn df_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0036_aa60 | 0x0036_ae20 | 0x0036_b158 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    macro_rules! df_fakes {
+        ($($name:ident $slot:ident $gen:ident $target:expr, $reg:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if !df_gated(c) {
+                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                    }
+                    df_fake(c, $target, $reg);
+                }
+            )*
+            fn install_df_fakes() {
+                install_bloom_fakes();
+                $(
+                    hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name));
+                )*
+            }
+        };
+    }
+
+    df_fakes! {
+        df_reset OVERRIDE_0036ABA0 f_0036aba0__generated RESET_DEPTH_FOG_PARAMS, None;
+        df_build OVERRIDE_0036A428 f_0036a428__generated BUILD_DEPTH_FOG_CLUT, None;
+        df_alloc OVERRIDE_00366CE0 f_00366ce0__generated VRAM_HEAP_ALLOC, None;
+        df_free OVERRIDE_003663D8 f_003663d8__generated VRAM_HEAP_FREE_BLOCK, None;
+        df_path3 OVERRIDE_00368138 f_00368138__generated TEX_MAN_EMIT_PATH3_WINDOW, None;
+    }
+
+    pair_void!(
+        old_render_depth_fog,
+        new_render_depth_fog,
+        ssx3_ee::s12::f_0036ac00__generated,
+        a_ps2_graphics_man_render_depth_fog
+    );
+
+    #[test]
+    fn ps2_graphics_man_render_depth_fog_boundary() {
+        install_df_fakes();
+        fakes::boundary_mapped(
+            old_render_depth_fog,
+            new_render_depth_fog,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0036_ac00);
+                c.bus.write32(GATE, MAGIC);
+                c.hooks.miss = bloom_miss_hook;
+                fill(c, &mut r, DF_GM, 0x7000 / 4);
+                fill(c, &mut r, DF_TEX, 0x4000 / 4);
+                fill(c, &mut r, DF_RECS, 0x200 / 4);
+                fill(c, &mut r, DF_VT, 0x80 / 4);
+                fill(c, &mut r, HANDLE, 0x100 / 4);
+                c.bus
+                    .write32(GAME_GP + GP_DEPTH_FOG_ENABLED, (seed % 11 != 0) as u32);
+                c.bus
+                    .write32(GAME_GP + GP_DEPTH_FOG_DIRTY, (seed % 3 == 0) as u32);
+                c.bus.write32(GAME_GP + GP_STREAM, STREAM_PTR);
+                c.bus.write32(DF_GM + GM_TEX_MAN, DF_TEX);
+                c.bus.write32(DF_TEX + TEX_MAN_RECORDS, DF_RECS);
+                c.bus.write32(DF_GM + GM_VIEW_TABLE, DF_VT);
+                let delta = [0u16, 0x20, (-0x20i16) as u16][(seed / 3 % 3) as usize];
+                c.bus.write16(DF_VT + VIEW_HEIGHT_SLOT, delta);
+                c.bus.write32(DF_VT + VIEW_HEIGHT_SLOT + 4, fakes::FAKE);
+                c.bus.write32(WIDTH_CELL, r.next_u32());
+                c.bus.write64(HANDLE_RET, full64(&mut r));
+                c.bus.write64(
+                    DF_SLOT,
+                    [0u64, 1, 3, 0xffff_ffff_0000_0002][(seed % 4) as usize],
+                );
+                let idx = (seed / 5) % 4;
+                let entry = DF_GM + (idx << 5) + FOG_ENTRIES;
+                // `self` is a fixture block, so the entry lies inside it.
+                let weight = [0u32, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000][(seed / 7 % 4) as usize];
+                c.bus.write32(entry + 0xc, weight);
+                c.bus
+                    .write32(entry + 8, if seed % 5 == 0 { 0 } else { r.next_u32() | 1 });
+                for k in 0..4u32 {
+                    c.bus.write32(DF_RECS + 0x1c * k, r.next_u32());
+                }
+                // Bounded packet loops: the frame size, the view rectangles and the scissor.
+                c.bus.write32(DF_GM + 0x5a30, r.next_u32() % 65);
+                c.bus.write32(DF_GM + 0x5a34, r.next_u32() % 600);
+                for v in 0..4u32 {
+                    c.bus
+                        .write16(DF_GM + 0x59b0 + 8 * v + 4, (r.next_u32() % 129) as u16);
+                }
+                c.bus.write16(DF_VT + 0x50, delta);
+                c.bus.write32(DF_VT + 0x54, fakes::FAKE);
+                c.bus.write32(HANDLE, r.next_u32());
+                c.g[A0][0] = high_bits(&mut r, seed) | DF_GM as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = HANDLE as u64;
+            },
+            df_map,
             &[],
         );
     }

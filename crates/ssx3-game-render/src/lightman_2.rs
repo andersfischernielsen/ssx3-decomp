@@ -717,6 +717,16 @@ pub fn vfx_visual_effects_test_render(c: &mut Cpu) -> R<()> {
 /// `out` pointer in `v0`.
 pub fn render2d_transform_point(c: &mut Cpu, out_full: u64, point: u32, mat: u32) -> u64 {
     let out = out_full as u32;
+    let (ox, oy) = render2d_transform_point_value(c, point, mat);
+    let q =
+        (ox.0 as u128) | ((oy.0 as u128) << 32) | ((0u128) << 64) | ((FpuF32::ONE.0 as u128) << 96);
+    c.bus.write128(out, q);
+    out_full
+}
+
+/// The transformed `(x, y)` of `Render2D_TransformPoint`, in the old load and operation order:
+/// `(m0*x + m3*y + m6, m1*x + m4*y + m7)` (the result's `z` is 0 and `w` is 1).
+pub fn render2d_transform_point_value(c: &mut Cpu, point: u32, mat: u32) -> (FpuF32, FpuF32) {
     let y = rdf(c, point.wrapping_add(4));
     let mat3 = rdf(c, mat.wrapping_add(0xc));
     let mat1 = rdf(c, mat.wrapping_add(4));
@@ -731,12 +741,7 @@ pub fn render2d_transform_point(c: &mut Cpu, out_full: u64, point: u32, mat: u32
     let mat6 = rdf(c, mat.wrapping_add(0x18));
     let y_part = mat1_x + mat4_y;
     let x_part = mat0_x + mat3_y;
-    let oy = y_part + mat7;
-    let ox = x_part + mat6;
-    let q =
-        (ox.0 as u128) | ((oy.0 as u128) << 32) | ((0u128) << 64) | ((FpuF32::ONE.0 as u128) << 96);
-    c.bus.write128(out, q);
-    out_full
+    (x_part + mat6, y_part + mat7)
 }
 
 // --- LightMan_Create (0x38dbd0). --------------------------------------------------------------

@@ -12,14 +12,14 @@
 //!
 //! Floats: `x + w`, `y + h`, `u + du` and `v + dv` run on [`FpuF32`] (`add_s`) in the old order.
 //!
-//! Held out of `TYPED` under Rule 4 (the 16-byte output Vec4 at `frame+0` is written by legacy
-//! `Render2D_TransformPoint` 0x0038e0a8 and read back by the caller into the vertex position; the
-//! old register-level bodies stay in `ssx3-game`):
-//!
-//! - `Render2D_DrawQuadXform` (0x0038e2e8): frontier `frame+0..frame+0xf`.
-//! - `Render2D_DrawQuadRot90Xform` (0x0038e468): frontier `frame+0..frame+0xf`.
-//! - `Render2D_DrawQuadUVXform` (0x0038e880): frontier `frame+0..frame+0xf`.
-//! - `Render2D_DrawQuadUVRot90Xform` (0x0038ea60): frontier `frame+0..frame+0xf`.
+//! The four transformed variants (`Render2D_DrawQuadXform`, `...Rot90Xform`, `...UVXform`,
+//! `...UVRot90Xform`) fill the vertices like their plain twins, then move each of the four
+//! positions through the 3x3 matrix in place. The old bodies called the (now typed, leaf)
+//! `Render2D_TransformPoint` 0x0038e0a8 with a 16-byte stack out-value and copied it back to the
+//! vertex; here the same arithmetic runs as an owned value (`transform_position`, the value core
+//! of `lightman_2::render2d_transform_point`, whose arithmetic it repeats) written to the
+//! position at the same point. The matrix is `a3` for the rect quads and `t0` for the textured
+//! ones.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers; the FPU
 //! and GPR leftovers of the old bodies; stale argument registers for the draw method that it
@@ -213,8 +213,45 @@ pub fn render2d_draw_quad_rot90(c: &mut Cpu, verts_full: u64, rect_full: u64) ->
     draw_prims(c, verts_full)
 }
 
-// --- Render2D_DrawQuadXform (0x0038e2e8) and Render2D_DrawQuadRot90Xform (0x0038e468): held
-// under Rule 4 (`frame+0..frame+0xf`, written by legacy Render2D_TransformPoint).
+// --- Render2D_TransformPoint as an owned value, and the transformed quads. ---------------------
+
+/// The `Render2D_TransformPoint(out, pos, m)` arithmetic (`(m0*x + m3*y + m6, m1*x + m4*y + m7,
+/// 0, 1)`, in the old load and operation order) applied in place to the position quadword at
+/// `pos`, as the old bodies' `TransformPoint` call plus copy-back did.
+fn transform_position(c: &mut Cpu, pos: u32, mat: u32) {
+    let (out_x, out_y) = crate::lightman_2::render2d_transform_point_value(c, pos, mat);
+    write_position(c, pos, out_x, out_y);
+}
+
+/// Fill the quad, transform the four positions by `mat`, then `DrawPrims(4, verts, 0)`.
+fn draw_quad_xform(
+    c: &mut Cpu,
+    verts_full: u64,
+    rect_full: u64,
+    uv_full: u64,
+    mat_full: u64,
+    layout: &QuadLayout,
+) -> R<()> {
+    let verts = verts_full as u32;
+    fill_quad(c, verts, rect_full as u32, uv_full as u32, layout);
+    for i in 0..4u32 {
+        let pos = verts.wrapping_add(VERTEX_SIZE.wrapping_mul(i) + VERTEX_POS);
+        transform_position(c, pos, mat_full as u32);
+    }
+    draw_prims(c, verts_full)
+}
+
+/// `void Render2D_DrawQuadXform(void *ctx, QuadVertex v[4], const float rect[4], const Mat3 *m)`
+/// (0x0038e2e8): [`render2d_draw_quad`] with each position transformed by `m`.
+pub fn render2d_draw_quad_xform(c: &mut Cpu, verts: u64, rect: u64, mat: u64) -> R<()> {
+    draw_quad_xform(c, verts, rect, 0, mat, &LAYOUT_PLAIN)
+}
+
+/// `void Render2D_DrawQuadRot90Xform(void *ctx, QuadVertex v[4], const float rect[4], const Mat3
+/// *m)` (0x0038e468): [`render2d_draw_quad_rot90`] with each position transformed by `m`.
+pub fn render2d_draw_quad_rot90_xform(c: &mut Cpu, verts: u64, rect: u64, mat: u64) -> R<()> {
+    draw_quad_xform(c, verts, rect, 0, mat, &LAYOUT_ROT90)
+}
 
 // --- Render2D_DrawQuadUV (0x0038e5e8). ---------------------------------------------------------
 
@@ -253,8 +290,27 @@ pub fn render2d_draw_quad_uv_rot90(
     draw_prims(c, verts_full)
 }
 
-// --- Render2D_DrawQuadUVXform (0x0038e880) and Render2D_DrawQuadUVRot90Xform (0x0038ea60):
-// held under Rule 4 (`frame+0..frame+0xf`, written by legacy Render2D_TransformPoint).
+// --- Render2D_DrawQuadUVXform (0x0038e880) and Render2D_DrawQuadUVRot90Xform (0x0038ea60). ------
+
+/// `void Render2D_DrawQuadUVXform(void *ctx, QuadVertex v[4], const float rect[4], const float
+/// uv[4], const Mat3 *m)` (0x0038e880): [`render2d_draw_quad_uv`] with each position transformed
+/// by `m`.
+pub fn render2d_draw_quad_uv_xform(c: &mut Cpu, verts: u64, rect: u64, uv: u64, mat: u64) -> R<()> {
+    draw_quad_xform(c, verts, rect, uv, mat, &LAYOUT_UV)
+}
+
+/// `void Render2D_DrawQuadUVRot90Xform(void *ctx, QuadVertex v[4], const float rect[4], const
+/// float uv[4], const Mat3 *m)` (0x0038ea60): [`render2d_draw_quad_uv_rot90`] with each position
+/// transformed by `m`.
+pub fn render2d_draw_quad_uv_rot90_xform(
+    c: &mut Cpu,
+    verts: u64,
+    rect: u64,
+    uv: u64,
+    mat: u64,
+) -> R<()> {
+    draw_quad_xform(c, verts, rect, uv, mat, &LAYOUT_UV_ROT90)
+}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
@@ -289,6 +345,31 @@ fn a_render2d_draw_quad_uv_rot90(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_render2d_draw_quad_xform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = render2d_draw_quad_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_render2d_draw_quad_rot90_xform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = render2d_draw_quad_rot90_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_render2d_draw_quad_uv_xform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = render2d_draw_quad_uv_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
+    done_void(c, ra, r);
+}
+
+fn a_render2d_draw_quad_uv_rot90_xform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r =
+        render2d_draw_quad_uv_rot90_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0038_e118, a_render2d_draw_quad, "Render2D_DrawQuad"),
@@ -297,7 +378,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_render2d_draw_quad_rot90,
         "Render2D_DrawQuadRot90",
     ),
+    (
+        0x0038_e2e8,
+        a_render2d_draw_quad_xform,
+        "Render2D_DrawQuadXform",
+    ),
+    (
+        0x0038_e468,
+        a_render2d_draw_quad_rot90_xform,
+        "Render2D_DrawQuadRot90Xform",
+    ),
     (0x0038_e5e8, a_render2d_draw_quad_uv, "Render2D_DrawQuadUV"),
+    (
+        0x0038_e880,
+        a_render2d_draw_quad_uv_xform,
+        "Render2D_DrawQuadUVXform",
+    ),
+    (
+        0x0038_ea60,
+        a_render2d_draw_quad_uv_rot90_xform,
+        "Render2D_DrawQuadUVRot90Xform",
+    ),
     (
         0x0038_e738,
         a_render2d_draw_quad_uv_rot90,
@@ -313,7 +414,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
@@ -543,6 +644,137 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+            },
+        );
+    }
+
+    // --- The transformed quads. -----------------------------------------------------------------
+    // Branches: straight-line fill, four position transforms, one DrawPrims call; unwind on
+    // `seed % 4 == 0`. The old body's `Render2D_TransformPoint` calls run for real under
+    // `fakes::fold` (the typed side computes the same value in Rust). The matrix is its own
+    // buffer, a vertex-array alias or the rect buffer (so the in-place transforms feed later
+    // reads), with edge or random floats.
+
+    const MAT: u32 = F + 0x3000;
+
+    fn fake_transform_point(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_transform_point),
+                ssx3_ee::s12::f_0038e0a8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s12::f_0038e0a8__generated)
+    }
+
+    fn xform_fixture(c: &mut Cpu, seed: u32, salt: u64) -> (Rng, u32, u32, u32) {
+        let (mut r, rect, uv) = fixture(c, seed, salt);
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E0A8),
+            fake_transform_point,
+            prev_cell(fake_transform_point),
+        );
+        let mat = match (seed / 5) % 5 {
+            0..=2 => MAT,
+            3 => VERTS + 4 * (seed % 40),
+            _ => rect,
+        };
+        if mat == MAT {
+            let edge = (seed / 3) % 2 == 0;
+            for i in 0..12u32 {
+                let v = if edge { r.edge_f32() } else { r.next_u32() };
+                put32(c, MAT + 4 * i, v);
+            }
+        }
+        (r, rect, uv, mat)
+    }
+
+    pair!(
+        old_draw_quad_xform,
+        new_draw_quad_xform,
+        ssx3_ee::s12::f_0038e2e8__generated,
+        a_render2d_draw_quad_xform
+    );
+
+    #[test]
+    fn render2d_draw_quad_xform_boundary() {
+        fakes::boundary(old_draw_quad_xform, new_draw_quad_xform, 120, &|c, seed| {
+            let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e2e8);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 3) | mat as u64;
+        });
+    }
+
+    pair!(
+        old_draw_quad_rot90_xform,
+        new_draw_quad_rot90_xform,
+        ssx3_ee::s12::f_0038e468__generated,
+        a_render2d_draw_quad_rot90_xform
+    );
+
+    #[test]
+    fn render2d_draw_quad_rot90_xform_boundary() {
+        fakes::boundary(
+            old_draw_quad_rot90_xform,
+            new_draw_quad_rot90_xform,
+            120,
+            &|c, seed| {
+                let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e468);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+                c.g[A3][0] = high_bits(&mut r, seed / 3) | mat as u64;
+            },
+        );
+    }
+
+    pair!(
+        old_draw_quad_uv_xform,
+        new_draw_quad_uv_xform,
+        ssx3_ee::s12::f_0038e880__generated,
+        a_render2d_draw_quad_uv_xform
+    );
+
+    #[test]
+    fn render2d_draw_quad_uv_xform_boundary() {
+        fakes::boundary(
+            old_draw_quad_uv_xform,
+            new_draw_quad_uv_xform,
+            120,
+            &|c, seed| {
+                let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_e880);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+                c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+                c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
+            },
+        );
+    }
+
+    pair!(
+        old_draw_quad_uv_rot90_xform,
+        new_draw_quad_uv_rot90_xform,
+        ssx3_ee::s12::f_0038ea60__generated,
+        a_render2d_draw_quad_uv_rot90_xform
+    );
+
+    #[test]
+    fn render2d_draw_quad_uv_rot90_xform_boundary() {
+        fakes::boundary(
+            old_draw_quad_uv_rot90_xform,
+            new_draw_quad_uv_rot90_xform,
+            120,
+            &|c, seed| {
+                let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_ea60);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+                c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+                c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
             },
         );
     }
