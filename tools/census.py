@@ -211,7 +211,7 @@ def main():
                 rows.append((sum(c[o] for o in offs), entry, offs))
         for n, entry, offs in sorted(rows, reverse=True):
             print(f"{entry:08x}\t{klass(entry)}\t{n}\t{syms.get(entry, '')}\t"
-                  + " ".join(f"{o - lo:#x}" for o in offs))
+                  + " ".join(f"{o:#x}" for o in offs))
         return
 
     if args.tag:
