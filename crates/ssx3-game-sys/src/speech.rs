@@ -1549,13 +1549,12 @@ pub fn select_request(c: &mut Cpu, list: u32, channel: u32) -> R<i32> {
         let expired = lifetime != 0 && lifetime < age;
         let mut blocked = false;
         let mode = rw(c, CHANNEL_MODES.wrapping_add(channel << 2));
-        if mode == 1 && rb(c, event + EV_FLAGS) & 1 != 0 {
-            if let Some(slot) = find_bank_slot(c, r + REC_ARGS) {
+        if mode == 1 && rb(c, event + EV_FLAGS) & 1 != 0
+            && let Some(slot) = find_bank_slot(c, r + REC_ARGS) {
                 let data = rw(c, slot);
                 let minimum = rh(c, data + 0x16);
                 blocked = rh(c, event + EV_PRIORITY) < minimum;
             }
-        }
         if expired {
             gcall(c, FREE_QUEUE_SLOT, [i])?;
             continue;

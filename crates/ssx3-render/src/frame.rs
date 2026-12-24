@@ -1643,11 +1643,10 @@ pub fn build_cached(
                 if let (true, crate::direct::Cmd::Vu(steps)) =
                     (w.m.qword(tadr) == r.first_tag, &r.cmd)
                 {
-                    if direct_check() {
-                        if let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
+                    if direct_check()
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
                             issues.push(format!("capture at {tadr:#x}: {e}"));
                         }
-                    }
                     let first = w.vif.events.len();
                     for run in steps.split_inclusive(|s| matches!(s, crate::direct::Step::Chain(_)))
                     {
@@ -1669,11 +1668,10 @@ pub fn build_cached(
                     continue;
                 }
                 if w.m.qword(tadr) == r.first_tag {
-                    if direct_check() {
-                        if let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
+                    if direct_check()
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
                             issues.push(format!("capture at {tadr:#x}: {e}"));
                         }
-                    }
                     let header = std::array::from_fn(|i| {
                         u128::from_le_bytes(w.vif.mem[16 * i..16 * i + 16].try_into().unwrap())
                     });
@@ -1848,14 +1846,13 @@ pub fn build_cached(
                     // (A recording that did not end at its RET: dropped.)
                     let _ = w.vif.recorded();
                 }
-                if asp == 0 {
-                    if let Some(d) = w.in_payload.take() {
+                if asp == 0
+                    && let Some(d) = w.in_payload.take() {
                         // Flush VIF codes still pending in the payload.
                         obs[d].ret_at_end = tadr == plan.draws[d].packets.end;
                         payload_ranges[d] = Some(payload_start..w.events.len());
                         region_start = w.events.len();
                     }
-                }
             }
             if id == 0 {
                 next = tadr + 16;

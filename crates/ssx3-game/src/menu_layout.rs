@@ -1776,11 +1776,10 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
             open_left: Vec::new(),
         });
     }
-    if let Some(root) = find(template.parts, ROOT) {
-        if let Some((origin, per_unit)) = view_x(c) {
+    if let Some(root) = find(template.parts, ROOT)
+        && let Some((origin, per_unit)) = view_x(c) {
             direct::set_x_map(Some(active.x_map(root, origin, per_unit)));
         }
-    }
     *ACTIVE.lock().unwrap() = Some(active);
     ON.store(true, Ordering::Relaxed);
     StateGuard {

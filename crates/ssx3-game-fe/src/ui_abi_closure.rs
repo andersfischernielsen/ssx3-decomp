@@ -273,14 +273,13 @@ fn wrapped_wide_at(c: &mut Cpu, text: u64, source: u64, delimiter: u32) -> Flow 
         if code == u16::from(b' ') {
             last_space = Some(index);
         }
-        if limit.lt(width) {
-            if let Some(space) = last_space {
+        if limit.lt(width)
+            && let Some(space) = last_space {
                 width = FpuF32::ZERO;
                 value[space] = 13;
                 index = space;
                 last_space = None;
             }
-        }
         index += 1;
     }
     ui_text_set_wide_string_internal(c, text, &value)

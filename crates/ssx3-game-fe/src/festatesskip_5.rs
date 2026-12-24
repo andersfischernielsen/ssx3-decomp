@@ -858,11 +858,10 @@ pub fn setup_mp_widget(c: &mut Cpu, widget: u64) -> Flow {
     } else {
         None
     };
-    if let Some(name) = name {
-        if widget_is_id(c, widget, name)? {
+    if let Some(name) = name
+        && widget_is_id(c, widget, name)? {
             wcall(c, widget, WIDGET_VISIBLE_SLOT, &[1])?;
         }
-    }
     Ok(())
 }
 

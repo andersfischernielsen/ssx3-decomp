@@ -308,11 +308,10 @@ pub fn command(c: &mut Cpu, w: &[u32], data_addr: u32, src: u32) -> bool {
 /// EE VBlank start: the IOP's vblank.irx handlers run at its next service
 /// point (called from `sif::vblank`).
 pub fn vblank(c: &mut Cpu) {
-    if let Some(side) = m!(c).sif.iop.as_mut() {
-        if !side.iop.k.vblank.is_empty() {
+    if let Some(side) = m!(c).sif.iop.as_mut()
+        && !side.iop.k.vblank.is_empty() {
             side.iop.vblank_pending += 1;
         }
-    }
 }
 
 /// Run the IOP up to the EE's clock (EE cycles / 8). Called from the EE event

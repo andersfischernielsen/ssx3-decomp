@@ -233,12 +233,11 @@ fn dispatch(c: &mut Iop, lib: usize, idx: u32) {
         ("thbase", 24) => {
             let cur = c.k.current;
             v0(c, 0);
-            if let Some(t) = c.k.threads.get_mut(&cur) {
-                if t.wakeups > 0 {
+            if let Some(t) = c.k.threads.get_mut(&cur)
+                && t.wakeups > 0 {
                     t.wakeups -= 1;
                     return;
                 }
-            }
             kernel::block(c, Wait::Sleep);
         }
         ("thbase", 25) | ("thbase", 26) => {
@@ -465,11 +464,10 @@ fn dispatch(c: &mut Iop, lib: usize, idx: u32) {
                 t.ev_result = res;
             }
             v0(c, 0);
-            if !kernel::block(c, Wait::Event(id)) {
-                if let Some(e) = c.k.events.get_mut(&id) {
+            if !kernel::block(c, Wait::Event(id))
+                && let Some(e) = c.k.events.get_mut(&id) {
                     e.waiters.retain(|&t| t != cur);
                 }
-            }
         }
         ("thevent", 13) | ("thevent", 14) => {
             let (id, p) = (c.arg(0) as i32, c.arg(1));

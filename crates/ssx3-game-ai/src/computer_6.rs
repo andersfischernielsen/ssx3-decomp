@@ -491,11 +491,10 @@ const ENTER_SUB_STATE: [(u32, u32); 14] = [
 /// `a1` and `a3` alone: the handler gets `(object, a1, self, a3)`.
 fn call_sub_state(c: &mut Cpu, this: u32, table: &[(u32, u32); 14], a1: u32, a3: u32) -> R<()> {
     let state = rd32(c, this.wrapping_add(RB_SUB_STATE)) as usize;
-    if let Some(&(off, f)) = table.get(state) {
-        if f != 0 {
+    if let Some(&(off, f)) = table.get(state)
+        && f != 0 {
             gcall(c, f, [this.wrapping_add(off), a1, this, a3])?;
         }
-    }
     Ok(())
 }
 

@@ -1113,8 +1113,8 @@ pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field:
         begin = end;
     }
     if begin == bytes.len() {
-        if let Some(&prev) = bytes.last() {
-            if prev >= 0x20
+        if let Some(&prev) = bytes.last()
+            && prev >= 0x20
                 && i16::from(prev) != i16::from(divider as i8)
                 && begin + 1 < limit
                 && divider != 0
@@ -1122,7 +1122,6 @@ pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field:
                 bytes.push(divider);
                 begin += 1;
             }
-        }
         end = begin;
     }
     let n = field.iter().take_while(|&&b| (b as i8) >= 32).count();

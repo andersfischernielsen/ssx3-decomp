@@ -840,12 +840,11 @@ fn scan_int(
     }
 
     // A trailing "x" of a lone "0x" goes back to the input.
-    if let Some(&last) = text.last() {
-        if last == b'x' || last == b'X' {
+    if let Some(&last) = text.last()
+        && (last == b'x' || last == b'X') {
             text.pop();
             unget(c, fp, last)?;
         }
-    }
     let n = text.len() as u32;
     if flags & SUPPRESS != 0 {
         s.nread = s.nread.wrapping_add(n);

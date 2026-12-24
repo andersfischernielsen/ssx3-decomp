@@ -679,8 +679,8 @@ impl Rs {
                 a[..h].copy_from_slice(&self.hist[..h]);
                 off = h;
             }
-            if (need as i32) > 0 {
-                if let Some(d) = dec {
+            if (need as i32) > 0
+                && let Some(d) = dec {
                     // The decoder writes into our input buffer; our output
                     // buffer is its scratch.
                     let r = d.process(need as i32, ram, &mut a[off..]);
@@ -690,7 +690,6 @@ impl Rs {
                         return r;
                     }
                 }
-            }
             self.primed = true;
             if self.linear {
                 self.rs16linear(n, a, b);
@@ -1016,13 +1015,11 @@ impl IopMixer {
                 vo.last = get(&self.buf_b, r as usize - 1);
                 for k in 0..self.channels {
                     let g = vo.tgt_dry[k];
-                    if g != 0 {
-                        if let Some(bus) = buses.get_mut(k) {
-                            if let Some(dst) = bus.get_mut(off..) {
+                    if g != 0
+                        && let Some(bus) = buses.get_mut(k)
+                            && let Some(dst) = bus.get_mut(off..) {
                                 mixiop(r as u32, g, &self.buf_b, dst);
                             }
-                        }
-                    }
                 }
             }
         }

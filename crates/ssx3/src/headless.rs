@@ -142,13 +142,12 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     let mut bench_ms: Vec<f64> = Vec::new();
     for f in 1..=frames {
         let frame_start = std::time::Instant::now();
-        if let (Some((from, _)), Some(g)) = (bench, &gfx) {
-            if f == from {
+        if let (Some((from, _)), Some(g)) = (bench, &gfx)
+            && f == from {
                 g.flush();
                 g.0.lock().unwrap().reset_timing();
                 ssx3_ps2::frame_sink::reset_timing();
             }
-        }
         #[cfg(feature = "emu-gs")]
         for (start, _, _) in &captures {
             if f == *start {

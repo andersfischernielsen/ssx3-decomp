@@ -231,13 +231,12 @@ pub fn ea_mem_copy(c: &mut Cpu, dst: u32, src: u32, n: i32) {
         return;
     }
     let len = n as u32;
-    if let (Some(d), Some(s)) = (ram_span(dst, len), ram_span(src, len)) {
-        if d <= s || d >= s + len as usize {
+    if let (Some(d), Some(s)) = (ram_span(dst, len), ram_span(src, len))
+        && (d <= s || d >= s + len as usize) {
             c.bus.ram.copy_within(s..s + len as usize, d);
             mark_span(c, d, len as usize);
             return;
         }
-    }
     ea_mem_copy_bus(c, dst, src, n);
 }
 

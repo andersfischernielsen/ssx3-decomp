@@ -165,11 +165,10 @@ fn read_elf(c: &mut Cpu) -> Vec<u8> {
         "orig/SLUS_207.72",
         repo_root().join("orig/SLUS_207.72"),
     );
-    if !ssx3_core::platform_paths::is_standalone() {
-        if let Ok(v) = std::fs::read(&path) {
+    if !ssx3_core::platform_paths::is_standalone()
+        && let Ok(v) = std::fs::read(&path) {
             return v;
         }
-    }
     let d = ssx3_ps2::m!(c)
         .sif
         .disc

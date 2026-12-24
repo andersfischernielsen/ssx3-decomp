@@ -420,23 +420,21 @@ impl Vu {
     /// Before an op that reads Q or the status flags: land a due DIV result.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub fn q_sync(&mut self) {
-        if let Some(p) = self.q_pend {
-            if p.ready <= self.cycle {
+        if let Some(p) = self.q_pend
+            && p.ready <= self.cycle {
                 self.q_pend = None;
                 self.apply_q(p);
             }
-        }
     }
 
     /// Before MFP: land a due EFU result.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub fn p_sync(&mut self) {
-        if let Some(p) = self.p_pend {
-            if p.ready <= self.cycle {
+        if let Some(p) = self.p_pend
+            && p.ready <= self.cycle {
                 self.p_pend = None;
                 self.p = p.value;
             }
-        }
     }
 
     /// VI write that the next pair's conditional branch reads as the old

@@ -776,18 +776,16 @@ impl Vu {
     }
 
     fn advance(&mut self) {
-        if let Some(p) = self.q_pend {
-            if p.ready <= self.cycle {
+        if let Some(p) = self.q_pend
+            && p.ready <= self.cycle {
                 self.q_pend = None;
                 self.apply_q(p);
             }
-        }
-        if let Some(p) = self.p_pend {
-            if p.ready <= self.cycle {
+        if let Some(p) = self.p_pend
+            && p.ready <= self.cycle {
                 self.p_pend = None;
                 self.p = p.value;
             }
-        }
         while let Some(f) = self.flag_pipe.front() {
             if f.ready > self.cycle {
                 break;

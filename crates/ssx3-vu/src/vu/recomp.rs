@@ -286,11 +286,10 @@ pub fn translate(code: &[u8], base_pc: u32) -> Translation {
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, s) in succ.iter().enumerate() {
         for x in s {
-            if let Node::P(j) = *x {
-                if !preds[j].contains(&i) {
+            if let Node::P(j) = *x
+                && !preds[j].contains(&i) {
                     preds[j].push(i);
                 }
-            }
         }
     }
 

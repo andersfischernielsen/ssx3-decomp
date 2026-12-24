@@ -172,8 +172,8 @@ pub struct KeyCache(ssx3_core::hash::HashMap<(u32, u64), (TexKey, u32, u32, u64)
 impl KeyCache {
     pub fn key(&mut self, m: &dyn Mem, info: u32, texa: u64) -> TexKey {
         let snap = m.snapshot();
-        if snap != 0 {
-            if let Some(&(k, bytes, clut_bytes, seen)) = self.0.get(&(info, texa)) {
+        if snap != 0
+            && let Some(&(k, bytes, clut_bytes, seen)) = self.0.get(&(info, texa)) {
                 let same = (
                     word(m, info + ti::PIXELS),
                     word(m, info + ti::CLUT),
@@ -187,7 +187,6 @@ impl KeyCache {
                     return k;
                 }
             }
-        }
         let k = key(m, info, texa);
         if snap != 0 {
             if self.0.len() > 8192 {

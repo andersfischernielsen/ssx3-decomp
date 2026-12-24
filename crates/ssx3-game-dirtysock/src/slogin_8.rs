@@ -468,16 +468,14 @@ pub fn slogin_store_poll(c: &mut Cpu, status_ptr: u64, detail_ptr: u64) -> R<u64
             return map_mc_error(c, card);
         }
         note_created(c);
-        if operation(c) == OP_WRITE {
-            if let Some(answer) = poll_write(c, status, detail, card)? {
+        if operation(c) == OP_WRITE
+            && let Some(answer) = poll_write(c, status, detail, card)? {
                 return Ok(answer);
             }
-        }
-        if operation(c) == OP_READ {
-            if let Some(answer) = poll_read(c, status, detail)? {
+        if operation(c) == OP_READ
+            && let Some(answer) = poll_read(c, status, detail)? {
                 return Ok(answer);
             }
-        }
         if matches!(operation(c), OP_OPEN | OP_CHECK) {
             return poll_directory(c, status, card);
         }

@@ -61,11 +61,10 @@ impl Pack {
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 for e in rd.flatten() {
                     let p = e.path();
-                    if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) {
-                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))
+                        && let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
                             replace.insert(stem.to_ascii_lowercase(), p.clone());
                         }
-                    }
                 }
             }
             if !replace.is_empty() {

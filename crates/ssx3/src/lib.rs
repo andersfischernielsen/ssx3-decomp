@@ -154,11 +154,10 @@ impl App {
                     gilrs::Button::South,
                     gilrs::Button::West,
                 ] {
-                    if let Some(bit) = gamepad_bit(b) {
-                        if pad.is_pressed(b) {
+                    if let Some(bit) = gamepad_bit(b)
+                        && pad.is_pressed(b) {
                             *buttons |= bit;
                         }
-                    }
                 }
                 // PS2 sticks: 0 = left/up, 0xFF = right/down; gilrs Y is up-positive.
                 let axis = |a: gilrs::Axis, flip: bool| {
@@ -305,15 +304,13 @@ impl ApplicationHandler for App {
                     }
                     // F11: borderless fullscreen on and off.
                     if code == KeyCode::F11 && event.state == ElementState::Pressed && !event.repeat
-                    {
-                        if let Some(w) = self.window.as_ref() {
+                        && let Some(w) = self.window.as_ref() {
                             w.set_fullscreen(if w.fullscreen().is_some() {
                                 None
                             } else {
                                 Some(Fullscreen::Borderless(None))
                             });
                         }
-                    }
                     if code == KeyCode::F12 && pressed && !event.repeat {
                         // The image on screen: the native renderer's while it is active.
                         let (w, h) = match self.engine.read_image() {
@@ -434,11 +431,10 @@ impl App {
             event_loop.exit();
             return false;
         }
-        if let Some(n) = self.exit_after {
-            if self.engine.frames() >= n {
+        if let Some(n) = self.exit_after
+            && self.engine.frames() >= n {
                 event_loop.exit();
             }
-        }
         true
     }
 

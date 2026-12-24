@@ -505,8 +505,8 @@ fn set_grid_times(c: &mut Cpu, map: u32, status: &mut PathStatus) {
 }
 
 fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
-    if let Some(track) = found.unknown_to {
-        if rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0 {
+    if let Some(track) = found.unknown_to
+        && rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0 {
             let name = track.wrapping_add(TRACK_NAME);
             gcall(
                 c,
@@ -514,7 +514,6 @@ fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
                 [HANDLE_FORMAT, name, found.code as u32],
             )?;
         }
-    }
     wr32(c, PATH_BUSY, 0);
     wr32(c, PATH_PLAYER, 0);
     Ok(found.code)

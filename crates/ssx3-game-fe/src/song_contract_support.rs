@@ -267,8 +267,8 @@ pub fn add_map(c: &mut Cpu, file: u64) -> Result<u64, Unwound> {
         }
     }
     let mut result = u64::MAX;
-    if let Some(index) = free {
-        if c.lw(file as u32) == 0x5046_4478 && c.lbu(field(file, 4)) == 4 {
+    if let Some(index) = free
+        && c.lw(file as u32) == 0x5046_4478 && c.lbu(field(file, 4)) == 4 {
             let map = MAPS + index * MAP_SIZE;
             legacy_call(c, MEMSET, &[sx(map), 0, u64::from(MAP_SIZE)])?;
             let flags =
@@ -279,7 +279,6 @@ pub fn add_map(c: &mut Cpu, file: u64) -> Result<u64, Unwound> {
             initialize_sections(c);
             result = u64::from(kind);
         }
-    }
     c.sw(PATH_BUSY, 0);
     c.sw(CURRENT_MAP, 0);
     Ok(result)

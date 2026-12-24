@@ -378,11 +378,10 @@ pub fn reschedule(c: &mut Iop) {
             .map(|t| t.status == Status::Run)
             .unwrap_or(false);
     if !c.k.switch_pending && (cur_running || cur == 0) {
-        if cur == 0 {
-            if let Some(b) = c.k.best_ready() {
+        if cur == 0
+            && let Some(b) = c.k.best_ready() {
                 switch_to(c, b);
             }
-        }
         return;
     }
     c.k.switch_pending = false;
@@ -454,12 +453,11 @@ pub fn exit_thread(c: &mut Iop) {
     if let Some(t) = c.k.threads.get_mut(&cur) {
         t.status = Status::Dormant;
         t.ctx.r[2] = v0;
-        if let Some(m) = t.module_start.take() {
-            if let Some(module) = c.k.modules.get_mut(&m) {
+        if let Some(m) = t.module_start.take()
+            && let Some(module) = c.k.modules.get_mut(&m) {
                 module.result = Some(v0);
                 eprintln!("[iop] module {} started, result {}", module.name, v0 as i32);
             }
-        }
     }
     c.k.switch_pending = true;
     c.k.current = 0;

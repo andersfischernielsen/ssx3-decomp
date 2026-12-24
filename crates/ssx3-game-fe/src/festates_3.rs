@@ -631,11 +631,10 @@ pub mod small {
             } else {
                 Some(call(c, PEAK_LOCKED, &[player, 0, peak])?)
             };
-            if let Some(locked) = locked {
-                if locked != 0 {
+            if let Some(locked) = locked
+                && locked != 0 {
                     c.sw(slot as u32, 0);
                 }
-            }
             peak = add32(peak, 1);
             slot = add32(slot, 4);
             if (peak as i64) >= 3 {

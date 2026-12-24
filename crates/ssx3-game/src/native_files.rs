@@ -353,8 +353,8 @@ impl State {
 
     fn open_plain(&mut self, name: &str) -> Option<OpenFile> {
         for dir in &self.overlays {
-            if let Some(path) = find_ci(dir, name) {
-                if let Some(f) = File::open(&path).ok().and_then(|f| {
+            if let Some(path) = find_ci(dir, name)
+                && let Some(f) = File::open(&path).ok().and_then(|f| {
                     let size = f.metadata().ok()?.len() as u32;
                     Some(OpenFile {
                         name: name.to_string(),
@@ -364,7 +364,6 @@ impl State {
                 }) {
                     return Some(f);
                 }
-            }
         }
         match &mut self.src {
             Source::Iso(disc) => {
@@ -563,11 +562,10 @@ pub fn host_read_service(c: &mut Cpu) {
         }
         s
     };
-    if let Some(req) = stranded {
-        if complete_loop(c, req).is_err() {
+    if let Some(req) = stranded
+        && complete_loop(c, req).is_err() {
             return;
         }
-    }
     previous(c, HOST_READ_SERVICE)
 }
 

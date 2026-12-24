@@ -1705,11 +1705,10 @@ fn meter_draw_markers(
         let distance = fl(c, at(marker, 4));
         if !distance.lt(lo2) && !hi2.lt(distance) {
             let kind = rd(c, marker, 0) as u32;
-            if kind != 1 || show {
-                if let Some((handle, quad)) = marker_quad(c, this, kind, distance, lo)? {
+            if (kind != 1 || show)
+                && let Some((handle, quad)) = marker_quad(c, this, kind, distance, lo)? {
                     draw_meter_quad(c, 0x0b, [0x80; 3], handle, quad)?;
                 }
-            }
         }
         i = i.wrapping_add(1);
         let count = rd(c, course, 8);

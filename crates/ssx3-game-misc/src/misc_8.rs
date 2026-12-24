@@ -461,13 +461,12 @@ pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
             return Ok(None);
         }
     }
-    if let Some(st) = resume {
-        if let Some(v) =
+    if let Some(st) = resume
+        && let Some(v) =
             sfpc_process_chunk(c, this, header, st.chunk, st.len, st.cursor, st.chunk_type)?
         {
             return Ok(Some(v));
         }
-    }
     loop {
         let fill = rd32(c, this.wrapping_add(SFPC_FILL));
         let cursor = rd32(c, this.wrapping_add(SFPC_CURSOR));

@@ -2265,11 +2265,10 @@ fn dtoa_r_body(
     };
     let fin = 'run: {
         // Floating-point arithmetic first, for up to `Quick_max` digits.
-        if (ilim as u32) < 15 && try_quick {
-            if let Some(f) = dtoa_quick(c, &mut st, k_check, leftright)? {
+        if (ilim as u32) < 15 && try_quick
+            && let Some(f) = dtoa_quick(c, &mut st, k_check, leftright)? {
                 break 'run f;
             }
-        }
         // A small integer.
         if be >= 0 && st.k < 15 {
             break 'run dtoa_small_int(c, &mut st)?;

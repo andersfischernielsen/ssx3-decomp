@@ -434,8 +434,8 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
     request_frame(c, 0x60, |c, sp| {
         if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
             let record = c.lw(field(L_RECV_BUF));
-            if let Ok((seq, len)) = received(c, record) {
-                if seq as i64 >= 0 && seq != c.lw(field(L_RECV_SEQ)) {
+            if let Ok((seq, len)) = received(c, record)
+                && seq as i64 >= 0 && seq != c.lw(field(L_RECV_SEQ)) {
                     wr32(c, field(L_RECV_READ), RECORD_SIZE);
                     wr32(c, field(L_RECV_SEQ), seq as u32);
                     wr32(
@@ -444,7 +444,6 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
                         (len as u32).wrapping_add(RECORD_SIZE),
                     );
                 }
-            }
         }
         let [read, write] = [L_RECV_READ, L_RECV_WRITE].map(|offset| rd32(c, field(offset)));
         let left = write.wrapping_sub(read);

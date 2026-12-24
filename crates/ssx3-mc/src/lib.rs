@@ -653,13 +653,12 @@ impl Fs {
             return NO_ENTRY;
         };
         self.files[fd as usize] = None;
-        if f.written {
-            if let Some(mut e) = self.entry(f.loc) {
+        if f.written
+            && let Some(mut e) = self.entry(f.loc) {
                 e.set_mode(e.mode() | M_CLOSED);
                 e.set_modified(now);
                 self.put_entry(f.loc, &e);
             }
-        }
         OK
     }
 
@@ -769,11 +768,10 @@ impl Fs {
         let n = self.dir_len(dir);
         let mut out = Vec::new();
         while next < n && (out.len() as u32) < max {
-            if let Some(e) = self.entry(Loc { dir, index: next }) {
-                if e.exists() && matches(&pat, e.name()) {
+            if let Some(e) = self.entry(Loc { dir, index: next })
+                && e.exists() && matches(&pat, e.name()) {
                     out.push(dir_record(&e));
                 }
-            }
             next += 1;
         }
         self.listing = Some((dir, pat, next));

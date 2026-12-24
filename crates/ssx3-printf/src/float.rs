@@ -496,10 +496,9 @@ pub(crate) fn float_conversion(x: u64, alt: bool, group: bool, prec: i32, style:
         }
     }
     let mut out = float_to_str(x, prec, style, trim);
-    if group {
-        if let Some(grouped) = insert_thousands_sep(&out.text) {
+    if group
+        && let Some(grouped) = insert_thousands_sep(&out.text) {
             out.text = grouped;
         }
-    }
     out
 }

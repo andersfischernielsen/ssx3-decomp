@@ -279,12 +279,11 @@ impl Pack {
                 let sector = &buf[s as usize * SECTOR..(s as usize + 1) * SECTOR];
                 let i = scanned + s;
                 if !skip[i as usize] && sector != zero {
-                    if let Some(last) = extents.last_mut() {
-                        if last.0 + last.1 == i {
+                    if let Some(last) = extents.last_mut()
+                        && last.0 + last.1 == i {
                             last.1 += 1;
                             continue;
                         }
-                    }
                     extents.push((i, 1));
                 }
             }

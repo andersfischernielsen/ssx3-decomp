@@ -889,11 +889,10 @@ fn body(c: &mut Cpu, this_full: u64, frame: u32) -> R<Tail> {
         return Ok(Tail::Return);
     }
     let state = rd(c, this.wrapping_add(MCU_STATE));
-    if sx(state.wrapping_sub(2)) < 0x4d && sync_polls(state) {
-        if let Some(tail) = poll_request(c, this_full, gp)? {
+    if sx(state.wrapping_sub(2)) < 0x4d && sync_polls(state)
+        && let Some(tail) = poll_request(c, this_full, gp)? {
             return Ok(tail);
         }
-    }
     if rd(c, this.wrapping_add(MCU_REQ_1E)) != 0 {
         wr(c, this.wrapping_add(MCU_REQ_1E), 0);
         set_state(c, this_full, 0x1e, 0x002c_58c4)?;

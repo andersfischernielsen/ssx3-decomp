@@ -546,13 +546,11 @@ pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -
             cur = cur.wrapping_add(4);
         }
     }
-    if (need as i32) > 0 {
-        if let Some(r) = resample_upstream(c, o, need, out, cur)? {
-            if r <= 0 {
+    if (need as i32) > 0
+        && let Some(r) = resample_upstream(c, o, need, out, cur)?
+            && r <= 0 {
                 return Ok(resample_ended(c, o, r));
             }
-        }
-    }
     // The samples start `4 - taken` before the cursor (the frame's untaken ones).
     if lh(c, o.wrapping_add(RS_STARTED)) == 0 {
         sh(c, o.wrapping_add(RS_STARTED), 1);
@@ -2062,11 +2060,10 @@ pub fn dsp_stretch_process(c: &mut Cpu, this: u32, n: u32, buf: u32, dst: u32) -
             return Ok(0);
         }
     }
-    if (need as i32) > 0 {
-        if let Some(r) = call_upstream(c, this, need, dst, buf)? {
+    if (need as i32) > 0
+        && let Some(r) = call_upstream(c, this, need, dst, buf)? {
             return Ok(r);
         }
-    }
     let got = gcall(c, STRETCH_RUN, [this, n, buf, dst])?;
     if (got as i32) < (n as i32) {
         gcall(

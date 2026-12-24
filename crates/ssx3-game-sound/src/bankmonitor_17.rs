@@ -665,13 +665,11 @@ pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u3
             let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
                 .wrapping_add(1u32.wrapping_shl(channel));
             // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
-            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0 {
-                if let Some(status) = path_track_status(c, sx(id))? {
-                    if status.played_node >= 0 {
+            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
+                && let Some(status) = path_track_status(c, sx(id))?
+                    && status.played_node >= 0 {
                         return Ok(id);
                     }
-                }
-            }
             if k == 0 {
                 return Ok(0);
             }

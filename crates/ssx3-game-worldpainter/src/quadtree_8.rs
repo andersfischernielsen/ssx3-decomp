@@ -891,11 +891,10 @@ fn finish(c: &mut Cpu, this_full: u64, exit: Exit) -> R<()> {
         c.sw(this.wrapping_add(MC_RESULT), u64::MAX);
         return Ok(());
     }
-    if let Exit::Refresh = exit {
-        if c.lw(this.wrapping_add(MC_BUSY)) == 0 {
+    if let Exit::Refresh = exit
+        && c.lw(this.wrapping_add(MC_BUSY)) == 0 {
             call_full(c, DO_GET_INFO, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
-    }
     Ok(())
 }
 

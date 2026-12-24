@@ -363,11 +363,10 @@ pub fn generate(mods: &[Irx]) -> Output {
             starts.extend(m.hilo_code_ptrs.iter().copied().filter(|&a| in_code(a)));
         }
         for (&a, &w) in words.range(m.text_start()..m.text_end()) {
-            if let Ctl::Call { target } = classify(a, w) {
-                if in_code(target) {
+            if let Ctl::Call { target } = classify(a, w)
+                && in_code(target) {
                     starts.insert(target);
                 }
-            }
         }
         for &(s, e) in &ranges {
             let v: Vec<u32> = starts.range(s..e).copied().collect();
@@ -431,11 +430,10 @@ pub fn generate(mods: &[Irx]) -> Output {
             continue;
         }
         // A load in a branch delay slot is followed by the branch target.
-        if let Some(&pw) = words.get(&(a.wrapping_sub(4))) {
-            if classify(a - 4, pw) != Ctl::None {
+        if let Some(&pw) = words.get(&(a.wrapping_sub(4)))
+            && classify(a - 4, pw) != Ctl::None {
                 continue;
             }
-        }
         let Some(&nw) = words.get(&(a + 4)) else {
             continue;
         };

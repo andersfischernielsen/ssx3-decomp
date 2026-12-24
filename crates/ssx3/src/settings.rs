@@ -277,11 +277,10 @@ fn text(img: &mut [u32], w: u32, x: u32, y: u32, s: &str, c: u32) {
             for gx in 0..8 {
                 if row & (1 << gx) != 0 {
                     let (px, py) = (x + k as u32 * 8 + gx, y + gy as u32);
-                    if px < w {
-                        if let Some(p) = img.get_mut((py * w + px) as usize) {
+                    if px < w
+                        && let Some(p) = img.get_mut((py * w + px) as usize) {
                             *p = c;
                         }
-                    }
                 }
             }
         }

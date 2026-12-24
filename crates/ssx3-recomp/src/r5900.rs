@@ -995,11 +995,10 @@ fn mmi_mnemonic(mmiop: u8, fct: u8) -> Option<&'static str> {
         0x29 => Some(MMI3),
         _ => Option::None,
     };
-    if let Some(t) = table {
-        if let Some((_, name)) = t.iter().find(|(m, _)| *m == mmiop) {
+    if let Some(t) = table
+        && let Some((_, name)) = t.iter().find(|(m, _)| *m == mmiop) {
             return Some(name);
         }
-    }
     mmi_base_name(fct)
 }
 

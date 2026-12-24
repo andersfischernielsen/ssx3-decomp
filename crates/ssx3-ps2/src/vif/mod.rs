@@ -433,8 +433,8 @@ impl Vif {
             if let Some(m) = particles.as_mut() {
                 m.kick(p);
             }
-            if let Some(w) = watch {
-                if let Some((k, q)) = p.iter().enumerate().find(|(_, q)| **q as u64 == w) {
+            if let Some(w) = watch
+                && let Some((k, q)) = p.iter().enumerate().find(|(_, q)| **q as u64 == w) {
                     if hit.is_none() {
                         static ONCE: std::sync::atomic::AtomicBool =
                             std::sync::atomic::AtomicBool::new(false);
@@ -446,7 +446,6 @@ impl Vif {
                     }
                     hit = Some((k, *q));
                 }
-            }
             if vif1 {
                 if crate::gifstats::enabled() {
                     crate::gifstats::scan(p);

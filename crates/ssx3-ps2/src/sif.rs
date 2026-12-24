@@ -260,9 +260,9 @@ fn reboot(c: &mut Cpu, src: u32) {
     eprintln!("[sif] IOP reboot: \"{path}\"");
     // The replacement IOP image carries its own LOADFILE; libsif checks its
     // version string ("PsIIloadfile" + 4 digits) after the reboot.
-    if let Some(img) = path.split_once(' ').map(|(_, p)| p.to_string()) {
-        if let Some(d) = m!(c).sif.disc.as_mut() {
-            if let Some(e) = d.find(&img) {
+    if let Some(img) = path.split_once(' ').map(|(_, p)| p.to_string())
+        && let Some(d) = m!(c).sif.disc.as_mut()
+            && let Some(e) = d.find(&img) {
                 let data = d.read_vec(e.sector, e.size.div_ceil(SECTOR as u32));
                 let tag = b"PsIIloadfile";
                 if let Some(i) = data.windows(tag.len()).position(|w| w == tag) {
@@ -271,8 +271,6 @@ fn reboot(c: &mut Cpu, src: u32) {
                     eprintln!("[sif] LOADFILE version {}", String::from_utf8_lossy(v));
                 }
             }
-        }
-    }
 }
 
 fn command(c: &mut Cpu, src: u32, size: u32) {
@@ -378,11 +376,10 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
         0 => {
             if crate::snd_native::enabled() {
                 let packet: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
-                if let Some(token) = crate::snd_native::user_cmd0(c, &packet) {
-                    if token != 0 {
+                if let Some(token) = crate::snd_native::user_cmd0(c, &packet)
+                    && token != 0 {
                         crate::snd_native::reply(c, token, 2);
                     }
-                }
             } else if w[4] == 1 {
                 send(c, &[0x14, 0, 1, w[5], 2]);
             } else if m!(c).sif.trace {
@@ -868,11 +865,10 @@ pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> 
                 return None;
             }
             let bytes: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
-            if let Some(token) = crate::snd_native::user_cmd0(c, &bytes) {
-                if token != 0 {
+            if let Some(token) = crate::snd_native::user_cmd0(c, &bytes)
+                && token != 0 {
                     crate::snd_native::reply(c, token, 2);
                 }
-            }
             Some([0; 3])
         }
         SifRpc::Dma { .. } | SifRpc::SetDma { .. } | SifRpc::DmaStat { .. } => None,

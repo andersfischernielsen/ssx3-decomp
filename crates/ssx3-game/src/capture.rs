@@ -47,11 +47,10 @@ const HOOKED: &[u32] = &[
 fn remember_previous() {
     let mut g = PREVIOUS.lock().unwrap();
     for &a in HOOKED {
-        if g.iter().all(|(x, _)| *x != a) {
-            if let Some(f) = ssx3_ee::get_override(a) {
+        if g.iter().all(|(x, _)| *x != a)
+            && let Some(f) = ssx3_ee::get_override(a) {
                 g.push((a, f));
             }
-        }
     }
 }
 

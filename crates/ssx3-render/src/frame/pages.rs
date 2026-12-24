@@ -54,11 +54,10 @@ pub fn path3_packets(mem: &dyn Mem, head: u32) -> Vec<Vec<u128>> {
     let mut segs: Vec<(u32, u32)> = Vec::new();
     let mut asr = [0u32; 2];
     walk_segments(mem, head, false, false, 0, &mut asr, &mut |s| {
-        if let Segment::Data { addr, qwc } = s {
-            if qwc > 0 {
+        if let Segment::Data { addr, qwc } = s
+            && qwc > 0 {
                 segs.push((addr, qwc));
             }
-        }
     });
     // A cursor over the transfers: (segment, quadword in it).
     let (mut si, mut qi) = (0usize, 0u32);

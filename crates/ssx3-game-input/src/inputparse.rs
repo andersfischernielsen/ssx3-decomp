@@ -2007,13 +2007,11 @@ pub fn input_parser_lookup_builtin_name(c: &mut Cpu, name: u32) -> R<i32> {
     if gcall(c, STRCASECMP, [name, BUILTIN_PADTYPE])? == 0 {
         return Ok(0);
     }
-    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0 {
-        if let Some(n) = builtin_number(c, name.wrapping_add(3)) {
-            if n < 8 {
+    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0
+        && let Some(n) = builtin_number(c, name.wrapping_add(3))
+            && n < 8 {
                 return Ok(n.wrapping_add(1));
             }
-        }
-    }
     if gcall(c, STRNCASECMP, [name, BUILTIN_CONFIG, 6])? != 0 {
         return Ok(-1);
     }

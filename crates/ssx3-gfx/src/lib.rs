@@ -826,8 +826,8 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
 
     fn depth(&mut self) -> Option<ssx3_ps2::frame_sink::Depth> {
         let mut q = self.1.depth.lock().unwrap();
-        let latest = q.drain(..).filter_map(|d| d.1).next_back();
-        latest
+        
+        q.drain(..).filter_map(|d| d.1).next_back()
     }
 
     /// Frame `frame`'s depth for the light queries. With a render thread,
@@ -1548,8 +1548,7 @@ impl Inner {
         // where the game draws the sun sprite instead).
         if let (Some((x, y, z)), Some(cam)) =
             (ssx3_ps2::frame_sink::take_light(), self.gs.cam.as_ref())
-        {
-            if let Some(d) = shadow::sun_from_screen(cam, x, y, z) {
+            && let Some(d) = shadow::sun_from_screen(cam, x, y, z) {
                 let d = d.map(|v| v as f32);
                 let m = match self.flare_sun {
                     Some(p) => std::array::from_fn(|i| p[i] * 0.9 + d[i] * 0.1),
@@ -1558,7 +1557,6 @@ impl Inner {
                 let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt().max(1e-6);
                 self.flare_sun = Some(m.map(|v: f32| v / l));
             }
-        }
         if shadow::debug("print") {
             eprintln!("shadow: flare sun {:?}", self.flare_sun);
         }
@@ -2916,8 +2914,8 @@ impl Inner {
                     changed[3].max(a[3]),
                 ];
             }
-            if let (Some((px, py)), Some(pb)) = (probe, probe_buf.as_ref()) {
-                if it.target == main {
+            if let (Some((px, py)), Some(pb)) = (probe, probe_buf.as_ref())
+                && it.target == main {
                     drop(pass);
                     enc.copy_texture_to_buffer(
                         wgpu::TexelCopyTextureInfo {
@@ -2945,7 +2943,6 @@ impl Inner {
                     pass.set_vertex_buffer(0, vbuf.slice(..));
                     last = Last::default();
                 }
-            }
         }
         drop(pass);
         counts[5] = copied * 100 / (t.w as u64 * t.h as u64);
@@ -3455,13 +3452,12 @@ impl VuReceiver {
             Some((event, _)) if *event == i => self.outs.pop_front().map(|(_, o)| o),
             _ => None,
         };
-        if plan.bounds.len() > 1 && debug::get().vucheck {
-            if let Some(o) = &out {
+        if plan.bounds.len() > 1 && debug::get().vucheck
+            && let Some(o) = &out {
                 self.seen
                     .get_or_insert_with(HashMap::default)
                     .insert(i, o.clone());
             }
-        }
         out
     }
 
@@ -3717,8 +3713,8 @@ impl Build {
                     if cur != Some(n) {
                         cur = Some(n);
                         b.gs.hud = draws.get(n).is_some_and(|d| d.state.layer >= 9);
-                        if let Some(d) = draws.get(n) {
-                            if tracing {
+                        if let Some(d) = draws.get(n)
+                            && tracing {
                                 label(
                                     &mut b.gs,
                                     format!(
@@ -3727,7 +3723,6 @@ impl Build {
                                     ),
                                 );
                             }
-                        }
                     }
                     // In a draw's payload its textures are bound to the TBPs its
                     // prelude wrote.
@@ -3779,12 +3774,11 @@ impl Build {
                         }
                     }
                     Event::MaskPath3(m) => {
-                        if !m {
-                            if let Some(pk) = p3.pop_front() {
+                        if !m
+                            && let Some(pk) = p3.pop_front() {
                                 label(&mut b.gs, "path3".into());
                                 path3(&mut b.gs, pk);
                             }
-                        }
                         p3_masked = *m;
                     }
                     _ => {}
@@ -3836,14 +3830,13 @@ impl Build {
         let mut last_draw = None;
         let (mut cur, mut hash) = (None, None);
         for (i, (owner, ev)) in built.events.iter().enumerate() {
-            if let Owner::Prelude(n) | Owner::Payload(n) = owner {
-                if cur != Some(*n) {
+            if let Owner::Prelude(n) | Owner::Payload(n) = owner
+                && cur != Some(*n) {
                     cur = Some(*n);
                     if let Some(p) = draws.get(*n).and_then(|d| program(d.state.material)) {
                         hash = Some(p);
                     }
                 }
-            }
             if let Event::Call(c) = ev {
                 // (And not between two draws of the same program: terrain
                 // patches share state across draws.)

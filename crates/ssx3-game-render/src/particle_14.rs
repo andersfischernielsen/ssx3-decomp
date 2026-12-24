@@ -257,8 +257,8 @@ pub fn renderer_set_display_mode(
     let disp_width_pages = gs_pages_up(disp_width_w, 64);
     c.sw(gm.wrapping_add(WIDTH_PAGES), width_pages);
     c.sw(gm.wrapping_add(DISP_WIDTH_PAGES), disp_width_pages);
-    if disp_psm_w < 0x3b {
-        if let Some(rows) = gs_page_rows(disp_psm_w) {
+    if disp_psm_w < 0x3b
+        && let Some(rows) = gs_page_rows(disp_psm_w) {
             let disp_height_w = c.lw(gm.wrapping_add(DISP_HEIGHT));
             let disp_width_pages_w = c.lw(gm.wrapping_add(DISP_WIDTH_PAGES));
             let sixteen = (rows == 64) as u64;
@@ -267,18 +267,16 @@ pub fn renderer_set_display_mode(
             let pages = sx((disp_width_pages_w as u32).wrapping_mul(hp as u32));
             c.sw(gm.wrapping_add(DISP_PAGES), pages);
         }
-    }
 
     let draw_psm_w = c.lw(gm.wrapping_add(DRAW_PSM));
-    if draw_psm_w < 0x3b {
-        if let Some(rows) = gs_page_rows(draw_psm_w) {
+    if draw_psm_w < 0x3b
+        && let Some(rows) = gs_page_rows(draw_psm_w) {
             let height_w = c.lw(gm.wrapping_add(HEIGHT));
             let width_pages_w = c.lw(gm.wrapping_add(WIDTH_PAGES));
             let hp = gs_pages_up(height_w, rows);
             let pages = sx((width_pages_w as u32).wrapping_mul(hp as u32));
             c.sw(gm.wrapping_add(DRAW_PAGES), pages);
         }
-    }
 
     let mode_w = c.lw(gm.wrapping_add(MODE));
     let z_rows = if mode_w < 0x30 {

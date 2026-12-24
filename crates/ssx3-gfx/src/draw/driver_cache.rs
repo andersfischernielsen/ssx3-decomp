@@ -134,11 +134,10 @@ impl DriverCache {
                 return;
             }
             // Over the cap: not written, rather than growing the cache file.
-            if let Some(bytes) = serialize(&blob, renderer) {
-                if persist::write(&path, &bytes).is_ok() {
+            if let Some(bytes) = serialize(&blob, renderer)
+                && persist::write(&path, &bytes).is_ok() {
                     on_disk.store(hash, Ordering::Relaxed);
                 }
-            }
         });
     }
 }

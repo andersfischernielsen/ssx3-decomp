@@ -73,11 +73,10 @@ pub fn run_call(
                 let mut gif = Vec::new();
                 if crate::run_native(hash, entry, top, itop, &mut m, &mut |p: &[u128]| {
                     gif.extend_from_slice(p)
-                }) {
-                    if let Some(d) = crate::gpu::check(hash, &g, &gif) {
+                })
+                    && let Some(d) = crate::gpu::check(hash, &g, &gif) {
                         eprintln!("[gpu-check] entry {entry:#x} top {top:#x} itop {itop:#x}: {d}");
                     }
-                }
             }
             return Some(CallOut::Gpu(g));
         }

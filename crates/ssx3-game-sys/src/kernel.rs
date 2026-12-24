@@ -1992,11 +1992,10 @@ fn putc(c: &mut Cpu, ch: u8) -> R<()> {
 /// Print the digits of `buf` from `cur` (or from the zero-fill start when that is lower) up to
 /// the terminator.
 fn print_buf(c: &mut Cpu, buf: &[u8; 32], zero_fill: Option<usize>, mut cur: usize) -> R<()> {
-    if let Some(z) = zero_fill {
-        if z < cur {
+    if let Some(z) = zero_fill
+        && z < cur {
             cur = z;
         }
-    }
     while buf[cur] != 0 {
         putc(c, buf[cur])?;
         cur += 1;

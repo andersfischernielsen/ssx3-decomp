@@ -997,11 +997,10 @@ fn checked_ram(c: &mut Cpu, name: &'static str, native: fn(&mut Cpu), packets: f
     // (Put back as recorded: a responsive menu's map is already applied.)
     direct::put_back(rec_packets.iter().map(|x| {
         let mut x = x.clone();
-        if keep_native() {
-            if let Some(n) = nat.next() {
+        if keep_native()
+            && let Some(n) = nat.next() {
                 x.cmd = n.cmd.clone();
             }
-        }
         x
     }));
     report(name, bad, uncovered);
@@ -1080,11 +1079,10 @@ pub(crate) fn checked(
         // applied.)
         direct::put_back(r.iter().map(|x| {
             let mut x = x.clone();
-            if keep_native() {
-                if let Some(n) = nat.next() {
+            if keep_native()
+                && let Some(n) = nat.next() {
                     x.cmd = n.cmd.clone();
                 }
-            }
             x
         }));
         r

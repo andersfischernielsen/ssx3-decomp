@@ -211,14 +211,13 @@ fn matrix_words(m: &Matrix) -> BoneMatrix {
 fn read_transform(c: &mut Cpu, model: Addr, xform: Addr) -> (Vec4, Vec4) {
     let bones = model.off(MODEL_BONES).lw(c) as u32;
     let delta = xform.0.wrapping_sub(bones);
-    if delta.is_multiple_of(0x20) {
-        if let Some(rec) = skel_bone(c, model.0, delta / 0x20) {
+    if delta.is_multiple_of(0x20)
+        && let Some(rec) = skel_bone(c, model.0, delta / 0x20) {
             return (
                 vec4([rec[0], rec[1], rec[2], rec[3]]),
                 vec4([rec[4], rec[5], rec[6], rec[7]]),
             );
         }
-    }
     let rot = xform.off(BONE_ROT).read_vec4(c);
     let pos = xform.off(BONE_POS).read_vec4(c);
     (pos, rot)

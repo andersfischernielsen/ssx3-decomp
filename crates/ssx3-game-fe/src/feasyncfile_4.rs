@@ -2112,8 +2112,8 @@ pub fn stats_fill_course_list(c: &mut Cpu, this: u64) -> Flow {
         call(c, LIST_ADD_ENTRY_ASCII, &[list, text, data])?;
         first.get_or_insert(data);
     }
-    if let Some(first) = first {
-        if (first as i64) >= 0 && (first as i64) < 29 {
+    if let Some(first) = first
+        && (first as i64) >= 0 && (first as i64) < 29 {
             call(c, STATS_RESET_RESULTS_PAGE, &[this, first])?;
             call(c, LIST_SET_SELECTED, &[list, 0])?;
             let id = hash(c, 0x0046_0000 + 0x5d50)?;
@@ -2121,7 +2121,6 @@ pub fn stats_fill_course_list(c: &mut Cpu, this: u64) -> Flow {
             let page = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
             call(c, LIST_BOX_SET_PAGE, &[page, 0])?;
         }
-    }
     call(c, STATS_REFRESH_RESULTS, &[this])?;
     Ok(())
 }

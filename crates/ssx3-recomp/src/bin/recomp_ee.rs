@@ -90,14 +90,13 @@ fn main() {
     let mut text_ptrs: BTreeSet<u32> = BTreeSet::new();
     let mut a = 0x0043_ce00u32;
     while a + 4 <= 0x004a_5bbc {
-        if let Some(v) = img.word(a) {
-            if v & 3 == 0 && (0x0010_0000..text_end).contains(&v) {
+        if let Some(v) = img.word(a)
+            && v & 3 == 0 && (0x0010_0000..text_end).contains(&v) {
                 text_ptrs.insert(v);
                 if !covered(&funcs, v) {
                     new_entries.insert(v);
                 }
             }
-        }
         a += 4;
     }
     // Address constants built in code: `lui rt, hi` followed (within a few
@@ -147,13 +146,11 @@ fn main() {
     if let Ok(s) = fs::read_to_string(root.join("generated/discovered-names.tsv")) {
         for line in s.lines().filter(|l| !l.starts_with('#')) {
             let mut it = line.split('\t');
-            if let (Some(a), Some(n)) = (it.next(), it.next()) {
-                if let Ok(a) = u32::from_str_radix(a.trim_start_matches("0x"), 16) {
-                    if !n.starts_with("NOTFUNC_") {
+            if let (Some(a), Some(n)) = (it.next(), it.next())
+                && let Ok(a) = u32::from_str_radix(a.trim_start_matches("0x"), 16)
+                    && !n.starts_with("NOTFUNC_") {
                         discovered_names.insert(a, n.to_string());
                     }
-                }
-            }
         }
     }
     for e in new_entries {
@@ -186,11 +183,10 @@ fn main() {
     for &(lo, hi) in &[(0x0043_ce00u32, 0x004a_5bbcu32)] {
         let mut a = lo;
         while a + 4 <= hi {
-            if let Some(v) = img.word(a) {
-                if v & 3 == 0 && all_insns.contains(&v) {
+            if let Some(v) = img.word(a)
+                && v & 3 == 0 && all_insns.contains(&v) {
                     data_refs.insert(v);
                 }
-            }
             a += 4;
         }
     }
@@ -324,11 +320,10 @@ fn main() {
     if let Ok(rd) = fs::read_dir(&out_root) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if let Some(n) = name.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()) {
-                if n >= shards {
+            if let Some(n) = name.strip_prefix('s').and_then(|n| n.parse::<usize>().ok())
+                && n >= shards {
                     let _ = fs::remove_dir_all(e.path());
                 }
-            }
         }
     }
     let mut totals = Stats::default();
@@ -553,8 +548,8 @@ fn add_prof_hooks(code: &str) -> String {
     let mut out = String::with_capacity(code.len() + code.len() / 16);
     for line in code.split_inclusive('\n') {
         out.push_str(line);
-        if let Some(rest) = line.strip_prefix("pub fn f_") {
-            if rest.len() >= 8
+        if let Some(rest) = line.strip_prefix("pub fn f_")
+            && rest.len() >= 8
                 && rest[8..].starts_with("(c: &mut Cpu) {")
                 && rest[..8].bytes().all(|b| b.is_ascii_hexdigit())
             {
@@ -562,7 +557,6 @@ fn add_prof_hooks(code: &str) -> String {
                 out.push_str(&rest[..8]);
                 out.push_str(");\n");
             }
-        }
     }
     out
 }
