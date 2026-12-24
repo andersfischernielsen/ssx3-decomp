@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::with_rider;
+use ssx3_game_base::race::Rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -315,8 +315,10 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         }
         let vb = rd32(c, ptr);
         c.sw(plus(this, OBJ_VTABLE), sx(AI_VTABLE));
-        // The virtual base's back pointer to the object (`rider_handler`).
-        with_rider(c, vb, |x| x.rider_handler = this);
+        // The rider is constructed: from here on it is a typed object (its guest block keeps
+        // only the layouts that stay guest), and its back pointer to the object
+        // (`rider_handler`) is its first typed write.
+        c.object::<Rider>(vb).rider_handler = this;
         c.sw(plus(this, OBJ_WORD_DE0), sx(WORD_DE0));
         c.sw(plus(this, OBJ_WORD_DE4), sx(WORD_DE4));
         Ok(this)
