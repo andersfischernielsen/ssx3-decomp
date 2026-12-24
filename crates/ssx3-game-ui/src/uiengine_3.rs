@@ -12,29 +12,34 @@
 //! [`Addr::read_u64_unaligned`]/[`Addr::write_u64_unaligned`], and the pack parser keeps the
 //! re-read of `*self` across the `UIFontSet_AddFont` calls.
 //!
-//! Held out of `TYPED` (old register-level bodies stay in `ssx3-game`), with the exact frontier:
+//! `UIEngine_LoadTextures` (0x0039_8138) formats the pack name with the owned `sprintf`
+//! (`ssx3_game_sys::printf`) into a `with_stack` frame of the old size (`0xe0` bytes, the name
+//! at `frame+0`, `0x70` bytes) that is lent to `FILE_loadpack`; every other value (the pack
+//! pointer, the counts, the element records) is a Rust value or read through the bank.
 //!
-//! - `UIListBox_Render` (0x0039_9f00): Rule 4: `Font_MeasureTextW` (0x0039_21f0) writes the
-//!   16-byte rect at `frame+0x10..frame+0x1f`, read back at `frame+0x18` and reused for the
-//!   aligned corner; `UIObject_ApplyAlignment` (0x0039_feb8) writes the aligned position at
-//!   `frame+0x40..frame+0x47` (read back for `Font_DrawTextW`, 0x0039_1e30) and at
-//!   `frame+0x10..frame+0x1b` (read back by the outline vertex builder and passed to the renderer
-//!   slots `0x248`/`0x238`). Frontier: `frame+0x10..frame+0x1f` and `frame+0x40..frame+0x47`.
-//! - `UIEngine_LoadTextures` (0x0039_8138): Rule 4: `sprintf` (0x0041_7828) writes the `0x70`-byte
-//!   name buffer at `frame+0x00..frame+0x6f`, passed to `FILE_loadpack` (0x003e_22f0), which
-//!   reaches the unbounded `EAFile_CallWithPriority`. Frontier: `frame+0x00..frame+0x6f`.
+//! `UIListBox_Render` (0x0039_9f00) measures the selected string with the owned
+//! `uitext::font_measure_value` core and aligns with `uitext::align_value`; the measured
+//! rectangle, the aligned text position, the outline corner and the 5/4 outline vertices are Rust
+//! values. Real boundaries: the vertex buffer lent to the renderer's draw slots (`+0x248` for the
+//! line strip, `+0x238` for the filled quad) is a `with_stack` frame, and `Font_DrawTextW` and
+//! `UIListBox_GetModeEntry` stay calls by address. No function is held out.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
+//! Floats: the element records are initialised and copied as raw words. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, stale argument registers for callees that ignore them, and event back-edge delivery
 //! timing in the fixed loops (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use crate::uitext::{
+    align_value, bit, draw_text, font_measure_value, set_draw_layer, set_font_shadow,
+};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,6 +51,40 @@ const MEMSET: u32 = 0x0041_6210;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const FONT_CTOR: u32 = 0x0039_15e8;
 const FONT_SET_ADD_FONT: u32 = 0x0039_84b0;
+const FILE_LOADPACK: u32 = 0x003e_22f0;
+const OPERATOR_NEW: u32 = 0x0031_7e30;
+const MEM_FREE: u32 = 0x0025_23a8;
+
+/// `UIEngine_LoadTextures`: the pack-name format (`0x493d90`), the allocation tags of the id
+/// array (`0x493da0`) and of the element records (`0x493db0`), the pack flags, the shape page
+/// argument (`0x4a4778`) and the engine (`gp - 0x854`) whose vtable slot `0x170` uploads a shape.
+const TEXTURE_NAME_FORMAT: u32 = 0x0049_3d90;
+const TEXTURE_IDS_TAG: u64 = 0x0049_3da0;
+const TEXTURE_ELEMS_TAG: u64 = 0x0049_3db0;
+const PACK_FLAGS: u64 = 0x0300_0100;
+const SHAPE_PAGE: u64 = 0x004a_4778;
+const GP_UI_ENGINE: u32 = 0x854;
+const ENGINE_VTABLE: u32 = 0x10d8;
+const VT_LOAD_SHAPE: u32 = 0x170;
+/// The old frame (`0xe0` bytes) with the `0x70`-byte pack name at its base.
+const LOAD_TEXTURES_FRAME: u32 = 0xe0;
+const PACK_NAME_BYTES: usize = 0x70;
+/// `UITextureBank`: source data at `+0`, shape id array at `+4` (count at `+8`), element records
+/// (`0x20` bytes) at `+0xc` (count at `+0x10`).
+const BANK_DATA: u32 = 0x0;
+const BANK_IDS: u32 = 0x4;
+const BANK_ID_COUNT: u32 = 0x8;
+const BANK_ELEMS: u32 = 0xc;
+const BANK_ELEM_COUNT: u32 = 0x10;
+const ELEM_STRIDE: u32 = 0x20;
+/// The shape pack: shape count at `+8`, `(offset, _)` directory entries from `+0x14`.
+const PACK_SHAPE_COUNT: u32 = 0x8;
+const PACK_DIRECTORY: u32 = 0x14;
+const PACK_DIR_STRIDE: u32 = 8;
+/// The source data: element count at `+0`, `0x18`-byte source records from `+4`.
+const SRC_FIRST: u32 = 0x4;
+const SRC_STRIDE: u32 = 0x18;
+const ONE_BITS: u64 = 0x3f80_0000;
 
 // --- Guest data and layouts. -------------------------------------------------------------------
 
@@ -255,6 +294,368 @@ fn a_ui_icon_swap_words(c: &mut Cpu) {
     ret(c);
 }
 
+// --- UIEngine_LoadTextures (0x398138). ---------------------------------------------------------
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+/// `void UIEngine_LoadTextures(UITextureBank* bank, int id, UITexData* data)` (0x398138,
+/// `cUITextureBank_setData`): load the screen's pack (`FILE_loadpack(sprintf(fmt, id),
+/// 0x3000100)`), allocate the bank's shape id array (`bank+4`, count at `bank+8` from the pack)
+/// filled with `-1`, upload every shape with a nonzero directory offset through the UI engine's
+/// vtable slot `0x170` into it, free the pack, then store `data` at `bank+0`, allocate and
+/// initialise `count` 32-byte element records (`bank+0xc`, count at `bank+0x10`: id `-1`, scales
+/// `1.0`, zero offsets), `memset` them to `0xff` (`count * 4` bytes, as the old body does) and
+/// fill each from its `0x18`-byte source record (the shape id looked up by the byte at `+5`).
+/// The shape and element loops re-read the bank words each round, as the old body does.
+pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_full: u64) -> R<()> {
+    let bank = bank_full as u32;
+    let data = data_full as u32;
+
+    // sprintf(name, fmt, id); FILE_loadpack(name, 0x3000100). The name buffer is lent to the call.
+    let name_text = sprintf_guest_format(c, TEXTURE_NAME_FORMAT, &[Arg::Int(id_full)]);
+    let pack = with_stack(c, LOAD_TEXTURES_FRAME, |c, name| {
+        if name_text.len() + 1 > PACK_NAME_BYTES {
+            let pc = c.pc;
+            c.fatal(
+                pc,
+                "UIEngine_LoadTextures: a pack name overran its 0x70-byte buffer",
+            );
+            return Ok(0);
+        }
+        for (i, b) in name_text.iter().enumerate() {
+            c.sb(name.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(name.wrapping_add(name_text.len() as u32), 0);
+        call_full(c, FILE_LOADPACK, [sx(name), PACK_FLAGS, 0, 0, 0, 0, 0, 0])
+    })?;
+    let pack_lo = pack as u32;
+
+    // The shape id array: one word per shape, all 0xffffffff.
+    let shapes = c.lw(pack_lo.wrapping_add(PACK_SHAPE_COUNT));
+    c.sw(bank.wrapping_add(BANK_ID_COUNT), shapes);
+    let ids = call_full(
+        c,
+        OPERATOR_NEW,
+        [sx((shapes as u32) << 2), TEXTURE_IDS_TAG, 0, 0, 0, 0, 0, 0],
+    )?;
+    c.sw(bank.wrapping_add(BANK_IDS), ids);
+    let id_bytes = sx((c.lw(bank.wrapping_add(BANK_ID_COUNT)) as u32) << 2);
+    call_full(c, MEMSET, [ids, 0xff, id_bytes, 0, 0, 0, 0, 0])?;
+
+    // Upload every shape that has a directory offset.
+    let mut entry = pack_lo.wrapping_add(PACK_DIRECTORY);
+    if (c.lw(bank.wrapping_add(BANK_ID_COUNT)) as i64) > 0 {
+        let mut i: u32 = 0;
+        loop {
+            let offset = c.lw(entry) as u32;
+            let shape = sx(pack_lo.wrapping_add(offset));
+            let engine = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_UI_ENGINE)) as u32;
+            if shape != 0 {
+                let vt = c.lw(engine.wrapping_add(ENGINE_VTABLE)) as u32;
+                let delta = c.lh(vt.wrapping_add(VT_LOAD_SHAPE)) as u32;
+                let func = c.lw(vt.wrapping_add(VT_LOAD_SHAPE + 4)) as u32;
+                // The engine's slot-0x170 method: (engine, shape, page, 0, 1, -1).
+                let tex = call_full(
+                    c,
+                    func,
+                    [
+                        sx(engine.wrapping_add(delta)),
+                        shape,
+                        SHAPE_PAGE,
+                        0,
+                        1,
+                        u64::MAX,
+                        0,
+                        0,
+                    ],
+                )?;
+                let ids = c.lw(bank.wrapping_add(BANK_IDS)) as u32;
+                c.sw(ids.wrapping_add(i << 2), tex);
+            }
+            i = i.wrapping_add(1);
+            let more = (sx(i) as i64) < (c.lw(bank.wrapping_add(BANK_ID_COUNT)) as i64);
+            entry = entry.wrapping_add(PACK_DIR_STRIDE);
+            if !more {
+                break;
+            }
+        }
+    }
+    call_full(c, MEM_FREE, [pack, 0, 0, 0, 0, 0, 0, 0])?;
+
+    // The element records.
+    c.sw(bank.wrapping_add(BANK_DATA), data_full);
+    let count = c.lw(data);
+    c.sw(bank.wrapping_add(BANK_ELEM_COUNT), count);
+    let elems = call_full(
+        c,
+        OPERATOR_NEW,
+        [sx((count as u32) << 5), TEXTURE_ELEMS_TAG, 0, 0, 0, 0, 0, 0],
+    )?;
+    if count != 0 {
+        // Initialise every record: id -1, 1.0 scales, zero offsets (+0x1c is left alone).
+        let mut rec = elems as u32;
+        let mut left = (count as u32).wrapping_sub(1);
+        loop {
+            c.sw(rec, u64::MAX);
+            c.sw(rec.wrapping_add(0x4), ONE_BITS);
+            c.sw(rec.wrapping_add(0x8), ONE_BITS);
+            c.sw(rec.wrapping_add(0xc), 0);
+            c.sw(rec.wrapping_add(0x10), 0);
+            c.sw(rec.wrapping_add(0x14), ONE_BITS);
+            c.sw(rec.wrapping_add(0x18), ONE_BITS);
+            left = left.wrapping_sub(1);
+            rec = rec.wrapping_add(ELEM_STRIDE);
+            if left == u32::MAX {
+                break;
+            }
+        }
+    }
+    c.sw(bank.wrapping_add(BANK_ELEMS), elems);
+    let elem_bytes = sx((c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as u32) << 2);
+    let elems_now = c.lw(bank.wrapping_add(BANK_ELEMS));
+    call_full(c, MEMSET, [elems_now, 0xff, elem_bytes, 0, 0, 0, 0, 0])?;
+
+    // Fill each record from its source record.
+    if (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64) > 0 {
+        let mut src = data.wrapping_add(SRC_FIRST);
+        let mut j: u32 = 0;
+        loop {
+            let at = j << 5;
+            let rec = |c: &mut Cpu| (c.lw(bank.wrapping_add(BANK_ELEMS)) as u32).wrapping_add(at);
+            for (from, to) in [(0xc, 0xc), (0x8, 0x10), (0x14, 0x18), (0x10, 0x14)] {
+                let word = c.lw(src.wrapping_add(from));
+                let dst = rec(c);
+                c.sw(dst.wrapping_add(to), word);
+            }
+            j = j.wrapping_add(1);
+            let key = c.lw(src);
+            let dst = rec(c);
+            c.sw(dst.wrapping_add(0x1c), key);
+            let tex = c.lbu(src.wrapping_add(5)) as u32;
+            let ids = c.lw(bank.wrapping_add(BANK_IDS)) as u32;
+            let dst = rec(c);
+            let shape_id = c.lw(ids.wrapping_add(tex << 2));
+            c.sw(dst, shape_id);
+            let more = (j as i32 as i64) < (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64);
+            src = src.wrapping_add(SRC_STRIDE);
+            if !more {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn a_ui_engine_load_textures(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ui_engine_load_textures(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- UIListBox_Render (0x399f00). --------------------------------------------------------------
+
+const LIST_BOX_GET_MODE_ENTRY: u32 = 0x0039_9920;
+const GP_RENDERER: u32 = 0x854;
+const RENDERER_VTABLE: u32 = 0x10d8;
+const VT_DRAW_STRIP: u32 = 0x248;
+const VT_DRAW_QUAD: u32 = 0x238;
+const RENDER_FRAME: u32 = 0x1d0;
+const RENDER_VERTS: u32 = 0x50;
+const VERT_STRIDE: u32 = 0x30;
+const ONE_WORD: u32 = 0x3f80_0000;
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn rf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.lw(a) as u32)
+}
+
+fn wf(c: &mut Cpu, a: u32, v: FpuF32) {
+    c.sw(a, v.0 as u64);
+}
+
+/// `void UIListBox_Render(UIListBox* self, float x, float y)` (0x399f00): draw the selected
+/// string (the first one when flag `+0x74` bit 4 is set) with the mode's font: the font's scaled
+/// size (`+0x38/+0x3c` = `+0x30/+0x34` times the box scale), colour (highlight `+0x88` when
+/// flags `+0x14` bit 5 and `+0x74` bit 5, else `+0x1c`) and shadow (`+0x74` bit 2: colour from
+/// `+0x78` with the red of `+0x1c`, offset `(2, 2)`; else offset 0), aligned at `pos + (x, y)`.
+/// When the owner's state data has bit 26 set, also draw the box outline at the aligned
+/// position: a closed five-vertex red line strip (slot `+0x248`), or, when the text is wider than
+/// the box, a four-vertex dark red quad (slot `+0x238`, after storing `-1` at the render state's
+/// `+0x10`). Nothing happens without a font or without items (`+0x318`).
+pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()> {
+    let this = this_full as u32;
+    let font_full = call_full(c, LIST_BOX_GET_MODE_ENTRY, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    if font_full == 0 || c.lbu(this.wrapping_add(0x318)) == 0 {
+        return Ok(());
+    }
+    let font = font_full as u32;
+
+    // Scale, colour and shadow of the font.
+    let scale = [
+        rf(c, this.wrapping_add(0x50)),
+        rf(c, this.wrapping_add(0x54)),
+    ];
+    let (f30, f34) = (
+        rf(c, font.wrapping_add(0x30)),
+        rf(c, font.wrapping_add(0x34)),
+    );
+    wf(c, font.wrapping_add(0x38), f30 * scale[0]);
+    wf(c, font.wrapping_add(0x3c), f34 * scale[1]);
+    let mut highlight = bit(rd32(c, this.wrapping_add(0x14)), 5);
+    if highlight {
+        highlight = bit(rd32(c, this.wrapping_add(0x74)), 5);
+    }
+    crate::uitext::copy16(
+        c,
+        this.wrapping_add(if highlight { 0x88 } else { 0x1c }),
+        font.wrapping_add(0x40),
+    );
+    if bit(rd32(c, this.wrapping_add(0x74)), 2) {
+        set_font_shadow(c, this, font, 0x4000_0000_4000_0000);
+    } else {
+        Addr(font.wrapping_add(0x28)).write_u64_unaligned(c, 0);
+    }
+
+    // The string: the first, or the selected entry (0x14 bytes each from +0x9c).
+    let text_full = if rd32(c, this.wrapping_add(0x74)) & 0x10 == 0 {
+        let index = c.lbu(this.wrapping_add(0x319)) as u32;
+        c.lw(this
+            .wrapping_add(index.wrapping_mul(0x14))
+            .wrapping_add(0x9c))
+    } else {
+        c.lw(this.wrapping_add(0x9c))
+    };
+    let text = text_full as u32;
+
+    // Measure (an owned core), then align and draw.
+    set_draw_layer(c, this);
+    let rect = font_measure_value(c, font, text, false, scale[0], scale[1]);
+    let over = rf(c, this.wrapping_add(0x60)).lt(rect.x1);
+    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(0x14)) as i32);
+    let font_scale_y = rf(c, font.wrapping_add(0x34));
+    let box_scale_y = rf(c, this.wrapping_add(0x54));
+    let (own_x, own_y) = (
+        rf(c, this.wrapping_add(0x44)),
+        rf(c, this.wrapping_add(0x48)),
+    );
+    let line_height = height * font_scale_y;
+    let at = align_value(
+        rd32(c, this.wrapping_add(0x14)),
+        [own_x + x, own_y + y],
+        [rect.x1, box_scale_y * line_height],
+    );
+    draw_text(c, font_full, text_full, at)?;
+
+    // The debug outline: owner -> engine +0xd0 -> state data +0x10 -> word +0x10, bit 26.
+    let engine = rd32(c, this.wrapping_add(0x5c));
+    let state = rd32(c, engine.wrapping_add(0xd0));
+    let data = rd32(c, state.wrapping_add(0x10));
+    let loc = rd32(c, data.wrapping_add(0x10));
+    if loc == 0 || !bit(rd32(c, loc), 26) {
+        return Ok(());
+    }
+    let corner = [
+        FpuF32(rd32(c, this.wrapping_add(0x44))) + x,
+        FpuF32(rd32(c, this.wrapping_add(0x48))) + y,
+    ];
+    let z = rd32(c, this.wrapping_add(0x4c));
+    let size = [
+        rf(c, this.wrapping_add(0x60)),
+        rf(c, this.wrapping_add(0x64)),
+    ];
+    let q = align_value(rd32(c, this.wrapping_add(0x14)), corner, size);
+    set_draw_layer(c, this);
+
+    let (n, alpha, red, slot) = if over {
+        let renderer = rd32(c, (c.g[GP][0] as u32).wrapping_sub(GP_RENDERER));
+        let state = rd32(c, renderer.wrapping_add(0xe84));
+        c.sh(state.wrapping_add(0x10), u64::MAX);
+        (4u32, 0x40u32, 0x80u32, VT_DRAW_QUAD)
+    } else {
+        (5u32, 0xff, 0xff, VT_DRAW_STRIP)
+    };
+    // The vertex positions (the closed outline: all at the corner, then widened).
+    let mut pos = [[q[0], q[1]]; 5];
+    let (w, h) = (
+        rf(c, this.wrapping_add(0x60)),
+        rf(c, this.wrapping_add(0x64)),
+    );
+    if over {
+        pos[1][0] = pos[1][0] + w;
+        pos[2][1] = pos[2][1] + h;
+        pos[3][0] = pos[3][0] + w;
+        pos[3][1] = pos[3][1] + h;
+    } else {
+        pos[1][0] = pos[1][0] + w;
+        pos[2][0] = pos[2][0] + w;
+        pos[2][1] = pos[2][1] + h;
+        pos[3][1] = pos[3][1] + h;
+    }
+    with_stack(c, RENDER_FRAME, |c, sp0| {
+        // Real boundary: the renderer's draw slot reads this vertex buffer.
+        let verts = sp0.wrapping_add(RENDER_VERTS);
+        for (i, p) in pos.iter().enumerate().take(n as usize) {
+            let v = verts.wrapping_add(VERT_STRIDE * i as u32);
+            c.sw(v, 0);
+            c.sw(v.wrapping_add(4), 0);
+            c.sw(v.wrapping_add(8), ONE_WORD as u64);
+            c.sw(v.wrapping_add(0x10), red as u64);
+            c.sw(v.wrapping_add(0x14), 0);
+            c.sw(v.wrapping_add(0x18), 0);
+            c.sw(v.wrapping_add(0x1c), alpha as u64);
+            c.sw(v.wrapping_add(0x20), p[0].0 as u64);
+            c.sw(v.wrapping_add(0x24), p[1].0 as u64);
+            c.sw(v.wrapping_add(0x28), z as u64);
+            c.sw(v.wrapping_add(0x2c), ONE_WORD as u64);
+        }
+        let renderer = rd32(c, (c.g[GP][0] as u32).wrapping_sub(GP_RENDERER));
+        let vt = rd32(c, renderer.wrapping_add(RENDERER_VTABLE));
+        let delta = c.lh(vt.wrapping_add(slot)) as u32;
+        let draw = rd32(c, vt.wrapping_add(slot + 4));
+        call_full(
+            c,
+            draw,
+            [
+                sx(renderer.wrapping_add(delta)),
+                n as u64,
+                sx(verts),
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+fn a_ui_list_box_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ui_list_box_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0039_8618, a_c_ui_group_load, "cUIGroup_Load"),
@@ -266,6 +667,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "UIFontSet_ParseFontPack",
     ),
     (0x0039_8a60, a_ui_icon_swap_words, "UIIcon_SwapWords"),
+    (0x0039_9f00, a_ui_list_box_render, "UIListBox_Render"),
+    (
+        0x0039_8138,
+        a_ui_engine_load_textures,
+        "UIEngine_LoadTextures",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -274,7 +681,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
@@ -639,6 +1046,394 @@ mod tests {
                 c.g[A3][0] = r.next_u32() as u64;
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- UIEngine_LoadTextures. ----------------------------------------------------------------
+    // Branches: shape counts -1, 0 (skipped) and 1..4; directory offsets that make the shape
+    // pointer zero (the upload is skipped) and nonzero ones (uploads through the engine's slot
+    // 0x170 with signed vtable deltas); element counts 0..3 (the record init loop and the copy
+    // loop) with random source records; whole 64-bit bank/id/data lanes. The real `sprintf` runs
+    // folded inside the old body; the pack pointer is the deterministic fake's answer to the first
+    // call (`FILE_loadpack`), so its words are written there. Unreached: a negative element count
+    // (the old init loop would run 2^32 rounds).
+    const GATE_TEX: u32 = BASE + 0x7000;
+    const MAGIC_TEX: u32 = 0x5e47_0001;
+    const TEX_BANK: u32 = BASE + 0x5000;
+    const TEX_SRC: u32 = BASE + 0x5100;
+    const TEX_ENGINE: u32 = BASE + 0x5800;
+    const TEX_VT: u32 = BASE + 0x5a00;
+
+    macro_rules! tex_fake {
+        ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE_TEX) != MAGIC_TEX {
+                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                }
+                let ra = c.g[RA][0] as u32;
+                fakes::fake(c, $target, ra);
+            }
+        };
+    }
+
+    tex_fake!(tex_fake_loadpack, 0x003e_22f0, s14, f_003e22f0__generated);
+    tex_fake!(tex_fake_new, 0x0031_7e30, s10, f_00317e30__generated);
+    tex_fake!(tex_fake_memset, 0x0041_6210, s15, f_00416210__generated);
+    tex_fake!(tex_fake_free, 0x0025_23a8, s06, f_002523a8__generated);
+
+    /// `sprintf` runs for real inside the old body (its call subtree is folded away); the typed
+    /// side formats natively.
+    fn tex_fold_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE_TEX) != MAGIC_TEX {
+            return fall_back(
+                c,
+                prev_cell(tex_fold_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+    }
+
+    fn arm_tex() {
+        use std::ptr::addr_of_mut;
+        hook(
+            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
+            tex_fake_loadpack,
+            prev_cell(tex_fake_loadpack),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            tex_fake_new,
+            prev_cell(tex_fake_new),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
+            tex_fake_memset,
+            prev_cell(tex_fake_memset),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
+            tex_fake_free,
+            prev_cell(tex_fake_free),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+            tex_fold_sprintf,
+            prev_cell(tex_fold_sprintf),
+        );
+    }
+
+    /// The deterministic fake's answer to call number `n` (see `fakes::fake_det`).
+    fn tex_fake_answer(n: u64, target: u32) -> u32 {
+        0x0080_0000 + (fakes::mix(n << 32 ^ target as u64) & 0x3fff0) as u32
+    }
+
+    fn old_ui_engine_load_textures(c: &mut Cpu) {
+        ssx3_ee::s13::f_00398138__generated(c);
+    }
+
+    fn new_ui_engine_load_textures(c: &mut Cpu) {
+        a_ui_engine_load_textures(c);
+    }
+
+    #[test]
+    fn ui_engine_load_textures_boundary() {
+        arm_tex();
+        fakes::boundary(
+            old_ui_engine_load_textures,
+            new_ui_engine_load_textures,
+            96,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC_TEX as u64, 0);
+                // The real image: the folded `sprintf` reads its format string and jump tables
+                // from `.rodata`.
+                elf_image(c);
+                c.pc = 0x0039_8138;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                put32(c, GATE_TEX, MAGIC_TEX);
+                let pack = tex_fake_answer(0, 0x003e_22f0);
+                let shapes: i32 = [0, 1, 2, 3, -1, 4][(seed % 6) as usize];
+                put32(c, pack + 8, shapes as u32);
+                for i in 0..4u32 {
+                    let off = if (seed + i) % 3 == 0 {
+                        0u32.wrapping_sub(pack)
+                    } else {
+                        0x100 + 0x40 * i
+                    };
+                    put32(c, pack + 0x14 + 8 * i, off);
+                }
+                put32(c, GAME_GP.wrapping_sub(0x854), TEX_ENGINE);
+                put32(c, TEX_ENGINE + 0x10d8, TEX_VT);
+                let delta = [0i16, 4, -4, 0x7ffc][(seed / 5 % 4) as usize];
+                c.bus.write16(TEX_VT + 0x170, delta as u16);
+                put32(c, TEX_VT + 0x174, fakes::FAKE + 0x10);
+                fill(c, &mut r, TEX_BANK, 0x20 / 4);
+                fill(c, &mut r, TEX_SRC, 0x200 / 4);
+                let elems = [0u32, 1, 2, 3][(seed / 6 % 4) as usize];
+                put32(c, TEX_SRC, elems);
+                let id = (r.next_u32() % 1000) as u64 | high_bits(&mut r, seed / 2);
+                c.g[A0][0] = high_bits(&mut r, seed) | TEX_BANK as u64;
+                c.g[A1][0] = id;
+                c.g[A2][0] = high_bits(&mut r, seed / 3 + 1) | TEX_SRC as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    // --- UIListBox_Render. ---------------------------------------------------------------------
+    // `Font_MeasureTextW` and `UIObject_ApplyAlignment` run for real inside the old body and are
+    // folded (the typed side computes both in Rust); `UIListBox_GetModeEntry` and `Font_DrawTextW`
+    // are fakes compared by their arguments, the renderer's two draw slots are fake targets whose
+    // `f12`/`f13` residue is normalised in the map.
+    // Branches: null font and zero item count (nothing drawn); first string (flag bit 4) and the
+    // selected entry; highlight (flags14 bit 5 with flag bit 5), plain colour; shadow flag bit 2
+    // on and off; all 64 alignment words; outline absent (null location word, bit 26 clear) and
+    // present with the text narrower (line strip) and wider (quad) than the box; whole font lane.
+    const GATE_LB: u32 = BASE + 0x7010;
+    const MAGIC_LB: u32 = 0x5e47_0003;
+    const LB_THIS: u32 = BASE + 0x6000;
+    const LB_FONT: u32 = BASE + 0x6800;
+    const LB_GLYPHS: u32 = BASE + 0x6900;
+    const LB_TEXTS: u32 = BASE + 0x6a00;
+    const LB_RENDERER: u32 = BASE + 0x6c00;
+    const LB_STATE: u32 = BASE + 0x6d00;
+    const LB_ENGINE: u32 = BASE + 0x6e00;
+    const LB_ESTATE: u32 = BASE + 0x6e40;
+    const LB_DATA: u32 = BASE + 0x6e80;
+    const LB_LOC: u32 = BASE + 0x6ec0;
+    const LB_VT: u32 = BASE + 0x7100;
+    const LB_FONT_LANE: u32 = BASE + 0x7020;
+    const LB_STRIP: u32 = fakes::FAKE + 0x30;
+    const LB_QUAD: u32 = fakes::FAKE + 0x40;
+
+    fn lb_fake_mode_entry(c: &mut Cpu) {
+        if c.bus.read32(GATE_LB) != MAGIC_LB {
+            return fall_back(
+                c,
+                prev_cell(lb_fake_mode_entry),
+                ssx3_ee::s13::f_00399920__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, 0x0039_9920, ra);
+        c.g[V0][0] = c.bus.read64(LB_FONT_LANE);
+    }
+
+    fn lb_fake_draw_text(c: &mut Cpu) {
+        if c.bus.read32(GATE_LB) != MAGIC_LB {
+            return fall_back(
+                c,
+                prev_cell(lb_fake_draw_text),
+                ssx3_ee::s12::f_00391e30__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, 0x0039_1e30, ra);
+    }
+
+    fn lb_fold_measure(c: &mut Cpu) {
+        if c.bus.read32(GATE_LB) != MAGIC_LB {
+            return fall_back(
+                c,
+                prev_cell(lb_fold_measure),
+                ssx3_ee::s12::f_003921f0__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s12::f_003921f0__generated)
+    }
+
+    fn lb_fold_align(c: &mut Cpu) {
+        if c.bus.read32(GATE_LB) != MAGIC_LB {
+            return fall_back(
+                c,
+                prev_cell(lb_fold_align),
+                ssx3_ee::s13::f_0039feb8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated)
+    }
+
+    fn arm_lb() {
+        use std::ptr::addr_of_mut;
+        hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00399920),
+            lb_fake_mode_entry,
+            prev_cell(lb_fake_mode_entry),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
+            lb_fake_draw_text,
+            prev_cell(lb_fake_draw_text),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
+            lb_fold_measure,
+            prev_cell(lb_fold_measure),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
+            lb_fold_align,
+            prev_cell(lb_fold_align),
+        );
+    }
+
+    fn lb_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == LB_STRIP || r[0] as u32 == LB_QUAD {
+            let mut a = *r;
+            a[5] = 0;
+            a[6] = 0;
+            fakes::Map::As(a)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    fn old_ui_list_box_render(c: &mut Cpu) {
+        ssx3_ee::s13::f_00399f00__generated(c);
+    }
+
+    fn new_ui_list_box_render(c: &mut Cpu) {
+        a_ui_list_box_render(c);
+    }
+
+    #[test]
+    fn ui_list_box_render_boundary() {
+        arm_lb();
+        fakes::boundary_mapped(
+            old_ui_list_box_render,
+            new_ui_list_box_render,
+            256,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC_LB as u64, 0);
+                c.pc = 0x0039_9f00;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                put32(c, GATE_LB, MAGIC_LB);
+                let pick = |list: &[u32], n: u32| list[n as usize % list.len()];
+                // The font: six glyphs (direct 0x40..0x42, searched 0x70/0x90/0xb0).
+                fill(c, &mut r, LB_FONT, 0x100 / 4);
+                for i in 0..0x100u32 {
+                    c.bus.write8(LB_GLYPHS + i, 0);
+                }
+                put32(c, LB_FONT, 6);
+                put32(c, LB_FONT + 4, LB_GLYPHS);
+                put32(
+                    c,
+                    LB_FONT + 8,
+                    if seed / 3 % 2 == 0 { 0 } else { LB_GLYPHS + 60 },
+                );
+                put32(c, LB_FONT + 0x0c, 0x40);
+                put32(c, LB_FONT + 0x10, 0x42);
+                put32(c, LB_FONT + 0x14, 6 + seed / 2 % 12);
+                let scales = [
+                    0x3f80_0000u32,
+                    0x3f00_0001,
+                    0x4000_0000,
+                    0x3fc0_0000,
+                    0,
+                    0xbf80_0000,
+                ];
+                put32(c, LB_FONT + 0x30, pick(&scales, seed / 5));
+                put32(c, LB_FONT + 0x34, pick(&scales, seed / 7 + 1));
+                for (i, code) in [0x40u16, 0x41, 0x42, 0x70, 0x90, 0xb0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let g = LB_GLYPHS + 12 * i as u32;
+                    c.bus.write16(g, code);
+                    c.bus.write8(g + 2, 6 + i as u8);
+                    c.bus.write8(g + 3, 10 + i as u8);
+                    c.bus.write8(g + 8, 5 + i as u8);
+                    c.bus.write8(g + 9, (-3i8) as u8);
+                    c.bus.write8(g + 10, (-5i8) as u8);
+                }
+                // The list box: two strings, flags, scale, position, box size.
+                fill(c, &mut r, LB_THIS, 0x340 / 4);
+                let chars = [0x41u16, 0x40, 0x20, 0x42, 0x70, 0x90, 0xb0, 0x80, 0xff];
+                for e in 0..2u32 {
+                    let at = LB_TEXTS + 0x40 * e;
+                    let len = (seed / 3 + e) % 6;
+                    for k in 0..len {
+                        c.bus
+                            .write16(at + 2 * k, chars[((seed / 3 + k * 5) % 9) as usize]);
+                    }
+                    c.bus.write16(at + 2 * len, 0);
+                    put32(c, LB_THIS + 0x9c + 0x14 * e, at);
+                }
+                c.bus.write8(
+                    LB_THIS + 0x318,
+                    if seed % 13 == 0 {
+                        0
+                    } else {
+                        1 + (seed % 2) as u8
+                    },
+                );
+                c.bus.write8(LB_THIS + 0x319, (seed / 2 % 2) as u8);
+                let flags74 = (r.next_u32() & !0x34)
+                    | (seed / 4 % 2) << 2
+                    | (seed / 8 % 2) << 4
+                    | (seed / 16 % 2) << 5;
+                put32(c, LB_THIS + 0x74, flags74);
+                let flags14 = (r.next_u32() & !((1 << 5) | (0x3f << 13)))
+                    | (seed / 32 % 2) << 5
+                    | (seed.wrapping_mul(5) & 0x3f) << 13;
+                put32(c, LB_THIS + 0x14, flags14);
+                let modest =
+                    |r: &mut Rng| (((r.next_u32() % 2048) as f32 - 1024.0) / 64.0).to_bits();
+                for off in [0x50u32, 0x54, 0x44, 0x48] {
+                    put32(
+                        c,
+                        LB_THIS + off,
+                        if off < 0x58 && off >= 0x50 {
+                            pick(&scales, seed / 5 + off)
+                        } else {
+                            modest(&mut r)
+                        },
+                    );
+                }
+                put32(c, LB_THIS + 0x4c, r.next_u32());
+                put32(
+                    c,
+                    LB_THIS + 0x60,
+                    if seed / 64 % 2 == 0 { 0.5f32 } else { 1000.0 }.to_bits(),
+                );
+                put32(c, LB_THIS + 0x64, modest(&mut r));
+                // The owner chain to the outline location word.
+                put32(c, LB_THIS + 0x5c, LB_ENGINE);
+                put32(c, LB_ENGINE + 0xd0, LB_ESTATE);
+                put32(c, LB_ESTATE + 0x10, LB_DATA);
+                let loc_mode = seed % 3;
+                put32(c, LB_DATA + 0x10, if loc_mode == 0 { 0 } else { LB_LOC });
+                put32(
+                    c,
+                    LB_LOC,
+                    if loc_mode == 2 {
+                        r.next_u32() | (1 << 26)
+                    } else {
+                        r.next_u32() & !(1 << 26)
+                    },
+                );
+                // The renderer: state stack top and the two draw slots.
+                put32(c, GAME_GP.wrapping_sub(0x854), LB_RENDERER);
+                put32(c, LB_RENDERER + 0xe84, LB_STATE);
+                put32(c, LB_RENDERER + 0x10d8, LB_VT);
+                put32(c, LB_STATE + 8, r.next_u32());
+                let delta = [0i16, 8, -8, 0x7ff8][(seed / 9 % 4) as usize];
+                c.bus.write16(LB_VT + 0x248, delta as u16);
+                put32(c, LB_VT + 0x24c, LB_STRIP);
+                c.bus.write16(LB_VT + 0x238, delta as u16);
+                put32(c, LB_VT + 0x23c, LB_QUAD);
+                let lane = if seed % 17 == 0 {
+                    0
+                } else {
+                    high_bits(&mut r, seed + 1) | LB_FONT as u64
+                };
+                put64(c, LB_FONT_LANE, lane);
+                c.g[A0][0] = high_bits(&mut r, seed) | LB_THIS as u64;
+                c.f[12] = modest(&mut r);
+                c.f[13] = modest(&mut r);
+            },
+            lb_map,
             &[],
         );
     }

@@ -437,6 +437,34 @@ pub fn uiobject_apply_alignment(c: &mut Cpu, obj: u64, dst: u64, size: u64) -> u
     (align & 0x20) as u64
 }
 
+/// The arithmetic of `UIObject_ApplyAlignment` as an owned value: the aligned `(x, y)` of `pos`
+/// against `size` for the alignment word `word` (the object's `+0x14`, bits 13..18 of it). Same
+/// operations as [`uiobject_apply_alignment`]; typed callers that own both vectors use this
+/// instead of lending guest scratch to the register-level body.
+pub fn uiobject_apply_alignment_value(
+    word: u32,
+    pos: (FpuF32, FpuF32),
+    size: (FpuF32, FpuF32),
+) -> (FpuF32, FpuF32) {
+    let align = (word >> 13) & 0x3f;
+    let (mut x, mut y) = pos;
+    if (align & 1) == 0 {
+        y = if (align & 4) == 0 {
+            y - size.1 * FpuF32(HALF_BITS)
+        } else {
+            y - size.1
+        };
+    }
+    if (align & 8) == 0 {
+        x = if (align & 0x20) == 0 {
+            x - size.0 * FpuF32(HALF_BITS)
+        } else {
+            x - size.0
+        };
+    }
+    (x, y)
+}
+
 // --- UIObject_FindById (0x0039ff60). -----------------------------------------------------------
 
 /// `UIObject* UIObject_FindById(UIObject* obj, u64 id)` (0x39ff60): `obj` when the sign-extended
