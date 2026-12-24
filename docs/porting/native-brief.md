@@ -712,3 +712,32 @@ kernel services the function no longer uses, and anything uncertain.
 - **Replay records carry dead stack bytes.** The recorder copies records with uninitialised pad
   halfwords from its stack, so a change in stack use changes those bytes in the replay buffers
   (`Frame Block`): compare two runs of one build before calling such a difference a bug.
+- **The old real formatter's float path needs newlib's heap.** A fixture that runs the real `vsprintf` with `%f`
+  (as a fold or on the old side) reaches `_dtoa`'s `Balloc`: `malloc` takes the lock (`WaitSema` stub 0x423de4,
+  `GetThreadId` 0x423c94) and `sbrk` asks `EndOfHeap` (0x423d84, not in the shared stub table: match the
+  address). Answer them in the test's syscall hook, load `difftest::elf_image` (the break word at 0x45516c
+  starts at 0x53f115), and skip only what the old side writes: the heap blocks above the break, the malloc state
+  (0x454000..0x455200) and the formatter's own callee frames below the window (`SP-0x4000..SP-0x1000`).
+- **Integer-only callees get stale float lanes.** `same_call` always compares f12/f13; after an old real float
+  formatter the old side leaves a double there. Zero them with `Map::As` for the integer-only callees, and
+  for 2-argument virtuals reached from a real text chain (the widget dirty setters at vtable +0x28/+0xc0) zero
+  a2/a3 too. Name the receivers; never normalise a whole thunk target.
+- **A fake that stands in for a refcounting constructor must do the count.** `cBXString` ctor/dtor fakes on the
+  old side must keep the word at `text-0xc`, or the typed side's native count differs in RAM.
+- **Game formats can end in a lone `%`.** `"%s %d%"` (0x4a1b28) ends inside a conversion; newlib stops at the
+  NUL. The native formatter halts on it by design: drop the dangling `%` at that call site, with the address.
+- **Check locale formats against the ISO before writing a fixture.** The AMER `.LOC` files in `DATA/LOCALE/`
+  hold the English texts (UTF-16): `%S` takes a C string where the game's own formats use `%s` for wide text.
+- **`same_call` hides a typed zero.** It compares `a` lanes only up to the typed side's last nonzero lane, so a
+  typed 0 where the old body passed a value passes the test; the argument audit is what catches it (the
+  HandleLoadError count, the ProtoAriesRecv length cap). Have fakes record every lane the callee reads.
+- **`lbl_*` rows are jump-table fragments.** Before writing one, check who reaches it: a fragment reached only
+  from installed typed bodies is subsumed (`docs/porting/fragments.tsv`).
+- **Prune leftovers go by build log, not by hand.** After `prune_native.py`, run `dead_items.py` on the default
+  test build's log until it is clean, then build the lib: an item only tests use gets `#[cfg(test)]`, and one only
+  `ee-reference` tests use gets `#[cfg(all(test, feature = "ee-reference"))]`. Deleting an item deletes its
+  attributes with it; a stray `#[cfg(test)]` silently gates the next item.
+- **A typed port written from the generated oracle drops later fixes to the hand port.** Before the prune deletes
+  an old body, compare it with the commits since its port was written (`git log -L`): `DS_TimeToSecs` lost #282's
+  end-of-range fix this way, and the date bisection hung again for dates past 2038. Keep such a fix in the typed
+  port with its test, and say in the doc comment that it deviates on purpose.

@@ -373,8 +373,8 @@ PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
 Remaining counts for the requested areas (installed-table inventory after n32a):
 fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 12,
 visualfx 17, ui 10, bx 20, world 15, seg 7, camera 16, misc 28, intersect 0.
-Next: the remaining held entries in `docs/porting/*-held.tsv`
-(including `docs/porting/camera-misc-held.tsv`).
+Cluster n47 (#291) installed every held entry; no held ledger is left (`typed-state.md`).
+Next: the shared guest-RAM layouts as typed Rust state (`typed-state.md`).
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per

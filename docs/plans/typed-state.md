@@ -202,8 +202,18 @@ sub-objects) come next.
 
 With n46 and brad-richardson's lobby and sound batches merged (#274–#289), 467 held entries are
 left in `docs/porting/*-held.tsv` (FE 221, dirtysock 55, camera/misc 34, object 32, render 20, bx
-18, sound 16, world 14, main 12, ui 10, visualfx 11, be 9, worldpainter 8, seg 7); the ledgers
-list only entries that are still register-level.
+18, sound 16, world 14, main 12, ui 10, visualfx 11, be 9, worldpainter 8, seg 7).
+
+Cluster n47 (#291) installed all of them; no held ledger is left. 387 had typed bodies whose tests
+or argument decisions were missing, 27 were rewritten (the HUD panel segment, the boot movies, the
+load-screen pictures, the reward list and multi-freestyle screens, the buddy presence, player
+stats and the seven chat-room functions, `cPS2ChunkResolve_Release` on the spatial key's value
+core), and the seven blocked on stale argument lanes were decided at their real receivers
+(`docs/porting/n47-dropped-args.tsv`, `native-accepted-decisions.tsv`). The 53 `lbl_*` rows were
+jump-table fragments, not functions: 52 are reached only from installed typed bodies, and the
+DMA-chain labels at 0x372144.. from nothing (`docs/porting/fragments.tsv`). The replaced old
+bodies are pruned. Every function of the game now runs as a typed port; what is left is the
+typed state itself (the tables above) and the guest views at real boundaries.
 
 Cluster n44 moved the model's skeleton and bone matrices (`SkelPoses`, `SkelMatrices`) into Rust
 (table above): every accessor was already typed, so the work was switching about 45 functions in

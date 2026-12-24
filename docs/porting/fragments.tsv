@@ -1,0 +1,53 @@
+entry	name	unit	status	reached from
+0017fe2c	lbl_0017FE2C	festates_7	SUBSUMED	installed typed: 0017fdf0
+0017fe34	FEUIInput_IsDirection_tail73	fepopups_8	SUBSUMED	other fragments only: 0017fe2c
+0017fe3c	FEUIInput_IsDirection_tail74	fepopups_8	SUBSUMED	other fragments only: 0017fe34
+0017fe44	FEUIInput_IsDirection_tail75	fepopups_8	SUBSUMED	other fragments only: 0017fe3c
+0017fe4c	lbl_0017FE4C	festates_7	SUBSUMED	other fragments only: 0017fe44
+0017fe54	lbl_0017FE54	festates_7	SUBSUMED	other fragments only: 0017fe4c
+0017fe5c	lbl_0017FE5C	festates_7	SUBSUMED	other fragments only: 0017fe54
+0017fe64	lbl_0017FE64	festates_7	SUBSUMED	other fragments only: 0017fe5c
+001ff780	lbl_001FF780	festates_7	SUBSUMED	installed typed: 001ff748
+001ff790	lbl_001FF790	festates_7	SUBSUMED	other fragments only: 001ff780
+001ff798	lbl_001FF798	festates_7	SUBSUMED	other fragments only: 001ff790
+001ff7a8	lbl_001FF7A8	festates_7	SUBSUMED	installed typed: 001ff748
+00372144	lbl_00372144	festates_7	DEAD	no generated body reaches it: the code before it (0x372094..0x372144) has no function entry and no caller
+00372154	lbl_00372154	festates_7	SUBSUMED	other fragments only: 00372144
+00372178	lbl_00372178	festates_7	SUBSUMED	other fragments only: 00372154
+00372188	lbl_00372188	festates_7	SUBSUMED	other fragments only: 00372144,00372154,00372178
+003a019c	lbl_003A019C	festates_7	SUBSUMED	installed typed: 003a0158
+003a01a4	lbl_003A01A4	festates_7	SUBSUMED	other fragments only: 003a019c
+003a01ac	lbl_003A01AC	festates_7	SUBSUMED	other fragments only: 003a01a4
+003a01bc	lbl_003A01BC	festates_7	SUBSUMED	other fragments only: 003a01ac
+003a01cc	lbl_003A01CC	festates_7	SUBSUMED	other fragments only: 003a01bc
+003a01dc	lbl_003A01DC	festates_7	SUBSUMED	other fragments only: 003a01cc
+003a01ec	lbl_003A01EC	festates_7	SUBSUMED	other fragments only: 003a01dc
+003a01fc	lbl_003A01FC	festates_7	SUBSUMED	other fragments only: 003a01ec
+003a0228	lbl_003A0228	festates_7	SUBSUMED	other fragments only: 003a01fc
+003a0238	lbl_003A0238	festates_7	SUBSUMED	other fragments only: 003a0228
+003a0248	lbl_003A0248	festates_7	SUBSUMED	other fragments only: 003a0238
+003a0258	lbl_003A0258	festates_7	SUBSUMED	other fragments only: 003a0248
+003a0268	lbl_003A0268	festates_7	SUBSUMED	other fragments only: 003a0258
+003a0270	lbl_003A0270	festates_7	SUBSUMED	other fragments only: 003a0268
+003a0274	UIObject_AnimLoopTail	uivector_3	SUBSUMED	installed typed: 003a0158
+003a3898	lbl_003A3898	festates_7	SUBSUMED	installed typed: 003a3808
+003a38a8	lbl_003A38A8	festates_7	SUBSUMED	other fragments only: 003a3898
+003a38b8	lbl_003A38B8	festates_7	SUBSUMED	other fragments only: 003a38a8
+003a38c8	lbl_003A38C8	festates_7	SUBSUMED	other fragments only: 003a38b8
+003a38dc	lbl_003A38DC	festates_7	SUBSUMED	other fragments only: 003a38c8
+003a38f0	lbl_003A38F0	festates_7	SUBSUMED	other fragments only: 003a38dc
+003a3904	lbl_003A3904	festates_7	SUBSUMED	other fragments only: 003a38f0
+003a3938	lbl_003A3938	festates_7	SUBSUMED	other fragments only: 003a3904
+003a3940	lbl_003A3940	festates_7	SUBSUMED	other fragments only: 003a3938
+003a3948	lbl_003A3948	festates_7	SUBSUMED	other fragments only: 003a3940
+003a3958	lbl_003A3958	festates_7	SUBSUMED	other fragments only: 003a3948
+003a3968	lbl_003A3968	festates_7	SUBSUMED	other fragments only: 003a3958
+003a3994	lbl_003A3994	festates_7	SUBSUMED	other fragments only: 003a3968
+003a39a4	lbl_003A39A4	festates_7	SUBSUMED	other fragments only: 003a3994
+003a39b4	lbl_003A39B4	festates_7	SUBSUMED	other fragments only: 003a39a4
+003a39c4	lbl_003A39C4	festates_7	SUBSUMED	other fragments only: 003a39b4
+003a39d4	lbl_003A39D4	festates_7	SUBSUMED	other fragments only: 003a39c4
+003a39dc	f_003A39DC	misc_22	SUBSUMED	other fragments only: 003a39d4
+003a39e0	lbl_003A39E0	festates_7	SUBSUMED	installed typed: 003a3808
+00421ed4	lbl_00421ED4	festates_7	SUBSUMED	installed typed: 00421eb0
+00421ef4	lbl_00421EF4	festates_7	SUBSUMED	other fragments only: 00421ed4
