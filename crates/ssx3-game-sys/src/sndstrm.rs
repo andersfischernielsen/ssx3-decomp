@@ -23,11 +23,11 @@
 //! the old body storing through a stack-garbage pointer; the typed one skips that store.
 
 use crate::abi::{arg, divu, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -633,11 +633,7 @@ pub fn pop_block(c: &mut Cpu, id: u32, reader: u32, len_out: u32, flag_out: u32)
     let pending = rh(c, cnt_at).wrapping_sub(1);
     wh(c, cnt_at, pending);
     let value = rw(c, entry.wrapping_add(8).wrapping_add(reader << 2));
-    if value == 0 {
-        u32::MAX
-    } else {
-        value
-    }
+    if value == 0 { u32::MAX } else { value }
 }
 
 /// `void SNDSTRM_ReleaseBytes(int slot, int reader, int bytes)` (0x3c7010): when `reader` is the
@@ -2473,8 +2469,8 @@ fn adapt_stop(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod status_value_tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, Map};
     use std::ptr::addr_of_mut;
 
     const BASE: u32 = DATA + 0xf_0000;
@@ -2908,7 +2904,7 @@ mod status_value_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0xd_e000;

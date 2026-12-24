@@ -18,13 +18,13 @@
 //! scanline pass per poll instead and halts after about a second.
 
 use crate::abi::{arg, farg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_scanline, At};
+use crate::waits::{At, pass_scanline};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -166,11 +166,7 @@ fn chan_addr(c: &mut Cpu, index: u32) -> u32 {
 /// `div` on 32-bit values as the hardware answers (a zero divisor gives `n < 0 ? 1 : -1`).
 fn div_i32(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -997,7 +993,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
 
@@ -2067,7 +2063,7 @@ mod tests {
     #[test]
     fn iop_call_rpc_lets_a_scanline_pass() {
         use crate::call::JOB_RA;
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         arm(&mut c);
         ans(&mut c, K_CHECK, [1; 4]);

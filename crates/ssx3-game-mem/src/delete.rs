@@ -16,10 +16,10 @@
 //! allocator mutex's own words keep their layout in guest RAM (`game/lib/mutex.rs` reads them).
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, JOB_RA};
+use crate::call::{Flow, JOB_RA, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The allocator's `EAMutex` (`cMemMan_m_mutex`).
 const MEM_MUTEX: u32 = 0x0053_8b00;
@@ -94,7 +94,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fresh, DATA, RA as FIXTURE_RA};
+    use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
     use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
     use std::ptr::addr_of_mut;
 

@@ -32,12 +32,12 @@
 //! leaves it for the next call. Kernel services: none.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound, VSlot};
+use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -753,7 +753,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6400;
@@ -1232,7 +1232,7 @@ mod tests {
                         signed_zero(r),
                         signed_zero(r),
                         signed_zero(r),
-                    ]
+                    ];
                 }
                 _ => {}
             }
@@ -1269,7 +1269,7 @@ mod tests {
     /// reachable: none.
     #[test]
     fn sphere_inside_planes_matches_microprogram() {
-        use ssx3_ps2::vu::{vu0lib, Vu, VuExit};
+        use ssx3_ps2::vu::{Vu, VuExit, vu0lib};
         let mut r = Rng(0x5e07_0828);
         let mut seen = [0u32; 2];
         // One unit for all seeds: the program writes `vf7`, `vi1`, `vi2` and the accumulator

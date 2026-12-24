@@ -4,14 +4,14 @@
 //! Rust values through the native text boundary.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::keyboard_support::{keyboard_cursor_name, keyboard_key_name, keyboard_screen_set_text};
 use crate::text_support::{set_string, set_string_bytes};
 use crate::ui_boundaries::{str_hash, str_hash_bytes};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -240,8 +240,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::cell::{Cell, RefCell};
     use std::ptr::addr_of_mut;

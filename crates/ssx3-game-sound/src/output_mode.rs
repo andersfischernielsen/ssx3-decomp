@@ -6,9 +6,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, loop_head, return_to, with_stack};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::snd::config_value;
 
 type R<T> = Result<T, Unwound>;
@@ -112,9 +112,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fill, Rng};
+    use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{
-        check_cases, pick, pointer, rand64, record, saw, Returns, Row, Script, OBJECT,
+        OBJECT, Returns, Row, Script, check_cases, pick, pointer, rand64, record, saw,
     };
     use crate::ssx3_ee::s08::*;
     use ssx3_game_sys::snd::CONFIG_SIZE;

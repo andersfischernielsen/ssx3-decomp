@@ -6,14 +6,14 @@
 
 use crate::abi::{arg, ret, set_fret, set_ret};
 use crate::guest::Addr;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::{
+    Cpu,
     cpu::{
         reg::{A0, GP, V0},
         sx,
     },
     funcs::GuestFn,
-    Cpu,
 };
 use ssx3_game_base::tick;
 
@@ -205,7 +205,7 @@ fn exit_railslide(c: &mut Cpu) {
 #[cfg(test)]
 mod rate_tests {
     use super::*;
-    use crate::difftest::{fresh, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, fresh};
 
     const STATE: u32 = DATA + 0x1_0000;
     const RIDER: u32 = DATA + 0x2_0000;
@@ -294,7 +294,7 @@ pub(crate) mod vu0_controls {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, fresh, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh, put_vec};
     use ssx3_ee_rt::cpu::reg::SP;
 
     const STATE: u32 = DATA + 0x1_0000;

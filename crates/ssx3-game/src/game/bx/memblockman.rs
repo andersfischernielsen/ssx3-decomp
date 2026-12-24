@@ -87,8 +87,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     // ------------------------------------------------------------- engine
 

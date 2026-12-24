@@ -3,8 +3,8 @@
 use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{back_edge, call, enter};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x002d_1928, a_fractal_1d, "Noise_Fractal1D")];

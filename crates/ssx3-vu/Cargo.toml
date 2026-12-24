@@ -3,6 +3,7 @@ name = "ssx3-vu"
 description = "PS2 Vector Units for SSX 3: VU state, pipeline/timing model, per-op semantics, macro mode, VU0's program by hand, and (feature `microcode`) the statically translated VU microcode (generated/vu)."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 # Its own crate so that changes elsewhere in the hardware model (GS, kernel,

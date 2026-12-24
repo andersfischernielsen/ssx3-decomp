@@ -139,8 +139,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 

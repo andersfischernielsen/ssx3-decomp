@@ -3,8 +3,8 @@
 
 use super::persist::{self, Writer};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"SSX3PLC1";
@@ -134,10 +134,10 @@ impl DriverCache {
                 return;
             }
             // Over the cap: not written, rather than growing the cache file.
-            if let Some(bytes) = serialize(&blob, renderer) {
-                if persist::write(&path, &bytes).is_ok() {
-                    on_disk.store(hash, Ordering::Relaxed);
-                }
+            if let Some(bytes) = serialize(&blob, renderer)
+                && persist::write(&path, &bytes).is_ok()
+            {
+                on_disk.store(hash, Ordering::Relaxed);
             }
         });
     }

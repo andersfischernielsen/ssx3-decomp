@@ -2,10 +2,10 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
-use crate::call::call_ptr;
-use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
+use crate::call::call_ptr;
+use crate::call::guest;
 
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -24,10 +24,10 @@ pub(crate) use crate::game::sound::icepick::worldtriggermanager::gp_2 as gp;
 use crate::guest::Addr;
 
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -36,8 +36,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_EDIT_DONE_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER;
@@ -784,11 +784,11 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
     use crate::difftest::RA as TEST_RA;
+    use crate::difftest::Rng;
+    use crate::difftest::scramble;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 

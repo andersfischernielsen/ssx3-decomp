@@ -11,16 +11,16 @@
 //! temporaries as owned text values (`ssx3_game_bx::bxstring`'s `*_value` cores).
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_copy_value, bx_string_assign_cstr_value, bx_string_assign_value,
     bx_string_dtor_value, bx_string_temp_to_value,
 };
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
+use ssx3_game_sys::wprintf::{OwnedFault, WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
 type Call<T> = Result<T, Unwound>;
 
@@ -538,11 +538,7 @@ pub fn use_existing_account_v25(c: &mut Cpu, _this: u64, popup: u64) -> Flow {
 
 /// `cFEUseExistingAccount_OnWidgetNotify(this, widget, notification)` (0x1ac5a8).
 pub fn use_existing_account_on_widget_notify(notification: u64) -> u32 {
-    if notification ^ 9 == 0 {
-        0x100
-    } else {
-        0x101
-    }
+    if notification ^ 9 == 0 { 0x100 } else { 0x101 }
 }
 
 /// `cFEUseExistingAccount_OnWidgetAction(this, item, action)` (0x1ac5c0): accept (5) runs the
@@ -1200,11 +1196,7 @@ pub fn net_config_auth_popup_update(c: &mut Cpu, this: u64) -> Flow {
 
 /// `NetConfigAuthPopup_OnWidgetNotify(this, widget, key)` (0x1b6a90): keys 8 and 9 answer 0x100.
 pub fn net_config_auth_popup_on_widget_notify(key: u64) -> u32 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 /// `NetConfigAuthPopup_TransitionIn/TransitionOut` (0x1e0c10, 0x1e0c18): always 1.
@@ -3767,7 +3759,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use std::ptr::addr_of_mut;
 
@@ -6441,7 +6433,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod text_tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use std::ptr::addr_of_mut;
 
@@ -6919,7 +6911,7 @@ mod text_tests {
 #[cfg(feature = "ee-reference")]
 mod room_tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, SP};
     use std::ptr::addr_of_mut;
 

@@ -11,6 +11,6 @@ pub mod ai;
 pub mod camera;
 pub mod game_module;
 
-pub use ai::{ai_table_word, Ai};
-pub use camera::{camera_base, read_camera_base, CameraBase, ChaseAlgorithm, GameCamera};
+pub use ai::{Ai, ai_table_word};
+pub use camera::{CameraBase, ChaseAlgorithm, GameCamera, camera_base, read_camera_base};
 pub use game_module::GameModule;

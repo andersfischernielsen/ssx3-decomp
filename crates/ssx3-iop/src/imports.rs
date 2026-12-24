@@ -9,7 +9,7 @@
 
 use crate::irx::LIBRARIES;
 use crate::kernel::{self, Wait};
-use crate::{sif, Iop, UNWIND};
+use crate::{Iop, UNWIND, sif};
 
 const E_UNKNOWN_THREAD: i32 = -407;
 const E_UNKNOWN_EVENT: i32 = -409;
@@ -233,11 +233,11 @@ fn dispatch(c: &mut Iop, lib: usize, idx: u32) {
         ("thbase", 24) => {
             let cur = c.k.current;
             v0(c, 0);
-            if let Some(t) = c.k.threads.get_mut(&cur) {
-                if t.wakeups > 0 {
-                    t.wakeups -= 1;
-                    return;
-                }
+            if let Some(t) = c.k.threads.get_mut(&cur)
+                && t.wakeups > 0
+            {
+                t.wakeups -= 1;
+                return;
             }
             kernel::block(c, Wait::Sleep);
         }
@@ -465,10 +465,10 @@ fn dispatch(c: &mut Iop, lib: usize, idx: u32) {
                 t.ev_result = res;
             }
             v0(c, 0);
-            if !kernel::block(c, Wait::Event(id)) {
-                if let Some(e) = c.k.events.get_mut(&id) {
-                    e.waiters.retain(|&t| t != cur);
-                }
+            if !kernel::block(c, Wait::Event(id))
+                && let Some(e) = c.k.events.get_mut(&id)
+            {
+                e.waiters.retain(|&t| t != cur);
             }
         }
         ("thevent", 13) | ("thevent", 14) => {

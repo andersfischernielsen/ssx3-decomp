@@ -29,12 +29,12 @@
 
 use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
-use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -768,11 +768,7 @@ pub fn c_shared_login_man_mc_close(c: &mut Cpu) -> R<u64> {
 
 /// The port byte that `SLoginMc_GetPortSlot` writes for the unit code (`code / 4` below 8).
 fn port_of(code: u64) -> u8 {
-    if code < 8 {
-        (code >> 2) as u8
-    } else {
-        0
-    }
+    if code < 8 { (code >> 2) as u8 } else { 0 }
 }
 
 /// `void cSharedLoginMan_McGetInfo(int code)` (0x266060): ask the card for its info on the port
@@ -1284,7 +1280,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_4`).

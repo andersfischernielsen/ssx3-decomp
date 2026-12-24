@@ -25,13 +25,13 @@
 //! `sceSifAllocIopHeap` (0x42aba0: one `sceSifCallRpc`, already typed over `Hooks::sif_rpc`) and
 //! `__cmpsf2` (0x413860: the soft-float unpack and compare helpers).
 
-use ssx3_ee_rt::cpu::{reg::*, sx, SifRpc};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{SifRpc, reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
 
 use crate::abi;
-use crate::call::{gcall, Unwound};
-use crate::waits::{pass_scanline, At};
+use crate::call::{Unwound, gcall};
+use crate::waits::{At, pass_scanline};
 
 type R<T> = Result<T, Unwound>;
 
@@ -4103,7 +4103,7 @@ mod tests {
     // =========================================================================================
     // Cluster n3 (`list-n3-w3-sif.txt`): the command and RPC-server layer.
 
-    use crate::difftest::fakes::{Map, FAKE};
+    use crate::difftest::fakes::{FAKE, Map};
 
     /// Fixture area of this list's tests, answer-script words and the `v0` capture word.
     const W3: u32 = 0x00b0_0000;
@@ -4852,7 +4852,7 @@ mod tests {
     /// 0x4000 rounds.
     #[test]
     fn wait_tick_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(
@@ -4887,7 +4887,7 @@ mod tests {
     #[test]
     fn minit_rpc_lets_a_scanline_pass() {
         use crate::call::JOB_RA;
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         install_fakes_w2();
         let start = || {
             let mut c = crate::difftest::fresh();

@@ -9,12 +9,12 @@
 //! by number when the answer lands on what it is made from.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{sp, Flow, Unwound};
+use crate::call::{Flow, Unwound, sp};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001e_91a8, a_colour, "HUD_GetElemColor"),
@@ -520,9 +520,9 @@ mod edge_tests {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
     use crate::difftest::GAME_GP;
-    use ssx3_core::view::{set_hud_squeeze, set_menu_aspect, MenuAspect};
+    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use ssx3_core::view::{MenuAspect, set_hud_squeeze, set_menu_aspect};
     use ssx3_ee::s05;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};

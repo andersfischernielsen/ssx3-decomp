@@ -15,13 +15,13 @@
 //! scratch the old code left in registers that are not results.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest_call::{call_words, with_stack};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -199,10 +199,12 @@ pub fn service(c: &mut Cpu, rate: u64) -> R<u32> {
     if due < ticks {
         return Ok(scaled);
     }
-    with_stack(c, 0x30, |c| loop {
-        call_words(c, TICK, &[])?;
-        if due < rd32(c, STATE + ST_TICKS) {
-            return Ok(1);
+    with_stack(c, 0x30, |c| {
+        loop {
+            call_words(c, TICK, &[])?;
+            if due < rd32(c, STATE + ST_TICKS) {
+                return Ok(1);
+            }
         }
     })
 }
@@ -678,7 +680,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 400;

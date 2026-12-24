@@ -44,7 +44,7 @@ pub(crate) mod callee {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    use crate::difftest::events::{check_events, driven, Events};
+    use crate::difftest::events::{Events, check_events, driven};
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;

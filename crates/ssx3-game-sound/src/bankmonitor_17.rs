@@ -30,15 +30,15 @@
 use crate::abi::{arg, arg64, div as abi_div, divu as abi_divu, mult as abi_mult, ret, set_ret};
 use crate::bankmonitor_14::{float_from_u32, track_position};
 use crate::bankmonitor_20::path_track_status;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -665,12 +665,11 @@ pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u3
             let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
                 .wrapping_add(1u32.wrapping_shl(channel));
             // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
-            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0 {
-                if let Some(status) = path_track_status(c, sx(id))? {
-                    if status.played_node >= 0 {
-                        return Ok(id);
-                    }
-                }
+            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
+                && let Some(status) = path_track_status(c, sx(id))?
+                && status.played_node >= 0
+            {
+                return Ok(id);
             }
             if k == 0 {
                 return Ok(0);
@@ -881,8 +880,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
-    use crate::driver_fakes::{self, Returns, Row, Script, BASE, LOCK, UNLOCK};
+    use crate::difftest::{DATA, Rng, fill};
+    use crate::driver_fakes::{self, BASE, LOCK, Returns, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};

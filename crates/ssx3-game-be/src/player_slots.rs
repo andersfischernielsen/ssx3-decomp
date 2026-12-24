@@ -1,7 +1,7 @@
 //! Who rides in a race: each player's slot, and the rider record of that slot.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_7798, a_player_slot, "BENewPlayerInt_GetSlot"),
@@ -69,7 +69,7 @@ fn a_rider_profile(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, require_paths, Rng, DATA, RA};
+    use crate::difftest::{DATA, RA, Rng, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, SP, V0};
 
     const RESULT: u32 = DATA + 0x30000;

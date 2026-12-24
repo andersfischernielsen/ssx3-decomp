@@ -23,13 +23,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
@@ -869,7 +869,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
 
     const RACE_PLAYERS: u32 = 0x78;
 
@@ -1657,11 +1657,7 @@ mod tests {
                     c,
                     DISPATCH_NEW_COUNT,
                     if mutate {
-                        if seed % 2 == 0 {
-                            0
-                        } else {
-                            1
-                        }
+                        if seed % 2 == 0 { 0 } else { 1 }
                     } else {
                         0
                     },
@@ -1739,11 +1735,7 @@ mod tests {
                     c,
                     DISPATCH_NEW_COUNT,
                     if mutate {
-                        if seed % 2 == 0 {
-                            0
-                        } else {
-                            1
-                        }
+                        if seed % 2 == 0 { 0 } else { 1 }
                     } else {
                         0
                     },

@@ -226,10 +226,8 @@ impl Executor {
         let ready = j.fut.as_mut().poll(&mut cx).is_ready();
         CPU.with(|p| p.set(std::ptr::null_mut()));
         j.regs = Regs::of(c);
-        if ready {
-            if let Some(d) = j.done.take() {
-                d(c);
-            }
+        if ready && let Some(d) = j.done.take() {
+            d(c);
         }
         host.load(c);
         around(c, j.tag, false);

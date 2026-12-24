@@ -16,17 +16,17 @@
 //! `LobbyMan_PostChatEvent`. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
-use crate::tagsunk_17::{event_list, queue_event};
 use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_17::{event_list, queue_event};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -272,7 +272,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -500,7 +500,7 @@ mod tests {
 mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
-    use crate::tagsunk_17::lobby_fixture::{answer, boundary, interrupt, poke, setup, text, LOBBY};
+    use crate::tagsunk_17::lobby_fixture::{LOBBY, answer, boundary, interrupt, poke, setup, text};
 
     // The API field changes at every callback, and each call is interrupted in turn. Long languages
     // then leave no room for the disc.

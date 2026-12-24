@@ -30,11 +30,11 @@
 //! arguments the callees read.
 
 use crate::abi::arg;
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::race::{Ai, GameModule};
 
@@ -576,7 +576,7 @@ mod tests {
     const WORLD_SECTION: u32 = 0x34;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.

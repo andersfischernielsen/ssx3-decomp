@@ -1,11 +1,11 @@
 //! Root rotation of an animation controller, and the table entry of a layer's animation.
 
 use crate::abi::arg;
-use crate::call::{gcall, Flow, Unwound};
+use crate::call::{Flow, Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::object_calls::{call, enter};
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -73,7 +73,7 @@ fn a_rotate_roots(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, Map};
+    use crate::difftest::fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
     use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};

@@ -2,13 +2,13 @@
 //! layouts; converted strings, vector results and wrapping cursors are Rust values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::widget_support::UiVec3;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const TRANSITION_MODE: u32 = 0x10;
 const TRANSITION_REGULAR_VIEW: u32 = 0x20;
@@ -597,8 +597,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
-    use fakes::{fall_back, hook, prev_cell, Map};
+    use crate::difftest::{self, DATA, fakes};
+    use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 

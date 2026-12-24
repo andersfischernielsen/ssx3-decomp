@@ -6,14 +6,14 @@
 //! stack for one call only, as `festatecharselect` does; formatted text is owned Rust.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, OwnedFault, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{OwnedFault, WArg, ustr_sprintf_ascii_checked};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers (this file only).
@@ -2112,15 +2112,16 @@ pub fn stats_fill_course_list(c: &mut Cpu, this: u64) -> Flow {
         call(c, LIST_ADD_ENTRY_ASCII, &[list, text, data])?;
         first.get_or_insert(data);
     }
-    if let Some(first) = first {
-        if (first as i64) >= 0 && (first as i64) < 29 {
-            call(c, STATS_RESET_RESULTS_PAGE, &[this, first])?;
-            call(c, LIST_SET_SELECTED, &[list, 0])?;
-            let id = hash(c, 0x0046_0000 + 0x5d50)?;
-            let screen = rd(c, this, state::SCREEN);
-            let page = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
-            call(c, LIST_BOX_SET_PAGE, &[page, 0])?;
-        }
+    if let Some(first) = first
+        && (first as i64) >= 0
+        && (first as i64) < 29
+    {
+        call(c, STATS_RESET_RESULTS_PAGE, &[this, first])?;
+        call(c, LIST_SET_SELECTED, &[list, 0])?;
+        let id = hash(c, 0x0046_0000 + 0x5d50)?;
+        let screen = rd(c, this, state::SCREEN);
+        let page = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
+        call(c, LIST_BOX_SET_PAGE, &[page, 0])?;
     }
     call(c, STATS_REFRESH_RESULTS, &[this])?;
     Ok(())
@@ -2213,18 +2214,10 @@ fn stats_focus_column(c: &mut Cpu, this: u64, forward: bool) -> Flow {
     let column = rd(c, this, 0x6e4);
     let next = if forward {
         let next = sx((column as u32).wrapping_add(1));
-        if next < 4 {
-            next
-        } else {
-            0
-        }
+        if next < 4 { next } else { 0 }
     } else {
         let next = sx((column as u32).wrapping_sub(1));
-        if next < 4 {
-            next
-        } else {
-            3
-        }
+        if next < 4 { next } else { 3 }
     };
     wr(c, this, 0x6e4, next);
     let column = rd(c, this, 0x6e4);
@@ -3297,7 +3290,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

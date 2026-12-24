@@ -15,11 +15,11 @@ use crate::call::Unwound;
 use crate::guest_call::{
     call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
 };
-use crate::ini_parser::{cut, IniParser};
+use crate::ini_parser::{IniParser, cut};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -301,10 +301,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::audio_fakes::record_text;
-    use crate::config_fakes::{self, buffer, disc_file, Text, FREE, LOAD, NEW, PARSER, PATH_SIZE};
-    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::config_fakes::{self, FREE, LOAD, NEW, PARSER, PATH_SIZE, Text, buffer, disc_file};
+    use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        check_folded, pick, pointer, rand64, record, run_alone, saw, Returns, Row, Script, BASE,
+        BASE, Returns, Row, Script, check_folded, pick, pointer, rand64, record, run_alone, saw,
     };
     use crate::ssx3_ee::s08::*;
 

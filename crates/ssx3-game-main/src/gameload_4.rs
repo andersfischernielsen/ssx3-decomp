@@ -24,11 +24,11 @@
 //! called by address like every other callee (the installed native `AI_Init` owner is reached
 //! through the function table).
 
-use crate::call::{gcall, Flow, Unwound};
+use crate::call::{Flow, Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -687,8 +687,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_ebc8, a_game_module_load, "
 mod tests {
     use super::*;
     use crate::abi;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{run_job, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, run_job};
 
     /// The AI's guest offsets (the typed `Ai` fields).
     const AI_SECOND_PLAYER: u32 = 0x44;
@@ -697,7 +697,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_4`).
     const GATE: u32 = DATA + 0x3460;

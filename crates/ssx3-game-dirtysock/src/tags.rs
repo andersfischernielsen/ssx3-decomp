@@ -9,11 +9,11 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1113,15 +1113,14 @@ pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field:
         begin = end;
     }
     if begin == bytes.len() {
-        if let Some(&prev) = bytes.last() {
-            if prev >= 0x20
-                && i16::from(prev) != i16::from(divider as i8)
-                && begin + 1 < limit
-                && divider != 0
-            {
-                bytes.push(divider);
-                begin += 1;
-            }
+        if let Some(&prev) = bytes.last()
+            && prev >= 0x20
+            && i16::from(prev) != i16::from(divider as i8)
+            && begin + 1 < limit
+            && divider != 0
+        {
+            bytes.push(divider);
+            begin += 1;
         }
         end = begin;
     }
@@ -1292,7 +1291,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2182,9 +2181,9 @@ pub(crate) use writer_tests::{journal_vectors, writer_fixture};
 mod writer_tests {
     use super::*;
     use crate::difftest::{
-        elf_image,
+        DATA, GAME_GP, elf_image,
         fakes::{self, fall_back, hook, prev_cell},
-        fresh, DATA, GAME_GP,
+        fresh,
     };
     use crate::ssx3_ee::s14;
 
@@ -2806,7 +2805,14 @@ mod writer_tests {
             }
         });
         assert_eq!((record_count, field_count), (5_229_043, 30_941));
-        eprintln!("records={record_count} fields={field_count} raw_classes={} field_classes={} delete_classes={} delete_excluded={excluded} store_checks={} delete_checks={}", inserts.len(), fields.len(), deletes.len(), counts[0], counts[1]);
+        eprintln!(
+            "records={record_count} fields={field_count} raw_classes={} field_classes={} delete_classes={} delete_excluded={excluded} store_checks={} delete_checks={}",
+            inserts.len(),
+            fields.len(),
+            deletes.len(),
+            counts[0],
+            counts[1]
+        );
     }
 
     #[test]

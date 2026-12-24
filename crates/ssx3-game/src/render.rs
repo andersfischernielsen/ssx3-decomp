@@ -28,7 +28,7 @@ pub(super) fn record_link(previous_end: u32, start: u32) -> bool {
 
 #[cfg(test)]
 mod link_tests {
-    use crate::difftest::{fresh, DATA, RA};
+    use crate::difftest::{DATA, RA, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0, V1};
     use ssx3_ee_rt::funcs::GuestFn;
     use ssx3_render::direct::{self, Cmd, Recorded};

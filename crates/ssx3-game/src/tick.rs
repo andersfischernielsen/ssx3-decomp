@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn natural_air_charge_decay_follows_the_rate() {
-        use crate::difftest::{fresh, run_generated, DATA, GAME_GP, RA};
+        use crate::difftest::{DATA, GAME_GP, RA, fresh, run_generated};
         use ssx3_ee_rt::cpu::reg::{A0, GP};
         for initial in [-0.8f32, -0.01, 0.01, 0.8] {
             let mut expected = None;
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn prewind_carve_return_follows_the_rate() {
-        use crate::difftest::{fresh, run_generated, DATA, GAME_GP, RA};
+        use crate::difftest::{DATA, GAME_GP, RA, fresh, run_generated};
         use ssx3_ee_rt::cpu::reg::{A0, GP};
         for initial in [-0.8f32, -0.01, 0.01, 0.8] {
             let mut expected = None;

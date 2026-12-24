@@ -29,10 +29,10 @@
 //! alone halts with a message.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -2265,10 +2265,11 @@ fn dtoa_r_body(
     };
     let fin = 'run: {
         // Floating-point arithmetic first, for up to `Quick_max` digits.
-        if (ilim as u32) < 15 && try_quick {
-            if let Some(f) = dtoa_quick(c, &mut st, k_check, leftright)? {
-                break 'run f;
-            }
+        if (ilim as u32) < 15
+            && try_quick
+            && let Some(f) = dtoa_quick(c, &mut st, k_check, leftright)?
+        {
+            break 'run f;
         }
         // A small integer.
         if be >= 0 && st.k < 15 {
@@ -2929,7 +2930,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
 

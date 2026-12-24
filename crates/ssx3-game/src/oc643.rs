@@ -5,13 +5,13 @@
 #![allow(unused_imports)]
 
 use crate::abi::{r32, ret};
-use crate::call::{call_ptr, guest, sp, Callee, Flow, Frame};
+use crate::call::{Callee, Flow, Frame, call_ptr, guest, sp};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this module: (address, function, name).
 ///

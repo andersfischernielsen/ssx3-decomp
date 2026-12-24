@@ -3,14 +3,14 @@
 //! Candidates remain uninstalled until the n14 argument/continuation audit.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (

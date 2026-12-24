@@ -13,8 +13,8 @@
 
 use std::sync::Mutex;
 
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_mpeg::decoder::{Decoder, Feed, Got};
 
 use ssx3_ee_rt::funcs::GuestFn;
@@ -73,10 +73,10 @@ fn print_hash(c: &Cpu, a: u32, n: usize) {
     let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     eprintln!("[movie] picture {k} hash {h:016x}");
     // (`SSX3_MOVIE_DUMP=<dir>`: the first pictures' bytes, for a diff.)
-    if let (Some(dir), true) = (ssx3_core::config::var_os("SSX3_MOVIE_DUMP"), k < 8) {
-        if let Some(b) = c.bus.ram.get(o..o + n) {
-            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("pic{k}.rgba")), b);
-        }
+    if let (Some(dir), true) = (ssx3_core::config::var_os("SSX3_MOVIE_DUMP"), k < 8)
+        && let Some(b) = c.bus.ram.get(o..o + n)
+    {
+        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("pic{k}.rgba")), b);
     }
 }
 

@@ -26,11 +26,11 @@
 //! virtual call (the steps after it overwrite both), cycle charges. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -186,7 +186,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fresh, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, elf_image, fresh};
     use ssx3_ee_rt::cpu::reg::GP;
 
     /// The sixteen concrete chase vtables and the abstract one, with their slot-7 getters.
@@ -281,8 +281,8 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod boundary {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, RA as CALLER};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
     use crate::ssx3_ee::s02;
     use ssx3_ee_rt::cpu::reg::*;
     use std::ptr::addr_of_mut;

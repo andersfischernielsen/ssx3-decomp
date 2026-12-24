@@ -399,9 +399,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::scramble;
 
     use crate::difftest::SP;
 

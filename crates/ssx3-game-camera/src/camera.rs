@@ -32,14 +32,14 @@
 //! bodies left in registers.
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::call::{Unwound, gcall, gvcall};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{camera_base, Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, camera_base};
 use ssx3_game_base::tick;
 
 pub mod preview;
@@ -994,11 +994,7 @@ fn blend_landing(c: &mut Cpu, algo: u32, a14: FpuF32, f29: FpuF32) -> R<()> {
             let s2 = s * s;
             let cubic = twice * s2;
             let smooth = s2 * fc(3.0) - cubic;
-            if one.lt(smooth) {
-                one
-            } else {
-                smooth
-            }
+            if one.lt(smooth) { one } else { smooth }
         } else {
             one
         }
@@ -1076,11 +1072,7 @@ fn fade_vertical(c: &mut Cpu, algo: u32, a15: FpuF32) -> R<()> {
     // `g`: the normalised time into the current phase.
     let g = if from.le(t) {
         let to = lit(c, 0x6944);
-        if t.le(to) {
-            t - from
-        } else {
-            one
-        }
+        if t.le(to) { t - from } else { one }
     } else {
         FpuF32::ZERO
     };
@@ -3382,11 +3374,7 @@ fn shake_blend(c: &mut Cpu, this: u32, counter_off: u32, limit_off: u32) -> FpuF
     let cubic = two_x * xx;
     let quad = xx * fc(3.0);
     let r = quad - cubic;
-    if FpuF32::ONE.lt(r) {
-        FpuF32::ONE
-    } else {
-        r
-    }
+    if FpuF32::ONE.lt(r) { FpuF32::ONE } else { r }
 }
 
 /// `void ChaseCameraAlgorithm_ResetForRider(this, id)` (0x166c60): when the camera's rider is
@@ -4202,7 +4190,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and where the wrappers

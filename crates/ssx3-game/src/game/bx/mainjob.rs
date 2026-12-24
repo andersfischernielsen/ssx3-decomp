@@ -3,11 +3,11 @@
 //! this chain go through [`acall`], which runs the typed functions for their addresses and the
 //! guest function otherwise; the frame wait is the await.
 
-use crate::call::{call_ptr, returned, Flow};
+use crate::call::{Flow, call_ptr, returned};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
-use ssx3_ee_rt::Cpu;
 
 /// `entry` (0x100008), the program entry, as a job: clear the BSS, set up the main thread
 /// (`InitMainThread`: gp, stack, argument block) and the heap (`InitHeap`), run the two

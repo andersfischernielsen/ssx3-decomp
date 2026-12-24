@@ -17,12 +17,12 @@
 //! held out of `TYPED`.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -461,12 +461,11 @@ pub fn stream_file_parse_chunks(c: &mut Cpu) -> R<Option<u32>> {
             return Ok(None);
         }
     }
-    if let Some(st) = resume {
-        if let Some(v) =
+    if let Some(st) = resume
+        && let Some(v) =
             sfpc_process_chunk(c, this, header, st.chunk, st.len, st.cursor, st.chunk_type)?
-        {
-            return Ok(Some(v));
-        }
+    {
+        return Ok(Some(v));
     }
     loop {
         let fill = rd32(c, this.wrapping_add(SFPC_FILL));
@@ -870,7 +869,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, S0, S1, S2, S6, S7, SP, V0, V1};
     use ssx3_ee_rt::cpu::sx;

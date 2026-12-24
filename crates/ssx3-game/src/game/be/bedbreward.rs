@@ -3,8 +3,8 @@
 
 use crate::abi::r32;
 
-use crate::call::call_ptr;
 use crate::call::Callee;
+use crate::call::call_ptr;
 
 use crate::call::guest;
 
@@ -16,10 +16,10 @@ pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw;
 pub(crate) use crate::game::world::world::oc435_callee;
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

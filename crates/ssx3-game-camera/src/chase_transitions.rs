@@ -1,16 +1,16 @@
 //! Chase camera state at handplants, takeoff and landing.
 
 use crate::abi;
-use crate::call::{call_ptr, sp, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr, sp};
 use crate::camera::target_quad;
 use crate::camera_dispatch::with_frame;
 use crate::chase_view::{gp_float, length, per_tick_step, set_vec, vector};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -215,7 +215,7 @@ fn a_update_air_transitions(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, fill, fresh, put_vec, DATA, GAME_GP, RA as CALLER};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::RA;
     use std::ptr::addr_of_mut;

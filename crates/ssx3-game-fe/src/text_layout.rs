@@ -3,10 +3,10 @@
 use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A2, A3, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 mod font {
     pub const GLYPH_COUNT: u32 = 0;
@@ -299,7 +299,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, ram_diff_skipping, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng, fakes, ram_diff_skipping};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
 
     const GATE: u32 = DATA + 0x3f060;

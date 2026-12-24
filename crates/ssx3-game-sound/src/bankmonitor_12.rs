@@ -25,13 +25,13 @@
 
 use crate::abi::{arg, set_ret};
 use crate::bankmonitor_17::beat_pos;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call::{call_words, with_stack};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, T0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -904,8 +904,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fill, Rng};
-    use crate::driver_fakes::{self, pick, rand64, Returns, Row, Script, BASE};
+    use crate::difftest::{Rng, fill};
+    use crate::driver_fakes::{self, BASE, Returns, Row, Script, pick, rand64};
     use crate::path_fakes;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};

@@ -22,15 +22,15 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, WArg};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units};
 
 type R<T> = Result<T, Unwound>;
 
@@ -849,11 +849,7 @@ value_adapter!(session_hide_map_pic_a, session_hide_map_pic, this = 0);
 /// `OVScreenSession_OnWidgetNotify` (0x208ef8): answers `0` for the notifications 8 and 9 and
 /// `0x101` for every other one (the `a2` lane, compared as the sign-extended low word).
 pub fn session_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
-    if sub32(notification, 8) < 2 {
-        0
-    } else {
-        0x101
-    }
+    if sub32(notification, 8) < 2 { 0 } else { 0x101 }
 }
 leaf_adapter!(
     session_on_widget_notify_a,
@@ -4570,11 +4566,7 @@ mod tests {
 
     /// `widget(k)` or `0`, by a seed-driven choice (some seeds leave the pointer empty).
     fn widget_or_zero(seed: u32, k: u32) -> u32 {
-        if seed % 4 == 0 {
-            0
-        } else {
-            widget(k)
-        }
+        if seed % 4 == 0 { 0 } else { widget(k) }
     }
 
     // -----------------------------------------------------------------------------------------

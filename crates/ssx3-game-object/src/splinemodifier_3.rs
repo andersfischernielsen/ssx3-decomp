@@ -32,14 +32,14 @@
 //! so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::rail_ref_part;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
+use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -882,9 +882,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// the register-level hash calls (they log what they are lent), and the box builders.
 #[cfg(all(test, feature = "ee-reference"))]
 pub(crate) mod nash_fx {
-    use crate::difftest::{Rng, DATA, GAME_GP};
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
     /// Private range for the shared fixture: `DATA + 0x30_0000 .. DATA + 0x30_4000`.
     pub(crate) const NX: u32 = DATA + 0x30_0000;
@@ -1046,7 +1046,7 @@ pub(crate) mod nash_fx {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

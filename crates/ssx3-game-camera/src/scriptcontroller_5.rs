@@ -20,11 +20,11 @@
 //! callees, and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -227,11 +227,7 @@ fn sin_cos(rad: FpuF32) -> (FpuF32, FpuF32) {
 /// truncation rounded up.
 fn fpu_floor(t: FpuF32) -> FpuF32 {
     let fl = FpuF32::from_i32(t.to_i32());
-    if t.lt(fl) {
-        fl - FpuF32::ONE
-    } else {
-        fl
-    }
+    if t.lt(fl) { fl - FpuF32::ONE } else { fl }
 }
 
 /// `Math_WrapAnglePi` (0x16bce0) as a value transform: `a - floor(a / (2 pi) + 1/2) * 2 pi`, with
@@ -512,7 +508,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
     const RACE_RIDERS: u32 = 0x28;

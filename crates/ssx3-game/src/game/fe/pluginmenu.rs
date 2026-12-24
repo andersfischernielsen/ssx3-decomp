@@ -244,13 +244,13 @@ impl MenuPlan {
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_plugin::hooks::Prev;
 
-use crate::call::{call_ptr, Flow, Unwound, VSlot};
+use crate::call::{Flow, Unwound, VSlot, call_ptr};
 
 static PLAN: OnceLock<MenuPlan> = OnceLock::new();
 /// Which peaks have a usable picture of their own (`plug_<n>.ssh` in the
@@ -356,7 +356,9 @@ pub fn install() {
                 move |original| match super::lui_patch::patch_lui(original, self::plan()) {
                     Ok(bytes) => Some(bytes),
                     Err(e) => {
-                        eprintln!("[plugin-menu] {name} not patched, the plugin peaks stay off the screen: {e}");
+                        eprintln!(
+                            "[plugin-menu] {name} not patched, the plugin peaks stay off the screen: {e}"
+                        );
                         None
                     }
                 },
@@ -392,7 +394,9 @@ pub fn install() {
                 match pluginpic::patch_mapgfx(original, self::plan(), &|p| std::fs::read(p)) {
                     Ok(bytes) => Some(bytes),
                     Err(e) => {
-                        eprintln!("[plugin-menu] MAPGFX.BIG not patched, plugin peaks show the mountain: {e}");
+                        eprintln!(
+                            "[plugin-menu] MAPGFX.BIG not patched, plugin peaks show the mountain: {e}"
+                        );
                         None
                     }
                 }

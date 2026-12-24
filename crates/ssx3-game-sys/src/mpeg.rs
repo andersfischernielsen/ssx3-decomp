@@ -17,11 +17,11 @@
 //! `libmpeg_CopyrightExtension` (0x407d30) is a false positive of the kernel scan: it only reads
 //! the extension's fields through `libmpeg_GetBits` and calls no kernel service; it stays as it is.
 
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -333,8 +333,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, hook, kernel_map, Map};
-    use crate::difftest::{elf_image, fresh, DATA};
+    use crate::difftest::fakes::{self, Map, boundary_mapped, hook, kernel_map};
+    use crate::difftest::{DATA, elf_image, fresh};
 
     const DEC: u32 = DATA + 0x1000;
     const PIC: u32 = DATA + 0x1800;

@@ -28,12 +28,12 @@
 //! (the old body left its frame open).
 
 use crate::abi::{arg, ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -205,7 +205,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
     /// The rider, its owner, its model and the controller's method table.

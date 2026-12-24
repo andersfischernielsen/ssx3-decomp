@@ -48,11 +48,11 @@ use ssx3_core::hash::HashMap;
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 
+use super::Vertex;
 use super::batch::WriteSet;
 use super::raster::{self, Blend, Draw, FbFmt, Pages, Prim, Shape, TexKind};
 use super::region::Region;
 use super::swizzle::{self, Kind, Surface};
-use super::Vertex;
 use crate::gpu_wait::{self, Site};
 
 pub(crate) mod hires;
@@ -60,10 +60,10 @@ mod native;
 mod native3;
 mod submit;
 pub use native::{
-    NativeError, NativeRecord, NativeStats, NativeSurface, NativeSurfaces, NativeTargets,
-    COLOR_FORMAT, DEPTH_FORMAT, DEPTH_SCALE,
+    COLOR_FORMAT, DEPTH_FORMAT, DEPTH_SCALE, NativeError, NativeRecord, NativeStats, NativeSurface,
+    NativeSurfaces, NativeTargets,
 };
-pub use native3::{diag_knob as native3_diag, Fallback as N3Fallback, N3Stats};
+pub use native3::{Fallback as N3Fallback, N3Stats, diag_knob as native3_diag};
 
 const SHADER: &str = include_str!("gs.wgsl");
 
@@ -107,7 +107,7 @@ const F_LCM: u32 = 524288;
 const PK_LINEAR: u32 = 256;
 const PK_BIG: u32 = 512;
 
-pub use crate::gpu::{context, init_context, GpuContext};
+pub use crate::gpu::{GpuContext, context, init_context};
 
 /// `SSX3_GS_TRACE_READBACK`: log every VRAM readback and its cause.
 fn trace_readback() -> bool {

@@ -20,10 +20,10 @@ pub(crate) use crate::game::render::particle::gp;
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -384,7 +384,7 @@ pub fn ssx_load_net_modules(c: &mut Cpu) {
         c.g[A2][0] = 1;
         c.g[A3][0] = 0x12;
         call_ptr(c, LOAD, 0x0022_8f7c)?; // INET.IRX ("mem=96KB")
-                                         // sprintf(buf, "icon...", ...)
+        // sprintf(buf, "icon...", ...)
         c.g[V1][0] = 0x48_0000;
         c.g[V0][0] = 0x4a_0000;
         c.g[S0][0] = sx(oc429_at(c.g[V1][0], 0u32.wrapping_sub(0x66e8)));
@@ -2417,10 +2417,10 @@ pub(crate) mod tests {
 
     use std::sync::atomic::AtomicUsize;
 
-    use crate::difftest::fakes::fake;
     use crate::difftest::RA as DT_RA;
-    use ssx3_ee_rt::funcs::register_functions;
+    use crate::difftest::fakes::fake;
     use ssx3_ee_rt::funcs::FnEntry;
+    use ssx3_ee_rt::funcs::register_functions;
 
     /// Environment switch of the child process (see the test).
     pub(crate) const OC672_CHILD_ENV: &str = "SSX3_OC672_CHILD";

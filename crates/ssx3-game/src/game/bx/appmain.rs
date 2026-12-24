@@ -4,12 +4,12 @@
 //! virtual methods are called through the vtables (`vcall`), and the frame wait is the one
 //! `.await`. Native code charges no cycles.
 
-use crate::call::{call_ptr, Flow};
+use crate::call::{Flow, call_ptr};
 use crate::game::bx::mainjob::acall;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
-use ssx3_ee_rt::Cpu;
 
 mod view;
 

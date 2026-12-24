@@ -30,16 +30,16 @@
 //! make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::uitext::{
     align_value, bit, draw_text, font_measure_value, set_draw_layer, set_font_shadow,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -681,7 +681,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 

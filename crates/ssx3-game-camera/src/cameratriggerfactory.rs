@@ -20,12 +20,12 @@
 //! bodies left in registers (including the stale `a1` of the reset's first virtual call).
 
 use crate::abi::{arg, ret, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -531,11 +531,7 @@ pub fn vec3_max_component(c: &mut Cpu, v: u32) -> FpuF32 {
     let y_lt_x = y.lt(x);
     let z = rdf(c, v + 8);
     if !y_lt_x {
-        if z.lt(y) {
-            y
-        } else {
-            z
-        }
+        if z.lt(y) { y } else { z }
     } else if z.lt(x) {
         x
     } else {
@@ -774,7 +770,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 120;

@@ -71,8 +71,8 @@ pub(crate) mod tests {
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_RESULTS;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     use crate::game::main::gameload::game_module_enter;
 
@@ -97,8 +97,8 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::debugfe::fe_ui_input_dtor;
 
     pub(crate) use crate::game::object::modifierblock::sky_box_set_section_2 as sky_box_set_section;
-    pub(crate) use crate::game::world::world::tests::w_2 as w_3;
     pub(crate) use crate::game::world::world::tests::BASE_2 as BASE;
+    pub(crate) use crate::game::world::world::tests::w_2 as w_3;
     pub(crate) use crate::game::world::world::world_load_2 as world_load;
     use ssx3_ee_rt::funcs::register_functions;
 

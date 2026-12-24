@@ -32,11 +32,11 @@
 //! word the run stored for a lookup that answered "no script", and the `v0` of the void run.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -163,7 +163,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 300;
 

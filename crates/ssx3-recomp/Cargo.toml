@@ -3,6 +3,7 @@ name = "ssx3-recomp"
 description = "R5900 -> Rust recompilation: function inventory and code generation."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

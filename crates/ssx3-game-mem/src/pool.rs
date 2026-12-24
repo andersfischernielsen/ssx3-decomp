@@ -25,10 +25,10 @@
 //! pushes; the upper halves never matter to them.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, JOB_RA};
+use crate::call::{Flow, JOB_RA, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Storage sizes of the seven pools in bytes: the range of block addresses a pool owns, and the
 /// offset of its free-list head word from its base.
@@ -231,7 +231,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fresh, Rng, DATA, GAME_GP, RA as FIXTURE_RA};
+    use crate::difftest::{DATA, GAME_GP, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::SP as SP_REG;
     use std::ptr::addr_of_mut;
 
@@ -433,11 +433,7 @@ mod tests {
             let (mask, v) = (1 + t / 2, t % 2);
             for (k, dk) in d.iter_mut().enumerate() {
                 *dk = if mask >> k & 1 != 0 {
-                    if v == 0 {
-                        0
-                    } else {
-                        sizes[k] - 4
-                    }
+                    if v == 0 { 0 } else { sizes[k] - 4 }
                 } else {
                     miss(sizes[k], mask + k as u32)
                 };

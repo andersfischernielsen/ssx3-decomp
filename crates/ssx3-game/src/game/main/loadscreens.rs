@@ -6,9 +6,9 @@ use ssx3_ee as ee;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 
-use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -17,12 +17,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::fakes::machine;
-    use crate::difftest::fresh;
-    use crate::difftest::run_generated;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
     use crate::difftest::SP;
+    use crate::difftest::fakes::machine;
+    use crate::difftest::fresh;
+    use crate::difftest::run_generated;
 
     pub(crate) const SELF: u32 = DATA + 0x2_0000;
 

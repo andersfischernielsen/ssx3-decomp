@@ -6,9 +6,9 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::{
+    Cpu,
     cpu::reg::{A0, V0},
     funcs::GuestFn,
-    Cpu,
 };
 use ssx3_game_animation::animmodel::skel_bone;
 
@@ -171,7 +171,7 @@ fn get_anim_table_entry(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, fresh, require_paths, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fakes, fill, fresh, require_paths};
     use ssx3_ee_rt::cpu::reg::{A1, SP};
     use std::collections::BTreeSet;
 

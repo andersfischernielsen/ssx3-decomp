@@ -24,15 +24,15 @@
 //! boundaries; the card text, the default player name and the measured rectangles are Rust values).
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::text_layout;
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_bytes, sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1194,11 +1194,7 @@ value_adapter!(
 
 /// `OVScreenOverlayMenu_OnWidgetNotify` (0x20d308): `0x101` for notification 6, else 0.
 pub fn ov_screen_overlay_menu_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
-    if notification == 6 {
-        0x101
-    } else {
-        0
-    }
+    if notification == 6 { 0x101 } else { 0 }
 }
 leaf_adapter!(
     ov_screen_overlay_menu_on_widget_notify_a,

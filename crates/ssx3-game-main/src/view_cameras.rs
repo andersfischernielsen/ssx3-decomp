@@ -2,15 +2,15 @@
 //! deliver events at a back edge and continue with the scheduler's registers.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
     reg::{A0, A1, A2, RA, S0, S1, S2, SP, V0, V1},
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameCamera;
 
 const CAMERAS: u32 = 4;
@@ -152,7 +152,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, put_vec, DATA, RA as CALLER};
+    use crate::difftest::{DATA, RA as CALLER, elf_image, fakes, put_vec};
     use crate::ssx3_ee::{s01, s02, s05};
     use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

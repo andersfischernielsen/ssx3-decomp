@@ -3,9 +3,9 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::Vec4;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `ChaseCamController` fields.
 const RESTORE_ALGORITHM: u32 = 0x24;
@@ -155,7 +155,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::camera_dispatch::tests::{run, setup};
-    use crate::difftest::{fakes, fill, DATA};
+    use crate::difftest::{DATA, fakes, fill};
     use crate::ssx3_ee::{s01, s02};
     use ssx3_ee_rt::cpu::reg::A0;
 

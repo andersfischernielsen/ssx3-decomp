@@ -17,12 +17,12 @@
 //! interop buffers remain in guest memory.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
-use crate::waits::{pass_cycles, pass_scanlines, At};
+use crate::call::{Unwound, gcall};
+use crate::waits::{At, pass_cycles, pass_scanlines};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -474,11 +474,7 @@ fn ulw(c: &mut Cpu, a: u32) -> u32 {
 /// MIPS `div`'s quotient: a zero divisor gives -1 (1 for a negative dividend), no trap.
 fn mips_div(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -1521,11 +1517,7 @@ pub fn ea_file_release_request(c: &mut Cpu, req: u32) -> Result<u32, Unwound> {
 pub fn eafile_str_icmp(c: &mut Cpu, a: u32, b: u32) -> u32 {
     let lower = |c: &mut Cpu, ch: i32| -> i32 {
         let upper = c.lbu((ch as u32).wrapping_add(CTYPE_TABLE)) & 1 != 0;
-        if upper {
-            ch.wrapping_add(0x20)
-        } else {
-            ch
-        }
+        if upper { ch.wrapping_add(0x20) } else { ch }
     };
     let (mut a, mut b) = (a, b);
     loop {
@@ -4999,7 +4991,7 @@ fn adapt_platform_get_size(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP};
     use crate::waits::SCANLINE_CYCLES;
     use std::ptr::addr_of_mut;
 
@@ -9239,11 +9231,7 @@ mod tests {
                 c.bus.write32(a[3], if found { 0x400 } else { 0 });
                 c.bus
                     .write32(fifth as u32, if found { fixture.size as u32 } else { 0 });
-                if found {
-                    fixture.find_result
-                } else {
-                    0
-                }
+                if found { fixture.find_result } else { 0 }
             }
             _ => unreachable!("result fixture callee {target:#x}"),
         };
@@ -9864,7 +9852,7 @@ mod tests {
     /// the delay still ends on its scanline.
     #[test]
     fn delay_ticks_delivers_each_event_on_time() {
-        use crate::waits::testing::{watch, LINE, MOVED};
+        use crate::waits::testing::{LINE, MOVED, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(
@@ -9881,7 +9869,7 @@ mod tests {
     /// takes one cycle; no event pending halts at once.
     #[test]
     fn wait_for_irq_count_goes_from_event_to_event() {
-        use crate::waits::testing::{watch, MOVED, NEVER};
+        use crate::waits::testing::{MOVED, NEVER, watch};
         let count = |c: &mut Cpu, n: usize| ww(c, TIMER_IRQ_COUNT, n as u32);
         for (every, step) in [(1_000_000, 1_000_000), (0, 1)] {
             let mut c = crate::difftest::fresh();

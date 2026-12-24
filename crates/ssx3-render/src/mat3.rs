@@ -1811,7 +1811,7 @@ pub fn check_gpu_strip(call: &crate::gpu::GpuCall, gif: &[u128]) -> Option<Strin
         .data
         .chunks(g::VERTEX_QWORDS)
         .zip(&used)
-        .filter(|(_, &u)| u)
+        .filter(|&(_, &u)| u)
     {
         let k = v[3][1] as usize;
         let w: [u32; 12] =
@@ -2317,7 +2317,9 @@ mod tests {
                 }
             }
         }
-        eprintln!("fuzz meshes: ok {ok} (+ {ok2} chained pass 2) mismatch {bad} not-implemented {ni} (inputs with clipped fans: {clipped})");
+        eprintln!(
+            "fuzz meshes: ok {ok} (+ {ok2} chained pass 2) mismatch {bad} not-implemented {ni} (inputs with clipped fans: {clipped})"
+        );
         assert_eq!(bad, 0);
     }
 

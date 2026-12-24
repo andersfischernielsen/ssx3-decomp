@@ -24,12 +24,12 @@
 //! for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -252,8 +252,8 @@ fn sin_cos(rad: FpuF32) -> (FpuF32, FpuF32) {
 /// carried in the handle's upper bits.
 pub fn instances_man_resolve_handle(c: &mut Cpu, this: u64, handle: u64) -> u64 {
     let self_lo = this as u32;
-    let gen = c.lw(self_lo.wrapping_add(POOL_GEN));
-    if (handle & 0xff) != gen {
+    let generation = c.lw(self_lo.wrapping_add(POOL_GEN));
+    if (handle & 0xff) != generation {
         return 0;
     }
     let index = sx((handle as u32) >> 8);
@@ -838,7 +838,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1041,9 +1041,13 @@ mod tests {
                 fill(c, &mut r, this, 0x20 / 4);
                 fill(c, &mut r, slots, (4 * SLOT_STRIDE) / 4);
                 let index = (seed % 4) as u32;
-                let gen = (r.next_u32() & 0xff) as u32;
-                let low = gen;
-                let stored = if seed % 3 == 0 { gen } else { gen + 0x100 };
+                let generation = (r.next_u32() & 0xff) as u32;
+                let low = generation;
+                let stored = if seed % 3 == 0 {
+                    generation
+                } else {
+                    generation + 0x100
+                };
                 put32(c, this + POOL_GEN, stored);
                 put32(c, this + POOL_SLOTS, slots);
                 let slot = slots + index * SLOT_STRIDE;

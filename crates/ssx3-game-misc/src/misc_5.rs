@@ -31,13 +31,13 @@
 //! rival word an owned pair (`crate::misc_2::computer_actor_rider_select_target_rider_value`).
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -859,7 +859,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1311,8 +1311,8 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod chase_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
-    use crate::difftest::{elf_image, fill, put_vec, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_vec, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
@@ -1668,8 +1668,8 @@ mod chase_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod board_press_tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
@@ -1858,7 +1858,7 @@ mod board_press_tests {
 mod slot32_expf_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 

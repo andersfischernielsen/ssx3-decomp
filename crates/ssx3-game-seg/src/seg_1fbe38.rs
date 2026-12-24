@@ -20,13 +20,13 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -166,11 +166,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
     let tag = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
     let index = tag >> 8;
-    if index == 0 {
-        0
-    } else {
-        index.wrapping_shl(2)
-    }
+    if index == 0 { 0 } else { index.wrapping_shl(2) }
 }
 
 /// The factory parameter loop: each `(index, raw, kind)` record at `params` (16 bytes) stores
@@ -632,7 +628,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 

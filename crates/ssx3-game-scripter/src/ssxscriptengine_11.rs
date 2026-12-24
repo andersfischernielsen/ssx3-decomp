@@ -8,8 +8,8 @@
 //! cycle charges. The void slots leave `v0` alone, as the old bodies did.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// `ScriptEngine_ScriptDbUnloadBank`, `ScriptDb_v10`, `v11`, `v12`: nothing to do.
 pub fn script_db_nothing(_c: &mut Cpu) {}
@@ -120,8 +120,8 @@ mod tests {
     }
 
     use super::*;
-    use crate::difftest::fakes;
     use crate::difftest::DATA;
+    use crate::difftest::fakes;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

@@ -175,11 +175,11 @@ impl Kernel {
         self.timed.push(Reverse((at, self.seq, ev)));
     }
     pub fn next_timed(&self) -> u64 {
-        self.timed.peek().map(|r| r.0 .0).unwrap_or(u64::MAX)
+        self.timed.peek().map(|r| r.0.0).unwrap_or(u64::MAX)
     }
     pub fn pop_due(&mut self, now: u64) -> Option<Timed> {
-        if self.timed.peek().is_some_and(|r| r.0 .0 <= now) {
-            self.timed.pop().map(|r| r.0 .2)
+        if self.timed.peek().is_some_and(|r| r.0.0 <= now) {
+            self.timed.pop().map(|r| r.0.2)
         } else {
             None
         }
@@ -378,10 +378,10 @@ pub fn reschedule(c: &mut Iop) {
             .map(|t| t.status == Status::Run)
             .unwrap_or(false);
     if !c.k.switch_pending && (cur_running || cur == 0) {
-        if cur == 0 {
-            if let Some(b) = c.k.best_ready() {
-                switch_to(c, b);
-            }
+        if cur == 0
+            && let Some(b) = c.k.best_ready()
+        {
+            switch_to(c, b);
         }
         return;
     }
@@ -454,11 +454,11 @@ pub fn exit_thread(c: &mut Iop) {
     if let Some(t) = c.k.threads.get_mut(&cur) {
         t.status = Status::Dormant;
         t.ctx.r[2] = v0;
-        if let Some(m) = t.module_start.take() {
-            if let Some(module) = c.k.modules.get_mut(&m) {
-                module.result = Some(v0);
-                eprintln!("[iop] module {} started, result {}", module.name, v0 as i32);
-            }
+        if let Some(m) = t.module_start.take()
+            && let Some(module) = c.k.modules.get_mut(&m)
+        {
+            module.result = Some(v0);
+            eprintln!("[iop] module {} started, result {}", module.name, v0 as i32);
         }
     }
     c.k.switch_pending = true;
@@ -545,8 +545,8 @@ pub fn set_alarm(c: &mut Iop, delay: u64, handler: u32, arg: u32) {
 pub fn load_module(c: &mut Iop, bytes: &[u8], path: &str) -> Result<i32, String> {
     let name = irx::module_name_of(path);
     let base = layout::base_of(&name).ok_or_else(|| format!("{name} has no fixed load address"))?;
-    let gen = crate::generated().ok_or("no generated IOP code registered")?;
-    let info = gen
+    let generated = crate::generated().ok_or("no generated IOP code registered")?;
+    let info = generated
         .modules
         .iter()
         .find(|m| m.name.eq_ignore_ascii_case(&name))

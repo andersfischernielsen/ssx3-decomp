@@ -51,7 +51,7 @@
 //! Dependency added: `ssx3-game-render` (`irradiance_samples`, `particle_6`).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::lensfx_2::{
@@ -59,12 +59,12 @@ use crate::lensfx_2::{
     world_painter_sample_surface_colours_value,
 };
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::irradiance_samples::{
-    add_value, read_sample, scale_in_place_value, write_sample, Sample,
+    Sample, add_value, read_sample, scale_in_place_value, write_sample,
 };
 use ssx3_game_render::particle_6::irradiance_scale_value;
 
@@ -1070,7 +1070,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1974,11 +1974,7 @@ mod tests {
     }
 
     fn uv_float(r: &mut Rng, edge: bool, max: f32) -> u32 {
-        if edge {
-            r.edge_f32()
-        } else {
-            r.f32(max)
-        }
+        if edge { r.edge_f32() } else { r.f32(max) }
     }
 
     /// A surface id: layer index low byte, tile index above; `u32::MAX` for none.

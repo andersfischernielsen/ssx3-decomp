@@ -33,12 +33,12 @@
 //! accumulator) are left as the old body leaves them.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -221,11 +221,7 @@ fn utof(v: u32) -> FpuF32 {
 /// `div n, d` (signed, quotient only), with the hardware's answers for a zero divisor.
 fn idiv(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -2686,7 +2682,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 100;
     /// Seeds for the tests whose real callees decode whole frames.

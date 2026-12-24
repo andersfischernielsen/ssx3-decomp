@@ -31,12 +31,12 @@
 //! there); the decompiler shows it taking the float, the rider and the constant 1.
 
 use crate::abi::{arg, set_ret};
-use crate::ai::{list_count, list_get, RiderList};
-use crate::call::{gcall, Unwound};
+use crate::ai::{RiderList, list_count, list_get};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -774,7 +774,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SESSION_STATE: u32 = 0x214;
@@ -855,11 +855,7 @@ mod tests {
     /// An answer that is the "no animation" word a third of the time.
     fn maybe_none(c: &mut Cpu) -> u32 {
         let w = scripted(c);
-        if w % 3 == 0 {
-            0x1b6
-        } else {
-            w
-        }
+        if w % 3 == 0 { 0x1b6 } else { w }
     }
 
     macro_rules! gated_fakes {

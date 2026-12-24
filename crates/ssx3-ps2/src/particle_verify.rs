@@ -21,8 +21,8 @@ use std::sync::Mutex;
 
 use ssx3_render::{mat4, mat5};
 
-use crate::vu::Vu;
 use crate::Qword;
+use crate::vu::Vu;
 
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -227,7 +227,7 @@ pub fn summary() -> Option<String> {
         .map(|(_, n)| **n)
         .sum();
     out += &format!(" {} kinds, {affine} calls with affine M", kinds.len());
-    for (&(x, p, a), n) in kinds.iter().take(8) {
+    for &(&(x, p, a), n) in kinds.iter().take(8) {
         out += &format!(
             "\n    scale {} proj.x {} M {}: {n}",
             f32::from_bits(x),

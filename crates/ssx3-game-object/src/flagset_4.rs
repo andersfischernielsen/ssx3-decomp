@@ -32,13 +32,13 @@
 //! incidental `v0` leftovers on void paths. Kernel services: none.
 
 use crate::abi::{arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::flagset::with_stack;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -699,8 +699,8 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             }
         }
         // The old grid loop's last vertex left `1 - fr` in f12 and `pos1.z * fc` in f13.
-        c.f[12] = last.0 .0;
-        c.f[13] = last.1 .0;
+        c.f[12] = last.0.0;
+        c.f[13] = last.1.0;
 
         // Animate the vertices once into the frame, then hand them to the mesh.
         call_full(
@@ -814,7 +814,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;

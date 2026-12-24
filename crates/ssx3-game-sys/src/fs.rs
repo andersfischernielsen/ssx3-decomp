@@ -18,11 +18,11 @@
 //! (`sceSifWriteBackDCache`) are dropped.
 
 use crate::abi::{arg, ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1226,9 +1226,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell, Map,
+        Map, boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
     };
-    use crate::difftest::{Rng, DATA, SP};
+    use crate::difftest::{DATA, Rng, SP};
     use ssx3_ee::s15 as g;
     use std::ops::Range;
 

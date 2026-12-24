@@ -18,8 +18,8 @@ use super::Vu;
 use crate::Qword;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAGIC: u32 = 0x5243_5556; // "VUCR"
 const VERSION: u32 = 1;

@@ -25,13 +25,13 @@
 //! fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_fret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::deadfadenode::{view_cull, with_stack, write_boxes, GP_GRAPHICS, RENDER_FRAME};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, with_stack, write_boxes};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -283,7 +283,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -32,10 +32,10 @@
 //! tests drop their calls from the log of the old body).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -406,11 +406,7 @@ fn jis_class(ch: u32) -> u32 {
     // The class of everything else: printable ASCII is 7, the rest 8.
     let other = |ch: u32| {
         let d = ch.wrapping_sub(0x21) as i32 as i64 as u64;
-        if 0x5d < d {
-            8
-        } else {
-            7
-        }
+        if 0x5d < d { 8 } else { 7 }
     };
     if ch == 0x28 {
         return 2; // '('
@@ -857,11 +853,7 @@ fn fetch(c: &mut Cpu, ap: &mut u32, flags: u32, signed: bool) -> u64 {
     if flags & (LONGLONG | LONGINT) != 0 {
         c.ld(at)
     } else if flags & SHORTINT != 0 {
-        if signed {
-            c.lh(at)
-        } else {
-            c.lhu(at)
-        }
+        if signed { c.lh(at) } else { c.lhu(at) }
     } else if signed {
         c.lw(at)
     } else {
@@ -1070,11 +1062,7 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
                             prec as u32
                         } else {
                             let l = found.wrapping_sub(s4);
-                            if prec < l as i32 {
-                                prec as u32
-                            } else {
-                                l
-                            }
+                            if prec < l as i32 { prec as u32 } else { l }
                         }
                     };
                     sw(c, base + LEN, len);
@@ -2960,11 +2948,7 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
                             prec as u32
                         } else {
                             let l = found.wrapping_sub(s4);
-                            if prec < l as i32 {
-                                prec as u32
-                            } else {
-                                l
-                            }
+                            if prec < l as i32 { prec as u32 } else { l }
                         }
                     };
                     sw(c, base + LEN, len);
@@ -3545,8 +3529,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store the low word of `v0`.

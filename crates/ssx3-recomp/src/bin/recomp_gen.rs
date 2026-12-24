@@ -62,12 +62,12 @@ fn main() {
             continue;
         }
         for (pc, inst) in program.decode_with_addresses(f) {
-            if inst.mnemonic == "jal" {
-                if let Operands::Jump { target } = inst.operands {
-                    let t = (pc.wrapping_add(4) & 0xF000_0000) | (target << 2);
-                    if index().by_address(t).is_some() {
-                        queue.push_back((t, d + 1));
-                    }
+            if inst.mnemonic == "jal"
+                && let Operands::Jump { target } = inst.operands
+            {
+                let t = (pc.wrapping_add(4) & 0xF000_0000) | (target << 2);
+                if index().by_address(t).is_some() {
+                    queue.push_back((t, d + 1));
                 }
             }
         }

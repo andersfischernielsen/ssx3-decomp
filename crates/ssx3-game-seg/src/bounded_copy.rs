@@ -3,10 +3,10 @@
 //! finishes the tail and pads through the requested length after a NUL.
 
 use crate::abi;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const ONES: u64 = 0x0101_0101_0101_0101;
 const HIGHS: u64 = 0x8080_8080_8080_8080;
@@ -153,7 +153,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_6ce0, a_strncpy, "strncpy")
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA};
+    use crate::difftest::{DATA, fakes};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, RA, SP};
 

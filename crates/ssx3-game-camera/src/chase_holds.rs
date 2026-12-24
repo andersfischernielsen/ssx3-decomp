@@ -3,18 +3,18 @@
 //! earlier writes to the camera can alias the record.
 
 use crate::abi;
-use crate::call::{call_ptr, VSlot};
+use crate::call::{VSlot, call_ptr};
 use crate::camera_dispatch::with_frame;
 use crate::chase_view::{
-    add, gp_float, length, per_tick_factor, products, scale, set_vec, sub, vector, CHECK_DISTANCE,
-    WORLD_UP,
+    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, products, scale, set_vec,
+    sub, vector,
 };
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32 as F, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -512,8 +512,8 @@ fn a_apply_rail_align(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::chase_view::tests::{apply_boundary, apply_machine, ALGO, RAIL, STATE};
-    use crate::difftest::{fresh, put_vec, GAME_GP};
+    use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine};
+    use crate::difftest::{GAME_GP, fresh, put_vec};
     use crate::ssx3_ee::s01;
     use ssx3_game_base::tick;
 

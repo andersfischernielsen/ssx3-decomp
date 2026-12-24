@@ -2,10 +2,10 @@
 //! memory that changes during a call or an event.
 
 use crate::difftest::fakes::{self, FAKE};
-use crate::difftest::{fresh, Rng, DATA};
+use crate::difftest::{DATA, Rng, fresh};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use std::collections::BTreeSet;
 
 /// Fixture range. Tests may use everything from `BASE + 0x1000` up to `BASE + 0x3_0000`.

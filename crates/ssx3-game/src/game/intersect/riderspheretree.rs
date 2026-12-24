@@ -3,9 +3,9 @@
 
 use crate::call::guest;
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub(crate) use crate::game::fe::ovstateprofile::ov_screen_set_widget_visibility;

@@ -13,18 +13,18 @@
 //! cores, the owned printf for the formatted texts): nothing register-level writes their scratch.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
 };
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{OwnedFault, WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
 /// No function of this unit is installed yet.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -3821,7 +3821,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

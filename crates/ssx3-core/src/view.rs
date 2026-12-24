@@ -4,7 +4,7 @@
 //! aspect and field of view, the squeeze of the 2D layer, and which screen
 //! the game is showing.
 
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 static ASPECT: AtomicU32 = AtomicU32::new(0);
 static FOV: AtomicU32 = AtomicU32::new(0x3f80_0000);
@@ -28,11 +28,7 @@ pub fn aspect() -> f32 {
 /// The field-of-view multiplier set with [`set_view`] (1: the game's).
 pub fn fov() -> f32 {
     let f = f32::from_bits(FOV.load(Ordering::Acquire));
-    if f > 0.0 {
-        f
-    } else {
-        1.0
-    }
+    if f > 0.0 { f } else { 1.0 }
 }
 
 /// The width that keeps a picture drawn flat over the 3D view (the sun and

@@ -23,16 +23,16 @@
 //!
 //! Off (and never installed) unless `SSX3_EVENT` is set.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
-use crate::call::call_ptr;
 use crate::call::Flow;
+use crate::call::call_ptr;
 
 const INIT_LOAD_SCREEN_UPDATE: u32 = 0x0023_2588;
 /// The race states that end the boot (no more presses): the countdown, and

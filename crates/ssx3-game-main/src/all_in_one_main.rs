@@ -14,11 +14,11 @@
 //! them. Floats: none. Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -718,11 +718,7 @@ pub fn std_vector_insert_aux_2(
 /// 64-bit value, so a negative key counts as large.
 pub fn cfe_popup_option_reset_on_widget_menu(key_full: u64) -> u32 {
     if key_full < 10 {
-        if key_full < 7 {
-            0x101
-        } else {
-            0x100
-        }
+        if key_full < 7 { 0x101 } else { 0x100 }
     } else {
         0x101
     }
@@ -945,7 +941,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 

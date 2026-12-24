@@ -47,7 +47,7 @@ pub mod exact {
 // `std::simd` is the intended replacement once it is stable (checked
 // 2026-11-12: still nightly-only on rustc 1.99.1).
 pub mod host {
-    use super::{as_f32, Vec4Bits};
+    use super::{Vec4Bits, as_f32};
 
     #[inline(always)]
     fn to_lanes(v: &Vec4Bits) -> [f32; 4] {
@@ -119,7 +119,7 @@ pub mod host {
 /// `ssx3_vu::vu::fast`: [`exact::fast`] or [`host`], by [`super::on`].
 pub mod fast {
     use super::exact::fast as exact;
-    use super::{host, on, Vec4Bits};
+    use super::{Vec4Bits, host, on};
     pub use exact::{abs4, clip, max4, min4};
 
     // The host path computes all four lanes and ignores the dest mask and
@@ -230,7 +230,7 @@ pub mod fast {
 pub mod float {
     use super::exact::float as exact;
     use super::{host, on};
-    pub use exact::{efu, rsqrt, to_f64, DivResult, Exc};
+    pub use exact::{DivResult, Exc, efu, rsqrt, to_f64};
 
     #[inline(always)]
     pub fn add(a: u32, b: u32) -> (u32, Exc) {
@@ -288,7 +288,7 @@ pub mod float {
 
 #[cfg(test)]
 mod tests {
-    use super::{fast, host, Vec4Bits};
+    use super::{Vec4Bits, fast, host};
 
     fn bits(v: [f32; 4]) -> Vec4Bits {
         std::array::from_fn(|l| v[l].to_bits())

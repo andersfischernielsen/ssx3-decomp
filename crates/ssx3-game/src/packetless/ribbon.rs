@@ -6,7 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
-use crate::capture::{board_wake_input, ribbon_entry, RibbonForm};
+use crate::capture::{RibbonForm, board_wake_input, ribbon_entry};
 use crate::ps2f::FpuF32;
 
 /// The GsPkt helper the ribbon and shadow-volume draws clear first.

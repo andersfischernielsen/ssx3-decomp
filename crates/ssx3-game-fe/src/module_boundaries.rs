@@ -2,11 +2,11 @@
 //! objects stay in guest RAM; loop cursors and temporary results are Rust values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const PREVIEW_BYTES: u32 = 0xce0;
 const PREVIEW_COUNT: u32 = 2;
@@ -441,8 +441,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA, SP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, SP, fill};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
     const GATE: u32 = DATA + 0x3f02c;

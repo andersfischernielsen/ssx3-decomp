@@ -3,10 +3,10 @@
 use crate::abi::{arg, arg64, farg, ret, set_fret};
 use crate::call::Flow;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (DRAW_TEXT, a_draw_text, "Font_DrawText"),
@@ -369,8 +369,8 @@ fn a_draw_text_centered(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{Rng, GAME_GP};
+    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{GAME_GP, Rng};
     use ssx3_ee::s12;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};

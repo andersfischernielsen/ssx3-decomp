@@ -24,7 +24,7 @@
 use std::sync::Mutex;
 
 use ssx3_render::chain::{self, Mem};
-use ssx3_render::frame::{self, reg_name, Carry, GsRegs, Material, Owner};
+use ssx3_render::frame::{self, Carry, GsRegs, Material, Owner, reg_name};
 use ssx3_render::vif::{Event, Vif1};
 
 use crate::cpu::Cpu;
@@ -329,7 +329,13 @@ fn check(s: &mut State, m: &EeMem, g: u32) {
                 s.tex_moved += 1;
             } else {
                 s.tex_bad += 1;
-                report(s, format!("draw {i} ctx {ctx} tex {t:#x}: TexInfo predicts {want:#x} (tbp {tbp:#x} cbp {cbp:#x}), chain {:x?}", o.tex0[ctx]));
+                report(
+                    s,
+                    format!(
+                        "draw {i} ctx {ctx} tex {t:#x}: TexInfo predicts {want:#x} (tbp {tbp:#x} cbp {cbp:#x}), chain {:x?}",
+                        o.tex0[ctx]
+                    ),
+                );
             }
         }
     }
@@ -453,8 +459,18 @@ pub fn summary() -> Option<String> {
         s.hdr_other,
         s.hdr_predicted_stale,
         s.emitter_bad,
-        GsRegs::REGS.iter().zip(s.clobbered).filter(|(_, n)| *n > 0).map(|(r, n)| format!("{} {n}", reg_name(*r))).collect::<Vec<_>>().join(", "),
-        s.payload_writers.iter().map(|((t, r, dif), n)| format!("t{t} {} {dif}: {n}", reg_name(*r))).collect::<Vec<_>>().join(", "),
+        GsRegs::REGS
+            .iter()
+            .zip(s.clobbered)
+            .filter(|(_, n)| *n > 0)
+            .map(|(r, n)| format!("{} {n}", reg_name(*r)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        s.payload_writers
+            .iter()
+            .map(|((t, r, dif), n)| format!("t{t} {} {dif}: {n}", reg_name(*r)))
+            .collect::<Vec<_>>()
+            .join(", "),
         s.uncalled,
         s.continuation,
         s.setups,

@@ -9,15 +9,15 @@
 //! DirtyRpc wrappers' callees are guest functions).
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::lobbyapi_6::read_record;
 use crate::tags::{tag_field_find, tag_field_strnzcpy, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_number, tag_field_get_string};
 use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 

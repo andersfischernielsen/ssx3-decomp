@@ -25,12 +25,12 @@
 //! register spills, and the register garbage the old bodies left behind.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1346,11 +1346,7 @@ pub fn pad_queue_poll(c: &mut Cpu, q: u32) -> R<()> {
 
 /// A pressed (active-low) digital button as a float's bits.
 fn pad_button(bits: u32, mask: u32) -> u32 {
-    if bits & mask == 0 {
-        PAD_ONE
-    } else {
-        0
-    }
+    if bits & mask == 0 { PAD_ONE } else { 0 }
 }
 
 /// One stick half-axis ramp: `((0x4f - b) * 255) / 0x4f` and `((b - 0xb0) * 255) / 0x4f`
@@ -2007,12 +2003,11 @@ pub fn input_parser_lookup_builtin_name(c: &mut Cpu, name: u32) -> R<i32> {
     if gcall(c, STRCASECMP, [name, BUILTIN_PADTYPE])? == 0 {
         return Ok(0);
     }
-    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0 {
-        if let Some(n) = builtin_number(c, name.wrapping_add(3)) {
-            if n < 8 {
-                return Ok(n.wrapping_add(1));
-            }
-        }
+    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0
+        && let Some(n) = builtin_number(c, name.wrapping_add(3))
+        && n < 8
+    {
+        return Ok(n.wrapping_add(1));
     }
     if gcall(c, STRNCASECMP, [name, BUILTIN_CONFIG, 6])? != 0 {
         return Ok(-1);
@@ -2147,19 +2142,11 @@ fn binary_level(c: &mut Cpu, p: u32, level: &Level) -> R<u32> {
 }
 
 fn fold_additive(second: bool, a: FpuF32, b: FpuF32) -> FpuF32 {
-    if second {
-        a - b
-    } else {
-        a + b
-    }
+    if second { a - b } else { a + b }
 }
 
 fn fold_multiplicative(second: bool, a: FpuF32, b: FpuF32) -> FpuF32 {
-    if second {
-        a.div(b)
-    } else {
-        a * b
-    }
+    if second { a.div(b) } else { a * b }
 }
 
 /// `ParseNode* InputParser_ParseAdditive(InputParser* p)` (0x323900): `term ((+|-) term)*` over
@@ -2550,7 +2537,7 @@ pub fn input_parser_emit_node(
                     cap,
                     kind - 2,
                     modifier,
-                )
+                );
             }
             20..=23 => {
                 return emit_op(
@@ -2563,7 +2550,7 @@ pub fn input_parser_emit_node(
                     cap,
                     kind - 4,
                     modifier,
-                )
+                );
             }
             24..=33 => {
                 return emit_op(
@@ -2576,7 +2563,7 @@ pub fn input_parser_emit_node(
                     cap,
                     kind - 4,
                     modifier,
-                )
+                );
             }
             _ => {
                 // 18 and 19 (negate, not).
@@ -3894,8 +3881,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.

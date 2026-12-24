@@ -12,9 +12,9 @@
 //!   vu_diff dis   <capture> <index> [from to]  decoded program of a record
 //!   vu_diff qstall <capture> [-v]           records changed by the pair Q stall, explained
 
-use ssx3_ps2::vu::capture::{load, read_kicks, ArchState, Reader, Record};
-use ssx3_ps2::vu::{reference, Vu};
 use ssx3_ps2::Qword;
+use ssx3_ps2::vu::capture::{ArchState, Reader, Record, load, read_kicks};
+use ssx3_ps2::vu::{Vu, reference};
 use std::collections::BTreeMap;
 
 struct Out {
@@ -434,8 +434,8 @@ fn digest(r: &Record, pair_q_stall: bool) -> (u64, u64, u64, u64) {
 /// found a Q result in flight that was not yet due before the pair, split
 /// into those whose upper op reads Q and the rest (non-NOP uppers only).
 fn qstall_hits(r: &Record) -> (u64, u64) {
-    use ssx3_ps2::vu::decode::{decode_lower, decode_upper, lower_waits_q, Upper};
     use ssx3_ps2::vu::Src;
+    use ssx3_ps2::vu::decode::{Upper, decode_lower, decode_upper, lower_waits_q};
     let mut vu = r.setup();
     vu.instant_qp = ref_model();
     vu.budget = 4_000_000;
@@ -476,7 +476,7 @@ fn main() {
             // packet while the program keeps running; we snapshot it at the
             // XGKICK. Report kicked qwords the same program rewrites later,
             // with the pair distance from the kick.
-            use ssx3_ps2::vu::decode::{decode_lower, Lower};
+            use ssx3_ps2::vu::decode::{Lower, decode_lower};
             let mut hits = 0;
             for (i, r) in recs.iter().enumerate() {
                 let mut vu = r.setup();
@@ -664,7 +664,9 @@ fn main() {
                 }
             }
             println!("{n} records: {same} identical, {cyc_only} cycles only, {val} values");
-            println!("  run a stalling Q-wait pair whose upper reads Q: {hit_q} ({hit_q_same} of them identical)");
+            println!(
+                "  run a stalling Q-wait pair whose upper reads Q: {hit_q} ({hit_q_same} of them identical)"
+            );
             println!("  run only stalling Q-wait pairs with other uppers: {hit_t}");
             println!("  unexplained: {bad}");
         }

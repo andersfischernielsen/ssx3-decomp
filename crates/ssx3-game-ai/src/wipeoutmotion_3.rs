@@ -24,15 +24,14 @@ use crate::abi::arg;
 use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::wipeoutmotion::{
-    copyq, done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wr32, wrf,
-    wrq, AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, R_AIR_PREDICTOR,
-    R_GROUND_NORMAL, R_GROUND_POINT, R_GROUND_VELOCITY, R_HANDLER, R_MODEL, R_POSITION,
-    R_ROOT_OVERRIDE, R_SNOW_OFFSET, R_SURFACE_TYPE, R_TIME_SCALE, R_VELOCITY, SPRAY_BURST, V4,
-    WS_RIDER,
+    AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, R_AIR_PREDICTOR, R_GROUND_NORMAL,
+    R_GROUND_POINT, R_GROUND_VELOCITY, R_HANDLER, R_MODEL, R_POSITION, R_ROOT_OVERRIDE,
+    R_SNOW_OFFSET, R_SURFACE_TYPE, R_TIME_SCALE, R_VELOCITY, SPRAY_BURST, V4, WS_RIDER, copyq,
+    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wr32, wrf, wrq,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, crate::call::Unwound>;
@@ -447,7 +446,7 @@ mod tests {
     const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;

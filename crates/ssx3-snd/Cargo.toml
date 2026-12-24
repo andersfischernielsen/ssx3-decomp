@@ -3,6 +3,7 @@ name = "ssx3-snd"
 description = "Phase 3 native sound driver for SSX 3: EA's SNDDRV (IOP side of the SND library) in plain Rust, on the SPU2 model, without the IOP."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

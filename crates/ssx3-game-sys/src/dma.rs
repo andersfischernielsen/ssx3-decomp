@@ -20,10 +20,10 @@
 //! non-canonical, not sign-extended argument would differ).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -797,8 +797,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, kernel_map, Map};
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee::s15 as g;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ps2::platform::machine_of;

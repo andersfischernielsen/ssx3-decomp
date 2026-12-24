@@ -260,17 +260,16 @@ fn reboot(c: &mut Cpu, src: u32) {
     eprintln!("[sif] IOP reboot: \"{path}\"");
     // The replacement IOP image carries its own LOADFILE; libsif checks its
     // version string ("PsIIloadfile" + 4 digits) after the reboot.
-    if let Some(img) = path.split_once(' ').map(|(_, p)| p.to_string()) {
-        if let Some(d) = m!(c).sif.disc.as_mut() {
-            if let Some(e) = d.find(&img) {
-                let data = d.read_vec(e.sector, e.size.div_ceil(SECTOR as u32));
-                let tag = b"PsIIloadfile";
-                if let Some(i) = data.windows(tag.len()).position(|w| w == tag) {
-                    let v = &data[i + tag.len()..i + tag.len() + 4];
-                    m!(c).sif.loadfile_version.copy_from_slice(v);
-                    eprintln!("[sif] LOADFILE version {}", String::from_utf8_lossy(v));
-                }
-            }
+    if let Some(img) = path.split_once(' ').map(|(_, p)| p.to_string())
+        && let Some(d) = m!(c).sif.disc.as_mut()
+        && let Some(e) = d.find(&img)
+    {
+        let data = d.read_vec(e.sector, e.size.div_ceil(SECTOR as u32));
+        let tag = b"PsIIloadfile";
+        if let Some(i) = data.windows(tag.len()).position(|w| w == tag) {
+            let v = &data[i + tag.len()..i + tag.len() + 4];
+            m!(c).sif.loadfile_version.copy_from_slice(v);
+            eprintln!("[sif] LOADFILE version {}", String::from_utf8_lossy(v));
         }
     }
 }
@@ -378,10 +377,10 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
         0 => {
             if crate::snd_native::enabled() {
                 let packet: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
-                if let Some(token) = crate::snd_native::user_cmd0(c, &packet) {
-                    if token != 0 {
-                        crate::snd_native::reply(c, token, 2);
-                    }
+                if let Some(token) = crate::snd_native::user_cmd0(c, &packet)
+                    && token != 0
+                {
+                    crate::snd_native::reply(c, token, 2);
                 }
             } else if w[4] == 1 {
                 send(c, &[0x14, 0, 1, w[5], 2]);
@@ -670,10 +669,12 @@ mod clock_tests {
             return;
         };
         if let Ok(value) = std::env::var("SSX3_CLOCK_TEST_PROVIDER") {
-            assert!(ssx3_core::config::set_provider(Box::new(move |key| {
-                (key == "SSX3_REAL_CLOCK").then(|| value.clone())
-            }))
-            .is_ok());
+            assert!(
+                ssx3_core::config::set_provider(Box::new(move |key| {
+                    (key == "SSX3_REAL_CLOCK").then(|| value.clone())
+                }))
+                .is_ok()
+            );
         }
         let host_now = || {
             web_time::SystemTime::now()
@@ -728,7 +729,9 @@ fn cd_ncmd(c: &mut Cpu, method: u32, args: u32, _s: u32, ret: u32, rsize: u32) -
             }
             if m!(c).sif.trace {
                 let mode = rd(c, args + 12);
-                eprintln!("[cdvdfsv] read lsn {sector:#x} count {count} -> {dst:#x} mode {mode:#x} args {args:#x}");
+                eprintln!(
+                    "[cdvdfsv] read lsn {sector:#x} count {count} -> {dst:#x} mode {mode:#x} args {args:#x}"
+                );
             }
             read_sectors_to_ee(c, sector, count, dst);
         }
@@ -868,10 +871,10 @@ pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> 
                 return None;
             }
             let bytes: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
-            if let Some(token) = crate::snd_native::user_cmd0(c, &bytes) {
-                if token != 0 {
-                    crate::snd_native::reply(c, token, 2);
-                }
+            if let Some(token) = crate::snd_native::user_cmd0(c, &bytes)
+                && token != 0
+            {
+                crate::snd_native::reply(c, token, 2);
             }
             Some([0; 3])
         }

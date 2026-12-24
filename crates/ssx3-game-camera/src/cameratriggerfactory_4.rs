@@ -30,14 +30,14 @@
 //! velocity (`+0x20`) back as the `ComputeDesiredEye` input.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::cameratriggerman_4::with_stack;
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -1087,8 +1087,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 64;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row

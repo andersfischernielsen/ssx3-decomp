@@ -26,10 +26,10 @@
 //! ([`ssx3_printf::wide::WideFault`]): they halt with a message.
 
 use crate::abi::{arg, ret, set_ret};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_printf::wide::{format_wide, WideFault, WideSource};
+use ssx3_printf::wide::{WideFault, WideSource, format_wide};
 
 /// Longest guest string read without a bound (a format, a `%s` argument).
 const MAX_UNITS: usize = 1 << 20;
@@ -459,7 +459,7 @@ pub fn ustr_sprintf_ascii_units(format: &[u8], args: &[WArg]) -> Vec<u16> {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{self, elf_image, fakes, ram_diff_skipping, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng, elf_image, fakes, ram_diff_skipping};
     use ssx3_ee_rt::cpu::sx;
 
     const SALT: u64 = 0x6e36_0000;

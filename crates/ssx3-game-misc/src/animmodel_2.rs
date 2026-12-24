@@ -24,13 +24,13 @@
 //! observable effect). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::VuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{
-    set_skel_bone, set_skel_matrix, BoneChannelIndex, BoneMatrix,
+    BoneChannelIndex, BoneMatrix, set_skel_bone, set_skel_matrix,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -1098,8 +1098,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{put_vec, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::fakes::{self, FAKE, boundary_mapped, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;

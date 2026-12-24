@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::catalog::Catalog;
-use crate::discover::{discover, Filter, Found, Roots, Status};
+use crate::discover::{Filter, Found, Roots, Status, discover};
 use crate::hooks::{Hooks, Owners, Slots};
 use crate::plugin::Plugin;
 

@@ -3,6 +3,7 @@ name = "ssx3-game-scripter"
 description = "SSX 3's event scripter (`src/scripter`: scripted events and their commands) as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

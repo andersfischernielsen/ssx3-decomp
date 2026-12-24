@@ -33,7 +33,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use ssx3_mc::{Card, Fs, Tod, CARD_BYTES, RAW};
+use ssx3_mc::{CARD_BYTES, Card, Fs, RAW, Tod};
 
 use crate::cpu::Cpu;
 

@@ -11,11 +11,11 @@
 //! the call logs match until the old bodies are deleted.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 /// A call into register-level code that can unwind.
@@ -509,21 +509,13 @@ pub fn empty_trigger() {}
 
 /// `MessageCenter_MatchCharacter(x, y)`: whether `x` is a character id (0..=9) equal to `y`.
 pub fn match_character(x: u64, y: u64) -> u64 {
-    if x < 10 {
-        (y == x) as u64
-    } else {
-        0
-    }
+    if x < 10 { (y == x) as u64 } else { 0 }
 }
 
 /// `MessageCenter_GetCharacterFlagId(character)`: the aggression group of a character, 12 + id,
 /// or 61.
 pub fn character_flag_id(character: u64) -> u64 {
-    if character < 10 {
-        12 + character
-    } else {
-        0x3d
-    }
+    if character < 10 { 12 + character } else { 0x3d }
 }
 
 /// `MessageCenter_GetInbox()`: the human rider's inbox (new-player interface, rider 0).
@@ -2391,7 +2383,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

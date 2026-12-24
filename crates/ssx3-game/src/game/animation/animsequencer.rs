@@ -2,10 +2,10 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 #[cfg(test)]
+use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -87,10 +87,10 @@ pub(crate) mod tests {
     use crate::difftest::fakes::fall_back;
     use crate::difftest::fakes::hook;
 
-    use crate::game::scripter::ssxscriptengine::tests::oc423_fake;
-    use crate::game::scripter::ssxscriptengine::tests::oc423_fake_call;
     use crate::game::scripter::ssxscriptengine::tests::OC423_CTRL;
     use crate::game::scripter::ssxscriptengine::tests::OC423_MAGIC;
+    use crate::game::scripter::ssxscriptengine::tests::oc423_fake;
+    use crate::game::scripter::ssxscriptengine::tests::oc423_fake_call;
 
     use std::ptr::addr_of_mut;
 

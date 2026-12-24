@@ -23,12 +23,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -708,11 +708,7 @@ pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R
         let ref_idx = (model_id >> 8) << 2;
         let ref_word = rd32(c, refs.wrapping_add(ref_idx));
         let p = ref_word >> TAG_LOC_SHIFT;
-        if p != 0 {
-            sx(p << 2) as u32
-        } else {
-            0
-        }
+        if p != 0 { sx(p << 2) as u32 } else { 0 }
     };
     let mut count = c.lw(this.wrapping_add(CROWD_COUNT)) as i64;
     if count <= 0 {
@@ -1048,7 +1044,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

@@ -1,9 +1,9 @@
 //! The start of an air prediction.
 
 use crate::abi::{arg, ret};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_3618, set_launch_state, "AirPredictor_SetLaunchState")];
@@ -50,7 +50,7 @@ fn set_launch_state(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, DATA, RA};
+    use crate::difftest::{DATA, RA, fakes, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 
     const PREDICTOR: u32 = DATA + 0x1000;

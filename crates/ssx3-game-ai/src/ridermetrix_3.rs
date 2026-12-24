@@ -23,11 +23,11 @@
 //! here (the old hand-written port did not either): a tick-rate T3 candidate.
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 pub type R<T> = Result<T, Unwound>;
@@ -642,11 +642,7 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
             1
         } else {
             let l3 = lit(c, LIT_BAND_3);
-            if !speed.lt(l3) {
-                3
-            } else {
-                2
-            }
+            if !speed.lt(l3) { 3 } else { 2 }
         }
     };
     let w = if main == 0 {
@@ -784,7 +780,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;

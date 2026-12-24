@@ -866,7 +866,7 @@ pub mod gpu {
 
     /// The fan shader's flags for a position under the draw matrix `mat`
     /// (the uniforms' columns).
-    fn clip_flags(mat: &[V; 4]) -> impl Fn(F4) -> VertexFlags {
+    fn clip_flags(mat: &[V; 4]) -> impl Fn(F4) -> VertexFlags + use<> {
         let mat = mat.map(|c| c.map(f32::from_bits));
         let abs = mat.map(|c| c.map(f32::abs));
         // A flushed position component costs |m|·2^-126 per term; a
@@ -1090,10 +1090,10 @@ pub mod gpu {
     #[cfg(test)]
     mod fan_tests {
         use super::{
-            clip, clip_flags, decide, draw_data, eval, fan_draws, fan_indices, fan_triangles,
-            flags, uni, Strips, F4, FANS, STRIPS, V,
+            F4, FANS, STRIPS, Strips, V, clip, clip_flags, decide, draw_data, eval, fan_draws,
+            fan_indices, fan_triangles, flags, uni,
         };
-        use crate::bezier::{Mem, Vertex, FAN_TAG_A, ONE, PACKET_A};
+        use crate::bezier::{FAN_TAG_A, Mem, ONE, PACKET_A, Vertex};
         use crate::gpu::GpuCall;
 
         const IDENT: [V; 4] = [

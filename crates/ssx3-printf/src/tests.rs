@@ -6,7 +6,7 @@
 use crate::engine::needs_float;
 use crate::float::insert_thousands_sep;
 use crate::mbtowc::mbtowc;
-use crate::{format, format_bounded, Charset, CountSize, Locale, Source};
+use crate::{Charset, CountSize, Locale, Source, format, format_bounded};
 use std::collections::VecDeque;
 
 #[derive(Clone)]

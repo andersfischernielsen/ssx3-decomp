@@ -8,11 +8,11 @@
 //! blocker, not fields this consumer can legitimately default.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const ENTRY: u32 = 0x0037_9860;
 const UPDATE_VIEW: u32 = 0x0037_d968;
@@ -254,7 +254,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA, GAME_GP};
+    use crate::difftest::{self, DATA, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V1};
     use std::ptr::addr_of_mut;

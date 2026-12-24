@@ -52,9 +52,9 @@ pub(crate) mod world_cache_alloc {}
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 

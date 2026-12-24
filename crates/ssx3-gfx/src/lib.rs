@@ -32,7 +32,7 @@ mod shadow;
 pub mod tex;
 
 pub use options::{Aa, Ao, Bloom, Options};
-pub use shadow::{set_debug_knob, DEBUG_KNOBS};
+pub use shadow::{DEBUG_KNOBS, set_debug_knob};
 
 use ssx3_core::hash::HashMap;
 use std::collections::VecDeque;
@@ -826,8 +826,8 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
 
     fn depth(&mut self) -> Option<ssx3_ps2::frame_sink::Depth> {
         let mut q = self.1.depth.lock().unwrap();
-        let latest = q.drain(..).filter_map(|d| d.1).next_back();
-        latest
+
+        q.drain(..).filter_map(|d| d.1).next_back()
     }
 
     /// Frame `frame`'s depth for the light queries. With a render thread,
@@ -1338,13 +1338,22 @@ impl Inner {
         let submit = SUBMIT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
         format!(
             "gfx per frame: build {:.2} ms, prepare {:.2} ms, encode+submit {:.2} ms, depth readback {:.2} ms (GPU wait {:.2}, copy {:.2}, buffer {:.2}) ({} frames)",
-            t[0] / n, t[1] / n, (t[2] + submit) / n, t[3] / n,
-            self.depth_parts[0] / n, self.depth_parts[1] / n, self.depth_parts[2] / n, self.timing.0
+            t[0] / n,
+            t[1] / n,
+            (t[2] + submit) / n,
+            t[3] / n,
+            self.depth_parts[0] / n,
+            self.depth_parts[1] / n,
+            self.depth_parts[2] / n,
+            self.timing.0
         ) + &format!(
             "; per frame: {:.1} passes, {:.1} colour snapshots, {:.1} depth snapshots, {:.1} target switches, {:.0} draws, {:.0}% of the frame copied to snapshots",
-            self.pass_counts[0] as f64 / n, self.pass_counts[1] as f64 / n,
-            self.pass_counts[2] as f64 / n, self.pass_counts[3] as f64 / n,
-            self.pass_counts[4] as f64 / n, self.pass_counts[5] as f64 / n
+            self.pass_counts[0] as f64 / n,
+            self.pass_counts[1] as f64 / n,
+            self.pass_counts[2] as f64 / n,
+            self.pass_counts[3] as f64 / n,
+            self.pass_counts[4] as f64 / n,
+            self.pass_counts[5] as f64 / n
         ) + &format!(
             "; GPU waits per frame (calls x ms): {}; depth polls {:.1}",
             gpu_wait::report(n),
@@ -1548,16 +1557,15 @@ impl Inner {
         // where the game draws the sun sprite instead).
         if let (Some((x, y, z)), Some(cam)) =
             (ssx3_ps2::frame_sink::take_light(), self.gs.cam.as_ref())
+            && let Some(d) = shadow::sun_from_screen(cam, x, y, z)
         {
-            if let Some(d) = shadow::sun_from_screen(cam, x, y, z) {
-                let d = d.map(|v| v as f32);
-                let m = match self.flare_sun {
-                    Some(p) => std::array::from_fn(|i| p[i] * 0.9 + d[i] * 0.1),
-                    None => d,
-                };
-                let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt().max(1e-6);
-                self.flare_sun = Some(m.map(|v: f32| v / l));
-            }
+            let d = d.map(|v| v as f32);
+            let m = match self.flare_sun {
+                Some(p) => std::array::from_fn(|i| p[i] * 0.9 + d[i] * 0.1),
+                None => d,
+            };
+            let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt().max(1e-6);
+            self.flare_sun = Some(m.map(|v: f32| v / l));
         }
         if shadow::debug("print") {
             eprintln!("shadow: flare sun {:?}", self.flare_sun);
@@ -1942,7 +1950,10 @@ impl Inner {
                         Some(info) => {
                             if dbg.texlog == Some(self.stats.frames) {
                                 let k = tex::key(mem, info, st.texa);
-                                eprintln!("[gfx-tex] info {info:#x} format {:#x} pixels {:#x} tex0 {:#x} hash {:#x}", k.format, k.pixels, k.tex0, k.hash);
+                                eprintln!(
+                                    "[gfx-tex] info {info:#x} format {:#x} pixels {:#x} tex0 {:#x} hash {:#x}",
+                                    k.format, k.pixels, k.tex0, k.hash
+                                );
                             }
                             let t = if bake_tint {
                                 self.bake_texture(info, st.texa, sk, mem)
@@ -2101,7 +2112,19 @@ impl Inner {
                     p.key.depth_write = true;
                 }
                 if dbg.planlog == Some(st.ctx.test) {
-                    eprintln!("[gfx-plan] alpha {:#x} fba {} flags {:#x} tfx {} src_mode {} cs {} {} c_kind {} fix {} key {:?}", st.ctx.alpha, st.ctx.fba, p.u.flags, p.u.tfx, p.u.src_mode, p.u.cs_a, p.u.cs_b, p.u.c_kind, p.u.fix, p.key);
+                    eprintln!(
+                        "[gfx-plan] alpha {:#x} fba {} flags {:#x} tfx {} src_mode {} cs {} {} c_kind {} fix {} key {:?}",
+                        st.ctx.alpha,
+                        st.ctx.fba,
+                        p.u.flags,
+                        p.u.tfx,
+                        p.u.src_mode,
+                        p.u.cs_a,
+                        p.u.cs_b,
+                        p.u.c_kind,
+                        p.u.fix,
+                        p.key
+                    );
                 }
                 let ubo = (ubytes.len() as u64 / draw::UNIFORM_STRIDE) as u32;
                 if date {
@@ -2225,7 +2248,16 @@ impl Inner {
                 let desc = if probe.is_some() {
                     format!(
                         "prim {:#x} tex {:x?} tex0 {:#x} alpha {:#x} test {:#x} fba {} frame {:#x} flags {:#x} src_mode {} key {:?}",
-                        st.prim, st.tex, st.ctx.tex0, st.ctx.alpha, st.ctx.test, st.ctx.fba, st.ctx.frame, p.u.flags, p.u.src_mode, p.key
+                        st.prim,
+                        st.tex,
+                        st.ctx.tex0,
+                        st.ctx.alpha,
+                        st.ctx.test,
+                        st.ctx.fba,
+                        st.ctx.frame,
+                        p.u.flags,
+                        p.u.src_mode,
+                        p.key
                     )
                 } else {
                     String::new()
@@ -2916,35 +2948,35 @@ impl Inner {
                     changed[3].max(a[3]),
                 ];
             }
-            if let (Some((px, py)), Some(pb)) = (probe, probe_buf.as_ref()) {
-                if it.target == main {
-                    drop(pass);
-                    enc.copy_texture_to_buffer(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &t.color,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d { x: px, y: py, z: 0 },
-                            aspect: wgpu::TextureAspect::All,
+            if let (Some((px, py)), Some(pb)) = (probe, probe_buf.as_ref())
+                && it.target == main
+            {
+                drop(pass);
+                enc.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &t.color,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: px, y: py, z: 0 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: pb,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: probed.len() as u64 * 256,
+                            bytes_per_row: Some(256),
+                            rows_per_image: Some(1),
                         },
-                        wgpu::TexelCopyBufferInfo {
-                            buffer: pb,
-                            layout: wgpu::TexelCopyBufferLayout {
-                                offset: probed.len() as u64 * 256,
-                                bytes_per_row: Some(256),
-                                rows_per_image: Some(1),
-                            },
-                        },
-                        wgpu::Extent3d {
-                            width: 1,
-                            height: 1,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                    probed.push(it.desc.clone());
-                    pass = begin(&mut enc, cur_target, false);
-                    pass.set_vertex_buffer(0, vbuf.slice(..));
-                    last = Last::default();
-                }
+                    },
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                probed.push(it.desc.clone());
+                pass = begin(&mut enc, cur_target, false);
+                pass.set_vertex_buffer(0, vbuf.slice(..));
+                last = Last::default();
             }
         }
         drop(pass);
@@ -3455,12 +3487,13 @@ impl VuReceiver {
             Some((event, _)) if *event == i => self.outs.pop_front().map(|(_, o)| o),
             _ => None,
         };
-        if plan.bounds.len() > 1 && debug::get().vucheck {
-            if let Some(o) = &out {
-                self.seen
-                    .get_or_insert_with(HashMap::default)
-                    .insert(i, o.clone());
-            }
+        if plan.bounds.len() > 1
+            && debug::get().vucheck
+            && let Some(o) = &out
+        {
+            self.seen
+                .get_or_insert_with(HashMap::default)
+                .insert(i, o.clone());
         }
         out
     }
@@ -3717,16 +3750,16 @@ impl Build {
                     if cur != Some(n) {
                         cur = Some(n);
                         b.gs.hud = draws.get(n).is_some_and(|d| d.state.layer >= 9);
-                        if let Some(d) = draws.get(n) {
-                            if tracing {
-                                label(
-                                    &mut b.gs,
-                                    format!(
-                                        "draw{n} {:?} layer {} tex {:?}",
-                                        d.state.material, d.state.layer, d.tex
-                                    ),
-                                );
-                            }
+                        if let Some(d) = draws.get(n)
+                            && tracing
+                        {
+                            label(
+                                &mut b.gs,
+                                format!(
+                                    "draw{n} {:?} layer {} tex {:?}",
+                                    d.state.material, d.state.layer, d.tex
+                                ),
+                            );
                         }
                     }
                     // In a draw's payload its textures are bound to the TBPs its
@@ -3779,11 +3812,9 @@ impl Build {
                         }
                     }
                     Event::MaskPath3(m) => {
-                        if !m {
-                            if let Some(pk) = p3.pop_front() {
-                                label(&mut b.gs, "path3".into());
-                                path3(&mut b.gs, pk);
-                            }
+                        if !m && let Some(pk) = p3.pop_front() {
+                            label(&mut b.gs, "path3".into());
+                            path3(&mut b.gs, pk);
                         }
                         p3_masked = *m;
                     }
@@ -3836,12 +3867,12 @@ impl Build {
         let mut last_draw = None;
         let (mut cur, mut hash) = (None, None);
         for (i, (owner, ev)) in built.events.iter().enumerate() {
-            if let Owner::Prelude(n) | Owner::Payload(n) = owner {
-                if cur != Some(*n) {
-                    cur = Some(*n);
-                    if let Some(p) = draws.get(*n).and_then(|d| program(d.state.material)) {
-                        hash = Some(p);
-                    }
+            if let Owner::Prelude(n) | Owner::Payload(n) = owner
+                && cur != Some(*n)
+            {
+                cur = Some(*n);
+                if let Some(p) = draws.get(*n).and_then(|d| program(d.state.material)) {
+                    hash = Some(p);
                 }
             }
             if let Event::Call(c) = ev {
@@ -4262,7 +4293,7 @@ mod tests {
 
     // The old lookup picked the last call starting at or before the vertex.
     fn triangle_owners(gs: &mut gs::Gs, short: bool) -> Vec<u32> {
-        use ssx3_render::gpu::{tri_mode, GpuCall, Link, Program, UNIFORM_QWORDS};
+        use ssx3_render::gpu::{GpuCall, Link, Program, UNIFORM_QWORDS, tri_mode};
 
         gs.begin((64, 64), 0, 0);
         let mut draw = |program, indices, index_mode| {

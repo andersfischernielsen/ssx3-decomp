@@ -15,8 +15,8 @@ use std::sync::Mutex;
 
 use ssx3_render::mat3;
 
-use crate::vu::Vu;
 use crate::Qword;
+use crate::vu::Vu;
 
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -148,7 +148,9 @@ pub fn end(mut p: Pending, vu: &Vu) {
 pub fn summary() -> Option<String> {
     let g = STATE.lock().unwrap();
     let s = g.as_ref()?;
-    let mut out = String::from("[mat3-verify] native type 3 vs translated d159716b (entry/pass: ok, mismatch, not implemented):");
+    let mut out = String::from(
+        "[mat3-verify] native type 3 vs translated d159716b (entry/pass: ok, mismatch, not implemented):",
+    );
     let mut total = Counts::default();
     for (&(entry, pass2), c) in &s.counts {
         out += &format!(

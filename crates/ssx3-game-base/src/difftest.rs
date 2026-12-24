@@ -20,9 +20,9 @@
 pub mod events;
 pub mod fakes;
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::prof::trace::BoundaryCall;
-use ssx3_ee_rt::Cpu;
 
 /// Where tests put their data (inside RAM, away from the stack).
 pub const DATA: u32 = 0x0080_0000;
@@ -40,8 +40,9 @@ pub fn fresh() -> Box<Cpu> {
     // threads and oversubscribe the CPU.)
     static LIGHT: std::sync::Once = std::sync::Once::new();
     LIGHT.call_once(|| {
-        std::env::set_var("SSX3_MTGS", "0");
-        std::env::set_var("SSX3_GS_THREADS", "1");
+        // SAFETY: test-only, written once (`LIGHT`), as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_MTGS", "0") };
+        unsafe { std::env::set_var("SSX3_GS_THREADS", "1") };
     });
     // Indirect calls (virtual methods, function pointers) resolve through the
     // generated function table.

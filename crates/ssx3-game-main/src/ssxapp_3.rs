@@ -34,12 +34,12 @@
 //! argument registers for callees that ignore them, and the incidental `v0` of the void paths
 //! (the adapter leaves the last callee result untouched). Kernel services: none.
 
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 use crate::ps2f::VuF32;
 
@@ -699,11 +699,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, row `ssxapp_3`).

@@ -67,8 +67,8 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::guest::Addr;
 use crate::ps2f::{Vec4, VuF32};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Samples per axis of the grid.
 pub const GRID: usize = 10;
@@ -193,7 +193,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fresh, put_vec, scramble, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fresh, put_vec, scramble};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::vu0::{Src, W};
     use ssx3_ps2::platform::machine_of;

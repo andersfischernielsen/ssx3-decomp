@@ -44,10 +44,10 @@ pub fn set_default(key: &str, value: impl Into<String>) {
 }
 
 fn fallback(key: &str) -> Option<String> {
-    if let Some(v) = PROVIDER.get().and_then(|p| p(key)) {
-        if !v.is_empty() {
-            return Some(v);
-        }
+    if let Some(v) = PROVIDER.get().and_then(|p| p(key))
+        && !v.is_empty()
+    {
+        return Some(v);
     }
     let d = DEFAULTS.read().unwrap_or_else(|e| e.into_inner());
     d.iter()
@@ -102,13 +102,16 @@ mod tests {
         assert_eq!(var("SSX3_CONFIG_TEST_EMPTY").as_deref(), Some("default"));
         assert_eq!(var("SSX3_CONFIG_TEST_NONE"), None);
         assert!(!is_set("SSX3_CONFIG_TEST_NONE"));
-        std::env::set_var("SSX3_CONFIG_TEST_ENV", "");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_CONFIG_TEST_ENV", "") };
         // An empty environment variable is set and wins.
         assert_eq!(var("SSX3_CONFIG_TEST_ENV").as_deref(), Some(""));
         assert!(is_set("SSX3_CONFIG_TEST_ENV"));
-        std::env::set_var("SSX3_CONFIG_TEST_ENV", "env");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_CONFIG_TEST_ENV", "env") };
         assert_eq!(var_os("SSX3_CONFIG_TEST_ENV"), Some("env".into()));
-        std::env::remove_var("SSX3_CONFIG_TEST_ENV");
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::remove_var("SSX3_CONFIG_TEST_ENV") };
         assert_eq!(var("SSX3_CONFIG_TEST_ENV").as_deref(), Some("provider"));
     }
 }

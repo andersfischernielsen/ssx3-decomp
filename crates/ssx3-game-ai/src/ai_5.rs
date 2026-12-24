@@ -33,11 +33,11 @@
 //! on 32 bits.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -358,11 +358,7 @@ fn dir8(c: &mut Cpu, ang: FpuF32, l: &[i32; 7], out: [u32; 8]) -> u32 {
 /// `-1`, `0` or `+1` as `a` is below, equal to or above `b`.
 fn sign(a: FpuF32, b: FpuF32) -> FpuF32 {
     if b.le(a) {
-        if b.lt(a) {
-            ONE
-        } else {
-            ZERO
-        }
+        if b.lt(a) { ONE } else { ZERO }
     } else {
         MINUS_ONE
     }
@@ -382,11 +378,7 @@ fn approach(cur: FpuF32, target: FpuF32, step: FpuF32) -> FpuF32 {
 /// How far the speed ramps down: `dist * 10 / max`, kept in `[floor, 1]`.
 fn turn_scale(dist: FpuF32, max: FpuF32, floor: FpuF32) -> FpuF32 {
     let v = (dist * TEN).div(max);
-    if floor.le(v) {
-        v.min(ONE)
-    } else {
-        floor
-    }
+    if floor.le(v) { v.min(ONE) } else { floor }
 }
 
 /// The turn speed for a distance `dist` (in radians) from the target: the blend of the fast and
@@ -1248,7 +1240,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     const SEEDS: u32 = 1500;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.

@@ -3,6 +3,7 @@ name = "ssx3-plugin"
 description = "Plugins for ssx3-decomp: folder plugins (manifest, content, importer) and Rust code plugins (hooks) that add content to SSX 3."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

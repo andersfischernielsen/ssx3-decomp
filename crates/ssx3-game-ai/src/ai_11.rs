@@ -31,11 +31,11 @@
 //! passed (the rider), as the old body leaves it.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{gcall, gvcall, Unwound, VSlot};
+use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::GameModule;
 
@@ -902,7 +902,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;

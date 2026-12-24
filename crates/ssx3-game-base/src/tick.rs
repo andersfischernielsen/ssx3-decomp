@@ -16,8 +16,8 @@
 //! Hand-written code that needs the step or rate reads [`dt`] / [`rate`],
 //! never a constant of its own.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use ssx3_ee_rt::Cpu;
 

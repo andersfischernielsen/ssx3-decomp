@@ -1,8 +1,8 @@
 //! Value inputs for the preview camera's legacy algorithm boundary.
 
 use super::{
-    build_view_matrix, framed, gcall, rdq, wrf, wrq, Cpu, FpuF32, VuF32, BUILD_OUTPUT_VIEW,
-    COMPUTE_ANGLES, DEFAULT3_CTOR, DEFAULT3_DTOR, GET_VIEW, R, V4,
+    BUILD_OUTPUT_VIEW, COMPUTE_ANGLES, Cpu, DEFAULT3_CTOR, DEFAULT3_DTOR, FpuF32, GET_VIEW, R, V4,
+    VuF32, build_view_matrix, framed, gcall, rdq, wrf, wrq,
 };
 
 use ssx3_game_base::race::camera_base;

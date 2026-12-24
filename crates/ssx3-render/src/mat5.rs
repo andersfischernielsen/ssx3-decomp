@@ -55,8 +55,8 @@
 
 use crate::bezier::Mem;
 use crate::mat4::{
-    add, bc, div, ftoi0, ftoi4, madd, max, min, mul, mul1, neg, sub, sub1, with_xyz, xform, Lfsr,
-    Packets, ONE, V,
+    Lfsr, ONE, Packets, V, add, bc, div, ftoi0, ftoi4, madd, max, min, mul, mul1, neg, sub, sub1,
+    with_xyz, xform,
 };
 
 /// Hash of the program this module implements.
@@ -289,7 +289,7 @@ fn depth_fade(alpha: u32, cz: u32, depth_scale: u32, e: u32, far: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mat4::tests::{check_plan, compare, put, tag, translated, Rng};
+    use crate::mat4::tests::{Rng, check_plan, compare, put, tag, translated};
 
     #[test]
     fn random_inputs_match_translated() {

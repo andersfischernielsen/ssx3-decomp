@@ -21,12 +21,12 @@
 //! back edges (`event_due` / `deliver_event_here`). Kernel services: none.
 
 use crate::abi::{self, arg, arg64, set_ret};
-use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -1228,7 +1228,7 @@ mod tests {
     const GAME_RACE_0C: u32 = 0x0c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;

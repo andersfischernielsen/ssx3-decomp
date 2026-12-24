@@ -4,11 +4,11 @@
 //! selection, call results and construction temporaries are ordinary Rust values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -97,11 +97,7 @@ pub fn c_fe_state_bonus_material_on_widget_created(c: &mut Cpu, menu: u64) -> Fl
 }
 
 pub fn fe_state_bonus_material_on_widget_notify(key: u64) -> u32 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 pub fn c_fe_state_video_player_ctor(
@@ -298,7 +294,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

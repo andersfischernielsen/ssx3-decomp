@@ -21,16 +21,16 @@
 //! for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyutil_2::{
-    utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt, DecodedCodePt,
+    DecodedCodePt, utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt,
 };
 use crate::lobbyutil_5::Md5;
 use crate::tags_2::poll;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -799,7 +799,7 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod hash_tests {
     use super::*;
-    use crate::difftest::{Rng, GAME_GP};
+    use crate::difftest::{GAME_GP, Rng};
     use crate::net_fakes::*;
     use crate::ssx3_ee::s14;
 

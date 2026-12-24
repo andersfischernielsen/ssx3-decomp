@@ -2,12 +2,12 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 #[cfg(test)]
+use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

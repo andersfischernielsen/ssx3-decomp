@@ -15,10 +15,10 @@
 //! virtual slots take them), and incidental `v0`/`v1` register scratch. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, VSlot};
+use crate::call::{Unwound, VSlot, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -292,7 +292,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;

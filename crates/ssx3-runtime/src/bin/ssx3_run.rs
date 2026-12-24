@@ -2,7 +2,7 @@
 
 use ssx3_core::elf::Elf;
 use ssx3_core::memory_map;
-use ssx3_runtime::{generated, Cpu};
+use ssx3_runtime::{Cpu, generated};
 
 fn main() {
     let mut args = std::env::args().skip(1);

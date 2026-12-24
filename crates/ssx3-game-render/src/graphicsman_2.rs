@@ -25,10 +25,10 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 // --- Guest constants and field offsets. --------------------------------------------------------
 
@@ -479,11 +479,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, machine};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `graphicsman_2`).
     const GATE: u32 = DATA + 0x37b0;

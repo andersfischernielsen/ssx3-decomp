@@ -19,18 +19,18 @@
 //! register residue. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::soundsys_31::{
-    call_listener, update_avalanche_data, AVALANCHE_INDEX, CALC_AVALANCHE_VOLUME, GET_RACE_MAN,
-    LISTENER_VT_SLOT_28,
+    AVALANCHE_INDEX, CALC_AVALANCHE_VOLUME, GET_RACE_MAN, LISTENER_VT_SLOT_28, call_listener,
+    update_avalanche_data,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -591,7 +591,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1256,8 +1256,8 @@ mod tests {
 mod value_tests {
     use super::*;
     use crate::audio_fakes::{self, AUDIO, LISTENER_POSITION};
-    use crate::difftest::{fill, Rng};
-    use crate::driver_fakes::{self, pick, pointer, rand64, record, Returns, Row, Script, OBJECT};
+    use crate::difftest::{Rng, fill};
+    use crate::driver_fakes::{self, OBJECT, Returns, Row, Script, pick, pointer, rand64, record};
     use crate::ssx3_ee;
 
     const RACES: [u32; 2] = [OBJECT + 0x1000, OBJECT + 0x1100];

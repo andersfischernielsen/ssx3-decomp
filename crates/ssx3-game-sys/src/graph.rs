@@ -28,10 +28,10 @@
 //! reported exactly as before; there is nothing to await, the model drains the path at once).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -932,7 +932,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use ssx3_ps2::platform::machine_of;
 
     const SEEDS: u32 = 200;

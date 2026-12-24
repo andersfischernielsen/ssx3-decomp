@@ -27,8 +27,8 @@ use std::sync::Mutex;
 
 use ssx3_render::{mat1, mat2};
 
-use crate::vu::Vu;
 use crate::Qword;
+use crate::vu::Vu;
 
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

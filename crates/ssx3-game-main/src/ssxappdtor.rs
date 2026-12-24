@@ -24,12 +24,12 @@
 //! loops (none here). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
 type R<T> = Result<T, Unwound>;
 
@@ -491,11 +491,7 @@ pub fn c_fe_state_progressive_init(c: &mut Cpu, self_full: u64) -> R<()> {
 /// `int cFEStateProgressive_OnWidgetNotify(void* self, int widget, u64 id)` (0x2453e0):
 /// 0x101 when the whole 64-bit widget id equals 6, else 0.
 pub fn c_fe_state_progressive_on_widget_notify(widget_id: u64) -> u32 {
-    if (widget_id ^ 6) == 0 {
-        0x101
-    } else {
-        0
-    }
+    if (widget_id ^ 6) == 0 { 0x101 } else { 0 }
 }
 
 // --- Game load state. --------------------------------------------------------------------------
@@ -930,7 +926,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

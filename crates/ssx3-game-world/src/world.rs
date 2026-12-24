@@ -28,12 +28,12 @@
 //! (`ssx3_game_bx::bxstring::bx_string_*_value`).
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::wscriptcache::read_cache;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -761,7 +761,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::ptr::addr_of_mut;

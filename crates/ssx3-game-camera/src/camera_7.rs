@@ -24,13 +24,13 @@
 //! the stack stores of the debug printf stub (its register save area below `sp`).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::call::{Unwound, gcall, gvcall};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -227,11 +227,7 @@ fn smooth(t: FpuF32) -> FpuF32 {
     let a = t2 + t2;
     let b = t2 * three;
     let s = b - a * t;
-    if FpuF32::ONE.lt(s) {
-        FpuF32::ONE
-    } else {
-        s
-    }
+    if FpuF32::ONE.lt(s) { FpuF32::ONE } else { s }
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
@@ -805,8 +801,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 200;
     const AIR_SEEDS: u32 = 400;

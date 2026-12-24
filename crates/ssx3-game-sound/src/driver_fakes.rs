@@ -10,11 +10,11 @@
 //! due at every loop head, with the installed producers in place of the generated ones, and with
 //! every call unwinding in turn.
 
-use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell, Map};
-use crate::difftest::{Rng, DATA};
+use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
+use crate::difftest::{DATA, Rng};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

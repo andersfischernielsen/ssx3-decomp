@@ -40,7 +40,11 @@ fn rename_location(c: &mut Cpu) {
         c.g[A0][0] = c.g[V0][0];
         call_ptr(c, GET_RECORD, LOAD_WORLD)?;
         let gp = c.g[GP][0] as u32;
-        let offset = if c.bus.read32(gp.wrapping_sub(0x1f38)) == 0 { 0x34 } else { 0x44 };
+        let offset = if c.bus.read32(gp.wrapping_sub(0x1f38)) == 0 {
+            0x34
+        } else {
+            0x44
+        };
         let at = (c.g[V0][0] as u32).wrapping_add(offset);
         let name = c.bus.read_cstr(at);
         eprintln!("[world-copy] location {name:?} at {at:#x}");

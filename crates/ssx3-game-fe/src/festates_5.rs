@@ -22,14 +22,14 @@
 //! ASCII and `sprintf` text buffers are owned values, each lent to the one setter that reads it.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg as PrintfArg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, WArg};
+use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
 type R<T> = Result<T, Unwound>;
 
@@ -6380,10 +6380,10 @@ mod tests {
                 // The g2 text tests: the private `UStr_FromAscii_2` and `strcpy` buffers, and the
                 // digest of the ASCII text handed to `SetString`.
                 0x002c_2540 if private && c.bus.read32(TEXT2) != 0 => {
-                    return fold_real(c, ee::s08::f_002c2540__generated)
+                    return fold_real(c, ee::s08::f_002c2540__generated);
                 }
                 0x0041_66f4 if private && c.bus.read32(TEXT2) != 0 => {
-                    return fold_real(c, ee::s15::f_004166f4__generated)
+                    return fold_real(c, ee::s15::f_004166f4__generated);
                 }
                 0x003a_0c50 if c.bus.read32(TEXT2) != 0 => {
                     let mut digest = 0u32;
@@ -6461,7 +6461,7 @@ mod tests {
                 // The name compare on `GetEntryName`'s private stack buffer: the typed side
                 // compares natively, so the real `strcmp` runs uncounted and unrecorded.
                 0x0041_65a8 if on_stack(a0 as u32) || on_stack(c.g[A1][0] as u32) => {
-                    return fakes::fold(c, ee::s15::f_004165a8__generated)
+                    return fakes::fold(c, ee::s15::f_004165a8__generated);
                 }
                 0x003e_6574 => return fakes::fold(c, ee::s14::f_003e6574__generated),
                 _ => {}

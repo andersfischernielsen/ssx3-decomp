@@ -32,13 +32,13 @@
 //! instead of spinning forever (the test hardware model completes a start immediately).
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_to_event, At};
+use crate::waits::{At, pass_to_event};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -953,11 +953,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_10`).
@@ -1953,7 +1953,7 @@ mod tests {
     /// polls, `pc` put back after an event, the halt after sixty frames.
     #[test]
     fn wait_gif_idle_stops_at_each_event() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         use ssx3_ps2::platform::machine_of;
         fn set_busy(c: &mut Cpu, busy: bool) {
             machine_of(&mut c.bus.plat).hw.ch[2].chcr = (busy as u32) << 8;

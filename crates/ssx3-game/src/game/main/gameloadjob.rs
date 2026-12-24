@@ -5,14 +5,14 @@
 //! replay set-up and the preload wait: a frame sleep each instead of `THREAD_yieldticks` /
 //! `EAThread_Yield`.
 
-use crate::call::{call_ptr, Callee, Flow, Unwound, JOB_RA};
+use crate::call::{Callee, Flow, JOB_RA, Unwound, call_ptr};
 use crate::game::main::gameload::{
     BE_GET_BE, BE_GET_INTERFACE, CROWD_MAN_2D_CTOR, GAME_VIEW_MAN_CTOR, LOAD_PROGRESS_BEGIN,
     LOAD_PROGRESS_SET, OPERATOR_NEW,
 };
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 /// `cBENetworkInterface_networkOpt` (`[0]` network game, `[2]` host, `[4]` latency) and
@@ -451,12 +451,12 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
 mod tests {
     use super::*;
     use crate::difftest::fakes::mix;
-    use crate::difftest::{fill, fresh, scramble, Rng, DATA, GAME_GP, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, fresh, scramble};
     use crate::game::main::gameload::tests::{
         AI_OBJ, AI_VT, APP, CTRL, GAME, GAME_COMM, GRMAN, GRMAN_VT, NETWORK_OPT as T_NETWORK_OPT,
         NEW_RACE as T_NEW_RACE, SECOND_PLAYER,
     };
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::cell::{Cell, RefCell};
 
     const CHILD_ENV: &str = "SSX3_GMLJOB_CHILD";
@@ -611,7 +611,7 @@ mod tests {
         c.bus.write8(T_NEW_RACE + 0x49, (bits >> 9 & 1) as u8);
         c.bus.write8(T_NEW_RACE + 0x4a, sub);
         c.bus.write32(0x0053_5bfc, 1 + (bits >> 10) % 4); // player count
-                                                          // AI object: vtable slot 2, "already has actors", second player.
+        // AI object: vtable slot 2, "already has actors", second player.
         c.bus.write32(AI_OBJ + 0xcc, AI_VT);
         c.bus.write16(AI_VT + 0x10, 0);
         c.bus.write32(AI_VT + 0x14, 0x4000);

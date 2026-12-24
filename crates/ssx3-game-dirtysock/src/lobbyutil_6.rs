@@ -35,17 +35,17 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::buddyapi_4::{answer_at, Request, ANSWER};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::buddyapi_4::{ANSWER, Request, answer_at};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::tags::write_text;
 use crate::tags_2::poll;
 use crate::tags_4::seconds_to_calendar;
 use crate::tagsunk_2::{call_wide, request_frame};
 use crate::waits::advance_to_event;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -738,11 +738,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyutil_6`).
@@ -1466,7 +1466,7 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod request_tests {
     use super::*;
-    use crate::difftest::{self, Rng, GAME_GP};
+    use crate::difftest::{self, GAME_GP, Rng};
     use crate::net_fakes::*;
     use crate::ssx3_ee::s14;
 

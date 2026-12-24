@@ -136,16 +136,16 @@ pub(crate) mod tests {
     use super::*;
 
     use crate::difftest::elf_image;
-    use crate::difftest::events::schedule;
     use crate::difftest::events::Events;
+    use crate::difftest::events::schedule;
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fill;
     use crate::difftest::put_vec;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 

@@ -3,11 +3,11 @@
 //! without setting v0, and the caller then sees the table or method left there.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameCamera;
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
@@ -281,7 +281,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, fill, put_vec, Rng, DATA, RA as CALLER};
+    use crate::difftest::{DATA, RA as CALLER, Rng, elf_image, fakes, fill, put_vec};
     use crate::ssx3_ee::{s00, s01, s02};
     use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;

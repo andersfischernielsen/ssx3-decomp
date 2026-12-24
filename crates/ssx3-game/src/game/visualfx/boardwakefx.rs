@@ -376,8 +376,8 @@ pub(crate) mod tests {
 
     pub(crate) mod spin_input {
         use super::*;
-        use crate::difftest::fakes::{fake_call, machine, FAKE};
-        use crate::difftest::{check, elf_image, put_vec, Rng, DATA, GAME_GP};
+        use crate::difftest::fakes::{FAKE, fake_call, machine};
+        use crate::difftest::{DATA, GAME_GP, Rng, check, elf_image, put_vec};
 
         /// The objects (zeroed RAM except the fields written below).
         const THIS: u32 = DATA + 0x5_0000;

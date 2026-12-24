@@ -19,11 +19,11 @@
 //! the raw word of the field (`lwc1`/`swc1`), kept as `u32` bits here.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word};
 
 type R<T> = Result<T, Unwound>;
 
@@ -821,7 +821,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

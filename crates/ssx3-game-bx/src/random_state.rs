@@ -9,9 +9,9 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::V1, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const WORDS: usize = 6;
 /// The word that counts the steps.
@@ -105,7 +105,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{fill, fresh, DATA};
+    use crate::difftest::{DATA, fill, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
     const MAGIC: u64 = 0x5e0a_4c09;

@@ -286,13 +286,7 @@ mod tests {
                         ee[eo + i as usize] as i32
                     }
                 };
-                let pv = |i: isize| -> i32 {
-                    if i < 0 {
-                        pp[c]
-                    } else {
-                        pb[i as usize]
-                    }
-                };
+                let pv = |i: isize| -> i32 { if i < 0 { pp[c] } else { pb[i as usize] } };
                 for j in 0..64isize {
                     let k = (s * 2 + c) * 256 + 4 * j as usize;
                     half[k] = clamp16(ev(3 * j - 1) + (pv(2 * j - 1) >> 7));
@@ -382,7 +376,7 @@ mod tests {
         assert_eq!(half[256 + 2], 0x7fff);
         assert_eq!(half[256 + 3], 0); // (p0 + p1) >> 8 = 0
         assert_eq!(half[256 + 4], -0x8000); // p1 >> 7
-                                            // The history keeps the raw last IOP sample.
+        // The history keeps the raw last IOP sample.
         let mut b2 = buses(256);
         b2[1][127] = 1 << 20;
         b2[1][255] = 77 << 7;

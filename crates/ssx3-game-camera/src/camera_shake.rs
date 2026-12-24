@@ -3,9 +3,9 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{GameCamera, GameModule};
 
 /// Five presets of four floats: two waveform words, amplitude, range.
@@ -181,7 +181,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::camera_dispatch::tests::{run, setup};
-    use crate::difftest::{elf_image, fakes, fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fakes, fill, put_words};
     use crate::ssx3_ee::s01;
     use ssx3_game_base::tick;
 

@@ -25,17 +25,17 @@
 //! that ignore them. Kernel services: none; every function is in `TYPED`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::seg_2fe810_10::{libmpeg_slice_header_value, SlicePos};
 use crate::seg_2fe810_4::lib_mpeg_setup_macroblock_value;
-use crate::seg_2fe810_5::{read_words, write_words, MbVectors};
-use crate::seg_2fe810_8::{libmpeg_decode_macroblock_value, MbHeader};
+use crate::seg_2fe810_5::{MbVectors, read_words, write_words};
+use crate::seg_2fe810_8::{MbHeader, libmpeg_decode_macroblock_value};
+use crate::seg_2fe810_10::{SlicePos, libmpeg_slice_header_value};
 use crate::waits::wait_round;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -842,7 +842,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;

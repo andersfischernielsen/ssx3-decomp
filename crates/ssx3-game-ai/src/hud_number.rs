@@ -3,9 +3,9 @@
 use crate::abi::{arg64, farg};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::object_calls::{call, enter};
 
 pub const TYPED: &[(u32, GuestFn, &str)] =

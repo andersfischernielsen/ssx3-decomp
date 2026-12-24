@@ -53,12 +53,12 @@
 //! old body leaves it in `v0`.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::ps2f::{vu0_scratch, Vec4, VuF32};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::ps2f::{Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -356,7 +356,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     const SEEDS: u32 = 300;
@@ -480,11 +480,7 @@ mod tests {
     /// the frame out at other stack addresses).
     fn rel(buf: u32, w: u32) -> u32 {
         let d = w.wrapping_sub(buf);
-        if d < FRAME {
-            0x8000_0000 | d
-        } else {
-            w
-        }
+        if d < FRAME { 0x8000_0000 | d } else { w }
     }
 
     /// A whole register for the log: a low word in the frame is logged as its distance (the

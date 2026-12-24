@@ -89,7 +89,7 @@ impl<S> From<crate::call::Unwound> for Resume<S> {
 #[cfg(all(test, feature = "difftest"))]
 mod tests {
     use super::*;
-    use ssx3_ps2::machine::{service_events, FRAME_CYCLES};
+    use ssx3_ps2::machine::{FRAME_CYCLES, service_events};
 
     /// The checks hand-written loops use reach the machine's watchdog: time never passes here.
     #[test]

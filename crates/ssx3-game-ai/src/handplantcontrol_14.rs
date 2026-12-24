@@ -23,11 +23,11 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -285,7 +285,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0014_2a50, a_rider_base_dtor, "R
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, DATA, GAME_GP, SP as TEST_SP};
+    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6340;

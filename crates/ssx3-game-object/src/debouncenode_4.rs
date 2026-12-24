@@ -29,16 +29,16 @@
 //! the VU0 registers vf1..vf4 the old inline matrix copy left, and incidental `v0` leftovers of these void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::deadfadenode::{
-    copy_global_matrix, instance_visible, view_cull, with_stack, write_boxes, GFX_VTABLE,
-    GP_GRAPHICS, GP_WORLD, RENDER_FRAME,
+    GFX_VTABLE, GP_GRAPHICS, GP_WORLD, RENDER_FRAME, copy_global_matrix, instance_visible,
+    view_cull, with_stack, write_boxes,
 };
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -429,11 +429,7 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
         let refs = rd32(c, set.wrapping_add(SET_REFS));
         let ref_word = rd32(c, refs.wrapping_add((id >> 8).wrapping_shl(2)));
         let model = (ref_word as u32) >> 8;
-        if model != 0 {
-            model.wrapping_shl(2)
-        } else {
-            0
-        }
+        if model != 0 { model.wrapping_shl(2) } else { 0 }
     };
     let scale = rdf(c, instance.wrapping_add(INST_SCALE));
 
@@ -611,7 +607,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;

@@ -25,12 +25,12 @@
 //! body does) here.
 
 use crate::abi::{arg, c_lt_s, div, mult, set_fcc, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound};
+use crate::call::{Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -323,11 +323,7 @@ fn stick_dir(c: &mut Cpu, side: FpuF32, neg: u32, pos: u32) -> i32 {
             return 0;
         }
     }
-    if c_lt_s(c, side, FpuF32::ZERO) {
-        -1
-    } else {
-        1
-    }
+    if c_lt_s(c, side, FpuF32::ZERO) { -1 } else { 1 }
 }
 
 /// The step divisor of the modifiers the input handlers read (the queries repeat as the old
@@ -1535,8 +1531,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{Rng, DATA, GAME_GP, SP as TEST_SP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
 
     const SEEDS: u32 = 300;
     /// The gate of this file's fakes, their seed, the call counter and the scripted answers.

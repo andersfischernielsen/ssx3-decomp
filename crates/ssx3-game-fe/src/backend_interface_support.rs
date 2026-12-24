@@ -22,11 +22,11 @@
 //! continuation. Their external callers must supply that separate proof.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const ALLOCATE: u32 = 0x0031_7d70;
 const STATE_CONTEXT: u32 = 0;
@@ -337,7 +337,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = TYPED;
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use fakes::{fall_back, hook, prev_cell, Map};
+    use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T3};
     use std::ptr::addr_of_mut;
@@ -687,11 +687,7 @@ mod tests {
             c.bus.write32(
                 singleton,
                 if mode == 1 {
-                    if index % 2 == 0 {
-                        OBJECT
-                    } else {
-                        0x8000_1234
-                    }
+                    if index % 2 == 0 { OBJECT } else { 0x8000_1234 }
                 } else {
                     0
                 },

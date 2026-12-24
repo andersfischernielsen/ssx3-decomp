@@ -1,10 +1,10 @@
 //! Menu file loading and the movie player's live runtime bookkeeping.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 mod bolt {
     pub const BANK_BYTES: u32 = 0x12000;
@@ -218,7 +218,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

@@ -18,11 +18,11 @@
 //! slot cannot change between the two looks), register garbage.
 
 use crate::abi::set_ret;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,11 +78,7 @@ fn gp(c: &Cpu) -> u32 {
 
 /// `x % d` as the PS2 `div` leaves it in `hi`.
 fn rem(x: i32, d: i32) -> i32 {
-    if d == 0 {
-        x
-    } else {
-        x.wrapping_rem(d)
-    }
+    if d == 0 { x } else { x.wrapping_rem(d) }
 }
 
 /// Does the reply at ring index `i` answer its request?
@@ -225,8 +221,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, FAKE};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::fakes::{self, FAKE, Map};
+    use crate::difftest::{DATA, fill};
 
     const REQ: u32 = DATA + 0x1000;
     const REP: u32 = DATA + 0x2000;

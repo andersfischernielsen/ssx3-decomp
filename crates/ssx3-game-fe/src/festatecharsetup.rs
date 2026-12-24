@@ -4,13 +4,13 @@
 //! results are Rust values; no local guest scratch or guest frames remain.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 const STATE_VTABLE: u32 = 0x08;
@@ -139,11 +139,7 @@ pub fn update(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn on_widget_notify(event: u64) -> u32 {
-    if event == 9 {
-        0x100
-    } else {
-        0x101
-    }
+    if event == 9 { 0x100 } else { 0x101 }
 }
 
 pub fn set_preview_active(c: &mut Cpu, this: u64, active: u64) -> Flow {
@@ -528,7 +524,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA, GAME_GP};
+    use crate::difftest::{self, DATA, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

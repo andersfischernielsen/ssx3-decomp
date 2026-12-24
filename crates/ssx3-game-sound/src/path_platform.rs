@@ -8,12 +8,12 @@
 //! registers `v1`, `at` and `f0`..`f1` are not reproduced.
 
 use crate::abi::{arg64, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -130,7 +130,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fresh, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fresh};
     use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;
 

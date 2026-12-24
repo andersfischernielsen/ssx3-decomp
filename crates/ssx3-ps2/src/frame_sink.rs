@@ -7,8 +7,8 @@
 //! little memory a renderer still reads ([`FrameMem`]: the textures), so
 //! the sink can render while the game goes on.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ssx3_render::chain::Mem;
 use ssx3_render::frame::{self, Built, Carry};
@@ -808,11 +808,11 @@ impl FrameMem {
                 if pages.contains_key(&(p as u32)) {
                     continue;
                 }
-                let gen = gens
+                let generation = gens
                     .and_then(|g| g.get(p))
                     .map_or(u64::MAX, |g| g.load(Ordering::Relaxed));
                 let page = match &store[p] {
-                    Some((pg, at)) if gen <= *at => pg.clone(),
+                    Some((pg, at)) if generation <= *at => pg.clone(),
                     _ => {
                         let pg: std::sync::Arc<Page> =
                             std::sync::Arc::new(ram[p * 4096..(p + 1) * 4096].try_into().unwrap());

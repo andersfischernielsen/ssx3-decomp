@@ -437,7 +437,7 @@ pub fn vsnprintf_entry(c: &mut Cpu, dest: u32, n: u32, fmt: u32, ap: u32) -> u32
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{self, elf_image, fakes, ram_diff_skipping, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng, elf_image, fakes, ram_diff_skipping};
     use ssx3_ee_rt::cpu::reg::*;
 
     const SPRINTF: u32 = 0x0041_7828;

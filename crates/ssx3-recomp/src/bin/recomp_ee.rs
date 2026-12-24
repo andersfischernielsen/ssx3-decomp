@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use ssx3_core::elf::Elf;
 use ssx3_recomp::eegen::{
-    emit_function, emit_function_named, extend_runs, fn_name, targets, Ctx, Func, Image, Stats,
+    Ctx, Func, Image, Stats, emit_function, emit_function_named, extend_runs, fn_name, targets,
 };
 use ssx3_recomp::{boundaries, index, write_if_changed};
 
@@ -90,12 +90,13 @@ fn main() {
     let mut text_ptrs: BTreeSet<u32> = BTreeSet::new();
     let mut a = 0x0043_ce00u32;
     while a + 4 <= 0x004a_5bbc {
-        if let Some(v) = img.word(a) {
-            if v & 3 == 0 && (0x0010_0000..text_end).contains(&v) {
-                text_ptrs.insert(v);
-                if !covered(&funcs, v) {
-                    new_entries.insert(v);
-                }
+        if let Some(v) = img.word(a)
+            && v & 3 == 0
+            && (0x0010_0000..text_end).contains(&v)
+        {
+            text_ptrs.insert(v);
+            if !covered(&funcs, v) {
+                new_entries.insert(v);
             }
         }
         a += 4;
@@ -147,12 +148,11 @@ fn main() {
     if let Ok(s) = fs::read_to_string(root.join("generated/discovered-names.tsv")) {
         for line in s.lines().filter(|l| !l.starts_with('#')) {
             let mut it = line.split('\t');
-            if let (Some(a), Some(n)) = (it.next(), it.next()) {
-                if let Ok(a) = u32::from_str_radix(a.trim_start_matches("0x"), 16) {
-                    if !n.starts_with("NOTFUNC_") {
-                        discovered_names.insert(a, n.to_string());
-                    }
-                }
+            if let (Some(a), Some(n)) = (it.next(), it.next())
+                && let Ok(a) = u32::from_str_radix(a.trim_start_matches("0x"), 16)
+                && !n.starts_with("NOTFUNC_")
+            {
+                discovered_names.insert(a, n.to_string());
             }
         }
     }
@@ -186,10 +186,11 @@ fn main() {
     for &(lo, hi) in &[(0x0043_ce00u32, 0x004a_5bbcu32)] {
         let mut a = lo;
         while a + 4 <= hi {
-            if let Some(v) = img.word(a) {
-                if v & 3 == 0 && all_insns.contains(&v) {
-                    data_refs.insert(v);
-                }
+            if let Some(v) = img.word(a)
+                && v & 3 == 0
+                && all_insns.contains(&v)
+            {
+                data_refs.insert(v);
             }
             a += 4;
         }
@@ -324,10 +325,10 @@ fn main() {
     if let Ok(rd) = fs::read_dir(&out_root) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if let Some(n) = name.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()) {
-                if n >= shards {
-                    let _ = fs::remove_dir_all(e.path());
-                }
+            if let Some(n) = name.strip_prefix('s').and_then(|n| n.parse::<usize>().ok())
+                && n >= shards
+            {
+                let _ = fs::remove_dir_all(e.path());
             }
         }
     }
@@ -339,7 +340,7 @@ fn main() {
         write_if_changed(
             dir.join("Cargo.toml"),
             format!(
-                "[package]\nname = \"{prefix}-s{s:02}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\n{}path = \"src/lib.rs\"\n\n[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
+                "[package]\nname = \"{prefix}-s{s:02}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[lib]\n{}path = \"src/lib.rs\"\n\n[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
                 if prefix == "ssx3-ee" { String::new() } else { format!("name = \"ssx3_ee_s{s:02}\"\n") }
             ),
         )
@@ -436,8 +437,12 @@ fn main() {
     fs::create_dir_all(game.join("src")).unwrap();
     let renamed = prefix != "ssx3-ee";
     let mut toml = format!(
-        "[package]\nname = \"{prefix}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n{}[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
-        if renamed { "[lib]\nname = \"ssx3_ee\"\n\n" } else { "" }
+        "[package]\nname = \"{prefix}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n{}[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
+        if renamed {
+            "[lib]\nname = \"ssx3_ee\"\n\n"
+        } else {
+            ""
+        }
     );
     for s in 0..shards {
         if renamed {
@@ -553,15 +558,14 @@ fn add_prof_hooks(code: &str) -> String {
     let mut out = String::with_capacity(code.len() + code.len() / 16);
     for line in code.split_inclusive('\n') {
         out.push_str(line);
-        if let Some(rest) = line.strip_prefix("pub fn f_") {
-            if rest.len() >= 8
-                && rest[8..].starts_with("(c: &mut Cpu) {")
-                && rest[..8].bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                out.push_str("ssx3_ee_rt::prof::enter(c, 0x");
-                out.push_str(&rest[..8]);
-                out.push_str(");\n");
-            }
+        if let Some(rest) = line.strip_prefix("pub fn f_")
+            && rest.len() >= 8
+            && rest[8..].starts_with("(c: &mut Cpu) {")
+            && rest[..8].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            out.push_str("ssx3_ee_rt::prof::enter(c, 0x");
+            out.push_str(&rest[..8]);
+            out.push_str(");\n");
         }
     }
     out

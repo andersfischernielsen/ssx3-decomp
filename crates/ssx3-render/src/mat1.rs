@@ -34,9 +34,9 @@
 //! qwords A, B}.
 
 use crate::bezier::{
-    emit_strip, gpu, project_xy, rewrite_st, ClipFlags, Mem, Raster, Rgba, Vertex, COLOUR, EOP,
-    FAN_TAG_A, FAN_TAG_B, FAN_TAG_CTX1, FAN_TAG_CTX2, FAN_TOGGLE, LAST_TOP, PACKET_A, PACKET_B,
-    RETURN_SAVE, STRIP_TAG_CTX1, STRIP_TAG_CTX2,
+    COLOUR, ClipFlags, EOP, FAN_TAG_A, FAN_TAG_B, FAN_TAG_CTX1, FAN_TAG_CTX2, FAN_TOGGLE, LAST_TOP,
+    Mem, PACKET_A, PACKET_B, RETURN_SAVE, Raster, Rgba, STRIP_TAG_CTX1, STRIP_TAG_CTX2, Vertex,
+    emit_strip, gpu, project_xy, rewrite_st,
 };
 
 /// Hash of the program this module implements.
@@ -521,7 +521,7 @@ mod tests {
     /// triangles the program clipped (all of a pass's fans dropped).
     #[test]
     fn check_sees_missing_fans() {
-        use crate::bezier::gpu::{uni, FANS};
+        use crate::bezier::gpu::{FANS, uni};
         let mut clipped = 0;
         for seed in 0..64 {
             let entry = 0x0610;

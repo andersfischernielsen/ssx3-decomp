@@ -40,12 +40,12 @@
 //! registers the callees do not read. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
@@ -1088,7 +1088,7 @@ mod tests {
     const TABLE_SURFACES: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 

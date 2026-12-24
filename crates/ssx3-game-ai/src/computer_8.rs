@@ -33,13 +33,13 @@
 //! taken as its low 32 bits. No tick-rate conversion applies: no value here is a time step.
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, GameModule};
+use ssx3_game_base::race::{GameModule, ai_table_word};
 
 type R<T> = Result<T, Unwound>;
 
@@ -704,7 +704,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
     use ssx3_game_base::race::Ai;
 
     const HOLDER_ARRAY: u32 = 0xc;

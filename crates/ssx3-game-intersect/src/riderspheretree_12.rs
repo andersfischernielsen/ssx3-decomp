@@ -11,8 +11,8 @@
 //! original tree pointer; the method is `void` and nothing reads it).
 
 use crate::abi::{arg, ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 // --- `cWorldRider` fields. -----------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
 
     const SEEDS: u32 = 120;
     // This list's magic (the machine salt; the leaf has no gated fakes, so its gate word

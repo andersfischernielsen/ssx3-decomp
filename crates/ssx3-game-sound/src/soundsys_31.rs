@@ -24,15 +24,15 @@
 //! functions. Kernel services: none (the sound work is guest calls).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{call_method, call_words, with_stack};
 use crate::ps2f::FpuF32;
 use crate::soundsys_37::{self, audio_push_params_bank_sound};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::Ai;
 use ssx3_game_visualfx::avalanche_6::proximity;
 
@@ -504,7 +504,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1034,8 +1034,8 @@ mod tests {
 mod value_tests {
     use super::*;
     use crate::audio_fakes::{self, AUDIO, GET_GAIN, GET_LISTENER, MEMSET, PLAY_PUSHED};
-    use crate::difftest::{fill, Rng};
-    use crate::driver_fakes::{self, pick, pointer, Returns, Row, Script};
+    use crate::difftest::{Rng, fill};
+    use crate::driver_fakes::{self, Returns, Row, Script, pick, pointer};
     use crate::ssx3_ee;
     use std::collections::BTreeSet;
 

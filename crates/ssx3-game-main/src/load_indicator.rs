@@ -8,8 +8,8 @@
 use crate::abi::{arg, ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// The share of the animation one frame advances: 1/60 at the game's own rate.
 const STEP: Addr = Addr(0x0049_df48);
@@ -40,8 +40,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0023_1f80, a_advance, "LoadIndic
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, kernel_map};
 
     const MAGIC: u64 = 0x5e0a_4c06;
     const PHASE: u32 = DATA + 0x1_1004;

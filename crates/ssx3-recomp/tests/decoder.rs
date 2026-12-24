@@ -3,7 +3,7 @@
 //! Every expected word here is hand-assembled from the R5900/MIPS III encoding,
 //! so these pin the decoder to the ISA rather than to Ghidra's rendering.
 
-use ssx3_recomp::r5900::{decode, Operands};
+use ssx3_recomp::r5900::{Operands, decode};
 
 fn op(w: u32) -> Operands {
     decode(w).operands

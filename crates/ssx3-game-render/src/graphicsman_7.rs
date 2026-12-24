@@ -21,13 +21,13 @@
 //! services: none.
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,22 +91,14 @@ fn div32(x: i32) -> i32 {
 #[inline]
 fn units64(x: i32) -> i32 {
     let u = (if x < 0 { x.wrapping_add(0x3f) } else { x }) >> 6;
-    if u > 0 {
-        u
-    } else {
-        1
-    }
+    if u > 0 { u } else { 1 }
 }
 
 /// Signed 32-bit divide (`Cpu::div`): quotient only, with the hardware special cases.
 #[inline]
 fn idiv(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -592,7 +584,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP, SP as TEST_SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;

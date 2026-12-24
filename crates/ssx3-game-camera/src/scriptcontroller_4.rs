@@ -29,11 +29,11 @@
 //! leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -319,11 +319,7 @@ pub fn script_cam_controller_start_script_camera(c: &mut Cpu, this: u32, cam: u3
     let kind = if v1 == 1 {
         Some(1u32)
     } else if (v1 as i64) < 2 {
-        if v1 == 0 {
-            Some(0u32)
-        } else {
-            None
-        }
+        if v1 == 0 { Some(0u32) } else { None }
     } else if v1 == 2 {
         Some(2u32)
     } else if v1 == 3 {
@@ -781,7 +777,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x4730;

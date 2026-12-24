@@ -23,12 +23,12 @@
 //! touched (the presenter shows it at 4:3).
 
 use ssx3_core::view::{MenuAspect, Screen};
-use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_render::direct::{self, Fill, FillSide, FillStop, Menu, XMap};
 use ssx3_render::frame::gm;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A UI object's id (`+0x38`): what the tables below name it by.
 const OBJECT_ID: u32 = 0x38;
@@ -1506,7 +1506,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         (0x00, LOAD_HINT_CLASS) => return Some(&LOAD_HINT_TEMPLATE),
         (0x00, LOAD_FE_CLASS) => return Some(&LOAD_FE_TEMPLATE),
         (0x00, LOAD_OUT_LODGE_CLASS) | (0x00, LOAD_IN_LODGE_CLASS) => {
-            return Some(&LOAD_LODGE_TEMPLATE)
+            return Some(&LOAD_LODGE_TEMPLATE);
         }
         (0x30, PREVIEW_CLASS) => return Some(&PREVIEW_TEMPLATE),
         (0x14, BRAGGING_RIGHTS_CLASS) => return Some(&BRAGGING_RIGHTS_TEMPLATE),
@@ -1776,10 +1776,10 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
             open_left: Vec::new(),
         });
     }
-    if let Some(root) = find(template.parts, ROOT) {
-        if let Some((origin, per_unit)) = view_x(c) {
-            direct::set_x_map(Some(active.x_map(root, origin, per_unit)));
-        }
+    if let Some(root) = find(template.parts, ROOT)
+        && let Some((origin, per_unit)) = view_x(c)
+    {
+        direct::set_x_map(Some(active.x_map(root, origin, per_unit)));
     }
     *ACTIVE.lock().unwrap() = Some(active);
     ON.store(true, Ordering::Relaxed);
@@ -2697,9 +2697,11 @@ mod tests {
                 _ => (&[0x005b_0b25], &[]),
             }
         };
-        assert!(sign_in
-            .iter()
-            .all(|id| find(&[ONLINE_SIGN_IN], *id).is_some()));
+        assert!(
+            sign_in
+                .iter()
+                .all(|id| find(&[ONLINE_SIGN_IN], *id).is_some())
+        );
         for state in online_states() {
             let t = fe(state).unwrap();
             let (with_frame, stay) = titles(state);

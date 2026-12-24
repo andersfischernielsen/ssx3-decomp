@@ -3,12 +3,12 @@
 //! Candidates are deliberately separate from installation.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::widget_support::UiColor;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
@@ -925,7 +925,7 @@ pub const QUALIFICATION_FRONTIERS: &[(u32, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use fakes::{fall_back, hook, prev_cell, Map};
+    use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
     use std::ptr::addr_of_mut;

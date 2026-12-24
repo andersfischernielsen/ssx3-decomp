@@ -34,12 +34,12 @@
 //! and the scratch `v0` of `CollSphereTree_ResetTransform`. No kernel service is used.
 
 use crate::abi::{arg, arg64, ret, set_fret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -299,7 +299,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, fresh, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, fill, fresh};
     use std::cell::Cell;
 
     const SEEDS: u32 = 300;

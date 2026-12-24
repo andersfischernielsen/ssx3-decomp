@@ -1,17 +1,17 @@
 //! `src/wscript/wscriptmission.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
+use crate::call::Callee;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -19,15 +19,15 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::fake;
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::FAKE;
     use crate::difftest::fill;
-    use crate::difftest::Rng;
-    use crate::difftest::DATA;
-    use ssx3_ee_rt::funcs::register_functions;
     use ssx3_ee_rt::funcs::FnEntry;
+    use ssx3_ee_rt::funcs::register_functions;
 
     /// Set in the child process that runs the test with the stub table.
     pub(crate) const OC679_CHILD_ENV: &str = "SSX3_OC679_CHILD";

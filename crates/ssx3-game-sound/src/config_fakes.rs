@@ -1,11 +1,11 @@
 //! Fixtures for the tests of what reads the configuration files: texts, the calls that load a
 //! file, and the real files where there is a disc image.
 
-use crate::difftest::{self, elf_image, Rng};
-use crate::driver_fakes::{pick, record, Script};
+use crate::difftest::{self, Rng, elf_image};
+use crate::driver_fakes::{Script, pick, record};
 use ssx3_core::iso::{Disc, SECTOR};
-use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use std::ops::Range;
 use std::sync::OnceLock;
 

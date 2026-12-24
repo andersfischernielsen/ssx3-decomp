@@ -53,13 +53,13 @@
 //! lowest one.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -801,7 +801,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, fresh, put_vec, Rng, DATA, GAME_GP, SP as STACK_TOP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, put_vec};
     use std::collections::HashMap;
 
     const SEEDS: u32 = 300;
@@ -1563,11 +1563,7 @@ mod tests {
     fn centre_for(r: &mut Rng, pattern: u32) -> [f32; 3] {
         [0, 1, 2].map(|i| {
             let mag = 300.0 + (r.next_u32() % 6000) as f32;
-            if (pattern >> i) & 1 != 0 {
-                -mag
-            } else {
-                mag
-            }
+            if (pattern >> i) & 1 != 0 { -mag } else { mag }
         })
     }
 

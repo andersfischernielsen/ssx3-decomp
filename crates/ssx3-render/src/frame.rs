@@ -36,7 +36,7 @@ use ssx3_core::hash::HashMap;
 use std::ops::Range;
 
 use crate::chain::Mem;
-use crate::gif::{reg, GifReader};
+use crate::gif::{GifReader, reg};
 use crate::vif::{Event, Vif1, VifRegs, VuCall};
 
 /// Fixed guest addresses.
@@ -98,11 +98,7 @@ pub mod dm {
 // Memory access.
 
 fn norm(a: u32) -> u32 {
-    if a >> 28 == 7 {
-        a
-    } else {
-        a & 0x1fff_ffff
-    }
+    if a >> 28 == 7 { a } else { a & 0x1fff_ffff }
 }
 
 /// A 32-bit word of EE memory.
@@ -1643,10 +1639,10 @@ pub fn build_cached(
                 if let (true, crate::direct::Cmd::Vu(steps)) =
                     (w.m.qword(tadr) == r.first_tag, &r.cmd)
                 {
-                    if direct_check() {
-                        if let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
-                            issues.push(format!("capture at {tadr:#x}: {e}"));
-                        }
+                    if direct_check()
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r)
+                    {
+                        issues.push(format!("capture at {tadr:#x}: {e}"));
                     }
                     let first = w.vif.events.len();
                     for run in steps.split_inclusive(|s| matches!(s, crate::direct::Step::Chain(_)))
@@ -1669,10 +1665,10 @@ pub fn build_cached(
                     continue;
                 }
                 if w.m.qword(tadr) == r.first_tag {
-                    if direct_check() {
-                        if let Some(e) = check_capture(w.m, &w.vif, tadr, r) {
-                            issues.push(format!("capture at {tadr:#x}: {e}"));
-                        }
+                    if direct_check()
+                        && let Some(e) = check_capture(w.m, &w.vif, tadr, r)
+                    {
+                        issues.push(format!("capture at {tadr:#x}: {e}"));
                     }
                     let header = std::array::from_fn(|i| {
                         u128::from_le_bytes(w.vif.mem[16 * i..16 * i + 16].try_into().unwrap())
@@ -1848,13 +1844,13 @@ pub fn build_cached(
                     // (A recording that did not end at its RET: dropped.)
                     let _ = w.vif.recorded();
                 }
-                if asp == 0 {
-                    if let Some(d) = w.in_payload.take() {
-                        // Flush VIF codes still pending in the payload.
-                        obs[d].ret_at_end = tadr == plan.draws[d].packets.end;
-                        payload_ranges[d] = Some(payload_start..w.events.len());
-                        region_start = w.events.len();
-                    }
+                if asp == 0
+                    && let Some(d) = w.in_payload.take()
+                {
+                    // Flush VIF codes still pending in the payload.
+                    obs[d].ret_at_end = tadr == plan.draws[d].packets.end;
+                    payload_ranges[d] = Some(payload_start..w.events.len());
+                    region_start = w.events.len();
                 }
             }
             if id == 0 {
@@ -2173,13 +2169,13 @@ mod tests {
 
     #[test]
     fn chain_cache_frees_a_batch_per_snapshot() {
-        let gen = CHAIN_CACHE_GEN as u32;
+        let generation = CHAIN_CACHE_GEN as u32;
         let mut c = ChainCache::default();
-        for a in 0..gen {
+        for a in 0..generation {
             c.insert_capped(key(a), chain(1));
         }
         // Live full, old empty: live becomes old.
-        c.insert_capped(key(gen), chain(2));
+        c.insert_capped(key(generation), chain(2));
         assert_eq!((c.live.len(), c.old.len()), (1, CHAIN_CACHE_GEN));
         // One batch per new snapshot, none for a repeated one.
         c.maybe_drain(1);
@@ -2188,21 +2184,21 @@ mod tests {
         c.maybe_drain(2);
         assert_eq!(c.old.len(), CHAIN_CACHE_GEN - 2 * CHAIN_CACHE_DRAIN);
         // Live full again while old drains: a new chain isn't kept.
-        for a in gen + 1..2 * gen + 1 {
+        for a in generation + 1..2 * generation + 1 {
             c.insert_capped(key(a), chain(1));
         }
         assert_eq!(c.live.len(), CHAIN_CACHE_GEN);
         let old = c.old.len();
-        c.insert_capped(key(3 * gen), chain(3));
-        assert_eq!((id(&c, 3 * gen), c.old.len()), (None, old));
+        c.insert_capped(key(3 * generation), chain(3));
+        assert_eq!((id(&c, 3 * generation), c.old.len()), (None, old));
         assert!(c.live.len() + c.old.len() <= 2 * CHAIN_CACHE_GEN);
     }
 
     #[test]
     fn chain_cache_prefers_live_and_promotes_old_hits() {
-        let gen = CHAIN_CACHE_GEN as u32;
+        let generation = CHAIN_CACHE_GEN as u32;
         let mut c = ChainCache::default();
-        for a in 0..=gen {
+        for a in 0..=generation {
             c.insert_capped(key(a), chain(1));
         }
         // Keys 0..gen are old now; re-record key 5 into live.

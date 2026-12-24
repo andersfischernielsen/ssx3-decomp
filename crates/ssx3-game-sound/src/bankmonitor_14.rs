@@ -24,14 +24,14 @@
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::snd_util::get_sound_info_value;
 use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
@@ -976,8 +976,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
-    use crate::driver_fakes::{self, Returns, Row, Script, BASE, LOCK, OBJECT, UNLOCK};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Returns, Row, Script, UNLOCK};
     use crate::path_fakes;
     use crate::ssx3_ee;
 

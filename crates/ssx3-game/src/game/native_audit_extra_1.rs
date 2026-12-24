@@ -21,12 +21,12 @@
 //! the event delivery points inside the loops of `AI_UpdateRivals`.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -466,11 +466,7 @@ pub fn rider_deflect_along_wall(c: &mut Cpu, rider: u32, contact: u32) -> R<()> 
     let step = lit(c, WALL_STEP);
     let turn = if zero.lt(angle) {
         let rest = limit - angle;
-        if zero.le(rest) {
-            rest.min(step)
-        } else {
-            zero
-        }
+        if zero.le(rest) { rest.min(step) } else { zero }
     } else {
         let rest = -limit - angle;
         if (-step).le(rest) {
@@ -608,7 +604,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.

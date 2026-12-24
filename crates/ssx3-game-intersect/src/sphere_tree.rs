@@ -4,10 +4,10 @@
 use crate::abi;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
-use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::SkelPoses;
 
 // RiderSphereTree. A bone transform consists of a position and a quaternion.
@@ -207,7 +207,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng, DATA};
+    use crate::difftest::{self, DATA, Rng, fakes};
     use crate::ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, SP};
 

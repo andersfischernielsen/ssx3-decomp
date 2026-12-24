@@ -19,11 +19,11 @@
 //! differential tests compare v0/v1 and the upper GPR halves as hard state.
 
 use crate::abi::{gpr128, r32, ret, set_word};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due, Resume};
+use crate::events::{Resume, back_edge_unwinds, deliver_event_here, event_due};
 use crate::mmi::{lq, pand, pcpyld, pcpyud, pnot, psubb, psubw};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -556,7 +556,7 @@ fn strcmp_diff(c: &mut Cpu) -> Resume<StrcmpStage> {
 mod tests {
     use super::*;
     use crate::difftest::events::{check_events, driven, schedule};
-    use crate::difftest::{fill, scramble, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill, scramble};
 
     /// A length biased toward the edges of each chunking stage.
     fn pick_len(r: &mut Rng) -> u32 {

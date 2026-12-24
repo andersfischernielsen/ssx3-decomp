@@ -23,12 +23,12 @@
 //! heads are kept). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -861,7 +861,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
@@ -1729,7 +1729,7 @@ mod tests {
 
     /// A counting setter behind `apply_fixture_at` (the setter is the miss fake).
     fn counting_fixture(c: &mut Cpu, base: u32) -> (u32, u32) {
-        use crate::difftest::fakes::{fake_call, FAKE, LOG_COUNT, LOG_UNWIND_AT};
+        use crate::difftest::fakes::{FAKE, LOG_COUNT, LOG_UNWIND_AT, fake_call};
         let (anim, target) = apply_fixture_at(c, 0xffff, base);
         c.bus.write32(base + 0x600 + VT_SETTER, FAKE);
         c.hooks.miss = fake_call;
@@ -1815,7 +1815,7 @@ mod tests {
     /// apply, the clock is put back, and a requested event stays due.
     #[test]
     fn ui_anim_apply_blends_off_the_clock() {
-        use crate::difftest::fakes::{fake_call, FAKE, LOG_UNWIND_AT};
+        use crate::difftest::fakes::{FAKE, LOG_UNWIND_AT, fake_call};
         thread_local! {
             static SEEN: std::cell::Cell<(u32, u64)> = const { std::cell::Cell::new((0, 0)) };
         }
@@ -1877,7 +1877,7 @@ mod tests {
     /// right after the blend the event is due at the clock the blend put back.
     #[test]
     fn ui_anim_apply_blend_keeps_event_requests() {
-        use crate::difftest::fakes::{fake_call, FAKE, LOG_UNWIND_AT};
+        use crate::difftest::fakes::{FAKE, LOG_UNWIND_AT, fake_call};
         fn no_event(_: &mut Cpu) -> bool {
             false
         }
@@ -2052,7 +2052,7 @@ mod tests {
     /// apply (and a count shrunk to the applied frame does not call the setter).
     #[test]
     fn ui_anim_apply_restores_stopped_timeline_frame() {
-        use crate::difftest::fakes::{fake_call, FAKE, LOG_COUNT, LOG_UNWIND_AT};
+        use crate::difftest::fakes::{FAKE, LOG_COUNT, LOG_UNWIND_AT, fake_call};
         let mut c = crate::difftest::fresh();
         crate::difftest::elf_image(&mut c);
         c.bus.write32(GATE, 0);
@@ -2149,7 +2149,7 @@ mod tests {
     /// the frame's own values back.
     #[test]
     fn ui_anim_apply_restores_stopped_endless_timeline_frame() {
-        use crate::difftest::fakes::{fake_call, FAKE, LOG_COUNT, LOG_UNWIND_AT};
+        use crate::difftest::fakes::{FAKE, LOG_COUNT, LOG_UNWIND_AT, fake_call};
         let mut c = crate::difftest::fresh();
         crate::difftest::elf_image(&mut c);
         c.bus.write32(GATE, 0);

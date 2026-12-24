@@ -24,10 +24,10 @@
 //! clobber).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1549,12 +1549,13 @@ pub fn select_request(c: &mut Cpu, list: u32, channel: u32) -> R<i32> {
         let expired = lifetime != 0 && lifetime < age;
         let mut blocked = false;
         let mode = rw(c, CHANNEL_MODES.wrapping_add(channel << 2));
-        if mode == 1 && rb(c, event + EV_FLAGS) & 1 != 0 {
-            if let Some(slot) = find_bank_slot(c, r + REC_ARGS) {
-                let data = rw(c, slot);
-                let minimum = rh(c, data + 0x16);
-                blocked = rh(c, event + EV_PRIORITY) < minimum;
-            }
+        if mode == 1
+            && rb(c, event + EV_FLAGS) & 1 != 0
+            && let Some(slot) = find_bank_slot(c, r + REC_ARGS)
+        {
+            let data = rw(c, slot);
+            let minimum = rh(c, data + 0x16);
+            blocked = rh(c, event + EV_PRIORITY) < minimum;
         }
         if expired {
             gcall(c, FREE_QUEUE_SLOT, [i])?;
@@ -3198,60 +3199,62 @@ pub fn assign_variations(c: &mut Cpu, phrase: u32, sel: u32, thr: u64) -> R<u32>
         let first = rb(c, ent + SEL_ENT_START);
         wb(c, ent + SEL_ENT_CUR, first);
     }
-    framed(c, 0xb0, |c, sp| loop {
-        let mut fits = true;
-        if thr != 0 {
-            let slots = rb(c, phrase + LAYER_CNT) >> 2;
-            let mut total = 0u32;
-            for i in 0..slots {
-                let found = decode_slot(c, sel, i, sp)?;
-                let len = rw(c, sp);
-                if found {
-                    total = total.wrapping_add(len);
+    framed(c, 0xb0, |c, sp| {
+        loop {
+            let mut fits = true;
+            if thr != 0 {
+                let slots = rb(c, phrase + LAYER_CNT) >> 2;
+                let mut total = 0u32;
+                for i in 0..slots {
+                    let found = decode_slot(c, sel, i, sp)?;
+                    let len = rw(c, sp);
+                    if found {
+                        total = total.wrapping_add(len);
+                    }
+                }
+                let size = rw(c, gp(c).wrapping_add(GP_BUFFER_SIZE));
+                let percent = if size != 0 {
+                    (total as i32).wrapping_mul(100).wrapping_div(size as i32) as i64
+                } else {
+                    0
+                };
+                if (thr as i64) < percent {
+                    fits = false;
                 }
             }
-            let size = rw(c, gp(c).wrapping_add(GP_BUFFER_SIZE));
-            let percent = if size != 0 {
-                (total as i32).wrapping_mul(100).wrapping_div(size as i32) as i64
-            } else {
-                0
-            };
-            if (thr as i64) < percent {
+            if fits
+                && rb(c, phrase + LAYER_VARS) != 0
+                && gcall(c, BUILD_SENTENCE_PART, [sel, phrase])? == 0
+            {
                 fits = false;
             }
-        }
-        if fits
-            && rb(c, phrase + LAYER_VARS) != 0
-            && gcall(c, BUILD_SENTENCE_PART, [sel, phrase])? == 0
-        {
-            fits = false;
-        }
-        if fits {
-            return Ok(1);
-        }
-        let slots = rb(c, phrase + LAYER_CNT) >> 2;
-        let mut i = slots as i32 - 1;
-        let mut ent = sel.wrapping_add((i as u32) << 3);
-        let mut limit = rb(c, ent + SEL_ENT_START) + rb(c, ent + SEL_ENT_LEN);
-        let mut cur = rb(c, ent + SEL_ENT_CUR);
-        let wrapped = loop {
-            let next = cur.wrapping_add(1);
-            wb(c, ent + SEL_ENT_CUR, next);
-            if (next & 0xff) < limit {
-                break false;
+            if fits {
+                return Ok(1);
             }
-            let first = rb(c, ent + SEL_ENT_START);
-            wb(c, ent + SEL_ENT_CUR, first);
-            i -= 1;
-            ent = ent.wrapping_sub(8);
-            if i < 0 {
-                break true;
+            let slots = rb(c, phrase + LAYER_CNT) >> 2;
+            let mut i = slots as i32 - 1;
+            let mut ent = sel.wrapping_add((i as u32) << 3);
+            let mut limit = rb(c, ent + SEL_ENT_START) + rb(c, ent + SEL_ENT_LEN);
+            let mut cur = rb(c, ent + SEL_ENT_CUR);
+            let wrapped = loop {
+                let next = cur.wrapping_add(1);
+                wb(c, ent + SEL_ENT_CUR, next);
+                if (next & 0xff) < limit {
+                    break false;
+                }
+                let first = rb(c, ent + SEL_ENT_START);
+                wb(c, ent + SEL_ENT_CUR, first);
+                i -= 1;
+                ent = ent.wrapping_sub(8);
+                if i < 0 {
+                    break true;
+                }
+                limit = rb(c, ent + SEL_ENT_START) + rb(c, ent + SEL_ENT_LEN);
+                cur = rb(c, ent + SEL_ENT_CUR);
+            };
+            if wrapped {
+                return Ok(0);
             }
-            limit = rb(c, ent + SEL_ENT_START) + rb(c, ent + SEL_ENT_LEN);
-            cur = rb(c, ent + SEL_ENT_CUR);
-        };
-        if wrapped {
-            return Ok(0);
         }
     })
 }
@@ -3688,8 +3691,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{Rng, DATA, GAME_GP, SP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;

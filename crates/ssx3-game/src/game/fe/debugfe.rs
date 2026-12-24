@@ -3,16 +3,16 @@
 
 use crate::abi::r32;
 
+use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Frame;
 
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::call_indirect;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::call_indirect;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -127,9 +127,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 
@@ -317,11 +317,11 @@ pub(crate) mod tests {
             &|c, seed| init_loop_fixture(c, seed, 0x001d_ae20),
         );
     }
+    use crate::difftest::RA as SENTINEL_RA;
+    use crate::difftest::events::Events;
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
-    use crate::difftest::RA as SENTINEL_RA;
     use crate::game::bx::bxstringctor::tests::alloc_base as alloc_base_bx;
     use crate::game::bx::bxstringctor::tests::be_library as be_library_bx;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_machine_ctrl;

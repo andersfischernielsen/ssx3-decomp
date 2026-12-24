@@ -1,11 +1,11 @@
 //! Menu asset boundaries over the live preview and graphics layouts.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
-use crate::waits::{pass_to_event, At, SCANLINE_CYCLES};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::waits::{At, SCANLINE_CYCLES, pass_to_event};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 mod bolt {
     pub const TABLE_COUNT: u32 = 10;
@@ -240,7 +240,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, fill, DATA};
+    use crate::difftest::{self, DATA, fakes, fill};
     use fakes::{fall_back, hook, prev_cell};
 
     const GATE: u32 = DATA + 0x3f1b0;
@@ -537,11 +537,7 @@ mod tests {
                 c.bus.write32(QUERIES, n + 1);
                 if c.bus.read32(HARDWARE_IDLE) != 0 {
                     let state = c.bus.read32(OBJECT + SWAP_STATE);
-                    if state == 0 {
-                        1 << 40
-                    } else {
-                        0
-                    }
+                    if state == 0 { 1 << 40 } else { 0 }
                 } else if c.bus.read32(STUCK) != 0 {
                     0
                 } else if n < c.bus.read32(BUSY_QUERIES) {
@@ -1040,7 +1036,7 @@ mod tests {
     /// frames.
     #[test]
     fn advance_render_wait_stops_at_each_event() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let poll = |c: &mut Cpu, most: u32| {
             let started = c.cycles;
             (1..=most)

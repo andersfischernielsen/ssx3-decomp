@@ -233,10 +233,26 @@ fn draws(path: &str, bytes: &[u8], dir: &str) {
             }
             txt += &format!(
                 "{i:5} prim {:#05x} prims {:5} bbox {:?} tbp {:#x} tbw {} psm {:#x} tw {} th {} tcc {} tfx {} cbp {:#x} cpsm {:#x} csm {} csa {} cld {} | tex1 {:#x} clamp {:#x} frame {:#x} alpha {:#x} test {:#x} {name}\n",
-                e.prim, e.prims, e.bbox,
-                t & 0x3fff, (t >> 14) & 0x3f, (t >> 20) & 0x3f, (t >> 26) & 0xf, (t >> 30) & 0xf,
-                (t >> 34) & 1, (t >> 35) & 3, (t >> 37) & 0x3fff, (t >> 51) & 0xf, (t >> 55) & 1,
-                (t >> 56) & 0x1f, (t >> 61) & 7, e.tex1, e.clamp, e.frame, e.alpha, e.test
+                e.prim,
+                e.prims,
+                e.bbox,
+                t & 0x3fff,
+                (t >> 14) & 0x3f,
+                (t >> 20) & 0x3f,
+                (t >> 26) & 0xf,
+                (t >> 30) & 0xf,
+                (t >> 34) & 1,
+                (t >> 35) & 3,
+                (t >> 37) & 0x3fff,
+                (t >> 51) & 0xf,
+                (t >> 55) & 1,
+                (t >> 56) & 0x1f,
+                (t >> 61) & 7,
+                e.tex1,
+                e.clamp,
+                e.frame,
+                e.alpha,
+                e.test
             );
         }
         std::fs::write(format!("{dir}/f{seg:02}.txt"), txt).unwrap();

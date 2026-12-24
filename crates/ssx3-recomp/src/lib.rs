@@ -36,4 +36,4 @@ pub fn write_if_changed(
 }
 
 pub use boundaries::boundaries;
-pub use symbols::{index, Function, FunctionIndex};
+pub use symbols::{Function, FunctionIndex, index};

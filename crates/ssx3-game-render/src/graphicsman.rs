@@ -32,12 +32,12 @@
 //! boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -239,11 +239,7 @@ fn component_id(c: &mut Cpu, list: u32, idx: u32) -> u16 {
 
 fn abs_diff(l: i32, r: i32) -> i32 {
     let d = l.wrapping_sub(r);
-    if d < 0 {
-        d.wrapping_neg()
-    } else {
-        d
-    }
+    if d < 0 { d.wrapping_neg() } else { d }
 }
 
 // --- PS2GraphicsMan_MatchBlendedMatrix (0x369a78). --------------------------------------------
@@ -713,7 +709,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;

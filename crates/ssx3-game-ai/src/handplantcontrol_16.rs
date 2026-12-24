@@ -8,8 +8,8 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -111,7 +111,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, V0};
     use ssx3_ee_rt::cpu::sx;
 

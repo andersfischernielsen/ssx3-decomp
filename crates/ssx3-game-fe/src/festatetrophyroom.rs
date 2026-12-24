@@ -5,16 +5,16 @@
 //! argument lanes of `BELibrary_GetInterface` and the virtual targets.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_replay::replaycache_6::replay_write_save_block_value;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
 const VTABLE: u32 = 8;
 const STATE_ID: u32 = 0x0c;
@@ -304,11 +304,7 @@ pub fn rewards_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> Flow {
 }
 
 pub fn list_notify(event: u64) -> u32 {
-    if matches!(event, 8 | 9) {
-        0x100
-    } else {
-        0x101
-    }
+    if matches!(event, 8 | 9) { 0x100 } else { 0x101 }
 }
 
 // SetCountText remains legacy: its sprintf/UIText chain needs one composed owned
@@ -1520,7 +1516,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[];
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, GAME_GP};
+    use crate::difftest::{self, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -2698,7 +2694,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod n37_tests {
     use super::*;
-    use crate::difftest::{self, fakes, GAME_GP};
+    use crate::difftest::{self, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1};
     use std::ptr::addr_of_mut;

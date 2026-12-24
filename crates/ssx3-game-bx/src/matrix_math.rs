@@ -4,13 +4,13 @@
 //! Q, MAC and status as the macro instructions left behind.
 
 use crate::abi::{self, arg, arg64, farg};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32 as Float;
 use crate::ps2main::{sin_cos, with_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
-use ssx3_ee_rt::Cpu;
 
 const DET2: u32 = 0x0031_b088;
 const DETERMINANT: u32 = 0x0031_b178;
@@ -375,9 +375,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{
-        self,
+        self, DATA, GAME_GP,
         fakes::{self, fall_back, hook, prev_cell},
-        DATA, GAME_GP,
     };
     use crate::ssx3_ee::s10;
 

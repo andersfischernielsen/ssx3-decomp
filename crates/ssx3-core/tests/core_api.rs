@@ -4,8 +4,8 @@
 //! little-endian accesses, the cached/uncached RAM aliases, and the syscall and
 //! memory-map tables.
 
-use ssx3_core::memory_map::{self as map, device, Segment};
-use ssx3_core::{syscall, Memory};
+use ssx3_core::memory_map::{self as map, Segment, device};
+use ssx3_core::{Memory, syscall};
 
 #[test]
 fn ram_roundtrip_u32() {

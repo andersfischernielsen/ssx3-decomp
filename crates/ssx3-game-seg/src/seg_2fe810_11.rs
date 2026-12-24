@@ -28,12 +28,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::waits::{pass_cycles, At, SCANLINE_CYCLES};
+use crate::waits::{At, SCANLINE_CYCLES, pass_cycles};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -889,7 +889,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2019,7 +2019,7 @@ mod tests {
     /// head, the halt after sixty frames of scanlines.
     #[test]
     fn libmpeg_get_bits_lets_twelve_cycles_pass() {
-        use crate::waits::testing::{watch, LINE};
+        use crate::waits::testing::{LINE, watch};
         let busy = || {
             let mut c = crate::difftest::fresh();
             prepare(&mut c, 0, 0x0040_72e8);

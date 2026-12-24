@@ -2,9 +2,9 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Flow;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::object_calls::{back_edge, call, enter};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -106,8 +106,8 @@ fn a_update_view(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use crate::difftest::GAME_GP;
+    use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use ssx3_game_base::journaled;
     use ssx3_game_base::object_calls::testing::*;
 

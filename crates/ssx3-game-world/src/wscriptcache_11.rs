@@ -30,11 +30,11 @@
 //! none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -677,11 +677,7 @@ pub fn av_parse_subtitles(c: &mut Cpu, list_full: u64, text_full: u64, len_full:
 /// 0, else record 0 (the old compare `-1 < row - 1` on signed registers).
 fn current_record(row: u32) -> u32 {
     let prev = sx(row.wrapping_sub(1)) as i64;
-    if -1i64 < prev {
-        row.wrapping_sub(1)
-    } else {
-        0
-    }
+    if -1i64 < prev { row.wrapping_sub(1) } else { 0 }
 }
 
 /// One field of a row (`column`), `s1` bytes into the text: whichever token's slot equals the
@@ -895,7 +891,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;

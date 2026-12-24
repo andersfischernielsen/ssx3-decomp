@@ -16,10 +16,10 @@
 //! frames and the scratch values the old bodies left in registers.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,11 +78,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 pub fn last(c: &mut Cpu, list: u32) -> u32 {
     let tail = rd32(c, list + L_TAIL);
     let first = rd32(c, tail + N_PREV);
-    if first == tail {
-        0
-    } else {
-        tail
-    }
+    if first == tail { 0 } else { tail }
 }
 
 /// `void UIList_PushFront(UIList* list, UIObject* item)` (0x3978f0): link `item` in at the head.
@@ -315,7 +311,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.

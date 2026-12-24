@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
-use ssx3_engine::settings_menu::{View, ITEMS};
+use ssx3_engine::settings_menu::{ITEMS, View};
 
 struct State {
     /// What runs and what the overlay shows: the file's values with the
@@ -132,7 +132,9 @@ pub fn set(key: &str, value: &str) {
     } else {
         s.file.push((key.to_string(), value.to_string()));
     }
-    let mut text = String::from("# SSX 3 settings (edited by the settings overlay, F10). The SSX3_* environment\n# variables of the same names override these.\n");
+    let mut text = String::from(
+        "# SSX 3 settings (edited by the settings overlay, F10). The SSX3_* environment\n# variables of the same names override these.\n",
+    );
     for (k, v) in &s.file {
         if v.is_empty() || is_debug_key(k) {
             continue;
@@ -277,10 +279,10 @@ fn text(img: &mut [u32], w: u32, x: u32, y: u32, s: &str, c: u32) {
             for gx in 0..8 {
                 if row & (1 << gx) != 0 {
                     let (px, py) = (x + k as u32 * 8 + gx, y + gy as u32);
-                    if px < w {
-                        if let Some(p) = img.get_mut((py * w + px) as usize) {
-                            *p = c;
-                        }
+                    if px < w
+                        && let Some(p) = img.get_mut((py * w + px) as usize)
+                    {
+                        *p = c;
                     }
                 }
             }
@@ -291,8 +293,8 @@ fn text(img: &mut [u32], w: u32, x: u32, y: u32, s: &str, c: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssx3_engine::settings_menu::{Action, Menu, Outcome};
     use ssx3_engine::Settings;
+    use ssx3_engine::settings_menu::{Action, Menu, Outcome};
     use std::sync::Mutex;
 
     /// Tests that set the global store take this (the golden fixture and
@@ -311,20 +313,23 @@ mod tests {
         keys.extend(env.iter().map(|(k, _)| *k));
         let priors: Vec<(&str, Option<String>)> =
             keys.iter().map(|k| (*k, std::env::var(k).ok())).collect();
-        std::env::set_var("SSX3_SETTINGS", dir.join("ssx3-settings.cfg"));
+        // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+        unsafe { std::env::set_var("SSX3_SETTINGS", dir.join("ssx3-settings.cfg")) };
         std::fs::write(path(), fixture).unwrap();
         for (k, v) in env {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         load();
         f();
         for (k, v) in priors {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test-only environment write, as before Rust 2024 made it `unsafe`.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         *STATE.write().unwrap() = None;

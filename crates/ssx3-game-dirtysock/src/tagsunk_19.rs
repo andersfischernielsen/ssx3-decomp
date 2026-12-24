@@ -16,18 +16,18 @@
 //! (allocation answer `0xfffffff8`). Kernel services: none (all callees are guest functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
-use crate::tagsunk_17::{
-    alloc_event, event_list, post_error, post_plain_event, post_reply_error, queue_event,
-    reply_number, reply_status, reply_string, reply_text, set_string, C_BX_STRING_ASSIGN_CSTR,
-    C_BX_STRING_CTOR_CSTR,
-};
 use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use crate::tagsunk_17::{
+    C_BX_STRING_ASSIGN_CSTR, C_BX_STRING_CTOR_CSTR, alloc_event, event_list, post_error,
+    post_plain_event, post_reply_error, queue_event, reply_number, reply_status, reply_string,
+    reply_text, set_string,
+};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -553,7 +553,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -953,7 +953,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, interrupt, name, poke, put32, setup, text, LOBBY, NAMES,
+        LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
 
     /// The states that matter: down, and up with an empty low half.
@@ -1044,7 +1044,7 @@ mod reply_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        boundary, interrupt, poke, reply, value, INFO, LIST_HEAD, OLD_LIST, ROUNDS, VALUES,
+        INFO, LIST_HEAD, OLD_LIST, ROUNDS, VALUES, boundary, interrupt, poke, reply, value,
     };
 
     const CALLS: u32 = 3;

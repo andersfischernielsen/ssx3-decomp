@@ -5,12 +5,12 @@
 //! proofs; their remaining legacy calls therefore replace only explicit lanes.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const INPUT_BINDING: u32 = 0x18;
 const BINDING_PAD: u32 = 0;
@@ -293,8 +293,8 @@ pub const PENDING_CONTINUATION_PROOFS: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, DATA};
-    use fakes::{fall_back, hook, prev_cell, Map};
+    use crate::difftest::{DATA, fakes};
+    use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;

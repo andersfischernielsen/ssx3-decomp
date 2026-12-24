@@ -12,11 +12,11 @@
 //! stays empty and the authored adapters are `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 // --- Shared guest layouts -----------------------------------------------------------------
 
@@ -1026,11 +1026,7 @@ pub fn chal_update(c: &mut Cpu, this: u64) -> Flow {
 
 /// `OnWidgetNotify(this, widget, key)`: keys 8 and 9 answer 0x100, everything else 0x101.
 pub fn chal_on_widget_notify(key: u64) -> u32 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 /// `OnWidgetCreated(this, widget)`: wire each named widget to its role.
@@ -2677,11 +2673,7 @@ pub fn news_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64) -
 }
 
 pub fn news_on_widget_notify(notification: u64) -> u32 {
-    if notification == 4 {
-        0
-    } else {
-        0x101
-    }
+    if notification == 4 { 0 } else { 0x101 }
 }
 
 /// `v31(this, event, data)`: the news text arrives as event 0xe2; line breaks become spaces

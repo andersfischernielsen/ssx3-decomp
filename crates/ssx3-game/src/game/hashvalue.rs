@@ -16,11 +16,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 fn hash_step(h: u32, ch: u8) -> u32 {
     let h = (h << 4).wrapping_add(ch as i8 as i32 as u32);
     let top = h & 0xf000_0000;
-    if top != 0 {
-        h ^ (top >> 23) ^ top
-    } else {
-        h
-    }
+    if top != 0 { h ^ (top >> 23) ^ top } else { h }
 }
 
 /// `GetHashValue32(const char*)` computed natively: the hash of `s` up to its
@@ -38,9 +34,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fresh;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::RA as SENTINEL;
+    use crate::difftest::Rng;
 
     /// The native helper agrees with the guest function.
     #[test]

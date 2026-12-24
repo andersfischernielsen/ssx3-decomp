@@ -7,7 +7,7 @@
 
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::{cpu::reg::GP, funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
 use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -67,7 +67,7 @@ fn find_leaf(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, put_words, scramble, Rng, DATA, GAME_GP, RA};
+    use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, put_words, scramble};
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     const WORLD: u32 = DATA + 0x10000;

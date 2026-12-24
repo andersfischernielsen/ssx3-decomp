@@ -18,10 +18,10 @@
 //! conversion at other tick rates (a no-op at 60 Hz).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -324,11 +324,7 @@ pub fn crowd_anim2d_step_frame(c: &mut Cpu, frame: u64, count: u64, mode_ptr: u3
         }
         1 => {
             let next = sx((frame as u32).wrapping_sub(1));
-            if -1i64 < next as i64 {
-                next
-            } else {
-                0
-            }
+            if -1i64 < next as i64 { next } else { 0 }
         }
         2 => {
             if count == 1 {
@@ -604,7 +600,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 

@@ -18,14 +18,14 @@
 //! adapters are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 type R<T> = Result<T, Unwound>;
@@ -858,10 +858,10 @@ pub fn setup_mp_widget(c: &mut Cpu, widget: u64) -> Flow {
     } else {
         None
     };
-    if let Some(name) = name {
-        if widget_is_id(c, widget, name)? {
-            wcall(c, widget, WIDGET_VISIBLE_SLOT, &[1])?;
-        }
+    if let Some(name) = name
+        && widget_is_id(c, widget, name)?
+    {
+        wcall(c, widget, WIDGET_VISIBLE_SLOT, &[1])?;
     }
     Ok(())
 }
@@ -2375,11 +2375,7 @@ mod tests {
         {
             for lane in 0..3u32 {
                 let value = if seed / 8 % 2 == 0 {
-                    if i == lane as usize {
-                        1.0f32
-                    } else {
-                        0.0
-                    }
+                    if i == lane as usize { 1.0f32 } else { 0.0 }
                 } else {
                     ((seed % 7) as f32 - 3.0) * 0.125 + (i + lane as usize + 1) as f32 * -0.25
                 };
@@ -2537,11 +2533,7 @@ mod tests {
         {
             for lane in 0..3u32 {
                 let value = if seed / 8 % 2 == 0 {
-                    if i == lane as usize {
-                        1.0f32
-                    } else {
-                        0.0
-                    }
+                    if i == lane as usize { 1.0f32 } else { 0.0 }
                 } else {
                     ((seed % 7) as f32 - 3.0) * 0.125 + (i + lane as usize + 1) as f32 * -0.25
                 };

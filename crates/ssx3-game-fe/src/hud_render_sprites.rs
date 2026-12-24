@@ -29,13 +29,13 @@ use crate::hud_elements::{
     elem_size_value,
 };
 use crate::hud_render::{
-    call_stack, colour_at, draw_elem_sprite, draw_text_elem, draw_text_lerp_rect, elem,
-    font_colour, font_offset, font_scale, pulse, set_layer, HudRender, Item, Res, TextElem,
-    TextLerp,
+    HudRender, Item, Res, TextElem, TextLerp, call_stack, colour_at, draw_elem_sprite,
+    draw_text_elem, draw_text_lerp_rect, elem, font_colour, font_offset, font_scale, pulse,
+    set_layer,
 };
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::race::{Ai, GameModule};
 
 // ---------------------------------------------------------------------------------------------
@@ -609,7 +609,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use crate::hud_render::tests::{
-        arm_boundary, context_from_frame, fixture, ArmFn, ArmSetup, FRAME, THIS,
+        ArmFn, ArmSetup, FRAME, THIS, arm_boundary, context_from_frame, fixture,
     };
     use crate::hud_render::{after_arm, hud};
     use ssx3_ee_rt::cpu::reg::SP;

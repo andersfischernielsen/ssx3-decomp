@@ -3,6 +3,7 @@ name = "ssx3-game-base"
 description = "What every hand-written SSX 3 unit builds on: the register ABI, typed guest calls and memory, PS2 floats, event checks, and the boundary oracle for tests."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

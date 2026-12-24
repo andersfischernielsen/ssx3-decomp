@@ -28,11 +28,11 @@
 //! services: none.
 
 use crate::abi::arg;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_bx::bxstring as bx;
@@ -964,11 +964,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_5`).

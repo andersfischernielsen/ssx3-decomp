@@ -21,11 +21,11 @@
 //! copies included). Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -724,11 +724,7 @@ pub fn anim_object_v53(c: &mut Cpu, this_full: u64) -> (u64, FpuF32) {
 /// -1 (all ones).
 pub fn anim_object_v31(c: &mut Cpu, this_full: u64) -> u64 {
     let x = rd_fpu(c, (this_full as u32).wrapping_add(ANIM_TIME));
-    if FpuF32::ZERO.le(x) {
-        1
-    } else {
-        u64::MAX
-    }
+    if FpuF32::ZERO.le(x) { 1 } else { u64::MAX }
 }
 
 /// `void IntersectInfo_dtor_3(IntersectInfo* this, int flags)` (0x361340).
@@ -776,11 +772,7 @@ pub fn anim_teeter_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// else -1 (all ones).
 pub fn anim_teeter_v31(c: &mut Cpu, this_full: u64) -> u64 {
     let x = rd_fpu(c, (this_full as u32).wrapping_add(ANIM_TEETER_TIME));
-    if FpuF32::ZERO.le(x) {
-        1
-    } else {
-        u64::MAX
-    }
+    if FpuF32::ZERO.le(x) { 1 } else { u64::MAX }
 }
 
 /// `void BoostModifier_v01(BoostModifier* this, int flags)` (0x361488).
@@ -899,11 +891,7 @@ pub fn roller_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()
 /// radius at `+0x20` is >= 17.0f, else 0.
 pub fn roller_modifier_is_transform_finished(c: &mut Cpu, this_full: u64) -> u64 {
     let x = rd_fpu(c, (this_full as u32).wrapping_add(0x20));
-    if ROLLER_COMPLETE_RADIUS.le(x) {
-        1
-    } else {
-        0
-    }
+    if ROLLER_COMPLETE_RADIUS.le(x) { 1 } else { 0 }
 }
 
 /// `void RollerModifier_SetTransformBounds(RollerModifier* this, void* xf)` (0x361d00):
@@ -935,11 +923,7 @@ pub fn anim_combo_v31(c: &mut Cpu, this_full: u64) -> u64 {
     } else {
         rd_fpu(c, this.wrapping_add(ANIM_INPUT))
     };
-    if FpuF32::ZERO.le(x) {
-        1
-    } else {
-        u64::MAX
-    }
+    if FpuF32::ZERO.le(x) { 1 } else { u64::MAX }
 }
 
 /// `void AnimDeltaNode_dtor(AnimDeltaNode* this, int flags)` (0x361de0): publish the
@@ -1348,11 +1332,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_2`).
     const GATE: u32 = DATA + 0x2d40;

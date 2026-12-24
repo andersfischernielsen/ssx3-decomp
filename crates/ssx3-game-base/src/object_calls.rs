@@ -6,10 +6,10 @@
 //! rest. [`crate::call::gcall`] passes words and clears those of `a0` to `a3` it is not given.
 
 use crate::abi::ret;
-use crate::call::{call_ptr, sp, Flow, Frame, Unwound, VSlot, JOB_RA};
+use crate::call::{Flow, Frame, JOB_RA, Unwound, VSlot, call_ptr, sp};
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 
 #[cfg(feature = "difftest")]
 pub mod testing;

@@ -11,10 +11,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 #[cfg(test)]
 mod tests {
-    use crate::call::{gcall, Unwound, JOB_RA};
-    use crate::difftest::{fresh, DATA, SP};
-    use ssx3_ee_rt::cpu::reg::{A0, RA, T0};
+    use crate::call::{JOB_RA, Unwound, gcall};
+    use crate::difftest::{DATA, SP, fresh};
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::reg::{A0, RA, T0};
     use std::sync::Mutex;
 
     const PLATFORM_OPEN: u32 = 0x003e_3208;

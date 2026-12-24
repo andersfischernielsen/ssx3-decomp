@@ -2,22 +2,22 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
+use crate::call::call_ptr;
+use crate::call::guest;
+use crate::call::sp;
 pub(crate) use crate::game::dirtysock::tagsunk::sw;
 pub(crate) use crate::game::render::particle::at;
 pub(crate) use crate::game::scripter::ssxscriptengine::p as p_4;
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -1567,9 +1567,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::FAKE;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use ssx3_ee as ee;
 
@@ -2178,8 +2178,8 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::replay::playbackman::tests::OC683_STREAM;
 
-    pub(crate) use crate::game::replay::playbackman::tests::oc683_world;
     pub(crate) use crate::game::replay::playbackman::tests::OC683_STATE;
+    pub(crate) use crate::game::replay::playbackman::tests::oc683_world;
 
     // The stream of `ReplayStream_Decompress`: the block pointer at +4 and
     // the write pointer at +8, the `u8 **` cursor and the source tag.

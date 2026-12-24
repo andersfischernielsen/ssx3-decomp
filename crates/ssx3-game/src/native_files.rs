@@ -35,11 +35,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ssx3_core::iso::Disc;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
 
 use crate::abi;
-use crate::call::{guest, Callee, Frame};
+use crate::call::{Callee, Frame, guest};
 
 /// Device number of a native handle (`handle >> 24`; the game uses 1 = cd,
 /// 2 = host0:).
@@ -353,17 +353,17 @@ impl State {
 
     fn open_plain(&mut self, name: &str) -> Option<OpenFile> {
         for dir in &self.overlays {
-            if let Some(path) = find_ci(dir, name) {
-                if let Some(f) = File::open(&path).ok().and_then(|f| {
+            if let Some(path) = find_ci(dir, name)
+                && let Some(f) = File::open(&path).ok().and_then(|f| {
                     let size = f.metadata().ok()?.len() as u32;
                     Some(OpenFile {
                         name: name.to_string(),
                         size,
                         loc: Loc::Host(f),
                     })
-                }) {
-                    return Some(f);
-                }
+                })
+            {
+                return Some(f);
             }
         }
         match &mut self.src {
@@ -563,10 +563,10 @@ pub fn host_read_service(c: &mut Cpu) {
         }
         s
     };
-    if let Some(req) = stranded {
-        if complete_loop(c, req).is_err() {
-            return;
-        }
+    if let Some(req) = stranded
+        && complete_loop(c, req).is_err()
+    {
+        return;
     }
     previous(c, HOST_READ_SERVICE)
 }

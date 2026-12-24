@@ -14,8 +14,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     // s00
 

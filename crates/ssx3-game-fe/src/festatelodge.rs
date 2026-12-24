@@ -1,11 +1,11 @@
 //! Native lodge and rider-detail menu states.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 mod state {
     pub const VTABLE: u32 = 8;
@@ -164,11 +164,7 @@ pub fn lodge_init(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn lodge_on_widget_notify(key: u64) -> u64 {
-    if (7..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (7..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 pub fn rider_detail_ctor(c: &mut Cpu, this: u64, engine: u64) -> Result<u64, Unwound> {
@@ -219,11 +215,7 @@ pub fn rider_detail_on_render(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn rider_detail_on_widget_notify(key: u64) -> u64 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 /// Held prototype: 0x0014dd58's inherited a3 reaches unowned callbacks.
@@ -816,7 +808,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

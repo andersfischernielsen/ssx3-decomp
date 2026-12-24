@@ -1040,13 +1040,13 @@ pub fn extend_runs(img: &dyn Image, f: &mut Func, limit: u32, seeds: &BTreeSet<u
             match ctl {
                 Ctl::Jump { .. } | Ctl::JumpReg { .. } => {
                     // Include the delay slot, then stop.
-                    if a + 4 < limit && !have.contains(&(a + 4)) {
-                        if let Some(dw) = img.word(a + 4) {
-                            if is_lowerable(a + 4, dw) {
-                                have.insert(a + 4);
-                                added += 1;
-                            }
-                        }
+                    if a + 4 < limit
+                        && !have.contains(&(a + 4))
+                        && let Some(dw) = img.word(a + 4)
+                        && is_lowerable(a + 4, dw)
+                    {
+                        have.insert(a + 4);
+                        added += 1;
                     }
                     break;
                 }
@@ -1156,18 +1156,20 @@ pub fn prettify(code: &str) -> String {
                 j += 1;
             }
             let digits = &code[start..j];
-            if j < b.len() && b[j] == b')' && (digits.len() == 8 || digits.len() == 16) {
-                if let Ok(v) = u64::from_str_radix(digits, 16) {
-                    let neg = if digits.len() == 8 {
-                        (v as u32 >= 0x8000_0000).then(|| (v as u32).wrapping_neg() as u64)
-                    } else {
-                        (v >= 0x8000_0000_0000_0000).then(|| v.wrapping_neg())
-                    };
-                    if let Some(m) = neg {
-                        out.push_str(&format!(".wrapping_sub({m:#x})"));
-                        i = j + 1;
-                        continue;
-                    }
+            if j < b.len()
+                && b[j] == b')'
+                && (digits.len() == 8 || digits.len() == 16)
+                && let Ok(v) = u64::from_str_radix(digits, 16)
+            {
+                let neg = if digits.len() == 8 {
+                    (v as u32 >= 0x8000_0000).then(|| (v as u32).wrapping_neg() as u64)
+                } else {
+                    (v >= 0x8000_0000_0000_0000).then(|| v.wrapping_neg())
+                };
+                if let Some(m) = neg {
+                    out.push_str(&format!(".wrapping_sub({m:#x})"));
+                    i = j + 1;
+                    continue;
                 }
             }
         }

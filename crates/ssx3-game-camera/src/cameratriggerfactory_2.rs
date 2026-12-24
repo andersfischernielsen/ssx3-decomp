@@ -13,10 +13,10 @@
 //! the stale `a1`/`a2` registers the old body left at the rider call. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,7 +88,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::{A0, V0};
     use ssx3_ee_rt::cpu::sx;
 

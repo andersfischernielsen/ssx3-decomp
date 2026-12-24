@@ -29,11 +29,11 @@
 //! the old body saw, are zero in the typed calls).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -162,11 +162,7 @@ pub fn game_anim_map_compare_name_index(c: &mut Cpu, a: u32, b: u32) -> i32 {
     let hashes = rd32(c, SORT_HASHES);
     let ha = rd32(c, ia.wrapping_shl(2).wrapping_add(hashes));
     let hb = rd32(c, ib.wrapping_shl(2).wrapping_add(hashes));
-    if ha < hb {
-        -1
-    } else {
-        1
-    }
+    if ha < hb { -1 } else { 1 }
 }
 
 /// `void GameAnimMap_BuildNameIndex(GameAnimMap* this)` (0x314dd8): hash the 0x206 fixed
@@ -396,7 +392,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
 
     const SEEDS: u32 = 120;
     /// The gate of the fake callees (the real bodies run when it is off), where the `qsort` fake

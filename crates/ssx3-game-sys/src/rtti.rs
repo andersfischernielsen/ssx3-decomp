@@ -24,10 +24,10 @@
 //! `operator delete`'s result when it deleted).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1333,7 +1333,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 64;
@@ -2194,11 +2194,7 @@ mod tests {
     }
 
     fn pool(i: u32) -> u32 {
-        if i == 5 {
-            TI_VOID
-        } else {
-            POOL + 0x40 * i
-        }
+        if i == 5 { TI_VOID } else { POOL + 0x40 * i }
     }
 
     store_v0!(o_rtti2, ssx3_ee::s15::f_00415260__generated);

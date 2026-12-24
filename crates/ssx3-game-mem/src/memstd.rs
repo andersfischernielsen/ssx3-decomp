@@ -17,13 +17,13 @@
 //! old body's event checks at its back edge.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_to_event, At};
+use crate::waits::{At, pass_to_event};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1688,26 +1688,28 @@ pub fn c_dsock_channel_recv(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
     if rd32(c, this.wrapping_add(CH_STATE)) != CH_CONNECTED {
         return Ok(0);
     }
-    framed(c, 0x170, |c, buf| loop {
-        let link = rd32(c, this.wrapping_add(CH_GAME_LINK));
-        let n = gcall(c, NET_GAME_LINK_RECV, [link, buf, 1, a3])?;
-        if (n as i32) <= 0 {
-            return Ok(0);
+    framed(c, 0x170, |c, buf| {
+        loop {
+            let link = rd32(c, this.wrapping_add(CH_GAME_LINK));
+            let n = gcall(c, NET_GAME_LINK_RECV, [link, buf, 1, a3])?;
+            if (n as i32) <= 0 {
+                return Ok(0);
+            }
+            if c.lbu(buf.wrapping_add(PACKET_KIND)) as u32 != PACKET_GAME {
+                wr32(c, this.wrapping_add(CH_PACKET_ERROR), 1);
+                return Ok(0);
+            }
+            let len = c.lbu(buf.wrapping_add(PACKET_LEN)) as u32;
+            if len == 0 || (maxlen as i32) < len as i32 {
+                continue;
+            }
+            gcall(
+                c,
+                EA_MEM_COPY,
+                [dst, buf.wrapping_add(PACKET_PAYLOAD), len, a3],
+            )?;
+            return Ok(c.lbu(buf.wrapping_add(PACKET_LEN)) as u32);
         }
-        if c.lbu(buf.wrapping_add(PACKET_KIND)) as u32 != PACKET_GAME {
-            wr32(c, this.wrapping_add(CH_PACKET_ERROR), 1);
-            return Ok(0);
-        }
-        let len = c.lbu(buf.wrapping_add(PACKET_LEN)) as u32;
-        if len == 0 || (maxlen as i32) < len as i32 {
-            continue;
-        }
-        gcall(
-            c,
-            EA_MEM_COPY,
-            [dst, buf.wrapping_add(PACKET_PAYLOAD), len, a3],
-        )?;
-        return Ok(c.lbu(buf.wrapping_add(PACKET_LEN)) as u32);
     })
 }
 
@@ -2887,7 +2889,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.
@@ -5098,7 +5100,7 @@ mod tests {
     /// rounds.
     #[test]
     fn wait_round_stops_at_each_event() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(

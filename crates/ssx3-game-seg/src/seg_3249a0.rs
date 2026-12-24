@@ -17,10 +17,10 @@
 //! check after a syscall trap.
 
 use crate::abi;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// One syscall trap: `v1 = code`, return address `ret`, trap at `at`. False when the hook
 /// unwound (the registers then belong to another job).
@@ -313,8 +313,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, boundary_mapped, Map};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::fakes::{self, Map, boundary_mapped};
+    use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 

@@ -39,9 +39,9 @@
 //! Tests drive these paths with fake callees that unwind at chosen call
 //! indices (`difftest::fakes`).
 
-use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::funcs::{call_indirect, GuestFn};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 use crate::guest::Addr;
 
@@ -91,11 +91,7 @@ pub fn call_ptr(c: &mut Cpu, target: u32, ret: u32) -> Flow {
 /// `Ok` if the callee came back to `ret`.
 #[inline(always)]
 pub fn returned(c: &Cpu, ret: u32) -> Flow {
-    if c.pc == ret {
-        Ok(())
-    } else {
-        Err(Unwound)
-    }
+    if c.pc == ret { Ok(()) } else { Err(Unwound) }
 }
 
 /// What a one-call wrapper calls.

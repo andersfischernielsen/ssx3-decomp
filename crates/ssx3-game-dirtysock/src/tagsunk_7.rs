@@ -6,11 +6,11 @@
 use crate::abi::arg;
 use crate::call::Unwound;
 use crate::tags::TagRecord;
-use crate::tagsunk_17::post_plain_event;
 use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use crate::tagsunk_17::post_plain_event;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::softfp::fixunssfsi;
 
 type R<T> = Result<T, Unwound>;
@@ -346,7 +346,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, clock, interrupt, poke, put32, setup, text, Clock, LOBBY, ROOM,
+        Clock, LOBBY, ROOM, answer, boundary, clock, interrupt, poke, put32, setup, text,
     };
 
     const COMM: u32 = ROOM;
@@ -359,7 +359,7 @@ mod request_tests {
 
     /// The 0x200 flag cases of a report. `wide` puts the flags in the upper half of their words.
     fn race(c: &mut Cpu, seed: u32) {
-        use crate::difftest::{fill, GAME_GP};
+        use crate::difftest::{GAME_GP, fill};
         let mut rng = setup(c, seed, 0x0025_fd50, RECORD_SIZE);
         let bit = |n: u32| (seed >> n & 1) << (seed % 31);
         fill(c, &mut rng, ROOM, 0xc00 / 4);

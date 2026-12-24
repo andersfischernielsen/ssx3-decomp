@@ -30,11 +30,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 mod native {
     use crate::abi::{addu, arg64, ret};
-    use crate::call::{call_ptr, Unwound, JOB_RA};
-    use ssx3_ee_rt::cpu::{reg::*, sx};
+    use crate::call::{JOB_RA, Unwound, call_ptr};
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_game_base::race::GameModule;
-    use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
+    use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 
     type R<T> = Result<T, Unwound>;
 
@@ -438,11 +438,11 @@ mod native {
 mod tests {
     use super::native::a_cps2_chunk_resolve_release;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use ssx3_game_base::race::GameModule;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_3`).

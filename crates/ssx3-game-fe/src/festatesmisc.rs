@@ -32,20 +32,20 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::{set_local_pose_entry, MODEL_LOCAL_POS, MODEL_LOCAL_ROT};
+use ssx3_game_animation::animmodel::{MODEL_LOCAL_POS, MODEL_LOCAL_ROT, set_local_pose_entry};
 use ssx3_game_animation::animsequencer::{
     mdf_file_create_model_by_name, mdf_file_ctor, mdf_file_dtor, mdf_file_set_borrowed_data,
 };
 use ssx3_game_render::particle_7::{
-    irradiance_add_camera_relative_light_value, irradiance_add_scaled_value, read_irradiance,
-    write_irradiance, IrradianceValue, IRRADIANCE_SIZE,
+    IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
+    irradiance_add_scaled_value, read_irradiance, write_irradiance,
 };
 
 type R<T> = Result<T, Unwound>;

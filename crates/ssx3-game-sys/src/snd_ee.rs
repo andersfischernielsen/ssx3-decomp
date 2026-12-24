@@ -22,11 +22,11 @@
 //! halts with a message (nothing can wait for it in a plain call).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -454,11 +454,7 @@ pub fn voice_start(c: &mut Cpu, p: VoiceStart) -> R<()> {
         _ => -1,
     };
     let col: u32 = if p.ch == 1 {
-        if (p.f as i32) < 1 {
-            0
-        } else {
-            1
-        }
+        if (p.f as i32) < 1 { 0 } else { 1 }
     } else if p.ch != 0 {
         0
     } else {
@@ -646,11 +642,7 @@ fn channel_master(c: &mut Cpu, index: u32) -> i32 {
 pub fn voice_get_master_channel(c: &mut Cpu, voice: u32) -> u32 {
     let index = channel_index(c, voice);
     let master = channel_master(c, index);
-    if master == -1 {
-        index
-    } else {
-        master as u32
-    }
+    if master == -1 { index } else { master as u32 }
 }
 
 /// `int SND_EeVoiceGetSubIndex(int voice)` (0x3ce118, `SNDDRV_getsamplechan`): the 1-based slot
@@ -2049,7 +2041,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
-    use crate::difftest::{Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK};
 
     /// Fixture data (clear of the addresses the fakes return, `DATA .. DATA + 0x40000`).
     const BASE: u32 = DATA + 0x20_0000;

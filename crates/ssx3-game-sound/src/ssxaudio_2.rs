@@ -21,14 +21,14 @@
 //! charged). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::soundsys_7::IniParser;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -343,11 +343,7 @@ pub fn ssx_audio_system_output_mode_to_option(mode: u64) -> u32 {
     if mode == 1 {
         0
     } else if (mode as i64) < 2 {
-        if mode == 0 {
-            2
-        } else {
-            0
-        }
+        if mode == 0 { 2 } else { 0 }
     } else if mode == 2 {
         1
     } else if mode == 3 {
@@ -745,11 +741,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee as ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row ssxaudio_2).

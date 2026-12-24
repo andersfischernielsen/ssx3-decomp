@@ -23,12 +23,12 @@
 //! for the tag and key tables. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1069,7 +1069,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1657,11 +1657,7 @@ mod tests {
                     c,
                     0x0053_4b38,
                     if have_net {
-                        if seed % 2 == 0 {
-                            1
-                        } else {
-                            0x8000_0000
-                        }
+                        if seed % 2 == 0 { 1 } else { 0x8000_0000 }
                     } else {
                         0
                     },
@@ -1863,10 +1859,12 @@ mod tests {
                 let field: Vec<u8> = (0..0x400).map(|i| c.bus.read8(dst - 0x200 + i)).collect();
                 let kept: Vec<u8> = (first..first + 15).chain([0]).collect();
                 assert_eq!(field[0x200..0x210], kept);
-                assert!(field[..0x200]
-                    .iter()
-                    .chain(&field[0x210..])
-                    .all(|&b| b == 0xee));
+                assert!(
+                    field[..0x200]
+                        .iter()
+                        .chain(&field[0x210..])
+                        .all(|&b| b == 0xee)
+                );
                 assert_eq!(c.g[V0][0], sx(dst));
                 assert_eq!(c.bus.read32(CFG_CALLS), 0);
                 assert_eq!(c.pc, c.g[RA][0] as u32);
@@ -1956,11 +1954,7 @@ mod tests {
                     c,
                     BE_NET_PROFILE_READY,
                     if have_net {
-                        if seed % 2 == 0 {
-                            1
-                        } else {
-                            0x8000_0000
-                        }
+                        if seed % 2 == 0 { 1 } else { 0x8000_0000 }
                     } else {
                         0
                     },

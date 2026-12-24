@@ -18,7 +18,7 @@
 //! bitstream whenever it runs out (libmpeg's "no data" callback).
 
 use crate::{
-    csc, dequantise, idct, luts, tables, DctLookup, Lookup, DEFAULT_INTRA, NON_LINEAR_SCALE,
+    DEFAULT_INTRA, DctLookup, Lookup, NON_LINEAR_SCALE, csc, dequantise, idct, luts, tables,
 };
 
 /// Where more bitstream comes from.
@@ -709,11 +709,7 @@ impl Decoder {
             } else {
                 let residual = self.get(r_size, feed) as i32;
                 let d = ((code.abs() - 1) << r_size) + residual + 1;
-                if code < 0 {
-                    -d
-                } else {
-                    d
-                }
+                if code < 0 { -d } else { d }
             };
             let f = 1i32 << r_size;
             let (high, low, range) = (16 * f - 1, -16 * f, 32 * f);

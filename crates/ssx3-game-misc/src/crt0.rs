@@ -21,12 +21,12 @@
 //! resume-head entries (`entry` is entered only at its start through the override slot; a
 //! resumed `pc` runs the generated entries). No function is held out of `TYPED`.
 
-use crate::call::{call_ptr, Unwound};
+use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::{call_indirect, GuestFn};
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 type R<T> = Result<T, Unwound>;
 
@@ -209,8 +209,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `crt0`).

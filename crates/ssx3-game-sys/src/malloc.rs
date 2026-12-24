@@ -18,11 +18,11 @@
 //! `EndOfHeap` and `__getreent` are still called by address.
 
 use crate::abi::{arg, ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1114,7 +1114,7 @@ mod tests {
     use crate::difftest::fakes::{
         boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
     };
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee::s15 as g;
 
     const GATE: u32 = DATA + 0x1f_0000;

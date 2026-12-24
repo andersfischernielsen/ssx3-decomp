@@ -30,12 +30,12 @@
 //! time step.
 
 use crate::abi::{arg, arg64};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -884,7 +884,7 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6270;

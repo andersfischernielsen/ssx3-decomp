@@ -15,10 +15,10 @@ use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
-use crate::{soundsys_14, soundsys_20, soundsys_21, soundsys_9};
+use crate::{soundsys_9, soundsys_14, soundsys_20, soundsys_21};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -866,8 +866,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell, Map};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use std::cell::RefCell;
     use std::sync::atomic::AtomicUsize;
 

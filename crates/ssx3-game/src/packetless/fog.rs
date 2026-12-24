@@ -104,11 +104,7 @@ fn build_clut(c: &mut Cpu, gm: u32, clut: u32, view: u32) {
     let lo = clamp(p1[2]);
     let span = {
         let s = hi.wrapping_sub(lo).wrapping_add(1);
-        if s > 0 {
-            s
-        } else {
-            1
-        }
+        if s > 0 { s } else { 1 }
     };
     let k255 = FpuF32(0x437f_0000);
     let g = (f(c, rec + 0x18) * k255).to_i32() as u32;

@@ -1,12 +1,12 @@
 //! Per-view colours and virtual property lookups for the world painter.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, VSlot};
+use crate::call::{Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -167,7 +167,7 @@ fn a_light_glow28(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, GAME_GP, SP as STACK, elf_image, fakes};
     use ssx3_ee::{s08, s09};
     use ssx3_ee_rt::cpu::reg::A3;
     use std::ptr::addr_of_mut;

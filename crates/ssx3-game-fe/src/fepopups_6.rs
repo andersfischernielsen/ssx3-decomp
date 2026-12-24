@@ -22,14 +22,14 @@
 //! a boundary test.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1469,11 +1469,7 @@ pub fn view_popup_on_widget_notify(c: &mut Cpu, this: u64, event: u64) -> u64 {
     if event >= 9 {
         return if event == 9 { 0 } else { 0x101 };
     }
-    if event < 6 {
-        0x101
-    } else {
-        1
-    }
+    if event < 6 { 0x101 } else { 1 }
 }
 leaf_adapter!(
     view_popup_on_widget_notify_a,
@@ -1780,11 +1776,7 @@ value_adapter!(
 /// `OVScreenFinalStandings_OnWidgetNotify(this, sender, event)` (0x1e7b78): 0x101 for event 6
 /// (the whole register), else 0.
 pub fn final_standings_on_widget_notify(event: u64) -> u64 {
-    if event ^ 6 != 0 {
-        0
-    } else {
-        0x101
-    }
+    if event ^ 6 != 0 { 0 } else { 0x101 }
 }
 pub fn final_standings_on_widget_notify_a(c: &mut Cpu) {
     let event = abi::arg64(c, 2);
@@ -1822,11 +1814,7 @@ pub fn finish_ov_on_widget_menu(c: &mut Cpu, this: u64, event: u64) -> u64 {
     if event != 6 {
         return 0;
     }
-    if rd(c, this, 0xa0) == 0 {
-        0
-    } else {
-        0x101
-    }
+    if rd(c, this, 0xa0) == 0 { 0 } else { 0x101 }
 }
 leaf_adapter!(
     race_finish_ov_on_widget_menu_a,
@@ -4815,7 +4803,7 @@ mod tests {
             0x002c_26d0 => return fakes::fold(c, ee::s08::f_002c26d0__generated),
             0x002c_27c0 => return fakes::fold(c, ee::s08::f_002c27c0__generated),
             STR_HASH if ti_in_stack(c.g[A0][0]) => {
-                return fakes::fold(c, ee::s10::f_00317670__generated)
+                return fakes::fold(c, ee::s10::f_00317670__generated);
             }
             _ => {}
         }

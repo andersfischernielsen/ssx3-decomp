@@ -28,8 +28,8 @@
 //! and out along the course).
 
 use ssx3_core::hash::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::chain::Mem;
 

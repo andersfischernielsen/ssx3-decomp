@@ -51,11 +51,11 @@
 //! event delivery inside the loops. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -436,11 +436,7 @@ impl Scan<'_> {
                     cell,
                     grow,
                     |max, axis| {
-                        if max {
-                            b.max[axis]
-                        } else {
-                            b.min[axis]
-                        }
+                        if max { b.max[axis] } else { b.min[axis] }
                     },
                 )
             }
@@ -695,8 +691,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::RefCell;
     /// This module's gate word and magic: the query fake runs only on machines that set them.

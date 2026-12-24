@@ -26,8 +26,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_plugin::hooks::Prev;
 
 use crate::event_boot::call;
@@ -200,8 +200,8 @@ pub(crate) mod tests {
     use ssx3_ee::s01;
 
     use super::*;
-    use crate::difftest::{fresh, run_generated, SP};
-    use crate::game::fe::festateloadscreen::tests::{oc444_env, OC444_OBJ, OC444_OBJ2};
+    use crate::difftest::{SP, fresh, run_generated};
+    use crate::game::fe::festateloadscreen::tests::{OC444_OBJ, OC444_OBJ2, oc444_env};
 
     thread_local! {
         /// Forces `guarded()` on this thread (the process-wide state belongs to

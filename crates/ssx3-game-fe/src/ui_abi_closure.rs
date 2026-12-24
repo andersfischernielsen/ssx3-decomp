@@ -1,13 +1,13 @@
 //! The final UI forwarding boundaries: native control flow with live legacy ABI lanes.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_runtime_support::ui_text_set_wide_string_internal;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const OBJECT_FLAGS: u32 = 0x14;
 const GROUP_CHILDREN: u32 = 0x74;
@@ -273,13 +273,13 @@ fn wrapped_wide_at(c: &mut Cpu, text: u64, source: u64, delimiter: u32) -> Flow 
         if code == u16::from(b' ') {
             last_space = Some(index);
         }
-        if limit.lt(width) {
-            if let Some(space) = last_space {
-                width = FpuF32::ZERO;
-                value[space] = 13;
-                index = space;
-                last_space = None;
-            }
+        if limit.lt(width)
+            && let Some(space) = last_space
+        {
+            width = FpuF32::ZERO;
+            value[space] = 13;
+            index = space;
+            last_space = None;
         }
         index += 1;
     }
@@ -317,8 +317,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
-    use fakes::{fall_back, hook, prev_cell, Map};
+    use crate::difftest::{self, DATA, fakes};
+    use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 

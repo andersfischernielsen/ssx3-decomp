@@ -1,8 +1,8 @@
 //! Calls from typed bodies to functions that take whole 64-bit registers, and the frame around them.
 
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 
 pub(crate) type R<T> = Result<T, Unwound>;
 

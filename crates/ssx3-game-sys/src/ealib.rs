@@ -19,12 +19,12 @@
 //! `CancelAll`, `EATimer_AddCallback`, `EAFile_FreeRequest`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
-use crate::waits::{pass_scanline, At};
+use crate::call::{Unwound, gcall};
+use crate::waits::{At, pass_scanline};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -444,11 +444,7 @@ pub fn timer_service_callbacks(c: &mut Cpu, arg: u32) -> Result<u32, Unwound> {
 /// does not take the entry an outer add is about to use). No room: nothing is added.
 pub fn timer_add_callback(c: &mut Cpu, function: u32, mode: u32, delay: u32) {
     let mode = if mode != 0xffff_ffff {
-        if mode == 0 {
-            1
-        } else {
-            mode
-        }
+        if mode == 0 { 1 } else { mode }
     } else {
         0
     };
@@ -2917,7 +2913,7 @@ fn adapt_pending_item_flag(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use std::ptr::addr_of_mut;
 
     // -- gated fakes of the register-level callees -------------------------------------------
@@ -5166,7 +5162,7 @@ mod tests {
     /// A scanline a round, `pc` put back after an event, the halt after 0xff_ffff rounds.
     #[test]
     fn wait_round_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(

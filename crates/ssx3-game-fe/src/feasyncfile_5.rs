@@ -13,12 +13,12 @@
 //! the orchestrator has not installed yet.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -590,11 +590,7 @@ pub fn challenge_popup_transition_in(c: &mut Cpu, this: u64, active: u64) -> Res
 }
 
 pub fn challenge_popup_on_widget_notify(key: u64) -> u32 {
-    if (8..10).contains(&key) {
-        0x100
-    } else {
-        0x101
-    }
+    if (8..10).contains(&key) { 0x100 } else { 0x101 }
 }
 
 pub fn challenge_popup_v31(c: &mut Cpu, this: u64, event: u64, param: u64) -> Result<u64, Unwound> {
@@ -2564,11 +2560,7 @@ pub fn quick_play_popup_v21() -> u32 {
 }
 
 pub fn quick_play_popup_on_widget_notify(key: u64) -> u32 {
-    if key == 9 {
-        0x100
-    } else {
-        0x101
-    }
+    if key == 9 { 0x100 } else { 0x101 }
 }
 
 pub fn quick_play_popup_set_options_enabled(c: &mut Cpu, this: u64, on: u64) -> Flow {

@@ -27,12 +27,12 @@
 //! (`a2`, `a3` of the entry are taken as zero). Kernel services: none.
 
 use crate::abi::{arg, farg, ret, set_ret};
-use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -537,11 +537,7 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let v = rdf(c, rider + R_VERT_SPEED);
     let ramp = if lo.le(v) {
         let hi = lit(c, LIT_DRAG_RAMP_HI);
-        if v.le(hi) {
-            (v - lo).div(lo)
-        } else {
-            one
-        }
+        if v.le(hi) { (v - lo).div(lo) } else { one }
     } else {
         zero
     };
@@ -704,7 +700,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 

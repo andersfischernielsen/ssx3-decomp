@@ -39,14 +39,14 @@
 //! services: none (the sound library lock calls stay guest calls).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::sndstrm::{
-    get_request_status_value, get_status_value, RequestStatus, StreamStatus,
+    RequestStatus, StreamStatus, get_request_status_value, get_status_value,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -1267,9 +1267,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        self, Returns, Row, Script, LOCK, REQUEST_SHAPES, STREAM_SHAPES, UNLOCK,
+        self, LOCK, REQUEST_SHAPES, Returns, Row, STREAM_SHAPES, Script, UNLOCK,
     };
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use std::ptr::addr_of_mut;

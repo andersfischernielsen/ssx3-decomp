@@ -30,10 +30,10 @@
 //! 0x80 or more indexes as a signed byte) are dropped. Kernel services: none.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::stdio::{mbtowc_value, sccl_value};
 
 type R<T> = Result<T, Unwound>;
@@ -840,11 +840,11 @@ fn scan_int(
     }
 
     // A trailing "x" of a lone "0x" goes back to the input.
-    if let Some(&last) = text.last() {
-        if last == b'x' || last == b'X' {
-            text.pop();
-            unget(c, fp, last)?;
-        }
+    if let Some(&last) = text.last()
+        && (last == b'x' || last == b'X')
+    {
+        text.pop();
+        unget(c, fp, last)?;
     }
     let n = text.len() as u32;
     if flags & SUPPRESS != 0 {
@@ -979,7 +979,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_7ab8, a_svfscanf, "__svfsca
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{elf_image, fill, DATA};
+    use crate::difftest::{DATA, elf_image, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8_2`).

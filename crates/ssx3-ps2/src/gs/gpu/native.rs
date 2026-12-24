@@ -40,7 +40,7 @@
 
 use super::super::raster::Pages;
 use super::super::swizzle::{self, Surface};
-use super::{surf_words, Cmd, GpuContext, GpuGs, SLOT};
+use super::{Cmd, GpuContext, GpuGs, SLOT, surf_words};
 use crate::gpu_wait::{self, Site};
 
 /// Submit before queueing a run past this many in one submission.

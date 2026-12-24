@@ -5,7 +5,7 @@ use std::path::Path;
 use ssx3_core::iso::{Disc, SECTOR};
 use ssx3_core::sha256::sha256_hex;
 
-use crate::{root, Res};
+use crate::{Res, root};
 
 /// SLUS_207.72 of SSX 3 (USA), the only version this project supports.
 const EXPECTED_SHA256: &str = "1b49d05ca2793922180851b9e1ce9ae2291d61a7863565ac4e71f12e967af7bc";

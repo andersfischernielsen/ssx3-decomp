@@ -36,13 +36,13 @@
 //! back-edge delivery (native code charges no cycles). Kernel services: none.
 
 use crate::abi::{addu, arg64};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
-use crate::ssxapp_2::{world_to_clip_matrix, GFX_VTABLE, GP_GRAPHICS};
+use crate::ssxapp_2::{GFX_VTABLE, GP_GRAPHICS, world_to_clip_matrix};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
@@ -260,11 +260,7 @@ fn unsigned_to_float(v: u64) -> FpuF32 {
 fn corner(axes: &[Row; 4], signs: [bool; 3], depth: u32) -> [u32; 3] {
     let [right, up, front, pos] = axes;
     let step = |a: VuF32, b: u32, plus: bool| {
-        if plus {
-            a + VuF32(b)
-        } else {
-            a - VuF32(b)
-        }
+        if plus { a + VuF32(b) } else { a - VuF32(b) }
     };
     std::array::from_fn(|k| {
         let v = step(VuF32(pos[k]), front[k], signs[0]);
@@ -641,8 +637,8 @@ mod tests {
     const GAME_AUDIO_TICKS: u32 = 0xac;
 
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 

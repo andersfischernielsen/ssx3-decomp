@@ -24,11 +24,11 @@
 //! bodies, and an installed typed peer is reached through the override table).
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -797,11 +797,7 @@ pub fn cd_layer_search_file(c: &mut Cpu, file: u32, name: u32, layer: u32) -> R<
 
 /// The "not ready" result of the disk-ready functions: -1 for mode 8, else 6.
 fn not_ready(mode: u32) -> u32 {
-    if mode == 8 {
-        u32::MAX
-    } else {
-        6
-    }
+    if mode == 8 { u32::MAX } else { 6 }
 }
 
 /// `libcdvd_DiskReadyOld(mode)` (0x4019f8, `libcdvd_oldDiskReady`): the older disk-ready path on
@@ -1333,10 +1329,10 @@ mod halt_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{boundary_mapped, kernel_map, machine, mix, stub_name, Map, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{FAKE, Map, boundary_mapped, kernel_map, machine, mix, stub_name};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::{register_functions, FnEntry};
+    use ssx3_ee_rt::funcs::{FnEntry, register_functions};
 
     /// Child-process switch (the stub table and override slots are process-global).
     const CHILD_ENV: &str = "SSX3_CDVD_CHILD";

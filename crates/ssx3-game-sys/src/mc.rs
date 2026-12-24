@@ -17,10 +17,10 @@
 //! `sceMcMkdir`) go through `gcall` by address, so the install table decides what they reach.
 
 use crate::abi;
-use crate::call::{gcall, sp, Unwound};
+use crate::call::{Unwound, gcall, sp};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The command lock: true from a successful `PollSema` of the old code until its `SignalSema`
 /// (an RPC that failed to start, a synchronous command's end, `sceMcSync` seeing a command done).
@@ -810,7 +810,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee as ee;
     use std::cell::RefCell;
     use std::ptr::addr_of_mut;

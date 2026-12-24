@@ -3,14 +3,14 @@
 //! game's own VU0 operations and leaves the same registers and flags.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound};
+use crate::call::{Unwound, call_ptr};
 use crate::camera_dispatch::with_frame;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{camera_base, read_camera_base};
 
 const VTABLE: u32 = 0x0045_b8b0;
@@ -265,9 +265,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::camera_dispatch::tests::{
-        callee, camera_fakes, run, setup, variants, wide, GATE, MAGIC,
+        GATE, MAGIC, callee, camera_fakes, run, setup, variants, wide,
     };
-    use crate::difftest::{fakes, fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, put_vec};
     use crate::ssx3_ee::{s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::A0;
     use std::ptr::addr_of_mut;

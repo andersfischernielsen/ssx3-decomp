@@ -21,11 +21,11 @@
 //! of ticks).
 
 use crate::abi::{arg, farg, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -743,7 +743,7 @@ mod tests {
     const HOLDER_REPLAY: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;

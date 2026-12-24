@@ -19,14 +19,14 @@
 //! registers, and `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fcc, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -632,11 +632,7 @@ fn a_ssx_audio_get_surface_sound_type(c: &mut Cpu) {
 /// `int SSXAudioSystem_GetSurfaceBank(int surface_type)` (0x2917b8): surface type > 3
 /// (signed 64-bit) gives bank 1, else bank 16.
 pub fn ssx_audio_system_get_surface_bank(surface_type: u64) -> u32 {
-    if 3i64 < surface_type as i64 {
-        1
-    } else {
-        0x10
-    }
+    if 3i64 < surface_type as i64 { 1 } else { 0x10 }
 }
 
 fn a_ssx_audio_system_get_surface_bank(c: &mut Cpu) {
@@ -654,11 +650,7 @@ pub fn ssx_audio_get_surface_group(c: &mut Cpu, group: u64, rider: u64) -> R<u64
         let v = match handler {
             0x0029_34fc => {
                 let state = call_full(c, RIDER_GET_MAIN_STATE, [rider, 0, 0, 0, 0, 0, 0, 0])?;
-                if (state ^ 4) != 0 {
-                    0
-                } else {
-                    2
-                }
+                if (state ^ 4) != 0 { 0 } else { 2 }
             }
             0x0029_3514 => 1,
             0x0029_351c => 2,
@@ -1033,7 +1025,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;

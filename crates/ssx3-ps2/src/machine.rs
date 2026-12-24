@@ -10,7 +10,7 @@ use crate::cpu::{Cpu, UNWIND};
 use crate::kernel::{self, HANDLER_RETURN, IDLE, THREAD_EXIT};
 
 pub use ssx3_ee_rt::funcs::{
-    call_indirect, has_code, lookup, register_functions, FnEntry, GuestFn,
+    FnEntry, GuestFn, call_indirect, has_code, lookup, register_functions,
 };
 
 /// EE clock and NTSC video timing.

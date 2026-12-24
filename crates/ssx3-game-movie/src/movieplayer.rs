@@ -24,10 +24,10 @@
 //! `a0` of the callbacks), the `f0`/`f1` leftovers of `CreateCard`.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{Unwound, gcall, gvcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -4089,8 +4089,8 @@ mod unit_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;

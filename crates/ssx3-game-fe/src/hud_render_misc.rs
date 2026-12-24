@@ -25,15 +25,15 @@ use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
 use crate::hud_render::{
-    call_stack, colour_at, draw_elem_sprite, draw_text_elem, draw_text_lerp, elem, font_colour,
-    font_offset, font_scale, pulse, set_layer, sprintf_text, HudRender, Item, Res, TextElem,
-    TextLerp,
+    HudRender, Item, Res, TextElem, TextLerp, call_stack, colour_at, draw_elem_sprite,
+    draw_text_elem, draw_text_lerp, elem, font_colour, font_offset, font_scale, pulse, set_layer,
+    sprintf_text,
 };
 use crate::messagecenter::format_money;
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ui_boundaries::str_hash;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::Arg;
@@ -681,7 +681,7 @@ pub fn message_tail_b(c: &mut Cpu, r: &HudRender) -> Res<()> {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::hud_render::tests::{arm_boundary, ArmSetup};
+    use crate::hud_render::tests::{ArmSetup, arm_boundary};
 
     // Arm-entry tests on the shared kit of `hud_render::tests`: the old body entered at the arm's
     // block with the frame the loop head leaves, against the arm followed by the typed loop end,

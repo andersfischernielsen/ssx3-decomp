@@ -4,9 +4,9 @@
 
 use crate::abi::{arg64, ret, set_ret};
 use ssx3_ee_rt::{
+    Cpu,
     cpu::reg::{V0, V1},
     funcs::GuestFn,
-    Cpu,
 };
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -58,7 +58,7 @@ fn a_unlink(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, require_paths, DATA, RA};
+    use crate::difftest::{DATA, RA, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, SP};
     use ssx3_ee_rt::cpu::sx;
 

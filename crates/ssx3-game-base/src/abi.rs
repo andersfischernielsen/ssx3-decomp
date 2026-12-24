@@ -2,8 +2,8 @@
 //! replacements: integer arguments in a0..a3 (then t0..t3), results in v0,
 //! return to `ra`.
 
-use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 
 /// Integer/pointer argument `i` (0-based; a0..a3, t0..t3).
 #[inline]

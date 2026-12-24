@@ -22,10 +22,10 @@
 //! table in the image holds only those), and the register leftovers.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -3651,7 +3651,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -4339,11 +4339,7 @@ mod tests {
             let next = if i + 1 < len { node + 0x100 } else { 0 };
             put32(c, node + N_NEXT, next);
         }
-        if len == 0 {
-            0
-        } else {
-            NODES
-        }
+        if len == 0 { 0 } else { NODES }
     }
 
     // --- List `list-n6-replay-replaycache-2`: tests. -------------------------------------------
@@ -5998,11 +5994,7 @@ mod tests {
             let next = if i + 1 < len { k + 0x40 } else { 0 };
             put32(c, k + 0x10, next);
         }
-        if len == 0 {
-            0
-        } else {
-            KEYS5
-        }
+        if len == 0 { 0 } else { KEYS5 }
     }
 
     /// A chain of `len` list nodes (`NODES5`, 0x40 apart): the end time (an integer) at
@@ -6020,11 +6012,7 @@ mod tests {
             let next = if i + 1 < len { n + 0x40 } else { 0 };
             put32(c, n + next_at, next);
         }
-        if len == 0 {
-            0
-        } else {
-            NODES5
-        }
+        if len == 0 { 0 } else { NODES5 }
     }
 
     /// A mask with at least one bit set (a progress callee answers 0 within 32 calls).

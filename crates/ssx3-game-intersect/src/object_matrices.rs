@@ -56,12 +56,12 @@
 //! next node's callees clobber them as they did). The other ten bodies run no VU code.
 
 use crate::abi::{addu, arg64};
-use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -899,7 +899,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, fresh, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     const SEEDS: u32 = 300;

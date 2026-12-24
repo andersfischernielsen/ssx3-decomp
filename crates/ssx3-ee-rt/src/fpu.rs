@@ -4,7 +4,7 @@
 //! Rounding is toward zero; arithmetic shares the bit-exact integer routines in
 //! `float` (ported from ps2-web-recomp `fpu.hpp`, MIT).
 
-use crate::cpu::{sx, Cpu};
+use crate::cpu::{Cpu, sx};
 use crate::float as F;
 use crate::float::value as V;
 
@@ -18,11 +18,7 @@ fn key(x: u32) -> i32 {
         x
     };
     let m = (x & 0x7fff_ffff) as i32;
-    if x & 0x8000_0000 != 0 {
-        -m
-    } else {
-        m
-    }
+    if x & 0x8000_0000 != 0 { -m } else { m }
 }
 
 pub const FMAX: u32 = 0x7f7f_ffff;

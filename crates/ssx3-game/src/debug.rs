@@ -1,8 +1,8 @@
 //! Debug-only replacements, installed by environment switches (never by
 //! default). They wrap the generated body to observe or force values.
 
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
 
 const LENSFX_QUERY: u32 = 0x002e_c478;
 

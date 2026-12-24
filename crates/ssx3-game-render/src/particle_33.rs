@@ -28,12 +28,12 @@
 //! ignore them, and the unreachable negative-size clamp arms. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -619,10 +619,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3aa0;
@@ -642,9 +642,9 @@ mod tests {
     /// than the private window).
     const DEFER_MAN: u32 = 0x0080_95f0;
 
-    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, gen: fn(&mut Cpu)) -> bool {
+    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev, gen);
+            fall_back(c, prev, generated);
             return true;
         }
         false

@@ -5,7 +5,7 @@ use super::{FragKey, PipeKey, Prewarm};
 use ssx3_core::hash::HashSet;
 use ssx3_render::gpu::Program;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 /// Key-file magic: the hard compatibility boundary. A change that alters the
@@ -250,10 +250,10 @@ fn decode(b: &[u8]) -> Option<Prewarm> {
         _ => return None,
     };
     // wgpu rejects Min and Max unless both factors are One.
-    if let Some((s, d, wgpu::BlendOperation::Min | wgpu::BlendOperation::Max)) = blend {
-        if (s, d) != (wgpu::BlendFactor::One, wgpu::BlendFactor::One) {
-            return None;
-        }
+    if let Some((s, d, wgpu::BlendOperation::Min | wgpu::BlendOperation::Max)) = blend
+        && (s, d) != (wgpu::BlendFactor::One, wgpu::BlendFactor::One)
+    {
+        return None;
     }
     if b[DEPTH_WRITE] > 1 || b[WRITE_MASK] > WRITE_MASK_MAX {
         return None;
@@ -316,10 +316,10 @@ fn parse_soft(bytes: &[u8], renderer: u64) -> Option<(Vec<(Prewarm, u8)>, bool)>
     let mut seen = HashSet::default();
     let mut keys = Vec::with_capacity(count);
     for record in body.chunks_exact(RECORD) {
-        if let Some(key) = decode(record) {
-            if seen.insert(key) {
-                keys.push((key, record[AGE]));
-            }
+        if let Some(key) = decode(record)
+            && seen.insert(key)
+        {
+            keys.push((key, record[AGE]));
         }
     }
     Some((keys, current))

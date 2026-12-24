@@ -27,12 +27,12 @@
 //! that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tagsunk_2::call_wide;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -124,11 +124,7 @@ fn is_digit_u(v: u64) -> bool {
 #[inline]
 fn skip_dash_or_dot(c: &mut Cpu, p: u32) -> u32 {
     let diff = (c.lbu(p) as u32).wrapping_sub(0x2d) & 0xff;
-    if diff <= 1 {
-        p.wrapping_add(1)
-    } else {
-        p
-    }
+    if diff <= 1 { p.wrapping_add(1) } else { p }
 }
 
 /// The shared decimal parser (`LobbyApi_parseDecimal`, 0x3eae68): returns `(end, value)`.
@@ -366,11 +362,7 @@ fn read_words<const N: usize>(
 
 /// The text of a field. A missing one reads as empty.
 fn field_text(data: u64) -> u32 {
-    if data == 0 {
-        EMPTY_NAME
-    } else {
-        data as u32
-    }
+    if data == 0 { EMPTY_NAME } else { data as u32 }
 }
 
 fn guest_byte(c: &mut Cpu, at: u32) -> u8 {
@@ -988,8 +980,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1863,7 +1855,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 #[test]
 fn binary_words_matches_pointer() {
-    use crate::difftest::{elf_image, fresh, DATA};
+    use crate::difftest::{DATA, elf_image, fresh};
     let mut c = fresh();
     elf_image(&mut c);
     let out = DATA + 0x6c;

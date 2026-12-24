@@ -16,10 +16,10 @@
 //! no continuation consumer of any incoming argument lane or callback result.
 
 use crate::abi;
-use crate::call::{gcall, Flow};
+use crate::call::{Flow, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const SND_LOCK_HOOK: u32 = 0x0044_c46c;
 const SND_UNLOCK_HOOK: u32 = 0x0044_c470;
@@ -68,7 +68,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use std::ptr::addr_of_mut;

@@ -16,14 +16,14 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -378,11 +378,7 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
         let fixed = rd32(c, emitter.wrapping_add(0xa0));
         let azimuth = if fixed != 0 {
             let right = rd32(c, emitter.wrapping_add(0xa4));
-            if right != 0 {
-                0x4000u32
-            } else {
-                0xc000u32
-            }
+            if right != 0 { 0x4000u32 } else { 0xc000u32 }
         } else {
             let angle = pan_angle(c, rx, rz, [AZ_LEFT, AZ_RIGHT, AZ_PI_ADD, AZ_PI_SUB])?;
             binary_angle(c, angle, AZ_TO_ANGLE) as u32
@@ -969,11 +965,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use ssx3_ee as ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2530;

@@ -24,14 +24,14 @@
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, GameModule};
+use ssx3_game_base::race::{GameModule, ai_table_word};
 
 type R<T> = Result<T, Unwound>;
 

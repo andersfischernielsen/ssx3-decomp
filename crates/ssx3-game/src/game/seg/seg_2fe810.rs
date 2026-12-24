@@ -32,10 +32,10 @@ pub(crate) mod kernel_rem_pio2f_head {}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
     use crate::difftest::elf_image;
     use crate::difftest::scramble;
-    use crate::difftest::Rng;
-    use crate::difftest::GAME_GP;
 
     /// A machine with the game image loaded (jump tables, `.lit4`), `gp`
     /// set and `pc` at `entry` (the generated slot dispatches on it).
@@ -98,6 +98,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // libmpeg_ConvertPictureCsc
 
-    use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::sx;
 }

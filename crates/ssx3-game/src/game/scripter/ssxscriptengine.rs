@@ -4,11 +4,11 @@
 use crate::abi;
 use crate::abi::r32;
 
-use crate::call::call_ptr;
-use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
+use crate::call::call_ptr;
+use crate::call::guest;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -19,10 +19,10 @@ pub(crate) use crate::game::object::debouncenode::p;
 pub(crate) use crate::game::visualfx::renderstateman::gp;
 use crate::guest::Addr;
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -31,8 +31,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_LIST_ADD;
 
@@ -276,7 +276,7 @@ pub fn script_cam_read_subject_fields(c: &mut Cpu) {
 
 /// The callees of [`script_engine_update`].
 mod engine_update_callee {
-    use super::{ee, Callee};
+    use super::{Callee, ee};
     pub(super) const LIST_UPDATE: Callee = Callee {
         addr: 0x0027_6cc8,
         f: ee::s07::ScriptList_Update,
@@ -2590,248 +2590,170 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
     if c.pc != 0x002816a0 {
         return script_view_obj_tick_resume(c);
     }
-    guest(c, |c| 'l_2816a0: loop {
-        'b_28175c: {
-            c.cycles += 21;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.g[S0][0] = c.g[A1][0];
-            c.swc1(22, (c.g[SP][0] as u32).wrapping_add(0x70));
-            c.g[S1][0] = c.g[A0][0];
-            c.swc1(21, (c.g[SP][0] as u32).wrapping_add(0x68));
-            c.mov_s(22, 13);
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.mov_s(21, 12);
-            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[A0][0] = c.g[S0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-            c.g[A1][0] = c.g[SP][0];
-            c.g[RA][0] = sx(0x002816e0);
-            c.swc1(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-            Callee {
-                addr: 0x0027c8e0,
-                f: ee::s07::ScriptView_ReadFields,
-            }
-            .call(c, 0x002816e0)?;
-            c.g[RA][0] = sx(0x002816e8);
-            c.g[A0][0] = c.g[S0][0];
-            Callee {
-                addr: 0x0027c888,
-                f: ee::s07::ScriptView_GetParams,
-            }
-            .call(c, 0x002816e8)?;
-            c.g[V1][0] = c.lb(c.g[V0][0] as u32);
-            let t = c.g[V1][0] == 0u64;
-            c.g[V0][0] = c.lw(c.g[SP][0] as u32);
-            if t {
-                break 'b_28175c;
-            } else {
-                'b_281758: {
-                    'b_281750: {
-                        c.cycles += 5;
-                        c.g[RA][0] = sx(0x002816fc);
-                        c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), 0u64);
-                        Callee {
-                            addr: 0x0028b180,
-                            f: ee::s07::SSXAudioSystem_GetInstance,
-                        }
-                        .call(c, 0x002816fc)?;
-                        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x530));
-                        let t = c.g[V1][0] == 0u64;
-                        c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x118));
-                        if t {
-                            break 'b_281750;
-                        } else {
-                            'b_281748: {
-                                c.cycles += 8;
-                                c.g[RA][0] = sx(0x00281710);
-                                call_ptr(c, 0x002b4920, 0x00281710)?;
-                                c.mov_s(20, 0);
-                                c.lwc1(0, (c.g[S1][0] as u32).wrapping_add(0xf4));
-                                c.c_lt_s(0, 20);
-                                let t = !c.fcc();
-                                c.g[V0][0] = 0x1;
-                                if t {
-                                    break 'b_281748;
-                                } else {
-                                    c.cycles += 3;
-                                    c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xec));
-                                    let t = c.g[V1][0] == 0u64;
-                                    c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), c.g[V0][0]);
+    guest(c, |c| {
+        'l_2816a0: loop {
+            'b_28175c: {
+                c.cycles += 21;
+                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
+                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
+                c.g[S0][0] = c.g[A1][0];
+                c.swc1(22, (c.g[SP][0] as u32).wrapping_add(0x70));
+                c.g[S1][0] = c.g[A0][0];
+                c.swc1(21, (c.g[SP][0] as u32).wrapping_add(0x68));
+                c.mov_s(22, 13);
+                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
+                c.mov_s(21, 12);
+                c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
+                c.g[A0][0] = c.g[S0][0];
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
+                c.g[A1][0] = c.g[SP][0];
+                c.g[RA][0] = sx(0x002816e0);
+                c.swc1(20, (c.g[SP][0] as u32).wrapping_add(0x60));
+                Callee {
+                    addr: 0x0027c8e0,
+                    f: ee::s07::ScriptView_ReadFields,
+                }
+                .call(c, 0x002816e0)?;
+                c.g[RA][0] = sx(0x002816e8);
+                c.g[A0][0] = c.g[S0][0];
+                Callee {
+                    addr: 0x0027c888,
+                    f: ee::s07::ScriptView_GetParams,
+                }
+                .call(c, 0x002816e8)?;
+                c.g[V1][0] = c.lb(c.g[V0][0] as u32);
+                let t = c.g[V1][0] == 0u64;
+                c.g[V0][0] = c.lw(c.g[SP][0] as u32);
+                if t {
+                    break 'b_28175c;
+                } else {
+                    'b_281758: {
+                        'b_281750: {
+                            c.cycles += 5;
+                            c.g[RA][0] = sx(0x002816fc);
+                            c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), 0u64);
+                            Callee {
+                                addr: 0x0028b180,
+                                f: ee::s07::SSXAudioSystem_GetInstance,
+                            }
+                            .call(c, 0x002816fc)?;
+                            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x530));
+                            let t = c.g[V1][0] == 0u64;
+                            c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x118));
+                            if t {
+                                break 'b_281750;
+                            } else {
+                                'b_281748: {
+                                    c.cycles += 8;
+                                    c.g[RA][0] = sx(0x00281710);
+                                    call_ptr(c, 0x002b4920, 0x00281710)?;
+                                    c.mov_s(20, 0);
+                                    c.lwc1(0, (c.g[S1][0] as u32).wrapping_add(0xf4));
+                                    c.c_lt_s(0, 20);
+                                    let t = !c.fcc();
+                                    c.g[V0][0] = 0x1;
                                     if t {
                                         break 'b_281748;
                                     } else {
-                                        c.cycles += 5;
-                                        c.g[A0][0] = c.g[S1][0];
-                                        c.g[A1][0] = c.g[SP][0];
-                                        c.g[RA][0] = sx(0x00281744);
-                                        c.mov_s(12, 21);
-                                        Callee {
-                                            addr: 0x00281c68,
-                                            f: ee::s07::ScriptViewObj_CutToShot,
+                                        c.cycles += 3;
+                                        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xec));
+                                        let t = c.g[V1][0] == 0u64;
+                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), c.g[V0][0]);
+                                        if t {
+                                            break 'b_281748;
+                                        } else {
+                                            c.cycles += 5;
+                                            c.g[A0][0] = c.g[S1][0];
+                                            c.g[A1][0] = c.g[SP][0];
+                                            c.g[RA][0] = sx(0x00281744);
+                                            c.mov_s(12, 21);
+                                            Callee {
+                                                addr: 0x00281c68,
+                                                f: ee::s07::ScriptViewObj_CutToShot,
+                                            }
+                                            .call(c, 0x00281744)?;
+                                            c.sw((c.g[S1][0] as u32).wrapping_add(0xec), 0u64);
+                                            break 'b_281748;
                                         }
-                                        .call(c, 0x00281744)?;
-                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xec), 0u64);
-                                        break 'b_281748;
                                     }
                                 }
-                            }
-                            c.cycles += 2;
-                            let t = true;
-                            c.swc1(20, (c.g[S1][0] as u32).wrapping_add(0xf4));
-                            if t {
-                                break 'b_281758;
-                            } else {
-                                break 'b_281750;
+                                c.cycles += 2;
+                                let t = true;
+                                c.swc1(20, (c.g[S1][0] as u32).wrapping_add(0xf4));
+                                if t {
+                                    break 'b_281758;
+                                } else {
+                                    break 'b_281750;
+                                }
                             }
                         }
+                        c.cycles += 2;
+                        c.g[V0][0] = 0x1;
+                        c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), c.g[V0][0]);
+                        break 'b_281758;
                     }
-                    c.cycles += 2;
-                    c.g[V0][0] = 0x1;
-                    c.sw((c.g[S1][0] as u32).wrapping_add(0xf0), c.g[V0][0]);
-                    break 'b_281758;
+                    c.cycles += 1;
+                    c.g[V0][0] = c.lw(c.g[SP][0] as u32);
+                    break 'b_28175c;
                 }
-                c.cycles += 1;
-                c.g[V0][0] = c.lw(c.g[SP][0] as u32);
-                break 'b_28175c;
             }
-        }
-        'b_2819dc: {
-            c.cycles += 2;
-            let t = c.g[V0][0] == 0u64;
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-            if t {
-                break 'b_2819dc;
-            } else {
-                'b_2819d8: {
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xe8));
-                    let t = c.g[V0][0] == 0u64;
-                    c.g[S0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x4));
-                    if t {
-                        break 'b_2819d8;
-                    } else {
-                        c.cycles += 5;
-                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-                        c.g[A0][0] = c.lb(c.g[V0][0] as u32);
-                        c.g[V1][0] = (c.g[A0][0] < 0x9u64) as u64;
-                        let t = c.g[V1][0] == 0u64;
-                        c.g[V0][0] = 0x480000;
+            'b_2819dc: {
+                c.cycles += 2;
+                let t = c.g[V0][0] == 0u64;
+                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                if t {
+                    break 'b_2819dc;
+                } else {
+                    'b_2819d8: {
+                        c.cycles += 3;
+                        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xe8));
+                        let t = c.g[V0][0] == 0u64;
+                        c.g[S0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x4));
                         if t {
                             break 'b_2819d8;
                         } else {
-                            'b_2819b8: {
-                                'b_2818d4: {
-                                    c.cycles += 6;
-                                    c.g[V1][0] = sx((c.g[A0][0] as u32) << 2);
-                                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1f20));
-                                    c.g[V1][0] =
-                                        sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                                    let t = c.g[A0][0] as u32;
-                                    match t {
-                                        0x002816a0 => {
-                                            if event_due(c) {
-                                                deliver_event_here(c, 0x002816a0);
-                                            }
-                                            continue 'l_2816a0;
-                                        }
-                                        0x0028179c => {
-                                            'b_2817d4: {
-                                                'b_2817c0: {
-                                                    c.cycles += 5;
-                                                    c.g[V1][0] = c
-                                                        .lw((c.g[S0][0] as u32).wrapping_add(0x10));
-                                                    c.g[V0][0] =
-                                                        c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-                                                    c.g[V0][0] = sx((c.g[V1][0] as u32)
-                                                        .wrapping_add(c.g[V0][0] as u32));
-                                                    let t = (c.g[V0][0] as i64) < 0;
-                                                    c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
-                                                    if t {
-                                                        break 'b_2817c0;
-                                                    } else {
-                                                        c.cycles += 4;
-                                                        c.mtc1(2, 0);
-                                                        c.cvt_s_w(0, 0);
-                                                        let t = true;
-
-                                                        if t {
-                                                            break 'b_2817d4;
-                                                        } else {
-                                                            break 'b_2817c0;
-                                                        }
-                                                    }
+                            c.cycles += 5;
+                            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
+                            c.g[A0][0] = c.lb(c.g[V0][0] as u32);
+                            c.g[V1][0] = (c.g[A0][0] < 0x9u64) as u64;
+                            let t = c.g[V1][0] == 0u64;
+                            c.g[V0][0] = 0x480000;
+                            if t {
+                                break 'b_2819d8;
+                            } else {
+                                'b_2819b8: {
+                                    'b_2818d4: {
+                                        c.cycles += 6;
+                                        c.g[V1][0] = sx((c.g[A0][0] as u32) << 2);
+                                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1f20));
+                                        c.g[V1][0] =
+                                            sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                                        c.g[A0][0] = c.lw(c.g[V1][0] as u32);
+                                        let t = c.g[A0][0] as u32;
+                                        match t {
+                                            0x002816a0 => {
+                                                if event_due(c) {
+                                                    deliver_event_here(c, 0x002816a0);
                                                 }
-                                                c.cycles += 5;
-                                                c.g[V0][0] &= 0x1;
-                                                c.g[V0][0] |= c.g[V1][0];
-                                                c.mtc1(2, 0);
-                                                c.cvt_s_w(0, 0);
-                                                c.add_s(0, 0, 0);
-                                                break 'b_2817d4;
+                                                continue 'l_2816a0;
                                             }
-                                            'b_2817e4: {
-                                                c.cycles += 4;
-                                                c.c_lt_s(0, 21);
-                                                if c.fcc() {
-                                                    c.sw(
-                                                        (c.g[S1][0] as u32).wrapping_add(0xe8),
-                                                        0u64,
-                                                    );
-                                                    break 'b_2817e4;
-                                                } else {
-                                                    break 'b_2817e4;
-                                                }
-                                            }
-                                            c.cycles += 12;
-                                            c.g[A1][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                                            c.g[RA][0] = sx(0x002817f0);
-                                            c.g[A0][0] = c.g[S1][0];
-                                            Callee {
-                                                addr: 0x00281c40,
-                                                f: ee::s07::ScriptViewObj_GetSlotCam,
-                                            }
-                                            .call(c, 0x002817f0)?;
-                                            c.g[S3][0] = c.g[V0][0];
-                                            c.g[A1][0] = 0x1;
-                                            c.g[V0][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                                            c.g[A0][0] = c.g[S1][0];
-                                            c.g[RA][0] = sx(0x00281808);
-                                            c.g[A1][0] =
-                                                sx((c.g[A1][0] as u32)
-                                                    .wrapping_sub(c.g[V0][0] as u32));
-                                            Callee {
-                                                addr: 0x00281c40,
-                                                f: ee::s07::ScriptViewObj_GetSlotCam,
-                                            }
-                                            .call(c, 0x00281808)?;
-                                            c.g[S2][0] = c.g[V0][0];
-                                            if c.g[S2][0] == 0u64 {
-                                                c.sw((c.g[S1][0] as u32).wrapping_add(0xe8), 0u64);
-                                                break 'b_2819d8;
-                                            } else {
-                                                'b_28185c: {
-                                                    'b_281844: {
-                                                        c.cycles += 8;
-                                                        c.g[V0][0] = c
-                                                            .lw((c.g[S0][0] as u32)
-                                                                .wrapping_add(0x10));
+                                            0x0028179c => {
+                                                'b_2817d4: {
+                                                    'b_2817c0: {
+                                                        c.cycles += 5;
                                                         c.g[V1][0] = c
                                                             .lw((c.g[S0][0] as u32)
+                                                                .wrapping_add(0x10));
+                                                        c.g[V0][0] = c
+                                                            .lw((c.g[S0][0] as u32)
                                                                 .wrapping_add(0x8));
-                                                        c.g[A0][0] = c.g[V0][0];
-                                                        c.g[AT][0] = 0x3f800000;
-                                                        c.mtc1(1, 20);
-                                                        c.g[V0][0] = sx((c.g[V0][0] as u32)
-                                                            .wrapping_add(c.g[V1][0] as u32));
+                                                        c.g[V0][0] = sx((c.g[V1][0] as u32)
+                                                            .wrapping_add(c.g[V0][0] as u32));
                                                         let t = (c.g[V0][0] as i64) < 0;
-                                                        c.g[A1][0] = c.g[V1][0];
+                                                        c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
                                                         if t {
-                                                            break 'b_281844;
+                                                            break 'b_2817c0;
                                                         } else {
                                                             c.cycles += 4;
                                                             c.mtc1(2, 0);
@@ -2839,193 +2761,80 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                             let t = true;
 
                                                             if t {
-                                                                break 'b_28185c;
+                                                                break 'b_2817d4;
                                                             } else {
-                                                                break 'b_281844;
+                                                                break 'b_2817c0;
                                                             }
                                                         }
                                                     }
-                                                    c.cycles += 6;
-                                                    c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
+                                                    c.cycles += 5;
                                                     c.g[V0][0] &= 0x1;
                                                     c.g[V0][0] |= c.g[V1][0];
                                                     c.mtc1(2, 0);
                                                     c.cvt_s_w(0, 0);
                                                     c.add_s(0, 0, 0);
-                                                    break 'b_28185c;
+                                                    break 'b_2817d4;
                                                 }
-                                                'b_2818ac: {
-                                                    'b_281870: {
-                                                        c.cycles += 3;
-                                                        c.c_lt_s(0, 21);
-                                                        let t = !c.fcc();
-
-                                                        if t {
-                                                            break 'b_281870;
-                                                        } else {
-                                                            c.cycles += 2;
-                                                            let t = true;
-                                                            c.sw(
-                                                                (c.g[S1][0] as u32)
-                                                                    .wrapping_add(0xe8),
-                                                                0u64,
-                                                            );
-                                                            if t {
-                                                                break 'b_2818ac;
-                                                            } else {
-                                                                break 'b_281870;
-                                                            }
-                                                        }
+                                                'b_2817e4: {
+                                                    c.cycles += 4;
+                                                    c.c_lt_s(0, 21);
+                                                    if c.fcc() {
+                                                        c.sw(
+                                                            (c.g[S1][0] as u32).wrapping_add(0xe8),
+                                                            0u64,
+                                                        );
+                                                        break 'b_2817e4;
+                                                    } else {
+                                                        break 'b_2817e4;
                                                     }
-                                                    'b_2818a8: {
-                                                        'b_281890: {
-                                                            c.cycles += 4;
-                                                            c.mtc1(5, 0);
-                                                            c.cvt_s_w(0, 0);
-                                                            let t = (c.g[A0][0] as i64) < 0;
-                                                            c.sub_s(12, 21, 0);
-                                                            if t {
-                                                                break 'b_281890;
-                                                            } else {
-                                                                c.cycles += 4;
-                                                                c.mtc1(4, 0);
-                                                                c.cvt_s_w(0, 0);
-                                                                let t = true;
-
-                                                                if t {
-                                                                    break 'b_2818a8;
-                                                                } else {
-                                                                    break 'b_281890;
-                                                                }
-                                                            }
-                                                        }
-                                                        c.cycles += 6;
-                                                        c.g[V1][0] = sx((c.g[A0][0] as u32) >> 1);
-                                                        c.g[V0][0] = c.g[A0][0] & 0x1;
-                                                        c.g[V0][0] |= c.g[V1][0];
-                                                        c.mtc1(2, 0);
-                                                        c.cvt_s_w(0, 0);
-                                                        c.add_s(0, 0, 0);
-                                                        break 'b_2818a8;
-                                                    }
-                                                    c.cycles += 1;
-                                                    c.div_s(20, 12, 0);
-                                                    break 'b_2818ac;
                                                 }
-                                                c.cycles += 10;
-                                                c.mov_s(12, 20);
-                                                c.g[RA][0] = sx(0x002818b8);
-                                                c.g[A0][0] = c.g[S3][0];
+                                                c.cycles += 12;
+                                                c.g[A1][0] =
+                                                    c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                                                c.g[RA][0] = sx(0x002817f0);
+                                                c.g[A0][0] = c.g[S1][0];
                                                 Callee {
-                                                    addr: 0x0027d788,
-                                                    f: ee::s07::ScriptObjCam_SetWeight,
+                                                    addr: 0x00281c40,
+                                                    f: ee::s07::ScriptViewObj_GetSlotCam,
                                                 }
-                                                .call(c, 0x002818b8)?;
-                                                c.g[AT][0] = 0x3f800000;
-                                                c.mtc1(1, 12);
-                                                c.g[A0][0] = c.g[S2][0];
-                                                c.g[RA][0] = sx(0x002818cc);
-                                                c.sub_s(12, 12, 20);
+                                                .call(c, 0x002817f0)?;
+                                                c.g[S3][0] = c.g[V0][0];
+                                                c.g[A1][0] = 0x1;
+                                                c.g[V0][0] =
+                                                    c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                                                c.g[A0][0] = c.g[S1][0];
+                                                c.g[RA][0] = sx(0x00281808);
+                                                c.g[A1][0] = sx((c.g[A1][0] as u32)
+                                                    .wrapping_sub(c.g[V0][0] as u32));
                                                 Callee {
-                                                    addr: 0x0027d788,
-                                                    f: ee::s07::ScriptObjCam_SetWeight,
+                                                    addr: 0x00281c40,
+                                                    f: ee::s07::ScriptViewObj_GetSlotCam,
                                                 }
-                                                .call(c, 0x002818cc)?;
-                                                let t = true;
-                                                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-                                                if t {
-                                                    break 'b_2819dc;
+                                                .call(c, 0x00281808)?;
+                                                c.g[S2][0] = c.g[V0][0];
+                                                if c.g[S2][0] == 0u64 {
+                                                    c.sw(
+                                                        (c.g[S1][0] as u32).wrapping_add(0xe8),
+                                                        0u64,
+                                                    );
+                                                    break 'b_2819d8;
                                                 } else {
-                                                    break 'b_2818d4;
-                                                }
-                                            }
-                                        }
-                                        0x002818d4 => {
-                                            break 'b_2818d4;
-                                        }
-                                        0x002819b8 => {
-                                            break 'b_2819b8;
-                                        }
-                                        0x002819d8 => {
-                                            break 'b_2819d8;
-                                        }
-                                        _ => {
-                                            c.jump_out(t, 0x002816a0, 0x00281a00);
-                                            return Ok(());
-                                        }
-                                    }
-                                }
-                                'b_281918: {
-                                    c.cycles += 17;
-                                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                                    c.g[RA][0] = sx(0x002818e0);
-                                    c.g[A0][0] = c.g[S1][0];
-                                    Callee {
-                                        addr: 0x00281c40,
-                                        f: ee::s07::ScriptViewObj_GetSlotCam,
-                                    }
-                                    .call(c, 0x002818e0)?;
-                                    c.g[S3][0] = c.g[V0][0];
-                                    c.g[A1][0] = 0x1;
-                                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                                    c.g[A0][0] = c.g[S1][0];
-                                    c.g[RA][0] = sx(0x002818f8);
-                                    c.g[A1][0] =
-                                        sx((c.g[A1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-                                    Callee {
-                                        addr: 0x00281c40,
-                                        f: ee::s07::ScriptViewObj_GetSlotCam,
-                                    }
-                                    .call(c, 0x002818f8)?;
-                                    c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
-                                    c.g[S2][0] = c.g[V0][0];
-                                    c.g[RA][0] = sx(0x00281908);
-                                    c.mov_s(12, 22);
-                                    Callee {
-                                        addr: 0x00282d30,
-                                        f: ee::s07::cTransitionMan_ScriptAdvanceTimer,
-                                    }
-                                    .call(c, 0x00281908)?;
-                                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
-                                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8));
-                                    if (c.g[V1][0] as i64) <= 0 {
-                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xe8), 0u64);
-                                        break 'b_281918;
-                                    } else {
-                                        break 'b_281918;
-                                    }
-                                }
-                                'b_2819a8: {
-                                    'b_2819a0: {
-                                        'b_28198c: {
-                                            c.cycles += 3;
-                                            c.g[V0][0] =
-                                                c.lw((c.g[S1][0] as u32).wrapping_add(0xe8));
-                                            let t = c.g[V0][0] == 0u64;
-
-                                            if t {
-                                                break 'b_28198c;
-                                            } else {
-                                                c.cycles += 2;
-                                                let t = c.g[S2][0] == 0u64;
-
-                                                if t {
-                                                    break 'b_2819a0;
-                                                } else {
-                                                    'b_281964: {
-                                                        'b_281950: {
-                                                            c.cycles += 5;
-                                                            c.g[V1][0] = c.lw((c.g[S0][0] as u32)
-                                                                .wrapping_add(0x8));
+                                                    'b_28185c: {
+                                                        'b_281844: {
+                                                            c.cycles += 8;
                                                             c.g[V0][0] = c.lw((c.g[S0][0] as u32)
                                                                 .wrapping_add(0x10));
+                                                            c.g[V1][0] = c.lw((c.g[S0][0] as u32)
+                                                                .wrapping_add(0x8));
+                                                            c.g[A0][0] = c.g[V0][0];
+                                                            c.g[AT][0] = 0x3f800000;
+                                                            c.mtc1(1, 20);
                                                             c.g[V0][0] = sx((c.g[V0][0] as u32)
                                                                 .wrapping_add(c.g[V1][0] as u32));
                                                             let t = (c.g[V0][0] as i64) < 0;
-                                                            c.g[V1][0] =
-                                                                sx((c.g[V0][0] as u32) >> 1);
+                                                            c.g[A1][0] = c.g[V1][0];
                                                             if t {
-                                                                break 'b_281950;
+                                                                break 'b_281844;
                                                             } else {
                                                                 c.cycles += 4;
                                                                 c.mtc1(2, 0);
@@ -3033,128 +2842,332 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                                 let t = true;
 
                                                                 if t {
-                                                                    break 'b_281964;
+                                                                    break 'b_28185c;
                                                                 } else {
-                                                                    break 'b_281950;
+                                                                    break 'b_281844;
                                                                 }
                                                             }
                                                         }
-                                                        c.cycles += 5;
+                                                        c.cycles += 6;
+                                                        c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
                                                         c.g[V0][0] &= 0x1;
                                                         c.g[V0][0] |= c.g[V1][0];
                                                         c.mtc1(2, 0);
                                                         c.cvt_s_w(0, 0);
                                                         c.add_s(0, 0, 0);
-                                                        break 'b_281964;
+                                                        break 'b_28185c;
                                                     }
-                                                    c.cycles += 3;
-                                                    c.c_lt_s(21, 0);
-                                                    let t = !c.fcc();
+                                                    'b_2818ac: {
+                                                        'b_281870: {
+                                                            c.cycles += 3;
+                                                            c.c_lt_s(0, 21);
+                                                            let t = !c.fcc();
+
+                                                            if t {
+                                                                break 'b_281870;
+                                                            } else {
+                                                                c.cycles += 2;
+                                                                let t = true;
+                                                                c.sw(
+                                                                    (c.g[S1][0] as u32)
+                                                                        .wrapping_add(0xe8),
+                                                                    0u64,
+                                                                );
+                                                                if t {
+                                                                    break 'b_2818ac;
+                                                                } else {
+                                                                    break 'b_281870;
+                                                                }
+                                                            }
+                                                        }
+                                                        'b_2818a8: {
+                                                            'b_281890: {
+                                                                c.cycles += 4;
+                                                                c.mtc1(5, 0);
+                                                                c.cvt_s_w(0, 0);
+                                                                let t = (c.g[A0][0] as i64) < 0;
+                                                                c.sub_s(12, 21, 0);
+                                                                if t {
+                                                                    break 'b_281890;
+                                                                } else {
+                                                                    c.cycles += 4;
+                                                                    c.mtc1(4, 0);
+                                                                    c.cvt_s_w(0, 0);
+                                                                    let t = true;
+
+                                                                    if t {
+                                                                        break 'b_2818a8;
+                                                                    } else {
+                                                                        break 'b_281890;
+                                                                    }
+                                                                }
+                                                            }
+                                                            c.cycles += 6;
+                                                            c.g[V1][0] =
+                                                                sx((c.g[A0][0] as u32) >> 1);
+                                                            c.g[V0][0] = c.g[A0][0] & 0x1;
+                                                            c.g[V0][0] |= c.g[V1][0];
+                                                            c.mtc1(2, 0);
+                                                            c.cvt_s_w(0, 0);
+                                                            c.add_s(0, 0, 0);
+                                                            break 'b_2818a8;
+                                                        }
+                                                        c.cycles += 1;
+                                                        c.div_s(20, 12, 0);
+                                                        break 'b_2818ac;
+                                                    }
+                                                    c.cycles += 10;
+                                                    c.mov_s(12, 20);
+                                                    c.g[RA][0] = sx(0x002818b8);
+                                                    c.g[A0][0] = c.g[S3][0];
+                                                    Callee {
+                                                        addr: 0x0027d788,
+                                                        f: ee::s07::ScriptObjCam_SetWeight,
+                                                    }
+                                                    .call(c, 0x002818b8)?;
+                                                    c.g[AT][0] = 0x3f800000;
+                                                    c.mtc1(1, 12);
+                                                    c.g[A0][0] = c.g[S2][0];
+                                                    c.g[RA][0] = sx(0x002818cc);
+                                                    c.sub_s(12, 12, 20);
+                                                    Callee {
+                                                        addr: 0x0027d788,
+                                                        f: ee::s07::ScriptObjCam_SetWeight,
+                                                    }
+                                                    .call(c, 0x002818cc)?;
+                                                    let t = true;
+                                                    c.lq(
+                                                        16,
+                                                        (c.g[SP][0] as u32).wrapping_add(0x50),
+                                                    );
+                                                    if t {
+                                                        break 'b_2819dc;
+                                                    } else {
+                                                        break 'b_2818d4;
+                                                    }
+                                                }
+                                            }
+                                            0x002818d4 => {
+                                                break 'b_2818d4;
+                                            }
+                                            0x002819b8 => {
+                                                break 'b_2819b8;
+                                            }
+                                            0x002819d8 => {
+                                                break 'b_2819d8;
+                                            }
+                                            _ => {
+                                                c.jump_out(t, 0x002816a0, 0x00281a00);
+                                                return Ok(());
+                                            }
+                                        }
+                                    }
+                                    'b_281918: {
+                                        c.cycles += 17;
+                                        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                                        c.g[RA][0] = sx(0x002818e0);
+                                        c.g[A0][0] = c.g[S1][0];
+                                        Callee {
+                                            addr: 0x00281c40,
+                                            f: ee::s07::ScriptViewObj_GetSlotCam,
+                                        }
+                                        .call(c, 0x002818e0)?;
+                                        c.g[S3][0] = c.g[V0][0];
+                                        c.g[A1][0] = 0x1;
+                                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                                        c.g[A0][0] = c.g[S1][0];
+                                        c.g[RA][0] = sx(0x002818f8);
+                                        c.g[A1][0] =
+                                            sx((c.g[A1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
+                                        Callee {
+                                            addr: 0x00281c40,
+                                            f: ee::s07::ScriptViewObj_GetSlotCam,
+                                        }
+                                        .call(c, 0x002818f8)?;
+                                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
+                                        c.g[S2][0] = c.g[V0][0];
+                                        c.g[RA][0] = sx(0x00281908);
+                                        c.mov_s(12, 22);
+                                        Callee {
+                                            addr: 0x00282d30,
+                                            f: ee::s07::cTransitionMan_ScriptAdvanceTimer,
+                                        }
+                                        .call(c, 0x00281908)?;
+                                        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
+                                        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8));
+                                        if (c.g[V1][0] as i64) <= 0 {
+                                            c.sw((c.g[S1][0] as u32).wrapping_add(0xe8), 0u64);
+                                            break 'b_281918;
+                                        } else {
+                                            break 'b_281918;
+                                        }
+                                    }
+                                    'b_2819a8: {
+                                        'b_2819a0: {
+                                            'b_28198c: {
+                                                c.cycles += 3;
+                                                c.g[V0][0] =
+                                                    c.lw((c.g[S1][0] as u32).wrapping_add(0xe8));
+                                                let t = c.g[V0][0] == 0u64;
+
+                                                if t {
+                                                    break 'b_28198c;
+                                                } else {
+                                                    c.cycles += 2;
+                                                    let t = c.g[S2][0] == 0u64;
 
                                                     if t {
-                                                        break 'b_28198c;
+                                                        break 'b_2819a0;
                                                     } else {
-                                                        c.cycles += 7;
-                                                        c.g[AT][0] = 0x3f800000;
-                                                        c.mtc1(1, 12);
-                                                        c.g[RA][0] = sx(0x00281980);
-                                                        c.g[A0][0] = c.g[S2][0];
-                                                        Callee {
-                                                            addr: 0x0027d788,
-                                                            f: ee::s07::ScriptObjCam_SetWeight,
+                                                        'b_281964: {
+                                                            'b_281950: {
+                                                                c.cycles += 5;
+                                                                c.g[V1][0] = c
+                                                                    .lw((c.g[S0][0] as u32)
+                                                                        .wrapping_add(0x8));
+                                                                c.g[V0][0] = c
+                                                                    .lw((c.g[S0][0] as u32)
+                                                                        .wrapping_add(0x10));
+                                                                c.g[V0][0] = sx((c.g[V0][0]
+                                                                    as u32)
+                                                                    .wrapping_add(
+                                                                        c.g[V1][0] as u32,
+                                                                    ));
+                                                                let t = (c.g[V0][0] as i64) < 0;
+                                                                c.g[V1][0] =
+                                                                    sx((c.g[V0][0] as u32) >> 1);
+                                                                if t {
+                                                                    break 'b_281950;
+                                                                } else {
+                                                                    c.cycles += 4;
+                                                                    c.mtc1(2, 0);
+                                                                    c.cvt_s_w(0, 0);
+                                                                    let t = true;
+
+                                                                    if t {
+                                                                        break 'b_281964;
+                                                                    } else {
+                                                                        break 'b_281950;
+                                                                    }
+                                                                }
+                                                            }
+                                                            c.cycles += 5;
+                                                            c.g[V0][0] &= 0x1;
+                                                            c.g[V0][0] |= c.g[V1][0];
+                                                            c.mtc1(2, 0);
+                                                            c.cvt_s_w(0, 0);
+                                                            c.add_s(0, 0, 0);
+                                                            break 'b_281964;
                                                         }
-                                                        .call(c, 0x00281980)?;
-                                                        c.mtc1(0, 12);
-                                                        let t = true;
+                                                        c.cycles += 3;
+                                                        c.c_lt_s(21, 0);
+                                                        let t = !c.fcc();
 
                                                         if t {
-                                                            break 'b_2819a8;
-                                                        } else {
                                                             break 'b_28198c;
+                                                        } else {
+                                                            c.cycles += 7;
+                                                            c.g[AT][0] = 0x3f800000;
+                                                            c.mtc1(1, 12);
+                                                            c.g[RA][0] = sx(0x00281980);
+                                                            c.g[A0][0] = c.g[S2][0];
+                                                            Callee {
+                                                                addr: 0x0027d788,
+                                                                f: ee::s07::ScriptObjCam_SetWeight,
+                                                            }
+                                                            .call(c, 0x00281980)?;
+                                                            c.mtc1(0, 12);
+                                                            let t = true;
+
+                                                            if t {
+                                                                break 'b_2819a8;
+                                                            } else {
+                                                                break 'b_28198c;
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
+                                            c.cycles += 2;
+                                            let t = c.g[S2][0] == 0u64;
+
+                                            if t {
+                                                break 'b_2819a0;
+                                            } else {
+                                                c.cycles += 3;
+                                                c.mtc1(0, 12);
+                                                c.g[RA][0] = sx(0x002819a0);
+                                                c.g[A0][0] = c.g[S2][0];
+                                                Callee {
+                                                    addr: 0x0027d788,
+                                                    f: ee::s07::ScriptObjCam_SetWeight,
+                                                }
+                                                .call(c, 0x002819a0)?;
+                                                break 'b_2819a0;
+                                            }
                                         }
                                         c.cycles += 2;
-                                        let t = c.g[S2][0] == 0u64;
-
-                                        if t {
-                                            break 'b_2819a0;
-                                        } else {
-                                            c.cycles += 3;
-                                            c.mtc1(0, 12);
-                                            c.g[RA][0] = sx(0x002819a0);
-                                            c.g[A0][0] = c.g[S2][0];
-                                            Callee {
-                                                addr: 0x0027d788,
-                                                f: ee::s07::ScriptObjCam_SetWeight,
-                                            }
-                                            .call(c, 0x002819a0)?;
-                                            break 'b_2819a0;
-                                        }
+                                        c.g[AT][0] = 0x3f800000;
+                                        c.mtc1(1, 12);
+                                        break 'b_2819a8;
                                     }
-                                    c.cycles += 2;
-                                    c.g[AT][0] = 0x3f800000;
-                                    c.mtc1(1, 12);
-                                    break 'b_2819a8;
+                                    c.cycles += 4;
+                                    c.g[RA][0] = sx(0x002819b0);
+                                    c.g[A0][0] = c.g[S3][0];
+                                    Callee {
+                                        addr: 0x0027d788,
+                                        f: ee::s07::ScriptObjCam_SetWeight,
+                                    }
+                                    .call(c, 0x002819b0)?;
+                                    let t = true;
+                                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                                    if t {
+                                        break 'b_2819dc;
+                                    } else {
+                                        break 'b_2819b8;
+                                    }
                                 }
-                                c.cycles += 4;
-                                c.g[RA][0] = sx(0x002819b0);
-                                c.g[A0][0] = c.g[S3][0];
+                                c.cycles += 7;
+                                c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
+                                c.g[RA][0] = sx(0x002819c4);
+                                c.mov_s(12, 22);
                                 Callee {
-                                    addr: 0x0027d788,
-                                    f: ee::s07::ScriptObjCam_SetWeight,
+                                    addr: 0x00282d30,
+                                    f: ee::s07::cTransitionMan_ScriptAdvanceTimer,
                                 }
-                                .call(c, 0x002819b0)?;
-                                let t = true;
+                                .call(c, 0x002819c4)?;
+                                c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
+                                c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8));
+                                let t = (c.g[V1][0] as i64) > 0;
                                 c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
                                 if t {
                                     break 'b_2819dc;
                                 } else {
-                                    break 'b_2819b8;
+                                    c.cycles += 1;
+                                    c.sw((c.g[S1][0] as u32).wrapping_add(0xe8), 0u64);
+                                    break 'b_2819d8;
                                 }
-                            }
-                            c.cycles += 7;
-                            c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
-                            c.g[RA][0] = sx(0x002819c4);
-                            c.mov_s(12, 22);
-                            Callee {
-                                addr: 0x00282d30,
-                                f: ee::s07::cTransitionMan_ScriptAdvanceTimer,
-                            }
-                            .call(c, 0x002819c4)?;
-                            c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xd8));
-                            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8));
-                            let t = (c.g[V1][0] as i64) > 0;
-                            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-                            if t {
-                                break 'b_2819dc;
-                            } else {
-                                c.cycles += 1;
-                                c.sw((c.g[S1][0] as u32).wrapping_add(0xe8), 0u64);
-                                break 'b_2819d8;
                             }
                         }
                     }
+                    c.cycles += 1;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                    break 'b_2819dc;
                 }
-                c.cycles += 1;
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-                break 'b_2819dc;
             }
+            c.cycles += 9;
+            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
+            c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
+            c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
+            c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
+            c.lwc1(22, (c.g[SP][0] as u32).wrapping_add(0x70));
+            c.lwc1(21, (c.g[SP][0] as u32).wrapping_add(0x68));
+            c.lwc1(20, (c.g[SP][0] as u32).wrapping_add(0x60));
+            let t = c.g[RA][0] as u32;
+            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
+            c.pc = t;
+            return Ok(());
         }
-        c.cycles += 9;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.lwc1(22, (c.g[SP][0] as u32).wrapping_add(0x70));
-        c.lwc1(21, (c.g[SP][0] as u32).wrapping_add(0x68));
-        c.lwc1(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
-        c.pc = t;
-        return Ok(());
     });
 }
 
@@ -3814,9 +3827,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
 
     use crate::difftest::RA as TEST_RA;
     use crate::difftest::SP;
@@ -4075,8 +4088,8 @@ pub(crate) mod tests {
     use crate::difftest::fill;
 
     pub(crate) use crate::game::main::gameload::game_module_load_world;
-    use ssx3_ee_rt::funcs::register_functions;
     use ssx3_ee_rt::funcs::FnEntry;
+    use ssx3_ee_rt::funcs::register_functions;
 
     /// Fixture controls (above the fakes' log, `DATA + 0x200000`).
     pub(crate) const OC428_CTRL: u32 = DATA + 0x20_0000;

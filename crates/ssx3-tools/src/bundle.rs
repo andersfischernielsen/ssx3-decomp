@@ -23,7 +23,7 @@ use std::process::Command;
 use ssx3_core::iso::SECTOR;
 use ssx3_core::pack::{BuildOptions, BuildPhase, Pack, TRAILER};
 
-use crate::{disc, icons, root, Res};
+use crate::{Res, disc, icons, root};
 
 pub fn default_pack() -> PathBuf {
     root().join("target/bundle/ssx3.pack")

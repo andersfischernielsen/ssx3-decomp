@@ -1,12 +1,12 @@
 //! Fixtures for the tests of PATH, the music library: a platform player whose sound the driver
 //! knows, and the current map with its tracks.
 
-use crate::difftest::{fill, Rng};
-use crate::driver_fakes::{self, pick, rand64, record, Script, BASE, OBJECT, OTHER};
+use crate::difftest::{Rng, fill};
+use crate::driver_fakes::{self, BASE, OBJECT, OTHER, Script, pick, rand64, record};
 use crate::ssx3_ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::Cpu;
 use std::ops::Range;
 
 const PLAYER_SLOTS: u32 = 0x004d_3e98;

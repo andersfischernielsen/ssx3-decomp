@@ -2,11 +2,11 @@
 //! dispatch, timers, selections and callback results are ordinary Rust values.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const STATE_VTABLE: u32 = 8;
 const STATE_KIND: u32 = 0x0c;
@@ -234,11 +234,7 @@ pub fn title_on_widget_action(c: &mut Cpu, this: u64, item: u64, event: u64) -> 
 }
 
 pub fn title_on_widget_notify(event: u64) -> u32 {
-    if event == 6 {
-        0x101
-    } else {
-        0x100
-    }
+    if event == 6 { 0x101 } else { 0x100 }
 }
 
 pub fn main_menu_ctor(c: &mut Cpu, this: u64, engine: u64) -> Result<u64, Unwound> {
@@ -700,8 +696,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::DATA;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
 

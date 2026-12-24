@@ -21,18 +21,18 @@
 //! 0` skip branch (only taken for pointer `0xfffffff8`). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::tags::{lend_field, write_text, TagRecord};
+use crate::tags::{TagRecord, lend_field, write_text};
 use crate::tags_2::escaped_text;
-use crate::tags_3::{string_value, FieldString};
-use crate::tagsunk_17::{assign_names, post_plain_event, reply_text, NameLoops};
+use crate::tags_3::{FieldString, string_value};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
+use crate::tagsunk_17::{NameLoops, assign_names, post_plain_event, reply_text};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -907,7 +907,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1914,7 +1914,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        alone, boundary, interrupt, name, put32, setup, text, INFO, LOBBY, NAMES,
+        INFO, LOBBY, NAMES, alone, boundary, interrupt, name, put32, setup, text,
     };
 
     /// An apostrophe-led text of `len` characters. The original has room for 254.
@@ -2103,7 +2103,7 @@ mod reply_tests {
     use crate::difftest::fresh;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        as_reply, boundary, interrupt, poke, reply, setup, text, LOBBY, ROOM, ROUNDS,
+        LOBBY, ROOM, ROUNDS, as_reply, boundary, interrupt, poke, reply, setup, text,
     };
 
     // Texts with and without the backquote, up to the size of the buffer. The default for null.

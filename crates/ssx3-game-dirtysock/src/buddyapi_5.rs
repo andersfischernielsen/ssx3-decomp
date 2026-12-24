@@ -27,12 +27,12 @@
 //! Kernel services dropped: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event, event_due};
 use crate::waits::advance_to_event;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1008,11 +1008,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2740;
@@ -2130,7 +2130,7 @@ mod tests {
     /// own check, at the poll address.
     #[test]
     fn init_iop_loop_leaves_events_to_its_own_check() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         for (every, events, passed) in [
             (0, vec![(0, DIRTY_RPC_INIT_IOP_POLL)], 1),
             (10_000, vec![], 10_000),
@@ -2183,7 +2183,7 @@ mod tests {
     /// first round past 50,000,000 cycles.
     #[test]
     fn wait_iop_loop_stops_at_each_event() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let start = || {
             let mut c = crate::difftest::fresh();
             arm(&mut c);

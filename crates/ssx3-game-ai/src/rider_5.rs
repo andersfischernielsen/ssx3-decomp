@@ -26,12 +26,12 @@
 //! callee's answer as a 32-bit value (the slot is an `int` getter). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 
@@ -309,11 +309,7 @@ fn heading_of(c: &mut Cpu, x: FpuF32, y: FpuF32) -> R<FpuF32> {
 fn whole_turns(diff: FpuF32, inv_turn: FpuF32) -> FpuF32 {
     let scaled = diff * inv_turn + HALF;
     let t = FpuF32::from_i32(scaled.to_i32());
-    if scaled.lt(t) {
-        t - FpuF32::ONE
-    } else {
-        t
-    }
+    if scaled.lt(t) { t - FpuF32::ONE } else { t }
 }
 
 /// Start the look or glance animation `id` (blend -1) and clear the controller's blend source.
@@ -646,7 +642,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6560;

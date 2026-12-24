@@ -30,13 +30,13 @@
 //! argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::back_edge_unwinds;
 use crate::tags::TagRecord;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,7 +69,7 @@ const LOBBY_ROOM_NAME: u32 = 0x084; // mRoomName.Str
 const LOBBY_MATCH_TYPE: u32 = 0x0a4; // mMatchType
 const LOBBY_EVENT_HEAD: u32 = 0x0f0; // mEventList.mpHead
 const LOBBY_TIMEOUT: u32 = 0x0e0; // mTimeout
-                                  // mNewAccount (`tLobbyAccount` at 0x260).
+// mNewAccount (`tLobbyAccount` at 0x260).
 const ACCOUNT_NAME: u32 = 0x260;
 const ACCOUNT_PASSWORD: u32 = 0x264;
 const ACCOUNT_CONFIRM: u32 = 0x268;
@@ -1290,8 +1290,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0, V1};
     use ssx3_ee_rt::cpu::sx;

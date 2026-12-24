@@ -18,11 +18,11 @@
 //! stale caller-saved argument registers a callee has already clobbered.
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -525,11 +525,7 @@ pub fn ssx_audio_system_confirm_music_trigger(
 /// `bool SSXAudioSystem_IsGameMusicEnabled(self)` (0x28d960).
 pub fn ssx_audio_system_is_game_music_enabled(c: &mut Cpu, self_: u32) -> u32 {
     let state = rd(c, self_.wrapping_add(AUDIO_MUSIC_ENABLED));
-    if state < 2 || state == 3 {
-        1
-    } else {
-        0
-    }
+    if state < 2 || state == 3 { 1 } else { 0 }
 }
 
 /// `bool SSXAudioSystem_SetMusicState(self, int state)` (0x28def0): returns whether the new
@@ -1182,7 +1178,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1586,11 +1582,7 @@ mod tests {
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
                 let state = if seed % 4 == 0 {
-                    if seed % 8 == 0 {
-                        0
-                    } else {
-                        2
-                    }
+                    if seed % 8 == 0 { 0 } else { 2 }
                 } else {
                     1
                 };

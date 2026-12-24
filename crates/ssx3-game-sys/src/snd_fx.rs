@@ -19,13 +19,13 @@
 //! the clock run and halt after about a second.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_scanline, At};
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::{sx, SifRpc};
-use ssx3_ee_rt::funcs::GuestFn;
+use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{SifRpc, sx};
+use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
@@ -932,7 +932,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill};
 
     const SEEDS: u32 = 300;
     const DMA_SEEDS: u32 = 40;
@@ -1701,7 +1701,7 @@ mod tests {
     /// A scanline a round, `pc` left where an event leaves it, the halt after sixty frames.
     #[test]
     fn wait_line_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, MOVED, NEVER};
+        use crate::waits::testing::{LINE, MOVED, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(

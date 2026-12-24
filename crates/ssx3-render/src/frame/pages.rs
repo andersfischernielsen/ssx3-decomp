@@ -5,7 +5,7 @@
 
 use crate::chain::Mem;
 
-use super::{gm, word, Frame};
+use super::{Frame, gm, word};
 
 /// Renderer_SetDisplayRegs (0x382af0) builds a GS state packet at
 /// 0x4ffcc0 on every flip and sends it by normal GIF DMA, outside every
@@ -45,7 +45,7 @@ pub fn flip_packet(mem: &dyn Mem) -> Vec<u128> {
 /// than a CLUT is left out (their tags keep NLOOP = 0): the renderer takes
 /// textures from TexMan and keeps only small uploads (`gs::Gs::uploads`).
 pub fn path3_packets(mem: &dyn Mem, head: u32) -> Vec<Vec<u128>> {
-    use crate::chain::{walk_segments, Segment};
+    use crate::chain::{Segment, walk_segments};
     const KEPT_IMAGE: usize = 256;
     let mut out = Vec::new();
     if head == 0 {
@@ -54,10 +54,10 @@ pub fn path3_packets(mem: &dyn Mem, head: u32) -> Vec<Vec<u128>> {
     let mut segs: Vec<(u32, u32)> = Vec::new();
     let mut asr = [0u32; 2];
     walk_segments(mem, head, false, false, 0, &mut asr, &mut |s| {
-        if let Segment::Data { addr, qwc } = s {
-            if qwc > 0 {
-                segs.push((addr, qwc));
-            }
+        if let Segment::Data { addr, qwc } = s
+            && qwc > 0
+        {
+            segs.push((addr, qwc));
         }
     });
     // A cursor over the transfers: (segment, quadword in it).

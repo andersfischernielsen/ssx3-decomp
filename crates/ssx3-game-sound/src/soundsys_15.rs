@@ -20,14 +20,14 @@
 //! functions. Kernel services: none (the SND lock/unlock calls remain guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -133,11 +133,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// hardware's zero-divisor results).
 fn div_q(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -337,11 +333,7 @@ pub fn ssx_audio_system_get_rider_rivalry(
 /// `int SSXAudioSystem_GetFadeMask(int quiet)` (0x0028_4ba0): the mask of the sound groups that
 /// fade (0x173), or none when `quiet` is set.
 pub fn ssx_audio_system_get_fade_mask(quiet: u64) -> u32 {
-    if quiet != 0 {
-        0
-    } else {
-        0x173
-    }
+    if quiet != 0 { 0 } else { 0x173 }
 }
 
 /// `int SSXAudioSystem_GetRiderSpeechMask(Rider* rider)` (0x0029_f330): the speech mask of the
@@ -643,7 +635,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x23c0;

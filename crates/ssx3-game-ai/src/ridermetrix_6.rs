@@ -36,11 +36,11 @@
 //! Tick rate: nothing here depends on the game rate.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -203,11 +203,7 @@ fn done_i(c: &mut Cpu, ra: u64, r: R<i32>) {
 
 /// `abs` of a signed word (`0 - x` for a negative one).
 fn abs_i32(x: i32) -> i32 {
-    if x >= 0 {
-        x
-    } else {
-        0i32.wrapping_sub(x)
-    }
+    if x >= 0 { x } else { 0i32.wrapping_sub(x) }
 }
 
 /// `func_roundDegrees`: whole degrees rounded to the nearest multiple of 180 (the remainder of
@@ -332,11 +328,7 @@ pub fn build_trick_desc(
         }
         let rail = rd32(c, m + M_CUR_RAIL_MODE);
         let code = if press_mode == 1 {
-            if rail == 0 {
-                1
-            } else {
-                3
-            }
+            if rail == 0 { 1 } else { 3 }
         } else if rail != 0 {
             4
         } else {
@@ -397,11 +389,7 @@ pub fn build_trick_desc(
     } else if rd32(c, m + M_INIT_PRESS_MODE) == 2 {
         6
     } else if rd32(c, m + M_INIT_RAIL_MODE) != 0 {
-        if rd32(c, m + M_INIT_FAKIE) != 0 {
-            3
-        } else {
-            2
-        }
+        if rd32(c, m + M_INIT_FAKIE) != 0 { 3 } else { 2 }
     } else if rd32(c, m + M_INIT_LATE_SPIN) != 0 {
         4
     } else if rd32(c, m + M_INIT_FAKIE) != 0 {
@@ -442,11 +430,7 @@ pub fn build_trick_desc(
             let angle = rdf(c, m + M_FLIP_ANG);
             let positive = FpuF32::ZERO.lt(angle);
             let flip: u32 = if cnt > 0 && cnt == flips {
-                if positive {
-                    4
-                } else {
-                    3
-                }
+                if positive { 4 } else { 3 }
             } else if positive {
                 1
             } else {
@@ -705,7 +689,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;

@@ -3,9 +3,9 @@
 use crate::abi;
 use crate::call::Unwound;
 use crate::inputparse::pad_queue_poll;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 const TICK: u32 = 0x0022_7f58;
 const PAD_QUEUE_GP: u32 = 0x850;
@@ -32,7 +32,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(TICK, tick_adapter, "SSXApp_Tick")
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{boundary_mapped, machine, Map, FAKE};
+    use crate::difftest::fakes::{FAKE, Map, boundary_mapped, machine};
     use crate::difftest::{DATA, GAME_GP};
 
     fn internal_poll(_: &mut Cpu, call: &[u64; 7]) -> Map {

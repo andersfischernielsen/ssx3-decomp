@@ -34,12 +34,12 @@
 //! `__cp_exception_info`, because the compiler emitted no epilogue after the noreturn call) and
 //! `terminate_cpp` halts if the handler returns (the old fall-through into `set_terminate` recursed forever).
 
-use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::funcs::{call_indirect, GuestFn};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 use crate::abi;
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2231,9 +2231,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        boundary, boundary_mapped, fall_back, hook, machine, mix, Map, FAKE,
+        FAKE, Map, boundary, boundary_mapped, fall_back, hook, machine, mix,
     };
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{DATA, Rng};
     use std::sync::atomic::AtomicUsize;
 
     /// Working base for fixtures: clear of the pointers the fakes answer (`DATA..DATA+0x40000`).

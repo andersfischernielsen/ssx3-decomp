@@ -282,12 +282,11 @@ impl Sink {
         if suspended() {
             return;
         }
-        if let Some(r) = &self.ring {
-            if let Ok(mut q) = r.lock() {
-                if q.len() + s.len() <= RING_FRAMES * 2 {
-                    q.extend(s.iter().copied());
-                }
-            }
+        if let Some(r) = &self.ring
+            && let Ok(mut q) = r.lock()
+            && q.len() + s.len() <= RING_FRAMES * 2
+        {
+            q.extend(s.iter().copied());
         }
     }
 

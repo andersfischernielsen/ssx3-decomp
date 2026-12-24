@@ -34,11 +34,11 @@
 //! old bodies).
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -335,8 +335,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 /// The message a guest call to one of the main-thread loops halts with.
-const LOOP_IS_A_JOB: &str =
-    "the main-thread loop runs as the native main job (appmain.rs app_run); a guest call to it is a bug";
+const LOOP_IS_A_JOB: &str = "the main-thread loop runs as the native main job (appmain.rs app_run); a guest call to it is a bug";
 
 /// `App_Run_MainLoop` (0x00316d60): never called; see the module docs.
 fn a_app_run_main_loop(c: &mut Cpu) {
@@ -485,7 +484,7 @@ mod loop_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 

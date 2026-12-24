@@ -19,15 +19,15 @@
 //! (the crowd callback's lock calls are guest calls).
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
-use crate::streamsys::{locked_request_status, STATE_UNKNOWN};
+use crate::streamsys::{STATE_UNKNOWN, locked_request_status};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::ai_table_word;
 
 type R<T> = Result<T, Unwound>;
@@ -341,11 +341,7 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
                 0x1b
             } else {
                 let _ = gcall(c, IS_TRACK_ID_GROUP3, [this, id])?;
-                if c.g[V0][0] != 0 {
-                    0x1b
-                } else {
-                    0x18
-                }
+                if c.g[V0][0] != 0 { 0x1b } else { 0x18 }
             }
         };
         let w08 = c.lw(this.wrapping_add(DJR_CAND2)) as i64;
@@ -762,8 +758,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
-    use crate::driver_fakes::{self, Returns, Row, LOCK, OBJECT, REQUEST_SHAPES, UNLOCK};
+    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::driver_fakes::{self, LOCK, OBJECT, REQUEST_SHAPES, Returns, Row, UNLOCK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1482,11 +1478,7 @@ mod tests {
                         }
                         let mask = if case % 2 == 0 {
                             // All limited bits used -> reset path.
-                            if a1 == 0 {
-                                0xff
-                            } else {
-                                0x1f
-                            }
+                            if a1 == 0 { 0xff } else { 0x1f }
                         } else {
                             [0x00u32, 0x01, 0x02, 0x15, 0x55, 0xaa, 0x7f, 0xfe][k as usize % 8]
                         };

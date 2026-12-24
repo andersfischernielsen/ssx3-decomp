@@ -4,15 +4,15 @@
 //! installed until their boundaries and remaining dynamic ABI edges are qualified.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::text_support::{set_string, set_string_bytes};
 use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{self, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -229,11 +229,7 @@ pub fn bc_start_pop_event_arg(c: &mut Cpu, this: u64, globals: u32) -> Flow {
 }
 
 pub fn bc_start_notify(notification: u64) -> u32 {
-    if notification == 6 {
-        0x101
-    } else {
-        0
-    }
+    if notification == 6 { 0x101 } else { 0 }
 }
 
 pub fn bc_fail_init(c: &mut Cpu, this: u64) -> Flow {
@@ -258,11 +254,7 @@ pub fn bc_fail_widget_created(c: &mut Cpu, widget: u64) -> Flow {
 }
 
 pub fn bc_fail_notify(notification: u64) -> u32 {
-    if notification == 6 {
-        0x101
-    } else {
-        0
-    }
+    if notification == 6 { 0x101 } else { 0 }
 }
 
 pub fn top_times_widget_created(c: &mut Cpu, widget: u64, globals: u32) -> Flow {
@@ -529,11 +521,7 @@ fn find_row_text(c: &mut Cpu, this: u64, name: &[u8]) -> R<u64> {
 }
 
 pub fn top_times_notify(notification: u64) -> u32 {
-    if notification == 6 {
-        0x101
-    } else {
-        0
-    }
+    if notification == 6 { 0x101 } else { 0 }
 }
 
 pub fn top_times_action(c: &mut Cpu, this: u64, widget: u64, action: u64) -> Flow {
@@ -1184,7 +1172,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, Rng};
+    use crate::difftest::{self, Rng, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -1438,11 +1426,7 @@ mod tests {
             }
             FIND_STATE => {
                 c.bus.write32(STATE + REMOVE_PDA, seed & 1);
-                if seed % 3 == 0 {
-                    0
-                } else {
-                    wide(HUD, seed)
-                }
+                if seed % 3 == 0 { 0 } else { wide(HUD, seed) }
             }
             HUD_EVENT => {
                 c.bus.write32(STATE + REMOVE_PDA, (seed >> 1) & 1);
@@ -2464,7 +2448,7 @@ mod tests {
 #[cfg(feature = "ee-reference")]
 mod n37_top_times {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
+    use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -2585,7 +2569,7 @@ mod n37_top_times {
                 return ee::s10::f_00317670__generated(c);
             }
             HIDE_OBJECT | SHOW_OBJECT | SET_STRING | SET_WIDE_FN => {
-                return run_generated(c, target)
+                return run_generated(c, target);
             }
             _ => {}
         }

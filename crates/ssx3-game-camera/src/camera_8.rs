@@ -8,10 +8,10 @@
 //! Not reproduced on purpose: cycle charges. Kernel services: none.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
-use crate::chase_post::{store_tuning, ChaseTuning};
+use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// `ChaseCameraAlgorithm::mResetFlag`.
 const CHASE_RESET_FLAG: u32 = 0x2f0;
@@ -227,7 +227,7 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

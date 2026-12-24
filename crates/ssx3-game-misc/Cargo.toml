@@ -3,6 +3,7 @@ name = "ssx3-game-misc"
 description = "SSX 3's misc and small leftover functions as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

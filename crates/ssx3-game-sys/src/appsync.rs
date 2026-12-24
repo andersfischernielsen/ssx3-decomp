@@ -28,13 +28,13 @@
 //! counted a register down through 2^32 calls).
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -252,10 +252,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        self, boundary_mapped, fall_back, hook, Map, FAKE, LOG, LOG_COUNT, LOG_RESULTS, LOG_START,
-        LOG_UNWIND_AT,
+        self, FAKE, LOG, LOG_COUNT, LOG_RESULTS, LOG_START, LOG_UNWIND_AT, Map, boundary_mapped,
+        fall_back, hook,
     };
-    use crate::difftest::{fresh, ram_diff_skipping, DATA, GAME_GP, RA as START_RA};
+    use crate::difftest::{DATA, GAME_GP, RA as START_RA, fresh, ram_diff_skipping};
     use ssx3_ee as ee;
     use std::sync::atomic::AtomicUsize;
 

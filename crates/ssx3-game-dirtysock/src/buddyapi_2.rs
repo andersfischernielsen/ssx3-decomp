@@ -22,16 +22,16 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{
-    guest_text, send_record, ENTRY_FLAGS, ENTRY_GROUP, KEY_PRODUCT, KEY_USER, ROSTER_ENTRY_SIZE,
+    ENTRY_FLAGS, ENTRY_GROUP, KEY_PRODUCT, KEY_USER, ROSTER_ENTRY_SIZE, guest_text, send_record,
 };
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::events::back_edge_unwinds;
-use crate::tags::{tag_field_strnzcpy, write_text, TagRecord};
+use crate::tags::{TagRecord, tag_field_strnzcpy, write_text};
 use crate::tags_2::poll;
 use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -681,8 +681,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;

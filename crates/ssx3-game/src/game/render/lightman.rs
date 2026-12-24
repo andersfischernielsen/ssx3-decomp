@@ -3,9 +3,9 @@
 
 use crate::abi::r32;
 
+use crate::call::Callee;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
 
 pub(crate) use crate::game::render::particle::p;
 use crate::guest::Addr;
@@ -25,8 +25,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // dispatches through the override slot) and as cross-shard `call_indirect`s.
 
 pub(crate) mod callee {
-    use super::ee;
     use super::Callee;
+    use super::ee;
 
     pub const WORLD_GET_NASH: Callee = Callee {
         addr: 0x002d_1be0,
@@ -215,16 +215,16 @@ pub(crate) mod light_record {}
 pub(crate) mod tests {
     use super::*;
 
+    use crate::difftest::events::Events;
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
+    use crate::difftest::Rng;
 
     use crate::difftest::RA as TEST_RA;
 

@@ -139,7 +139,7 @@ fn swizzle_known_addresses_32() {
     assert_eq!(s.locate(16, 0), (256, 0)); // block 4
     assert_eq!(s.locate(64, 0), (2048, 0)); // next page
     assert_eq!(s.locate(0, 32), (4096, 0)); // next page row (bw = 2 pages)
-                                            // Block-granular base pointer.
+    // Block-granular base pointer.
     assert_eq!(Surface::new(PSMCT32, 3, 1).locate(0, 0), (192, 0));
     // Z32 uses its own block order.
     assert_eq!(Surface::new(PSMZ32, 0, 1).locate(0, 0), (24 * 64, 0));
@@ -185,7 +185,7 @@ fn swizzle_known_addresses_8_and_4() {
     assert_eq!(s8.elem(0, 4), 96);
     assert_eq!(s8.elem(16, 0), 256); // block 1
     assert_eq!(s8.elem(128, 0), 8192); // next page (bw 2 = one 128-wide page)
-                                       // PCSX2 columnTable4 row 0 and part of row 2.
+    // PCSX2 columnTable4 row 0 and part of row 2.
     let ct4_0: [u32; 32] = [
         0, 8, 32, 40, 64, 72, 96, 104, 2, 10, 34, 42, 66, 74, 98, 106, 4, 12, 36, 44, 68, 76, 100,
         108, 6, 14, 38, 46, 70, 78, 102, 110,

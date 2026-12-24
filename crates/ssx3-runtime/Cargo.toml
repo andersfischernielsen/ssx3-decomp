@@ -3,6 +3,7 @@ name = "ssx3-runtime"
 description = "R5900 execution runtime (CPU state, memory, syscall dispatch) for recompiled SSX 3."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

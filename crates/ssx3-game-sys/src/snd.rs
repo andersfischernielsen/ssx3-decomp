@@ -25,13 +25,13 @@
 //! (`gcall` zeroes them; the boundary oracle ignores trailing zero arguments).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{cycles_to_event, pass_cycles, pass_scanline, At, SCANLINE_CYCLES};
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::{sx, SifRpc};
-use ssx3_ee_rt::funcs::GuestFn;
+use crate::waits::{At, SCANLINE_CYCLES, cycles_to_event, pass_cycles, pass_scanline};
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{SifRpc, sx};
+use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
@@ -228,11 +228,7 @@ fn gain_block(voice: i32) -> u32 {
 /// `div` on 32-bit values as the hardware answers (a zero divisor gives `n < 0 ? 1 : -1`).
 fn div_i32(n: i32, d: i32) -> i32 {
     if d == 0 {
-        if n < 0 {
-            1
-        } else {
-            -1
-        }
+        if n < 0 { 1 } else { -1 }
     } else if n == i32::MIN && d == -1 {
         i32::MIN
     } else {
@@ -3401,11 +3397,7 @@ pub fn parse_patch(c: &mut Cpu, src: u32, patch: u32) -> R<u32> {
 
 /// A random remainder as the divider gives it (`divu`: a zero divisor leaves the dividend).
 fn urem(n: u32, d: u32) -> u32 {
-    if d == 0 {
-        n
-    } else {
-        n % d
-    }
+    if d == 0 { n } else { n % d }
 }
 
 /// `int SND_PlayPatchVoices(int bank, int patch_no, u8* base, Note* note, Header* hdr, int key,
@@ -5401,7 +5393,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` (and the VU0 state of the flags test).
@@ -8581,7 +8573,7 @@ mod tests {
     /// A scanline a round, `pc` put back after an event, the halt after 0x4000 rounds.
     #[test]
     fn wait_round_lets_a_scanline_pass() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(
@@ -8615,7 +8607,7 @@ mod tests {
     /// frames of scanlines.
     #[test]
     fn wait_event_stops_at_each_event() {
-        use crate::waits::testing::{watch, LINE, NEVER};
+        use crate::waits::testing::{LINE, NEVER, watch};
         let mut c = crate::difftest::fresh();
         c.pc = 0x1234;
         let w = watch(

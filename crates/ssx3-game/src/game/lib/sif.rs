@@ -7,10 +7,10 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 #[cfg(test)]
 use ssx3_ee as ee;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -117,11 +117,11 @@ pub(crate) mod tests {
     /// [`SIF_RPC_POOL`]'s length (0 in a test machine: the calls fail at once).
     pub(crate) const SIF_RPC_POOL_COUNT: u32 = 0x0052_d688;
 
+    use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
     use crate::difftest::elf_image;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
-    use crate::difftest::Rng;
-    use crate::difftest::GAME_GP;
 
     use crate::difftest::scramble;
 
@@ -129,14 +129,14 @@ pub(crate) mod tests {
 
     pub(crate) const SEEDS: u32 = 200;
 
-    pub(crate) fn syscall_test(gen: GuestFn, hand: GuestFn, salt: u64) {
+    pub(crate) fn syscall_test(generated: GuestFn, hand: GuestFn, salt: u64) {
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = machine(c, seed, salt, 1);
             for i in 0..4 {
                 c.g[[A0, A1, A2, A3][i]][0] = (DATA + (r.next_u32() & 0xff0)) as u64;
             }
         };
-        covered(gen, hand, SEEDS, &setup);
+        covered(generated, hand, SEEDS, &setup);
     }
 
     // ------------------------------------------------------------ syscalls

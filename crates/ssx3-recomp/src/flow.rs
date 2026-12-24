@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ssx3_core::elf::Elf;
 
-use crate::r5900::{decode, Instruction, Operands};
+use crate::r5900::{Instruction, Operands, decode};
 
 /// Instructions discovered by recursive descent, keyed by address.
 pub struct Disasm {

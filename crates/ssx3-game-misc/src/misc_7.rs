@@ -31,13 +31,13 @@
 //! writes. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -213,11 +213,7 @@ fn resolve_handle(c: &mut Cpu, gp: u32, table_gp: u32, id: u32) -> u32 {
     let entries = c.lw(set.wrapping_add(0x1c)) as u32;
     let entry = c.lw(entries.wrapping_add((id >> 8) << 2)) as u32;
     let index = entry >> 8;
-    if index == 0 {
-        0
-    } else {
-        index << 2
-    }
+    if index == 0 { 0 } else { index << 2 }
 }
 
 /// The world's own object (`world = *(gp + world_gp)`, field at `self_off`).
@@ -840,8 +836,8 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1644,9 +1640,9 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod natural_air_tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, FAKE};
+    use crate::difftest::fakes::{self, FAKE, Map};
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, put_words, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 

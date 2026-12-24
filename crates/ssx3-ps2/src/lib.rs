@@ -42,7 +42,7 @@ pub mod vif;
 /// The Vector Units live in their own crate (build times); see `ssx3-vu`.
 pub use ssx3_vu::vu;
 
-pub use platform::{new_cpu, Machine};
+pub use platform::{Machine, new_cpu};
 pub use ssx3_ee_rt::{Cpu, Qword};
 
 /// Debug: `SSX3_TRACE_PATH3=<from>:<to>` logs GIF DMA tags, VIF1

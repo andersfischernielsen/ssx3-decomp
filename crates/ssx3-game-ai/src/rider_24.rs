@@ -26,11 +26,11 @@
 //! sub-constructors, ...). Kernel services: none.
 
 use crate::abi::{arg, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -369,7 +369,7 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, at(0xaa0), 0);
     wr32(c, at(0x3fc), 0);
     wr32(c, at(0x430), NONE); // ground poly id
-                              // The 8-byte key at 0x4a5960 -> self + 0xaac (an unaligned doubleword).
+    // The 8-byte key at 0x4a5960 -> self + 0xaac (an unaligned doubleword).
     let key_lo = rd32(c, RIDER_KEY);
     let key_hi = rd32(c, RIDER_KEY + 4);
     wr32(c, at(0xaac), key_lo);
@@ -815,7 +815,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA};
+    use crate::difftest::{DATA, Rng, elf_image};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64e0;

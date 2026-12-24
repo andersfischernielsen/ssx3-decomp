@@ -24,9 +24,9 @@
 use ssx3_core::hash::HashMap;
 use std::sync::Arc;
 
-use super::super::raster::{Blend, Draw, FbFmt, Pages, Prim, Shape};
 use super::super::Vertex;
-use super::native::{NativeStats, COLOR_FORMAT, DEPTH_FORMAT};
+use super::super::raster::{Blend, Draw, FbFmt, Pages, Prim, Shape};
+use super::native::{COLOR_FORMAT, DEPTH_FORMAT, NativeStats};
 use super::{GpuGs, NativeSurfaces, SHADER, SLOT};
 
 const N3_SHADER: &str = include_str!("native3.wgsl");
@@ -137,7 +137,11 @@ impl N3Stats {
         }
         s += &format!(
             "\n    FB_ONLY tris: always pass {}, always fail {}, mixed {}; texels scanned {} (alpha cache hits {})",
-            self.fb_only_modes[0], self.fb_only_modes[1], self.fb_only_modes[2], self.scanned_texels, self.alpha_cache_hits
+            self.fb_only_modes[0],
+            self.fb_only_modes[1],
+            self.fb_only_modes[2],
+            self.scanned_texels,
+            self.alpha_cache_hits
         );
         s += &format!(
             "\n    sprites {}, lines {}, destination-read prims {}, segment copies {}, texture feedback prims {}",
@@ -145,7 +149,11 @@ impl N3Stats {
         );
         s += &format!(
             "\n    runs ended by: emulated prim {}, close {}, transfer {}, surfaces {}, texture feedback {}",
-            self.flush_why[0], self.flush_why[1], self.flush_why[2], self.flush_why[3], self.flush_why[4]
+            self.flush_why[0],
+            self.flush_why[1],
+            self.flush_why[2],
+            self.flush_why[3],
+            self.flush_why[4]
         );
         s += &format!(
             "\n    hires texturing (own, other, fmt, mip, no copy, stale, slot taken) {:?}\n    native runs (all) {}, reused targets {} (misses {:?}), refused {}, {:.1} Mpx round-tripped",
@@ -1144,8 +1152,26 @@ impl GpuGs {
                         .map(|t| format!("{:?}/psm{:x}", t.kind, t.surf.psm));
                     let k = format!(
                         "{} prim{} fbpsm{:x} dith{} scan{} abe{} blend{}{}{}{} fix{:x} pabe{} date{} ate{} atst{} afail{} tex{:?} tfx{} tcc{} iip{}",
-                        REASONS[r as usize], prim, d.fb.psm, d.dither.is_some() as u8, d.scanmsk, d.abe as u8, d.ba, d.bb, d.bc, d.bd, d.fix,
-                        d.pabe as u8, d.date as u8, d.ate as u8, d.atst, d.afail, tk, d.tfx, d.tcc as u8, d.iip as u8
+                        REASONS[r as usize],
+                        prim,
+                        d.fb.psm,
+                        d.dither.is_some() as u8,
+                        d.scanmsk,
+                        d.abe as u8,
+                        d.ba,
+                        d.bb,
+                        d.bc,
+                        d.bd,
+                        d.fix,
+                        d.pabe as u8,
+                        d.date as u8,
+                        d.ate as u8,
+                        d.atst,
+                        d.afail,
+                        tk,
+                        d.tfx,
+                        d.tcc as u8,
+                        d.iip as u8
                     );
                     *self.n3.diag.entry(k).or_default() += 1;
                 }
@@ -1348,7 +1374,7 @@ impl GpuGs {
                 ..
             } => {
                 use super::super::raster::{Q, S, T};
-                use super::{f, z_u32, PK_LINEAR};
+                use super::{PK_LINEAR, f, z_u32};
                 // `GpuGs::encode`, kind 1 (setup offset 0: the shader is
                 // given the setup record separately).
                 let mut w = [0u32; 14];
@@ -1377,7 +1403,7 @@ impl GpuGs {
                 a1,
             } => {
                 use super::super::raster::{A, B, F, G, NATTR, Q, R, S, T};
-                use super::{f, z_u32, PK_LINEAR};
+                use super::{PK_LINEAR, f, z_u32};
                 // `GpuGs::encode`, kind 2.
                 let mut w = [0u32; 29];
                 w[1] = 2 | if p.linear { PK_LINEAR } else { 0 };

@@ -1,9 +1,9 @@
 //! Host<->local and local->local transfers (BITBLTBUF/TRXPOS/TRXREG/TRXDIR).
 
+use super::Gs;
 use super::raster::{Mem, Pages, SurfRow};
 use super::region::Region;
-use super::swizzle::{bits_per_pixel, Surface};
-use super::Gs;
+use super::swizzle::{Surface, bits_per_pixel};
 use crate::Qword;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -63,8 +63,15 @@ impl Gs {
             let b = self.regs.bitbltbuf;
             eprintln!(
                 "[xfer] dir {} sbp {:#x} sbw {} spsm {:#x} -> dbp {:#x} dbw {} dpsm {:#x} pos {:#x} size {:#x}",
-                self.regs.trxdir & 3, b & 0x3fff, (b >> 16) & 0x3f, (b >> 24) & 0x3f,
-                (b >> 32) & 0x3fff, (b >> 48) & 0x3f, (b >> 56) & 0x3f, self.regs.trxpos, self.regs.trxreg
+                self.regs.trxdir & 3,
+                b & 0x3fff,
+                (b >> 16) & 0x3f,
+                (b >> 24) & 0x3f,
+                (b >> 32) & 0x3fff,
+                (b >> 48) & 0x3f,
+                (b >> 56) & 0x3f,
+                self.regs.trxpos,
+                self.regs.trxreg
             );
         }
         if self.regs.trxdir & 3 != 0 {
@@ -286,9 +293,19 @@ impl Gs {
                 .collect();
             eprintln!(
                 "[local->host] sbp {:#x} sbw {} spsm {:#x} at {},{} {}x{} | ctx0 zbuf zbp {:#x} psm {:#x} frame fbp {:#x} | max {:#x} nonzero {}/{}",
-                p.sbp, p.sbw, p.spsm, p.ssax, p.ssay, p.rrw, p.rrh,
-                (z & 0x1FF) << 5, (z >> 24) & 0xF, (f & 0x1FF) << 5,
-                vals.iter().max().copied().unwrap_or(0), vals.iter().filter(|v| **v != 0).count(), vals.len()
+                p.sbp,
+                p.sbw,
+                p.spsm,
+                p.ssax,
+                p.ssay,
+                p.rrw,
+                p.rrh,
+                (z & 0x1FF) << 5,
+                (z >> 24) & 0xF,
+                (f & 0x1FF) << 5,
+                vals.iter().max().copied().unwrap_or(0),
+                vals.iter().filter(|v| **v != 0).count(),
+                vals.len()
             );
         }
         bytes.resize(bytes.len().next_multiple_of(16), 0);

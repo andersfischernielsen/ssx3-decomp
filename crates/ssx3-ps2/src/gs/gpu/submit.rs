@@ -13,7 +13,7 @@
 
 use crate::gpu_wait::{self, Site};
 use std::collections::VecDeque;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// One command buffer and the uploads it reads.

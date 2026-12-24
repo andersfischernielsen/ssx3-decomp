@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::eegen::{
-    branch_cond_pub, classify_pub, direct_callee_pub, fn_name, is_lowerable, lower, tail_pub, Ctl,
-    Ctx, Func, Image,
+    Ctl, Ctx, Func, Image, branch_cond_pub, classify_pub, direct_callee_pub, fn_name, is_lowerable,
+    lower, tail_pub,
 };
 
 enum Edge {

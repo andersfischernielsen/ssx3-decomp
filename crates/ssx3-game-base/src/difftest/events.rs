@@ -10,11 +10,11 @@
 //! `check` that also requires equal temporaries and verifies that the event
 //! seeds really reached an event. The default form also compares schedules.
 
-use super::{compare_with, fresh, Rng, RA};
+use super::{RA, Rng, compare_with, fresh};
 use crate::events::event_due;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The `UNWIND` bit the kernel sets in `pc`.
 pub const UNWIND: u32 = 1;
@@ -190,6 +190,8 @@ pub fn check_events(
         "only {evented} of {event_seeds} event seeds reached an event"
     );
     let resumes = RESUMES.with(|r| std::mem::take(&mut *r.borrow_mut()));
-    eprintln!("{evented} of {event_seeds} event seeds delivered an event; resumes (pc: count): {resumes:x?}");
+    eprintln!(
+        "{evented} of {event_seeds} event seeds delivered an event; resumes (pc: count): {resumes:x?}"
+    );
     resumes
 }

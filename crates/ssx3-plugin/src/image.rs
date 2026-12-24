@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use ssx3_core::iso::{Disc, Source, SECTOR};
+use ssx3_core::iso::{Disc, SECTOR, Source};
 
 /// A raw CD image seen as plain 2048-byte sectors: `head` bytes of header,
 /// 2048 of data, the rest error correction, in each `stride`-byte sector.

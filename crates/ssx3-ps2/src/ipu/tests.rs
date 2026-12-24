@@ -401,7 +401,7 @@ fn dither_and_pack_indx4() {
 
 #[test]
 fn dma_to_and_from_ipu_through_hw() {
-    use crate::hw::{int, Hw};
+    use crate::hw::{Hw, int};
     let mut hw = Hw::new();
     let mut ram = vec![0u8; 32 << 20];
     let mut spr = vec![0u8; 16 << 10];

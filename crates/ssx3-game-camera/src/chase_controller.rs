@@ -1,14 +1,14 @@
 //! Chase camera selection, the spoke view, and the blend between algorithms.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{Flow, VSlot, call_ptr};
 use crate::camera_dispatch::{velocity_value, with_frame};
 use crate::chase_view::length;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::GameModule;
 
 const LIST: u32 = 8;
@@ -437,7 +437,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{elf_image, fakes, fill, fresh, put_vec, DATA, GAME_GP, RA as CALLER};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
     use ssx3_game_base::tick;

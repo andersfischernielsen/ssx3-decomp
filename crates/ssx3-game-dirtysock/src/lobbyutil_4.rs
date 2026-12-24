@@ -16,8 +16,8 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::events::{deliver_event_here, event_due};
 use crate::lobbyutil_5::{Guest, State};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// MD5 context offsets (`CryptMD5_Context`).
 const MD5_STATE_A: u32 = 0x04;
@@ -135,7 +135,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, DATA};
+    use crate::difftest::{DATA, fill};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

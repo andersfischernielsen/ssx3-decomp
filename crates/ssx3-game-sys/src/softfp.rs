@@ -34,12 +34,12 @@
 //! (the remainder routines left their result below `sp`), the scratch registers they left
 //! behind (`v1`, `a0`-`a3`, `t0`-`t9`, the `s` register saves).
 
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 use crate::abi;
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
 
 type R<T> = Result<T, Unwound>;
@@ -438,19 +438,11 @@ fn div0_remainder(n: u64) -> u64 {
 }
 
 fn udiv(n: u64, d: u64) -> u64 {
-    if d != 0 {
-        n / d
-    } else {
-        div0_quotient(n)
-    }
+    if d != 0 { n / d } else { div0_quotient(n) }
 }
 
 fn urem(n: u64, d: u64) -> u64 {
-    if d != 0 {
-        n % d
-    } else {
-        div0_remainder(n)
-    }
+    if d != 0 { n % d } else { div0_remainder(n) }
 }
 
 /// `u64 __udivdi3(u64 n, u64 d)`.
@@ -2453,8 +2445,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{boundary_mapped, Map, MapFn};
-    use crate::difftest::{scramble, Rng, DATA};
+    use crate::difftest::fakes::{Map, MapFn, boundary_mapped};
+    use crate::difftest::{DATA, Rng, scramble};
     use ssx3_ee::s15 as g;
     use ssx3_ee_rt::cpu::sx;
 

@@ -70,7 +70,7 @@ fn add_dest_mask_and_broadcast() {
     one_upper(&mut vu, |v| v.sub(0b1111, 4, 1, Src::Vec(1)));
     assert_eq!(vu.mac & 0xf, 0xf);
     assert_eq!(vu.status & 0x41, 0x41); // Z and sticky ZS
-                                        // MUL.w vf5 = vf1 * -2 (via I): sign flag for w only (bit 4).
+    // MUL.w vf5 = vf1 * -2 (via I): sign flag for w only (bit 4).
     vu.i = f(-2.0);
     one_upper(&mut vu, |v| v.mul(0b0001, 5, 1, Src::I));
     assert_eq!(vu.vf[5][3], f(-8.0));
@@ -98,7 +98,7 @@ fn madd_acc_and_overflow_flags() {
     assert_eq!(vu.vf[5][2], PS2_MAX);
     assert_eq!(vu.mac, 1 << (12 + 1)); // O flag, lane z
     assert_eq!(vu.status & 0x208, 0x208); // O and sticky OS
-                                          // exponent-255 input reads as max
+    // exponent-255 input reads as max
     vu.vf[6] = [0x7f80_0000; 4];
     one_upper(&mut vu, |v| v.add(0b1000, 7, 6, Src::Bc(0, X)));
     assert_eq!(vu.vf[7][0], PS2_MAX);
@@ -654,10 +654,11 @@ fn segments_track_mpg_runs() {
     // a new upload at 0 trims the old segment
     vu.write_code(0, &[3; 0x400]);
     assert_eq!(vu.segments.len(), 2);
-    assert!(vu
-        .segments
-        .iter()
-        .any(|s| s.start == 0x400 && s.end == 0x1000));
+    assert!(
+        vu.segments
+            .iter()
+            .any(|s| s.start == 0x400 && s.end == 0x1000)
+    );
 }
 
 // --- oracle: translated code vs the reference interpreter -------------------
@@ -709,7 +710,19 @@ fn seed_state(vu: &mut Vu, seed: u64, entries: &[u32]) {
 fn snapshot(vu: &Vu) -> String {
     format!(
         "vf={:?} vi={:?} acc={:?} q={:x} p={:x} i={:x} r={:x} mac={:x} st={:x} clip={:x} tpc={:x} cyc={} errs={}",
-        vu.vf, vu.vi, vu.acc, vu.q, vu.p, vu.i, vu.r, vu.mac, vu.status, vu.clip, vu.tpc, vu.cycle, vu.errors
+        vu.vf,
+        vu.vi,
+        vu.acc,
+        vu.q,
+        vu.p,
+        vu.i,
+        vu.r,
+        vu.mac,
+        vu.status,
+        vu.clip,
+        vu.tpc,
+        vu.cycle,
+        vu.errors
     )
 }
 

@@ -17,18 +17,18 @@
 //! adapter from the path's own value). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 use crate::uitext::{
-    align_value, bit, call_refresh_slot, copy16, draw_text, font_measure_value, set_draw_layer,
-    set_font_shadow, R_COLOR, R_FONT_COLOR, R_FONT_CUR, R_FONT_SCALE_X, R_FONT_SHADOW_OFS,
-    R_SCALE_X, R_SCALE_Y, R_X, R_Y,
+    R_COLOR, R_FONT_COLOR, R_FONT_CUR, R_FONT_SCALE_X, R_FONT_SHADOW_OFS, R_SCALE_X, R_SCALE_Y,
+    R_X, R_Y, align_value, bit, call_refresh_slot, copy16, draw_text, font_measure_value,
+    set_draw_layer, set_font_shadow,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -495,7 +495,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;

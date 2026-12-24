@@ -3,6 +3,7 @@ name = "ssx3-ee"
 description = "The EE function table and override slots: a skeleton made from generated/ee-symbols.tsv, or (ee-reference) the real generated code."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 build = "build.rs"
 

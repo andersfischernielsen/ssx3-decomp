@@ -2,11 +2,11 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::Flow;
-use crate::game::{begin_bezier_pass, draw_bezier_patch, BezierPass};
+use crate::game::{BezierPass, begin_bezier_pass, draw_bezier_patch};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
-use ssx3_game_base::object_calls::{back_edge, call, enter, lowered, method, Held};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, lowered, method};
 use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -216,8 +216,8 @@ fn a_render_process_lists(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{fall_back, hook, prev_cell, Map, FAKE};
-    use crate::difftest::{fresh, Rng, GAME_GP, SP as STACK};
+    use crate::difftest::fakes::{FAKE, Map, fall_back, hook, prev_cell};
+    use crate::difftest::{GAME_GP, Rng, SP as STACK, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 

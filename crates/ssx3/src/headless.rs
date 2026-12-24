@@ -142,12 +142,12 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     let mut bench_ms: Vec<f64> = Vec::new();
     for f in 1..=frames {
         let frame_start = std::time::Instant::now();
-        if let (Some((from, _)), Some(g)) = (bench, &gfx) {
-            if f == from {
-                g.flush();
-                g.0.lock().unwrap().reset_timing();
-                ssx3_ps2::frame_sink::reset_timing();
-            }
+        if let (Some((from, _)), Some(g)) = (bench, &gfx)
+            && f == from
+        {
+            g.flush();
+            g.0.lock().unwrap().reset_timing();
+            ssx3_ps2::frame_sink::reset_timing();
         }
         #[cfg(feature = "emu-gs")]
         for (start, _, _) in &captures {
@@ -406,7 +406,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     }
     #[cfg(feature = "emu-gs")]
     if ssx3_core::config::var("SSX3_VRAM_DUMP").is_some() {
-        use ssx3_ps2::gs::swizzle::{read_pixel, PSMCT32};
+        use ssx3_ps2::gs::swizzle::{PSMCT32, read_pixel};
         let mut v = vec![0u32; 1024 * 1024];
         let gs = ssx3_ps2::m!(c).hw.gs.core();
         for y in 0..1024 {
@@ -510,7 +510,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // (palettised via a CT32 CSM1 CLUT at cbp) to <shots>/tex.png.
     #[cfg(feature = "emu-gs")]
     if let Some(spec) = ssx3_core::config::var("SSX3_TEXDUMP") {
-        use ssx3_ps2::gs::swizzle::{read_pixel, PSMCT32};
+        use ssx3_ps2::gs::swizzle::{PSMCT32, read_pixel};
         let p: Vec<u32> = spec
             .split(':')
             .map(|x| u32::from_str_radix(x, 16).unwrap_or(0))

@@ -6,8 +6,8 @@
 //! the scratch value the old body left in `a0` (the slot address).
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// The grab-name pointer table (`0x440000 - 0x2ea0`).
 const GRAB_NAMES: u32 = 0x0043_d160;
@@ -30,8 +30,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes;
     use crate::difftest::DATA;
+    use crate::difftest::fakes;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 

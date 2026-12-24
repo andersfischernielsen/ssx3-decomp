@@ -33,13 +33,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, div, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::gamecomm_2::pop_packet_value;
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -1385,7 +1385,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2737,7 +2737,7 @@ mod tests {
         wr32(c, gp_sub(c, GP_APP), AUX_APP);
         wr32(c, AUX_APP + APP_GAME_MODULE, AUX_MODULE);
         wr32(c, AUX_MODULE + GAME_MODULE_RACE_MANAGER, AUX_RACE);
-        let mut set = |gen: u32,
+        let mut set = |generation: u32,
                        closed: u32,
                        wait_peer: u32,
                        connected: u32,
@@ -2747,7 +2747,7 @@ mod tests {
                        cool: u32,
                        local: u32,
                        peer: u32| {
-            wr32(c, AUX_MODULE + 0x214, gen);
+            wr32(c, AUX_MODULE + 0x214, generation);
             wr32(c, AUX_RACE, state);
             wr32(c, AUX_RACE + 0x18, idle);
             wr32(c, AUX_RACE + 0x1c, cool);

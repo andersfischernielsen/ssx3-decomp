@@ -25,11 +25,11 @@
 //! `sceSifCallRpc`), and incidental `v0` leftovers on void paths.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{Unwound, gcall};
 use crate::waits::wait_round;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
@@ -669,9 +669,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        self, boundary_mapped, fall_back, hook, kernel_map, prev_cell, Map,
+        self, Map, boundary_mapped, fall_back, hook, kernel_map, prev_cell,
     };
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 

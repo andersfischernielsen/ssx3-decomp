@@ -5,12 +5,12 @@
 //! `docs/archive/ps2-bible.md`); DMA transfers complete instantly when started, like
 //! ps2-web-recomp's `dmac.cpp`.
 
+use crate::Qword;
 #[cfg(feature = "emu-gs")]
 use crate::gs::Gs;
 use crate::ipu::{self, Ipu};
 use crate::vif::Vif;
 use crate::vu::Vu;
-use crate::Qword;
 
 /// INTC cause bits.
 pub mod int {
@@ -636,7 +636,10 @@ impl Hw {
     fn dma_start(&mut self, c: usize, ram: &mut [u8], spr: &mut [u8]) {
         let chcr = self.ch[c].chcr;
         if crate::trace_path3() && (c == ch::GIF || c == ch::VIF1) {
-            eprintln!("[p3] dma start ch{c} chcr {chcr:#x} madr {:#x} tadr {:#x} qwc {} gif_mode {:#x} d_ctrl {:#x}", self.ch[c].madr, self.ch[c].tadr, self.ch[c].qwc, self.gif_mode, self.d_ctrl);
+            eprintln!(
+                "[p3] dma start ch{c} chcr {chcr:#x} madr {:#x} tadr {:#x} qwc {} gif_mode {:#x} d_ctrl {:#x}",
+                self.ch[c].madr, self.ch[c].tadr, self.ch[c].qwc, self.gif_mode, self.d_ctrl
+            );
         }
         let mode = (chcr >> 2) & 3;
         let to_mem = chcr & 1 == 0;

@@ -23,12 +23,12 @@
 //! event due), and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
-use ssx3_ee_rt::cpu::{reg::*, sx, Cpu};
+use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
+use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -460,22 +460,14 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
             let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
             let len2 = FpuF32(vu_length(vel2).0);
-            if high.lt(len2) {
-                high
-            } else {
-                len2
-            }
+            if high.lt(len2) { high } else { len2 }
         } else if !FpuF32::ZERO.le(len) {
             FpuF32::ZERO
         } else {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
             let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
             let len2 = FpuF32(vu_length(vel2).0);
-            if high.lt(len2) {
-                high
-            } else {
-                len2
-            }
+            if high.lt(len2) { high } else { len2 }
         };
 
         // Distance and the board's two matrix rows.
@@ -786,11 +778,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
-    use ssx3_ee_rt::Cpu;
     use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED};
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx`).

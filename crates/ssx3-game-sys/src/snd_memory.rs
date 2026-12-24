@@ -19,9 +19,9 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::guest::Addr;
 use crate::snd::mem_clamp_block_value;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
-use ssx3_ee_rt::Cpu;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -530,7 +530,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, mix};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee::{s13, s14};
     use ssx3_ee_rt::cpu::{reg::*, sx};
 

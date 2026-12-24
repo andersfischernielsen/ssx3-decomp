@@ -57,7 +57,7 @@ pub fn prepare(f: &Found, base_disc: Option<&Path>) -> Result<(), String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::discover::{discover, testutil::*, Filter, Roots, Status};
+    use crate::discover::{Filter, Roots, Status, discover, testutil::*};
 
     fn setup(t: &Tmp, command: &str) -> Roots {
         let d = t.path().join("plugins/imp");

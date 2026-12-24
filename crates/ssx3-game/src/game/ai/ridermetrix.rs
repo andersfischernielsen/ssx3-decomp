@@ -5,9 +5,9 @@
 pub(crate) use crate::game::ai::rider::rate_step_60;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

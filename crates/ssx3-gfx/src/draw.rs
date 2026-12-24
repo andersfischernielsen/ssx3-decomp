@@ -247,7 +247,7 @@ pub fn plans(
     size: (u32, u32),
     rt_psm: Option<u32>,
     as_max: f32,
-) -> impl Iterator<Item = Plan> {
+) -> impl Iterator<Item = Plan> + use<> {
     let alpha = st.ctx.alpha;
     let half =
         st.prim & (1 << 6) != 0 && (alpha >> 4) & 3 == 0 && (alpha >> 6) & 3 == 2 && as_max > 128.0;

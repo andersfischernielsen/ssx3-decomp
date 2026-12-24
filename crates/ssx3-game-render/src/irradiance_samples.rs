@@ -2,14 +2,14 @@
 //! The sound mixer saves VU0 state to memory, including the arithmetic flags.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, Unwound};
+use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use crate::scratchpad::with_stack;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
-use ssx3_ee_rt::Cpu;
 
 const ADD_DIRECTIONAL_SCALED: u32 = 0x0038_9308;
 const AFTER_DIRECTIONAL: u32 = 0x0038_9548;
@@ -213,7 +213,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, put_vec, Rng, DATA, SP as STACK};
+    use crate::difftest::{DATA, Rng, SP as STACK, fakes, fill, put_vec};
     use crate::ssx3_ee::{s12, s15};
     use ssx3_ee_rt::cpu::reg::{A2, RA, SP};
     use std::ptr::addr_of_mut;

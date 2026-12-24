@@ -23,8 +23,8 @@
 //! The result is the same architectural state, cycle count, flags and memory
 //! as the per-pair model (checked by the oracle test and `vu_diff digest`).
 
-use super::float::{self, Exc, ABS, SIGN};
-use super::{FlagSnap, Vu, CLIP_LATENCY, FMAC_LATENCY, STATUS_DIV, STATUS_FMAC};
+use super::float::{self, ABS, Exc, SIGN};
+use super::{CLIP_LATENCY, FMAC_LATENCY, FlagSnap, STATUS_DIV, STATUS_FMAC, Vu};
 
 #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -420,22 +420,22 @@ impl Vu {
     /// Before an op that reads Q or the status flags: land a due DIV result.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub fn q_sync(&mut self) {
-        if let Some(p) = self.q_pend {
-            if p.ready <= self.cycle {
-                self.q_pend = None;
-                self.apply_q(p);
-            }
+        if let Some(p) = self.q_pend
+            && p.ready <= self.cycle
+        {
+            self.q_pend = None;
+            self.apply_q(p);
         }
     }
 
     /// Before MFP: land a due EFU result.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub fn p_sync(&mut self) {
-        if let Some(p) = self.p_pend {
-            if p.ready <= self.cycle {
-                self.p_pend = None;
-                self.p = p.value;
-            }
+        if let Some(p) = self.p_pend
+            && p.ready <= self.cycle
+        {
+            self.p_pend = None;
+            self.p = p.value;
         }
     }
 

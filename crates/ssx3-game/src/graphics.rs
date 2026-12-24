@@ -2,9 +2,9 @@
 use crate::abi;
 use crate::events::deliver_event_here;
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
@@ -234,7 +234,7 @@ pub fn defer_man_intern_state(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{check, scramble, Rng, DATA};
+    use crate::difftest::{DATA, Rng, check, scramble};
 
     /// Build one `DeferMan_FindBucket` scenario; the bucket slot is
     /// `DATA + 0x678a0 + pass*4`, the chain link lives at node+0x1c.

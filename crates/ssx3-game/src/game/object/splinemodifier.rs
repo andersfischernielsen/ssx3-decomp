@@ -1,15 +1,15 @@
 //! `src/object/splinemodifier.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
+use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
+pub(crate) use crate::game::render::lightman::Oc49Mem;
 pub(crate) use crate::game::render::lightman::addu;
 pub(crate) use crate::game::render::lightman::off;
-pub(crate) use crate::game::render::lightman::Oc49Mem;
 
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;

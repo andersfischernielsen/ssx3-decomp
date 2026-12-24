@@ -14,8 +14,8 @@
 //! ([`set_active`]); the frame sink takes the list when the frame is
 //! published ([`take`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::vif::VifRegs;
 
@@ -211,10 +211,10 @@ impl XMap {
             Cmd::Strip { prim, verts, .. } => {
                 for v in verts.iter_mut() {
                     let mut x = self.scale * f32::from_bits(v[2] as u32) + self.offset;
-                    if let Some((from, at, to)) = self.floor {
-                        if (from..at).contains(&x) {
-                            x = to;
-                        }
+                    if let Some((from, at, to)) = self.floor
+                        && (from..at).contains(&x)
+                    {
+                        x = to;
                     }
                     if let Some(sides) = self.reach {
                         let to = reach(x, sides);
@@ -490,20 +490,20 @@ pub fn record(mut r: Recorded) {
             let map = *X_MAP.lock().unwrap();
             if let Some(map) = map {
                 map.apply(&mut r.cmd);
-                if map.boxed {
-                    if let Some(menu) = MENU.lock().unwrap().as_mut() {
-                        menu.boxed.push(r.start);
-                        if map.open_left {
-                            menu.open_left.push(r.start);
-                        }
+                if map.boxed
+                    && let Some(menu) = MENU.lock().unwrap().as_mut()
+                {
+                    menu.boxed.push(r.start);
+                    if map.open_left {
+                        menu.open_left.push(r.start);
                     }
                 }
             }
         }
-        if SPRITE_SET.load(Ordering::Relaxed) {
-            if let Some(sprite) = *SPRITE.lock().unwrap() {
-                sprite.apply(&mut r.cmd);
-            }
+        if SPRITE_SET.load(Ordering::Relaxed)
+            && let Some(sprite) = *SPRITE.lock().unwrap()
+        {
+            sprite.apply(&mut r.cmd);
         }
         LIST.lock().unwrap().push(r);
     }

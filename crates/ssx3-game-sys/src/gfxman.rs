@@ -20,12 +20,12 @@
 //! callees' own frames stay clear of them), at the offsets of the old frame.
 
 use crate::abi;
-use crate::call::{gcall, gvcall, Flow, Unwound};
+use crate::call::{Flow, Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{pass_cycles, At};
+use crate::waits::{At, pass_cycles};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `PS2GraphicsMan` fields (the manager is the object at `*0x4a5b80`). The names are the
 /// readers' guesses where the C++ gives none.
@@ -645,8 +645,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, hook, Map};
-    use crate::difftest::{self, fill, Rng, CYCLE_BUDGET, DATA};
+    use crate::difftest::fakes::{self, Map, hook};
+    use crate::difftest::{self, CYCLE_BUDGET, DATA, Rng, fill};
     use std::cell::RefCell;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -1123,7 +1123,7 @@ mod tests {
     /// Seven cycles a pass, events at the loop head, until the hardware is idle.
     #[test]
     fn wait_while_lets_seven_cycles_pass() {
-        use crate::waits::testing::{watch, MOVED};
+        use crate::waits::testing::{MOVED, watch};
         const BUSY: u32 = DATA;
         let mut c = difftest::fresh();
         c.bus.write32(BUSY, 1);

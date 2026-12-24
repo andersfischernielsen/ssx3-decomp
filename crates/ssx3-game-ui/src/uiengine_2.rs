@@ -25,13 +25,13 @@
 //! timing, incidental `v0`/FPU leftovers. Kernel services: none.
 
 use crate::abi::{arg64, farg};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::uistatestack::uiobject_apply_alignment_value;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -368,7 +368,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0039_8a78, a_ui_icon_render, "UI
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
 
     /// Private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.

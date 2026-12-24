@@ -25,11 +25,11 @@
 //! "constructs" the six option entries of the AI state block.
 
 use crate::abi::{arg, set_ret};
-use crate::ai::{list_get, list_set, RiderList};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::ai::{RiderList, list_get, list_set};
+use crate::call::{Unwound, gcall, gvcall};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -749,7 +749,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 150;

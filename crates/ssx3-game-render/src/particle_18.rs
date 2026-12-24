@@ -19,9 +19,9 @@
 
 use crate::abi::{arg, set_ret};
 use crate::ps2f::FpuF32;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// `cPS2GraphicsMan` clip-box fields (`min` xyzw at `+0x6b70`, `max` xyzw at `+0x6b80`).
 const GM_CLIP_MIN_X: u32 = 0x6b70;
@@ -409,7 +409,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;

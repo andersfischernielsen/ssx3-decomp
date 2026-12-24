@@ -1,7 +1,7 @@
 //! The link from a model instance back to the world object that owns it.
 
 use crate::abi::{arg64, ret, set_ret};
-use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
 
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0034_fc80, a_unlink_instance, "WorldObj_UnlinkInstance")];
@@ -33,7 +33,7 @@ fn a_unlink_instance(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::{fakes, fill, require_paths, DATA, RA};
+    use crate::difftest::{DATA, RA, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::Cell;

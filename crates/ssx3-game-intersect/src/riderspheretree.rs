@@ -41,12 +41,12 @@
 //! `Intersect`'s inputs before its hit (no guest store in between).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
@@ -546,7 +546,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// generated code).
 #[cfg(test)]
 mod triangle_fixtures {
-    use super::{triangle_hit, V3};
+    use super::{V3, triangle_hit};
     use crate::difftest::Rng;
     use crate::ps2f::VuF32;
 
@@ -640,7 +640,7 @@ mod triangle_fixtures {
     /// Not reachable: none.
     #[test]
     fn triangle_hit_matches_microprogram() {
-        use ssx3_ps2::vu::{vu0lib, Vu, VuExit};
+        use ssx3_ps2::vu::{Vu, VuExit, vu0lib};
         let mut r = Rng(0x5e0a_0004_32b6_a8);
         let mut cases = grid();
         for i in 0..20000 {
@@ -671,7 +671,7 @@ mod tests {
     use super::triangle_fixtures::triangle;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP as STACK_TOP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::{AtomicU32, Ordering};
 

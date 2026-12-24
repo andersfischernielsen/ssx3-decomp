@@ -24,10 +24,10 @@
 //! 4 GiB. No test copies that much.
 
 use crate::abi;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::bus::RAM_SIZE;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// The offset in RAM of the `len` bytes at the guest address `addr`, when they lie inside one
 /// of the windows the bus maps onto main RAM: the base window, the uncached aliases at
@@ -182,7 +182,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 
     // The leaves hook no override slot and call nothing, so the gate word (`DATA + 0x70b0`,

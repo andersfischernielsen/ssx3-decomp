@@ -3,16 +3,16 @@
 //! skips its own animation and race bookkeeping.
 
 use crate::abi::arg64;
-use crate::guest_calls::{answer, call, in_frame, R};
+use crate::guest_calls::{R, answer, call, in_frame};
 use crate::ps2f::FpuF32;
 use crate::rider_accessors::rider_hips_position;
 use ssx3_ee_rt::{
+    Cpu,
     cpu::{
         reg::{A0, A1, A2, A3, GP, SP, T0, V0, V1},
         sx,
     },
     funcs::GuestFn,
-    Cpu,
 };
 use ssx3_game_base::race::GameModule;
 
@@ -397,10 +397,10 @@ fn rider_clear_nearby_lights(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 pub(crate) mod scripted {
     use super::{FIND_STRONGEST_LIGHTS, MEM_SET};
-    use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell, MapFn};
-    use crate::difftest::{fresh, Rng, DATA, RA as CALLER};
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0, V1};
+    use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix, prev_cell};
+    use crate::difftest::{DATA, RA as CALLER, Rng, fresh};
     use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0, V1};
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
 
@@ -457,11 +457,7 @@ pub(crate) mod scripted {
 
         /// Without a result, like a callee that is `void`, when `quiet`.
         pub fn quiet_if(self, quiet: bool) -> Self {
-            if quiet {
-                self.keeps_v0()
-            } else {
-                self
-            }
+            if quiet { self.keeps_v0() } else { self }
         }
 
         pub fn writes(mut self, addr: u32, value: u32) -> Self {
@@ -749,10 +745,10 @@ pub(crate) mod scripted {
 mod tests {
     const MODULE_SECTIONS: u32 = 0x78;
     const MODULE_LIGHTS: u32 = 0x90;
-    use super::scripted::{entry_tests, pointer, put, Call, Entry, ANSWERS, WORDS};
+    use super::scripted::{ANSWERS, Call, Entry, WORDS, entry_tests, pointer, put};
     use super::*;
-    use crate::difftest::fakes::{self, Map, FAKE};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{self, FAKE, Map};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const RIDER: u32 = DATA + 0x1_0000;
     const RIDER_WORDS: u32 = 0xe00 / 4;

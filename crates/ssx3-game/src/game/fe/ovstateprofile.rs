@@ -10,10 +10,10 @@ pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw_2;
 
 use crate::guest::Addr;
+use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -91,9 +91,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use crate::difftest::fakes::FAKE;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
+    use crate::difftest::fakes::FAKE;
 
     use ssx3_ee as ee;
 
