@@ -53,9 +53,9 @@ const GP_ADDR: u32 = 0x004a_30f0;
 /// block (`+0x88`) and occlusion manager (`+0x8c`).
 const WORLD_PTR: u32 = GP_ADDR - 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MAN_INSTANCES: u32 = 0x88;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MAN_OCCLUSION: u32 = 0x8c;
 /// The occlusion manager: the instance count (`+0x10c`), the candidate mask (`+0x110`) and the
 /// instance pointers (`+0x8`, 8 bytes apart).

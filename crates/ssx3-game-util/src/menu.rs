@@ -1658,14 +1658,14 @@ const GP_WORLD: u32 = 0x848;
 /// `App + 0x84`: the pointer to the game module; its `+0xc` is the AI (`Ai.riders` hold the rider slots; a rider
 /// is at `slot + 0x6c0`).
 const GAME_MODULE_AT: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const WD_RIDERS: u32 = GAME_MODULE_AT;
 /// `GameModule.ai`.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const WD_AI: u32 = 0xc;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RD_LIST: u32 = WD_AI;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const LS_SLOTS: u32 = 0x28;
 const RIDER_OFFSET: u32 = 0x6c0;
 
@@ -2178,7 +2178,7 @@ const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NEW_RACE_GET_TRACK_PEAK: u32 = 0x0014_4c98;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const WD_FLAG_MANAGER: u32 = 0x70;
 /// The font: the shadow offset (two floats) and the colour (four).
 const FONT_SHADOW: u32 = 0x28;
