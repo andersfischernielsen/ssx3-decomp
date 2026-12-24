@@ -4,7 +4,8 @@
 //! `RiderHandplantState_Setup` (`cHandplantMotion_init`) and `RiderHandplantState_Exit`.
 //!
 //! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level are
+//! reads it), through the named offsets below; the rider's named fields go through the typed
+//! rider (`read_rider`/`with_rider`). Calls into code that is still register-level are
 //! `gcall`s by address, so the call logs match the old bodies'.
 //!
 //! The constructors: a gcc 2.9x constructor of an object with a virtual `cRider` base. With the
@@ -35,12 +36,13 @@
 
 use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -169,20 +171,18 @@ pub fn rider_anim_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 
 // --- RiderHandplantState_Exit. -----------------------------------------------------------------
 
-/// `RiderHandplantState` fields: the exit velocity quad (`+0x10`) and the rider (`+0xa0`); the
-/// rider's velocity quad (`+0x1e0`).
+/// `RiderHandplantState` fields: the exit velocity quad (`+0x10`) and the rider (`+0xa0`).
 const S_EXIT_VEL: u32 = 0x10;
 const S_RIDER: u32 = 0xa0;
-const RD_VELOCITY: u32 = 0x1e0;
 
 /// `void RiderHandplantState_Exit(RiderHandplantState* self)` (0x139178): runs
 /// `RiderHandplantState_UpdateVelocity` and stores the quad it leaves at `this+0x10` into the
 /// rider's velocity.
 pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, UPDATE_VELOCITY, [this])?;
-    let q = c.bus.read128(this.wrapping_add(S_EXIT_VEL));
+    let q = rdq(c, this.wrapping_add(S_EXIT_VEL));
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    c.bus.write128(rider.wrapping_add(RD_VELOCITY), q);
+    with_rider(c, rider, |x| x.velocity = floats(q));
     Ok(())
 }
 
@@ -200,15 +200,6 @@ const S_ELAPSED_SEC: u32 = 0x88;
 const S_INIT_TANGENT_SPEED: u32 = 0x8c;
 const S_IS_RAIL_SPLINE: u32 = 0x90;
 const S_IS_TOESIDE: u32 = 0x94;
-
-/// The rider fields the setup reads.
-const RD_INIT_POS: u32 = 0x110;
-/// The orientation quaternion (x, y, z, w).
-const RD_ORIENT: u32 = 0x120;
-const RD_UP: u32 = 0x1c0;
-const RD_TOESIDE_FLIP: u32 = 0x320;
-const RD_POSE: u32 = 0x780;
-const RD_BONE_INDEX: u32 = 0x8a8;
 
 /// The pose's bone list (0x20-byte entries), and the spline hit's fields.
 #[cfg(all(test, feature = "ee-reference"))]
@@ -272,11 +263,8 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
     framed(c, SETUP_FRAME, |c, buf| {
         // The spline's copies.
         let rider = rd32(c, this.wrapping_add(S_RIDER));
-        copy_q(
-            c,
-            rider.wrapping_add(RD_INIT_POS),
-            this.wrapping_add(S_INIT_POS),
-        );
+        let init_pos = read_rider(c, rider, |x| x.position);
+        wrq(c, this.wrapping_add(S_INIT_POS), lanes(init_pos));
         copy_q(c, EXIT_VEL_CONST, this.wrapping_add(S_EXIT_VEL));
         copy_q(
             c,
@@ -290,8 +278,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         );
 
         // ApproachDir = Normalize(SplinePos - bone), bone = pose bones[index].
-        let pose = rd32(c, rider.wrapping_add(RD_POSE));
-        let index = rd32(c, rider.wrapping_add(RD_BONE_INDEX));
+        let (pose, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_head as u32));
         let spline_pos = rdq(c, this.wrapping_add(S_SPLINE_POS));
         let Some(bone) = skel_bone(c, pose, index) else {
             (c.hooks.fatal)(
@@ -313,7 +300,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         wr32(c, this.wrapping_add(S_ELAPSED_SEC), 0);
 
         // InitTangentSpeed = Dot(rider velocity, SplineDir).
-        let velocity = rdq(c, rider.wrapping_add(RD_VELOCITY));
+        let velocity = lanes(read_rider(c, rider, |x| x.velocity));
         let spline_dir = rdq(c, this.wrapping_add(S_SPLINE_DIR));
         wr32(
             c,
@@ -333,8 +320,9 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         // The ideal orientation starts as the rider's; the first rotation turns it about
         // Cross(up, cross operand) when that axis is longer than 0.001.
         let len_eps = lit(c, LIT_LEN_EPS);
-        let mut ideal = rdq(c, rider.wrapping_add(RD_ORIENT));
-        let up = rdq(c, rider.wrapping_add(RD_UP));
+        let (orient, up) = read_rider(c, rider, |x| (x.rotation, x.matrix[2]));
+        let mut ideal = lanes(orient);
+        let up = lanes(up);
         let cross_operand = rdq(c, CROSS_AXIS_CONST);
         let cross = vcross(up, cross_operand);
         let len = fp(VuF32::sqrt(vdot(cross, cross)));
@@ -368,7 +356,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         }
         // The rider's flag flips the toeside side.
         let rider_now = rd32(c, this.wrapping_add(S_RIDER));
-        if rd32(c, rider_now.wrapping_add(RD_TOESIDE_FLIP)) != 0 {
+        if read_rider(c, rider_now, |x| x.is_riding_fakie) != 0 {
             let side = rd32(c, this.wrapping_add(S_IS_TOESIDE));
             wr32(c, this.wrapping_add(S_IS_TOESIDE), side ^ 1);
         }
@@ -383,7 +371,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
 
         // Snap rotation: delta = ideal * Conj(rider orientation); its angle from w.
         let rider_now = rd32(c, this.wrapping_add(S_RIDER));
-        let o = rdq(c, rider_now.wrapping_add(RD_ORIENT));
+        let o = lanes(read_rider(c, rider_now, |x| x.rotation));
         let conj: V4 = [vu(-fp(o[0])), vu(-fp(o[1])), vu(-fp(o[2])), o[3]];
         let delta = qmul(ideal, conj);
         let w = fp(delta[3]);
@@ -651,6 +639,15 @@ mod tests {
     const FX_ASIN: u32 = DATA + 0x2_8100;
 
     const SEEDS: u32 = 400;
+
+    /// The rider offsets the fixtures write raw.
+    const RD_INIT_POS: u32 = 0x110;
+    const RD_ORIENT: u32 = 0x120;
+    const RD_UP: u32 = 0x1c0;
+    const RD_TOESIDE_FLIP: u32 = 0x320;
+    const RD_POSE: u32 = 0x780;
+    const RD_BONE_INDEX: u32 = 0x8a8;
+    const RD_VELOCITY: u32 = 0x1e0;
 
     thread_local! {
         /// The callees of every gated fake call made in this test thread.

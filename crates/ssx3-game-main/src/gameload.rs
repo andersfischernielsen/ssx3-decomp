@@ -35,7 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,7 +146,6 @@ const GAME_MODE_HISTORY: u32 = 0x0053_66d0;
 
 /// Race manager / player-rider fields.
 const RIDER_PLAYER_DATA: u32 = 0x18;
-const RIDER_BOOST_METER: u32 = 0x2f8;
 const APP_PLAYER_OBJECTS: u32 = 0xb0;
 
 /// `Replay` fields read by the pause request (`+0x28` object).
@@ -333,7 +332,7 @@ pub fn game_module_quick_restart(c: &mut Cpu, this_full: u64) -> R<()> {
             let race_ptr = module_ai(c, this);
             let rider = ai_rider_entry(c, race_ptr, RiderTable::Riders, idx as u32);
             idx = idx.wrapping_add(1);
-            c.sw(rider.wrapping_add(RIDER_BOOST_METER), 0);
+            with_rider(c, rider, |x| x.boost_power_bar = 0.0);
             let race_ptr = module_ai(c, this);
             let count_now = i64::from(c.read_object::<Ai, _>(race_ptr, |a| a.riders_allocated));
             let more = (idx as i64) < count_now;
@@ -1121,6 +1120,7 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload`).
     const GATE: u32 = DATA + 0x3430;
     const MAGIC: u32 = 0x5e24_0014;
+    const RIDER_BOOST_METER: u32 = 0x2f8;
 
     /// This module's private fixture range: `DATA + 0xbc_0000 .. DATA + 0xc0_0000`.
     const FIX: u32 = DATA + 0xbc_0000;

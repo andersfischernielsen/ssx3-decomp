@@ -4,7 +4,8 @@
 //! printf stub and the nine `RiderIface` leaf stubs.
 //!
 //! Guest state stays in guest RAM at its address and layout (register-level code still reads it),
-//! through the named offsets below; register-level callees are `gcall`s by address, so the call
+//! through the named offsets below, except the rider's named fields (the typed rider:
+//! `read_rider`/`with_rider`); register-level callees are `gcall`s by address, so the call
 //! logs match the old bodies'.
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`] (the old operation order, the PS2
@@ -26,11 +27,12 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -115,15 +117,6 @@ const HP_PARAM: u32 = 0x8c;
 const HP_FLAG: u32 = 0x90;
 const HP_RIDER: u32 = 0xa0;
 const HP_VEL_Z: u32 = 0x18;
-/// The rider: the position quad (`w` at `+0x11c`), the orientation, the velocity, the time scale,
-/// the handplant kind and the air predictor.
-const R_POS: u32 = 0x110;
-const R_POS_W: u32 = 0x11c;
-const R_QUAT: u32 = 0x120;
-const R_VEL: u32 = 0x1e0;
-const R_TIME_SCALE: u32 = 0x300;
-const R_KIND: u32 = 0x32c;
-const R_AIR_PREDICTOR: u32 = 0x788;
 /// The air predictor: two quads and the state (1 and 3 are landed).
 const AP_VEC10: u32 = 0x10;
 const AP_VEC20: u32 = 0x20;
@@ -305,6 +298,12 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
+/// The position the rider's getter answered: three words, read through a pointer that may point
+/// into the typed rider.
+fn read_pos(c: &mut Cpu, pos: u32) -> [u32; 3] {
+    c.peek_at(&[pos], |c| [0, 4, 8].map(|o| rd32(c, pos.wrapping_add(o))))
+}
+
 /// The air predictor has landed (state 1 or 3).
 fn landed(c: &mut Cpu, ap: u32) -> bool {
     let st = rd32(c, ap.wrapping_add(AP_STATE));
@@ -329,7 +328,7 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
         }
     }
     let rider = rd32(c, hp + HP_RIDER);
-    let kind = rd32(c, rider + R_KIND);
+    let kind = read_rider(c, rider, |x| x.handplant_mode) as u32;
     let flag = rd32(c, hp + HP_FLAG) != 0;
     match kind {
         3 => {
@@ -403,7 +402,7 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
 pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
     framed(c, UPDATE_FRAME, |c, buf| {
         let rider = rd32(c, hp + HP_RIDER);
-        let scale = rdf(c, rider + R_TIME_SCALE);
+        let scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
         let step = scale * lit(c, LIT_TICK);
         let dur = rdf(c, hp + HP_DUR);
         let time = rdf(c, hp + HP_TIME) + step;
@@ -415,9 +414,9 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
             let diff = vsub(start, target);
             let t = u * (u - FpuF32(F_2_0));
             let pos = vadd(vscale(diff, vu(t)), start);
-            wrq(c, rider + R_POS, pos);
+            with_rider(c, rider, |x| x.position = floats(pos));
             let rider = rd32(c, hp + HP_RIDER);
-            wr32(c, rider + R_POS_W, F_ONE);
+            with_rider(c, rider, |x| x.position[3] = f32::from_bits(F_ONE));
             let spin = rdf(c, hp + HP_SPIN);
             let angle = (spin * step) * FpuF32(F_HALF);
             c.f[12] = angle.0;
@@ -429,13 +428,15 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
             let az = rdf(c, hp + HP_AXIS + 8);
             let q = [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)];
             let rider = rd32(c, hp + HP_RIDER);
-            let r = rdq(c, rider + R_QUAT);
+            let r = lanes(read_rider(c, rider, |x| x.rotation));
             let res = quat_mul(q, r);
-            wrq(c, rider + R_QUAT, res);
+            with_rider(c, rider, |x| x.rotation = floats(res));
         } else {
-            copy_q(c, hp + HP_TARGET, rider + R_POS);
+            let target = rdq(c, hp + HP_TARGET);
+            with_rider(c, rider, |x| x.position = floats(target));
             let rider = rd32(c, hp + HP_RIDER);
-            copy_q(c, ZERO_VEC, rider + R_VEL);
+            let zero = rdq(c, ZERO_VEC);
+            with_rider(c, rider, |x| x.velocity = floats(zero));
             let mut vel_zero = true;
             for i in 0..4 {
                 let v = rdf(c, hp + HP_VEL + 4 * i);
@@ -455,12 +456,12 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     wrq(c, hp + HP_LPOS, vadd(target, up5));
                     copy_q(c, hp + HP_VEL, hp + HP_LVEL);
                     let rider = rd32(c, hp + HP_RIDER);
-                    let ap = rd32(c, rider + R_AIR_PREDICTOR);
+                    let ap = read_rider(c, rider, |x| x.air_predictor);
                     gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])?;
                     let mut i = 0u32;
                     loop {
                         let rider = rd32(c, hp + HP_RIDER);
-                        let ap = rd32(c, rider + R_AIR_PREDICTOR);
+                        let ap = read_rider(c, rider, |x| x.air_predictor);
                         if i >= 8 && landed(c, ap) {
                             break;
                         }
@@ -471,19 +472,19 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 }
             } else {
                 let rider = rd32(c, hp + HP_RIDER);
-                let ap = rd32(c, rider + R_AIR_PREDICTOR);
+                let ap = read_rider(c, rider, |x| x.air_predictor);
                 if !landed(c, ap) {
-                    let ap = rd32(c, rider + R_AIR_PREDICTOR);
+                    let ap = read_rider(c, rider, |x| x.air_predictor);
                     c.f[12] = lit(c, LIT_AP_DT_STEP).0;
                     // The old body leaves the rider in `a3`.
                     gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])?;
                 } else {
-                    let ap = rd32(c, rider + R_AIR_PREDICTOR);
+                    let ap = read_rider(c, rider, |x| x.air_predictor);
                     let n = rdq(c, ap + AP_VEC20);
                     let vel = rdq(c, hp + HP_VEL);
                     let d = fp(vdot(n, vel));
                     if FpuF32::ZERO.lt(d) {
-                        let s = rdf(c, rider + R_TIME_SCALE);
+                        let s = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
                         c.f[12] = (s + s).0;
                         let k = lit(c, LIT_ORIENT_SCALE);
                         c.f[13] = (s * k).0;
@@ -525,9 +526,9 @@ pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> 
         let provider = rider.wrapping_add(R_PROVIDER);
         let pos = gvcall(c, provider, 0, PROVIDER_GET_POSITION_SLOT, &[provider])?;
         if rd32(c, man + DM_AVALANCHE) != 0 {
-            for i in 0..3 {
-                let w = rd32(c, pos.wrapping_add(4 * i));
-                wr32(c, buf + 0x20 + 4 * i, w);
+            let p = read_pos(c, pos);
+            for (i, w) in p.into_iter().enumerate() {
+                wr32(c, buf + 0x20 + 4 * i as u32, w);
             }
             gcall(c, AVALANCHE_INFO, [buf, buf + 0x20])?;
             let dist = rdf(c, buf + AV_DISTANCE);
@@ -552,6 +553,7 @@ pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> 
         if count == 0 {
             return Ok(1);
         }
+        let [px, py, pz] = read_pos(c, pos).map(FpuF32);
         let mut elem = man.wrapping_add(DM_ELEMENTS);
         let mut i = 0i32;
         let mut remaining = count;
@@ -561,20 +563,20 @@ pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> 
                 i += 1;
             } else {
                 let rad = rdf(c, elem + EL_RADIUS);
-                let dx = rdf(c, elem + EL_POS) - rdf(c, pos);
+                let dx = rdf(c, elem + EL_POS) - px;
                 let rsq = rad * rad;
                 let dx2 = dx * dx;
                 remaining = remaining.wrapping_sub(1);
                 if rsq.lt(dx2) {
                     i += 1;
                 } else {
-                    let dy = rdf(c, elem + EL_POS + 4) - rdf(c, pos.wrapping_add(4));
+                    let dy = rdf(c, elem + EL_POS + 4) - py;
                     let dy2 = dy * dy;
                     if rsq.lt(dy2) {
                         i += 1;
                     } else {
                         let sum = dx2 + dy2;
-                        let dz = rdf(c, elem + EL_POS + 8) - rdf(c, pos.wrapping_add(8));
+                        let dz = rdf(c, elem + EL_POS + 8) - pz;
                         let dz2 = dz * dz;
                         let sum = sum + dz2;
                         if !rsq.lt(sum) {
@@ -851,6 +853,12 @@ mod tests {
     const POS_W: u32 = DATA + 0x2_6000;
 
     const SEEDS: u32 = 400;
+
+    /// The rider offsets the fixtures write raw.
+    const R_POS: u32 = 0x110;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_KIND: u32 = 0x32c;
+    const R_AIR_PREDICTOR: u32 = 0x788;
 
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);

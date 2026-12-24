@@ -3,8 +3,9 @@
 //! end animation, the handplant sub-state's per-frame update, the spin sub-state's flip HUD blend
 //! and the wipeout state's destructor.
 //!
-//! The AI manager, the riders and the sub-state objects stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below. Calls into code that is still
+//! The riders are typed objects (`read_rider`/`with_rider`); the rider's vtable and destructor words
+//! (`+0x6c0..`) stay raw. The AI manager and the sub-state objects stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below. Calls into code that is still
 //! register-level (the rider methods, the animation controller, the metrics, the load-state
 //! vtable slots, the destructors) are `gcall`/`gvcall`s by address, so the call logs match the
 //! old bodies'.
@@ -35,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -130,30 +132,13 @@ const AI_MISSION_COUNT: u32 = 0x88;
 /// A controller list entry: its rider (`+0x18`).
 const ENTRY_RIDER: u32 = 0x18;
 
-/// The rider: the position (`+0x110`), the slewed values 0 (`+0x1f0`), 2 (`+0x208`), 7 (`+0x244`:
-/// the balance's rate `+0x248` and target `+0x24c`) and 8 (`+0x250`: the lean, its rate `+0x254`
-/// and target `+0x258`), the time scale (`+0x300`), "riding fakie" (`+0x320`), the handplant mode
-/// (`+0x32c`), the object whose vtable sits at `+0x6c0` (the AI index source; the destructor
-/// words `+0x6d0` and `+0x6e8` sit beside it), the load-state interface (`+0x77c`), the animation
-/// controller (`+0x784`), the air predictor (`+0x788`) and the metrics (`+0x790`).
+/// The rider is a typed object (`ssx3_game_base::race::Rider`); the offsets here are the position
+/// (`+0x110`, handed to a callee) and the object whose vtable sits at `+0x6c0` (the AI index
+/// source; the destructor words `+0x6d0` and `+0x6e8` sit beside it), all raw by design.
 const RIDER_POSITION: u32 = 0x110;
-const RIDER_SLEW0: u32 = 0x1f0;
-const RIDER_SLEW2: u32 = 0x208;
-const RIDER_SLEW7_RATE: u32 = 0x248;
-const RIDER_SLEW7_TARGET: u32 = 0x24c;
-const RIDER_LEAN: u32 = 0x250;
-const RIDER_LEAN_RATE: u32 = 0x254;
-const RIDER_LEAN_TARGET: u32 = 0x258;
-const RIDER_TIME_SCALE: u32 = 0x300;
-const RIDER_FAKIE: u32 = 0x320;
-const RIDER_MODE: u32 = 0x32c;
 const RIDER_AI_INDEX_OBJECT: u32 = 0x6c0;
 const RIDER_DTOR_LINK: u32 = 0x6d0;
 const RIDER_DTOR_TABLE: u32 = 0x6e8;
-const RIDER_LOAD_INTERFACE: u32 = 0x77c;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_AIR: u32 = 0x788;
-const RIDER_METRIX: u32 = 0x790;
 /// The load-state interface's vtable (`+0xde8`).
 const INTERFACE_VTABLE: u32 = 0xde8;
 /// The air predictor: the two heights (`+0x98`, `+0xa0`) and the kind (`+0xac`).
@@ -225,6 +210,11 @@ fn konst(x: f32) -> FpuF32 {
 
 // --- The AI manager. -----------------------------------------------------------------------------
 
+/// The rider's lean (`mSlewed[8].cur`).
+fn rider_lean(c: &mut Cpu, rider: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[8].cur))
+}
+
 /// `void AI_ResetRidersDefault(cAI *ai)` (0x1289f0): `AI_ResetRiders(ai, 0)`.
 pub fn ai_reset_riders_default(c: &mut Cpu, ai: u32) -> R<()> {
     gcall(c, AI_RESET_RIDERS, [ai, 0])?;
@@ -292,7 +282,7 @@ fn load_list(c: &mut Cpu, ai: u32, list: RiderList, frame: u32) -> R<()> {
     loop {
         let entry = list_get(c, ai, list, i);
         let rider = rd32(c, entry + ENTRY_RIDER);
-        let iface = rd32(c, rider + RIDER_LOAD_INTERFACE);
+        let iface = read_rider(c, rider, |x| x.rider_handler);
         gvcall(c, iface, INTERFACE_VTABLE, 3, &[frame])?;
         i += 1;
         if (i as i32) >= list_count(c, ai, list) {
@@ -330,13 +320,13 @@ pub fn ai_load_state(c: &mut Cpu, ai: u32, frame: u32) -> R<()> {
 /// the id, the controller plays it with blend -1.0 (`f12`) and flag 0.
 pub fn rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_SUB_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])?;
     let case = id.wrapping_sub(END_ANIM_FIRST);
     if case < END_ANIM_COUNT {
         let rider = rd32(c, this + WIPEOUT_SUB_RIDER);
         c.f[12] = MINUS_ONE_BITS;
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(
             c,
             ANIM_PLAY_ANIM,
@@ -443,7 +433,7 @@ pub fn rider_handplant_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         return Ok(());
     }
     let rider = rd32(c, this + HP_RIDER);
-    match rd32(c, rider + RIDER_MODE) {
+    match read_rider(c, rider, |x| x.handplant_mode) as u32 {
         MODE_LANDING => handplant_landing(c, this, input, rider),
         MODE_BOOSTED => handplant_boosted(c, this, input, rider),
         _ => handplant_other(c, this, rider),
@@ -455,7 +445,7 @@ pub fn rider_handplant_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
 /// plain one (mode 3, kind 2); the metrics' boost amount is added to the rider and the
 /// sub-state's animation is played; the seconds spent restart at zero.
 fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [anim, 2])? == 0 {
         return Ok(());
     }
@@ -467,9 +457,9 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     } else {
         (MODE_PLAIN, 2)
     };
-    wr32(c, rider + RIDER_MODE, mode);
+    with_rider(c, rider, |x| x.handplant_mode = mode as i32);
     let holder = rd32(c, this + HP_RIDER);
-    let metrix = rd32(c, holder + RIDER_METRIX);
+    let metrix = read_rider(c, holder, |x| x.metrix);
     gcall(c, RIDER_METRIX_START_HANDPLANT, [metrix, kind])?;
     let amount = c.f[0];
     let rider = rd32(c, this + HP_RIDER);
@@ -477,7 +467,7 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let holder = rd32(c, this + HP_RIDER);
     let ty = rd32(c, this + HP_TYPE);
-    let mode = rd32(c, holder + RIDER_MODE);
+    let mode = read_rider(c, holder, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
     wr32(c, this + HP_ENTER_SEC, 0);
     Ok(())
@@ -486,14 +476,14 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
 /// Boosted mode: add the step to the seconds spent; with the button held and the lean inside
 /// (-1, 1) the stick steers the balance and the lean, else the exit pose is chosen.
 fn handplant_boosted(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
-    let time_scale = rdf(c, rider + RIDER_TIME_SCALE);
+    let time_scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
     let step_lit = lit(c, LIT_HP_STEP);
     let step = time_scale * step_lit;
     let seconds = rdf(c, this + HP_ENTER_SEC);
     wrf(c, this + HP_ENTER_SEC, seconds + step);
     let flags = rd32(c, input);
     if flags & INPUT_HANDPLANT_BUTTON != 0 {
-        let lean = rdf(c, rider + RIDER_LEAN).abs();
+        let lean = rider_lean(c, rider).abs();
         if lean.lt(FpuF32::ONE) {
             handplant_steer(c, this, rider, flags, step);
             return Ok(());
@@ -510,7 +500,7 @@ fn handplant_boosted(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
 fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32) {
     let stick_scale = lit(c, LIT_HP_STICK_SCALE);
     let stick = ((flags << 12) as i32) >> 26;
-    let fakie = rd32(c, rider + RIDER_FAKIE);
+    let fakie = read_rider(c, rider, |x| x.is_riding_fakie);
     let mut target = FpuF32::from_i32(stick) * stick_scale;
     if fakie != 0 {
         target = -target;
@@ -519,9 +509,9 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
         target = -target;
     }
     let rate = step * konst(5.0);
-    wrf(c, rider + RIDER_SLEW7_TARGET, target);
+    with_rider(c, rider, |x| x.slewed[7].target = target.to_f32());
     let reach = step * konst(3.0);
-    wrf(c, rider + RIDER_SLEW7_RATE, rate);
+    with_rider(c, rider, |x| x.slewed[7].rate = rate.to_f32());
     let ahead = target + reach;
     let balance = rdf(c, this + HP_BALANCE);
     let next = if ahead.lt(balance) {
@@ -543,7 +533,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
     } else {
         let limit = lit(c, LIT_HP_LEAN_LIMIT);
         let seconds = rdf(c, this + HP_ENTER_SEC);
-        let lean = rdf(c, rider + RIDER_LEAN);
+        let lean = rider_lean(c, rider);
         if limit.lt(seconds) || !lean.eq_s(FpuF32::ZERO) {
             sign = if lean.lt(FpuF32::ZERO) {
                 konst(-1.0)
@@ -556,11 +546,11 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
     let lean_scale = lit(c, LIT_HP_LEAN_SCALE);
     let one = FpuF32::ONE;
     let blend = (seconds * lean_scale).min(one);
-    let lean = rdf(c, rider + RIDER_LEAN);
+    let lean = rider_lean(c, rider);
     let rest = one - blend;
     let magnitude = lean.abs();
     let high = blend * konst(5.5);
-    wrf(c, rider + RIDER_LEAN_TARGET, sign);
+    with_rider(c, rider, |x| x.slewed[8].target = sign.to_f32());
     let low = blend * konst(4.0);
     let weighted = rest * konst(1.5);
     let inverse = one - magnitude;
@@ -569,7 +559,7 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
     let low = low * inverse;
     let high = high * magnitude;
     let lean_rate = (high + low) * step;
-    wrf(c, rider + RIDER_LEAN_RATE, lean_rate);
+    with_rider(c, rider, |x| x.slewed[8].rate = lean_rate.to_f32());
 }
 
 /// The exit pose of the boosted handplant: 6 on a rail spline with the lean inside (-0.25,
@@ -581,36 +571,33 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + HP_RIDER);
     let mut mode = 0;
     if rail != 0 {
-        let lean = rdf(c, rider + RIDER_LEAN).abs();
+        let lean = rider_lean(c, rider).abs();
         if lean.lt(konst(0.25)) {
             mode = 6;
         }
     }
     if mode == 0 {
         let left = lit(c, LIT_HP_EXIT_LEFT);
-        let lean = rdf(c, rider + RIDER_LEAN);
+        let lean = rider_lean(c, rider);
         mode = if lean.lt(left) { 4 } else { 5 };
     }
-    wr32(c, rider + RIDER_MODE, mode);
+    with_rider(c, rider, |x| x.handplant_mode = mode);
     let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_UPDATE_BOARD_LEAN, [rider, rider + RIDER_POSITION])?;
     let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
     let rider = rd32(c, this + HP_RIDER);
-    for off in [4, 8, 0] {
-        wr32(c, rider + RIDER_SLEW0 + off, 0);
-    }
-    let rider = rd32(c, this + HP_RIDER);
-    for off in [4, 8, 0] {
-        wr32(c, rider + RIDER_SLEW2 + off, 0);
-    }
-    let rider = rd32(c, this + HP_RIDER);
-    for off in [RIDER_LEAN_RATE, RIDER_LEAN_TARGET, RIDER_LEAN] {
-        wr32(c, rider + off, 0);
-    }
+    with_rider(c, rider, |x| {
+        for k in [0, 2, 8] {
+            let ch = &mut x.slewed[k];
+            ch.cur = 0.0;
+            ch.rate = 0.0;
+            ch.target = 0.0;
+        }
+    });
     let rider = rd32(c, this + HP_RIDER);
     let ty = rd32(c, this + HP_TYPE);
-    let mode = rd32(c, rider + RIDER_MODE);
+    let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
     Ok(())
 }
@@ -625,7 +612,7 @@ fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     if state == MAIN_STATE_GROUND {
         let holder = rd32(c, this + HP_RIDER);
-        let metrix = rd32(c, holder + RIDER_METRIX);
+        let metrix = read_rider(c, holder, |x| x.metrix);
         gcall(c, RIDER_METRIX_FINISH_HANDPLANT, [metrix])?;
         let amount = c.f[0];
         let rider = rd32(c, this + HP_RIDER);
@@ -635,7 +622,7 @@ fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
     }
     let holder = rd32(c, this + HP_RIDER);
-    let anim = rd32(c, holder + RIDER_ANIM);
+    let anim = read_rider(c, holder, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
     let flag = gcall(c, FLAGS64_TEST, [sequence.wrapping_add(SEQ_FLAGS), 1])?;
     if flag != 0 {
@@ -664,20 +651,20 @@ fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// `(end - start) / descent`, at least 0.5 and at most 2.0.
 fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     let holder = rd32(c, this + HP_RIDER);
-    let air = rd32(c, holder + RIDER_AIR);
+    let air = read_rider(c, holder, |x| x.air_predictor);
     let kind = rd32(c, air + AIR_KIND);
     if kind != 1 && kind != 3 {
         return Ok(());
     }
     let holder = rd32(c, this + HP_RIDER);
-    let air = rd32(c, holder + RIDER_AIR);
+    let air = read_rider(c, holder, |x| x.air_predictor);
     let bottom = rdf(c, air + AIR_HEIGHT_BOTTOM);
     let top = rdf(c, air + AIR_HEIGHT_TOP);
     let descent = top - bottom;
     if !FpuF32::ZERO.lt(descent) {
         return Ok(());
     }
-    let anim = rd32(c, holder + RIDER_ANIM);
+    let anim = read_rider(c, holder, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
     let start = rdf(c, sequence + SEQ_START);
     let end = rdf(c, sequence + SEQ_END);
@@ -696,7 +683,7 @@ fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
 /// controller of `holder` and set the rider's sub-state.
 fn handplant_end(c: &mut Cpu, this: u32, holder: u32, anim_id: u32, sub_state: u32) -> R<()> {
     c.f[12] = MINUS_ONE_BITS;
-    let anim = rd32(c, holder + RIDER_ANIM);
+    let anim = read_rider(c, holder, |x| x.rider_anim);
     gcall(c, ANIM_PLAY_ANIM, [anim, anim_id, 0])?;
     let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_SET_SUB_STATE, [rider, sub_state])?;
@@ -708,7 +695,7 @@ fn handplant_end(c: &mut Cpu, this: u32, holder: u32, anim_id: u32, sub_state: u
 /// 0x3d and goes to sub-state 0.
 fn handplant_finish(c: &mut Cpu, this: u32) -> R<()> {
     let holder = rd32(c, this + HP_RIDER);
-    let anim = rd32(c, holder + RIDER_ANIM);
+    let anim = read_rider(c, holder, |x| x.rider_anim);
     if gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [anim, 2])? == 0 {
         return Ok(());
     }
@@ -854,6 +841,15 @@ mod tests {
     const ENTRIES: u32 = DATA + 0x12000;
     const RIDERS: u32 = DATA + 0x14000;
     const RIDER_STRIDE: u32 = 0x1000;
+    /// The rider offsets the fixtures place their words at.
+    const RIDER_LEAN: u32 = 0x250;
+    const RIDER_TIME_SCALE: u32 = 0x300;
+    const RIDER_FAKIE: u32 = 0x320;
+    const RIDER_MODE: u32 = 0x32c;
+    const RIDER_LOAD_INTERFACE: u32 = 0x77c;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_AIR: u32 = 0x788;
+    const RIDER_METRIX: u32 = 0x790;
     const VT_INDEX: u32 = DATA + 0x1b000;
     const IFACE: u32 = DATA + 0x1c000;
     const VT_IFACE: u32 = DATA + 0x1d000;

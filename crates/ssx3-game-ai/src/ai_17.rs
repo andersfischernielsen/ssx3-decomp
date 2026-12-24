@@ -4,8 +4,9 @@
 //! `AI_ResetListedRiderRenderSlots`, and the board press sub-state's `RiderBoardPressSub_UpdateEnd`,
 //! `_CheckSwitch` and `_CheckJump`.
 //!
-//! The AI manager, its rider records, the riders and the board press sub-state stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything the
+//! The riders are typed objects (`read_rider`/`with_rider`); the rider's vtable stays raw. The AI
+//! manager, its rider records and the board press sub-state stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below. Everything the
 //! bodies call (the focus and danger managers, the rider helpers, the animation controller, the
 //! metrix and the audio system, the rider's vtable slots) is still register-level:
 //! `gcall`/`gvcall` by address, so the call logs match the old bodies'.
@@ -26,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,10 +105,8 @@ const AI_NUM_COMPUTERS: u32 = 0x80;
 
 /// A computer record's rider (`+0x18`).
 const REC_RIDER: u32 = 0x18;
-/// The rider: the render-slot state (`+0x884`: nonzero while it is safe to render) and its tick
-/// (`+0x888`); the vtable (`+0x6c0`, slot 7 at `+0x38` answers the character index).
-const R_RENDER_SAFE: u32 = 0x884;
-const R_RENDER_TICK: u32 = 0x888;
+/// The rider's vtable (`+0x6c0`, slot 7 at `+0x38` answers the character index); the rest of the
+/// rider is the typed `Rider`.
 const R_VTABLE: u32 = 0x6c0;
 const SLOT_CHARACTER: u32 = 0x38 / 8;
 /// The object at `gp - 0x854` whose vtable (`+0x10d8`) slot `0x390` answers the frame count.
@@ -125,22 +124,7 @@ const BP_STATE_INTO: u32 = 0;
 const CMD_BUTTONS: u32 = 0x0;
 const CMD_BOARD_PRESS: u32 = 0x4;
 const BUTTON_OLLIE: u32 = 0x20000;
-/// The rider: the pivot (`mSlewed[12].cur`, `+0x280`), the press depth (`mSlewed[10]`: `cur`
-/// `+0x268`, `rate` `+0x26c`, `target` `+0x270`), the spin rate (`+0x2dc`), the time scale
-/// (`+0x300`), the rail-slide mode (`+0x328`), the press mode (`+0x330`, 1 nose and 2 tail), the
-/// handler (`+0x77c`, its rail-slide sub-state at `+0x2b0`), the animation controller (`+0x784`)
-/// and the metrix (`+0x790`).
-const R_PIVOT: u32 = 0x280;
-const R_DEPTH_CUR: u32 = 0x268;
-const R_DEPTH_RATE: u32 = 0x26c;
-const R_DEPTH_TARGET: u32 = 0x270;
-const R_SPIN_RATE: u32 = 0x2dc;
-const R_TIME_SCALE: u32 = 0x300;
-const R_RAILSLIDE_MODE: u32 = 0x328;
-const R_PRESS_MODE: u32 = 0x330;
-const R_HANDLER: u32 = 0x77c;
-const R_ANIM: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
+/// The rider handler's rail-slide sub-state (`+0x2b0`).
 const HANDLER_RAILSLIDE_SUB: u32 = 0x2b0;
 /// The layer queried for the playing animation, and the animations: the release clips, the press
 /// clips, the reverse clips, the pivot clips (which stop a reverse) and the ollie clips.
@@ -179,10 +163,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
 }
 
 /// A word at `gp + off`.
@@ -303,19 +283,21 @@ pub fn ai_reset_listed_rider_render_slots(c: &mut Cpu, this: u32) -> R<()> {
     while (i as i32) < count {
         let rec = list_get(c, this, RiderList::Computers, i);
         let rider = rd32(c, rec + REC_RIDER);
-        if rd32(c, rider + R_RENDER_SAFE) != 0 {
+        if read_rider(c, rider, |x| x.render_flag) != 0 {
             let character = gvcall(c, rider + R_VTABLE, 0, SLOT_CHARACTER, &[])?;
             let special = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [this, character])?;
             let owner = gp_word(c, G_FRAME_OWNER);
             if special != 0 {
                 let rec = list_get(c, this, RiderList::Computers, i);
                 let rider = rd32(c, rec + REC_RIDER);
-                wr32(c, rider + R_RENDER_TICK, u32::MAX);
-                wr32(c, rider + R_RENDER_SAFE, 0);
+                with_rider(c, rider, |x| x.safe_render_tick = -1);
+                with_rider(c, rider, |x| x.render_flag = 0);
                 let rec = list_get(c, this, RiderList::Computers, i);
                 let frames = gvcall(c, owner, OWNER_VTABLE, SLOT_FRAME_COUNT, &[])?;
                 let rider = rd32(c, rec + REC_RIDER);
-                wr32(c, rider + R_RENDER_TICK, frames.wrapping_add(4));
+                with_rider(c, rider, |x| {
+                    x.safe_render_tick = frames.wrapping_add(4) as i32;
+                });
             }
         }
         count = list_count(c, this, RiderList::Computers);
@@ -333,11 +315,11 @@ pub fn ai_reset_listed_rider_render_slots(c: &mut Cpu, this: u32) -> R<()> {
 /// leaves for the railslide (in the rail motion) or the cruise.
 pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let rider = rd32(c, this + BP_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_LAYER_ID, [anim, LAYER])?;
     if id == AID_TAIL_OUTOF || id == AID_NOSE_OUTOF {
         let rider = rd32(c, this + BP_RIDER);
-        if FpuF32::ZERO.lt(rdf(c, rider + R_DEPTH_CUR)) {
+        if FpuF32::ZERO.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[10].cur))) {
             let raw = rd32(c, input + CMD_BOARD_PRESS);
             let field = ((raw << 26) as i32) >> 26;
             let scale = lit(c, LIT_PRESS_SCALE);
@@ -347,7 +329,7 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
             if again {
                 let tail = press.lt(FpuF32::ZERO);
                 let rider = rd32(c, this + BP_RIDER);
-                let anim = rd32(c, rider + R_ANIM);
+                let anim = read_rider(c, rider, |x| x.rider_anim);
                 let (clip, mode) = if tail {
                     (AID_TAIL_INTO, PM_TAIL)
                 } else {
@@ -355,22 +337,22 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
                 };
                 play_anim(c, anim, clip)?;
                 let rider = rd32(c, this + BP_RIDER);
-                wr32(c, rider + R_PRESS_MODE, mode);
+                with_rider(c, rider, |x| x.press_mode = mode as i32);
                 let rider = rd32(c, this + BP_RIDER);
-                let time_scale = rdf(c, rider + R_TIME_SCALE);
+                let time_scale = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
                 let rate_scale = lit(c, LIT_RATE_SCALE);
-                wr32(c, rider + R_DEPTH_TARGET, FpuF32::ONE.0);
+                with_rider(c, rider, |x| x.slewed[10].target = FpuF32::ONE.to_f32());
                 let rate = (time_scale + time_scale) * rate_scale;
-                wr32(c, rider + R_DEPTH_RATE, rate.0);
+                with_rider(c, rider, |x| x.slewed[10].rate = rate.to_f32());
                 wr32(c, this + BP_STATE, BP_STATE_INTO);
             }
             return Ok(());
         }
     }
     let rider = rd32(c, this + BP_RIDER);
-    let mode = rd32(c, rider + R_PRESS_MODE);
+    let mode = read_rider(c, rider, |x| x.press_mode) as u32;
     if mode.wrapping_sub(1) < 2 {
-        let metrix = rd32(c, rider + R_METRIX);
+        let metrix = read_rider(c, rider, |x| x.metrix);
         gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
         // The score is the callee's answer in `f0`, handed on in `f12`.
         c.f[12] = c.f[0];
@@ -380,7 +362,7 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
     let rider = rd32(c, this + BP_RIDER);
     if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == MS_RAILSLIDE {
         let rider = rd32(c, this + BP_RIDER);
-        let handler = rd32(c, rider + R_HANDLER);
+        let handler = read_rider(c, rider, |x| x.rider_handler);
         gcall(
             c,
             RAILSLIDE_PLAY_ENTER_ANIM,
@@ -402,7 +384,7 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
 /// else 0.
 pub fn rider_board_press_sub_check_switch(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rd32(c, this + BP_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_LAYER_ID, [anim, LAYER])?;
     if id == AID_NOSE_CHANGE_FAKIE || id == AID_TAIL_CHANGE_FAKIE {
         return Ok(1);
@@ -419,15 +401,15 @@ pub fn rider_board_press_sub_check_switch(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok(0);
     }
     let rider = rd32(c, this + BP_RIDER);
-    if !rdf(c, rider + R_SPIN_RATE).eq_s(FpuF32::ZERO) {
+    if !FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate)).eq_s(FpuF32::ZERO) {
         return Ok(0);
     }
     if gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [rider])? == 0 {
         return Ok(0);
     }
     let rider = rd32(c, this + BP_RIDER);
-    let mode = rd32(c, rider + R_PRESS_MODE);
-    let anim = rd32(c, rider + R_ANIM);
+    let mode = read_rider(c, rider, |x| x.press_mode) as u32;
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let (clip, next) = if mode != PM_NOSE {
         (AID_TAIL_CHANGE_FAKIE, PM_NOSE)
     } else {
@@ -435,7 +417,7 @@ pub fn rider_board_press_sub_check_switch(c: &mut Cpu, this: u32) -> R<u32> {
     };
     play_anim(c, anim, clip)?;
     let rider = rd32(c, this + BP_RIDER);
-    wr32(c, rider + R_PRESS_MODE, next);
+    with_rider(c, rider, |x| x.press_mode = next as i32);
     Ok(1)
 }
 
@@ -452,7 +434,7 @@ pub fn rider_board_press_sub_check_jump(c: &mut Cpu, this: u32, cmd: u32) -> R<u
         let_go = rd32(c, cmd + CMD_BUTTONS) & BUTTON_OLLIE == 0;
     }
     let rider = rd32(c, this + BP_RIDER);
-    let speed = rdf(c, rider + R_PIVOT).abs();
+    let speed = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
     if !let_go {
         return Ok(0);
     }
@@ -463,11 +445,11 @@ pub fn rider_board_press_sub_check_jump(c: &mut Cpu, this: u32, cmd: u32) -> R<u
         AID_NOSE_OLLIE
     };
     let rider = rd32(c, this + BP_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     play_anim(c, anim, clip)?;
     let rider = rd32(c, this + BP_RIDER);
-    if rd32(c, rider + R_RAILSLIDE_MODE) != 0 {
-        wr32(c, rider + R_RAILSLIDE_MODE, 0);
+    if read_rider(c, rider, |x| x.railslide_mode) != 0 {
+        with_rider(c, rider, |x| x.railslide_mode = 0);
         let rider = rd32(c, this + BP_RIDER);
         gcall(c, RIDER_VERIFY_RAILSLIDE_MODE, [rider])?;
     }
@@ -608,6 +590,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The rider offsets the fixtures place their words at.
+    const R_RENDER_SAFE: u32 = 0x884;
+    const R_RENDER_TICK: u32 = 0x888;
+    const R_PIVOT: u32 = 0x280;
+    const R_DEPTH_CUR: u32 = 0x268;
+    const R_SPIN_RATE: u32 = 0x2dc;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_RAILSLIDE_MODE: u32 = 0x328;
+    const R_PRESS_MODE: u32 = 0x330;
+    const R_HANDLER: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_METRIX: u32 = 0x790;
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
