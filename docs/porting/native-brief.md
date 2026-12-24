@@ -741,3 +741,9 @@ kernel services the function no longer uses, and anything uncertain.
   an old body, compare it with the commits since its port was written (`git log -L`): `DS_TimeToSecs` lost #282's
   end-of-range fix this way, and the date bisection hung again for dates past 2038. Keep such a fix in the typed
   port with its test, and say in the doc comment that it deviates on purpose.
+- **A merge can land a fix in a body the other side deleted.** When `main` fixed an old register-level body
+  (e.g. a `release_object` before a raw read of a typed race object) that the branch replaced with a typed port,
+  git either conflicts or silently puts the old body back. Take the branch's file, then port the fix into the
+  typed port (typed reads, or `release_object` before a register-level callee that reads the block), with a test
+  where the live object and its block disagree. After the merge, diff the old units against the branch head to
+  catch resurrected bodies, and check that no address is installed twice.

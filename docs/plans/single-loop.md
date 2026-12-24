@@ -375,6 +375,14 @@ Its 32 MiB successor is
 pruned register-level frames (146 ranges below the top of RAM, a few on one thread stack) and heap
 scratch at 0x61xxxx.
 
+Merging `main` (Brad's #292-#298) into n47 keeps the n47 dump as `ds1-n47.bin`.
+Its 32 MiB successor is
+`96f01ee7b283e9606c0eb284009fd87a28b22b216492b1ec87970a8c8f69e1b6`.
+125 bytes differ intentionally across 21 ranges, all heap scratch between 0x616a90 and 0x618430
+(below the pad queue at 0x618b60): Brad's typed sound configuration, ini parser and lobby ports in
+place of n47's versions of the same functions, and the typed ports now reading the live race objects
+and pad instead of their stale blocks.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
