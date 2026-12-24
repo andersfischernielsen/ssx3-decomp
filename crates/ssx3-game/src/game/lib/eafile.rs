@@ -51,15 +51,6 @@ pub(crate) mod callee {
 // EAFile_ServiceQueue
 // ---------------------------------------------------------------------------
 
-/// Native resume of `ea_file_startup` (converted from the `entries` body): any entry
-/// other than 0x003dcbd8, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 // ---------------------------------------------------------------------------
 // File device (EAFile platform layer).
 #[cfg(test)]

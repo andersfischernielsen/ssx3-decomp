@@ -201,106 +201,16 @@ pub fn menu_sys_enum_item_draw(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // 0x002d1bf0 World_AddFocusObject
 
-/// `int MenuSysFloatItem_HandleInput(FloatItem* self)` (0x2cdd78): the
-/// float-editing menu row. Runs the base item input (a non-zero result or a
-/// disabled item returns at once), then reads the stick (`right - left`,
-/// dead zone +-0.1) into a direction -1/0/+1. Holding the same direction
-/// counts up `+0x2c` (a new direction resets it, direction kept at `+0x30`);
-/// the step grows with the square of the hold count and is divided by 1/5/20/50
-/// while the fine/slow modifiers are held. The value `*(+0x18)` (scaled by
-/// `+0x24`, offset `+0x28`) is moved by `d * step * (max - min)`, clamped to
-/// `[+0x1c, +0x20]` and stored back; then the menu's change callback (vtable
-/// `+0x12c`, slot at `+0x20`/`+0x24`) runs with the item.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
 
-/// `int MenuSysTextEditItem_HandleInput(TextEditItem* self)` (0x2ce488): the
-/// name-entry row. After the base input (non-zero result returns), edits the
-/// 15 character buffer at `+0x18` with the cursor at `+0x28` from the menu
-/// input code: 2/3 move the cursor (wrapping at 16), 4/5 step the character
-/// under the cursor down/up until it is a letter, `_` or `!`, 9 inserts a `_`
-/// at the cursor (shifting the tail right), 10 deletes at the cursor (shifting
-/// left), 6 returns 3 (done), and any other code takes the typed key: code 8
-/// is backspace, an accepted character is inserted at the cursor.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
 
-/// `void MenuSysTextEditItem_Draw(TextEditItem* self, Row* row)` (0x2ce910):
-/// draws the name-entry row: builds the text (with a trailing `_` caret when
-/// the item is the page's selected one and the cursor is at the end), draws
-/// the row background through the menu's slot `+0x40/+0x44`, the label
-/// (`+0x14`) and the text with a drop shadow (four offset copies and the
-/// colour quad through the draw context at `gp-0x854`), then restores the
-/// font colour.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
 
-/// `Vec4* MenuSysColorChannelItem_Measure(Vec4* out, Item* item)` (0x2ceee8):
-/// formats the item's float value as text (`sprintf` of the value widened to
-/// double), measures the label and the channel names with `Font_MeasureText`
-/// (keeping the wider of each pair) and writes the row's size vector (the
-/// widths plus a fixed padding) to `out`; returns `out` in `v0`.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
 // ---------------------------------------------------------------------------
 // `MenuSysItem_GetLeftAxis` (0x002ca408) and `MenuSysItem_GetRightAxis`
 // (0x002ca428): the item's menu system's axis value, from `item->sys +0x124`.
 
-/// `void MenuSys_FormatFloat(char* buf, float v, ...)` (0x002cdfd8): formats a float item value with the fixed-point rounding table (0x40da10 helpers) and writes it through the string formatter.
-#[allow(
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut,
-    unused_labels
-)]
 
-/// `int MenuSysFloatRangeItem_HandleInput(item)` (0x002ce1f0): base input, the disabled check, then the range slider step, clamp and value callback.
-#[allow(
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut,
-    unused_labels
-)]
 
-/// `void MenuSysTextEditItem_Measure(out, row)` (0x002ce820): measure the row, then the text-edit padding and the row width helper.
-#[allow(
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut,
-    unused_labels
-)]
 
-/// `int MenuSysColorChannelItem_HandleInput(item)` (0x002ced78): base input, the disabled check, then the channel step, clamp and value callback.
-#[allow(
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut,
-    unused_labels
-)]
 // ---------------------------------------------------------------------------
 // 0x002d0908 MenuSysPoint2DItem_HandleInput
 

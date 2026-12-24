@@ -166,20 +166,20 @@ pub const JIS_STATES: u32 = 0x0045_4948;
 
 // '\'' insert thousands separators
 
-/// The specifier jump table (`0x450000 - 0x59e0`, 89 entries, `' '`..`'x'`),
-/// listing the arm each conversion character reaches:
-///
-/// ```text
-/// ' '       0x41cc14   '+'       0x41cc5c   'p'       0x41ce68
-/// '#'       0x41cc2c   '.'       0x41cc68   's'       0x41ce8c
-/// '\''      0x41cc34   '0'       0x41ccdc   'U'       0x41ceec
-/// '*'       0x41cc3c   '1'..'9'  0x41cce4   'u'       0x41cef0
-/// '-'       0x41cc54   'h'       0x41cd18   'X'       0x41cf30
-/// 'l'       0x41cd20   'q'       0x41cd34   'x'       0x41cf3c
-/// 'c'       0x41cd3c   'D'       0x41cd68   anything  0x41d134
-/// 'd', 'i'  0x41cd6c   'n'       0x41cdbc
-/// 'O'       0x41ce24   'o'       0x41ce28
-/// ```
+// The specifier jump table (`0x450000 - 0x59e0`, 89 entries, `' '`..`'x'`),
+// listing the arm each conversion character reaches:
+//
+// ```text
+// ' '       0x41cc14   '+'       0x41cc5c   'p'       0x41ce68
+// '#'       0x41cc2c   '.'       0x41cc68   's'       0x41ce8c
+// '\''      0x41cc34   '0'       0x41ccdc   'U'       0x41ceec
+// '*'       0x41cc3c   '1'..'9'  0x41cce4   'u'       0x41cef0
+// '-'       0x41cc54   'h'       0x41cd18   'X'       0x41cf30
+// 'l'       0x41cd20   'q'       0x41cd34   'x'       0x41cf3c
+// 'c'       0x41cd3c   'D'       0x41cd68   anything  0x41d134
+// 'd', 'i'  0x41cd6c   'n'       0x41cdbc
+// 'O'       0x41ce24   'o'       0x41ce28
+// ```
 
 // ---------------------------------------------------------------------------
 // Frame slots of the original (offsets from `sp`, see the module docs).
@@ -1767,15 +1767,6 @@ pub(crate) const VFPRINTF_R_SPEC_COUNT: u64 = 0x59;
 // ---------------------------------------------------------------------------
 // __pow5mult (0x420bc8)
 
-/// Native body of `__pow5mult` (0x420bc8): the original dispatcher for every other entry, converted from the generated code (registers,
-/// cycles and calls as the original).
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 // ---------------------------------------------------------------------------
 // __b2d (0x4210e8)
 
