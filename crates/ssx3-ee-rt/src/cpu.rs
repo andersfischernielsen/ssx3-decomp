@@ -343,6 +343,7 @@ impl Cpu {
         if a < 0x0200_0000 {
             let o = (a & !3) as usize;
             crate::census::read(o, 4);
+            self.bus.guard.check(o, 4, false);
             return sx(u32::from_le_bytes(
                 self.bus.ram[o..o + 4].try_into().unwrap(),
             ));
@@ -378,6 +379,7 @@ impl Cpu {
     pub fn sw(&mut self, a: u32, v: u64) {
         if a < 0x0200_0000 {
             let o = (a & !3) as usize;
+            self.bus.guard.check(o, 4, true);
             self.bus.mark(o);
             self.bus.ram[o..o + 4].copy_from_slice(&(v as u32).to_le_bytes());
             return;

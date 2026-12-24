@@ -7,6 +7,10 @@
 //! listed under `skip` belong to another typed object embedded in this one (a sub-object with its
 //! own methods and its own table entry): `store` leaves them alone, so flushing the two objects
 //! in either order gives the same bytes.
+//!
+//! A `partial` struct owns only its named fields: `store` writes those and nothing else, so code
+//! that still reads and writes the other bytes of the block raw keeps working. A struct moves
+//! into Rust a few fields at a time this way.
 
 /// A field type of a [`guest_struct!`](crate::guest_struct): its size and little-endian bytes.
 pub trait GuestField: Sized {
@@ -30,6 +34,18 @@ macro_rules! int_field {
 }
 
 int_field!(u8, i8, u16, i16, u32, i32, u64, i64);
+
+/// A float keeps its exact bits (PS2 floats are not IEEE: the arithmetic on them goes through
+/// `FpuF32`/`VuF32`, which take `to_bits()`).
+impl GuestField for f32 {
+    const SIZE: usize = 4;
+    fn from_le(b: &[u8]) -> Self {
+        f32::from_bits(<u32 as GuestField>::from_le(b))
+    }
+    fn to_le(&self, out: &mut [u8]) {
+        GuestField::to_le(&self.to_bits(), out);
+    }
+}
 
 impl<T: GuestField, const N: usize> GuestField for [T; N] {
     const SIZE: usize = T::SIZE * N;
@@ -84,6 +100,7 @@ macro_rules! guest_struct {
         }
         $( skip [ $( ($soff:literal, $slen:literal) ),* $(,)? ] )?
         $( snapshot: $snap:literal )?
+        $( partial: $partial:literal )?
     ) => {
         $(#[$meta])*
         $vis struct $name {
@@ -92,11 +109,14 @@ macro_rules! guest_struct {
             raw: Box<[u8]>,
         }
 
+        #[allow(dead_code)]
         impl $name {
             /// The block's size.
             pub const SIZE: u32 = $size;
             /// Ranges another typed object owns: `(offset, len)`.
             pub const SKIP: &'static [(usize, usize)] = &[ $( $( ($soff, $slen), )* )? ];
+            /// Whether `store` writes only the named fields.
+            pub const PARTIAL: bool = false $( || $partial )?;
             /// The named fields: `(name, offset, size)`.
             pub const FIELDS: &'static [(&'static str, usize, usize)] = &[
                 $( (stringify!($field), $off, <$ty as $crate::guest_struct::GuestField>::SIZE), )*
@@ -129,7 +149,26 @@ macro_rules! guest_struct {
                 }
             }
 
+            fn guard_ranges() -> Vec<(u32, u32)> {
+                Self::FIELDS.iter().map(|&(_, o, n)| (o as u32, n as u32)).collect()
+            }
+
             fn store(&self, bus: &mut $crate::Bus, addr: u32) {
+                if Self::PARTIAL {
+                    let mut b = [0u8; 256];
+                    $(
+                        let n = <$ty as $crate::guest_struct::GuestField>::SIZE;
+                        if n <= b.len() {
+                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut b[..n]);
+                            bus.write_bytes(addr.wrapping_add($off), &b[..n]);
+                        } else {
+                            let mut v = vec![0u8; n];
+                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut v);
+                            bus.write_bytes(addr.wrapping_add($off), &v);
+                        }
+                    )*
+                    return;
+                }
                 let mut bytes = self.raw.to_vec();
                 $( $crate::guest_struct::GuestField::to_le(&self.$field, &mut bytes[$off..]); )*
                 if Self::SKIP.is_empty() {
@@ -156,6 +195,33 @@ mod tests {
             0x08 => pub v: [u32; 2],
         }
         skip [(0x10, 0x8)]
+    }
+
+    crate::guest_struct! {
+        struct Part: 0x10 {
+            0x04 => pub a: u32,
+            0x08 => pub f: f32,
+        }
+        partial: true
+    }
+
+    #[test]
+    fn partial_stores_only_its_fields() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        c.bus.write_bytes(base, &[0x11; 0x10]);
+        let mut p = Part::load(&mut c.bus, base);
+        assert_eq!(p.f.to_bits(), 0x1111_1111);
+        p.a = 7;
+        p.f = -0.5;
+        // Raw code still owns the other bytes and changed one meanwhile.
+        c.bus.write32(base, 0x2222_2222);
+        p.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base), 0x2222_2222);
+        assert_eq!(c.bus.read32(base + 4), 7);
+        assert_eq!(c.bus.read32(base + 8), (-0.5f32).to_bits());
+        assert_eq!(c.bus.read32(base + 0xc), 0x1111_1111);
+        assert_eq!(Part::guard_ranges(), vec![(4, 4), (8, 4)]);
     }
 
     #[test]

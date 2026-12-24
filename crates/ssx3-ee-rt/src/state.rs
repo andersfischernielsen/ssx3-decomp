@@ -25,6 +25,11 @@ pub trait GuestObject: 'static {
     const SNAPSHOT: bool = false;
     fn load(bus: &mut Bus, addr: u32) -> Self;
     fn store(&self, bus: &mut Bus, addr: u32);
+    /// The `(offset, len)` ranges this object owns while it is live: a raw access to them is
+    /// stale ([`crate::guard`]).
+    fn guard_ranges() -> Vec<(u32, u32)> {
+        Vec::new()
+    }
 }
 
 /// A guest array kept as a Rust value: like [`GuestObject`], but `load` also gets `len`, the
@@ -38,6 +43,19 @@ pub trait GuestArray: 'static {
 trait Store: 'static {
     const SNAPSHOT: bool = false;
     fn put(&self, bus: &mut Bus, addr: u32);
+    /// See [`GuestObject::guard_ranges`].
+    fn guard_ranges() -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+}
+
+/// Own or release the guarded ranges of an `S` at `addr`.
+fn guard<S: Store>(bus: &mut Bus, addr: u32, on: bool) {
+    if cfg!(feature = "guard") {
+        for (o, n) in S::guard_ranges() {
+            bus.guard.own(addr.wrapping_add(o), n, on);
+        }
+    }
 }
 
 /// A [`GuestObject`] in a table.
@@ -49,6 +67,9 @@ impl<T: GuestObject> Store for Obj<T> {
     const SNAPSHOT: bool = T::SNAPSHOT;
     fn put(&self, bus: &mut Bus, addr: u32) {
         self.0.store(bus, addr);
+    }
+    fn guard_ranges() -> Vec<(u32, u32)> {
+        T::guard_ranges()
     }
 }
 
@@ -67,7 +88,7 @@ trait Table: Any {
     fn flush_range(&self, bus: &mut Bus, start: u32, end: u32);
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
-    fn forget(&mut self, start: u32, end: u32);
+    fn forget(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -94,15 +115,17 @@ impl<S: Store> Table for Objects<S> {
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
             if let Some(v) = self.0.remove(&a) {
+                guard::<S>(bus, a, false);
                 v.put(bus, a);
             }
         }
     }
 
-    fn forget(&mut self, start: u32, end: u32) {
+    fn forget(&mut self, bus: &mut Bus, start: u32, end: u32) {
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
             self.0.remove(&a);
+            guard::<S>(bus, a, false);
         }
     }
 
@@ -181,6 +204,7 @@ impl Cpu {
         if !self.table::<Obj<T>>().contains_key(&addr) {
             let v = Obj(T::load(&mut self.bus, addr));
             self.table::<Obj<T>>().insert(addr, v);
+            guard::<Obj<T>>(&mut self.bus, addr, true);
         }
         &mut self
             .table::<Obj<T>>()
@@ -328,7 +352,7 @@ impl Cpu {
     pub fn forget_objects(&mut self, start: u32, len: u32) {
         let end = start.saturating_add(len);
         for t in self.state.objects.values_mut() {
-            t.forget(start, end);
+            t.forget(&mut self.bus, start, end);
         }
     }
 
@@ -469,5 +493,33 @@ mod tests {
         let w = c.state.wakes;
         c.wake();
         assert_eq!(c.state.wakes, w + 1);
+    }
+
+    #[cfg(feature = "guard")]
+    crate::guest_struct! {
+        struct Owned: 0x10 {
+            0x4 => pub a: u32,
+        }
+        partial: true
+    }
+
+    #[cfg(feature = "guard")]
+    #[test]
+    fn live_fields_are_guarded() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut c = Cpu::detached();
+        let block = 0x10_0000;
+        c.note_block(block, 0x10);
+        c.bus.write32(block + 4, 1);
+        c.object::<Owned>(block).a = 2;
+        c.bus.write32(block + 8, 3);
+        assert!(catch_unwind(AssertUnwindSafe(|| c.bus.read32(block + 4))).is_err());
+        c.with_view::<Owned, _>(block, |o| o.a += 1);
+        c.free_block(block);
+        assert_eq!(c.bus.read32(block + 4), 3, "written back, no longer owned");
+        c.note_block(block, 0x10);
+        c.object::<Owned>(block);
+        c.forget_objects(block, 0x10);
+        c.bus.write32(block + 4, 0);
     }
 }

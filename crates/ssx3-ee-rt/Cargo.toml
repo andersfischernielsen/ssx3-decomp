@@ -19,6 +19,9 @@ calltrace = []
 # Count guest-RAM accesses per dispatched function and record named allocations (SSX3_CENSUS;
 # see census.rs).
 census = []
+# Panic on (or log) raw RAM accesses to the fields of live typed objects (SSX3_GUARD; see
+# guard.rs).
+guard = []
 
 [dependencies]
 
