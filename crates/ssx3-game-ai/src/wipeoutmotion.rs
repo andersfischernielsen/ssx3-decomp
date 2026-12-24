@@ -280,8 +280,9 @@ pub fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 /// `+0x10`. While the state word is 0 (on the ground) the part of the new velocity along the
 /// rider's ground normal is taken off it: `vel -= normal * dot(normal, pose)`.
 pub fn enable_root_pose_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
-    // `pose` is usually the rider's own velocity.
-    c.lend_at(&[pose, offset, root], |c| {
+    // `pose` is usually the rider's own velocity, and the callee sets the rider's override
+    // fields itself: the whole rider is lent.
+    c.lend_whole(&[pose, offset, root], |c| {
         enable_override(c, state, pose, offset, root)
     })
 }

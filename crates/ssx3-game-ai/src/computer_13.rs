@@ -654,7 +654,7 @@ const RESOURCE_RECORD_SIZE: u32 = 0x10;
 /// `stream->read(dst, len)`: the stream's virtual `read` (slot 2 of the vtable at `stream + 0`).
 fn stream_read(c: &mut Cpu, stream: u32, dst: u32, len: u32) -> R<()> {
     // The stream fills the bytes in bulk (the rider's first 0x6c0 bytes on a replay load).
-    c.lend_at(&[dst], |c| {
+    c.lend_span(dst, len, |c| {
         gvcall(c, stream, 0, SLOT_STREAM_READ, &[dst, len])
     })?;
     Ok(())

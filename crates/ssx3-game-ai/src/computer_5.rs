@@ -461,7 +461,7 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
 /// `stream->Write(buf, len)`: virtual slot 1 of the replay stream.
 fn stream_write(c: &mut Cpu, stream: u32, buf: u32, len: u32) -> R<()> {
     // The stream copies the bytes in bulk: a rider block is written back for it first.
-    c.peek_at(&[buf], |c| {
+    c.peek_span(buf, len, |c| {
         gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[buf, len])
     })?;
     Ok(())
