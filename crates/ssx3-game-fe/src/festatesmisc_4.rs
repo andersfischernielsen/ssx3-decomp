@@ -23,6 +23,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::feasyncfile_3::fe_async_manager_texture_id;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
@@ -2281,8 +2282,6 @@ const GP_BOB_FALL: i32 = -0x5500;
 const GP_BOB_RISE: i32 = -0x54fc;
 /// The async file manager's status call and its entries (`0x11c` bytes, the data word at `+0x110`).
 const ASYNC_FILE_STATUS: u32 = 0x001a_39c0;
-const ASYNC_ENTRY_SIZE: u32 = 0x11c;
-const ASYNC_ENTRY_DATA: u32 = 0x110;
 /// The picture widget: the colour words it is copied from (`+0x1c`..); every widget's image
 /// words (`+0x78`, `+0x7c`).
 const PICTURE_COLOUR: u32 = 0x1c;
@@ -2532,10 +2531,7 @@ pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
         let picture = rd(c, this, SS_PICTURE);
         if picture != 0 {
             let slot = rd(c, this, SS_ASYNC_SLOT);
-            let entry = sx((slot as u32)
-                .wrapping_mul(ASYNC_ENTRY_SIZE)
-                .wrapping_add(manager as u32));
-            let data = rd(c, entry, ASYNC_ENTRY_DATA);
+            let data = fe_async_manager_texture_id(c, manager, slot);
             wr(c, picture, WIDGET_IMAGE + 4, 0);
             wr(c, picture, WIDGET_IMAGE, data);
             wr(c, this, SS_REQUEST, 1);
