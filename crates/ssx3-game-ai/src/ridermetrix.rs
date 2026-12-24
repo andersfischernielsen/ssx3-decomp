@@ -6,9 +6,9 @@
 //! (0x117708), `GetTrickPoints` (0x117900), `GetRoundedTrickPoints` (0x117948), `FindHUDSlot`
 //! (0x117a58) and `Update` (0x117c28).
 //!
-//! The struct offsets (`RM_*` for `cRiderMetrix`, `R_*` for the rider fields it reads, `HUDFX_*`
-//! for the 0x9c-byte `cHUDFX` slots), the `.lit4` offsets (`LIT_*`, relative to `gp`), the
-//! addresses of the guest functions called and the little helpers (`rd32`, `wrf`, `lit`, `rdq`,
+//! The struct offsets (`RM_*` for `cRiderMetrix`, `HUDFX_*` for the 0x9c-byte `cHUDFX` slots; the
+//! rider's fields come from the typed `Rider`), the `.lit4` offsets (`LIT_*`, relative to `gp`), the
+//! addresses of the guest functions called and the little helpers (`rd32`, `wrf`, `lit`,
 //! `vlength`, `rate_step_60`, `smoothing_60`) are `pub` so that later lists of this unit copy them.
 //!
 //! Floats: the FPU arithmetic goes through [`FpuF32`] in the old operation order (it reaches
@@ -29,10 +29,11 @@
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 use ssx3_game_base::tick;
 
 pub type R<T> = Result<T, Unwound>;
@@ -114,15 +115,6 @@ pub const HUDFX_CUR_DECAY: u32 = 8;
 /// A type below 34 is its own slot index; a type of 34 and up takes a slot from the dynamic
 /// ones, which start at index 35.
 pub const HUDFX_FIRST_DYNAMIC: i32 = 35;
-
-// --- The rider fields `Update` reads. ---------------------------------------------------------
-
-/// The quadword whose z lane (word 2) is `Rider->mMatrix.row[2].z`.
-pub const R_MATRIX_ROW2: u32 = 0x1c0;
-/// `mVelocity` (a quadword).
-pub const R_VELOCITY: u32 = 0x1e0;
-/// `mTimeScale` (float).
-pub const R_TIME_SCALE: u32 = 0x300;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
 
@@ -211,17 +203,6 @@ pub fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 
 /// Four VU lanes (x, y, z, w).
 pub type V4 = [VuF32; 4];
-
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-pub fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
-}
 
 /// The four-lane dot product the old body builds in `vf4.x`: `vmul`, then `adda.x` (lane x
 /// plus lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
@@ -487,9 +468,10 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     let dt_scale = lit(c, LIT_DT_SCALE);
     let rider = rd32(c, m + RM_RIDER);
     let bank = rdf(c, m + RM_COMBO_RESET_DELAY);
-    let velocity = rdq(c, rider.wrapping_add(R_VELOCITY));
+    let (velocity, frame_dt) = read_rider(c, rider, |r| {
+        (lanes(r.velocity), FpuF32::from_f32(r.time_scale))
+    });
     let speed = vlength(velocity);
-    let frame_dt = rdf(c, rider.wrapping_add(R_TIME_SCALE));
     let zero = FpuF32::ZERO;
     let dt = frame_dt * dt_scale;
 
@@ -564,9 +546,8 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
         let power = power + inc;
         wrf(c, m + RM_CUR_RAILSLIDE_DIST, t);
         wrf(c, m + RM_CUR_TRICK_POWER, power);
-        // The z lane of the quadword at rider + 0x1c0.
-        let row = rider.wrapping_add(R_MATRIX_ROW2) & !15;
-        let up_z = rdf(c, row + 8);
+        // The z lane of the matrix's row 2.
+        let up_z = FpuF32::from_f32(read_rider(c, rider, |r| r.matrix[2][2]));
         if up_z.lt(zero) {
             let style_rate = lit(c, LIT_RAIL_STYLE_POWER);
             let style = rdf(c, m + RM_CUR_TRICK_STYLE_POWER);
@@ -724,6 +705,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// Rider offsets the fixtures write raw.
+    const R_MATRIX_ROW2: u32 = 0x1c0;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_TIME_SCALE: u32 = 0x300;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;

@@ -2,7 +2,7 @@
 //! `list-n7-ai-rider-14`): `Rider_UpdateOrientation` (`cRider_alignRiderAxis`) and
 //! `Rider_DrawShadow` (`cRider_RenderShadow`).
 //!
-//! The rider, the shadow object, the model's bone table, the graphics manager and its render
+//! The rider is the typed `Rider` (named fields through `read_rider`/`with_rider`); the shadow object, the model's bone table, the graphics manager and its render
 //! state stack stay in guest RAM at their layout, through the named offsets below. Every
 //! temporary the old bodies round-tripped through their stack frames (quaternions, the shadow
 //! centre and up vector, the colours) is a Rust value; only what a register-level callee reads or
@@ -26,12 +26,13 @@
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,21 +66,9 @@ const RIDER_MODEL_RENDER_SHADOW: u32 = 0x0031_0948;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's orientation quaternion (`+0x120`, x y z w).
-const R_QUAT: u32 = 0x120;
-/// The rider's up row of the matrix (`+0x1c0`).
-const R_MATRIX_UP: u32 = 0x1c0;
-/// The rider's model (`+0x780`; its `+0x30` is the bone table, 0x40 bytes a bone, the translation
-/// at `+0x30`).
-const R_MODEL: u32 = 0x780;
+/// The model's bone table (`+0x30`, 0x40 bytes a bone, the translation at `+0x30`).
 #[cfg(all(test, feature = "ee-reference"))]
 const M_BONES: u32 = 0x30;
-/// The two bones the shadow centre is taken between (indices at `+0x8e8` and `+0x918`).
-const R_BONE_A: u32 = 0x8e8;
-const R_BONE_B: u32 = 0x918;
-/// Set once the shadow projection was set up (`+0xaa4`), and the shadow object (`+0xaa8`).
-const R_SHADOW_READY: u32 = 0xaa4;
-const R_SHADOW: u32 = 0xaa8;
 /// The shadow object: projection matrix (`+0x110`, four quadwords), the two corners (`+0x150`,
 /// `+0x160`) and the texture handle (`+0x170`).
 const SH_MATRIX: u32 = 0x110;
@@ -190,12 +179,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
-
 /// `opmula` then `opmsub` (`vf4 = a`, `vf5 = b`): the cross product `a x b` (`w = 0`).
 fn vcross(a: V4, b: V4) -> V4 {
     let acc = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
@@ -246,6 +229,11 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+/// The rider's orientation quaternion (x y z w).
+fn rider_rotation(c: &mut Cpu, rider: u32) -> V4 {
+    lanes(read_rider(c, rider, |r| r.rotation))
+}
+
 // --- Rider_UpdateOrientation. ------------------------------------------------------------------
 
 /// `void Rider_UpdateOrientation(Rider* rider, const Vec4* up, const Vec4* heading, float rate
@@ -264,14 +252,10 @@ pub fn rider_update_orientation(
     max_turn: FpuF32,
 ) -> R<()> {
     framed(c, ORIENT_FRAME, |c, buf| {
-        let quat = rider.wrapping_add(R_QUAT);
-
         // The rider's local Z axis in world space (w = 0), next to the quaternion the callee
         // rotates in place.
-        let x = rdf(c, quat);
-        let y = rdf(c, quat.wrapping_add(4));
-        let z = rdf(c, quat.wrapping_add(8));
-        let w = rdf(c, quat.wrapping_add(12));
+        let rotation = rider_rotation(c, rider);
+        let [x, y, z, w] = rotation.map(fpu);
         let xx = x * x;
         let yy = y * y;
         let zy = z * y;
@@ -285,8 +269,14 @@ pub fn rider_update_orientation(
         let az = FpuF32::ONE - sq2;
         let ax = zx + wy;
         let ax = ax + ax;
-        let current = c.bus.read128(quat);
-        c.bus.write128(buf.wrapping_add(FR_QUAT), current);
+        let [qx, qy, qz, qw] = rotation;
+        let current = Vec4 {
+            x: qx,
+            y: qy,
+            z: qz,
+            w: qw,
+        };
+        c.bus.write128(buf.wrapping_add(FR_QUAT), current.to_bits());
         wr32(c, buf.wrapping_add(FR_AXIS), ax.0);
         wr32(c, buf.wrapping_add(FR_AXIS + 4), ay.0);
         wr32(c, buf.wrapping_add(FR_AXIS + 8), az.0);
@@ -367,12 +357,7 @@ pub fn rider_update_orientation(
         }
 
         // delta = target * conj(current).
-        let cur = [
-            rdf(c, quat),
-            rdf(c, quat.wrapping_add(4)),
-            rdf(c, quat.wrapping_add(8)),
-            rdf(c, quat.wrapping_add(12)),
-        ];
+        let cur = rider_rotation(c, rider).map(fpu);
         let conj: V4 = [vu(-cur[0]), vu(-cur[1]), vu(-cur[2]), vu(cur[3])];
         let delta = qmul(target, conj);
         let dw = fpu(delta[3]);
@@ -427,9 +412,9 @@ pub fn rider_update_orientation(
             vu(cos),
         ];
         // orient = step * orient
-        let cur = rdq(c, quat);
+        let cur = rider_rotation(c, rider);
         let new = qmul(step_quat, cur);
-        wrq(c, quat, new);
+        with_rider(c, rider, |r| r.rotation = floats(new));
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
         Ok(())
     })
@@ -473,7 +458,7 @@ fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> V4 {
 /// state (blend, z-test), draw the rider model's shadow pass with the shadow texture and matrix,
 /// then pop the render state.
 fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
-    wr32(c, rider.wrapping_add(R_SHADOW_READY), 1);
+    with_rider(c, rider, |r| r.shadow_rendered = 1);
 
     // Push: copy the top render state (0x14 bytes) one entry up.
     let a = gp(c).wrapping_sub(GP_RENDERER);
@@ -493,10 +478,14 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     );
 
     // centre = (bone_b.pos + bone_a.pos) * 0.5.
-    let model = rd32(c, rider.wrapping_add(R_MODEL));
-    let index_b = rd32(c, rider.wrapping_add(R_BONE_B));
+    let (model, index_b, index_a) = read_rider(c, rider, |r| {
+        (
+            r.anim_model,
+            r.left_leg.foot_skel_index as u32,
+            r.right_leg.foot_skel_index as u32,
+        )
+    });
     let pos_b = bone_position(c, model, index_b);
-    let index_a = rd32(c, rider.wrapping_add(R_BONE_A));
     let pos_a = bone_position(c, model, index_a);
     let half = VuF32(HALF.0);
     for i in 0..3u32 {
@@ -513,13 +502,12 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         wr32(c, LIGHT_DIR, 0);
     }
     // The projection: up = the rider matrix's third row.
-    let up = rdq(c, rider.wrapping_add(R_MATRIX_UP));
+    let up = lanes(read_rider(c, rider, |r| r.matrix[2]));
     for (i, v) in up.iter().take(3).enumerate() {
         wr32(c, buf.wrapping_add(FR_UP + 4 * i as u32), v.0);
     }
     let darkness = lit(c, LIT_DARKNESS);
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
-    let model = rd32(c, rider.wrapping_add(R_MODEL));
+    let (shadow, model) = read_rider(c, rider, |r| (r.shadow, r.anim_model));
     let bones = rd32(c, model.wrapping_add(MODEL_SKEL));
     // The projection reads the bone matrices through the typed array: it stays typed.
     c.g[T0][0] = sx(bones);
@@ -552,12 +540,12 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     gm_call(c, VT_STATE_BEGIN, &[])?;
 
     // Texture: the shadow's.
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |r| r.shadow);
     let texture = rd32(c, shadow.wrapping_add(SH_TEXTURE));
     gm_call(c, VT_SET_TEXTURE, &[texture, 1])?;
 
     // Texture matrix with a zero vector.
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |r| r.shadow);
     let texture = rd32(c, shadow.wrapping_add(SH_TEXTURE));
     let scratch = buf.wrapping_add(FR_SCRATCH);
     for i in 0..4u32 {
@@ -570,7 +558,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let darkness = if state != 0 { darkness } else { FpuF32::ZERO };
 
     // The projection matrix (copied to the scratch frame) and corners to the manager.
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |r| r.shadow);
     let m = shadow.wrapping_add(SH_MATRIX);
     let mut quads = [0u128; 4];
     for (i, q) in quads.iter_mut().enumerate() {
@@ -579,7 +567,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     for (i, q) in quads.iter().enumerate() {
         c.bus.write128(scratch.wrapping_add(0x10 * i as u32), *q);
     }
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |r| r.shadow);
     let min = c.bus.read128(shadow.wrapping_add(SH_MIN));
     c.bus.write128(buf.wrapping_add(FR_MIN), min);
     let max = c.bus.read128(shadow.wrapping_add(SH_MAX));
@@ -592,7 +580,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
 
     // The model's shadow pass with colours (1, d, d, d) and (1, k, k, k).
     let k = lit(c, LIT_COLOUR_B);
-    let model = rd32(c, rider.wrapping_add(R_MODEL));
+    let model = read_rider(c, rider, |r| r.anim_model);
     let colour_a = [FpuF32::ONE, darkness, darkness, darkness];
     let colour_b = [FpuF32::ONE, k, k, k];
     for i in 0..4u32 {
@@ -636,10 +624,10 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
 /// `void Rider_DrawShadow(Rider* rider)` (0x00122898): set up the rider's projected ("boarder")
 /// shadow the first time, then submit it for drawing.
 pub fn rider_draw_shadow(c: &mut Cpu, rider: u32) -> R<()> {
-    if rd32(c, rider.wrapping_add(R_SHADOW_READY)) == 0 {
+    if read_rider(c, rider, |r| r.shadow_rendered) == 0 {
         framed(c, SHADOW_FRAME, |c, buf| draw_shadow_setup(c, rider, buf))?;
     }
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |r| r.shadow);
     gcall(c, SHADOW_SUBMIT, [shadow])?;
     Ok(())
 }
@@ -672,6 +660,13 @@ mod tests {
 
     // Fixture data lives in `DATA+0x10000..0x40000`.
     const RIDER: u32 = DATA + 0x30000;
+    const R_QUAT: u32 = 0x120;
+    const R_MATRIX_UP: u32 = 0x1c0;
+    const R_MODEL: u32 = 0x780;
+    const R_BONE_A: u32 = 0x8e8;
+    const R_BONE_B: u32 = 0x918;
+    const R_SHADOW_READY: u32 = 0xaa4;
+    const R_SHADOW: u32 = 0xaa8;
     const UP: u32 = DATA + 0x31000;
     const HEADING: u32 = DATA + 0x31100;
     /// Fake answers: the rotation mode of `Quat_FromTwoVectors` (0: the real rotation, 1: none,

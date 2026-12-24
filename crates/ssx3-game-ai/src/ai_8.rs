@@ -2,8 +2,9 @@
 //! `list-n7-ai-ai-8`): the AI manager's race time limit (`AI_UpdateRaceTimeLimit`, 0x12bb20) and
 //! the spin sub-state's grab-trick state machine (`RiderSpinSub_UpdateTrick`, 0x1352a8).
 //!
-//! The manager, the sub-state, the rider and the animation sequences stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Everything the old
+//! The manager, the sub-state and the animation sequences stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below; the rider is the typed
+//! `Rider` (`read_rider`, `with_rider`). Everything the old
 //! bodies call (the BE library, the animation controller, the BAGT trick interface, the rider
 //! metrix, the replay, the game comm) is still register-level: `gcall` by address, so the call
 //! logs match the old bodies'.
@@ -37,7 +38,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,8 +112,6 @@ const AI_RIDERS: u32 = 0x40;
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDER_COUNT: u32 = 0x7c;
 const ACTOR_RIDER: u32 = 0x18;
-const RIDER_FINISH_TIME: u32 = 0x470;
-const RIDER_FORCED_FINISH: u32 = 0x480;
 /// The last tick at which a first finisher starts a countdown, the hard time limit, the longest
 /// countdown (2 minutes) and the sync-check period.
 const LAST_COUNTDOWN_START: i32 = 0xd32b;
@@ -125,15 +124,6 @@ const SYNC_PERIOD: i32 = 60;
 const SPIN_STATE: u32 = 0x4;
 const SPIN_TRICK: u32 = 0x8;
 const SPIN_RIDER: u32 = 0x58;
-/// The rider: the float checked before the hold animation (`+0x2f0`), the uber level (`+0x2f4`),
-/// the hold-animation flags (`+0xb2c`), the BAGT rider index (`+0x86c`), the animation
-/// controller (`+0x784`) and the metrix (`+0x790`).
-const RIDER_HOLD_SCALE: u32 = 0x2f0;
-const RIDER_UBER_LEVEL: u32 = 0x2f4;
-const RIDER_HOLD_FLAGS: u32 = 0xb2c;
-const RIDER_TRICK_INDEX: u32 = 0x86c;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_METRIX: u32 = 0x790;
 /// An animation sequence: its playback speed (`+0x90`) and its flag word (`+0xb0`).
 const SEQ_SPEED: u32 = 0x90;
 const SEQ_FLAGS: u32 = 0xb0;
@@ -184,9 +174,9 @@ fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         let actor = list_get(c, this, RiderList::Players, i as u32);
         let rider = rd32(c, actor + ACTOR_RIDER);
-        let time = FpuF32(rd32(c, rider + RIDER_FINISH_TIME));
+        let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32(0).le(time) {
-            wr32(c, rider + RIDER_FORCED_FINISH, 1);
+            with_rider(c, rider, |r| r.did_not_finish = 1);
             let actor = list_get(c, this, RiderList::Players, i as u32);
             let rider = rd32(c, actor + ACTOR_RIDER);
             gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
@@ -209,7 +199,7 @@ fn start_countdown(c: &mut Cpu, this: u32, count: i32) {
     loop {
         let actor = list_get(c, this, RiderList::Players, i);
         let rider = rd32(c, actor + ACTOR_RIDER);
-        let finished = FpuF32(0).le(FpuF32(rd32(c, rider + RIDER_FINISH_TIME)));
+        let finished = FpuF32(0).le(FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time)));
         left = left.wrapping_sub(1);
         if finished && rd32(c, comm + 0x8c) == 0 && rd32(c, comm + 0x48) == 0 {
             let timer = c.read_object::<Ai, _>(this, |a| a.tick as u32);
@@ -374,7 +364,7 @@ impl Trk {
 
     /// The animation sequence of `layer` of the rider's controller.
     fn seq(&self, c: &mut Cpu, rider: u32, layer: u32) -> R<u32> {
-        let ctrl = rd32(c, rider + RIDER_ANIM);
+        let ctrl = read_rider(c, rider, |r| r.rider_anim);
         Ok(self.call(c, GET_LAYER_SEQUENCE, &[ctrl, layer])? as u32)
     }
 
@@ -393,13 +383,13 @@ impl Trk {
 
     /// The animation entry of layer 2.
     fn entry(&self, c: &mut Cpu, rider: u32) -> R<u64> {
-        let ctrl = rd32(c, rider + RIDER_ANIM);
+        let ctrl = read_rider(c, rider, |r| r.rider_anim);
         self.call(c, GET_LAYER_ANIM_ENTRY, &[ctrl, 2])
     }
 
     /// `GetTrickFieldN(iface, rider index, trick)` of the current trick (full `v0`).
     fn field(&self, c: &mut Cpu, f: u32, rider: u32) -> R<u64> {
-        let index = rd32(c, rider + RIDER_TRICK_INDEX);
+        let index = read_rider(c, rider, |r| r.ai_index) as u32;
         let cur = self.cur(c);
         self.call(c, f, &[self.iface, index, cur])
     }
@@ -412,13 +402,13 @@ impl Trk {
 
     /// The same for an explicit trick (`a2`).
     fn field_for(&self, c: &mut Cpu, f: u32, rider: u32, trick: u32) -> R<u64> {
-        let index = rd32(c, rider + RIDER_TRICK_INDEX);
+        let index = read_rider(c, rider, |r| r.ai_index) as u32;
         self.call(c, f, &[self.iface, index, trick, self.hi])
     }
 
     /// `PlayAnim(controller of `rider`, anim, flag)` at speed -1.
     fn play(&mut self, c: &mut Cpu, rider: u32, anim: u64, flag: u32) -> R<()> {
-        let ctrl = rd32(c, rider + RIDER_ANIM);
+        let ctrl = read_rider(c, rider, |r| r.rider_anim);
         self.f12 = MINUS_ONE;
         self.call(c, PLAY_ANIM, &[ctrl, anim as u32, flag])?;
         Ok(())
@@ -426,7 +416,7 @@ impl Trk {
 
     /// `FadeOutLayer(controller of `rider`, layer)` with the fade time `time`.
     fn fade(&mut self, c: &mut Cpu, rider: u32, layer: u32, time: u32) -> R<()> {
-        let ctrl = rd32(c, rider + RIDER_ANIM);
+        let ctrl = read_rider(c, rider, |r| r.rider_anim);
         self.f12 = time;
         self.call(c, FADE_OUT_LAYER, &[ctrl, layer])?;
         Ok(())
@@ -435,7 +425,7 @@ impl Trk {
     /// Score (`AddTrick`) or complete (`CompleteTrick`) a trick value on the metrix of
     /// `rider`, then add the boost it answered to the sub-state's rider.
     fn score(&mut self, c: &mut Cpu, f: u32, rider: u32, value: u64) -> R<()> {
-        let metrix = rd32(c, rider + RIDER_METRIX);
+        let metrix = read_rider(c, rider, |r| r.metrix);
         self.call(c, f, &[metrix, value as u32])?;
         self.f12 = c.f[0];
         let r = self.rider(c);
@@ -493,7 +483,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
     u.iface = u.call(c, BE_GET_INTERFACE, &[library, 6])? as u32;
     let rider0 = u.rider(c);
     let mut state = rd32(c, this + SPIN_STATE);
-    let level = rd32(c, rider0 + RIDER_UBER_LEVEL) as i32;
+    let level = read_rider(c, rider0, |r| r.uber_level);
     u.hi = (level >= 5) as u32;
 
     // State 0.
@@ -559,9 +549,10 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
                 let r = u.rider(c);
                 u.fade(c, r, 2, fade)?;
                 let v1 = u.rider(c);
-                let scale = FpuF32(rd32(c, v1 + RIDER_HOLD_SCALE));
+                let (scale, hold_flags) =
+                    read_rider(c, v1, |r| (FpuF32::from_f32(r.uber_timer), r.uber_flags));
                 let mut uber_anim = false;
-                if !scale.eq_s(FpuF32(0)) && rd32(c, v1 + RIDER_HOLD_FLAGS) & 1 != 0 {
+                if !scale.eq_s(FpuF32(0)) && hold_flags & 1 != 0 {
                     let anim = u.field_hi(c, TRICK_ANIM, v1)?;
                     uber_anim = anim != NO_ANIM;
                 }
@@ -580,7 +571,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             }
         } else {
             let s0 = u.rider(c);
-            let index = rd32(c, s0 + RIDER_TRICK_INDEX);
+            let index = read_rider(c, s0, |r| r.ai_index) as u32;
             let value = u.call(c, TRICK_FIELD4, &[u.iface, index, a2])?;
             u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
             let r = u.rider(c);
@@ -777,6 +768,12 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
 
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_UBER_LEVEL: u32 = 0x2f4;
+    const RIDER_HOLD_SCALE: u32 = 0x2f0;
+    const RIDER_HOLD_FLAGS: u32 = 0xb2c;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_METRIX: u32 = 0x790;
     const SESSION_STATE: u32 = 0x214;
     const SESSION_REPLAY: u32 = 0x28;
 

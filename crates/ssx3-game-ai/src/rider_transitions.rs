@@ -13,6 +13,7 @@ use ssx3_ee_rt::{
     },
     funcs::GuestFn,
 };
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -82,10 +83,13 @@ const SUB_BOARD_PRESS: u64 = 1;
 const SUB_PREWIND: u64 = 2;
 const SUB_NATURAL_AIR: u64 = 4;
 
-// Rider fields.
+// Rider fields the tests place by offset.
+#[cfg(test)]
 const TIME_SCALE: u32 = 0x300;
 /// 1.0 once the jump button was up, 0.0 while a new press may start a jump.
+#[cfg(all(test, feature = "ee-reference"))]
 const JUMP_REARM: u32 = 0x360;
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER: u32 = 0x77c;
 
 // Fields of the rider's owner.
@@ -134,20 +138,20 @@ fn try_enter_prewind(c: &mut Cpu, rider: u64, jump: u64, cheat: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x40, |c| {
         if cheat != 0 {
-            let owner = c.lw(at.wrapping_add(OWNER)) as u32;
+            let owner = read_rider(c, at, |r| r.rider_handler);
             let detector = sx(owner.wrapping_add(OWNER_CHEAT_DETECTOR));
             call(c, RECORD_CHEAT_CODE_INPUT, &[(A0, detector), (A1, 1)])?;
         }
-        let rearm = at.wrapping_add(JUMP_REARM);
-        let fresh = FpuF32(c.bus.read32(rearm)).eq_s(FpuF32::ZERO) && jump != 0;
+        let rearm = FpuF32::from_f32(read_rider(c, at, |r| r.jump_held_sec));
+        let fresh = rearm.eq_s(FpuF32::ZERO) && jump != 0;
         if !fresh && cheat == 0 {
-            c.bus.write32(rearm, FpuF32::ONE.0);
+            with_rider(c, at, |r| r.jump_held_sec = FpuF32::ONE.to_f32());
             return Ok(0);
         }
         let sub_state = call(c, GET_SUB_STATE, &[(A0, rider)])?;
         c.g[V1][0] = SUB_BOARD_PRESS;
         if sub_state == SUB_BOARD_PRESS {
-            let owner = c.lw(at.wrapping_add(OWNER)) as u32;
+            let owner = read_rider(c, at, |r| r.rider_handler);
             let press = sx(owner.wrapping_add(OWNER_BOARD_PRESS));
             call(c, BOARD_PRESS_CANCEL, &[(A0, press)])?;
         }
@@ -177,8 +181,7 @@ fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 fn set_anim_time_scale(c: &mut Cpu, gp: u32, rider: u32, target: FpuF32) -> FpuF32 {
     let step = FpuF32(c.bus.read32(gp.wrapping_sub(TIME_SCALE_STEP_GP)));
     let step = rate_step_60(c, step);
-    let field = rider.wrapping_add(TIME_SCALE);
-    let current = FpuF32(c.bus.read32(field));
+    let current = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
     let scale = if (target + step).lt(current) {
         current - step
     } else if current.lt(target - step) {
@@ -186,7 +189,7 @@ fn set_anim_time_scale(c: &mut Cpu, gp: u32, rider: u32, target: FpuF32) -> FpuF
     } else {
         target
     };
-    c.bus.write32(field, scale.0);
+    with_rider(c, rider, |r| r.time_scale = scale.to_f32());
     scale
 }
 
@@ -206,7 +209,7 @@ fn is_on_ground(c: &mut Cpu, rider: u64) -> R<u64> {
         if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_WIPEOUT {
             return Ok(0);
         }
-        let owner = c.lw((rider as u32).wrapping_add(OWNER)) as u32;
+        let owner = read_rider(c, rider as u32, |r| r.rider_handler);
         let airborne = c.lw(owner.wrapping_add(OWNER_WIPEOUT_AIRBORNE)) != 0;
         Ok(!airborne as u64)
     })

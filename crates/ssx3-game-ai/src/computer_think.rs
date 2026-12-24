@@ -9,6 +9,7 @@ use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -38,10 +39,6 @@ const AI_BEHAVIOUR_DELTA: u32 = 0xf44;
 const AI_BEHAVIOUR_INDEX: u32 = 0xf46;
 const AI_BEHAVIOUR_FUNCTION: u32 = 0xf48;
 
-const RIDER_POSITION: u32 = 0x110;
-/// The nearest point of the path, and the one further ahead.
-const RIDER_PATH_NEAREST: u32 = 0x490;
-const RIDER_PATH_AHEAD: u32 = 0x4b0;
 /// The share of the distance off the path that moves the steering target (0.1).
 const STEER_BLEND_GP: u32 = 0x7fd0;
 
@@ -64,12 +61,15 @@ fn lanes(a: Vec4, b: Vec4, op: fn(VuF32, VuF32) -> VuF32) -> Vec4 {
 /// value. `vf3` to `vf5` keep the vectors, as the old body left them. Typed callers (the cruise
 /// and air steps) hand the target straight to `compute_steer_value` instead of a guest vector.
 pub fn steer_target_value(c: &mut Cpu, ai: u32, gp: u32) -> (Vec4, VuF32) {
-    let mut quad = |offset| {
-        let rider = c.bus.read32(ai.wrapping_add(AI_RIDER));
-        Addr(rider.wrapping_add(offset)).read_vec4(c)
-    };
-    let to_path = lanes(quad(RIDER_PATH_NEAREST), quad(RIDER_POSITION), |a, b| a - b);
-    let ahead = quad(RIDER_PATH_AHEAD);
+    let rider = c.bus.read32(ai.wrapping_add(AI_RIDER));
+    let (nearest, position, ahead) =
+        read_rider(c, rider, |x| (x.path_pos, x.position, x.aim_target_pos));
+    let to_path = lanes(
+        Vec4::from_f32s(nearest),
+        Vec4::from_f32s(position),
+        |a, b| a - b,
+    );
+    let ahead = Vec4::from_f32s(ahead);
     let blend = Addr(gp.wrapping_sub(STEER_BLEND_GP)).read_f32(c);
     let [x, y, z, w] = [blend; 4];
     let shift = lanes(to_path, Vec4 { x, y, z, w }, |a, b| a * b);

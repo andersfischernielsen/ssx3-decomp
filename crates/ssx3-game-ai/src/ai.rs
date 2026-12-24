@@ -1,8 +1,8 @@
 //! `ai` (rider AI and physics), native (`docs/plans/single-loop.md`, cluster n7, list
 //! `list-n7-ai-ai-1`): the AI manager's set-up, reset, tear-down and per-frame rider loops.
 //!
-//! The AI manager (`cAI`) and the riders stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below. Calls into code that is still register-level
+//! The AI manager (`cAI`) is typed and the riders are read through the typed `Rider`; the
+//! vtable words and lists stay in guest RAM where register-level code still reads them. Calls into code that is still register-level
 //! (the rider methods, the focus/danger managers, the score statistics, the allocator, the
 //! animation library, the rider vtable slots) are `gcall`/`gvcall`s by address, so the call logs
 //! match the old bodies'. Same-unit callees (the destroy/reset/remove functions call each other)
@@ -23,7 +23,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -138,13 +138,9 @@ const CTRL_RIDER: u32 = 0x18;
 
 /// A rider: the sub-object whose vtable pointer is at `+0x6c0` (destroy: slot 1, `{ delta; fn }`
 /// at vtable `+8`/`+0xc`, called with flags 3; query: slot 9 at `+0x48`/`+0x4c`), the model
-/// (`+0x780`), the metrics (`+0x790`; its statistics block starts at `+0xfc`), the render slot
-/// word (`+0x884`) and slot id (`+0x888`).
+/// (`anim_model`) and the metrics (its statistics block starts at `+0xfc`), read through the
+/// typed rider.
 const RIDER_SUB: u32 = 0x6c0;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_SLOT_TAKEN: u32 = 0x884;
-const RIDER_SLOT_ID: u32 = 0x888;
 /// The vtable slots of the rider sub-object.
 const SUB_SLOT_DESTROY: u32 = 1;
 const SUB_SLOT_QUERY: u32 = 9;
@@ -417,7 +413,7 @@ pub fn ai_reset_riders(c: &mut Cpu, ai: u32, clear: u32) -> R<()> {
             let answer = gvcall(c, rider + RIDER_SUB, 0, SUB_SLOT_QUERY, &[])?;
             if answer != 0 || clear != 0 {
                 let rider = list_get(c, ai, RiderList::Roster, i);
-                let stats = rd32(c, rider + RIDER_METRIX).wrapping_add(METRIX_STATS);
+                let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
                 gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
                 let rider = list_get(c, ai, RiderList::Roster, i);
                 gcall(c, RIDER_RESET, [rider])?;
@@ -450,10 +446,10 @@ pub fn ai_reset_rider_stats(c: &mut Cpu, ai: u32) -> R<()> {
         let mut i = 0u32;
         loop {
             let rider = list_get(c, ai, RiderList::Roster, i);
-            let stats = rd32(c, rider + RIDER_METRIX).wrapping_add(METRIX_STATS);
+            let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
             gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
             let rider = list_get(c, ai, RiderList::Roster, i);
-            let metrix = rd32(c, rider + RIDER_METRIX);
+            let metrix = read_rider(c, rider, |r| r.metrix);
             gcall(c, RIDER_METRIX_RESET_STATS, [metrix])?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Roster) {
@@ -476,7 +472,7 @@ pub fn ai_update_rider_poses(c: &mut Cpu, ai: u32) -> R<()> {
             let rider = list_get(c, ai, RiderList::Roster, i);
             gcall(c, RIDER_UPDATE_SKELETON, [rider])?;
             let rider = list_get(c, ai, RiderList::Roster, i);
-            let model = rd32(c, rider + RIDER_MODEL);
+            let model = read_rider(c, rider, |r| r.anim_model);
             gcall(c, RIDER_MODEL_BUILD_BONE_MATRICES, [model])?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Roster) {
@@ -502,14 +498,16 @@ fn reset_render_slots(c: &mut Cpu, ai: u32, list: RiderList) -> R<()> {
         loop {
             let controller = list_get(c, ai, list, i);
             let rider = rd32(c, controller + CTRL_RIDER);
-            if rd32(c, rider + RIDER_SLOT_TAKEN) != 0 {
-                wr32(c, rider + RIDER_SLOT_ID, u32::MAX);
-                wr32(c, rider + RIDER_SLOT_TAKEN, 0);
+            if read_rider(c, rider, |r| r.render_flag) != 0 {
+                with_rider(c, rider, |r| {
+                    r.safe_render_tick = -1;
+                    r.render_flag = 0;
+                });
                 let manager = gp_word(c, G_GFX_MANAGER);
                 let controller = list_get(c, ai, list, i);
                 let id = gvcall(c, manager, GFX_SLOT_VTABLE, GFX_SLOT_FREE, &[manager])?;
                 let rider = rd32(c, controller + CTRL_RIDER);
-                wr32(c, rider + RIDER_SLOT_ID, id.wrapping_add(4));
+                with_rider(c, rider, |r| r.safe_render_tick = id.wrapping_add(4) as i32);
             }
             i += 1;
             if (i as i32) >= list_count(c, ai, list) {
@@ -663,7 +661,7 @@ pub fn ai_destroy_all_riders(c: &mut Cpu, ai: u32) -> R<()> {
         let mut i = 0u32;
         loop {
             let rider = list_get(c, ai, RiderList::Roster, i);
-            let stats = rd32(c, rider + RIDER_METRIX).wrapping_add(METRIX_STATS);
+            let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
             gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Roster) {
@@ -1070,6 +1068,7 @@ mod tests {
     /// riders with the vtable of their sub-object, the graphics manager, the anim source table
     /// and the world chain of the path data check.
     fn world(c: &mut Cpu, r: &mut Rng) {
+        const RIDER_SLOT_TAKEN: u32 = 0x884;
         fill(c, r, AI, 0x60);
         for k in 0..6 {
             fill(c, r, rider(k), 0x240);

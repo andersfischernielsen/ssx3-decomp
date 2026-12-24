@@ -4,8 +4,9 @@
 //! `ComputerActorRider_ComputeSteerFlat`, `ComputerActorRider_CruiseChaseRival`, the constructor
 //! `ComputerActorRider_ctor` and `ComputerActorRider_Init`.
 //!
-//! The AI actor, the rider, the AI manager and the pad stay in guest RAM where the register-level
-//! code reads them, through the named offsets below. Everything the bodies call (the random
+//! The AI actor, the AI manager and the pad stay in guest RAM where the register-level
+//! code reads them, through the named offsets below; the rider is the typed `Rider` (its vtable
+//! words stay raw). Everything the bodies call (the random
 //! generator, the BE library getters, the animation controller, the steering helpers, the jump
 //! marker search, the rider constructors, `EA_MemSet`, ...) is still register-level and stays a
 //! `gcall` / `gvcall` by address, so the call logs match the old bodies'. The old bodies leave a
@@ -34,12 +35,12 @@
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::race::{GameModule, ai_table_word, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,16 +145,9 @@ const AI_THINK: u32 = 0xf44;
 /// The embedded rider (`this + 0xf50`) of the most-derived object.
 const AI_EMBEDDED_RIDER: u32 = 0xf50;
 
-/// The rider: the motion object (its vtable pointer at the first word), the animation controller,
-/// the rider metrics, the position / velocity axes, the heading, the velocity and the actor flag.
+/// The rider's motion object (its vtable pointer at the first word); the other fields are read
+/// through the typed rider.
 const R_IFACE: u32 = 0x6c0;
-const R_ANIM_CTL: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_AXIS_FORWARD: u32 = 0x1a0;
-const R_AXIS_SIDE: u32 = 0x1c0;
-const R_HEADING: u32 = 0x4cc;
-const R_VELOCITY: u32 = 0x1e0;
-const R_IS_ACTOR: u32 = 0x878;
 /// The rider's vtable words the constructor sets: the script-object, the script-rider and the
 /// rider vtable pointers.
 const R_SCRIPT_OBJECT_VT: u32 = 0x6e8;
@@ -165,10 +159,6 @@ const SLOT_INDEX: u32 = 7;
 const SLOT_VELOCITY: u32 = 2;
 const SLOT_POSITION: u32 = 5;
 const SLOT_BUSY: u32 = 8;
-/// Per-rival records in the rider: `0x24` bytes each, the distance and the heading.
-const REC_SIZE: u32 = 0x24;
-const REC_DIST: u32 = 0x8;
-const REC_HEADING: u32 = 0xc;
 /// The AI manager: the rider list holder (the `GameModule`; its `ai` is the array).
 const AIM_HOLDER: u32 = 0x84;
 /// The pad: the control flags (the steering field is six bits at bit 20) and the second word
@@ -314,11 +304,11 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
     gcall(c, GET_TRICK_SKILL_FACTOR, [rider])?;
     let skill = FpuF32(c.f[0]);
     let rider = rd32(c, at(this, AI_RIDER));
-    let ctl = rd32(c, at(rider, R_ANIM_CTL));
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 2])?;
     let trigger = FpuF32(c.f[0]).div(skill);
     let rider = rd32(c, at(this, AI_RIDER));
-    let ctl = rd32(c, at(rider, R_ANIM_CTL));
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 1])?;
     let shorter = FpuF32(c.f[0]).div(skill);
     if height.lt(trigger) {
@@ -339,7 +329,7 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
 /// travels in `f12`).
 /// `flag` is the caller's `a1`, passed on untouched to `GetRecoveryBoost`, which reads it.
 pub fn rider_add_wipeout_recovery_boost(c: &mut Cpu, rider: u32, flag: u32) -> R<()> {
-    let metrix = rd32(c, at(rider, R_METRIX));
+    let metrix = read_rider(c, rider, |r| r.metrix);
     gcall(c, GET_RECOVERY_BOOST, [metrix, flag])?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [rider, 1])?;
@@ -355,8 +345,7 @@ pub fn rider_add_wipeout_recovery_boost(c: &mut Cpu, rider: u32, flag: u32) -> R
 /// 0xdf4`) is 1, else `r * scale * factor` (`scale` the `.lit4` at `gp - 0x7ff0`).
 pub fn computer_actor_rider_compute_steer_flat(c: &mut Cpu, this: u32, dir: u32) -> FpuF32 {
     let rider = rd32(c, at(this, AI_RIDER));
-    let forward = rdq(c, at(rider, R_AXIS_FORWARD));
-    let side = rdq(c, at(rider, R_AXIS_SIDE));
+    let (forward, side) = read_rider(c, rider, |r| (lanes(r.matrix[0]), lanes(r.matrix[2])));
     let v = rdq(c, dir);
     let along = vdot(v, forward);
     let rest = vsub(v, vscale(forward, along));
@@ -412,8 +401,15 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         let model = rd32(c, at(this, AI_RIDER));
         let holder = rd32(c, at(ai, AIM_HOLDER));
         let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
-        let record = at(model, target.wrapping_mul(REC_SIZE));
-        let diff = rdf(c, at(record, REC_HEADING)) - rdf(c, at(model, R_HEADING));
+        // The target is an AI index (below the six relations).
+        let (angle_to, heading) = read_rider(c, model, |r| {
+            let angle = r
+                .relations
+                .get(target as usize)
+                .map_or(0, |p| p.angle.to_bits());
+            (FpuF32(angle), FpuF32::from_f32(r.path_heading))
+        });
+        let diff = angle_to - heading;
 
         // floor(diff / 2pi + 0.5): the wrapped angle is diff - floor * 2pi.
         let t = diff * lit(c, LIT_INV_2PI) + HALF;
@@ -421,7 +417,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         if t.lt(whole) {
             whole = whole - FpuF32::ONE;
         }
-        let velocity = rdq(c, at(model, R_VELOCITY));
+        let velocity = lanes(read_rider(c, model, |r| r.velocity));
         let own_speed = fp(VuF32::sqrt(vdot(velocity, velocity)));
         let rival = ai_table_word(c, array, target);
         let iface = at(rival, R_IFACE);
@@ -439,7 +435,13 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             let steer = FpuF32(c.f[0]);
             let target = rd32(c, at(this, AI_TARGET));
             let model = rd32(c, at(this, AI_RIDER));
-            let dist = rdf(c, at(at(model, target.wrapping_mul(REC_SIZE)), REC_DIST));
+            let dist = read_rider(c, model, |r| {
+                FpuF32(
+                    r.relations
+                        .get(target as usize)
+                        .map_or(0, |p| p.distance.to_bits()),
+                )
+            });
             if FAR.lt(dist) && rival_speed.lt(own_speed) {
                 request_full_speed(c, pad);
             }
@@ -570,7 +572,7 @@ pub fn computer_actor_rider_ctor(
         wr32(c, at(this, AI_VTABLE_PTR), AI_VTABLE);
         if is_actor {
             let rider = rd32(c, at(this, AI_RIDER));
-            wr32(c, at(rider, R_IS_ACTOR), 1);
+            with_rider(c, rider, |r| r.is_actor = 1);
         }
         gcall(c, COMPUTER_INIT, [this])?;
         Ok(this)
@@ -753,6 +755,18 @@ mod tests {
     /// `FindJumpMarker` was called with.
     const REC_QUAD: u32 = ANS + 0x1000;
     const REC_MARKER: u32 = ANS + 0x1200;
+
+    // The rider's fields as the fixtures write them raw.
+    const R_ANIM_CTL: u32 = 0x784;
+    const R_METRIX: u32 = 0x790;
+    const R_AXIS_FORWARD: u32 = 0x1a0;
+    const R_AXIS_SIDE: u32 = 0x1c0;
+    const R_HEADING: u32 = 0x4cc;
+    const R_VELOCITY: u32 = 0x1e0;
+    /// The relations: 0x24 bytes each, the distance and the angle.
+    const REC_SIZE: u32 = 0x24;
+    const REC_DIST: u32 = 0x8;
+    const REC_HEADING: u32 = 0xc;
 
     // The objects.
     const THIS: u32 = F;

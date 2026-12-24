@@ -10,7 +10,7 @@
 //! callees (the sub-object constructors) read the object through those pointers, so the copies
 //! are real guest-frame data: the frame is the old frame's size (`0x1270`) with the copies at the
 //! old offsets (stage `n` at `sp + 0x100 * n` and `+ 0x50`, the last at `sp + 0x1000`). The
-//! sixteen stages are one table ([`Stage`]); the object's layout stays in guest RAM.
+//! sixteen stages are one table ([`Stage`]); the object's layout stays in guest RAM (the virtual base's `rider_handler` goes through the typed rider).
 //!
 //! `in_chrg` (`a1`): nonzero (tested as the full 64-bit register) points the 31 virtual-base
 //! words of the members at `this + 0xdf0` and runs `Rider_ctor(this + 0xdf0, in_chrg)`; zero
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::with_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,8 +91,6 @@ const VBASE_LINKS: [u32; 31] = [
 const VB_VPTR_A: u32 = 0x6e8;
 const VB_THUNK: u32 = 0x6d0;
 const VB_VPTR_B: u32 = 0x6c0;
-/// The virtual base's back pointer to the object, set at the end.
-const VB_OWNER: u32 = 0x77c;
 /// What `vb + 0x6d0` is set to at every stage.
 const VB_THUNK_VALUE: u32 = 0x0045_9b90;
 /// Sizes of the two static vtables copied into the frame, and the halfword (the first slot's
@@ -316,7 +315,8 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         }
         let vb = rd32(c, ptr);
         c.sw(plus(this, OBJ_VTABLE), sx(AI_VTABLE));
-        c.sw(plus(vb, VB_OWNER), sx(this));
+        // The virtual base's back pointer to the object (`rider_handler`).
+        with_rider(c, vb, |x| x.rider_handler = this);
         c.sw(plus(this, OBJ_WORD_DE0), sx(WORD_DE0));
         c.sw(plus(this, OBJ_WORD_DE4), sx(WORD_DE4));
         Ok(this)
@@ -339,6 +339,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0010_fcd8, a_rider_base_ctor, "R
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The virtual base's back pointer to the object (`rider_handler`).
+    const VB_OWNER: u32 = 0x77c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
 

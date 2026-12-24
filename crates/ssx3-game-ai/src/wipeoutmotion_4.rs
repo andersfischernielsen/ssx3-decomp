@@ -2,8 +2,8 @@
 //! `list-n7-ai-wipeoutmotion-4`): the sliding rider's sphere against the world
 //! (`RiderWipeoutState_PostUpdateGround`).
 //!
-//! The wipeout state, the rider and the hit record stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below. The callees that are still
+//! The wipeout state and the hit record stay in guest RAM where the register-level code still
+//! reads them, through the named offsets below; the rider is the typed `Rider`. The callees that are still
 //! register-level (the hull, the contact search, the bounds, the wall and rider collisions, the
 //! rider translation and the hit owner's virtual method) are `gcall`s by address. The sphere and
 //! the hit record, which the contact search fills and the owner's method reads, live in a frame
@@ -20,11 +20,12 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,14 +55,6 @@ const T4VECT_ZERO: u32 = 0x004f_f120;
 const WS_LANDED: u32 = 0x0;
 const WS_PENDING: u32 = 0x4;
 const WS_RIDER: u32 = 0x40;
-
-/// The rider: velocity (`+0x1e0`), ground normal (`+0x370`), the overlap list (`+0x860`), the
-/// wall hint (`+0x868`) and the sphere tree (`+0xaa0`).
-const R_VELOCITY: u32 = 0x1e0;
-const R_GROUND_NORMAL: u32 = 0x370;
-const R_OVERLAP: u32 = 0x860;
-const R_WALL_HINT: u32 = 0x868;
-const R_SPHERE_TREE: u32 = 0xaa0;
 
 /// The frame: the hit record (normal `+0x10`, contact velocity `+0x20`, hit object `+0x50`), the
 /// sphere at `+0x80` (flag `+0x8`, direction `+0x10`) and the offset handed to the translation.
@@ -124,12 +117,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     c.bus.write128(a, q);
 }
 
-/// `lq` then `sq`: a quadword copied as it is.
-fn copyq(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
-}
-
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
 }
@@ -188,15 +175,15 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + HIT;
     let sphere = buf + SPHERE;
     let rider = rd32(c, state + WS_RIDER);
-    let tree = rd32(c, rider + R_SPHERE_TREE);
+    let tree = read_rider(c, rider, |r| r.sphere_tree);
     gcall(c, HULL_CTOR, [sphere, tree, 1])?;
 
     // The sphere sweeps along the ground normal.
     let rider = rd32(c, state + WS_RIDER);
     wr32(c, sphere + SPHERE_FLAG, 1);
-    copyq(c, rider + R_GROUND_NORMAL, sphere + SPHERE_DIR);
-    let hint = rd32(c, rider + R_WALL_HINT);
-    let overlap = rd32(c, rider + R_OVERLAP);
+    let (ground, hint, overlap) =
+        read_rider(c, rider, |r| (r.ground_normal, r.wall_hint, r.overlap_list));
+    wrq(c, sphere + SPHERE_DIR, lanes(ground));
     gcall(c, FIND_CLOSEST_CONTACT, [overlap, sphere, hit, hint])?;
     let depth = FpuF32(c.f[0]);
     if FpuF32::ZERO.le(depth) {
@@ -216,10 +203,11 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
 
     // Stop below 50.
     let rider = rd32(c, state + WS_RIDER);
-    let vel = rdq(c, rider + R_VELOCITY);
+    let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let speed = fp(VuF32::sqrt(vdot(vel, vel)));
     if speed.lt(FpuF32(0x4248_0000)) {
-        copyq(c, T4VECT_ZERO, rider + R_VELOCITY);
+        let zero = floats(rdq(c, T4VECT_ZERO));
+        with_rider(c, rider, |r| r.velocity = zero);
     }
     gcall(c, HULL_DTOR, [sphere, 2])?;
     Ok(())
@@ -230,7 +218,7 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let hit = buf + HIT;
     let rider = rd32(c, state + WS_RIDER);
     let lean = lit(c, LIT_LEAN);
-    let ground = rdq(c, rider + R_GROUND_NORMAL);
+    let ground = lanes(read_rider(c, rider, |r| r.ground_normal));
     let normal = rdq(c, hit + HIT_NORMAL);
     let facing = fp(vdot(ground, normal));
     if !lean.lt(facing) {
@@ -267,7 +255,7 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
 
     // `v = -n . (vel - contact vel)`: moving into the contact bounces.
     let rider = rd32(c, state + WS_RIDER);
-    let vel = rdq(c, rider + R_VELOCITY);
+    let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let contact_vel = rdq(c, hit + HIT_VEL);
     let relative = vsub(vel, contact_vel);
     let normal = rdq(c, hit + HIT_NORMAL);
@@ -288,8 +276,9 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let normal = rdq(c, hit + HIT_NORMAL);
     let impulse = vscale(normal, vu(along));
     let rider = rd32(c, state + WS_RIDER);
-    let vel = rdq(c, rider + R_VELOCITY);
-    wrq(c, rider + R_VELOCITY, vadd(vel, impulse));
+    let vel = lanes(read_rider(c, rider, |r| r.velocity));
+    let moved = floats(vadd(vel, impulse));
+    with_rider(c, rider, |r| r.velocity = moved);
     Ok(())
 }
 
@@ -309,6 +298,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // The rider's offsets, for the fixtures.
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_GROUND_NORMAL: u32 = 0x370;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 

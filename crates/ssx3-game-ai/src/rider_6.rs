@@ -1,9 +1,10 @@
 //! `src/ai/control/handplantcontrol.cpp`, native (cluster n7, list `list-n7-ai-rider-6`):
 //! `Rider_UpdateBounds` (`cRider_updateBoundBox`).
 //!
-//! The rider and the box it fills (`+0x400` min, `+0x410` max, `+0x420` centre with `w = 250`)
-//! stay in guest RAM at their layout, through the named offsets below. The corners the old body
-//! built through its stack round trips are Rust values.
+//! The rider's position, axes and the box it fills (`bounds_min`, `bounds_max`, `bound_sphere`
+//! with `w = 250`) go through the typed `Rider`; the optional centre argument is a caller's
+//! vector in guest RAM. The corners the old body built through its stack round trips are Rust
+//! values.
 //!
 //! Floats: the corner arithmetic is VU0 macro code (`vmulx`, `vadd`, `vsub`, all four lanes) and
 //! goes through [`VuF32`] in the old instruction order; the compares with the box are FPU
@@ -15,21 +16,11 @@
 //! services: none; no callee.
 
 use crate::abi::arg;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-
-/// The rider's position (`+0x110`, used as the centre when none is given).
-const R_POS: u32 = 0x110;
-/// The rider's up (`+0x1a0`), forward (`+0x1b0`) and side (`+0x1c0`) vectors.
-const R_UP: u32 = 0x1a0;
-const R_FORWARD: u32 = 0x1b0;
-const R_SIDE: u32 = 0x1c0;
-/// The box: minimum, maximum, and the centre record (`w` = [`BOX_RADIUS_W`]).
-const R_BOX_MIN: u32 = 0x400;
-const R_BOX_MAX: u32 = 0x410;
-const R_BOX_CENTRE: u32 = 0x420;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 /// Half extents along forward (150) and up (100); the side extent is 250 on the positive side
 /// and 50 on the other; the `w` of the centre record is 250.
@@ -52,11 +43,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
 
 /// `vmulx.xyzw`: every lane times a scalar.
 fn vscale(a: V4, s: VuF32) -> V4 {
@@ -87,35 +73,34 @@ const CORNERS: [([bool; 3], VuF32); 7] = [
 /// Grow the box to a corner: a lane below the minimum replaces it, one above the maximum
 /// replaces that (`c.lt.s` on the words, minimum first for x, y, z, then the maximum).
 fn grow(c: &mut Cpu, r: u32, corner: &V4) {
-    for k in 0..3u32 {
-        let v = FpuF32(corner[k as usize].0);
-        let at = r.wrapping_add(R_BOX_MIN + 4 * k);
-        let b = FpuF32(c.bus.read32(at));
-        if v.lt(b) {
-            c.bus.write32(at, v.0);
+    with_rider(c, r, |x| {
+        for (min, v) in x.bounds_min.iter_mut().zip(corner).take(3) {
+            let v = FpuF32(v.0);
+            if v.lt(FpuF32(min.to_bits())) {
+                *min = f32::from_bits(v.0);
+            }
         }
-    }
-    for k in 0..3u32 {
-        let v = FpuF32(corner[k as usize].0);
-        let at = r.wrapping_add(R_BOX_MAX + 4 * k);
-        let b = FpuF32(c.bus.read32(at));
-        if b.lt(v) {
-            c.bus.write32(at, v.0);
+        for (max, v) in x.bounds_max.iter_mut().zip(corner).take(3) {
+            let v = FpuF32(v.0);
+            if FpuF32(max.to_bits()).lt(v) {
+                *max = f32::from_bits(v.0);
+            }
         }
+    });
+}
+
+/// The centre vector: the caller's, or the rider's own position when none is given.
+fn centre_quad(c: &mut Cpu, r: u32, centre: u32) -> V4 {
+    if centre != 0 {
+        rdq(c, centre)
+    } else {
+        lanes(read_rider(c, r, |x| x.position))
     }
 }
 
 /// `centre ± forward*150 ± up*100 ± side*side_extent`, added left to right.
-fn corner(
-    c: &mut Cpu,
-    centre: u32,
-    fwd: V4,
-    up: V4,
-    side: V4,
-    signs: [bool; 3],
-    extent: VuF32,
-) -> V4 {
-    let p = vadd_sub(signs[0], rdq(c, centre), vscale(fwd, FORWARD_EXTENT));
+fn corner(centre: V4, fwd: V4, up: V4, side: V4, signs: [bool; 3], extent: VuF32) -> V4 {
+    let p = vadd_sub(signs[0], centre, vscale(fwd, FORWARD_EXTENT));
     let p = vadd_sub(signs[1], p, vscale(up, UP_EXTENT));
     vadd_sub(signs[2], p, vscale(side, extent))
 }
@@ -126,27 +111,31 @@ fn corner(
 /// (`+0x1c0`, +250 / -50): both bounds start at the centre and grow to the eight corners; the
 /// centre record (`+0x420`) is the centre with `w = 250`.
 pub fn rider_update_bounds(c: &mut Cpu, r: u32, centre: u32) {
-    let fwd = rdq(c, r.wrapping_add(R_FORWARD));
-    let side = rdq(c, r.wrapping_add(R_SIDE));
-    let up = rdq(c, r.wrapping_add(R_UP));
-    let centre = if centre != 0 {
-        centre
-    } else {
-        r.wrapping_add(R_POS)
-    };
-    let q = rdq(c, centre);
-    wrq(c, r.wrapping_add(R_BOX_MIN), q);
-    wrq(c, r.wrapping_add(R_BOX_MAX), q);
-    let first = corner(c, centre, fwd, up, side, [true; 3], SIDE_LONG);
+    let (fwd, side, up) = read_rider(c, r, |x| {
+        (lanes(x.matrix[1]), lanes(x.matrix[2]), lanes(x.matrix[0]))
+    });
+    let q = centre_quad(c, r, centre);
+    with_rider(c, r, |x| {
+        x.bounds_min = floats(q);
+        x.bounds_max = floats(q);
+    });
+    // The old body reads the centre again for every corner (after the box stores).
+    let first = corner(
+        centre_quad(c, r, centre),
+        fwd,
+        up,
+        side,
+        [true; 3],
+        SIDE_LONG,
+    );
     grow(c, r, &first);
     for (signs, extent) in CORNERS {
-        let k = corner(c, centre, fwd, up, side, signs, extent);
+        let k = corner(centre_quad(c, r, centre), fwd, up, side, signs, extent);
         grow(c, r, &k);
     }
-    let mut q = rdq(c, centre);
+    let mut q = centre_quad(c, r, centre);
     q[3] = VuF32(BOX_RADIUS_W);
-    // The old body stores the whole quadword, then the `w` word.
-    wrq(c, r.wrapping_add(R_BOX_CENTRE), q);
+    with_rider(c, r, |x| x.bound_sphere = floats(q));
 }
 
 fn a_rider_update_bounds(c: &mut Cpu) {
@@ -170,6 +159,11 @@ mod tests {
 
     // Gate word `DATA+0x6570`, magic `0x5e07_0057`: this unit has no callee to fake, so the
     // gate is not needed; fixtures live in `DATA+0x10000..0x40000`.
+    /// The rider's position, up, forward and side vectors.
+    const R_POS: u32 = 0x110;
+    const R_UP: u32 = 0x1a0;
+    const R_FORWARD: u32 = 0x1b0;
+    const R_SIDE: u32 = 0x1c0;
     const RIDER: u32 = DATA + 0x31000;
     const CENTRE: u32 = DATA + 0x32000;
 

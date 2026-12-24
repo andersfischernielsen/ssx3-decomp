@@ -12,7 +12,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
-use ssx3_game_base::race::GameCamera;
+use ssx3_game_base::race::{GameCamera, read_rider};
 use ssx3_game_base::tick;
 
 pub(crate) const WORLD_UP: Addr = Addr(0x004f_f160);
@@ -152,8 +152,8 @@ fn a_reset_default_chase(c: &mut Cpu) {
 /// quadword in a 32-byte bone record. The target getters read by value
 /// share table 0x45b7a8 with zero receiver adjustments.
 fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
-    let pose = Addr(rider.off(0x780).read_u32(c));
-    let index = rider.off(0x89c).read_u32(c);
+    let (model, index) = read_rider(c, rider.0, |r| (r.anim_model, r.bone_hips as u32));
+    let pose = Addr(model);
     let bones = pose.off(0x2c).lw(c);
     let hip = Addr(bones as u32).off(index << 5);
     abi::set_reg(c, A1, bones);

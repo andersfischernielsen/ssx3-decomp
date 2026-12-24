@@ -2,9 +2,9 @@
 //! cluster n7, list `list-n7-ai-computer-1`): the steering angle, the cruise thinking step, the
 //! control-input dispatcher by sub-state, the spin thinking step and the `Init_2` forwarder.
 //!
-//! The AI actor and the rider stay in guest RAM where the register-level code still reads them,
-//! through the named offsets below (copy them into the next `computer_N.rs` module you write; every
-//! offset is relative to the object named in its comment). Calls into code that is still
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`). The AI actor
+//! stays in guest RAM where the register-level code still reads it, through the named offsets
+//! below (every offset is relative to the object named in its comment). Calls into code that is still
 //! register-level (the marker finders, the crouch handlers, the sub-state think steps, the maths
 //! library, the motion object's virtual methods) stay `gcall`s by address, so the call logs match
 //! the old bodies'; the float arguments the old bodies set (`f12`) are set where they set them and
@@ -27,12 +27,12 @@
 
 use crate::abi::{arg, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -135,14 +135,9 @@ const R_JUMP_DESC: u32 = 0xf44;
 const R_PATH_IFACE: u32 = 0x6c0;
 /// The "control taken over" word of the AI actor; only a spinning rider keeps it.
 const R_CONTROL_OVERRIDE: u32 = 0xe34;
-/// Fields of the rider object (`rider->+0x18`): the motion object inside it (vtable pointer at its
-/// first word), the up vector, the vector the marker distance is checked against and the two
-/// distance thresholds.
+/// The motion object inside the rider object (`rider->+0x18`; its vtable pointer at its first
+/// word); the rider's named fields go through the typed `Rider`.
 const M_MOTION: u32 = 0x6c0;
-const M_UP: u32 = 0x1c0;
-const M_MARKER: u32 = 0x1e0;
-const M_FAR: u32 = 0x2f0;
-const M_NEAR: u32 = 0x2f8;
 /// The motion object's virtual methods: the slot number (byte offset in the vtable divided by 8,
 /// each slot is `{ short delta; short; fn }`, as `gvcall` takes it): the forward vector (`+0x10`)
 /// and the motion basis vector (`+0x28`); both answer a pointer to a quad.
@@ -168,12 +163,8 @@ const AI_SPIN_RATE: u32 = 0xe3c;
 /// Stick offsets inside the trick stick vector (`ai + 0xdf0`).
 const STICK_X: u32 = 0x48;
 const STICK_Y: u32 = 0x4c;
-/// Fields of the rider object in the spin step: the air state object (`+0x788`: state at `+0xac`,
-/// height at `+0x98`, ground below at `+0xa0`), the ticks spent spinning high up (`+0x484`) and
-/// the animation set (`+0x784`).
-const RIDER_AIR: u32 = 0x788;
-const RIDER_SPIN_TICKS: u32 = 0x484;
-const RIDER_ANIMS: u32 = 0x784;
+/// The air state object (the rider's `air_predictor`): state at `+0xac`, height at `+0x98`, ground
+/// below at `+0xa0`.
 const AIR_STATE: u32 = 0xac;
 const AIR_HEIGHT: u32 = 0x98;
 const AIR_GROUND: u32 = 0xa0;
@@ -320,7 +311,7 @@ enum Velocity {
 fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
     // The up axis: the rider object's, or the world's when its z is not positive.
     let model = rd32(c, rider + R_MODEL);
-    let mut up = rdq(c, model.wrapping_add(M_UP));
+    let mut up = lanes(read_rider(c, model, |x| x.matrix[2]));
     if FpuF32(up[2].0).le(FpuF32::ZERO) {
         up = rdq(c, WORLD_UP_2);
     }
@@ -496,7 +487,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         let dist = rdf(c, rider + R_MARKER_DIST);
         let k = lit(c, 0x7fcc);
         let model = rd32(c, rider + R_MODEL);
-        let length = fp(vlength(rdq(c, model.wrapping_add(M_MARKER))));
+        let length = fp(vlength(lanes(read_rider(c, model, |x| x.velocity))));
         let target = rd32(c, out_marker);
         if (dist + k).lt(length) {
             if target != 0 {
@@ -537,9 +528,9 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
             wr32(c, rider + R_BOARD_PRESS, 0);
             let model = rd32(c, rider + R_MODEL);
             let min_near = lit(c, 0x7fc8);
-            let near = rdf(c, model.wrapping_add(M_NEAR));
+            let near = FpuF32::from_f32(read_rider(c, model, |x| x.boost_power_bar));
             if min_near.le(near) {
-                let far = rdf(c, model.wrapping_add(M_FAR));
+                let far = FpuF32::from_f32(read_rider(c, model, |x| x.uber_timer));
                 if FpuF32::ZERO.lt(far) {
                     let dist2 = rdf(c, rider + R_MARKER_DIST2);
                     if fc(50.0).lt(dist2) {
@@ -617,7 +608,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
 /// `+0xe0c`) until a trick is picked.
 pub fn computer_actor_rider_think_spin(c: &mut Cpu, ai: u32, input: u32) -> R<()> {
     let rider = rd32(c, ai + AI_RIDER);
-    let air = rd32(c, rider.wrapping_add(RIDER_AIR));
+    let air = read_rider(c, rider, |x| x.air_predictor);
     let state = rd32(c, air.wrapping_add(AIR_STATE));
     // Air states 1 and 3 count; the height above the ground (100 when not counting).
     let counting = state == 1 || state == 3;
@@ -627,17 +618,18 @@ pub fn computer_actor_rider_think_spin(c: &mut Cpu, ai: u32, input: u32) -> R<()
         fc(100.0)
     };
     if counting && fc(15.0).lt(height) {
-        let ticks = rd32(c, rider.wrapping_add(RIDER_SPIN_TICKS)).wrapping_add(1);
-        wr32(c, rider.wrapping_add(RIDER_SPIN_TICKS), ticks);
+        with_rider(c, rider, |x| {
+            x.end_of_the_world_timer = x.end_of_the_world_timer.wrapping_add(1)
+        });
     } else {
-        wr32(c, rider.wrapping_add(RIDER_SPIN_TICKS), 0);
+        with_rider(c, rider, |x| x.end_of_the_world_timer = 0);
     }
 
     // Held too long: give the spin up.
-    let ticks = rd32(c, rider.wrapping_add(RIDER_SPIN_TICKS)) as i32;
+    let ticks = read_rider(c, rider, |x| x.end_of_the_world_timer);
     let limit = tick::ticks_from_frames60(c, GIVE_UP_FRAMES) as i64 + 1;
     if (ticks as i64) >= limit {
-        wr32(c, rider.wrapping_add(RIDER_SPIN_TICKS), 0);
+        with_rider(c, rider, |x| x.end_of_the_world_timer = 0);
         let w = rd32(c, input + IN_FLAGS) | IN_GIVE_UP;
         wr32(c, input + IN_FLAGS, w);
     } else {
@@ -670,7 +662,7 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
             && height.lt(rdf(c, ai + AI_TRICK_HEIGHT))
         {
             let rider = rd32(c, ai + AI_RIDER);
-            let anims = rd32(c, rider.wrapping_add(RIDER_ANIMS));
+            let anims = read_rider(c, rider, |x| x.rider_anim);
             let kind = gcall(c, ANIM_ENTRY_TYPE, [anims, 2])?;
             if kind != 0x14 {
                 // One pick (its random rolls) per 60 Hz frame of this AI: a failed pick retries
@@ -845,6 +837,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_ANIMS: u32 = 0x784;
+
+    const RIDER_SPIN_TICKS: u32 = 0x484;
+
+    const RIDER_AIR: u32 = 0x788;
+
+    const M_NEAR: u32 = 0x2f8;
+
+    const M_FAR: u32 = 0x2f0;
+
+    const M_MARKER: u32 = 0x1e0;
+
+    const M_UP: u32 = 0x1c0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
 

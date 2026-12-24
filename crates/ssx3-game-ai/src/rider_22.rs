@@ -12,8 +12,9 @@
 //! physics object), sets state 7 and ends in `Rider_Reset`. State 7 and above (and a negative
 //! state) return at once.
 //!
-//! The rider, its load list, its model and its animation player stay in guest RAM at their layout
-//! (other areas still read them), through the named offsets below. Every counter, flag, vector and
+//! The rider is the typed `Rider` (`read_rider` / `with_rider`); its load list, its model and its
+//! animation player stay in guest RAM at their layout (other areas still read them), through the
+//! named offsets below. Every counter, flag, vector and
 //! quaternion of the old body (it kept them in `s` registers and its frame) is a Rust value; the
 //! buffers a register-level callee reads or fills (the equipped-bolt list, the file size word, the
 //! pose matrix, the sine/cosine pair, the physics object's index and weight arrays) live in a
@@ -36,11 +37,12 @@
 
 use crate::abi::arg;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,40 +125,13 @@ const RIDER_RESET: u32 = 0x0011_d390;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// Rider fields.
-const R_SKEL: u32 = 0x780;
-const R_ANIM: u32 = 0x784;
-const R_AIR_PREDICTOR: u32 = 0x788;
-const R_LOAD_STATE: u32 = 0x880;
-const R_EMITTER_OWNER: u32 = 0x88c;
-const R_LOAD_LIST: u32 = 0x894;
-const R_AI_INDEX: u32 = 0x86c;
-const R_OVERLAPS: u32 = 0x860;
+/// The rider's bounds (`bounds_min`), a pointer handed to `OverlapList_GatherObjects`.
 const R_BOUNDS: u32 = 0x400;
-const R_SHADOW: u32 = 0xaa8;
-const R_PHYSICS: u32 = 0xaa0;
-const R_CHAR_MASK: u32 = 0x364;
-/// Node indices the build looks up (and reads back).
-const R_NODE_89C: u32 = 0x89c;
-const R_NODE_8A4: u32 = 0x8a4;
-const R_NODE_8A8: u32 = 0x8a8;
+/// Rider words the typed rider does not name: the node indices (`+0x8ac`, `+0x8b4`, `+0x8bc`), the
+/// conjugate quaternions and the part flags.
 const R_NODE_8AC: u32 = 0x8ac;
-const R_NODE_8B0: u32 = 0x8b0;
-const R_NODE_8B8: u32 = 0x8b8;
-const R_NODE_8E8: u32 = 0x8e8;
-const R_NODE_918: u32 = 0x918;
-/// The bone masks (64 bits) and the bone-relative transforms the build stores.
-const R_BONE_MASK_A: u32 = 0x8c0;
-const R_BONE_MASK_B: u32 = 0x8c8;
-const R_BONE_MASK_C: u32 = 0x8d0;
-const R_POS1: u32 = 0x8f0;
-const R_QUAT1: u32 = 0x900;
-const R_POS2: u32 = 0x920;
-const R_QUAT2: u32 = 0x930;
-/// Conjugate quaternions, first (before the second pose) and second set.
 const R_CONJ: [u32; 3] = [0x950, 0x980, 0x9b0];
 const R_CONJ_POSED: [u32; 3] = [0x960, 0x990, 0x9c0];
-/// The part flag words.
 const R_FLAG_A: u32 = 0x940;
 const R_FLAG_B: u32 = 0x970;
 const R_FLAG_C: u32 = 0x9a0;
@@ -191,30 +166,61 @@ const NAME_LIST: u32 = 0x0045_79a0;
 const NAME_ANIM: u32 = 0x0045_79b0;
 const NAME_PHYS: u32 = 0x0045_7c20;
 
+/// Where a node lookup goes: a named rider field, or an offset the typed rider does not name.
+#[derive(Clone, Copy)]
+enum Node {
+    Field(fn(&mut Rider, i32)),
+    Raw(u32),
+}
+
 /// The node lookups of the build: (flag, name, destination in the rider).
-const NODE_LOOKUPS: [(u32, u32, u32); 15] = [
-    (1, 0x0045_79c0, 0x8a0),
-    (1, 0x0045_79d0, 0x8a4),
-    (0, 0x004a_1080, 0x89c),
-    (0, 0x004a_1088, 0x8a8),
-    (0, 0x0045_79e0, 0x8ac),
-    (0, 0x0045_79f0, 0x8b0),
-    (0, 0x0045_7a00, 0x8b4),
-    (0, 0x0045_7a10, 0x8b8),
-    (0, 0x0045_7a20, 0x8bc),
-    (0, 0x0045_7a30, 0x8e0),
-    (0, 0x0045_7a40, 0x8e4),
-    (0, 0x0045_7a50, 0x8e8),
-    (0, 0x0045_7a60, 0x910),
-    (0, 0x0045_7a70, 0x914),
-    (0, 0x0045_7a80, 0x918),
+const NODE_LOOKUPS: [(u32, u32, Node); 15] = [
+    (1, 0x0045_79c0, Node::Field(|x, v| x.bone_board_root = v)),
+    (1, 0x0045_79d0, Node::Field(|x, v| x.bone_board_child = v)),
+    (0, 0x004a_1080, Node::Field(|x, v| x.bone_hips = v)),
+    (0, 0x004a_1088, Node::Field(|x, v| x.bone_head = v)),
+    (0, 0x0045_79e0, Node::Raw(0x8ac)),
+    (0, 0x0045_79f0, Node::Field(|x, v| x.l_hand_skel_index = v)),
+    (0, 0x0045_7a00, Node::Raw(0x8b4)),
+    (0, 0x0045_7a10, Node::Field(|x, v| x.r_hand_skel_index = v)),
+    (0, 0x0045_7a20, Node::Raw(0x8bc)),
+    (
+        0,
+        0x0045_7a30,
+        Node::Field(|x, v| x.right_leg.thigh_skel_index = v),
+    ),
+    (
+        0,
+        0x0045_7a40,
+        Node::Field(|x, v| x.right_leg.calf_skel_index = v),
+    ),
+    (
+        0,
+        0x0045_7a50,
+        Node::Field(|x, v| x.right_leg.foot_skel_index = v),
+    ),
+    (
+        0,
+        0x0045_7a60,
+        Node::Field(|x, v| x.left_leg.thigh_skel_index = v),
+    ),
+    (
+        0,
+        0x0045_7a70,
+        Node::Field(|x, v| x.left_leg.calf_skel_index = v),
+    ),
+    (
+        0,
+        0x0045_7a80,
+        Node::Field(|x, v| x.left_leg.foot_skel_index = v),
+    ),
 ];
 /// The bone lookups: (flag, name, destination) for the three masks, then the one OR-ed into the
 /// first two.
-const BONE_LOOKUPS: [(u32, u32, u32); 3] = [
-    (0, 0x0045_7a90, R_BONE_MASK_A),
-    (0, 0x0045_7b38, R_BONE_MASK_B),
-    (0, 0x0045_7bc8, R_BONE_MASK_C),
+const BONE_LOOKUPS: [(u32, u32, fn(&mut Rider, u64)); 3] = [
+    (0, 0x0045_7a90, |x, v| x.upper_body_bone_mask = v),
+    (0, 0x0045_7b38, |x, v| x.graft_from_upper_spine = v),
+    (0, 0x0045_7bc8, |x, v| x.head_bone_mask = v),
 ];
 const BONE_OR_LOOKUP: (u32, u32) = (7, 0x004a_1090);
 /// The physics object's ten nodes and the weights it gets (25, 20 and 15).
@@ -402,7 +408,7 @@ fn release_bones(c: &mut Cpu, skel: u32) {
 
 /// `void Rider_LoadStep(cRider* this)` (0x11c298): see the module comment.
 pub fn rider_load_step(c: &mut Cpu, rider: u32) -> R<()> {
-    let state = rd32(c, rider.wrapping_add(R_LOAD_STATE));
+    let state = read_rider(c, rider, |x| x.load_step) as u32;
     match state {
         0 => {
             load_alloc(c, rider)?;
@@ -433,13 +439,13 @@ pub fn rider_load_step(c: &mut Cpu, rider: u32) -> R<()> {
 fn load_alloc(c: &mut Cpu, rider: u32) -> R<()> {
     let mem = gcall(c, ALLOC_TAGGED, [0xb0, NAME_PREDICTOR, 0, 0])?;
     let predictor = gcall(c, AIR_PREDICTOR_CTOR, [mem])?;
-    wr32(c, rider.wrapping_add(R_AIR_PREDICTOR), predictor);
+    with_rider(c, rider, |x| x.air_predictor = predictor);
     let mem = gcall(c, ALLOC_TAGGED, [0x160, NAME_MODEL, 0, 0])?;
     let skel = gcall(c, MODEL_CTOR, [mem])?;
-    let owner = rd32(c, rider.wrapping_add(R_EMITTER_OWNER));
-    wr32(c, rider.wrapping_add(R_SKEL), skel);
+    let owner = read_rider(c, rider, |x| x.attached_emitter_fx);
+    with_rider(c, rider, |x| x.anim_model = skel);
     gcall(c, ATTACH_MODEL, [owner, skel])?;
-    wr32(c, rider.wrapping_add(R_LOAD_STATE), 1);
+    with_rider(c, rider, |x| x.load_step = 1);
     Ok(())
 }
 
@@ -448,15 +454,15 @@ fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
     // The bolt list: the old frame gave `0x140` bytes.
     framed(c, 0x140, |c, bolts| {
         let n = gcall(c, GET_EQUIPPED_BOLTS, [rider, bolts])?;
-        let skel = rd32(c, rider.wrapping_add(R_SKEL));
+        let skel = read_rider(c, rider, |x| x.anim_model);
         gcall(c, MODEL_SET_COUNT, [skel, n.wrapping_add(1), 1])?;
         let list = gcall(c, ALLOC_TAGGED, [LIST_SIZE, NAME_LIST, 0x100, 0])?;
-        wr32(c, rider.wrapping_add(R_LOAD_LIST), list);
+        with_rider(c, rider, |x| x.load_list = list);
         wr32(c, list.wrapping_add(LIST_COUNT_A), 0);
         wr32(c, list.wrapping_add(LIST_COUNT_B), 0);
         gcall(c, ADD_BOLT_NAMES, [rider, bolts, n])?;
         gcall(c, ADD_BOLT_FILES, [rider, bolts, n])?;
-        wr32(c, rider.wrapping_add(R_LOAD_STATE), 2);
+        with_rider(c, rider, |x| x.load_step = 2);
         Ok(())
     })
 }
@@ -469,7 +475,7 @@ fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
 fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
     // The size word of `AsyncFile_Take` (`sp + 0x140` of the old frame, with room behind it).
     framed(c, 0x20, |c, size_buf| {
-        let list = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+        let list = read_rider(c, rider, |x| x.load_list);
         let a = rd32(c, list.wrapping_add(LIST_COUNT_A));
         let b = rd32(c, list.wrapping_add(LIST_COUNT_B));
         let total = a.wrapping_add(b) as i32;
@@ -530,7 +536,7 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
             }
         }
         if pending == 0 {
-            wr32(c, rider.wrapping_add(R_LOAD_STATE), 3);
+            with_rider(c, rider, |x| x.load_step = 3);
         }
         Ok(())
     })
@@ -554,8 +560,8 @@ fn second_group(c: &mut Cpu, list: u32) -> Option<(u32, u32)> {
 
 /// State 3: register the second group's names with the model; state 5.
 fn load_register_names(c: &mut Cpu, rider: u32) -> R<()> {
-    let list = rd32(c, rider.wrapping_add(R_LOAD_LIST));
-    let skel = rd32(c, rider.wrapping_add(R_SKEL));
+    let list = read_rider(c, rider, |x| x.load_list);
+    let skel = read_rider(c, rider, |x| x.anim_model);
     if let Some((first, mut n)) = second_group(c, list) {
         let mut at = first;
         let mut name = rd32(c, at);
@@ -569,23 +575,23 @@ fn load_register_names(c: &mut Cpu, rider: u32) -> R<()> {
             name = rd32(c, at);
         }
     }
-    wr32(c, rider.wrapping_add(R_LOAD_STATE), 5);
+    with_rider(c, rider, |x| x.load_step = 5);
     Ok(())
 }
 
 /// State 5: free the shadow and compile the model; state 4.
 fn load_compile(c: &mut Cpu, rider: u32) -> R<()> {
-    let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
+    let shadow = read_rider(c, rider, |x| x.shadow);
     gcall(c, SHADOW_DTOR, [shadow])?;
-    let skel = rd32(c, rider.wrapping_add(R_SKEL));
+    let skel = read_rider(c, rider, |x| x.anim_model);
     gcall(c, MODEL_SETUP, [skel, 0])?;
-    wr32(c, rider.wrapping_add(R_LOAD_STATE), 4);
+    with_rider(c, rider, |x| x.load_step = 4);
     Ok(())
 }
 
 /// State 4: free the second group's names and the list; no list left, state 6.
 fn load_free_list(c: &mut Cpu, rider: u32) -> R<()> {
-    let list = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+    let list = read_rider(c, rider, |x| x.load_list);
     if list != 0 {
         if let Some((first, mut n)) = second_group(c, list) {
             let mut at = first;
@@ -602,8 +608,8 @@ fn load_free_list(c: &mut Cpu, rider: u32) -> R<()> {
         }
         gcall(c, DELETE, [list])?;
     }
-    wr32(c, rider.wrapping_add(R_LOAD_LIST), 0);
-    wr32(c, rider.wrapping_add(R_LOAD_STATE), 6);
+    with_rider(c, rider, |x| x.load_list = 0);
+    with_rider(c, rider, |x| x.load_step = 6);
     Ok(())
 }
 
@@ -619,7 +625,7 @@ fn any_part(c: &mut Cpu, skel: u32, parts: &[u32]) -> R<bool> {
 
 /// State 6: build the rider; state 7, then `Rider_Reset`.
 fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
-    let skel = rd32(c, rider.wrapping_add(R_SKEL));
+    let skel = read_rider(c, rider, |x| x.anim_model);
     for part in [5u32, 6, 8, 9, 0xb] {
         gcall(c, HIDE_PART, [skel, part, u32::MAX])?;
     }
@@ -630,7 +636,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     // The animation player.
     let anim = gcall(c, ALLOC_TAGGED, [0x70, NAME_ANIM, 0, 0])?;
     gcall(c, ANIM_CTOR, [anim])?;
-    wr32(c, rider.wrapping_add(R_ANIM), anim);
+    with_rider(c, rider, |x| x.rider_anim = anim);
     wr32(c, anim.wrapping_add(ANIM_VTABLE), ANIM_VTABLE_DATA);
     wr32(c, anim.wrapping_add(ANIM_MIRROR), 0);
     wr32(c, anim.wrapping_add(ANIM_MIRROR2), 0);
@@ -639,31 +645,34 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     // The node and bone lookups.
     for (flag, name, dest) in NODE_LOOKUPS {
         let v = gcall(c, FIND_NODE, [skel, flag, name])?;
-        wr32(c, rider.wrapping_add(dest), v);
+        match dest {
+            Node::Field(set) => with_rider(c, rider, |x| set(x, v as i32)),
+            Node::Raw(offset) => wr32(c, rider.wrapping_add(offset), v),
+        }
     }
-    for (flag, name, dest) in BONE_LOOKUPS {
+    for (flag, name, set) in BONE_LOOKUPS {
         let v = gcall64(c, FIND_BONE, [skel, flag, name, 0])?;
-        c.sd(rider.wrapping_add(dest), v);
+        with_rider(c, rider, |x| set(x, v));
     }
     let or = gcall64(c, FIND_BONE, [skel, BONE_OR_LOOKUP.0, BONE_OR_LOOKUP.1, 0])?;
-    let a = c.ld(rider.wrapping_add(R_BONE_MASK_A)) | or;
-    let b = c.ld(rider.wrapping_add(R_BONE_MASK_B)) | or;
-    c.sd(rider.wrapping_add(R_BONE_MASK_A), a);
-    c.sd(rider.wrapping_add(R_BONE_MASK_B), b);
+    with_rider(c, rider, |x| {
+        x.upper_body_bone_mask |= or;
+        x.graft_from_upper_spine |= or;
+    });
 
     // The character's mask.
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |x| x.ai_index) as u32;
     let char_id = gcall(c, BE_CHAR_ID, [ai])?;
     let mask = CHAR_MASKS
         .get(char_id as usize)
         .copied()
         .unwrap_or(u32::MAX);
-    wr32(c, rider.wrapping_add(R_CHAR_MASK), mask);
+    with_rider(c, rider, |x| x.anim_filter = mask);
 
     // The rider's scale from the back end.
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
     let iface = gcall(c, BE_GET_INTERFACE, [lib, 2])?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |x| x.ai_index) as u32;
     gcall(c, BE_GET_SCALE, [iface, ai])?;
     let scale = FpuF32(c.f[0]);
     c.f[13] = scale.0;
@@ -671,14 +680,14 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, SET_COLOR_SCALE, [skel])?;
 
     let args = [
-        rd32(c, rider.wrapping_add(R_SHADOW)),
-        rd32(c, rider.wrapping_add(R_NODE_8A8)),
-        rd32(c, rider.wrapping_add(R_NODE_8B0)),
-        rd32(c, rider.wrapping_add(R_NODE_8B8)),
+        read_rider(c, rider, |x| x.shadow),
+        (read_rider(c, rider, |x| x.bone_head) as u32),
+        (read_rider(c, rider, |x| x.l_hand_skel_index) as u32),
+        (read_rider(c, rider, |x| x.r_hand_skel_index) as u32),
     ];
-    let t0 = rd32(c, rider.wrapping_add(R_NODE_918));
-    let t1 = rd32(c, rider.wrapping_add(R_NODE_8E8));
-    let t2 = rd32(c, rider.wrapping_add(R_NODE_89C));
+    let t0 = read_rider(c, rider, |x| x.left_leg.foot_skel_index) as u32;
+    let t1 = read_rider(c, rider, |x| x.right_leg.foot_skel_index) as u32;
+    let t2 = read_rider(c, rider, |x| x.bone_hips) as u32;
     c.g[T0][0] = sx(t0);
     c.g[T1][0] = sx(t1);
     c.g[T2][0] = sx(t2);
@@ -686,7 +695,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
     // Play animation 5 once (blend -1.0) and evaluate the pose.
     c.f[12] = MINUS_ONE;
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, PLAY_ANIM, [anim, 5, 0])?;
     gcall(c, EVAL_POSE, [anim, 0])?;
 
@@ -709,9 +718,9 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         gcall(c, APPLY_POSE, [skel, mat])?;
 
         // The bone-relative transforms from three bones' translation and rotation.
-        let i_e8 = rd32(c, rider.wrapping_add(R_NODE_8E8));
-        let i_918 = rd32(c, rider.wrapping_add(R_NODE_918));
-        let i_8a4 = rd32(c, rider.wrapping_add(R_NODE_8A4));
+        let i_e8 = read_rider(c, rider, |x| x.right_leg.foot_skel_index) as u32;
+        let i_918 = read_rider(c, rider, |x| x.left_leg.foot_skel_index) as u32;
+        let i_8a4 = read_rider(c, rider, |x| x.bone_board_child) as u32;
         let b1 = bone(c, skel, i_e8);
         let p1 = bone_pos(&b1);
         let rot1 = bone_rot(&b1);
@@ -731,20 +740,22 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let quat1 = qmul(conj0, rot1);
         let rel1 = vsub(p1, origin);
         let pos1 = vadd(vrot(conj0, rel1), r2);
-        wrq(c, rider.wrapping_add(R_POS1), pos1);
-        wrq(c, rider.wrapping_add(R_QUAT1), quat1);
+        with_rider(c, rider, |x| {
+            x.right_leg.board_relative_pose = [floats(pos1), floats(quat1)];
+        });
 
         let quat2 = qmul(conj0, rot2);
         let rel2 = vsub(p2, origin);
         let pos2 = vadd(vrot(conj0, rel2), r2);
-        wrq(c, rider.wrapping_add(R_POS2), pos2);
-        wrq(c, rider.wrapping_add(R_QUAT2), quat2);
+        with_rider(c, rider, |x| {
+            x.left_leg.board_relative_pose = [floats(pos2), floats(quat2)];
+        });
 
         // Three conjugate rotations.
         let nodes = [
-            rd32(c, rider.wrapping_add(R_NODE_8A8)),
+            (read_rider(c, rider, |x| x.bone_head) as u32),
             rd32(c, rider.wrapping_add(R_NODE_8AC)),
-            rd32(c, rider.wrapping_add(R_NODE_89C)),
+            (read_rider(c, rider, |x| x.bone_hips) as u32),
         ];
         for (k, node) in nodes.into_iter().enumerate() {
             let b = bone(c, skel, node);
@@ -754,10 +765,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
         // Reset the animation player, root at the origin, rotated by the half angle about the
         // root axis.
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(c, ANIM_RESET, [anim])?;
         let origin = rdq(c, ORIGIN);
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         wrq(c, anim.wrapping_add(ANIM_ROOT_POS), origin);
         let gp = c.g[GP][0] as u32;
         c.f[12] = rd32(c, gp.wrapping_sub(LIT_ANGLE));
@@ -774,7 +785,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         wr32(c, at.wrapping_add(4), qy.0);
         wr32(c, at.wrapping_add(8), qz.0);
         wr32(c, at.wrapping_add(12), cos.0);
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         wr32(c, anim.wrapping_add(ANIM_STATE), 1);
         gcall(c, PLAY_ANIM, [anim, 5, 0])?;
         gcall(c, EVAL_POSE, [anim, 0])?;
@@ -783,9 +794,9 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
         // Conjugate rotations again, after the pose.
         let nodes = [
-            rd32(c, rider.wrapping_add(R_NODE_8A8)),
+            (read_rider(c, rider, |x| x.bone_head) as u32),
             rd32(c, rider.wrapping_add(R_NODE_8AC)),
-            rd32(c, rider.wrapping_add(R_NODE_89C)),
+            (read_rider(c, rider, |x| x.bone_hips) as u32),
         ];
         for (k, node) in nodes.into_iter().enumerate() {
             let b = bone(c, skel, node);
@@ -803,7 +814,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
         // Bounds, the overlap list, the nearby lights.
         gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-        let overlaps = rd32(c, rider.wrapping_add(R_OVERLAPS));
+        let overlaps = read_rider(c, rider, |x| x.overlap_list);
         gcall(c, GATHER_OBJECTS, [overlaps, rider.wrapping_add(R_BOUNDS)])?;
         gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
 
@@ -815,10 +826,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         }
         let mem = gcall(c, ALLOC_TAGGED, [0x2b0, NAME_PHYS, 0, 0])?;
         let phys = gcall(c, PHYS_CTOR, [mem])?;
-        wr32(c, rider.wrapping_add(R_PHYSICS), phys);
+        with_rider(c, rider, |x| x.sphere_tree = phys);
         // `f12` is the rider scale times 92 (the FPU multiply).
         c.f[12] = (scale * FpuF32(PHYS_SCALE)).0;
-        let skel_now = rd32(c, rider.wrapping_add(R_SKEL));
+        let skel_now = read_rider(c, rider, |x| x.anim_model);
         let bones = rd32(c, skel_now.wrapping_add(SKEL_BONES));
         let first = rd32(c, indices);
         c.g[T0][0] = sx(weights);
@@ -827,7 +838,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         gcall(c, PHYS_INIT, [phys, bones, 10, indices])?;
         Ok(())
     })?;
-    wr32(c, rider.wrapping_add(R_LOAD_STATE), 7);
+    with_rider(c, rider, |x| x.load_step = 7);
     gcall(c, RIDER_RESET, [rider])?;
     Ok(())
 }
@@ -866,6 +877,15 @@ mod tests {
     const CTRL_ALLOCS: u32 = CTRL + 16;
     const CTRL_SCRIPT_N: u32 = CTRL + 20;
     const SCRIPT: u32 = CTRL + 0x40;
+    // The rider's old raw offsets, for the fixture.
+    const R_SKEL: u32 = 0x780;
+    const R_ANIM: u32 = 0x784;
+    const R_LOAD_STATE: u32 = 0x880;
+    const R_EMITTER_OWNER: u32 = 0x88c;
+    const R_LOAD_LIST: u32 = 0x894;
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_OVERLAPS: u32 = 0x860;
+    const R_SHADOW: u32 = 0xaa8;
     const RIDER: u32 = DATA + 0x12000;
     const SKEL: u32 = DATA + 0x13000;
     const BONES: u32 = DATA + 0x13400;

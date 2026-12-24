@@ -4,8 +4,9 @@
 //! `HasPathEvent0F`, `GetAggressionMode`, `InitDifficulty`, `SetAttribsForPeak`,
 //! `Rider_ReportRiderHit1` / `2` / `3` and the sound-event virtuals `Rider_v13` / `Rider_v14`.
 //!
-//! The AI actor, the rider, the pad, the track, the stream and the race settings stay in guest RAM
-//! where the register-level code reads them, through the named offsets below. Everything the bodies
+//! The rider's fields go through the typed `Rider`; the AI actor, the pad, the track, the stream
+//! and the race settings stay in guest RAM where the register-level code reads them, through the
+//! named offsets below. Everything the bodies
 //! call (the stream and track virtuals, the marker searches, the steering helpers, the BE library,
 //! the audio system, the aggression interface, the rider metrics) is still register-level and stays
 //! a `gcall` / `gvcall` by address, so the call logs match the old bodies'. The floats the old bodies
@@ -32,11 +33,12 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -150,23 +152,9 @@ const AI_RACE_FLAG: u32 = 0xe08;
 const AI_JUMP_STATE: u32 = 0xf38;
 const AI_THINK: u32 = 0xf44;
 
-/// The rider: the motion object (its vtable pointer at the first word), the up vector, the
-/// velocity, the state, the animation controller, the rider metrics, the track position (distance
-/// and side), the track, the tune words the max-AI cheat sets and the two score floats.
+/// The rider's motion object (its vtable pointer at the first word); the rest of the rider is
+/// the typed `Rider`.
 const R_IFACE: u32 = 0x6c0;
-const R_UP: u32 = 0x1a0;
-const R_VELOCITY: u32 = 0x1e0;
-const R_STATE: u32 = 0x328;
-const R_ANIM_CTL: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_TRACK_DIST: u32 = 0x4c0;
-const R_TRACK_SIDE: u32 = 0x4c4;
-const R_TRACK: u32 = 0xab8;
-const R_TUNE_0: u32 = 0xdc;
-const R_TUNE_1: u32 = 0xe0;
-const R_TUNE_2: u32 = 0xe4;
-const R_SCORE_A: u32 = 0x2e8;
-const R_SCORE_B: u32 = 0x2ec;
 /// The motion object's virtual slot "rider index".
 const SLOT_INDEX: u32 = 7;
 /// The stream's `Read` slot, the track's query slot (vtable pointer at `track + 0x34`).
@@ -214,17 +202,6 @@ fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
-}
-
 /// The four-lane dot product the old bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x plus
 /// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
 fn vdot(a: V4, b: V4) -> VuF32 {
@@ -234,9 +211,8 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// The length of the quadword at `a` (`lqc2`, the dot product, `vsqrt`, `cfc2` of `Q`).
-fn length(c: &mut Cpu, a: u32) -> FpuF32 {
-    let v = rdq(c, a);
+/// The length of the vector (the dot product, `vsqrt`, `cfc2` of `Q`).
+fn length(v: V4) -> FpuF32 {
     fp(VuF32::sqrt(vdot(v, v)))
 }
 
@@ -259,7 +235,7 @@ fn pack(word: u32, shift: u32, value: FpuF32) -> u32 {
 
 /// `clamp(2 * up.z, -1, 1)`: the balance the board-press and railslide handlers press.
 fn up_balance(c: &mut Cpu, rider: u32) -> FpuF32 {
-    let up = rdq(c, at(rider, R_UP));
+    let up = lanes(read_rider(c, rider, |x| x.matrix[0]));
     let z = FpuF32(up[2].0);
     let twice = z + z;
     if NEG_ONE.le(twice) {
@@ -379,8 +355,8 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
 
         // Lean, unless the rider is in state 3 or 4 or its layer-2 animation is 0xe.
         let rider = rd32(c, at(this, AI_RIDER));
-        if rd32(c, at(rider, R_STATE)).wrapping_sub(3) >= 2 {
-            let ctl = rd32(c, at(rider, R_ANIM_CTL));
+        let (state, ctl) = read_rider(c, rider, |x| (x.railslide_mode as u32, x.rider_anim));
+        if state.wrapping_sub(3) >= 2 {
             let layer = gcall(c, GET_LAYER_ANIM, [ctl, 2])?;
             if layer != 0xe {
                 let side = rdf(c, at(this, AI_LEAN));
@@ -397,7 +373,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         // The speed marker.
         let found = gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x24)])?;
         let rider = rd32(c, at(this, AI_RIDER));
-        let speed = length(c, at(rider, R_VELOCITY));
+        let speed = length(lanes(read_rider(c, rider, |x| x.velocity)));
         let out = rd32(c, at(buf, 0x24));
         if found != 0 {
             if out == 0 {
@@ -423,9 +399,15 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
 pub fn computer_actor_rider_has_path_event_0f(c: &mut Cpu, this: u32) -> R<bool> {
     framed(c, 0xd0, |c, buf| {
         let rider = rd32(c, at(this, AI_RIDER));
-        let track = rd32(c, at(rider, R_TRACK));
-        c.f[13] = rd32(c, at(rider, R_TRACK_SIDE));
-        c.f[12] = rd32(c, at(rider, R_TRACK_DIST));
+        let (track, side, dist) = read_rider(c, rider, |x| {
+            (
+                x.ai_path,
+                x.path_param.to_bits(),
+                x.prev_path_param.to_bits(),
+            )
+        });
+        c.f[13] = side;
+        c.f[12] = dist;
         let count = gvcall(c, track, TRACK_VT, SLOT_QUERY, &[buf, 12])? as i32;
         for i in 0..count.max(0) as u32 {
             if rd32(c, at(buf, 16 * i)) == PATH_EVENT_0F {
@@ -510,11 +492,11 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
         wrf(c, at(this, AI_SKILL_B), FpuF32::ONE);
         wrf(c, at(this, AI_SKILL_A), HUNDRED);
         wr32(c, at(this, AI_TOP_LEVEL), 1);
-        wrf(c, at(rider, R_TUNE_0), NEG_HUNDRED);
+        with_rider(c, rider, |x| x.rubber_band_behind = NEG_HUNDRED.to_f32());
         let rider = rd32(c, at(this, AI_RIDER));
-        wrf(c, at(rider, R_TUNE_1), HUNDRED);
+        with_rider(c, rider, |x| x.rubber_band_ahead = HUNDRED.to_f32());
         let rider = rd32(c, at(this, AI_RIDER));
-        wr32(c, at(rider, R_TUNE_2), 2);
+        with_rider(c, rider, |x| x.glue_strength_level = 2);
         let weak = level.wrapping_sub(1) < 2;
         c.sh(at(this, AI_AGGRESSION), if weak { 2 } else { 1 });
         return Ok(());
@@ -618,7 +600,7 @@ pub fn rider_report_rider_hit3(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let index_b = gvcall(c, at(b, R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 3])?;
-    let metrix = rd32(c, at(b, R_METRIX));
+    let metrix = read_rider(c, b, |x| x.metrix);
     gcall(c, ON_KNOCKDOWN_OPPONENT, [metrix])?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [b, 2])?;
@@ -627,18 +609,20 @@ pub fn rider_report_rider_hit3(c: &mut Cpu, a: u32, b: u32) -> R<()> {
 
 // --- Rider_v13 / Rider_v14. ----------------------------------------------------------------------
 
-/// The shape of `Rider_v13` and `Rider_v14`: add `amount` to the float at `rider + field`, play
+/// The shape of `Rider_v13` and `Rider_v14`: add `amount` to the rider's float `field`, play
 /// rider sound `kind` at volume 1.0 (`f12`) and the arcade speech line `line`.
 fn rider_sfx_event(
     c: &mut Cpu,
     rider: u32,
     amount: FpuF32,
-    field: u32,
+    field: fn(&mut Rider) -> &mut f32,
     kind: u32,
     line: u32,
 ) -> R<()> {
-    let total = rdf(c, at(rider, field)) + amount;
-    wrf(c, at(rider, field), total);
+    with_rider(c, rider, |x| {
+        let f = field(x);
+        *f = (FpuF32::from_f32(*f) + amount).to_f32();
+    });
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     c.f[12] = FpuF32::ONE.0;
     gcall(c, PLAY_RIDER_SFX, [audio, kind, rider])?;
@@ -650,13 +634,13 @@ fn rider_sfx_event(
 /// `void Rider_v13(Rider *self, float amount)` (0x10e770): add `amount` to the float at `+0x2e8`,
 /// play rider sound 0 and arcade line 1.
 pub fn rider_v13(c: &mut Cpu, rider: u32, amount: FpuF32) -> R<()> {
-    rider_sfx_event(c, rider, amount, R_SCORE_A, 0, 1)
+    rider_sfx_event(c, rider, amount, |x| &mut x.power_up_boost_timer, 0, 1)
 }
 
 /// `void Rider_v14(Rider *self, float amount)` (0x10e7d0): add `amount` to the float at `+0x2ec`,
 /// play rider sound 1 and arcade line 2.
 pub fn rider_v14(c: &mut Cpu, rider: u32, amount: FpuF32) -> R<()> {
-    rider_sfx_event(c, rider, amount, R_SCORE_B, 1, 2)
+    rider_sfx_event(c, rider, amount, |x| &mut x.power_up_trick_timer, 1, 2)
 }
 
 // --- Adapters. -----------------------------------------------------------------------------------
@@ -871,6 +855,13 @@ mod tests {
     // The objects.
     const THIS: u32 = F;
     const RIDER: u32 = F + 0x1000;
+    const R_UP: u32 = 0x1a0;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_STATE: u32 = 0x328;
+    const R_METRIX: u32 = 0x790;
+    const R_TRACK: u32 = 0xab8;
+    const R_SCORE_A: u32 = 0x2e8;
+    const R_SCORE_B: u32 = 0x2ec;
     const RIDER_B: u32 = F + 0x2000;
     const TRACK: u32 = F + 0x3000;
     const TRACK_VT_ADDR: u32 = F + 0x3100;

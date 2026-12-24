@@ -28,7 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -78,25 +78,9 @@ pub const RM_POINTS_MULTIPLIER: u32 = 0x1c4;
 
 // --- The rider fields read here. ----------------------------------------------------------------
 
-/// The rider's sub-object (a polymorphic object at +0x6c0): vtable slot 8 answers whether a
-/// split counts, slot 7 gives the id the game mode manager takes.
+/// The rider's sub-object (a polymorphic object at +0x6c0, not a named field): vtable slot 8
+/// answers whether a split counts, slot 7 gives the id the game mode manager takes.
 pub const R_SPLIT_SUB: u32 = 0x6c0;
-pub const R_FLAG_874: u32 = 0x874;
-pub const R_FLAG_87C: u32 = 0x87c;
-/// `Rider_UpdateTargetSpeed`'s fields.
-pub const R_ATTRIB_ARG1: u32 = 0x86c;
-pub const R_ATTRIB_ARG2: u32 = 0xb34;
-pub const R_TUNING_INDEX: u32 = 0x438;
-pub const R_SPEED: u32 = 0x2fc;
-pub const R_BLEND: u32 = 0x220;
-pub const R_TARGET_SPEED: u32 = 0x2e4;
-pub const R_COUNT_2F4: u32 = 0x2f4;
-pub const R_SPEED_LIMIT: u32 = 0x30c;
-pub const R_STATE_320: u32 = 0x320;
-pub const R_STATE_324: u32 = 0x324;
-pub const R_CLEARED_5A0: u32 = 0x5a0;
-/// `OnRiderReset`'s speed (float).
-pub const R_RESET_SPEED: u32 = 0x2f8;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
 
@@ -277,7 +261,7 @@ pub fn on_rider_reset(c: &mut Cpu, m: u32, flag: u32) -> R<FpuF32> {
         lit(c, LIT_RESET_FACTOR)
     };
     let rider = rd32(c, m + RM_RIDER);
-    let speed = rdf(c, rider.wrapping_add(R_RESET_SPEED));
+    let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.boost_power_bar));
     Ok(speed * factor)
 }
 
@@ -366,10 +350,8 @@ pub fn on_split_marker(c: &mut Cpu, m: u32, value: u32) -> R<FpuF32> {
     c.f[12] = F_2_5;
     gcall(c, SHOW_HUD_NUMBER, [m, 0x29, value, 0])?;
     let rider = rd32(c, m + RM_RIDER);
-    let mut say = false;
-    if rd32(c, rider.wrapping_add(R_FLAG_874)) != 0 {
-        say = rd32(c, rider.wrapping_add(R_FLAG_87C)) != 0;
-    }
+    let (is_human, is_local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
+    let say = is_human != 0 && is_local != 0;
     if say {
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
         let rider = rd32(c, m + RM_RIDER);
@@ -611,11 +593,10 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let lib = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [lib, 3])?;
-    let arg2 = rd32(c, rider + R_ATTRIB_ARG2);
-    let arg1 = rd32(c, rider + R_ATTRIB_ARG1);
+    let (arg1, arg2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, BE_ATTRIB0_FACTOR, [iface, arg1, arg2])?;
     let attrib = FpuF32(c.f[0]);
-    let tuning_index = rd32(c, rider + R_TUNING_INDEX);
+    let tuning_index = read_rider(c, rider, |r| r.surface_type as u32);
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
     let module = rd32(c, block.wrapping_add(0x84));
     let rows = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
@@ -624,6 +605,20 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     // The state is compared as a whole register (a 64-bit result).
     let main = c.g[V0][0];
+    // The rider's fields from here on; the only stores are the cleared frame counter and the
+    // target speed at the end.
+    let (strength, slewed, uber_level, fakie, goofy, terminal, max_speed) =
+        read_rider(c, rider, |r| {
+            (
+                FpuF32::from_f32(r.boost_strength),
+                FpuF32::from_f32(r.slewed[4].cur),
+                r.uber_level as u32,
+                r.is_riding_fakie,
+                r.is_goofy_stance,
+                FpuF32::from_f32(r.terminal_velocity),
+                FpuF32::from_f32(r.boost_max_speed),
+            )
+        });
 
     let blend0 = if main == 0 {
         rdf(c, row.wrapping_add(4))
@@ -632,7 +627,7 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     };
     let upper = zero.lt(blend0);
     let blend = if upper { blend0 } else { blend0 + one };
-    let speed = rdf(c, rider + R_SPEED);
+    let speed = strength;
     let l1 = lit(c, LIT_BAND_1);
     let column: u32 = if !l1.le(speed) {
         0
@@ -645,11 +640,7 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
             if !speed.lt(l3) { 3 } else { 2 }
         }
     };
-    let w = if main == 0 {
-        rdf(c, rider + R_BLEND)
-    } else {
-        one
-    };
+    let w = if main == 0 { slewed } else { one };
     let inv_w = one - w;
     let inv_blend = one - blend;
     let c_hi_w = blend * w;
@@ -675,23 +666,20 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     }
 
     let (result, count) = if main == 1 {
-        (lit(c, LIT_TARGET_MAIN_1), rd32(c, rider + R_COUNT_2F4))
+        (lit(c, LIT_TARGET_MAIN_1), uber_level)
     } else {
         let inv_t = one - t;
         let upper_part = t * out[1];
         let lower_part = inv_t * out[0];
-        wr32(c, rider + R_CLEARED_5A0, 0);
         let scale = lit(c, LIT_TARGET_SCALE);
         let mut target = (upper_part + lower_part) * scale;
-        let (s1, s2) = (rd32(c, rider + R_STATE_320), rd32(c, rider + R_STATE_324));
-        if s1 != s2 {
-            let now = rdf(c, rider + R_SPEED);
-            if now.le(zero) {
+        if fakie != goofy {
+            if strength.le(zero) {
                 let slow = lit(c, LIT_SLOW_FACTOR);
                 target = target * slow;
             }
         }
-        let cur = rdf(c, rider + R_TARGET_SPEED);
+        let cur = terminal;
         let a = if target.lt(cur) {
             lit(c, LIT_SMOOTH_FALL)
         } else {
@@ -699,13 +687,19 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         };
         let keep = a * cur;
         let rest = (one - a) * target;
-        (rest + keep, rd32(c, rider + R_COUNT_2F4))
+        (rest + keep, uber_level)
     };
-    wrf(c, rider + R_TARGET_SPEED, result);
-    if (count as i32) >= 11 && zero.lt(rdf(c, rider + R_SPEED)) {
-        let limit = rdf(c, rider + R_SPEED_LIMIT);
-        wrf(c, rider + R_TARGET_SPEED, limit.max(result));
-    }
+    let target = if (count as i32) >= 11 && zero.lt(strength) {
+        max_speed.max(result)
+    } else {
+        result
+    };
+    with_rider(c, rider, |r| {
+        if main != 1 {
+            r.consecutive_air_frames = 0;
+        }
+        r.terminal_velocity = target.to_f32();
+    });
     Ok(())
 }
 
@@ -784,6 +778,17 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
+    const R_FLAG_874: u32 = 0x874;
+    const R_FLAG_87C: u32 = 0x87c;
+    const R_TUNING_INDEX: u32 = 0x438;
+    const R_SPEED: u32 = 0x2fc;
+    const R_BLEND: u32 = 0x220;
+    const R_TARGET_SPEED: u32 = 0x2e4;
+    const R_COUNT_2F4: u32 = 0x2f4;
+    const R_SPEED_LIMIT: u32 = 0x30c;
+    const R_STATE_320: u32 = 0x320;
+    const R_STATE_324: u32 = 0x324;
+    const R_RESET_SPEED: u32 = 0x2f8;
     /// This module's gate word and magic (other modules of the crate hook the same slots).
     const GATE: u32 = DATA + 0x65c0;
     const MAGIC: u32 = 0x5e07_005c;

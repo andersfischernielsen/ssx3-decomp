@@ -41,6 +41,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,10 +91,6 @@ const HUD_INDEX: u32 = 0x98;
 const HUD_COUNT: u32 = 44;
 const HUD_BYTES: u32 = HUD_COUNT * HUD_SLOT_SIZE;
 const HUD_POOL_TAG: u32 = 0x004a_1078;
-/// The rider's HUD slot (int, +0x870; negative: no HUD) and goofy-stance flag (+0x324).
-const R_HUD_SLOT: u32 = 0x870;
-const R_GOOFY: u32 = 0x324;
-
 // --- Constants and tables. ----------------------------------------------------------------------
 
 /// `.lit4`: the radians-to-degrees factors of the spin and the flip angle (57.29578), the second
@@ -349,7 +346,7 @@ pub fn build_trick_desc(
         set_bits(c, id, !7, rail & 7);
         set_rail_spin(c, id, spins);
         let rider = rd32(c, m + M_RIDER);
-        if rd32(c, rider.wrapping_add(R_GOOFY)) != 0 {
+        if read_rider(c, rider, |r| r.is_goofy_stance) != 0 {
             if rail == 1 {
                 set_bits(c, id, !7, 2);
             } else if rail == 2 {
@@ -515,12 +512,12 @@ fn a_load_list_compare(c: &mut Cpu) {
 }
 
 /// `void RiderMetrix_InitHUDFX(m, rider)` (0x1172e0): remember the rider (+0x1ac); when its HUD
-/// slot (+0x870) is not negative allocate 44 `cHUDFX` entries of 0x9c bytes (0x1ad0, pool tag
+/// slot (`view_index`) is not negative allocate 44 `cHUDFX` entries of 0x9c bytes (0x1ad0, pool tag
 /// 0x4a1078; the count 44 goes to +0x1b4 first), construct each, then +0x1b0 holds the array
 /// and each entry is numbered (`index` at +0x98, the loop re-reads the array and the count).
 pub fn init_hudfx(c: &mut Cpu, m: u32, rider: u32) -> R<()> {
     wr32(c, m + M_RIDER, rider);
-    let slot = rd32(c, rider.wrapping_add(R_HUD_SLOT)) as i32;
+    let slot = read_rider(c, rider, |r| r.view_index);
     if slot < 0 {
         return Ok(());
     }
@@ -693,6 +690,9 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
+    /// The rider's HUD slot (`view_index`) and goofy-stance flag, as the fixtures write them.
+    const R_HUD_SLOT: u32 = 0x870;
+    const R_GOOFY: u32 = 0x324;
     /// This module's gate word and magic (other modules of the crate hook the same slots).
     const GATE: u32 = DATA + 0x65f0;
     const MAGIC: u32 = 0x5e07_005f;

@@ -4,8 +4,9 @@
 //! (`cRider::GetNISEndPosition`, 0x123f38), `Rider_OnFinishRace` (`cRider::doFinishEvent`,
 //! 0x125108) and `cRider_isIntersecting` (0x108c28).
 //!
-//! The rider, the world, the stage, its entry list, the metrix and the animation objects stay in
-//! guest RAM at their layout (other areas still read them), through the named offsets below.
+//! The world, the stage, its entry list, the metrix and the animation objects stay in guest RAM
+//! at their layout (other areas still read them), through the named offsets below; the rider is
+//! the typed `Rider` (`read_rider`, `with_rider`) apart from its `cBeing`/script block.
 //! Every local of the old bodies is a Rust value; only what a register-level callee reads or
 //! fills through a pointer lives in a scratch frame below `sp` of the old frame's size:
 //! `Rider_ResetAtMatrix` the position (`+0`) and direction (`+0x20`) `Rider_Place` reads (frame
@@ -36,11 +37,11 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -121,28 +122,10 @@ const LIST_FIRST: u32 = 4;
 const SECTION_LOCATION: u32 = 0x1bc;
 /// An entry is a `GameCamera`: the vtable pointer of its controller is at `+0x14`.
 const OBJ_VTABLE: u32 = 0x14;
-/// `Rider` fields.
-const R_POS: u32 = 0x110;
-const R_FRONT: u32 = 0x1b0;
-const R_VEL: u32 = 0x1e0;
-const R_SCRIPT_FLOAT: u32 = 0x2fc;
-const R_MODE_WORD: u32 = 0x330;
-const R_FINISH_TIME: u32 = 0x470;
-const R_FINISH_TICK: u32 = 0x478;
-const R_PENALTY_TICKS: u32 = 0x47c;
-const R_DID_NOT_FINISH: u32 = 0x480;
-const R_CELEBRATE: u32 = 0x100;
+/// `Rider` fields still read raw: the `cBeing`/script block (`+0x6c0..`), not named by `Rider`.
 const R_INDEX_OBJ: u32 = 0x6c0;
 const R_SCRIPT_ENTITY: u32 = 0x6d8;
 const R_IN_USE: u32 = 0x6e4;
-const R_FX: u32 = 0x77c;
-const R_ANIM: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_REPLAY_KEY: u32 = 0x86c;
-const R_VIEW_INDEX: u32 = 0x870;
-const R_IS_HUMAN: u32 = 0x874;
-const R_IS_LOCAL: u32 = 0x87c;
-const R_EMITTER: u32 = 0x88c;
 /// The object at `rider + 0x6c0`: vtable pointer at `+0`; slot 7 (`{i16 delta; i16; u32 fn}` at
 /// `+0x38`) is `getAIIndex`.
 const INDEX_OBJ_VTABLE: u32 = 0;
@@ -160,8 +143,7 @@ const METRIX_Q16: u32 = 0x13c;
 const METRIX_Q17: u32 = 0x19c;
 /// The animation sequence's event flags.
 const SEQ_EVENT_FLAGS: u32 = 0xb0;
-/// The visited-list at `rider + 0x5b8` (up to 64 ids ended by -1) and the id at `+0x78`.
-const R_VISITED: u32 = 0x5b8;
+/// The id at `+0x78` of the instance record `cRider_isIntersecting` is given (not a rider).
 const R_ID: u32 = 0x78;
 /// The script record's selector byte (`+5`).
 const SCRIPT_SELECTOR: u32 = 5;
@@ -296,16 +278,16 @@ fn a_player_load_state(c: &mut Cpu) {
 /// the first word is -1; the terminator is only looked for after a non-match, so an id of -1
 /// never matches).
 pub fn rider_is_intersecting(c: &mut Cpu, a: u32, b: u32) -> bool {
-    let list = a.wrapping_add(R_VISITED);
-    if rd32(c, list) == u32::MAX {
+    let list = read_rider(c, a, |x| x.visited_ids);
+    if list[0] == u32::MAX {
         return false;
     }
     let id = rd32(c, b.wrapping_add(R_ID));
-    for i in 0..64u32 {
-        if rd32(c, list.wrapping_add(4 * i)) == id {
+    for (i, &visited) in list.iter().enumerate() {
+        if visited == id {
             return true;
         }
-        if i + 1 >= 64 || rd32(c, list.wrapping_add(4 * (i + 1))) == u32::MAX {
+        if i + 1 >= 64 || list[i + 1] == u32::MAX {
             return false;
         }
     }
@@ -330,35 +312,37 @@ fn a_rider_is_intersecting(c: &mut Cpu) {
 pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     let gpv = gp(c);
     let comm = rd32(c, gpv.wrapping_sub(GP_GAME_COMM));
-    if comm != 0
-        && rd32(c, r.wrapping_add(R_DID_NOT_FINISH)) == 0
-        && rd32(c, r.wrapping_add(R_IS_HUMAN)) != 0
-    {
-        let flag = if rd32(c, r.wrapping_add(R_IS_LOCAL)) == 0 {
-            COMM_REMOTE_FINISHED
-        } else {
-            COMM_LOCAL_FINISHED
-        };
-        wr32(c, comm.wrapping_add(flag), 1);
+    if comm != 0 {
+        let (did_not_finish, is_human, is_local) =
+            read_rider(c, r, |x| (x.did_not_finish, x.is_human, x.is_local));
+        if did_not_finish == 0 && is_human != 0 {
+            let flag = if is_local == 0 {
+                COMM_REMOTE_FINISHED
+            } else {
+                COMM_LOCAL_FINISHED
+            };
+            wr32(c, comm.wrapping_add(flag), 1);
+        }
     }
 
-    let metrix = rd32(c, r.wrapping_add(R_METRIX));
+    let metrix = read_rider(c, r, |x| x.metrix);
     gcall(c, METRIX_FINISH_RACE, [metrix])?;
 
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-    let time = FpuF32(rd32(c, r.wrapping_add(R_FINISH_TIME)));
+    let (time, penalty) = read_rider(c, r, |x| {
+        (FpuF32::from_f32(x.finish_time), x.penalty_ticks as u32)
+    });
     let block = c.read_object::<GameModule, _>(stage, |g| g.ai);
-    let penalty = rd32(c, r.wrapping_add(R_PENALTY_TICKS));
     let clock = c.read_object::<Ai, _>(block, |a| a.event_timer_tick) as u32;
-    wr32(
-        c,
-        r.wrapping_add(R_FINISH_TICK),
-        clock.wrapping_add(penalty),
-    );
-    if time.lt(FpuF32::ZERO) {
-        wr32(c, r.wrapping_add(R_FINISH_TIME), FpuF32::ZERO.0);
-    }
+    let finish_tick = clock.wrapping_add(penalty) as i32;
+    let zero_time = time.lt(FpuF32::ZERO);
+    with_rider(c, r, |x| {
+        x.finish_tick = finish_tick;
+        if zero_time {
+            x.finish_time = FpuF32::ZERO.to_f32();
+        }
+    });
 
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     let mode_man = rd32(c, world.wrapping_add(WORLD_MODE_MAN));
@@ -369,14 +353,14 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
         INDEX_SLOT,
         &[],
     )?;
-    let metrix = rd32(c, r.wrapping_add(R_METRIX));
+    let metrix = read_rider(c, r, |x| x.metrix);
     gcall(
         c,
         MODE_MAN_RACE_FINISH,
         [mode_man, index, metrix.wrapping_add(METRIX_TOTALS)],
     )?;
 
-    let view = rd32(c, r.wrapping_add(R_VIEW_INDEX));
+    let view = read_rider(c, r, |x| x.view_index) as u32;
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     if view < 2 {
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
@@ -388,8 +372,8 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
 
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
     gcall(c, AUDIO_ON_FINISH, [audio, r])?;
-    if rd32(c, r.wrapping_add(R_DID_NOT_FINISH)) == 1 {
-        wr32(c, r.wrapping_add(R_CELEBRATE), 0);
+    if read_rider(c, r, |x| x.did_not_finish) == 1 {
+        with_rider(c, r, |x| x.should_celebrate_at_finish = 0);
     }
     Ok(())
 }
@@ -416,11 +400,11 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         if sub(c)? != 5 {
             return Ok(0);
         }
-        let fx = rd32(c, r.wrapping_add(R_FX));
+        let fx = read_rider(c, r, |x| x.rider_handler);
         Ok((gcall64(c, f, [fx.wrapping_add(FX_SPIN_CONTROL)])? != 0) as u32)
     };
     let metrix_word = |c: &mut Cpu, off: u32| {
-        let m = rd32(c, r.wrapping_add(R_METRIX));
+        let m = read_rider(c, r, |x| x.metrix);
         rd32(c, m.wrapping_add(off))
     };
     match query {
@@ -433,7 +417,7 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
             if main(c)? != 2 {
                 return Ok(0);
             }
-            let fx = rd32(c, r.wrapping_add(R_FX));
+            let fx = read_rider(c, r, |x| x.rider_handler);
             Ok((rd32(c, fx.wrapping_add(FX_STATE_WORD)) == 1) as u32)
         }
         3 => Ok((main(c)? == 0) as u32),
@@ -442,10 +426,10 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         6 => spin_held(c, SPIN_IS_TWEAK_HELD),
         7 => spin_held(c, SPIN_IS_UBER_HELD),
         8 => Ok(metrix_word(c, METRIX_Q8)),
-        9 => Ok((rd32(c, r.wrapping_add(R_MODE_WORD)) == 1) as u32),
-        10 => Ok((rd32(c, r.wrapping_add(R_MODE_WORD)) == 2) as u32),
+        9 => Ok((read_rider(c, r, |x| x.press_mode) == 1) as u32),
+        10 => Ok((read_rider(c, r, |x| x.press_mode) == 2) as u32),
         11 => {
-            let v = FpuF32(rd32(c, r.wrapping_add(R_SCRIPT_FLOAT)));
+            let v = FpuF32::from_f32(read_rider(c, r, |x| x.boost_strength));
             Ok(!v.eq_s(FpuF32::ZERO) as u32)
         }
         12..=14 => Ok(0),
@@ -454,17 +438,17 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         17 => Ok(metrix_word(c, METRIX_Q17)),
         _ => {
             // 18: animation category 13 with the sequence's event 0 set and event 1 clear.
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             if gcall64(c, ANIM_CURRENT_CATEGORY, [anim, 1])? != 0xd {
                 return Ok(0);
             }
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             let seq = gcall(c, ANIM_CURRENT_SEQUENCE, [anim, 1])?;
             let flags = seq.wrapping_add(SEQ_EVENT_FLAGS);
             if gcall64(c, EVENT_FLAGS_IS_SET, [flags, 0])? == 0 {
                 return Ok(0);
             }
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             let seq = gcall(c, ANIM_CURRENT_SEQUENCE, [anim, 1])?;
             let flags = seq.wrapping_add(SEQ_EVENT_FLAGS);
             Ok((gcall64(c, EVENT_FLAGS_IS_SET, [flags, 1])? == 0) as u32)
@@ -508,13 +492,13 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let gpv = gp(c);
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let key = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+        let key = read_rider(c, r, |x| x.ai_index) as u32;
         let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
         gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
 
         // Position and direction.
         let pos = rdq(c, m.wrapping_add(0x30));
-        let key = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+        let key = read_rider(c, r, |x| x.ai_index) as u32;
         let rows = [
             rdq(c, m),
             rdq(c, m.wrapping_add(0x10)),
@@ -528,7 +512,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         wrq(c, pos_at, pos);
         wrq(c, dir_at, dir);
 
-        let metrix = rd32(c, r.wrapping_add(R_METRIX));
+        let metrix = read_rider(c, r, |x| x.metrix);
         gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
         gcall(c, RIDER_SET_MAIN_STATE, [r, 0])?;
         gcall(c, RIDER_SET_SUB_STATE, [r, 0])?;
@@ -554,7 +538,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
 
         // The speed: the length of the velocity quadword (all four lanes, in the VU0 order).
         c.f[12] = 0;
-        let v = rdq(c, r.wrapping_add(R_VEL));
+        let v = lanes(read_rider(c, r, |x| x.velocity));
         let sq: V4 = std::array::from_fn(|l| v[l] * v[l]);
         let acc = sq[0] + sq[1];
         let acc = VuF32::madd(acc, VuF32::ONE, sq[2]);
@@ -563,11 +547,12 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
 
         gcall(c, RIDER_PLACE, [r, pos_at, dir_at, 5])?;
 
-        let front = rdq(c, r.wrapping_add(R_FRONT));
-        wrq(c, r.wrapping_add(R_VEL), vscale(front, speed));
-        let fx = rd32(c, r.wrapping_add(R_FX));
+        let front = lanes(read_rider(c, r, |x| x.matrix[1]));
+        let velocity = floats(vscale(front, speed));
+        with_rider(c, r, |x| x.velocity = velocity);
+        let fx = read_rider(c, r, |x| x.rider_handler);
         gcall(c, RIDER_BASE_RESET_FX, [fx])?;
-        let emitter = rd32(c, r.wrapping_add(R_EMITTER));
+        let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
         gcall(c, EMITTER_FX_RESET, [emitter])?;
         Ok(())
     })
@@ -601,7 +586,7 @@ fn start_point(c: &mut Cpu, kind: u32, id: u32) -> R<V4> {
 /// to the hit when the result is not negative.
 pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32> {
     if (rd32(c, r.wrapping_add(R_IN_USE)) as i32) <= 0 {
-        let p = rdq(c, r.wrapping_add(R_POS));
+        let p = lanes(read_rider(c, r, |x| x.position));
         wrq(c, out, p);
         return Ok(out);
     }
@@ -614,12 +599,12 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
 
         let entity = rd32(c, r.wrapping_add(R_SCRIPT_ENTITY));
         let record = gcall(c, GET_SCRIPT_PARAMS, [entity])?;
-        let mut pos = rdq(c, r.wrapping_add(R_POS));
+        let mut pos = lanes(read_rider(c, r, |x| x.position));
         let mut lift = 0u32;
         let selector = c.lb(record.wrapping_add(SCRIPT_SELECTOR)) as u8 as i8;
         match selector {
             1 => {
-                let id = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+                let id = read_rider(c, r, |x| x.ai_index) as u32;
                 pos = start_point(c, 1, id)?;
             }
             2 => pos = start_point(c, 2, 0)?,
@@ -631,7 +616,7 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
                 pos = if location < 14 {
                     start_point(c, 2, 1)?
                 } else if location < 17 {
-                    let id = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+                    let id = read_rider(c, r, |x| x.ai_index) as u32;
                     start_point(c, 2, id)?
                 } else if location < 22 {
                     start_point(c, 2, 0)?
@@ -640,7 +625,7 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
                 };
             }
             4 => {
-                let id = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+                let id = read_rider(c, r, |x| x.ai_index) as u32;
                 pos = start_point(c, 2, id)?;
                 lift = rd32(c, gpv.wrapping_sub(LIT_LIFT));
             }
@@ -705,6 +690,26 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const R_POS: u32 = 0x110;
+    const R_FRONT: u32 = 0x1b0;
+    const R_VEL: u32 = 0x1e0;
+    const R_SCRIPT_FLOAT: u32 = 0x2fc;
+    const R_MODE_WORD: u32 = 0x330;
+    const R_FINISH_TIME: u32 = 0x470;
+    const R_FINISH_TICK: u32 = 0x478;
+    const R_PENALTY_TICKS: u32 = 0x47c;
+    const R_DID_NOT_FINISH: u32 = 0x480;
+    const R_CELEBRATE: u32 = 0x100;
+    const R_FX: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_METRIX: u32 = 0x790;
+    const R_REPLAY_KEY: u32 = 0x86c;
+    const R_VIEW_INDEX: u32 = 0x870;
+    const R_IS_HUMAN: u32 = 0x874;
+    const R_IS_LOCAL: u32 = 0x87c;
+    const R_EMITTER: u32 = 0x88c;
+    const R_VISITED: u32 = 0x5b8;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 

@@ -2,8 +2,9 @@
 //! `list-n7-ai-ai-12`): `AI_Update`, the AI manager's per-frame update, and
 //! `RiderWipeoutSub_UpdatePhase2`, the second phase of the wipeout sub-state.
 //!
-//! The AI manager, its rider records, the riders and the wipeout sub-state stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything
+//! The AI manager, its rider records and the wipeout sub-state stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below; the riders' named
+//! fields go through the typed `Rider` (`read_rider`). Everything
 //! the two bodies call (the stage functions of every rider, the model sub-systems, the focus
 //! and danger managers, the camera, the animation controller, the audio system, the wipeout
 //! sub-state's helpers, the rider's vtable slots) is still register-level: `gcall`/`gvcall` by
@@ -35,11 +36,11 @@
 use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -151,9 +152,8 @@ const AI_NUM_OTHERS: u32 = 0x84;
 const AI_NUM_MISSIONS: u32 = 0x88;
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_HAVE_OTHERS: u32 = 0x8c;
-/// A rider record's rider; a rider's model (`+0x77c`, the handler of the sub-systems).
+/// A rider record's rider.
 const REC_RIDER: u32 = 0x18;
-const RIDER_MODEL: u32 = 0x77c;
 /// The world's (app's) game module (`+0x84`: the typed `GameModule`, whose `playback_man` is the
 /// mission object and `view_man` the camera array).
 const WORLD_SECTION: u32 = 0x84;
@@ -170,19 +170,9 @@ const UP2_BOUNCE: u32 = 0x54;
 const UP2_BOUNCE_VEL: u32 = 0x60;
 const UP2_PROGRESS: u32 = 0x70;
 const UP2_RIDER: u32 = 0x80;
-/// The rider: the "is AI" flag (`+0x150`), the velocity (`+0x1e0`), the surface (`+0x438`), the
-/// ground timer (`+0x470`), the vtable (`+0x6c0`: slot 0x88 bounce, slot 0x90 animation speed),
-/// the handler (`+0x77c`, its `+0x30` the animation set), the animation controller (`+0x784`),
-/// the camera index (`+0x870`) and the shake flag (`+0x87c`).
-const R_IS_AI: u32 = 0x150;
-const R_VEL: u32 = 0x1e0;
-const R_SURFACE: u32 = 0x438;
-const R_GROUND_TIME: u32 = 0x470;
+/// The rider's vtable (`+0x6c0`: slot 0x88 bounce, slot 0x90 animation speed); its handler's
+/// `+0x30` is the animation set.
 const R_VTABLE: u32 = 0x6c0;
-const R_HANDLER: u32 = 0x77c;
-const R_ANIM: u32 = 0x784;
-const R_CAMERA: u32 = 0x870;
-const R_SHAKE: u32 = 0x87c;
 const HANDLER_ANIM_SET: u32 = 0x30;
 const SLOT_BOUNCE: u32 = 0x88 / 8;
 const SLOT_ANIM_SPEED: u32 = 0x90 / 8;
@@ -319,7 +309,7 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
     } else {
         let mut models = [0u32; 16];
         for (i, &rider) in riders.iter().enumerate() {
-            models[i] = rd32(c, rider + RIDER_MODEL);
+            models[i] = read_rider(c, rider, |r| r.rider_handler);
         }
         let models = &models[..n];
         for f in RIDER_STAGES {
@@ -361,13 +351,13 @@ fn stop_loops(c: &mut Cpu, this: u32) -> R<()> {
 
 /// The layer-2 animation entry of the rider's animation controller (a 64-bit answer).
 fn layer_entry(c: &mut Cpu, rider: u32) -> R<u64> {
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall64(c, ANIM_LAYER_ENTRY, &[anim, 2])
 }
 
 /// Whether layer 2 of the rider's animation controller is finished.
 fn layer_finished(c: &mut Cpu, rider: u32) -> R<bool> {
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     Ok(gcall64(c, ANIM_LAYER_FINISHED, &[anim, 2])? != 0)
 }
 
@@ -376,7 +366,7 @@ fn layer_finished(c: &mut Cpu, rider: u32) -> R<bool> {
 fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
     let rider = rd32(c, this + UP2_RIDER);
     // An AI rider slower than the limit gets up.
-    if rd32(c, rider + R_IS_AI) == 1 {
+    if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
         let limit = lit(c, LIT_AI_GET_UP);
         if speed.lt(limit) {
             gcall(c, WIPEOUT_START_GET_UP, [this])?;
@@ -405,17 +395,19 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
 
     // Fast: the get-up progress is complete, or the ground timer is not negative.
     let rider = rd32(c, this + UP2_RIDER);
+    let (ground, is_ai) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.finish_time), r.use_root_pose_override)
+    });
     let mut fast = FpuF32::ONE.le(progress);
     if !fast {
-        let ground = rdf(c, rider + R_GROUND_TIME);
         fast = FpuF32::ZERO.le(ground);
     }
-    let human = rd32(c, rider + R_IS_AI) != 1;
+    let human = is_ai != 1;
 
     // Recover: a human slower than the limit, or fast.
     if (human && speed.lt(limit)) || fast {
-        let surface = rd32(c, rider + R_SURFACE);
-        if surface == 0x12 || rd32(c, rider + R_IS_AI) == 1 {
+        let (surface, is_ai) = read_rider(c, rider, |r| (r.surface_type, r.use_root_pose_override));
+        if surface == 0x12 || is_ai == 1 {
             // On surface 0x12 or as an AI: reset (fast) or get up (slow).
             if fast {
                 gcall(c, RIDER_CHECK_RESET_PATH, [rider, 0, 3])?;
@@ -444,7 +436,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
     }
 
     // Anim set 1 switches to set B (state 1); otherwise a finished layer goes to set A.
-    let handler = rd32(c, rider + R_HANDLER);
+    let handler = read_rider(c, rider, |r| r.rider_handler);
     let set = rd32(c, handler + HANDLER_ANIM_SET);
     if set == 1 {
         gcall(c, WIPEOUT_SWITCH_TO_ANIM_SET_B, [this])?;
@@ -468,8 +460,8 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
 /// finished layer to set A. The recover paths stop the two wipeout sound loops.
 pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + UP2_RIDER);
-    let speed = vlength(rdq(c, rider + R_VEL));
-    let camera = rd32(c, rider + R_CAMERA);
+    let (velocity, camera) = read_rider(c, rider, |r| (lanes(r.velocity), r.view_index as u32));
+    let speed = vlength(velocity);
     if (camera as i32) >= 0 {
         // t = clamp(speed * k / 100, 0, 1)
         let scale = lit(c, LIT_SHAKE_SCALE);
@@ -483,7 +475,7 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
         }
         c.f[12] = t.0;
         let rider = rd32(c, this + UP2_RIDER);
-        if rd32(c, rider + R_SHAKE) != 0 {
+        if read_rider(c, rider, |r| r.is_local) != 0 {
             // world->game->cameras[rider->camera]->AddShake(4, t, 0)
             let world = gp_word(c, G_WORLD);
             let section = rd32(c, world + WORLD_SECTION);
@@ -566,6 +558,18 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
+    /// The rider's fields the fixtures fill: a model (the handler, `+0x77c`), the "is AI" flag
+    /// (`use_root_pose_override`), the velocity, the surface, the ground timer (`finish_time`), the
+    /// animation controller, the camera index (`view_index`) and the shake flag (`is_local`).
+    const RIDER_MODEL: u32 = 0x77c;
+    const R_IS_AI: u32 = 0x150;
+    const R_VEL: u32 = 0x1e0;
+    const R_SURFACE: u32 = 0x438;
+    const R_GROUND_TIME: u32 = 0x470;
+    const R_HANDLER: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_CAMERA: u32 = 0x870;
+    const R_SHAKE: u32 = 0x87c;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6120;
     const MAGIC: u32 = 0x5e07_0012;

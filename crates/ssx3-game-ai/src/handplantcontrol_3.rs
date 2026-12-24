@@ -38,12 +38,13 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -118,29 +119,8 @@ const ST_DETACHED: u32 = 0x20;
 const ST_MATERIAL_ID: u32 = 0x24;
 const ST_RIDER: u32 = 0x50;
 
-/// The rider fields this function touches.
-const R_POS: u32 = 0x110;
-const R_VEL: u32 = 0x1e0;
-const R_SIDE: u32 = 0x1a0;
-const R_FWD: u32 = 0x1b0;
-const R_UP: u32 = 0x1c0;
-const R_STEER: u32 = 0x22c;
-const R_PROBE_BLEND: u32 = 0x25c;
-const R_MAX_SPEED: u32 = 0x2e4;
-const R_BOOST: u32 = 0x2fc;
-const R_TIME_SCALE: u32 = 0x300;
-const R_SUBTYPE: u32 = 0x328;
-const R_RAIL_UP: u32 = 0x370;
-const R_BASE_VELOCITY: u32 = 0x3d0;
-const R_SURFACE: u32 = 0x438;
-const R_RAIL_POINT: u32 = 0x460;
-const R_MOVING_RAIL: u32 = 0x5ac;
-const R_POSE_SOURCE: u32 = 0x780;
+/// The pose source's bone list (the model's bone table).
 const POSE_LIST: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
-const R_OVERLAP: u32 = 0x860;
-const R_CHARACTER: u32 = 0x86c;
-const R_BOARD_NODE: u32 = 0x8a0;
-const R_ATTRIB_CONTEXT: u32 = 0xb34;
 
 /// The hit record (`sp+0`): position, rail normal, contact velocity, kind, object, material.
 const H_POS: u32 = 0x0;
@@ -214,6 +194,21 @@ fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
 }
 
+/// A rider's float field as an FPU value.
+fn rfl(c: &mut Cpu, rider: u32, get: impl FnOnce(&Rider) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, get))
+}
+
+/// A rider's vector field as VU lanes.
+fn rvec(c: &mut Cpu, rider: u32, get: impl FnOnce(&Rider) -> [f32; 4]) -> V4 {
+    lanes(read_rider(c, rider, get))
+}
+
+/// Store VU lanes into a rider's vector field.
+fn wvec(c: &mut Cpu, rider: u32, v: V4, set: impl FnOnce(&mut Rider, [f32; 4])) {
+    with_rider(c, rider, |r| set(r, floats(v)));
+}
+
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
     let q = c.bus.read128(a);
@@ -229,12 +224,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
-}
-
-/// `lq` then `sq`: a quadword moved bit for bit.
-fn copy_q(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -370,27 +359,27 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 
     // Clamp the speed to the rider's maximum before searching.
     let rider = rider_of(c, this);
-    let vel = rdq(c, rider + R_VEL);
+    let vel = rvec(c, rider, |r| r.velocity);
     let speed = fp(vlength(vel));
-    let max = rdf(c, rider + R_MAX_SPEED);
+    let max = rfl(c, rider, |r| r.terminal_velocity);
     if max.lt(speed) {
         let ratio = max.div(speed);
-        wrq(c, rider + R_VEL, vscale(vel, vu(ratio)));
+        wvec(c, rider, vscale(vel, vu(ratio)), |r, v| r.velocity = v);
     }
 
     // Search the rail from the board's pose point.
     let rider = rider_of(c, this);
-    let timescale = rdf(c, rider + R_TIME_SCALE);
+    let timescale = rfl(c, rider, |r| r.time_scale);
     let step = lit(c, LIT_STEP);
     wr32(c, this + ST_DETACHED, 1);
-    wr32(c, rider + R_MOVING_RAIL, 0);
+    with_rider(c, rider, |r| r.riding_flex_rail = 0);
     let dt = timescale * step;
     c.f[12] = fc(300.0).0;
     let rider = rider_of(c, this);
-    let pose = rd32(c, rider + R_POSE_SOURCE);
-    let node = rd32(c, rider + R_BOARD_NODE);
+    let (pose, node, list) = read_rider(c, rider, |r| {
+        (r.anim_model, r.bone_board_root as u32, r.overlap_list)
+    });
     let table = rd32(c, pose + POSE_LIST);
-    let list = rd32(c, rider + R_OVERLAP);
     let point = table.wrapping_add(node << 5);
     let hit = sp;
     // The search reads the pose point through a pointer: expose it; the skeleton stays typed.
@@ -425,7 +414,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
             let moving = gvcall(c, owner, OWNER_VTABLE, VT_MOVING, &[])?;
             if moving != 0 {
                 let rider = rider_of(c, this);
-                wr32(c, rider + R_MOVING_RAIL, 1);
+                with_rider(c, rider, |r| r.riding_flex_rail = 1);
             }
         }
     }
@@ -449,15 +438,17 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
     // The rider takes the contact kind, the rail point and the contact velocity.
     let rider = rider_of(c, this);
     let kind = rd32(c, sp + H_KIND);
-    wr32(c, rider + R_SURFACE, kind);
+    with_rider(c, rider, |r| r.surface_type = kind as i32);
     let rider = rider_of(c, this);
-    copy_q(c, sp + H_POS, rider + R_RAIL_POINT);
+    let point = rdq(c, sp + H_POS);
+    wvec(c, rider, point, |r, v| r.ground_contact_point = v);
     let rider = rider_of(c, this);
-    copy_q(c, sp + H_VELOCITY, rider + R_BASE_VELOCITY);
+    let contact_velocity = rdq(c, sp + H_VELOCITY);
+    wvec(c, rider, contact_velocity, |r, v| r.ground_velocity = v);
 
     // The base gain: 0.5 below the speed threshold, `speed * 0.0009` from it.
     let rider = rider_of(c, this);
-    let speed = fp(vlength(rdq(c, rider + R_VEL)));
+    let speed = fp(vlength(rvec(c, rider, |r| r.velocity)));
     let threshold = lit(c, LIT_SPEED_THRESHOLD);
     let mut gain = fc(0.5);
     if !speed.lt(threshold) {
@@ -469,7 +460,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
     let snap = lit(c, LIT_SNAP_TIME);
     search.speed_squared = gain * gain;
     if attached.lt(snap) {
-        wrf(c, rider + R_PROBE_BLEND, fc(2.0));
+        with_rider(c, rider, |r| r.slewed[9].cur = fc(2.0).to_f32());
     }
 
     let rider = rider_of(c, this);
@@ -496,7 +487,9 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     wr32(c, this + ST_DETACHED, 0);
     wrf(c, this + ST_ATTACHED, attached);
     // The relative velocity, projected onto the rail direction (flipped when it points back).
-    let relative = vsub(rdq(c, rider + R_VEL), rdq(c, rider + R_BASE_VELOCITY));
+    let (rider_velocity, base_velocity) =
+        read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_velocity)));
+    let relative = vsub(rider_velocity, base_velocity);
     let mut along = fp(vdot(relative, rdq(c, dir)));
     if along.lt(zero) {
         along = -along;
@@ -511,8 +504,8 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let offset = vsub(rdq(c, hit + H_POS), search_point(c, search));
     let neg_limit = -limit;
     let rider = rider_of(c, this);
-    let side = fp(vdot(rdq(c, rider + R_SIDE), offset));
-    let up_row = rdq(c, rider + R_UP);
+    let (side_row, up_row) = read_rider(c, rider, |r| (lanes(r.matrix[0]), lanes(r.matrix[2])));
+    let side = fp(vdot(side_row, offset));
     let up = fp(vdot(offset, up_row));
     let up = if neg_limit.le(up) {
         up.min(limit)
@@ -520,11 +513,11 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         neg_limit
     };
     let rider = rider_of(c, this);
-    let pull = vscale(rdq(c, rider + R_UP), vu(up));
+    let pull = vscale(rvec(c, rider, |r| r.matrix[2]), vu(up));
     let share = dt * fc(30.0);
     let weight = alignment_weight(c, share, search.timescale);
-    let pos = rdq(c, rider + R_POS);
-    wrq(c, rider + R_POS, vadd(pos, pull));
+    let pos = rvec(c, rider, |r| r.position);
+    wvec(c, rider, vadd(pos, pull), |r, v| r.position = v);
     // The cross-rail component keeps `1 - w`; the velocity is restored to its speed.
     let along_dir = vscale(rdq(c, dir), vu(along));
     let keep = one - weight;
@@ -540,8 +533,10 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
 
     // --- Gravity, boost and the moving rail's force. ---
     let rider = rider_of(c, this);
-    let base_velocity = rdq(c, rider + R_BASE_VELOCITY);
-    wrq(c, rider + R_VEL, vadd(velocity, base_velocity));
+    let base_velocity = rvec(c, rider, |r| r.ground_velocity);
+    wvec(c, rider, vadd(velocity, base_velocity), |r, v| {
+        r.velocity = v
+    });
     if rd32(c, GP_BASE + GP_GRAVITY_READY) == 0 {
         wrf(c, GRAVITY + 0xc, zero);
         wrf(c, GRAVITY + 0x8, fc(-980.0));
@@ -555,7 +550,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let no_along = vscale(along_dir, VuF32::ZERO);
     let mut acc = vsub(g_pull, no_along);
     let rider = rider_of(c, this);
-    let boost = rdf(c, rider + R_BOOST);
+    let boost = rfl(c, rider, |r| r.boost_strength);
     if zero.lt(boost) {
         let strength = if zero.lt(along) {
             lit(c, LIT_FORWARD_BOOST)
@@ -577,12 +572,12 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     // Integrate velocity and position.
     let rider = rider_of(c, this);
     let impulse = vscale(acc, vu(dt));
-    let vel = vadd(rdq(c, rider + R_VEL), impulse);
-    wrq(c, rider + R_VEL, vel);
+    let vel = vadd(rvec(c, rider, |r| r.velocity), impulse);
+    wvec(c, rider, vel, |r, v| r.velocity = v);
     let rider = rider_of(c, this);
-    let step = vscale(rdq(c, rider + R_VEL), vu(dt));
-    let pos = rdq(c, rider + R_POS);
-    wrq(c, rider + R_POS, vadd(pos, step));
+    let step = vscale(rvec(c, rider, |r| r.velocity), vu(dt));
+    let pos = rvec(c, rider, |r| r.position);
+    wvec(c, rider, vadd(pos, step), |r, v| r.position = v);
     let clamped = if fc(0.5).le(base_gain) {
         base_gain.min(fc(2.0))
     } else {
@@ -592,8 +587,8 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     // The turn: the steer value times the clamped speed in degrees, sign by the up row's z.
     let rider = rider_of(c, this);
     let angle = clamped * fc(180.0);
-    let up_z = fp(rdq(c, rider + R_UP)[2]);
-    let mut steer = rdf(c, rider + R_STEER);
+    let up_z = rfl(c, rider, |r| r.matrix[2][2]);
+    let mut steer = rfl(c, rider, |r| r.slewed[5].cur);
     if up_z.lt(zero) {
         steer = -steer;
     }
@@ -607,7 +602,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let gain = if !attached.lt(early) && !steep {
         let rider = rider_of(c, this);
         let mut gain = lit(c, LIT_BALANCE_GAIN);
-        let stance = rd32(c, rider + R_SUBTYPE);
+        let stance = read_rider(c, rider, |r| r.railslide_mode) as u32;
         let material = rd32(c, sp + H_MATERIAL);
         if special_stance(stance) {
             gain = lit(c, LIT_SPECIAL_GAIN);
@@ -621,8 +616,8 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         let instance = gcall(c, BE_INSTANCE, [])?;
         let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
         let rider = rider_of(c, this);
-        let context = rd32(c, rider + R_ATTRIB_CONTEXT);
-        let character = rd32(c, rider + R_CHARACTER);
+        let (context, character) =
+            read_rider(c, rider, |r| (r.stats_index as u32, r.ai_index as u32));
         gcall(c, ATTRIB6_FACTOR, [interface, character, context])?;
         let factor = FpuF32(c.f[0]);
         let scaled = factor * lit(c, LIT_ATTRIB_GAIN);
@@ -651,7 +646,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     };
     let product = side_used * (gain * spread);
     let rider = rider_of(c, this);
-    let up_z = fp(rdq(c, rider + R_UP)[2]);
+    let up_z = rfl(c, rider, |r| r.matrix[2][2]);
     turn = turn - product;
     if up_z.lt(zero) && side.abs().lt(fc(20.0)) {
         turn = if zero.lt(side) {
@@ -662,13 +657,13 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     }
     // The lateral move.
     let rider = rider_of(c, this);
-    let lateral = vscale(rdq(c, rider + R_SIDE), vu(turn * dt));
+    let lateral = vscale(rvec(c, rider, |r| r.matrix[0]), vu(turn * dt));
     let rider = rider_of(c, this);
-    let pos = rdq(c, rider + R_POS);
-    wrq(c, rider + R_POS, vadd(pos, lateral));
+    let pos = rvec(c, rider, |r| r.position);
+    wvec(c, rider, vadd(pos, lateral), |r, v| r.position = v);
 
     let rider = rider_of(c, this);
-    let stance = rd32(c, rider + R_SUBTYPE);
+    let stance = read_rider(c, rider, |r| r.railslide_mode) as u32;
     let minus_one = fc(-1.0);
 
     let (target, roll) = if special_stance(stance) {
@@ -713,7 +708,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     };
     // Slew the lean angle towards the target (`300` per second).
     let rider = rider_of(c, this);
-    let up_z = fp(rdq(c, rider + R_UP)[2]);
+    let up_z = rfl(c, rider, |r| r.matrix[2][2]);
     let target = if up_z.lt(zero) { -target } else { target };
     let slew = dt * fc(300.0);
     let current = rdf(c, this + ST_LEAN);
@@ -733,7 +728,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let rider = rider_of(c, this);
     c.f[12] = roll.0;
     let frame_dir = rdq(c, sp + SP_VECTOR);
-    wrq(c, rider + R_RAIL_UP, frame_dir);
+    wvec(c, rider, frame_dir, |r, v| r.ground_normal = v);
     let normal = rdq(c, dir);
     let cross = vcross(frame_dir, normal);
     let lean_cos = VuF32(rd32(c, sp + SP_LEAN_COS));
@@ -749,9 +744,10 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let axis = vnormalize(vcross(second, target_row));
     wrq(c, sp + SP_AXIS, axis);
     let rider = rider_of(c, this);
-    let facing = rdq(c, rider + R_FWD);
+    let (facing, time_scale) = read_rider(c, rider, |r| {
+        (lanes(r.matrix[1]), FpuF32::from_f32(r.time_scale))
+    });
     let alignment = fp(vdot(axis, facing));
-    let time_scale = rdf(c, rider + R_TIME_SCALE);
     let f = alignment * fc(0.5) + fc(0.5);
     let rest = one - f;
     let gain = (f * fc(15.0) + rest) * time_scale;
@@ -782,7 +778,7 @@ fn detach_push(c: &mut Cpu, this: u32, sp: u32, search: &Search) -> R<()> {
         push = if fc(0.5).lt(alignment) { normal } else { unit };
     }
     let rider = rider_of(c, this);
-    let vel = rdq(c, rider + R_VEL);
+    let vel = rvec(c, rider, |r| r.velocity);
     let approach = fp(vdot(vel, push));
     if approach.lt(zero) {
         let epsilon = lit(c, LIT_SPEED_EPSILON);
@@ -803,8 +799,8 @@ fn detach_push(c: &mut Cpu, this: u32, sp: u32, search: &Search) -> R<()> {
     let impulse = lit(c, LIT_DETACH_IMPULSE);
     let add = vscale(push, vu(impulse));
     let rider = rider_of(c, this);
-    let vel = rdq(c, rider + R_VEL);
-    wrq(c, rider + R_VEL, vadd(vel, add));
+    let vel = rvec(c, rider, |r| r.velocity);
+    wvec(c, rider, vadd(vel, add), |r, v| r.velocity = v);
     Ok(())
 }
 
@@ -835,6 +831,29 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The rider offsets the fixtures write raw.
+    const R_POS: u32 = 0x110;
+    const R_VEL: u32 = 0x1e0;
+    const R_SIDE: u32 = 0x1a0;
+    const R_FWD: u32 = 0x1b0;
+    const R_UP: u32 = 0x1c0;
+    const R_STEER: u32 = 0x22c;
+    const R_PROBE_BLEND: u32 = 0x25c;
+    const R_MAX_SPEED: u32 = 0x2e4;
+    const R_BOOST: u32 = 0x2fc;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_SUBTYPE: u32 = 0x328;
+    const R_RAIL_UP: u32 = 0x370;
+    const R_BASE_VELOCITY: u32 = 0x3d0;
+    const R_SURFACE: u32 = 0x438;
+    const R_RAIL_POINT: u32 = 0x460;
+    const R_MOVING_RAIL: u32 = 0x5ac;
+    const R_POSE_SOURCE: u32 = 0x780;
+    const R_OVERLAP: u32 = 0x860;
+    const R_CHARACTER: u32 = 0x86c;
+    const R_BOARD_NODE: u32 = 0x8a0;
+    const R_ATTRIB_CONTEXT: u32 = 0xb34;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;

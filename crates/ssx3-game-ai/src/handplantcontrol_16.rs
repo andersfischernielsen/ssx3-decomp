@@ -10,10 +10,7 @@ use crate::abi::{arg, ret, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
-
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
+use ssx3_game_base::race::read_rider;
 
 /// A slot with nothing to do (the empty interface slots, rumble stubs, `RaceStateRace_Exit`).
 pub fn empty() {}
@@ -30,12 +27,12 @@ pub fn rider_get_velocity(rider: u32) -> u32 {
 
 /// `Rider_GetIndex`: the rider's index word.
 pub fn rider_get_index(c: &mut Cpu, rider: u32) -> u32 {
-    rd32(c, rider.wrapping_add(0x86c))
+    read_rider(c, rider, |r| r.ai_index) as u32
 }
 
 /// `Rider_IsHuman`: the rider's human flag word.
 pub fn rider_is_human(c: &mut Cpu, rider: u32) -> u32 {
-    rd32(c, rider.wrapping_add(0x874))
+    read_rider(c, rider, |r| r.is_human) as u32
 }
 
 /// `RiderScriptObj_GetSelf`: `this`.
