@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -136,8 +136,6 @@ const CONTROLLER_POS_SLOT: u32 = 0x28;
 const CONTROLLER_VEL_SLOT: u32 = 0x10;
 
 /// Anim/air-state fields and the air-time threshold (2.0 s).
-const ANIM_AIR_TIME: u32 = 0x98;
-const ANIM_AIR_MODE: u32 = 0xac;
 const F_TWO: FpuF32 = FpuF32(0x4000_0000);
 
 /// `SSXAudioSystem` speech/uber mode fields.
@@ -574,7 +572,7 @@ pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64
     let _this = this64 as u32;
     let rider = rider64 as u32;
     let anim = read_rider(c, rider, |r| r.air_predictor);
-    let mode = rd32(c, anim.wrapping_add(ANIM_AIR_MODE));
+    let mode = read_air_predictor(c, anim, |a| a.sim_state as u32);
     let airborne = mode == 1 || mode == 3;
     let base = rider.wrapping_add(RIDER_CONTROLLER);
     let vt = rd32(c, base);
@@ -586,7 +584,7 @@ pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64
     let slot = call_virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT)?;
     call_words(c, SET_RIDER_AIR_FLAG, &[this64, slot, 0, 0, 0, 0, 0, 0])?;
     let anim = read_rider(c, rider, |r| r.air_predictor);
-    let air_time = FpuF32(c.bus.read32(anim.wrapping_add(ANIM_AIR_TIME)));
+    let air_time = read_air_predictor(c, anim, |a| FpuF32::from_f32(a.total_air_time));
     call_words(c, RIDER_SAY_2083, &[this64, rider64])?;
     let replay = call_words(c, IS_REPLAY_PLAYING, &[this64])?;
     let choose: u64;
@@ -941,6 +939,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const ANIM_AIR_TIME: u32 = 0x98;
+    const ANIM_AIR_MODE: u32 = 0xac;
     use super::*;
     const RIDER_ANIM: u32 = 0x788;
     const RIDER_PLAYER_ID: u32 = 0x870;

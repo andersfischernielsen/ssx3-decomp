@@ -327,18 +327,25 @@ pub fn collide_sphere_vs_box_edges(
     margin: FpuF32,
 ) -> bool {
     let gp = gp(c);
+    // The centre is read through a pointer the caller gave (a `RiderSphereTree`'s `bound_cen`
+    // when `CollideBox` asks): peeked, never written.
+    let cen = |c: &mut Cpu, off: u32| c.peek_at(&[centre], |c| ldf(c, centre.wrapping_add(off)));
+    let copy_centre = |c: &mut Cpu| {
+        let q = c.peek_at(&[centre], |c| c.bus.read128(centre));
+        c.bus.write128(hit, q);
+    };
     let limit = ldf(c, gp.wrapping_sub(COLLIDE_LIMIT));
     stf(c, dist, limit);
     for (k, (guard, axis)) in GUARD_AXES.iter().zip(AXES).enumerate() {
         let at = 4 * k as u32;
         let guarded = guard.iter().all(|&a| {
-            let v = ldf(c, centre.wrapping_add(4 * a));
+            let v = cen(c, 4 * a);
             ldf(c, min.wrapping_add(4 * a)).le(v) && v.le(ldf(c, max.wrapping_add(4 * a)))
         });
         if !guarded {
             continue;
         }
-        let v = ldf(c, centre.wrapping_add(at));
+        let v = cen(c, at);
         let d_min = (v - ldf(c, min.wrapping_add(at))) + margin;
         let d_max = (ldf(c, max.wrapping_add(at)) - v) + margin;
         if !FpuF32(0).le(d_min) || !FpuF32(0).le(d_max) {
@@ -346,7 +353,7 @@ pub fn collide_sphere_vs_box_edges(
         }
         let bound = if k == 0 { limit } else { ldf(c, dist) };
         if d_min.lt(bound) {
-            copy_q(c, centre, hit);
+            copy_centre(c);
             let face = ldf(c, min.wrapping_add(at));
             stf(c, hit.wrapping_add(at), face);
             stf(c, dist, d_min);
@@ -355,7 +362,7 @@ pub fn collide_sphere_vs_box_edges(
         }
         let best = ldf(c, dist);
         if d_max.lt(best) {
-            copy_q(c, centre, hit);
+            copy_centre(c);
             let face = ldf(c, max.wrapping_add(at));
             stf(c, hit.wrapping_add(at), face);
             stf(c, dist, d_max);

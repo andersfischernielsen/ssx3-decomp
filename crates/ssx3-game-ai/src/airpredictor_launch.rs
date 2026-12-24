@@ -1,20 +1,14 @@
 //! The start of an air prediction.
 
 use crate::abi::{arg, ret};
+use crate::ps2f::Vec4;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::with_air_predictor;
 
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_3618, set_launch_state, "AirPredictor_SetLaunchState")];
-
-const SIM_POSITION: u32 = 0x50;
-const SIM_VELOCITY: u32 = 0x60;
-const TICK_POSITION: u32 = 0x70;
-const TICK_VELOCITY: u32 = 0x80;
-const TOTAL_AIR_TIME: u32 = 0x98;
-const CURRENT_AIR_TIME: u32 = 0xa0;
-const SIM_STATE: u32 = 0xac;
 
 /// Start predicting from `position` and `velocity`, with the time already spent in the air as the
 /// first estimate. Both vectors are read again for the simulation: they may lie inside the
@@ -25,27 +19,34 @@ fn air_predictor_set_launch_state(
     position: u32,
     velocity: u32,
 ) -> (u32, u128) {
-    let at = |offset: u32| predictor.wrapping_add(offset);
-    c.sw(at(SIM_STATE), 0);
-    let air_time = c.bus.read32(at(CURRENT_AIR_TIME));
-    let quad = c.bus.read128(position);
-    c.bus.write128(at(TICK_POSITION), quad);
-    let quad = c.bus.read128(velocity);
-    c.bus.write128(at(TICK_VELOCITY), quad);
-    let position = c.bus.read128(position);
-    c.bus.write128(at(SIM_POSITION), position);
-    let quad = c.bus.read128(velocity);
-    c.bus.write32(at(TOTAL_AIR_TIME), air_time);
-    c.bus.write128(at(SIM_VELOCITY), quad);
+    let src = [position, velocity];
+    let air_time = with_air_predictor(c, predictor, |x| {
+        x.sim_state = 0;
+        x.cur_air_time.to_bits()
+    });
+    let quad = c.peek_at(&src, |c| c.bus.read128(position));
+    with_air_predictor(c, predictor, |x| {
+        x.prev_tick_pos = Vec4::from_bits(quad).to_f32s()
+    });
+    let quad = c.peek_at(&src, |c| c.bus.read128(velocity));
+    with_air_predictor(c, predictor, |x| {
+        x.prev_tick_vel = Vec4::from_bits(quad).to_f32s()
+    });
+    let position = c.peek_at(&src, |c| c.bus.read128(position));
+    with_air_predictor(c, predictor, |x| {
+        x.cur_sim_pos = Vec4::from_bits(position).to_f32s()
+    });
+    let quad = c.peek_at(&src, |c| c.bus.read128(velocity));
+    with_air_predictor(c, predictor, |x| {
+        x.total_air_time = f32::from_bits(air_time);
+        x.cur_sim_vel = Vec4::from_bits(quad).to_f32s();
+    });
     (air_time, position)
 }
 
 fn set_launch_state(c: &mut Cpu) {
     let (predictor, position, velocity) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    // The launch vectors are usually the rider's own position and velocity.
-    let (air_time, position) = c.peek_at(&[position, velocity], |c| {
-        air_predictor_set_launch_state(c, predictor, position, velocity)
-    });
+    let (air_time, position) = air_predictor_set_launch_state(c, predictor, position, velocity);
     c.f[0] = air_time;
     c.g[V0][0] = position as u64;
     ret(c);

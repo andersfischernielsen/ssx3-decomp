@@ -40,7 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -132,8 +132,6 @@ const CURVE_Y: [u32; 4] = [0x04, 0x0c, 0x14, 0x1c];
 /// The stance word in the rider's sub-state object and the section object's float.
 const SUB_STANCE: u32 = 0x394;
 const ORIGIN_SCALE: u32 = 0x140;
-/// The collision mask word of the rider's wall record (`sphere_tree`).
-const WALLS_MASK: u32 = 0x28;
 
 /// A contact record (0x80 bytes): the point, the normal, the velocity (quads), the depth, the
 /// material, the hit object, the surface and the two blend floats.
@@ -310,20 +308,20 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         let stance_obj = read_rider(c, rider, |x| x.rider_handler);
         let stance = rd32(c, stance_obj + SUB_STANCE);
         let mask = masks.get(stance as usize).copied().unwrap_or(0);
-        wr32(c, hull + WALLS_MASK, mask);
+        with_sphere_tree(c, hull, |x| x.sph_mask = mask);
     } else {
-        wr32(c, hull + WALLS_MASK, 0x16);
+        with_sphere_tree(c, hull, |x| x.sph_mask = 0x16);
     }
 
     let rider = rd32(c, this + RS_RIDER);
     gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
     let rider = rd32(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
-    wr32(c, hull + WALLS_MASK, 3);
+    with_sphere_tree(c, hull, |x| x.sph_mask = 3);
     gcall(c, RAIL_COLLIDE_WALLS, [this, 3])?;
     let rider = rd32(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
-    wr32(c, hull + WALLS_MASK, 0xffff_ffff);
+    with_sphere_tree(c, hull, |x| x.sph_mask = 0xffff_ffff);
     let rider = rd32(c, this + RS_RIDER);
     gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
 
@@ -402,10 +400,19 @@ pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let (index, origin) = read_rider(c, rider, |x| (x.surface_type as u32, x.anim_model));
     let table = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let scale = rdf(c, origin + ORIGIN_SCALE);
-    let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
-    let a = rdf(c, entry + M_FRICTION_A);
+    let (a, b) = match read_surf_prop(c, table, |t| {
+        t.surf_data
+            .get(index as usize)
+            .map(|d| (d.powder_depth1_g, d.powder_depth3_g))
+    }) {
+        Some((a, b)) => (FpuF32::from_f32(a), FpuF32::from_f32(b)),
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
+            (rdf(c, entry + M_FRICTION_A), rdf(c, entry + M_FRICTION_B))
+        }
+    };
     wrf(c, this + GS_FRICTION_A, scale * a);
-    let b = rdf(c, entry + M_FRICTION_B);
     wrf(c, this + GS_FRICTION_B, scale * b);
     with_rider(c, rider, |x| x.damp_ground_normal = x.ground_normal);
     wr32(c, this + GS_LANDED, 0);
@@ -444,24 +451,24 @@ pub fn rider_ground_state_compute_friction_accel(
     let r = if zero.lt(a) {
         // Sliding at constant speed: `p0 * (a * slope)`, less the second coefficient's drag.
         let slope = lit(c, LIT_FRICTION_SLOPE);
-        let p0 = rdf(c, p + P_COEFF_A);
+        let p0 = c.peek_at(&[p + P_COEFF_A], |c| rdf(c, p + P_COEFF_A));
         let product = p0 * (a * slope);
         if zero.lt(b) {
-            let p7 = rdf(c, p + P_COEFF_B);
+            let p7 = c.peek_at(&[p + P_COEFF_B], |c| rdf(c, p + P_COEFF_B));
             product - p7 * b
         } else {
             product
         }
     } else if (-m4).lt(a) {
         // `-m4 < a <= 0`: `-p0 * a / m4`.
-        let p0 = rdf(c, p + P_COEFF_A);
-        let p7 = rdf(c, p + P_COEFF_B);
+        let p0 = c.peek_at(&[p + P_COEFF_A], |c| rdf(c, p + P_COEFF_A));
+        let p7 = c.peek_at(&[p + P_COEFF_B], |c| rdf(c, p + P_COEFF_B));
         let quotient = ((-p0) * a).div(m4);
         quotient - p7 * b
     } else {
         // The deep-slip curve from m4 to m8.
-        let p7 = rdf(c, p + P_COEFF_B);
-        let p0 = rdf(c, p + P_COEFF_A);
+        let p7 = c.peek_at(&[p + P_COEFF_B], |c| rdf(c, p + P_COEFF_B));
+        let p0 = c.peek_at(&[p + P_COEFF_A], |c| rdf(c, p + P_COEFF_A));
         let clamped = (-m8).max(a);
         slip_a = clamped;
         let sum = clamped + m4;
@@ -537,7 +544,7 @@ pub fn rider_ground_state_compute_carve_accel(
         }
     };
     r = r * y;
-    let v2 = rdf(c, v + 8);
+    let v2 = c.peek_at(&[v + 8], |c| rdf(c, v + 8));
     r = r * (-v2);
 
     // The back-end's attribute query (the answer is dropped).
@@ -862,6 +869,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The collision mask word of the rider's wall record (`sphere_tree`).
+    const WALLS_MASK: u32 = 0x28;
     // Rider offsets the fixtures write raw.
     const R_POS: u32 = 0x110;
     const R_VEL: u32 = 0x1e0;

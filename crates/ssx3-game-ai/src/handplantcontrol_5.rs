@@ -47,7 +47,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::surf_prop::SurfData;
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -104,7 +105,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// table in `surf_prop_cache` (`+0x44`).
 const GP_GAME: u32 = 0x848;
 const GAME_TABLE_OWNER: u32 = 0x84;
-/// Size of a surface entry.
+/// Size of a surface entry (the `surf` pointer handed to the register-level force callees).
 const SURFACE_SIZE: u32 = 0xb0;
 /// The four-point curves (`gp - off` holds a pointer to eight floats: x, y per point).
 const CURVE_LEAN_A: u32 = 0x1fa8;
@@ -190,18 +191,6 @@ const CH_SPIN_SHARE: usize = 3;
 const CH_GRIP: usize = 4;
 const CH_BOOST: usize = 17;
 const CH_SUSPENSION: usize = 18;
-
-/// The surface entry's fields.
-const S_GRAVITY: u32 = 0x00;
-const S_LEAN_SCALE: u32 = 0x0c;
-const S_MAX_GAP: u32 = 0x10;
-const S_SPEED_A: u32 = 0x14;
-const S_SPEED_B: u32 = 0x18;
-const S_GRIP_SPAN: u32 = 0x28;
-const S_GRIP_BASE: u32 = 0x2c;
-const S_STEER_SCALE: u32 = 0x30;
-const S_STEER_SPEED: u32 = 0x34;
-const S_ROLL_SCALE: u32 = 0x38;
 
 /// The hit record: the contact object at `+0x50` (its owner at `+0xc`, whose vtable at `+0xc`
 /// has the force method in slot 43).
@@ -470,6 +459,8 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let owner = rd32(c, game + GAME_TABLE_OWNER);
     let table = c.read_object::<GameModule, _>(owner, |g| g.surf_prop_cache);
     let surf = table.wrapping_add(idx.wrapping_mul(SURFACE_SIZE));
+    // The surface row is configuration: nothing in this update changes it.
+    let row: SurfData = read_surf_prop(c, table, |t| t.surf_data[idx as usize]);
     let timescale = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
     let step = lit(c, LIT_STEP);
     let dt = timescale * step;
@@ -477,11 +468,11 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let k = rdf(c, model + MODEL_SCALE);
     let hundred = fc(100.0);
     let slew = dt * hundred;
-    let target = k * rdf(c, surf + S_SPEED_A);
+    let target = k * FpuF32::from_f32(row.powder_depth1_g);
     let cur = rdf(c, gs + GS_SPEED_A);
     wrf(c, gs + GS_SPEED_A, approach(cur, target, slew));
     let slew = dt * hundred;
-    let target = k * rdf(c, surf + S_SPEED_B);
+    let target = k * FpuF32::from_f32(row.powder_depth3_g);
     let cur = rdf(c, gs + GS_SPEED_B);
     wrf(c, gs + GS_SPEED_B, approach(cur, target, slew));
 
@@ -505,7 +496,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let mut n = FpuF32(c.f[0]);
     gcall(c, LATERAL_FORCE, [gs, surf])?;
     let lateral = FpuF32(c.f[0]);
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
     c.f[13] = n.div(gravity).0;
     gcall(c, SIDE_FORCE, [gs, surf])?;
@@ -539,11 +530,11 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let span = curve_b - curve_a;
     let blended = curve_a + (factor * span + span);
     let degrees = lit(c, LIT_DEGREES);
-    let lean_angle = ((rdf(c, surf + S_LEAN_SCALE) * blended) * degrees) * lean;
+    let lean_angle = ((FpuF32::from_f32(row.max_lean_angle) * blended) * degrees) * lean;
     c.f[12] = lean_angle.0;
     gcall(c, SIN_COS, [sp + SP_SIN, sp + SP_COS])?;
 
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     let side_and_lateral = side + lateral;
     let rider = rd32(c, gs + GS_RIDER);
     let cos = FpuF32(rd32(c, sp + SP_COS));
@@ -554,7 +545,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let front_part = vscale(lanes(read_rider(c, rider, |x| x.ground_side)), vu(sin));
     let tilted = vadd(up_part, front_part);
     n = n - tilt;
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     let grav = [VuF32::ZERO, VuF32::ZERO, vu(-gravity), VuF32::ZERO];
 
     // --- The accumulated force. ---
@@ -751,7 +742,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         let bank_degrees = bank_a * lit(c, LIT_BANK_DEGREES);
         let x = spd * lit(c, LIT_SPEED_SCALE_D);
         let divisor = grip_scaled + one;
-        let steer_scale = rdf(c, surf + S_STEER_SCALE);
+        let steer_scale = FpuF32::from_f32(row.turn_kick_flare);
         let mut st = steer_scale * weighted;
         st = st + lit(c, LIT_BANK_OFFSET);
         st = st * lean;
@@ -773,7 +764,8 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             rdq(c, GRIP_REFERENCE),
         );
         let cr_length = fp(vlength(cr));
-        let mut g = rdf(c, surf + S_STEER_SPEED) * (spd * lit(c, LIT_GRIP_SPEED_SCALE));
+        let mut g =
+            FpuF32::from_f32(row.turn_head_adjust_rate) * (spd * lit(c, LIT_GRIP_SPEED_SCALE));
         g = g * spd;
         g = g * dt;
         let hz = tick::rate(c);
@@ -791,8 +783,9 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         let grip_speed = lit(c, LIT_GRIP_SPEED);
         let across = along.abs().div(spd);
         let speed_share = spd.div(grip_speed);
-        let two_span = rdf(c, surf + S_GRIP_SPAN) + rdf(c, surf + S_GRIP_SPAN);
-        let grip_base = rdf(c, surf + S_GRIP_BASE);
+        let two_span = FpuF32::from_f32(row.slope_factor_head_mult)
+            + FpuF32::from_f32(row.slope_factor_head_mult);
+        let grip_base = FpuF32::from_f32(row.back_turn_head_mult);
         let turning_back = a.le(zero);
         let bonus = ((speed_share.min(one) * (fc(0.5) - across)) * two_span).max(zero);
         let grip = (grip_base + bonus).min(one);
@@ -973,7 +966,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     }
 
     // --- Ground lost (or too high): flag it and stop here. ---
-    let max_gap = rdf(c, surf + S_MAX_GAP);
+    let max_gap = FpuF32::from_f32(row.air_height);
     let rider = rd32(c, gs + GS_RIDER);
     if !found || max_gap.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset))) {
         if read_rider(c, rider, |x| x.allow_natural_air as u32) != 0 || lost {
@@ -1000,7 +993,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             c.f[12] = length.min(one).0;
             gcall(c, MATH_ASIN, [])?;
             let angle = FpuF32(c.f[0]);
-            let roll = ((-angle) * lit(c, LIT_ROLL_STEP)) * rdf(c, surf + S_ROLL_SCALE);
+            let roll = ((-angle) * lit(c, LIT_ROLL_STEP)) * FpuF32::from_f32(row.turn_adjust_rate);
             c.f[12] = roll.0;
             let rider = rd32(c, gs + GS_RIDER);
             gcall(c, ROTATE_AROUND_AXIS, [rider, sp + SP_AXIS])?;
@@ -1100,6 +1093,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const TABLE_SURFACES: u32 = 0x44;
+    // The surface row's fields (`SurfData`: gravity, air_height).
+    const S_GRAVITY: u32 = 0x00;
+    const S_MAX_GAP: u32 = 0x10;
     use super::*;
 
     // The rider's field offsets the fixtures write (the old body reads the raw bytes).

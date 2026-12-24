@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -685,7 +685,7 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     let entry = ai_read(c, world, |a| a.players[0]);
     let rider = w(c, entry + 0x18);
     let metrix = read_rider(c, rider, |x| x.metrix);
-    let mut score = wi(c, metrix + 0x198);
+    let mut score = read_metrix(c, metrix, |x| x.totals.total_points);
     if frame.score_attack {
         let slot = rider_slot(c, rider)?;
         let bonus = call(c, GAME_MODE_HANDLER, &[sx(frame.game_mode), slot, 0])?;
@@ -1022,7 +1022,7 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     if *element_set {
         return;
     }
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1041,7 +1041,7 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     if *element_set {
         return;
     }
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1059,11 +1059,6 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
             c.sw(this + hud::FADE_VALUE, value);
         }
     }
-}
-
-/// `base + field` as a guest address.
-fn at(base: u64, field: u32) -> u32 {
-    (base as u32).wrapping_add(field)
 }
 
 /// One HUD player entry: the rider's message flags and states, the shown-rider, position, message,
@@ -1228,7 +1223,7 @@ fn rider_fades(c: &mut Cpu, this: u32, p: u32, rider: u32) {
 /// its kind picks the player's colour, and a ratio of exactly 1.0 swaps the icon text while any
 /// other ratio steps the message fade `+0x64`.
 fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1298,7 +1293,7 @@ fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
 
 /// The trick fade `+0x68` from the rider's second message object (`+0x618`).
 fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1324,7 +1319,7 @@ fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
 /// The wide-message fade `+0x70` and kind `+0x6c` from the rider's third message object
 /// (`+0x9c`).
 fn wide_fade(c: &mut Cpu, p: u32, metrix: u64) {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1367,7 +1362,7 @@ fn score_fade(c: &mut Cpu, this: u32, frame: Frame, p: u32, rider: u32) {
     }
     let fade = fl(c, fade_at);
     let metrix = read_rider(c, rider, |x| x.metrix);
-    let score = wi(c, metrix + 0x198);
+    let score = read_metrix(c, metrix, |x| x.totals.total_points);
     let target = wi(c, frame.game_mode + 0x7c);
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x5708);

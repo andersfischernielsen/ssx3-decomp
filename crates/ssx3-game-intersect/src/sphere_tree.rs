@@ -9,14 +9,13 @@ use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
 use ssx3_game_animation::animmodel::record;
+use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
-// RiderSphereTree. A bone transform consists of a position and a quaternion.
-const BONES: u32 = 0;
-const ROOT_POSITION: u32 = 0x10;
-const ROOT_BONE: u32 = 0x24;
-const BONE_28: u32 = 0x28;
-const COUNT: u32 = 0x2c;
+// RiderSphereTree (typed: `ssx3_game_base::race::RiderSphereTree`). A bone transform consists
+// of a position and a quaternion. Spheres past the declared 20 (a count over 20 reaches words
+// the struct does not name) stay raw.
 const SPHERES: u32 = 0x30;
+const SPHERE_COUNT: usize = 20;
 const SPHERE_STRIDE: u32 = 0x20;
 const SPHERE_BONE: u32 = 0x14;
 const BONE_STRIDE: u32 = 0x20;
@@ -45,8 +44,10 @@ fn bone_position(c: &mut Cpu, bones: u32, index: u32) -> Vec4 {
 }
 
 fn rider_sphere_tree_ctor(c: &mut Cpu, tree: Addr) {
-    tree.off(ROOT_BONE).write_u32(c, u32::MAX);
-    tree.off(BONE_28).write_u32(c, u32::MAX);
+    with_sphere_tree(c, tree.0, |t| {
+        t.bound_bone = -1;
+        t.sph_mask = u32::MAX;
+    });
 }
 
 fn a_rider_sphere_tree_ctor(c: &mut Cpu) {
@@ -68,22 +69,28 @@ struct BoneUpdate {
 fn rider_sphere_tree_update_from_bones(c: &mut Cpu, tree: Addr) -> BoneUpdate {
     let mut copied = 0u32;
     let mut last = None;
-    while (copied as i32) < tree.off(COUNT).read_u32(c) as i32 {
+    while (copied as i32) < read_sphere_tree(c, tree.0, |t| t.list_len) {
+        let slot = copied as usize;
+        let (index, bones) = read_sphere_tree(c, tree.0, |t| {
+            (t.sph_list.get(slot).map(|s| s.bone as u32), t.bone_poses)
+        });
         let sphere = tree.off(SPHERES).off(copied.wrapping_mul(SPHERE_STRIDE));
-        let index = sphere.off(SPHERE_BONE).read_u32(c);
-        let bones = Addr(tree.off(BONES).read_u32(c));
-        let position = bone_position(c, bones.0, index);
-        sphere.write_vec4(c, position);
+        let index = index.unwrap_or_else(|| sphere.off(SPHERE_BONE).read_u32(c));
+        let position = bone_position(c, bones, index);
+        if slot < SPHERE_COUNT {
+            with_sphere_tree(c, tree.0, |t| t.sph_list[slot].cen = position.to_f32s());
+        } else {
+            sphere.write_vec4(c, position);
+        }
         last = Some(position);
         copied += 1;
     }
 
     // The root is copied even for an empty tree and for index -1.
-    let index = tree.off(ROOT_BONE).read_u32(c);
-    let bones = Addr(tree.off(BONES).read_u32(c));
-    let root = bones.off(index.wrapping_mul(BONE_STRIDE));
-    let position = bone_position(c, bones.0, index);
-    tree.off(ROOT_POSITION).write_vec4(c, position);
+    let (index, bones) = read_sphere_tree(c, tree.0, |t| (t.bound_bone as u32, t.bone_poses));
+    let root = Addr(bones).off(index.wrapping_mul(BONE_STRIDE));
+    let position = bone_position(c, bones, index);
+    with_sphere_tree(c, tree.0, |t| t.bound_cen = position.to_f32s());
     BoneUpdate {
         root,
         position,

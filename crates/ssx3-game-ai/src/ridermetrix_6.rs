@@ -4,8 +4,7 @@
 //! (0x119608), `ShowHUDMsg2A`/`2B` (0x1195a8, 0x1195d8), `SetGrindOrientation` (0x119918) and
 //! `StartUberGrind` (0x119938).
 //!
-//! The struct offsets are the ones of `ridermetrix.rs` / `ridermetrix_4.rs` / `ridermetrix_5.rs`
-//! (`cRiderMetrix` fields by the C++ names), copied where this list needs them. Floats go
+//! The metrics object is `ssx3_game_base::race::RiderMetrix` (typed accessors). Floats go
 //! through [`FpuF32`] in the old operation order (the spin and flip angles are scaled to
 //! degrees and truncated by `cvt.w.s`, the press time and the rail distance are compared with
 //! `c.lt.s`/`c.le.s`).
@@ -41,49 +40,16 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
+// --- `cRiderMetrix` fields: `ssx3_game_base::race::RiderMetrix`. ----------------------------------
 
-/// The trick the metrics hold: the takeoff stance (+0x0), pipe flag (+0x4), late-spin flag
-/// (+0x8), rail mode (+0xc) and press (+0x10) the trick started from.
-const M_INIT_FAKIE: u32 = 0x0;
-const M_INIT_PIPE: u32 = 0x4;
-const M_INIT_LATE_SPIN: u32 = 0x8;
-const M_INIT_RAIL_MODE: u32 = 0xc;
-const M_INIT_PRESS_MODE: u32 = 0x10;
-/// `CurTrickRailslideMode` (+0x20), `CurTrickRailslideDist` (+0x24, float), `CurTrickPressMode`
-/// (+0x28), `CurTrickPressSec` (+0x2c, float), the spin angle (+0x34) and the flip angle
-/// (+0x38) in radians (floats).
-const M_CUR_RAIL_MODE: u32 = 0x20;
-const M_CUR_RAIL_DIST: u32 = 0x24;
-const M_CUR_PRESS_MODE: u32 = 0x28;
-const M_CUR_PRESS_SEC: u32 = 0x2c;
-const M_SPIN_ANG: u32 = 0x34;
-const M_FLIP_ANG: u32 = 0x38;
-/// `CurTrickGrabList` (three words, from +0x60, zero-terminated), `CurTrickUberGrind` (+0x70)
-/// and `CurTrickHandplant` (+0x7c).
-const M_GRAB_LIST: u32 = 0x60;
-const M_UBER_GRIND: u32 = 0x70;
-const M_HANDPLANT: u32 = 0x7c;
-/// The grind fields `SetGrindOrientation` and `StartUberGrind` write: the orientation (+0x20,
-/// the same word as the current rail mode), the uber-grind flag (+0x5c), the progress float
-/// (+0x6c) and the uber-grind value (+0x70).
-const M_GRIND_ORIENTATION: u32 = 0x20;
-const M_GRIND_ACTIVE: u32 = 0x5c;
-const M_GRIND_PROGRESS: u32 = 0x6c;
-/// The total points (+0x198); the point scale (float, +0x1c4).
-const M_TOTAL_POINTS: u32 = 0x198;
-const M_POINT_SCALE: u32 = 0x1c4;
-/// `Rider` (the owning `cRider*`), the HUD bank (`HUDfx`, slots of 0x9c bytes) and its count.
-const M_RIDER: u32 = 0x1ac;
-const M_HUDFX: u32 = 0x1b0;
-const M_HUDFX_COUNT: u32 = 0x1b4;
+/// The HUD bank (`HUDfx`) has slots of 0x9c bytes.
 const HUD_SLOT_SIZE: u32 = 0x9c;
 /// The slot index of a `cHUDFX` (+0x98).
 const HUD_INDEX: u32 = 0x98;
@@ -152,10 +118,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
@@ -218,6 +180,22 @@ fn round_degrees(deg: i32) -> i32 {
 
 // --- The functions. -----------------------------------------------------------------------------
 
+/// The trick state `BuildTrickDesc` reads after the angles.
+struct Trick {
+    press_mode: u32,
+    press_sec: FpuF32,
+    rail_mode: u32,
+    rail_dist: FpuF32,
+    rider: u32,
+    grabs: [u32; 3],
+    handplant: u32,
+    init_press: u32,
+    init_rail: u32,
+    init_fakie: u32,
+    init_late_spin: u32,
+    init_pipe: u32,
+}
+
 /// The press field of the name (word 1, bits 20-23).
 fn set_press(c: &mut Cpu, id: u32, code: u32) {
     set_bits(c, id.wrapping_add(4), 0xff0f_ffff, (code & 0xf) << 20);
@@ -260,9 +238,9 @@ pub fn build_trick_desc(
 ) -> R<i32> {
     gcall(c, EA_MEMSET, [id, 0, 8])?;
     let id1 = id.wrapping_add(4);
-    let uber = rd32(c, m + M_UBER_GRIND);
+    let uber = read_metrix(c, m, |x| x.cur_trick_uber_grind) as u32;
     if uber != 0 {
-        let rail = rd32(c, m + M_INIT_RAIL_MODE) & 7;
+        let rail = read_metrix(c, m, |x| x.init_trick_railslide_mode) as u32 & 7;
         set_bits(c, id, !7, rail);
         set_bits(c, id1, !7, uber & 7);
         if style != 0 {
@@ -270,21 +248,41 @@ pub fn build_trick_desc(
         }
         return Ok(1);
     }
-    if rd32(c, m + M_INIT_FAKIE) != 0 {
-        let a = rdf(c, m + M_SPIN_ANG);
-        wrf(c, m + M_SPIN_ANG, -a);
-    }
-    if rd32(c, m + M_CUR_RAIL_MODE) == 4 {
-        let a = rdf(c, m + M_FLIP_ANG);
-        wrf(c, m + M_FLIP_ANG, -a);
-    }
+    // The angles are negated in place (fakie takeoff, back-side rail mode).
+    let (spin_ang, flip_ang) = with_metrix(c, m, |x| {
+        if x.init_trick_is_fakie != 0 {
+            x.cur_trick_spin_ang = (-FpuF32::from_f32(x.cur_trick_spin_ang)).to_f32();
+        }
+        if x.cur_trick_railslide_mode == 4 {
+            x.cur_trick_flip_ang = (-FpuF32::from_f32(x.cur_trick_flip_ang)).to_f32();
+        }
+        (
+            FpuF32::from_f32(x.cur_trick_spin_ang),
+            FpuF32::from_f32(x.cur_trick_flip_ang),
+        )
+    });
     let k = lit(c, LIT_TO_DEG_SPIN);
-    let spin_deg = round_degrees((rdf(c, m + M_SPIN_ANG) * k).to_i32());
+    let spin_deg = round_degrees((spin_ang * k).to_i32());
     let k = lit(c, LIT_TO_DEG_FLIP);
-    let flip_deg = round_degrees((rdf(c, m + M_FLIP_ANG) * k).to_i32());
+    let flip_deg = round_degrees((flip_ang * k).to_i32());
     let flips = abs_i32(flip_deg.wrapping_div(360));
     let spins = abs_i32(spin_deg.wrapping_div(180));
-    let press_mode = rd32(c, m + M_CUR_PRESS_MODE);
+    // The rest of the trick state (nothing changes it from here on).
+    let t = read_metrix(c, m, |x| Trick {
+        press_mode: x.cur_trick_press_mode as u32,
+        press_sec: FpuF32::from_f32(x.cur_trick_press_sec),
+        rail_mode: x.cur_trick_railslide_mode as u32,
+        rail_dist: FpuF32::from_f32(x.cur_trick_railslide_dist),
+        rider: x.rider,
+        grabs: x.cur_trick_grab_list.map(|g| g as u32),
+        handplant: x.cur_trick_handplant as u32,
+        init_press: x.init_trick_press_mode as u32,
+        init_rail: x.init_trick_railslide_mode as u32,
+        init_fakie: x.init_trick_is_fakie as u32,
+        init_late_spin: x.init_trick_is_late_spin as u32,
+        init_pipe: x.init_trick_is_pipe as u32,
+    });
+    let press_mode = t.press_mode;
 
     if press_mode != 0 {
         if spins >= 2 {
@@ -298,7 +296,7 @@ pub fn build_trick_desc(
             set_press(c, id, code);
             return Ok(1);
         }
-        let sec = rdf(c, m + M_CUR_PRESS_SEC);
+        let sec = t.press_sec;
         if spins == 1 && FpuF32(F_3_0).le(sec) {
             let (f6, f9, f12) = (FpuF32(F_6_0), FpuF32(F_9_0), FpuF32(F_12_0));
             let code = if press_mode == 1 {
@@ -323,7 +321,7 @@ pub fn build_trick_desc(
             set_press(c, id, code);
             return Ok(1);
         }
-        let rail = rd32(c, m + M_CUR_RAIL_MODE);
+        let rail = t.rail_mode;
         let code = if press_mode == 1 {
             if rail == 0 { 1 } else { 3 }
         } else if rail != 0 {
@@ -336,16 +334,16 @@ pub fn build_trick_desc(
         return Ok(1);
     }
 
-    let rail = rd32(c, m + M_CUR_RAIL_MODE);
+    let rail = t.rail_mode;
     if rail != 0 {
-        let dist = rdf(c, m + M_CUR_RAIL_DIST);
+        let dist = t.rail_dist;
         if dist.le(FpuF32(F_50_0)) {
             set_bits(c, id, !7, 5);
             return Ok(1);
         }
         set_bits(c, id, !7, rail & 7);
         set_rail_spin(c, id, spins);
-        let rider = rd32(c, m + M_RIDER);
+        let rider = t.rider;
         if read_rider(c, rider, |r| r.is_goofy_stance) != 0 {
             if rail == 1 {
                 set_bits(c, id, !7, 2);
@@ -375,21 +373,21 @@ pub fn build_trick_desc(
         flips
     };
     let mut n = 0i32;
-    if rd32(c, m + M_GRAB_LIST) != 0 {
+    if t.grabs[0] != 0 {
         n = 1;
-        while n < 3 && rd32(c, m + M_GRAB_LIST + 4 * n as u32) != 0 {
+        while n < 3 && t.grabs[n as usize] != 0 {
             n += 1;
         }
     }
-    let takeoff: u32 = if rd32(c, m + M_INIT_PRESS_MODE) == 1 {
+    let takeoff: u32 = if t.init_press == 1 {
         5
-    } else if rd32(c, m + M_INIT_PRESS_MODE) == 2 {
+    } else if t.init_press == 2 {
         6
-    } else if rd32(c, m + M_INIT_RAIL_MODE) != 0 {
-        if rd32(c, m + M_INIT_FAKIE) != 0 { 3 } else { 2 }
-    } else if rd32(c, m + M_INIT_LATE_SPIN) != 0 {
+    } else if t.init_rail != 0 {
+        if t.init_fakie != 0 { 3 } else { 2 }
+    } else if t.init_late_spin != 0 {
         4
-    } else if rd32(c, m + M_INIT_FAKIE) != 0 {
+    } else if t.init_fakie != 0 {
         1
     } else {
         0
@@ -398,7 +396,7 @@ pub fn build_trick_desc(
         set_bits(c, id, 0xffff_fc7f, takeoff << 7);
     }
     if idx < 29 && fidx < 11 {
-        let table = if rd32(c, m + M_INIT_PIPE) != 0 && alternate != 0 {
+        let table = if t.init_pipe != 0 && alternate != 0 {
             WALL_SPECIAL
         } else {
             KICKER_SPECIAL
@@ -424,7 +422,7 @@ pub fn build_trick_desc(
         }
         set_bits(c, id, 0xfff8_ffff, ((flips as u32) & 7) << 16);
         if flips > 0 {
-            let angle = rdf(c, m + M_FLIP_ANG);
+            let angle = flip_ang;
             let positive = FpuF32::ZERO.lt(angle);
             let flip: u32 = if cnt > 0 && cnt == flips {
                 if positive { 4 } else { 3 }
@@ -452,7 +450,7 @@ pub fn build_trick_desc(
         let named = w0 & 0x0fc0_0000 == 0 && (cnt == 0 || w0 & 0xf000_0000 != 0);
         if !named {
             0
-        } else if stance != 0 && rd32(c, m + M_INIT_FAKIE) == 0 {
+        } else if stance != 0 && t.init_fakie == 0 {
             2
         } else if spins == 0 && flips == 0 && n > 0 {
             1
@@ -466,19 +464,19 @@ pub fn build_trick_desc(
 
     // The grabs: the first, then "late" with the second (or 1 for a third).
     if n > 0 {
-        let grab = rd32(c, m + M_GRAB_LIST) & 0x7f;
+        let grab = t.grabs[0] & 0x7f;
         set_bits(c, id1, 0xffff_fc07, grab << 3);
         if n >= 2 {
             set_bits(c, id1, !0, 0x400);
             if n == 2 {
-                let late = rd32(c, m + M_GRAB_LIST + 4) & 0x7f;
+                let late = t.grabs[1] & 0x7f;
                 set_bits(c, id1, 0xfffc_07ff, late << 11);
             } else {
                 set_bits(c, id1, 0xfffc_07ff, 0x800);
             }
         }
     }
-    let handplant = rd32(c, m + M_HANDPLANT);
+    let handplant = t.handplant;
     if handplant != 0 {
         set_bits(c, id1, 0xfff3_ffff, (handplant & 3) << 18);
     }
@@ -516,32 +514,32 @@ fn a_load_list_compare(c: &mut Cpu) {
 /// 0x4a1078; the count 44 goes to +0x1b4 first), construct each, then +0x1b0 holds the array
 /// and each entry is numbered (`index` at +0x98, the loop re-reads the array and the count).
 pub fn init_hudfx(c: &mut Cpu, m: u32, rider: u32) -> R<()> {
-    wr32(c, m + M_RIDER, rider);
+    with_metrix(c, m, |x| x.rider = rider);
     let slot = read_rider(c, rider, |r| r.view_index);
     if slot < 0 {
         return Ok(());
     }
-    wr32(c, m + M_HUDFX_COUNT, HUD_COUNT);
+    with_metrix(c, m, |x| x.num_hu_dfx = HUD_COUNT as i32);
     let array = gcall(c, NEW_NAMED, [HUD_BYTES, HUD_POOL_TAG])?;
     let mut p = array;
     for _ in 0..HUD_COUNT {
         gcall(c, HUDFX_CTOR, [p])?;
         p = p.wrapping_add(HUD_SLOT_SIZE);
     }
-    wr32(c, m + M_HUDFX, array);
-    let count = rd32(c, m + M_HUDFX_COUNT) as i32;
+    with_metrix(c, m, |x| x.hu_dfx = array);
+    let count = read_metrix(c, m, |x| x.num_hu_dfx);
     if count <= 0 {
         return Ok(());
     }
     let mut i = 0i32;
     loop {
-        let bank = rd32(c, m + M_HUDFX);
+        let bank = read_metrix(c, m, |x| x.hu_dfx);
         let at = bank
             .wrapping_add(HUD_SLOT_SIZE.wrapping_mul(i as u32))
             .wrapping_add(HUD_INDEX);
         wr32(c, at, i as u32);
         i = i.wrapping_add(1);
-        let count = rd32(c, m + M_HUDFX_COUNT) as i32;
+        let count = read_metrix(c, m, |x| x.num_hu_dfx);
         if i >= count {
             break;
         }
@@ -562,7 +560,7 @@ fn a_init_hudfx(c: &mut Cpu) {
 /// cash (`AwardPoints(m, 1, amount)`, `f12` as the caller left it). Adds the points to
 /// `m.+0x198`. 0.0.
 pub fn award_bonus_points(c: &mut Cpu, m: u32, pts: i32) -> R<FpuF32> {
-    let scale = rdf(c, m + M_POINT_SCALE);
+    let scale = FpuF32::from_f32(read_metrix(c, m, |x| x.points_multiplier));
     let v = (FpuF32::from_i32(pts) * scale + FpuF32(F_HALF)).to_i32();
     let be = gcall(c, BE_GET_INSTANCE, [m, pts as u32])?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
@@ -576,8 +574,9 @@ pub fn award_bonus_points(c: &mut Cpu, m: u32, pts: i32) -> R<FpuF32> {
         let amount = (v / 500).min(20);
         gcall(c, AWARD_POINTS, [m, 1, amount as u32])?;
     }
-    let total = rd32(c, m + M_TOTAL_POINTS).wrapping_add(v as u32);
-    wr32(c, m + M_TOTAL_POINTS, total);
+    with_metrix(c, m, |x| {
+        x.totals.total_points = x.totals.total_points.wrapping_add(v)
+    });
     Ok(FpuF32::ZERO)
 }
 
@@ -621,7 +620,7 @@ fn a_show_hud_msg_2b(c: &mut Cpu) {
 /// then `SetSpinAmount(m, o)`; its answer is the function's (`v0`, `f0` as the callee left
 /// them).
 pub fn set_grind_orientation(c: &mut Cpu, m: u32, o: u32) -> R<u32> {
-    wr32(c, m + M_GRIND_ORIENTATION, o);
+    with_metrix(c, m, |x| x.cur_trick_railslide_mode = o as i32);
     gcall(c, SET_SPIN_AMOUNT, [m, o])
 }
 
@@ -640,11 +639,13 @@ fn a_set_grind_orientation(c: &mut Cpu) {
 /// cleared, the grind started (+0x5c = 1) and `b` recorded at +0x20 and +0xc, `a` at +0x70.
 /// Answers 1 with 0.0 in `f0` (the cleared progress the old body loaded last).
 pub fn start_uber_grind(c: &mut Cpu, m: u32, a: u32, b: u32) {
-    wr32(c, m + M_GRIND_PROGRESS, 0);
-    wr32(c, m + M_GRIND_ORIENTATION, b);
-    wr32(c, m + M_UBER_GRIND, a);
-    wr32(c, m + M_GRIND_ACTIVE, 1);
-    wr32(c, m + M_INIT_RAIL_MODE, b);
+    with_metrix(c, m, |x| {
+        x.cur_trick_uber_grind_hold_sec = 0.0;
+        x.cur_trick_railslide_mode = b as i32;
+        x.cur_trick_uber_grind = a as i32;
+        x.cur_trick_is_uber = 1;
+        x.init_trick_railslide_mode = b as i32;
+    });
 }
 
 fn a_start_uber_grind(c: &mut Cpu) {
@@ -690,6 +691,23 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
+    const M_INIT_FAKIE: u32 = 0x0;
+    const M_INIT_PIPE: u32 = 0x4;
+    const M_INIT_LATE_SPIN: u32 = 0x8;
+    const M_INIT_RAIL_MODE: u32 = 0xc;
+    const M_INIT_PRESS_MODE: u32 = 0x10;
+    const M_CUR_RAIL_MODE: u32 = 0x20;
+    const M_CUR_RAIL_DIST: u32 = 0x24;
+    const M_CUR_PRESS_MODE: u32 = 0x28;
+    const M_CUR_PRESS_SEC: u32 = 0x2c;
+    const M_SPIN_ANG: u32 = 0x34;
+    const M_FLIP_ANG: u32 = 0x38;
+    const M_GRAB_LIST: u32 = 0x60;
+    const M_UBER_GRIND: u32 = 0x70;
+    const M_HANDPLANT: u32 = 0x7c;
+    const M_POINT_SCALE: u32 = 0x1c4;
+    const M_RIDER: u32 = 0x1ac;
+    const M_HUDFX_COUNT: u32 = 0x1b4;
     /// The rider's HUD slot (`view_index`) and goofy-stance flag, as the fixtures write them.
     const R_HUD_SLOT: u32 = 0x870;
     const R_GOOFY: u32 = 0x324;

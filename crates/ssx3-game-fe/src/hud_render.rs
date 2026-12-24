@@ -48,7 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
 pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
@@ -350,6 +350,16 @@ pub fn sub(base: u64, field: u32) -> u64 {
 /// `lw base+field`, sign-extended.
 pub fn word(c: &mut Cpu, base: u64, field: u32) -> u64 {
     c.lw(at(base, field))
+}
+
+/// The screen's item list (`metrix.hu_dfx`), sign-extended like `lw`.
+fn screen_items(c: &mut Cpu, screen: u64) -> u64 {
+    sx(read_metrix(c, screen as u32, |x| x.hu_dfx))
+}
+
+/// The screen's item count (`metrix.num_hu_dfx`), sign-extended like `lw`.
+fn screen_count(c: &mut Cpu, screen: u64) -> u64 {
+    read_metrix(c, screen as u32, |x| x.num_hu_dfx) as i64 as u64
 }
 
 /// `lwc1 base+field`.
@@ -1076,7 +1086,7 @@ fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
     }
     // The pulse of item 24 (read even without an item list: then at address 0).
     r.hint_t = FpuF32(0xbf80_0000);
-    let items = word(c, r.screen, screen::ITEMS);
+    let items = screen_items(c, r.screen);
     r.recovered = false;
     r.hint_fill = ZERO;
     let probe = if items != 0 {
@@ -1102,13 +1112,13 @@ fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
 /// The item loop of the current meter from item `start` on (the old body's loop end re-reads
 /// the screen's count after each item).
 pub fn run_items_from(c: &mut Cpu, r: &mut HudRender, start: u64) -> Res<()> {
-    let count = word(c, r.screen, screen::COUNT);
+    let count = screen_count(c, r.screen);
     if !((start as i64) < (count as i64)) {
         return Ok(());
     }
     let mut index = start;
     loop {
-        let items = word(c, r.screen, screen::ITEMS);
+        let items = screen_items(c, r.screen);
         let base = if items == 0 {
             0
         } else {
@@ -1138,7 +1148,7 @@ pub fn run_items_from(c: &mut Cpu, r: &mut HudRender, start: u64) -> Res<()> {
             };
             dispatch(c, r, &it)?;
         }
-        let total = word(c, r.screen, screen::COUNT);
+        let total = screen_count(c, r.screen);
         if !((next as i64) < (total as i64)) {
             return Ok(());
         }

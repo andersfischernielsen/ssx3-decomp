@@ -32,7 +32,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{
+    GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,11 +96,6 @@ const AI_INDEX_SLOT: u32 = 7;
 /// The air reverse hands pointers to the rider's position and velocity to the predictor.
 const R_POS: u32 = 0x110;
 const R_GROUND: u32 = 0x1e0;
-/// Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
-const PRED_SURFACE: u32 = 0x90;
-const PRED_NORMAL: u32 = 0x10;
-const PRED_POINT: u32 = 0x20;
-const PRED_STATE: u32 = 0xac;
 /// The world: `*(gp - 0x848)`; its game at `+0x84`; the game's surface table at `+0x44`
 /// (`0xb0` bytes per surface, a plane pointer at `+0x44` of an entry).
 const GP_WORLD: u32 = 0x848;
@@ -333,6 +330,22 @@ fn a_rider_update_sphere_tree(c: &mut Cpu) {
 
 // --- Rider_TryAirReverse. ----------------------------------------------------------------------
 
+/// Whether the surface row `surface` of the cache at `table` has a plane (`is_reset_surface`'s word).
+fn surface_plane(c: &mut Cpu, table: u32, surface: u32) -> bool {
+    match read_surf_prop(c, table, |t| {
+        t.surf_data
+            .get(surface as usize)
+            .map(|d| d.is_reset_surface)
+    }) {
+        Some(plane) => plane != 0,
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
+            rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
+        }
+    }
+}
+
 /// `bool Rider_TryAirReverse(Rider* rider)` (0x114db8): in the air with a landing predicted
 /// (predictor state 1 or 3), check the rider is above the landing plane (`up . A >= 0`), moving
 /// into the ground slowly enough (`vel . ground <= 277.8`) and along the plane (`vel . A <= 0.9`),
@@ -344,30 +357,28 @@ fn a_rider_update_sphere_tree(c: &mut Cpu) {
 /// table) or the predictor's landing point.
 pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     let pred = read_rider(c, rider, |r| r.air_predictor);
-    let state = rd32(c, pred.wrapping_add(PRED_STATE));
+    let state = read_air_predictor(c, pred, |p| p.sim_state as u32);
     if state != 1 && state != 3 {
         return Ok(false);
     }
 
     // The plane: `a` (the direction the rider must be above) and `b` (its second axis).
     let world = gp_word(c, GP_WORLD);
-    let surface = rd32(c, pred.wrapping_add(PRED_SURFACE));
+    let surface = read_air_predictor(c, pred, |p| p.guess_land_surface as u32);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let (up, ground) = read_rider(c, rider, |r| (lanes(r.rider_root[2]), lanes(r.velocity)));
     let table = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-    let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
     let own_plane = if surface == SURFACE_OWN_PLANE {
         true
     } else {
-        rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
+        surface_plane(c, table, surface)
     };
     let (a, b) = if own_plane {
         (up, ground)
     } else {
-        (
-            rdq(c, pred.wrapping_add(PRED_POINT)),
-            rdq(c, pred.wrapping_add(PRED_NORMAL)),
-        )
+        read_air_predictor(c, pred, |p| {
+            (lanes(p.guess_land_normal), lanes(p.guess_land_velocity))
+        })
     };
 
     // Above the plane ...
@@ -802,6 +813,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
+    const PRED_SURFACE: u32 = 0x90;
+    const PRED_NORMAL: u32 = 0x10;
+    const PRED_POINT: u32 = 0x20;
+    const PRED_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};

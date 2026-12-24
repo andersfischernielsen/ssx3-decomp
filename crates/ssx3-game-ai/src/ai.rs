@@ -23,7 +23,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,12 +144,9 @@ const RIDER_SUB: u32 = 0x6c0;
 /// The vtable slots of the rider sub-object.
 const SUB_SLOT_DESTROY: u32 = 1;
 const SUB_SLOT_QUERY: u32 = 9;
-/// The statistics block of the metrics and the fields `RiderMetrix_ResetStats` touches.
+/// The statistics block of the metrics (`RiderMetrix::totals`).
 const METRIX_STATS: u32 = 0xfc;
 const METRIX_STATS_SIZE: u32 = 0xac;
-const METRIX_LAST_TRICK: u32 = 0x18c;
-const METRIX_LAST_COPY: u32 = 0x198;
-const METRIX_LAST_SRC: u32 = 0x1c8;
 /// The render slot interface of the graphics manager: the vtable pointer (`+0x10d8`) and the
 /// free slot method (`+0x390`/`+0x394` of the vtable: slot 0x72).
 const GFX_SLOT_VTABLE: u32 = 0x10d8;
@@ -305,10 +302,14 @@ pub fn ai_select_race_state(c: &mut Cpu, ai: u32, state: u32) {
 /// `void RiderMetrix_ResetStats(RiderMetrix *m)` (0x1175b8): clear the statistics block, mark
 /// the last trick as none (-1) and carry the source word into the copy.
 pub fn rider_metrix_reset_stats(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, EA_MEM_SET, [this + METRIX_STATS, 0, METRIX_STATS_SIZE])?;
-    let carried = rd32(c, this + METRIX_LAST_SRC);
-    wr32(c, this + METRIX_LAST_TRICK, u32::MAX);
-    wr32(c, this + METRIX_LAST_COPY, carried);
+    let stats = this + METRIX_STATS;
+    c.lend_span(stats, METRIX_STATS_SIZE, |c| {
+        gcall(c, EA_MEM_SET, [stats, 0, METRIX_STATS_SIZE])
+    })?;
+    with_metrix(c, this, |x| {
+        x.totals.best_trick_points = -1;
+        x.totals.total_points = x.points_total_initial;
+    });
     Ok(())
 }
 
@@ -414,7 +415,9 @@ pub fn ai_reset_riders(c: &mut Cpu, ai: u32, clear: u32) -> R<()> {
             if answer != 0 || clear != 0 {
                 let rider = list_get(c, ai, RiderList::Roster, i);
                 let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
-                gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
+                c.peek_span(stats, METRIX_STATS_SIZE, |c| {
+                    gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])
+                })?;
                 let rider = list_get(c, ai, RiderList::Roster, i);
                 gcall(c, RIDER_RESET, [rider])?;
             }
@@ -447,7 +450,9 @@ pub fn ai_reset_rider_stats(c: &mut Cpu, ai: u32) -> R<()> {
         loop {
             let rider = list_get(c, ai, RiderList::Roster, i);
             let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
-            gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
+            c.peek_span(stats, METRIX_STATS_SIZE, |c| {
+                gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])
+            })?;
             let rider = list_get(c, ai, RiderList::Roster, i);
             let metrix = read_rider(c, rider, |r| r.metrix);
             gcall(c, RIDER_METRIX_RESET_STATS, [metrix])?;
@@ -662,7 +667,9 @@ pub fn ai_destroy_all_riders(c: &mut Cpu, ai: u32) -> R<()> {
         loop {
             let rider = list_get(c, ai, RiderList::Roster, i);
             let stats = read_rider(c, rider, |r| r.metrix).wrapping_add(METRIX_STATS);
-            gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])?;
+            c.peek_span(stats, METRIX_STATS_SIZE, |c| {
+                gcall(c, BE_SCORE_UPDATE_BEST_STATS, [i, stats])
+            })?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Roster) {
                 break;

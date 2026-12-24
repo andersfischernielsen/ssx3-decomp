@@ -37,7 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider::{Rider, RiderPair};
-use ssx3_game_base::race::{Ai, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,8 +140,6 @@ const PATH_AHEAD: FpuF32 = FpuF32(0x4447_0000);
 /// `gvcall`.
 const R_POS_OBJ: u32 = 0x6c0;
 const SLOT_GET_POSITION: u32 = 5;
-/// The score object's points word.
-const SCORE_POINTS: u32 = 0x198;
 
 /// `RiderBase`: the rider (`+0x18`) and its state words.
 const RB_RIDER: u32 = 0x18;
@@ -407,7 +405,7 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
                     // Rank by score.
                     if read_rider(c, rider, |r| r.is_actor) == 0 {
                         let score = read_rider(c, rider, |r| r.metrix);
-                        let points = rd32(c, score.wrapping_add(SCORE_POINTS));
+                        let points = read_metrix(c, score, |x| x.totals.total_points) as u32;
                         wr32(c, keys + 4 * i, points);
                     } else {
                         wr32(c, keys + 4 * i, 0xffff_0001);
@@ -695,6 +693,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The score object's points word.
+    const SCORE_POINTS: u32 = 0x198;
     // The rider's guest layout the fixtures write (the code reads `race::rider::Rider`).
     const REL_SIZE: u32 = 0x24;
     const REL_VALID: u32 = 0x0;

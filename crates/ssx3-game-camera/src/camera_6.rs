@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
+use ssx3_game_base::race::{GameCamera, GameModule, read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,7 +107,6 @@ const CONTROLLER_INPUT: u32 = 0xc;
 
 // The rider camera target.
 const TARGET_RIDER: u32 = 0x4;
-const STATE_AIR_TIME: u32 = 0x98;
 
 // The algorithm (`ChaseCameraAlgorithm` and the manual cameras).
 const CA_FOV: u32 = 0x0;
@@ -328,7 +327,7 @@ pub fn rider_camera_target_get_handplant_data1(c: &mut Cpu, target: u32) -> u32 
 pub fn rider_camera_target_get_air_time(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
     let state = read_rider(c, rider, |x| x.air_predictor);
-    rdf(c, state.wrapping_add(STATE_AIR_TIME))
+    read_air_predictor(c, state, |x| FpuF32::from_f32(x.total_air_time))
 }
 
 /// `void* RiderCameraTarget_GetJumpOrigin(target)` (0x15f6e0): the address of the surface

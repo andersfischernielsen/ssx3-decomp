@@ -7,12 +7,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_metrix, with_metrix};
 
-/// `RiderMetrix` fields.
-const MESSAGES: u32 = 0x1b0;
-const MESSAGE_COUNT: u32 = 0x1b4;
+/// Address of the bit set inside the metrix (`active_fx_list_cache`).
 const ACTIVE_BITS: u32 = 0x1b8;
-const BITS_STALE: u32 = 0x1c0;
 
 /// A message record starts with its id. This id has no bit.
 const MESSAGE_SIZE: u64 = 0x9c;
@@ -38,18 +36,19 @@ fn add_listed(c: &mut Cpu) {
     abi::set_reg(c, T0, 0);
     loop {
         let metrix = Addr(abi::r32(c, A2));
-        let record = abi::addu(abi::reg(c, T0), metrix.off(MESSAGES).lw(c));
+        let messages = read_metrix(c, metrix.0, |m| m.hu_dfx);
+        let record = abi::addu(abi::reg(c, T0), sx(messages));
         let id = Addr(record as u32).lw(c);
         abi::set_reg(c, V1, id);
         if id != UNTRACKED_ID {
             let (word, mask) = bit(abi::reg(c, T1), id);
             let at = Addr(word as u32);
-            let merged = at.lw(c) | mask;
-            at.sw(c, merged);
+            let merged = c.peek_at(&[at.0], |c| at.lw(c)) | mask;
+            c.lend_at(&[at.0], |c| at.sw(c, merged));
             abi::set_reg(c, V1, merged);
             abi::set_reg(c, A0, mask);
         }
-        let count = metrix.off(MESSAGE_COUNT).lw(c);
+        let count = sx(read_metrix(c, metrix.0, |m| m.num_hu_dfx) as u32);
         let next = abi::addu(abi::reg(c, A3), 1);
         let more = abi::slt(next, count);
         abi::set_reg(c, A3, next);
@@ -69,21 +68,23 @@ fn add_listed(c: &mut Cpu) {
 fn is_active(c: &mut Cpu, metrix: u64) -> bool {
     abi::set_reg(c, A2, metrix);
     let base = Addr(metrix as u32);
-    if base.off(MESSAGES).lw(c) == 0 {
+    if read_metrix(c, base.0, |m| m.hu_dfx) == 0 {
         return false;
     }
     abi::set_word(c, T2, base.off(ACTIVE_BITS).0);
-    if base.off(BITS_STALE).lw(c) != 0 {
+    if read_metrix(c, base.0, |m| m.is_active_fx_list_cache_invalid) != 0 {
         abi::set_reg(c, A3, 0);
-        if base.off(MESSAGE_COUNT).lw(c) as i64 > 0 {
+        if read_metrix(c, base.0, |m| m.num_hu_dfx) > 0 {
             add_listed(c);
         }
-        Addr(abi::r32(c, A2)).off(BITS_STALE).write_u32(c, 0);
+        let at = abi::r32(c, A2);
+        with_metrix(c, at, |m| m.is_active_fx_list_cache_invalid = 0);
     }
     let (word, mask) = bit(abi::reg(c, T2), abi::reg(c, A1));
     abi::set_reg(c, V1, word);
     abi::set_reg(c, A0, mask);
-    Addr(word as u32).lw(c) & mask != 0
+    let at = word as u32;
+    c.peek_at(&[at], |c| Addr(at).lw(c)) & mask != 0
 }
 
 fn a_is_active(c: &mut Cpu) {
@@ -103,6 +104,9 @@ mod tests {
     use crate::difftest::{DATA, RA as CALLER, fakes, fill};
     use crate::ssx3_ee::s00;
 
+    const MESSAGES: u32 = 0x1b0;
+    const MESSAGE_COUNT: u32 = 0x1b4;
+    const BITS_STALE: u32 = 0x1c0;
     const METRIX: u32 = DATA + 0x5000;
     const OTHER_METRIX: u32 = DATA + 0x5400;
     const LIST: u32 = DATA + 0x6000;

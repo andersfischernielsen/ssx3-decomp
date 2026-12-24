@@ -4,7 +4,7 @@
 //! `RiderMetrix_ResetTrick`. The old bodies are in `ai.rs`, `rider_states.rs`, `dispatch.rs`,
 //! `misc.rs` and `rider_logic.rs`; the generated twins are the oracle of the tests.
 //!
-//! The riders are read through the typed rider; the AI manager, the metrix and the stick values stay in guest RAM where
+//! The riders are read through the typed rider and the metrix through its typed struct; the AI manager and the stick values stay in guest RAM where
 //! register-level code still reads them, through named offsets. Calls into code that is still
 //! register-level (the animation controller, the collision object, `EA_MemSet`, the aggression
 //! queries, `Math_Atan` and `Math_SinCos`) stay `gcall` by address; `Math_SinCos` gets a scratch
@@ -27,7 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, Rider, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, Rider, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,16 +87,8 @@ const WALL_PI_SUB: u32 = 0x7ee0;
 const WALL_LIMIT: u32 = 0x7edc;
 const WALL_STEP: u32 = 0x7ed8;
 
-/// The `cRiderMetrix` fields `RiderMetrix_ResetTrick` clears: the multiplier (1.0), the timers
-/// that mean "unused" (-1.0), the trick ids (three words, `EA_MemSet` to 0) and everything else
-/// (0).
-const METRIX_MULTIPLIER: u32 = 0x18;
-const METRIX_UNUSED_TIMERS: [u32; 6] = [0x24, 0x2c, 0x30, 0x40, 0x6c, 0x78];
+/// The trick ids of the `cRiderMetrix` (`cur_trick_grab_list`): three words, `EA_MemSet` to 0.
 const METRIX_TRICK_IDS: u32 = 0x60;
-const METRIX_ZEROED: [u32; 29] = [
-    0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x1c, 0x20, 0x28, 0x34, 0x38, 0x3c, 0x44, 0x48, 0x4c, 0x50,
-    0x54, 0x58, 0x5c, 0x70, 0x74, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x98,
-];
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -313,14 +305,46 @@ pub fn rider_translate(c: &mut Cpu, rider: u32, delta: u32) -> R<()> {
 /// counters and flags 0, the multiplier 1.0, the timers that mean "unused" -1.0 and the three
 /// trick ids.
 pub fn rider_metrix_reset_trick(c: &mut Cpu, m: u32) -> R<()> {
-    for off in METRIX_ZEROED {
-        wr32(c, m.wrapping_add(off), 0);
-    }
-    for off in METRIX_UNUSED_TIMERS {
-        wrf(c, m.wrapping_add(off), -FpuF32::ONE);
-    }
-    wrf(c, m.wrapping_add(METRIX_MULTIPLIER), FpuF32::ONE);
-    gcall(c, EA_MEM_SET, [m.wrapping_add(METRIX_TRICK_IDS), 0, 12])?;
+    with_metrix(c, m, |x| {
+        x.init_trick_is_fakie = 0;
+        x.init_trick_is_pipe = 0;
+        x.init_trick_is_late_spin = 0;
+        x.init_trick_railslide_mode = 0;
+        x.init_trick_press_mode = 0;
+        x.cur_trick_power = 0.0;
+        x.cur_trick_point_mult = 1.0;
+        x.cur_trick_style_power = 0.0;
+        x.cur_trick_railslide_mode = 0;
+        x.cur_trick_railslide_dist = -1.0;
+        x.cur_trick_press_mode = 0;
+        x.cur_trick_press_sec = -1.0;
+        x.cur_trick_air_sec = -1.0;
+        x.cur_trick_spin_ang = 0.0;
+        x.cur_trick_flip_ang = 0.0;
+        x.cur_grab_power_per_tick = 0.0;
+        x.cur_grab_hold_sec = -1.0;
+        x.cur_trick_total_grab_hold_sec = 0.0;
+        x.cur_trick_max_grab_hold_sec = 0.0;
+        x.cur_trick_num_grabs = 0;
+        x.cur_trick_num_tweaks = 0;
+        x.cur_trick_num_ubers = 0;
+        x.cur_trick_num_super_ubers = 0;
+        x.cur_trick_is_uber = 0;
+        x.cur_trick_uber_grind_hold_sec = -1.0;
+        x.cur_trick_uber_grind = 0;
+        x.cur_trick_num_uber_grinds = 0;
+        x.cur_trick_handplant_hold_sec = -1.0;
+        x.cur_trick_handplant = 0;
+        x.cur_trick_num_handplants = 0;
+        x.cur_trick_bonus_points = 0;
+        x.cur_trick_big_air_bonus_level = 0;
+        x.cur_trick_long_grab_bonus_level = 0;
+        x.cur_trick_long_press_bonus_level = 0;
+        x.cur_trick_long_plant_bonus_level = 0;
+        x.cur_trick_long_rail_bonus_level = 0;
+    });
+    let ids = m.wrapping_add(METRIX_TRICK_IDS);
+    c.lend_span(ids, 12, |c| gcall(c, EA_MEM_SET, [ids, 0, 12]))?;
     Ok(())
 }
 

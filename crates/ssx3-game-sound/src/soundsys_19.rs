@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -444,7 +444,7 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     let physics = read_rider(c, rider, |x| x.air_predictor);
     let gp = c.g[GP][0] as u32;
     let limit = rd32(c, gp.wrapping_add(GP_SLOW_LIMIT as u32));
-    let value = rd32(c, physics.wrapping_add(0x98));
+    let value = read_air_predictor(c, physics, |a| a.total_air_time.to_bits());
     if FpuF32(value).lt(FpuF32(limit)) {
         return Ok(());
     }

@@ -40,7 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 
@@ -132,8 +132,6 @@ const R_VEL: u32 = 0x1e0;
 const R_CONTROLLER: u32 = 0x6c0;
 const CTL_CONTACT_DELTA: u32 = 0x40;
 const CTL_CONTACT_FN: u32 = 0x44;
-/// The wall record (`+0x28` the collision mask word).
-const WALLS_MASK: u32 = 0x28;
 
 /// `PostUpdate`'s frame (the wipeout record).
 const POST_FRAME: u32 = 0x80;
@@ -348,6 +346,20 @@ pub fn rider_air_state_play_land_anim2(c: &mut Cpu, this: u32, vy: FpuF32) -> R<
 
 // --- RiderGroundState_PostUpdate. --------------------------------------------------------------
 
+/// Whether the surface row `index` of the cache at `table` is a reset surface.
+fn reset_surface(c: &mut Cpu, table: u32, index: u32) -> bool {
+    match read_surf_prop(c, table, |t| {
+        t.surf_data.get(index as usize).map(|d| d.is_reset_surface)
+    }) {
+        Some(flag) => flag != 0,
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
+            rd32(c, entry.wrapping_add(M_RESET_FLAG)) != 0
+        }
+    }
+}
+
 /// `void RiderGroundState_PostUpdate(GroundState* this)` (0x13f178): when the state is leaving,
 /// launch the rider into the air (slew step -1); otherwise a wipeout material (0x12) starts a
 /// wipeout from the rider's position and normalised velocity, and a material with the reset
@@ -366,7 +378,6 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
         let module = rd32(c, game.wrapping_add(APP_GAME_MODULE));
         let table = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
-        let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
         if index == 0x12 {
             framed(c, POST_FRAME, |c, buf| {
                 let (pos, vel, up, material) = read_rider(c, rider, |x| {
@@ -388,7 +399,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
                 gcall(c, START_WIPEOUT, [rider, 0x168, 0, material])?;
                 Ok(())
             })?;
-        } else if rd32(c, entry.wrapping_add(M_RESET_FLAG)) != 0
+        } else if reset_surface(c, table, index)
             || (read_rider(c, rider, |x| x.surface_flags) & 2) != 0
         {
             gcall(c, CHECK_RESET_PATH, [rider, 0, 1])?;
@@ -400,11 +411,11 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + GS_RIDER);
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     let mask = rd32(c, GP_BASE.wrapping_sub(GP_WALL_MASK));
-    wr32(c, walls.wrapping_add(WALLS_MASK), mask);
+    with_sphere_tree(c, walls, |x| x.sph_mask = mask);
     gcall(c, GROUND_COLLIDE_WALLS, [this, rider])?;
     let rider = rd32(c, this + GS_RIDER);
     let walls = read_rider(c, rider, |x| x.sphere_tree);
-    wr32(c, walls.wrapping_add(WALLS_MASK), 0xffff_ffff);
+    with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     let rider = rd32(c, this + GS_RIDER);
     gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
     let rider = rd32(c, this + GS_RIDER);
@@ -840,6 +851,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const WALLS_MASK: u32 = 0x28;
     use super::*;
     // Rider offsets the tests write raw.
     const R_POS_Y: u32 = 0x118;

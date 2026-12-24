@@ -36,7 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -162,11 +162,9 @@ mod rider_off {
 #[cfg(all(test, feature = "ee-reference"))]
 use rider_off::*;
 
-/// `RiderMetrix`: the trick count, the chain and the score words.
-const M_TRICKS: u32 = 0x114;
-const M_CHAIN: u32 = 0x134;
-const M_SCORE: u32 = 0x198;
+/// `RiderMetrix::totals`, the statistics block the replay is handed.
 const M_LAND_BLOCK: u32 = 0xfc;
+const M_LAND_BLOCK_SIZE: u32 = 0xac;
 
 /// The impact record (`Rider_StartWipeout`'s fifth argument): the speed, and the spray words.
 const HIT_SPEED: u32 = 0x30;
@@ -346,9 +344,13 @@ pub fn rider_bank_trick_boost(
         (r.is_riding_fakie, r.is_goofy_stance, r.metrix)
     });
     let differs = (fakie ^ goofy) != 0;
-    let tricks_before = rd32(c, metrix + M_TRICKS) as i32;
-    let chain_before = rd32(c, metrix + M_CHAIN) as i32;
-    let score_before = rd32(c, metrix + M_SCORE);
+    let (tricks_before, chain_before, score_before) = read_metrix(c, metrix, |x| {
+        (
+            x.totals.num_uber_tricks,
+            x.totals.num_combo_chain_links,
+            x.totals.total_points as u32,
+        )
+    });
     c.g[T0][0] = sx(a3);
     gcall(c, LAND_TRICK, [metrix, differs as u32, a1, a2])?;
     let boost = FpuF32(c.f[0]);
@@ -356,15 +358,18 @@ pub fn rider_bank_trick_boost(
     let manager = rd32(c, AI_MANAGER_PTR);
     let (metrix, target) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
     let holder = rd32(c, manager + AIM_HOLDER);
-    let tricks_after = rd32(c, metrix + M_TRICKS) as i32;
+    let (tricks_after, chain_after, score_after) = read_metrix(c, metrix, |x| {
+        (
+            x.totals.num_uber_tricks,
+            x.totals.num_combo_chain_links,
+            x.totals.total_points as u32,
+        )
+    });
     let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
-    let chain_after = rd32(c, metrix + M_CHAIN) as i32;
-    let score_after = rd32(c, metrix + M_SCORE);
-    gcall(
-        c,
-        REPLAY_ON_RIDER_LAND,
-        [replay, target, metrix.wrapping_add(M_LAND_BLOCK)],
-    )?;
+    let block = metrix.wrapping_add(M_LAND_BLOCK);
+    c.peek_span(block, M_LAND_BLOCK_SIZE, |c| {
+        gcall(c, REPLAY_ON_RIDER_LAND, [replay, target, block])
+    })?;
 
     // The ten-trick chain: the count grows by the new tricks, up to ten; full starts the timer.
     let more_tricks = tricks_before < tricks_after;
@@ -765,6 +770,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// `RiderMetrix`: the trick count, the chain and the score words.
+    const M_TRICKS: u32 = 0x114;
+    const M_CHAIN: u32 = 0x134;
+    const M_SCORE: u32 = 0x198;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const HOLDER_REPLAY: u32 = 0x28;
     use super::*;

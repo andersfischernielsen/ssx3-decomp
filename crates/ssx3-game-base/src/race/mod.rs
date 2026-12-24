@@ -25,4 +25,4 @@ pub use game_module::GameModule;
 pub use metrix::{RiderMetrix, read_metrix, with_metrix};
 pub use rider::{Rider, lend_rider, read_rider, with_rider};
 pub use sphere_tree::{RiderSphereTree, read_sphere_tree, with_sphere_tree};
-pub use surf_prop::{SurfPropCache, read_surf_prop, with_surf_prop};
+pub use surf_prop::{SurfData, SurfPropCache, read_surf_prop, with_surf_prop};

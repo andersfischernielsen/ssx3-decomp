@@ -38,7 +38,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -47,27 +47,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
-
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
-
-/// `+0x14`: the trick boost added to the boost strength.
-const M_TRICK_BOOST: u32 = 0x14;
-/// `+0x1c`: the style power the grade adds to.
-const M_STYLE_POWER: u32 = 0x1c;
-/// `+0x54`: the running trick counter, `+0x5c`: the "a trick landed" flag.
-const M_TRICK_COUNT: u32 = 0x54;
-const M_TRICK_FLAG: u32 = 0x5c;
-/// `+0x84`: the bonus points.
-const M_BONUS: u32 = 0x84;
-/// `+0x9c` combo count, `+0xa0` combo points, `+0xa4` combo clock.
-const M_COMBO_COUNT: u32 = 0x9c;
-const M_COMBO_POINTS: u32 = 0xa0;
-const M_COMBO_CLOCK: u32 = 0xa4;
-/// `+0x198`: the points total.
-const M_POINTS_TOTAL: u32 = 0x198;
-/// `+0x1ac`: the rider, `+0x1b0`: the HUD slot bank.
-const M_RIDER: u32 = 0x1ac;
-const M_SLOTS: u32 = 0x1b0;
 
 // --- The rider fields. --------------------------------------------------------------------------
 
@@ -245,10 +224,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
@@ -357,11 +332,11 @@ fn slot_fraction(c: &mut Cpu, slot: u32) -> FpuF32 {
 }
 
 fn bank(c: &mut Cpu, m: u32) -> u32 {
-    rd32(c, m + M_SLOTS)
+    read_metrix(c, m, |x| x.hu_dfx)
 }
 
 fn rider_of(c: &mut Cpu, m: u32) -> u32 {
-    rd32(c, m + M_RIDER)
+    read_metrix(c, m, |x| x.rider)
 }
 
 fn remove(c: &mut Cpu, m: u32, id: u32) -> R<()> {
@@ -665,11 +640,12 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     // The style power gains `grade / 1200` per 60 Hz tick.
     let k = lit(c, L_GRADE_GAIN);
     let gain = rate_step_60(c, grade * k);
-    let style = rdf(c, m + M_STYLE_POWER);
-    wrf(c, m + M_STYLE_POWER, style + gain);
+    let style = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_style_power));
+    let style = (style + gain).to_f32();
+    with_metrix(c, m, |x| x.cur_trick_style_power = style);
     if kind != prev {
         let n = gcall(c, GET_TRICK_BONUS, [m])?;
-        let bonus = rd32(c, m + M_BONUS);
+        let bonus = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
         let slots = bank(c, m);
         set_f12(c, FpuF32::ZERO);
         show_delayed(c, slot_ptr(slots, 2), 2, bonus.wrapping_add(n), n)?;
@@ -730,7 +706,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let goal = if mode == 3 {
             strength
         } else {
-            let boost = rdf(c, m + M_TRICK_BOOST);
+            let boost = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_power));
             strength + boost
         };
         let cur = slot_fraction(c, s5);
@@ -781,12 +757,13 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Bar 10 (the pending tricks, limited by the room the level leaves): appears with the sound.
     let rider = rider_of(c, m);
-    let flag = rd32(c, m + M_TRICK_FLAG);
+    let (flag, count) = read_metrix(c, m, |x| {
+        (x.cur_trick_is_uber as u32, x.cur_trick_num_ubers as u32)
+    });
     let level = boost_level(c, rider) as i32;
     let room = 10i32.wrapping_sub(if level < 11 { level } else { 10 });
-    let count = rd32(c, m + M_TRICK_COUNT);
     if (flag != 0 || count != 0) && room > 0 {
-        let count = rd32(c, m + M_TRICK_COUNT) as i32;
+        let count = read_metrix(c, m, |x| x.cur_trick_num_ubers);
         let slots = bank(c, m);
         let s10 = slot_ptr(slots, 10);
         let mut n = if flag != 0 {
@@ -850,7 +827,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Slot 7: the points total.
     let slots = bank(c, m);
-    let total = rd32(c, m + M_POINTS_TOTAL);
+    let total = read_metrix(c, m, |x| x.totals.total_points) as u32;
     set_f12(c, FpuF32::ZERO);
     show_delayed(c, slot_ptr(slots, 7), 7, total, 0)?;
 
@@ -858,7 +835,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let slots = bank(c, m);
     let s3 = slot_ptr(slots, 3);
     if !slot_free(c, s3) {
-        let target = rd32(c, m + M_COMBO_POINTS) as i32;
+        let target = read_metrix(c, m, |x| x.combo_points);
         let shown = rd32(c, s3 + SLOT_VALUE) as i32;
         let cur = slot_fraction(c, s3);
         let points = approach_i(target, shown, 70);
@@ -866,10 +843,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let hi = band(c, L_S3_HI, step, true);
         let lo = band(c, L_S3_LO, step, false);
         set_f12(c, approach_band(cur, hi, lo, step));
-        let count = rd32(c, m + M_COMBO_COUNT);
+        let count = read_metrix(c, m, |x| x.num_combos) as u32;
         show_delayed(c, s3, 3, points as u32, count)?;
         // The clock tag: 4 while the clock is off, else the seconds in 3.27 steps.
-        let clock = rdf(c, m + M_COMBO_CLOCK);
+        let clock = FpuF32::from_f32(read_metrix(c, m, |x| x.combo_reset_delay));
         let slots = bank(c, m);
         let tag = if clock.lt(FpuF32::ZERO) {
             4
@@ -883,7 +860,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     // Slot 2: the bonus the combo would bank; the number shows the new total.
     let n = gcall(c, GET_TRICK_BONUS, [m])?;
     let slots = bank(c, m);
-    let points = rd32(c, m + M_BONUS);
+    let points = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
     let sum = points.wrapping_add(n);
     let s2 = slot_ptr(slots, 2);
     if !slot_free(c, s2) {
@@ -944,6 +921,26 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// `+0x14`: the trick boost added to the boost strength.
+    const M_TRICK_BOOST: u32 = 0x14;
+    /// `+0x1c`: the style power the grade adds to.
+    const M_STYLE_POWER: u32 = 0x1c;
+    /// `+0x54`: the running trick counter, `+0x5c`: the "a trick landed" flag.
+    const M_TRICK_COUNT: u32 = 0x54;
+    const M_TRICK_FLAG: u32 = 0x5c;
+    /// `+0x84`: the bonus points.
+    const M_BONUS: u32 = 0x84;
+    /// `+0x9c` combo count, `+0xa0` combo points, `+0xa4` combo clock.
+    const M_COMBO_COUNT: u32 = 0x9c;
+    const M_COMBO_POINTS: u32 = 0xa0;
+    const M_COMBO_CLOCK: u32 = 0xa4;
+    /// `+0x198`: the points total.
+    const M_POINTS_TOTAL: u32 = 0x198;
+    /// `+0x1ac`: the rider, `+0x1b0`: the HUD slot bank.
+    const M_RIDER: u32 = 0x1ac;
+    const M_SLOTS: u32 = 0x1b0;
+
     const R_BOOST_METER: u32 = 0x2f0;
     const R_BOOST_LEVEL: u32 = 0x2f4;
     const R_BOOST_STRENGTH: u32 = 0x2f8;

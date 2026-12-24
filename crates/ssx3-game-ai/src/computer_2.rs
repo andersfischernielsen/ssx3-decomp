@@ -32,7 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -88,8 +88,6 @@ const AI_WRONG_TIME: u32 = 0xe78;
 /// vtable pointer at its first word; slot 7 answers the rider's index in the race).
 const R_MOTION: u32 = 0x6c0;
 const SLOT_AI_INDEX: u32 = 7;
-/// The air predictor's height (the predictor is a separate object).
-const AIRPRED_HEIGHT: u32 = 0xa0;
 /// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the rider count at `+0x78`
 /// of the array.
 const AIM_HOLDER: u32 = 0x84;
@@ -469,7 +467,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
             if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
                 let rider = rd32(c, this.wrapping_add(AI_RIDER));
                 let pred = read_rider(c, rider, |r| r.air_predictor);
-                let height = rdf(c, pred.wrapping_add(AIRPRED_HEIGHT));
+                let height = FpuF32::from_f32(read_air_predictor(c, pred, |a| a.cur_air_time));
                 if fc(30.0).lt(height) {
                     return Ok(1);
                 }
@@ -871,6 +869,8 @@ mod tests {
     const R_SPEED: u32 = 0x4c8;
     const R_DIST_TO_FINISH: u32 = 0x4d0;
     const R_AIR_PREDICTOR: u32 = 0x788;
+    /// The air predictor's height (`cur_air_time`).
+    const AIRPRED_HEIGHT: u32 = 0xa0;
     const R_FAR_BEHIND: u32 = 0xdc;
     const R_FAR_AHEAD: u32 = 0xe0;
     const R_HAS_ID: u32 = 0xf0;

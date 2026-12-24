@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_rider, read_sphere_tree, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,8 +72,6 @@ const BOARD_NORMAL: u32 = 0xb0;
 /// The rider's saved wall contact (0x80 bytes) and saved impact record (0x40 bytes).
 const R_SAVED_CONTACT: u32 = 0x9e0;
 const R_SAVED_IMPACT: u32 = 0xa60;
-/// The sphere tree's `+0x10` is the centre.
-const TREE_CENTER: u32 = 0x10;
 
 /// The collision hull's method table (`+0x50`) and its height slot (`{ i16 delta; i16; fn }`).
 const HULL_VTABLE: u32 = 0x50;
@@ -297,7 +295,7 @@ fn is_wall(c: &mut Cpu, contact: u32) -> bool {
 /// normal: `dot(pos - centre, normal) < 0`.
 fn is_back(c: &mut Cpu, tree: u32, contact: u32) -> bool {
     let pos = rdq(c, contact.wrapping_add(CONTACT_POS));
-    let centre = rdq(c, tree.wrapping_add(TREE_CENTER));
+    let centre = lanes(read_sphere_tree(c, tree, |x| x.bound_cen));
     let normal = rdq(c, contact.wrapping_add(CONTACT_NORMAL));
     let rel = vsub(pos, centre);
     fp(vdot(rel, normal)).lt(FpuF32::ZERO)
@@ -639,6 +637,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The sphere tree's `+0x10` is the centre.
+    const TREE_CENTER: u32 = 0x10;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};

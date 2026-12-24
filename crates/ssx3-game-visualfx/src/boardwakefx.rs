@@ -29,7 +29,7 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -111,8 +111,11 @@ const WORLD_GAME: u32 = 0x84;
 #[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE: u32 = 0x44;
 const VIEW_DATA_STRIDE: u32 = 0xb0;
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_DISTANCE: u32 = 0x48;
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_SCALE: u32 = 0x4c;
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_HAS_GRIND: u32 = 0x84;
 
 const FRAME_UP: u32 = 0x00;
@@ -321,6 +324,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let view_idx = read_rider(c, rider_word as u32, |x| x.surface_type) as u32;
         let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
         let s3 = race_base.wrapping_add(view_idx.wrapping_mul(VIEW_DATA_STRIDE));
+        let surf_row = view_idx as usize;
         let live = c.lw(self_ptr.wrapping_add(WAKE_LIVE)) as i64;
 
         // --- Age loop: advance every live section, fading its first point and element ring. ---
@@ -463,7 +467,9 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         };
 
         // Distance and the board's two matrix rows.
-        let distance = rdf(c, s3.wrapping_add(RACE_DISTANCE));
+        let distance = FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
+            x.surf_data[surf_row].wake_alpha
+        }));
         let mut f4 = FpuF32(K_ONE);
         let (grind_now, model, bone_idx, slew_208) = read_rider(c, rider, |x| {
             (
@@ -526,9 +532,13 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             if f5.le(f1c) {
                 f5 = f1c.min(f2c);
             }
-            c.lw(s3.wrapping_add(RACE_HAS_GRIND))
+            read_surf_prop(c, race_base, |x| {
+                x.surf_data[surf_row].has_very_tight_turn_wake
+            }) as i64
         } else {
-            c.lw(s3.wrapping_add(RACE_HAS_GRIND))
+            read_surf_prop(c, race_base, |x| {
+                x.surf_data[surf_row].has_very_tight_turn_wake
+            }) as i64
         };
 
         let mut f20 = FpuF32::ZERO;
@@ -550,7 +560,10 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         }
 
         // Width/intensity candidate, then the alive gates.
-        let mut width = (f6 * f0_after) * rdf(c, s3.wrapping_add(RACE_SCALE));
+        let mut width = (f6 * f0_after)
+            * FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
+                x.surf_data[surf_row].wake_speed
+            }));
         let mut alive = true;
         let reg_a0 = c.lw(self_ptr);
         let ans0 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;

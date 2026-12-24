@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,7 +64,6 @@ const SYS_LAST_STEP: u32 = 0x5fec;
 
 /// The rider's meter object: the meter pointer (`+0x1b0`); the meter's values record (`+0x3a8`):
 /// max (`+4`) and current (`+8`).
-const OWNER_METER: u32 = 0x1b0;
 const METER_VALUES: u32 = 0x3a8;
 
 /// The race manager's rider pointer slots (`+0x28`), the game module's replay pointer
@@ -384,7 +383,7 @@ fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) 
 
     // The boost meter: level = floor(cur / max * 10).
     let owner = read_rider(c, rider, |x| x.metrix);
-    let meter = rd32(c, owner.wrapping_add(OWNER_METER));
+    let meter = read_metrix(c, owner, |x| x.hu_dfx);
     let values = if meter == 0 {
         0
     } else {
@@ -473,6 +472,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const OWNER_METER: u32 = 0x1b0;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};

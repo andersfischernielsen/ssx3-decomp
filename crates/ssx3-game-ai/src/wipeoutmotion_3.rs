@@ -31,7 +31,7 @@ use crate::wipeoutmotion::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, Rider, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
 
 type R<T> = Result<T, crate::call::Unwound>;
 
@@ -58,13 +58,6 @@ const WS_SPIN: u32 = 0x30;
 const R_POSITION: u32 = 0x110;
 const R_VELOCITY: u32 = 0x1e0;
 const R_GROUND_NORMAL: u32 = 0x370;
-
-/// A surface material (0xb0 bytes): the penetration factor (`+0x18`), the "reset the rider" flag
-/// (`+0x44`) and the friction curve's four `(x, y)` points (from `+0x90`).
-const MAT_SIZE: u32 = 0xb0;
-const MAT_PEN: u32 = 0x18;
-const MAT_RESET: u32 = 0x44;
-const MAT_CURVE: u32 = 0x90;
 
 /// The application object's world (`app + 0x84`) and its material table (`+0x44`).
 const APP_WORLD: u32 = 0x84;
@@ -117,28 +110,25 @@ fn vlen(v: V4) -> FpuF32 {
     fp(VuF32::sqrt(vdot(v, v)))
 }
 
-/// The friction curve at `x` (`material` the record): the first / last point's `y` outside the
-/// curve, else the linear interpolation between the two points around `x`.
-fn friction_curve(c: &mut Cpu, material: u32, x: FpuF32) -> FpuF32 {
-    let at = |i: u32| material.wrapping_add(MAT_CURVE + 8 * i);
-    let p1x = rdf(c, at(1));
+/// The friction curve at `x` (`points` the material's `(x, y)` pairs): the first / last point's
+/// `y` outside the curve, else the linear interpolation between the two points around `x`.
+fn friction_curve(points: [[f32; 2]; 4], x: FpuF32) -> FpuF32 {
+    let px = |i: usize| FpuF32::from_f32(points[i][0]);
+    let py = |i: usize| FpuF32::from_f32(points[i][1]);
+    let p1x = px(1);
     let (x0, y0, x1, y1) = if !p1x.lt(x) {
-        let p0x = rdf(c, at(0));
-        let p0y = rdf(c, at(0) + 4);
-        if x.lt(p0x) {
-            return p0y;
+        if x.lt(px(0)) {
+            return py(0);
         }
-        (p0x, p0y, p1x, rdf(c, at(1) + 4))
+        (px(0), py(0), p1x, py(1))
     } else {
-        let p2x = rdf(c, at(2));
+        let p2x = px(2);
         if !p2x.lt(x) {
-            (p1x, rdf(c, at(1) + 4), p2x, rdf(c, at(2) + 4))
+            (p1x, py(1), p2x, py(2))
+        } else if px(3).lt(x) {
+            return py(3);
         } else {
-            let p3x = rdf(c, at(3));
-            if p3x.lt(x) {
-                return rdf(c, at(3) + 4);
-            }
-            (p2x, rdf(c, at(2) + 4), p3x, rdf(c, at(3) + 4))
+            (p2x, py(2), px(3), py(3))
         }
     };
     let t = x - x0;
@@ -204,18 +194,18 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let world = rd32(c, app + APP_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let surface = read_rider(c, rider, |r| r.surface_type) as u32;
+    let material = read_surf_prop(c, materials, |t| t.surf_data[surface as usize]);
     let ground_vel = rvec(c, rider, |r| r.ground_velocity);
     let relative = vsub(vel, ground_vel);
     let normal = rvec(c, rider, |r| r.ground_normal);
     let along = fp(vdot(relative, normal));
     let curve_x = lit(c, LIT_CURVE_X);
-    let material = materials.wrapping_add(surface.wrapping_mul(MAT_SIZE));
     let normal = rvec(c, rider, |r| r.ground_normal);
     let part = vscale(normal, vu(along));
     let tangent = vsub(relative, part);
     let speed = vlen(tangent);
     let x = speed * curve_x;
-    let curve = friction_curve(c, material, x);
+    let curve = friction_curve(material.slip_friction, x);
 
     // friction = curve * 3 + 1.5; at low speed in a stick pose, blend toward 40 by
     // (1 - speed * 0.0009)^4.
@@ -301,7 +291,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
             rider,
             hit,
             buf,
-            material,
+            penetration: FpuF32::from_f32(material.powder_depth3_g),
             relative,
             dt,
             max_speed,
@@ -315,14 +305,14 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
 }
 
 /// What the ground hit needs from the step: the state, the rider, the hit record and the frame,
-/// the material the rider was on (its penetration factor limits the push), the sliding velocity
+/// the penetration factor of the material the rider was on (it limits the push), the sliding velocity
 /// at the start of the tick, the tick and the top speed.
 struct Ground {
     state: u32,
     rider: u32,
     hit: u32,
     buf: u32,
-    material: u32,
+    penetration: FpuF32,
     relative: V4,
     dt: FpuF32,
     max_speed: FpuF32,
@@ -351,7 +341,7 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     with_rider(c, rider, |r| r.snow_offset = snow_offset);
 
     // The penetration along the hit normal against the limit (model scale times the factor).
-    let factor = rdf(c, g.material + MAT_PEN);
+    let factor = g.penetration;
     let model = read_rider(c, rider, |r| r.anim_model);
     let scale = rdf(c, model + 0x140);
     let pos = rvec(c, rider, |r| r.position);
@@ -433,8 +423,9 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     let world = rd32(c, app + APP_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let index = rd32(c, hit + HIT_STYPE);
-    let landed = materials.wrapping_add(index.wrapping_mul(MAT_SIZE));
-    let mut reset = rd32(c, landed + MAT_RESET) != 0;
+    let mut reset = read_surf_prop(c, materials, |t| {
+        t.surf_data[index as usize].is_reset_surface
+    }) != 0;
     if !reset {
         let tri = rd32(c, hit + HIT_TRI);
         if tri != 0 {
@@ -504,6 +495,12 @@ mod tests {
     /// The application object, its world and the material table (four materials).
     const APP: u32 = FIX + 0x6200;
     const WORLD: u32 = FIX + 0x6400;
+    /// A surface material (0xb0 bytes): the penetration factor (`+0x18`), the reset flag (`+0x44`)
+    /// and the friction curve's four `(x, y)` points (from `+0x90`).
+    const MAT_SIZE: u32 = 0xb0;
+    const MAT_PEN: u32 = 0x18;
+    const MAT_RESET: u32 = 0x44;
+    const MAT_CURVE: u32 = 0x90;
     const MATS: u32 = FIX + 0x8000;
     /// The hit object, its owner, the owner's vtable, a triangle.
     const OBJ: u32 = FIX + 0x7000;

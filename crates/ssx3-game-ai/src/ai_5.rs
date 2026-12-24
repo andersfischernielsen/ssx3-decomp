@@ -39,7 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,9 +118,6 @@ const RELEASED: u32 = 0x54;
 const RIDER: u32 = 0x58;
 
 const MODEL_SPEED: u32 = 0x1c;
-const ASTATE_KIND: u32 = 0xac;
-const ASTATE_END: u32 = 0x98;
-const ASTATE_POS: u32 = 0xa0;
 
 /// The `.lit4` pool entries the body loads, as offsets from `gp`.
 const L_PAD_SCALE_HANDPLANT: i32 = -0x7528;
@@ -894,10 +891,14 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
     } else {
         let rider = rd32(c, this + RIDER);
         let state = air_predictor(c, rider);
-        let kind = rd32(c, state + ASTATE_KIND);
+        let (kind, end, pos) = read_air_predictor(c, state, |a| {
+            (
+                a.sim_state,
+                FpuF32::from_f32(a.total_air_time),
+                FpuF32::from_f32(a.cur_air_time),
+            )
+        });
         if kind == 1 || kind == 3 {
-            let end = rdf(c, state + ASTATE_END);
-            let pos = rdf(c, state + ASTATE_POS);
             let remaining = end - pos;
             let model = anim_model(c, rider);
             gcall(c, ANIM_GET_CURRENT_ANIM_LENGTH, [model, 0x131])?;
@@ -1319,6 +1320,9 @@ mod tests {
     const RIDER_AT: u32 = DATA + 0x12000;
     const MODEL: u32 = DATA + 0x14000;
     const ASTATE: u32 = DATA + 0x15000;
+    const ASTATE_KIND: u32 = 0xac;
+    const ASTATE_END: u32 = 0x98;
+    const ASTATE_POS: u32 = 0xa0;
     const METRIX: u32 = DATA + 0x16000;
     const PAD: u32 = DATA + 0x17000;
 

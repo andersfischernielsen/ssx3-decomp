@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,12 +92,6 @@ pub const R_VELOCITY: u32 = 0x1e0;
 pub const R_TIME_SCALE: u32 = 0x300;
 pub const R_GROUND_NORMAL: u32 = 0x370;
 pub const R_AIR_PREDICTOR: u32 = 0x788;
-
-/// The air predictor: the flight mode (`+0xac`; 1 and 3 are ballistic), the clock (`+0x98`) and
-/// the time of the flight's start (`+0xa0`).
-pub const AP_CLOCK: u32 = 0x98;
-pub const AP_START: u32 = 0xa0;
-pub const AP_MODE: u32 = 0xac;
 
 /// The hull query: its box corners (`+0x20`, `+0x30`).
 pub const Q_BOX_A: u32 = 0x20;
@@ -351,13 +345,17 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
 
     let rider = rd32(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    let mode = rd32(c, predictor + AP_MODE);
+    let mode = read_air_predictor(c, predictor, |a| a.sim_state);
     if mode == 1 || mode == 3 {
         let rider = rd32(c, state + WS_RIDER);
         let one_tick = lit(c, LIT_ONE_TICK);
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        let start = rdf(c, predictor + AP_START);
-        let clock = rdf(c, predictor + AP_CLOCK);
+        let (start, clock) = read_air_predictor(c, predictor, |a| {
+            (
+                FpuF32::from_f32(a.cur_air_time),
+                FpuF32::from_f32(a.total_air_time),
+            )
+        });
         let left = clock - start;
         let rate = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
         let aim = if one_tick.le(left) {
@@ -639,6 +637,10 @@ mod tests {
     const STATE: u32 = FIX + 0x2000;
     const RIDER: u32 = FIX + 0x3000;
     const PRED: u32 = FIX + 0x4000;
+    /// The air predictor's clock (`total_air_time`), flight start (`cur_air_time`) and mode.
+    const AP_CLOCK: u32 = 0x98;
+    const AP_START: u32 = 0xa0;
+    const AP_MODE: u32 = 0xac;
     const TREE_MEM: u32 = FIX + 0x4400;
     const TREE_OLD: u32 = FIX + 0x4500;
     /// The application object, its game, the hit record the world query writes, the box corners

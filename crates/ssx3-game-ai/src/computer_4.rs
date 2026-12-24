@@ -34,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_air_predictor, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -129,9 +129,6 @@ const AI_ATTACK_DECISION: u32 = 0xf34;
 /// The rider's table of other riders (`relations`, 0x24 bytes each, at offset 0).
 const LINK_SIZE: u32 = 0x24;
 const LINK_DIST: u32 = 0x8;
-
-/// `AirPredictor`: the word `AirPredictor_ctor` presets.
-const AP_FIELD_30: u32 = 0x30;
 
 /// Marker records: type (jump 0x10), flags, start and end distance.
 const MARKER_JUMP: u32 = 0x10;
@@ -307,7 +304,7 @@ pub fn rider_get_dist_to_finish(c: &mut Cpu, rider: u32) -> FpuF32 {
 /// `AirPredictor *AirPredictor_ctor(AirPredictor *self)` (0x113138): set `self->+0x30` to -1, run
 /// `AirPredictor_Reset`, and return `self`.
 pub fn air_predictor_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    wr32(c, this.wrapping_add(AP_FIELD_30), 0xffff_ffff);
+    with_air_predictor(c, this, |a| a.guess_land_patch_rid = 0xffff_ffff);
     gcall(c, AIR_PREDICTOR_RESET, [this])?;
     Ok(this)
 }

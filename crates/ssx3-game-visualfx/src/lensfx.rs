@@ -62,7 +62,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 use ssx3_game_render::irradiance_samples::{
     Sample, add_value, read_sample, scale_in_place_value, write_sample,
 };
@@ -556,14 +556,6 @@ const OWNER_SECTION_KEY: u32 = 0x1bc;
 const SECTION_KIND: u32 = 0x24;
 const SECTION_KIND_EVENT: u32 = 6;
 
-/// Board fields: surface id, sample position, travel span/position and surface kind.
-const BOARD_SURFACE: u32 = 0x30;
-const BOARD_SAMPLE_U: u32 = 0x34;
-const BOARD_SAMPLE_V: u32 = 0x38;
-const BOARD_SPAN: u32 = 0x98;
-const BOARD_TRAVEL: u32 = 0xa0;
-const BOARD_KIND: u32 = 0xac;
-
 /// World tables: `*gp[0x16c8]` is the world; its layer array is at `+8`; a layer's tile table
 /// at `+0xc`; a tile's surface index (byte) at `+0x155` and material index (short) at `+0x156`;
 /// the surface table (8-byte entries, kind word at `+0x24`) and material table (0x18-byte
@@ -661,9 +653,13 @@ fn tile_is_painted(c: &mut Cpu, tile: u32) -> bool {
 /// surface keeps `default`.
 fn lerp_factor(c: &mut Cpu, rider: u32, pair: &mut ColourPair, default: FpuF32) -> R<FpuF32> {
     let board = read_rider(c, rider, |r| r.air_predictor);
-    let surface = c.lw(board.wrapping_add(BOARD_SURFACE)) as u32;
-    let span = read_f32(c, board.wrapping_add(BOARD_SPAN));
-    let position = read_f32(c, board.wrapping_add(BOARD_TRAVEL));
+    let (surface, span, position) = read_air_predictor(c, board, |a| {
+        (
+            a.guess_land_patch_rid,
+            FpuF32::from_f32(a.total_air_time),
+            FpuF32::from_f32(a.cur_air_time),
+        )
+    });
     let travel = span - position;
     if surface == u32::MAX {
         return Ok(default);
@@ -687,8 +683,7 @@ fn lerp_factor(c: &mut Cpu, rider: u32, pair: &mut ColourPair, default: FpuF32) 
         return Ok(capped(ratio, cap));
     }
     let tile = surface_tile(c, surface);
-    let u = read_f32(c, board.wrapping_add(BOARD_SAMPLE_U));
-    let v = read_f32(c, board.wrapping_add(BOARD_SAMPLE_V));
+    let [u, v] = read_air_predictor(c, board, |a| a.guess_land_patch_uv).map(FpuF32::from_f32);
     if let Some(colours) = world_painter_sample_surface_colours_value(c, tile, u, v)? {
         pair[..4].copy_from_slice(&colour_words(colours.scale));
         pair[4..].copy_from_slice(&colour_words(colours.ratio));
@@ -713,7 +708,7 @@ fn lerp_colours(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     }
     let mut factor = gp_float(c, GP_LERP_DEFAULT);
     let board = read_rider(c, rider, |r| r.air_predictor);
-    let kind = c.lw(board.wrapping_add(BOARD_KIND)) as u32;
+    let kind = read_air_predictor(c, board, |a| a.sim_state) as u32;
     if kind == 1 || kind == 3 {
         factor = lerp_factor(c, rider, &mut pair, factor)?;
     }

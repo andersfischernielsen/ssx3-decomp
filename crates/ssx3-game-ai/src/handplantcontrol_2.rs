@@ -39,7 +39,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{
+    GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
+};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -115,16 +117,6 @@ const R_VEL: u32 = 0x1e0;
 /// The rider's sub state object (`rider_handler`): `+0x258` is the rail tilt angle.
 const SUB_ANGLE: u32 = 0x258;
 
-/// The air predictor: the sim state (1 and 3 steer), the target orientation row and the "thin"
-/// threshold, the section index and flags (bit 3 marks a boost section), the air window
-/// (total `+0x98`, elapsed `+0xa0`).
-const PD_TARGET: u32 = 0x10;
-const PD_THIN: u32 = 0x28;
-const PD_SECTION: u32 = 0x90;
-const PD_FLAGS: u32 = 0x94;
-const PD_TOTAL: u32 = 0x98;
-const PD_ELAPSED: u32 = 0xa0;
-const PD_STATE: u32 = 0xac;
 /// The orientation target `Rider_UpdateOrientation` is given (`predictor + 0x20`).
 const PD_ORIENT_TARGET: u32 = 0x20;
 
@@ -292,13 +284,29 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     // Steer only while the predictor simulates in the air (states 1 and 3).
     let rider = rider_of(c, this);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    let state = rd32(c, predictor + PD_STATE);
+    let state = read_air_predictor(c, predictor, |p| p.sim_state as u32);
     if state == 1 || state == 3 {
         steer(c, this, sp)?;
     }
     let rider = rider_of(c, this);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
     Ok(())
+}
+
+/// Whether the surface row `section` of the cache at `table` is blocked (`is_reset_surface`).
+fn section_blocked(c: &mut Cpu, table: u32, section: u32) -> bool {
+    match read_surf_prop(c, table, |t| {
+        t.surf_data
+            .get(section as usize)
+            .map(|d| d.is_reset_surface)
+    }) {
+        Some(flag) => flag != 0,
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let record = table.wrapping_add(section.wrapping_mul(SECTION_SIZE));
+            rd32(c, record + SECTION_BLOCKED) != 0
+        }
+    }
 }
 
 /// The orientation steering (0x139af4..0x139c64): in a boost section (flag bit 3, record not
@@ -311,20 +319,23 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
         (r.air_predictor, FpuF32::from_f32(r.time_scale))
     });
     let world = rd32(c, game + GAME_WORLD);
-    let section = rd32(c, predictor + PD_SECTION);
+    let (section, flags, total, elapsed) = read_air_predictor(c, predictor, |p| {
+        (
+            p.guess_land_surface as u32,
+            // `lh` sign-extended: -1 means no flags.
+            p.surface_flags as i32 as u32,
+            FpuF32::from_f32(p.total_air_time),
+            FpuF32::from_f32(p.cur_air_time),
+        )
+    });
     let sections = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
-    // `lh` sign-extended: -1 means no flags.
-    let flags = c.lh(predictor + PD_FLAGS) as u32;
     let boost = flags != u32::MAX && flags & 0x8 != 0;
-    let record = sections.wrapping_add(section.wrapping_mul(SECTION_SIZE));
-    if section == SECTION_SKIPPED || rd32(c, record + SECTION_BLOCKED) != 0 || !boost {
+    if section == SECTION_SKIPPED || section_blocked(c, sections, section) || !boost {
         return Ok(());
     }
 
     // Turn gain: time scale over the air window left, or the one-tick gain when less than the
     // minimum is left.
-    let total = rdf(c, predictor + PD_TOTAL);
-    let elapsed = rdf(c, predictor + PD_ELAPSED);
     let left = total - elapsed;
     let minimum = lit(c, LIT_WINDOW_MIN);
     c.f[12] = time_scale.0;
@@ -351,12 +362,13 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     // Steep or flipped: steer towards the target.
     let rider = rider_of(c, this);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    let thin = rdf(c, predictor + PD_THIN).lt(lit(c, LIT_THIN));
+    let thin = FpuF32::from_f32(read_air_predictor(c, predictor, |p| p.guess_land_normal[2]))
+        .lt(lit(c, LIT_THIN));
     if !thin && rd32(c, this) == 0 {
         return orient(c, rider, GRAVITY_STEP, gain, amount);
     }
     // The target row, turned to face the rider's own row.
-    let target = rdq(c, predictor + PD_TARGET);
+    let target = ps2f::lanes(read_air_predictor(c, predictor, |p| p.guess_land_velocity));
     let facing = read_rider(c, rider, |r| ps2f::lanes(r.matrix[1]));
     let dot = fp(vdot(target, facing));
     let up = if dot.lt(FpuF32::ZERO) {
@@ -577,6 +589,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The air predictor's fields the fixtures write raw.
+    const PD_TARGET: u32 = 0x10;
+    const PD_THIN: u32 = 0x28;
+    const PD_SECTION: u32 = 0x90;
+    const PD_FLAGS: u32 = 0x94;
+    const PD_TOTAL: u32 = 0x98;
+    const PD_ELAPSED: u32 = 0xa0;
+    const PD_STATE: u32 = 0xac;
     // Rider offsets the fixtures write raw (the layout the old body reads).
     const R_UP: u32 = 0x180;
     const R_NORMAL_COPY: u32 = 0x370;

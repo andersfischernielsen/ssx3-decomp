@@ -45,6 +45,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ps2f::{floats, lanes};
+use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,15 +87,11 @@ const ZERO_VEC: u32 = 0x004f_f120;
 
 // --- Guest layouts (`devvydont-ssx3/include/intersect/`). --------------------------------------
 
-/// `RiderSphereTree`: the type, the centre quad, the radius, the user data, the parent, the
-/// child count and the children (0x20 bytes each, a centre quad first).
-const TR_TYPE: u32 = 0x0;
-const TR_CENTER: u32 = 0x10;
-const TR_RADIUS: u32 = 0x20;
-const TR_USER: u32 = 0x24;
-const TR_PARENT: u32 = 0x28;
-const TR_COUNT: u32 = 0x2c;
+/// `RiderSphereTree` (typed: `ssx3_game_base::race::RiderSphereTree`; its `bone_poses` is the
+/// type word, `bound_bone` the user data, `sph_mask` the parent word): the children are 0x20
+/// bytes each, a centre quad first. Children past the declared 20 stay raw.
 const TR_CHILDREN: u32 = 0x30;
+const SPHERE_SLOTS: u32 = 20;
 /// The child size is `1 << CHILD_SHIFT`.
 const CHILD_SHIFT: u32 = 5;
 /// `cCollHull`: the "transformed" flag, the tree pointer and the inline tree the transform
@@ -156,6 +154,23 @@ const SMALL_MESH: u32 = 11;
 const TRIS_PER_BOX: u32 = 10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// Child `i`'s centre quad of the tree at `tree`.
+fn child_center(c: &mut Cpu, tree: u32, i: u32) -> V4 {
+    if i < SPHERE_SLOTS {
+        lanes(read_sphere_tree(c, tree, |t| t.sph_list[i as usize].cen))
+    } else {
+        rdq(c, tree.wrapping_add(TR_CHILDREN + (i << CHILD_SHIFT)))
+    }
+}
+
+fn set_child_center(c: &mut Cpu, tree: u32, i: u32, v: V4) {
+    if i < SPHERE_SLOTS {
+        with_sphere_tree(c, tree, |t| t.sph_list[i as usize].cen = floats(v));
+    } else {
+        wrq(c, tree.wrapping_add(TR_CHILDREN + (i << CHILD_SHIFT)), v);
+    }
+}
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -282,50 +297,47 @@ pub fn rider_sphere_tree_ctor_copy(c: &mut Cpu, this: u64, src: u64) -> R<u64> {
 /// by `EA_MemCopy`. Returns `this`.
 pub fn rider_sphere_tree_assign(c: &mut Cpu, this: u64, src: u64) -> R<u64> {
     let (to, from) = (this as u32, src as u32);
-    let ty = rd32(c, from.wrapping_add(TR_TYPE));
-    wr32(c, to.wrapping_add(TR_TYPE), ty);
-    let radius = rd32(c, from.wrapping_add(TR_RADIUS));
-    wr32(c, to.wrapping_add(TR_RADIUS), radius);
-    let center = rdq(c, from.wrapping_add(TR_CENTER));
-    wrq(c, to.wrapping_add(TR_CENTER), center);
-    let user = rd32(c, from.wrapping_add(TR_USER));
-    wr32(c, to.wrapping_add(TR_USER), user);
-    let count = rd32(c, from.wrapping_add(TR_COUNT));
-    wr32(c, to.wrapping_add(TR_COUNT), count);
-    let parent = rd32(c, from.wrapping_add(TR_PARENT));
-    wr32(c, to.wrapping_add(TR_PARENT), parent);
-    call64(
-        c,
-        MEM_COPY,
-        &[
-            sx(to.wrapping_add(TR_CHILDREN)),
-            sx(from.wrapping_add(TR_CHILDREN)),
-            sx(count << CHILD_SHIFT),
-        ],
-    )?;
+    let ty = read_sphere_tree(c, from, |t| t.bone_poses);
+    with_sphere_tree(c, to, |t| t.bone_poses = ty);
+    let radius = read_sphere_tree(c, from, |t| t.bound_rad);
+    with_sphere_tree(c, to, |t| t.bound_rad = radius);
+    let center = read_sphere_tree(c, from, |t| t.bound_cen);
+    with_sphere_tree(c, to, |t| t.bound_cen = center);
+    let user = read_sphere_tree(c, from, |t| t.bound_bone);
+    with_sphere_tree(c, to, |t| t.bound_bone = user);
+    let count = read_sphere_tree(c, from, |t| t.list_len);
+    with_sphere_tree(c, to, |t| t.list_len = count);
+    let parent = read_sphere_tree(c, from, |t| t.sph_mask);
+    with_sphere_tree(c, to, |t| t.sph_mask = parent);
+    // The children are a bulk copy by a raw callee.
+    let bytes = (count as u32) << CHILD_SHIFT;
+    let (dst_kids, src_kids) = (to.wrapping_add(TR_CHILDREN), from.wrapping_add(TR_CHILDREN));
+    c.peek_span(src_kids, bytes, |c| {
+        c.lend_span(dst_kids, bytes, |c| {
+            call64(c, MEM_COPY, &[sx(dst_kids), sx(src_kids), sx(bytes)])
+        })
+    })?;
     Ok(this)
 }
 
 /// `RiderSphereTree_Translate(tree, vec)` (0x329b40): the centre and every child's centre plus
 /// the quad at `vec` (re-read each time; the child count is re-read for the loop test).
 pub fn rider_sphere_tree_translate(c: &mut Cpu, tree: u32, vec: u32) {
-    let center = rdq(c, tree.wrapping_add(TR_CENTER));
-    let delta = rdq(c, vec);
-    wrq(c, tree.wrapping_add(TR_CENTER), vadd(center, delta));
-    if (rd32(c, tree.wrapping_add(TR_COUNT)) as i32) <= 0 {
+    let center = lanes(read_sphere_tree(c, tree, |t| t.bound_cen));
+    let delta = c.peek_at(&[vec], |c| rdq(c, vec));
+    with_sphere_tree(c, tree, |t| t.bound_cen = floats(vadd(center, delta)));
+    if read_sphere_tree(c, tree, |t| t.list_len) <= 0 {
         return;
     }
-    let mut child = tree.wrapping_add(TR_CHILDREN);
     let mut i = 0i32;
     loop {
-        let at = rdq(c, child);
-        let delta = rdq(c, vec);
-        wrq(c, child, vadd(at, delta));
+        let at = child_center(c, tree, i as u32);
+        let delta = c.peek_at(&[vec], |c| rdq(c, vec));
+        set_child_center(c, tree, i as u32, vadd(at, delta));
         i = i.wrapping_add(1);
-        if i >= rd32(c, tree.wrapping_add(TR_COUNT)) as i32 {
+        if i >= read_sphere_tree(c, tree, |t| t.list_len) {
             break;
         }
-        child = child.wrapping_add(1 << CHILD_SHIFT);
     }
 }
 
@@ -335,11 +347,11 @@ pub fn rider_sphere_tree_translate(c: &mut Cpu, tree: u32, vec: u32) {
 /// stopping at the first axis that fails.
 pub fn coll_hull_overlaps_aabb(c: &mut Cpu, this: u32, min: u32, max: u32) -> bool {
     let tree = rd32(c, this.wrapping_add(HULL_TREE));
-    let radius = vu(rdf(c, tree.wrapping_add(TR_RADIUS)));
+    let radius = vu(FpuF32(read_sphere_tree(c, tree, |t| t.bound_rad.to_bits())));
     let reach = [radius, radius, radius, VuF32::ZERO];
-    let lo = vsub(rdq(c, tree.wrapping_add(TR_CENTER)), reach);
+    let lo = vsub(lanes(read_sphere_tree(c, tree, |t| t.bound_cen)), reach);
     let tree = rd32(c, this.wrapping_add(HULL_TREE));
-    let hi = vadd(rdq(c, tree.wrapping_add(TR_CENTER)), reach);
+    let hi = vadd(lanes(read_sphere_tree(c, tree, |t| t.bound_cen)), reach);
     for axis in 0..3u32 {
         let at = 4 * axis;
         let max_at = rdf(c, max.wrapping_add(at));
@@ -944,6 +956,10 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
+    /// The tree's raw offsets (the fixtures write the bytes the old body reads).
+    const TR_CENTER: u32 = 0x10;
+    const TR_RADIUS: u32 = 0x20;
+    const TR_COUNT: u32 = 0x2c;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x80d0;
     const MAGIC: u32 = 0x5e0a_000d;
@@ -1320,22 +1336,18 @@ mod tests {
             let src = TREE_A + 0x100;
             let count = pick(r, &[0, 1, 2, 3, 5]);
             put32(c, src + TR_COUNT, count);
+            // Quadword offsets only: the typed tree is read and written at its own address.
             let deltas = [
                 0,
-                4,
-                8,
                 0x10,
                 0x20,
-                0x24,
-                0x28,
-                0x2c,
                 0x30,
-                0x34,
                 0x40,
+                0x50,
                 0xffff_fff0,
-                0xffff_fffc,
                 0xffff_ffe0,
-                0xffff_ffd4,
+                0xffff_ffd0,
+                0xffff_ffc0,
             ];
             let delta = pick(r, &deltas);
             args64(c, &[sx(src.wrapping_add(delta)), sx(src)]);

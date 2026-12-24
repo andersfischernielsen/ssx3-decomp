@@ -37,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use std::ops::Neg;
 
 type R<T> = Result<T, Unwound>;
@@ -589,9 +589,17 @@ pub fn rider_handle_impact(
         let world = rd32(c, gp.wrapping_sub(GP_SURFACE_WORLD));
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let surfaces = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-        let offset = (surface_full as u32).wrapping_mul(SURFACE_STRIDE);
-        let entry = surfaces.wrapping_add(offset);
-        if c.lw(entry.wrapping_add(SURFACE_FATAL)) != 0 {
+        let index = surface_full as u32;
+        let fatal = if index < 19 {
+            read_surf_prop(c, surfaces, |x| {
+                x.surf_data[index as usize].is_reset_surface != 0
+            })
+        } else {
+            // Past the cache's 19 rows: not the struct's bytes.
+            let entry = surfaces.wrapping_add(index.wrapping_mul(SURFACE_STRIDE));
+            c.lw(entry.wrapping_add(SURFACE_FATAL)) != 0
+        };
+        if fatal {
             call_full(c, RIDER_CHECK_RESET_PATH, [rider_full, 0, 1, 0, 0, 0, 0, 0])?;
             return Ok(());
         }

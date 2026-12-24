@@ -5,8 +5,8 @@
 //! `SetPressSpin`, `StartHandplant`, `StartSpinTrick`), the spin and flip amounts
 //! (`SetSpinAmount`, `SetFlipAmount`), `GetTrickBonus`, and `Rider_UpdateTargetSpeed`.
 //!
-//! The struct offsets are the ones of `ridermetrix.rs` (`RM_*`), copied where this list needs
-//! them (the trick fields below +0x40 are named here). The handlers return a float in `f0`
+//! The metrics object's fields go through the typed `RiderMetrix` (`read_metrix`/`with_metrix`);
+//! `Rider_UpdateTargetSpeed` reads its blend weight from the typed `SurfPropCache`. The handlers return a float in `f0`
 //! (the event table's convention: `0.0`, `1.0`, a callee's result or a speed), kept as the
 //! result of the typed function. Floats go through [`FpuF32`] in the old operation order.
 //!
@@ -28,7 +28,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{
+    GameModule, read_metrix, read_rider, read_surf_prop, with_metrix, with_rider,
+};
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -36,45 +38,6 @@ pub const NO_ARGS: [u32; 0] = [];
 
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 pub const GP_BASE: u32 = 0x004a_30f0;
-
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
-
-/// `CurTrickPower` (float).
-pub const RM_CUR_TRICK_POWER: u32 = 0x14;
-/// The best jump so far (float).
-pub const RM_BEST_JUMP: u32 = 0x18;
-/// `CurTrickStylePower` (float).
-pub const RM_CUR_TRICK_STYLE_POWER: u32 = 0x1c;
-/// The spin trick's fields: the kind (+0x0), the three words it clears (+0x4, +0xc, +0x10), the
-/// active flag (+0x8), the spin-amount and flip-amount floats (+0x34, +0x38), the hold timer
-/// (+0x40) and the 0xc-byte block at +0x60 it clears.
-pub const RM_SPIN_AMOUNT: u32 = 0x34;
-pub const RM_FLIP_AMOUNT: u32 = 0x38;
-/// `CurTrickRailslideDist`-like timer fields the trick finishers keep across `ResetTrick`.
-pub const RM_TRICK_24: u32 = 0x24;
-pub const RM_TRICK_30: u32 = 0x30;
-pub const RM_TRICK_20: u32 = 0x20;
-pub const RM_TRICK_0C: u32 = 0x0c;
-/// Press seconds (+0x2c, clamped at 0 when a press starts) and the press kind words.
-pub const RM_CUR_PRESS_SEC: u32 = 0x2c;
-pub const RM_PRESS_KIND_28: u32 = 0x28;
-pub const RM_PRESS_KIND_10: u32 = 0x10;
-/// Counters of finished uber grinds and trick chains.
-pub const RM_COUNT_54: u32 = 0x54;
-pub const RM_COUNT_74: u32 = 0x74;
-/// Handplant fields: hold seconds (+0x78) and kind (+0x7c).
-pub const RM_HANDPLANT_HOLD: u32 = 0x78;
-pub const RM_HANDPLANT_KIND: u32 = 0x7c;
-/// Knockdown count and jump count (ints).
-pub const RM_KNOCKDOWNS: u32 = 0x128;
-pub const RM_BEST_JUMPS: u32 = 0x130;
-/// Race-reset count (+0x120) and the banked score total (+0x1a4).
-pub const RM_RESETS: u32 = 0x120;
-pub const RM_BANKED: u32 = 0x1a4;
-/// `Rider` (the owning `cRider*`), the HUD bank (`HUDfx`), `mPointsMultiplier`.
-pub const RM_RIDER: u32 = 0x1ac;
-pub const RM_HUDFX: u32 = 0x1b0;
-pub const RM_POINTS_MULTIPLIER: u32 = 0x1c4;
 
 // --- The rider fields read here. ----------------------------------------------------------------
 
@@ -215,7 +178,7 @@ pub fn check_score_milestone(
     if !threshold.le(x) {
         return Ok(0);
     }
-    let multiplier = rdf(c, m + RM_POINTS_MULTIPLIER);
+    let multiplier = FpuF32::from_f32(read_metrix(c, m, |x| x.points_multiplier));
     let mult = rdf(c, entry.wrapping_add(4));
     wr32(c, index, n.wrapping_add(1));
     let bonus = (mult * multiplier + FpuF32(F_0_5)).to_i32();
@@ -249,18 +212,21 @@ fn a_check_score_milestone(c: &mut Cpu) {
 /// speed (+0x2f8) times one of two constants (`flag == 0` takes the first).
 pub fn on_rider_reset(c: &mut Cpu, m: u32, flag: u32) -> R<FpuF32> {
     let pending = gcall(c, BANK_PENDING_SCORE, [m])?;
-    let banked = rd32(c, m + RM_BANKED);
-    wr32(c, m + RM_BANKED, banked.wrapping_add(pending));
+    with_metrix(c, m, |x| {
+        let lost = &mut x.totals.total_points_lost_to_resets;
+        *lost = lost.wrapping_add(pending as i32);
+    });
     gcall(c, RESET_TRICK, [m])?;
     gcall(c, RESET_COMBO, [m])?;
-    let resets = rd32(c, m + RM_RESETS);
-    wr32(c, m + RM_RESETS, resets.wrapping_add(1));
+    with_metrix(c, m, |x| {
+        x.totals.num_resets = x.totals.num_resets.wrapping_add(1);
+    });
     let factor = if flag == 0 {
         lit(c, LIT_RESET_FACTOR_ZERO)
     } else {
         lit(c, LIT_RESET_FACTOR)
     };
-    let rider = rd32(c, m + RM_RIDER);
+    let rider = read_metrix(c, m, |x| x.rider);
     let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.boost_power_bar));
     Ok(speed * factor)
 }
@@ -286,8 +252,9 @@ fn a_on_race_finished(c: &mut Cpu) {
 /// `float RiderMetrix_OnKnockdownOpponent(m)` (0x119400): the knockdown count (+0x128) up and
 /// the "knockdown" HUD number (type 0x2c, value 0) at scale 1.5; 1.0.
 pub fn on_knockdown_opponent(c: &mut Cpu, m: u32) -> R<FpuF32> {
-    let n = rd32(c, m + RM_KNOCKDOWNS);
-    wr32(c, m + RM_KNOCKDOWNS, n.wrapping_add(1));
+    with_metrix(c, m, |x| {
+        x.totals.num_frags = x.totals.num_frags.wrapping_add(1);
+    });
     c.f[12] = F_1_5;
     gcall(c, SHOW_HUD_NUMBER, [m, 0x2c, 0, 0])?;
     Ok(FpuF32::ONE)
@@ -303,11 +270,12 @@ fn a_on_knockdown_opponent(c: &mut Cpu) {
 /// a HUD bank and a best jump (+0x18) below `value`, the delayed number (type 4, `(int)value`) is
 /// shown on the bank's slot at +0x270 and `value` becomes the best. 0.0.
 pub fn record_best_jump(c: &mut Cpu, m: u32, value: FpuF32) -> R<FpuF32> {
-    let n = rd32(c, m + RM_BEST_JUMPS);
-    wr32(c, m + RM_BEST_JUMPS, n.wrapping_add(1));
-    let bank = rd32(c, m + RM_HUDFX);
+    let bank = with_metrix(c, m, |x| {
+        x.totals.num_multipliers = x.totals.num_multipliers.wrapping_add(1);
+        x.hu_dfx
+    });
     if bank != 0 {
-        let best = rdf(c, m + RM_BEST_JUMP);
+        let best = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_point_mult));
         if best.lt(value) {
             c.f[12] = 0;
             gcall(
@@ -315,7 +283,7 @@ pub fn record_best_jump(c: &mut Cpu, m: u32, value: FpuF32) -> R<FpuF32> {
                 HUDFX_SHOW_NUMBER_DELAYED,
                 [bank.wrapping_add(0x270), 4, value.to_i32() as u32, 0],
             )?;
-            wrf(c, m + RM_BEST_JUMP, value);
+            with_metrix(c, m, |x| x.cur_trick_point_mult = value.to_f32());
         }
     }
     Ok(FpuF32::ZERO)
@@ -334,13 +302,13 @@ fn a_record_best_jump(c: &mut Cpu) {
 /// 2.5 is shown; and when the rider's flag +0x874 is set and +0x87c is not zero, the audio system
 /// says its line (`ArcadeSay(audio, rider, 1)`). 0.0.
 pub fn on_split_marker(c: &mut Cpu, m: u32, value: u32) -> R<FpuF32> {
-    let rider = rd32(c, m + RM_RIDER);
+    let rider = read_metrix(c, m, |x| x.rider);
     let accepts = gvcall(c, rider.wrapping_add(R_SPLIT_SUB), 0, 8, &[])?;
     if accepts == 0 {
         return Ok(FpuF32::ZERO);
     }
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
-    let rider = rd32(c, m + RM_RIDER);
+    let rider = read_metrix(c, m, |x| x.rider);
     let mgr = rd32(c, block.wrapping_add(0xc0));
     let id = gvcall(c, rider.wrapping_add(R_SPLIT_SUB), 0, 7, &[])?;
     let taken = gcall(c, GAME_MODE_HANDLER_V06, [mgr, id, value])?;
@@ -349,12 +317,12 @@ pub fn on_split_marker(c: &mut Cpu, m: u32, value: u32) -> R<FpuF32> {
     }
     c.f[12] = F_2_5;
     gcall(c, SHOW_HUD_NUMBER, [m, 0x29, value, 0])?;
-    let rider = rd32(c, m + RM_RIDER);
+    let rider = read_metrix(c, m, |x| x.rider);
     let (is_human, is_local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
     let say = is_human != 0 && is_local != 0;
     if say {
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-        let rider = rd32(c, m + RM_RIDER);
+        let rider = read_metrix(c, m, |x| x.rider);
         gcall(c, AUDIO_ARCADE_SAY, [audio, rider, 1])?;
     }
     Ok(FpuF32::ZERO)
@@ -370,21 +338,26 @@ fn a_on_split_marker(c: &mut Cpu) {
 /// the trick finished (`FinishTrick(m, 0, 0, 0, 0, 0)`, its float result is this function's) and
 /// reset; the timers at +0x30 and +0x24 survive the reset, +0x20 and +0xc take `v`.
 pub fn chain_uber_grind(c: &mut Cpu, m: u32, v: u32) -> R<FpuF32> {
-    let t30 = rdf(c, m + RM_TRICK_30);
-    let n54 = rd32(c, m + RM_COUNT_54).wrapping_add(1);
-    let n74 = rd32(c, m + RM_COUNT_74).wrapping_add(1);
-    let t24 = rdf(c, m + RM_TRICK_24);
-    wr32(c, m + RM_COUNT_54, n54);
-    wr32(c, m + RM_COUNT_74, n74);
+    let (t30, t24) = with_metrix(c, m, |x| {
+        let t = (
+            FpuF32::from_f32(x.cur_trick_air_sec),
+            FpuF32::from_f32(x.cur_trick_railslide_dist),
+        );
+        x.cur_trick_num_ubers = x.cur_trick_num_ubers.wrapping_add(1);
+        x.cur_trick_num_uber_grinds = x.cur_trick_num_uber_grinds.wrapping_add(1);
+        t
+    });
     c.g[T0][0] = 0;
     c.g[T1][0] = 0;
     gcall(c, FINISH_TRICK, [m, 0, 0, 0])?;
     let result = FpuF32(c.f[0]);
     gcall(c, RESET_TRICK, [m])?;
-    wrf(c, m + RM_TRICK_30, t30);
-    wr32(c, m + RM_TRICK_20, v);
-    wrf(c, m + RM_TRICK_24, t24);
-    wr32(c, m + RM_TRICK_0C, v);
+    with_metrix(c, m, |x| {
+        x.cur_trick_air_sec = t30.to_f32();
+        x.cur_trick_railslide_mode = v as i32;
+        x.cur_trick_railslide_dist = t24.to_f32();
+        x.init_trick_railslide_mode = v as i32;
+    });
     Ok(result)
 }
 
@@ -397,11 +370,12 @@ fn a_chain_uber_grind(c: &mut Cpu) {
 /// `float RiderMetrix_StartBoardPress(m, int kind)` (0x1199f8): +0x28 and +0x10 take `kind`, the
 /// press seconds (+0x2c) are clamped at zero, the combo clock stopped (`ClearPeakA4`). 0.0.
 pub fn start_board_press(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
-    let press = rdf(c, m + RM_CUR_PRESS_SEC);
-    wr32(c, m + RM_PRESS_KIND_28, kind);
-    let clamped = press.max(FpuF32::ZERO);
-    wr32(c, m + RM_PRESS_KIND_10, kind);
-    wrf(c, m + RM_CUR_PRESS_SEC, clamped);
+    with_metrix(c, m, |x| {
+        let press = FpuF32::from_f32(x.cur_trick_press_sec);
+        x.cur_trick_press_mode = kind as i32;
+        x.init_trick_press_mode = kind as i32;
+        x.cur_trick_press_sec = press.max(FpuF32::ZERO).to_f32();
+    });
     gcall(c, CLEAR_PEAK_A4, [m])?;
     Ok(FpuF32::ZERO)
 }
@@ -416,19 +390,25 @@ fn a_start_board_press(c: &mut Cpu) {
 /// `FinishTrick(m, 0, 0, v, 0, flag)` with `v = +0x20` and `flag = (+0x30 >= 0)`, the trick reset,
 /// then +0x30 and +0x24 restored and +0xc and +0x20 set to `v`. The result is `FinishTrick`'s.
 pub fn finish_board_press(c: &mut Cpu, m: u32) -> R<FpuF32> {
-    let t30 = rdf(c, m + RM_TRICK_30);
-    let t24 = rdf(c, m + RM_TRICK_24);
+    let (t30, t24, v) = read_metrix(c, m, |x| {
+        (
+            FpuF32::from_f32(x.cur_trick_air_sec),
+            FpuF32::from_f32(x.cur_trick_railslide_dist),
+            x.cur_trick_railslide_mode as u32,
+        )
+    });
     let flag = FpuF32::ZERO.le(t30) as u32;
-    let v = rd32(c, m + RM_TRICK_20);
     c.g[T0][0] = 0;
     c.g[T1][0] = flag as u64;
     gcall(c, FINISH_TRICK, [m, 0, 0, v])?;
     let result = FpuF32(c.f[0]);
     gcall(c, RESET_TRICK, [m])?;
-    wrf(c, m + RM_TRICK_30, t30);
-    wr32(c, m + RM_TRICK_20, v);
-    wrf(c, m + RM_TRICK_24, t24);
-    wr32(c, m + RM_TRICK_0C, v);
+    with_metrix(c, m, |x| {
+        x.cur_trick_air_sec = t30.to_f32();
+        x.cur_trick_railslide_mode = v as i32;
+        x.cur_trick_railslide_dist = t24.to_f32();
+        x.init_trick_railslide_mode = v as i32;
+    });
     Ok(result)
 }
 
@@ -442,8 +422,10 @@ fn a_finish_board_press(c: &mut Cpu) {
 /// `SetSpinAmount(m, +0x34 + pi)`; the result is `SetSpinAmount`'s.
 pub fn set_press_spin(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
     let pi = lit(c, LIT_PRESS_SPIN_ADD);
-    let spin = rdf(c, m + RM_SPIN_AMOUNT);
-    wr32(c, m + RM_PRESS_KIND_28, kind);
+    let spin = with_metrix(c, m, |x| {
+        x.cur_trick_press_mode = kind as i32;
+        FpuF32::from_f32(x.cur_trick_spin_ang)
+    });
     c.f[12] = (spin + pi).0;
     gcall(c, SET_SPIN_AMOUNT, [m])?;
     Ok(FpuF32(c.f[0]))
@@ -460,11 +442,13 @@ fn a_set_press_spin(c: &mut Cpu) {
 /// the combo clock stopped. 0.0.
 pub fn start_handplant(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
     let step = lit(c, LIT_HANDPLANT_POWER);
-    let power = rdf(c, m + RM_CUR_TRICK_POWER);
-    wr32(c, m + RM_HANDPLANT_KIND, kind);
-    wrf(c, m + RM_TRICK_30, FpuF32(F_NEG_1));
-    wr32(c, m + RM_HANDPLANT_HOLD, 0);
-    wrf(c, m + RM_CUR_TRICK_POWER, power + step);
+    with_metrix(c, m, |x| {
+        let power = FpuF32::from_f32(x.cur_trick_power);
+        x.cur_trick_handplant = kind as i32;
+        x.cur_trick_air_sec = FpuF32(F_NEG_1).to_f32();
+        x.cur_trick_handplant_hold_sec = 0.0;
+        x.cur_trick_power = (power + step).to_f32();
+    });
     gcall(c, CLEAR_PEAK_A4, [m])?;
     Ok(FpuF32::ZERO)
 }
@@ -482,17 +466,21 @@ fn a_start_handplant(c: &mut Cpu) {
 pub fn start_spin_trick(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
     c.g[T0][0] = 0;
     gcall(c, ANNOUNCE_TRICK, [m, 0, 0, 0])?;
-    let power = rdf(c, m + RM_CUR_TRICK_POWER);
+    let power = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_power));
     if FpuF32::ZERO.lt(power) {
-        wr32(c, m, kind);
-        wrf(c, m + RM_SPIN_AMOUNT, FpuF32::ZERO);
-        wrf(c, m + RM_FLIP_AMOUNT, FpuF32::ZERO);
-        wr32(c, m + 0x4, 0);
-        wr32(c, m + 0xc, 0);
-        wr32(c, m + 0x10, 0);
-        wrf(c, m + 0x40, FpuF32(F_NEG_1));
-        wr32(c, m + 0x8, 1);
-        gcall(c, EA_MEMSET, [m.wrapping_add(0x60), 0, 0xc])?;
+        with_metrix(c, m, |x| {
+            x.init_trick_is_fakie = kind as i32;
+            x.cur_trick_spin_ang = 0.0;
+            x.cur_trick_flip_ang = 0.0;
+            x.init_trick_is_pipe = 0;
+            x.init_trick_railslide_mode = 0;
+            x.init_trick_press_mode = 0;
+            x.cur_grab_hold_sec = FpuF32(F_NEG_1).to_f32();
+            x.init_trick_is_late_spin = 1;
+        });
+        c.lend_span(m.wrapping_add(0x60), 0xc, |c| {
+            gcall(c, EA_MEMSET, [m.wrapping_add(0x60), 0, 0xc])
+        })?;
     }
     gcall(c, CLEAR_PEAK_A4, [m])?;
     Ok(FpuF32::ZERO)
@@ -522,21 +510,28 @@ fn a_on_mission_completed(c: &mut Cpu) {
 /// The common body of `SetSpinAmount` (+0x34, factor `.lit4` 0x7a14) and `SetFlipAmount` (+0x38,
 /// 0x7a10): the old amount's `|a| * k` leaves the power (+0x14), the new one's enters, and the
 /// power is kept at zero or above. The amount is stored; 0.0.
-fn set_amount(c: &mut Cpu, m: u32, field: u32, lit_off: u32, x: FpuF32) -> FpuF32 {
+fn set_amount(c: &mut Cpu, m: u32, flip: bool, lit_off: u32, x: FpuF32) -> FpuF32 {
     let k = lit(c, lit_off);
-    let old = rdf(c, m + field).abs();
-    let power = rdf(c, m + RM_CUR_TRICK_POWER);
-    let old_part = old * k;
-    wrf(c, m + field, x);
-    let new_part = x.abs() * k;
-    let v = (power - old_part) + new_part;
-    wrf(c, m + RM_CUR_TRICK_POWER, v.max(FpuF32::ZERO));
+    with_metrix(c, m, |s| {
+        let amount = if flip {
+            &mut s.cur_trick_flip_ang
+        } else {
+            &mut s.cur_trick_spin_ang
+        };
+        let old = FpuF32::from_f32(*amount).abs();
+        *amount = x.to_f32();
+        let power = FpuF32::from_f32(s.cur_trick_power);
+        let old_part = old * k;
+        let new_part = x.abs() * k;
+        let v = (power - old_part) + new_part;
+        s.cur_trick_power = v.max(FpuF32::ZERO).to_f32();
+    });
     FpuF32::ZERO
 }
 
 /// `float RiderMetrix_SetSpinAmount(m, float amount)` (0x119898).
 pub fn set_spin_amount(c: &mut Cpu, m: u32, x: FpuF32) -> FpuF32 {
-    set_amount(c, m, RM_SPIN_AMOUNT, LIT_SPIN_FACTOR, x)
+    set_amount(c, m, false, LIT_SPIN_FACTOR, x)
 }
 
 fn a_set_spin_amount(c: &mut Cpu) {
@@ -548,7 +543,7 @@ fn a_set_spin_amount(c: &mut Cpu) {
 
 /// `float RiderMetrix_SetFlipAmount(m, float amount)` (0x1198d8).
 pub fn set_flip_amount(c: &mut Cpu, m: u32, x: FpuF32) -> FpuF32 {
-    set_amount(c, m, RM_FLIP_AMOUNT, LIT_FLIP_FACTOR, x)
+    set_amount(c, m, true, LIT_FLIP_FACTOR, x)
 }
 
 fn a_set_flip_amount(c: &mut Cpu) {
@@ -561,7 +556,7 @@ fn a_set_flip_amount(c: &mut Cpu) {
 /// `int RiderMetrix_GetTrickBonus(m)` (0x117908): `(int)(m->CurTrickStylePower * k + 5.0)` with the
 /// remainder of a signed division by 10 taken off.
 pub fn get_trick_bonus(c: &mut Cpu, m: u32) -> i32 {
-    let power = rdf(c, m + RM_CUR_TRICK_STYLE_POWER);
+    let power = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_style_power));
     let k = lit(c, LIT_BONUS_FACTOR);
     let v = (power * k + FpuF32(F_5_0)).to_i32();
     v.wrapping_sub(v.wrapping_rem(10))
@@ -601,6 +596,7 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     let module = rd32(c, block.wrapping_add(0x84));
     let rows = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
     let row = rows.wrapping_add((tuning_index as i32).wrapping_mul(0xb0) as u32);
+    let row_index = tuning_index as i32 as usize;
     let t = (attrib + one) - one;
     gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     // The state is compared as a whole register (a 64-bit result).
@@ -621,7 +617,13 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         });
 
     let blend0 = if main == 0 {
-        rdf(c, row.wrapping_add(4))
+        // `surf_data[type].terminal_velocity` (+4); a type outside the 19 rows is read raw.
+        match read_surf_prop(c, rows, |s| {
+            s.surf_data.get(row_index).map(|d| d.terminal_velocity)
+        }) {
+            Some(v) => FpuF32::from_f32(v),
+            None => rdf(c, row.wrapping_add(4)),
+        }
     } else {
         one
     };
@@ -774,6 +776,18 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    // `cRiderMetrix` offsets the fixtures write raw.
+    const RM_CUR_TRICK_POWER: u32 = 0x14;
+    const RM_BEST_JUMP: u32 = 0x18;
+    const RM_CUR_TRICK_STYLE_POWER: u32 = 0x1c;
+    const RM_SPIN_AMOUNT: u32 = 0x34;
+    const RM_FLIP_AMOUNT: u32 = 0x38;
+    const RM_TRICK_30: u32 = 0x30;
+    const RM_CUR_PRESS_SEC: u32 = 0x2c;
+    const RM_RIDER: u32 = 0x1ac;
+    const RM_HUDFX: u32 = 0x1b0;
+    const RM_POINTS_MULTIPLIER: u32 = 0x1c4;
 
     const SEEDS: u32 = 200;
     const R_FLAG_874: u32 = 0x874;

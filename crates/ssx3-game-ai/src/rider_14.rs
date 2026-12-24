@@ -293,10 +293,10 @@ pub fn rider_update_orientation(
         })?;
         let mut target = rdq(c, buf.wrapping_add(FR_QUAT));
 
-        // Is `heading` the zero vector?
+        // Is `heading` the zero vector? (It may lie inside the air predictor: guess_land_velocity.)
         let mut differs = false;
         for i in 0..4u32 {
-            let h = rdf(c, heading.wrapping_add(4 * i));
+            let h = c.peek_at(&[heading], |c| rdf(c, heading.wrapping_add(4 * i)));
             let k = rdf(c, ZERO_VEC4.wrapping_add(4 * i));
             if !h.eq_s(k) {
                 differs = true;
@@ -305,7 +305,7 @@ pub fn rider_update_orientation(
         }
         if differs {
             // The heading rotated into the target frame: h - 2 w (q x h) + 2 q x (q x h).
-            let h = rdq(c, heading);
+            let h = c.peek_at(&[heading], |c| rdq(c, heading));
             let cr = vcross(target, h);
             let d = vcross(target, cr);
             let mut rot = [FpuF32::ZERO; 2];

@@ -34,7 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,78 +43,14 @@ const NO_ARGS: [u32; 0] = [];
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
+// --- `cRiderMetrix` fields the raw code here still addresses. ----------------------------------
 
-/// The trick the metrics hold: the takeoff stance (+0x0), pipe flag (+0x4), the rail mode (+0xc)
-/// and the press (+0x10) the trick started from.
-const M_INIT_STANCE: u32 = 0x0;
-const M_INIT_PIPE: u32 = 0x4;
-const M_INIT_RAIL_MODE: u32 = 0xc;
-const M_INIT_PRESS_MODE: u32 = 0x10;
-/// `CurTrickPower` (float).
-const M_CUR_TRICK_POWER: u32 = 0x14;
-/// `CurTrickRailslideMode` (+0x20), `CurTrickRailslideDist` (+0x24, float), `CurTrickPressMode`
-/// (+0x28), `CurTrickPressSec` (+0x2c), `CurTrickAirSec` (+0x30, float).
-const M_CUR_RAIL_MODE: u32 = 0x20;
-const M_CUR_RAIL_DIST: u32 = 0x24;
-const M_CUR_PRESS_MODE: u32 = 0x28;
-const M_CUR_PRESS_SEC: u32 = 0x2c;
-const M_CUR_AIR_SEC: u32 = 0x30;
-/// `CurTrickSpinAng` (+0x34) and `CurTrickFlipAng` (+0x38), floats.
-const M_CUR_SPIN_ANG: u32 = 0x34;
-const M_CUR_FLIP_ANG: u32 = 0x38;
-/// `CurGrabPowerPerTick` (+0x3c), `CurGrabHoldSec` (+0x40).
-const M_GRAB_POWER_PER_TICK: u32 = 0x3c;
-const M_CUR_GRAB_HOLD_SEC: u32 = 0x40;
-/// `CurTrickTotalGrabHoldSec` (+0x44), `CurTrickMaxGrabHoldSec` (+0x48), the grab count (+0x4c).
-const M_TOTAL_GRAB_HOLD: u32 = 0x44;
-const M_MAX_GRAB_HOLD: u32 = 0x48;
-const M_NUM_GRABS: u32 = 0x4c;
-/// The uber counts: ubers (+0x54), super ubers (+0x58); the "uber trick" flag (+0x5c).
-const M_NUM_UBERS: u32 = 0x54;
-const M_NUM_SUPER_UBERS: u32 = 0x58;
-const M_IS_UBER: u32 = 0x5c;
-/// The grabs of the trick (3 words) and the uber-grind timer of the chain (+0x6c, +0x70).
-const M_GRABS: u32 = 0x60;
-const M_UBER_GRIND_HOLD_SEC: u32 = 0x6c;
-const M_UBER_GRIND: u32 = 0x70;
-/// Uber grinds (+0x74), handplant hold seconds (+0x78), handplants (+0x80), bonus points (+0x84).
-const M_NUM_UBER_GRINDS: u32 = 0x74;
-const M_HANDPLANT_HOLD: u32 = 0x78;
-const M_NUM_HANDPLANTS: u32 = 0x80;
-const M_BONUS_POINTS: u32 = 0x84;
-/// The combo: count (+0x9c), points (+0xa0), the reset delay (+0xa4, float).
-const M_NUM_COMBOS: u32 = 0x9c;
-const M_COMBO_POINTS: u32 = 0xa0;
-const M_COMBO_RESET_DELAY: u32 = 0xa4;
-/// The trick history: ten 8-byte trick names (+0xa8) and the write position (+0xf8).
+/// The trick history: ten 8-byte trick names (`TrickNameDef`, unnamed bytes), raw.
 const M_HISTORY: u32 = 0xa8;
-const M_HISTORY_POS: u32 = 0xf8;
-/// The run totals (`tRiderStats`, +0xfc).
-const T_SPIN_DEGS: u32 = 0xfc;
-const T_FLIP_DEGS: u32 = 0x100;
-const T_NUM_GRABS: u32 = 0x104;
-const T_NUM_HANDPLANTS: u32 = 0x108;
-const T_TRICKS_LANDED: u32 = 0x110;
-const T_NUM_UBER_TRICKS: u32 = 0x114;
-const T_NUM_SUPER_UBER_TRICKS: u32 = 0x118;
-const T_NUM_UBER_GRIND_TRICKS: u32 = 0x11c;
-const T_COMBO_LINKS: u32 = 0x134;
-const T_GRAB_TIME: u32 = 0x144;
-const T_BIGGEST_AIR: u32 = 0x14c;
-const T_BIGGEST_GRAB: u32 = 0x150;
-const T_BIGGEST_RAIL: u32 = 0x154;
-const T_BIGGEST_HANDPLANT: u32 = 0x158;
+/// `totals.tricks_at_level` (a grade past the six counters lands on the words after them).
 const T_TRICKS_AT_LEVEL: u32 = 0x16c;
-const T_LONGEST_COMBO: u32 = 0x184;
-const T_BEST_COMBO_POINTS: u32 = 0x188;
-const T_BEST_TRICK_POINTS: u32 = 0x18c;
+/// `totals.best_trick` (8 bytes, unnamed), raw.
 const T_BEST_TRICK: u32 = 0x190;
-const T_TOTAL_POINTS: u32 = 0x198;
-const T_TOTAL_STYLE_POINTS: u32 = 0x19c;
-/// `Rider` (the owning `cRider*`) and the HUD bank (`HUDfx`).
-const M_RIDER: u32 = 0x1ac;
-const M_HUDFX: u32 = 0x1b0;
 /// The bytes of the metrics block `SaveState` writes.
 const SAVED_BYTES: u32 = 0x1ac;
 
@@ -210,10 +146,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -368,16 +300,14 @@ pub fn finish_trick(
                 let bonus = c.g[V0][0] as i64;
                 if bonus > 0 {
                     let k = lit(c, LIT_MONSTER_POWER);
-                    let power = rdf(c, m + M_CUR_TRICK_POWER);
                     c.f[12] = F_1_5;
-                    wrf(
-                        c,
-                        m + M_CUR_TRICK_POWER,
-                        power + FpuF32::from_i32(bonus as i32) * k,
-                    );
+                    with_metrix(c, m, |x| {
+                        let power = FpuF32::from_f32(x.cur_trick_power);
+                        x.cur_trick_power = (power + FpuF32::from_i32(bonus as i32) * k).to_f32();
+                    });
                     gcall(c, SHOW_HUD_NUMBER, [m, 0x32, bonus as u32])?;
                     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-                    let rider = rd32(c, m + M_RIDER);
+                    let rider = read_metrix(c, m, |x| x.rider);
                     gcall(c, AUDIO_ON_BONUS_TRICK, [audio, rider])?;
                 }
                 gcall(c, COUNT_TRICK_REPEATS, [m, buf])?;
@@ -396,108 +326,89 @@ pub fn finish_trick(
             let (per_trick, _) = sdiv(points, divisor);
             delta = power.div(FpuF32::from_i32(divisor));
 
-            // The totals: points, style points, landings, the grade's count.
-            let level = m.wrapping_add(T_TRICKS_AT_LEVEL).wrapping_add(grade << 2);
-            let style_points = rd32(c, m + T_TOTAL_STYLE_POINTS);
-            let landed = rd32(c, m + T_TRICKS_LANDED);
-            let total_before = rd32(c, m + T_TOTAL_POINTS);
-            wr32(
-                c,
-                m + T_TOTAL_STYLE_POINTS,
-                style_points.wrapping_add(inverted),
-            );
-            wr32(c, m + T_TRICKS_LANDED, landed.wrapping_add(1));
+            // The totals: points, style points, landings, the grade's count, the best trick,
+            // the spin and flip degrees (rounded to half turns), the grab time and counts.
+            let spin_k = lit(c, LIT_SPIN_DEGREES);
+            let flip_k = lit(c, LIT_FLIP_DEGREES);
             let (_, tens) = sdiv(per_trick, 10);
             let points = per_trick.wrapping_sub(tens) as u32;
-            wr32(
-                c,
-                m + T_TOTAL_POINTS,
-                total_before.wrapping_add(points.wrapping_add(inverted)),
-            );
-            let at_level = rd32(c, level);
-            wr32(c, level, at_level.wrapping_add(1));
-
-            // The best trick, with its name.
-            let best = rd32(c, m + T_BEST_TRICK_POINTS) as i32;
-            if best < pending {
-                wr32(c, m + T_BEST_TRICK_POINTS, pending as u32);
+            let (new_best, has_ubers) = with_metrix(c, m, |x| {
+                let t = &mut x.totals;
+                t.total_style_points = t.total_style_points.wrapping_add(inverted as i32);
+                t.num_tricks_landed = t.num_tricks_landed.wrapping_add(1);
+                t.total_points = t
+                    .total_points
+                    .wrapping_add(points.wrapping_add(inverted) as i32);
+                let mut new_best = false;
+                if t.best_trick_points < pending {
+                    t.best_trick_points = pending;
+                    new_best = true;
+                }
+                let spin =
+                    round_degrees((FpuF32::from_f32(x.cur_trick_spin_ang) * spin_k).to_i32());
+                let flip =
+                    round_degrees((FpuF32::from_f32(x.cur_trick_flip_ang) * flip_k).to_i32());
+                let t = &mut x.totals;
+                t.spin_degs = t.spin_degs.wrapping_add(abs32(spin as u32) as i32);
+                t.flip_degs = t.flip_degs.wrapping_add(abs32(flip as u32) as i32);
+                t.grab_time = (FpuF32::from_f32(t.grab_time)
+                    + FpuF32::from_f32(x.cur_trick_total_grab_hold_sec))
+                .to_f32();
+                let t = &mut x.totals;
+                t.num_grabs = t.num_grabs.wrapping_add(x.cur_trick_num_grabs);
+                t.num_handplants = t.num_handplants.wrapping_add(x.cur_trick_num_handplants);
+                (new_best, x.cur_trick_num_ubers > 0)
+            });
+            if grade < 6 {
+                with_metrix(c, m, |x| {
+                    let n = &mut x.totals.tricks_at_level[grade as usize];
+                    *n = n.wrapping_add(1);
+                });
+            } else {
+                // A grade outside the six counters lands on the words after them.
+                let level = m.wrapping_add(T_TRICKS_AT_LEVEL).wrapping_add(grade << 2);
+                c.lend_span(level, 4, |c| {
+                    let n = rd32(c, level);
+                    wr32(c, level, n.wrapping_add(1));
+                });
+            }
+            if new_best {
                 copy8(c, buf, m + T_BEST_TRICK);
             }
-
-            // The spin and flip, rounded to half turns.
-            let k = lit(c, LIT_SPIN_DEGREES);
-            let spin_ang = rdf(c, m + M_CUR_SPIN_ANG);
-            let spin = round_degrees((spin_ang * k).to_i32()) as u32;
-            let k = lit(c, LIT_FLIP_DEGREES);
-            let flip_ang = rdf(c, m + M_CUR_FLIP_ANG);
-            let flip = round_degrees((flip_ang * k).to_i32()) as u32;
-            let abs_spin = abs32(spin);
-            let abs_flip = abs32(flip);
-
-            let flip_degs = rd32(c, m + T_FLIP_DEGS);
-            let spin_degs = rd32(c, m + T_SPIN_DEGS);
-            let grab_time = rdf(c, m + T_GRAB_TIME);
-            let hold = rdf(c, m + M_TOTAL_GRAB_HOLD);
-            let total_grabs = rd32(c, m + T_NUM_GRABS);
-            let total_handplants = rd32(c, m + T_NUM_HANDPLANTS);
-            let grabs = rd32(c, m + M_NUM_GRABS);
-            let handplants = rd32(c, m + M_NUM_HANDPLANTS);
-            let ubers = rd32(c, m + M_NUM_UBERS) as i32;
-            wr32(c, m + T_SPIN_DEGS, spin_degs.wrapping_add(abs_spin));
-            wr32(c, m + T_FLIP_DEGS, flip_degs.wrapping_add(abs_flip));
-            wrf(c, m + T_GRAB_TIME, grab_time + hold);
-            wr32(c, m + T_NUM_GRABS, total_grabs.wrapping_add(grabs));
-            wr32(
-                c,
-                m + T_NUM_HANDPLANTS,
-                total_handplants.wrapping_add(handplants),
-            );
-            if ubers > 0 {
+            if has_ubers {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-                let rider = rd32(c, m + M_RIDER);
-                let ubers = rd32(c, m + M_NUM_UBERS);
-                let total_ubers = rd32(c, m + T_NUM_UBER_TRICKS);
+                let (rider, ubers, total_ubers) = read_metrix(c, m, |x| {
+                    (
+                        x.rider,
+                        x.cur_trick_num_ubers as u32,
+                        x.totals.num_uber_tricks as u32,
+                    )
+                });
                 gcall(c, AUDIO_ON_TRICK_LANDED, [audio, rider, ubers, total_ubers])?;
             }
 
             // The uber counts, the bests and the bonus points.
-            let best_air = rdf(c, m + T_BIGGEST_AIR);
-            let best_grab = rdf(c, m + T_BIGGEST_GRAB);
-            let best_rail = rdf(c, m + T_BIGGEST_RAIL);
-            let best_handplant = rdf(c, m + T_BIGGEST_HANDPLANT);
-            let bonus_points = rd32(c, m + M_BONUS_POINTS);
-            let super_ubers = rd32(c, m + M_NUM_SUPER_UBERS);
-            let total_ubers = rd32(c, m + T_NUM_UBER_TRICKS);
-            let total_super = rd32(c, m + T_NUM_SUPER_UBER_TRICKS);
-            let total_grinds = rd32(c, m + T_NUM_UBER_GRIND_TRICKS);
-            let total = points.wrapping_add(bonus_points).wrapping_add(inverted);
-            let total_points = rd32(c, m + T_TOTAL_POINTS);
-            let grinds = rd32(c, m + M_NUM_UBER_GRINDS);
-            let ubers = rd32(c, m + M_NUM_UBERS);
-            let air = rdf(c, m + M_CUR_AIR_SEC);
-            let max_hold = rdf(c, m + M_MAX_GRAB_HOLD);
-            let rail = rdf(c, m + M_CUR_RAIL_DIST);
-            let plant = rdf(c, m + M_HANDPLANT_HOLD);
-            wr32(c, m + T_NUM_UBER_TRICKS, total_ubers.wrapping_add(ubers));
-            wr32(
-                c,
-                m + T_NUM_SUPER_UBER_TRICKS,
-                total_super.wrapping_add(super_ubers),
-            );
-            wr32(
-                c,
-                m + T_NUM_UBER_GRIND_TRICKS,
-                total_grinds.wrapping_add(grinds),
-            );
-            wrf(c, m + T_BIGGEST_AIR, air.max(best_air));
-            wrf(c, m + T_BIGGEST_GRAB, max_hold.max(best_grab));
-            wrf(c, m + T_BIGGEST_RAIL, rail.max(best_rail));
-            wrf(c, m + T_BIGGEST_HANDPLANT, plant.max(best_handplant));
-            wr32(
-                c,
-                m + T_TOTAL_POINTS,
-                total_points.wrapping_add(bonus_points),
-            );
+            let total = with_metrix(c, m, |x| {
+                let bonus_points = x.cur_trick_bonus_points as u32;
+                let total = points.wrapping_add(bonus_points).wrapping_add(inverted);
+                let t = &mut x.totals;
+                t.num_uber_tricks = t.num_uber_tricks.wrapping_add(x.cur_trick_num_ubers);
+                t.num_super_uber_tricks = t
+                    .num_super_uber_tricks
+                    .wrapping_add(x.cur_trick_num_super_ubers);
+                t.num_uber_grind_tricks = t
+                    .num_uber_grind_tricks
+                    .wrapping_add(x.cur_trick_num_uber_grinds);
+                let best =
+                    |old: f32, new: f32| FpuF32::from_f32(new).max(FpuF32::from_f32(old)).to_f32();
+                t.biggest_air_time = best(t.biggest_air_time, x.cur_trick_air_sec);
+                t.biggest_grab_time = best(t.biggest_grab_time, x.cur_trick_max_grab_hold_sec);
+                t.biggest_rail_dist = best(t.biggest_rail_dist, x.cur_trick_railslide_dist);
+                t.biggest_handplant_time =
+                    best(t.biggest_handplant_time, x.cur_trick_handplant_hold_sec);
+                t.total_points = t.total_points.wrapping_add(bonus_points as i32);
+                total
+            });
 
             // Shown as points, or paid as cash in a career free ride.
             let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
@@ -520,15 +431,19 @@ pub fn finish_trick(
             if style != 0 || flag != 0 {
                 return Ok(delta);
             }
-        } else if rd32(c, m + M_CUR_RAIL_MODE) != 0 || rd32(c, m + M_CUR_PRESS_MODE) != 0 {
+        } else if read_metrix(c, m, |x| {
+            x.cur_trick_railslide_mode != 0 || x.cur_trick_press_mode != 0
+        }) {
             return Ok(delta);
         }
-        let power = rdf(c, m + M_CUR_TRICK_POWER);
-        if !FpuF32::ZERO.lt(power) {
-            let reset = rdf(c, m + M_COMBO_RESET_DELAY);
-            if !reset.lt(FpuF32::ZERO) {
-                return Ok(delta);
-            }
+        let (power, reset) = read_metrix(c, m, |x| {
+            (
+                FpuF32::from_f32(x.cur_trick_power),
+                FpuF32::from_f32(x.combo_reset_delay),
+            )
+        });
+        if !FpuF32::ZERO.lt(power) && !reset.lt(FpuF32::ZERO) {
+            return Ok(delta);
         }
         c.f[12] = F_1_5;
         gcall(c, UPDATE_PEAK_A4, [m])?;
@@ -553,7 +468,9 @@ fn a_finish_trick(c: &mut Cpu) {
 /// `void RiderMetrix_SaveState(m, stream)` (0x1174b0, `writeToReplayFrame`): the first 0x1ac
 /// bytes of the metrics go to the stream through its virtual slot 1 (`write(this, bytes)`).
 pub fn save_state(c: &mut Cpu, m: u32, stream: u32) -> R<()> {
-    gvcall(c, stream, 0, 1, &[m, SAVED_BYTES])?;
+    c.peek_span(m, SAVED_BYTES, |c| {
+        gvcall(c, stream, 0, 1, &[m, SAVED_BYTES])
+    })?;
     Ok(())
 }
 
@@ -570,32 +487,30 @@ fn a_save_state(c: &mut Cpu) {
 /// the combo (type 0x26 at 1.5 with the link count) and the total flash (0x18 at 0.7). The combo
 /// is always reset.
 pub fn bank_combo(c: &mut Cpu, m: u32) -> R<()> {
-    let count = rd32(c, m + M_NUM_COMBOS) as i32;
+    let count = read_metrix(c, m, |x| x.num_combos);
     if count >= 2 {
-        let points = rd32(c, m + M_COMBO_POINTS) as i32;
+        let points = read_metrix(c, m, |x| x.combo_points);
         if points > 0 {
-            let total = rd32(c, m + T_TOTAL_POINTS);
-            let links = rd32(c, m + T_COMBO_LINKS);
-            let best = rd32(c, m + T_BEST_COMBO_POINTS) as i32;
-            wr32(c, m + T_TOTAL_POINTS, total.wrapping_add(points as u32));
-            wr32(c, m + T_COMBO_LINKS, links.wrapping_add(count as u32));
-            if best < points {
-                wr32(c, m + T_BEST_COMBO_POINTS, points as u32);
-            }
-            let n = rd32(c, m + M_NUM_COMBOS) as i32;
-            let longest = rd32(c, m + T_LONGEST_COMBO) as i32;
-            if longest < n {
-                wr32(c, m + T_LONGEST_COMBO, n as u32);
-            }
+            with_metrix(c, m, |x| {
+                let t = &mut x.totals;
+                t.total_points = t.total_points.wrapping_add(points);
+                t.num_combo_chain_links = t.num_combo_chain_links.wrapping_add(count);
+                if t.best_combo_points < points {
+                    t.best_combo_points = points;
+                }
+                if t.longest_combo < x.num_combos {
+                    t.longest_combo = x.num_combos;
+                }
+            });
             let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
             gcall(c, BE_GET_INTERFACE, [be, 0])?;
             let career = career_free_ride(c);
-            let points = rd32(c, m + M_COMBO_POINTS);
+            let points = read_metrix(c, m, |x| x.combo_points) as u32;
             if !career {
                 c.f[12] = F_1_5;
-                let links = rd32(c, m + M_NUM_COMBOS);
+                let links = read_metrix(c, m, |x| x.num_combos) as u32;
                 gcall(c, SHOW_HUD_NUMBER, [m, 0x26, points, links])?;
-                let points = rd32(c, m + M_COMBO_POINTS);
+                let points = read_metrix(c, m, |x| x.combo_points) as u32;
                 c.f[12] = lit(c, LIT_FLASH_SCALE).0;
                 gcall(c, SHOW_HUD_NUMBER, [m, 0x18, points, 0])?;
             } else {
@@ -626,16 +541,18 @@ pub fn add_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
     let scaled = FpuF32::from_i32(points) * lit(c, LIT_TRICK_POINTS);
     let second = gcall(c, BE_GET_TRICK_POINTS_2, [table, id as u32])? as i32;
     let rate = FpuF32::from_i32(second) * lit(c, LIT_TRICK_RATE);
-    let power = rdf(c, m + M_CUR_TRICK_POWER);
-    let hold = rdf(c, m + M_CUR_GRAB_HOLD_SEC);
-    wrf(c, m + M_CUR_TRICK_POWER, power + scaled);
-    wrf(c, m + M_GRAB_POWER_PER_TICK, rate);
-    if hold.lt(FpuF32::ZERO) {
-        wrf(c, m + M_CUR_GRAB_HOLD_SEC, FpuF32::ZERO);
-    }
-    if id >= 35 {
-        wr32(c, m + M_IS_UBER, 1);
-    }
+    with_metrix(c, m, |x| {
+        let power = FpuF32::from_f32(x.cur_trick_power);
+        let hold = FpuF32::from_f32(x.cur_grab_hold_sec);
+        x.cur_trick_power = (power + scaled).to_f32();
+        x.cur_grab_power_per_tick = rate.to_f32();
+        if hold.lt(FpuF32::ZERO) {
+            x.cur_grab_hold_sec = 0.0;
+        }
+        if id >= 35 {
+            x.cur_trick_is_uber = 1;
+        }
+    });
     gcall(c, CLEAR_PEAK_A4, [m])?;
     Ok(FpuF32::ZERO)
 }
@@ -655,35 +572,37 @@ fn a_add_trick(c: &mut Cpu) {
 /// timer +0x6c). The result is `FinishTrick`'s.
 pub fn land_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32, style: u32, flag: u32) -> R<FpuF32> {
     if style != 0 {
-        let power = rdf(c, m + M_CUR_TRICK_POWER);
+        let power = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_power));
         if FpuF32::ZERO.lt(power) {
             let bonus = lit(c, LIT_STYLE_BONUS);
-            wrf(c, m + M_CUR_TRICK_POWER, power + bonus);
+            with_metrix(c, m, |x| x.cur_trick_power = (power + bonus).to_f32());
         }
     }
-    let grind = rd32(c, m + M_UBER_GRIND);
+    let grind = read_metrix(c, m, |x| x.cur_trick_uber_grind) as u32;
     c.g[T0][0] = sx(flag);
     c.g[T1][0] = 0;
     gcall(c, FINISH_TRICK, [m, stance, alt, style])?;
     let result = FpuF32(c.f[0]);
     gcall(c, RESET_TRICK, [m])?;
-    wr32(c, m + M_INIT_STANCE, stance);
-    wr32(c, m + M_INIT_PIPE, alt);
-    wr32(c, m + M_INIT_RAIL_MODE, style);
-    wr32(c, m + M_INIT_PRESS_MODE, flag);
-    if style != 0 {
-        wr32(c, m + M_CUR_RAIL_MODE, style);
-        wr32(c, m + M_CUR_RAIL_DIST, 0);
-    }
-    if flag != 0 {
-        wr32(c, m + M_CUR_PRESS_MODE, flag);
-        wr32(c, m + M_CUR_PRESS_SEC, 0);
-    }
-    if grind != 0 {
-        wr32(c, m + M_UBER_GRIND, grind);
-        wr32(c, m + M_IS_UBER, 1);
-        wr32(c, m + M_UBER_GRIND_HOLD_SEC, 0);
-    }
+    with_metrix(c, m, |x| {
+        x.init_trick_is_fakie = stance as i32;
+        x.init_trick_is_pipe = alt as i32;
+        x.init_trick_railslide_mode = style as i32;
+        x.init_trick_press_mode = flag as i32;
+        if style != 0 {
+            x.cur_trick_railslide_mode = style as i32;
+            x.cur_trick_railslide_dist = 0.0;
+        }
+        if flag != 0 {
+            x.cur_trick_press_mode = flag as i32;
+            x.cur_trick_press_sec = 0.0;
+        }
+        if grind != 0 {
+            x.cur_trick_uber_grind = grind as i32;
+            x.cur_trick_is_uber = 1;
+            x.cur_trick_uber_grind_hold_sec = 0.0;
+        }
+    });
     Ok(result)
 }
 
@@ -701,13 +620,19 @@ fn a_land_trick(c: &mut Cpu) {
 /// (+0x0) and pipe flag (+0x4) are stored and the air time (+0x30) cleared. 0.0 during a grind.
 pub fn interrupt_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32) -> R<FpuF32> {
     let mut result = FpuF32::ZERO;
-    let grind = rd32(c, m + M_UBER_GRIND);
-    let rail_mode = rd32(c, m + M_CUR_RAIL_MODE);
-    let press_mode = rd32(c, m + M_CUR_PRESS_MODE);
+    let (grind, rail_mode, press_mode) = read_metrix(c, m, |x| {
+        (
+            x.cur_trick_uber_grind,
+            x.cur_trick_railslide_mode,
+            x.cur_trick_press_mode,
+        )
+    });
     if grind != 0 {
-        wr32(c, m + M_CUR_SPIN_ANG, 0);
-        wrf(c, m + M_CUR_RAIL_DIST, FpuF32(F_NEG_1));
-        wr32(c, m + M_CUR_RAIL_MODE, 0);
+        with_metrix(c, m, |x| {
+            x.cur_trick_spin_ang = 0.0;
+            x.cur_trick_railslide_dist = FpuF32(F_NEG_1).to_f32();
+            x.cur_trick_railslide_mode = 0;
+        });
     } else {
         c.g[T0][0] = 0;
         c.g[T1][0] = 1;
@@ -715,11 +640,13 @@ pub fn interrupt_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32) -> R<FpuF32> 
         result = FpuF32(c.f[0]);
         gcall(c, RESET_TRICK, [m])?;
     }
-    wr32(c, m + M_INIT_RAIL_MODE, rail_mode);
-    wr32(c, m + M_INIT_PRESS_MODE, press_mode);
-    wr32(c, m + M_INIT_PIPE, alt);
-    wr32(c, m + M_INIT_STANCE, stance);
-    wr32(c, m + M_CUR_AIR_SEC, 0);
+    with_metrix(c, m, |x| {
+        x.init_trick_railslide_mode = rail_mode;
+        x.init_trick_press_mode = press_mode;
+        x.init_trick_is_pipe = alt as i32;
+        x.init_trick_is_fakie = stance as i32;
+        x.cur_trick_air_sec = 0.0;
+    });
     Ok(result)
 }
 
@@ -738,22 +665,22 @@ pub fn add_combo_points(c: &mut Cpu, m: u32, points: i32) -> R<()> {
     if points <= 0 {
         return Ok(());
     }
-    let count = rd32(c, m + M_NUM_COMBOS);
-    let n = count.wrapping_add(1);
     let step = lit(c, LIT_COMBO_STEP);
-    let raw = (FpuF32::from_i32(n as i32) + FpuF32(F_10_0)) * step;
-    wr32(c, m + M_NUM_COMBOS, n);
-    let lo = FpuF32(F_0_5);
-    let k = if lo.le(raw) {
-        raw.min(FpuF32(F_2_0))
-    } else {
-        lo
-    };
-    wrf(c, m + M_COMBO_RESET_DELAY, FpuF32(F_NEG_1));
-    let old = rd32(c, m + M_COMBO_POINTS);
-    let bank = rd32(c, m + M_HUDFX);
-    let gain = (FpuF32::from_i32(points) * k).to_i32();
-    wr32(c, m + M_COMBO_POINTS, old.wrapping_add(gain as u32));
+    let (n, bank) = with_metrix(c, m, |x| {
+        let n = (x.num_combos as u32).wrapping_add(1);
+        let raw = (FpuF32::from_i32(n as i32) + FpuF32(F_10_0)) * step;
+        x.num_combos = n as i32;
+        let lo = FpuF32(F_0_5);
+        let k = if lo.le(raw) {
+            raw.min(FpuF32(F_2_0))
+        } else {
+            lo
+        };
+        x.combo_reset_delay = FpuF32(F_NEG_1).to_f32();
+        let gain = (FpuF32::from_i32(points) * k).to_i32();
+        x.combo_points = x.combo_points.wrapping_add(gain);
+        (n, x.hu_dfx)
+    });
     if bank == 0 {
         return Ok(());
     }
@@ -779,30 +706,31 @@ fn a_add_combo_points(c: &mut Cpu) {
 /// slot of the three grabs at +0x60 (a slot already holding `id` followed by a free one is
 /// rewritten with it); nothing happens when all three are taken.
 pub fn add_trick_history(c: &mut Cpu, m: u32, id: u32) {
-    let base = m.wrapping_add(M_GRABS);
-    if rd32(c, base) == 0 {
-        wr32(c, base, id);
-        return;
-    }
-    let mut i: u32 = 0;
-    loop {
-        let at = base.wrapping_add(i << 2);
-        let next = i + 1;
-        if rd32(c, at) == id && i < 2 && rd32(c, base.wrapping_add(next << 2)) == 0 {
-            wr32(c, at, id);
+    with_metrix(c, m, |x| {
+        let grabs = &mut x.cur_trick_grab_list;
+        let id = id as i32;
+        if grabs[0] == 0 {
+            grabs[0] = id;
             return;
         }
-        if next >= 3 {
+        let mut i = 0usize;
+        loop {
+            let next = i + 1;
+            if grabs[i] == id && i < 2 && grabs[next] == 0 {
+                grabs[i] = id;
+                return;
+            }
+            if next >= 3 {
+                return;
+            }
+            if grabs[next] != 0 {
+                i = next;
+                continue;
+            }
+            grabs[next] = id;
             return;
         }
-        let slot = base.wrapping_add(next << 2);
-        if rd32(c, slot) != 0 {
-            i = next;
-            continue;
-        }
-        wr32(c, slot, id);
-        return;
-    }
+    });
 }
 
 fn a_add_trick_history(c: &mut Cpu) {
@@ -817,16 +745,18 @@ fn a_add_trick_history(c: &mut Cpu) {
 /// entries. The name is then written into the history at the position (+0xf8), which advances
 /// modulo 10. 0 (and nothing written) while a trick runs.
 pub fn count_trick_repeats(c: &mut Cpu, m: u32, def: u32) -> u32 {
-    if rd32(c, m + 0x8) != 0
-        || rd32(c, m + M_CUR_RAIL_MODE) != 0
-        || rd32(c, m + M_UBER_GRIND) != 0
-        || rd32(c, m + 0x7c) != 0
-        || rd32(c, m + M_CUR_PRESS_MODE) != 0
-    {
+    let (busy, position) = read_metrix(c, m, |x| {
+        let busy = x.init_trick_is_late_spin != 0
+            || x.cur_trick_railslide_mode != 0
+            || x.cur_trick_uber_grind != 0
+            || x.cur_trick_handplant != 0
+            || x.cur_trick_press_mode != 0;
+        (busy, x.trick_history_ptr as u32)
+    });
+    if busy {
         return 0;
     }
     let flags = rd32(c, def.wrapping_add(4)) & 0x3_f800;
-    let position = rd32(c, m + M_HISTORY_POS);
     let mut repeats = 0u32;
     if flags != 0x800 {
         let kind = rd32(c, def) & 0x0fc0_0000;
@@ -841,9 +771,11 @@ pub fn count_trick_repeats(c: &mut Cpu, m: u32, def: u32) -> u32 {
     }
     let at = m.wrapping_add(position << 3).wrapping_add(M_HISTORY);
     copy8(c, def, at);
-    let next = rd32(c, m + M_HISTORY_POS).wrapping_add(1);
-    let (_, rem) = sdiv(next as i32, 10);
-    wr32(c, m + M_HISTORY_POS, rem as u32);
+    with_metrix(c, m, |x| {
+        let next = (x.trick_history_ptr as u32).wrapping_add(1);
+        let (_, rem) = sdiv(next as i32, 10);
+        x.trick_history_ptr = rem;
+    });
     repeats
 }
 
@@ -883,6 +815,42 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+
+    // `cRiderMetrix` offsets the fixtures write raw.
+    const M_CUR_TRICK_POWER: u32 = 0x14;
+    const M_CUR_RAIL_MODE: u32 = 0x20;
+    const M_CUR_RAIL_DIST: u32 = 0x24;
+    const M_CUR_PRESS_MODE: u32 = 0x28;
+    const M_CUR_AIR_SEC: u32 = 0x30;
+    const M_CUR_SPIN_ANG: u32 = 0x34;
+    const M_CUR_FLIP_ANG: u32 = 0x38;
+    const M_CUR_GRAB_HOLD_SEC: u32 = 0x40;
+    const M_TOTAL_GRAB_HOLD: u32 = 0x44;
+    const M_MAX_GRAB_HOLD: u32 = 0x48;
+    const M_NUM_GRABS: u32 = 0x4c;
+    const M_NUM_UBERS: u32 = 0x54;
+    const M_NUM_SUPER_UBERS: u32 = 0x58;
+    const M_IS_UBER: u32 = 0x5c;
+    const M_GRABS: u32 = 0x60;
+    const M_UBER_GRIND: u32 = 0x70;
+    const M_NUM_UBER_GRINDS: u32 = 0x74;
+    const M_HANDPLANT_HOLD: u32 = 0x78;
+    const M_NUM_HANDPLANTS: u32 = 0x80;
+    const M_BONUS_POINTS: u32 = 0x84;
+    const M_NUM_COMBOS: u32 = 0x9c;
+    const M_COMBO_POINTS: u32 = 0xa0;
+    const M_COMBO_RESET_DELAY: u32 = 0xa4;
+    const M_HISTORY_POS: u32 = 0xf8;
+    const T_GRAB_TIME: u32 = 0x144;
+    const T_BIGGEST_AIR: u32 = 0x14c;
+    const T_BIGGEST_GRAB: u32 = 0x150;
+    const T_BIGGEST_RAIL: u32 = 0x154;
+    const T_BIGGEST_HANDPLANT: u32 = 0x158;
+    const T_LONGEST_COMBO: u32 = 0x184;
+    const T_BEST_COMBO_POINTS: u32 = 0x188;
+    const T_BEST_TRICK_POINTS: u32 = 0x18c;
+    const M_RIDER: u32 = 0x1ac;
+    const M_HUDFX: u32 = 0x1b0;
 
     const SEEDS: u32 = 300;
     /// This module's gate word and magic (other modules of the crate hook the same slots).

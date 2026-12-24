@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -163,11 +163,6 @@ const AI_SPIN_RATE: u32 = 0xe3c;
 /// Stick offsets inside the trick stick vector (`ai + 0xdf0`).
 const STICK_X: u32 = 0x48;
 const STICK_Y: u32 = 0x4c;
-/// The air state object (the rider's `air_predictor`): state at `+0xac`, height at `+0x98`, ground
-/// below at `+0xa0`.
-const AIR_STATE: u32 = 0xac;
-const AIR_HEIGHT: u32 = 0x98;
-const AIR_GROUND: u32 = 0xa0;
 /// The AI gives up a spin it holds more than 30 60 Hz frames while more than 15 units above the
 /// ground.
 const GIVE_UP_FRAMES: u32 = 30;
@@ -609,11 +604,12 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
 pub fn computer_actor_rider_think_spin(c: &mut Cpu, ai: u32, input: u32) -> R<()> {
     let rider = rd32(c, ai + AI_RIDER);
     let air = read_rider(c, rider, |x| x.air_predictor);
-    let state = rd32(c, air.wrapping_add(AIR_STATE));
+    let (state, total, ground) =
+        read_air_predictor(c, air, |a| (a.sim_state, a.total_air_time, a.cur_air_time));
     // Air states 1 and 3 count; the height above the ground (100 when not counting).
     let counting = state == 1 || state == 3;
     let height = if counting {
-        rdf(c, air.wrapping_add(AIR_HEIGHT)) - rdf(c, air.wrapping_add(AIR_GROUND))
+        FpuF32::from_f32(total) - FpuF32::from_f32(ground)
     } else {
         fc(100.0)
     };
@@ -837,6 +833,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The air predictor's state, height (`total_air_time`) and ground below (`cur_air_time`).
+    const AIR_STATE: u32 = 0xac;
+    const AIR_HEIGHT: u32 = 0x98;
+    const AIR_GROUND: u32 = 0xa0;
 
     const RIDER_ANIMS: u32 = 0x784;
 

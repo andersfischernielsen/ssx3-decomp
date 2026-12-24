@@ -38,7 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdf, rdq, vlength, wr32};
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,8 +97,6 @@ const HOLDER_REPLAY: u32 = 0x28;
 
 // The HUD messages (`RiderMetrix`): an array of 0x9c-byte entries whose first word is the
 // message id; ids below `HUD_FIRST_SCANNED` are their own index.
-const HUD_ARRAY: u32 = 0x1b0;
-const HUD_COUNT: u32 = 0x1b4;
 const HUD_ENTRY_SIZE: u32 = 0x9c;
 const HUD_FIRST_SCANNED: i32 = 35;
 const HUD_REMOVED: u32 = 0x34;
@@ -273,10 +271,9 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
 /// larger id marks every entry from index 35 on that carries it (the array and the count are read
 /// again every round).
 pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
-    let entry = |c: &mut Cpu, i: u32| {
-        rd32(c, m.wrapping_add(HUD_ARRAY)).wrapping_add(i.wrapping_mul(HUD_ENTRY_SIZE))
-    };
-    if rd32(c, m.wrapping_add(HUD_ARRAY)) == 0 {
+    let array = |c: &mut Cpu| read_metrix(c, m, |x| x.hu_dfx);
+    let entry = |c: &mut Cpu, i: u32| array(c).wrapping_add(i.wrapping_mul(HUD_ENTRY_SIZE));
+    if array(c) == 0 {
         return;
     }
     if (id as i32) < 34 {
@@ -284,7 +281,7 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
         wr32(c, at, HUD_REMOVED);
         return;
     }
-    let count = |c: &mut Cpu| rd32(c, m.wrapping_add(HUD_COUNT)) as i32;
+    let count = |c: &mut Cpu| read_metrix(c, m, |x| x.num_hu_dfx);
     if HUD_FIRST_SCANNED >= count(c) {
         return;
     }
@@ -514,6 +511,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
+
+    const HUD_ARRAY: u32 = 0x1b0;
+    const HUD_COUNT: u32 = 0x1b4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
 

@@ -37,7 +37,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::surf_prop::SurfData;
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 
@@ -124,8 +125,6 @@ const STATE_RIDER: u32 = 0x4;
 /// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
 const R_POS: u32 = 0x110;
 const R_VEL: u32 = 0x1e0;
-/// The wall record's tag word (`+0x28`; the record is the rider's `sphere_tree`).
-const WALLS_TAG: u32 = 0x28;
 
 /// The hit record `CastBoardRay` fills (at `sp`): the contact point, the surface normal, the
 /// surface velocity (quads), the material index, the hit object, the surface and two floats.
@@ -321,6 +320,24 @@ fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     update_walls_and_camera(c, this, sp)
 }
 
+/// A word of the surface row `index` in the cache at `table` (`f` picks it from the typed row;
+/// `off` is its offset for a row past the table's 19, which is not part of the struct).
+fn surf_bits(
+    c: &mut Cpu,
+    table: u32,
+    index: u32,
+    off: u32,
+    f: impl FnOnce(&SurfData) -> u32,
+) -> u32 {
+    match read_surf_prop(c, table, |t| t.surf_data.get(index as usize).map(f)) {
+        Some(v) => v,
+        None => rd32(
+            c,
+            table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE)) + off,
+        ),
+    }
+}
+
 /// The contact itself (0x139d7c..0x13a720). `Ok(false)`: the surface resets the rider (the
 /// function ends there, without the wall and camera update).
 fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
@@ -341,9 +358,11 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let world = rd32(c, game + GAME_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let material = rd32(c, hit + H_MATERIAL);
-    let entry = materials.wrapping_add(material.wrapping_mul(MATERIAL_SIZE));
     let surface = rd32(c, hit + H_SURFACE);
-    let resets = if rd32(c, entry + M_RESETS) != 0 {
+    let resets = if surf_bits(c, materials, material, M_RESETS, |d| {
+        d.is_reset_surface as u32
+    }) != 0
+    {
         true
     } else if surface == 0 {
         false
@@ -361,7 +380,9 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let position = lanes(read_rider(c, rider, |r| r.position));
     let to_hit = vsub(rdq(c, hit + H_POS), position);
     let depth = fp(vdot(to_hit, rdq(c, hit + H_NORMAL)));
-    let offset = rdf(c, entry + M_OFFSET);
+    let offset = FpuF32(surf_bits(c, materials, material, M_OFFSET, |d| {
+        d.powder_depth3_g.to_bits()
+    }));
     let penetration = depth - offset;
     if FpuF32::ZERO.lt(penetration) {
         let push = vscale(rdq(c, hit + H_NORMAL), vu(penetration));
@@ -401,7 +422,9 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     // Bounce the velocity off the surface: `vel += normal * impact * bounce`, then limit the
     // speed into the surface.
     let rider = rider_of(c, this);
-    let bounce = rdf(c, entry + M_BOUNCE);
+    let bounce = FpuF32(surf_bits(c, materials, material, M_BOUNCE, |d| {
+        d.landing_hardness.to_bits()
+    }));
     let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
     let along = vscale(normal, vu(impact));
     let along = vscale(along, vu(bounce));
@@ -413,7 +436,9 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     });
     let rider = rider_of(c, this);
     let into = -fp(vdot(vel, lanes(read_rider(c, rider, |r| r.ground_normal))));
-    let limit = rdf(c, entry + M_LIMIT);
+    let limit = FpuF32(surf_bits(c, materials, material, M_LIMIT, |d| {
+        d.max_landing_penetration_vel.to_bits()
+    }));
     if limit.lt(into) {
         let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
         let extra = vscale(normal, vu(into - limit));
@@ -685,11 +710,11 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider = rider_of(c, this);
     let tag = rd32(c, GP_BASE.wrapping_sub(GP_WALL_TAG));
     let walls = read_rider(c, rider, |r| r.sphere_tree);
-    wr32(c, walls + WALLS_TAG, tag);
+    with_sphere_tree(c, walls, |x| x.sph_mask = tag);
     let pushed = gcall(c, COLLIDE_WALLS, [this, push, tag])?;
     let rider = rider_of(c, this);
     let walls = read_rider(c, rider, |r| r.sphere_tree);
-    wr32(c, walls + WALLS_TAG, 0xffff_ffff);
+    with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     let rider = rider_of(c, this);
     let out = if pushed != 0 { push } else { 0 };
     gcall(c, HANDLE_WALL_COLLISION, [rider, out])?;

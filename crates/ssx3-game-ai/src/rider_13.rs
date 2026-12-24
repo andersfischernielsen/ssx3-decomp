@@ -28,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -699,11 +699,12 @@ pub fn rider_update_impacts(c: &mut Cpu, r: u32) -> R<()> {
         };
         if riding {
             let air = read_rider(c, r, |x| x.air_predictor);
-            let mode = rd32(c, air + 0xac);
+            let (mode, cur, total) =
+                read_air_predictor(c, air, |a| (a.sim_state, a.cur_air_time, a.total_air_time));
             let mut reset = false;
             if mode == 1 || mode == 3 {
-                let h0 = rdf(c, air + 0xa0);
-                let h1 = rdf(c, air + 0x98);
+                let h0 = FpuF32::from_f32(cur);
+                let h1 = FpuF32::from_f32(total);
                 reset = FpuF32(0x4234_0000).lt(h1 - h0);
             }
             if !reset {

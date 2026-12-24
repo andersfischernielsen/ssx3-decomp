@@ -5,8 +5,7 @@
 //! `OnWipeout` (0x119b08), `GetRecoveryBoost` (0x119bb0), `ReturnZero_a0c0` (0x11a0c0) and
 //! `AnnounceTrick` (0x11a168).
 //!
-//! The struct offsets are the ones of `ridermetrix.rs` / `ridermetrix_3.rs` (`RM_*`, `R_*`),
-//! copied where this list needs them. Floats go through [`FpuF32`] in the old operation order;
+//! The metrics object is `ssx3_game_base::race::RiderMetrix` (typed accessors). Floats go through [`FpuF32`] in the old operation order;
 //! the functions that return a float (`f0`) return it as the result of the typed function.
 //!
 //! Calls into code that is still register-level are `gcall` by address, this unit's own
@@ -34,7 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,33 +42,9 @@ const NO_ARGS: [u32; 0] = [];
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
+// --- `cRiderMetrix` fields: `ssx3_game_base::race::RiderMetrix`. ----------------------------------
 
-/// `CurTrickPower` (float, +0x14), the running trick's score (float, +0x40, -1.0 when none), the
-/// score total (+0x44) and the best single score (+0x48).
-const RM_CUR_TRICK_POWER: u32 = 0x14;
-const RM_TRICK_SCORE: u32 = 0x40;
-const RM_SCORE_TOTAL: u32 = 0x44;
-const RM_BEST_SCORE: u32 = 0x48;
-/// Trick-class counters: small +0x4c, medium +0x50, big +0x54, big while the rider's level is
-/// at least 6 +0x58; the combo flag +0x5c.
-const RM_SMALL_TRICKS: u32 = 0x4c;
-const RM_MEDIUM_TRICKS: u32 = 0x50;
-const RM_BIG_TRICKS: u32 = 0x54;
-const RM_BIG_TRICKS_HIGH: u32 = 0x58;
-const RM_COMBO_FLAG: u32 = 0x5c;
-/// The bonus points (+0x84), the combo count (+0x9c), points (+0xa0) and clock (+0xa4).
-const RM_BONUS: u32 = 0x84;
-const RM_COMBO_COUNT: u32 = 0x9c;
-const RM_COMBO_POINTS: u32 = 0xa0;
-const RM_COMBO_CLOCK: u32 = 0xa4;
-/// Wipeout counters: +0x124 (plain wipeouts), +0x12c (flagged), and the banked score (+0x1a0).
-const RM_WIPEOUTS: u32 = 0x124;
-const RM_WIPEOUTS_FLAGGED: u32 = 0x12c;
-const RM_BANKED_A0: u32 = 0x1a0;
-/// `Rider` (the owning `cRider*`) and the HUD bank (`HUDfx`, slots of 0x9c bytes).
-const RM_RIDER: u32 = 0x1ac;
-const RM_HUDFX: u32 = 0x1b0;
+/// The HUD bank (`HUDfx`) has slots of 0x9c bytes.
 const HUD_SLOT_SIZE: u32 = 0x9c;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
@@ -141,19 +116,9 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
-}
-
-/// `word at a += 1`.
-fn bump(c: &mut Cpu, a: u32) {
-    let n = rd32(c, a).wrapping_add(1);
-    wr32(c, a, n);
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
@@ -207,26 +172,35 @@ fn done_i(c: &mut Cpu, ra: u64, r: R<i32>) {
 pub fn complete_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
     gcall(c, ADD_TRICK_HISTORY, [m, id as u32])?;
     if id >= 35 {
-        let rider = rd32(c, m + RM_RIDER);
-        bump(c, m + RM_BIG_TRICKS);
+        let rider = read_metrix(c, m, |x| x.rider);
+        with_metrix(c, m, |x| {
+            x.cur_trick_num_ubers = x.cur_trick_num_ubers.wrapping_add(1)
+        });
         let level = read_rider(c, rider, |x| x.uber_level);
         if level >= 6 {
-            bump(c, m + RM_BIG_TRICKS_HIGH);
+            with_metrix(c, m, |x| {
+                x.cur_trick_num_super_ubers = x.cur_trick_num_super_ubers.wrapping_add(1);
+            });
         }
     } else if id < 19 {
-        bump(c, m + RM_SMALL_TRICKS);
+        with_metrix(c, m, |x| {
+            x.cur_trick_num_grabs = x.cur_trick_num_grabs.wrapping_add(1)
+        });
     } else {
-        bump(c, m + RM_MEDIUM_TRICKS);
+        with_metrix(c, m, |x| {
+            x.cur_trick_num_tweaks = x.cur_trick_num_tweaks.wrapping_add(1)
+        });
     }
-    let score = rdf(c, m + RM_TRICK_SCORE);
-    let total = rdf(c, m + RM_SCORE_TOTAL);
-    let best = rdf(c, m + RM_BEST_SCORE);
-    let total = total + score;
-    let best = score.max(best);
-    wr32(c, m + RM_COMBO_FLAG, 0);
-    wrf(c, m + RM_BEST_SCORE, best);
-    wrf(c, m + RM_SCORE_TOTAL, total);
-    wr32(c, m + RM_TRICK_SCORE, F_NEG_1);
+    // The old names call +0x40/+0x44/+0x48 the running score, the total and the best.
+    with_metrix(c, m, |x| {
+        let score = FpuF32::from_f32(x.cur_grab_hold_sec);
+        let total = FpuF32::from_f32(x.cur_trick_total_grab_hold_sec) + score;
+        let best = score.max(FpuF32::from_f32(x.cur_trick_max_grab_hold_sec));
+        x.cur_trick_is_uber = 0;
+        x.cur_trick_max_grab_hold_sec = best.to_f32();
+        x.cur_trick_total_grab_hold_sec = total.to_f32();
+        x.cur_grab_hold_sec = f32::from_bits(F_NEG_1);
+    });
     Ok(FpuF32::ZERO)
 }
 
@@ -286,9 +260,11 @@ fn a_lookup_bonus_trick(c: &mut Cpu) {
 /// (+0x9c) and points (+0xa0) cleared, the clock (+0xa4) set to -1.0.
 pub fn reset_combo(c: &mut Cpu, m: u32) -> R<()> {
     gcall(c, REMOVE_HUD_MESSAGE, [m, 3])?;
-    wr32(c, m + RM_COMBO_COUNT, 0);
-    wr32(c, m + RM_COMBO_CLOCK, F_NEG_1);
-    wr32(c, m + RM_COMBO_POINTS, 0);
+    with_metrix(c, m, |x| {
+        x.num_combos = 0;
+        x.combo_reset_delay = f32::from_bits(F_NEG_1);
+        x.combo_points = 0;
+    });
     Ok(())
 }
 
@@ -301,9 +277,13 @@ fn a_reset_combo(c: &mut Cpu) {
 /// `int RiderMetrix_GetTrickScore(m)` (0x117990): `(int)(m.+0x1c4 * m.+0x18 * m.+0x14 * k + 5.0)`
 /// with the remainder of a signed division by 10 taken off.
 pub fn get_trick_score(c: &mut Cpu, m: u32) -> i32 {
-    let a = rdf(c, m + 0x1c4);
-    let b = rdf(c, m + 0x18);
-    let d = rdf(c, m + RM_CUR_TRICK_POWER);
+    let (a, b, d) = read_metrix(c, m, |x| {
+        (
+            FpuF32::from_f32(x.points_multiplier),
+            FpuF32::from_f32(x.cur_trick_point_mult),
+            FpuF32::from_f32(x.cur_trick_power),
+        )
+    });
     let k = lit(c, LIT_SCORE_FACTOR);
     let v = (a * b * d * k + FpuF32(F_5_0)).to_i32();
     v.wrapping_sub(v.wrapping_rem(10))
@@ -320,12 +300,12 @@ fn a_get_trick_score(c: &mut Cpu) {
 /// `cHUDFX_Show(bank + 0x9c * slot, id, text, a3)` with the caller's `f12`, and the slot is
 /// returned.
 pub fn show_hud_text(c: &mut Cpu, m: u32, id: u32, text: u32, a3: u32, x: FpuF32) -> R<i32> {
-    if rd32(c, m + RM_HUDFX) == 0 {
+    if read_metrix(c, m, |x| x.hu_dfx) == 0 {
         return Ok(-1);
     }
     c.f[12] = x.0;
     let slot = gcall(c, FIND_HUD_SLOT, [m, id])?;
-    let bank = rd32(c, m + RM_HUDFX);
+    let bank = read_metrix(c, m, |x| x.hu_dfx);
     let at = bank.wrapping_add((HUD_SLOT_SIZE as i32).wrapping_mul(slot as i32) as u32);
     c.f[12] = x.0;
     gcall(c, HUDFX_SHOW, [at, id, text, a3])?;
@@ -370,14 +350,14 @@ pub fn bank_pending_score(c: &mut Cpu, m: u32) -> R<i32> {
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x25, points as u32, 0])?;
     }
-    if rd32(c, m + RM_COMBO_POINTS) as i32 > 0 {
+    if read_metrix(c, m, |x| x.combo_points) > 0 {
         gcall(c, REMOVE_HUD_MESSAGE, [m, 3])?;
-        let combo = rd32(c, m + RM_COMBO_POINTS);
+        let combo = read_metrix(c, m, |x| x.combo_points) as u32;
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x27, combo, 0])?;
     }
     let bonus = gcall(c, GET_TRICK_BONUS, [m])? as i32;
-    let total = (rd32(c, m + RM_BONUS) as i32).wrapping_add(bonus);
+    let total = read_metrix(c, m, |x| x.cur_trick_bonus_points).wrapping_add(bonus);
     if total > 0 {
         for id in [2u32, 0x1d, 0x1c, 0x1e, 0x1f, 0x20] {
             gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
@@ -401,15 +381,23 @@ fn a_bank_pending_score(c: &mut Cpu) {
 /// after the bank, else 0.0.
 pub fn on_wipeout(c: &mut Cpu, m: u32, flag: bool) -> R<FpuF32> {
     if flag {
-        bump(c, m + RM_WIPEOUTS_FLAGGED);
+        with_metrix(c, m, |x| {
+            x.totals.num_deaths = x.totals.num_deaths.wrapping_add(1)
+        });
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x2d, 0, 0])?;
     } else {
-        bump(c, m + RM_WIPEOUTS);
+        with_metrix(c, m, |x| {
+            x.totals.num_wipeouts = x.totals.num_wipeouts.wrapping_add(1)
+        });
     }
     let banked = gcall(c, BANK_PENDING_SCORE, [m])?;
-    let total = rd32(c, m + RM_BANKED_A0).wrapping_add(banked);
-    wr32(c, m + RM_BANKED_A0, total);
+    with_metrix(c, m, |x| {
+        x.totals.total_points_lost_to_wipeouts = x
+            .totals
+            .total_points_lost_to_wipeouts
+            .wrapping_add(banked as i32);
+    });
     let points = gcall(c, GET_ROUNDED_TRICK_POINTS, [m])? as i32;
     let result = if points > 0 {
         FpuF32(F_NEG_QUARTER)
@@ -472,13 +460,14 @@ pub fn announce_trick(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32, t0: u32) -
         let bonus = gcall(c, LOOKUP_BONUS_TRICK, [m, buf])? as i32;
         if bonus > 0 {
             let k = lit(c, LIT_ANNOUNCE_FACTOR);
-            let power = rdf(c, m + RM_CUR_TRICK_POWER);
             let add = FpuF32::from_i32(bonus) * k;
-            wrf(c, m + RM_CUR_TRICK_POWER, power + add);
+            with_metrix(c, m, |x| {
+                x.cur_trick_power = (FpuF32::from_f32(x.cur_trick_power) + add).to_f32();
+            });
             c.f[12] = F_1_5;
             gcall(c, SHOW_HUD_NUMBER, [m, 0x32, bonus as u32, 0])?;
             let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-            let rider = rd32(c, m + RM_RIDER);
+            let rider = read_metrix(c, m, |x| x.rider);
             gcall(c, AUDIO_TRICK_BONUS, [audio, rider])?;
         }
         let repeats = gcall(c, COUNT_TRICK_REPEATS, [m, buf])? as i32;
@@ -520,6 +509,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     const R_LEVEL: u32 = 0x2f4;
     use super::*;
+    const RM_CUR_TRICK_POWER: u32 = 0x14;
+    const RM_TRICK_SCORE: u32 = 0x40;
+    const RM_SCORE_TOTAL: u32 = 0x44;
+    const RM_BEST_SCORE: u32 = 0x48;
+    const RM_BONUS: u32 = 0x84;
+    const RM_COMBO_POINTS: u32 = 0xa0;
+    const RM_RIDER: u32 = 0x1ac;
+    const RM_HUDFX: u32 = 0x1b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

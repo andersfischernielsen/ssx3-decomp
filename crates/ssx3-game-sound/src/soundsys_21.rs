@@ -27,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -103,9 +103,6 @@ const RIDER_CONTROLLER: u32 = 0x6c0;
 const CONTROLLER_AI_INDEX_SLOT: u32 = 0x38;
 
 /// The air predictor fields used by the trick-power query.
-const AIR_98: u32 = 0x98;
-const AIR_A0: u32 = 0xa0;
-const AIR_STATE: u32 = 0xac;
 
 /// `SSXAudioSystem` fields: trick power per listener slot, edge-loop levels and the six
 /// rider air flags cleared by `ClearRiderAirFlags`.
@@ -385,7 +382,7 @@ pub fn ssx_audio_system_v02(c: &mut Cpu, this64: u64, index64: u64) -> R<u32> {
     }
     let rider = rider64 as u32;
     let air = read_rider(c, rider, |x| x.air_predictor);
-    let air_state = c.lw(air.wrapping_add(AIR_STATE));
+    let air_state = read_air_predictor(c, air, |a| sx(a.sim_state as u32));
     let power_at = this
         .wrapping_add(index.wrapping_shl(2))
         .wrapping_add(SYS_TRICK_POWER);
@@ -394,8 +391,12 @@ pub fn ssx_audio_system_v02(c: &mut Cpu, this64: u64, index64: u64) -> R<u32> {
     if !active {
         return Ok(3);
     }
-    let air_time = Addr(air.wrapping_add(AIR_98)).read_fpu(c);
-    let air_height = Addr(air.wrapping_add(AIR_A0)).read_fpu(c);
+    let (air_time, air_height) = read_air_predictor(c, air, |a| {
+        (
+            FpuF32::from_f32(a.total_air_time),
+            FpuF32::from_f32(a.cur_air_time),
+        )
+    });
     let left = air_time - air_height;
     if !left.le(F_3_0) {
         return Ok(3);
@@ -767,6 +768,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const AIR_98: u32 = 0x98;
+    const AIR_A0: u32 = 0xa0;
+    const AIR_STATE: u32 = 0xac;
     use super::*;
 
     const RIDER_F_750: u32 = 0x750;

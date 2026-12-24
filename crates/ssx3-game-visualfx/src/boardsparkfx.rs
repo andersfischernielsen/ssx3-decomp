@@ -32,7 +32,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::GameModule;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_rider, read_surf_prop};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,8 +79,6 @@ const EMITTER_RESTART_FN: u32 = 0x1c;
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
 const SURF_DATA_STRIDE: u32 = 0xb0;
-const SURF_GRINDING_PARTICLES: u32 = 0x88;
-const SURF_GRINDING_SPARKS: u32 = 0x8c;
 
 /// `gp + 0x2a74` frame clock; `+0x10` is the timer rate (`TimerHz`).
 const GP_FRAME_CLOCK: u32 = 0x2a74;
@@ -246,7 +244,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
         let surf_cache = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-        let surf = surf_cache.wrapping_add(surface.wrapping_mul(SURF_DATA_STRIDE));
+        let surf_row = surface as usize;
         let desc = rd32(c, fx.wrapping_add(FX_DESC));
         c.f[12] = dt.0;
         call_full(
@@ -294,14 +292,15 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
         let landed = (state ^ 4) == 0;
 
         if fast {
-            if rd32(c, surf.wrapping_add(SURF_GRINDING_SPARKS)) != 0 {
+            if read_surf_prop(c, surf_cache, |x| x.surf_data[surf_row].grinding_sparks) != 0 {
                 wr32(c, fx.wrapping_add(FX_SPRAY), 1);
                 if landed {
                     wr32(c, fx.wrapping_add(FX_BURST), 1);
                 }
             }
             let grind = if landed {
-                if rd32(c, surf.wrapping_add(SURF_GRINDING_PARTICLES)) != 0 {
+                if read_surf_prop(c, surf_cache, |x| x.surf_data[surf_row].grinding_particles) != 0
+                {
                     true
                 } else {
                     let rider_now = rd32(c, fx.wrapping_add(FX_RIDER));

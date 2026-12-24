@@ -106,7 +106,7 @@ const R_CONTROL_MODE: u32 = 0x70;
 /// The tuning block `ComputeBoostAccel` reads: the acceleration (`+0x20`) and the boost (`+0x24`).
 const P_ACCEL: u32 = 0x20;
 const P_BOOST: u32 = 0x24;
-/// The drag config's four curve points: `{x, y}` pairs from `+0x90`.
+/// The drag config's four curve points: `{x, y}` pairs from `+0x90` (`SurfData::slip_friction`).
 const D_X: [u32; 4] = [0x90, 0x98, 0xa0, 0xa8];
 const D_Y: [u32; 4] = [0x94, 0x9c, 0xa4, 0xac];
 
@@ -354,7 +354,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
             f22 = zero + scaled * sel;
         }
     }
-    let accel = rdf(c, p + P_ACCEL);
+    let accel = c.peek_at(&[p + P_ACCEL], |c| rdf(c, p + P_ACCEL));
 
     // The speed against the cap.
     let vel = lanes(read_rider(c, rider, |x| x.velocity));
@@ -364,7 +364,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     let room = accel * f26 * cap_scale - len;
     let mut f20 = if room.lt(cap) { room } else { cap };
 
-    let mut boost = rdf(c, p + P_BOOST);
+    let mut boost = c.peek_at(&[p + P_BOOST], |c| rdf(c, p + P_BOOST));
     if zero.lt(f20) {
         let be = gcall(c, BE_INSTANCE, [this, p])?;
         let iface = gcall(c, BE_INTERFACE, [be, 3])?;
@@ -391,7 +391,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
         }
         let bonus = f24.max(pose * lit(c, LIT_BOOST_POSE_SCALE));
         f22 = f22 + bonus * f20;
-        boost = rdf(c, p + P_BOOST);
+        boost = c.peek_at(&[p + P_BOOST], |c| rdf(c, p + P_BOOST));
     }
     let grip = rider_f(c, rider, |x| x.slewed[4].cur) * lit(c, LIT_BOOST_GRIP_SCALE);
     Ok(f25 * (boost * f22 * f26 + grip))
@@ -476,7 +476,8 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
 
     // The curve.
     let x = a.abs() * lit(c, LIT_DRAG_CURVE_SCALE);
-    let curve = drag_curve(c, cfg, x);
+    // The config is a surface row inside the rider's cache: its slip curve is read as bytes.
+    let curve = c.peek_span(cfg + D_X[0], 0x20, |c| drag_curve(c, cfg, x));
 
     // The blend towards k1.
     let q = a.abs().div(lit(c, LIT_DRAG_MAX));

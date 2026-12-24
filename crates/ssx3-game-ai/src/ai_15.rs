@@ -30,7 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -148,20 +148,12 @@ const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xc4, 0x0045_8500),
     (0xc8, 0x0045_84d8),
 ];
-/// The AI state block: the sub-state (`+0`) and three words (`+0xd0..`).
-const STATE_WORD0: u32 = 0x00;
-const STATE_D0: u32 = 0xd0;
-const STATE_D4: u32 = 0xd4;
-const STATE_D8: u32 = 0xd8;
 
 /// A player object (and a computer actor): the rider (`+0x18`); a player's input (`+0xdf0`) and
 /// pad (`+0xdf4`).
 const PLAYER_RIDER: u32 = 0x18;
 const PLAYER_INPUT: u32 = 0xdf0;
 const PLAYER_PAD: u32 = 0xdf4;
-
-/// The rider metrics: the score scale (`+0x1c4`).
-const METRIX_SCALE: u32 = 0x1c4;
 
 /// A wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
@@ -236,11 +228,13 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         wr32(c, this.wrapping_add(off), word);
     }
     let state = gcall(c, EA_MEM_ALLOC_NAMED, [0x8e0, 0x0045_7f00, 0, 0])?;
-    wr32(c, state.wrapping_add(STATE_WORD0), 0);
+    with_focus_man(c, state, |f| {
+        f.num_boxes = 0;
+        f.last_update_tick = -1;
+        f.is_even = 1;
+        f.num_focus_instances = 0;
+    });
     c.object::<Ai>(this).focus_man = state;
-    wr32(c, state.wrapping_add(STATE_D0), 0xffff_ffff);
-    wr32(c, state.wrapping_add(STATE_D4), 1);
-    wr32(c, state.wrapping_add(STATE_D8), 0);
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0xb60, 0x0045_7f10, 0, 0])?;
     let danger = gcall(c, DANGERMAN_CTOR, [mem, this])?;
     let a = c.object::<Ai>(this);
@@ -524,7 +518,9 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
     let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
     let metrix = read_rider(c, rider, |x| x.metrix);
     if (rd32(c, entry) >> 2) & 1 != 0 {
-        wr32(c, metrix.wrapping_add(METRIX_SCALE), 0x3f00_0000);
+        with_metrix(c, metrix, |m| {
+            m.points_multiplier = f32::from_bits(0x3f00_0000)
+        });
     }
     let score = rd32(c, entry.wrapping_add(OPT_SCORE));
     gcall(c, RIDER_METRIX_SET_BASE_SCORE, [metrix, score])?;

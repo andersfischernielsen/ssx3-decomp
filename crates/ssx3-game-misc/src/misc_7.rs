@@ -38,7 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -631,11 +631,6 @@ const NA_AI_E18: u32 = 0xe18;
 const NA_AI_E20: u32 = 0xe20;
 const NA_AI_SPIN_DIR: u32 = 0xe38;
 const NA_AI_FLIP_DIR: u32 = 0xe3c;
-/// The rider's air predictor (`air_predictor`), and its height above the landing (`+0x98` minus ground `+0xa0`) and
-/// state (`+0xac`: 1 and 3 have a landing).
-const NA_AIR_HEIGHT: u32 = 0x98;
-const NA_AIR_GROUND: u32 = 0xa0;
-const NA_AIR_STATE: u32 = 0xac;
 
 fn na_rd(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -666,10 +661,14 @@ fn natural_air_random_sign(c: &mut Cpu, rand: u32, at: u32) {
 pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) -> R<u32> {
     let rider = na_rd(c, ai.wrapping_add(NA_AI_RIDER));
     let air = read_rider(c, rider, |r| r.air_predictor);
-    let state = na_rd(c, air.wrapping_add(NA_AIR_STATE));
+    let state = read_air_predictor(c, air, |x| x.sim_state as u32);
     let height = if state == 1 || state == 3 {
-        let ground = na_rdf(c, air.wrapping_add(NA_AIR_GROUND));
-        let h = na_rdf(c, air.wrapping_add(NA_AIR_HEIGHT));
+        let (ground, h) = read_air_predictor(c, air, |x| {
+            (
+                FpuF32::from_f32(x.cur_air_time),
+                FpuF32::from_f32(x.total_air_time),
+            )
+        });
         h - ground
     } else {
         FpuF32::ZERO
@@ -1638,6 +1637,11 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod natural_air_tests {
     const NA_RIDER_AIR: u32 = 0x788;
+    /// The air predictor's height above the landing (`+0x98` minus ground `+0xa0`) and state
+    /// (`+0xac`: 1 and 3 have a landing).
+    const NA_AIR_HEIGHT: u32 = 0x98;
+    const NA_AIR_GROUND: u32 = 0xa0;
+    const NA_AIR_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
