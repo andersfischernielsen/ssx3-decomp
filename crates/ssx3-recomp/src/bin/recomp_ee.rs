@@ -339,7 +339,7 @@ fn main() {
         write_if_changed(
             dir.join("Cargo.toml"),
             format!(
-                "[package]\nname = \"{prefix}-s{s:02}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\n{}path = \"src/lib.rs\"\n\n[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
+                "[package]\nname = \"{prefix}-s{s:02}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[lib]\n{}path = \"src/lib.rs\"\n\n[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
                 if prefix == "ssx3-ee" { String::new() } else { format!("name = \"ssx3_ee_s{s:02}\"\n") }
             ),
         )
@@ -436,7 +436,7 @@ fn main() {
     fs::create_dir_all(game.join("src")).unwrap();
     let renamed = prefix != "ssx3-ee";
     let mut toml = format!(
-        "[package]\nname = \"{prefix}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n{}[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
+        "[package]\nname = \"{prefix}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n{}[dependencies]\nssx3-ee-rt = {{ path = \"../../../crates/ssx3-ee-rt\" }}\n",
         if renamed { "[lib]\nname = \"ssx3_ee\"\n\n" } else { "" }
     );
     for s in 0..shards {

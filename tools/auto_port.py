@@ -597,7 +597,7 @@ def main():
         tests.append("}")
         text = text[: text.index("#[cfg(test)]")] + "\n".join(tests) + "\n"
         open(path, "w").write(text)
-        subprocess.run(["rustfmt", "--edition", "2021", path], check=False)
+        subprocess.run(["rustfmt", "--edition", "2024", path], check=False)
         with open(os.path.join(wdir, f"list-{m}.txt"), "w") as f:
             f.write(f"Auto-ported leaf functions ({len(g)}) in crates/ssx3-game/src/{m}.rs (tools/auto_port.py):\n")
             for p in g:
