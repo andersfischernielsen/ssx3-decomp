@@ -564,12 +564,20 @@ unary_value_adapter!(fe_module_ctor_a, fe_module_ctor);
 // (0x0014de28) and SetPhase (0x0014de68).
 // Boundary prototype: tests::fe_module_enter_boundary.
 unary_void_adapter!(fe_module_enter_a, fe_module_enter);
-// Hold 0x001a27a0: boot_movies_update omits unproved a2/a3 at UIUpdate
-// (0x00398038 -> StateMgr_ProcessStates 0x0039ecb0), AsyncUpdate (0x001a39f0),
-// NetUpdate (0x00263828), NetSetup (0x00263cf0), and PreviewUpdate
-// (0x0019f138 via 0x001a0608); LobbyUpdate (0x0025ac50) also leaves a1 open.
-// Boundary prototype: tests::boot_movies_update_boundary.
-unary_void_adapter!(boot_movies_update_a, boot_movies_update);
+// 0x001a27a0: the update continuations (UIEngine_Update 0x398038, FEAsyncManager_Update 0x1a39f0,
+// Net_UpdateConnect 0x263828, Net_UpdateGameSetup 0x263cf0, FEModule_UpdateRiderPreviews 0x1a0608
+// with its per-preview 0x19f138, LobbyMan_Update 0x25ac50) are all typed and read only `this`
+// (a0): their adapters take `arg64(c, 0)` alone, so the stale a1..a3 lanes the old body left are
+// dead and `call` zeroing them changes nothing observable (a2/a3 of 0x398038 and 0x1a39f0 are
+// also closed in docs/porting/main-dropped-args.tsv). Boundary: tests::boot_movies_update_boundary.
+fn boot_movies_update_a(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    let ra = c.g[RA][0];
+    if boot_movies_update(c, this).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
 
 fn fe_module_load_anim_data_2_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -724,6 +732,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         fe_module_load_anim_data_2_a,
         "FEModule_LoadAnimData",
     ),
+    (0x001a_27a0, boot_movies_update_a, "ssx_BootMoviesUpdate"),
 ];
 
 #[cfg(test)]

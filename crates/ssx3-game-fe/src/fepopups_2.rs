@@ -9,8 +9,8 @@
 //! direct Rust calls, with the old out-parameter stack words replaced by Rust values.
 //! Nothing here charges cycles, opens guest stack frames or services kernel objects.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! The measuring (`Font_MeasureText`), the copied prefix and the quick message are Rust values;
+//! the old rectangles and string scratch are gone.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -19,6 +19,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_render::text_draw::{measure_bytes_value, measure_text_value};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
@@ -242,6 +243,7 @@ const STRNCPY: u32 = 0x0041_6ce0;
 const MEMSET: u32 = 0x0041_6210;
 #[cfg(all(test, feature = "ee-reference"))]
 const SPRINTF: u32 = 0x0041_7828;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_TEXT: u32 = 0x0039_1fb0;
 const UI_TEXT_GET_FONT: u32 = 0x003a_04f0;
 const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
@@ -249,6 +251,7 @@ const UI_TEXT_SET_WIDE_STRING: u32 = 0x003a_0e90;
 const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
 const USTR_LEN: u32 = 0x003d_bca0;
 const USTR_COPY: u32 = 0x003d_be20;
+#[cfg(all(test, feature = "ee-reference"))]
 const USTR_TO_ASCII: u32 = 0x003d_cb20;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BX_STRING_RELEASE: u32 = 0x0031_80b8;
@@ -1031,15 +1034,9 @@ fn find_widget(c: &mut Cpu, this: u64, name: u64) -> Result<u64, Unwound> {
     call(c, FIND_OBJECT, &[screen, hash])
 }
 
-/// Copy the visible part of the text (`START..END`) into the window buffer, rescale the font and
-/// measure the window with the widget's font; answers the measured width (`rect + 8`).
-fn refresh_window(
-    c: &mut Cpu,
-    this: u64,
-    object: u64,
-    window: u64,
-    rect: u64,
-) -> Result<FpuF32, Unwound> {
+/// Copy the visible part of the text (`START..END`) into the window buffer (object state), rescale
+/// the font and measure the window with the widget's font; answers the measured width.
+fn refresh_window(c: &mut Cpu, this: u64, object: u64, window: u64) -> Result<FpuF32, Unwound> {
     let end = rd(c, this, f::END);
     let start = rd(c, this, f::START);
     let length = sx((end as u32).wrapping_sub(start as u32));
@@ -1047,42 +1044,41 @@ fn refresh_window(
     call(c, STRNCPY, &[window, source, length])?;
     c.sb((window as u32).wrapping_add(length as u32), 0);
     keyboard_popup_apply_font_scale(c, object)?;
-    measure_string(c, object, window, rect, 0)
+    measure_string(c, object, Text::Guest(window), false)
 }
 
-/// `Font_MeasureText(font, string, rect, flag)` with the font's scale in f12/f13 and the width
-/// (`rect + 8`) read back.
-fn measure_string(
-    c: &mut Cpu,
-    object: u64,
-    string: u64,
-    rect: u64,
-    flag: u64,
-) -> Result<FpuF32, Unwound> {
+/// The string `measure_string` measures.
+enum Text<'a> {
+    /// A guest string (the window buffer of the popup object).
+    Guest(u64),
+    /// Text this code owns.
+    Bytes(&'a [u8]),
+}
+
+/// `Font_MeasureText(font, string, &rect, flag)` with the font's scale in f12/f13, as the owned
+/// core: the measured width (`x1`, the word the old rectangle held at `+8`). `flag` is the
+/// fixed-advance switch.
+fn measure_string(c: &mut Cpu, object: u64, text: Text, flag: bool) -> Result<FpuF32, Unwound> {
     let font = call(c, UI_TEXT_GET_FONT, &[object])?;
-    c.f[12] = c.lw(at(font, 0x38)) as u32;
-    c.f[13] = c.lw(at(font, 0x3c)) as u32;
-    call(c, MEASURE_TEXT, &[font, string, rect, flag])?;
-    Ok(float_at(c, at(rect, 8)))
+    let scale = [float_at(c, at(font, 0x38)), float_at(c, at(font, 0x3c))];
+    c.f[12] = scale[0].0;
+    c.f[13] = scale[1].0;
+    let font = font as u32;
+    let (edges, _) = match text {
+        Text::Guest(string) => measure_text_value(c, font, string as u32, flag, scale),
+        Text::Bytes(bytes) => measure_bytes_value(c, font, bytes, flag, scale),
+    };
+    Ok(edges[2])
 }
 
 /// The scroll window fit: shrink the window from the far side while it is wider than the
 /// widget (minus the cursor margin at the end of the text), then widen it while there is room.
-fn fit_window(
-    c: &mut Cpu,
-    this: u64,
-    direction: u64,
-    text: u64,
-    window: u64,
-    object: u64,
-    rect: u64,
-) -> Flow {
-    refresh_window(c, this, object, window, rect)?;
+fn fit_window(c: &mut Cpu, this: u64, direction: u64, text: u64, window: u64, object: u64) -> Flow {
+    let mut measured = refresh_window(c, this, object, window)?;
     // f20 is loaded in the delay slot of the next call (before it runs).
     let mut width = float_at(c, at(this, f::TEXT_SIZE));
     let length = call(c, STRLEN, &[text])?;
     let cursor = rd(c, this, f::CURSOR);
-    let mut measured = float_at(c, at(rect, 8));
     if cursor == length {
         let margin = float_at(c, at(this, f::CURSOR_BASE));
         width = width - margin;
@@ -1098,10 +1094,9 @@ fn fit_window(
             let end = rd(c, this, f::END);
             wr(c, this, f::END, sx((end as u32).wrapping_sub(1)));
         }
-        measured = refresh_window(c, this, object, window, rect)?;
+        measured = refresh_window(c, this, object, window)?;
     }
     let available = float_at(c, at(this, f::TEXT_SIZE)) - float_at(c, at(this, f::CURSOR_BASE));
-    let mut measured = float_at(c, at(rect, 8));
     if measured.lt(available) {
         let end = rd(c, this, f::END);
         let max = rd(c, this, f::MAX_LENGTH);
@@ -1109,7 +1104,7 @@ fn fit_window(
             loop {
                 let end = rd(c, this, f::END);
                 wr(c, this, f::END, sx((end as u32).wrapping_add(1)));
-                measured = refresh_window(c, this, object, window, rect)?;
+                measured = refresh_window(c, this, object, window)?;
                 let available =
                     float_at(c, at(this, f::TEXT_SIZE)) - float_at(c, at(this, f::CURSOR_BASE));
                 if !measured.lt(available) {
@@ -1137,9 +1132,7 @@ pub fn keyboard_popup_update_scroll_window(c: &mut Cpu, this: u64, direction: u6
         c.sb(at(this, f::WINDOW), 0);
     } else {
         let object = find_widget(c, this, NAME_ENTRY_TEXT)?;
-        with_buffer(c, 0x10, |c, rect| {
-            fit_window(c, this, direction, text, window, object, sx(rect))
-        })?;
+        fit_window(c, this, direction, text, window, object)?;
     }
     let left = find_widget(c, this, NAME_ARROW_LEFT)?;
     let start = rd(c, this, f::START);
@@ -1162,8 +1155,29 @@ pub fn keyboard_popup_update_scroll_window(c: &mut Cpu, this: u64, direction: u6
     Ok(())
 }
 
+/// The first `length` bytes of the guest string at `source` (fewer at its NUL): what the old
+/// body's private `strncpy` into a scratch buffer produced for the measuring that followed.
+fn prefix_bytes(c: &mut Cpu, source: u32, length: u64) -> Vec<u8> {
+    let count = if (length as i64) < 0 {
+        0
+    } else {
+        length as u32
+    };
+    let mut bytes = Vec::new();
+    for i in 0..count.min(0x400) {
+        let byte = c.lbu(source.wrapping_add(i)) as u8;
+        if byte == 0 {
+            break;
+        }
+        bytes.push(byte);
+    }
+    bytes
+}
+
 /// `cKeyboardPopup_UpdateCursor(this)` (0x1ccc30): place the cursor widget behind the text up to
-/// the cursor (measured with the widget's font, masked when the entry is a password).
+/// the cursor (measured with the widget's font, masked when the entry is a password). The
+/// measured widths and the measured prefix are Rust values; only the cursor position record is
+/// lent, to the widget's virtual slot `0xa8` (a real boundary).
 pub fn keyboard_popup_update_cursor(c: &mut Cpu, this: u64) -> Flow {
     let text = find_widget(c, this, NAME_ENTRY_TEXT)?;
     let widget = find_widget(c, this, NAME_ENTRY_TEXT)?;
@@ -1189,54 +1203,44 @@ pub fn keyboard_popup_update_cursor(c: &mut Cpu, this: u64) -> Flow {
     let low = load64(c, at(this, f::CURSOR_BASE));
     let high = c.lw(at(this, f::CURSOR_BASE + 8)) as u32;
     let mut position = [low as u32, (low >> 32) as u32, high];
-    // Scratch for the register-level callees: the position at +0, the measured rectangle at
-    // +0x10, the one-character string at +0x20 and the copied prefix (0x40 bytes) at +0x30.
-    with_buffer(c, 0x80, |c, base| {
-        let rect = sx(base.wrapping_add(0x10));
-        if signed != 0 {
-            let masked = rd(c, this, f::MASKED);
-            let shown = if masked == 0 { character } else { NO_KEY };
-            c.sb(base.wrapping_add(0x21), 0);
-            c.sb(base.wrapping_add(0x20), shown);
-            keyboard_popup_apply_font_scale(c, text)?;
-            let flag = (c.lb(base.wrapping_add(0x20)) ^ 0x20 == 0) as u64;
-            measure_string(c, text, sx(base.wrapping_add(0x20)), rect, flag)?;
-            position[0] = c.lw(base.wrapping_add(0x18)) as u32;
-        }
-        let cursor_widget = find_widget(c, this, NAME_CURSOR)?;
+    if signed != 0 {
+        let masked = rd(c, this, f::MASKED);
+        let shown = (if masked == 0 { character } else { NO_KEY }) as u8;
+        keyboard_popup_apply_font_scale(c, text)?;
+        let width = measure_string(c, text, Text::Bytes(&[shown]), shown == 0x20)?;
+        position[0] = width.0;
+    }
+    let cursor_widget = find_widget(c, this, NAME_CURSOR)?;
+    // The position record is filled here and lent to the widget's setter, a virtual slot.
+    with_buffer(c, 0x10, |c, base| {
         for (i, word) in position.iter().enumerate() {
             c.sw(base.wrapping_add(4 * i as u32), *word as u64);
         }
-        vcall(c, cursor_widget, 0xa8, &[sx(base)])?;
-        let buffer = sx(base.wrapping_add(0x30));
-        let masked = rd(c, this, f::MASKED);
-        let source = if masked == 0 {
-            f::WINDOW
-        } else {
-            keyboard_popup_mask_text(c, this, sx(at(this, f::WINDOW)))?;
-            f::MASKED_WINDOW
-        };
-        let cursor = rd(c, this, f::CURSOR);
-        let start = rd(c, this, f::START);
-        let length = sx((cursor as u32).wrapping_sub(start as u32));
-        call(c, STRNCPY, &[buffer, sx(at(this, source)), length])?;
-        let start = rd(c, this, f::START);
-        let cursor = rd(c, this, f::CURSOR);
-        let end = (buffer as u32).wrapping_add((cursor as u32).wrapping_sub(start as u32));
-        c.sb(end, 0);
-        keyboard_popup_apply_font_scale(c, text)?;
-        measure_string(c, text, buffer, rect, 1)?;
-        // The cursor widget's new position: the measured width after the text origin.
-        let text_x = float_at(c, at(this, f::TEXT_POSITION));
-        let width = float_at(c, base.wrapping_add(0x18));
-        let moved_x = width + text_x;
-        let tail = load64(c, at(this, f::CURSOR_POSITION));
-        let z = c.lw(at(this, f::CURSOR_POSITION + 8));
-        let vector = (tail & 0xffff_ffff_0000_0000) | moved_x.0 as u64;
-        store64(c, at(cursor_widget, 0x44), vector);
-        c.sw(at(cursor_widget, 0x4c), z);
-        Ok(())
-    })
+        vcall(c, cursor_widget, 0xa8, &[sx(base)])
+    })?;
+    let masked = rd(c, this, f::MASKED);
+    let source = if masked == 0 {
+        f::WINDOW
+    } else {
+        keyboard_popup_mask_text(c, this, sx(at(this, f::WINDOW)))?;
+        f::MASKED_WINDOW
+    };
+    let cursor = rd(c, this, f::CURSOR);
+    let start = rd(c, this, f::START);
+    let length = sx((cursor as u32).wrapping_sub(start as u32));
+    // The text before the cursor (the old body copied it to scratch with `strncpy`).
+    let prefix = prefix_bytes(c, at(this, source), length);
+    keyboard_popup_apply_font_scale(c, text)?;
+    let width = measure_string(c, text, Text::Bytes(&prefix), true)?;
+    // The cursor widget's new position: the measured width after the text origin.
+    let text_x = float_at(c, at(this, f::TEXT_POSITION));
+    let moved_x = width + text_x;
+    let tail = load64(c, at(this, f::CURSOR_POSITION));
+    let z = c.lw(at(this, f::CURSOR_POSITION + 8));
+    let vector = (tail & 0xffff_ffff_0000_0000) | moved_x.0 as u64;
+    store64(c, at(cursor_widget, 0x44), vector);
+    c.sw(at(cursor_widget, 0x4c), z);
+    Ok(())
 }
 
 /// `cKeyboardPopup_RefreshEntryText(this, direction)` (0x1cc848): refit the window, set the
@@ -1838,9 +1842,47 @@ fn transition_first(c: &mut Cpu, this: u64) -> Flow {
 /// The widget (`D_00466710`) whose position offsets the text and cursor widgets.
 const NAME_ORIGIN: u64 = 0x0046_6710;
 
+/// The guest C string at `address`, up to its NUL.
+fn c_string(c: &mut Cpu, address: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut at = address as u32;
+    loop {
+        let byte = c.lbu(at) as u8;
+        if byte == 0 || bytes.len() >= 0x400 {
+            return bytes;
+        }
+        bytes.push(byte);
+        at = at.wrapping_add(1);
+    }
+}
+
+/// The format `UStr_ToEscapedAscii` gives units that do not fit a byte (`\x%04x`).
+const ESCAPE_FORMAT: u32 = 0x0049_5d18;
+
+/// `UStr_ToEscapedAscii` (0x3dcb20) as an owned value: the UTF-16 string at `source` as bytes;
+/// units of `0x100` and above, and a backslash before an `x`, are written as an escape.
+fn escaped_ascii(c: &mut Cpu, source: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut at = source as u32;
+    loop {
+        let unit = c.lhu(at);
+        if unit == 0 || bytes.len() >= 0x400 {
+            return bytes;
+        }
+        let next = c.lhu(at.wrapping_add(2));
+        if unit >= 0x100 || (unit == 0x5c && next == 0x78) {
+            bytes.extend(sprintf_guest_format(c, ESCAPE_FORMAT, &[Arg::Int(unit)]));
+        } else {
+            bytes.push(unit as u8);
+        }
+        at = at.wrapping_add(2);
+    }
+}
+
 /// `cKeyboardPopup_AppendQuickMessage(this, key)` (0x1ce5e0): append the quick message `key`
 /// (the option interface's message, else the localized default) to the text, cut to the room
-/// left, and put the cursor behind it.
+/// left, and put the cursor behind it. The message is an owned byte string, lent (cut to the
+/// room) to the one `strcat` that appends it.
 pub fn keyboard_popup_append_quick_message(c: &mut Cpu, this: u64, key: u64) -> Flow {
     let text = sx(at(this, f::TEXT));
     let length = call(c, STRLEN, &[text])?;
@@ -1849,29 +1891,33 @@ pub fn keyboard_popup_append_quick_message(c: &mut Cpu, this: u64, key: u64) -> 
     let engine = call(c, GET_BE, &[])?;
     let options = call(c, GET_INTERFACE, &[engine, 4])?;
     let message = call(c, GET_QUICK_MESSAGE, &[options, key])?;
-    // The message is formatted into a 0x40-byte buffer of the register-level callees.
-    with_buffer(c, 0x80, |c, base| {
-        let buffer = sx(base);
-        if message != 0 {
-            call(c, STRCPY, &[buffer, message])?;
+    let mut bytes = if message != 0 {
+        c_string(c, message)
+    } else {
+        let application = c.lw(global(c, APP_GP));
+        let localizer = rd(c, application, 0x8c);
+        let table = rd(c, localizer, 4) as u32;
+        let delta = c.lh(table.wrapping_add(0x20));
+        let receiver = sx((localizer as u32).wrapping_add(delta as u32));
+        let hash = call(c, GET_QUICK_MESSAGE_KEY, &[options, key])?;
+        let method = c.lw(table.wrapping_add(0x24)) as u32;
+        let string = call(c, method, &[receiver, hash])?;
+        if string == 0 {
+            Vec::new()
         } else {
-            let application = c.lw(global(c, APP_GP));
-            let localizer = rd(c, application, 0x8c);
-            let table = rd(c, localizer, 4) as u32;
-            let delta = c.lh(table.wrapping_add(0x20));
-            let receiver = sx((localizer as u32).wrapping_add(delta as u32));
-            let hash = call(c, GET_QUICK_MESSAGE_KEY, &[options, key])?;
-            let method = c.lw(table.wrapping_add(0x24)) as u32;
-            let string = call(c, method, &[receiver, hash])?;
-            if string == 0 {
-                c.sb(base, 0);
-            } else {
-                call(c, USTR_TO_ASCII, &[buffer, string])?;
-            }
+            escaped_ascii(c, string)
         }
-        c.sb(base.wrapping_add(room as u32), 0);
-        call(c, STRCAT, &[text, buffer])?;
-        Ok(())
+    };
+    // The old frame cut the buffer at `room` (the message is not longer than the room, or the
+    // buffer overflowed: not reproduced).
+    let room = if (room as i64) < 0 { 0 } else { room as usize };
+    bytes.truncate(room);
+    bytes.push(0);
+    with_buffer(c, (bytes.len() as u32).max(0x40), |c, base| {
+        for (i, byte) in bytes.iter().enumerate() {
+            c.sb(base.wrapping_add(i as u32), u64::from(*byte));
+        }
+        call(c, STRCAT, &[text, sx(base)])
     })?;
     let length = call(c, STRLEN, &[text])?;
     let cursor = sx((length as u32).wrapping_sub(1));
@@ -2540,8 +2586,9 @@ pure_unit_adapter!(
     flag = 1
 );
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The replacements of this unit (the measuring is the owned `Font_MeasureText` core; the only
+/// buffers lent to a callee are typed-filled: the cursor position record behind the cursor
+/// widget's virtual slot `0xa8`, and the message `AppendQuickMessage` hands to `strcat`).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001c_b138, keyboard_popup_dtor_a, "cKeyboardPopup_dtor"),
     (0x001c_b1a0, keyboard_popup_init_a, "cKeyboardPopup_Init"),
@@ -2751,6 +2798,36 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x001cdb98,
         keyboard_popup_handle_input_a,
         "cKeyboardPopup_HandleInput",
+    ),
+    (
+        0x001c_c7c8,
+        keyboard_popup_type_current_key_a,
+        "cKeyboardPopup_TypeCurrentKey",
+    ),
+    (
+        0x001c_c848,
+        keyboard_popup_refresh_entry_text_a,
+        "cKeyboardPopup_RefreshEntryText",
+    ),
+    (
+        0x001c_c8d8,
+        keyboard_popup_update_scroll_window_a,
+        "cKeyboardPopup_UpdateScrollWindow",
+    ),
+    (
+        0x001c_cc30,
+        keyboard_popup_update_cursor_a,
+        "cKeyboardPopup_UpdateCursor",
+    ),
+    (
+        0x001c_d2f0,
+        keyboard_popup_on_activate_a,
+        "cKeyboardPopup_OnActivate",
+    ),
+    (
+        0x001c_e5e0,
+        keyboard_popup_append_quick_message_a,
+        "cKeyboardPopup_AppendQuickMessage",
     ),
 ];
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -3142,7 +3219,11 @@ mod tests {
     }
 
     fn map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
-        if INTERNAL.contains(&(call[0] as u32)) {
+        let target = call[0] as u32;
+        // A `strncpy`/`strcpy` into the old frame's scratch buffer only fed the measuring and
+        // the `strcat` that the typed side does with owned bytes (the callee still runs).
+        let private_copy = (target == STRNCPY || target == STRCPY) && in_stack(call[1] as u32);
+        if private_copy || INTERNAL.contains(&target) {
             fakes::Map::Drop(0)
         } else {
             fakes::Map::Keep
@@ -3491,6 +3572,18 @@ mod tests {
 
     fn fake(c: &mut Cpu, target: u32) {
         let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
+        if target == MEASURE_TEXT {
+            // The typed side measures with the owned `Font_MeasureText` core: the real leaf
+            // runs here and is left out of the journal (the font is `font_fixture`).
+            return fakes::fold(c, ee::s12::f_00391fb0__generated);
+        }
+        if target == USTR_TO_ASCII
+            && in_stack(a0 as u32)
+            && matches!(c.bus.read32(ENTRY_WORD), 0x001c_e5e0 | 0x001c_c1e0)
+        {
+            // `AppendQuickMessage` (also under `PressKey`) converts the localized text as an owned value.
+            return fakes::fold(c, ee::s14::f_003dcb20__generated);
+        }
         if folded(c, target, a0 as u32) {
             // Private text work of the typed side's Rust values: the real producer runs and its
             // whole call subtree is left out of the journal; no call index, no unwind point.
@@ -3528,28 +3621,7 @@ mod tests {
             0
         };
         match target {
-            MEASURE_TEXT => {
-                // The measured rectangle: the width follows the text length.
-                let length = string_len(c, a1 as u32);
-                let width = (length as f32 * 6.0).to_bits();
-                c.bus.write32(a2 as u32, 0);
-                c.bus.write32(a2 as u32 + 4, 0);
-                c.bus.write32(a2 as u32 + 8, width);
-                c.bus.write32(a2 as u32 + 12, 12.0f32.to_bits());
-            }
             SPRINTF => fake_format(c, a0, a1, a2),
-            USTR_TO_ASCII => {
-                let mut text = Vec::new();
-                for i in 0..3 {
-                    let unit = c.bus.read16(a1 as u32 + 2 * i);
-                    if unit == 0 {
-                        break;
-                    }
-                    text.push(unit as u8);
-                }
-                text.push(0);
-                put_bytes(c, a0 as u32, &text);
-            }
             _ => {}
         }
         fakes::fake_call(c, target);
@@ -3822,6 +3894,31 @@ mod tests {
         rng.next_u32() % bound
     }
 
+    const GLYPH_TABLE: u32 = DATA + 0x8000;
+
+    /// A valid font for the real `Font_MeasureText` the old bodies run: a direct glyph table for
+    /// the characters `0x20..=0xff`, every glyph 6 wide and 12 high, so a text's width follows
+    /// its length (scaled by the font's scale) as the old fixture's fake measure made it.
+    fn font_fixture(c: &mut Cpu) {
+        c.bus.write32(FONT, 0);
+        c.bus.write32(FONT + 4, GLYPH_TABLE);
+        c.bus.write32(FONT + 8, 0);
+        c.bus.write32(FONT + 0xc, 0x20);
+        c.bus.write32(FONT + 0x10, 0xff);
+        c.bus.write32(FONT + 0x28, 0);
+        c.bus.write32(FONT + 0x2c, 0);
+        for g in 0..0xe0u32 {
+            let glyph = GLYPH_TABLE + 12 * g;
+            for offset in 0..12 {
+                c.bus.write8(glyph + offset, 0);
+            }
+            c.bus.write16(glyph, (g + 0x20) as u16);
+            c.bus.write8(glyph + 2, 6);
+            c.bus.write8(glyph + 3, 12);
+            c.bus.write8(glyph + 8, 6);
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3602_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
@@ -3886,6 +3983,7 @@ mod tests {
         for offset in [0x30, 0x34, 0x38, 0x3c] {
             put_f32(c, FONT + offset, rand_f32(&mut rng, 0.5, 2.0));
         }
+        font_fixture(c);
         put_bytes(c, MESSAGE, b"Hello!\0");
         for i in 0..12u32 {
             c.bus.write16(WIDE + 2 * i, 0x41 + i as u16);

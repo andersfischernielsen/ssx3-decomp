@@ -7,13 +7,15 @@
 //! local. Calls into code that is not typed here stay address bridges that prepare the registers
 //! the old body prepared (whole 64-bit values where the old body forwarded a register
 //! unchanged). Nothing here charges cycles, opens guest stack frames, or services kernel objects.
-//! The three places that need guest memory for a legacy callee's pointer arguments
-//! (`DebugMenu_StartMultiplayer`, `OVScreenFreestyleStandings_OnActivate`,
-//! `OVScreenFinishOv2_Init`) lend a short scratch below the stack pointer for the duration of the
-//! calls and restore the stack pointer.
+//! The places that need guest memory for a legacy callee's pointer argument
+//! (`DebugMenu_StartMultiplayer`'s peer address, `OVScreenFreestyleStandings_OnActivate`'s two
+//! animation names, `OVScreenFinishOv2_Init`) lend an owned value as a short scratch below the
+//! stack pointer for one call and restore the stack pointer.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` is the installed set; the test-only `CANDIDATES` lists every authored adapter that has
+//! a boundary test. `DebugMenu_Render` (float code over `FpuF32`, owned text for the track and the
+//! address) and `OVScreenFreestyleStandings_Init` (owned names and numbers, lent to the
+//! register-level text and show/hide calls) are typed too.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -24,7 +26,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
-use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -108,6 +110,22 @@ fn lend_wide<T>(
             c.sh(buffer + 2 * i as u32, u64::from(*unit));
         }
         c.sh(buffer + 2 * units.len() as u32, 0);
+        f(c, buffer)
+    })
+}
+
+/// Lend `text` (plus its NUL) as a scratch buffer to one guest call: an owned formatted name
+/// whose consumer is register-level code that wants a pointer.
+fn lend_narrow<T>(
+    c: &mut Cpu,
+    text: &[u8],
+    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    with_stack(c, text.len() as u32 + 1 + 16, |c, buffer| {
+        for (i, byte) in text.iter().enumerate() {
+            c.sb(buffer + i as u32, u64::from(*byte));
+        }
+        c.sb(buffer + text.len() as u32, 0);
         f(c, buffer)
     })
 }
@@ -211,8 +229,12 @@ const TIMER_STEP_GP: i32 = -0x5788;
 
 /// Application fields.
 mod app {
+    /// The loading-module word (zero: nothing is loading).
+    pub const LOADING_MODULE: u32 = 0x4;
     /// The `BELibrary` pointer.
     pub const BACKEND: u32 = 0x78;
+    /// The debug front end (its `+0x18` is the font).
+    pub const DEBUG_FRONT_END: u32 = 0x80;
     /// The game-module owner (the overlay state manager lives behind it).
     pub const MODULE: u32 = 0x84;
     /// The per-port `InputBinding*` table.
@@ -267,7 +289,6 @@ const EVAL_BOOL: u32 = 0x0032_0c48;
 const USB_GET_KEY: u32 = 0x0026_6ba8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const STR_HASH: u32 = 0x0031_7670;
-const SPRINTF: u32 = 0x0041_7828;
 const UI_STATE_CTOR: u32 = 0x0039_e2a0;
 const UI_STATE_DTOR: u32 = 0x0039_e390;
 const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
@@ -288,7 +309,11 @@ const REPLAY_SET_CONTROLLER: u32 = 0x0026_f898;
 const MODULE_ADVANCE_STATE: u32 = 0x0023_1320;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_FE_SOUND: u32 = 0x0029_4f78;
-const COMM_GET_LOCAL_ADDR: u32 = 0x0025_6038;
+/// `NetConnStatus` (0x3f3cc0): `cCommSystem_GetLocalAddr` (0x256038) is `NetConnStatus("addr")`
+/// with the answer stored when any bit above its low byte is set.
+const NET_CONN_STATUS: u32 = 0x003f_3cc0;
+const NET_CONN_STATUS_ADDR: u64 = u32::from_be_bytes(*b"addr") as u64;
+const NET_CONN_STATUS_MASK: u64 = 0xffff_ffff_ffff_ff00;
 const COMM_CREATE_CHANNEL: u32 = 0x0025_5bf8;
 const COMM_UPDATE: u32 = 0x0025_5a20;
 const COMM_IS_CONNECTED: u32 = 0x0025_5d50;
@@ -656,10 +681,24 @@ const PEER_ADDRESS_A: u32 = 0x0046_0000 - 0x2fe8;
 const PEER_ADDRESS_B: u32 = 0x0046_0000 - 0x2fd8;
 const LOCAL_ADDRESS_A: u64 = 0x0a0a_3519;
 
+/// The local address word `cCommSystem_GetLocalAddr` (0x256038, typed in `ssx3-game-misc`, which
+/// this crate cannot call) leaves in its out word: the `NetConnStatus("addr")` answer's low word
+/// when the answer has any bit above its low byte, else zero. An owned value; the callee's
+/// out pointer is gone.
+pub(crate) fn local_address_value(c: &mut Cpu) -> Result<u64, Unwound> {
+    call(c, NET_CONN_STATUS, &[NET_CONN_STATUS_ADDR])?;
+    let status = c.g[V0][0];
+    Ok(if status & NET_CONN_STATUS_MASK != 0 {
+        sx(status as u32)
+    } else {
+        0
+    })
+}
+
 /// `DebugMenu_StartMultiplayer()` (0x17d0a8): connect the debug multiplayer channel when the
 /// debug configuration is on. `Some(0)`: the configuration is off (`v0` is the loaded zero);
-/// `None`: `v0` is the last callee's. The peer address and the local-address word live in guest
-/// scratch (the legacy `GetLocalAddr` writes the word; the channel reads the address).
+/// `None`: `v0` is the last callee's. The local address is an owned value; the peer address
+/// (copied from one of two constant strings) is lent to the channel constructor only.
 pub fn debug_menu_start_multiplayer(c: &mut Cpu) -> Result<Option<u64>, Unwound> {
     let application = c.lw(global(c, APPLICATION_GP));
     let backend = rd(c, application, app::BACKEND);
@@ -667,48 +706,44 @@ pub fn debug_menu_start_multiplayer(c: &mut Cpu) -> Result<Option<u64>, Unwound>
     if c.lw(MULTIPLAYER_CONFIG) == 0 {
         return Ok(Some(0));
     }
-    with_stack(c, 0x30, |c, frame| {
-        let peer = sx(frame);
-        let local = sx(frame + 0x20);
-        let comm = c.lw(global(c, COMM_GP));
-        call(c, COMM_GET_LOCAL_ADDR, &[comm, local])?;
-        let local_address = c.lw(local as u32);
-        let source = if local_address == LOCAL_ADDRESS_A {
-            PEER_ADDRESS_A
-        } else {
-            PEER_ADDRESS_B
-        };
-        let head = c.ld(source);
-        let tail = c.lw(source + 8);
-        c.sd(peer as u32, head);
-        c.sw(frame + 8, tail);
-        let host = c.lw(MULTIPLAYER_CONFIG + MULTIPLAYER_HOST);
-        let port = c.lhu(MULTIPLAYER_CONFIG + MULTIPLAYER_PORT);
-        let comm = c.lw(global(c, COMM_GP));
-        let channel = call(
+    let local_address = local_address_value(c)?;
+    let source = if local_address == LOCAL_ADDRESS_A {
+        PEER_ADDRESS_A
+    } else {
+        PEER_ADDRESS_B
+    };
+    let head = c.ld(source);
+    let tail = c.lw(source + 8);
+    let host = c.lw(MULTIPLAYER_CONFIG + MULTIPLAYER_HOST);
+    let port = c.lhu(MULTIPLAYER_CONFIG + MULTIPLAYER_PORT);
+    let comm = c.lw(global(c, COMM_GP));
+    // The 12-byte peer address is lent to the one channel-constructor call.
+    let channel = with_stack(c, 0x30, |c, peer| {
+        c.sd(peer, head);
+        c.sw(peer + 8, tail);
+        call(
             c,
             COMM_CREATE_CHANNEL,
-            &[comm, peer, port, (host != 0) as u64],
-        )?;
-        loop {
-            let comm = c.lw(global(c, COMM_GP));
-            if call(c, COMM_IS_CONNECTED, &[comm, channel])? != 0 {
-                break;
-            }
-            let comm = c.lw(global(c, COMM_GP));
-            call(c, COMM_UPDATE, &[comm])?;
-            call(c, TIMER_SERVICE_CALLBACKS, &[0])?;
-            call(c, THREAD_YIELD_TICKS, &[1])?;
+            &[comm, sx(peer), port, (host != 0) as u64],
+        )
+    })?;
+    loop {
+        let comm = c.lw(global(c, COMM_GP));
+        if call(c, COMM_IS_CONNECTED, &[comm, channel])? != 0 {
+            break;
         }
-        let host = c.lw(MULTIPLAYER_CONFIG + MULTIPLAYER_HOST);
-        call(c, GAME_COMM_CREATE, &[channel, host])?;
-        let voip = c.lw(global(c, VOIP_GP));
-        let local_address = c.lw(local as u32);
-        call(c, VOIP_START, &[voip, local_address])?;
-        let voip = c.lw(global(c, VOIP_GP));
-        call(c, VOIP_ACTIVATE, &[voip])?;
-        Ok(None)
-    })
+        let comm = c.lw(global(c, COMM_GP));
+        call(c, COMM_UPDATE, &[comm])?;
+        call(c, TIMER_SERVICE_CALLBACKS, &[0])?;
+        call(c, THREAD_YIELD_TICKS, &[1])?;
+    }
+    let host = c.lw(MULTIPLAYER_CONFIG + MULTIPLAYER_HOST);
+    call(c, GAME_COMM_CREATE, &[channel, host])?;
+    let voip = c.lw(global(c, VOIP_GP));
+    call(c, VOIP_START, &[voip, local_address])?;
+    let voip = c.lw(global(c, VOIP_GP));
+    call(c, VOIP_ACTIVATE, &[voip])?;
+    Ok(None)
 }
 
 /// `DebugMenu_StartMultiplayer` takes no argument: the adapter ignores the registers.
@@ -742,6 +777,440 @@ pure_adapter!(
     mode = 1,
     index = 2
 );
+
+// `DebugMenu_Render` (0x17c5f8): the debug front end's race-setup screen.
+
+/// `DebugMenu_DrawBackground` (`cBackgroundMan_renderImage`): draws the open popup image.
+const DEBUG_DRAW_BACKGROUND: u32 = 0x0017_ae00;
+/// The font calls: `(font, string, f12 = x, f13 = y)` for the plain ones, `(font, format, args..,
+/// f12, f13)` for the formatted ones.
+const FONT_TEXT: u32 = 0x0039_1cb0;
+const FONT_RIGHT_TEXT: u32 = 0x0039_2a60;
+const FONT_CENTER_TEXT: u32 = 0x0039_2908;
+const FONT_TEXT_F: u32 = 0x001d_c990;
+const FONT_TEXT_F1: u32 = 0x001d_c9d0;
+const FONT_CENTER_TEXT_F: u32 = 0x001d_ca40;
+const FONT_RIGHT_TEXT_F: u32 = 0x001d_ca80;
+/// The new-race interface getters (names are `char*`; the location is a record the strings sit in).
+const RACE_EVENT_NAME: u32 = 0x0014_5340;
+const RACE_PATH_NAME: u32 = 0x0014_5378;
+const RACE_MODE_NAME: u32 = 0x0014_5398;
+const RACE_LOCATION: u32 = 0x0014_4bc0;
+const PLAYER_FIRST_TIME: u32 = 0x0014_5c38;
+const PLAYER_CONTROLLER_MAPPING: u32 = 0x0014_7618;
+const CHARACTER_NAME: u32 = 0x0014_ee28;
+/// `gp`-relative words: the `bIsBamLocation` flag, the board-name table, the graphics manager and
+/// the three colour constants (`0.7843`, `0.3922`, `0.9`).
+const BAM_LOCATION_GP: i32 = -0x1f38;
+const BOARD_NAMES_GP: i32 = -0x1e10;
+const GRAPHICS_MANAGER_GP: i32 = -0x854;
+const DEBUG_NORMAL_GP: i32 = -0x5b1c;
+const DEBUG_DISABLED_GP: i32 = -0x5b18;
+const DEBUG_PROMPT_GP: i32 = -0x5b14;
+/// `cBENewRaceInterface_newRace.iNumberAI`.
+const NUMBER_OF_AI: u32 = 0x0053_5c04;
+/// The network mode names (five `char*`), `D_0045CFB8`.
+const NETWORK_MODE_NAMES: u32 = 0x0045_cfb8;
+/// The graphics manager's table whose slot 9 (`+0x48`/`+0x4c`) is `GetDTV`.
+const GRAPHICS_DTV_TABLE: u32 = 0x10d8;
+/// The strings of the screen.
+const DEBUG_FMT_INT: u32 = 0x004a_12c0;
+const DEBUG_FMT_STRING: u32 = 0x004a_12f0;
+const DEBUG_FMT_TRACK: u32 = 0x004a_12c8;
+const DEBUG_FMT_TRACK_BAM: u32 = 0x0045_cf08;
+const DEBUG_FMT_ADDRESS: u32 = 0x0045_cf98;
+const DEBUG_LABEL_PATH: u32 = 0x0045_cec0;
+const DEBUG_LABEL_MODE: u32 = 0x0045_ced0;
+const DEBUG_LABEL_EVENT: u32 = 0x0045_cee0;
+const DEBUG_LABEL_FIRST_TIME: u32 = 0x0045_cef0;
+const DEBUG_LABEL_TRACK: u32 = 0x004a_12d0;
+const DEBUG_LABEL_CHARACTER: u32 = 0x0045_cf18;
+const DEBUG_LABEL_CONTROL_MAP: u32 = 0x0045_cf28;
+const DEBUG_LABEL_BOARD: u32 = 0x004a_12d8;
+const DEBUG_LABEL_AI: u32 = 0x0045_cf38;
+const DEBUG_LABEL_CALIBRATION: u32 = 0x0045_cf50;
+const DEBUG_LABEL_HDTV: u32 = 0x004a_12e8;
+const DEBUG_TEXT_DTV_ON: u32 = 0x0045_cf68;
+const DEBUG_TEXT_DTV_OFF: u32 = 0x0045_cf78;
+const DEBUG_LABEL_PLAYLIST: u32 = 0x0045_cf88;
+const DEBUG_LABEL_NETWORK: u32 = 0x0045_cfd0;
+const DEBUG_LABEL_LOBBY: u32 = 0x004a_1318;
+const DEBUG_LABEL_REAL_FRONT_END: u32 = 0x0045_cfe0;
+const DEBUG_LABEL_PRESS_START: u32 = 0x0045_cff0;
+const DEBUG_LABEL_ANIMS: u32 = 0x0045_d008;
+/// `+0x5c`-word table the playlist name is read from: `bxAudio() + playlist * 20 + 0x60a4`.
+const PLAYLIST_RECORD_BASE: u32 = 0x60a4;
+const PLAYLIST_RECORD_SIZE: u32 = 20;
+
+/// `cDebugMenuScreen` fields.
+mod debug_screen {
+    /// The `cBackgroundMan` popup; its `miActiveImage` word is at `+8` of it.
+    pub const POPUP: u32 = 0x8c10;
+    pub const POPUP_ACTIVE_IMAGE: u32 = 8;
+    pub const CURSOR: u32 = 0x8c1c;
+    pub const BOARD: u32 = 0x8c24;
+    pub const CALIBRATION: u32 = 0x8c30;
+    pub const PLAYLIST: u32 = 0x8c34;
+    pub const NETWORK_MODE: u32 = 0x8c44;
+}
+
+/// The debug font: the character height, the base scales and the colour it draws with.
+mod debug_font {
+    pub const MAX_CHAR_HEIGHT: u32 = 0x14;
+    pub const BASE_SCALE_X: u32 = 0x30;
+    pub const BASE_SCALE_Y: u32 = 0x34;
+    pub const SCALE_X: u32 = 0x38;
+    pub const SCALE_Y: u32 = 0x3c;
+    pub const COLOUR: u32 = 0x40;
+}
+
+const FLOAT_ONE_BITS: u32 = 0x3f80_0000;
+
+/// `font->setColor(colour)`: the four words are copied into the font.
+fn debug_set_colour(c: &mut Cpu, font: u64, colour: &[u32; 4]) {
+    for (i, word) in colour.iter().enumerate() {
+        c.sw(
+            at(font, debug_font::COLOUR + 4 * i as u32),
+            u64::from(*word),
+        );
+    }
+}
+
+/// A font call with its position in `f12`/`f13`.
+fn debug_font_call(
+    c: &mut Cpu,
+    target: u32,
+    args: &[u64],
+    x: FpuF32,
+    y: FpuF32,
+) -> Result<u64, Unwound> {
+    c.f[12] = x.0;
+    c.f[13] = y.0;
+    call(c, target, args)
+}
+
+/// The row colour: `on` when the cursor is on `row`, else `off`.
+fn debug_row_colour(c: &mut Cpu, this: u64, row: u64, on: [u32; 4], off: [u32; 4]) -> [u32; 4] {
+    if rd(c, this, debug_screen::CURSOR) == row {
+        on
+    } else {
+        off
+    }
+}
+
+/// A row's colour and its label at the left margin.
+fn debug_label(
+    c: &mut Cpu,
+    font: u64,
+    colour: &[u32; 4],
+    label: u32,
+    y: FpuF32,
+) -> Result<(), Unwound> {
+    debug_set_colour(c, font, colour);
+    debug_font_call(c, FONT_TEXT, &[font, sx(label)], FpuF32::from_f32(60.0), y)?;
+    Ok(())
+}
+
+/// `DebugMenu_Render(this)` (0x17c5f8): draw the race-setup screen, or the open popup image
+/// instead. The answer is what the old body leaves in `v0`: the last callee's (the background
+/// call, or the final `textf1`).
+///
+/// Every number is a Rust value in the old operation order (`FpuF32`): the line height is
+/// `(float)MaxCharHeight * BaseScaleY` and `y` advances by it after each row; the three colours
+/// (selected, normal, disabled) are words copied into the font before each row; the two text
+/// buffers (the track name, the address) are owned and lent to the one font call that prints
+/// each. The local address is the owned `local_address_value`. The old body copied the network
+/// mode names (`D_0045CFB8`) into its frame and indexed the copy: the table is read in place,
+/// the same for the five modes (an out-of-range mode read stack garbage there and reads the next
+/// words of the table here; the boundary fixture keeps the mode in range).
+pub fn debug_menu_render(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
+    let popup = ptr(this, debug_screen::POPUP);
+    if (rd(c, popup, debug_screen::POPUP_ACTIVE_IMAGE) as i64) >= 0 {
+        return call(c, DEBUG_DRAW_BACKGROUND, &[popup]);
+    }
+    let application = c.lw(global(c, APPLICATION_GP));
+    let debug_front_end = rd(c, application, app::DEBUG_FRONT_END);
+    let font = rd(c, debug_front_end, 0x18);
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let race = call(c, BE_GET_INTERFACE, &[instance, 0])?;
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let character = call(c, BE_GET_INTERFACE, &[instance, 2])?;
+    let application = c.lw(global(c, APPLICATION_GP));
+    let backend = rd(c, application, app::BACKEND);
+    let player = call(c, BE_GET_INTERFACE, &[backend, 1])?;
+
+    // The font metrics (read before any font call) and `setScale(1, 1)`: the scale is the base.
+    let scale_y = FpuF32(rd(c, font, debug_font::BASE_SCALE_Y) as u32);
+    let max_height = rd(c, font, debug_font::MAX_CHAR_HEIGHT) as u32 as i32;
+    let scale_x = FpuF32(rd(c, font, debug_font::BASE_SCALE_X) as u32);
+    let normal_level = FpuF32(c.lw(global(c, DEBUG_NORMAL_GP)) as u32);
+    let disabled_level = FpuF32(c.lw(global(c, DEBUG_DISABLED_GP)) as u32);
+    wr(c, font, debug_font::SCALE_X, u64::from(scale_x.0));
+    wr(c, font, debug_font::SCALE_Y, u64::from(scale_y.0));
+    let line_height = FpuF32::from_i32(max_height) * scale_y;
+    let select = [FLOAT_ONE_BITS, normal_level.0, 0, 0];
+    let normal = [
+        FLOAT_ONE_BITS,
+        normal_level.0,
+        normal_level.0,
+        normal_level.0,
+    ];
+    let disabled = [
+        FLOAT_ONE_BITS,
+        disabled_level.0,
+        disabled_level.0,
+        disabled_level.0,
+    ];
+    let value_x = FpuF32::from_f32(580.0);
+    let center_x = FpuF32::from_f32(320.0);
+    let left_x = FpuF32::from_f32(60.0);
+    let mut y = FpuF32::from_f32(20.0);
+
+    // Game path, mode and event: the name getters' strings, right aligned.
+    for (row, label, getter) in [
+        (0, DEBUG_LABEL_PATH, RACE_PATH_NAME),
+        (1, DEBUG_LABEL_MODE, RACE_MODE_NAME),
+        (2, DEBUG_LABEL_EVENT, RACE_EVENT_NAME),
+    ] {
+        let colour = debug_row_colour(c, this, row, select, normal);
+        debug_label(c, font, &colour, label, y)?;
+        let name = call(c, getter, &[race])?;
+        debug_font_call(c, FONT_RIGHT_TEXT, &[font, name], value_x, y)?;
+        y = y + line_height;
+    }
+    // The first-time flag.
+    let colour = debug_row_colour(c, this, 3, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_FIRST_TIME, y)?;
+    let first_time = call(c, PLAYER_FIRST_TIME, &[player, 0])?;
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_INT), first_time],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // The track: `a (b-c)` for a "bam" location, `a (b)` otherwise; the text is owned.
+    let track = if c.lw(global(c, BAM_LOCATION_GP)) != 0 {
+        let first = ptr(call(c, RACE_LOCATION, &[race])?, 4);
+        let second = ptr(call(c, RACE_LOCATION, &[race])?, 0x44);
+        let third = ptr(call(c, RACE_LOCATION, &[race])?, 0x34);
+        sprintf_guest_format(
+            c,
+            DEBUG_FMT_TRACK_BAM,
+            &[
+                Arg::GuestStr(first as u32),
+                Arg::GuestStr(second as u32),
+                Arg::GuestStr(third as u32),
+            ],
+        )
+    } else {
+        let first = ptr(call(c, RACE_LOCATION, &[race])?, 0x34);
+        let second = ptr(call(c, RACE_LOCATION, &[race])?, 0x34);
+        sprintf_guest_format(
+            c,
+            DEBUG_FMT_TRACK,
+            &[Arg::GuestStr(first as u32), Arg::GuestStr(second as u32)],
+        )
+    };
+    let colour = debug_row_colour(c, this, 4, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_TRACK, y)?;
+    lend_narrow(c, &track, |c, buffer| {
+        debug_font_call(c, FONT_RIGHT_TEXT, &[font, sx(buffer)], value_x, y)
+    })?;
+    y = y + line_height;
+
+    // The character.
+    let colour = debug_row_colour(c, this, 5, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_CHARACTER, y)?;
+    let name = call(c, CHARACTER_NAME, &[character, 0])?;
+    debug_font_call(c, FONT_RIGHT_TEXT, &[font, name], value_x, y)?;
+    y = y + line_height;
+
+    // The controller mapping.
+    let colour = debug_row_colour(c, this, 6, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_CONTROL_MAP, y)?;
+    let mapping = call(c, PLAYER_CONTROLLER_MAPPING, &[player, 0])?;
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_INT), mapping],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // The board: its name from the table.
+    let colour = debug_row_colour(c, this, 7, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_BOARD, y)?;
+    let board = rd(c, this, debug_screen::BOARD);
+    let board_name = c.lw(global(c, BOARD_NAMES_GP).wrapping_add((board as u32) << 2));
+    debug_font_call(c, FONT_RIGHT_TEXT, &[font, board_name], value_x, y)?;
+    y = y + line_height;
+
+    // The number of AI riders.
+    let colour = debug_row_colour(c, this, 8, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_AI, y)?;
+    let riders = c.lw(NUMBER_OF_AI);
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_INT), riders],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // The screen calibration.
+    let colour = debug_row_colour(c, this, 9, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_CALIBRATION, y)?;
+    let calibration = rd(c, this, debug_screen::CALIBRATION);
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_INT), calibration],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // HDTV: the graphics manager's `GetDTV()` (slot 9 of its table at `+0x10d8`).
+    let colour = debug_row_colour(c, this, 10, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_HDTV, y)?;
+    let graphics = c.lw(global(c, GRAPHICS_MANAGER_GP));
+    let table = rd(c, graphics, GRAPHICS_DTV_TABLE);
+    let delta = c.lh(at(table, 0x48));
+    let target = c.lw(at(table, 0x4c)) as u32;
+    // `GetDTV(this)` reads only its receiver (the old body leaves the manager in `a1`).
+    let dtv = call(c, target, &[ptr(graphics, delta as u32)])?;
+    let dtv_text = if dtv != 0 {
+        DEBUG_TEXT_DTV_ON
+    } else {
+        DEBUG_TEXT_DTV_OFF
+    };
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_STRING), sx(dtv_text)],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // The playlist: a record of the audio interface, `bxAudio() + playlist * 20 + 0x60a4`.
+    let colour = debug_row_colour(c, this, 11, select, normal);
+    debug_label(c, font, &colour, DEBUG_LABEL_PLAYLIST, y)?;
+    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let playlist = rd(c, this, debug_screen::PLAYLIST) as u32;
+    let record = sx((audio as u32).wrapping_add(
+        playlist
+            .wrapping_mul(PLAYLIST_RECORD_SIZE)
+            .wrapping_add(PLAYLIST_RECORD_BASE),
+    ));
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_STRING), record],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+
+    // The network row: the local address as dotted text (an owned value; zero without a comm
+    // system), dimmed when there is no comm system.
+    let comm = c.lw(global(c, COMM_GP));
+    let address = if comm != 0 {
+        local_address_value(c)? as u32
+    } else {
+        0
+    };
+    let dotted = sprintf_guest_format(
+        c,
+        DEBUG_FMT_ADDRESS,
+        &[
+            Arg::Int(u64::from(address >> 24)),
+            Arg::Int(u64::from((address >> 16) & 0xff)),
+            Arg::Int(u64::from((address >> 8) & 0xff)),
+            Arg::Int(u64::from(address & 0xff)),
+        ],
+    );
+    let comm = c.lw(global(c, COMM_GP));
+    let colour = if rd(c, this, debug_screen::CURSOR) == 12 {
+        select
+    } else if comm != 0 {
+        normal
+    } else {
+        disabled
+    };
+    debug_set_colour(c, font, &colour);
+    lend_narrow(c, &dotted, |c, buffer| {
+        debug_font_call(
+            c,
+            FONT_TEXT_F,
+            &[font, sx(DEBUG_LABEL_NETWORK), sx(buffer)],
+            left_x,
+            y,
+        )
+    })?;
+    let mode = rd(c, this, debug_screen::NETWORK_MODE);
+    let mode_name = c.lw(NETWORK_MODE_NAMES.wrapping_add((mode as u32) << 2));
+    debug_font_call(
+        c,
+        FONT_RIGHT_TEXT_F,
+        &[font, sx(DEBUG_FMT_STRING), mode_name],
+        value_x,
+        y,
+    )?;
+    y = y + line_height;
+    y = y + FpuF32::from_f32(5.0);
+
+    // The two buttons, centred: "Lobby" is dimmed unless selected, the front end is not.
+    let colour = debug_row_colour(c, this, 13, select, disabled);
+    debug_set_colour(c, font, &colour);
+    debug_font_call(
+        c,
+        FONT_CENTER_TEXT_F,
+        &[font, sx(DEBUG_LABEL_LOBBY)],
+        center_x,
+        y,
+    )?;
+    let colour = debug_row_colour(c, this, 14, select, normal);
+    debug_set_colour(c, font, &colour);
+    debug_font_call(
+        c,
+        FONT_CENTER_TEXT_F,
+        &[font, sx(DEBUG_LABEL_REAL_FRONT_END)],
+        center_x,
+        y + line_height,
+    )?;
+
+    // The start prompt (while no module is loading), then the animation count.
+    let application = c.lw(global(c, APPLICATION_GP));
+    if rd(c, application, app::LOADING_MODULE) == 0 {
+        let level = FpuF32(c.lw(global(c, DEBUG_PROMPT_GP)) as u32);
+        debug_set_colour(c, font, &[FLOAT_ONE_BITS, level.0, level.0, 0]);
+        debug_font_call(
+            c,
+            FONT_CENTER_TEXT,
+            &[font, sx(DEBUG_LABEL_PRESS_START)],
+            center_x,
+            FpuF32::from_f32(420.0),
+        )?;
+    }
+    let half = FpuF32::from_f32(0.5);
+    debug_set_colour(c, font, &[FLOAT_ONE_BITS, half.0, half.0, half.0]);
+    c.f[14] = half.0;
+    c.f[15] = half.0;
+    debug_font_call(
+        c,
+        FONT_TEXT_F1,
+        &[font, sx(DEBUG_LABEL_ANIMS), 7],
+        left_x,
+        FpuF32::from_f32(420.0),
+    )
+}
+value_adapter!(debug_menu_render_a, debug_menu_render, this = 0);
 
 // ---------------------------------------------------------------------------------------------
 // UISoundBase / UICustomBase: destructors and empty virtual methods.
@@ -1371,8 +1840,8 @@ value_adapter!(
 );
 
 /// `OVScreenFreestyleStandings_OnActivate(this)` (0x1e64c8): play the rider and run animations
-/// of the current heat, then the menu sound. The two animation names are formatted into a
-/// scratch the old body kept in its frame (`rider_%d`, `run_%d.%d`).
+/// of the current heat, then the menu sound. The two animation names (`rider_%d`, `run_%d.%d`)
+/// are owned text, lent to the play calls.
 pub fn freestyle_standings_on_activate(c: &mut Cpu, this: u64) -> Flow {
     call(c, UI_STATE_ON_ACTIVATE, &[this])?;
     let application = c.lw(global(c, APPLICATION_GP));
@@ -1385,13 +1854,23 @@ pub fn freestyle_standings_on_activate(c: &mut Cpu, this: u64) -> Flow {
     // `slt`: the next heat number, capped at 6.
     let next = sx((progress as u32).wrapping_add(1));
     let heat = if (next as i64) < 7 { next } else { 6 };
-    with_stack(c, 0x20, |c, buffer| {
-        let name = sx(buffer);
-        call(c, SPRINTF, &[name, sx(RIDER_NAME_FORMAT), heat])?;
-        call(c, OVERLAY_PLAY_ANIM, &[this, name, sx(PULSE_ANIMATION)])?;
-        call(c, SPRINTF, &[name, sx(RUN_NAME_FORMAT), events, heat])?;
-        call(c, OVERLAY_PLAY_ANIM, &[this, name, sx(PULSE_ANIMATION)])?;
-        Ok(())
+    // The animation names are owned formatted text, lent to each play call (the formatter is the
+    // owned `sprintf`, not a guest call writing a private frame buffer).
+    let rider_name = sprintf_guest_format(c, RIDER_NAME_FORMAT, &[Arg::Int(heat)]);
+    lend_narrow(c, &rider_name, |c, buffer| {
+        call(
+            c,
+            OVERLAY_PLAY_ANIM,
+            &[this, sx(buffer), sx(PULSE_ANIMATION)],
+        )
+    })?;
+    let run_name = sprintf_guest_format(c, RUN_NAME_FORMAT, &[Arg::Int(events), Arg::Int(heat)]);
+    lend_narrow(c, &run_name, |c, buffer| {
+        call(
+            c,
+            OVERLAY_PLAY_ANIM,
+            &[this, sx(buffer), sx(PULSE_ANIMATION)],
+        )
     })?;
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_PLAY_FE_SOUND, &[audio, MENU_SOUND])?;
@@ -1693,6 +2172,333 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
 }
 flow_adapter!(finish_ov2_init_a, finish_ov2_init, this = 0);
 
+// `OVScreenFreestyleStandings_Init` (0x1e5b80): the heat standings table.
+
+/// `"42freestyle_standings"` (the screen), `"track_event"` (the title), the three event captions
+/// (`kT_cmnSlopeCaps`, `kT_cmnBigAirCaps`, `kT_cmnPipeCaps`) and the title format `"%s - %s"`.
+const STANDINGS_SCREEN: u32 = 0x0046_e360;
+const TRACK_EVENT_NAME: u32 = 0x0046_e388;
+const CAPTION_SLOPE: u32 = 0x0046_e398;
+const CAPTION_BIG_AIR: u32 = 0x0046_e3a8;
+const CAPTION_PIPE: u32 = 0x0046_e3c0;
+const TITLE_FORMAT: u32 = 0x004a_2140;
+/// `"title"`, `"total"`, `"heat1"`; the heat captions (`kT_OVRCMNQFHeat1Stand`, `...Heat2Stand`)
+/// and the score caption (`kT_OVRCMNScoreColon`).
+const HEAT_TITLE_NAME: u32 = 0x004a_2148;
+const TOTAL_NAME: u32 = 0x004a_2150;
+const HEAT_ONE_NAME: u32 = 0x004a_2158;
+const KEY_HEAT_ONE: u32 = 0x0046_e3d0;
+const KEY_HEAT_TWO: u32 = 0x0046_e3e8;
+const KEY_SCORE_COLON: u32 = 0x0046_e400;
+/// The per-row object names: `"rider_%d"`, `"run_1.%d"`, `"run_2.%d"`, `"total_%d"`; the number
+/// format `"%d"`, `"DNF"` and `"- - -"`.
+const ROW_RIDER_FORMAT: u32 = 0x0046_e418;
+const ROW_RUN_ONE_FORMAT: u32 = 0x0046_e428;
+const ROW_RUN_TWO_FORMAT: u32 = 0x0046_e438;
+const ROW_TOTAL_FORMAT: u32 = 0x0046_e448;
+const NUMBER_FORMAT: u32 = 0x004a_2138;
+const TEXT_DNF: u32 = 0x004a_2160;
+const TEXT_DASHES: u32 = 0x004a_2168;
+/// `"help_current0%d"`, its caption (`kT_CMNHELPEarnedEnoughPoints`), `"help_advance"`,
+/// `"help_sorry"`, `"overlayOpt%d"` and `"kT_OVRCMNFinalRound"`.
+const HELP_CURRENT_FORMAT: u32 = 0x0046_e458;
+const KEY_EARNED_POINTS: u32 = 0x0046_e468;
+const HELP_ADVANCE_NAME: u32 = 0x0046_e4a0;
+const HELP_SORRY_NAME: u32 = 0x0046_e4b0;
+const OPTION_FORMAT: u32 = 0x0046_e4c0;
+const KEY_FINAL_ROUND: u32 = 0x0046_e4d0;
+/// The five default option ids (`D_0046E488`) and the table of their caption keys
+/// (`D_00441D10`, one `char*` per id).
+const OPTION_IDS: u32 = 0x0046_e488;
+const OPTION_KEYS: u32 = 0x0044_1d10;
+/// The race tables: heat flags (`+ rider * 4`), the finishing order (`+ row * 4`) and the
+/// back-end getters the table asks.
+const HEAT_FLAGS: u32 = 0x0053_66d0;
+const HEAT_ORDER: u32 = 0x0053_6708;
+const LOCATION_NAME: u32 = 0x0014_4bf0;
+const CHARACTER_OUTFIT_NAME: u32 = 0x0014_eec8;
+const RIDER_SCORE_GETTER: u32 = 0x0023_8590;
+const UI_SET_STRING: u32 = 0x003a_0c50;
+const UI_SET_TEXT_ID: u32 = 0x003a_1000;
+
+/// The bytes of the NUL-terminated guest string at `address`.
+fn guest_bytes(c: &mut Cpu, mut address: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(address) as u8;
+        if byte == 0 {
+            return bytes;
+        }
+        bytes.push(byte);
+        address = address.wrapping_add(1);
+    }
+}
+
+/// The UTF-16 units of the NUL-terminated guest string at `address`.
+fn guest_units(c: &mut Cpu, mut address: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(address) as u16;
+        if unit == 0 {
+            return units;
+        }
+        units.push(unit);
+        address = address.wrapping_add(2);
+    }
+}
+
+/// `UIScreen_FindObject(this.screen, StrHash(name))` for a private name (the hash is native).
+fn find_named(c: &mut Cpu, this: u64, name: &[u8]) -> Result<u64, Unwound> {
+    let hash = sx(str_hash_bytes(name));
+    let screen = rd(c, this, overlay::SCREEN);
+    call(c, UI_FIND_OBJECT, &[screen, hash])
+}
+
+/// `UIState_ShowObject` / `UIState_HideObject(this, name)` for a private name: the name is lent
+/// to the one call.
+fn show_or_hide_named(c: &mut Cpu, this: u64, show: bool, name: &[u8]) -> Result<(), Unwound> {
+    let target = if show { UI_SHOW_OBJECT } else { UI_HIDE_OBJECT };
+    lend_narrow(c, name, |c, buffer| call(c, target, &[this, sx(buffer)]))?;
+    Ok(())
+}
+
+/// `UIText_SetString(object, "<value>")` for a number printed with `"%d"` (owned text, lent).
+fn set_number_text(c: &mut Cpu, object: u64, value: u64) -> Result<(), Unwound> {
+    let text = sprintf_guest_format(c, NUMBER_FORMAT, &[Arg::Int(value)]);
+    lend_narrow(c, &text, |c, buffer| {
+        call(c, UI_SET_STRING, &[object, sx(buffer)])
+    })?;
+    Ok(())
+}
+
+/// The localised text of `key`: the locale object's slot 4 (`{delta @ table + 0x20, fn @ table +
+/// 0x24}`) asked for the key's hash; the function word is read after the hash call.
+fn locale_text(c: &mut Cpu, key: u32) -> Result<u64, Unwound> {
+    let application = c.lw(global(c, APPLICATION_GP));
+    let manager = rd(c, application, 0x8c);
+    let table = rd(c, manager, 4);
+    let delta = c.lh(at(table, 0x20));
+    let receiver = ptr(manager, delta as u32);
+    let hash = call(c, STR_HASH, &[sx(key)])?;
+    let method = c.lw(at(table, 0x24)) as u32;
+    call(c, method, &[receiver, hash])
+}
+
+/// `OVScreenFreestyleStandings_Init(this)` (0x1e5b80): add the standings screen and the
+/// `OV_darkblue` backdrop, run the overlay base init, then fill the table from the race: the
+/// title (`"<location> - <event caption>"`), the heat captions, and per rider row (rows
+/// `1..numAI + 2`, ordered by `D_00536708`) the name, the first run, the second run and the total
+/// (`DNF` for a rider who did not finish, `- - -` before the second run), the six place markers
+/// (only the player's place is shown, in heat one and without a DNF), the help lines and the five
+/// option captions. `v0` is zero (the old body ends on the failed `i < 5` test of its last loop).
+///
+/// Every formatted name (`rider_%d`, `run_1.%d`, `total_%d`, `help_current0%d`, `overlayOpt%d`)
+/// and every number is owned text: names are hashed natively for the object lookup, and lent to
+/// the register-level show/hide calls; the numbers and the title are lent to the text setters.
+///
+/// Not reproduced on purpose: the old option loop's `i >= 5` arm (hide + set static) is
+/// unreachable (`i < 5` always); the title's `%s` for an event type outside 1..=3 reads the unit at
+/// address 0 in the old body (an undefined stack/RAM read) and prints `(null)` here.
+pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
+    // The standings screen (kept at `+0x40`), then the backdrop screen (not kept).
+    add_overlay_screen(c, this, STANDINGS_SCREEN)?;
+    let engine = rd(c, this, overlay::ENGINE);
+    let hash = call(c, STR_HASH, &[sx(OV_DARKBLUE_SCREEN)])?;
+    let backdrop = call(c, UI_CREATE_SCREEN, &[engine, this, hash, 0])?;
+    if backdrop != 0 {
+        call(c, UI_START_THREAD, &[backdrop, 0, 0])?;
+    }
+    call(c, OVERLAY_INIT, &[this])?;
+    let location_interface = backend_interface(c, 0)?;
+    let race_interface = backend_interface(c, 1)?;
+    let character_interface = backend_interface(c, 2)?;
+    let event_type = c.lb(GAME_SETTINGS + settings::EVENT_TYPE);
+    let application = c.lw(global(c, APPLICATION_GP));
+    let data = rd(c, application, app::STATS);
+    let state = rd(c, data, 0);
+
+    // The title: `"<location> - <caption of the event type>"`.
+    let hash = call(c, STR_HASH, &[sx(TRACK_EVENT_NAME)])?;
+    let screen = rd(c, this, overlay::SCREEN);
+    let title = call(c, UI_FIND_OBJECT, &[screen, hash])?;
+    let location = call(c, LOCATION_NAME, &[location_interface])?;
+    let location_bytes = guest_bytes(c, location as u32);
+    let location_name = crate::ui_runtime_support::ui_ascii_to_wide_bytes(&location_bytes);
+    let caption_key = match event_type {
+        1 => Some(CAPTION_SLOPE),
+        2 => Some(CAPTION_BIG_AIR),
+        3 => Some(CAPTION_PIPE),
+        _ => None,
+    };
+    let caption = match caption_key {
+        Some(key) => {
+            let pointer = locale_text(c, key)?;
+            Some(guest_units(c, pointer as u32))
+        }
+        None => None,
+    };
+    let format = guest_bytes(c, TITLE_FORMAT);
+    let title_text = ustr_sprintf_ascii_units(
+        &format,
+        &[
+            WArg::Wide(Some(location_name.as_slice())),
+            WArg::Wide(caption.as_deref()),
+        ],
+    );
+    lend_wide(c, &title_text, |c, buffer| {
+        call(c, UI_TEXT_SET_WIDE, &[title, sx(buffer)])
+    })?;
+
+    // The heat caption, and the "total" label hidden in heat one.
+    let hash = call(c, STR_HASH, &[sx(HEAT_TITLE_NAME)])?;
+    let screen = rd(c, this, overlay::SCREEN);
+    let heat_title = call(c, UI_FIND_OBJECT, &[screen, hash])?;
+    if state == 1 {
+        let id = call(c, STR_HASH, &[sx(KEY_HEAT_ONE)])?;
+        call(c, UI_SET_TEXT_ID, &[heat_title, id])?;
+        show_or_hide(c, this, false, TOTAL_NAME)?;
+    } else if state == 2 {
+        let id = call(c, STR_HASH, &[sx(KEY_HEAT_TWO)])?;
+        call(c, UI_SET_TEXT_ID, &[heat_title, id])?;
+    }
+    let hash = call(c, STR_HASH, &[sx(HEAT_ONE_NAME)])?;
+    let screen = rd(c, this, overlay::SCREEN);
+    let heat_one = call(c, UI_FIND_OBJECT, &[screen, hash])?;
+    if c.lb(GAME_SETTINGS + settings::GAME_MODE) != 0 {
+        let id = call(c, STR_HASH, &[sx(KEY_SCORE_COLON)])?;
+        call(c, UI_SET_TEXT_ID, &[heat_one, id])?;
+    }
+    // The player wins the standings in heat one with a final-round score of 3.
+    let is_win = state == 1 && rd(c, data, 0x70) == 3;
+
+    // The rows.
+    let human = call(c, BE_GET_HUMAN_RIDER, &[race_interface, 0])?;
+    let second = call(c, BE_GET_HUMAN_RIDER, &[race_interface, 1])?;
+    let place_of = |rider: u64| RIDER_PROGRESS.wrapping_add((rider as u32) << 2);
+    let flag_of = |rider: u64| HEAT_FLAGS.wrapping_add((rider as u32) << 2);
+    let mut any_dnf = false;
+    let mut row: u64 = 1;
+    while (row as i64) < (sx((rd(c, data, 0x10) as u32).wrapping_add(2)) as i64) {
+        let index = row - 1;
+        let order = c.lw(HEAT_ORDER.wrapping_add((index as u32) << 2));
+        let entry = ptr(data, (order as u32) << 2);
+        let rider_object_name = sprintf_guest_format(c, ROW_RIDER_FORMAT, &[Arg::Int(row)]);
+        let rider_object = find_named(c, this, &rider_object_name)?;
+        // The row belongs to the player (or, in two-player mode, the second player) with a flag.
+        let mut flagged = false;
+        if index == c.lw(place_of(human)) {
+            flagged = c.lw(flag_of(human)) != 0;
+        } else if c.lb(GAME_SETTINGS + settings::GAME_MODE) == 2 && index == c.lw(place_of(second))
+        {
+            flagged = c.lw(flag_of(second)) != 0;
+        }
+        let rider_id = rd(c, entry, 0x18);
+        let outfit = rd(c, entry, 0x40);
+        let rider_text = call(
+            c,
+            CHARACTER_OUTFIT_NAME,
+            &[character_interface, rider_id, outfit],
+        )?;
+        call(c, UI_SET_STRING, &[rider_object, rider_text])?;
+
+        let first_run_name = sprintf_guest_format(c, ROW_RUN_ONE_FORMAT, &[Arg::Int(row)]);
+        let first_run = find_named(c, this, &first_run_name)?;
+        if flagged && state == 1 {
+            call(c, UI_SET_STRING, &[first_run, sx(TEXT_DNF)])?;
+            any_dnf = true;
+        } else {
+            let score = call(c, RIDER_SCORE_GETTER, &[data, order, 0])?;
+            set_number_text(c, first_run, score)?;
+        }
+
+        let second_run_name = sprintf_guest_format(c, ROW_RUN_TWO_FORMAT, &[Arg::Int(row)]);
+        let second_run = find_named(c, this, &second_run_name)?;
+        let total_name = sprintf_guest_format(c, ROW_TOTAL_FORMAT, &[Arg::Int(row)]);
+        let total = find_named(c, this, &total_name)?;
+        if state == 2 || is_win {
+            if flagged {
+                call(c, UI_SET_STRING, &[second_run, sx(TEXT_DNF)])?;
+                any_dnf = true;
+                set_visible(c, total, 0)?;
+            } else {
+                let score = call(c, RIDER_SCORE_GETTER, &[data, order, 1])?;
+                set_number_text(c, second_run, score)?;
+                let first = call(c, RIDER_SCORE_GETTER, &[data, order, 0])?;
+                let last = call(c, RIDER_SCORE_GETTER, &[data, order, 1])?;
+                set_number_text(c, total, sx((first as u32).wrapping_add(last as u32)))?;
+                if index == c.lw(place_of(human)) && is_win {
+                    call(c, UI_SET_STRING, &[second_run, sx(TEXT_DASHES)])?;
+                }
+            }
+        } else {
+            call(c, UI_SET_STRING, &[second_run, sx(TEXT_DASHES)])?;
+            set_visible(c, total, 0)?;
+        }
+        row += 1;
+    }
+
+    // The six place markers: only the player's place is shown (heat one, no DNF).
+    let mut selected: u64 = u64::MAX;
+    for marker in 1..7u64 {
+        let marker_name = sprintf_guest_format(c, HELP_CURRENT_FORMAT, &[Arg::Int(marker)]);
+        let rider = call(c, BE_GET_HUMAN_RIDER, &[race_interface, 0])?;
+        let place = c.lw(place_of(rider));
+        let shown_place = if (place as i64) < 6 { place } else { 5 };
+        if state == 1 && sx((shown_place as u32).wrapping_add(1)) == marker && !any_dnf {
+            selected = marker;
+            show_or_hide_named(c, this, true, &marker_name)?;
+        } else {
+            show_or_hide_named(c, this, false, &marker_name)?;
+        }
+    }
+    if is_win {
+        let selected_name = sprintf_guest_format(c, HELP_CURRENT_FORMAT, &[Arg::Int(selected)]);
+        let object = find_named(c, this, &selected_name)?;
+        let id = call(c, STR_HASH, &[sx(KEY_EARNED_POINTS)])?;
+        call(c, UI_SET_TEXT_ID, &[object, id])?;
+    }
+
+    // The help lines and the option ids (the first one depends on the standings).
+    let mut ids = [0u64; 5];
+    for (i, id) in ids.iter_mut().enumerate() {
+        *id = c.lw(OPTION_IDS + 4 * i as u32);
+    }
+    show_or_hide(c, this, false, HELP_ADVANCE_NAME)?;
+    show_or_hide(c, this, false, HELP_SORRY_NAME)?;
+    if any_dnf {
+        ids[0] = 2;
+    } else if state == 2 {
+        let rider = call(c, BE_GET_HUMAN_RIDER, &[race_interface, 0])?;
+        if (c.lw(place_of(rider)) as i64) < 3 {
+            show_or_hide(c, this, true, HELP_ADVANCE_NAME)?;
+        } else {
+            show_or_hide(c, this, true, HELP_SORRY_NAME)?;
+            ids[0] = state;
+        }
+    }
+    for (i, id) in ids.into_iter().enumerate() {
+        let option_name = sprintf_guest_format(c, OPTION_FORMAT, &[Arg::Int(i as u64)]);
+        let option = find_named(c, this, &option_name)?;
+        if option == 0 {
+            continue;
+        }
+        let key = c.lw(OPTION_KEYS.wrapping_add((id as u32) << 2));
+        let hash = call(c, STR_HASH, &[key])?;
+        call(c, UI_SET_TEXT_ID, &[option, hash])?;
+        if i == 0 && id == 1 && rd(c, data, 0x70) == 3 {
+            let hash = call(c, STR_HASH, &[sx(KEY_FINAL_ROUND)])?;
+            call(c, UI_SET_TEXT_ID, &[option, hash])?;
+        }
+        wr(c, option, 0x18, id);
+    }
+    Ok(0)
+}
+value_adapter!(
+    freestyle_standings_init_a,
+    freestyle_standings_init,
+    this = 0
+);
+
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -1700,6 +2506,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0017_d008,
         debug_menu_set_game_mode_a,
         "DebugMenu_SetGameMode",
+    ),
+    (
+        0x0017_d0a8,
+        debug_menu_start_multiplayer_a,
+        "DebugMenu_StartMultiplayer",
+    ),
+    (
+        0x001e_64c8,
+        freestyle_standings_on_activate_a,
+        "OVScreenFreestyleStandings_OnActivate",
     ),
     (
         0x0017_d1b8,
@@ -2019,6 +2835,12 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "OVScreenMultiplayerStandings_ctor",
     ),
     (0x001e_8200, finish_ov2_init_a, "OVScreenFinishOv2_Init"),
+    (
+        0x001e_5b80,
+        freestyle_standings_init_a,
+        "OVScreenFreestyleStandings_Init",
+    ),
+    (0x0017_c5f8, debug_menu_render_a, "DebugMenu_Render"),
 ];
 
 #[cfg(test)]
@@ -2382,14 +3204,19 @@ mod tests {
     const RIDER_ANSWER: u32 = CTRL + 0x30;
     const FIND_ANSWER: u32 = CTRL + 0x38;
     const SCREEN_ANSWER: u32 = CTRL + 0x40;
+    const RIDER_ANSWER_SECOND: u32 = CTRL + 0x50;
     const LOCAL_ADDRESS_WORD: u32 = CTRL + 0x48;
     const VTABLE_SWAP: u32 = CTRL + 0x4c;
     const ANSWERS: u32 = CTRL + 0x100;
     // `FinishOv2_Init`: the format text the localisation getter answers, and the journal of the
     // texts handed to the setter (one word per call index).
-    const JOURNAL: u32 = CTRL + 0x800;
+    const JOURNAL: u32 = CTRL + 0x1000;
     const FORMAT_TEXT: u32 = BASE + 0x1_a000;
-    const MAX_CALLS: u32 = 160;
+    /// The calls with random answers; a body that makes more (`FreestyleStandings_Init` with
+    /// four rows makes about 230) gets the fixed pattern of `LATE_ANSWERS` for the rest.
+    const SEEDED_CALLS: u32 = 224;
+    const MAX_CALLS: u32 = 480;
+    const LATE_ANSWERS: [u64; 5] = [1, 0, 0x14, 2, 5];
     // Guest objects the functions read.
     const APP: u32 = BASE + 0x1_2000;
     const BACKEND: u32 = BASE + 0x1_3000;
@@ -2416,6 +3243,14 @@ mod tests {
     const EVENT: u32 = BASE + 0x1_e800;
     const BINDING: u32 = BASE + 0x1_ec00;
     const MAP: u32 = BASE + 0x1_ee00;
+    // `Init` and `Render`: the location name (ASCII) and record, the debug front end with its
+    // font, the graphics manager and its `GetDTV` table.
+    const NAME_TEXT: u32 = BASE + 0x1_f000;
+    const LOCATION_RECORD: u32 = BASE + 0x1_f200;
+    const FONT: u32 = BASE + 0x1_f400;
+    const DEBUG_FRONT_END_OBJECT: u32 = BASE + 0x1_f600;
+    const GRAPHICS: u32 = BASE + 0x3_8000;
+    const GRAPHICS_TABLE: u32 = BASE + 0x3_a000;
     const THIS: u32 = BASE + 0x2_0000;
     const ITEM: u32 = BASE + 0x3_0000;
 
@@ -2564,6 +3399,12 @@ mod tests {
             0x003e_52b0
         ),
         (
+            fake_003f3cc0,
+            ssx3_ee::s14::OVERRIDE_003F3CC0,
+            ssx3_ee::s14::f_003f3cc0__generated,
+            0x003f_3cc0
+        ),
+        (
             fake_00255d50,
             ssx3_ee::s06::OVERRIDE_00255D50,
             ssx3_ee::s06::f_00255d50__generated,
@@ -2707,6 +3548,138 @@ mod tests {
             ssx3_ee::s13::f_003a0e90__generated,
             0x003a_0e90
         ),
+        (
+            fake_00144bf0,
+            ssx3_ee::s01::OVERRIDE_00144BF0,
+            ssx3_ee::s01::f_00144bf0__generated,
+            0x0014_4bf0
+        ),
+        (
+            fake_0014eec8,
+            ssx3_ee::s01::OVERRIDE_0014EEC8,
+            ssx3_ee::s01::f_0014eec8__generated,
+            0x0014_eec8
+        ),
+        (
+            fake_00238590,
+            ssx3_ee::s06::OVERRIDE_00238590,
+            ssx3_ee::s06::f_00238590__generated,
+            0x0023_8590
+        ),
+        (
+            fake_003a0c50,
+            ssx3_ee::s13::OVERRIDE_003A0C50,
+            ssx3_ee::s13::f_003a0c50__generated,
+            0x003a_0c50
+        ),
+        (
+            fake_003a1000,
+            ssx3_ee::s13::OVERRIDE_003A1000,
+            ssx3_ee::s13::f_003a1000__generated,
+            0x003a_1000
+        ),
+        (
+            fake_002c2540,
+            ssx3_ee::s08::OVERRIDE_002C2540,
+            ssx3_ee::s08::f_002c2540__generated,
+            0x002c_2540
+        ),
+        (
+            fake_002c27c0,
+            ssx3_ee::s08::OVERRIDE_002C27C0,
+            ssx3_ee::s08::f_002c27c0__generated,
+            0x002c_27c0
+        ),
+        (
+            fake_00144bc0,
+            ssx3_ee::s01::OVERRIDE_00144BC0,
+            ssx3_ee::s01::f_00144bc0__generated,
+            0x0014_4bc0
+        ),
+        (
+            fake_00145378,
+            ssx3_ee::s01::OVERRIDE_00145378,
+            ssx3_ee::s01::f_00145378__generated,
+            0x0014_5378
+        ),
+        (
+            fake_00145398,
+            ssx3_ee::s01::OVERRIDE_00145398,
+            ssx3_ee::s01::f_00145398__generated,
+            0x0014_5398
+        ),
+        (
+            fake_00145340,
+            ssx3_ee::s01::OVERRIDE_00145340,
+            ssx3_ee::s01::f_00145340__generated,
+            0x0014_5340
+        ),
+        (
+            fake_00145c38,
+            ssx3_ee::s01::OVERRIDE_00145C38,
+            ssx3_ee::s01::f_00145c38__generated,
+            0x0014_5c38
+        ),
+        (
+            fake_00147618,
+            ssx3_ee::s01::OVERRIDE_00147618,
+            ssx3_ee::s01::f_00147618__generated,
+            0x0014_7618
+        ),
+        (
+            fake_0014ee28,
+            ssx3_ee::s01::OVERRIDE_0014EE28,
+            ssx3_ee::s01::f_0014ee28__generated,
+            0x0014_ee28
+        ),
+        (
+            fake_00391cb0,
+            ssx3_ee::s12::OVERRIDE_00391CB0,
+            ssx3_ee::s12::f_00391cb0__generated,
+            0x0039_1cb0
+        ),
+        (
+            fake_00392a60,
+            ssx3_ee::s13::OVERRIDE_00392A60,
+            ssx3_ee::s13::f_00392a60__generated,
+            0x0039_2a60
+        ),
+        (
+            fake_001dca80,
+            ssx3_ee::s04::OVERRIDE_001DCA80,
+            ssx3_ee::s04::f_001dca80__generated,
+            0x001d_ca80
+        ),
+        (
+            fake_001dc990,
+            ssx3_ee::s04::OVERRIDE_001DC990,
+            ssx3_ee::s04::f_001dc990__generated,
+            0x001d_c990
+        ),
+        (
+            fake_001dca40,
+            ssx3_ee::s04::OVERRIDE_001DCA40,
+            ssx3_ee::s04::f_001dca40__generated,
+            0x001d_ca40
+        ),
+        (
+            fake_00392908,
+            ssx3_ee::s12::OVERRIDE_00392908,
+            ssx3_ee::s12::f_00392908__generated,
+            0x0039_2908
+        ),
+        (
+            fake_001dc9d0,
+            ssx3_ee::s04::OVERRIDE_001DC9D0,
+            ssx3_ee::s04::f_001dc9d0__generated,
+            0x001d_c9d0
+        ),
+        (
+            fake_0017ae00,
+            ssx3_ee::s02::OVERRIDE_0017AE00,
+            ssx3_ee::s02::f_0017ae00__generated,
+            0x0017_ae00
+        ),
     );
 
     fn wide(address: u32, seed: u32) -> u64 {
@@ -2728,6 +3701,25 @@ mod tests {
         }
     }
 
+    /// A pointer into the stack window (a buffer one of the two sides built or lent).
+    fn on_stack_word(pointer: u64) -> bool {
+        let pointer = pointer as u32;
+        pointer >= difftest::SP - 0x4000 && pointer < difftest::SP
+    }
+
+    /// The content of the NUL-terminated text at `address` (at most 0x100 bytes), as one word.
+    fn text_hash(c: &mut Cpu, address: u32) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for i in 0..0x100u32 {
+            let byte = c.bus.read8(address.wrapping_add(i));
+            if byte == 0 {
+                break;
+            }
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x1_0000_01b3);
+        }
+        hash
+    }
+
     fn hash_of(name: u32) -> u64 {
         sx((fakes::mix(name as u64 ^ 0x5a5a) as u32 & 0x7fff_ffff) | 1)
     }
@@ -2744,9 +3736,36 @@ mod tests {
     // from the scripted table (or what the callee really does to the caller's memory), clobber the
     // caller-saved registers, and optionally unwind.
     fn fake(c: &mut Cpu, target: u32) {
+        // `StartMultiplayer` owns the local address as a value (it asks `NetConnStatus`
+        // itself): the old side runs the real `GetLocalAddr`, whose own entry the map drops and
+        // whose `NetConnStatus` call is journalled on both sides.
+        if target == 0x0025_6038 && matches!(c.bus.read32(ENTRY_WORD), 0x0017_d0a8 | 0x0017_c5f8) {
+            return ssx3_ee::s06::f_00256038__generated(c);
+        }
         // `FinishOv2_Init`: the typed side owns the place-name and score-text producers, so the
         // old side runs the real ones unrecorded (`sprintf`, `StrHash` on the stack name,
         // `UStr_Copy`, `UStr_Sprintf`); their RAM effects stay in the diff.
+        // `OnActivate` formats its two animation names natively: the old side runs the real
+        // `sprintf` unrecorded.
+        if c.bus.read32(ENTRY_WORD) == 0x001e_64c8 && target == 0x0041_7828 {
+            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        }
+        // `Init` and `Render` own their formatted names, numbers and texts: the old side runs the
+        // real `sprintf`, `StrHash` on a stack name, the ASCII widening and the wide formatter
+        // unrecorded.
+        if matches!(c.bus.read32(ENTRY_WORD), 0x001e_5b80 | 0x0017_c5f8) {
+            let a0 = c.g[A0][0] as u32;
+            let on_stack = a0 >= difftest::SP - 0x4000 && a0 < difftest::SP;
+            match target {
+                0x0041_7828 => return fakes::fold(c, ssx3_ee::s15::f_00417828__generated),
+                0x002c_2540 => return fakes::fold(c, ssx3_ee::s08::f_002c2540__generated),
+                0x002c_27c0 => return fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated),
+                0x0031_7670 if on_stack => {
+                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+                }
+                _ => {}
+            }
+        }
         if c.bus.read32(ENTRY_WORD) == 0x001e_8200 {
             let a0 = c.g[A0][0] as u32;
             let on_stack = a0 >= difftest::SP - 0x4000 && a0 < difftest::SP;
@@ -2781,13 +3800,42 @@ mod tests {
                     _ => IFACE,
                 } as u64
             }
+            // `Init` asks for the second player's rider with `a1 = 1`: a separate answer.
+            0x0014_6e98 if c.bus.read32(ENTRY_WORD) == 0x001e_5b80 && a1 == 1 => {
+                answer = c.bus.read64(RIDER_ANSWER_SECOND)
+            }
             0x0014_6e98 => answer = c.bus.read64(RIDER_ANSWER),
+            // `Init`: the location name; `Render`: the location record.
+            0x0014_4bf0 => answer = NAME_TEXT as u64,
+            0x0014_4bc0 => answer = LOCATION_RECORD as u64,
+            // Texts built in stack buffers (the two sides lay the stack out differently) are
+            // journaled by content: the object text setter, the show/hide calls of `Init`, and
+            // the right-aligned and formatted font texts of `Render`.
+            0x003a_0c50 | 0x0039_e8b8 | 0x0039_e948
+                if c.bus.read32(ENTRY_WORD) == 0x001e_5b80 && on_stack_word(a1) =>
+            {
+                let h = text_hash(c, a1 as u32);
+                c.bus.write64(JOURNAL + 8 * n, h);
+            }
+            0x0039_2a60 if c.bus.read32(ENTRY_WORD) == 0x0017_c5f8 && on_stack_word(a1) => {
+                let h = text_hash(c, a1 as u32);
+                c.bus.write64(JOURNAL + 8 * n, h);
+            }
+            0x001d_c990 if c.bus.read32(ENTRY_WORD) == 0x0017_c5f8 => {
+                let a2 = c.g[A2][0];
+                if on_stack_word(a2) {
+                    let h = text_hash(c, a2 as u32);
+                    c.bus.write64(JOURNAL + 8 * n, h);
+                }
+            }
             // `FinishOv2_Init`: the localisation getter answers the format text; the text
             // setter's argument is journalled by content (the buffer is stack scratch).
-            t if t == fakes::FAKE + 0x130 && c.bus.read32(ENTRY_WORD) == 0x001e_8200 => {
+            t if t == fakes::FAKE + 0x130
+                && matches!(c.bus.read32(ENTRY_WORD), 0x001e_8200 | 0x001e_5b80) =>
+            {
                 answer = FORMAT_TEXT as u64;
             }
-            0x003a_0e90 if c.bus.read32(ENTRY_WORD) == 0x001e_8200 => {
+            0x003a_0e90 if matches!(c.bus.read32(ENTRY_WORD), 0x001e_8200 | 0x001e_5b80) => {
                 let mut hash = 0u64;
                 for i in 0..0x200u32 {
                     let unit = c.bus.read16(a1 as u32 + 2 * i);
@@ -2800,11 +3848,8 @@ mod tests {
             }
             0x0039_d860 => answer = c.bus.read64(FIND_ANSWER),
             0x0039_7cc0 => answer = c.bus.read64(SCREEN_ANSWER),
-            0x0025_6038 => {
-                // The callee writes the local address through its out pointer.
-                let word = c.bus.read32(LOCAL_ADDRESS_WORD);
-                c.bus.write32(a1 as u32, word);
-            }
+            // The status answer `GetLocalAddr` turns into the local address word.
+            0x003f_3cc0 => answer = c.bus.read32(LOCAL_ADDRESS_WORD) as u64,
             0x0025_5d50 => {
                 // Connected after `ROUNDS` polls.
                 let polls = c.bus.read32(CONNECT_CALLS);
@@ -2934,7 +3979,7 @@ mod tests {
         }
         common(c, &mut r, seed);
         let exact = sequence(entry, seed);
-        for n in 0..MAX_CALLS {
+        for n in 0..SEEDED_CALLS {
             let answer = if let Some(&answer) = exact.get(n as usize) {
                 answer
             } else {
@@ -2953,6 +3998,12 @@ mod tests {
                 generic[(r.next_u32() as usize) % generic.len()]
             };
             c.bus.write64(ANSWERS + 8 * n, answer);
+        }
+        for n in SEEDED_CALLS..MAX_CALLS {
+            c.bus.write64(
+                ANSWERS + 8 * n,
+                LATE_ANSWERS[n as usize % LATE_ANSWERS.len()],
+            );
         }
         c.g[A0][0] = wide(THIS, seed);
         c.g[A1][0] = wide(ITEM, seed + 1);
@@ -3167,10 +4218,141 @@ mod tests {
                     .write64(RIDER_ANSWER, riders[seed as usize % riders.len()]);
             }
             // `Init`: a screen answer or none.
-            0x001e_8f00 | 0x001e_5b80 => {
+            0x001e_8f00 => {
                 c.bus
                     .write64(SCREEN_ANSWER, if seed % 3 == 0 { 0 } else { SCREEN as u64 });
                 c.bus.write32(THIS + 0x10, ENGINE);
+            }
+            // `FreestyleStandings_Init`: the screens (or none), the event caption (1..3), the
+            // game mode byte (0, 1, 2), the state word (heat 1, heat 2, other), the AI count
+            // (0..2), the final-round word, the order/flag/progress tables, the two riders, the
+            // location name, the locale object and the object every lookup answers.
+            // Not reached: an event type outside 1..=3 (the old title read address 0 for its
+            // second `%s`), and a missing object (`FIND_ANSWER == 0`: the old row code would call
+            // through a null widget).
+            0x001e_5b80 => {
+                let h = fakes::mix(seed as u64 ^ 0x1e5b_8000);
+                c.bus
+                    .write64(SCREEN_ANSWER, if h % 3 == 0 { 0 } else { SCREEN as u64 });
+                c.bus.write32(THIS + 0x10, ENGINE);
+                // `common` fills `APP + 0xb0..` with random words, which overwrites the stats
+                // pointer at `APP + 0xc0`: restore it, or the row count `stats[0x10]` is a
+                // random word and both bodies walk a huge number of rows.
+                c.bus.write32(APP + 0xc0, STATS);
+                c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                c.bus.write32(WIDGET + 8, VTABLE_W);
+                c.bus
+                    .write16(VTABLE_W + 0x48, ((((h >> 40) % 5) as i16 - 2) * 4) as u16);
+                c.bus.write32(VTABLE_W + 0x4c, fakes::FAKE + 0x120);
+                c.bus.write64(RIDER_ANSWER, (h >> 4) % 4);
+                c.bus.write64(RIDER_ANSWER_SECOND, (h >> 8) % 4);
+                c.bus
+                    .write8(0x0053_5bc8 + 0x48, [1u8, 2, 3][(h >> 12) as usize % 3]);
+                c.bus
+                    .write8(0x0053_5bc8 + 0x49, [0u8, 1, 2][(h >> 14) as usize % 3]);
+                let states = [1u32, 2, 1, 2, 0, 3];
+                c.bus
+                    .write32(STATS, states[(h >> 16) as usize % states.len()]);
+                c.bus.write32(STATS + 0x10, ((h >> 20) % 3) as u32);
+                c.bus
+                    .write32(STATS + 0x70, if (h >> 24) & 1 != 0 { 3 } else { 2 });
+                for k in 0..10u32 {
+                    c.bus
+                        .write32(STATS + 0x18 + 4 * k, ((h >> (26 + k)) & 7) as u32);
+                    c.bus.write32(STATS + 0x40 + 4 * k, 3 * k + 1);
+                }
+                for row in 0..4u32 {
+                    c.bus
+                        .write32(0x0053_6708 + 4 * row, ((h >> (30 + 2 * row)) % 4) as u32);
+                }
+                for rider in 0..4u32 {
+                    c.bus
+                        .write32(0x0053_66d0 + 4 * rider, ((h >> (40 + rider)) & 1) as u32);
+                    c.bus.write32(
+                        0x0053_6730 + 4 * rider,
+                        ((h >> (44 + 2 * rider)) % 4) as u32,
+                    );
+                }
+                // The location name: signed bytes are widened with their sign.
+                let names: [&[u8]; 4] = [b"Whistler\0", b"Alta\0", b"Caf\xe9 \x80x\0", b"\0"];
+                for (i, byte) in names[(h >> 52) as usize % names.len()].iter().enumerate() {
+                    c.bus.write8(NAME_TEXT + i as u32, *byte);
+                }
+                c.bus.write32(APP + 0x8c, LOCALE);
+                c.bus.write32(LOCALE + 4, LTABLE);
+                c.bus
+                    .write16(LTABLE + 0x20, ((((h >> 56) % 5) as i16 - 2) * 4) as u16);
+                c.bus.write32(LTABLE + 0x24, fakes::FAKE + 0x130);
+                let captions: [&[u16]; 3] = [
+                    &[0x53, 0x6c, 0x6f, 0x70, 0x65],
+                    &[0x42, 0x69, 0x67, 0x20, 0x41, 0x69, 0x72, 0x3042],
+                    &[0],
+                ];
+                let caption = captions[(h >> 58) as usize % captions.len()];
+                for (i, unit) in caption.iter().chain(&[0u16]).enumerate() {
+                    c.bus.write16(FORMAT_TEXT + 2 * i as u32, *unit);
+                }
+            }
+            // `DebugMenu_Render`: the popup image (open for one seed in six), the cursor row, the
+            // board / calibration / playlist / network mode words, the loading flag, the font
+            // metrics (also a zero and a negative height), the bam-location flag, the graphics
+            // manager and its `GetDTV` slot, the comm system (missing for one seed in four), the
+            // local address, the location record and the AI count.
+            0x0017_c5f8 => {
+                let h = fakes::mix(seed as u64 ^ 0x17c5_f800);
+                let image = if seed % 6 == 5 {
+                    (h >> 8) as u32 & 0x7fff_ffff
+                } else {
+                    0xffff_ffff - ((h >> 8) as u32 & 3)
+                };
+                c.bus.write32(THIS + 0x8c18, image);
+                c.bus.write32(THIS + 0x8c1c, seed % 16);
+                c.bus.write32(THIS + 0x8c24, ((h >> 16) % 4) as u32);
+                c.bus.write32(THIS + 0x8c30, (h >> 18) as u32);
+                c.bus.write32(THIS + 0x8c34, ((h >> 20) % 5) as u32);
+                c.bus.write32(THIS + 0x8c44, ((h >> 24) % 5) as u32);
+                c.bus.write32(APP + 4, ((h >> 28) & 1) as u32);
+                c.bus.write32(APP + 0x80, DEBUG_FRONT_END_OBJECT);
+                c.bus.write32(DEBUG_FRONT_END_OBJECT + 0x18, FONT);
+                let heights = [12u32, 16, 0, 0xffff_fff0, 7];
+                c.bus
+                    .write32(FONT + 0x14, heights[(h >> 30) as usize % heights.len()]);
+                let scales = [0x3f80_0000u32, 0x3f00_0000, 0x4000_0000, 0x3f99_999a, 0];
+                c.bus
+                    .write32(FONT + 0x30, scales[(h >> 33) as usize % scales.len()]);
+                c.bus
+                    .write32(FONT + 0x34, scales[(h >> 36) as usize % scales.len()]);
+                let gp = c.g[GP][0] as u32;
+                c.bus
+                    .write32(gp.wrapping_sub(0x1f38), ((h >> 39) & 1) as u32);
+                c.bus.write32(gp.wrapping_sub(0x854), GRAPHICS);
+                c.bus.write32(GRAPHICS + 0x10d8, GRAPHICS_TABLE);
+                c.bus.write16(
+                    GRAPHICS_TABLE + 0x48,
+                    ((((h >> 40) % 5) as i16 - 2) * 4) as u16,
+                );
+                c.bus.write32(GRAPHICS_TABLE + 0x4c, fakes::FAKE + 0x140);
+                c.bus.write32(
+                    gp.wrapping_sub(0x238),
+                    if (h >> 44) & 3 == 0 { 0 } else { COMM },
+                );
+                let locals = [0x0a0a_3519u32, 0xc0a8_0101, 0, 0xff01_0203, 0x8000_0000];
+                c.bus.write32(
+                    LOCAL_ADDRESS_WORD,
+                    locals[(h >> 46) as usize % locals.len()],
+                );
+                for (offset, text) in [
+                    (4u32, &b"Alps\0"[..]),
+                    (0x34, &b"Run One\0"[..]),
+                    (0x44, &b"Pipe\0"[..]),
+                ] {
+                    for (i, byte) in text.iter().enumerate() {
+                        c.bus.write8(LOCATION_RECORD + offset + i as u32, *byte);
+                    }
+                }
+                let riders = [0u32, 1, 3, 0xffff_ffff, 0x8000_0000];
+                c.bus
+                    .write32(0x0053_5c04, riders[(h >> 50) as usize % riders.len()]);
             }
             // `FinishOv2_Init`: every branch of the result layout (screen or none, rider answer,
             // run, place, settings bytes, scores, localisation table), drawn from one hash.
@@ -3246,8 +4428,25 @@ mod tests {
         }
     }
 
+    /// `StartMultiplayer`'s old `GetLocalAddr` call (real body, see `fake`) has no typed
+    /// counterpart: its journal entry is dropped, its `NetConnStatus` call stays.
+    fn local_addr_map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == 0x0025_6038 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
     fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+        fakes::boundary_mapped(
+            old,
+            new,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            local_addr_map,
+            &[],
+        );
     }
 
     fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
@@ -3953,6 +5152,24 @@ mod tests {
         0x001e_1100,
         4,
         boundary_leaf
+    );
+
+    boundary_test!(
+        t_001e5b80_ovscreenfreestylestandingsinit,
+        ssx3_ee::s04::f_001e5b80__generated,
+        freestyle_standings_init_a,
+        0x001e_5b80,
+        96,
+        boundary
+    );
+
+    boundary_test!(
+        t_0017c5f8_debugmenurender,
+        ssx3_ee::s02::f_0017c5f8__generated,
+        debug_menu_render_a,
+        0x0017_c5f8,
+        96,
+        boundary
     );
 
     boundary_test!(

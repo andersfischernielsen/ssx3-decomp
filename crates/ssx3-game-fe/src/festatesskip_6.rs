@@ -400,13 +400,13 @@ const USTR_FROM_ESCAPED_ASCII: u32 = 0x003d_ca40;
 const USTR_SPRINTF_WIDE: u32 = 0x003d_c9f8;
 const HUD_SET_ICON_TEXT: u32 = 0x001e_94e0;
 const HUD_SET_ICON_TEXT_W: u32 = 0x001e_9540;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HUD_GET_ELEM_POS: u32 = 0x001e_91f8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HUD_GET_ELEM_SIZE: u32 = 0x001e_9220;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HUD_GET_ELEM_SCALE: u32 = 0x001e_9290;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HUD_ALIGN_ELEM_POS: u32 = 0x001f_10f8;
 
 /// `gp - 0x854` (the renderer object whose `+0x10d8` table has the two metric getters).

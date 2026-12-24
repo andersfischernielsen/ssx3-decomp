@@ -11,14 +11,20 @@
 //! A vector lent to one call lives below `sp` for that call only. Nothing here charges cycles,
 //! opens guest stack frames or services kernel objects.
 //!
-//! Left legacy (reasons in `target/gate/native/n18/festatesmisc_7/report.txt`): the functions that
-//! keep a buffer a callee wrote on the old stack across several calls (the memory-card message
-//! functions, `StartProfileSearch`, the bragging-rights `Init` and `v31`) and
-//! `GameStatePreRaceLoad_Update` (not attempted: budget). `OVScreenPDATemplate_Init` is typed
-//! on the owned UTF-16 formatter (n37).
+//! Left legacy (reasons in `target/gate/native/n18/festatesmisc_7/report.txt`): the bragging-rights
+//! `Init` and `v31` and `GameStatePreRaceLoad_Update` (not attempted: budget).
+//! `OVScreenPDATemplate_Init` is typed on the owned UTF-16 formatter (n37).
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! The memory-card message functions (`ShowNotFormattedMsg`, `ShowNotDetectedMsg`,
+//! `ShowNoSpaceMsg`, `v26`, `StartProfileSearch`, n47) are typed on owned text cores: the slot
+//! name (`MCManager_FormatSlotName`), the product code and save type tag
+//! (`MCManager_GetProductCode`, `MCManager_GetSaveTypeTag`) and the status line
+//! (`MCManager_GetStatusText`) are Rust values here, so no register-level callee writes a buffer
+//! the typed code reads back. A text lent to a guest consumer (the popup's `getPopup` slot, the
+//! text widget's `SetTextBuffer`) is a stack buffer for that one call.
+//!
+//! `TYPED` lists the installed adapters; the test-only `CANDIDATES` mirrors it for the boundary
+//! tests.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -26,7 +32,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2410,12 +2416,392 @@ pub fn ov_screen_pda_template_init_a(c: &mut Cpu) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The memory-card messages and the profile search (n47).
+
+/// ASCII literals the owned texts are made of (`.rodata`).
+const STR_SLOT_NAME: u32 = 0x004a_2c28;
+const STR_PRODUCT_CODE: u32 = 0x0047_c3a8;
+const STR_TAG_NEW: u32 = 0x004a_2ca8;
+const STR_TAG_CURRENT: u32 = 0x004a_2cb0;
+const STR_TAG_OTHER: u32 = 0x004a_2cb8;
+const STR_SAVE_NAME_FORMAT: u32 = 0x004a_14c8;
+const STR_STATUS_EMPTY: u32 = 0x004a_29e8;
+/// The locale keys of the status line.
+const KEY_NO_CARD: u32 = 0x0047_c360;
+const KEY_CHECKING: u32 = 0x0047_c3b8;
+const KEY_FORMATTING: u32 = 0x0047_c3d0;
+const KEY_SAVING: u32 = 0x0047_c3e8;
+const KEY_LOADING: u32 = 0x0047_c408;
+const KEY_DELETING: u32 = 0x0047_c420;
+
+/// The application's locale (`app + 0x8c`), its table (`+4`) and the string slot (`0x20`).
+const APP_LOCALE: u32 = 0x8c;
+const LOCALE_TABLE: u32 = 4;
+const LOCALE_GET_STRING: u32 = 0x20;
+/// `cMCOverlayManager::mState`: what the manager is doing (the status line follows it).
+const MGR_STATE: u32 = 0x130;
+/// The state's popup slots (table at `+8`): show a text (`0x120`), the status popup object
+/// (`+0x218`) and its button text (`0xd0`) and default button (`0xc8`) slots.
+const POPUP_SHOW_SLOT: u32 = 0x120;
+const STATUS_POPUP: u32 = 0x218;
+const POPUP_SET_BUTTON_TEXT: u32 = 0xd0;
+const POPUP_SET_DEFAULT_BUTTON: u32 = 0xc8;
+/// The memory-card state's save file name (`+0x11c`, a wide string).
+const MC_FILE_NAME: u32 = 0x11c;
+/// The size of the old text buffers (800 units).
+const MESSAGE_BYTES: u32 = 0x640;
+
+/// The ASCII string at `at`, up to its NUL.
+fn ascii_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = c.lbu(at.wrapping_add(out.len() as u32)) as u8;
+        if byte == 0 {
+            return out;
+        }
+        out.push(byte);
+        if out.len() >= 0x400 {
+            let pc = c.pc;
+            c.fatal(pc, "memory-card text: unterminated ASCII string");
+            return out;
+        }
+    }
+}
+
+/// The wide string at `at`, up to its NUL.
+fn units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * out.len() as u32)) as u16;
+        if unit == 0 {
+            return out;
+        }
+        out.push(unit);
+        if out.len() >= 0x400 {
+            let pc = c.pc;
+            c.fatal(pc, "memory-card text: unterminated wide string");
+            return out;
+        }
+    }
+}
+
+/// The ASCII literal at `at` widened (`cUStr_FromAscii`).
+fn widened_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let bytes = ascii_at(c, at);
+    crate::ui_runtime_support::ui_ascii_to_wide_bytes(&bytes)
+}
+
+/// Store `units` and a terminating NUL at `address`.
+fn write_wide(c: &mut Cpu, address: u32, units: &[u16]) {
+    for (i, &unit) in units.iter().enumerate() {
+        c.sh(address.wrapping_add(2 * i as u32), u64::from(unit));
+    }
+    c.sh(address.wrapping_add(2 * units.len() as u32), 0);
+}
+
+/// Runs `f` with `units` (and a NUL) in a stack buffer of at least `bytes` bytes: a text lent to
+/// one guest call that reads it (the old bodies formatted into a 0x640-byte frame buffer).
+fn with_wide<T>(
+    c: &mut Cpu,
+    units: &[u16],
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    let bytes = bytes.max(2 * (units.len() as u32 + 1));
+    with_stack(c, bytes, |c, buffer| {
+        write_wide(c, buffer, units);
+        f(c, buffer)
+    })
+}
+
+/// `MCManager_FormatSlotName(this, dst, n)` (0x241dc8) as an owned value: the slot's name, the
+/// format literal filled with `n + 1`.
+pub fn slot_name_value(c: &mut Cpu, n: u32) -> Vec<u16> {
+    let format = ascii_at(c, STR_SLOT_NAME);
+    ustr_sprintf_ascii_units(&format, &[WArg::Int(n.wrapping_add(1))])
+}
+
+/// `MCManager_GetProductCode(buf, n)` (0x241aa0) as an owned value: the widened product code.
+pub fn product_code_value(c: &mut Cpu) -> Vec<u16> {
+    widened_at(c, STR_PRODUCT_CODE)
+}
+
+/// `MCManager_GetSaveTypeTag(this, mode, buf, n)` (0x241d40) as an owned value: the tag of save
+/// type 0 ("new"), 1 ("current") or 2 ("other"); any other mode leaves the old buffer alone
+/// (`None`).
+pub fn save_type_tag_value(c: &mut Cpu, mode: u32) -> Option<Vec<u16>> {
+    let tag = match mode as i32 {
+        0 => STR_TAG_NEW,
+        1 => STR_TAG_CURRENT,
+        2 => STR_TAG_OTHER,
+        _ => return None,
+    };
+    Some(widened_at(c, tag))
+}
+
+/// The localised text `Loc(name)`: the locale and its table are read first, then `StrHash(name)`
+/// and the locale's string slot with the hash.
+fn locale_text(c: &mut Cpu, name: u32) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let locale = rd(c, app, APP_LOCALE);
+    let hash = call(c, STR_HASH, &[name as u64])?;
+    vcall(c, locale, LOCALE_TABLE, LOCALE_GET_STRING, &[hash])
+}
+
+/// `MCManager_GetStatusText(this, out, n)` (0x241e18) as an owned value: the status line of the
+/// manager's state, a locale text filled with the current slot's name (the plain "deleting"
+/// text, or the empty line for the states without one).
+pub fn status_text_value(c: &mut Cpu, manager: u64) -> R<Vec<u16>> {
+    let slot = rd(c, manager, mc::MGR_SLOT) as u32;
+    let name = slot_name_value(c, slot);
+    let state = rd(c, manager, MGR_STATE) as u32;
+    let (key, argument) = match state {
+        0 | 2 | 3 | 6 | 7 | 0xd | 0x1d | 0x31..=0x36 => (KEY_CHECKING, name),
+        4 => {
+            let slot = rd(c, manager, mc::MGR_SLOT) as u32;
+            (KEY_NO_CARD, slot_name_value(c, slot))
+        }
+        0xa | 0xb | 0x27 | 0x28 => (KEY_FORMATTING, name),
+        0xf..=0x12 => (KEY_SAVING, name),
+        0x1f..=0x22 => (KEY_LOADING, name),
+        0x19 | 0x1a | 0x2c => {
+            let text = locale_text(c, KEY_DELETING)?;
+            return Ok(units_at(c, text as u32));
+        }
+        _ => return Ok(widened_at(c, STR_STATUS_EMPTY)),
+    };
+    let format = locale_text(c, key)?;
+    Ok(ustr_sprintf_guest_format(
+        c,
+        format as u32,
+        &[WArg::Wide(Some(argument.as_slice()))],
+    ))
+}
+
+/// The state's popup slot `0x120` (table at `+8`) with `text` lent for the call, `a2`, `a3` and
+/// three zero lanes: opens the dialog. The slot reads the text while it runs: a real boundary
+/// (a virtual slot), so the text is an ABI view on the stack.
+fn popup_show(c: &mut Cpu, state: u64, text: &[u16], a2: u64, a3: u64) -> R<u64> {
+    with_wide(c, text, MESSAGE_BYTES, |c, buffer| {
+        vcall(
+            c,
+            state,
+            VTABLE,
+            POPUP_SHOW_SLOT,
+            &[buffer as u64, a2, a3, 0, 0, 0],
+        )
+    })
+}
+
+/// The status popup's button `index` gets the locale text `name` (its slot `0xd0`).
+fn popup_button_text(c: &mut Cpu, name: u32, index: u64) -> R<u64> {
+    let state = gp_word(c, GP_MC_STATE);
+    let popup = rd(c, state, STATUS_POPUP);
+    let text = locale_text(c, name)?;
+    vcall(c, popup, VTABLE, POPUP_SET_BUTTON_TEXT, &[text, index])
+}
+
+/// The status popup's default button becomes button 1 (its slot `0xc8`; the popup itself stays
+/// live in `a2`).
+fn popup_default_button(c: &mut Cpu) -> R<u64> {
+    let state = gp_word(c, GP_MC_STATE);
+    let popup = rd(c, state, STATUS_POPUP);
+    vcall(c, popup, VTABLE, POPUP_SET_DEFAULT_BUTTON, &[1, popup])
+}
+
+/// `cFEStateMemCard_ShowNotFormattedMsg()` (0x186c98): the "not formatted" text with the
+/// current slot's name, shown with popup type 4 (two arguments 1, 1).
+pub fn mem_card_show_not_formatted_msg(c: &mut Cpu) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let slot = rd(c, manager, mc::MGR_SLOT) as u32;
+    let name = slot_name_value(c, slot);
+    let format = locale_text(c, la(0x0046_0000, -0x2370))?;
+    let text = ustr_sprintf_guest_format(c, format as u32, &[WArg::Wide(Some(name.as_slice()))]);
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, state, mc::POPUP_TYPE, 4);
+    popup_show(c, state, &text, 1, 1)
+}
+value_adapter!(
+    mem_card_show_not_formatted_msg_a,
+    mem_card_show_not_formatted_msg
+);
+
+/// `cFEStateMemCard_ShowNotDetectedMsg()` (0x186d60): the "card not detected" text with the
+/// slot's name and the profile's size need (the card object's slot `0xb0` asked with the BE
+/// profile size), popup type 9, a "yes" and a "retry" button, default button 1.
+pub fn mem_card_show_not_detected_msg(c: &mut Cpu) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let slot = rd(c, manager, mc::MGR_SLOT) as u32;
+    let name = slot_name_value(c, slot);
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[instance, 5])?;
+    let card = rd(c, manager, mc::MGR_CARD);
+    let needed = card_size_call(c, card)?;
+    let format = locale_text(c, la(0x0046_0000, -0x2358))?;
+    let text = ustr_sprintf_guest_format(
+        c,
+        format as u32,
+        &[WArg::Wide(Some(name.as_slice())), WArg::Int(needed as u32)],
+    );
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, state, mc::POPUP_TYPE, 9);
+    popup_show(c, state, &text, 0, 0)?;
+    popup_button_text(c, la(0x0046_0000, -0x2338), 0)?;
+    popup_button_text(c, la(0x0046_0000, -0x2328), 1)?;
+    popup_default_button(c)
+}
+value_adapter!(
+    mem_card_show_not_detected_msg_a,
+    mem_card_show_not_detected_msg
+);
+
+/// `cFEStateMemCard_ShowNoSpaceMsg()` (0x187360): popup type 0x14, the "no space" text with the
+/// slot's name and the size need, shown with a "retry" button (index 1) as the default.
+pub fn mem_card_show_no_space_msg(c: &mut Cpu) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[instance, 5])?;
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, state, mc::POPUP_TYPE, 0x14);
+    let card = rd(c, manager, mc::MGR_CARD);
+    let needed = card_size_call(c, card)?;
+    let slot = rd(c, manager, mc::MGR_SLOT) as u32;
+    let name = slot_name_value(c, slot);
+    let format = locale_text(c, la(0x0046_0000, -0x2318))?;
+    let text = ustr_sprintf_guest_format(
+        c,
+        format as u32,
+        &[WArg::Wide(Some(name.as_slice())), WArg::Int(needed as u32)],
+    );
+    let state = gp_word(c, GP_MC_STATE);
+    popup_show(c, state, &text, 0, 0)?;
+    popup_button_text(c, la(0x0046_0000, -0x2328), 1)?;
+    popup_default_button(c)
+}
+value_adapter!(mem_card_show_no_space_msg_a, mem_card_show_no_space_msg);
+
+/// The manager states whose status line the screen shows (`v26`), in the compiled compare order.
+const MC_STATUS_KINDS: [u64; 13] = [
+    0x1f, 0x21, 0x20, 0x22, 0x31, 0x32, 0x33, 0x35, 0x36, 0x34, 0x2, 0x3, 0x6,
+];
+
+/// `cFEStateMemCard_v26()` (0x1876a8): the screen's "mc messages" text object shows the
+/// manager's status line (and is made visible) while the manager is in one of the working
+/// states, otherwise it is hidden.
+///
+/// The status line is an owned value (`MCManager_GetStatusText` filled an 800-unit stack buffer
+/// that `SetTextBuffer` read back); it is lent to `SetTextBuffer` for the one call.
+pub fn mem_card_v26(c: &mut Cpu) -> R<u64> {
+    let state = gp_word(c, GP_MC_STATE);
+    let object = find_named(c, state, la(0x0046_0000, -0x2380))?;
+    let app = gp_word(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let kind = rd(c, manager, MGR_STATE);
+    if MC_STATUS_KINDS.contains(&kind) {
+        let text = status_text_value(c, manager)?;
+        with_wide(c, &text, MESSAGE_BYTES, |c, buffer| {
+            call(c, UI_SET_TEXT_BUFFER_WIDGET, &[object, buffer as u64])
+        })?;
+        vcall(c, object, VTABLE, WIDGET_SET_VISIBLE, &[1])
+    } else {
+        vcall(c, object, VTABLE, WIDGET_SET_VISIBLE, &[0])
+    }
+}
+value_adapter!(mem_card_v26_a, mem_card_v26);
+
+/// `cFEStateMemCard_StartProfileSearch()` (0x1877b0): stage 5 for the state and the mode word,
+/// the BE interface 5, the manager sized for the profile and told to load file type 1 from the
+/// profile file (state 0x35), the save name `"<product code>-<tag>*"` written into the state's
+/// `+0x11c`, the load marked pressed and processing, and the "!" object's `@loadanim` played
+/// when both exist. Returns what the last instruction path left in `v0`.
+///
+/// The tag and product code are owned values (they filled two stack buffers that `UStr_Sprintf`
+/// read back); the name is formatted in Rust and stored into the guest buffer other code reads.
+pub fn mem_card_start_profile_search(c: &mut Cpu) -> R<u64> {
+    let state = gp_word(c, GP_MC_STATE);
+    gp_set(c, GP_MC_MODE, 5);
+    wr(c, state, mc::STATE, 5);
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[instance, 5])?;
+    let app = gp_word(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, state, mc::STAGE, 0);
+    gp_set(c, GP_MC_MODE, 5);
+    let size = call(c, SAVE_PROFILE_SIZE, &[])?;
+    call(c, MC_MANAGER_SET_SIZE, &[manager, size])?;
+    call(c, MC_MANAGER_BEGIN_LOAD, &[manager, 1])?;
+    let file = gp_word(c, GP_MC_FILE);
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, manager, mc::MGR_FILE, file);
+    wr(c, state, mc::FILE_WORD, file);
+    wr(c, state, mc::STAGE, 0);
+    vcall(c, manager, mc::MGR_OVERLAY, 8, &[0x35])?;
+    let tag = save_type_tag_value(c, 1).unwrap_or_default();
+    let product = product_code_value(c);
+    let format = ascii_at(c, STR_SAVE_NAME_FORMAT);
+    let name = ustr_sprintf_ascii_units(
+        &format,
+        &[
+            WArg::Wide(Some(product.as_slice())),
+            WArg::Wide(Some(tag.as_slice())),
+        ],
+    );
+    let state = gp_word(c, GP_MC_STATE);
+    write_wide(c, at(state, MC_FILE_NAME), &name);
+    let state = gp_word(c, GP_MC_STATE);
+    call(c, MEM_CARD_SET_BUTTONS, &[state, 1])?;
+    let state = gp_word(c, GP_MC_STATE);
+    wr(c, state, mc::FLAG_1A8, 1);
+    let object = find_named(c, state, la(0x004a_0000, 0x14c0))?;
+    let state = gp_word(c, GP_MC_STATE);
+    if object == 0 {
+        return Ok(state);
+    }
+    let engine = rd(c, state, ENGINE);
+    let table = addi(engine, 0x50);
+    let hash = call(c, STR_HASH, &[la(0x0046_0000, -0x2300) as u64])?;
+    let animation = call(c, UI_LOOKUP_ANIMATION, &[table, hash])?;
+    if animation == 0 {
+        return Ok(animation);
+    }
+    call(c, UI_PLAY_ANIMATION, &[object, animation, 9, 0, 0])
+}
+value_adapter!(
+    mem_card_start_profile_search_a,
+    mem_card_start_profile_search
+);
+
+// ---------------------------------------------------------------------------------------------
 // Candidates.
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The installed adapters (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_6b50, mem_card_init_a, "cFEStateMemCard_Init"),
+    (
+        0x0018_6c98,
+        mem_card_show_not_formatted_msg_a,
+        "cFEStateMemCard_ShowNotFormattedMsg",
+    ),
+    (
+        0x0018_6d60,
+        mem_card_show_not_detected_msg_a,
+        "cFEStateMemCard_ShowNotDetectedMsg",
+    ),
+    (
+        0x0018_7360,
+        mem_card_show_no_space_msg_a,
+        "cFEStateMemCard_ShowNoSpaceMsg",
+    ),
+    (0x0018_76a8, mem_card_v26_a, "cFEStateMemCard_v26"),
+    (
+        0x0018_77b0,
+        mem_card_start_profile_search_a,
+        "cFEStateMemCard_StartProfileSearch",
+    ),
     (0x0018_6bf0, mem_card_update_a, "cFEStateMemCard_Update"),
     (
         0x0018_6f40,
@@ -2670,6 +3056,27 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_6b50, mem_card_init_a, "cFEStateMemCard_Init"),
+    (
+        0x0018_6c98,
+        mem_card_show_not_formatted_msg_a,
+        "cFEStateMemCard_ShowNotFormattedMsg",
+    ),
+    (
+        0x0018_6d60,
+        mem_card_show_not_detected_msg_a,
+        "cFEStateMemCard_ShowNotDetectedMsg",
+    ),
+    (
+        0x0018_7360,
+        mem_card_show_no_space_msg_a,
+        "cFEStateMemCard_ShowNoSpaceMsg",
+    ),
+    (0x0018_76a8, mem_card_v26_a, "cFEStateMemCard_v26"),
+    (
+        0x0018_77b0,
+        mem_card_start_profile_search_a,
+        "cFEStateMemCard_StartProfileSearch",
+    ),
     (0x0018_6bf0, mem_card_update_a, "cFEStateMemCard_Update"),
     (
         0x0018_6f40,
@@ -2963,6 +3370,9 @@ mod tests {
     const PDA_REAL: u32 = DATA + 0x5418;
     /// The localised format the fixture's locale call answers (a whole register).
     const PDA_FORMAT_WORD: u32 = DATA + 0x5420;
+    /// Nonzero in the memory-card message fixtures: the texts handed to the popup slot and to
+    /// `SetTextBuffer` are journaled word for word (the text, up to its NUL, by call index).
+    const TEXT_JOURNAL: u32 = DATA + 0x541c;
     /// Five wide format strings, `0x100` bytes apart.
     const PDA_FORMATS: u32 = DATA + 0x1_0000;
     /// Sixteen `0x100`-byte text allocations the allocator fake hands out.
@@ -2979,6 +3389,8 @@ mod tests {
     /// The generic vtable's stand-in target of a widget's colour slot (`0x58`).
     const COLOR_TARGET: u32 = fakes::FAKE + 0x10 * (0x58 / 8);
     const PRIVATE_MEMSET: u32 = 0x0041_6210;
+    /// The generic vtable's stand-in target of the state's popup slot `0x120`.
+    const POPUP_SHOW_TARGET: u32 = fakes::FAKE + 0x10 * (0x120 / 8);
 
     fn widget(k: u32) -> u32 {
         WIDGETS + 0x100 * (k % 16)
@@ -3917,6 +4329,25 @@ mod tests {
     /// sides, the words in them must not): the colour vector of the widget colour slot, by call
     /// index.
     fn journal_call(c: &mut Cpu, n: u32, target: u32) {
+        if c.bus.read32(TEXT_JOURNAL) != 0
+            && (target == POPUP_SHOW_TARGET || target == UI_SET_TEXT_BUFFER_WIDGET)
+        {
+            // The wide text lent in `a1` (the stack addresses differ between the two sides, the
+            // text must not): up to its NUL, 31 units at most.
+            let a1 = c.g[A1][0] as u32;
+            let entry = JOURNAL + 0x40 * n;
+            let mut ended = false;
+            for i in 0..31u32 {
+                let unit = if ended {
+                    0
+                } else {
+                    c.bus.read16(a1.wrapping_add(2 * i))
+                };
+                ended |= unit == 0;
+                c.bus.write16(entry + 2 * i, unit);
+            }
+            c.bus.write16(entry + 62, 0);
+        }
         if target == COLOR_TARGET {
             let a1 = c.g[A1][0] as u32;
             let entry = JOURNAL + 0x40 * n;
@@ -4182,7 +4613,93 @@ mod tests {
                 &[0xfu64, 0x10, 0xf, 0x10, 5, 0x1_0000_000f, 0x1_0000_0010, 0],
             );
         }
+        if matches!(
+            entry,
+            0x0018_6c98 | 0x0018_6d60 | 0x0018_7360 | 0x0018_76a8 | 0x0018_77b0
+        ) {
+            setup_mc_message(c, rng, seed, entry);
+        }
         let _ = seed;
+    }
+
+    /// The memory-card messages: the old body's text callees run real code (the slot name, the
+    /// product code, the tag, the status line, the formatter), so the locale answers one of a few
+    /// real wide formats (with the arguments the entry formats) and the texts that reach the
+    /// popup slot or `SetTextBuffer` are journaled. The state's popup object is the fixture's
+    /// popup, the manager's slot number walks the `n + 1` edges, and the manager's state word
+    /// (read by `v26`) hits the compare chain's values, the neighbours and the status line's other
+    /// arms.
+    fn setup_mc_message(c: &mut Cpu, rng: &mut difftest::Rng, seed: u32, entry: u32) {
+        c.bus.write32(PDA_REAL, 1);
+        c.bus.write32(TEXT_JOURNAL, 1);
+        let formats: &[&str] = match entry {
+            // One wide argument (the slot name).
+            0x0018_6c98 | 0x0018_76a8 => &["%s", "[%s]", "Memory card %s", "none", ">%s<"],
+            // The slot name and a number.
+            _ => &["%s %d", "%s: %d blocks", "no args", "%s", "%s%d"],
+        };
+        for (k, text) in formats.iter().enumerate() {
+            let base = PDA_FORMATS + 0x100 * k as u32;
+            for (i, unit) in text.encode_utf16().chain(std::iter::once(0)).enumerate() {
+                c.bus.write16(base + 2 * i as u32, unit);
+            }
+        }
+        let format = PDA_FORMATS + 0x100 * ((seed / 3) % formats.len() as u32);
+        c.bus.write64(PDA_FORMAT_WORD, format as u64);
+        c.bus.write32(THIS + 0x218, POPUP_OBJ);
+        c.bus.write32(
+            MGR_OBJ + 0x428,
+            pick(
+                rng,
+                &[0u32, 1, 5, 8, 9, 98, 99, 0x7fff_ffff, u32::MAX, 0xffff_fffe],
+            ),
+        );
+        let kinds = [
+            0x1fu32,
+            0x21,
+            0x20,
+            0x22,
+            0x31,
+            0x32,
+            0x33,
+            0x35,
+            0x36,
+            0x34,
+            2,
+            3,
+            6,
+            0,
+            1,
+            4,
+            5,
+            0x30,
+            0x37,
+            0x1e,
+            0x23,
+            7,
+            0xd,
+            u32::MAX,
+        ];
+        c.bus
+            .write32(MGR_OBJ + 0x130, kinds[(seed as usize / 2) % kinds.len()]);
+        if entry == 0x0018_77b0 {
+            c.bus.write32(NULL_OK, (seed % 3 == 0) as u32);
+        } else {
+            c.bus.write32(NULL_OK, 0);
+        }
+    }
+
+    /// The map of the memory-card message tests: the owned text cores replace the old callees
+    /// that wrote the private stack buffers (slot name, product code, tag, status line, the
+    /// ASCII widening); their calls are not compared, everything else is.
+    fn mc_keep(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let stack = |lane: usize| on_stack(call[lane] as u32);
+        match call[0] as u32 {
+            0x0024_1dc8 | 0x0024_1e18 if stack(2) => fakes::Map::Drop(0),
+            0x0024_1d40 if stack(3) => fakes::Map::Drop(0),
+            0x0024_1aa0 | 0x002c_2540 | 0x002c_2508 if stack(1) => fakes::Map::Drop(0),
+            _ => keep(c, call),
+        }
     }
 
     /// The bragging-rights state: the two rows with their cells, the flags and the defaults
@@ -4537,6 +5054,82 @@ mod tests {
             }
         };
     }
+
+    macro_rules! boundary_test_mc {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| setup(c, seed, $entry),
+                    mc_keep,
+                    // The old status producers run for real below the fixture's frame window:
+                    // their deeper callee frames (the formatter's locals) are scratch the typed
+                    // side's owned values never lay out.
+                    &[difftest::SP - 0x2000..difftest::SP - 0x1000],
+                );
+            }
+        };
+    }
+
+    // The memory-card messages and the profile search (n47). The old bodies run for real up to
+    // the fakes: the slot name, the product code, the tag and the status line are produced by
+    // the generated callees (their calls are dropped by `mc_keep`, the typed side makes them in
+    // Rust) and the formatter is folded, so the texts handed to the popup slot and to
+    // `SetTextBuffer` are compared word for word through the journal. Seeds walk the locale
+    // formats, the slot numbers (`n + 1` wrapping), the state word and, from seed 12 on, an
+    // unwinding call. Branches: ShowNotFormatted/NotDetected/NoSpace are straight-line (every
+    // format, both argument kinds); v26 takes the compare chain's 13 values (the status line's
+    // "checking" and "loading" arms) and its else branch; StartProfileSearch finds the "!"
+    // object or not and the animation or not (the null and zero answers of the fakes).
+    // Not reached by a fixture: the status line's arms for states outside `v26`'s compare chain
+    // (no-card, formatting, saving, deleting, empty) and an unterminated text; the arms are the
+    // typed `MCManager_GetStatusText` of the movie crate transcribed.
+    boundary_test_mc!(
+        mem_card_show_not_formatted_msg_boundary,
+        0x0018_6c98,
+        ee::s02::f_00186c98__generated,
+        mem_card_show_not_formatted_msg_a,
+        64
+    );
+    boundary_test_mc!(
+        mem_card_show_not_detected_msg_boundary,
+        0x0018_6d60,
+        ee::s02::f_00186d60__generated,
+        mem_card_show_not_detected_msg_a,
+        96
+    );
+    boundary_test_mc!(
+        mem_card_show_no_space_msg_boundary,
+        0x0018_7360,
+        ee::s02::f_00187360__generated,
+        mem_card_show_no_space_msg_a,
+        96
+    );
+    boundary_test_mc!(
+        mem_card_v26_boundary,
+        0x0018_76a8,
+        ee::s02::f_001876a8__generated,
+        mem_card_v26_a,
+        96
+    );
+    boundary_test_mc!(
+        mem_card_start_profile_search_boundary,
+        0x0018_77b0,
+        ee::s02::f_001877b0__generated,
+        mem_card_start_profile_search_a,
+        96
+    );
 
     // Branch coverage per candidate: the fixture picks the widget names, flags, modes, events
     // and the callee answers (zero, one, pointers, wide and negative words) from the seed; calls

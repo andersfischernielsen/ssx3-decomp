@@ -3,14 +3,20 @@
 //!
 //! Every function is a typed body over the live FE objects (their layouts stay where the
 //! register-level readers see them, accessed through named offsets) with a test-only register
-//! adapter and a boundary test against the generated body. `TYPED` stays empty: the
-//! orchestrator qualifies the candidates (`CANDIDATES`) and installs them.
+//! adapter and a boundary test against the generated body. `TYPED` lists what is installed (n47
+//! added `OnNetEvent`, the three `cFEStateOnlineAgreement` entries, `SetupBuddyActionPopup` and
+//! `OpenChallengePopup`); `CANDIDATES` is the rest, still being qualified (`HandleNetEvent` and
+//! `ShowNetErrorPopup`: the out-word and the download text's `cBXString` scratch).
 
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::reg::{A0, GP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring::{
+    bx_string_copy_before_write_value, bx_string_ctor_copy_value, bx_string_ctor_cstr_value,
+    bx_string_dtor_value,
+};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 /// A typed body's result: `Err(Unwound)` when a callee did not return (host-thread unwind).
@@ -194,6 +200,7 @@ const NET_FE_STATE_ON_CHILD_EVENT: u32 = 0x001a_97b8;
 const NET_FE_STATE_SHOW_DISCONNECTED_POPUP: u32 = 0x001a_9930;
 const NET_FE_STATE_SHOW_POPUP: u32 = 0x001a_9bc0;
 const NET_FE_STATE_GET_POPUP: u32 = 0x001a_9c50;
+#[cfg(all(test, feature = "ee-reference"))]
 const NET_FE_STATE_SHOW_NET_ERROR_POPUP: u32 = 0x001a_9cc0;
 const NET_FE_STATE_SETUP_BUDDY_ACTION_POPUP: u32 = 0x001a_b478;
 const C_FE_STATE_CHALLENGE_POPUP_CTOR: u32 = 0x001a_ddd0;
@@ -253,12 +260,15 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const _BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
+#[cfg(all(test, feature = "ee-reference"))]
 const C_BX_STRING_CTOR_COPY: u32 = 0x0031_7fe8;
 const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
+#[cfg(all(test, feature = "ee-reference"))]
 const C_BX_STRING_FIND_CHAR: u32 = 0x0031_8c18;
+#[cfg(all(test, feature = "ee-reference"))]
 const C_BX_STRING_SET_AT: u32 = 0x0031_8e68;
 const UI_ENGINE_CREATE_SCREEN: u32 = 0x0039_7cc0;
 const UI_LIST_BOX_ADD_ITEM_STR_ID: u32 = 0x0039_a568;
@@ -797,24 +807,13 @@ pub fn net_fe_state_handle_net_event(c: &mut Cpu, this: u64, message: u64, param
             if name == 0x7469_6d65 {
                 call(c, NET_FE_STATE_ON_NET_TIMEOUT, &[this])?;
             } else {
-                let popup = call(c, NET_FE_STATE_GET_POPUP, &[this])?;
-                // `ShowNetErrorPopup` takes the address of the popup variable: the only
-                // guest memory here, a word just below the caller's stack for this one call.
-                let stack = c.g[ssx3_ee_rt::cpu::reg::SP][0];
-                let slot = (stack as u32).wrapping_sub(16);
-                c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx(slot);
-                c.sw(slot, popup);
-                let shown = call(
-                    c,
-                    NET_FE_STATE_SHOW_NET_ERROR_POPUP,
-                    &[this, sx(slot), this, param],
-                );
-                if shown.is_ok() {
-                    c.g[ssx3_ee_rt::cpu::reg::SP][0] = stack;
-                }
-                shown?;
-                let popup = c.lw(slot);
-                call(c, NET_FE_STATE_SHOW_POPUP, &[this, popup])?;
+                // The popup variable the old body lent to `ShowNetErrorPopup` is an owned
+                // result: the value core answers the popup (the first getter answer is dead:
+                // the old body overwrote it through the out-word). The old body read it back
+                // from the word, so the whole register is the sign-extended low word.
+                call(c, NET_FE_STATE_GET_POPUP, &[this])?;
+                let popup = net_fe_state_show_net_error_popup_value(c, this, this, param, None)?;
+                call(c, NET_FE_STATE_SHOW_POPUP, &[this, sx(popup as u32)])?;
             }
         }
         0xdd | 0xde | 0xe0 | 0xe1 => {
@@ -1157,13 +1156,10 @@ adapter_void!(
     a | net_fe_state_queue_net_event(c, a[0], a[1])
 );
 // CANDIDATE 0x001a8b88 net_fe_state_on_net_event_a NetFEState_OnNetEvent
-#[cfg(test)]
 adapter_ret!(
     net_fe_state_on_net_event_a | c,
     a | net_fe_state_on_net_event(c, a[0], a[1], a[2])
 );
-// CANDIDATE 0x001a8e40 net_fe_state_handle_net_event_a NetFEState_HandleNetEvent
-#[cfg(test)]
 adapter_ret!(
     net_fe_state_handle_net_event_a | c,
     a | net_fe_state_handle_net_event(c, a[0], a[1], a[2])
@@ -1973,8 +1969,6 @@ const ERR_APP_GP: i32 = -0x848;
 const ERR_APP_TEXT: u32 = 0x8c;
 const ERR_TEXT_VTABLE: u32 = 0x4;
 const ERR_TEXT_LOOKUP: u32 = 0x20;
-/// Size of the scratch `cBXString` the "down" code needs (the old frame's `+0..+0x10`).
-const ERR_STRING_SCRATCH: u32 = 0x10;
 /// String ids (hashed): the popup title and the special-code texts.
 const ERR_TITLE_ID: u32 = 0x0046_1618;
 const ERR_MAUT_ID: u32 = 0x0046_1e70;
@@ -2145,50 +2139,41 @@ fn p3_lock_text(c: &mut Cpu, this: u64, config: u64, data: u64) -> Flow {
 /// replaced (a double newline by two carriage returns, a single one by a space), shown as text
 /// slot 0 (type 2, the copy's text pointer) beside the maintenance text as slot 1.
 ///
-/// The copy is a `cBXString` handed to the string library by address: it lives in a scratch
-/// object below the caller's stack pointer for the length of the calls.
+/// The copy is an owned text value (`ssx3_game_bx` cores: share the source buffer, detach it
+/// before the first write, release it at the end); no guest string cell exists. The newline
+/// search is the `strchr` the library's `FindChar` runs, done over guest memory.
 fn p3_download_text(c: &mut Cpu, config: u64, data: u64) -> Flow {
-    let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0];
-    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx((sp as u32).wrapping_sub(ERR_STRING_SCRATCH));
-    let result = p3_download_text_in(
-        c,
-        config,
-        data,
-        (sp as u32).wrapping_sub(ERR_STRING_SCRATCH),
-    );
-    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sp;
-    result
-}
-
-fn p3_download_text_in(c: &mut Cpu, config: u64, data: u64, string: u32) -> Flow {
-    let string_arg = sx(string);
-    call(
-        c,
-        C_BX_STRING_CTOR_COPY,
-        &[string_arg, sx(field(data, ERR_DATA_SECOND))],
-    )?;
-    let text = loop {
-        let position = call(c, C_BX_STRING_FIND_CHAR, &[string_arg, 0xa, 0])?;
-        let text = c.lw(string);
-        if position == u64::MAX {
-            break text;
+    let source = c.lw(field(data, ERR_DATA_SECOND)) as u32;
+    let mut text = bx_string_ctor_copy_value(c, source)?;
+    while let Some(position) = p3_find_newline(c, text) {
+        let next = position.wrapping_add(1);
+        let double = c.lb(text.wrapping_add(next)) == 0xa;
+        text = bx_string_copy_before_write_value(c, text)?;
+        c.sb(text.wrapping_add(position), if double { 0xd } else { 0x20 });
+        if double {
+            text = bx_string_copy_before_write_value(c, text)?;
+            c.sb(text.wrapping_add(next), 0xd);
         }
-        let next = sx((position as u32).wrapping_add(1));
-        let at = (text as u32).wrapping_add(next as u32);
-        if c.lb(at) == 0xa {
-            call(c, C_BX_STRING_SET_AT, &[string_arg, position, 0xd])?;
-            call(c, C_BX_STRING_SET_AT, &[string_arg, next, 0xd])?;
-        } else {
-            call(c, C_BX_STRING_SET_AT, &[string_arg, position, 0x20])?;
-        }
-    };
+    }
     c.sw(field(config, ERR_CFG_TEXT_TYPE), 2);
-    c.sw(field(config, ERR_CFG_TEXT_VALUE), text);
+    c.sw(field(config, ERR_CFG_TEXT_VALUE), sx(text));
     let maintenance = hash(c, ERR_MAINTENANCE_ID)?;
     c.sw(field(config, ERR_CFG_TEXT_VALUE + 8), maintenance);
     c.sw(field(config, ERR_CFG_TEXT_TYPE + 8), 3);
-    call(c, C_BX_STRING_DTOR, &[string_arg, 2])?;
+    bx_string_dtor_value(c, text)?;
     Ok(())
+}
+
+/// Offset of the first newline of the C string at `text` (`strchr(text, '\n')`), if any.
+fn p3_find_newline(c: &mut Cpu, text: u32) -> Option<u32> {
+    let mut offset = 0u32;
+    loop {
+        match c.lbu(text.wrapping_add(offset)) as u8 {
+            0xa => return Some(offset),
+            0 => return None,
+            _ => offset = offset.wrapping_add(1),
+        }
+    }
 }
 
 /// The session clean-up the reconnecting codes and "cdev" run: make sure the buddy manager
@@ -2231,10 +2216,31 @@ pub fn net_fe_state_show_net_error_popup(
     owner: u64,
     data: u64,
 ) -> Flow {
+    net_fe_state_show_net_error_popup_value(c, this, owner, data, Some(popup_out))?;
+    Ok(())
+}
+
+/// `NetFEState::ShowNetErrorPopup` with an owned result (n47): the popup it filled. `popup_out` is
+/// the word a register-level caller handed in to receive it (stored right after the getter, as the
+/// old body did, because a later call can alias that word); typed callers pass `None` and keep
+/// the popup in Rust. The incoming `popup_out` (or 0) stays live as the getter's second argument.
+pub fn net_fe_state_show_net_error_popup_value(
+    c: &mut Cpu,
+    this: u64,
+    owner: u64,
+    data: u64,
+    popup_out: Option<u64>,
+) -> Res<u64> {
     // The incoming a1..a3 stay live across the call to the popup getter (the scanner proves a1
     // and a2 unread by it; a3 is unproven).
-    let popup = call(c, NET_FE_STATE_GET_POPUP, &[this, popup_out, owner, data])?;
-    c.sw(popup_out as u32, popup);
+    let popup = call(
+        c,
+        NET_FE_STATE_GET_POPUP,
+        &[this, popup_out.unwrap_or(0), owner, data],
+    )?;
+    if let Some(out) = popup_out {
+        c.sw(out as u32, popup);
+    }
     c.sw(field(popup, ERR_POPUP_CFG), 1);
     let title = hash(c, ERR_TITLE_ID)?;
     let config = sx(field(popup, ERR_POPUP_CFG));
@@ -2284,13 +2290,12 @@ pub fn net_fe_state_show_net_error_popup(
     } else if cdev {
         c.sw(field(config, ERR_CFG_RESULT), ERR_RESULT_MAUT);
     } else {
-        return Ok(());
+        return Ok(popup);
     }
-    p3_close_session(c)
+    p3_close_session(c)?;
+    Ok(popup)
 }
 
-// CANDIDATE 0x001a9cc0 net_fe_state_show_net_error_popup_a NetFEState_ShowNetErrorPopup
-#[cfg(test)]
 adapter_void!(
     net_fe_state_show_net_error_popup_a | c,
     a | net_fe_state_show_net_error_popup(c, a[0], a[1], a[2], a[3])
@@ -2402,6 +2407,25 @@ fn p4_scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>
     let result = f(c, base);
     c.g[ssx3_ee_rt::cpu::reg::SP][0] = saved;
     result
+}
+
+/// The buddy's name becomes the lobby manager's peer name: `cBXString tmp(name); peer = tmp;`
+/// then the temporary is destroyed. The temporary is an owned text value (`ssx3_game_bx`'s
+/// `cBXString` cores: the same allocation, copy and free calls as the register-level
+/// constructor and destructor); only the assignment, which is still register level, gets a
+/// one-word cell that typed code fills and lends to that single call.
+fn p4_set_lobby_peer_name(c: &mut Cpu, lobby: u64, name: u64) -> Flow {
+    let text = bx_string_ctor_cstr_value(c, name)?;
+    p4_scratch(c, 0x10, |c, cell| {
+        c.sw(cell, sx(text));
+        call(
+            c,
+            C_BX_STRING_ASSIGN,
+            &[sx(field(lobby, LOBBY_PEER_NAME)), sx(cell)],
+        )?;
+        Ok(())
+    })?;
+    bx_string_dtor_value(c, text)
 }
 
 /// The shared body of the error popups: a one-line info popup with the empty title and, when
@@ -2542,16 +2566,7 @@ pub fn net_fe_state_setup_buddy_action_popup(
     let online = call(c, BUDDY_MAN_IS_ONLINE, &[session, name])?;
     // The buddy's name also becomes the lobby manager's peer name, through a temporary string.
     let lobby = c.lw(global(c, LOBBY_GP));
-    p4_scratch(c, 0x10, |c, string| {
-        call(c, C_BX_STRING_CTOR_CSTR, &[sx(string), name])?;
-        call(
-            c,
-            C_BX_STRING_ASSIGN,
-            &[sx(field(lobby, LOBBY_PEER_NAME)), sx(string)],
-        )?;
-        call(c, C_BX_STRING_DTOR, &[sx(string), 2])?;
-        Ok(())
-    })?;
+    p4_set_lobby_peer_name(c, lobby, name)?;
     c.sw(field(popup, POPUP_BUDDY_MODE), 2);
     c.sw(field(popup, POPUP_STYLE), 3);
     c.sw(field(popup, POPUP_BUDDY_NAME), name);
@@ -2759,6 +2774,28 @@ pub fn net_fe_state_toggle_messenger_buddy(c: &mut Cpu, this: u64, name: u64, fl
     Ok(())
 }
 
+/// `ToggleBlockUser` with the status word as a value: `(v0, status)`. `v0` is what the old body
+/// leaves behind (the void `ChangeRosterEntry`'s stale answer, which no caller reads): zero here.
+/// The status word starts at zero (the callers' private stack word was never initialised).
+/// Built on the owned-status core of `BuddyMan_ChangeRosterEntry`; the pointer form above stays
+/// for the register-level callers (it hands the caller's own word to the callee by address).
+pub fn toggle_block_user_value(c: &mut Cpu, this: u64, name: u64) -> Res<(u64, u32)> {
+    let session = p4_session_clear_action(c, this)?;
+    let status = ssx3_game_dirtysock::tagsunk_23::buddy_man_change_roster_entry_value(
+        c, session, name, 1, 0,
+    )?;
+    Ok((0, status))
+}
+
+/// `ToggleMessengerBuddy` with the status word as a value (see [`toggle_block_user_value`]).
+pub fn toggle_messenger_buddy_value(c: &mut Cpu, this: u64, name: u64) -> Res<(u64, u32)> {
+    let session = p4_session_clear_action(c, this)?;
+    let status = ssx3_game_dirtysock::tagsunk_23::buddy_man_change_roster_entry_value(
+        c, session, name, 0, 0,
+    )?;
+    Ok((0, status))
+}
+
 /// `NetFEState::OpenChallengePopup(this, name, event, extra, repeat)` (0x1abcd0): forward the
 /// child event, then push the popup for the buddy `name`: a challenge received from them, or the
 /// popup for the challenge we send (which also makes `name` the lobby manager's peer).
@@ -2792,16 +2829,7 @@ pub fn net_fe_state_open_challenge_popup(
         call(c, EA_MEM_SET, &[0x0053_08b8, 0, 0x20])?;
         let lobby = c.lw(global(c, LOBBY_GP));
         c.sw(global(c, CHALLENGE_STATE_GP), 4);
-        p4_scratch(c, 0x10, |c, string| {
-            call(c, C_BX_STRING_CTOR_CSTR, &[sx(string), name])?;
-            call(
-                c,
-                C_BX_STRING_ASSIGN,
-                &[sx(field(lobby, LOBBY_PEER_NAME)), sx(string)],
-            )?;
-            call(c, C_BX_STRING_DTOR, &[sx(string), 2])?;
-            Ok(())
-        })?;
+        p4_set_lobby_peer_name(c, lobby, name)?;
         let object = call(c, EA_MEM_ALLOC_NAMED, &[0x6f0, 0x0046_2ae8, 0x100, 0])?;
         let engine = c.lw(field(this, NETFE_ENGINE));
         let popup = call(c, C_FE_STATE_CHALLENGE_POPUP_CTOR, &[object, engine, this])?;
@@ -2855,7 +2883,6 @@ adapter_void!(
     a | net_fe_state_refresh_buddy_action_popup(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001ab478 net_fe_state_setup_buddy_action_popup_a NetFEState_SetupBuddyActionPopup
-#[cfg(test)]
 adapter_void!(
     net_fe_state_setup_buddy_action_popup_a | c,
     a | net_fe_state_setup_buddy_action_popup(c, a[0], a[1], a[2], a[3], a[4])
@@ -2871,7 +2898,6 @@ adapter_void!(
     a | net_fe_state_toggle_block_user(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001abcd0 net_fe_state_open_challenge_popup_a NetFEState_OpenChallengePopup
-#[cfg(test)]
 adapter_void!(
     net_fe_state_open_challenge_popup_a | c,
     a | net_fe_state_open_challenge_popup(c, a[0], a[1], a[2], a[3], a[4])
@@ -3396,7 +3422,6 @@ adapter_void!(
     a | c_fe_state_online_agreement_load_terms_text(c, a[0])
 );
 // CANDIDATE 0x001c0a28 cfe_state_online_agreement_dtor_a cFEStateOnlineAgreement_dtor
-#[cfg(test)]
 adapter_void!(
     cfe_state_online_agreement_dtor_a | c,
     a | cfe_state_online_agreement_dtor(c, a[0], a[1])
@@ -3412,7 +3437,6 @@ adapter_leaf_ret!(
     a | fe_state_online_agreement_on_widget_notify(a[2])
 );
 // CANDIDATE 0x001c0b20 cfe_online_agreement_transition_in_a cFEStateOnlineAgreement_TransitionIn
-#[cfg(test)]
 adapter_ret!(
     cfe_online_agreement_transition_in_a | c,
     a | cfe_online_agreement_transition_in(c, a[0])
@@ -3423,7 +3447,6 @@ adapter_void!(
     a | c_fe_state_online_agreement_on_widget_created(c, a[0], a[1])
 );
 // CANDIDATE 0x001c0d28 c_fe_state_online_agreement_on_widget_action_a cFEStateOnlineAgreement_OnWidgetAction
-#[cfg(test)]
 adapter_void!(
     c_fe_state_online_agreement_on_widget_action_a | c,
     a | c_fe_state_online_agreement_on_widget_action(c, a[0], a[1], a[2])
@@ -3439,7 +3462,85 @@ adapter_void!(
     a | fe_state_online_agreement_v25(c, a[0], a[1])
 );
 
+// ---- PS2SoundManager_Init (0x002a8cb0) ----
+
+/// The sound manager's voice buffer: size, allocation tag and the library's buffer flags.
+const SND_BUFFER_SIZE: u32 = 0x3_2000;
+const SND_BUFFER_TAG: u32 = 0x0048_3158;
+const SND_INIT_FLAGS: u32 = 0x8_0303;
+const SND_INIT: u32 = 0x003b_5158;
+const SND_START_TIMER_SERVICE: u32 = 0x003b_5478;
+const SND_LOCK: u32 = 0x003b_58a0;
+const SND_UNLOCK: u32 = 0x003b_58d8;
+/// `PS2SoundManager` fields: the voice buffer, the 32 voice slots (`0x18` bytes each from `+0xc`:
+/// index, two handles, two counters, the free-list link), the free-list head and the SPU's largest
+/// free block.
+const SM_BUFFER: u32 = 0x4;
+const SM_VOICES: u32 = 0xc;
+const SM_VOICE_SIZE: u32 = 0x18;
+const SM_SPU_FREE: u32 = 0x30c;
+const SM_FREE_HEAD: u32 = 0x310;
+const SM_LAST_VOICE: u32 = 0x318;
+const SM_FIELD_31C: u32 = 0x31c;
+const SM_VOICE_COUNT: u32 = 32;
+/// The vtable slot (`+0x10`) the sound system's own initialiser sits in.
+const SM_SLOT_INIT: u32 = 0x10;
+
+/// `PS2SoundManager::Init(this, arg)` (0x2a8cb0): allocate the voice buffer, start the timer
+/// service, run the virtual initialiser, register the buffer with the sound library, chain the 32
+/// voice slots into the free list and record the SPU's largest free block. The free-block figure
+/// is an owned result (`SND_SpuMemGetFree` under the sound lock: the lock calls stay guest calls,
+/// the state block is read natively); the old frame's `int t = 0` is the core's initial value.
+pub fn ps2_sound_manager_init(c: &mut Cpu, this: u64, arg: u64) -> Flow {
+    let buffer = call(
+        c,
+        OPERATOR_NEW_NAMED,
+        &[u64::from(SND_BUFFER_SIZE), u64::from(SND_BUFFER_TAG), 0, 0],
+    )?;
+    c.sw(field(this, SM_BUFFER), buffer);
+    call(c, SND_START_TIMER_SERVICE, &[])?;
+    let (adjusted, target) = virtual_target(c, this, 0, SM_SLOT_INIT);
+    call(c, target, &[adjusted, arg])?;
+    let buffer = c.lw(field(this, SM_BUFFER));
+    call(
+        c,
+        SND_INIT,
+        &[
+            buffer,
+            u64::from(SND_BUFFER_SIZE),
+            u64::from(SND_INIT_FLAGS),
+        ],
+    )?;
+    c.sw(field(this, SM_LAST_VOICE), u64::MAX);
+    c.sw(field(this, SM_FREE_HEAD), u64::from(SM_VOICE_COUNT - 1));
+    for index in (0..SM_VOICE_COUNT).rev() {
+        let voice = field(this, SM_VOICES + SM_VOICE_SIZE * index);
+        c.sw(voice, u64::from(index));
+        c.sw(voice + 4, u64::MAX);
+        c.sw(voice + 8, u64::MAX);
+        c.sw(voice + 0xc, 0);
+        c.sw(voice + 0x10, 0);
+        c.sw(voice + 0x14, u64::from(index.wrapping_sub(1)));
+    }
+    c.sw(field(this, SM_FIELD_31C), 0);
+    call(c, SND_LOCK, &[])?;
+    let (largest, result) = ssx3_game_sys::snd_chan::spu_mem_get_free_value(c, 0)?;
+    call(c, SND_UNLOCK, &[])?;
+    c.sw(field(this, SM_SPU_FREE), sx(largest.wrapping_add(result)));
+    Ok(())
+}
+
+adapter_void!(
+    ps2_sound_manager_init_a | c,
+    a | ps2_sound_manager_init(c, a[0], a[1])
+);
+
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x002a_8cb0,
+        ps2_sound_manager_init_a,
+        "PS2SoundManager_Init",
+    ),
     (0x001a_8500, net_fe_state_base_ctor_a, "NetFEState_ctor"),
     (0x001a_85d0, net_fe_state_base_dtor_a, "NetFEState_dtor"),
     (0x001a_8768, net_fe_state_init_a, "NetFEState_Init"),
@@ -3731,6 +3832,46 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         c_fe_state_online_agreement_load_terms_text_a,
         "cFEStateOnlineAgreement_LoadTermsText",
     ),
+    (
+        0x001a_8b88,
+        net_fe_state_on_net_event_a,
+        "NetFEState_OnNetEvent",
+    ),
+    (
+        0x001c_0a28,
+        cfe_state_online_agreement_dtor_a,
+        "cFEStateOnlineAgreement_dtor",
+    ),
+    (
+        0x001c_0b20,
+        cfe_online_agreement_transition_in_a,
+        "cFEStateOnlineAgreement_TransitionIn",
+    ),
+    (
+        0x001c_0d28,
+        c_fe_state_online_agreement_on_widget_action_a,
+        "cFEStateOnlineAgreement_OnWidgetAction",
+    ),
+    (
+        0x001a_b478,
+        net_fe_state_setup_buddy_action_popup_a,
+        "NetFEState_SetupBuddyActionPopup",
+    ),
+    (
+        0x001a_8e40,
+        net_fe_state_handle_net_event_a,
+        "NetFEState_HandleNetEvent",
+    ),
+    (
+        0x001a_9cc0,
+        net_fe_state_show_net_error_popup_a,
+        "NetFEState_ShowNetErrorPopup",
+    ),
+    (
+        0x001a_bcd0,
+        net_fe_state_open_challenge_popup_a,
+        "NetFEState_OpenChallengePopup",
+    ),
 ];
 
 /// Authored adapters under test (not installed).
@@ -3785,11 +3926,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001a8b88,
         net_fe_state_on_net_event_a,
         "NetFEState_OnNetEvent",
-    ),
-    (
-        0x001a8e40,
-        net_fe_state_handle_net_event_a,
-        "NetFEState_HandleNetEvent",
     ),
     (
         0x001a8f98,
@@ -3949,11 +4085,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x001de7b0, net_fe_state_ctor_2_a, "NetFEState_ctor_2"),
     (
-        0x001a9cc0,
-        net_fe_state_show_net_error_popup_a,
-        "NetFEState_ShowNetErrorPopup",
-    ),
-    (
         0x001ab178,
         net_fe_state_show_challenge_error_popup_a,
         "NetFEState_ShowChallengeErrorPopup",
@@ -4102,6 +4233,10 @@ pub mod harness {
     pub const HITS: u32 = BASE + 0x500;
     /// Forced answers: `[target u32, nth u32 (u32::MAX: every call), v0 u64]`, 32 entries.
     pub const ANSWERS: u32 = BASE + 0x900;
+    /// Calls a test's map drops on both sides (an owned value core takes the place of the old
+    /// body's callee): `[count u32, target u32 x 15]`. They are neither counted, journalled nor
+    /// unwound, so the two sides' fake bookkeeping stays comparable.
+    pub const UNCOUNTED: u32 = BASE + 0x800;
     /// Side effects after a call: `[target u32, nth u32, address u32, value u32]`, 32 entries.
     pub const EFFECTS: u32 = BASE + 0xb00;
     /// Journal of the t0..t3 words of calls whose callee reads them (0x28 bytes per call).
@@ -4114,6 +4249,11 @@ pub mod harness {
 
     /// Run a fake call: journal, answer, effect, unwind.
     pub fn gated(c: &mut Cpu, target: u32, ordinal: u32) {
+        let uncounted = c.bus.read32(UNCOUNTED);
+        if (0..uncounted).any(|i| c.bus.read32(UNCOUNTED + 4 + 4 * i) == target) {
+            fakes::fake_call(c, target);
+            return;
+        }
         let n = c.bus.read32(CALLS);
         assert!(n < MAX_CALLS, "fixture runs away");
         c.bus.write32(CALLS, n + 1);
@@ -4163,6 +4303,15 @@ pub mod harness {
             "call to unexpected target {target:#x}"
         );
         gated(c, target, VIRTUAL + index);
+    }
+
+    /// Leave `targets` out of the fake bookkeeping (see [`UNCOUNTED`]).
+    pub fn uncount(c: &mut Cpu, targets: &[u32]) {
+        assert!(targets.len() <= 15);
+        c.bus.write32(UNCOUNTED, targets.len() as u32);
+        for (i, &target) in targets.iter().enumerate() {
+            c.bus.write32(UNCOUNTED + 4 + 4 * i as u32, target);
+        }
     }
 
     /// Callee `target` answers `value` in `v0` at its `nth` call (`u32::MAX`: every call).
@@ -5417,10 +5566,55 @@ mod t1 {
         0xffff_ffff_0000_0102,
     ];
 
+    /// Where this test's "run the real `ShowNetErrorPopup`" switch lives.
+    const HANDLE_GATE: u32 = FIXTURE + 0x2f00;
+
+    /// `ShowNetErrorPopup` for real (the generated twin, its own callees still the gated fakes) on
+    /// the old side while [`HANDLE_GATE`] holds the magic: the typed `HandleNetEvent` calls the
+    /// owned-result core, so the same callees run inside it.
+    fn real_show_net_error_popup(c: &mut Cpu) {
+        if c.bus.read32(HANDLE_GATE) == MAGIC {
+            ssx3_ee::s03::f_001a9cc0__generated(c)
+        } else {
+            fakes::fall_back(
+                c,
+                fakes::prev_cell(real_show_net_error_popup),
+                ssx3_ee::s03::f_001a9cc0__generated,
+            )
+        }
+    }
+
+    /// The old body's call to `ShowNetErrorPopup` itself (its entry) is not compared: the typed
+    /// side has no such call, and everything inside it is.
+    fn handle_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            NET_FE_STATE_SHOW_NET_ERROR_POPUP => fakes::Map::Drop(0),
+            // The getter inside `ShowNetErrorPopup` is lent the old body's out-word (a stack
+            // address, unread by the getter); the typed core has no out-word and passes 0.
+            NET_FE_STATE_GET_POPUP if stack_pointer(record[2]) => {
+                let mut record = *record;
+                record[2] = 0;
+                fakes::Map::As(record)
+            }
+            _ => fakes::kernel_map(c, record),
+        }
+    }
+
+    /// A pointer into the fixture's stack window.
+    fn stack_pointer(value: u64) -> bool {
+        (crate::difftest::SP - 0x4000..crate::difftest::SP).contains(&(value as u32))
+    }
+
     fn p1_handle_event_fixture(c: &mut Cpu, seed: u32) {
         let class = seed % 18;
         let variant = seed / 18;
         machine(c, seed, 0x001a_8e40);
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9CC0),
+            real_show_net_error_popup,
+            fakes::prev_cell(real_show_net_error_popup),
+        );
+        c.bus.write32(HANDLE_GATE, MAGIC);
         read_mask(c, NET_FE_STATE_SHOW_DISCONNECTED_POPUP, 0x01);
         read_mask(c, NET_FE_STATE_ON_NET_TIMEOUT, 0x01);
         read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
@@ -5446,14 +5640,16 @@ mod t1 {
             1,
             0x07,
         );
-        c.bus.write32(
-            param + 8,
-            if class == 10 || (class != 9 && variant % 2 == 1) {
-                0x7469_6d66
-            } else {
-                0x7469_6d65
-            },
-        );
+        // The error code of the 0x102 message: "time" (class 9) runs the timeout handler, class 10
+        // an unknown code (reconnect and session clean-up), "cdev", "maut" and a plain code.
+        let code = if class == 10 {
+            [0x7469_6d66, ERR_CODE_CDEV, ERR_CODE_MAUT, ERR_TEXTS[0].0][variant as usize % 4]
+        } else if class != 9 && variant % 2 == 1 {
+            0x7469_6d66
+        } else {
+            0x7469_6d65
+        };
+        c.bus.write32(param + 8, code);
         c.bus.write32(LOBBY_GP, LOBBY);
         answer(
             c,
@@ -5479,18 +5675,26 @@ mod t1 {
         c.g[A0][0] = wide(seed, OBJ);
         c.g[A1][0] = P1_MESSAGES[class as usize];
         c.g[A2][0] = wide(seed + 1, param);
-        unwind_some(c, seed, 5);
+        unwind_some(c, seed, 12);
     }
 
     // Every case of the jump table (0xdc lobby menu unless a kick reason is set, 0xef main menu,
     // 0x102 timeout or error popup, 0xdd/0xde/0xe0/0xe1 forwarded to the child when there is one,
     // 0x115/0x116 disconnected popup) and the ranges outside it; the kick reason, state and popup
-    // answers vary in the whole register; the error popup's out-parameter is a word of caller
-    // stack (it counts as equal in the call log) read back for the show call; every call
-    // unwinds.
+    // answers vary in the whole register. The error popup is the real `ShowNetErrorPopup` on the
+    // old side (its out-word lent on the stack, read back for the show call) against the typed
+    // owned-result core, for an unknown code (reconnect and session clean-up), "cdev", "maut" and a
+    // plain code; every call unwinds. Not reached here: "lock" and "down" (own tests above).
     #[test]
     fn net_fe_state_handle_net_event_boundary() {
-        fakes::boundary(old_handle, new_handle, 216, &p1_handle_event_fixture);
+        fakes::boundary_mapped(
+            old_handle,
+            new_handle,
+            216,
+            &p1_handle_event_fixture,
+            handle_map,
+            &[],
+        );
     }
 
     // ---- NetFEState_OnNetTimeout ----
@@ -6828,11 +7032,11 @@ mod t3 {
     use super::harness::*;
     use super::*;
     use crate::difftest::fakes;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, RA};
 
     // Boundary tests of NetFEState_ShowNetErrorPopup (0x1a9cc0). The old body is the generated twin;
     // every callee is a gated fake (harness), the "lock" lookup is a synthetic virtual slot and the
-    // "down" code's string calls get two chained fakes that write the string object's text pointer.
+    // "down" code runs the real string library (see `real_strings!`).
 
     use crate::difftest::GAME_GP;
 
@@ -6855,9 +7059,7 @@ mod t3 {
     const OLD_BUFFER: u32 = FIXTURE + 0xe00;
     const OLD_BUFFER_B: u32 = FIXTURE + 0xe40;
     const NEW_BUFFER: u32 = FIXTURE + 0xe80;
-    const CONTROL: u32 = FIXTURE + 0x1200;
     const TEXT_A: u32 = FIXTURE + 0x1000;
-    const TEXT_B: u32 = FIXTURE + 0x1100;
 
     fn gp_word(offset: i32) -> u32 {
         GAME_GP.wrapping_add(offset as u32)
@@ -6950,75 +7152,103 @@ mod t3 {
         }
     }
 
-    fn t3_copy_fake(c: &mut Cpu) {
-        let string = c.g[A0][0] as u32;
-        fakes::fall_back(
-            c,
-            fakes::prev_cell(t3_copy_fake),
-            ssx3_ee::s10::f_00317fe8__generated,
-        );
-        if c.bus.read32(GATE) == MAGIC {
-            let text = c.bus.read32(CONTROL);
-            c.bus.write32(string, text);
-        }
-    }
+    /// Where this module's "run the real string library" switch lives (outside the words the
+    /// harness clears, in the fixture area).
+    const REAL_GATE: u32 = FIXTURE + 0x2f00;
 
-    fn t3_find_fake(c: &mut Cpu) {
-        let string = c.g[A0][0] as u32;
-        fakes::fall_back(
-            c,
-            fakes::prev_cell(t3_find_fake),
-            ssx3_ee::s10::f_00318c18__generated,
-        );
-        if c.bus.read32(GATE) == MAGIC {
-            let alternate = c.bus.read32(CONTROL + 4);
-            if alternate != 0 {
-                let call = c.bus.read32(CONTROL + 8);
-                c.bus.write32(CONTROL + 8, call + 1);
-                let text = if call % 2 == 0 {
-                    alternate
-                } else {
-                    c.bus.read32(CONTROL)
-                };
-                c.bus.write32(string, text);
+    /// The string library and allocator entries the "down" code reaches, run for real while
+    /// [`REAL_GATE`] holds the magic (the gated fakes answer without touching the string).
+    macro_rules! real_strings {
+        ($($name:ident $shard:ident $slot:ident $generated:ident;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(REAL_GATE) == MAGIC {
+                        ssx3_ee::$shard::$generated(c)
+                    } else {
+                        fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$generated)
+                    }
+                }
+            )*
+            fn arm_real_strings() {
+                $(fakes::hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    $name,
+                    fakes::prev_cell($name),
+                );)*
             }
+        };
+    }
+
+    real_strings! {
+        real_new s10 OVERRIDE_00317E30 f_00317e30__generated;
+        real_free s10 OVERRIDE_00317E98 f_00317e98__generated;
+        real_ctor_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated;
+        real_dtor s10 OVERRIDE_00318260 f_00318260__generated;
+        real_find_char s10 OVERRIDE_00318C18 f_00318c18__generated;
+        real_set_at s10 OVERRIDE_00318E68 f_00318e68__generated;
+    }
+
+    /// A `cBXString` buffer with its header (`rc` count, length, capacity) in front of `text`.
+    fn bx_text(c: &mut Cpu, at: u32, text: &[u8], rc: u32) {
+        c.bus.write32(at - 0xc, rc);
+        c.bus.write32(at - 8, text.len() as u32);
+        c.bus.write32(at - 4, text.len() as u32);
+        bytes(c, at, text);
+    }
+
+    /// The old body's string calls (copy constructor, destructor, find, set, and what they call
+    /// inside: buffer allocation, release, copy-before-write, `strchr`) are the typed side's
+    /// owned-text cores: neither set is compared. The allocation, `memcpy` and free calls both
+    /// sides make stay in the log.
+    fn download_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            C_BX_STRING_CTOR_COPY
+            | C_BX_STRING_DTOR
+            | C_BX_STRING_FIND_CHAR
+            | C_BX_STRING_SET_AT
+            | 0x0031_8040
+            | 0x0031_80b8
+            | 0x0031_8120
+            | 0x0041_6404 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, record),
         }
     }
 
-    /// The "down" fixture: the copy constructor writes `TEXT_A` into the string object and the
-    /// search answers the positions of sequence `sequence`; in alternating mode the text pointer is
-    /// rewritten to `TEXT_B` / `TEXT_A` after every search.
-    fn download_fixture(c: &mut Cpu, seed: u32, sequence: u32, alternate: bool) {
+    /// The "down" fixture: the message's string is a real `cBXString` buffer (count 1) chosen by
+    /// `sequence`: no newline, one, a double one, several in a row, one at either end; the string
+    /// library and allocator run for real on both sides.
+    fn download_fixture(c: &mut Cpu, seed: u32, sequence: u32) {
         fixture(c, seed, ERR_CODE_DOWNLOAD);
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317FE8),
-            t3_copy_fake,
-            fakes::prev_cell(t3_copy_fake),
+        arm_real_strings();
+        let (a0, a1, a2, a3, ra, sp, pc) = (
+            c.g[A0][0],
+            c.g[A1][0],
+            c.g[A2][0],
+            c.g[A3][0],
+            c.g[RA][0],
+            c.g[ssx3_ee_rt::cpu::reg::SP][0],
+            c.pc,
         );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318C18),
-            t3_find_fake,
-            fakes::prev_cell(t3_find_fake),
-        );
-        bytes(c, TEXT_A, b"ab\ncd\n\nef\n");
-        bytes(c, TEXT_B, b"\n\n\nx\nyz\n\n");
-        c.bus.write32(CONTROL, TEXT_A);
-        c.bus
-            .write32(CONTROL + 4, if alternate { TEXT_B } else { 0 });
-        c.bus.write32(CONTROL + 8, 0);
-        let end = u64::MAX;
-        let positions: &[u64] = match sequence {
-            0 => &[end],
-            1 => &[2, end],
-            2 => &[5, end],
-            3 => &[2, 5, 0, end],
-            4 => &[0xffff_ffff, end],
-            5 => &[0x1_0000_0002, end],
-            _ => &[5, 2, 5, 2, 1, end],
+        fakes::test_allocator(c);
+        c.g[A0][0] = a0;
+        c.g[A1][0] = a1;
+        c.g[A2][0] = a2;
+        c.g[A3][0] = a3;
+        c.g[RA][0] = ra;
+        c.g[ssx3_ee_rt::cpu::reg::SP][0] = sp;
+        c.pc = pc;
+        c.bus.write32(REAL_GATE, MAGIC);
+        let text: &[u8] = match sequence {
+            0 => b"no newline here",
+            1 => b"ab\ncd",
+            2 => b"ab\n\ncd",
+            3 => b"\n\n\nx\nyz\n\n",
+            4 => b"\nstart",
+            5 => b"end\n",
+            _ => b"a\nb\n\nc\nd",
         };
-        for (index, &position) in positions.iter().enumerate() {
-            answer(c, C_BX_STRING_FIND_CHAR, index as u32, position);
-        }
+        bx_text(c, TEXT_A, text, 1);
+        c.bus.write32(MESSAGE + ERR_DATA_SECOND, TEXT_A);
     }
 
     /// Set up the session clean-up fixture: buddy manager state and callee answers.
@@ -7133,28 +7363,48 @@ mod t3 {
         );
     }
 
-    // The "down" message: no newline, a single one, a double one, several, a position answered as
-    // 0x0000_0000_ffff_ffff (not -1 in the whole register) and one with a nonzero upper word; with
-    // the string's text pointer constant or rewritten after every search.
+    // The "down" message with the string library and allocator running for real on both sides:
+    // no newline, a single one, a double one, several in a row, one at the start and at the end;
+    // the owned text (share, detach before the first write, release) against the string calls.
+    // Not reached: a source with a negative count (the shared empty string: `AssignCStr` on a
+    // lent cell) and a rewritten text pointer between searches (only a synthetic fake did that).
     #[test]
     fn net_fe_state_show_net_error_popup_download_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s03::f_001a9cc0__generated,
             net_fe_state_show_net_error_popup_a,
-            84,
-            &|c, seed| download_fixture(c, seed, seed / 2 % 7, seed / 14 % 2 == 1),
+            28,
+            &|c, seed| download_fixture(c, seed, seed % 7),
+            download_map,
+            &[],
         );
     }
 
-    // A callee unwinding at every call index of four paths: "dnsf" with the full clean-up (missing
+    // The "down" message with a callee unwinding at each of the first four gated calls.
+    #[test]
+    fn net_fe_state_show_net_error_popup_download_unwind_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001a9cc0__generated,
+            net_fe_state_show_net_error_popup_a,
+            28,
+            &|c, seed| {
+                download_fixture(c, seed, 1 + seed % 3);
+                c.bus.write32(UNWIND_AT, seed / 3 % 4);
+            },
+            download_map,
+            &[],
+        );
+    }
+
+    // A callee unwinding at every call index of three paths: "dnsf" with the full clean-up (missing
     // buddy manager, not connected, still missing after the reconnect), "cdev" with a connected
-    // manager, "lock" with an old buffer to free, "down" with a double and a single newline.
+    // manager, "lock" with an old buffer to free ("down" has its own unwind test).
     #[test]
     fn net_fe_state_show_net_error_popup_unwind_boundary() {
         fakes::boundary(
             ssx3_ee::s03::f_001a9cc0__generated,
             net_fe_state_show_net_error_popup_a,
-            64,
+            48,
             &|c, seed| {
                 match seed / 16 {
                     0 => {
@@ -7165,8 +7415,7 @@ mod t3 {
                         fixture(c, seed, ERR_CODE_CDEV);
                         session_fixture(c, false, 1, false);
                     }
-                    2 => lock_fixture(c, seed, 16),
-                    _ => download_fixture(c, seed, 3, false),
+                    _ => lock_fixture(c, seed, 16),
                 }
                 c.bus.write32(UNWIND_AT, seed % 16);
             },
@@ -7205,6 +7454,42 @@ mod t4 {
     const STRING_VTABLE: u32 = FIXTURE + 0x2000;
     const OTHER_VTABLE: u32 = FIXTURE + 0x2100;
     const ALLOCATION: u32 = FIXTURE + 0x2200;
+
+    /// The lobby peer-name temporary: the old body runs the register-level `cBXString`
+    /// constructor (0x3182d8) and destructor (0x318260) on a private stack string; the typed body
+    /// holds the text as an owned value, so its allocation/`strlen`/`memcpy`/free calls (the
+    /// `ssx3_game_bx` cores, covered by their own boundary tests) take the place of the two calls.
+    /// Neither set is compared; the typed side gets a `strlen` of 5 and a buffer in the fixture.
+    fn peer_name_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            C_BX_STRING_CTOR_CSTR | C_BX_STRING_DTOR => fakes::Map::Drop(0),
+            0x0041_6810 => fakes::Map::Drop(5),
+            0x0031_7e30 => fakes::Map::Drop(u64::from(ALLOCATION + 0x100)),
+            0x0041_605c | 0x0031_7e98 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, record),
+        }
+    }
+
+    /// The buffer `peer_name_map` hands the typed side's owned text (header words and text): the
+    /// old body's dropped constructor never writes it.
+    fn peer_name_buffer() -> std::ops::Range<u32> {
+        ALLOCATION + 0x100..ALLOCATION + 0x140
+    }
+
+    /// The calls [`peer_name_map`] drops stay out of the fakes' bookkeeping.
+    fn uncount_peer_name(c: &mut Cpu) {
+        uncount(
+            c,
+            &[
+                C_BX_STRING_CTOR_CSTR,
+                C_BX_STRING_DTOR,
+                0x0041_6810,
+                0x0031_7e30,
+                0x0041_605c,
+                0x0031_7e98,
+            ],
+        );
+    }
 
     fn fill_words(c: &mut Cpu, address: u32, words: u32, tag: u32) {
         for index in 0..words {
@@ -7562,12 +7847,13 @@ mod t4 {
     // event and extra words pass whole; unwind at any call.
     #[test]
     fn net_fe_state_open_challenge_popup_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s03::f_001abcd0__generated,
             net_fe_state_open_challenge_popup_a,
             128,
             &|c, seed| {
                 base(c, seed, 0x001a_bcd0);
+                uncount_peer_name(c);
                 session_case(c, seed);
                 let challenger = (seed / 16) % 2 == 1;
                 c.g[A1][0] = wide(seed + 1, 0x00ab_0001);
@@ -7604,6 +7890,8 @@ mod t4 {
                 }
                 unwind_some(c, seed, 10);
             },
+            peer_name_map,
+            &[peer_name_buffer()],
         );
     }
 
@@ -7623,6 +7911,7 @@ mod t4 {
 
     fn setup_fixture(c: &mut Cpu, seed: u32, case: &SetupCase) {
         base(c, seed, 0x001a_b478);
+        uncount_peer_name(c);
         session_case(c, case.session);
         c.g[A1][0] = wide(seed + 1, POPUP);
         c.g[A2][0] = wide(seed + 2, 0x00c0_ffe0);
@@ -7730,7 +8019,7 @@ mod t4 {
     // popup, flag and value words are whole registers; unwinds in a fifth of the seeds.
     #[test]
     fn net_fe_state_setup_buddy_action_popup_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             128,
@@ -7739,6 +8028,14 @@ mod t4 {
                 setup_fixture(c, seed, &case);
                 unwind_some(c, seed, 40);
             },
+            peer_name_map,
+            &[
+                peer_name_buffer(),
+                // The journalled `t0..t3` words of calls whose callee mask reads them are the
+                // old frame's stale registers (the typed bridge passes zeros): the calls
+                // themselves stay compared through the log.
+                JOURNAL..JOURNAL + 0x1000,
+            ],
         );
     }
 
@@ -7746,7 +8043,7 @@ mod t4 {
     // the cancel entry), with a manager that is created and reconnected before each use.
     #[test]
     fn net_fe_state_setup_buddy_action_popup_unwind_flag_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             60,
@@ -7765,6 +8062,8 @@ mod t4 {
                 setup_fixture(c, seed, &case);
                 c.bus.write32(UNWIND_AT, seed);
             },
+            peer_name_map,
+            &[peer_name_buffer(), JOURNAL..JOURNAL + 0x1000],
         );
     }
 
@@ -7772,7 +8071,7 @@ mod t4 {
     // same product, a challenger: the decision call and the text call).
     #[test]
     fn net_fe_state_setup_buddy_action_popup_unwind_plain_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             60,
@@ -7791,6 +8090,8 @@ mod t4 {
                 setup_fixture(c, seed, &case);
                 c.bus.write32(UNWIND_AT, seed);
             },
+            peer_name_map,
+            &[peer_name_buffer(), JOURNAL..JOURNAL + 0x1000],
         );
     }
 }
@@ -8417,6 +8718,126 @@ mod t5 {
                 answer(c, STR_HASH, 1, 0xffff_ffff_8000_0001);
                 unwind_some(c, seed, 8);
             },
+        );
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod t6 {
+    use super::harness::*;
+    use super::*;
+    use crate::difftest::fakes;
+    use ssx3_ee_rt::cpu::reg::A1;
+
+    // Boundary test of PS2SoundManager_Init (0x2a8cb0): the old body is the generated twin. The
+    // allocation, timer service, virtual initialiser and `SND_Init` are gated fakes; the sound lock
+    // and `SND_SpuMemGetFree` (with `SNDI_SpuMemGetFree` and the clamp inside it) run for real on
+    // the old side, against the typed body's lock calls and the owned-result core over the same
+    // SPU state block.
+
+    const THIS: u32 = FIXTURE;
+    const TABLE: u32 = FIXTURE + 0x400;
+    const LIST: u32 = FIXTURE + 0x600;
+    const REAL_GATE: u32 = FIXTURE + 0x2f00;
+    /// The SPU memory state block: block count, the three limits, the block list pointer.
+    const SPU_STATE: u32 = 0x0050_ad00;
+
+    /// `SND_SpuMemGetFree` for real on the old side while [`REAL_GATE`] holds the magic.
+    fn real_get_free(c: &mut Cpu) {
+        if c.bus.read32(REAL_GATE) == MAGIC {
+            ssx3_ee::s13::f_003b5b68__generated(c)
+        } else {
+            fakes::fall_back(
+                c,
+                fakes::prev_cell(real_get_free),
+                ssx3_ee::s13::f_003b5b68__generated,
+            )
+        }
+    }
+
+    /// The old body's `SND_SpuMemGetFree` and what it calls (`SNDI_SpuMemGetFree`, the clamp)
+    /// have no typed-side calls (the core reads the state block itself): not compared. The lock
+    /// calls and their hooks are the same on both sides.
+    fn init_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            0x003b_5b68 | 0x003c_4ec8 | 0x003c_4af8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, record),
+        }
+    }
+
+    fn word(seed: u32, index: u32) -> u32 {
+        fakes::mix(u64::from(seed) << 16 | u64::from(index)) as u32
+    }
+
+    fn init_fixture(c: &mut Cpu, seed: u32) {
+        machine(c, seed, 0x002a_8cb0);
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5B68),
+            real_get_free,
+            fakes::prev_cell(real_get_free),
+        );
+        c.bus.write32(REAL_GATE, MAGIC);
+        read_mask(c, OPERATOR_NEW_NAMED, 0x0f);
+        read_mask(c, SND_START_TIMER_SERVICE, 0x00);
+        read_mask(c, SND_INIT, 0x07);
+        for index in 0..0xd0 {
+            c.bus.write32(THIS + 4 * index, word(seed, index));
+        }
+        c.bus.write32(THIS, TABLE);
+        let delta: i16 = [0, 8, -8, 0x20][(seed % 4) as usize];
+        vslot(c, TABLE, SM_SLOT_INIT, delta, 1, 0x03);
+        answer(
+            c,
+            OPERATOR_NEW_NAMED,
+            0,
+            [
+                0x00a1_0000,
+                0xffff_ffff_8000_1000,
+                0x1_00a1_0000,
+                0x1234_5678_00a1_0000,
+            ][(seed / 4 % 4) as usize],
+        );
+        // The SPU memory state: 0..=4 listed blocks (`{ address, length }` halfwords), limits that
+        // clamp some gaps (a start above the first gap, an end below the last one).
+        let blocks = (seed / 16) % 5;
+        c.bus.write16(SPU_STATE + 0x1a98, blocks as u16);
+        let start = word(seed, 0x100) & 0x1ff;
+        let end = 0x1000 + (word(seed, 0x101) & 0x3fff);
+        let work = if seed % 3 == 0 {
+            0x800 + (word(seed, 0x102) & 0x7ff)
+        } else {
+            0x4000 + (word(seed, 0x102) & 0x3fff)
+        };
+        c.bus.write16(SPU_STATE + 0x1a9a, start as u16);
+        c.bus.write16(SPU_STATE + 0x1a9c, end as u16);
+        c.bus.write16(SPU_STATE + 0x1a9e, work as u16);
+        c.bus.write32(SPU_STATE + 0x1aa0, LIST);
+        let mut at = 0x141 + (word(seed, 0x103) & 0x3ff);
+        for block in 0..4u32 {
+            let length = 0x40 + (word(seed, 0x110 + block) & 0x3ff);
+            c.bus.write16(LIST + 4 * block, at as u16);
+            c.bus.write16(LIST + 4 * block + 2, length as u16);
+            at += length + (word(seed, 0x120 + block) & 0x7ff);
+        }
+        c.g[A0][0] = wide(seed, THIS);
+        c.g[A1][0] = wide(seed + 1, 0x00be_ef00);
+        unwind_some(c, seed, 4);
+    }
+
+    // Every value of the vtable slot's delta (zero, up, down, larger), the buffer answer in the
+    // whole register, the free-block figure over zero to four listed blocks with clamping limits
+    // (the state block is read for real on both sides), a callee unwinding at each of the four
+    // gated calls. Not reached: a free list that wraps past the 16-bit limits.
+    #[test]
+    fn ps2_sound_manager_init_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s08::f_002a8cb0__generated,
+            ps2_sound_manager_init_a,
+            160,
+            &init_fixture,
+            init_map,
+            &[],
         );
     }
 }

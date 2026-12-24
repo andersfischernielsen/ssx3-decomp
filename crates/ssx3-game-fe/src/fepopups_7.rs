@@ -2677,6 +2677,18 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x0021_ce90, ov_finish_dtor_a, "OVScreenFinishOv_dtor"),
     (0x0021_ceb8, ov_finish_ctor_a, "OVScreenFinishOv_ctor"),
+    (
+        0x0017_fad0,
+        debug_menu_module_shutdown_a,
+        "DebugMenuModule_Shutdown",
+    ),
+    (0x0017_fb98, debug_menu_module_v06_a, "DebugMenuModule_v06"),
+    (
+        0x0017_fbf0,
+        debug_menu_module_render_a,
+        "DebugMenuModule_Render",
+    ),
+    (0x001e_8098, ov_finish_update_a, "OVScreenFinishOv_Update"),
 ];
 
 #[cfg(test)]

@@ -4,12 +4,13 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
-use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
@@ -33,6 +34,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFELoadScreen_Update",
     ),
     (
+        0x0023_3640,
+        c_fe_load_screen_load_pictures_adapter,
+        "cFELoadScreen_LoadPictures",
+    ),
+    (
         0x0023_3aa0,
         game_state_goto_next_adapter,
         "GameState_GotoNext",
@@ -51,6 +57,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0023_3c50,
         game_state_finish_enter_adapter,
         "GameStateFinish_Enter",
+    ),
+    (
+        0x0023_3cd8,
+        game_state_finish_update_adapter,
+        "GameStateFinish_Update",
     ),
     (
         0x0023_4008,
@@ -161,11 +172,11 @@ mod screen {
 mod ai {
     pub const VTABLE: u32 = super::Ai::VTABLE;
     pub const RIDER_ORDER: u32 = 0xec;
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ee-reference"))]
     pub const RIDERS: u32 = 0x28;
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ee-reference"))]
     pub const COUNT: u32 = 0x78;
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ee-reference"))]
     pub const HUMANS: u32 = 0x7c;
 }
 
@@ -176,16 +187,16 @@ const GAME: i32 = -0x488;
 const FINISH: i32 = -0x204;
 const GRAPHICS_VTABLE: u32 = 0x10d8;
 const APP_MODULE: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0xc;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_REPLAY: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI: u32 = 0x48;
 const APP_MODE_MANAGER: u32 = 0xc0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_RIDERS: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_HUD: u32 = 0x94;
 const SCRIPT_PHASE: u32 = 0x550;
 const MODE: u32 = 0x0053_5c10;
@@ -204,6 +215,19 @@ const SNAPSHOT_TEXTURES: u32 = 0x0036_9ff8;
 const APP_LOAD_MENU: u32 = 0x0022_8238;
 const SET_CLEAR_COLOR: u32 = 0x0038_9098;
 const START_LOADING_LOOP: u32 = 0x0028_f768;
+/// `GameStateFinish_Update` (0x00233cd8) helpers and statics.
+const UPDATE: u32 = 0x0023_3cd8;
+const RACE_STATE: u32 = 0x0053_5bc8;
+const RACE_SKIP_FLAG: u32 = 0x0053_66a8;
+const FINISH_WIDGET_NAME: u64 = 0x0047_c010;
+const STR_HASH: u32 = 0x0031_7670;
+const FIND_STATE: u32 = 0x0039_f9d8;
+/// `gp` offsets of the lazily initialised rider-distance limit (the value and its init flag),
+/// and of the literal pool entry (277.7778f) that initialises it. Register-level code may read
+/// the pair, so it stays in guest RAM.
+const LIMIT_VALUE: i32 = 0x1e70;
+const LIMIT_INIT: i32 = 0x1e74;
+const LIMIT_LITERAL: i32 = -0x5174;
 
 fn field(object: u64, offset: u32) -> u32 {
     (object as u32).wrapping_add(offset)
@@ -395,6 +419,145 @@ pub fn game_state_finish_enter(c: &mut Cpu, this: u64) -> Flow {
     if finish != 0 {
         legacy_call(c, 0x0024_4880, &[finish])?;
         c.sw(field(finish, 0x90), 1);
+    }
+    Ok(())
+}
+
+/// `cFEVObj` (finish-line widget) `v24(enable, 0)`: look the widget up by name hash in the UI
+/// engine and call its virtual slot. The old caller assigned `a1 = enable` and `a3 = widget`
+/// even when the lookup found nothing, and the next call (`LoadIndicator` 0x1f36d8) is not
+/// certified to ignore them, so both stay written on the null path.
+fn finish_widget(c: &mut Cpu, enable: u64) -> Flow {
+    let module = module(c);
+    let ui = sx(gm(c, module, |g| g.ui_engine));
+    let hash = legacy_call(c, STR_HASH, &[FINISH_WIDGET_NAME])?;
+    let widget = legacy_call(c, FIND_STATE, &[subobject(ui, 0x18), hash])?;
+    c.g[A1][0] = enable;
+    c.g[A3][0] = widget;
+    if widget != 0 {
+        let (receiver, target) = method(c, widget, 8, 0xc0);
+        legacy_call(c, target, &[receiver, enable, 0, widget])?;
+    }
+    Ok(())
+}
+
+/// A quadword read (`lqc2`) as four VU lanes.
+fn read_lanes(c: &mut Cpu, address: u32) -> [VuF32; 4] {
+    let q = c.bus.read128(address);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+/// The old inline VU0 length: `vmul`, `adda.x` (x+y), `madda.x` and `madd.x` with
+/// `vf6.x = 1` (+z, +w), then `sqrt`.
+fn lane_length(v: [VuF32; 4]) -> VuF32 {
+    let p = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::sqrt(VuF32::madd(acc, VuF32::ONE, p[3]))
+}
+
+/// `GameStateFinish_Update` (0x00233cd8).
+pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
+    let be = legacy_call(c, GET_BE, &[])?;
+    legacy_call(c, GET_INTERFACE, &[be, 0])?;
+    let timer = c.lw(field(this, state::TIMER)) as u32;
+    if timer != 0 {
+        let timer = timer.wrapping_sub(1);
+        c.sw(field(this, state::TIMER), u64::from(timer));
+        if timer == 0 {
+            let module = module(c);
+            let replay = sx(gm(c, module, |g| g.replay));
+            let first = c.lw(field(replay, 0)) as i32;
+            if !(first != 0 && first < 10) {
+                // The old body leaves the replay word in a0 (and 0 in a1) for the callee.
+                legacy_call(c, 0x0020_cc60, &[first as i64 as u64, 0])?;
+                if read(c, this, state::PHASE) != 2 {
+                    finish_widget(c, 0)?;
+                }
+            }
+        }
+    }
+    match c.lw(field(this, state::PHASE)) as i32 {
+        0 => {
+            let app = singleton(c, APP);
+            let module = read(c, app, APP_MODULE);
+            let mode_manager = read(c, app, APP_MODE_MANAGER);
+            let ai = sx(gm(c, module, |g| g.ai));
+            let count = c.read_object::<Ai, _>(ai as u32, |a| a.players_allocated);
+            if c.lw(RACE_SKIP_FLAG) == 0 && count > 0 {
+                // The old body loaded the limit into f20 once, before the loop: the first
+                // pass after boot compares against the value from before the initialisation.
+                let literal = c.lw(global(c, LIMIT_LITERAL)) as u32;
+                let limit = FpuF32(c.lw(global(c, LIMIT_VALUE)) as u32);
+                for index in 0..count as usize {
+                    if c.lw(global(c, LIMIT_INIT)) == 0 {
+                        c.sw(global(c, LIMIT_VALUE), u64::from(literal));
+                        c.sw(global(c, LIMIT_INIT), 1);
+                    }
+                    // The old loop walked `players[index]` unbounded; past the table is a
+                    // state the game never reaches.
+                    let Some(player) =
+                        c.read_object::<Ai, _>(ai as u32, |a| a.players.get(index).copied())
+                    else {
+                        c.fatal(
+                            UPDATE,
+                            "GameStateFinish_Update: player count past the table",
+                        );
+                        return Ok(());
+                    };
+                    let rider = read(c, sx(player), 0x18);
+                    let object = subobject(rider, 0x6c0);
+                    let (receiver, target) = method(c, object, 0, 0x10);
+                    // The old body leaves the slot's receiver delta in a1.
+                    let table = read(c, object, 0);
+                    let delta = c.lh(field(table, 0x10));
+                    let position = legacy_call(c, target, &[receiver, delta])?;
+                    let length = lane_length(read_lanes(c, position as u32));
+                    if limit.lt(FpuF32(length.0)) {
+                        return Ok(());
+                    }
+                }
+            }
+            let mode = c.lb(RACE_STATE + 0x48);
+            let skip = mode != 4
+                && c.lw(field(mode_manager, 0x98)) != 0
+                && c.lw(field(mode_manager, 0x9c)) == 0;
+            if skip {
+                return Ok(());
+            }
+            script_call(c, LIST_STOP, &[0])?;
+            let scripts = singleton(c, SCRIPTS);
+            legacy_call(c, 0x0027_ac60, &[scripts])?;
+            script_call(c, 0x0027_8f38, &[0])?;
+            if (script_call(c, 0x0027_9248, &[0])? as i64) > 0 {
+                c.sw(field(this, state::NEXT), 0xc);
+            }
+            if c.lb(RACE_STATE + 0x48) == 0 {
+                let aggression = legacy_call(c, 0x0015_5a50, &[])?;
+                legacy_call(c, 0x0015_5e58, &[aggression])?;
+            }
+            c.sw(field(this, state::PHASE), 1);
+        }
+        1 => {
+            if script_call(c, 0x0027_91d8, &[0])? == 1 {
+                return Ok(());
+            }
+            finish_widget(c, 1)?;
+            let hud = hud(c);
+            legacy_call(c, 0x001f_36d8, &[hud, 4])?;
+            c.sw(field(this, state::PHASE), 2);
+        }
+        2 => {
+            if c.lb(RACE_STATE + 0x49) == 0 && c.lb(RACE_STATE + 0x48) == 4 {
+                game_state_goto_next(c, this)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -623,9 +786,135 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-// cFELoadScreen_LoadPictures remains open: cBigFile lifetime and an unbounded
-// "|%s%s.ssh" sprintf buffer still cross pointer-only archive/file interfaces.
-// Neither the old 0x70-byte local nor the character table proves a name bound.
+// --- cFELoadScreen_LoadPictures (0x00233640) ---------------------------------------------------
+//
+// The picture file names are formatted into an owned `Vec<u8>` (`sprintf_guest_format`, no length
+// cap: the old 0x70-byte buffer is not reproduced) and lent, NUL-terminated in a `with_stack`
+// buffer of their own size, to `FILE_loadpackz`, which only reads it. The transient `cBigFile` is
+// a 0x10-byte `with_stack` cell lent to its register-level ctor/dtor. Not reproduced on purpose:
+// event delivery at the two-player loop back edge.
+
+const BIG_FILE_CTOR: u32 = 0x0031_68b0;
+const BIG_FILE_DTOR: u32 = 0x0031_68e8;
+const FILE_LOAD_PACKZ: u32 = 0x003e_2190;
+const MEM_FREE: u32 = 0x0031_7e98;
+const FRONT_CHAR_ID: u32 = 0x0014_7398;
+const PLAYER_CHAR_ID: u32 = 0x0014_7488;
+const RIDER_INDEX: u32 = 0x0014_6e98;
+const PICTURE_BIG_FILE: u64 = 0x0047_bd78;
+const PICTURE_NAME_FORMAT: u32 = 0x0047_bd90;
+const PICTURE_TEXTURE_SET: u64 = 0x0047_bda0;
+const CHAR_NAME_TABLE: u32 = 0x0044_2928;
+const LOAD_OPTIONS: u32 = 0x0053_4b30;
+const LOAD_OPTIONS_ALTERNATE: u32 = 0x0053_4b38;
+const FIRST_SUFFIX: i32 = -0x5b8;
+const PAIR_SUFFIX: i32 = -0x5b4;
+const APP_INTERFACE_OWNER: u32 = 0x78;
+const BIG_FILE_BYTES: u32 = 0x10;
+const PACK_FLAGS: u64 = 0x0300_0100;
+const SLOT_LOAD_TEXTURE: u32 = 0x170;
+const PICTURE_SLOT: u32 = 0x10;
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the old prologue/epilogue): `sp` is
+/// restored when `f` completes and left lowered when it unwinds.
+fn with_stack<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let result = f(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = old;
+    }
+    result
+}
+
+/// `|<rider name><suffix>.ssh` for character id `id` (the entry of the name table).
+fn picture_name(c: &mut Cpu, id: u64, suffix: u32) -> Vec<u8> {
+    let entry = c.lw(CHAR_NAME_TABLE.wrapping_add((id as u32).wrapping_shl(2))) as u32;
+    sprintf_guest_format(
+        c,
+        PICTURE_NAME_FORMAT,
+        &[Arg::GuestStr(entry), Arg::GuestStr(suffix)],
+    )
+}
+
+/// Load the picture file `name`, make its texture from the file's data (`data + *(data+0x14)`,
+/// read even for a null `data`), store the handle in `slot` and free the data.
+fn load_picture(c: &mut Cpu, name: &[u8], slot: u32) -> Result<(), Unwound> {
+    let bytes = (name.len() as u32 + 1 + 15) & !15;
+    let data = with_stack(c, bytes, |c, buffer| {
+        for (i, &byte) in name.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), u64::from(byte));
+        }
+        c.sb(buffer.wrapping_add(name.len() as u32), 0);
+        // `EAFile_LoadDecompressed(path, tag)` reads only a0/a1 (its adapter takes two arguments):
+        // a2/a3 are zeroed so no stale lane is passed on.
+        legacy_call(c, FILE_LOAD_PACKZ, &[sx(buffer), PACK_FLAGS, 0, 0])
+    })?;
+    let header = c.lw(field(data, 0x14));
+    let graphics = singleton(c, GRAPHICS);
+    let (receiver, target) = method(c, graphics, GRAPHICS_VTABLE, SLOT_LOAD_TEXTURE);
+    let texture = legacy_call(
+        c,
+        target,
+        &[
+            receiver,
+            sx(field(data, header as u32)),
+            PICTURE_TEXTURE_SET,
+            0,
+            1,
+            u64::MAX,
+        ],
+    )?;
+    c.sw(slot, texture);
+    if data != 0 {
+        legacy_call(c, MEM_FREE, &[data])?;
+    }
+    Ok(())
+}
+
+/// `void cFELoadScreen_LoadPictures(cFELoadScreen* self, int type)` (0x00233640): with the
+/// `0x47bd78` big file open, type 1 loads the picture of the options' rider (or the local
+/// player's) into `self+0x10`; type 2 with two players loads one per player into `self+0x10` and
+/// `self+0x14`.
+pub fn c_fe_load_screen_load_pictures(c: &mut Cpu, this: u64, kind: u64) -> Flow {
+    let be = legacy_call(c, GET_BE, &[])?;
+    let players = legacy_call(c, GET_INTERFACE, &[be, 1])?;
+    let be = legacy_call(c, GET_BE, &[])?;
+    legacy_call(c, GET_INTERFACE, &[be, 0])?;
+    with_stack(c, BIG_FILE_BYTES, |c, big_file| {
+        legacy_call(c, BIG_FILE_CTOR, &[sx(big_file), PICTURE_BIG_FILE, 0x100])?;
+        if kind == 1 {
+            let app = singleton(c, APP);
+            let owner = read(c, app, APP_INTERFACE_OWNER);
+            legacy_call(c, GET_INTERFACE, &[owner, 7])?;
+            let options = c.lw(LOAD_OPTIONS);
+            let id = if options != 0 {
+                let alternate = c.lw(LOAD_OPTIONS_ALTERNATE);
+                legacy_call(c, FRONT_CHAR_ID, &[players, u64::from(alternate == 0)])?
+            } else {
+                let rider = legacy_call(c, RIDER_INDEX, &[players, 0])?;
+                legacy_call(c, FRONT_CHAR_ID, &[players, rider])?
+            };
+            let suffix = c.lw(global(c, FIRST_SUFFIX)) as u32;
+            let name = picture_name(c, id, suffix);
+            load_picture(c, &name, field(this, PICTURE_SLOT))?;
+        } else if kind == 2 && c.lb(MULTIPLAYER) == 2 {
+            for player in 0..2u32 {
+                let id = legacy_call(c, PLAYER_CHAR_ID, &[players, u64::from(player)])?;
+                let suffix = c.lw(global(c, PAIR_SUFFIX)) as u32;
+                let name = picture_name(c, id, suffix);
+                load_picture(c, &name, field(this, PICTURE_SLOT + 4 * player))?;
+            }
+        }
+        legacy_call(c, BIG_FILE_DTOR, &[sx(big_file), 2])?;
+        Ok(())
+    })
+}
 
 pub fn game_module_request_overlay_state_global(c: &mut Cpu, requested: u64) -> Flow {
     let game = singleton(c, GAME);
@@ -695,8 +984,19 @@ pub fn c_fe_load_screen_render_adapter(c: &mut Cpu) {
 flow_adapter!(c_fe_load_screen_enter_adapter, c_fe_load_screen_enter);
 flow_adapter!(c_fe_load_screen_update_adapter, c_fe_load_screen_update, 0);
 flow_adapter!(game_state_goto_next_adapter, game_state_goto_next, 0);
+flow_adapter!(
+    c_fe_load_screen_load_pictures_adapter,
+    c_fe_load_screen_load_pictures,
+    0,
+    1
+);
 flow_adapter!(game_state_quit_enter_adapter, game_state_quit_enter);
 flow_adapter!(game_state_finish_enter_adapter, game_state_finish_enter, 0);
+flow_adapter!(
+    game_state_finish_update_adapter,
+    game_state_finish_update,
+    0
+);
 flow_adapter!(game_state_finish_exit_adapter, game_state_finish_exit, 0);
 flow_adapter!(
     game_state_finish_load_state_adapter,
@@ -792,7 +1092,7 @@ pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1};
     use ssx3_game_base::difftest::{self, fakes};
 
     const DATA: u32 = 0x0108_0000;
@@ -829,6 +1129,22 @@ mod tests {
     const RESULT: u32 = CONTROL + 0x10;
     const BE: u32 = CONTROL + 0x40;
     const JOURNAL: u32 = DATA + 0x34000;
+    // GameStateFinish_Update fixture objects.
+    const WIDGET: u32 = DATA + 0x38000;
+    const WIDGET_TABLE: u32 = DATA + 0x38100;
+    const PLAYER_OBJECT: u32 = DATA + 0x38200;
+    const POSITION_TABLE: u32 = DATA + 0x38300;
+    const POSITIONS: u32 = DATA + 0x38400;
+    const RIDER_OBJECT: u32 = DATA + 0x38800;
+    const WIDGET_SLOT: u32 = 0x0030_8f38;
+    const POSITION_SLOT: u32 = 0x0016_2290;
+    const TEXTURE_CREATE: u32 = 0x0037_c8c0;
+    const PICTURE_DATA: u32 = DATA + 0x3a000;
+
+    /// Pseudo-random fixture bits of a seed (the update test varies many independent branches).
+    fn mix(seed: u32) -> u32 {
+        seed.wrapping_mul(0x9e37_79b1).rotate_left(11) ^ seed.wrapping_mul(0x85eb_ca6b)
+    }
 
     macro_rules! fake_callees {
         ($($name:ident: $address:expr => $segment:ident::$slot:ident, $old:ident;)*) => {
@@ -878,6 +1194,12 @@ mod tests {
         f00162290: 0x00162290 => s01::OVERRIDE_00162290, f_00162290__generated;
         f001f36c0: 0x001f36c0 => s04::OVERRIDE_001F36C0, f_001f36c0__generated;
         f001f36d8: 0x001f36d8 => s04::OVERRIDE_001F36D8, f_001f36d8__generated;
+        f0020cc60: 0x0020cc60 => s05::OVERRIDE_0020CC60, f_0020cc60__generated;
+        f00317670: 0x00317670 => s10::OVERRIDE_00317670, f_00317670__generated;
+        f0039f9d8: 0x0039f9d8 => s13::OVERRIDE_0039F9D8, f_0039f9d8__generated;
+        f0027ac60: 0x0027ac60 => s07::OVERRIDE_0027AC60, f_0027ac60__generated;
+        f00279248: 0x00279248 => s07::OVERRIDE_00279248, f_00279248__generated;
+        f002791d8: 0x002791d8 => s07::OVERRIDE_002791D8, f_002791d8__generated;
         f00228238: 0x00228238 => s05::OVERRIDE_00228238, f_00228238__generated;
         f00231250: 0x00231250 => s06::OVERRIDE_00231250, f_00231250__generated;
         f00231278: 0x00231278 => s06::OVERRIDE_00231278, f_00231278__generated;
@@ -907,6 +1229,15 @@ mod tests {
         f00397df8: 0x00397df8 => s13::OVERRIDE_00397DF8, f_00397df8__generated;
         f00398038: 0x00398038 => s13::OVERRIDE_00398038, f_00398038__generated;
         f0039f840: 0x0039f840 => s13::OVERRIDE_0039F840, f_0039f840__generated;
+        f00146e98: 0x00146e98 => s01::OVERRIDE_00146E98, f_00146e98__generated;
+        f00147398: 0x00147398 => s01::OVERRIDE_00147398, f_00147398__generated;
+        f00147488: 0x00147488 => s01::OVERRIDE_00147488, f_00147488__generated;
+        f003168b0: 0x003168b0 => s10::OVERRIDE_003168B0, f_003168b0__generated;
+        f003168e8: 0x003168e8 => s10::OVERRIDE_003168E8, f_003168e8__generated;
+        f00317e98: 0x00317e98 => s10::OVERRIDE_00317E98, f_00317e98__generated;
+        f0037c8c0: 0x0037c8c0 => s12::OVERRIDE_0037C8C0, f_0037c8c0__generated;
+        f003e2190: 0x003e2190 => s14::OVERRIDE_003E2190, f_003e2190__generated;
+        f00417828: 0x00417828 => s15::OVERRIDE_00417828, f_00417828__generated;
     }
 
     // Supplemental whole-word journals for established callee inputs. The raw
@@ -914,7 +1245,14 @@ mod tests {
     fn consumed(target: u32) -> &'static [usize] {
         match target {
             0x0014_7338 | 0x0014_73d0 => &[A1, A2],
-            0x0014_dd58 | 0x0014_4d98 | 0x0027_aaf8 => &[A1],
+            0x0014_dd58 | 0x0014_4d98 | 0x0027_aaf8 | BIG_FILE_DTOR => &[A1],
+            // The stack buffers (a0 of the big file and file calls, the data/texture receiver
+            // lanes) differ between the two sides; the file name is journalled by `fake`.
+            BIG_FILE_CTOR => &[A1, A2],
+            FRONT_CHAR_ID | PLAYER_CHAR_ID | RIDER_INDEX => &[A0, A1],
+            FILE_LOAD_PACKZ => &[A1],
+            MEM_FREE => &[A0],
+            TEXTURE_CREATE => &[A1, A2, A3, T0, T1],
             0x0023_1278 | BASE_SAVE | BASE_LOAD | 0x0012_8a48 | 0x0012_9768 | 0x001f_36c0
             | 0x001f_36d8 | LIST_STOP | 0x0011_3b10 | 0x0027_8de8 | 0x0027_8f38 => &[A0, A1],
             LIST_START | REQUEST_STATE => &[A0, A1, A2, A3],
@@ -928,13 +1266,30 @@ mod tests {
     }
 
     fn fake(c: &mut Cpu, target: u32) {
+        // The typed picture loader formats the file name natively: the old side runs the real
+        // `sprintf` folded away (its effect is the name bytes, journalled at the file load).
+        if target == 0x0041_7828 {
+            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        }
         let case = c.bus.read32(CASE);
+        let update = c.bus.read32(ENTRY) == UPDATE;
+        let h = mix(case);
         let index = c.bus.read32(CALL_COUNT);
         assert!(index < 128, "unbounded loading-screen fixture");
         let record = JOURNAL + index * 0x80;
         c.bus.write32(CALL_COUNT, index + 1);
         c.bus.write32(record, target);
-        for &register in consumed(target) {
+        let registers: &[usize] = if update {
+            match target {
+                WIDGET_SLOT | 0x001f_36d8 => &[A0, A1, A2, A3],
+                FIND_STATE | LIST_STOP | 0x0027_8f38 | 0x0027_9248 | 0x0027_91d8 => &[A0, A1],
+                STR_HASH | 0x0027_ac60 | 0x0015_5e58 | POSITION_SLOT => &[A0],
+                _ => &[],
+            }
+        } else {
+            consumed(target)
+        };
+        for &register in registers {
             c.bus
                 .write64(record + 8 + (register - A0) as u32 * 8, c.g[register][0]);
         }
@@ -955,12 +1310,41 @@ mod tests {
             c.bus.write32(record + 0x68, second_color);
         }
 
+        if target == FILE_LOAD_PACKZ {
+            // Journal the file name the loader was given (a stack buffer).
+            let name = c.g[A0][0] as u32;
+            for i in 0..0x30u32 {
+                let byte = c.bus.read8(name.wrapping_add(i));
+                c.bus.write8(record + 0x40 + i, byte);
+                if byte == 0 {
+                    break;
+                }
+            }
+        }
         let result = match target {
+            FRONT_CHAR_ID | PLAYER_CHAR_ID => u64::from((h >> 3 ^ index) % 6),
+            RIDER_INDEX => u64::from((h >> 5) & 1),
+            FILE_LOAD_PACKZ => {
+                if h & 0x30 == 0 {
+                    0
+                } else {
+                    u64::from(PICTURE_DATA + 0x100 * (index & 1))
+                }
+            }
+            TEXTURE_CREATE => u64::from(0xa000 + index),
             GET_BE => u64::from(BE),
             GET_INTERFACE => u64::from(if c.g[A1][0] == 0 { RACE } else { PLAYER }),
             AUDIO => u64::from(AUDIO_OBJECT),
             0x0039_5f60 => u64::from(case % 3 != 0),
             0x0023_1d60 => u64::from(case & 1 != 0),
+            STR_HASH if update => 0x1234_5678,
+            FIND_STATE if update => u64::from(if h & 1 != 0 { WIDGET } else { 0 }),
+            0x0027_91d8 if update => u64::from(h >> 1 & 1),
+            0x0027_9248 if update => [0, 1, u64::MAX, 5][(h >> 2 & 3) as usize],
+            0x0015_5a50 if update => 0x1357,
+            POSITION_SLOT if update => {
+                u64::from(POSITIONS + 0x10 * ((c.g[A0][0] as u32 >> 12) & 1))
+            }
             _ => 0,
         };
 
@@ -1212,6 +1596,37 @@ mod tests {
             },
             fakes::kernel_map,
             &[],
+        );
+    }
+
+    /// `cFELoadScreen_LoadPictures`: type 1 (options on/off, alternate on/off, with and without
+    /// the picture data), type 2 with one and two players, another type; unwinding callees.
+    /// Not reached: a name past the old 0x70-byte buffer (the names are a few bytes).
+    #[test]
+    fn boundary_c_fe_load_screen_load_pictures() {
+        boundary(
+            ssx3_ee::s06::f_00233640__generated,
+            c_fe_load_screen_load_pictures_adapter,
+            0x0023_3640,
+            |c, seed| {
+                let suffix = DATA + 0x3b000;
+                for (i, byte) in b"sfx\0".iter().enumerate() {
+                    c.bus.write8(suffix + i as u32, *byte);
+                }
+                c.sw(global(c, FIRST_SUFFIX), u64::from(suffix));
+                c.sw(global(c, PAIR_SUFFIX), u64::from(suffix));
+                c.sw(LOAD_OPTIONS, u64::from(seed & 1));
+                c.sw(LOAD_OPTIONS_ALTERNATE, u64::from(seed >> 1 & 1));
+                c.sb(
+                    MULTIPLAYER,
+                    if seed & 4 != 0 {
+                        2
+                    } else {
+                        u64::from(seed & 1)
+                    },
+                );
+                c.g[A1][0] = [1, 1, 2, 2, 3, 1][(seed % 6) as usize];
+            },
         );
     }
 
@@ -1471,6 +1886,80 @@ mod tests {
             |c, seed| {
                 c.g[A0][0] = u64::from(AUDIO_OBJECT) | (u64::from(seed & 1) << 40);
             },
+        );
+    }
+
+    #[test]
+    fn boundary_game_state_finish_update() {
+        // Varies, from independent bits of the seed: the countdown, the replay word, the
+        // widget lookup (found or null), the script results, the skip flags, the lazily
+        // initialised limit (set, or stale 0 / 10.0 as the old body loaded it once before the
+        // loop), the rider distances and the race mode bytes. Rider count is 0..=2 (the
+        // typed table); a count past it is a state the game never reaches and is not tested.
+        fn fixture(c: &mut Cpu, seed: u32) {
+            let h = mix(seed);
+            c.sw(MANAGER, [0, 5, 10, 12][(h >> 13 & 3) as usize]);
+            c.sw(MANAGER + 0x98, u64::from(h >> 11 & 1));
+            c.sw(MANAGER + 0x9c, u64::from(h >> 12 & 1));
+            c.sb(RACE_STATE + 0x48, [0, 4, 1, 0xfe][(h >> 8 & 3) as usize]);
+            c.sb(RACE_STATE + 0x49, u64::from(h >> 10 & 1));
+            c.sw(RACE_SKIP_FLAG, u64::from(h >> 4 & 1));
+            if h >> 5 & 1 != 0 {
+                let literal = c.lw(global(c, LIMIT_LITERAL));
+                c.sw(global(c, LIMIT_VALUE), literal);
+                c.sw(global(c, LIMIT_INIT), 1);
+            } else {
+                c.sw(
+                    global(c, LIMIT_VALUE),
+                    if h >> 6 & 1 != 0 { 0x4120_0000 } else { 0 },
+                );
+                c.sw(global(c, LIMIT_INIT), 0);
+            }
+            c.sw(WIDGET + 8, u64::from(WIDGET_TABLE));
+            c.sh(WIDGET_TABLE + 0xc0, 0x10);
+            c.sw(WIDGET_TABLE + 0xc4, u64::from(WIDGET_SLOT));
+            c.sh(POSITION_TABLE + 0x10, 0x20);
+            c.sw(POSITION_TABLE + 0x14, u64::from(POSITION_SLOT));
+            for index in 0..2u32 {
+                let rider = RIDER_OBJECT + index * 0x1000;
+                c.sw(
+                    AI + 0x40 + index * 4,
+                    u64::from(PLAYER_OBJECT + index * 0x40),
+                );
+                c.sw(PLAYER_OBJECT + index * 0x40 + 0x18, u64::from(rider));
+                c.sw(rider + 0x6c0, u64::from(POSITION_TABLE));
+                let big = h >> (7 + index * 2) & 1 != 0;
+                let lanes: [f32; 4] = if big {
+                    [300.0, 0.0, 0.0, 0.0]
+                } else {
+                    [1.0, 2.0, 2.0, (h >> 20 & 1) as f32]
+                };
+                for (lane, value) in lanes.iter().enumerate() {
+                    c.sw(
+                        POSITIONS + index * 0x10 + lane as u32 * 4,
+                        u64::from(value.to_bits()),
+                    );
+                }
+            }
+        }
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00233cd8__generated,
+            game_state_finish_update_adapter,
+            192,
+            &|c, seed| {
+                setup(c, seed, UPDATE);
+                fixture(c, seed);
+            },
+            // `GameState_GotoNext` is a typed function the typed side calls directly: its entry
+            // leaves the comparison, its `RequestState` call and RAM effects stay compared.
+            |_, call| {
+                if call[0] as u32 == 0x0023_3aa0 {
+                    fakes::Map::Drop(0)
+                } else {
+                    fakes::Map::Keep
+                }
+            },
+            &[],
         );
     }
 

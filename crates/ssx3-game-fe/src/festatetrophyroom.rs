@@ -1,8 +1,8 @@
 //! Trophy/rewards rooms, relogin dispatch and memory-card callbacks.
 //!
-//! These are qualification candidates, not installed replacements. In particular,
-//! preserving an unprepared bridge lane is not an argument/continuation proof for
-//! BELibrary_GetInterface or an unresolved virtual implementation.
+//! `TYPED` installs the typed bodies; entries in `OPEN_OWNED_INTERFACES` stay on the old body.
+//! A bridge call only prepares the lanes the old body prepared; the orchestrator audits the
+//! argument lanes of `BELibrary_GetInterface` and the virtual targets.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_replay::replaycache_6::replay_write_save_block_value;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
 
@@ -693,8 +694,6 @@ pub fn relogin_v31(
     Ok(0)
 }
 
-// WriteSaveData needs the same owned name/format producer as InstallCallbacks.
-
 pub fn memcard_read_chunk(c: &mut Cpu, size: u64, globals: u32) -> Result<u32, Unwound> {
     let instance = global(c, globals, MEMCARD_GLOBAL);
     if c.lw(field(instance, MC_TYPE)) != 1 {
@@ -756,10 +755,7 @@ pub fn memcard_read_chunk(c: &mut Cpu, size: u64, globals: u32) -> Result<u32, U
     Ok(1)
 }
 
-// WriteReplaySaveBlock remains legacy: Replay_GetSaveData's success/partial-write
-// contract must become an owned result in its existing owner, not a guest frame.
-// SetEventName remains legacy pending owned locale/UTF-16 formatting, including its
-// uninitialized invalid-peak type-4 path. SetEventStatText is `set_event_stat_text` below.
+// SetEventName, WriteSaveData, WriteReplaySaveBlock and SetEventStatText are typed below.
 
 pub fn trophy_query_reward(
     c: &mut Cpu,
@@ -1095,6 +1091,272 @@ pub fn set_event_stat_text(
     crate::ui_runtime_support::ui_text_set_wide_string(c, text, &line)
 }
 
+// ---------------------------------------------------------------------------------------------
+// cFEStateTrophyRoom_SetEventName, MemCardUI_WriteSaveData, MemCardUI_WriteReplaySaveBlock (n47).
+
+/// Localised-name keys (`.rodata` strings) of the trophy-room line captions.
+const NAME_EARNINGS: u32 = 0x0046_6bb8;
+const NAME_COLLECTIBLES: u32 = 0x0046_6bd0;
+const NAME_BIG_CHALLENGES: u32 = 0x0046_6be8;
+/// `"<Peak> %s"` ASCII formats of the rival-time caption, by peak.
+const NAME_RIVAL_TIME_FORMATS: [u32; 3] = [0x0046_6c00, 0x0046_6c10, 0x0046_6c20];
+const NAME_RACE_CAPS: u32 = 0x0046_6c30;
+/// The rival-points captions (ASCII, set as they are), by peak.
+const NAME_RIVAL_JAMS: [u32; 3] = [0x0046_6c40, 0x0046_6c50, 0x0046_6c60];
+/// The localised event names of the medal types 6 to 11 (`StrHash` keys).
+const NAME_EVENTS: [u32; 6] = [
+    0x0046_6c70,
+    0x0046_6c80,
+    0x0046_6c90,
+    0x0046_6ca8,
+    0x0046_6cb8,
+    0x0046_6cc8,
+];
+const TRACK_NAME: u32 = 0x0014_4c60;
+
+/// The text widget `text` shows the localised string `StrHash(key)` names.
+fn set_text_by_key(c: &mut Cpu, text: u64, key: u32) -> Flow {
+    let hash = call(c, HASH, &[u64::from(key)])?;
+    call(c, SET_TEXT_ID, &[text, hash])?;
+    Ok(())
+}
+
+/// The units of the guest wide string at `at`, up to its NUL.
+fn wide_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * out.len() as u32)) as u16;
+        if unit == 0 || out.len() >= 0x400 {
+            return out;
+        }
+        out.push(unit);
+    }
+}
+
+/// `cFEStateTrophyRoom_SetEventName(text, peak, kind, index)` (0x1ce758): the caption of one
+/// trophy-room line. Kind 3 is the localised "earnings", kind 2 "collectibles" (index 0) or
+/// "big challenges"; any other kind looks the medal entry `peak * 40 + kind * 10 + index * 2`
+/// up in the medals table (type, track): type 4 the rival-time caption (the peak's `"<Peak> %s"`
+/// format filled with the localised "race" text, set as UTF-16), type 5 the peak's ASCII jam
+/// caption, types 6 to 11 a localised event name, anything else the track's location name.
+///
+/// The formatted caption is a Rust value. A peak outside 0..=2 with a type-4 entry leaves the
+/// old format buffer uninitialised: halt.
+pub fn set_event_name(
+    c: &mut Cpu,
+    text: u64,
+    peak: u64,
+    kind: u64,
+    index: u64,
+    globals: u32,
+) -> Flow {
+    if kind == 3 {
+        return set_text_by_key(c, text, NAME_EARNINGS);
+    }
+    if kind == 2 {
+        let key = if index == 0 {
+            NAME_COLLECTIBLES
+        } else {
+            NAME_BIG_CHALLENGES
+        };
+        return set_text_by_key(c, text, key);
+    }
+    let rewards = interface(c, 0)?;
+    let entry = MEDALS
+        .wrapping_add((peak as u32).wrapping_mul(40))
+        .wrapping_add((kind as u32).wrapping_mul(10))
+        .wrapping_add((index as u32) << 1);
+    let medal = c.lb(entry) as i64;
+    let track = c.lb(entry.wrapping_add(1));
+    match medal {
+        4 => {
+            let Some(&format) = NAME_RIVAL_TIME_FORMATS
+                .get(peak as usize)
+                .filter(|_| peak < 3)
+            else {
+                c.fatal(
+                    0x001c_e758,
+                    "cFEStateTrophyRoom_SetEventName: no rival-time format for the peak",
+                );
+                return Ok(());
+            };
+            let format = ascii_at(c, format);
+            let race = localised(c, globals, NAME_RACE_CAPS)? as u32;
+            let race = (race != 0).then(|| wide_at(c, race));
+            let line = ustr_sprintf_ascii_units(&format, &[WArg::Wide(race.as_deref())]);
+            crate::ui_runtime_support::ui_text_set_wide_string(c, text, &line)
+        }
+        5 => {
+            if let Some(&caption) = NAME_RIVAL_JAMS.get(peak as usize).filter(|_| peak < 3) {
+                call(c, SET_TEXT, &[text, u64::from(caption)])?;
+            }
+            Ok(())
+        }
+        6..=11 => set_text_by_key(c, text, NAME_EVENTS[(medal - 6) as usize]),
+        _ => {
+            let name = call(c, TRACK_NAME, &[rewards, track])?;
+            call(c, SET_TEXT, &[text, name])?;
+            Ok(())
+        }
+    }
+}
+
+const ALLOCATE_TAGGED: u32 = 0x0031_7e30;
+const SETTINGS_WRITE_START: u32 = 0x0024_12a0;
+const WRITE_FILE: u32 = 0x0024_1000;
+const WRITE_CHUNK: u32 = 0x0024_1138;
+const REPLAY_BEGIN_SAVE: u32 = 0x0027_0e68;
+const REPLAY_DATA_SIZE: u32 = 0x0014_e048;
+const REPLAY_WRITE_DATA: u32 = 0x0014_e050;
+const ALLOC_READ_BUFFER: u32 = 0x001d_9948;
+const BUILD_PROFILE_SAVE: u32 = 0x0015_2950;
+const PROFILE_SAVE_SIZE_OF: u32 = 0x0015_2ba8;
+/// `"%s%s%04d"`: product code, save type tag, file number.
+const SAVE_TITLE_FORMAT: u32 = 0x0046_77a8;
+/// `"Temp String"`, the allocation tag of the popup's message buffer.
+const TEMP_STRING: u32 = 0x0045_e2a0;
+const GAME_REPLAY_HOLDER: u32 = 0x84;
+const HOLDER_REPLAY: u32 = 0x28;
+const MC_REPLAY_ALLOC: u32 = 0x1c8;
+const MC_PLAYER: u32 = 0x1cc;
+const MC_SAVE_BUFFER: u32 = 0x1d4;
+const MC_AUTOSAVE: u32 = 0x208;
+const MC_STATUS_POPUP: u32 = 0x210;
+const MC_POPUP_TYPE: u32 = 0x19c;
+const MANAGER_FILE_CURSOR: u32 = 0xf8;
+const POPUP_SLOT: u32 = 0x120;
+const MESSAGE_BYTES: u32 = 0x640;
+
+/// The save file's title: `"<product code><save type tag><file number + 1>"`, an owned value
+/// (the old body widened the pieces into stack buffers for `UStr_Sprintf`).
+fn save_title(c: &mut Cpu, manager: u64, tag_mode: u32) -> Vec<u16> {
+    let tag = crate::festatesmisc_7::save_type_tag_value(c, tag_mode).unwrap_or_default();
+    let format = ascii_at(c, SAVE_TITLE_FORMAT);
+    let product = crate::festatesmisc_7::product_code_value(c);
+    let number = (c.lw(field(manager, MANAGER_FILE_CURSOR)) as u32).wrapping_add(1);
+    ustr_sprintf_ascii_units(
+        &format,
+        &[
+            WArg::Wide(Some(product.as_slice())),
+            WArg::Wide(Some(tag.as_slice())),
+            WArg::Int(number),
+        ],
+    )
+}
+
+/// Store `units` and a NUL at `at`.
+fn store_wide(c: &mut Cpu, at: u32, units: &[u16]) {
+    for (k, &unit) in units.iter().enumerate() {
+        c.sh(at.wrapping_add(2 * k as u32), u64::from(unit));
+    }
+    c.sh(at.wrapping_add(2 * units.len() as u32), 0);
+}
+
+/// `MCManager_WriteSaveByNameW(manager, title, data, size)` with the title lent for the call
+/// (the callee reads it while it runs).
+fn write_file(c: &mut Cpu, manager: u64, title: &[u16], data: u64, size: u64) -> Flow {
+    let bytes = (2 * (title.len() as u32 + 1)).max(0x100);
+    crate::festates_6::with_stack(c, bytes, |c, buffer| {
+        store_wide(c, buffer, title);
+        call(c, WRITE_FILE, &[manager, u64::from(buffer), data, size])?;
+        Ok(())
+    })
+}
+
+/// `MemCardUI_WriteSaveData()` (0x1d59a0): start the save of the current card operation, then
+/// raise the "saving" popup unless one is up or autosave is on. Type 2 starts the settings write;
+/// type 1 begins the replay save, sizes and fills the card state's read buffer and writes it
+/// under the title; any other type writes the player's profile under the title. The popup is
+/// state 0x16 with the manager's status line in a heap message buffer, lent to the card state's
+/// popup slot (a virtual call: a real boundary), freed afterwards.
+pub fn write_save_data(c: &mut Cpu, globals: u32) -> Flow {
+    let app = global(c, globals, APP_GLOBAL);
+    let manager = call(c, GET_MANAGER, &[app])?;
+    let instance = global(c, globals, MEMCARD_GLOBAL);
+    match c.lw(field(instance, MC_TYPE)) {
+        2 => {
+            call(c, SETTINGS_WRITE_START, &[manager])?;
+        }
+        1 => {
+            let app = global(c, globals, APP_GLOBAL);
+            let holder = c.lw(field(app, GAME_REPLAY_HOLDER));
+            let replay = c.lw(field(holder, HOLDER_REPLAY));
+            c.sw(field(instance, MC_REPLAY_ALLOC), 1);
+            call(c, REPLAY_BEGIN_SAVE, &[replay])?;
+            let backend = call(c, GET_BE, &[])?;
+            let size = call(c, REPLAY_DATA_SIZE, &[backend])?;
+            let state = global(c, globals, MEMCARD_GLOBAL);
+            call(c, ALLOC_READ_BUFFER, &[state, size])?;
+            let backend = call(c, GET_BE, &[])?;
+            let state = global(c, globals, MEMCARD_GLOBAL);
+            let buffer = c.lw(field(state, MC_SAVE_BUFFER));
+            call(c, REPLAY_WRITE_DATA, &[backend, buffer])?;
+            let title = save_title(c, manager, 0);
+            let state = global(c, globals, MEMCARD_GLOBAL);
+            let data = c.lw(field(state, MC_SAVE_BUFFER));
+            write_file(c, manager, &title, data, size)?;
+        }
+        _ => {
+            let app = global(c, globals, APP_GLOBAL);
+            let manager = call(c, GET_MANAGER, &[app])?;
+            let saves = interface(c, 5)?;
+            let state = global(c, globals, MEMCARD_GLOBAL);
+            let player = c.lw(field(state, MC_PLAYER));
+            let data = call(c, BUILD_PROFILE_SAVE, &[saves, player])?;
+            let size = call(c, PROFILE_SAVE_SIZE_OF, &[])?;
+            let title = save_title(c, manager, 1);
+            write_file(c, manager, &title, data, size)?;
+        }
+    }
+    let state = global(c, globals, MEMCARD_GLOBAL);
+    if c.lw(field(state, MC_STATUS_POPUP)) != 0 || c.lw(field(state, MC_AUTOSAVE)) != 0 {
+        return Ok(());
+    }
+    c.sw(field(state, MC_POPUP_TYPE), 0x16);
+    let message = call(
+        c,
+        ALLOCATE_TAGGED,
+        &[u64::from(MESSAGE_BYTES), u64::from(TEMP_STRING), 0x100, 0],
+    )?;
+    let status = crate::festatesmisc_7::status_text_value(c, manager)?;
+    if message != 0 {
+        store_wide(c, message as u32, &status);
+    }
+    let state = global(c, globals, MEMCARD_GLOBAL);
+    let (this, target) = virtual_target(c, state, VTABLE, POPUP_SLOT);
+    // The popup slot reads the message while it runs: `t0`, `t1` = 0 and `t2` = 1 are consumed.
+    call(c, target, &[this, message, 1, 1, 0, 0, 1])?;
+    let state = global(c, globals, MEMCARD_GLOBAL);
+    c.sw(field(state, MC_STATUS_POPUP), 1);
+    if message != 0 {
+        call(c, FREE, &[message])?;
+    }
+    Ok(())
+}
+
+/// `bool MemCardUI_WriteReplaySaveBlock(key)` (0x1d5d78): for the replay card type, ask the
+/// replay for its next save block and hand it to the manager's chunk writer; true when a block
+/// was written. The block is an owned result (`replay_write_save_block_value`), not two
+/// out-pointers on the stack. `key` is stored and overwritten in the old frame, never read.
+pub fn write_replay_save_block(c: &mut Cpu, _key: u64, globals: u32) -> Result<u64, Unwound> {
+    let instance = global(c, globals, MEMCARD_GLOBAL);
+    if c.lw(field(instance, MC_TYPE)) != 1 {
+        return Ok(0);
+    }
+    let app = global(c, globals, APP_GLOBAL);
+    let manager = call(c, GET_MANAGER, &[app])?;
+    let app = global(c, globals, APP_GLOBAL);
+    let holder = c.lw(field(app, GAME_REPLAY_HOLDER));
+    let replay = c.lw(field(holder, HOLDER_REPLAY));
+    match replay_write_save_block_value(c, replay as u32)? {
+        Some((buffer, size)) => {
+            call(c, WRITE_CHUNK, &[manager, sx(buffer), sx(size)])?;
+            Ok(1)
+        }
+        None => Ok(0),
+    }
+}
+
 // Explicit adapters keep all argument extraction at the compatibility boundary.
 macro_rules! adapter {
     ($name:ident, $body:ident, [$($arg:ident:$index:literal),*], $result:ident) => {
@@ -1167,9 +1429,32 @@ adapter!(relogin_v31_a, relogin_v31, [this:0, event:1, payload:2], globals, wide
 adapter!(memcard_read_chunk_a, memcard_read_chunk, [size:0], globals, word);
 adapter!(trophy_query_reward_a, trophy_query_reward, [profile:0, character:1, peak:2, kind:3, challenge:4], wide);
 adapter!(install_callbacks_a, install_callbacks, [this:0, mode:1], globals, void);
+adapter!(set_event_name_a, set_event_name, [text:0, peak:1, kind:2, index:3], globals, void);
+adapter!(write_save_data_a, write_save_data, [], globals, void);
+adapter!(write_replay_save_block_a, write_replay_save_block, [key:0], globals, wide);
 adapter!(set_event_stat_text_a, set_event_stat_text, [text:0, profile:1, character:2, peak:3, kind:4, index:5], globals, void);
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x001d_43f0,
+        trophy_widget_a,
+        "cFEStateTrophyRoom_OnWidgetCreated",
+    ),
+    (
+        0x001d_4698,
+        trophy_action_a,
+        "cFEStateTrophyRoom_OnWidgetAction",
+    ),
+    (
+        0x001d_4918,
+        trophy_request_images_a,
+        "cFEStateTrophyRoom_RequestTrophyImages",
+    ),
+    (
+        0x001d_4b20,
+        trophy_release_images_a,
+        "cFEStateTrophyRoom_ReleaseTrophyImages",
+    ),
     (
         0x001d_4660,
         trophy_notify_a,
@@ -1195,6 +1480,17 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         install_callbacks_a,
         "MemCardStateBase_InstallCallbacks",
     ),
+    (
+        0x001c_e758,
+        set_event_name_a,
+        "cFEStateTrophyRoom_SetEventName",
+    ),
+    (0x001d_59a0, write_save_data_a, "MemCardUI_WriteSaveData"),
+    (
+        0x001d_5d78,
+        write_replay_save_block_a,
+        "MemCardUI_WriteReplaySaveBlock",
+    ),
 ];
 
 /// Entries deliberately left on the existing implementation, without a partial
@@ -1211,18 +1507,6 @@ pub const OPEN_OWNED_INTERFACES: &[(u32, &str)] = &[
     (
         0x001d_5f40,
         "ApplyLoadedData: SoundMode.a1-a3 mismatch after the sole semantic repair",
-    ),
-    (
-        0x001d_59a0,
-        "WriteSaveData: the same owned title chain plus the popup's consumed t0-t2",
-    ),
-    (
-        0x001d_5d78,
-        "WriteReplaySaveBlock: Replay_GetSaveData owned success/partial-write result",
-    ),
-    (
-        0x001c_e758,
-        "SetEventName: owned UTF-16 locale formatting; invalid-peak type-4 initialization",
     ),
 ];
 
@@ -2438,6 +2722,7 @@ mod n37_tests {
     const SLOT_LOCALE: u32 = fakes::FAKE + 0x10;
     const SLOT_DIRTY: u32 = fakes::FAKE + 0x20;
     const SLOT_STYLE: u32 = fakes::FAKE + 0x30;
+    const SLOT_POPUP: u32 = fakes::FAKE + 0x40;
     const REENT_PTR: u32 = 0x0045_4944;
     const MB_LEN: u32 = 0x0045_5140;
     /// `vfprintf_FloatToStr`'s digit buffer and the two buffered-write iov blocks: statics only
@@ -2538,6 +2823,18 @@ mod n37_tests {
         fake set_size_a s06 OVERRIDE_0023CC58 f_0023cc58__generated 0x0023_cc58;
         fake set_size_b s06 OVERRIDE_0023CAA0 f_0023caa0__generated 0x0023_caa0;
         fake set_kind s06 OVERRIDE_0023C8F0 f_0023c8f0__generated 0x0023_c8f0;
+        fake set_string s13 OVERRIDE_003A0C50 f_003a0c50__generated 0x003a_0c50;
+        fake set_text_id s13 OVERRIDE_003A1000 f_003a1000__generated 0x003a_1000;
+        fake track_name s01 OVERRIDE_00144C60 f_00144c60__generated 0x0014_4c60;
+        fake settings_start s06 OVERRIDE_002412A0 f_002412a0__generated 0x0024_12a0;
+        fake begin_save s07 OVERRIDE_00270E68 f_00270e68__generated 0x0027_0e68;
+        fake data_size s01 OVERRIDE_0014E048 f_0014e048__generated 0x0014_e048;
+        fake write_data s01 OVERRIDE_0014E050 f_0014e050__generated 0x0014_e050;
+        fake alloc_read_buffer s04 OVERRIDE_001D9948 f_001d9948__generated 0x001d_9948;
+        fake build_profile s01 OVERRIDE_00152950 f_00152950__generated 0x0015_2950;
+        fake write_file s06 OVERRIDE_00241000 f_00241000__generated 0x0024_1000;
+        fake write_chunk s06 OVERRIDE_00241138 f_00241138__generated 0x0024_1138;
+        fake free_block s10 OVERRIDE_00317E98 f_00317e98__generated 0x0031_7e98;
         fold ascii_format_2 s08 OVERRIDE_002C27C0 f_002c27c0__generated 0x002c_27c0;
         fold ustr_sprintf s08 OVERRIDE_002C26D0 f_002c26d0__generated 0x002c_26d0;
         fold narrow_sprintf s15 OVERRIDE_00417828 f_00417828__generated 0x0041_7828;
@@ -2549,9 +2846,13 @@ mod n37_tests {
     fn lanes(target: u32) -> Option<usize> {
         Some(match target {
             0x0014_dc80 | 0x0015_2948 | 0x0015_2ba8 => 0,
-            0x0019_8af0 | 0x0031_7670 | 0x003a_0b38 | 0x003a_0b90 | 0x0022_7f80 | 0x0023_d5a8 => 1,
+            0x0019_8af0 | 0x0031_7670 | 0x003a_0b38 | 0x003a_0b90 | 0x0022_7f80 | 0x0023_d5a8
+            | 0x0024_12a0 | 0x0027_0e68 | 0x0014_e048 | 0x0031_7e98 | 0x0027_0fc0 => 1,
             0x0014_dd58 | 0x0015_3390 | 0x0015_4368 | SLOT_LOCALE | SLOT_DIRTY | SLOT_STYLE
-            | 0x0023_cc58 | 0x0023_caa0 | 0x0023_c8f0 => 2,
+            | 0x0023_cc58 | 0x0023_caa0 | 0x0023_c8f0 | 0x003a_0c50 | 0x003a_1000 | 0x0014_4c60
+            | 0x0014_e050 | 0x001d_9948 | 0x0015_2950 => 2,
+            0x0024_1138 | 0x003e_6574 => 3,
+            0x0024_1000 | SLOT_POPUP => 4,
             0x0015_09c0 => 3,
             0x0015_3688 | 0x0015_44d0 | 0x0015_8960 | 0x0031_7e30 => 4,
             _ => return None,
@@ -2771,6 +3072,269 @@ mod n37_tests {
             64,
             &callbacks_setup,
             map,
+            &[],
+        );
+    }
+
+    // ----------------------------------------------------------------------- n47 list f5b
+
+    const GAME_OBJECT: u32 = BASE + 0x7400;
+    const POPUP_TABLE: u32 = BASE + 0x7800;
+    const REPLAY: u32 = BASE + 0x9000;
+    const SAVE_BUFFER: u32 = BASE + 0xa000;
+    const REPLAY_SOURCE: u32 = BASE + 0x2_0000;
+    const REPLAY_BLOCK: u32 = BASE + 0x3_0000;
+
+    /// The old body's text callees that the typed side replaces (the slot name, the status line,
+    /// the string copy), and `Replay_WriteSaveBlock` itself (the typed side runs its owned core:
+    /// the flush and copy it calls are the same real code on both sides and stay compared).
+    fn map47(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            0x0024_1dc8 | 0x0024_1e18 | 0x002c_2508 | 0x002c_24d0 | 0x0027_10a8 => {
+                fakes::Map::Drop(0)
+            }
+            _ => map(c, record),
+        }
+    }
+
+    /// The game's app object (`+0x84` the replay holder, `+0x28` the replay) and the card state.
+    fn card_wiring(c: &mut Cpu, seed: u32) {
+        c.bus.write32(APP + 0x84, GAME_OBJECT);
+        c.bus.write32(GAME_OBJECT + 0x28, REPLAY);
+        c.bus.write32(GAME_GP - MEMCARD_GLOBAL, STATE);
+        c.bus.write64(ANSWERS + 8 * 8, wide(seed, MANAGER_OBJECT));
+        // The card state's popup slot: `{ delta; target }` at `+0x120`.
+        c.bus.write32(STATE + VTABLE, POPUP_TABLE);
+        c.bus.write16(
+            POPUP_TABLE + 0x120,
+            [0u16, 8, 0xfff8][(seed / 7) as usize % 3],
+        );
+        c.bus.write32(POPUP_TABLE + 0x124, SLOT_POPUP);
+        c.bus.write32(STATE + 0x1d4, SAVE_BUFFER);
+    }
+
+    const STATUS_FORMATS: [&str; 5] = ["%s", "[%s]", "Memory card %s", "none", ">%s<"];
+    const MANAGER_STATES: [u32; 36] = [
+        0x1f,
+        0x21,
+        0x20,
+        0x22,
+        0x31,
+        0x32,
+        0x33,
+        0x35,
+        0x36,
+        0x34,
+        2,
+        3,
+        6,
+        0,
+        1,
+        4,
+        5,
+        0x30,
+        0x37,
+        0x1e,
+        0x23,
+        7,
+        0xd,
+        0xf,
+        0x10,
+        0x11,
+        0x12,
+        0xa,
+        0xb,
+        0x27,
+        0x28,
+        0x19,
+        0x1a,
+        0x2c,
+        0x1d,
+        u32::MAX,
+    ];
+
+    fn event_name_setup(c: &mut Cpu, seed: u32) {
+        base(c, seed, 0x001c_e758);
+        let h = fakes::mix(u64::from(seed) ^ 0x4e47_4e41);
+        let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;
+        let kind = [
+            0u64,
+            1,
+            2,
+            3,
+            4,
+            0x1_0000_0003,
+            0x1_0000_0002,
+            7,
+            0,
+            1,
+            u64::MAX,
+        ][pick(0, 11)];
+        let medal = [
+            4i8, 4, 4, 5, 5, 6, 7, 8, 9, 10, 11, 0, 1, 3, 12, 0x7f, -128, -1,
+        ][pick(8, 18)];
+        // A type-4 entry with a peak outside 0..=2 leaves the old format buffer uninitialised
+        // (the typed side halts): not exercised.
+        let peak = if medal == 4 {
+            [0u64, 1, 2][pick(16, 3)]
+        } else {
+            [0, 1, 2, 3, 0x1_0000_0001, u64::MAX, 5][pick(16, 7)]
+        };
+        let index = [0u64, 1, 2, 3, 0x1_0000_0000, 0x8000_0000][pick(20, 6)];
+        let entry = MEDALS
+            .wrapping_add((peak as u32).wrapping_mul(40))
+            .wrapping_add((kind as u32).wrapping_mul(10))
+            .wrapping_add((index as u32) << 1);
+        c.bus.write8(entry, medal as u8);
+        c.bus.write8(
+            entry.wrapping_add(1),
+            [0u8, 1, 5, 0x7f, 0x80, 0xff][pick(24, 6)],
+        );
+        let race = ["RACE", "", "Race", "a longer race caption", "%d %s"][pick(28, 5)];
+        put16(c, FORMATS, race);
+        let caps = [
+            wide(seed, FORMATS),
+            wide(seed + 1, FORMATS),
+            0,
+            0x1_0000_0000,
+        ][pick(32, 4)];
+        c.bus.write64(ANSWERS + 8 * 9, caps);
+        if seed >= 192 {
+            c.bus.write32(UNWIND, (seed - 192) % 9);
+        }
+        c.g[A0][0] = wide(seed, WIDGET);
+        c.g[A1][0] = peak;
+        c.g[A2][0] = kind;
+        c.g[A3][0] = index;
+    }
+
+    // Kinds 3 and 2 (index zero and not, including a high-bit index), and the medals table's
+    // types 4 (all three peaks, the race caption present, empty, a `%d %s` text, a null pointer
+    // and a pointer whose low word is zero), 5 (three peaks, and peaks that match none), 6 to 11
+    // and the location-name types (0, 1, 3, 12, 0x7f, -128, -1) with tracks above 0x7f; kinds
+    // with high register bits and -1; every call unwinding in turn. Not reached: a type-4 entry
+    // with a peak outside 0..=2 (the old format buffer is uninitialised stack; the typed side
+    // halts).
+    #[test]
+    fn set_event_name_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001ce758__generated,
+            set_event_name_a,
+            288,
+            &event_name_setup,
+            map47,
+            &[OLD_PRINTF_STATICS],
+        );
+    }
+
+    fn save_data_setup(c: &mut Cpu, seed: u32) {
+        base(c, seed, 0x001d_59a0);
+        card_wiring(c, seed);
+        let h = fakes::mix(u64::from(seed) ^ 0x4e47_5344);
+        let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;
+        let mode = [2u32, 1, 0, 3, 1, 2, 0xffff_ffff, 0][seed as usize % 8];
+        c.bus.write32(STATE + MC_TYPE, mode);
+        c.bus.write32(STATE + MC_PLAYER, h as u32);
+        c.bus
+            .write32(STATE + MC_STATUS_POPUP, [0u32, 0, 1][pick(8, 3)]);
+        c.bus
+            .write32(STATE + MC_AUTOSAVE, [0u32, 0, 0, 1][pick(12, 4)]);
+        c.bus.write32(STATE + MC_POPUP_TYPE, 0x5555);
+        c.bus.write32(
+            MANAGER_OBJECT + MANAGER_FILE_CURSOR,
+            [0u32, 1, 9, 98, 0xffff_ffff, 12345][pick(16, 6)],
+        );
+        c.bus.write32(
+            MANAGER_OBJECT + 0x130,
+            MANAGER_STATES[(seed as usize / 8) % MANAGER_STATES.len()],
+        );
+        c.bus.write32(
+            MANAGER_OBJECT + 0x428,
+            [0u32, 1, 5, 99, u32::MAX][pick(20, 5)],
+        );
+        let format = (seed as usize / 3) % STATUS_FORMATS.len();
+        put16(c, FORMATS, STATUS_FORMATS[format]);
+        c.bus.write64(ANSWERS + 8 * 9, wide(seed, FORMATS));
+        if seed >= 288 {
+            c.bus.write32(UNWIND, (seed - 288) % 24);
+        }
+    }
+
+    // Card types 2 (settings), 1 (replay: the replay read buffer, the title with the file
+    // number), 0, 3 and -1 (profile), each with the popup raised (state 0x16, the message in the
+    // heap buffer, the popup slot with its delta, the flag set, the buffer freed) and with it
+    // skipped (a popup up or autosave on); every manager state of the status line (checking,
+    // no card, formatting, saving, loading, deleting, the empty line); file numbers up to the
+    // wrap; every call unwinding in turn.
+    #[test]
+    fn write_save_data_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d59a0__generated,
+            write_save_data_a,
+            432,
+            &save_data_setup,
+            map47,
+            // The old body's real status-line formatter runs below the fixture's frame window:
+            // its deeper callee frames are scratch the typed side's owned text never lays out.
+            &[
+                OLD_PRINTF_STATICS,
+                difftest::SP - 0x2000..difftest::SP - 0x1000,
+            ],
+        );
+    }
+
+    fn replay_block_setup(c: &mut Cpu, seed: u32) {
+        base(c, seed, 0x001d_5d78);
+        card_wiring(c, seed);
+        let mode = if seed % 5 == 0 {
+            [0u32, 2, 0xffff_ffff][(seed / 5) as usize % 3]
+        } else {
+            1
+        };
+        c.bus.write32(STATE + MC_TYPE, mode);
+        for k in 0..0x4000u32 {
+            c.bus
+                .write8(REPLAY_SOURCE + k, (k as u8).wrapping_mul(7) ^ seed as u8);
+        }
+        let (state, source, left) = match (seed / 5) % 6 {
+            // The last state: nothing is written.
+            0 => (0xb, 0, 0),
+            // Advance: the state moves to the last one at once; nothing used.
+            1 => (10, 0, 0),
+            // Past the last state: the flush fills the block.
+            2 => (12, REPLAY_SOURCE, 0x4000),
+            3 => (0x8000_0000, REPLAY_SOURCE, 0x6000),
+            // The last state with data pending: still nothing.
+            4 => (0xb, REPLAY_SOURCE, 0x100),
+            // A partial flush, then the advance finishes the block.
+            _ => (10, REPLAY_SOURCE, 0x100),
+        };
+        c.bus.write32(REPLAY + 0x638, state);
+        c.bus.write32(REPLAY + 0x63c, REPLAY_BLOCK);
+        c.bus.write32(REPLAY + 0x644, source);
+        c.bus.write32(REPLAY + 0x648, left);
+        c.bus
+            .write32(REPLAY + 0x64c, fakes::mix(u64::from(seed)) as u32);
+        c.bus.write32(REPLAY + 0x650, 0);
+        if seed >= 96 {
+            c.bus.write32(UNWIND, (seed - 96) % 6);
+        }
+        c.g[A0][0] = wide(seed, 0x1234);
+    }
+
+    // Card type 1 with the replay in every state the loop can leave without a step (finished,
+    // advancing, past the end with a full block, partial flush then advance, finished with data
+    // pending), the block's size 0, 0x100 and 0x4000; the other card types (nothing); every call
+    // unwinding in turn. Not reached: the replay's per-state steps (the replay crate's own test
+    // covers them).
+    #[test]
+    fn write_replay_save_block_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d5d78__generated,
+            write_replay_save_block_a,
+            144,
+            &replay_block_setup,
+            map47,
             &[],
         );
     }

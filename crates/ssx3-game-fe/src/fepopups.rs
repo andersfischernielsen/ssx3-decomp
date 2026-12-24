@@ -9,9 +9,12 @@
 //! Legacy callees stay address bridges that prepare exactly the registers the old body
 //! prepared; `v0` is forwarded where the old body returned a callee's answer unchanged.
 //!
-//! No cycle charges, no `Frame::open`, no kernel objects. `TYPED` is empty on purpose: the
-//! orchestrator installs after the combined qualification; authored adapters are listed in the
-//! test-only `CANDIDATES`.
+//! No cycle charges, no `Frame::open`, no kernel objects. The sizes, measured rectangles and
+//! wrap widths the layout functions pass between each other are owned Rust values (the
+//! `widget_size_value`, `measure_desc_value`, `measure_line_value`, `*_wrap_width_value`
+//! cores and `accumulate_size_value`); their adapters store the same words for the register-level
+//! callers. Buffers lent to a callee are filled by this code (a vec3 or colour, a size record
+//! behind a widget's virtual slot `0xa0`) and read back only across that virtual boundary.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -452,9 +455,13 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
         let base = gpf(c, -0x5900);
         let x = step * step_x + base;
         let y = step * step_y + base;
+        // The vec3 lent to the one callee (an accepted bridge). The old frame leaves its z as a
+        // stale stack word (`sColour` has no third component set in the C++); the native code
+        // gives the unit scale, which the first step's vector also carries.
         with_stack(c, 0x10, |c, vec| {
             c.sw(vec, u64::from(x.0));
             c.sw(vec + 4, u64::from(y.0));
+            c.sw(vec + 8, u64::from(FpuF32::ONE.0));
             call(c, APPLY_BACKGROUND_SCALE, &[this, sx(vec)])
         })?;
         let step = rd(c, this, pf::STEP);
@@ -847,6 +854,7 @@ flow_adapter!(
 
 const SET_WRAPPED_TEXT: u32 = 0x001c_97e0;
 const SET_WIDGET_ALIGN: u32 = 0x001c_8930;
+#[cfg(all(test, feature = "ee-reference"))]
 const GET_DESC_LINE_WRAP_SIZE: u32 = 0x001c_93b0;
 const RESIZE_TEXT_WIDGETS: u32 = 0x001c_70f0;
 const SET_OPTION_INDEX: u32 = 0x0039_b960;
@@ -947,17 +955,27 @@ pub fn popup_confirm_layout_body_text(c: &mut Cpu, this: u64, config: u64) -> Fl
         place_below_used(c, this, widget);
         let desc = sub(config, 4);
         if rd(c, this, 0x2cc) != 0 {
-            with_stack(c, 0x10, |c, line| {
-                copy_words(c, VEC_4FF0D8, line, 3);
-                let line = sx(line);
-                call(c, GET_DESC_LINE_WRAP_SIZE, &[this, desc, line])?;
-                let measured = rdf(c, line, 0);
-                let current = rdf(c, this, 0x260);
-                if current.lt(measured) {
-                    call(c, RESIZE_TEXT_WIDGETS, &[this, line])?;
-                }
-                Ok(())
-            })?;
+            // The size record starts as the constant vector; the wrapped width (an owned
+            // result) replaces its first float.
+            let mut line = [
+                c.lwu(VEC_4FF0D8) as u32,
+                c.lwu(VEC_4FF0D8 + 4) as u32,
+                c.lwu(VEC_4FF0D8 + 8) as u32,
+            ];
+            if let Some(width) = desc_line_wrap_width_value(c, this, desc)? {
+                line[0] = width.0;
+            }
+            let measured = FpuF32(line[0]);
+            let current = rdf(c, this, 0x260);
+            if current.lt(measured) {
+                // The record is filled by this code and lent to the one callee (a bridge).
+                with_stack(c, 0x10, |c, buffer| {
+                    for (i, word) in line.iter().enumerate() {
+                        c.sw(buffer + 4 * i as u32, u64::from(*word));
+                    }
+                    call(c, RESIZE_TEXT_WIDGETS, &[this, sx(buffer)])
+                })?;
+            }
         }
         c.f[12] = TEN.0;
         call(c, SET_WRAPPED_TEXT, &[this, desc, sub(this, 0x260), 1])?;
@@ -1005,8 +1023,11 @@ value_adapter!(
 const LAYOUT_TEXT_ENTRY: u32 = 0x001c_6d30;
 const CFG_GET_OPTION: u32 = 0x001c_5800;
 const SET_TEXT_FROM_DESC: u32 = 0x001c_8050;
+#[cfg(all(test, feature = "ee-reference"))]
 const GET_WIDGET_SIZE: u32 = 0x001c_8628;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_DESC: u32 = 0x001c_8320;
+#[cfg(all(test, feature = "ee-reference"))]
 const ACCUMULATE_SIZE: u32 = 0x001c_9b68;
 
 /// `cFEPopupConfirm_LayoutOptions(this, info)` (0x1c7388): lay out the option widgets for the
@@ -1054,18 +1075,13 @@ pub fn popup_confirm_layout_options(c: &mut Cpu, this: u64, info: u64) -> Flow {
             if widget != 0 {
                 let description = call(c, CFG_GET_OPTION, &[info, option])?;
                 call(c, SET_TEXT_FROM_DESC, &[this, widget, description])?;
-                with_stack(c, 0x20, |c, frame| {
-                    let (size, item) = (sx(frame), sx(frame + 0x10));
-                    call(c, GET_WIDGET_SIZE, &[this, widget, size])?;
-                    call(c, MEASURE_DESC, &[this, widget, description, item])?;
-                    let measured = rdf(c, item, 8);
-                    let widest = rdf(c, this, 0x29c);
-                    if widest.lt(measured) {
-                        wrf(c, this, 0x29c, measured);
-                    }
-                    call(c, ACCUMULATE_SIZE, &[this, sub(this, 0x260), size])?;
-                    Ok(())
-                })?;
+                let (width, height) = widget_size_value(c, widget)?;
+                let (measured, _) = measure_desc_value(c, widget, description)?.size();
+                let widest = rdf(c, this, 0x29c);
+                if widest.lt(measured) {
+                    wrf(c, this, 0x29c, measured);
+                }
+                accumulate_size_value(c, sub(this, 0x260), width, height);
                 wcall(c, widget, SLOT_SET_STATIC, &[0])?;
                 wcall(c, widget, SLOT_SET_VISIBLE, &[1])?;
             }
@@ -1397,7 +1413,9 @@ const BX_STRING_CTOR4: u32 = 0x0031_84e8;
 #[cfg(all(test, feature = "ee-reference"))]
 const SPRINTF: u32 = 0x0041_7828;
 const GET_FONT: u32 = 0x003a_04f0;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_ASCII: u32 = 0x0039_1fb0;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_WIDE: u32 = 0x0039_21f0;
 const TEXT_GET_ASCII: u32 = 0x003a_0c00;
 const TEXT_GET_WIDE: u32 = 0x003a_0c28;
@@ -1559,13 +1577,20 @@ flow_adapter!(
 /// `cFEPopupConfirm_GetWidgetSize(this, widget, out)` (0x1c8628): the widget's size (slot
 /// `0xa0`, two floats) into `out + 8` and `out + 0xc`.
 pub fn popup_confirm_get_widget_size(c: &mut Cpu, widget: u64, out: u64) -> Flow {
-    let (x, y) = with_stack(c, 0x10, |c, size| {
-        wcall(c, widget, SLOT_GET_SIZE, &[sx(size)])?;
-        Ok((rdf(c, sx(size), 0), rdf(c, sx(size), 4)))
-    })?;
+    let (x, y) = widget_size_value(c, widget)?;
     wrf(c, out, 8, x);
     wrf(c, out, 0xc, y);
     Ok(())
+}
+
+/// The owned core of `GetWidgetSize`: the widget's size `(x, y)` from its virtual slot `0xa0`.
+/// The slot is a real boundary (a virtual method of whatever widget class sits there): the
+/// two floats come back through a 0x10-byte buffer lent to it, read back as an ABI view.
+fn widget_size_value(c: &mut Cpu, widget: u64) -> R<(FpuF32, FpuF32)> {
+    with_stack(c, 0x10, |c, size| {
+        wcall(c, widget, SLOT_GET_SIZE, &[sx(size)])?;
+        Ok((rdf(c, sx(size), 0), rdf(c, sx(size), 4)))
+    })
 }
 flow_adapter!(
     popup_confirm_get_widget_size_a,
@@ -1578,10 +1603,16 @@ flow_adapter!(
 /// widen it to the item's width (`item[2]`) and add the item's height (`item[3]`).
 pub fn popup_confirm_accumulate_size(c: &mut Cpu, total: u64, item: u64) {
     let width = rdf(c, item, 8);
+    let height = rdf(c, item, 0xc);
+    accumulate_size_value(c, total, width, height);
+}
+
+/// The owned core of `AccumulateSize`: widen `total` (`(width, height)` in guest memory) to
+/// `width` and add `height`.
+fn accumulate_size_value(c: &mut Cpu, total: u64, width: FpuF32, height: FpuF32) {
     if rdf(c, total, 0).lt(width) {
         wrf(c, total, 0, width);
     }
-    let height = rdf(c, item, 0xc);
     let used = rdf(c, total, 4);
     wrf(c, total, 4, used + height);
 }
@@ -1592,25 +1623,82 @@ leaf_adapter!(
     item = 2
 );
 
-/// How `measure_font` finds its string.
-enum Measured {
+/// How `measure_font_value` finds its string.
+enum Measured<'a> {
     /// `info[1]`, read after the font lookup.
     InfoWord(u64),
+    /// A guest string.
     Value(u64),
+    /// Text the caller owns (the `String %08x` of a missing locale string): narrow only.
+    Text(&'a [u8]),
 }
 
-/// The measuring call on the text's font: the font's scaled size (`+0x38`/`+0x3c`) goes in
-/// `f12`/`f13`, the result is written to `out`.
-fn measure_font(c: &mut Cpu, text: u64, string: Measured, out: u64, target: u32) -> Flow {
+/// `Font_MeasureText` / `Font_MeasureTextW` as owned cores: the bounds `[x0, y0, x1, y1]` of the
+/// string with the font's scale. Nothing is lent to a callee and no rectangle is read back.
+fn font_rect(
+    c: &mut Cpu,
+    font: u64,
+    string: &Measured,
+    wide: bool,
+    scale: (FpuF32, FpuF32),
+) -> [FpuF32; 4] {
+    let font = font as u32;
+    match *string {
+        Measured::Text(bytes) => {
+            ssx3_game_render::text_draw::measure_bytes_value(
+                c,
+                font,
+                bytes,
+                false,
+                [scale.0, scale.1],
+            )
+            .0
+        }
+        Measured::InfoWord(_) => unreachable!("resolved before measuring"),
+        Measured::Value(string) if wide => {
+            let r = crate::text_layout::font_measure_text_w(
+                c,
+                font,
+                string as u32,
+                false,
+                scale.0,
+                scale.1,
+            );
+            [r.x0, r.y0, r.x1, r.y1]
+        }
+        Measured::Value(string) => {
+            ssx3_game_render::text_draw::measure_text_value(
+                c,
+                font,
+                string as u32,
+                false,
+                [scale.0, scale.1],
+            )
+            .0
+        }
+    }
+}
+
+/// The measuring step on the text's font, owned: look the font up, take its scaled size
+/// (`+0x38`/`+0x3c`, which is also left in `f12`/`f13` as the old call left it) and measure.
+/// The result is the rectangle `[x0, y0, x1, y1]`; the old body had a register-level callee
+/// write it to a lent record.
+fn measure_font_value(c: &mut Cpu, text: u64, string: Measured, wide: bool) -> R<[FpuF32; 4]> {
     let font = call(c, GET_FONT, &[text])?;
     let string = match string {
-        Measured::InfoWord(info) => rd(c, info, 4),
-        Measured::Value(value) => value,
+        Measured::InfoWord(info) => Measured::Value(rd(c, info, 4)),
+        other => other,
     };
-    c.f[12] = rdf(c, font, 0x38).0;
-    c.f[13] = rdf(c, font, 0x3c).0;
-    call(c, target, &[font, string, out, 0])?;
-    Ok(())
+    let scale = (rdf(c, font, 0x38), rdf(c, font, 0x3c));
+    c.f[12] = scale.0 .0;
+    c.f[13] = scale.1 .0;
+    Ok(font_rect(c, font, &string, wide, scale))
+}
+
+fn store_rect(c: &mut Cpu, out: u64, rect: [FpuF32; 4]) {
+    for (i, edge) in rect.into_iter().enumerate() {
+        wrf(c, out, 4 * i as u32, edge);
+    }
 }
 
 /// The text widget's scale (`text + 0x50`, x and y) applied to its font: `font + 0x38/0x3c` =
@@ -1624,34 +1712,75 @@ fn scale_font(c: &mut Cpu, text: u64) -> R<(FpuF32, FpuF32)> {
     Ok(scale)
 }
 
-/// `cFEPopupConfirm_MeasureDesc(this, text, info, out)` (0x1c8320): measure the description in
-/// the text's font into `out` (kinds 1-3, as `SetTextFromDesc`; kind 0 is `0 x 0`).
-pub fn popup_confirm_measure_desc(c: &mut Cpu, text: u64, info: u64, out: u64) -> Flow {
+/// What `MeasureDesc` measured.
+enum Extent {
+    /// Kinds 1-3: the rectangle `[x0, y0, x1, y1]`.
+    Rect([FpuF32; 4]),
+    /// Kind 0: the empty description (`0 x 0`).
+    Empty,
+    /// A kind the old body does not know leaves its record untouched; the native code takes
+    /// that as no extent (the old reads of that record are stale stack words).
+    Unmeasured,
+}
+
+impl Extent {
+    /// `(width, height)`: the words `out[2]` and `out[3]` the callers read.
+    fn size(&self) -> (FpuF32, FpuF32) {
+        match self {
+            Extent::Rect(r) => (r[2], r[3]),
+            _ => (FpuF32::ZERO, FpuF32::ZERO),
+        }
+    }
+}
+
+/// The owned core of `MeasureDesc(this, text, info)` (0x1c8320): measure the description in the
+/// text's font (kinds 1-3, as `SetTextFromDesc`; kind 0 is `0 x 0`).
+fn measure_desc_value(c: &mut Cpu, text: u64, info: u64) -> R<Extent> {
     scale_font(c, text)?;
-    match rd(c, info, 0) {
-        1 => measure_font(c, text, Measured::InfoWord(info), out, MEASURE_WIDE),
-        2 => measure_font(c, text, Measured::InfoWord(info), out, MEASURE_ASCII),
+    Ok(match rd(c, info, 0) {
+        1 => Extent::Rect(measure_font_value(c, text, Measured::InfoWord(info), true)?),
+        2 => Extent::Rect(measure_font_value(
+            c,
+            text,
+            Measured::InfoWord(info),
+            false,
+        )?),
         3 => {
             let id = rd(c, info, 4);
             let strings = gpw(c, STRINGS_GP);
             let manager = rd(c, strings, STRINGS_MANAGER);
             let found = vcall(c, manager, STRINGS_VTABLE, STRINGS_SLOT_GET, &[id, manager])?;
             if found != 0 {
-                measure_font(c, text, Measured::Value(found), out, MEASURE_WIDE)
+                Extent::Rect(measure_font_value(c, text, Measured::Value(found), true)?)
             } else {
                 let id = rd(c, info, 4);
-                with_missing_string_text(c, id, |c, buffer| {
-                    measure_font(c, text, Measured::Value(sx(buffer)), out, MEASURE_ASCII)
-                })
+                let missing =
+                    sprintf_guest_format(c, FORMAT_STRING_ID, &[Arg::Int(u64::from(id as u32))]);
+                Extent::Rect(measure_font_value(
+                    c,
+                    text,
+                    Measured::Text(&missing),
+                    false,
+                )?)
             }
         }
-        0 => {
+        0 => Extent::Empty,
+        _ => Extent::Unmeasured,
+    })
+}
+
+/// `cFEPopupConfirm_MeasureDesc(this, text, info, out)` (0x1c8320): [`measure_desc_value`]
+/// stored to `out`.
+pub fn popup_confirm_measure_desc(c: &mut Cpu, text: u64, info: u64, out: u64) -> Flow {
+    match measure_desc_value(c, text, info)? {
+        Extent::Rect(rect) => store_rect(c, out, rect),
+        Extent::Empty => {
             wr(c, out, 0xc, 0);
             wr(c, out, 8, 0);
-            Ok(())
         }
-        _ => Ok(()),
+        Extent::Unmeasured => {}
     }
+    Ok(())
 }
 flow_adapter!(
     popup_confirm_measure_desc_a,
@@ -1663,18 +1792,33 @@ flow_adapter!(
 
 /// `MeasureLine`/`MeasureLineW(this, text, string, out)`: measure `string` in the text's font
 /// and set `out[3]` to the font's line height times the text's y scale.
-fn measure_line(c: &mut Cpu, text: u64, string: u64, out: u64, target: u32) -> Flow {
+fn measure_line(c: &mut Cpu, text: u64, string: u64, out: u64, wide: bool) -> Flow {
     let (_, scale_y) = scale_font(c, text)?;
-    measure_font(c, text, Measured::Value(string), out, target)?;
+    // The old body's measurer wrote the whole rectangle to `out` before the font was asked for
+    // the line height: the store comes first, then `out[3]` is replaced.
+    let rect = measure_font_value(c, text, Measured::Value(string), wide)?;
+    store_rect(c, out, rect);
     let font = call(c, GET_FONT, &[text])?;
     let line = int_to_float(rd(c, font, 0x14)) * rdf(c, font, 0x34);
     wrf(c, out, 0xc, scale_y * line);
     Ok(())
 }
 
+/// The owned core of `MeasureLine`/`MeasureLineW`: the bounds of `string` in the text's font
+/// with the fourth edge replaced by the line height (the font's line height times the text's y
+/// scale); callers read the width (`[2]`) and that height (`[3]`).
+fn measure_line_value(c: &mut Cpu, text: u64, string: u64, wide: bool) -> R<[FpuF32; 4]> {
+    let (_, scale_y) = scale_font(c, text)?;
+    let mut rect = measure_font_value(c, text, Measured::Value(string), wide)?;
+    let font = call(c, GET_FONT, &[text])?;
+    let line = int_to_float(rd(c, font, 0x14)) * rdf(c, font, 0x34);
+    rect[3] = scale_y * line;
+    Ok(rect)
+}
+
 /// `cFEPopupConfirm_MeasureLine(this, text, string, out)` (0x1c84a8): an ASCII line.
 pub fn popup_confirm_measure_line(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
-    measure_line(c, text, string, out, MEASURE_ASCII)
+    measure_line(c, text, string, out, false)
 }
 flow_adapter!(
     popup_confirm_measure_line_a,
@@ -1686,7 +1830,7 @@ flow_adapter!(
 
 /// `cFEPopupConfirm_MeasureLineW(this, text, string, out)` (0x1c8568): a wide line.
 pub fn popup_confirm_measure_line_w(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
-    measure_line(c, text, string, out, MEASURE_WIDE)
+    measure_line(c, text, string, out, true)
 }
 flow_adapter!(
     popup_confirm_measure_line_w_a,
@@ -1712,12 +1856,8 @@ pub fn popup_confirm_layout_title(c: &mut Cpu, this: u64, config: u64) -> Flow {
         let title = rd(c, this, pf::TEXT_7C);
         wcall(c, title, SLOT_SET_VISIBLE, &[1, title])?;
         let title = rd(c, this, pf::TEXT_7C);
-        with_stack(c, 0x10, |c, item| {
-            let item = sx(item);
-            call(c, MEASURE_DESC, &[this, title, info, item])?;
-            call(c, ACCUMULATE_SIZE, &[this, sub(this, 0x260), item])?;
-            Ok(())
-        })?;
+        let (width, height) = measure_desc_value(c, title, info)?.size();
+        accumulate_size_value(c, sub(this, 0x260), width, height);
         let used = rdf(c, this, 0x264);
         wrf(c, this, 0x264, used + FpuF32(0x40a0_0000));
         if rd(c, this, 0x2cc) != 0 {
@@ -1861,9 +2001,13 @@ pub fn popup_confirm_set_widget_align_a(c: &mut Cpu) {
 
 const GET_TEXT_BOX_SIZE: u32 = 0x001c_9210;
 const GET_TEXT_BOX_SIZE_W: u32 = 0x001c_9038;
+#[cfg(all(test, feature = "ee-reference"))]
 const GET_MESSAGE_LINE_WRAP_SIZE: u32 = 0x001c_9648;
+#[cfg(all(test, feature = "ee-reference"))]
 const GET_MESSAGE_LINE_WRAP_SIZE_W: u32 = 0x001c_94b0;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_LINE: u32 = 0x001c_84a8;
+#[cfg(all(test, feature = "ee-reference"))]
 const MEASURE_LINE_W: u32 = 0x001c_8568;
 const STR_LENGTH: u32 = 0x0041_6810;
 const STR_COPY: u32 = 0x0041_66f4;
@@ -1950,11 +2094,11 @@ pub fn popup_confirm_measure_desc_box_a(c: &mut Cpu) {
 }
 
 /// `GetTextBoxSizeW(this, text, string, size)` (0x1c9038): split the wide `string` at the
-/// double break character and at carriage returns, measure each line (`MeasureLineW`) and
-/// accumulate it into `size`, 3.0 of line gap after each.
+/// double break character and at carriage returns, measure each line (`MeasureLineW`, owned
+/// core) and accumulate it into `size`, 3.0 of line gap after each.
 pub fn popup_confirm_get_text_box_size_w(
     c: &mut Cpu,
-    this: u64,
+    _this: u64,
     text: u64,
     string: u64,
     size: u64,
@@ -1965,51 +2109,44 @@ pub fn popup_confirm_get_text_box_size_w(
     c.sh(buffer as u32, 0);
     let count = call(c, USTR_LENGTH, &[string])?;
     let gap = FpuF32(0x4040_0000);
-    with_stack(c, 0x10, |c, item| {
-        let item = sx(item);
-        let flush = |c: &mut Cpu, end: u32| -> Flow {
-            c.sh(end, 0);
-            call(c, MEASURE_LINE_W, &[this, text, buffer, item])?;
-            Ok(())
-        };
-        let mut cursor = string as u32;
-        let mut line = 0u32;
-        let mut consumed = 0u64;
-        if (count as i64) > 0 {
-            loop {
-                let ch = c.lhu(cursor);
-                let separator_at = gp_address(c, BREAK_GP);
-                let separator = c.lb(separator_at);
-                let next = c.lhu(cursor.wrapping_add(2));
-                let write = (buffer as u32).wrapping_add(line << 1);
-                let double = ch == separator && next == ch;
-                if double || (ch == 0xd) {
-                    flush(c, write)?;
-                    cursor = cursor.wrapping_add(if double { 4 } else { 2 });
-                    consumed = sx((consumed as u32).wrapping_add(if double { 2 } else { 1 }));
-                    call(c, ACCUMULATE_SIZE, &[this, size, item])?;
-                    line = 0;
-                    let height = rdf(c, size, 4);
-                    wrf(c, size, 4, height + gap);
-                } else {
-                    c.sh(write, ch);
-                    cursor = cursor.wrapping_add(2);
-                    consumed = sx((consumed as u32).wrapping_add(1));
-                    line += 1;
-                }
-                if (consumed as i64) >= (count as i64) {
-                    break;
-                }
+    let mut cursor = string as u32;
+    let mut line = 0u32;
+    let mut consumed = 0u64;
+    if (count as i64) > 0 {
+        loop {
+            let ch = c.lhu(cursor);
+            let separator_at = gp_address(c, BREAK_GP);
+            let separator = c.lb(separator_at);
+            let next = c.lhu(cursor.wrapping_add(2));
+            let write = (buffer as u32).wrapping_add(line << 1);
+            let double = ch == separator && next == ch;
+            if double || (ch == 0xd) {
+                c.sh(write, 0);
+                let rect = measure_line_value(c, text, buffer, true)?;
+                cursor = cursor.wrapping_add(if double { 4 } else { 2 });
+                consumed = sx((consumed as u32).wrapping_add(if double { 2 } else { 1 }));
+                accumulate_size_value(c, size, rect[2], rect[3]);
+                line = 0;
+                let height = rdf(c, size, 4);
+                wrf(c, size, 4, height + gap);
+            } else {
+                c.sh(write, ch);
+                cursor = cursor.wrapping_add(2);
+                consumed = sx((consumed as u32).wrapping_add(1));
+                line += 1;
+            }
+            if (consumed as i64) >= (count as i64) {
+                break;
             }
         }
-        if line != 0 {
-            flush(c, (buffer as u32).wrapping_add(line << 1))?;
-            call(c, ACCUMULATE_SIZE, &[this, size, item])?;
-            let height = rdf(c, size, 4);
-            wrf(c, size, 4, height + gap);
-        }
-        Ok(())
-    })?;
+    }
+    if line != 0 {
+        c.sh((buffer as u32).wrapping_add(line << 1), 0);
+        let rect = measure_line_value(c, text, buffer, true)?;
+        accumulate_size_value(c, size, rect[2], rect[3]);
+        let height = rdf(c, size, 4);
+        wrf(c, size, 4, height + gap);
+    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
@@ -2033,7 +2170,7 @@ fn gp_address(c: &Cpu, offset: i32) -> u32 {
 /// string, whose double break character is a literal `\\`; the last line adds no gap.
 pub fn popup_confirm_get_text_box_size(
     c: &mut Cpu,
-    this: u64,
+    _this: u64,
     text: u64,
     string: u64,
     size: u64,
@@ -2052,42 +2189,38 @@ pub fn popup_confirm_get_text_box_size(
     c.sb(buffer as u32, 0);
     let count = call(c, STR_LENGTH, &[string])?;
     let gap = FpuF32(0x4040_0000);
-    with_stack(c, 0x10, |c, item| {
-        let item = sx(item);
-        let mut line = 0u32;
-        let mut consumed = 0u64;
-        if (count as i64) > 0 {
-            loop {
-                let at_cursor = (string as u32).wrapping_add(consumed as u32);
-                let ch = c.lb(at_cursor);
-                let next = c.lb(at_cursor.wrapping_add(1));
-                let write = (buffer as u32).wrapping_add(line);
-                let double = ch == 0x5c && next == ch;
-                if double || ch == 0xd {
-                    c.sb(write, 0);
-                    call(c, MEASURE_LINE, &[this, text, buffer, item])?;
-                    consumed = sx((consumed as u32).wrapping_add(if double { 2 } else { 1 }));
-                    call(c, ACCUMULATE_SIZE, &[this, size, item])?;
-                    line = 0;
-                    let height = rdf(c, size, 4);
-                    wrf(c, size, 4, height + gap);
-                } else {
-                    consumed = sx((consumed as u32).wrapping_add(1));
-                    c.sb(write, ch);
-                    line += 1;
-                }
-                if (consumed as i64) >= (count as i64) {
-                    break;
-                }
+    let mut line = 0u32;
+    let mut consumed = 0u64;
+    if (count as i64) > 0 {
+        loop {
+            let at_cursor = (string as u32).wrapping_add(consumed as u32);
+            let ch = c.lb(at_cursor);
+            let next = c.lb(at_cursor.wrapping_add(1));
+            let write = (buffer as u32).wrapping_add(line);
+            let double = ch == 0x5c && next == ch;
+            if double || ch == 0xd {
+                c.sb(write, 0);
+                let rect = measure_line_value(c, text, buffer, false)?;
+                consumed = sx((consumed as u32).wrapping_add(if double { 2 } else { 1 }));
+                accumulate_size_value(c, size, rect[2], rect[3]);
+                line = 0;
+                let height = rdf(c, size, 4);
+                wrf(c, size, 4, height + gap);
+            } else {
+                consumed = sx((consumed as u32).wrapping_add(1));
+                c.sb(write, ch);
+                line += 1;
+            }
+            if (consumed as i64) >= (count as i64) {
+                break;
             }
         }
-        if line != 0 {
-            c.sb((buffer as u32).wrapping_add(line), 0);
-            call(c, MEASURE_LINE, &[this, text, buffer, item])?;
-            call(c, ACCUMULATE_SIZE, &[this, size, item])?;
-        }
-        Ok(())
-    })?;
+    }
+    if line != 0 {
+        c.sb((buffer as u32).wrapping_add(line), 0);
+        let rect = measure_line_value(c, text, buffer, false)?;
+        accumulate_size_value(c, size, rect[2], rect[3]);
+    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
@@ -2102,41 +2235,48 @@ flow_adapter!(
     size = 3
 );
 
-/// `cFEPopupConfirm_GetDescLineWrapSize(this, msg, out)` (0x1c93b0): the wrapped width of the
-/// description in the text widget `0x74`, by kind (as `DescToString`).
-pub fn popup_confirm_get_desc_line_wrap_size(c: &mut Cpu, this: u64, msg: u64, out: u64) -> Flow {
+/// The owned core of `GetDescLineWrapSize(this, msg)` (0x1c93b0): the wrapped width of the
+/// description in the text widget `0x74`, by kind (as `DescToString`). `None` when the old body
+/// leaves its `out` record alone (no text widget, an unknown kind, no font).
+fn desc_line_wrap_width_value(c: &mut Cpu, this: u64, msg: u64) -> R<Option<FpuF32>> {
     let text = rd(c, this, pf::TEXT_74);
     if text == 0 {
-        return Ok(());
+        return Ok(None);
     }
     match rd(c, msg, 0) {
         2 => {
             let string = rd(c, msg, 4);
-            call(c, GET_MESSAGE_LINE_WRAP_SIZE, &[this, text, string, out])?;
+            message_line_wrap_width_value(c, text, string)
         }
         1 => {
             let string = rd(c, msg, 4);
-            call(c, GET_MESSAGE_LINE_WRAP_SIZE_W, &[this, text, string, out])?;
+            message_line_wrap_width_w_value(c, text, string)
         }
         3 => {
             let id = rd(c, msg, 4);
             let found = locale_string(c, id)?;
             if found != 0 {
                 let text = rd(c, this, pf::TEXT_74);
-                call(c, GET_MESSAGE_LINE_WRAP_SIZE_W, &[this, text, found, out])?;
+                message_line_wrap_width_w_value(c, text, found)
             } else {
                 let id = rd(c, msg, 4);
+                // The missing-string text is lent on scratch to the narrow measurer (it copies
+                // the string through a register-level `strcpy`).
                 with_missing_string_text(c, id, |c, buffer| {
                     let text = rd(c, this, pf::TEXT_74);
-                    call(
-                        c,
-                        GET_MESSAGE_LINE_WRAP_SIZE,
-                        &[this, text, sx(buffer), out],
-                    )
-                })?;
+                    message_line_wrap_width_value(c, text, sx(buffer))
+                })
             }
         }
-        _ => {}
+        _ => Ok(None),
+    }
+}
+
+/// `cFEPopupConfirm_GetDescLineWrapSize(this, msg, out)` (0x1c93b0): the wrapped width of the
+/// description goes to `out[0]`.
+pub fn popup_confirm_get_desc_line_wrap_size(c: &mut Cpu, this: u64, msg: u64, out: u64) -> Flow {
+    if let Some(width) = desc_line_wrap_width_value(c, this, msg)? {
+        wrf(c, out, 0, width);
     }
     Ok(())
 }
@@ -2165,16 +2305,26 @@ pub fn popup_confirm_get_message_line_wrap_size_w(
     string: u64,
     out: u64,
 ) -> Flow {
+    if let Some(width) = message_line_wrap_width_w_value(c, text, string)? {
+        wrf(c, out, 0, width);
+    }
+    Ok(())
+}
+
+/// The owned core of `GetMessageLineWrapSizeW`: the width, `None` when there is no font (the
+/// old body then leaves `out` alone). The widget's own size comes back from its virtual slot
+/// `0xa0` through a lent buffer (a real boundary, read back as an ABI view).
+fn message_line_wrap_width_w_value(c: &mut Cpu, text: u64, string: u64) -> R<Option<FpuF32>> {
     let font = wrap_font(c, text)?;
     if font == 0 {
-        return Ok(());
+        return Ok(None);
     }
     let length = call(c, USTR_LENGTH, &[string])?;
     let bytes = (length as u32).wrapping_add(1).wrapping_shl(1);
     let buffer = call(c, NEW_ARRAY, &[sx(bytes), sx(ALLOC_NAME_WRAP_W), 0x100, 0])?;
     call(c, WIDE_COPY, &[buffer, string])?;
     let mut width = FpuF32::ZERO;
-    let mut done = false;
+    let mut result = None;
     with_stack(c, 0x10, |c, size| {
         let size = sx(size);
         wcall(c, text, SLOT_GET_SIZE, &[size])?;
@@ -2197,8 +2347,7 @@ pub fn popup_confirm_get_message_line_wrap_size_w(
                     let advance = FpuF32(c.f[0]) * scale_x;
                     width = width + advance;
                     if rdf(c, size, 0).lt(width) {
-                        wrf(c, out, 0, width - advance);
-                        done = true;
+                        result = Some(width - advance);
                         break;
                     }
                     cursor = cursor.wrapping_add(2);
@@ -2211,13 +2360,10 @@ pub fn popup_confirm_get_message_line_wrap_size_w(
         }
         Ok(())
     })?;
-    if !done {
-        wrf(c, out, 0, width);
-    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
-    Ok(())
+    Ok(Some(result.unwrap_or(width)))
 }
 flow_adapter!(
     popup_confirm_get_message_line_wrap_size_w_a,
@@ -2235,9 +2381,17 @@ pub fn popup_confirm_get_message_line_wrap_size(
     string: u64,
     out: u64,
 ) -> Flow {
+    if let Some(width) = message_line_wrap_width_value(c, text, string)? {
+        wrf(c, out, 0, width);
+    }
+    Ok(())
+}
+
+/// The owned core of `GetMessageLineWrapSize` (see the wide one).
+fn message_line_wrap_width_value(c: &mut Cpu, text: u64, string: u64) -> R<Option<FpuF32>> {
     let font = wrap_font(c, text)?;
     if font == 0 {
-        return Ok(());
+        return Ok(None);
     }
     let length = call(c, STR_LENGTH, &[string])?;
     let buffer = call(
@@ -2252,7 +2406,7 @@ pub fn popup_confirm_get_message_line_wrap_size(
     )?;
     call(c, STR_COPY, &[buffer, string])?;
     let mut width = FpuF32::ZERO;
-    let mut done = false;
+    let mut result = None;
     with_stack(c, 0x10, |c, size| {
         let size = sx(size);
         wcall(c, text, SLOT_GET_SIZE, &[size])?;
@@ -2273,8 +2427,7 @@ pub fn popup_confirm_get_message_line_wrap_size(
                 let advance = FpuF32(c.f[0]) * scale_x;
                 width = width + advance;
                 if rdf(c, size, 0).lt(width) {
-                    wrf(c, out, 0, width - advance);
-                    done = true;
+                    result = Some(width - advance);
                     break;
                 }
                 cursor = cursor.wrapping_add(1);
@@ -2282,13 +2435,10 @@ pub fn popup_confirm_get_message_line_wrap_size(
         }
         Ok(())
     })?;
-    if !done {
-        wrf(c, out, 0, width);
-    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
-    Ok(())
+    Ok(Some(result.unwrap_or(width)))
 }
 flow_adapter!(
     popup_confirm_get_message_line_wrap_size_a,
@@ -3072,9 +3222,9 @@ const ALLOC_NAME_ENTRY: u32 = 0x0046_61a0;
 const DOTS: u32 = 0x004a_1bd0;
 
 /// The old body's measure helper for ASCII text: the text's font, its scaled size in
-/// `f12`/`f13`, the result in `out`.
-fn measure_ascii(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
-    measure_font(c, text, Measured::Value(string), out, MEASURE_ASCII)
+/// `f12`/`f13`, the bounds `[x0, y0, x1, y1]` as an owned value.
+fn measure_ascii(c: &mut Cpu, text: u64, string: u64) -> R<[FpuF32; 4]> {
+    measure_font_value(c, text, Measured::Value(string), false)
 }
 
 /// `cFEPopupConfirm_CheckAndFixTextEntry(this, text, string)` (0x1ca6a0): show `string` in the
@@ -3087,49 +3237,43 @@ pub fn popup_confirm_check_and_fix_text_entry(
     string: u64,
 ) -> Flow {
     let scale = (rdf(c, text, 0x50), rdf(c, text, 0x54));
-    // Three scratch records: the widget's size, the measured entry text, the measured dots.
-    let (buffer, fixed) = with_stack(c, 0x30, |c, frame| {
-        let (size, extent, dots) = (sx(frame), sx(frame + 0x10), sx(frame + 0x20));
-        wcall(c, text, SLOT_GET_SIZE, &[size])?;
-        let font = call(c, GET_FONT, &[text])?;
-        let font_size = (rdf(c, font, 0x30) * scale.0, rdf(c, font, 0x34) * scale.1);
-        wrf(c, font, 0x38, font_size.0);
-        wrf(c, font, 0x3c, font_size.1);
-        let capacity = rd(c, this, 0x328);
-        let buffer = call(
-            c,
-            NEW_ARRAY,
-            &[
-                sx((capacity as u32).wrapping_add(4)),
-                sx(ALLOC_NAME_ENTRY),
-                0x100,
-                0,
-            ],
-        )?;
-        let length = call(c, STR_LENGTH, &[string])?;
-        let mut last = sx((length as u32).wrapping_sub(1));
-        call(c, STR_COPY, &[buffer, string])?;
-        measure_ascii(c, text, sx(DOTS), dots)?;
-        measure_ascii(c, text, buffer, extent)?;
-        let one = FpuF32::ONE;
-        let too_wide = |c: &mut Cpu| {
-            let width = rdf(c, size, 0) - rdf(c, dots, 8);
-            (width - one).lt(rdf(c, extent, 8))
-        };
-        let mut fixed = false;
-        if too_wide(c) {
-            fixed = true;
-            loop {
-                c.sb((buffer as u32).wrapping_add(last as u32), 0);
-                last = sx((last as u32).wrapping_sub(1));
-                measure_ascii(c, text, buffer, extent)?;
-                if !too_wide(c) {
-                    break;
-                }
+    // The widget's size (slot `0xa0`, a real boundary behind a lent buffer); the measured entry
+    // text and dots are owned rectangles.
+    let (size_x, _) = widget_size_value(c, text)?;
+    let font = call(c, GET_FONT, &[text])?;
+    let font_size = (rdf(c, font, 0x30) * scale.0, rdf(c, font, 0x34) * scale.1);
+    wrf(c, font, 0x38, font_size.0);
+    wrf(c, font, 0x3c, font_size.1);
+    let capacity = rd(c, this, 0x328);
+    let buffer = call(
+        c,
+        NEW_ARRAY,
+        &[
+            sx((capacity as u32).wrapping_add(4)),
+            sx(ALLOC_NAME_ENTRY),
+            0x100,
+            0,
+        ],
+    )?;
+    let length = call(c, STR_LENGTH, &[string])?;
+    let mut last = sx((length as u32).wrapping_sub(1));
+    call(c, STR_COPY, &[buffer, string])?;
+    let dots = measure_ascii(c, text, sx(DOTS))?;
+    let mut extent = measure_ascii(c, text, buffer)?;
+    let one = FpuF32::ONE;
+    let too_wide = |extent: &[FpuF32; 4]| (size_x - dots[2] - one).lt(extent[2]);
+    let mut fixed = false;
+    if too_wide(&extent) {
+        fixed = true;
+        loop {
+            c.sb((buffer as u32).wrapping_add(last as u32), 0);
+            last = sx((last as u32).wrapping_sub(1));
+            extent = measure_ascii(c, text, buffer)?;
+            if !too_wide(&extent) {
+                break;
             }
         }
-        Ok((buffer, fixed))
-    })?;
+    }
     if fixed {
         call(c, STR_CAT, &[buffer, sx(DOTS)])?;
         call(c, TEXT_SET_ASCII, &[text, buffer])?;
@@ -3155,81 +3299,80 @@ flow_adapter!(
 /// label, show them with the cursor (`0x88`) and marker (`0x8c`), set `info[0] = 1` and
 /// return 1. Otherwise hide them all, add the entry's size and return 0.
 pub fn popup_confirm_layout_text_entry(c: &mut Cpu, this: u64, info: u64) -> R<u64> {
-    with_stack(c, 0x30, |c, frame| {
-        let (size, item) = (sx(frame), sx(frame + 0x10));
-        if rd(c, info, 0) == u64::MAX {
-            let mut position = [
-                c.lwu(VEC_4FF0D8) as u32,
-                c.lwu(VEC_4FF0D8 + 4) as u32,
-                c.lwu(VEC_4FF0D8 + 8) as u32,
-            ];
-            let mut label_width = FpuF32::ZERO;
+    if rd(c, info, 0) == u64::MAX {
+        let mut position = [
+            c.lwu(VEC_4FF0D8) as u32,
+            c.lwu(VEC_4FF0D8 + 4) as u32,
+            c.lwu(VEC_4FF0D8 + 8) as u32,
+        ];
+        let mut label_width = FpuF32::ZERO;
+        // The label's size record; the old frame leaves it unwritten when there is no label
+        // (zero in the native code).
+        let mut size = (FpuF32::ZERO, FpuF32::ZERO);
+        let label = rd(c, this, 0x84);
+        let description = sub(info, 0x14);
+        if label != 0 {
+            call(c, SET_TEXT_FROM_DESC, &[this, label, description])?;
             let label = rd(c, this, 0x84);
-            let description = sub(info, 0x14);
-            if label != 0 {
-                call(c, SET_TEXT_FROM_DESC, &[this, label, description])?;
-                let label = rd(c, this, 0x84);
-                call(c, GET_WIDGET_SIZE, &[this, label, size])?;
-                let label = rd(c, this, 0x84);
-                call(c, MEASURE_DESC, &[this, label, description, item])?;
-                let label = rd(c, this, 0x84);
-                label_width = rdf(c, item, 8);
-                for (i, word) in position.iter_mut().enumerate() {
-                    *word = c.lwu(at(label, 0x44 + 4 * i as u32)) as u32;
-                }
-                // The label is the object register of both calls; `a2`/`a3` are not arguments.
-                wcall(c, label, SLOT_SET_STATIC, &[0])?;
-                let label = rd(c, this, 0x84);
-                wcall(c, label, SLOT_SET_VISIBLE, &[1])?;
+            size = widget_size_value(c, label)?;
+            let label = rd(c, this, 0x84);
+            label_width = measure_desc_value(c, label, description)?.size().0;
+            let label = rd(c, this, 0x84);
+            for (i, word) in position.iter_mut().enumerate() {
+                *word = c.lwu(at(label, 0x44 + 4 * i as u32)) as u32;
             }
-            if rd(c, this, 0x80) != 0 {
-                call(
-                    c,
-                    DESC_TO_STRING,
-                    &[this, sub(this, pf::STRING_2B0), sub(info, 0x1c)],
-                )?;
-                let x = FpuF32(position[0]) + label_width + TEN;
-                let entry = rd(c, this, 0x80);
-                c.sw(at(entry, 0x44), u64::from(x.0));
-                c.sw(at(entry, 0x48), u64::from(position[1]));
-                c.sw(at(entry, 0x4c), u64::from(position[2]));
-                call(c, ACCUMULATE_SIZE, &[this, sub(this, 0x260), size])?;
-                let entry = rd(c, this, 0x80);
-                wcall(c, entry, SLOT_SET_STATIC, &[0, entry])?;
-                let entry = rd(c, this, 0x80);
-                wcall(c, entry, SLOT_SET_VISIBLE, &[1, entry])?;
-            }
-            let cursor = rd(c, this, 0x88);
-            if cursor != 0 {
-                wcall(c, cursor, SLOT_SET_STATIC, &[0, cursor])?;
-                let cursor = rd(c, this, 0x88);
-                wcall(c, cursor, SLOT_SET_VISIBLE, &[1, cursor])?;
-            }
-            let marker = rd(c, this, 0x8c);
-            if marker != 0 {
-                wcall(c, marker, SLOT_SET_VISIBLE, &[1, marker])?;
-            }
-            wr(c, info, 0, 1);
-            Ok(1)
-        } else {
-            for field in [0x88u32, 0x84, 0x80] {
-                let widget = rd(c, this, field);
-                if widget != 0 {
-                    wcall(c, widget, SLOT_SET_STATIC, &[1, widget])?;
-                    let widget = rd(c, this, field);
-                    wcall(c, widget, SLOT_SET_VISIBLE, &[0, widget])?;
-                }
-            }
-            let marker = rd(c, this, 0x8c);
-            if marker != 0 {
-                wcall(c, marker, SLOT_SET_VISIBLE, &[0, marker])?;
-            }
-            let entry = rd(c, this, 0x80);
-            call(c, GET_WIDGET_SIZE, &[this, entry, size])?;
-            call(c, ACCUMULATE_SIZE, &[this, sub(this, 0x260), size])?;
-            Ok(0)
+            // The label is the object register of both calls; `a2`/`a3` are not arguments.
+            wcall(c, label, SLOT_SET_STATIC, &[0])?;
+            let label = rd(c, this, 0x84);
+            wcall(c, label, SLOT_SET_VISIBLE, &[1])?;
         }
-    })
+        if rd(c, this, 0x80) != 0 {
+            call(
+                c,
+                DESC_TO_STRING,
+                &[this, sub(this, pf::STRING_2B0), sub(info, 0x1c)],
+            )?;
+            let x = FpuF32(position[0]) + label_width + TEN;
+            let entry = rd(c, this, 0x80);
+            c.sw(at(entry, 0x44), u64::from(x.0));
+            c.sw(at(entry, 0x48), u64::from(position[1]));
+            c.sw(at(entry, 0x4c), u64::from(position[2]));
+            accumulate_size_value(c, sub(this, 0x260), size.0, size.1);
+            let entry = rd(c, this, 0x80);
+            wcall(c, entry, SLOT_SET_STATIC, &[0, entry])?;
+            let entry = rd(c, this, 0x80);
+            wcall(c, entry, SLOT_SET_VISIBLE, &[1, entry])?;
+        }
+        let cursor = rd(c, this, 0x88);
+        if cursor != 0 {
+            wcall(c, cursor, SLOT_SET_STATIC, &[0, cursor])?;
+            let cursor = rd(c, this, 0x88);
+            wcall(c, cursor, SLOT_SET_VISIBLE, &[1, cursor])?;
+        }
+        let marker = rd(c, this, 0x8c);
+        if marker != 0 {
+            wcall(c, marker, SLOT_SET_VISIBLE, &[1, marker])?;
+        }
+        wr(c, info, 0, 1);
+        Ok(1)
+    } else {
+        for field in [0x88u32, 0x84, 0x80] {
+            let widget = rd(c, this, field);
+            if widget != 0 {
+                wcall(c, widget, SLOT_SET_STATIC, &[1, widget])?;
+                let widget = rd(c, this, field);
+                wcall(c, widget, SLOT_SET_VISIBLE, &[0, widget])?;
+            }
+        }
+        let marker = rd(c, this, 0x8c);
+        if marker != 0 {
+            wcall(c, marker, SLOT_SET_VISIBLE, &[0, marker])?;
+        }
+        let entry = rd(c, this, 0x80);
+        let (width, height) = widget_size_value(c, entry)?;
+        accumulate_size_value(c, sub(this, 0x260), width, height);
+        Ok(0)
+    }
 }
 value_adapter!(
     popup_confirm_layout_text_entry_a,
@@ -3240,8 +3383,9 @@ value_adapter!(
 
 const DESC_TO_STRING: u32 = 0x001c_80e8;
 
-/// The replacements of this unit are not installed yet: the orchestrator installs after the
-/// combined qualification (`CANDIDATES`).
+/// The replacements of this unit. The size, measuring and wrapping results are owned values
+/// (`*_value` cores); the only buffers lent to a callee are the vec3/colour of one call and the
+/// 0x10-byte record behind the widgets' virtual size slot `0xa0` (a real boundary).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
         0x001c_58e8,
@@ -3457,6 +3601,81 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x001c97e0,
         popup_confirm_set_wrapped_text_a,
         "cFEPopupConfirm_SetWrappedText",
+    ),
+    (
+        0x001c_5c30,
+        popup_confirm_transition_in_a,
+        "cFEPopupConfirm_v07",
+    ),
+    (
+        0x001c_6d30,
+        popup_confirm_layout_text_entry_a,
+        "cFEPopupConfirm_LayoutTextEntry",
+    ),
+    (
+        0x001c_70f0,
+        popup_confirm_resize_text_widgets_a,
+        "cFEPopupConfirm_ResizeTextWidgets",
+    ),
+    (
+        0x001c_7258,
+        popup_confirm_layout_body_text_a,
+        "cFEPopupConfirm_LayoutBodyText",
+    ),
+    (
+        0x001c_7388,
+        popup_confirm_layout_options_a,
+        "cFEPopupConfirm_LayoutOptions",
+    ),
+    (
+        0x001c_7eb0,
+        popup_confirm_layout_text_entry_box_a,
+        "cFEPopupConfirm_LayoutTextEntryBox",
+    ),
+    (
+        0x001c_8628,
+        popup_confirm_get_widget_size_a,
+        "cFEPopupConfirm_GetWidgetSize",
+    ),
+    (
+        0x001c_8678,
+        popup_confirm_layout_title_a,
+        "cFEPopupConfirm_LayoutTitle",
+    ),
+    (
+        0x001c_8930,
+        popup_confirm_set_widget_align_a,
+        "cFEPopupConfirm_SetWidgetAlign",
+    ),
+    (
+        0x001c_9038,
+        popup_confirm_get_text_box_size_w_a,
+        "cFEPopupConfirm_GetTextBoxSizeW",
+    ),
+    (
+        0x001c_9210,
+        popup_confirm_get_text_box_size_a,
+        "cFEPopupConfirm_GetTextBoxSize",
+    ),
+    (
+        0x001c_94b0,
+        popup_confirm_get_message_line_wrap_size_w_a,
+        "cFEPopupConfirm_GetMessageLineWrapSizeW",
+    ),
+    (
+        0x001c_9648,
+        popup_confirm_get_message_line_wrap_size_a,
+        "cFEPopupConfirm_GetMessageLineWrapSize",
+    ),
+    (
+        0x001c_9938,
+        popup_confirm_word_wrap_w_a,
+        "cFEPopupConfirm_WordWrapW",
+    ),
+    (
+        0x001c_a6a0,
+        popup_confirm_check_and_fix_text_entry_a,
+        "cFEPopupConfirm_CheckAndFixTextEntry",
     ),
 ];
 
@@ -3829,12 +4048,86 @@ mod tests {
         0x40f0_0000,
     ];
 
+    enum Mode {
+        Fake,
+        Real,
+        Fold,
+    }
+
+    /// Callees the typed side folded into owned cores (`*_value`): the old body runs the real
+    /// generated callee for them, so both sides make the same calls below it.
+    const REAL_CALLEES: [(u32, &[u32]); 7] = [
+        (
+            0x001c_6d30,
+            &[GET_WIDGET_SIZE, MEASURE_DESC, ACCUMULATE_SIZE],
+        ),
+        (
+            0x001c_7258,
+            &[
+                GET_DESC_LINE_WRAP_SIZE,
+                GET_MESSAGE_LINE_WRAP_SIZE,
+                GET_MESSAGE_LINE_WRAP_SIZE_W,
+            ],
+        ),
+        (
+            0x001c_7388,
+            &[GET_WIDGET_SIZE, MEASURE_DESC, ACCUMULATE_SIZE],
+        ),
+        (0x001c_8678, &[MEASURE_DESC, ACCUMULATE_SIZE]),
+        (0x001c_9038, &[MEASURE_LINE_W, ACCUMULATE_SIZE]),
+        (0x001c_9210, &[MEASURE_LINE, ACCUMULATE_SIZE]),
+        (
+            0x001c_93b0,
+            &[GET_MESSAGE_LINE_WRAP_SIZE, GET_MESSAGE_LINE_WRAP_SIZE_W],
+        ),
+    ];
+
+    /// Entries whose typed side measures text with the owned `Font_MeasureText[W]` cores.
+    const FOLDED_MEASURE: [u32; 9] = [
+        0x001c_6d30,
+        0x001c_7388,
+        0x001c_8320,
+        0x001c_84a8,
+        0x001c_8568,
+        0x001c_8678,
+        0x001c_9038,
+        0x001c_9210,
+        0x001c_a6a0,
+    ];
+
+    fn callee_mode(c: &mut Cpu, target: u32) -> Mode {
+        let entry = c.bus.read32(ENTRY_WORD);
+        if (target == MEASURE_ASCII || target == MEASURE_WIDE) && FOLDED_MEASURE.contains(&entry) {
+            return Mode::Fold;
+        }
+        let real = REAL_CALLEES
+            .iter()
+            .any(|(e, targets)| *e == entry && targets.contains(&target));
+        if real {
+            Mode::Real
+        } else {
+            Mode::Fake
+        }
+    }
+
     macro_rules! gated_fakes {
         ($(($fake:ident, $slot:path, $old:path, $address:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    match callee_mode(c, $address) {
+                        // The old body's callee runs as the real generated body (its own
+                        // callees stay fakes, as the typed core's calls do); the call into it
+                        // is not part of the comparison, the typed side having folded it.
+                        Mode::Real => {
+                            let _ = ssx3_ee_rt::prof::trace::pop_last();
+                            return $old(c);
+                        }
+                        // `Font_MeasureText[W]`: a leaf the typed side runs as an owned core.
+                        Mode::Fold => return fakes::fold(c, $old),
+                        Mode::Fake => {}
                     }
                     fake(c, $address);
                 }
@@ -4533,13 +4826,18 @@ mod tests {
     /// Entries whose old body formats (and hashes) private text on its own stack: the typed
     /// side formats natively (`FindWidgets`' `Option%d`; the `String %08x` text of a missing
     /// locale string in the description functions, lent to one callee).
-    const PRIVATE_TEXT_ENTRIES: [u32; 6] = [
+    const PRIVATE_TEXT_ENTRIES: [u32; 10] = [
         0x001c_6230,
         0x001c_80e8,
         0x001c_8320,
         0x001c_8ef0,
         0x001c_93b0,
         0x001c_97e0,
+        // Their old bodies run the real description measurers, which format the text privately.
+        0x001c_6d30,
+        0x001c_7258,
+        0x001c_7388,
+        0x001c_8678,
     ];
 
     fn find_map(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
@@ -4642,7 +4940,12 @@ mod tests {
             CFG_GET_OPTION_CONFIRM => sx(OPTREC + 12 * ((h % 8) as u32)),
             CFG_GET_OPTION => sx(DESCS + 8 * ((h % 8) as u32)),
             GET_FONT => {
-                if h % 9 == 0 {
+                // The folded measurers walk the real glyph tables of `font_fixture`: a missing
+                // font would make them read the glyph table of address 0 (low RAM words), a
+                // search that need not end, and the cut loop of `CheckAndFixTextEntry` never
+                // fits.
+                let measured = FOLDED_MEASURE.contains(&c.bus.read32(ENTRY_WORD));
+                if h % 9 == 0 && !measured {
                     0
                 } else {
                     sx(FONT)
@@ -4724,7 +5027,13 @@ mod tests {
                 let out = a[1] as u32;
                 let entry = c.bus.read32(ENTRY_WORD);
                 let first = if entry == 0x001c_a6a0 {
-                    0x4420_0000
+                    // 640 (the text fits) or 40 (the entry text is cut and dotted): the measured
+                    // widths come from the real fonts of `font_fixture`.
+                    if c.bus.read32(SALT) & 1 == 1 {
+                        0x4220_0000
+                    } else {
+                        0x4420_0000
+                    }
                 } else {
                     fl(h >> 8)
                 };
@@ -4978,6 +5287,56 @@ mod tests {
         }
         let line = pick(r, &[0, 1, 12, 20]);
         c.bus.write32(FONT + 0x14, line);
+        font_fixture(c, seed, entry);
+    }
+
+    const GLYPHS: u32 = BASE + 0x2_c000;
+
+    /// A valid font for the real `Font_MeasureText[W]` the old bodies run: a direct glyph table
+    /// for the characters `0x20..=0xff` (every character the fixtures use), small advances and
+    /// sizes, and a shadow of either sign. `CheckAndFixTextEntry` gets fixed metrics so that its
+    /// cut-and-dot loop ends.
+    fn font_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        c.bus.write32(FONT, 0);
+        c.bus.write32(FONT + 4, GLYPHS);
+        c.bus.write32(FONT + 8, 0);
+        c.bus.write32(FONT + 0xc, 0x20);
+        c.bus.write32(FONT + 0x10, 0xff);
+        let shadow = [0, 0x3f80_0000, 0xc060_0000, 0x3f00_0000];
+        c.bus.write32(FONT + 0x28, shadow[(seed % 4) as usize]);
+        c.bus
+            .write32(FONT + 0x2c, shadow[((seed / 4) % 4) as usize]);
+        let mut x = seed.wrapping_mul(0x9e37_79b9) ^ entry;
+        let mut next = move || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x >> 16
+        };
+        for g in 0..0xe0u32 {
+            let glyph = GLYPHS + 12 * g;
+            for offset in 0..12 {
+                c.bus.write8(glyph + offset, 0);
+            }
+            c.bus.write16(glyph, (g + 0x20) as u16);
+            if entry == 0x001c_a6a0 {
+                c.bus.write8(glyph + 2, 4);
+                c.bus.write8(glyph + 3, 8);
+                c.bus.write8(glyph + 8, 4);
+            } else {
+                c.bus.write8(glyph + 2, (next() % 12) as u8);
+                c.bus.write8(glyph + 3, (next() % 12) as u8);
+                c.bus.write8(glyph + 8, (next() % 10) as u8);
+                c.bus.write8(glyph + 9, (next() % 5) as u8);
+                c.bus.write8(glyph + 10, (next() % 5) as u8);
+            }
+        }
+        if entry == 0x001c_a6a0 {
+            c.bus.write32(FONT + 0x30, 0x3f80_0000);
+            c.bus.write32(FONT + 0x34, 0x3f80_0000);
+            for k in 1..=8u32 {
+                c.bus.write32(WID + 0x200 * k + 0x50, 0x3f80_0000);
+                c.bus.write32(WID + 0x200 * k + 0x54, 0x3f80_0000);
+            }
+        }
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -5035,7 +5394,14 @@ mod tests {
             0x001c_5e58 => c.g[A1][0] = u64::from(seed % 2) | u64::from(r.next_u32() & 0x100),
             0x001c_5f20 => c.f[12] = float(r),
             0x001c_6b08 | 0x001c_7040 | 0x001c_7258 | 0x001c_8678 => c.g[A1][0] = sx(CFG),
-            0x001c_7388 => c.g[A1][0] = sx(CFG),
+            0x001c_7388 => {
+                // A count of 6 walks one slot past the five option widgets, onto `+0xa4` (a mode
+                // word here, 1..6: not a widget). The old body would read the size of a widget
+                // that is not there from its own unwritten stack buffer (an undefined read, a
+                // different stale word on each side): that slot is empty.
+                c.bus.write32(THIS + 0xa4, 0);
+                c.g[A1][0] = sx(CFG);
+            }
             0x001c_6d30 => {
                 // Alternate the text-entry mode (`info[0] == -1`) with the plain options. The
                 // entry mode with a missing label and a present entry text reads the old frame's
@@ -5452,7 +5818,7 @@ mod tests {
 
     #[test]
     fn t_001c6d30_cfepopupconfirmlayouttextentry() {
-        boundary(old_001c6d30, new_001c6d30, 0x001c_6d30, 96);
+        boundary_find(old_001c6d30, new_001c6d30, 0x001c_6d30, 96);
     }
 
     #[test]
@@ -5477,7 +5843,7 @@ mod tests {
 
     #[test]
     fn t_001c7258_cfepopupconfirmlayoutbodytext() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c7258__generated,
             popup_confirm_layout_body_text_a,
             0x001c_7258,
@@ -5487,7 +5853,7 @@ mod tests {
 
     #[test]
     fn t_001c7388_cfepopupconfirmlayoutoptions() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c7388__generated,
             popup_confirm_layout_options_a,
             0x001c_7388,
@@ -5597,7 +5963,7 @@ mod tests {
 
     #[test]
     fn t_001c84a8_cfepopupconfirmmeasureline() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c84a8__generated,
             popup_confirm_measure_line_a,
             0x001c_84a8,
@@ -5607,7 +5973,7 @@ mod tests {
 
     #[test]
     fn t_001c8568_cfepopupconfirmmeasurelinew() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c8568__generated,
             popup_confirm_measure_line_w_a,
             0x001c_8568,
@@ -5627,7 +5993,7 @@ mod tests {
 
     #[test]
     fn t_001c8678_cfepopupconfirmlayouttitle() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c8678__generated,
             popup_confirm_layout_title_a,
             0x001c_8678,
@@ -5687,7 +6053,7 @@ mod tests {
 
     #[test]
     fn t_001c9038_cfepopupconfirmgettextboxsizew() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c9038__generated,
             popup_confirm_get_text_box_size_w_a,
             0x001c_9038,
@@ -5697,7 +6063,7 @@ mod tests {
 
     #[test]
     fn t_001c9210_cfepopupconfirmgettextboxsize() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c9210__generated,
             popup_confirm_get_text_box_size_a,
             0x001c_9210,

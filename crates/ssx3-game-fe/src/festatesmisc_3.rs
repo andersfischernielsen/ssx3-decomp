@@ -18,6 +18,7 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::festates_2::with_stack;
 use crate::ps2f::FpuF32;
 use crate::text_support::{
     set_string, set_string_bytes, state_hide_object_bytes, state_show_object_bytes,
@@ -27,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_seg::seg_14b10::trick_build_name_value;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
@@ -1065,6 +1067,252 @@ value_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// The highlights and race pages (n47). Same shape as the freestyle page: every widget name and
+// text built with `sprintf` is an owned `Vec<u8>`. The trick-name producers are owned cores
+// (`trick_build_name_value`, and `bonus_trick_name_value` below); the 8-byte trick id is a Rust
+// value lent to the name core in a `with_stack` cell (an accepted bridge: the core reads the id
+// fields from guest memory).
+
+const GET_RECORD_LEVEL: u32 = 0x0015_52b0;
+const FORMAT_MIN_SEC: u32 = 0x0020_a1a8;
+const HL_ARROW_UP: u32 = la(0x0047_0000, -0xd98);
+const HL_ARROW_DOWN: u32 = la(0x0047_0000, -0xd88);
+const HL_FORMAT_SLOT: u32 = la(0x004a_0000, 0x2380);
+const HL_FORMAT_LEVEL_NAME: u32 = la(0x004a_0000, 0x2388);
+const HL_FORMAT_ON: u32 = la(0x0047_0000, -0xd78);
+const HL_FORMAT_OFF: u32 = la(0x0047_0000, -0xd68);
+const HL_FORMAT_TRICK_SLOT: u32 = la(0x004a_0000, 0x2390);
+const HL_FORMAT_TRICK_TEXT: u32 = la(0x0047_0000, -0xd58);
+const HL_FORMAT_REQ_SLOT: u32 = la(0x0047_0000, -0xd40);
+const HL_LOCKED_TEXT_ID: u32 = la(0x0047_0000, -0xd30);
+/// The pointer table of the level names (`%s%d` with the step number) and the 24 trick words,
+/// one per highlight step.
+const HL_LEVEL_NAMES: u32 = la(0x0044_0000, 0x1ba0);
+const HL_TRICKS: u32 = la(0x0044_0000, 0x1b40);
+/// The 24-entry bonus-trick table (16 bytes each; the first word is the trick).
+const BONUS_TABLE: u32 = la(0x0044_0000, -0x29f8);
+const BONUS_COUNT: u32 = 24;
+const BONUS_SIZE: u32 = 0x10;
+
+const RACE_ARROW_UP: u32 = la(0x0047_0000, -0xd18);
+const RACE_ARROW_DOWN: u32 = la(0x0047_0000, -0xd08);
+const RACE_HEADER: u32 = la(0x0047_0000, -0xcf8);
+const RACE_FORMAT_PEAK: u32 = la(0x0047_0000, -0xce8);
+const RACE_FORMAT_TRACK: u32 = la(0x0047_0000, -0xcd8);
+const RACE_FORMAT_MEDAL: u32 = la(0x0047_0000, -0xcc8);
+const RACE_FORMAT_TIME: u32 = la(0x004a_0000, 0x23a8);
+const RACE_FORMAT_JAM: u32 = la(0x004a_0000, 0x23a0);
+/// The race-row event words (`0x4780d0`) and their peak numbers (`0x4780f0`).
+const RACE_EVENTS: u32 = RANK_EVENTS;
+/// The peak number table of the race page (`lui 0x48, -0x7f10`: the old body's own table, 0x20
+/// bytes below the freestyle events).
+const RACE_PEAKS: u32 = la(0x0048_0000, -0x7f10);
+
+/// The name of the trick id `id` (the 8-byte word), through the owned `Trick_BuildName` core.
+fn trick_name_of(c: &mut Cpu, id: u64) -> R<Vec<u8>> {
+    with_stack(c, 8, |c, cell| {
+        c.sd(cell, id);
+        Ok(trick_build_name_value(c, cell).bytes)
+    })
+}
+
+/// `Trick_GetBonusTrickName(buf, trick, size)` (0x116e08) as an owned value: the name of the
+/// required trick of the first bonus-table entry whose first word (sign-extended) is `trick`;
+/// empty (`buf[0] = 0`) when there is none. The old body cleared an 8-byte id with `EA_MemSet` and
+/// OR-ed the seven table fields in; here the id is a Rust value. (The same logic lives in
+/// `ssx3-game-ai`'s `get_bonus_trick_name`, which this crate cannot depend on.)
+fn bonus_trick_name_value(c: &mut Cpu, trick: u64) -> R<Vec<u8>> {
+    for index in 0..BONUS_COUNT {
+        let entry = BONUS_TABLE + BONUS_SIZE * index;
+        if c.lw(entry) != trick {
+            continue;
+        }
+        let byte = |c: &mut Cpu, k: u32| c.lbu(entry + k);
+        let mut id = 0u64;
+        id |= (byte(c, 8) & 3) << 10;
+        id |= (byte(c, 9) & 0xf) << 12;
+        id |= (byte(c, 10) & 7) << 16;
+        id |= (byte(c, 11) & 7) << 19;
+        id |= (byte(c, 12) & 0xf) << 28;
+        id |= (byte(c, 13) & 0x7f) << 35;
+        id |= (byte(c, 14) & 0x7f) << 43;
+        if (id >> 32) as u32 & 0x3_f800 != 0 {
+            id |= 1 << 42;
+        }
+        return trick_name_of(c, id);
+    }
+    Ok(Vec::new())
+}
+
+/// `UIState_ShowObject` / `HideObject` by address: the name is a guest constant.
+fn toggle_constant(c: &mut Cpu, this: u64, name: u32, show: bool) -> R<()> {
+    let target = if show { SHOW_OBJECT } else { HIDE_OBJECT };
+    call(c, target, &[this, name as u64])?;
+    Ok(())
+}
+
+/// `cFEStateCareerStats_ShowHighlightsPage` (0x1f5da0): the up/down arrows (`+0x4c` > 0, `+3 < 24`)
+/// and three rows (`row + scroll` split into level and step by 3): the step's name text, a
+/// checkmark or checkbox by the score interface's highlight level, the trick's name and, when the
+/// step is done, the required bonus trick (the locked text otherwise). Every name and text is an
+/// owned value. Returns 0 (the loop's last compare).
+pub fn career_stats_show_highlights_page(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    // The old body keeps the interface in a stack word: its upper half is clean.
+    let score = sx(call(c, BE_GET_INTERFACE, &[library, 8])? as u32);
+    let scroll = rd(c, this, CS_HIGHLIGHT_ROW) as i64;
+    toggle_constant(c, this, HL_ARROW_UP, scroll > 0)?;
+    let scroll = rd(c, this, CS_HIGHLIGHT_ROW) as u32;
+    toggle_constant(c, this, HL_ARROW_DOWN, (scroll.wrapping_add(3) as i32) < 24)?;
+    for row in 0..3u32 {
+        let scroll = rd(c, this, CS_HIGHLIGHT_ROW) as u32;
+        let index = row.wrapping_add(scroll) as i32;
+        let level = index / 3;
+        let step = index % 3;
+        let number = Arg::Int(u64::from(row + 1));
+        let trick_word_at = HL_TRICKS.wrapping_add((index as u32) << 2);
+        let mut done = false;
+        let name = text_of(c, HL_FORMAT_SLOT, &[number]);
+        let widget = find_named_bytes(c, this, &name)?;
+        if widget != 0 {
+            let level_name = c.lw(HL_LEVEL_NAMES.wrapping_add((level as u32) << 2)) as u32;
+            let text = text_of(
+                c,
+                HL_FORMAT_LEVEL_NAME,
+                &[
+                    Arg::GuestStr(level_name),
+                    Arg::Int(sx(step.wrapping_add(1) as u32)),
+                ],
+            );
+            let text_id = sx(str_hash_bytes(&text));
+            call(c, SET_TEXT_BY_ID, &[widget, text_id])?;
+            let on = text_of(c, HL_FORMAT_ON, &[number]);
+            let off = text_of(c, HL_FORMAT_OFF, &[number]);
+            let reached = call(c, GET_RECORD_LEVEL, &[score, sx(level as u32)])?;
+            if (step as i64) < (reached as i64) {
+                state_show_object_bytes(c, this, &on)?;
+                done = true;
+                state_hide_object_bytes(c, this, &off)?;
+            } else {
+                state_hide_object_bytes(c, this, &on)?;
+                state_show_object_bytes(c, this, &off)?;
+            }
+        }
+        let name = text_of(c, HL_FORMAT_TRICK_SLOT, &[number]);
+        let widget = find_named_bytes(c, this, &name)?;
+        if widget != 0 {
+            // `EA_MemSet(id, 0, 8)`, then the table word's low five bits into the id's top five.
+            let id = u64::from(c.lwu(trick_word_at) as u32) << 59;
+            let trick = trick_name_of(c, id)?;
+            let text = text_of(c, HL_FORMAT_TRICK_TEXT, &[Arg::Str(&trick)]);
+            set_string_bytes(c, widget, &text)?;
+        }
+        let name = text_of(c, HL_FORMAT_REQ_SLOT, &[number]);
+        let widget = find_named_bytes(c, this, &name)?;
+        if widget != 0 {
+            if done {
+                let trick = c.lw(trick_word_at);
+                let text = bonus_trick_name_value(c, trick)?;
+                set_string_bytes(c, widget, &text)?;
+            } else {
+                let text_id = call(c, STR_HASH, &[HL_LOCKED_TEXT_ID as u64])?;
+                call(c, SET_TEXT_BY_ID, &[widget, text_id])?;
+            }
+        }
+    }
+    Ok(0)
+}
+value_adapter!(
+    career_stats_show_highlights_page_a,
+    career_stats_show_highlights_page,
+    this = 0
+);
+
+/// `cFEStateCareerStats_ShowRacePage` (0x1f60e0): the arrows (`+0x50` > 0, `+5 < count (+0x58)`),
+/// the `medals / count` header and five rows of peak number, track (`<name> Race` for every third
+/// row), time (`FE_FormatMinSec` of the record) and medal marker (the done mask at `+0x60`); rows
+/// past the count are hidden. Every name and text is an owned value. Returns 0.
+pub fn career_stats_show_race_page(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let race = call(c, BE_GET_INTERFACE, &[library, 0])?;
+    let scroll = rd(c, this, CS_RACE_ROW) as i64;
+    toggle_constant(c, this, RACE_ARROW_UP, scroll > 0)?;
+    let scroll = rd(c, this, CS_RACE_ROW) as u32;
+    let rows = rd(c, this, CS_RACE_ROWS) as u32 as i32;
+    toggle_constant(
+        c,
+        this,
+        RACE_ARROW_DOWN,
+        (scroll.wrapping_add(5) as i32) < rows,
+    )?;
+    let hash = call(c, STR_HASH, &[RACE_HEADER as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let header = call(c, FIND_OBJECT, &[screen, hash])?;
+    let rows = rd(c, this, CS_RACE_ROWS);
+    let medals = rd(c, this, CS_RACE_MEDALS);
+    let text = text_of(c, FMT_COUNT, &[Arg::Int(medals), Arg::Int(rows)]);
+    set_string_bytes(c, header, &text)?;
+    for slot in 0..5u32 {
+        let scroll = rd(c, this, CS_RACE_ROW) as u32;
+        let rows = rd(c, this, CS_RACE_ROWS) as u32 as i32;
+        let index = slot.wrapping_add(scroll) as i32;
+        let slot_arg = Arg::Int(u64::from(slot));
+        if index < rows {
+            let name = text_of(c, RACE_FORMAT_PEAK, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            let peak = c.lw(RACE_PEAKS.wrapping_add((index as u32) << 2));
+            let text = text_of(c, FMT_INT, &[Arg::Int(sx((peak as u32).wrapping_add(1)))]);
+            set_string_bytes(c, widget, &text)?;
+            let name = text_of(c, RACE_FORMAT_TRACK, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            let event_at = RACE_EVENTS.wrapping_add((index as u32) << 2);
+            let record;
+            if index % 3 == 0 {
+                let event = c.lw(event_at);
+                let track = call(c, GET_TRACK_NAME, &[race, event])?;
+                let text = text_of(c, RACE_FORMAT_JAM, &[Arg::GuestStr(track as u32)]);
+                let event = c.lw(event_at);
+                record = call(c, GET_EVENT_RECORD, &[race, event, 4])?;
+                set_string_bytes(c, widget, &text)?;
+            } else {
+                let event = c.lw(event_at);
+                record = call(c, GET_EVENT_RECORD, &[race, event, 0])?;
+                let event = c.lw(event_at);
+                let track = call(c, GET_TRACK_NAME, &[race, event])?;
+                set_string(c, widget, track)?;
+            }
+            let name = text_of(c, RACE_FORMAT_TIME, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            let time = call(c, FORMAT_MIN_SEC, &[record])?;
+            set_string(c, widget, time)?;
+            let name = text_of(c, RACE_FORMAT_MEDAL, &[slot_arg]);
+            let mask = rd(c, this, CS_RACE_MASK) as u32;
+            if mask & 1u32.wrapping_shl(index as u32 & 31) != 0 {
+                state_show_object_bytes(c, this, &name)?;
+            } else {
+                state_hide_object_bytes(c, this, &name)?;
+            }
+        } else {
+            for format in [
+                RACE_FORMAT_PEAK,
+                RACE_FORMAT_TRACK,
+                RACE_FORMAT_TIME,
+                RACE_FORMAT_MEDAL,
+            ] {
+                let name = text_of(c, format, &[slot_arg]);
+                state_hide_object_bytes(c, this, &name)?;
+            }
+        }
+    }
+    Ok(0)
+}
+value_adapter!(
+    career_stats_show_race_page_a,
+    career_stats_show_race_page,
+    this = 0
+);
+
+// ---------------------------------------------------------------------------------------------
 // HUDMeter (ovstatetrophy.cpp): a screen-space bar whose rectangle block lives at the start of
 // the object.
 
@@ -1357,6 +1605,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         career_stats_show_records_page_a,
         "cFEStateCareerStats_ShowRecordsPage",
     ),
+    (
+        0x001f_5da0,
+        career_stats_show_highlights_page_a,
+        "cFEStateCareerStats_ShowHighlightsPage",
+    ),
+    (
+        0x001f_60e0,
+        career_stats_show_race_page_a,
+        "cFEStateCareerStats_ShowRacePage",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -1440,6 +1698,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001f_6890,
         career_stats_show_records_page_a,
         "cFEStateCareerStats_ShowRecordsPage",
+    ),
+    (
+        0x001f_5da0,
+        career_stats_show_highlights_page_a,
+        "cFEStateCareerStats_ShowHighlightsPage",
+    ),
+    (
+        0x001f_60e0,
+        career_stats_show_race_page_a,
+        "cFEStateCareerStats_ShowRacePage",
     ),
 ];
 
@@ -2335,6 +2603,12 @@ mod n35_pages {
     const WIDE_LENGTH: u32 = 0x003d_bca0;
     const WIDE_COPY: u32 = 0x003d_be20;
     const WIDE_NCOPY: u32 = 0x003d_be40;
+    const MEM_SET: u32 = 0x003e_6448;
+    const BUILD_NAME: u32 = 0x0011_6950;
+    const BONUS_NAME: u32 = 0x0011_6e08;
+    /// Nonzero: `UIScreen_FindObject` on the screen misses now and then (the highlights page
+    /// checks every widget; the other pages do not).
+    const NULL_FINDS: u32 = BASE + 0x1c;
 
     // This module's private range, gate word and magic.
     const BASE: u32 = DATA + 0x90_0000;
@@ -2388,6 +2662,8 @@ mod n35_pages {
             HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
             SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
             SET_STRING => ee::s13::f_003a0c50__generated(c),
+            BUILD_NAME => ee::s00::f_00116950__generated(c),
+            MEM_SET => ee::s14::f_003e6448__generated(c),
             _ => unreachable!(),
         }
     }
@@ -2398,6 +2674,9 @@ mod n35_pages {
         let drop = match rec[0] as u32 {
             SET_STRING | 0x001f_6840 | SET_ASCII | ASCII_TO_WIDE | SET_WIDE_STRING
             | WIDE_LENGTH | WIDE_COPY | WIDE_NCOPY => true,
+            // The id memset and the name build the typed side does as owned values (leaf calls
+            // made by the old page itself; those inside the folded bonus name are not recorded).
+            MEM_SET | BUILD_NAME => true,
             ASCII_LENGTH => in_stack(rec[1]),
             HIDE_OBJECT | SHOW_OBJECT => in_stack(rec[2]),
             _ => false,
@@ -2423,7 +2702,10 @@ mod n35_pages {
                 }
                 return ee::s10::f_00317670__generated(c);
             }
-            HIDE_OBJECT | SHOW_OBJECT | SET_STRING => return run_generated(c, target),
+            HIDE_OBJECT | SHOW_OBJECT | SET_STRING | BUILD_NAME | MEM_SET => {
+                return run_generated(c, target)
+            }
+            BONUS_NAME => return fakes::fold(c, ee::s00::f_00116e08__generated),
             _ => {}
         }
         let seed = c.bus.read32(SEED);
@@ -2445,13 +2727,19 @@ mod n35_pages {
             GET_CHARACTER_ID => wide(seed, seed % 5),
             GET_BEST_RECORDS => wide(seed, RECORDS + [0, 4, 2][(seed % 3) as usize]),
             GET_TRACK_NAME => wide(seed + n, NAMES + 0x20 * (args[1] as u32 % 8)),
+            FORMAT_MIN_SEC => wide(seed + n, NAMES + 0x20 * (args[0] as u32 % 8)),
+            GET_RECORD_LEVEL => [0, 1, 2, 3, u64::MAX][((seed + n) % 5) as usize],
             MAP_EVENT_TYPE => args[1] % 6,
             GET_EVENT_RECORD => {
                 [0, 7, 1234, u64::MAX, 0x1_0000_0063, 59, 0x8000_0000][((seed + n) % 7) as usize]
             }
             FIND_OBJECT => {
                 // A list walk (`Hide`/`Show`) misses now and then and goes on to the next node.
-                if args[0] as u32 == NODE && (seed + n) % 3 == 0 {
+                if (args[0] as u32 == NODE && (seed + n) % 3 == 0)
+                    || (c.bus.read32(NULL_FINDS) != 0
+                        && args[0] as u32 == SCREEN_OBJ
+                        && (seed + n) % 4 == 0)
+                {
                     0
                 } else {
                     wide(seed + n, widget(n))
@@ -2628,6 +2916,41 @@ mod n35_pages {
             ee::s13::f_003a1000__generated,
             SET_TEXT_BY_ID
         ),
+        (
+            mem_set,
+            P_MEM_SET,
+            ee::s14::OVERRIDE_003E6448,
+            ee::s14::f_003e6448__generated,
+            MEM_SET
+        ),
+        (
+            build_name,
+            P_BUILD_NAME,
+            ee::s00::OVERRIDE_00116950,
+            ee::s00::f_00116950__generated,
+            BUILD_NAME
+        ),
+        (
+            bonus_name,
+            P_BONUS_NAME,
+            ee::s00::OVERRIDE_00116E08,
+            ee::s00::f_00116e08__generated,
+            BONUS_NAME
+        ),
+        (
+            record_level,
+            P_RECORD_LEVEL,
+            ee::s01::OVERRIDE_001552B0,
+            ee::s01::f_001552b0__generated,
+            GET_RECORD_LEVEL
+        ),
+        (
+            min_sec,
+            P_MIN_SEC,
+            ee::s05::OVERRIDE_0020A1A8,
+            ee::s05::f_0020a1a8__generated,
+            FORMAT_MIN_SEC
+        ),
     );
 
     /// The machine both pages start from: a state with its screen, a one-node screen list, the
@@ -2642,6 +2965,7 @@ mod n35_pages {
             c.bus.write32(BASE + offset, 0);
         }
         c.bus.write32(GATE, MAGIC);
+        c.bus.write32(NULL_FINDS, (entry == 0x001f_5da0) as u32);
         c.bus.write32(ENTRY, entry);
         c.bus.write32(SEED, seed);
         c.bus.write32(
@@ -2757,6 +3081,72 @@ mod n35_pages {
                         c.bus.write8(block + offset + i as u32, byte);
                     }
                 }
+            },
+            map_producers,
+            &skips(),
+        );
+    }
+    fn old_highlights(c: &mut Cpu) {
+        ee::s04::f_001f5da0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_highlights(c: &mut Cpu) {
+        career_stats_show_highlights_page_a(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    // Branch coverage (96 seeds): scroll 0, 1, 2, 3, 5, 9, 14, 18, 20, 21 (the up arrow off and
+    // on, the down arrow on up to 20 and off at 21), every level name of the table, the record
+    // level answering 0..3 and -1 (a step done or not: checkmark/checkbox, the bonus trick name or
+    // the locked text), widget lookups that miss (a quarter of the finds on the screen answer
+    // zero: each of the three widgets skipped), bonus-table hits for the highlight trick words
+    // and unwinds at calls 0..159 from seed 24. The scroll stays in range: an out-of-range row
+    // would read arbitrary words as trick ids on both sides (not tested).
+    #[test]
+    fn show_highlights_page_boundary() {
+        fakes::boundary_mapped(
+            old_highlights,
+            new_highlights,
+            96,
+            &|c, seed| {
+                setup(c, seed, 0x001f_5da0);
+                let scroll = [0i32, 1, 2, 3, 5, 9, 14, 18, 20, 21][(seed % 10) as usize];
+                c.bus.write32(STATE + CS_HIGHLIGHT_ROW, scroll as u32);
+            },
+            map_producers,
+            &skips(),
+        );
+    }
+
+    fn old_race(c: &mut Cpu) {
+        ee::s04::f_001f60e0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_race(c: &mut Cpu) {
+        career_stats_show_race_page_a(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    // Branch coverage (96 seeds): scroll -2, 0, 1, 2, 3, 4, 5, 7 (both arrows on and off, rows
+    // whose index is negative, a multiple of three and not), row counts 0..12 on both sides of
+    // the visible window, the medal mask random in every bit, a Hide/Show list walk that misses
+    // and finds, and unwinds at calls 0..159 from seed 24.
+    #[test]
+    fn show_race_page_boundary() {
+        fakes::boundary_mapped(
+            old_race,
+            new_race,
+            96,
+            &|c, seed| {
+                let mut rng = setup(c, seed, 0x001f_60e0);
+                let scroll = [0i32, 1, 2, 3, 5, 7, -2, 0, 4][(seed % 9) as usize];
+                let rows = [0i32, 1, 5, 8, 8, 12, 3, 7, 2][((seed / 3 + seed) % 9) as usize];
+                c.bus.write32(STATE + CS_RACE_ROW, scroll as u32);
+                c.bus.write32(STATE + CS_RACE_ROWS, rows as u32);
+                c.bus.write32(STATE + CS_RACE_MEDALS, rng.next_u32() % 20);
+                c.bus.write32(STATE + CS_RACE_MASK, rng.next_u32());
             },
             map_producers,
             &skips(),

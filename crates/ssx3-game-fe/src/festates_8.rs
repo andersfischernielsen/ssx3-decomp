@@ -13,8 +13,8 @@
 //! until the old bodies are deleted), except the index manager's private node helpers, which
 //! are plain Rust calls here. No cycle charges, no guest stack frames, no kernel services.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
-//! adapters are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists the qualified adapters; the test-only `CANDIDATES` also lists the held ones
+//! (`OVScreenBEOptions_Init` and `_OnWidgetAction` wait for an owned `cVoipMan_GetStatus` core).
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -23,7 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_sys::wprintf::{ustr_sprintf_checked, ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -1133,6 +1133,432 @@ pub fn be_options_on_widget_notify(c: &mut Cpu, widget: u64, event: u64, index: 
 }
 
 // ---------------------------------------------------------------------------------------------
+// `OVScreenBEOptions_Init` and `OVScreenBEOptions_OnWidgetAction`: the pause menu's options page.
+// The saved options word (`0x535610`: HUD in bits 30..31, music volume 0..3, speech volume 4..7,
+// sfx volume 8..11, sfx sub-channels bit 16, music channel bit 17) is read in place where the old
+// bodies copied the 0x288-byte options record onto their stack before each read.
+
+/// Names (`.rodata`/`.sdata`) of the page's screen and widgets.
+const BEO_SCREEN_NAME: u32 = below_470000(0x728); // "37beoptions"
+const BEO_HUD_LIST: u32 = 0x004a_2498;
+const BEO_CAMERA_1_LIST: u32 = 0x004a_24a0;
+const BEO_CAMERA_2_LIST: u32 = 0x004a_24a8;
+const BEO_MUSIC_SLIDER: u32 = 0x004a_24b0;
+const BEO_SFX_SLIDER: u32 = 0x004a_24b8;
+const BEO_SPEECH_SLIDER: u32 = 0x004a_24c0;
+const BEO_DJ_SPEECH_LIST: u32 = 0x004a_24c8;
+const BEO_ARCADE_SFX_LIST: u32 = 0x004a_24d0;
+const BEO_TALK_ITEM: u32 = 0x004a_24d8;
+const BEO_TALK_PAIR: u32 = below_470000(0x660);
+const BEO_TALK_SLIDER: u32 = below_470000(0x650);
+const BEO_CAMERA_1_LABEL: u32 = below_470000(0x6b0);
+const BEO_CAMERA_2_LABEL: u32 = below_470000(0x690);
+/// The localisation key of the "camera %d" label text.
+const BEO_CAMERA_KEY: u32 = below_470000(0x6a0);
+/// The texts of the HUD entries (ids 0..2), the camera entries (ids 0x3c..0x3e) and the off/on
+/// entries (ids 0 and 1).
+const BEO_HUD_TEXTS: [u32; 3] = [
+    below_470000(0x718),
+    below_470000(0x708),
+    below_470000(0x6f0),
+];
+const BEO_CAMERA_TEXTS: [u32; 3] = [
+    below_470000(0x6e0),
+    below_470000(0x6d0),
+    below_470000(0x6c0),
+];
+const BEO_OFF_ON_TEXTS: [u32; 2] = [below_470000(0x680), below_470000(0x670)];
+/// The static colour the talk item gets when this is not a network game (16 bytes, copied to
+/// `+0x88` of the widget).
+const BEO_STATIC_COLOUR: u32 = 0x004c_66c8;
+const BEO_COLOUR_FIELD: u32 = 0x88;
+
+/// Widget vtable slots (byte offsets of `{ delta, fn }`): `setStatic`, `setVisible` and the
+/// alpha-state setter the pause screens call (`v25`).
+const WIDGET_SET_STATIC: u32 = 0x40;
+const WIDGET_SET_VISIBLE: u32 = 0x48;
+const WIDGET_SET_STATE_V25: u32 = 0xc8;
+
+/// `gp + 0x304`: the voice-chat manager (`cVoipMan`).
+const GP_VOIP: i32 = 0x304;
+const VOIP_SET_VOLUME: u32 = 0x0026_6f58;
+const VOIP_ACTIVATE: u32 = 0x0026_6e30;
+const VOIP_DEACTIVATE: u32 = 0x0026_6e88;
+/// The talk slider's range; the voice level is shown in tenths.
+const BEO_TALK_RANGE: u64 = 10;
+
+/// Open sub-screen and event constants of `OnWidgetAction`.
+const BEO_POPUP_TAG: u32 = below_470000(0x640);
+/// `app->game_module` (`+0x84`), the object the view manager and the UI engine hang off.
+const APP_GAME_MODULE: u32 = 0x84;
+const BEO_POPUP_SIZE: u64 = 0x27c;
+const BEO_POPUP_ALLOC_FLAGS: u64 = 0x100;
+const BEO_POPUP_KIND: u64 = 0x2a;
+const OVERLAY_POPUP_CTOR: u32 = 0x0021_1088;
+/// `CameraChaseController_SetAlgorithm(controller, algorithm)`.
+const CAMERA_SET_ALGORITHM: u32 = 0x0016_1ef0;
+const UI_PUSH_SPECIAL: u32 = 0x0039_f320;
+/// The popup's flag word (`+0x1c`): bits 8..13 become 1.
+const POPUP_FLAGS: u32 = 0x1c;
+
+/// `cVoipMan_GetStatus(voip)` as the owned pair `(level, max)`; a disconnected manager gives
+/// zeros (the old body left its zeroed locals).
+fn voip_status(c: &mut Cpu, voip: u64) -> R<(u32, u32)> {
+    Ok(
+        ssx3_game_dirtysock::tagsunk_5::c_voip_man_get_status_value(c, voip as u32)?
+            .unwrap_or((0, 0)),
+    )
+}
+
+/// `UIListBox_AddEntryByStringID(list, StrHash(text), id)` for each `(text, id)`.
+fn be_options_add_entries(c: &mut Cpu, list: u64, entries: &[(u32, u64)]) -> R<()> {
+    for &(text, id) in entries {
+        let hash = call(c, STR_HASH, &[sx(text)])?;
+        call(c, UI_LIST_ADD_ENTRY, &[list, hash, id])?;
+    }
+    Ok(())
+}
+
+/// The game's view manager (`App->game->view_man`).
+fn be_options_view_manager(c: &mut Cpu) -> u64 {
+    let app = gp_word(c, GP_APP);
+    let game = rd(c, app, APP_GAME_MODULE);
+    module_word(c, game, |g| g.view_man)
+}
+
+/// The chase camera's controller of the camera at `view_man + slot` (`+4`: player 1, `+8`:
+/// player 2).
+fn be_options_camera_controller(c: &mut Cpu, view_man: u64, slot: u32) -> u64 {
+    let camera = rd(c, view_man, slot);
+    sx(c.read_object::<GameCamera, _>(camera as u32, |g| g.chase_controller))
+}
+
+/// The camera algorithm a camera's chase controller is set to (`controller + 0x18`).
+fn be_options_camera_algorithm(c: &mut Cpu, view_man: u64, slot: u32) -> u64 {
+    let controller = be_options_camera_controller(c, view_man, slot);
+    rd(c, controller, 0x18)
+}
+
+/// The "camera N" caption below a camera list: the localised format with the player number.
+fn be_options_camera_label(c: &mut Cpu, this: u64, name: u32, player: u32) -> R<()> {
+    let label = find_widget(c, this, name)?;
+    if label == 0 {
+        return Ok(());
+    }
+    let format = lookup_string(c, BEO_CAMERA_KEY)?;
+    let Some(format) = guest_wide(c, format) else {
+        return Ok(());
+    };
+    let text = wide_format(c, &format, &[WArg::Int(player)]);
+    lend_wide(c, &text, |c, buffer| {
+        call(c, UI_TEXT_SET_WIDE, &[label, sx(buffer)])
+    })
+    .map(|_| ())
+}
+
+/// An off/on list box of the options page: the two entries, the saved flag selected and applied
+/// to the audio system (the word is read again for the call, as the old body copied the options
+/// record again).
+fn be_options_switch_list(
+    c: &mut Cpu,
+    this: u64,
+    tag: u32,
+    setter: u32,
+    flag: fn(&mut Cpu) -> u64,
+) -> R<()> {
+    let list = find_widget(c, this, tag)?;
+    if list == 0 {
+        return Ok(());
+    }
+    let entries = [(BEO_OFF_ON_TEXTS[0], 0), (BEO_OFF_ON_TEXTS[1], 1)];
+    be_options_add_entries(c, list, &entries)?;
+    let key = flag(c);
+    options_sound_select(c, list, key);
+    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let applied = flag(c);
+    call(c, setter, &[audio, applied]).map(|_| ())
+}
+
+fn be_options_dj_speech_flag(c: &mut Cpu) -> u64 {
+    u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 17) & 1)
+}
+
+fn be_options_arcade_sfx_flag(c: &mut Cpu) -> u64 {
+    c.lhu(OPTIONS_WORD_0 + 2) & 1
+}
+
+/// `OVScreenBEOptions_Init(this)` (0x1f9188): creates and starts the "37beoptions" screen and
+/// fills its widgets from the saved options: the HUD list (selected by bits 30..31), the two
+/// camera lists (selected by the chase camera algorithm of each player, with their "camera N"
+/// captions), the music, sfx and speech volume sliders and the DJ speech and arcade sfx lists
+/// (each also applied to the audio system), the voice-chat widgets of a network game (the talk
+/// slider shows the voice level in tenths and (de)activates the voice manager) or else the talk
+/// item greyed out.
+pub fn be_options_init(c: &mut Cpu, this: u64) -> R<()> {
+    let engine = rd(c, this, STATE_ENGINE);
+    let hash = call(c, STR_HASH, &[sx(BEO_SCREEN_NAME)])?;
+    let screen = call(c, UI_CREATE_SCREEN, &[engine, this, hash, 0])?;
+    wr(c, this, STATE_SCREEN, screen);
+    if screen != 0 {
+        call(c, UI_START_THREAD, &[screen, 0, 0])?;
+    }
+    call_keep(c, OVERLAY_INIT, &[this])?;
+    let library = call(c, BE_GET, &[])?;
+    call(c, BE_INTERFACE, &[library, 4])?;
+
+    let list = find_widget(c, this, BEO_HUD_LIST)?;
+    if list != 0 {
+        let entries = [
+            (BEO_HUD_TEXTS[0], 0),
+            (BEO_HUD_TEXTS[1], 1),
+            (BEO_HUD_TEXTS[2], 2),
+        ];
+        be_options_add_entries(c, list, &entries)?;
+        let key = u64::from((c.lw(OPTIONS_WORD_0) as u32) >> 30);
+        options_sound_select(c, list, key);
+    }
+
+    let camera_entries = [
+        (BEO_CAMERA_TEXTS[0], 0x3c),
+        (BEO_CAMERA_TEXTS[1], 0x3d),
+        (BEO_CAMERA_TEXTS[2], 0x3e),
+    ];
+    let list = find_widget(c, this, BEO_CAMERA_1_LIST)?;
+    if list != 0 {
+        be_options_add_entries(c, list, &camera_entries)?;
+        let views = be_options_view_manager(c);
+        let algorithm = be_options_camera_algorithm(c, views, 4);
+        options_sound_select(c, list, algorithm);
+        be_options_camera_label(c, this, BEO_CAMERA_1_LABEL, 1)?;
+    }
+    let list = find_widget(c, this, BEO_CAMERA_2_LIST)?;
+    if list != 0 {
+        be_options_add_entries(c, list, &camera_entries)?;
+        let views = be_options_view_manager(c);
+        if (rd(c, views, 0x10) as u32) >= 2 {
+            let algorithm = be_options_camera_algorithm(c, views, 8);
+            options_sound_select(c, list, algorithm);
+        }
+        be_options_camera_label(c, this, BEO_CAMERA_2_LABEL, 2)?;
+    }
+
+    options_sound_slider(c, this, BEO_MUSIC_SLIDER, AUDIO_SET_MUSIC_VOLUME, |c| {
+        u64::from((c.lw(OPTIONS_WORD_0) as u32) & 0xf)
+    })?;
+    options_sound_slider(c, this, BEO_SFX_SLIDER, AUDIO_SET_SFX_VOLUME, |c| {
+        u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 8) & 0xf)
+    })?;
+    options_sound_slider(c, this, BEO_SPEECH_SLIDER, AUDIO_SET_SPEECH_VOLUME, |c| {
+        u64::from((c.lbu(OPTIONS_WORD_0) as u32) >> 4)
+    })?;
+    be_options_switch_list(
+        c,
+        this,
+        BEO_DJ_SPEECH_LIST,
+        AUDIO_SET_MUSIC_CHANNEL_ENABLED,
+        be_options_dj_speech_flag,
+    )?;
+    be_options_switch_list(
+        c,
+        this,
+        BEO_ARCADE_SFX_LIST,
+        AUDIO_SET_SFX_SUB_CHANNELS_ENABLED,
+        be_options_arcade_sfx_flag,
+    )?;
+
+    // The talk pair is hidden and static; a network game shows it again below.
+    let pair = find_widget(c, this, BEO_TALK_PAIR)?;
+    if pair != 0 {
+        vcall(c, pair, 8, WIDGET_SET_VISIBLE, &[0])?;
+        vcall(c, pair, 8, WIDGET_SET_STATIC, &[1])?;
+    }
+    let app = gp_word(c, GP_APP);
+    let game = rd(c, app, APP_GAME);
+    call(c, BE_INTERFACE, &[game, 7])?;
+    if c.lw(OPTIONS_WORD) == 0 {
+        // Not a network game: the talk item is greyed out and hidden.
+        let talk = find_widget(c, this, BEO_TALK_ITEM)?;
+        if talk == 0 {
+            return Ok(());
+        }
+        vcall(c, talk, 8, WIDGET_SET_STATE_V25, &[1])?;
+        for i in 0..16 {
+            let byte = c.lbu(BEO_STATIC_COLOUR + i);
+            c.sb(at(talk, BEO_COLOUR_FIELD) + i, byte);
+        }
+        vcall(c, talk, 8, WIDGET_SET_STATIC, &[1])?;
+        vcall(c, talk, 8, WIDGET_SET_VISIBLE, &[0])?;
+        return Ok(());
+    }
+    let pair = find_widget(c, this, BEO_TALK_PAIR)?;
+    let talk = find_widget(c, this, BEO_TALK_ITEM)?;
+    let slider = find_widget(c, this, BEO_TALK_SLIDER)?;
+    if pair == 0 || talk == 0 || slider == 0 {
+        return Ok(());
+    }
+    for widget in [pair, talk, slider] {
+        vcall(c, widget, 8, WIDGET_SET_VISIBLE, &[1])?;
+        vcall(c, widget, 8, WIDGET_SET_STATIC, &[0])?;
+    }
+    wr(c, slider, 0x78, BEO_TALK_RANGE);
+    let voip = gp_word(c, GP_VOIP);
+    let (level, _max) = voip_status(c, voip)?;
+    wr(
+        c,
+        slider,
+        SLIDER_VALUE,
+        sx((level as i32).wrapping_div(10) as u32),
+    );
+    let voip = gp_word(c, GP_VOIP);
+    if (level as i32) < 10 {
+        call(c, VOIP_DEACTIVATE, &[voip])?;
+    } else {
+        call(c, VOIP_ACTIVATE, &[voip])?;
+    }
+    Ok(())
+}
+flow_adapter!(be_options_init_a, be_options_init, this = 0);
+
+/// `Is_FA238`: whether the widget's tag (`+0x38`) is the hash of the name at `name`.
+fn be_options_is_widget(c: &mut Cpu, widget: u64, name: u32) -> R<bool> {
+    let tag = rd(c, widget, WIDGET_TAG);
+    let hash = call(c, STR_HASH, &[sx(name)])?;
+    Ok(tag == hash)
+}
+
+/// The chase controller of one player's camera gets the list box's selected value.
+fn be_options_set_camera_algorithm(c: &mut Cpu, widget: u64, slot: u32) -> R<()> {
+    let selected = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[widget])?;
+    let views = be_options_view_manager(c);
+    let controller = be_options_camera_controller(c, views, slot);
+    call(c, CAMERA_SET_ALGORITHM, &[controller, selected]).map(|_| ())
+}
+
+/// Stores `value` into the bits of the options word that `mask` covers.
+fn be_options_store_bits(c: &mut Cpu, mask: u32, value: u32) {
+    let word = c.lw(OPTIONS_WORD_0) as u32;
+    c.sw(OPTIONS_WORD_0, u64::from((word & !mask) | (value & mask)));
+}
+
+/// `OVScreenBEOptions_OnWidgetAction(this, widget, event)` (0x1fa238): event 5 on the save item
+/// opens the save popup, event 6 closes the top state, event 9 stores the changed control into
+/// the options word (HUD, the two camera algorithms, the volumes, the DJ speech and arcade sfx
+/// switches; each volume and switch is also applied to the audio system) and, for the talk
+/// slider of a network game, sets the voice level; every event 9 ends with the options
+/// interface's slot-1 call. The interface is looked up for every event of a widget.
+pub fn be_options_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> R<()> {
+    if widget == 0 {
+        return Ok(());
+    }
+    let library = call(c, BE_GET, &[])?;
+    let interface = call(c, BE_INTERFACE, &[library, 4])?;
+    match event {
+        5 => {
+            if be_options_is_widget(c, widget, BE_OPTIONS_SAVE_TAG)? {
+                let app = gp_word(c, GP_APP);
+                let game = rd(c, app, APP_GAME_MODULE);
+                let stack = module_word(c, game, |g| g.ui_engine);
+                let memory = call(
+                    c,
+                    EA_MEM_ALLOC_NAMED,
+                    &[BEO_POPUP_SIZE, sx(BEO_POPUP_TAG), BEO_POPUP_ALLOC_FLAGS, 0],
+                )?;
+                let engine = rd(c, this, STATE_ENGINE);
+                let owner_flag = c.lbu(at(this, 0x14));
+                let popup = call(
+                    c,
+                    OVERLAY_POPUP_CTOR,
+                    &[memory, engine, owner_flag, BEO_POPUP_KIND],
+                )?;
+                let flags = c.lw(at(popup, POPUP_FLAGS)) as u32;
+                c.sw(
+                    at(popup, POPUP_FLAGS),
+                    u64::from((flags & 0xffff_c0ff) | 0x100),
+                );
+                call(c, UI_PUSH_SPECIAL, &[addi(stack, 0x18), popup, 0, 0])?;
+            }
+        }
+        6 => {
+            let engine = rd(c, this, STATE_ENGINE);
+            call(c, UI_CLOSE_TOP_STATES, &[addi(engine, 0x18), 1])?;
+        }
+        9 => {
+            be_options_widget_changed(c, widget)?;
+            let app = gp_word(c, GP_APP);
+            let game = rd(c, app, APP_GAME);
+            call(c, BE_INTERFACE, &[game, 7])?;
+            if c.lw(OPTIONS_WORD) != 0 && be_options_is_widget(c, widget, BEO_TALK_SLIDER)? {
+                let voip = gp_word(c, GP_VOIP);
+                let (_level, max) = voip_status(c, voip)?;
+                let level = (c.lw(at(widget, SLIDER_VALUE)) as i32).wrapping_mul(10);
+                let voip = gp_word(c, GP_VOIP);
+                call(c, VOIP_SET_VOLUME, &[voip, sx(level as u32), sx(max)])?;
+                let voip = gp_word(c, GP_VOIP);
+                if level < 10 {
+                    call(c, VOIP_DEACTIVATE, &[voip])?;
+                } else {
+                    call(c, VOIP_ACTIVATE, &[voip])?;
+                }
+            }
+            vcall(c, interface, 0xc, 8, &[])?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+flow_adapter!(
+    be_options_on_widget_action_a,
+    be_options_on_widget_action,
+    this = 0,
+    widget = 1,
+    event = 2
+);
+
+/// The widget tests of event 9, in the old body's order: the first control whose name matches
+/// stores its value (and applies it); none matching changes nothing.
+fn be_options_widget_changed(c: &mut Cpu, widget: u64) -> R<()> {
+    if be_options_is_widget(c, widget, BEO_HUD_LIST)? {
+        let selected = c.lbu(at(widget, crate::festates_4::list_box::SELECTED)) as u32;
+        be_options_store_bits(c, 0xc000_0000, selected << 30);
+    } else if be_options_is_widget(c, widget, BEO_CAMERA_1_LIST)? {
+        be_options_set_camera_algorithm(c, widget, 4)?;
+    } else if be_options_is_widget(c, widget, BEO_CAMERA_2_LIST)? {
+        be_options_set_camera_algorithm(c, widget, 8)?;
+    } else if be_options_is_widget(c, widget, BEO_MUSIC_SLIDER)? {
+        let volume = (c.lbu(at(widget, SLIDER_VALUE)) as u32) & 0xf;
+        be_options_store_bits(c, 0xf, volume);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let applied = u64::from((c.lw(OPTIONS_WORD_0) as u32) & 0xf);
+        call(c, AUDIO_SET_MUSIC_VOLUME, &[audio, applied])?;
+    } else if be_options_is_widget(c, widget, BEO_SFX_SLIDER)? {
+        let volume = (c.lbu(at(widget, SLIDER_VALUE)) as u32) & 0xf;
+        be_options_store_bits(c, 0xf00, volume << 8);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let applied = u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 8) & 0xf);
+        call(c, AUDIO_SET_SFX_VOLUME, &[audio, applied])?;
+    } else if be_options_is_widget(c, widget, BEO_SPEECH_SLIDER)? {
+        let volume = (c.lbu(at(widget, SLIDER_VALUE)) as u32) & 0xf;
+        be_options_store_bits(c, 0xf0, volume << 4);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let applied = u64::from((c.lbu(OPTIONS_WORD_0) as u32) >> 4);
+        call(c, AUDIO_SET_SPEECH_VOLUME, &[audio, applied])?;
+    } else if be_options_is_widget(c, widget, BEO_DJ_SPEECH_LIST)? {
+        let selected = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[widget])?;
+        be_options_store_bits(c, 1 << 17, u32::from(selected != 0) << 17);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let applied = be_options_dj_speech_flag(c);
+        call(c, AUDIO_SET_MUSIC_CHANNEL_ENABLED, &[audio, applied])?;
+    } else if be_options_is_widget(c, widget, BEO_ARCADE_SFX_LIST)? {
+        let selected = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[widget])?;
+        be_options_store_bits(c, 1 << 16, u32::from(selected != 0) << 16);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let applied = c.lh(OPTIONS_WORD_0 + 2) & 1;
+        call(c, AUDIO_SET_SFX_SUB_CHANNELS_ENABLED, &[audio, applied])?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
 // `OVScreenInGameError`: the online-error popup of the pause menu (server check, timeout,
 // opponent left): a title, an info text, a "continue" and a "cancel" button.
 
@@ -2217,6 +2643,154 @@ pub fn save_replay_on_widget_action(
 }
 
 // ---------------------------------------------------------------------------------------------
+// `OVScreenSaveReplay_v26` (the display-status update).
+
+/// `OVScreenSaveReplay` vtable slots (byte offsets, table at `this + 8`): `v42` (the card state is
+/// shown), `v35(state)` and `v43`.
+const SRV_STATE_SHOWN: u32 = 0x150;
+const SRV_STATE_SET: u32 = 0x118;
+const SRV_STATE_REFRESH: u32 = 0x158;
+/// The memory-card object's vtable slots (table at `card + 0`).
+const CARD_HAS_CARD_ICON: u32 = 0x1a8; // v53
+const CARD_SLOT_NAME_TEXT: u32 = 0x70; // v14(slot, text)
+const CARD_STATUS_TEXT: u32 = 0x200; // v64(buffer)
+const CARD_SLOT_UNUSABLE: u32 = 0x218; // v67(slot)
+const CARD_SLOT_DAMAGED: u32 = 0x210; // v66(slot)
+const CARD_CAN_SAVE: u32 = 0x1b8; // v55()
+const CARD_DEVICE_USABLE: u32 = 0x1b0; // v54(device)
+/// `MCManager` fields: the selected device (`+0x428`) and the card object (`+0x434`).
+const MC_DEVICE: u32 = 0x428;
+const MC_CARD_OBJECT: u32 = 0x434;
+/// `MemCardStateBase` pieces the update calls: the "no card" notice and the per-device query
+/// `(this, manager, device, flag)` answering -1 when there is nothing to show.
+const MC_NO_CARD_NOTICE: u32 = 0x001d_8240;
+const MC_DEVICE_QUERY: u32 = 0x001d_97e0;
+/// Names: the device text (wrapped), the card status text, the localisation key looked up and
+/// discarded, and the two widgets the device queries show or hide.
+const SRV_DEVICE_TEXT: u32 = 0x0047_0130;
+const SRV_CARD_TEXT: u32 = 0x0047_00f0;
+const SRV_LOCALE_KEY: u32 = 0x0047_0158;
+const SRV_QUERY_ONE_WIDGET: u32 = 0x0047_0168;
+const SRV_QUERY_ZERO_WIDGET: u32 = 0x0047_0178;
+/// The state's slot-name text buffer (`this + 0x230`, a wide string the card fills).
+const SRV_SLOT_TEXT: u32 = 0x230;
+/// The size of the old status text buffer (`unsigned short buf[0x320]`).
+const SRV_TEXT_BYTES: u32 = 0x640;
+
+/// A `"%dmemory card"` widget of the slot `number` (1..=4).
+fn save_replay_slot_widget(c: &mut Cpu, this: u64, number: u32) -> R<u64> {
+    // `sprintf(name, "%dmemory card", number)` and its `StrHash`, folded.
+    let name = format!("{number}memory card");
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(name.as_bytes()));
+    let screen = rd(c, this, STATE_SCREEN);
+    call(c, UI_FIND_OBJECT, &[screen, hash])
+}
+
+/// `OVScreenSaveReplay_v26(this)` (0x1fdf40): refreshes the memory-card display of the save
+/// screen. When the card state is shown (`v42`): the "no card" notice or the card state 3 is
+/// requested first, then the device text (`GetCardErrorText`, an owned text lent to the wrapped
+/// text widget), the card's status text (the card fills a lent buffer the status widget reads),
+/// and, for each of the four slot widgets, the slot name and the enabled/selected look the card's
+/// predicates give (the first usable slot is the selected one); then the two device query
+/// widgets are shown or hidden. A card state other than 3 greys all four slot widgets out.
+pub fn save_replay_v26(c: &mut Cpu, this: u64) -> R<()> {
+    let app = gp_word(c, GP_APP);
+    let manager = call_keep(c, MC_MANAGER_GET, &[app])?;
+    if vcall_keep(c, this, STATE_VTABLE, SRV_STATE_SHOWN, &[])? != 0 {
+        let card = rd(c, manager, MC_CARD_OBJECT);
+        if vcall_keep(c, card, 0, CARD_HAS_CARD_ICON, &[card])? == 0 {
+            call_keep(c, MC_NO_CARD_NOTICE, &[])?;
+        } else if rd(c, this, save_replay::MC_STATE) != 3 {
+            vcall_keep(c, this, STATE_VTABLE, SRV_STATE_SET, &[3])?;
+        }
+    }
+    if vcall_keep(c, this, STATE_VTABLE, SRV_STATE_SHOWN, &[])? != 0 {
+        let mut selected = false;
+        vcall_keep(c, this, STATE_VTABLE, SRV_STATE_REFRESH, &[])?;
+        let device = rd(c, manager, MC_DEVICE);
+        let text = ssx3_game_movie::movieplayer::get_card_error_text_value(
+            c,
+            manager as u32,
+            device as u32,
+        )?
+        .unwrap_or_default();
+        let device_text = find_widget(c, this, SRV_DEVICE_TEXT)?;
+        lend_wide(c, &text, |c, buffer| {
+            call_keep(c, UI_TEXT_SET_WIDE_WRAP, &[device_text, sx(buffer)])
+        })?;
+        let card_text = find_widget(c, this, SRV_CARD_TEXT)?;
+        let card = rd(c, manager, MC_CARD_OBJECT);
+        // The card object fills the status text through its virtual slot (a real boundary): the
+        // lent buffer is the old frame's.
+        with_stack(c, SRV_TEXT_BYTES, |c, buffer| {
+            vcall(c, card, 0, CARD_STATUS_TEXT, &[sx(buffer), card])?;
+            call_keep(c, UI_TEXT_SET_WIDE, &[card_text, sx(buffer)])
+        })?;
+        vcall_keep(c, card_text, 8, WIDGET_SET_VISIBLE, &[0])?;
+        lookup_string(c, SRV_LOCALE_KEY)?;
+        for slot in 0..4u32 {
+            let widget = save_replay_slot_widget(c, this, slot + 1)?;
+            let card = rd(c, manager, MC_CARD_OBJECT);
+            let name_text = addi(this, SRV_SLOT_TEXT as i32);
+            let index = u64::from(slot);
+            vcall(c, card, 0, CARD_SLOT_NAME_TEXT, &[index, name_text, card])?;
+            call_keep(c, UI_TEXT_SET_WIDE, &[widget, name_text])?;
+            let card = rd(c, manager, MC_CARD_OBJECT);
+            let mut usable = false;
+            if vcall_keep(c, card, 0, CARD_SLOT_UNUSABLE, &[index, card])? == 0 {
+                let card = rd(c, manager, MC_CARD_OBJECT);
+                if vcall_keep(c, card, 0, CARD_SLOT_DAMAGED, &[index, card])? == 0 {
+                    let card = rd(c, manager, MC_CARD_OBJECT);
+                    usable = vcall_keep(c, card, 0, CARD_CAN_SAVE, &[card])? != 0;
+                }
+            }
+            if usable {
+                if selected {
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[1])?;
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[1])?;
+                } else {
+                    selected = true;
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[0])?;
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[0])?;
+                }
+                continue;
+            }
+            let card = rd(c, manager, MC_CARD_OBJECT);
+            let device = rd(c, manager, MC_DEVICE);
+            if vcall_keep(c, card, 0, CARD_DEVICE_USABLE, &[device, card])? != 0 {
+                let card = rd(c, manager, MC_CARD_OBJECT);
+                if vcall_keep(c, card, 0, CARD_SLOT_DAMAGED, &[index, card])? != 0 {
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[1])?;
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[1])?;
+                } else {
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[0])?;
+                    vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[0])?;
+                }
+            } else {
+                vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[1])?;
+                vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[1])?;
+            }
+        }
+        for (flag, name) in [(1, SRV_QUERY_ONE_WIDGET), (0, SRV_QUERY_ZERO_WIDGET)] {
+            let device = rd(c, manager, MC_DEVICE);
+            let answer = call(c, MC_DEVICE_QUERY, &[this, manager, device, flag])?;
+            let widget = find_widget(c, this, name)?;
+            let shown = u64::from(answer != u64::MAX);
+            vcall_lane(c, widget, 8, WIDGET_SET_VISIBLE, &[shown], Some(2))?;
+        }
+    }
+    if rd(c, this, save_replay::MC_STATE) != 3 {
+        for number in 1..5u32 {
+            let widget = save_replay_slot_widget(c, this, number)?;
+            vcall_keep(c, widget, 8, WIDGET_SET_STATE_V25, &[0])?;
+            vcall_keep(c, widget, 8, WIDGET_SET_STATIC, &[1])?;
+        }
+    }
+    Ok(())
+}
+flow_adapter!(save_replay_v26_a, save_replay_v26, this = 0);
+
+// ---------------------------------------------------------------------------------------------
 // `Replay_EndPlayback`.
 
 pub const REPLAY_CANCEL_INSTANT_REPLAY: u32 = 0x0027_0628;
@@ -2358,6 +2932,113 @@ fn options_sound_apply(c: &mut Cpu) -> R<()> {
     call(c, AUDIO_SET_SFX_SUB_CHANNELS_ENABLED, &[audio, half & 1])?;
     Ok(())
 }
+
+/// `UIListBox_Clear` and `UIListBox_AddEntryByStringID(list, hash, index)`; `UI_StateGetSoundMode`.
+const UI_LIST_CLEAR: u32 = 0x0039_a670;
+const UI_LIST_ADD_ENTRY: u32 = 0x0039_a568;
+const AUDIO_GET_SOUND_MODE: u32 = 0x0028_9dc0;
+/// The text ids of the speaker modes and of the off/on choices.
+const SPEAKER_MODE_TEXTS: [u32; 4] = [0x0045_dfd0, 0x0045_dfe8, 0x0045_e000, 0x0045_e018];
+const OFF_ON_TEXTS: [u32; 2] = [0x0045_df40, 0x0045_e028];
+
+/// Empties a list box and adds one entry per text id (the entry's value is its position).
+fn options_sound_fill_list(c: &mut Cpu, list: u64, texts: &[u32]) -> R<()> {
+    call(c, UI_LIST_CLEAR, &[list])?;
+    for (index, &text) in texts.iter().enumerate() {
+        let hash = call(c, STR_HASH, &[sx(text)])?;
+        call(c, UI_LIST_ADD_ENTRY, &[list, hash, index as u64])?;
+    }
+    Ok(())
+}
+
+/// Selects the entry holding `key`; nothing changes when no entry does.
+fn options_sound_select(c: &mut Cpu, list: u64, key: u64) {
+    if let Some(index) = crate::festates_4::list_box_find_value(c, list, key) {
+        crate::festates_4::list_box_set_selection(c, list, u64::from(index));
+    }
+}
+
+/// A volume slider: its range (12) and its current value from the saved options word, then the
+/// audio system is told the same value (the word is read again for the call, as the old body
+/// copied the options struct again).
+fn options_sound_slider(
+    c: &mut Cpu,
+    this: u64,
+    tag: u32,
+    setter: u32,
+    value: fn(&mut Cpu) -> u64,
+) -> R<()> {
+    let slider = find_widget(c, this, tag)?;
+    if slider == 0 {
+        return Ok(());
+    }
+    wr(c, slider, 0x78, 12);
+    let shown = value(c);
+    wr(c, slider, SLIDER_VALUE, shown);
+    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let applied = value(c);
+    call(c, setter, &[audio, applied]).map(|_| ())
+}
+
+/// `cFEStateOptionsSound_RefreshControls(this)` (0x18b380): fills the sound options page from the
+/// saved options word at `0x535610`: the speaker mode list (selecting the audio system's
+/// current mode), the music, sfx and speech sliders, the music channel and sfx sub-channel
+/// off/on lists (selecting the saved flag and applying it) and, when the advanced flag is 1, the
+/// last off/on list (bit 18). A list that has no entry holding the key keeps its selection. The
+/// old body copied the 0x288-byte options struct onto its stack for each read; the word is read
+/// in place here. Leaves `v0` alone.
+pub fn options_sound_refresh_controls(c: &mut Cpu, this: u64) -> R<()> {
+    let library = call(c, BE_GET, &[])?;
+    call(c, BE_INTERFACE, &[library, 4])?;
+    let speaker = find_widget(c, this, TAG_SPEAKER)?;
+    if speaker != 0 {
+        options_sound_fill_list(c, speaker, &SPEAKER_MODE_TEXTS)?;
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let mode = call(c, AUDIO_GET_SOUND_MODE, &[audio])?;
+        options_sound_select(c, speaker, mode);
+    }
+    options_sound_slider(c, this, TAG_MUSIC_VOLUME, AUDIO_SET_MUSIC_VOLUME, |c| {
+        u64::from((c.lw(OPTIONS_WORD_0) as u32) & 0xf)
+    })?;
+    options_sound_slider(c, this, TAG_SFX_VOLUME, AUDIO_SET_SFX_VOLUME, |c| {
+        u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 8) & 0xf)
+    })?;
+    options_sound_slider(c, this, TAG_SPEECH_VOLUME, AUDIO_SET_SPEECH_VOLUME, |c| {
+        u64::from((c.lbu(OPTIONS_WORD_0) as u32) >> 4)
+    })?;
+    let list = find_widget(c, this, TAG_MUSIC_CHANNEL)?;
+    if list != 0 {
+        options_sound_fill_list(c, list, &OFF_ON_TEXTS)?;
+        let flag = u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 17) & 1);
+        options_sound_select(c, list, flag);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let flag = u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 17) & 1);
+        call(c, AUDIO_SET_MUSIC_CHANNEL_ENABLED, &[audio, flag])?;
+    }
+    let list = find_widget(c, this, TAG_SFX_SUB_CHANNELS)?;
+    if list != 0 {
+        options_sound_fill_list(c, list, &OFF_ON_TEXTS)?;
+        let flag = u64::from(c.lhu(OPTIONS_WORD_0 + 2) & 1);
+        options_sound_select(c, list, flag);
+        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+        let flag = c.lh(OPTIONS_WORD_0 + 2) & 1;
+        call(c, AUDIO_SET_SFX_SUB_CHANNELS_ENABLED, &[audio, flag])?;
+    }
+    if gp_word(c, GP_ADVANCED) == 1 {
+        let list = find_widget(c, this, TAG_BOOLEAN)?;
+        if list != 0 {
+            options_sound_fill_list(c, list, &OFF_ON_TEXTS)?;
+            let flag = u64::from(((c.lw(OPTIONS_WORD_0) as u32) >> 18) & 1);
+            options_sound_select(c, list, flag);
+        }
+    }
+    Ok(())
+}
+flow_adapter!(
+    options_sound_refresh_controls_a,
+    options_sound_refresh_controls,
+    this = 0
+);
 
 /// `cFEStateOptionsSound_Init(this)`: creates and starts the page's screen, fills its controls
 /// (`RefreshControls`), and shows the group the advanced flag selects (`ongroup` or `fegroup`)
@@ -3023,6 +3704,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateOptionsSound_OnWidgetAction",
     ),
     (
+        0x0018_b380,
+        options_sound_refresh_controls_a,
+        "cFEStateOptionsSound_RefreshControls",
+    ),
+    (
         0x0018_bef8,
         options_sound_set_speaker_mode_a,
         "cFEStateOptionsSound_SetSpeakerMode",
@@ -3212,6 +3898,13 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         save_replay_update_done_a,
         "OVScreenSaveReplay_v33",
     ),
+    (0x001f_9188, be_options_init_a, "OVScreenBEOptions_Init"),
+    (
+        0x001f_a238,
+        be_options_on_widget_action_a,
+        "OVScreenBEOptions_OnWidgetAction",
+    ),
+    (0x001f_df40, save_replay_v26_a, "OVScreenSaveReplay_v26"),
     (
         0x001f_e4a8,
         save_replay_hide_action_buttons_a,
@@ -3507,6 +4200,13 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         save_replay_update_done_a,
         "OVScreenSaveReplay_v33",
     ),
+    (0x001f_9188, be_options_init_a, "OVScreenBEOptions_Init"),
+    (
+        0x001f_a238,
+        be_options_on_widget_action_a,
+        "OVScreenBEOptions_OnWidgetAction",
+    ),
+    (0x001f_df40, save_replay_v26_a, "OVScreenSaveReplay_v26"),
     (
         0x001f_e4a8,
         save_replay_hide_action_buttons_a,
@@ -3547,6 +4247,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         0x0018_a8d0,
         options_sound_on_widget_action_a,
         "cFEStateOptionsSound_OnWidgetAction",
+    ),
+    (
+        0x0018_b380,
+        options_sound_refresh_controls_a,
+        "cFEStateOptionsSound_RefreshControls",
     ),
     (
         0x0018_bef8,
@@ -3713,6 +4418,46 @@ mod tests {
                 _ => {}
             }
         }
+        // `RefreshControls` and `OVScreenBEOptions_Init` own the list lookup and the selection
+        // (`list_box_find_value`, `list_box_set_selection`): the old side runs the real routines
+        // unrecorded.
+        let entry = c.bus.read32(ENTRY);
+        if matches!(entry, OPTIONS_SOUND_REFRESH_CONTROLS | PAUSE_BEO_INIT) {
+            match target {
+                0x0039_a768 => return fakes::fold(c, ssx3_ee::s13::f_0039a768__generated),
+                0x0039_a7a8 => return fakes::fold(c, ssx3_ee::s13::f_0039a7a8__generated),
+                _ => {}
+            }
+        }
+        // `OVScreenBEOptions_Init` formats the camera captions natively: the old side runs the
+        // real `UStr_Sprintf` unrecorded (the lent text is compared by content, see `observe`).
+        if entry == PAUSE_BEO_INIT && target == 0x002c_26d0 {
+            return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+        }
+        // `OVScreenSaveReplay_v26` takes the device text from the owned core.
+        if entry == PAUSE_SR_V26 && target == MC_GET_CARD_ERROR_TEXT {
+            return card_error_text_stand_in(c);
+        }
+        // `cVoipMan_GetStatus` is an owned core: the typed side calls its RPC (0x3f6ba0) with a
+        // lent pair, so the old side's call is turned into that RPC call (or none when the
+        // manager is not connected).
+        if matches!(entry, PAUSE_BEO_INIT | PAUSE_BEO_ACTION) && target == 0x0026_6f90 {
+            let ra = c.g[RA][0] as u32;
+            if let Some(trace) = ssx3_ee_rt::prof::trace::pop_last() {
+                assert!(trace.ra == ra, "the last recorded call is not GetStatus's");
+            }
+            if c.lw(c.g[A0][0] as u32) == 0 {
+                c.g[RA][0] = sx(ra);
+                c.pc = ra;
+                return;
+            }
+            c.g[A0][0] = c.g[A1][0];
+            c.g[A1][0] = c.g[A2][0];
+            // The typed side's RPC call runs through its generated entry, which the trace
+            // records besides the fake's own log: record the stand-in's call the same way.
+            ssx3_ee_rt::prof::enter(c, 0x003f_6ba0);
+            return fake(c, 0x003f_6ba0);
+        }
         if folded(c, target) {
             return;
         }
@@ -3733,7 +4478,24 @@ mod tests {
         }
         let seed = c.bus.read32(SEED) as u64;
         let h = fakes::mix(seed << 40 ^ (n as u64) << 20 ^ target as u64);
+        if entry == PAUSE_SR_V26 && target == FAKE_BASE + 0x400 && in_stack(regs[1]) {
+            // The card's status text slot (`+0x200`) fills the buffer it is lent: a short text
+            // of the call's hash. (Without it the old body shows the device text it left in the
+            // same frame buffer, which the typed side's fresh buffer does not hold.)
+            let text = regs[1] as u32;
+            let len = (h >> 12) as u32 % 5;
+            for i in 0..len {
+                c.sh(text + 2 * i, 0x30 + ((h >> (16 + 4 * i)) & 0xf));
+            }
+            c.sh(text + 2 * len, 0);
+        }
         let value = answer(c, target, n, h, regs);
+        if target == 0x003f_6ba0 && matches!(entry, PAUSE_BEO_INIT | PAUSE_BEO_ACTION) {
+            // The status pair the RPC writes: below, at and above the talk slider's tenth.
+            let levels = [0, 5, 9, 10, 11, 25, 0xffff_fff0, 100];
+            c.sw(regs[0] as u32, levels[(h >> 20) as usize % 8]);
+            c.sw(regs[1] as u32, levels[(h >> 32) as usize % 8]);
+        }
         if n % 3 == 1 {
             if c.bus.read32(ENTRY) == TRANSITION_IN {
                 // Only the state object changes: the localisation chain and the statistics must
@@ -3742,6 +4504,8 @@ mod tests {
                     c.bus
                         .write32(THIS + 4 * ((h >> 8) as u32 % 0x400), word_of(h));
                 }
+            } else if pause_entry(c.bus.read32(ENTRY)) {
+                mutate_pause(c, h);
             } else {
                 mutate(c, h);
             }
@@ -4078,6 +4842,12 @@ mod tests {
             ssx3_ee::s07::OVERRIDE_00266F58,
             ssx3_ee::s07::f_00266f58__generated,
             0x0026_6f58
+        ),
+        (
+            fake_003f6ba0,
+            ssx3_ee::s14::OVERRIDE_003F6BA0,
+            ssx3_ee::s14::f_003f6ba0__generated,
+            0x003f_6ba0
         ),
         (
             fake_00266f90,
@@ -4498,7 +5268,10 @@ mod tests {
     /// callee would change in the caller's objects.
     fn observe(c: &mut Cpu, target: u32, n: u32, regs: [u64; 8]) {
         if matches!(target, UI_TEXT_SET_WIDE | UI_TEXT_SET_WIDE_WRAP)
-            && c.bus.read32(ENTRY) == TRANSITION_IN
+            && matches!(
+                c.bus.read32(ENTRY),
+                TRANSITION_IN | PAUSE_BEO_INIT | PAUSE_SR_V26
+            )
             && in_stack(regs[1])
         {
             // The lent text, by content (the buffer is stack scratch of either side).
@@ -4541,6 +5314,9 @@ mod tests {
         let [a0, a1, _a2, _a3, _t0, _t1, _t2, _t3] = regs;
         let _ = n;
         let knob = c.bus.read32(KNOB);
+        if let Some(value) = pause_answer(c.bus.read32(ENTRY), target, h) {
+            return value;
+        }
         if c.bus.read32(ENTRY) == TRANSITION_IN {
             match target {
                 // Short ASCII strings (the old buffers hold 23..31 characters).
@@ -4620,6 +5396,100 @@ mod tests {
             }
             _ => sx(obj((h >> 40) as u32)),
         }
+    }
+
+    // ----- the pause-menu screens (`OVScreenBEOptions_Init`, `_OnWidgetAction`,
+    // `OVScreenSaveReplay_v26`) ------------------------------------------------------------------
+
+    const PAUSE_BEO_INIT: u32 = 0x001f_9188;
+    const PAUSE_BEO_ACTION: u32 = 0x001f_a238;
+    const PAUSE_SR_V26: u32 = 0x001f_df40;
+    const MC_GET_CARD_ERROR_TEXT: u32 = 0x0024_1710;
+
+    fn pause_entry(entry: u32) -> bool {
+        matches!(entry, PAUSE_BEO_INIT | PAUSE_BEO_ACTION | PAUSE_SR_V26)
+    }
+
+    /// What a callee changes behind these screens' back: the card state word of the screen, the
+    /// manager's selected device, the options word. (The object words stay: the screens follow
+    /// vtables and the localisation chain through them.)
+    fn mutate_pause(c: &mut Cpu, h: u64) {
+        match (h >> 56) % 4 {
+            0 => c.bus.write32(
+                THIS + save_replay::MC_STATE,
+                [3, 0, 1, 3][((h >> 8) % 4) as usize],
+            ),
+            1 => c.bus.write32(MANAGER + MC_DEVICE, ((h >> 12) % 5) as u32),
+            2 => c.bus.write32(OPTIONS_WORD_0, (h >> 16) as u32),
+            _ => {}
+        }
+    }
+
+    /// The answers of the callees the pause-menu screens branch on (`None`: the generic answer).
+    fn pause_answer(entry: u32, target: u32, h: u64) -> Option<u64> {
+        let slot = |bytes: u32| FAKE_BASE + 0x10 * (bytes / 8);
+        if !pause_entry(entry) {
+            return None;
+        }
+        // The localisation getter (slot 4 of the locale's table): wide text.
+        if target == FAKE_BASE + 0x40 && entry != PAUSE_BEO_ACTION {
+            return Some(sx(WIDE_POOL + 0x40 * ((h >> 28) as u32 % 4)));
+        }
+        if entry != PAUSE_SR_V26 {
+            return None;
+        }
+        let value = match target {
+            // The device queries answer -1 (nothing to show), other values, and a word that is -1
+            // only in its low half.
+            0x001d_97e0 => pick(
+                h,
+                &[
+                    u64::MAX,
+                    0,
+                    1,
+                    0xffff_ffff,
+                    u64::MAX,
+                    sx(obj((h >> 40) as u32)),
+                ],
+            ),
+            t if t == slot(CARD_SLOT_UNUSABLE) || t == slot(CARD_SLOT_DAMAGED) => {
+                pick(h, &[0, 0, 0, 1, 0x1_0000_0000])
+            }
+            t if t == slot(CARD_CAN_SAVE) => pick(h, &[1, 1, 1, 0, 0x1_0000_0000]),
+            t if t == slot(CARD_DEVICE_USABLE) => pick(h, &[1, 0, 1, 1, 0x1_0000_0000]),
+            t if t == slot(CARD_HAS_CARD_ICON) => pick(h, &[1, 1, 1, 0, 5]),
+            t if t == slot(SRV_STATE_SHOWN) => pick(h, &[1, 1, 1, 0, 0x1_0000_0000]),
+            _ => return None,
+        };
+        Some(value)
+    }
+
+    /// The old side's `MCManager_GetCardErrorText(manager, slot, dst)`: the typed side asks the
+    /// owned core instead (its card, name and locale calls are logged alike), so the old side runs
+    /// the same core here, stores the text where the real routine would, and the call itself
+    /// leaves the log (as [`fakes::fold`] does for a folded producer).
+    fn card_error_text_stand_in(c: &mut Cpu) {
+        let ra = c.g[RA][0] as u32;
+        if let Some(entry) = ssx3_ee_rt::prof::trace::pop_last() {
+            assert!(
+                entry.ra == ra,
+                "the last recorded call (ra {:#x}) is not the stand-in's (ra {ra:#x})",
+                entry.ra
+            );
+        }
+        let (manager, slot, dst) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let Ok(text) = ssx3_game_movie::movieplayer::get_card_error_text_value(c, manager, slot)
+        else {
+            return;
+        };
+        if let Some(text) = text {
+            for (i, unit) in text.iter().enumerate() {
+                c.sh(dst + 2 * i as u32, u64::from(*unit));
+            }
+            c.sh(dst + 2 * text.len() as u32, 0);
+        }
+        c.g[RA][0] = sx(ra);
+        c.pc = ra;
     }
 
     fn put(c: &mut Cpu, address: u32, value: u32) {
@@ -6142,6 +7012,249 @@ mod tests {
         options_setup,
         result
     );
+    /// The sound page with real list boxes behind the fixture objects: an entry count (zero to
+    /// four) and entry data words that the audio mode and the saved flags match or miss.
+    fn refresh_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        options_setup(c, seed, entry);
+        for k in 0..8u32 {
+            let list = obj(k);
+            c.bus.write8(list + 0x318, ((seed + k) % 5) as u8);
+            c.bus.write8(list + 0x319, 9);
+            for i in 0..4u32 {
+                let word = match (seed / 2 + k + 3 * i) % 6 {
+                    0 => 0,
+                    1 => 1,
+                    2 => sx(obj(seed + i)) as u32,
+                    3 => 1,
+                    4 => sx(obj(seed / 3 + k + i)) as u32,
+                    _ => 0,
+                };
+                c.bus.write32(list + 0xa4 + 0x14 * i, word);
+            }
+        }
+    }
+
+    /// `cFEStateOptionsSound_RefreshControls`: lists and sliders present or missing, the audio
+    /// mode and the saved flags found at some entry or in none (the selection stays), the
+    /// advanced flag 0, 1 and 2. `v0` is not compared (the old body leaves the last call's).
+    #[test]
+    fn options_sound_refresh_controls_boundary() {
+        run(
+            0x0018_b380,
+            ssx3_ee::s02::f_0018b380__generated,
+            options_sound_refresh_controls_a,
+            160,
+            refresh_setup,
+        );
+    }
+    // ----- the pause-menu screens ----------------------------------------------------------------
+
+    /// The keys the fixture list boxes hold: the HUD ids, the camera algorithms, a negative one
+    /// (matches a sign-extended key) and a miss.
+    const LIST_KEYS: [u32; 8] = [0, 1, 2, 0x3c, 0x3d, 0x3e, 0xffff_ffff, 5];
+    /// The camera algorithms the fixture controllers hold.
+    const ALGORITHMS: [u32; 6] = [0x3c, 0x3d, 0x3e, 0, 5, 0xffff_ffff];
+
+    /// The wide texts the locale answers: `%d` formats for the camera captions, `%s` ones for the
+    /// card texts.
+    fn pause_formats(c: &mut Cpu, entry: u32) {
+        let formats: [&[u16]; 4] = if entry == PAUSE_BEO_INIT {
+            [
+                &[0x43, 0x61, 0x6d, 0x20, 0x25, 0x64],
+                &[0x25, 0x64],
+                &[0x4e, 0x6f, 0x20, 0x25, 0x25, 0x20, 0x25, 0x64],
+                &[0x25, 0x64, 0x3042],
+            ]
+        } else {
+            [
+                &[
+                    0x43, 0x68, 0x61, 0x6c, 0x6c, 0x20, 0x62, 0x79, 0x20, 0x25, 0x73,
+                ],
+                &[0x25, 0x73],
+                &[0x4e, 0x6f, 0x20, 0x25, 0x25, 0x20, 0x3042],
+                &[0x54, 0x3a, 0x20, 0x25, 0x73, 0x21],
+            ]
+        };
+        for (i, text) in formats.iter().enumerate() {
+            for (k, unit) in text.iter().chain(&[0u16]).enumerate() {
+                c.bus
+                    .write16(WIDE_POOL + 0x40 * i as u32 + 2 * k as u32, *unit);
+            }
+        }
+    }
+
+    /// The world of the pause-menu screens: the state's vtable, the locale object, the view
+    /// manager with two cameras whose chase controllers hold an algorithm, the memory-card
+    /// manager with its card object (a vtable at `+0`), the network flag and the voice manager,
+    /// and real list boxes behind every fixture object (an entry count and data words).
+    fn pause_world(c: &mut Cpu, seed: u32, entry: u32) {
+        put(c, obj(0) + 0x8c, obj(7));
+        put(c, THIS + STATE_VTABLE, vtable(6));
+        let views = EXTRA + 0x800;
+        let (camera_1, camera_2) = (EXTRA + 0x900, EXTRA + 0xa00);
+        let (controller_1, controller_2) = (EXTRA + 0xb00, EXTRA + 0xb40);
+        put(c, obj(1) + 0x84, views);
+        put(c, views + 4, camera_1);
+        put(c, views + 8, camera_2);
+        put(c, views + 0x10, sel(seed, 180, &[0, 1, 2, 3, 0xffff_fffe]));
+        put(c, camera_1 + 0xa8, controller_1);
+        put(c, camera_2 + 0xa8, controller_2);
+        put(c, controller_1 + 0x18, sel(seed, 181, &ALGORITHMS));
+        put(c, controller_2 + 0x18, sel(seed, 182, &ALGORITHMS));
+        put(c, MANAGER + MC_DEVICE, sel(seed, 183, &[0, 1, 2, 3, 4]));
+        put(c, MANAGER + MC_CARD_OBJECT, obj(4));
+        put(c, obj(4), vtable(2));
+        put(c, OPTIONS_WORD, sel(seed, 184, &[0, 0, 1, 2, 0xffff_ffff]));
+        gpw(c, GP_VOIP, obj(5));
+        pause_formats(c, entry);
+        for k in 0..8u32 {
+            let list = obj(k);
+            c.bus.write8(list + 0x318, ((seed + k) % 5) as u8);
+            c.bus.write8(list + 0x319, 9);
+            for i in 0..4u32 {
+                put(
+                    c,
+                    list + 0xa4 + 0x14 * i,
+                    sel(seed, 190 + 4 * k + i, &LIST_KEYS),
+                );
+            }
+        }
+    }
+
+    fn be_options_init_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        refresh_setup(c, seed, entry);
+        pause_world(c, seed, entry);
+    }
+
+    fn be_options_action_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        refresh_setup(c, seed, entry);
+        pause_world(c, seed, entry);
+        let mut r = Rng(0x0b00_5eed ^ seed as u64);
+        let widget = obj(seed + 1);
+        let tags = [
+            BE_OPTIONS_SAVE_TAG,
+            BEO_HUD_LIST,
+            BEO_CAMERA_1_LIST,
+            BEO_CAMERA_2_LIST,
+            BEO_MUSIC_SLIDER,
+            BEO_SFX_SLIDER,
+            BEO_SPEECH_SLIDER,
+            BEO_DJ_SPEECH_LIST,
+            BEO_ARCADE_SFX_LIST,
+            BEO_TALK_SLIDER,
+        ];
+        let which = digit(seed, 200, 13);
+        put(
+            c,
+            widget + WIDGET_TAG,
+            if which < tags.len() {
+                hash_of(tags[which]) as u32
+            } else {
+                r.next_u32()
+            },
+        );
+        c.bus.write8(widget + 0x319, r.next_u32() as u8);
+        put(
+            c,
+            widget + SLIDER_VALUE,
+            sel(
+                seed,
+                201,
+                &[
+                    0,
+                    1,
+                    5,
+                    9,
+                    10,
+                    11,
+                    12,
+                    0xffff_fff0,
+                    0x1234_5679,
+                    0x7fff_ffff,
+                ],
+            ),
+        );
+        set_arg(
+            c,
+            1,
+            if digit(seed, 202, 12) == 0 {
+                0
+            } else {
+                sx(widget)
+            },
+        );
+        set_arg(
+            c,
+            2,
+            sel(
+                seed,
+                203,
+                &[5, 5, 5, 6, 9, 9, 9, 9, 9, 9, 9, 0, 7, 0x1_0000_0009],
+            ),
+        );
+    }
+
+    fn save_replay_v26_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        save_setup(c, seed, entry);
+        pause_world(c, seed, entry);
+    }
+
+    // The tags (14) of the widget the event handler tests, the three network/no-network paths,
+    // both camera counts and every list/selection answer: see the setups.
+    boundary_test!(
+        be_options_init_boundary,
+        PAUSE_BEO_INIT,
+        ssx3_ee::s04::f_001f9188__generated,
+        be_options_init_a,
+        96,
+        be_options_init_setup
+    );
+    // Events 5 (the save item or another tag), 6, 9 for each control and for none, other events,
+    // a null widget, the network flag set and clear.
+    boundary_test!(
+        be_options_on_widget_action_boundary,
+        PAUSE_BEO_ACTION,
+        ssx3_ee::s04::f_001fa238__generated,
+        be_options_on_widget_action_a,
+        192,
+        be_options_action_setup
+    );
+    // The folded `sprintf("%dmemory card")` and the `StrHash` of its stack buffer leave the old
+    // body's call log, as in `save_replay_init_boundary`; the device text comes from the owned
+    // core on both sides (see `card_error_text_stand_in`).
+    #[test]
+    fn save_replay_v26_boundary() {
+        // A `void` function: `v0` is the last call's on the old side and not compared.
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s05::f_001fdf40__generated(c);
+        }
+        fn typed(c: &mut Cpu) {
+            save_replay_v26_a(c);
+        }
+        fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+            let target = r[0] as u32;
+            if target == SPRINTF || (target == STR_HASH && in_stack(r[1])) {
+                fakes::Map::Drop(0)
+            } else if target == FAKE_BASE + 0x10 * (SRV_STATE_SHOWN / 8) {
+                // `v42()` takes no argument: `a1` is the old body's stale `3` (set in the delay
+                // slot of the state compare) against the typed side's last fake value.
+                let mut x = *r;
+                x[2] = 0;
+                fakes::Map::As(x)
+            } else {
+                fakes::kernel_map(c, r)
+            }
+        }
+        fakes::boundary_mapped(
+            old,
+            typed,
+            192,
+            &|c, seed| save_replay_v26_setup(c, seed, PAUSE_SR_V26),
+            map,
+            &[],
+        );
+    }
+
     boundary_test!(
         options_sound_set_speaker_mode_boundary,
         0x0018_bef8,

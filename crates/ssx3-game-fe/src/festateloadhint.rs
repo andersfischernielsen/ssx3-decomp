@@ -1,6 +1,8 @@
-//! Load-screen lifecycle and the progressive-display confirmation popup.
+//! Load-screen lifecycle and the progressive-display confirmation popup, and the race load-screen
+//! widget text (`SetupQPWidget`, `UpdatePlayerRanking`, `ShowMPPlayerStats`, `SetupResultWidget`:
+//! owned text values, no stack buffers).
 //!
-//! Registration is deliberately deferred until the n14 boundary/argument audit.
+//! `TYPED` installs the typed bodies; `CANDIDATES` (test only) lists the ones still held.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -9,6 +11,8 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, WArg};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
@@ -331,6 +335,564 @@ pub fn setup_mp_widget(c: &mut Cpu, widget: u64, backend_context: u64) -> Flow {
     Ok(())
 }
 
+// --- Race load-screen widgets (cluster n47) -------------------------------------------------
+//
+// `cGameLoadState_SetupQPWidget`, `cGameLoadState_UpdatePlayerRanking`,
+// `cFELoadState_ShowMPPlayerStats` and `cFELoadState_SetupResultWidget`. Their text is built as
+// owned Rust values (`ssx3_game_sys::printf` for the narrow `%d`/time lines, `wprintf` for the
+// UTF-16 ones) and handed to the owned text setters, instead of the old private stack buffers.
+// The widget-name templates (`"1_rank"` with one patched byte, the stat/bar names) are owned byte
+// strings hashed natively; names that are rodata literals keep their `GetHashValue32` call.
+// Not reproduced on purpose: the stack copies of the two 17-word track tables (read from rodata
+// at the track index, so an out-of-range track reads rodata and not the neighbouring stack), the
+// 0x30-byte text buffer overflow of `SetupResultWidget` for a rider name of 24 or more units, and
+// the copy of the format strings through the stack.
+
+const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
+const GET_TRACK: u32 = 0x0014_4be0;
+const GET_TRACK_KIND: u32 = 0x0014_4d18;
+const GET_RANK: u32 = 0x0014_8950;
+const GET_STATS_RECORD: u32 = 0x0015_5270;
+const GET_RIDER_NAME: u32 = 0x0014_ee58;
+const SET_BAR_VALUE: u32 = 0x0039_c428;
+const GAME_MODE_MAN: u32 = 0x0023_7cf8;
+const FIX_UNSIGNED: u32 = 0x0041_39f8;
+const FORMAT_MIN_SEC: u32 = 0x0020_a1a8;
+/// The seven rider statistics of a rider (`BEStat` getters), in the order of the stat lines.
+const STAT_GETTERS: [u32; 7] = [
+    0x0014_84e0,
+    0x0014_8680,
+    0x0014_8410,
+    0x0014_8750,
+    0x0014_88f0,
+    0x0014_8820,
+    0x0014_85b0,
+];
+const GAME_MODE: u32 = 0x0053_5c10;
+const RIDER_RECORDS: u32 = 0x0053_08b8;
+const NET_STATE: u32 = 0x0053_4b30;
+const NET_STATS: u32 = 0x0053_4fd8;
+const RANK_BY_PLAYER: u32 = 0x0053_6730;
+const INT_FORMAT: u32 = 0x004a_2c28;
+const NET_HOST_POINTER_OFFSET: i32 = -0x238;
+const WORLD_BACKEND: u32 = 0x78;
+const BAR_VALUE_FIELD: u32 = 0x80;
+const TRACK_STATS_A: u32 = 0x0047_bae0;
+const TRACK_STATS_B: u32 = 0x0047_bb28;
+const QP_PEAK_NAME: u64 = 0x0047_bb70;
+const QP_MODE_ICONS: [u64; 7] = [
+    0x0047_bb80,
+    0x0047_bb98,
+    0x0047_bba8,
+    0x0047_bbb8,
+    0x0047_bb80,
+    0x0047_bbc8,
+    0x0047_bbc8,
+];
+const QP_MODE_LINES: [Option<u64>; 8] = [
+    Some(0x004a_2be0),
+    Some(0x004a_2be8),
+    Some(0x004a_2bf0),
+    Some(0x004a_2bf8),
+    None,
+    Some(0x0047_bbd8),
+    Some(0x0047_bbe8),
+    None,
+];
+
+/// `GetInterface(GetBE(), index)`.
+fn interface(c: &mut Cpu, index: u64) -> Result<u64, Unwound> {
+    let library = bridge(c, GET_BE, &[])?;
+    bridge(c, GET_INTERFACE, &[library, index])
+}
+
+/// `GetInterface(world->backend, 7)`: the result is never used.
+fn world_interface(c: &mut Cpu) -> Result<u64, Unwound> {
+    let app = c.lw(global(c, -0x848));
+    let backend = c.lw(field(app, WORLD_BACKEND));
+    bridge(c, GET_INTERFACE, &[backend, 7])
+}
+
+/// Bit 1 of a rider's 12-byte record (`D_005308B8[rider].b1`).
+fn rider_flagged(c: &mut Cpu, rider: u64) -> bool {
+    let word = c.lw(RIDER_RECORDS.wrapping_add((rider as u32).wrapping_mul(12)));
+    (word as u32 >> 1) & 1 != 0
+}
+
+fn find_hash(c: &mut Cpu, this: u64, hash: u64) -> Result<u64, Unwound> {
+    let screen = c.lw(field(this, STATE_SCREEN));
+    bridge(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// Find a widget by an owned name (hashed natively; the old body hashed its stack copy).
+fn find_owned(c: &mut Cpu, this: u64, name: &[u8]) -> Result<u64, Unwound> {
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(name));
+    find_hash(c, this, hash)
+}
+
+fn format_wide(c: &mut Cpu, format: &[u16], args: &[WArg]) -> Vec<u16> {
+    match ustr_sprintf_checked(format, args) {
+        Ok(text) => text,
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(pc, "load screen: UTF-16 format fault");
+            Vec::new()
+        }
+    }
+}
+
+fn format_wide_ascii(c: &mut Cpu, format: &[u8], args: &[WArg]) -> Vec<u16> {
+    match ustr_sprintf_ascii_checked(format, args) {
+        Ok(text) => text,
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(pc, "load screen: UTF-16 format fault");
+            Vec::new()
+        }
+    }
+}
+
+/// `sprintf(buf, "%d", value)` as owned bytes (the format is the rodata word at `0x4a2c28`).
+fn int_text(c: &mut Cpu, value: u64) -> Vec<u8> {
+    sprintf_guest_format(c, INT_FORMAT, &[Arg::Int(value)])
+}
+
+/// `"%d"` into UTF-16 (the same rodata format, widened).
+fn int_text_wide(c: &mut Cpu, value: u32) -> Vec<u16> {
+    let format = ascii_string(c, u64::from(INT_FORMAT));
+    format_wide_ascii(c, &format, &[WArg::Int(value)])
+}
+
+fn activate(c: &mut Cpu, widget: u64) -> Flow {
+    widget_flag(c, widget, SET_VISIBLE, 1)
+}
+
+/// The track-peak line (`"%s-%S"`: the localized peak name, then the track name), for peaks 0..2;
+/// any other peak leaves the line empty. The old body zeroed a 200-byte buffer first.
+fn qp_peak_line(c: &mut Cpu, widget: u64, interface0: u64) -> Flow {
+    let peak = bridge(c, GET_TRACK_PEAK, &[interface0])?;
+    let name = match peak {
+        0 => Some(0x0047_ba58),
+        1 => Some(0x0047_ba68),
+        2 => Some(0x0047_ba78),
+        _ => None,
+    };
+    let mut text = Vec::new();
+    if let Some(name) = name {
+        let prefix = locale_string(c, name)?;
+        let track = bridge(c, GET_TRACK_NAME, &[interface0])?;
+        let prefix = (prefix as u32 != 0).then(|| wide_string(c, prefix));
+        let track = (track as u32 != 0).then(|| ascii_string(c, track));
+        let format = ascii_string(c, 0x004a_2bd8);
+        text = format_wide_ascii(
+            c,
+            &format,
+            &[WArg::Wide(prefix.as_deref()), WArg::Ascii(track.as_deref())],
+        );
+    }
+    crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text)
+}
+
+/// A statistics line: `sprintf(buf, Loc("kT_..."), table[track])`.
+fn qp_track_table_line(c: &mut Cpu, widget: u64, interface0: u64, table: u32) -> Flow {
+    let format = locale_string(c, 0x0047_bc30)?;
+    let format = wide_string(c, format);
+    let track = bridge(c, GET_TRACK, &[interface0])?;
+    let value = c.lw(table.wrapping_add((track as u32) << 2));
+    let text = format_wide(c, &format, &[WArg::Int(value as u32)]);
+    crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text)
+}
+
+/// `void cGameLoadState_SetupQPWidget(cGameLoadState* this, cUIText* widget)` (0x2464e8): the
+/// quick-play load screen. One widget, picked by its name hash: the track-peak line, the
+/// game-mode icon (shown through vtable slot 9), the track-location icon, the two statistics
+/// lines, the rider's short name, the rider's rating line, or the hint texture.
+pub fn setup_qp_widget(c: &mut Cpu, this: u64, widget: u64) -> Flow {
+    let interface0 = interface(c, 0)?;
+    if is_widget(c, widget, QP_PEAK_NAME)? {
+        return qp_peak_line(c, widget, interface0);
+    }
+    let mode = c.lb(GAME_MODE) as i64;
+    if (0..7).contains(&mode) && is_widget(c, widget, QP_MODE_ICONS[mode as usize])? {
+        return activate(c, widget);
+    }
+    let mode = c.lb(GAME_MODE) as i64;
+    let line = usize::try_from(mode)
+        .ok()
+        .and_then(|mode| QP_MODE_LINES.get(mode).copied().flatten());
+    if let Some(name) = line {
+        if is_widget(c, widget, name)? {
+            return activate(c, widget);
+        }
+    }
+    let track = bridge(c, GET_TRACK, &[interface0])?;
+    let kind = bridge(c, GET_TRACK_KIND, &[interface0, track])?;
+    let location = match kind {
+        0 => Some(0x004a_2c00),
+        1 => Some(0x0047_bbf8),
+        2 => Some(0x0047_bc08),
+        _ => None,
+    };
+    if let Some(name) = location {
+        if is_widget(c, widget, name)? {
+            return activate(c, widget);
+        }
+    }
+    if is_widget(c, widget, 0x0047_bc18)? {
+        return qp_track_table_line(c, widget, interface0, TRACK_STATS_B);
+    }
+    if is_widget(c, widget, 0x0047_bc48)? {
+        return qp_track_table_line(c, widget, interface0, TRACK_STATS_A);
+    }
+    if is_widget(c, widget, 0x0047_bc60)? {
+        let interface1 = interface(c, 1)?;
+        let interface2 = interface(c, 2)?;
+        let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+        let name = bridge(c, GET_RIDER_NAME, &[interface2, rider])?;
+        return crate::text_support::set_string(c, widget, name);
+    }
+    if is_widget(c, widget, 0x0047_bc70)? {
+        let interface1 = interface(c, 1)?;
+        let interface3 = interface(c, 3)?;
+        let format = locale_string(c, 0x0047_bc80)?;
+        let format = wide_string(c, format);
+        let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+        let rank = bridge(c, GET_RANK, &[interface3, rider])?;
+        let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+        let value = if rider_flagged(c, rider) {
+            1
+        } else {
+            rank as u32
+        };
+        let text = format_wide(c, &format, &[WArg::Int(value)]);
+        return crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text);
+    }
+    if is_widget(c, widget, 0x004a_2c08)? {
+        let hint = c.lw(field(this, STATE_HINT));
+        if hint != 0 {
+            let texture = c.lw(field(hint, HINT_TEXTURE));
+            if texture != 0 {
+                c.sw(field(widget, WIDGET_TEXTURE), texture);
+                c.sw(field(widget, WIDGET_TEXTURE_FLAGS), 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One rank-screen string for the stat levels of the network case: the seven statistic values
+/// and the rank shown for them.
+fn ranking_stats(
+    c: &mut Cpu,
+    player: i64,
+    idx: u64,
+    rank: u64,
+    interface3: u64,
+) -> Result<([i32; 7], u64), Unwound> {
+    let network = c.lw(global(c, NET_HOST_POINTER_OFFSET)) != 0;
+    let hosted = c.lw(NET_STATE + 4) != 0;
+    if network && (player == 1 || hosted) {
+        if hosted {
+            return Ok(([40; 7], 8));
+        }
+        if rider_flagged(c, idx) {
+            return Ok(([5; 7], rank));
+        }
+        let mut stats = [0i32; 7];
+        let mut sum = 0i32;
+        for (i, stat) in stats.iter_mut().enumerate() {
+            *stat = c.lbu(NET_STATS + i as u32) as i32;
+            sum += *stat;
+        }
+        return Ok((stats, u64::from((sum / 35) as u32)));
+    }
+    if rider_flagged(c, idx) {
+        return Ok(([5; 7], rank));
+    }
+    let mut stats = [0i32; 7];
+    for (stat, getter) in stats.iter_mut().zip(STAT_GETTERS) {
+        *stat = bridge(c, getter, &[interface3, idx])? as u32 as i32;
+    }
+    Ok((stats, rank))
+}
+
+/// `void cGameLoadState_UpdatePlayerRanking(cGameLoadState* this, char player)` (0x246cf8):
+/// the multiplayer ranking panel of one player: the rank number, the seven statistic levels
+/// (label text, then the bar) and the player's picture.
+pub fn update_player_ranking(c: &mut Cpu, this: u64, player: i8) -> Flow {
+    interface(c, 0)?;
+    if c.lb(NEW_RACE_MODE) != 2 {
+        return Ok(());
+    }
+    let player = i64::from(player);
+    let mut stat_name = [0u8; 4];
+    for (i, byte) in stat_name.iter_mut().enumerate() {
+        *byte = c.lbu(0x004a_2c10 + i as u32) as u8;
+    }
+    let mut picture_name = [0u8; 2];
+    for (i, byte) in picture_name.iter_mut().enumerate() {
+        *byte = c.lbu(0x004a_2c18 + i as u32) as u8;
+    }
+    let mut bar_name = [0u8; 5];
+    for (i, byte) in bar_name.iter_mut().enumerate() {
+        *byte = c.lbu(0x004a_2c20 + i as u32) as u8;
+    }
+    picture_name[0] = (player + 0x30) as u8;
+    stat_name[0] = (player + 0x31) as u8;
+    // The old body compares the sign-extended byte unsigned (`0 < player`): any nonzero.
+    let flag = u64::from(player != 0);
+    let interface1 = interface(c, 1)?;
+    let idx = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+    let interface3 = interface(c, 3)?;
+    let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+    let mut rank = bridge(c, GET_RANK, &[interface3, rider])?;
+    let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+    if rider_flagged(c, rider) {
+        rank = 1;
+    }
+    world_interface(c)?;
+    let (stats, rank) = ranking_stats(c, player, idx, rank, interface3)?;
+    let rank_name = if player == 0 {
+        0x0047_bc98
+    } else {
+        0x0047_bca8
+    };
+    let hash = bridge(c, HASH, &[rank_name])?;
+    let object = find_hash(c, this, hash)?;
+    let rank_text = int_text(c, rank);
+    if object != 0 {
+        crate::text_support::set_string_bytes(c, object, &rank_text)?;
+    }
+    for (i, &value) in stats.iter().enumerate() {
+        stat_name[2] = b'0' + i as u8;
+        let label = find_owned(c, this, &stat_name)?;
+        bar_name[0] = (player + 0x30) as u8;
+        bar_name[1] = b'0' + i as u8;
+        let bar = find_owned(c, this, &bar_name)?;
+        if label == 0 || bar == 0 {
+            continue;
+        }
+        let format = locale_string(c, 0x0047_bcb8)?;
+        let format = wide_string(c, format);
+        let text = format_wide(c, &format, &[WArg::Int((value / 5) as u32)]);
+        activate(c, label)?;
+        crate::ui_runtime_support::ui_text_set_wide_string(c, label, &text)?;
+        c.sw(field(bar, BAR_VALUE_FIELD), 0x37);
+        bridge(c, SET_BAR_VALUE, &[bar, sx(value as u32)])?;
+    }
+    let picture = find_owned(c, this, &picture_name)?;
+    let info = c.lw(field(this, STATE_HINT));
+    if info != 0 && picture != 0 {
+        let image = c.lw((info as u32)
+            .wrapping_add((player as u32) << 2)
+            .wrapping_add(0x10));
+        if image != 0 {
+            c.sw(field(picture, WIDGET_TEXTURE), image);
+            c.sw(field(picture, WIDGET_TEXTURE_FLAGS), 0);
+        }
+    }
+    Ok(())
+}
+
+/// The widget name `template` with its first byte replaced by `'2'` for the second player.
+fn mp_name(c: &mut Cpu, template: u32, second: bool) -> Vec<u8> {
+    let mut name = ascii_string(c, u64::from(template));
+    if second {
+        if let Some(first) = name.first_mut() {
+            *first = b'2';
+        }
+    }
+    name
+}
+
+/// An unsigned word as `(float)(unsigned)` does it (`cvt.s.w`, halving a value with the top bit).
+fn unsigned_to_float(value: u32) -> FpuF32 {
+    if (value as i32) >= 0 {
+        FpuF32::from_i32(value as i32)
+    } else {
+        let half = FpuF32::from_i32(((value >> 1) | (value & 1)) as i32);
+        half + half
+    }
+}
+
+/// One counter line of the multiplayer panel: find the widget, set `"%d"` of the record field.
+fn mp_stat_line(c: &mut Cpu, this: u64, name: &[u8], record: u64, field_offset: u32) -> Flow {
+    let object = find_owned(c, this, name)?;
+    if object != 0 {
+        let value = c.lw(field(record, field_offset));
+        let text = int_text(c, value);
+        crate::text_support::set_string_bytes(c, object, &text)?;
+    }
+    Ok(())
+}
+
+/// `void cFELoadState_ShowMPPlayerStats(cFELoadState* this, char player)` (0x2472c0): the
+/// multiplayer result panel of one player: rank number, level, race time or score, the six
+/// counters of the last completed event and the player's picture.
+pub fn show_mp_player_stats(c: &mut Cpu, this: u64, side: i8) -> Flow {
+    let second = side == 1;
+    let mut player = i64::from(side) as u64;
+    let rank_number_name = mp_name(c, 0x0047_be60, second);
+    let rank_name = mp_name(c, 0x004a_2c40, second);
+    let time_name = mp_name(c, 0x004a_2c48, second);
+    let knockdowns_name = mp_name(c, 0x0047_be78, second);
+    let wipeouts_name = mp_name(c, 0x0047_be88, second);
+    let tricks_name = mp_name(c, 0x004a_2c50, second);
+    let handplants_name = mp_name(c, 0x0047_be98, second);
+    let ubertricks_name = mp_name(c, 0x0047_bea8, second);
+    let ubergrinds_name = mp_name(c, 0x0047_beb8, second);
+    world_interface(c)?;
+    if c.lw(NET_STATE + 8) == 0 && c.lw(NET_STATE) != 0 {
+        player = u64::from(player < 1);
+    }
+    // Unsigned compare of the sign-extended byte in the old body: any nonzero.
+    let flag = u64::from(player != 0);
+    let interface1 = interface(c, 1)?;
+    interface(c, 0)?;
+    let interface3 = interface(c, 3)?;
+    bridge(c, GAME_MODE_MAN, &[])?;
+    let interface8 = interface(c, 8)?;
+    let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+    let record = bridge(c, GET_STATS_RECORD, &[interface8, rider])?;
+
+    let object = find_owned(c, this, &rank_number_name)?;
+    let rank_row = c.lw(RANK_BY_PLAYER.wrapping_add((player as u32) << 2));
+    let text = int_text(c, sx((rank_row as u32).wrapping_add(1)));
+    if object != 0 {
+        crate::text_support::set_string_bytes(c, object, &text)?;
+    }
+
+    let object = find_owned(c, this, &rank_name)?;
+    if object != 0 {
+        world_interface(c)?;
+        let rank = if c.lw(NET_STATE) != 0 && c.lw(NET_STATE + 4) != 0 {
+            8
+        } else {
+            let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+            bridge(c, GET_RANK, &[interface3, rider])?
+        };
+        let format = locale_string(c, 0x0047_bc80)?;
+        let format = wide_string(c, format);
+        let text = format_wide(c, &format, &[WArg::Int(rank as u32)]);
+        crate::ui_runtime_support::ui_text_set_wide_string(c, object, &text)?;
+    }
+
+    let object = find_owned(c, this, &time_name)?;
+    if object != 0 {
+        let mode = c.lb(GAME_MODE);
+        let text = if mode == 0 || mode == 5 {
+            let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+            let ticks = c.lw(SORT_VALUES.wrapping_add((rider as u32) << 2)) as u32;
+            let scale = FpuF32(c.lw(global(c, -0x5008)) as u32);
+            let seconds = unsigned_to_float(ticks) * scale;
+            c.f[12] = seconds.0;
+            let whole = bridge(c, FIX_UNSIGNED, &[])?;
+            let hash = bridge(c, HASH, &[0x004a_2c58])?;
+            let marker = find_hash(c, this, hash)?;
+            if marker != 0 {
+                activate(c, marker)?;
+            }
+            let formatted = bridge(c, FORMAT_MIN_SEC, &[whole])?;
+            ascii_string(c, formatted)
+        } else {
+            let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, flag])?;
+            let score = c.lw(SORT_VALUES.wrapping_add((rider as u32) << 2));
+            let hash = bridge(c, HASH, &[0x004a_2c60])?;
+            let marker = find_hash(c, this, hash)?;
+            if marker != 0 {
+                activate(c, marker)?;
+            }
+            int_text(c, score)
+        };
+        crate::text_support::set_string_bytes(c, object, &text)?;
+    }
+
+    mp_stat_line(c, this, &knockdowns_name, record, 0x2c)?;
+    mp_stat_line(c, this, &wipeouts_name, record, 0x28)?;
+    mp_stat_line(c, this, &tricks_name, record, 0x14)?;
+    mp_stat_line(c, this, &handplants_name, record, 0xc)?;
+    mp_stat_line(c, this, &ubertricks_name, record, 0x18)?;
+    mp_stat_line(c, this, &ubergrinds_name, record, 0x20)?;
+
+    let mut picture_name = [0u8; 2];
+    for (i, byte) in picture_name.iter_mut().enumerate() {
+        *byte = c.lbu(0x004a_2c18 + i as u32) as u8;
+    }
+    picture_name[0] = (side as i64 + 0x30) as u8;
+    let picture = find_owned(c, this, &picture_name)?;
+    let info = c.lw(field(this, STATE_HINT));
+    if info != 0 && picture != 0 {
+        let image = c.lw((info as u32)
+            .wrapping_add((player as u32) << 2)
+            .wrapping_add(0x10));
+        if image != 0 {
+            c.sw(field(picture, WIDGET_TEXTURE), image);
+            c.sw(field(picture, WIDGET_TEXTURE_FLAGS), 0);
+        }
+    }
+    Ok(())
+}
+
+/// `void cFELoadState_SetupResultWidget(cFELoadState* this, cUIText* widget)` (0x247ab0): one
+/// text of the result screen, picked by the widget's name hash: the rider's name, the localized
+/// rank, five counters of the saved result record, the race time (`mm:ss`) and the score.
+pub fn setup_result_widget(c: &mut Cpu, _this: u64, widget: u64) -> Flow {
+    let interface1 = interface(c, 1)?;
+    let interface2 = interface(c, 2)?;
+    let interface3 = interface(c, 3)?;
+    let interface8 = interface(c, 8)?;
+    let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+    let record = bridge(c, GET_STATS_RECORD, &[interface8, rider])?;
+    if is_widget(c, widget, 0x0047_bec8)? {
+        let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+        let name = bridge(c, GET_RIDER_NAME, &[interface2, rider])?;
+        let name = ascii_string(c, name);
+        let text = crate::ui_runtime_support::ui_ascii_to_wide_bytes(&name);
+        return crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text);
+    }
+    if is_widget(c, widget, 0x0047_bed8)? {
+        let format = locale_string(c, 0x0047_bc80)?;
+        let format = wide_string(c, format);
+        let rider = bridge(c, GET_HUMAN_RIDER, &[interface1, 0])?;
+        let rank = bridge(c, GET_RANK, &[interface3, rider])?;
+        let text = format_wide(c, &format, &[WArg::Int(rank as u32)]);
+        return crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text);
+    }
+    const COUNTERS: [(u64, u32); 5] = [
+        (0x0047_bee8, 0x2c),
+        (0x0047_bf00, 0x28),
+        (0x0047_bf18, 0x18),
+        (0x0047_bf30, 0x20),
+        (0x0047_bf48, 0x0c),
+    ];
+    for (name, offset) in COUNTERS {
+        if is_widget(c, widget, name)? {
+            let value = c.lw(field(record, offset));
+            let text = int_text_wide(c, value as u32);
+            return crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text);
+        }
+    }
+    if is_widget(c, widget, 0x0047_bf60)? {
+        let seconds = FpuF32(c.lw(field(record, 0x48)) as u32).to_i32();
+        let (minutes, rest) = (seconds / 60, seconds % 60);
+        let text = sprintf_guest_format(
+            c,
+            0x0047_bf78,
+            &[
+                Arg::Double(f64::from(minutes as f32)),
+                Arg::Double(f64::from(rest as f32)),
+            ],
+        );
+        return crate::text_support::set_string_bytes(c, widget, &text);
+    }
+    if is_widget(c, widget, 0x0047_bf88)? {
+        let value = c.lw(field(record, 0x88));
+        let text = int_text_wide(c, value as u32);
+        return crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text);
+    }
+    Ok(())
+}
+
 fn verify_controls(c: &mut Cpu, this: u64) -> Flow {
     let message = find(c, this, 0x004a_2ac0)?;
     if message != 0 {
@@ -545,6 +1107,30 @@ pub fn setup_mp_widget_a(c: &mut Cpu) {
     finish_void(c, ra, result);
 }
 
+pub fn setup_qp_widget_a(c: &mut Cpu) {
+    let (this, widget, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
+    let result = setup_qp_widget(c, this, widget);
+    finish_void(c, ra, result);
+}
+
+pub fn update_player_ranking_a(c: &mut Cpu) {
+    let (this, player, ra) = (abi::arg64(c, 0), abi::arg64(c, 1) as u8 as i8, c.g[RA][0]);
+    let result = update_player_ranking(c, this, player);
+    finish_void(c, ra, result);
+}
+
+pub fn show_mp_player_stats_a(c: &mut Cpu) {
+    let (this, player, ra) = (abi::arg64(c, 0), abi::arg64(c, 1) as u8 as i8, c.g[RA][0]);
+    let result = show_mp_player_stats(c, this, player);
+    finish_void(c, ra, result);
+}
+
+pub fn setup_result_widget_a(c: &mut Cpu) {
+    let (this, widget, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
+    let result = setup_result_widget(c, this, widget);
+    finish_void(c, ra, result);
+}
+
 macro_rules! comparison_adapter {
     ($adapter:ident, $core:ident) => {
         pub fn $adapter(c: &mut Cpu) {
@@ -692,9 +1278,44 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         lodge_on_widget_created_a,
         "cFELoadStateInLodge_OnWidgetCreated",
     ),
+    (
+        0x0024_64e8,
+        setup_qp_widget_a,
+        "cGameLoadState_SetupQPWidget",
+    ),
+    (
+        0x0024_6cf8,
+        update_player_ranking_a,
+        "cGameLoadState_UpdatePlayerRanking",
+    ),
+    (
+        0x0024_72c0,
+        show_mp_player_stats_a,
+        "cFELoadState_ShowMPPlayerStats",
+    ),
+    (
+        0x0024_7ab0,
+        setup_result_widget_a,
+        "cFELoadState_SetupResultWidget",
+    ),
 ];
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0024_5c60,
+        load_transition_in_a,
+        "cFELoadState_TransitionIn",
+    ),
+    (
+        0x0024_5dc0,
+        lodge_transition_in_a,
+        "cFELoadStateInLodge_TransitionIn",
+    ),
+    (
+        0x0024_6278,
+        setup_mp_widget_a,
+        "cGameLoadState_SetupMPWidget",
+    ),
     (0x0024_5b58, load_state_dtor_a, "cFELoadState_dtor"),
     (0x0024_5d28, lodge_dtor_a, "cFELoadStateInLodge_dtor"),
     (0x0024_5d50, lodge_init_a, "cFELoadStateInLodge_Init"),
@@ -734,6 +1355,26 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0024_5db8,
         lodge_on_widget_created_a,
         "cFELoadStateInLodge_OnWidgetCreated",
+    ),
+    (
+        0x0024_64e8,
+        setup_qp_widget_a,
+        "cGameLoadState_SetupQPWidget",
+    ),
+    (
+        0x0024_6cf8,
+        update_player_ranking_a,
+        "cGameLoadState_UpdatePlayerRanking",
+    ),
+    (
+        0x0024_72c0,
+        show_mp_player_stats_a,
+        "cFELoadState_ShowMPPlayerStats",
+    ),
+    (
+        0x0024_7ab0,
+        setup_result_widget_a,
+        "cFELoadState_SetupResultWidget",
     ),
 ];
 
@@ -789,6 +1430,12 @@ mod tests {
     const TRACK_NAME: u32 = DATA + 0x31400;
     const PEAK: u32 = CONTROL + 48;
     const LOCALE_ANSWER: u32 = CONTROL + 56;
+    const REAL_STRING: u32 = CONTROL + 80;
+    const TRACK_NUM: u32 = CONTROL + 88;
+    const KIND_ANSWER: u32 = CONTROL + 96;
+    const RECORD: u32 = DATA + 0x32000;
+    const NAME_TEXT: u32 = DATA + 0x32100;
+    const TIME_TEXT: u32 = DATA + 0x32200;
     const TRACK_ANSWER: u32 = CONTROL + 64;
     const LOCALE_GET: u32 = 0x0019_5eb8;
     const DIRTY: u32 = 0x003a_4a08;
@@ -842,12 +1489,18 @@ mod tests {
         ee::s13::f_0039d860__generated,
         FIND_OBJECT
     );
-    fake!(
-        set_string,
-        PREV_STRING,
-        ee::s13::f_003a0c50__generated,
-        SET_STRING
-    );
+    // `UIText_SetString` is a plain fake, except while `REAL_STRING` is set: the widget tests of
+    // the load screen run the real old setter and map its private internals away.
+    static PREV_STRING: AtomicUsize = AtomicUsize::new(0);
+    fn set_string(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_STRING, ee::s13::f_003a0c50__generated);
+        }
+        if c.bus.read32(REAL_STRING) != 0 {
+            return ee::s13::f_003a0c50__generated(c);
+        }
+        fake_body(c, SET_STRING);
+    }
     fake!(set_id, PREV_ID, ee::s13::f_003a1000__generated, SET_TEXT_ID);
     fake!(
         state_dtor,
@@ -954,6 +1607,108 @@ mod tests {
         ee::s02::f_00195eb8__generated,
         LOCALE_GET
     );
+    fake!(
+        get_rider,
+        PREV_GET_RIDER,
+        ee::s01::f_00146e98__generated,
+        GET_HUMAN_RIDER
+    );
+    fake!(
+        get_track,
+        PREV_GET_TRACK,
+        ee::s01::f_00144be0__generated,
+        GET_TRACK
+    );
+    fake!(
+        get_kind,
+        PREV_GET_KIND,
+        ee::s01::f_00144d18__generated,
+        GET_TRACK_KIND
+    );
+    fake!(
+        get_rank,
+        PREV_GET_RANK,
+        ee::s01::f_00148950__generated,
+        GET_RANK
+    );
+    fake!(
+        stats_record,
+        PREV_STATS_RECORD,
+        ee::s01::f_00155270__generated,
+        GET_STATS_RECORD
+    );
+    fake!(
+        rider_name,
+        PREV_RIDER_NAME,
+        ee::s01::f_0014ee58__generated,
+        GET_RIDER_NAME
+    );
+    fake!(
+        set_bar,
+        PREV_SET_BAR,
+        ee::s13::f_0039c428__generated,
+        SET_BAR_VALUE
+    );
+    fake!(
+        game_mode_man,
+        PREV_GAME_MODE_MAN,
+        ee::s06::f_00237cf8__generated,
+        GAME_MODE_MAN
+    );
+    fake!(
+        fix_unsigned,
+        PREV_FIX_UNSIGNED,
+        ee::s15::f_004139f8__generated,
+        FIX_UNSIGNED
+    );
+    fake!(
+        min_sec,
+        PREV_MIN_SEC,
+        ee::s05::f_0020a1a8__generated,
+        FORMAT_MIN_SEC
+    );
+    fake!(
+        stat0,
+        PREV_STAT0,
+        ee::s01::f_001484e0__generated,
+        STAT_GETTERS[0]
+    );
+    fake!(
+        stat1,
+        PREV_STAT1,
+        ee::s01::f_00148680__generated,
+        STAT_GETTERS[1]
+    );
+    fake!(
+        stat2,
+        PREV_STAT2,
+        ee::s01::f_00148410__generated,
+        STAT_GETTERS[2]
+    );
+    fake!(
+        stat3,
+        PREV_STAT3,
+        ee::s01::f_00148750__generated,
+        STAT_GETTERS[3]
+    );
+    fake!(
+        stat4,
+        PREV_STAT4,
+        ee::s01::f_001488f0__generated,
+        STAT_GETTERS[4]
+    );
+    fake!(
+        stat5,
+        PREV_STAT5,
+        ee::s01::f_00148820__generated,
+        STAT_GETTERS[5]
+    );
+    fake!(
+        stat6,
+        PREV_STAT6,
+        ee::s01::f_001485b0__generated,
+        STAT_GETTERS[6]
+    );
 
     macro_rules! real {
         ($name:ident, $previous:ident, $generated:path) => {
@@ -1016,11 +1771,18 @@ mod tests {
         PREV_REAL_SET_INTERNAL,
         ee::s13::f_003a0eb0__generated
     );
-    real!(
-        real_sprintf,
-        PREV_REAL_SPRINTF,
-        ee::s15::f_00417828__generated
-    );
+    // `sprintf` runs real on the old side; the widget tests (`REAL_STRING` set) fold it, as the
+    // typed side formats natively, so its soft-float subtree stays out of the comparison.
+    static PREV_REAL_SPRINTF: AtomicUsize = AtomicUsize::new(0);
+    fn real_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_REAL_SPRINTF, ee::s15::f_00417828__generated);
+        }
+        if c.bus.read32(REAL_STRING) != 0 {
+            return fakes::fold(c, ee::s15::f_00417828__generated);
+        }
+        ee::s15::f_00417828__generated(c);
+    }
     real!(
         real_hash_elf,
         PREV_REAL_HASH_ELF,
@@ -1031,11 +1793,37 @@ mod tests {
         PREV_REAL_MEMSET,
         ee::s15::f_00416210__generated
     );
+    real!(
+        real_ustr_copy,
+        PREV_REAL_USTR_COPY,
+        ee::s08::f_002c2508__generated
+    );
+    real!(
+        real_ustr_from_ascii,
+        PREV_REAL_USTR_FROM_ASCII,
+        ee::s08::f_002c2540__generated
+    );
+    real!(
+        real_ustr_sprintf,
+        PREV_REAL_USTR_SPRINTF,
+        ee::s08::f_002c26d0__generated
+    );
+    real!(
+        real_strcpy,
+        PREV_REAL_STRCPY,
+        ee::s15::f_004166f4__generated
+    );
+    real!(
+        real_extend,
+        PREV_REAL_EXTEND,
+        ee::s15::f_00413af8__generated
+    );
 
     fn fake_body(c: &mut Cpu, target: u32) {
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
+        let float_argument = c.f[12];
         let index = c.bus.read32(COUNT);
-        assert!(index < 64);
+        assert!(index < 160);
         c.bus.write32(COUNT, index + 1);
         let at = JOURNAL + index * 0x50;
         c.bus.write32(at, target);
@@ -1046,11 +1834,18 @@ mod tests {
             STATE_DTOR => 2,
             FIND_OBJECT | SET_STRING | SET_TEXT_ID | MEM_CARD_CTOR | SWITCH_STATE
             | SHOW_MP_STATS | RESULT_WIDGET | STATIC_INIT_DESTRUCT | VISIBLE | ENABLED
-            | GRAPHICS_ENABLE | DIRTY | STYLE | LOCALE_GET => 2,
+            | GRAPHICS_ENABLE | DIRTY | STYLE | LOCALE_GET | GET_HUMAN_RIDER | GET_RANK
+            | GET_STATS_RECORD | GET_RIDER_NAME | SET_BAR_VALUE | GET_TRACK_KIND => 2,
+            FIX_UNSIGNED | GAME_MODE_MAN => 0,
+            target if STAT_GETTERS.contains(&target) => 2,
             _ => 1,
         };
         for (i, &value) in args.iter().take(count).enumerate() {
             c.bus.write64(at + 8 + i as u32 * 8, value);
+        }
+        if target == FIX_UNSIGNED {
+            // The float argument is the only lane the callee reads.
+            c.bus.write32(at + 8, float_argument);
         }
         if target == GET_INTERFACE {
             // a0 and incoming a2 are overwritten before dispatch. a1 is the
@@ -1134,6 +1929,18 @@ mod tests {
             COUNT_LINES => answer = 1,
             GET_TRACK_PEAK => answer = c.bus.read64(PEAK),
             LOCALE_GET => answer = c.bus.read64(LOCALE_ANSWER),
+            GET_HUMAN_RIDER => answer = u64::from(index % 4),
+            GET_RANK => answer = u64::from(index * 7 % 45),
+            GET_TRACK => answer = c.bus.read64(TRACK_NUM),
+            GET_TRACK_KIND => answer = c.bus.read64(KIND_ANSWER),
+            GET_STATS_RECORD => answer = u64::from(RECORD),
+            GET_RIDER_NAME => answer = u64::from(NAME_TEXT),
+            FORMAT_MIN_SEC => answer = u64::from(TIME_TEXT),
+            FIX_UNSIGNED => answer = u64::from(float_argument >> 12),
+            target if STAT_GETTERS.contains(&target) => {
+                // A signed char result, sign-extended.
+                answer = (index as u8).wrapping_mul(37) as i8 as i64 as u64;
+            }
             GET_TRACK_NAME => {
                 answer = c.bus.read64(TRACK_ANSWER);
                 if mutation {
@@ -1250,6 +2057,44 @@ mod tests {
             PREV_GET_TRACK_NAME
         );
         hook!(ee::s02::OVERRIDE_00195EB8, get_locale, PREV_GET_LOCALE);
+        hook!(ee::s01::OVERRIDE_00146E98, get_rider, PREV_GET_RIDER);
+        hook!(ee::s01::OVERRIDE_00144BE0, get_track, PREV_GET_TRACK);
+        hook!(ee::s01::OVERRIDE_00144D18, get_kind, PREV_GET_KIND);
+        hook!(ee::s01::OVERRIDE_00148950, get_rank, PREV_GET_RANK);
+        hook!(ee::s01::OVERRIDE_00155270, stats_record, PREV_STATS_RECORD);
+        hook!(ee::s01::OVERRIDE_0014EE58, rider_name, PREV_RIDER_NAME);
+        hook!(ee::s13::OVERRIDE_0039C428, set_bar, PREV_SET_BAR);
+        hook!(
+            ee::s06::OVERRIDE_00237CF8,
+            game_mode_man,
+            PREV_GAME_MODE_MAN
+        );
+        hook!(ee::s15::OVERRIDE_004139F8, fix_unsigned, PREV_FIX_UNSIGNED);
+        hook!(ee::s05::OVERRIDE_0020A1A8, min_sec, PREV_MIN_SEC);
+        hook!(ee::s01::OVERRIDE_001484E0, stat0, PREV_STAT0);
+        hook!(ee::s01::OVERRIDE_00148680, stat1, PREV_STAT1);
+        hook!(ee::s01::OVERRIDE_00148410, stat2, PREV_STAT2);
+        hook!(ee::s01::OVERRIDE_00148750, stat3, PREV_STAT3);
+        hook!(ee::s01::OVERRIDE_001488F0, stat4, PREV_STAT4);
+        hook!(ee::s01::OVERRIDE_00148820, stat5, PREV_STAT5);
+        hook!(ee::s01::OVERRIDE_001485B0, stat6, PREV_STAT6);
+        hook!(
+            ee::s08::OVERRIDE_002C2508,
+            real_ustr_copy,
+            PREV_REAL_USTR_COPY
+        );
+        hook!(
+            ee::s08::OVERRIDE_002C2540,
+            real_ustr_from_ascii,
+            PREV_REAL_USTR_FROM_ASCII
+        );
+        hook!(
+            ee::s08::OVERRIDE_002C26D0,
+            real_ustr_sprintf,
+            PREV_REAL_USTR_SPRINTF
+        );
+        hook!(ee::s15::OVERRIDE_004166F4, real_strcpy, PREV_REAL_STRCPY);
+        hook!(ee::s15::OVERRIDE_00413AF8, real_extend, PREV_REAL_EXTEND);
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -1343,6 +2188,11 @@ mod tests {
             | DIRTY | STYLE | LOCALE_GET | MEM_CARD_CTOR | SWITCH_STATE => 2,
             PLAY_SCREEN => 3,
             CREATE_SCREEN | ALLOCATE | TEXT_ALLOCATE => 4,
+            GET_HUMAN_RIDER | GET_RANK | GET_STATS_RECORD | GET_RIDER_NAME | SET_BAR_VALUE
+            | GET_TRACK_KIND => 2,
+            GET_TRACK | FORMAT_MIN_SEC => 1,
+            FIX_UNSIGNED | GAME_MODE_MAN => 0,
+            target if STAT_GETTERS.contains(&target) => 2,
             // Do not project backend or opaque continuation bridges.
             _ => return fakes::Map::Keep,
         };
@@ -1849,6 +2699,337 @@ mod tests {
             &|c, seed| setup(c, seed, 0x0024_5db8),
             fakes::kernel_map,
             &[],
+        );
+    }
+
+    // --- The race load-screen widgets (cluster n47) ---------------------------------------------
+
+    /// The old frame's private text producers and consumers: the typed side formats natively, so
+    /// their records (and the newlib/soft-float internals of the real producers) are dropped. The
+    /// backend getters are compared by their real arguments only (the old body clobbers the
+    /// other lanes before the first call).
+    fn widget_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        let target = record[0] as u32;
+        let stack = |word: u64| (difftest::SP - 0x4000..difftest::SP).contains(&(word as u32));
+        match target {
+            GET_BE => {
+                let mut call = *record;
+                call[1..5].fill(0);
+                return fakes::Map::As(call);
+            }
+            GET_INTERFACE => {
+                let mut call = *record;
+                call[3..5].fill(0);
+                return fakes::Map::As(call);
+            }
+            HASH if stack(record[1]) => return fakes::Map::Drop(0),
+            0x002c_2508 | 0x002c_2540 | 0x002c_26d0 | 0x0041_66f4 | 0x0041_3af8 | 0x0041_7828
+            | 0x0041_3068 | 0x0041_2778 | 0x003a_0c50 | 0x003a_0c70 | 0x0039_7ad8 | 0x0031_7618
+            | 0x0041_b658 | 0x0041_b728 | 0x0041_ca70 | 0x0041_8958 | 0x0041_605c | 0x0041_c788
+            | 0x0041_c938 | 0x0041_ec70 | 0x0041_65a8 | 0x0042_dad8 | 0x0041_1538 => {
+                return fakes::Map::Drop(0)
+            }
+            _ => {}
+        }
+        // The dirty/style setters read no `a2`/`a3`.
+        if matches!(target, DIRTY | STYLE) {
+            let mut call = *record;
+            call[3..5].fill(0);
+            return fakes::Map::As(no_floats(call));
+        }
+        match transition_map(c, record) {
+            fakes::Map::Keep => fakes::Map::As(no_floats(*record)),
+            fakes::Map::As(call) => fakes::Map::As(no_floats(call)),
+            other => other,
+        }
+    }
+
+    /// `FixUnsigned` is the only callee on these paths that takes a float (`f12`, the seconds);
+    /// every other callee reads none, so the stale `f12`/`f13` the old body's real text and
+    /// float code leave (and the typed side's own) are not arguments.
+    fn no_floats(mut call: [u64; 7]) -> [u64; 7] {
+        if call[0] as u32 != FIX_UNSIGNED {
+            call[5] = 0;
+            call[6] = 0;
+        }
+        call
+    }
+
+    /// The world, the locale chain, the rider and result tables and the backend state shared by
+    /// the four widget tests (`bits` is a seed-derived word whose bits pick the flags).
+    fn widget_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        setup(c, seed, entry);
+        text_storage_setup(c, seed);
+        let bits = seed.wrapping_mul(0x9e37_79b1) >> 8;
+        c.bus.write32(REAL_STRING, 1);
+        c.bus.write32(MUTATE, u32::from(seed % 5 == 4));
+        c.bus.write32(FIND_MASK, seed.wrapping_mul(0x9e37_79b1) | 3);
+        c.bus.write32(
+            WIDGET + STATE_VTABLE,
+            if seed / 7 % 2 == 0 { TABLE } else { TABLE_B },
+        );
+        let app = global(c, -0x848);
+        c.bus.write32(app, ENGINE);
+        c.bus.write32(ENGINE + 0x8c, LOCALE);
+        c.bus.write32(ENGINE + WORLD_BACKEND, ENGINE_B);
+        c.bus.write32(LOCALE + 4, LOCALE_TABLE);
+        for (table, delta) in [(LOCALE_TABLE, -12i16), (LOCALE_TABLE_B, 24)] {
+            c.bus.write16(table + 0x20, delta as u16);
+            c.bus.write32(table + 0x24, LOCALE_GET);
+        }
+        // "L%d": the localized strings double as the numeric formats.
+        for (i, code) in [b'L' as u16, b'%' as u16, b'd' as u16, 0]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write16(LOCALIZED + 2 * i as u32, code);
+        }
+        c.bus.write64(LOCALE_ANSWER, u64::from(LOCALIZED));
+        for (i, byte) in [b'T', 0x80, 0xff, 0].into_iter().enumerate() {
+            c.bus.write8(TRACK_NAME + i as u32, byte);
+        }
+        c.bus.write64(TRACK_ANSWER, u64::from(TRACK_NAME));
+        for (i, &byte) in b"Rider\0".iter().enumerate() {
+            c.bus.write8(NAME_TEXT + i as u32, byte);
+        }
+        for (i, &byte) in b"01:02\0".iter().enumerate() {
+            c.bus.write8(TIME_TEXT + i as u32, byte);
+        }
+        for (offset, value) in [
+            (0xc, 3u32),
+            (0x14, 5),
+            (0x18, 7),
+            (0x20, 11),
+            (0x28, 13),
+            (0x2c, 17),
+            (0x88, 123_456),
+        ] {
+            c.bus.write32(RECORD + offset, value ^ (seed & 0x7f0));
+        }
+        let seconds = [0.0f32, 59.9, 61.0, 3725.5, -5.0, 1.0e12, f32::NAN];
+        c.bus.write32(
+            RECORD + 0x48,
+            seconds[(seed / 3) as usize % seconds.len()].to_bits(),
+        );
+        // Per-player pictures (`this->hint->image[player]`, player a signed byte).
+        c.bus
+            .write32(THIS + STATE_HINT, if seed % 3 == 0 { 0 } else { HINT });
+        for k in -130i32..130 {
+            let at = (HINT as i32 + 0x10 + 4 * k) as u32;
+            c.bus.write32(
+                at,
+                if k % 3 == 0 {
+                    0
+                } else {
+                    0x8123_4000 + k as u32
+                },
+            );
+            let at = (RANK_BY_PLAYER as i32 + 4 * k) as u32;
+            c.bus.write32(at, (k as u32) ^ bits);
+        }
+        // The network state and the rider tables.
+        let net_host = global(c, NET_HOST_POINTER_OFFSET);
+        c.bus.write32(net_host, bits & 1);
+        c.bus.write32(NET_STATE + 4, (bits >> 1) & 1);
+        c.bus.write32(NET_STATE, (bits >> 2) & 1);
+        c.bus.write32(NET_STATE + 8, (bits >> 4) & 1);
+        c.bus.write32(NET_STATE + 12, (bits >> 3) & 1);
+        for i in 0..7u32 {
+            c.bus
+                .write8(NET_STATS + i, (bits >> (i * 3)) as u8 ^ (seed as u8));
+        }
+        for i in 0..4u32 {
+            c.bus.write32(
+                RIDER_RECORDS + 12 * i,
+                ((bits >> (5 + i)) & 1) << 1 | (bits & 0x30),
+            );
+            c.bus.write32(
+                SORT_VALUES + 4 * i,
+                [0, 216_000, 0xffff_fff0, 12_345 + seed][((bits >> i) & 3) as usize],
+            );
+        }
+        c.bus
+            .write64(TRACK_NUM, [0u64, 3, 16, 7, 1][(seed / 5) as usize % 5]);
+        c.bus.write64(
+            KIND_ANSWER,
+            [0u64, 1, 2, 3, u64::MAX][(seed / 9) as usize % 5],
+        );
+        c.bus
+            .write32(UNWIND_AT, if seed < 160 { u32::MAX } else { seed % 14 });
+    }
+
+    fn widget_id(c: &mut Cpu, key: u32) {
+        let id = if key == 0 {
+            0x1234_5678
+        } else {
+            crate::ui_boundaries::str_hash(c, key)
+        };
+        c.bus.write32(WIDGET + WIDGET_NAME, id);
+    }
+
+    // Every widget of the quick-play screen (21 names, one that is none), each with the game
+    // mode / location kind / peak that reaches it (three seeds in four; the others take
+    // arbitrary values, including out-of-range modes and kinds), the three peaks plus
+    // out-of-range ones, null and non-ASCII strings, the hint with and without texture, the
+    // rider flag, and early unwinds at every callee. The track index stays inside the tables:
+    // the old body read the neighbouring stack for any other.
+    #[test]
+    fn setup_qp_widget_boundary() {
+        const CASES: [(u32, i8, u64); 21] = [
+            (0x0047_bb70, 0, 0),
+            (0x0047_bb80, 4, 0),
+            (0x0047_bb98, 1, 0),
+            (0x0047_bba8, 2, 0),
+            (0x0047_bbb8, 3, 0),
+            (0x0047_bbc8, 6, 0),
+            (0x004a_2be0, 0, 0),
+            (0x004a_2be8, 1, 0),
+            (0x004a_2bf0, 2, 0),
+            (0x004a_2bf8, 3, 0),
+            (0x0047_bbd8, 5, 0),
+            (0x0047_bbe8, 6, 0),
+            (0x004a_2c00, 4, 0),
+            (0x0047_bbf8, 4, 1),
+            (0x0047_bc08, 4, 2),
+            (0x0047_bc18, 4, 3),
+            (0x0047_bc48, 7, 3),
+            (0x0047_bc60, 8, 3),
+            (0x0047_bc70, -1, 5),
+            (0x004a_2c08, 100, 9),
+            (0, 3, 3),
+        ];
+        fakes::boundary_mapped(
+            ee::s06::f_002464e8__generated,
+            setup_qp_widget_a,
+            256,
+            &|c, seed| {
+                widget_setup(c, seed, 0x0024_64e8);
+                let (key, mode, kind) = CASES[seed as usize % CASES.len()];
+                widget_id(c, key);
+                let good = (seed / 21) % 4 != 0;
+                let mode = if good { mode } else { (seed / 3) as i8 };
+                c.bus.write8(GAME_MODE, mode as u8);
+                let kind = if good {
+                    kind
+                } else {
+                    [0, 1, 2, 3, u64::MAX][(seed / 5) as usize % 5]
+                };
+                c.bus.write64(KIND_ANSWER, kind);
+                c.bus.write64(
+                    PEAK,
+                    [0u64, 1, 2, 3, u64::MAX, 0x1_0000_0000][(seed / 21) as usize % 6],
+                );
+                c.bus.write64(
+                    TRACK_ANSWER,
+                    [u64::from(TRACK_NAME), 0, u64::from(TRACK_NAME)][(seed / 4) as usize % 3],
+                );
+                c.bus.write64(
+                    LOCALE_ANSWER,
+                    [u64::from(LOCALIZED), 0, u64::from(LOCALIZED)][(seed / 8) as usize % 3],
+                );
+                c.bus.write32(
+                    HINT + HINT_TEXTURE,
+                    if seed % 6 < 2 { 0 } else { 0x8123_4567 },
+                );
+            },
+            widget_map,
+            &[],
+        );
+    }
+
+    // Player 0, 1, 2, -1, -128, 127 and a wide register; a mode other than 2 (nothing happens);
+    // network and host flags, ranked and unranked riders (the five/forty/rank-8/sum branches and
+    // the seven getters), found and missing labels, bars and pictures, null and present
+    // picture textures, signed statistic values, and early unwinds.
+    #[test]
+    fn update_player_ranking_boundary() {
+        fakes::boundary_mapped(
+            ee::s06::f_00246cf8__generated,
+            update_player_ranking_a,
+            256,
+            &|c, seed| {
+                widget_setup(c, seed, 0x0024_6cf8);
+                c.g[A1][0] = [
+                    0u64,
+                    1,
+                    2,
+                    0xff,
+                    0x80,
+                    0x7f,
+                    0x1_0000_0001,
+                    0xdead_beef_0000_0001,
+                ][seed as usize % 8];
+                c.bus
+                    .write8(NEW_RACE_MODE, if seed % 16 == 15 { 0 } else { 2 });
+                c.bus.write32(MUTATE, u32::from(seed % 7 == 6));
+            },
+            widget_map,
+            &[],
+        );
+    }
+
+    // Player 0, 1, 2, -1, -128, 127 and a wide register; the network flags that swap the player
+    // and the rank-8 case; time mode (0 and 5, with the unsigned-to-float step for scores of
+    // 2^31 and up) and score mode (every other value); found and missing widgets; a missing
+    // picture table; and early unwinds.
+    #[test]
+    fn show_mp_player_stats_boundary() {
+        fakes::boundary_mapped(
+            ee::s06::f_002472c0__generated,
+            show_mp_player_stats_a,
+            256,
+            &|c, seed| {
+                widget_setup(c, seed, 0x0024_72c0);
+                c.g[A1][0] = [
+                    0u64,
+                    1,
+                    2,
+                    0xff,
+                    0x80,
+                    0x7f,
+                    0x1_0000_0001,
+                    0xdead_beef_0000_0001,
+                ][seed as usize % 8];
+                c.bus.write8(
+                    GAME_MODE,
+                    [0u8, 5, 1, 3, 255, 6, 2, 0][(seed / 8) as usize % 8],
+                );
+                c.bus.write32(MUTATE, u32::from(seed % 7 == 6));
+            },
+            widget_map,
+            &[],
+        );
+    }
+
+    // Every widget of the result screen (nine names and one that is none); the time arm with
+    // zero, fractional, over-a-minute, negative, huge and NaN seconds; a missing hint is not
+    // part of this function.
+    #[test]
+    fn setup_result_widget_boundary() {
+        const KEYS: [u32; 10] = [
+            0x0047_bec8,
+            0x0047_bed8,
+            0x0047_bee8,
+            0x0047_bf00,
+            0x0047_bf18,
+            0x0047_bf30,
+            0x0047_bf48,
+            0x0047_bf60,
+            0x0047_bf88,
+            0,
+        ];
+        fakes::boundary_mapped(
+            ee::s06::f_00247ab0__generated,
+            setup_result_widget_a,
+            320,
+            &|c, seed| {
+                widget_setup(c, seed, 0x0024_7ab0);
+                widget_id(c, KEYS[seed as usize % KEYS.len()]);
+                c.bus.write32(MUTATE, u32::from(seed % 13 == 12));
+            },
+            widget_map,
+            // The old real `vsprintf`'s float digit buffer: the owned formatter does not use it.
+            &[0x0052_adf0..0x0052_afa0],
         );
     }
 }

@@ -3,8 +3,14 @@
 //!
 //! Each function is typed Rust over the live guest layouts that register-level code still reads.
 //! Calls into code that is not typed yet go through the call table by address, with every
-//! argument the old body put in a register; locals are Rust values. Nothing is installed yet:
-//! `TYPED` stays empty and the test-only `CANDIDATES` wait for the n15 argument audit.
+//! argument the old body put in a register; locals are Rust values. Text a body formats or cuts
+//! is an owned Rust value; a buffer lent to one register-level callee (or a virtual slot that
+//! reports a rectangle) is the only guest scratch. The entries of `TYPED` are installed; the
+//! rest of the test-only `CANDIDATES` wait for their owned-result cores (see the report).
+//!
+//! `cFEStateNetQuickMessages_RefreshMessage` (0x1c2468) and `LobbyMan_GetErrorString` (0x260e50)
+//! keep their `cBXString` temporaries as owned text values (`ssx3_game_bx::bxstring`'s `*_value`
+//! cores, the owned printf for the formatted texts): nothing register-level writes their scratch.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -13,6 +19,10 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring::{
+    bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
+    bx_string_dtor_value,
+};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
 
@@ -316,6 +326,61 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x001b83c0,
         account_mem_format_failed_text_a,
         "cFEStateNetAccountMem_FormatFailedText",
+    ),
+    (
+        0x001b_7cb8,
+        account_mem_update_a,
+        "cFEStateNetAccountMem_Update",
+    ),
+    (
+        0x001b_8aa0,
+        step1_on_widget_created_a,
+        "cFEStateCreateStep1_OnWidgetCreated",
+    ),
+    (
+        0x001b_9b18,
+        step1_validate_email_a,
+        "cFEStateCreateStep1_ValidateEmail",
+    ),
+    (
+        0x001b_9d68,
+        step1_validate_account_name_a,
+        "cFEStateCreateStep1_ValidateAccountName",
+    ),
+    (
+        0x001b_9fa0,
+        step1_validate_password_a,
+        "cFEStateCreateStep1_ValidatePassword",
+    ),
+    (
+        0x001c_23c0,
+        quick_messages_transition_in_a,
+        "cFEStateNetQuickMessages_TransitionIn",
+    ),
+    (
+        0x001b_9950,
+        step1_set_truncated_text_a,
+        "cFEStateCreateStep1_SetTruncatedText",
+    ),
+    (
+        0x001c_2578,
+        quick_messages_set_text_ellipsized_a,
+        "cFEStateNetQuickMessages_SetTextEllipsized",
+    ),
+    (
+        0x001c_2740,
+        quick_messages_on_widget_action_a,
+        "cFEStateNetQuickMessages_OnWidgetAction",
+    ),
+    (
+        0x001c_2468,
+        quick_messages_refresh_message_a,
+        "cFEStateNetQuickMessages_RefreshMessage",
+    ),
+    (
+        0x0026_0e50,
+        lobby_man_get_error_string_a,
+        "LobbyMan_GetErrorString",
     ),
 ];
 
@@ -2079,68 +2144,92 @@ pub const FONT_MEASURE_TEXT: u32 = 0x0039_1fb0;
 /// The ASCII ellipsis appended to a truncated text.
 pub const ELLIPSIS: u32 = 0x004a_1bd0;
 
-/// Fit `string` into the text widget `text`: measure it with the widget's font at the widget's
-/// scale, cut characters off the end while the text plus an ellipsis is wider than the widget,
-/// and set the (possibly cut) string. The widget's size, the scratch copy of the string and the
-/// two measured rectangles are buffers of the register-level callees.
-fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow {
-    // The widget size rectangle (16 bytes at +16), the 0x50-byte copy at +32 and the two
-    // measured rectangles at +112 and +128: the offsets of the original frame.
-    with_buffer(c, 0x90, |c, base| {
-        let size_rect = sx(base.wrapping_add(16));
-        let copy = sx(base.wrapping_add(32));
-        let measured = sx(base.wrapping_add(112));
-        let ellipsis_rect = sx(base.wrapping_add(128));
-        let table = rd(c, text, 8) as u32;
-        let scale_x = FpuF32(c.lwu(at(text, 80)) as u32);
-        let scale_y = FpuF32(c.lwu(at(text, 84)) as u32);
-        let delta = c.lh(table.wrapping_add(160));
-        let method = c.lw(table.wrapping_add(164)) as u32;
-        call(c, method, &[sx(at(text, delta as u32)), size_rect])?;
-        let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-        let width = FpuF32(c.lwu(at(font, 48)) as u32) * scale_x;
-        let height = FpuF32(c.lwu(at(font, 52)) as u32) * scale_y;
-        c.sw(at(font, 56), width.0 as u64);
-        c.sw(at(font, 60), height.0 as u64);
-        let length = call(c, STRLEN, &[string])?;
-        let mut last = sx((length as u32).wrapping_sub(1));
-        call(c, STRCPY, &[copy, string])?;
-        measure_text(c, text, ELLIPSIS as u64, ellipsis_rect)?;
-        measure_text(c, text, copy, measured)?;
-        let mut cut = false;
-        loop {
-            let available =
-                FpuF32(c.lwu(size_rect as u32) as u32) - FpuF32(c.lwu(at(ellipsis_rect, 8)) as u32);
-            let needed = FpuF32(c.lwu(at(measured, 8)) as u32);
-            if !abi::c_lt_s(c, available, needed) {
-                break;
-            }
-            cut = true;
-            if (last as i64) < 0 {
-                (c.hooks.fatal)(c, entry, "text cannot be cut to fit");
-                return Err(Unwound);
-            }
-            c.sb(at(copy, last as u32), 0);
-            last = sx((last as u32).wrapping_sub(1));
-            measure_text(c, text, copy, measured)?;
+/// The bytes of the guest C string at `at`, up to its NUL.
+fn bytes_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(at.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 || bytes.len() >= 0x400 {
+            return bytes;
         }
-        if cut {
-            call(c, STRCAT, &[copy, ELLIPSIS as u64])?;
-            call0(c, UI_TEXT_SET_STRING, &[text, copy])
-        } else {
-            call0(c, UI_TEXT_SET_STRING, &[text, string])
-        }
-    })
+        bytes.push(byte);
+    }
 }
 
-/// `Font_MeasureText(font, string, out, 0)` with the font's scale as the float arguments.
-fn measure_text(c: &mut Cpu, text: u64, string: u64, out: u64) -> Flow {
+/// `Font_MeasureText(font, bytes, out, 0)` with the text's font and the font's scaled size
+/// (`+0x38`/`+0x3c`) as the scale: the right edge `x1` of the measured rectangle (the only edge
+/// the fitting loop reads), the rectangle itself an owned value.
+fn measure_right_edge(c: &mut Cpu, text: u64, bytes: &[u8]) -> Result<FpuF32, Unwound> {
     let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-    let scale_x = c.lwu(at(font, 56)) as u32;
-    let scale_y = c.lwu(at(font, 60)) as u32;
-    c.f[12] = scale_x;
-    c.f[13] = scale_y;
-    call0(c, FONT_MEASURE_TEXT, &[font, string, out, 0])
+    let scale_x = FpuF32(c.lwu(at(font, 56)) as u32);
+    let scale_y = FpuF32(c.lwu(at(font, 60)) as u32);
+    c.f[12] = scale_x.0;
+    c.f[13] = scale_y.0;
+    let (rectangle, _) = ssx3_game_render::text_draw::measure_bytes_value(
+        c,
+        font as u32,
+        bytes,
+        false,
+        [scale_x, scale_y],
+    );
+    Ok(rectangle[2])
+}
+
+/// Fit `string` into the text widget `text`: measure it with the widget's font at the widget's
+/// scale, cut characters off the end while the text plus an ellipsis is wider than the widget,
+/// and set the (possibly cut) string. The copy of the string and the measured rectangles are
+/// owned values; the only guest scratch is the size vector the widget's `getSize` virtual slot
+/// fills (a real boundary: the lent buffer is read back after the call, an ABI view).
+fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow {
+    let table = rd(c, text, 8) as u32;
+    let scale_x = FpuF32(c.lwu(at(text, 80)) as u32);
+    let scale_y = FpuF32(c.lwu(at(text, 84)) as u32);
+    let delta = c.lh(table.wrapping_add(160));
+    let method = c.lw(table.wrapping_add(164)) as u32;
+    let size_x = with_buffer(c, 0x10, |c, size| {
+        call(c, method, &[sx(at(text, delta as u32)), sx(size)])?;
+        Ok(FpuF32(c.lwu(size) as u32))
+    })?;
+    let font = call(c, UI_TEXT_GET_FONT, &[text])?;
+    let width = FpuF32(c.lwu(at(font, 48)) as u32) * scale_x;
+    let height = FpuF32(c.lwu(at(font, 52)) as u32) * scale_y;
+    c.sw(at(font, 56), width.0 as u64);
+    c.sw(at(font, 60), height.0 as u64);
+    let length = call(c, STRLEN, &[string])?;
+    let mut last = sx((length as u32).wrapping_sub(1));
+    let original = bytes_at(c, string as u32);
+    let mut copy = original.clone();
+    let ellipsis = bytes_at(c, ELLIPSIS);
+    let ellipsis_edge = measure_right_edge(c, text, &ellipsis)?;
+    let mut measured = measure_right_edge(c, text, &copy)?;
+    let mut cut = false;
+    loop {
+        let available = size_x - ellipsis_edge;
+        if !abi::c_lt_s(c, available, measured) {
+            break;
+        }
+        cut = true;
+        if (last as i64) < 0 {
+            (c.hooks.fatal)(c, entry, "text cannot be cut to fit");
+            return Err(Unwound);
+        }
+        copy.truncate(last as usize);
+        last = sx((last as u32).wrapping_sub(1));
+        measured = measure_right_edge(c, text, &copy)?;
+    }
+    if cut {
+        copy.extend_from_slice(&ellipsis);
+        copy.push(0);
+        // The cut text is an owned value; it is lent as a C string to the one setter.
+        with_buffer(c, 0x90, |c, buffer| {
+            for (offset, &byte) in copy.iter().enumerate() {
+                c.sb(buffer.wrapping_add(32 + offset as u32), u64::from(byte));
+            }
+            call0(c, UI_TEXT_SET_STRING, &[text, sx(buffer.wrapping_add(32))])
+        })
+    } else {
+        call0(c, UI_TEXT_SET_STRING, &[text, string])
+    }
 }
 
 pub fn step1_set_truncated_text(c: &mut Cpu, text: u64, string: u64) -> Flow {
@@ -2169,44 +2258,32 @@ fn field_error_popup(c: &mut Cpu, this: u64, key: u32) -> Flow {
     single_option_popup(c, this, key, 0x80d)
 }
 
-/// The popup configuration object the validators construct and destroy around their popups: a
-/// 0xd0-byte guest object only its register-level constructor and destructor touch.
-fn with_popup_config<R>(
-    c: &mut Cpu,
-    body: impl FnOnce(&mut Cpu) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    with_buffer(c, 0xd0, |c, object| {
-        let object = sx(object);
-        call(c, POPUP_CONFIRM_CFG_CTOR, &[object])?;
-        let result = body(c)?;
-        call(c, POPUP_CONFIRM_CFG_DTOR, &[object, 2])?;
-        Ok(result)
-    })
-}
+// The validators once wrapped their popups in a `cFEPopupConfirm` configuration object (a
+// 0xd0-byte guest local: `CfgCtor` before, `CfgDtor(object, 2)` after). Nothing else ever touched
+// it: the popups are built on the state's own popup object, and the constructor and the
+// non-freeing destructor write only that local, so the native bodies have no such object.
 
 pub fn step1_validate_email(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
-    with_popup_config(c, |c| {
-        let mut valid = 1;
+    let mut valid = 1;
+    let record = rd(c, this, step1::FIELDS);
+    let email = rd(c, record, fields::EMAIL);
+    let length = call(c, STRLEN, &[email])?;
+    if length == 0 {
+        field_error_popup(c, this, 0x0046_2bf0)?;
+        valid = 0;
+    }
+    if (length as i64) < 7 {
+        field_error_popup(c, this, 0x0046_24d0)?;
+        valid = 0;
+    } else {
         let record = rd(c, this, step1::FIELDS);
         let email = rd(c, record, fields::EMAIL);
-        let length = call(c, STRLEN, &[email])?;
-        if length == 0 {
-            field_error_popup(c, this, 0x0046_2bf0)?;
+        if call(c, STEP1_IS_EMAIL_FORMAT_VALID, &[this, email])? == 0 {
+            field_error_popup(c, this, 0x0046_4960)?;
             valid = 0;
         }
-        if (length as i64) < 7 {
-            field_error_popup(c, this, 0x0046_24d0)?;
-            valid = 0;
-        } else {
-            let record = rd(c, this, step1::FIELDS);
-            let email = rd(c, record, fields::EMAIL);
-            if call(c, STEP1_IS_EMAIL_FORMAT_VALID, &[this, email])? == 0 {
-                field_error_popup(c, this, 0x0046_4960)?;
-                valid = 0;
-            }
-        }
-        Ok(valid)
-    })
+    }
+    Ok(valid)
 }
 
 /// An address needs an `@` and a `.` somewhere in it.
@@ -2234,73 +2311,69 @@ pub fn step1_char_in_range(value: u64, lo: u64, hi: u64) -> u64 {
 }
 
 pub fn step1_validate_account_name(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
-    with_popup_config(c, |c| {
-        let mut valid = 1;
+    let mut valid = 1;
+    let record = rd(c, this, step1::FIELDS);
+    let name = rd(c, record, fields::NAME);
+    let length = call(c, STRLEN, &[name])?;
+    if length == 0 {
+        field_error_popup(c, this, 0x0046_2bd0)?;
+        return Ok(0);
+    }
+    if (length as u32).wrapping_sub(4) >= 13 {
+        field_error_popup(c, this, 0x0046_24b0)?;
+        return Ok(0);
+    }
+    let record = rd(c, this, step1::FIELDS);
+    let name = rd(c, record, fields::NAME);
+    let first = c.lb(at(name, 0)) as i64;
+    if (49..57).contains(&first) {
+        field_error_popup(c, this, 0x0046_4978)?;
+        return Ok(0);
+    }
+    let mut index = 0u32;
+    while (index as i64) < (length as i64) {
         let record = rd(c, this, step1::FIELDS);
         let name = rd(c, record, fields::NAME);
-        let length = call(c, STRLEN, &[name])?;
-        if length == 0 {
-            field_error_popup(c, this, 0x0046_2bd0)?;
-            return Ok(0);
-        }
-        if (length as u32).wrapping_sub(4) >= 13 {
-            field_error_popup(c, this, 0x0046_24b0)?;
-            return Ok(0);
-        }
-        let record = rd(c, this, step1::FIELDS);
-        let name = rd(c, record, fields::NAME);
-        let first = c.lb(at(name, 0)) as i64;
-        if (49..57).contains(&first) {
-            field_error_popup(c, this, 0x0046_4978)?;
-            return Ok(0);
-        }
-        let mut index = 0u32;
-        while (index as i64) < (length as i64) {
-            let record = rd(c, this, step1::FIELDS);
-            let name = rd(c, record, fields::NAME);
-            let character = c.lb(at(name, 0).wrapping_add(index));
-            if character != 32 {
-                let mut accepted = false;
-                for (lo, hi) in [(48u64, 57u64), (97, 122), (65, 90)] {
-                    if call(c, STEP1_CHAR_IN_RANGE, &[this, character, lo, hi])? != 0 {
-                        accepted = true;
-                        break;
-                    }
-                }
-                if !accepted {
-                    field_error_popup(c, this, 0x0046_4978)?;
-                    valid = 0;
+        let character = c.lb(at(name, 0).wrapping_add(index));
+        if character != 32 {
+            let mut accepted = false;
+            for (lo, hi) in [(48u64, 57u64), (97, 122), (65, 90)] {
+                if call(c, STEP1_CHAR_IN_RANGE, &[this, character, lo, hi])? != 0 {
+                    accepted = true;
                     break;
                 }
             }
-            index += 1;
+            if !accepted {
+                field_error_popup(c, this, 0x0046_4978)?;
+                valid = 0;
+                break;
+            }
         }
-        Ok(valid)
-    })
+        index += 1;
+    }
+    Ok(valid)
 }
 
 pub fn step1_validate_password(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
-    with_popup_config(c, |c| {
-        let record = rd(c, this, step1::FIELDS);
-        let password = rd(c, record, fields::PASSWORD);
-        let length = call(c, STRLEN, &[password])?;
-        if length == 0 {
-            field_error_popup(c, this, 0x0046_2bb0)?;
-            return Ok(0);
-        }
-        if (length as u32).wrapping_sub(4) >= 13 {
-            field_error_popup(c, this, 0x0046_4998)?;
-            return Ok(0);
-        }
-        let record = rd(c, this, step1::FIELDS);
-        let confirm = rd(c, record, fields::CONFIRM_PASSWORD);
-        let password = rd(c, record, fields::PASSWORD);
-        if call(c, STRCMP, &[password, confirm])? != 0 {
-            field_error_popup(c, this, 0x0046_49b8)?;
-            return Ok(0);
-        }
-        Ok(1)
-    })
+    let record = rd(c, this, step1::FIELDS);
+    let password = rd(c, record, fields::PASSWORD);
+    let length = call(c, STRLEN, &[password])?;
+    if length == 0 {
+        field_error_popup(c, this, 0x0046_2bb0)?;
+        return Ok(0);
+    }
+    if (length as u32).wrapping_sub(4) >= 13 {
+        field_error_popup(c, this, 0x0046_4998)?;
+        return Ok(0);
+    }
+    let record = rd(c, this, step1::FIELDS);
+    let confirm = rd(c, record, fields::CONFIRM_PASSWORD);
+    let password = rd(c, record, fields::PASSWORD);
+    if call(c, STRCMP, &[password, confirm])? != 0 {
+        field_error_popup(c, this, 0x0046_49b8)?;
+        return Ok(0);
+    }
+    Ok(1)
 }
 
 pub fn step1_validate_fields(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
@@ -2731,8 +2804,32 @@ fn quick_message_interface(c: &mut Cpu) -> Result<u64, Unwound> {
     call(c, BE_LIBRARY_GET_INTERFACE, &[library, 4])
 }
 
-/// The default text of message `index`: the localized default key, escaped into `escaped`.
-fn default_quick_message(c: &mut Cpu, interface: u64, index: u64, escaped: u64) -> Flow {
+/// The format `UStr_ToEscapedAscii` gives units that do not fit a byte (`\x%04x`).
+const ESCAPE_FORMAT: u32 = 0x0049_5d18;
+
+/// `UStr_ToEscapedAscii` (0x3dcb20) as an owned value: the UTF-16 string at `source` as bytes;
+/// units of `0x100` and above, and a backslash before an `x`, become an escape.
+fn escaped_ascii(c: &mut Cpu, source: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut at = source as u32;
+    loop {
+        let unit = c.lhu(at);
+        if unit == 0 || bytes.len() >= 0x400 {
+            return bytes;
+        }
+        let next = c.lhu(at.wrapping_add(2));
+        if unit >= 0x100 || (unit == 0x5c && next == 0x78) {
+            bytes.extend(sprintf_guest_format(c, ESCAPE_FORMAT, &[Arg::Int(unit)]));
+        } else {
+            bytes.push(unit as u8);
+        }
+        at = at.wrapping_add(2);
+    }
+}
+
+/// [`default_quick_message`] as an owned value: the escaped default text of message `index`.
+/// (The old buffer held 64 bytes; a longer text overran it and is not reproduced.)
+fn default_quick_message_text(c: &mut Cpu, interface: u64, index: u64) -> Result<Vec<u8>, Unwound> {
     let application = app(c);
     let manager = rd(c, application, APP_LOCALE);
     let table = rd(c, manager, 4) as u32;
@@ -2741,39 +2838,51 @@ fn default_quick_message(c: &mut Cpu, interface: u64, index: u64, escaped: u64) 
     let receiver = sx(at(manager, delta as u32));
     let method = c.lw(table.wrapping_add(36)) as u32;
     let localized = call(c, method, &[receiver, key])?;
-    call0(c, USTR_TO_ESCAPED_ASCII, &[escaped, localized])
+    Ok(escaped_ascii(c, localized))
 }
 
+/// The format of a message row's label (`"message %d"`).
+const MESSAGE_LABEL_FORMAT: u32 = 0x004a_1c08;
+
+/// `cFEStateNetQuickMessages_RefreshMessage(this, index)` (0x1c2468): the text of row `index`
+/// is its label followed by the stored message, or by the escaped default text when none is
+/// stored. The label, the escaped default and the row's `cBXString` are owned values: the label
+/// and the escaped text are lent as C strings to the one call that copies them into the string.
 pub fn quick_messages_refresh_message(c: &mut Cpu, this: u64, index: u64) -> Flow {
-    // The original frame: "message n" text at +0, the local string object at +16, the escaped
-    // default text at +32 (64 bytes).
-    with_buffer(c, 0x60, |c, base| {
-        let label = sx(base);
-        let message = sx(base.wrapping_add(16));
-        let escaped = sx(base.wrapping_add(32));
-        let interface = quick_message_interface(c)?;
-        call(
-            c,
-            SPRINTF,
-            &[label, 0x004a_1c08, sx((index as u32).wrapping_add(1))],
-        )?;
-        call(c, BX_STRING_CTOR_CSTR, &[message, label])?;
-        let stored = call(c, BE_OPTION_GET_QUICK_MESSAGE, &[interface, index])?;
-        if stored != 0 {
-            call(c, BX_STRING_APPEND_CSTR, &[message, stored])?;
-        } else {
-            default_quick_message(c, interface, index, escaped)?;
-            call(c, BX_STRING_APPEND_CSTR, &[message, escaped])?;
+    let interface = quick_message_interface(c)?;
+    let mut label = sprintf_guest_format(
+        c,
+        MESSAGE_LABEL_FORMAT,
+        &[Arg::Int(sx((index as u32).wrapping_add(1)))],
+    );
+    label.push(0);
+    let mut text = with_buffer(c, (label.len() as u32).max(0x10), |c, buffer| {
+        for (offset, &byte) in label.iter().enumerate() {
+            c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
         }
-        let string = c.lw(message as u32);
-        let row = rd(
-            c,
-            this,
-            quick::ROWS.wrapping_add((index as u32).wrapping_shl(2)),
-        );
-        call(c, QUICK_SET_TEXT_ELLIPSIZED, &[this, row, string])?;
-        call0(c, BX_STRING_DTOR, &[message, 2])
-    })
+        bx_string_ctor_cstr_value(c, sx(buffer))
+    })?;
+    let stored = call(c, BE_OPTION_GET_QUICK_MESSAGE, &[interface, index])?;
+    if stored != 0 {
+        text = bx_string_append_cstr_value(c, text, stored)?;
+    } else {
+        let mut escaped = default_quick_message_text(c, interface, index)?;
+        escaped.push(0);
+        text = with_buffer(c, (escaped.len() as u32).max(0x40), |c, buffer| {
+            for (offset, &byte) in escaped.iter().enumerate() {
+                c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
+            }
+            bx_string_append_cstr_value(c, text, sx(buffer))
+        })?;
+    }
+    let row = rd(
+        c,
+        this,
+        quick::ROWS.wrapping_add((index as u32).wrapping_shl(2)),
+    );
+    call(c, QUICK_SET_TEXT_ELLIPSIZED, &[this, row, sx(text)])?;
+    bx_string_dtor_value(c, text)?;
+    Ok(())
 }
 
 pub fn quick_messages_set_text_ellipsized(c: &mut Cpu, text: u64, string: u64) -> Flow {
@@ -2802,27 +2911,32 @@ pub fn quick_messages_on_widget_action(c: &mut Cpu, this: u64, widget: u64, mess
             }
             let interface = quick_message_interface(c)?;
             let stored = call(c, BE_OPTION_GET_QUICK_MESSAGE, &[interface, row])?;
-            with_buffer(c, 0x40, |c, escaped| {
-                let escaped = sx(escaped);
-                if stored != 0 {
-                    let title = call(c, STR_HASH, &[0x0046_5bc0])?;
+            if stored != 0 {
+                let title = call(c, STR_HASH, &[0x0046_5bc0])?;
+                call(
+                    c,
+                    NET_FE_STATE_OPEN_KEYBOARD_TEXT_ID,
+                    &[this, 0, title, stored, 0, row, 63],
+                )?;
+            } else {
+                let mut text = default_quick_message_text(c, interface, row)?;
+                let title = call(c, STR_HASH, &[0x0046_5bc0])?;
+                // The escaped default is an owned value; it is lent as a C string to the one
+                // call that opens the keyboard on it.
+                text.push(0);
+                with_buffer(c, (text.len() as u32).max(0x40), |c, buffer| {
+                    for (offset, &byte) in text.iter().enumerate() {
+                        c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
+                    }
                     call(
                         c,
                         NET_FE_STATE_OPEN_KEYBOARD_TEXT_ID,
-                        &[this, 0, title, stored, 0, row, 63],
-                    )?;
-                } else {
-                    default_quick_message(c, interface, row, escaped)?;
-                    let title = call(c, STR_HASH, &[0x0046_5bc0])?;
-                    call(
-                        c,
-                        NET_FE_STATE_OPEN_KEYBOARD_TEXT_ID,
-                        &[this, 0, title, escaped, 0, row, 63],
-                    )?;
-                }
-                let keyboard = rd(c, this, quick::KEYBOARD);
-                call0(c, KEYBOARD_SET_KEY_ENABLED, &[keyboard, 75, 1, 2])
-            })
+                        &[this, 0, title, sx(buffer), 0, row, 63],
+                    )
+                })?;
+            }
+            let keyboard = rd(c, this, quick::KEYBOARD);
+            call0(c, KEYBOARD_SET_KEY_ENABLED, &[keyboard, 75, 1, 2])
         }
         // Back: ask before dropping edits.
         6 => {
@@ -2939,8 +3053,34 @@ pub fn account_mem_v29() -> u64 {
 /// `cFEStateNetAccountMem::v32`: nothing.
 pub fn account_mem_v32() {}
 
+/// The format of the text for an unknown error tag.
+const UNKNOWN_ERROR_FORMAT: u32 = 0x0048_0e20;
+/// The buffer size `cBXString_FormatV`'s size scan estimates for [`UNKNOWN_ERROR_FORMAT`]: 1 for
+/// the terminator, 19 literal characters before the first conversion, `%08x` (the minimum 0x20),
+/// 2 literal characters (` '`), four `%c` (2 each) and 2 literal characters (`'` and the newline):
+/// `1 + 19 + 0x20 + 2 + 4 * 2 + 2 = 0x40`.
+const UNKNOWN_ERROR_BUFFER: u64 = 0x40;
+
+/// The text `cBXString_Format(&text, fmt, ...)` leaves in a fresh string: a buffer of the scan's
+/// estimated size holding the formatted bytes, terminated, with the length of the C string in it.
+fn formatted_text(c: &mut Cpu, bytes: &[u8]) -> Result<u32, Unwound> {
+    let text = bx_string_alloc_buffer_value(c, UNKNOWN_ERROR_BUFFER)?;
+    for (offset, &byte) in bytes.iter().enumerate() {
+        c.sb(text.wrapping_add(offset as u32), u64::from(byte));
+    }
+    c.sb(text.wrapping_add(bytes.len() as u32), 0);
+    let length = bytes
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(bytes.len());
+    c.sw(text.wrapping_sub(8), length as u64);
+    Ok(text)
+}
+
 /// `LobbyMan::GetErrorString(result, this, tag)`: the text for an error tag packed as four
-/// characters; unknown tags become the formatted characters.
+/// characters; unknown tags become the formatted characters. `result` is the caller's string
+/// object, constructed here; the unknown tag's text is an owned value (formatted natively,
+/// `ctor_copy` into `result` and the temporary's `dtor` net to the result sharing its buffer).
 pub fn lobby_man_get_error_string(
     c: &mut Cpu,
     result: u64,
@@ -2952,27 +3092,20 @@ pub fn lobby_man_get_error_string(
     } else if tag == 0x7469_6d65 {
         call(c, BX_STRING_CTOR_CSTR, &[result, 0x004a_3320])?;
     } else {
-        let empty = c.lw(global(c, 3488));
-        with_buffer(c, 0x10, |c, text| {
-            let text = sx(text);
-            let word = tag as u32;
-            c.sw(text as u32, empty);
-            call(
-                c,
-                BX_STRING_FORMAT,
-                &[
-                    text,
-                    0x0048_0e20,
-                    tag,
-                    (word >> 24) as u64,
-                    ((word >> 16) & 0xff) as u64,
-                    ((word >> 8) & 0xff) as u64,
-                    (word & 0xff) as u64,
-                ],
-            )?;
-            call(c, BX_STRING_CTOR_COPY, &[result, text])?;
-            call(c, BX_STRING_DTOR, &[text, 2])
-        })?;
+        let word = tag as u32;
+        let bytes = sprintf_guest_format(
+            c,
+            UNKNOWN_ERROR_FORMAT,
+            &[
+                Arg::Int(tag),
+                Arg::Int(u64::from(word >> 24)),
+                Arg::Int(u64::from((word >> 16) & 0xff)),
+                Arg::Int(u64::from((word >> 8) & 0xff)),
+                Arg::Int(u64::from(word & 0xff)),
+            ],
+        );
+        let text = formatted_text(c, &bytes)?;
+        c.sw(result as u32, sx(text));
     }
     Ok(result)
 }
@@ -3651,11 +3784,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateNetQuickMessages_RefreshAll",
     ),
     (
-        0x001c2468,
-        quick_messages_refresh_message_a,
-        "cFEStateNetQuickMessages_RefreshMessage",
-    ),
-    (
         0x001c2578,
         quick_messages_set_text_ellipsized_a,
         "cFEStateNetQuickMessages_SetTextEllipsized",
@@ -3687,11 +3815,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x001de908, account_mem_v29_a, "cFEStateNetAccountMem_v29"),
     (0x001de910, account_mem_v32_a, "cFEStateNetAccountMem_v32"),
-    (
-        0x00260e50,
-        lobby_man_get_error_string_a,
-        "LobbyMan_GetErrorString",
-    ),
 ];
 
 #[cfg(test)]
@@ -3747,6 +3870,14 @@ mod tests {
     /// The wide texts of the account-memory fixture, 0x100 bytes each.
     const LOC_TEXT: u32 = DATA8 + 0x4000;
     const SENTINEL_VALUE: u32 = 0x1357_9bdf;
+    /// The next free address of the bump heap the string-text fixtures allocate from.
+    const BUMP: u32 = DATA8 + 0xb018;
+    const HEAP: u32 = DATA8 + 0xc000;
+    /// `D_0048DCD4`, the shared empty string of the string library.
+    const BX_EMPTY: u32 = 0x0048_dcd4;
+    const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+    const EA_MEM_FREE: u32 = 0x0031_7e98;
+    const MEMCPY: u32 = 0x0041_605c;
     /// The synthetic target of widget slot 20 (`getSize`): the fixture table maps every slot
     /// at offset `n` to `fakes::FAKE + n`.
     const SYN_GET_SIZE: u32 = fakes::FAKE + 160;
@@ -3916,7 +4047,92 @@ mod tests {
         (difftest::SP - 0x4000..difftest::SP).contains(&pointer)
     }
 
+    /// The entries whose `cBXString` code runs for real on both sides (the old body's calls and
+    /// the typed side's owned-text cores).
+    fn text_entry(c: &mut Cpu) -> bool {
+        matches!(r32(c, ENTRY_WORD), 0x001c_2468 | 0x0026_0e50)
+    }
+
+    /// The string-library callees the old body of a text entry runs as their generated bodies.
+    fn real_string_body(target: u32) -> Option<fn(&mut Cpu)> {
+        Some(match target {
+            0x0031_7fe8 => ssx3_ee::s10::f_00317fe8__generated,
+            0x0031_80b8 => ssx3_ee::s10::f_003180b8__generated,
+            0x0031_8260 => ssx3_ee::s10::f_00318260__generated,
+            0x0031_82d8 => ssx3_ee::s10::f_003182d8__generated,
+            0x0031_8448 => ssx3_ee::s10::f_00318448__generated,
+            0x0031_84e8 => ssx3_ee::s10::f_003184e8__generated,
+            0x0031_8910 => ssx3_ee::s10::f_00318910__generated,
+            _ => return None,
+        })
+    }
+
+    /// The allocator and string leaves (`new`, `free`, `memcpy`, `strlen`): a text entry gets a
+    /// bump allocator (both sides advance it alike) and plain `memcpy`/`strlen`; every other
+    /// entry runs the generated body, as before these slots were hooked.
+    fn leaf(c: &mut Cpu, target: u32) -> bool {
+        let text = text_entry(c);
+        let ra = c.g[RA][0] as u32;
+        match target {
+            OPERATOR_NEW_NAMED if text => {
+                let size = c.g[A0][0] as u32;
+                let at = r32(c, BUMP);
+                w32(c, BUMP, at + ((size + 0xf) & !0xf));
+                c.g[V0][0] = at as u64;
+                c.pc = ra;
+            }
+            EA_MEM_FREE if text => {
+                c.g[V0][0] = 0;
+                c.pc = ra;
+            }
+            MEMCPY if text => {
+                let destination = c.g[A0][0] as u32;
+                let source = c.g[A1][0] as u32;
+                let count = u32::min(c.g[A2][0] as u32, 0x400);
+                for index in 0..count {
+                    let byte = c.bus.read8(source.wrapping_add(index));
+                    c.bus.write8(destination.wrapping_add(index), byte);
+                }
+                c.g[V0][0] = c.g[A0][0];
+                c.pc = ra;
+            }
+            STRLEN if text => {
+                let at = c.g[A0][0] as u32;
+                let mut length = 0u32;
+                while length < 0x400 && c.bus.read8(at.wrapping_add(length)) != 0 {
+                    length += 1;
+                }
+                c.g[V0][0] = length as u64;
+                c.pc = ra;
+            }
+            OPERATOR_NEW_NAMED => ssx3_ee::s10::f_00317e30__generated(c),
+            EA_MEM_FREE => ssx3_ee::s10::f_00317e98__generated(c),
+            MEMCPY => ssx3_ee::s15::f_0041605c__generated(c),
+            STRLEN => ssx3_ee::s15::f_00416810__generated(c),
+            _ => return false,
+        }
+        true
+    }
+
     fn fake(c: &mut Cpu, target: u32) {
+        if leaf(c, target) {
+            return;
+        }
+        if text_entry(c) {
+            // `Format` is folded (the typed side formats natively); the other string-library
+            // callees run as generated bodies, their entries dropped by the test's map.
+            if target == BX_STRING_FORMAT {
+                return fakes::fold(c, ssx3_ee::s10::f_003194a8__generated);
+            }
+            if let Some(body) = real_string_body(target) {
+                return body(c);
+            }
+        }
+        // The old body of `RefreshMessage` formats the row label with `sprintf`; the typed side
+        // formats natively.
+        if r32(c, ENTRY_WORD) == 0x001c_2468 && target == SPRINTF {
+            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        }
         // `OnWidgetCreated` formats each row name privately and hashes it: the old body's
         // `sprintf` and the `StrHash` of that stack text run as the real generated bodies (they
         // take no call index, answer or unwind point; the typed side formats and hashes natively).
@@ -3928,6 +4144,28 @@ mod tests {
                 return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
             }
         }
+        // The validators' popup configuration object is gone from the typed bodies: the old
+        // body's constructor and destructor run for real (they touch only that stack local) with
+        // their calls out of the comparison.
+        if matches!(r32(c, ENTRY_WORD), 0x001b_9b18 | 0x001b_9d68 | 0x001b_9fa0) {
+            if target == POPUP_CONFIRM_CFG_CTOR {
+                return fakes::fold(c, ssx3_ee::s03::f_001c55f8__generated);
+            }
+            if target == POPUP_CONFIRM_CFG_DTOR {
+                return fakes::fold(c, ssx3_ee::s03::f_001c5750__generated);
+            }
+        }
+        // The fitting loop measures natively: the old body's `Font_MeasureText` runs for real
+        // (folded) on the planted font.
+        if matches!(r32(c, ENTRY_WORD), 0x001b_9950 | 0x001c_2578) && target == FONT_MEASURE_TEXT {
+            return fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
+        }
+        // The default quick message is escaped natively by the typed side.
+        if matches!(r32(c, ENTRY_WORD), 0x001c_2740 | 0x001c_2468)
+            && target == USTR_TO_ESCAPED_ASCII
+        {
+            return fakes::fold(c, ssx3_ee::s14::f_003dcb20__generated);
+        }
         if r32(c, OWN_TEXT) != 0 {
             if target == USTR_SPRINTF {
                 return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
@@ -3937,7 +4175,13 @@ mod tests {
             }
         }
         let n = r32(c, CALL_COUNT);
-        assert!(n < 96, "unbounded front-end fixture");
+        // The text fitting cuts one character per round, each round asking for the font.
+        let limit = if matches!(r32(c, ENTRY_WORD), 0x001b_9950 | 0x001c_2578) {
+            600
+        } else {
+            96
+        };
+        assert!(n < limit, "unbounded front-end fixture");
         w32(c, CALL_COUNT, n + 1);
         let words = wide_arguments(target);
         if words != 0 {
@@ -4035,6 +4279,30 @@ mod tests {
     }
 
     gated_fakes!(
+        (
+            fake_00317e30,
+            ssx3_ee::s10::OVERRIDE_00317E30,
+            ssx3_ee::s10::f_00317e30__generated,
+            0x0031_7e30
+        ), // operator_new_named
+        (
+            fake_00317e98,
+            ssx3_ee::s10::OVERRIDE_00317E98,
+            ssx3_ee::s10::f_00317e98__generated,
+            0x0031_7e98
+        ), // EA_MemFree
+        (
+            fake_0041605c,
+            ssx3_ee::s15::OVERRIDE_0041605C,
+            ssx3_ee::s15::f_0041605c__generated,
+            0x0041_605c
+        ), // memcpy
+        (
+            fake_00416810,
+            ssx3_ee::s15::OVERRIDE_00416810,
+            ssx3_ee::s15::f_00416810__generated,
+            0x0041_6810
+        ), // strlen
         (
             fake_0014dc80,
             ssx3_ee::s01::OVERRIDE_0014DC80,
@@ -5466,6 +5734,26 @@ mod tests {
         arguments(c, &[wide(THIS, seed)]);
     }
 
+    /// The glyph table `Font_MeasureText` reads: characters 0x20..=0x7e, 8 wide, 8 advance.
+    const GLYPHS: u32 = DATA8 + 0x3800;
+
+    fn plant_font(c: &mut Cpu) {
+        w32(c, FONT, 95);
+        w32(c, FONT + 4, GLYPHS);
+        w32(c, FONT + 8, 0);
+        w32(c, FONT + 0xc, 0x20);
+        w32(c, FONT + 0x10, 0x7e);
+        for index in 0..95u32 {
+            let glyph = GLYPHS + 12 * index;
+            c.bus.write16(glyph, 0x20 + index as u16);
+            c.bus.write8(glyph + 2, 8);
+            c.bus.write8(glyph + 3, 10);
+            c.bus.write8(glyph + 8, 8);
+            c.bus.write8(glyph + 9, 0);
+            c.bus.write8(glyph + 10, 0);
+        }
+    }
+
     fn prep_truncate(c: &mut Cpu, rng: &mut Rng, seed: u32) {
         step1_base(c, rng);
         // The real strcat reads whole words past the end of the text copy and hands them on to
@@ -5477,7 +5765,9 @@ mod tests {
         w32(
             c,
             BOX_WIDTH,
-            pick(&[100.0f32, 200.0, 60.0, 400.0, 45.0], seed / 5).to_bits(),
+            // Never narrower than the ellipsis at the largest scale: the old loop has no empty-text
+            // exit and would cut forever below that (the typed side halts with a message).
+            pick(&[100.0f32, 200.0, 120.0, 400.0, 160.0], seed / 5).to_bits(),
         );
         w32(
             c,
@@ -5489,6 +5779,7 @@ mod tests {
             WIDGET + 0x54,
             pick(&[1.0f32, 0.25, 3.0, 1.0], seed / 25).to_bits(),
         );
+        plant_font(c);
         put_string(c, 0, pick(&SPEECHES, seed));
         arguments(
             c,
@@ -5688,8 +5979,94 @@ mod tests {
         arguments(c, &[wide(THIS, seed), pick(&[0u64, 1, WIDE_NONZERO], seed)]);
     }
 
+    /// The shared empty string of the string library (the real one: the owned cores compare with
+    /// its address) and a fresh bump heap for the `cBXString` buffers.
+    fn bx_world(c: &mut Cpu) {
+        let gp = difftest::GAME_GP;
+        w32(c, gp.wrapping_add(0xda0), BX_EMPTY);
+        w32(c, BX_EMPTY - 0xc, 0xffff_ffff);
+        w32(c, BX_EMPTY - 8, 0);
+        w32(c, BX_EMPTY - 4, 0);
+        c.bus.write8(BX_EMPTY, 0);
+        w32(c, BUMP, HEAP);
+    }
+
+    /// The old body's `cBXString` library calls (and what they call) are real code on both sides
+    /// (typed: the owned cores); their records are not compared.
+    fn text_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0031_7f00..=0x0031_9fff => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    /// [`text_map`], and the allocation the owned formatted text makes (the old body's
+    /// `cBXString_Format` allocates inside the dropped call).
+    fn lobby_error_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0031_7e30 => fakes::Map::Drop(0),
+            _ => text_map(c, call),
+        }
+    }
+
+    /// The text fitting: the old body's `strcpy` of the string into its local buffer and the
+    /// `strcat` of the ellipsis are the typed side's owned byte value.
+    fn truncate_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0041_66f4 | 0x0041_62d0 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    fn truncate_boundary(old: GuestFn, typed: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| setup(c, seed, entry, &prep_truncate),
+            truncate_map,
+            &[],
+        );
+    }
+
+    fn text_boundary(
+        old: GuestFn,
+        typed: GuestFn,
+        entry: u32,
+        seeds: u32,
+        prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        text_boundary_with(old, typed, entry, seeds, prepare, text_map);
+    }
+
+    fn text_boundary_with(
+        old: GuestFn,
+        typed: GuestFn,
+        entry: u32,
+        seeds: u32,
+        prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: fakes::MapFn,
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                setup(c, seed, entry, &|c, rng, seed| {
+                    prepare(c, rng, seed);
+                    bx_world(c);
+                });
+            },
+            map,
+            &[],
+        );
+    }
+
     fn prep_quick_refresh(c: &mut Cpu, rng: &mut Rng, seed: u32) {
         quick_base(c, rng);
+        // Real wide texts for the localizer: the old body's default-message escaping runs for
+        // real (folded) and the typed side escapes the same text natively.
+        own_text(c);
         let index = pick(&[0u64, 1, 2, 3, 4, 5, 6, 7, 8, 9], seed);
         w32(c, WIDGET + 0x50, 1.0f32.to_bits());
         w32(c, WIDGET + 0x54, 1.0f32.to_bits());
@@ -5698,6 +6075,8 @@ mod tests {
 
     fn prep_quick_action(c: &mut Cpu, rng: &mut Rng, seed: u32) {
         quick_base(c, rng);
+        // Real wide texts for the localizer: the old body's escaping runs for real (folded).
+        own_text(c);
         let message = pick(
             &[4u64, 5, 6, 8, 13, 7, 9, 12, WIDE_NONZERO | 5, 0, 99],
             seed,
@@ -5740,10 +6119,10 @@ mod tests {
                 0x6475_706cu64,
                 0x7469_6d65,
                 0x4142_4344,
-                0x0000_0000,
+                0x2a2b_2c2d,
                 WIDE_NONZERO | 0x6475_706c,
                 0xffff_ffff_7469_6d65,
-                0x8000_0001,
+                0x7f80_8182,
             ],
             seed,
         );
@@ -6353,12 +6732,11 @@ mod tests {
     // five strings from empty to long, five widget widths, four scales: texts that fit and texts that are cut
     #[test]
     fn step1_set_truncated_text_boundary() {
-        boundary(
+        truncate_boundary(
             ssx3_ee::s03::f_001b9950__generated,
             step1_set_truncated_text_a,
             0x001b_9950,
             100,
-            &prep_truncate,
         );
     }
 
@@ -6704,10 +7082,12 @@ mod tests {
         );
     }
 
-    // rows 0..9; stored message absent, present and upper-word-only
+    // rows 0..9; stored message absent (the escaped default is appended), present and
+    // upper-word-only. The label, the append and the row string run as real `cBXString` code on the
+    // old side and as the owned cores on the typed side.
     #[test]
     fn quick_messages_refresh_message_boundary() {
-        boundary(
+        text_boundary(
             ssx3_ee::s03::f_001c2468__generated,
             quick_messages_refresh_message_a,
             0x001c_2468,
@@ -6719,12 +7099,11 @@ mod tests {
     // as the step-1 text fitting
     #[test]
     fn quick_messages_set_text_ellipsized_boundary() {
-        boundary(
+        truncate_boundary(
             ssx3_ee::s03::f_001c2578__generated,
             quick_messages_set_text_ellipsized_a,
             0x001c_2578,
             100,
-            &prep_truncate,
         );
     }
 
@@ -6838,14 +7217,19 @@ mod tests {
         ssx3_ee::s06::f_00260e50__generated,
         lobby_man_get_error_string_a
     );
+    // Named tags ("dupl", "time", with and without upper-word garbage) and unknown tags (the
+    // formatted text with the characters). The tags have no zero byte: the old buffer keeps the
+    // bytes after a NUL inside the 64-byte buffer, the owned text does not need them (an
+    // undefined read), so the test stays off those paths.
     #[test]
     fn lobby_man_get_error_string_boundary() {
-        boundary(
+        text_boundary_with(
             old_lobby_man_get_error_string,
             new_lobby_man_get_error_string,
             0x0026_0e50,
             28,
             &prep_lobby_error,
+            lobby_error_map,
         );
     }
 }

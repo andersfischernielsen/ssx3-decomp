@@ -755,7 +755,6 @@ adapter!(show_cost_a, show_cost, pair);
 adapter!(show_execute_info_a, show_execute_info, pair);
 #[cfg(all(test, feature = "ee-reference"))]
 adapter!(init_a, init, globals);
-#[cfg(all(test, feature = "ee-reference"))]
 adapter!(update_a, update, globals);
 adapter!(credits_dtor_a, credits_dtor, pair);
 
@@ -859,6 +858,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0018_5a70, credits_dtor_a, "cFEOptionsCredits_dtor"),
     (0x001d_d918, v13_a, "cFEStateUberTrick_v13"),
+    (0x0018_4c60, update_a, "cFEStateUberTrick_Update"),
 ];
 
 #[cfg(test)]

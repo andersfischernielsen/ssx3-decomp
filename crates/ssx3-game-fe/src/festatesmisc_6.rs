@@ -17,8 +17,8 @@
 //! `OVScreenPauseFreeride_OnActivate` and `_Init` format and hash their row names natively (the old
 //! bodies used `sprintf`/`memset` on a private stack buffer for one `StrHash`).
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists the installed entries; every authored adapter is also in the test-only
+//! `CANDIDATES`.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -772,7 +772,7 @@ const OV_CUTSCENE_HELD: u32 = 0x50;
 const OV_PDA_OPEN: u32 = 0x54;
 /// The word the application's game UI object (`app + 0x84`) hands `ForceOn` (`+0x64`), and the
 /// widget-event target it keeps at `+0x200`.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const TRANSITION_EVENT_TARGET: u32 = 0x200;
 /// The state manager inside the engine (`engine + 0x18`) and the name of the overlay state in it.
 const STR_OVERLAY_STATE: u64 = la(0x004a_0000, 0x20d0) as u64;
@@ -915,11 +915,11 @@ pub fn game_ui_results_screen_id_a(c: &mut Cpu) {
 /// stack sits at `engine + 0x18`), `+0x28` the replay object (its first word the replay mode),
 /// `+0x200` the transition event target and `+0x214` the game flow state.
 const APP_GAME_UI: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_ENGINE: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_REPLAY: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_FLOW_STATE: u32 = 0x214;
 /// The application words the screen openers read: the BE interface owner (`+0x78`), the game
 /// mode manager holder (`+0xc0`) and the flow state's event slot.
@@ -1045,7 +1045,7 @@ value_adapter!(game_ui_open_finish_screen_a, game_ui_open_finish_screen);
 const LOBBY_PAUSE_TIMEOUT: u64 = 0x708;
 const LOBBY_PAUSE_TIMEOUT_MAX: u64 = 0xe10;
 const BE_PAUSE_INTERFACE: u64 = 0x07;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_NET_FLAG: u32 = 0x224;
 const GP_GAME_COMM_OWNER: i32 = 0xce8;
 const GP_PAUSE_BUSY: i32 = -0xc88;
@@ -1795,7 +1795,7 @@ const SET_SELECTION: u32 = 0x0039_b960;
 const AUDIO_START: u32 = 0x0028_9b70;
 const SET_TEXT: u32 = 0x003a_0c50;
 const SET_TEXT_ID: u32 = 0x003a_1000;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_PDA_FLAG: u32 = 0x224;
 
 /// `OVScreenPauseFreeride_Init` (0x1f8168): creates the screen, adds the PDA template, and fills
@@ -1905,14 +1905,15 @@ value_adapter!(pause_freeride_init_a, pause_freeride_init, this = 0);
 // ---------------------------------------------------------------------------------------------
 // Candidates.
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The installed entries (the constructor `cFEStateTrophyRoom_ctor` calls `RequestTrophyImages`
+/// by address, so its register-level body stays reachable until that one is installed).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
         0x001c_ed90,
         trophy_query_reward_a,
         "cFEStateTrophyRoom_QueryEventReward",
     ),
+    (0x001d_4268, trophy_ctor_a, "cFEStateTrophyRoom_ctor"),
     (0x001d_4368, trophy_init_a, "cFEStateTrophyRoom_Init"),
     (
         0x001d_43d0,

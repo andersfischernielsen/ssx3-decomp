@@ -14,7 +14,7 @@ const APP_GAME: u32 = 0x84;
 const ENGINE_STATES: u32 = 0x18;
 const APP_GLOBAL: i32 = -0x848;
 const HASH: u32 = 0x0031_7670;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_ENGINE: u32 = 0x48;
 const STATE_FLAGS: u32 = 0x1c;
 const STATE_NAME: u32 = 0x0c;

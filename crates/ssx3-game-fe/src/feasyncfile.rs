@@ -3,15 +3,22 @@
 //! helpers. Guest layouts stay where the remaining register-level readers see them; locals,
 //! control flow and the buddy/name bookkeeping are native.
 //!
-//! Registration is deferred (`TYPED` is empty): the n15 batch qualifies every entry with its
-//! boundary and argument proofs first, see `CANDIDATES`.
+//! `TYPED` lists what is installed; `CANDIDATES` (tests only) adds what is still being
+//! qualified. n47: `UpdateScrollBar` is typed with the track's size as a lent vector (a real
+//! boundary: the virtual `getSize` writes it). `FindNextPending` (owned `cBXString` copy, the
+//! cell lent only to `FindNameStr`) and `FormatRoomName` (owned name/extension, native text
+//! leaves) are typed too, and so are `v34`/`v35` (the toggles' status word is an owned value),
+//! `RefreshRosterEntries` (owned roster status), `ShowBuddyPresence` and `ShowPlayerStats`
+//! (owned wide text; only text lent to one setter call).
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring::{bx_string_ctor_copy_value, bx_string_dtor_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -143,6 +150,22 @@ const SESSION_GP: i32 = 0x238;
 const SESSION_NAME_GP: i32 = -0xc8;
 const TIMER_GP: i32 = 0x2a74;
 const MESSENGER_VTABLE: u32 = 0x0046_7f28;
+const FIND_NAME_STR: u32 = 0x001a_5800;
+const SESSION_PENDING_COUNT: u32 = 0x0026_2938;
+const SESSION_PENDING_NAME: u32 = 0x0026_3630;
+/// The room names `NetFE_FormatRoomName` knows (the `gp`-relative pointers to their file names)
+/// with the localised text each shows (a string literal hashed for the locale lookup).
+const ROOM_NAME_TEXTS: [(i32, u32); 4] = [
+    (-0x1690, 0x0046_3a78),
+    (-0x168c, 0x0046_3a90),
+    (-0x1688, 0x0046_3aa8),
+    (-0x1684, 0x0046_3ac0),
+];
+/// The world object (`gp - 0x848`), its locale object (`+0x8c`), the locale's vtable (`+4`) and
+/// the lookup slot (`+0x20`) of that table.
+const WORLD_GP: i32 = -0x848;
+const WORLD_LOCALE: u32 = 0x8c;
+const LOCALE_LOOKUP: u32 = 0x20;
 
 fn at(base: u64, field: u32) -> u32 {
     (base as u32).wrapping_add(field)
@@ -1392,6 +1415,59 @@ fn list_count_from(c: &mut Cpu, this: u64, begin: u64) -> u64 {
     sx(((end as u32).wrapping_sub(begin as u32) as i32 >> 2) as u32)
 }
 
+/// The scroll track (`ScrollVector`) and thumb (`ScrollButton`) widgets of the player list screen.
+const SCROLL_TRACK_NAME: u32 = 0x0046_1778;
+const SCROLL_THUMB_NAME: u32 = 0x0046_1788;
+/// Widget slot `getSize(sVec3*)` and the widget's position vector.
+const W_GET_SIZE: u32 = 0xa0;
+const W_POSITION: u32 = 0x44;
+
+/// `cFEStateNetMessenger_UpdateScrollBar(this, position, count)` (0x1a5128): put the scroll thumb
+/// at `position` of `count` along the track: `thumb = track.position + (-2, position * step, 0)`
+/// with `step = (track height - 15) / (count - 1, or count below 2)`, then show both. Nothing
+/// happens without a screen, for `position < 0`, `count < position`, `count <= 0` or a missing
+/// widget. PS2 FPU arithmetic; the thumb's z becomes the track's z, as the old body copied it.
+pub fn net_messenger_update_scroll_bar(c: &mut Cpu, this: u64, position: u64, count: u64) -> Flow {
+    if rd(c, this, M_SCREEN) == 0 {
+        return Ok(());
+    }
+    if (position as i64) < 0 || (count as i64) < (position as i64) || (count as i64) <= 0 {
+        return Ok(());
+    }
+    let id = hash(c, SCROLL_TRACK_NAME)?;
+    let screen = rd(c, this, M_SCREEN);
+    let track = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    let id = hash(c, SCROLL_THUMB_NAME)?;
+    let screen = rd(c, this, M_SCREEN);
+    let thumb = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    if thumb == 0 || track == 0 {
+        return Ok(());
+    }
+    // `getSize` writes the track's size through the pointer it is lent (a real boundary: a
+    // virtual slot); only the height is read back.
+    let height = with_words(c, [0u32; 3], |c, size| {
+        vcall(c, track, W_GET_SIZE, &[sx(size)])?;
+        Ok(FpuF32(c.lw(size + 4) as u32))
+    })?;
+    let x = FpuF32(rd(c, track, W_POSITION) as u32);
+    let y = FpuF32(rd(c, track, W_POSITION + 4) as u32);
+    let z = rd(c, track, W_POSITION + 8);
+    let steps = if (count as i64) < 2 {
+        count
+    } else {
+        count.wrapping_sub(1)
+    };
+    let step = (height + FpuF32::from_f32(-15.0)).div(FpuF32::from_i32(steps as i32));
+    let thumb_y = y + FpuF32::from_i32(position as i32) * step;
+    let thumb_x = x + FpuF32::from_f32(-2.0);
+    wr(c, thumb, W_POSITION, u64::from(thumb_x.0));
+    wr(c, thumb, W_POSITION + 4, u64::from(thumb_y.0));
+    wr(c, thumb, W_POSITION + 8, z);
+    vcall(c, thumb, W_SET_VISIBLE, &[1])?;
+    vcall(c, track, W_SET_VISIBLE, &[1])?;
+    Ok(())
+}
+
 /// `cFEStateNetMessenger_SetRow`: one row's icon, name and colour.
 pub fn net_messenger_set_row(c: &mut Cpu, this: u64, row: u64, name: u64, extra: u64) -> Flow {
     if row >= 0xf {
@@ -1774,6 +1850,553 @@ pub fn popup_cfg_get_option_confirm(this: u64, index: u64) -> u32 {
 }
 
 // ---------------------------------------------------------------------------------------------
+// n47: bodies whose old frames held private scratch.
+
+/// `cFEStateNetMessenger_FindNextPending(this)` (0x1a52b0): the first pending buddy (a message,
+/// else a challenge) is looked up in the name list and its index recorded at `+0x6f8` (-1 when
+/// nothing is pending). The old frame's `cBXString` copy of the name is an owned text value
+/// (`ssx3_game_bx` cores); the search compares that text, as `FindNameStr` read it through the
+/// cell. The session accessor is inlined at every use, as compiled.
+pub fn net_messenger_find_next_pending(c: &mut Cpu, this: u64) -> Flow {
+    let mut name = 0u64;
+    let first = session(c)?;
+    let begin = rd(c, first, 0xbc);
+    let end = rd(c, first, 0xc0);
+    if ((end as u32).wrapping_sub(begin as u32) as i32 >> 2) != 0 {
+        let current = session(c)?;
+        name = bridge(c, SESSION_PEER_NAME, &[current, 0])?;
+    }
+    if name == 0 {
+        let current = session(c)?;
+        if (bridge(c, SESSION_PENDING_COUNT, &[current])? as i64) > 0 {
+            let current = session(c)?;
+            name = bridge(c, SESSION_PENDING_NAME, &[current, 0])?;
+        }
+    }
+    if name == 0 {
+        wr(c, this, M_LIST_SELECTED, u64::MAX);
+        return Ok(());
+    }
+    // `cBXString` copy of the peer's name (its text pointer is the first word of the object).
+    let source = c.lw(name as u32) as u32;
+    let text = bx_string_ctor_copy_value(c, source)?;
+    // `FindNameStr` reads the text pointer through the cell it is lent (a legacy-style call).
+    let found = with_words(c, [text], |c, cell| {
+        bridge(c, FIND_NAME_STR, &[this, sx(cell)])
+    })?;
+    wr(c, this, M_LIST_SELECTED, found);
+    bx_string_dtor_value(c, text)?;
+    Ok(())
+}
+
+const NETFE_READ_OR_SEND_MESSAGE: u32 = 0x001a_bb30;
+const NETFE_OPEN_CHALLENGE_POPUP: u32 = 0x001a_bcd0;
+const NETFE_SHOW_MAX_BUDDIES_POPUP: u32 = 0x001a_bed8;
+
+/// Show the "buddy list full" popup, or forward the child event, by the toggle's status word.
+fn toggle_followup(c: &mut Cpu, this: u64, event: u64, status: u32, kind: u64) -> Flow {
+    if status == 1 {
+        // The old body leaves the event in `a1`; the callee reads only `this`.
+        bridge(c, NETFE_SHOW_MAX_BUDDIES_POPUP, &[this, event])?;
+    } else {
+        bridge(c, NETFE_ON_CHILD_EVENT, &[this, event, kind])?;
+    }
+    Ok(())
+}
+
+/// `cFEStateNetMessenger_v34` (0x1a49a0): the user-actions popup result: 15 challenges, 16 reads
+/// or writes a message, 17 toggles the buddy entry, 18 toggles the block entry (the toggles'
+/// status word is an owned value: 1 means the list is full); other kinds go to the base.
+pub fn net_messenger_v34(c: &mut Cpu, this: u64, event: u64, kind: u64) -> Flow {
+    match kind {
+        0x10 => {
+            bridge(c, NETFE_ON_CHILD_EVENT, &[this, event, 0x10])?;
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            bridge(c, NETFE_READ_OR_SEND_MESSAGE, &[this, user, event, 0x10])?;
+        }
+        0xf => {
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            bridge(c, NETFE_OPEN_CHALLENGE_POPUP, &[this, user, event, 0xf, 1])?;
+        }
+        0x11 => {
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            let (_, status) = crate::feasyncfile_2::toggle_messenger_buddy_value(c, this, user)?;
+            toggle_followup(c, this, event, status, 0x11)?;
+            bridge(c, BUILD_BUDDY_LIST, &[this])?;
+            bridge(c, REFRESH_PLAYER_LIST, &[this])?;
+        }
+        0x12 => {
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            let (_, status) = crate::feasyncfile_2::toggle_block_user_value(c, this, user)?;
+            toggle_followup(c, this, event, status, 0x12)?;
+            bridge(c, BUILD_BUDDY_LIST, &[this])?;
+        }
+        _ => {
+            bridge(c, NETFE_ON_CHILD_EVENT, &[this, event, kind])?;
+        }
+    }
+    Ok(())
+}
+
+/// `cFEStateNetMessenger_v35` (0x1a4b20): the same for the other popup: 15 reads or writes a
+/// message, 16 toggles the buddy entry, 17 toggles the block entry.
+pub fn net_messenger_v35(c: &mut Cpu, this: u64, event: u64, kind: u64) -> Flow {
+    match kind {
+        0xf => {
+            bridge(c, NETFE_ON_CHILD_EVENT, &[this, event, 0xf])?;
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            bridge(c, NETFE_READ_OR_SEND_MESSAGE, &[this, user, event, 0xf])?;
+        }
+        0x10 => {
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            let (_, status) = crate::feasyncfile_2::toggle_messenger_buddy_value(c, this, user)?;
+            toggle_followup(c, this, event, status, 0x10)?;
+            bridge(c, BUILD_BUDDY_LIST, &[this])?;
+            bridge(c, REFRESH_PLAYER_LIST, &[this])?;
+        }
+        0x11 => {
+            let user = bridge(c, NETFE_GET_SELECTED_USER, &[this])?;
+            let (_, status) = crate::feasyncfile_2::toggle_block_user_value(c, this, user)?;
+            toggle_followup(c, this, event, status, 0x11)?;
+            bridge(c, BUILD_BUDDY_LIST, &[this])?;
+            bridge(c, REFRESH_PLAYER_LIST, &[this])?;
+        }
+        _ => {
+            bridge(c, NETFE_ON_CHILD_EVENT, &[this, event, kind])?;
+        }
+    }
+    Ok(())
+}
+
+/// `cFEStateNetMessenger_RefreshRosterEntries` (0x1a6f70): every temporary roster entry with no
+/// challenge and no message waiting is moved to the temporary list (kind 2). The status word of
+/// `BuddyMan_ChangeRosterEntry` is an owned value nothing reads (the old frame word was never
+/// initialised: zero here). The session accessor runs before every callee, as inlined.
+pub fn net_messenger_refresh_roster_entries(c: &mut Cpu) -> Flow {
+    let current = session(c)?;
+    let count = bridge(c, SESSION_ENTRY_COUNT, &[current])?;
+    if (count as i64) <= 0 {
+        return Ok(());
+    }
+    let mut index: i32 = 0;
+    loop {
+        let current = session(c)?;
+        let name = bridge(c, SESSION_GET_NAME, &[current, sx(index as u32)])?;
+        if name != 0 {
+            let current = session(c)?;
+            let temporary = bridge(c, SESSION_IS_PENDING, &[current, sx(index as u32)])?;
+            if temporary != 0 {
+                let current = session(c)?;
+                let challenger = bridge(c, SESSION_HAS_CHALLENGER, &[current, name])?;
+                let current = session(c)?;
+                let message = bridge(c, SESSION_HAS_MESSAGE, &[current, name])?;
+                if challenger == 0 && message == 0 {
+                    let current = session(c)?;
+                    ssx3_game_dirtysock::tagsunk_23::buddy_man_change_roster_entry_value(
+                        c, current, name, 2, 0,
+                    )?;
+                }
+            }
+        }
+        index = index.wrapping_add(1);
+        if !((sx(index as u32) as i64) < (count as i64)) {
+            return Ok(());
+        }
+    }
+}
+
+const SET_UNICODE_STRING: u32 = 0x003a_0e90;
+const PING_PLAYER: u32 = 0x0025_dd08;
+const TEXT_GET_FONT: u32 = 0x003a_04f0;
+/// `" "`-style separator text (two characters) the presence line puts between name and tags.
+const PRESENCE_SEPARATOR: u32 = 0x004a_1390;
+/// The `%s%d` format of the statistics lines (a `char*` format of `UStr_SprintfAsciiFmt`).
+const STATS_FORMAT: u32 = 0x004a_1a88;
+/// Presence tag keys: state, (unused number), three strings.
+const TAG_STATE: u32 = 0x004a_1a28;
+const TAG_STRING_1: u32 = 0x004a_1a38;
+const TAG_DEFAULT: u32 = 0x004a_1408;
+const PRESENCE_VIEW_FIND: i64 = 0x20;
+
+/// A scratch buffer of `bytes` bytes below `sp` for one call that reads or fills it (the pointer
+/// is the callee's ABI; the values are Rust's). `sp` is restored afterwards.
+fn with_stack_bytes<T>(c: &mut Cpu, bytes: u32, call: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let sp = c.g[SP][0];
+    let buffer = (sp as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = call(c, buffer);
+    c.g[SP][0] = sp;
+    result
+}
+
+/// Lend `units` (with a terminator) to one register-level call that reads them.
+fn lend_units<T>(c: &mut Cpu, units: &[u16], call: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_stack_bytes(c, 2 * (units.len() as u32 + 1) + 0x10, |c, buffer| {
+        for (i, unit) in units.iter().enumerate() {
+            c.sh(buffer.wrapping_add(2 * i as u32), u64::from(*unit));
+        }
+        c.sh(buffer.wrapping_add(2 * units.len() as u32), 0);
+        call(c, buffer)
+    })
+}
+
+/// The UTF-16 units of the guest string at `at`, up to its NUL.
+fn guest_units(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    while units.len() < 0x4000 {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    units
+}
+
+/// The localised text for the key literal at `literal`: the locale object's lookup slot with the
+/// literal's hash (the object and table are read before the hash call, the method after it).
+fn locale_text(c: &mut Cpu, literal: u32) -> R<u64> {
+    let world = c.lw(global(c, WORLD_GP));
+    let object = rd(c, world, WORLD_LOCALE);
+    let table = rd(c, object, 4) as u32;
+    let delta = c.lh(table.wrapping_add(LOCALE_LOOKUP)) as u32;
+    let receiver = address(object, delta);
+    let id = hash(c, literal)?;
+    let method = c.lw(table.wrapping_add(LOCALE_LOOKUP + 4)) as u32;
+    bridge(c, method, &[receiver, id])
+}
+
+/// `cUIText::setUnicodeString(widget, text)`: the text is lent to the call.
+fn set_unicode(c: &mut Cpu, widget: u64, units: &[u16]) -> R<()> {
+    lend_units(c, units, |c, buffer| {
+        bridge(c, SET_UNICODE_STRING, &[widget, sx(buffer)])?;
+        Ok(())
+    })
+}
+
+/// An old-code fault of the owned wide formatter: halt with its message.
+fn text_fault<T>(c: &mut Cpu, pc: u32, fault: ssx3_game_sys::wprintf::OwnedFault) -> R<T> {
+    c.fatal(pc, &format!("UStr_Sprintf: {fault:?}"));
+    Err(Unwound)
+}
+
+/// `NetFE_ShowPlayerStats(screen, msg)` (0x1afa60): remember the opponent's statistics, ping the
+/// player, and fill the five text widgets (name, rank, games played, win ratio, disconnects), in
+/// that order. The `cBXString` copy of the opponent's name is an owned value; each line's text is
+/// formatted natively (`%s%d`-style formats over the localised label) and lent to
+/// `setUnicodeString`.
+pub fn net_fe_show_player_stats(c: &mut Cpu, screen: u64, msg: u64) -> Flow {
+    use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
+    const PC: u32 = 0x001a_fa60;
+    let stats = |field: u32| at(msg, 0x18 + field);
+    // `cBXString nameStr(LobbyMan_mLobbyMan->mOpponent)`: a copy of the opponent cell at +0x98
+    // (the same shared text, one more reference).
+    let lobby = c.lw(global(c, SESSION_NAME_GP));
+    let opponent = rd(c, lobby, 0x98) as u32;
+    let name = bx_string_ctor_copy_value(c, opponent)?;
+    // The statistics block (20 bytes at msg+0x18) is copied into the lobby manager.
+    let lobby = c.lw(global(c, SESSION_NAME_GP));
+    for i in 0..20 {
+        let byte = c.lbu(stats(i));
+        c.sb(at(lobby, 0xcc + i), byte);
+    }
+    let lobby = c.lw(global(c, SESSION_NAME_GP));
+    let address_word = rd(c, msg, 0x14);
+    bridge(c, PING_PLAYER, &[lobby, sx(name), address_word])?;
+
+    let id = hash(c, 0x0046_3108)?;
+    let widget = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    if widget != 0 {
+        bridge(c, SET_ASCII_STRING, &[widget, sx(name)])?;
+    }
+
+    // One line: the localised label, then the number(s) (`%s%d`-style formats).
+    let label_line = |c: &mut Cpu, key: u32, label: u32, field: u32| -> Flow {
+        let id = hash(c, key)?;
+        let widget = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+        if widget == 0 {
+            return Ok(());
+        }
+        let text = locale_text(c, label)? as u32;
+        let value = c.lw(stats(field)) as u32;
+        let label_units = guest_units(c, text);
+        let format = guest_c_string(c, STATS_FORMAT);
+        let units = match ustr_sprintf_ascii_checked(
+            &format,
+            &[WArg::Wide(Some(&label_units)), WArg::Int(value)],
+        ) {
+            Ok(units) => units,
+            Err(fault) => return text_fault(c, PC, fault),
+        };
+        set_unicode(c, widget, &units)
+    };
+    // Rank, then games played.
+    label_line(c, 0x0046_34e8, 0x0046_3550, 0)?;
+    label_line(c, 0x0046_34f8, 0x0046_3568, 8)?;
+
+    // Win ratio: wins / games as a percentage.
+    let id = hash(c, 0x0046_3508)?;
+    let widget = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    if widget != 0 {
+        let wins = rd(c, msg, 0x1c);
+        let games = rd(c, msg, 0x20);
+        let hundred = FpuF32::from_f32(100.0);
+        let percent = if (wins as i64) < (games as i64) {
+            FpuF32::from_i32(wins as u32 as i32).div(FpuF32::from_i32(games as u32 as i32))
+                * hundred
+        } else if wins != 0 {
+            hundred
+        } else {
+            FpuF32(0)
+        };
+        let text = locale_text(c, 0x0046_3580)? as u32;
+        let label_units = guest_units(c, text);
+        let wins = c.lw(stats(4)) as u32;
+        let games = c.lw(stats(8)) as u32;
+        // `fptodp`: the single widened to a double.
+        let double = f64::from(f32::from_bits(percent.0 as u32));
+        let format = guest_c_string(c, 0x0046_3590);
+        let units = match ustr_sprintf_ascii_checked(
+            &format,
+            &[
+                WArg::Wide(Some(&label_units)),
+                WArg::Int(wins),
+                WArg::Int(games),
+                WArg::Double(double),
+            ],
+        ) {
+            Ok(units) => units,
+            Err(fault) => return text_fault(c, PC, fault),
+        };
+        set_unicode(c, widget, &units)?;
+    }
+    // Disconnects.
+    label_line(c, 0x0046_3520, 0x0046_35a8, 12)?;
+    bx_string_dtor_value(c, name)?;
+    Ok(())
+}
+
+/// `cFEStateNetMessenger_ShowBuddyPresence(this, name, mode)` (0x1a7390): the presence line of
+/// the peer record `name` (its tag text at +0x54). Mode 0 shows `name + sep + tags`, wrapped to
+/// the name widget (the overflow goes to the status widget); other modes show the status text of
+/// the presence state (localised keys, the room name, or a localised format over the room). The
+/// tag fields and the UTF-8 decode, the strings and the formats are owned values; only the
+/// wrapped line is lent to `Font_FindLineBreakW` and its pieces to `setUnicodeString`.
+pub fn net_messenger_show_buddy_presence(c: &mut Cpu, this: u64, name: u64, mode: u64) -> Flow {
+    use ssx3_game_sys::wprintf::{ustr_sprintf_checked, WArg};
+    const PC: u32 = 0x001a_7390;
+    if rd(c, this, M_SCREEN) == 0 || name == 0 {
+        return Ok(());
+    }
+    let id = hash(c, 0x0046_17a8)?;
+    let screen = rd(c, this, M_SCREEN);
+    let name_widget = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    let id = hash(c, 0x0046_1558)?;
+    let screen = rd(c, this, M_SCREEN);
+    let status_widget = bridge(c, GET_OBJECT_BY_HASH, &[screen, id])?;
+    if status_widget == 0 {
+        return Ok(());
+    }
+    let tags = at(name, 0x54);
+    // The state number; the second number and the three strings the old body also read are
+    // pure reads of the tag text, of which only the first string (the room) is used.
+    let field = ssx3_game_dirtysock::tags::tag_field_find(c, tags, TAG_STATE);
+    let state = ssx3_game_dirtysock::tags_3::tag_field_get_number(c, field, u64::MAX);
+    let field = ssx3_game_dirtysock::tags::tag_field_find(c, tags, TAG_STRING_1);
+    let room = ssx3_game_dirtysock::tags_3::string_value(c, field, PRESENCE_VIEW_FIND, TAG_DEFAULT);
+    if mode == 0 {
+        let mut line = guest_c_string(c, name as u32);
+        line.extend(guest_c_string(c, PRESENCE_SEPARATOR));
+        line.extend(guest_c_string(c, tags));
+        let wide = ssx3_game_dirtysock::lobbyutil_3::utf8_decode_to_ucs2_bytes(c, 0x60, &line);
+        // `getSize(float[4])` (virtual slot at +0xa0) fills the lent vector; only x is read.
+        let table = rd(c, name_widget, VTABLE) as u32;
+        let delta = c.lh(table.wrapping_add(0xa0)) as u32;
+        let target = c.lw(table.wrapping_add(0xa4)) as u32;
+        let receiver = address(name_widget, delta);
+        let width_bits = with_words(c, [0; 4], |c, cell| {
+            bridge(c, target, &[receiver, sx(cell)])?;
+            Ok(c.lw(cell) as u32)
+        })?;
+        let scale_bits = rd(c, name_widget, 0x50) as u32;
+        let font = bridge(c, TEXT_GET_FONT, &[name_widget])?;
+        // The wrapped line and the rest are lent to the setters (and the source to the wrapper).
+        return lend_units(c, &wide, |c, source| {
+            with_stack_bytes(c, 0x60 * 2 + 0x10, |c, wrapped| {
+                let rest = ssx3_game_render::font_5::font_find_line_break_w(
+                    c,
+                    font as u32,
+                    sx(source),
+                    wrapped,
+                    0x30,
+                    FpuF32(scale_bits),
+                    FpuF32(width_bits),
+                );
+                bridge(c, SET_UNICODE_STRING, &[name_widget, sx(wrapped)])?;
+                if rest != 0 {
+                    bridge(c, SET_UNICODE_STRING, &[status_widget, rest])?;
+                } else {
+                    bridge(
+                        c,
+                        SET_ASCII_STRING,
+                        &[status_widget, sx(PRESENCE_SEPARATOR)],
+                    )?;
+                }
+                Ok(())
+            })
+        });
+    }
+    // Plain status texts by state (state 3 and 7..9 are composed below).
+    let id_literal = match state {
+        0 => Some(0x0046_1868),
+        1 => Some(0x0046_17e0),
+        2 => Some(0x0046_1880),
+        4 => Some(0x0046_1898),
+        5 => Some(0x0046_18b0),
+        6 => Some(0x0046_18e0),
+        10 => Some(0x0046_18c8),
+        _ => None,
+    };
+    if let Some(literal) = id_literal {
+        let id = hash(c, literal)?;
+        bridge(c, SET_TEXT_ID, &[status_widget, id])?;
+        return Ok(());
+    }
+    match state {
+        3 => {
+            let text = locale_text(c, 0x0046_18f8)? as u32;
+            let separator = [
+                c.lbu(PRESENCE_SEPARATOR) as u8,
+                c.lbu(PRESENCE_SEPARATOR + 1) as u8,
+            ];
+            let separator: Vec<u8> = separator.iter().copied().take_while(|&b| b != 0).collect();
+            let room_units = net_fe_format_room_name_bytes(c, room.text())?;
+            let mut out = guest_units(c, text);
+            out.extend(separator.iter().map(|&b| b as i8 as i16 as u16));
+            out.extend(room_units);
+            set_unicode(c, status_widget, &out)
+        }
+        7 | 8 | 9 => {
+            let literal = match state {
+                8 => 0x0046_1910,
+                7 => 0x0046_1930,
+                _ => 0x0046_1950,
+            };
+            let text = locale_text(c, literal)? as u32;
+            let format = guest_units(c, text);
+            let units = match ustr_sprintf_checked(&format, &[WArg::Ascii(Some(room.text()))]) {
+                Ok(units) => units,
+                Err(fault) => return text_fault(c, PC, fault),
+            };
+            set_unicode(c, status_widget, &units)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The characters of the C string at `at` (without the terminator).
+fn guest_c_string(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    while text.len() < 0x1_0000 {
+        let byte = c.lbu(at.wrapping_add(text.len() as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        text.push(byte);
+    }
+    text
+}
+
+/// `NetFE_FormatRoomName(src, out)` (0x1b25e0): a room file name `name.ext` becomes the display
+/// text in the wide buffer `out`: the four built-in names (elite, advanced, intermediate,
+/// beginner) their localised text, any other name itself, then the extension with a leading space.
+/// Nothing for a null `src`. The old frame's `name`, `ext` and wide-extension buffers are Rust
+/// values; `strcmp`, `UStr_Copy`, `UStr_FromAscii`, `UIAsciiToUnicode` and `UStr_Cat` are leaf
+/// libraries over guest text and run natively (the name comparison reads the built-in names from
+/// guest memory). The loops are the old ones, including their reads past a missing '.'.
+pub fn net_fe_format_room_name(c: &mut Cpu, src: u64, out: u64) -> Flow {
+    if src == 0 {
+        return Ok(());
+    }
+    let units = net_fe_format_room_name_value(c, src)?;
+    let mut dst = out as u32;
+    for unit in units {
+        c.sh(dst, u64::from(unit));
+        dst = dst.wrapping_add(2);
+    }
+    c.sh(dst, 0);
+    Ok(())
+}
+
+/// The owned result of [`net_fe_format_room_name`]: the display text's UTF-16 units without the
+/// terminator (empty for a null `src`, where the old body wrote nothing: callers of the pointer
+/// form skip the store then).
+pub fn net_fe_format_room_name_value(c: &mut Cpu, src: u64) -> R<Vec<u16>> {
+    if src == 0 {
+        return Ok(Vec::new());
+    }
+    let src = src as u32;
+    room_name_units(c, &|c, i| c.lbu(src.wrapping_add(i)) as u8)
+}
+
+/// [`net_fe_format_room_name_value`] for a name held as owned bytes (reads past its end give
+/// zero bytes, where the old buffer held stale stack: an undefined read).
+pub fn net_fe_format_room_name_bytes(c: &mut Cpu, text: &[u8]) -> R<Vec<u16>> {
+    room_name_units(c, &|_, i| text.get(i as usize).copied().unwrap_or(0))
+}
+
+fn room_name_units(c: &mut Cpu, byte_at: &dyn Fn(&mut Cpu, u32) -> u8) -> R<Vec<u16>> {
+    let mut name = Vec::new();
+    let mut i = 0u32;
+    while i < 127 && byte_at(c, i) != 0x2e {
+        name.push(byte_at(c, i));
+        i += 1;
+    }
+    // `ext` is a space and the rest of the file name after the dot (at most 127 characters).
+    let mut ext = vec![b' '];
+    let mut k = i + 1;
+    while ext.len() < 128 && byte_at(c, k) != 0 {
+        ext.push(byte_at(c, k));
+        k += 1;
+    }
+    // `strcmp` stops at the first NUL (a file name can hold one before its dot).
+    let key: Vec<u8> = name.iter().copied().take_while(|&byte| byte != 0).collect();
+    let mut known = None;
+    for (offset, literal) in ROOM_NAME_TEXTS {
+        let pointer = c.lw(global(c, offset)) as u32;
+        if guest_c_string(c, pointer) == key {
+            known = Some(literal);
+            break;
+        }
+    }
+    let mut units: Vec<u16> = Vec::new();
+    match known {
+        Some(literal) => {
+            let world = c.lw(global(c, WORLD_GP));
+            let object = rd(c, world, WORLD_LOCALE);
+            let table = rd(c, object, 4) as u32;
+            let delta = c.lh(table.wrapping_add(LOCALE_LOOKUP)) as u32;
+            let receiver = address(object, delta);
+            let id = hash(c, literal)?;
+            let method = c.lw(table.wrapping_add(LOCALE_LOOKUP + 4)) as u32;
+            let text = bridge(c, method, &[receiver, id])? as u32;
+            let mut at = text;
+            loop {
+                let unit = c.lhu(at) as u16;
+                if unit == 0 {
+                    break;
+                }
+                units.push(unit);
+                at = at.wrapping_add(2);
+            }
+        }
+        None => units.extend(key.iter().map(|&b| b as i8 as i16 as u16)),
+    }
+    units.extend(ext.iter().map(|&b| b as i8 as i16 as u16));
+    Ok(units)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Register adapters (not installed: see `CANDIDATES`).
 
 /// A leaf that answers nothing.
@@ -1997,6 +2620,13 @@ flow_adapter!(
     this = 0
 );
 flow_adapter!(
+    net_messenger_update_scroll_bar_a,
+    net_messenger_update_scroll_bar,
+    this = 0,
+    position = 1,
+    count = 2
+);
+flow_adapter!(
     net_messenger_set_row_a,
     net_messenger_set_row,
     this = 0,
@@ -2104,8 +2734,79 @@ pub fn popup_cfg_get_option_confirm_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Nothing is installed from this unit yet: the n15 batch qualifies every candidate first.
+flow_adapter!(
+    net_messenger_find_next_pending_a,
+    net_messenger_find_next_pending,
+    this = 0
+);
+flow_adapter!(
+    net_fe_format_room_name_a,
+    net_fe_format_room_name,
+    src = 0,
+    out = 1
+);
+
+flow_adapter!(
+    net_messenger_v34_a,
+    net_messenger_v34,
+    this = 0,
+    event = 1,
+    kind = 2
+);
+flow_adapter!(
+    net_messenger_v35_a,
+    net_messenger_v35,
+    this = 0,
+    event = 1,
+    kind = 2
+);
+flow_adapter!(
+    net_messenger_refresh_roster_entries_a,
+    net_messenger_refresh_roster_entries
+);
+flow_adapter!(
+    net_messenger_show_buddy_presence_a,
+    net_messenger_show_buddy_presence,
+    this = 0,
+    name = 1,
+    mode = 2
+);
+flow_adapter!(
+    net_fe_show_player_stats_a,
+    net_fe_show_player_stats,
+    screen = 0,
+    msg = 1
+);
+
+/// The installed replacements (each has a passing boundary test).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x001a_7390,
+        net_messenger_show_buddy_presence_a,
+        "cFEStateNetMessenger_ShowBuddyPresence",
+    ),
+    (
+        0x001a_fa60,
+        net_fe_show_player_stats_a,
+        "NetFE_ShowPlayerStats",
+    ),
+    (
+        0x001a_52b0,
+        net_messenger_find_next_pending_a,
+        "cFEStateNetMessenger_FindNextPending",
+    ),
+    (
+        0x001b_25e0,
+        net_fe_format_room_name_a,
+        "NetFE_FormatRoomName",
+    ),
+    (0x001a_49a0, net_messenger_v34_a, "cFEStateNetMessenger_v34"),
+    (0x001a_4b20, net_messenger_v35_a, "cFEStateNetMessenger_v35"),
+    (
+        0x001a_6f70,
+        net_messenger_refresh_roster_entries_a,
+        "cFEStateNetMessenger_RefreshRosterEntries",
+    ),
     (
         0x001a_3dc8,
         net_messenger_ctor_a,
@@ -2195,6 +2896,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateNetMessenger_OnFindUserResult",
     ),
     (0x001a_5010, net_messenger_v31_a, "cFEStateNetMessenger_v31"),
+    (
+        0x001a_5128,
+        net_messenger_update_scroll_bar_a,
+        "cFEStateNetMessenger_UpdateScrollBar",
+    ),
     (
         0x001a_5450,
         net_messenger_clear_name_list_a,
@@ -2348,6 +3054,23 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (
+        0x001a_52b0,
+        net_messenger_find_next_pending_a,
+        "cFEStateNetMessenger_FindNextPending",
+    ),
+    (
+        0x001b_25e0,
+        net_fe_format_room_name_a,
+        "NetFE_FormatRoomName",
+    ),
+    (0x001a_49a0, net_messenger_v34_a, "cFEStateNetMessenger_v34"),
+    (0x001a_4b20, net_messenger_v35_a, "cFEStateNetMessenger_v35"),
+    (
+        0x001a_6f70,
+        net_messenger_refresh_roster_entries_a,
+        "cFEStateNetMessenger_RefreshRosterEntries",
+    ),
+    (
         0x001a_3dc8,
         net_messenger_ctor_a,
         "cFEStateNetMessenger_ctor",
@@ -2436,6 +3159,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateNetMessenger_OnFindUserResult",
     ),
     (0x001a_5010, net_messenger_v31_a, "cFEStateNetMessenger_v31"),
+    (
+        0x001a_5128,
+        net_messenger_update_scroll_bar_a,
+        "cFEStateNetMessenger_UpdateScrollBar",
+    ),
     (
         0x001a_5450,
         net_messenger_clear_name_list_a,
@@ -2900,6 +3628,36 @@ mod tests {
             0x001a_ad50
         ),
         (
+            fake_001abb30,
+            ee::s03::OVERRIDE_001ABB30,
+            ee::s03::f_001abb30__generated,
+            0x001a_bb30
+        ),
+        (
+            fake_001abcd0,
+            ee::s03::OVERRIDE_001ABCD0,
+            ee::s03::f_001abcd0__generated,
+            0x001a_bcd0
+        ),
+        (
+            fake_001abed8,
+            ee::s03::OVERRIDE_001ABED8,
+            ee::s03::f_001abed8__generated,
+            0x001a_bed8
+        ),
+        (
+            fake_002620d8,
+            ee::s07::OVERRIDE_002620D8,
+            ee::s07::f_002620d8__generated,
+            0x0026_20d8
+        ),
+        (
+            fake_003f14d8,
+            ee::s14::OVERRIDE_003F14D8,
+            ee::s14::f_003f14d8__generated,
+            0x003f_14d8
+        ),
+        (
             fake_001ab370,
             ee::s03::OVERRIDE_001AB370,
             ee::s03::f_001ab370__generated,
@@ -3193,6 +3951,92 @@ mod tests {
             ee::s15::f_0041aa88__generated,
             0x0041_aa88
         ),
+        (
+            fake_003a0e90,
+            ee::s13::OVERRIDE_003A0E90,
+            ee::s13::f_003a0e90__generated,
+            0x003a_0e90
+        ),
+        (
+            fake_003a04f0,
+            ee::s13::OVERRIDE_003A04F0,
+            ee::s13::f_003a04f0__generated,
+            0x003a_04f0
+        ),
+        (
+            fake_0025dd08,
+            ee::s06::OVERRIDE_0025DD08,
+            ee::s06::f_0025dd08__generated,
+            0x0025_dd08
+        ),
+    );
+
+    /// Set by the n47 text tests: the old bodies' private text producers (tag lookups, the UTF-8
+    /// decode, the wide formatters, `fptodp`) run real code, folded (the typed side does their
+    /// work in Rust).
+    const FOLD_FLAG: u32 = GATE + 0x1c;
+
+    /// Runs `body` for real and unrecorded: the gate steps every fake aside while it runs, so
+    /// every callee inside is real code.
+    fn fold_real(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(GATE, 0);
+        fakes::fold(c, body);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    macro_rules! folded {
+        ($(($fake:ident, $slot:path, $old:path)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC || c.bus.read32(FOLD_FLAG) == 0 {
+                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    fold_real(c, $old);
+                }
+            )*
+
+            fn install_folds() {
+                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+            }
+        };
+    }
+
+    folded!(
+        (
+            fold_003eb6d8,
+            ee::s14::OVERRIDE_003EB6D8,
+            ee::s14::f_003eb6d8__generated
+        ),
+        (
+            fold_003ecf30,
+            ee::s14::OVERRIDE_003ECF30,
+            ee::s14::f_003ecf30__generated
+        ),
+        (
+            fold_003ed378,
+            ee::s14::OVERRIDE_003ED378,
+            ee::s14::f_003ed378__generated
+        ),
+        (
+            fold_003efa48,
+            ee::s14::OVERRIDE_003EFA48,
+            ee::s14::f_003efa48__generated
+        ),
+        (
+            fold_00413af8,
+            ee::s15::OVERRIDE_00413AF8,
+            ee::s15::f_00413af8__generated
+        ),
+        (
+            fold_002c2718,
+            ee::s08::OVERRIDE_002C2718,
+            ee::s08::f_002c2718__generated
+        ),
+        (
+            fold_002c26d0,
+            ee::s08::OVERRIDE_002C26D0,
+            ee::s08::f_002c26d0__generated
+        ),
     );
 
     fn fake_hash(c: &mut Cpu) {
@@ -3270,6 +4114,34 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Inside a folded producer the old formatter's newlib reentrancy lookup asks `GetThreadId`
+    /// (syscall at 0x423c94): the one running thread, so the real code runs on. Every other
+    /// syscall is the usual fake.
+    fn g5_syscall(c: &mut Cpu, at: u32) {
+        if c.bus.read32(FOLD_FLAG) != 0 {
+            match at {
+                0x0042_3c94 => {
+                    c.g[V0][0] = 0;
+                    return;
+                }
+                // Signal/iSignal/Wait/PollSema (newlib's malloc lock): the semaphore never
+                // blocks, the answer is the id.
+                0x0042_3dc4 | 0x0042_3dd4 | 0x0042_3de4 | 0x0042_3df4 => {
+                    c.g[V0][0] = c.g[A0][0];
+                    return;
+                }
+                // EndOfHeap: a fixed heap end, far above the break (`_sbrk` at 0x4244a0 only
+                // compares the new break against it).
+                0x0042_3d84 => {
+                    c.g[V0][0] = 0x01e0_0000;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        fakes::fake_syscall(c, at)
+    }
+
     fn miss(c: &mut Cpu, target: u32) {
         fake_body(c, target);
     }
@@ -3331,6 +4203,8 @@ mod tests {
             SESSION_PEER_RANK => sx((word & 7).wrapping_sub(3)),
             SESSION_PRESENCE => u64::from(0x77 + word),
             NETFE_GET_POPUP => u64::from(POPUP),
+            NETFE_GET_SELECTED_USER => u64::from(NAMES + 0x40 * (1 + c.bus.read32(CONFIG) % 3)),
+            0x003f_14d8 | 0x0026_20d8 => 0,
             MEM_ALLOC => u64::from(HEAP + 0x20 * c.bus.read32(CALLS)),
             BX_STRING_FROM_PEER | BX_STRING_COPY => a[0],
             GET_OBJECT_BY_HASH => match word % 7 {
@@ -3344,6 +4218,34 @@ mod tests {
     }
 
     fn fake_body(c: &mut Cpu, target: u32) {
+        // The old body's private `cBXString` temporary (constructor and destructor on a stack
+        // object): the map drops both from the log and the typed side has an owned text, so
+        // neither is counted or journalled.
+        if matches!(target, BX_STRING_FROM_PEER | BX_STRING_DTOR) && stacky(c.g[A0][0]) {
+            let (object, name) = (c.g[A0][0], c.g[A1][0]);
+            // As the real constructor and destructor: share the peer's text and take a
+            // reference (`text - 0xc`), and drop it again. An unwind between them leaves the
+            // reference taken on both sides.
+            if target == BX_STRING_FROM_PEER {
+                let text = c.bus.read32(name as u32);
+                c.bus.write32(object as u32, text);
+                let rc = c.bus.read32(text.wrapping_sub(0xc));
+                if (rc as i32) >= 0 {
+                    c.bus.write32(text.wrapping_sub(0xc), rc.wrapping_add(1));
+                }
+            } else {
+                let text = c.bus.read32(object as u32);
+                if text != 0x0048_dcd4 {
+                    let rc = c.bus.read32(text.wrapping_sub(0xc));
+                    c.bus.write32(text.wrapping_sub(0xc), rc.wrapping_sub(1));
+                }
+            }
+            fakes::fake_call(c, target);
+            if target == BX_STRING_FROM_PEER {
+                c.g[V0][0] = object;
+            }
+            return;
+        }
         let n = c.bus.read32(CALLS);
         assert!(n < 200, "unbounded front-end fixture");
         c.bus.write32(CALLS, n + 1);
@@ -3367,6 +4269,20 @@ mod tests {
                 temporary += 1;
             }
         }
+        // The text handed to `setUnicodeString` is compared by a digest of its units (the two
+        // sides lay it out at different stack addresses).
+        if target == SET_UNICODE_STRING {
+            let text = lanes[1] as u32;
+            let mut digest = 0u32;
+            for i in 0..0x400u32 {
+                let unit = c.bus.read16(text.wrapping_add(2 * i)) as u32;
+                if unit == 0 {
+                    break;
+                }
+                digest = digest.rotate_left(7) ^ unit;
+            }
+            c.bus.write32(record + 0x38, digest);
+        }
         let nth = (0..n)
             .filter(|&k| c.bus.read32(JOURNAL + k * 0x40) == target)
             .count() as u32;
@@ -3387,6 +4303,25 @@ mod tests {
         }
         if let Some(value) = answer {
             c.g[V0][0] = value;
+        }
+        // `AddRosterEntry` reports its error through the lent word (the fixture's choice).
+        if target == 0x0026_20d8 && stacky(lanes[3]) {
+            let status = c.bus.read32(CONFIG + 0x10);
+            c.bus.write32(lanes[3] as u32, status);
+        }
+        // The `cBXString` constructor from a peer name stores the name's text pointer in the
+        // stack object it is lent (the caller reads it back).
+        if target == BX_STRING_FROM_PEER && stacky(lanes[0]) {
+            let text = c.bus.read32(lanes[1] as u32);
+            c.bus.write32(lanes[0] as u32, text);
+        }
+        // `getSize(sVec3*)` writes the size through the pointer it is lent.
+        if target == virtual_target(W_GET_SIZE) && stacky(lanes[1]) {
+            let seed = c.bus.read32(CONFIG);
+            let height = [120.0f32, 15.0, 0.0, -20.0, 3.0e38, 1.0][seed as usize % 6];
+            c.bus.write32(lanes[1] as u32, 0x4100_0000 ^ seed);
+            c.bus.write32(lanes[1] as u32 + 4, height.to_bits());
+            c.bus.write32(lanes[1] as u32 + 8, 0x4200_0000);
         }
         // Mutations: callbacks that change state the caller read before or reads after.
         for k in 0..16 {
@@ -3412,6 +4347,12 @@ mod tests {
         match record[0] as u32 {
             0x0031_7618 | 0x0041_7828 => fakes::Map::Drop(0),
             HASH if stacky(record[1]) => fakes::Map::Drop(0),
+            // The old body's private `cBXString` temporary: the typed side shares and releases the
+            // text natively (the refcount word is compared as RAM).
+            BX_STRING_FROM_PEER | BX_STRING_DTOR if stacky(record[1]) => fakes::Map::Drop(0),
+            // The toggles and `ChangeRosterEntry` run for real on the old side; the typed side
+            // runs the owned cores, which make the same calls beneath them.
+            0x001a_be58 | 0x001a_bc50 | 0x0026_1ef8 => fakes::Map::Drop(0),
             _ => fakes::Map::Keep,
         }
     }
@@ -3426,7 +4367,9 @@ mod tests {
             fakes::machine(c, seed, 0x4e31_3501_0000_0000 ^ u64::from(entry), 0);
             difftest::elf_image(c);
             install_fakes();
+            install_folds();
             c.hooks.miss = miss;
+            c.hooks.syscall = g5_syscall;
             c.pc = entry;
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(UNWIND_AT, u32::MAX);
@@ -3484,7 +4427,7 @@ mod tests {
             let seed = self.seed;
             self.table(VT_THIS, &[0x108, 0x110, 0x118]);
             self.table(VT_CHILD, &[0x100, 0x88]);
-            self.table(VT_WIDGET, &[0x48, 0x58, 0xd8]);
+            self.table(VT_WIDGET, &[0x48, 0x58, 0xa0, 0xd8]);
             self.table(VT_LOCALE, &[0x20]);
             for (field, value) in [
                 (0x08, VT_THIS),
@@ -3572,6 +4515,9 @@ mod tests {
 
     macro_rules! boundary_test {
         ($name:ident, $old:path, $typed:ident, $entry:expr, $seeds:expr, $result:expr, $setup:expr) => {
+            boundary_test!($name, $old, $typed, $entry, $seeds, $result, $setup, map);
+        };
+        ($name:ident, $old:path, $typed:ident, $entry:expr, $seeds:expr, $result:expr, $setup:expr, $map:expr) => {
             #[test]
             fn $name() {
                 fn old(c: &mut Cpu) {
@@ -3595,7 +4541,7 @@ mod tests {
                         let setup: fn(&mut Fx, u32) = $setup;
                         setup(&mut fx, seed);
                     },
-                    map,
+                    $map,
                     &[],
                 );
             }
@@ -3627,6 +4573,127 @@ mod tests {
     fn wide(value: u32, seed: u32) -> u64 {
         u64::from(value) | [0, 0x1234_5678_0000_0000, 0xffff_ffff_0000_0000][seed as usize % 3]
     }
+
+    // UpdateScrollBar: positions and counts around every early exit (negative, past the count,
+    // zero count, wide values), the screen or either widget missing, the count below two, and
+    // an unwind at each call. The track's height comes from the `getSize` fake (the vector the
+    // typed side lends, the old body's frame buffer); track and thumb positions are floats of
+    // both signs and a huge one; the thumb's z must end up as the track's.
+    boundary_test!(
+        update_scroll_bar_boundary,
+        ee::s03::f_001a5128__generated,
+        net_messenger_update_scroll_bar_a,
+        0x001a_5128,
+        96,
+        false,
+        |fx, seed| {
+            let cases: [(u64, u64); 12] = [
+                (0, 5),
+                (2, 5),
+                (5, 5),
+                (1, 1),
+                (0, 1),
+                (3, 2),
+                (u64::MAX, 4),
+                (6, 5),
+                (0, 0),
+                (0x1_0000_0002, 0x1_0000_0006),
+                (1, u64::MAX),
+                (0xffff_ffff_0000_0001, 4),
+            ];
+            let (position, count) = cases[seed as usize % cases.len()];
+            fx.arg(1, position);
+            fx.arg(2, count);
+            if seed % 13 == 12 {
+                fx.w(THIS + M_SCREEN, 0);
+            }
+            let (track, thumb) = match seed / 12 % 4 {
+                1 => (0, widget(2)),
+                2 => (widget(1), 0),
+                _ => (widget(1), widget(2)),
+            };
+            fx.answer(GET_OBJECT_BY_HASH, 0, track);
+            fx.answer(GET_OBJECT_BY_HASH, 1, thumb);
+            let x = [10.0f32, -4.5, 0.0, 1.0e30][seed as usize / 3 % 4];
+            let y = [50.0f32, -7.25, 3.0e38, 0.5][seed as usize / 5 % 4];
+            let base = WIDGETS + 0x200 + W_POSITION;
+            fx.w(base, x.to_bits());
+            fx.w(base + 4, y.to_bits());
+            fx.w(base + 8, 0x4048_0000);
+            fx.w(WIDGETS + 0x400 + W_POSITION + 8, 0x1234_5678);
+            fx.unwind_from(48, 8);
+        }
+    );
+
+    /// The old body's private stack words are never initialised: zero the window so both sides
+    /// read the same (an undefined old read, see the brief).
+    fn zero_stack(fx: &mut Fx) {
+        for i in 0..0x100u32 {
+            fx.w(difftest::SP - 0x400 + 4 * i, 0);
+        }
+    }
+
+    // v34: kinds 15, 16, 17, 18 and others (low and wide); the toggles' status word is 0, 1 or 2
+    // (1: the full-list popup); the session accessor's four variants (both toggles run their real
+    // generated bodies on the old side, over the `Find`/`AddRosterEntry` fakes: the absent-entry
+    // path of `ChangeRosterEntry`); unwind at any call. The present-entry paths of the core are
+    // covered by the core's own boundary test.
+    boundary_test!(
+        v34_boundary,
+        ee::s03::f_001a49a0__generated,
+        net_messenger_v34_a,
+        0x001a_49a0,
+        192,
+        false,
+        |fx, seed| {
+            zero_stack(fx);
+            let kinds: [u64; 8] = [0xf, 0x10, 0x11, 0x12, 0x13, 0, 0x1_0000_0011, u64::MAX];
+            fx.arg(1, widget(seed % 5));
+            fx.arg(2, kinds[seed as usize % 8]);
+            fx.w(CONFIG + 0x10, [0, 1, 2][seed as usize / 8 % 3]);
+            session_variant(fx, seed / 24 % 4);
+            fx.unwind_from(160, 6);
+        }
+    );
+
+    // v35: kinds 15, 16, 17 and others; same variations.
+    boundary_test!(
+        v35_boundary,
+        ee::s03::f_001a4b20__generated,
+        net_messenger_v35_a,
+        0x001a_4b20,
+        192,
+        false,
+        |fx, seed| {
+            zero_stack(fx);
+            let kinds: [u64; 8] = [0xf, 0x10, 0x11, 0x12, 0x0, 0x1_0000_0010, 0x20, u64::MAX];
+            fx.arg(1, widget(seed % 5));
+            fx.arg(2, kinds[seed as usize % 8]);
+            fx.w(CONFIG + 0x10, [0, 1, 2][seed as usize / 8 % 3]);
+            session_variant(fx, seed / 24 % 4);
+            fx.unwind_from(160, 6);
+        }
+    );
+
+    // RefreshRosterEntries: entry counts 0, 1, 2, 3, 4 and negative; per entry a name or none, a
+    // temporary entry or not, a challenge, a message (all from the default answers' bit
+    // patterns, shifted per seed through the count); the session accessor variants; unwind.
+    boundary_test!(
+        refresh_roster_entries_boundary,
+        ee::s03::f_001a6f70__generated,
+        net_messenger_refresh_roster_entries_a,
+        0x001a_6f70,
+        144,
+        false,
+        |fx, seed| {
+            zero_stack(fx);
+            let counts: [u64; 6] = [0, 1, 2, 3, 4, u64::MAX];
+            fx.answer(SESSION_ENTRY_COUNT, u32::MAX, counts[seed as usize % 6]);
+            fx.w(CONFIG + 0x10, seed / 6 % 3);
+            session_variant(fx, seed / 6 % 4);
+            fx.unwind_from(96, 9);
+        }
+    );
 
     // ---- lifecycle -------------------------------------------------------------------------
 
@@ -4797,5 +5864,377 @@ mod tests {
         ] {
             assert_eq!(c.bus.read32(gp(offset)), bits, "gp{offset:+#x}");
         }
+    }
+
+    // ---- n47: bodies with private scratch --------------------------------------------------
+
+    const NAME_CELL: u32 = DATA + 0x1c000;
+    const NAME_TEXT: u32 = DATA + 0x1c100;
+    const ROOM_SRC: u32 = DATA + 0x1c400;
+    const ROOM_OUT: u32 = DATA + 0x1c800;
+    const ROOM_NAMES: u32 = DATA + 0x1d000;
+    const ROOM_WIDE: u32 = DATA + 0x1d200;
+
+    /// `FindNameStr` runs for real on both sides; its `strcmp` reads only `a0`/`a1`, and `a2`/`a3`
+    /// and the float registers are whatever the caller left (stale in the old frame, zero from
+    /// the typed bridge).
+    fn pending_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        if record[0] as u32 == STRCMP {
+            let mut record = *record;
+            record[3..].fill(0);
+            return fakes::Map::As(record);
+        }
+        if record[0] as u32 == FIND_NAME_STR {
+            // No float arguments, and only `this` and the cell.
+            let mut record = *record;
+            record[5..].fill(0);
+            return fakes::Map::As(record);
+        }
+        map(c, record)
+    }
+
+    // Peer name from the manager (cell with a real shared text) or the pending challenge or
+    // none; the pending count of every sign; the session accessor's paths; `FindNameStr`
+    // answers of both signs; the text's count 1..3; unwinds in every call.
+    boundary_test!(
+        find_next_pending_boundary,
+        ee::s03::f_001a52b0__generated,
+        net_messenger_find_next_pending_a,
+        0x001a_52b0,
+        96,
+        false,
+        |fx, seed| {
+            fx.w(NAME_CELL, NAME_TEXT);
+            fx.w(NAME_TEXT - 0xc, [1, 2, 3][seed as usize % 3]);
+            fx.w(NAME_TEXT - 8, 2);
+            fx.w(NAME_TEXT - 4, 8);
+            fx.w(NAME_TEXT, 0x0000_6261);
+            session_variant(fx, seed / 4 % 6);
+            fx.answer(
+                SESSION_PEER_NAME,
+                0,
+                [0, u64::from(NAME_CELL)][seed as usize / 2 % 2],
+            );
+            fx.answer(
+                SESSION_PENDING_COUNT,
+                0,
+                [0, 1, 7, u64::MAX][seed as usize / 3 % 4],
+            );
+            fx.answer(
+                SESSION_PENDING_NAME,
+                0,
+                [0, u64::from(NAME_CELL), 0, u64::from(NAME_CELL)][seed as usize / 5 % 4],
+            );
+            fx.answer(
+                FIND_NAME_STR,
+                0,
+                [u64::MAX, 0, 3, 0xffff_ffff_0000_0002][seed as usize % 4],
+            );
+            fx.unwind_from(64, 8);
+        },
+        pending_map
+    );
+
+    fn put_text(fx: &mut Fx, at: u32, text: &[u8]) {
+        for (i, &byte) in text.iter().chain(std::iter::once(&0)).enumerate() {
+            fx.c.bus.write8(at + i as u32, byte);
+        }
+    }
+
+    /// `NetFE_FormatRoomName`: the old body's `strcmp`, `UStr_Copy`, `UStr_FromAscii`,
+    /// `UIAsciiToUnicode` and `UStr_Cat` are leaf libraries the typed body runs natively over
+    /// owned values; their effects (the output buffer) stay compared as RAM.
+    fn room_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            0x0041_65a8 | 0x002c_2508 | 0x002c_2540 | 0x0039_7ad8 | 0x002c_2688 => {
+                fakes::Map::Drop(0)
+            }
+            _ => map(c, record),
+        }
+    }
+
+    // The four built-in names (localised text), other names, no dot, an empty name, a dot first,
+    // several dots, names and extensions at and over the buffer limits, a null source; the
+    // locale lookup unwinding at the hash and at the call.
+    boundary_test!(
+        format_room_name_boundary,
+        ee::s03::f_001b25e0__generated,
+        net_fe_format_room_name_a,
+        0x001b_25e0,
+        96,
+        false,
+        |fx, seed| {
+            let long: Vec<u8> = (0..140).map(|i| b'a' + (i % 20) as u8).collect();
+            let mut dotted = vec![b'q'; 127];
+            dotted.extend_from_slice(b".ext");
+            let mut late = vec![b'z'; 126];
+            late.extend_from_slice(b".tail-of-the-name");
+            let cases: [&[u8]; 12] = [
+                b"elite.rm",
+                b"adv.rm",
+                b"inter.rm",
+                b"begin.rm",
+                b"other.rm",
+                b"noextension",
+                b"",
+                b"a.b.c.d",
+                b".x",
+                &long,
+                &dotted,
+                &late,
+            ];
+            for (i, name) in [&b"elite"[..], b"adv", b"inter", b"begin"]
+                .into_iter()
+                .enumerate()
+            {
+                put_text(fx, ROOM_NAMES + 0x40 * i as u32, name);
+                fx.w(gp(-0x1690 + 4 * i as i32), ROOM_NAMES + 0x40 * i as u32);
+            }
+            put_text(fx, ROOM_SRC, cases[seed as usize % 12]);
+            // The localised text: a wide string.
+            for (i, unit) in [0x48u16, 0x69, 0xe9, 0].into_iter().enumerate() {
+                fx.c.bus.write16(ROOM_WIDE + 2 * i as u32, unit);
+            }
+            fx.answer(virtual_target(0x20), 0, u64::from(ROOM_WIDE));
+            fx.arg(
+                0,
+                if seed % 13 == 12 {
+                    0
+                } else {
+                    u64::from(ROOM_SRC)
+                },
+            );
+            fx.arg(1, u64::from(ROOM_OUT));
+            fx.unwind_from(72, 2);
+        },
+        room_map
+    );
+
+    // ---- n47 g5: ShowPlayerStats and ShowBuddyPresence ---------------------------------------
+
+    const G5_FONT: u32 = DATA + 0x1e000;
+    const G5_GLYPHS: u32 = DATA + 0x1e100;
+    const G5_DEFAULT_GLYPH: u32 = DATA + 0x1e700;
+    const G5_LABEL: u32 = DATA + 0x1e800;
+    const G5_PEER: u32 = DATA + 0x1f000;
+    /// The old real formatter's float digit buffer and newlib statics (not compared).
+    const G5_SKIP: &[std::ops::Range<u32>] = &[
+        // The old real formatter's float digit buffer and its `_dtoa` blocks: `malloc` carves
+        // them from the newlib heap that starts at the break below (`end`).
+        0x0052_adf0..0x0052_f000,
+        // newlib statics and the malloc state (`__malloc_av_`, ...).
+        0x0045_4000..0x0045_5000,
+        // The rest of the malloc state (`__malloc_av_` bins at 0x455100.., the top pad and
+        // `_sbrk`'s current break word at 0x45516c).
+        0x0045_5000..0x0045_5200,
+        // The old real formatter's callee frames below the compared stack window.
+        (crate::difftest::SP - 0x4000)..(crate::difftest::SP - 0x1000),
+    ];
+
+    /// The old body's real producers whose work the typed side does in Rust (their entries are
+    /// not compared), and the integer-only callees' float registers (stale on the old side,
+    /// whatever the last fake left on the typed one).
+    fn g5_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            // strcpy, strcat, Font_FindLineBreakW, FormatRoomName and the leaf string libraries.
+            0x0041_66f4 | 0x0041_62d0 | 0x0039_2680 | 0x001b_25e0 => fakes::Map::Drop(0),
+            _ => match room_map(c, record) {
+                fakes::Map::Keep => {
+                    let mut record = *record;
+                    record[5] = 0;
+                    record[6] = 0;
+                    fakes::Map::As(record)
+                }
+                other => other,
+            },
+        }
+    }
+
+    fn put_wide(fx: &mut Fx, at: u32, units: &[u16]) {
+        for (i, unit) in units.iter().chain(std::iter::once(&0)).enumerate() {
+            fx.c.bus.write16(at + 2 * i as u32, *unit);
+        }
+    }
+
+    fn wide_str(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    /// A window of widgets `GetObjectByHashName` answers, one per call: bit `k` of `mask` set
+    /// means call `k` finds widget `k + 1`.
+    fn answer_widgets(fx: &mut Fx, mask: u32, calls: u32) {
+        for k in 0..calls {
+            let found = if mask >> k & 1 == 1 { widget(1 + k) } else { 0 };
+            fx.answer(GET_OBJECT_BY_HASH, k, found);
+        }
+    }
+
+    // ShowPlayerStats: the five widgets present or missing in every combination class, ranks and
+    // counts of both signs and wide, win ratios below, at and above one (and zero games, zero
+    // wins), labels with and without text, the opponent's text shared once to three times, the
+    // locale lookup and every other call unwinding.
+    #[test]
+    fn show_player_stats_boundary() {
+        fakes::boundary_mapped(
+            ee::s03::f_001afa60__generated,
+            net_fe_show_player_stats_a,
+            128,
+            &|c, seed| {
+                let mut fx = Fx::new(c, seed, 0x001a_fa60);
+                zero_stack(&mut fx);
+                fx.w(FOLD_FLAG, 1);
+                // `_sbrk`'s break starts at the bss end, as in the game.
+                fx.w(0x0045_516c, 0x0052_adf0);
+                fx.w(NAME_HOLDER + 0x98, NAME_TEXT);
+                fx.w(NAME_TEXT - 0xc, 1 + seed % 3);
+                fx.w(NAME_TEXT - 8, 2);
+                fx.w(NAME_TEXT - 4, 8);
+                fx.w(NAME_TEXT, 0x0000_6261);
+                let stats: [(u32, u32, u32, u32); 12] = [
+                    (5, 3, 10, 0),
+                    (0, 0, 0, 0),
+                    (1, 10, 10, 2),
+                    (100_000, 7, 3, 5),
+                    (u32::MAX, 0xffff_fffb, 4, 1),
+                    (2, 0, 5, 0),
+                    (7, 5, 0, 3),
+                    (3, 1, 3, 9),
+                    (0x7fff_ffff, 1, 1_000_000, 1),
+                    (9, 0xffff_fffd, 1, 0),
+                    (4, 100, 3, 8),
+                    (6, 2, 8, 0xffff),
+                ];
+                let (rank, wins, games, disconnects) = stats[seed as usize % 12];
+                fx.w(MESSAGE + 0x14, 0x0a00_0000 + seed);
+                for (i, value) in [rank, wins, games, disconnects, 0x1234 + seed]
+                    .into_iter()
+                    .enumerate()
+                {
+                    fx.w(MESSAGE + 0x18 + 4 * i as u32, value);
+                }
+                let labels = ["Rank", "Gam\u{e9}s", "", "W %"];
+                put_wide(&mut fx, G5_LABEL, &wide_str(labels[seed as usize / 12 % 4]));
+                fx.answer(virtual_target(0x20), u32::MAX, u64::from(G5_LABEL));
+                let masks = [
+                    0b11111, 0b11111, 0b01111, 0b11110, 0b10101, 0b01010, 0b00000, 0b11011,
+                ];
+                answer_widgets(&mut fx, masks[seed as usize / 3 % 8], 5);
+                fx.arg(0, wide(SCREEN, seed));
+                fx.arg(1, wide(MESSAGE, seed / 2));
+                fx.unwind_from(64, 30);
+            },
+            g5_map,
+            G5_SKIP,
+        );
+    }
+
+    /// A small font: printable ASCII by direct index, a default glyph for the rest.
+    fn g5_font(fx: &mut Fx, pad: u32) {
+        fx.w(G5_FONT, 0x60);
+        fx.w(G5_FONT + 4, G5_GLYPHS);
+        fx.w(G5_FONT + 8, G5_DEFAULT_GLYPH);
+        fx.w(G5_FONT + 0xc, 0x20);
+        fx.w(G5_FONT + 0x10, 0x7e);
+        fx.w(G5_FONT + 0x28, pad);
+        for i in 0..0x60u32 {
+            let glyph = G5_GLYPHS + 0xc * i;
+            fx.c.bus.write16(glyph, 0x20 + i as u16);
+            fx.c.bus.write8(glyph + 2, 3 + (i % 4) as u8);
+            fx.c.bus.write8(glyph + 8, 3 + (i % 5) as u8);
+            fx.c.bus.write8(glyph + 9, (i % 2) as u8);
+        }
+        fx.c.bus.write8(G5_DEFAULT_GLYPH + 2, 5);
+        fx.c.bus.write8(G5_DEFAULT_GLYPH + 8, 6);
+    }
+
+    // ShowBuddyPresence: every state (0..10, past the table, a missing field), mode zero (wrapped
+    // line: fits whole / wraps into the status widget, UTF-8 names, glyphs by index, binary
+    // search and default), a mode nonzero only in its upper word, other modes; room names known,
+    // unknown, without extension, empty and with dots; the screen, the name or the status widget
+    // missing; unwinds in every call. The text each setter gets is compared by digest. The old
+    // body's reads past a room name without a dot see the zeroed stack window, as the typed
+    // side's reads past its owned text.
+    #[test]
+    fn show_buddy_presence_boundary() {
+        fakes::boundary_mapped(
+            ee::s03::f_001a7390__generated,
+            net_messenger_show_buddy_presence_a,
+            416,
+            &|c, seed| {
+                let mut fx = Fx::new(c, seed, 0x001a_7390);
+                zero_stack(&mut fx);
+                fx.w(FOLD_FLAG, 1);
+                let state = seed % 13;
+                // Decorrelated choices from the seed.
+                let r = seed.wrapping_mul(2_654_435_761) >> 12;
+                let rooms = [
+                    "elite.rm",
+                    "adv.rm",
+                    "inter.rm",
+                    "begin.rm",
+                    "custom.rm",
+                    "noext",
+                    "",
+                    ".x",
+                ];
+                let room = rooms[r as usize % 8];
+                let mut tags = String::new();
+                if state != 12 {
+                    tags += &format!("LOCID={state}\n");
+                }
+                tags += "SSX3ID=7\nSZ1=";
+                tags += room;
+                tags += "\nSZ2=zz\nSZ3=yy\n";
+                let names = [
+                    "Rider",
+                    "R\u{e9}mi the Long Named Rider",
+                    "A B C D E F G",
+                    "x",
+                ];
+                let name = names[r as usize / 8 % 4];
+                for (i, byte) in name.bytes().chain(std::iter::once(0)).enumerate() {
+                    fx.c.bus.write8(G5_PEER + i as u32, byte);
+                }
+                for (i, byte) in tags.bytes().chain(std::iter::once(0)).enumerate() {
+                    fx.c.bus.write8(G5_PEER + 0x54 + i as u32, byte);
+                }
+                let modes: [u64; 4] = [1, 0, 0x1_0000_0000, 5];
+                let mode = modes[seed as usize / 13 % 4];
+                fx.arg(1, u64::from(G5_PEER));
+                fx.arg(2, mode);
+                let variant = [0, 0, 0, 0, 1, 2, 3, 4][seed as usize / 52 % 8];
+                match variant {
+                    1 => fx.w(THIS + M_SCREEN, 0),
+                    2 => fx.arg(1, 0),
+                    _ => {}
+                }
+                g5_font(&mut fx, [0, 0xc000_0000, 0x3f80_0000][r as usize / 160 % 3]);
+                let scale =
+                    [0x3f80_0000u32, 0x3e80_0000, 0x4040_0000, 0, 0xbf80_0000][r as usize / 32 % 5];
+                // The name widget is the first lookup, the status widget the second.
+                let t1 = if mode == 0 || r % 7 != 3 {
+                    widget(1)
+                } else {
+                    0
+                };
+                let t2 = if variant == 3 { 0 } else { widget(2) };
+                fx.answer(GET_OBJECT_BY_HASH, 0, t1);
+                fx.answer(GET_OBJECT_BY_HASH, 1, t2);
+                fx.w(WIDGETS + 0x200 + 0x50, scale);
+                fx.answer(0x003a_04f0, u32::MAX, u64::from(G5_FONT));
+                let formats = [
+                    "is being challenged by %S",
+                    "is challenging %S",
+                    "is racing %S",
+                ];
+                put_wide(&mut fx, G5_LABEL, &wide_str(formats[r as usize / 480 % 3]));
+                fx.answer(virtual_target(0x20), u32::MAX, u64::from(G5_LABEL));
+                if variant == 4 {
+                    fx.w(UNWIND_AT, seed % 9);
+                }
+            },
+            g5_map,
+            G5_SKIP,
+        );
     }
 }

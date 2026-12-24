@@ -1,6 +1,7 @@
 //! Big Radio's live panels and rule records, with owned labels and lookup results.
 //!
-//! These are qualification candidates, not installed replacements.
+//! `TYPED` installs the typed bodies, `Init` and `OnNetMessage` among them (their argument lanes
+//! are audited by the orchestrator, not held here).
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -909,6 +910,12 @@ pub fn transition_in_adapter(c: &mut Cpu) {
 }
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0019_2d80, init_adapter, "cFEStateBraggingRights_Init"),
+    (
+        0x0019_41b0,
+        on_net_message_adapter,
+        "cFEStateBraggingRights_v31",
+    ),
     (
         0x0019_4080,
         start_wait_anim_adapter,

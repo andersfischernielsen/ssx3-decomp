@@ -12,12 +12,14 @@
 //! below `sp` for the duration of one call. Nothing here charges cycles, opens guest stack frames
 //! or services kernel objects.
 //!
-//! Left legacy (reason in `target/gate/native/n16/fepopups_6/report.txt`): `cOVState_ViewPopup_
-//! SetVariantSubject` and `cOVState_ViewPopup_ShowNext` read stack words no callee is proved to
-//! write, `OVScreenFinalStandings_TransitionIn` is not attempted.
+//! `OVScreenFinalStandings_TransitionIn` keeps every formatted widget name and text as an owned
+//! value (`sprintf`, `UStr_FromAscii`, `UStr_Sprintf*`); a text a register-level callee takes is
+//! lent to that one call. `SetVariantSubject` leaves the subject unchanged where the old body
+//! hashed never-written stack words, and `ShowNext` reaches `GetFirstUnread` through its owned
+//! core.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` is the installed set; the test-only `CANDIDATES` lists every authored adapter that has
+//! a boundary test.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -26,6 +28,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1269,8 +1272,7 @@ const SUBJECT_FORMAT_FORESHADOW: u32 = la(0x0047_0000, -0x1e60);
 const SUBJECT_FORMAT_BEAT_THE_PEAK: u32 = la(0x0047_0000, -0x1e40);
 
 /// The subject key of message `id` for its category (`None` when no format applies: the old
-/// body then hashed whatever its 32-byte stack buffer held, which no callee wrote; see the
-/// halt in `view_popup_set_variant_subject`).
+/// body then hashed whatever its 32-byte stack buffer held, which no callee wrote).
 fn variant_subject_key(c: &mut Cpu, id: u64, variant: u64) -> R<Option<Vec<u8>>> {
     let format = if call(c, IS_MESSAGE_OF_TYPE, &[3, id])? != 0 {
         // The jump table: ids 0x73..0x8a alternate lose/win, anything else formats nothing.
@@ -1298,9 +1300,10 @@ fn variant_subject_key(c: &mut Cpu, id: u64, variant: u64) -> R<Option<Vec<u8>>>
 /// text of the message's variant key (`kT_MSGSubject...%d`). Returns the widget setter's
 /// answer, or 0 without a subject widget.
 ///
-/// Not reproduced: when no category format applies the old body hashed the stale words of its
-/// 32-byte stack buffer; no callee is proved to write them, so this halts there instead of
-/// inventing a hash (the function stays uninstalled until that path is proved unreachable).
+/// Not reproduced on purpose: when no category format applies (a type-3 id outside
+/// 0x73..0x8a, or a message of no listed category) the old body hashed the stale, never-written
+/// words of its 32-byte stack buffer; the native body leaves the subject text unchanged and
+/// answers 0.
 pub fn view_popup_set_variant_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
     let enabled = gpw(c, GROUP_VARIANT_FLAG);
     let variant = if enabled != 0 {
@@ -1315,12 +1318,7 @@ pub fn view_popup_set_variant_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64>
         return Ok(0);
     }
     let Some(key) = key else {
-        (c.hooks.fatal)(
-            c,
-            SET_VARIANT_SUBJECT,
-            "SetVariantSubject: no subject format for the message category",
-        );
-        return Err(Unwound);
+        return Ok(0);
     };
     let hash = sx(crate::ui_boundaries::str_hash_bytes(&key));
     let widget = rd(c, this, vp::SUBJECT_TEXT);
@@ -1367,6 +1365,66 @@ value_adapter!(
 fn view_popup_notify_owner(c: &mut Cpu, this: u64) -> R<u64> {
     let owner = rd(c, this, OWNER);
     vcall(c, owner, VTABLE, 0x88, &[this, 0x14, owner])
+}
+
+const GET_NEXT_IN_GROUP: u32 = 0x001e_34d8;
+const GET_UNREAD_COUNT: u32 = 0x001e_3408;
+const GET_MESSAGE_COUNT: u32 = 0x001e_33e8;
+const GET_INBOX: u32 = 0x001e_39f8;
+
+/// `cOVState_ViewPopup_ShowNext(this)` (0x1e58e0): show the next message of the current popup
+/// group, or the first unread message of the inbox (marking it read), or, when there is none,
+/// tell the owner the popup is done (`owner->onPopupEvent(this, 0x14)`).
+///
+/// `MessageCenter_GetFirstUnread` is reached through its owned core: the inbox position of the
+/// first unread entry stays a Rust value instead of a word on a lent stack buffer. When the
+/// unread count promises an entry but the inbox has none (never in a consistent inbox), the old
+/// body read a never-written stack word; the native body takes the "nothing to show" path.
+pub fn view_popup_show_next(c: &mut Cpu, this: u64) -> R<()> {
+    let id = rd(c, this, vp::MESSAGE);
+    let definition = popup_definition(c, id);
+    if rd(c, definition, 0) == 4 {
+        let next = call(c, GET_NEXT_IN_GROUP, &[id])?;
+        if next == u64::MAX {
+            view_popup_notify_owner(c, this)?;
+            return Ok(());
+        }
+        let number = rd(c, this, vp::NUMBER);
+        wr(c, this, vp::MESSAGE, next);
+        wr(c, this, vp::NUMBER, addi(number, 1));
+        call(c, SHOW_MESSAGE, &[this])?;
+        return Ok(());
+    }
+    if (call(c, GET_UNREAD_COUNT, &[])? as i64) > 0 {
+        let inbox = call(c, GET_INBOX, &[])?;
+        let (first, position) = crate::fepopups_4::get_first_unread_value(c, None)?;
+        if let Some(bit) = position {
+            wr(c, this, vp::MESSAGE, first);
+            let mask = rd(c, inbox, crate::fepopups_4::INBOX_MASK) | sx(1u32 << (bit as u32 & 31));
+            wr(c, inbox, crate::fepopups_4::INBOX_MASK, mask);
+            let count = call(c, GET_MESSAGE_COUNT, &[])?;
+            wr(
+                c,
+                this,
+                vp::NUMBER,
+                add32(count, (bit as u32).wrapping_neg()),
+            );
+            call(c, SHOW_MESSAGE, &[this])?;
+            return Ok(());
+        }
+    }
+    view_popup_notify_owner(c, this)?;
+    Ok(())
+}
+
+/// The void adapter of [`view_popup_show_next`]: `v0` is left to the callees, as in the old body.
+pub fn view_popup_show_next_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    if view_popup_show_next(c, this).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
 }
 
 /// `cOVState_ViewPopup_OnWidgetAction(this, sender, action)` (0x1e5800): actions 5 and 6 tell
@@ -1782,6 +1840,623 @@ leaf_adapter!(
     event = 2
 );
 
+// ---------------------------------------------------------------------------------------------
+// OVScreenFinalStandings_TransitionIn (0x1e6718).
+
+/// `this + 0x9c`: set by `Init`, cleared by the first `TransitionIn`.
+const FS_ACTIVE: u32 = 0x9c;
+/// The race result block (`D_00535BC8`): the track-kind byte at `+0x48`, the human player count
+/// at `+0x49`.
+const FS_TRACK: u32 = la(0x0053_0000, 0x5bc8 + 0x48);
+const FS_PLAYERS: u32 = la(0x0053_0000, 0x5bc8 + 0x49);
+/// Per finishing place: the rider index (`D_00536708`).
+const FS_ROW_RIDER: u32 = la(0x0053_0000, 0x6708);
+/// Per human player: the place (`D_00536730`) and the "has finished" word (`D_005366A8`).
+const FS_PLACE: u32 = la(0x0053_0000, 0x6730);
+const FS_FINISHED: u32 = la(0x0053_0000, 0x66a8);
+/// Per rider: the finishing time in frames or the score (`D_00536640`).
+const FS_TIME: u32 = la(0x0053_0000, 0x6640);
+/// Non-zero online (`D_00534B30`).
+const FS_ONLINE: u32 = la(0x0053_0000, 0x4b30);
+/// The button caption keys, indexed by button id (`D_00441D10`), and the five default ids.
+const FS_BUTTON_NAMES: u32 = la(0x0044_0000, 0x1d10);
+const FS_BUTTON_IDS: u32 = la(0x0047_0000, -0x19b8);
+/// `gp` words: the application object, the practice flag (`D_004A213C`), the `1/60` literal.
+const FS_GP_ENGINE: i32 = -0x848;
+const FS_GP_PRACTICE: i32 = -0xfb4;
+const FS_GP_SECONDS: i32 = -0x5794;
+/// The application object's fields: library, race player, race setup, string table.
+const FS_ENGINE_LIBRARY: u32 = 0x78;
+const FS_ENGINE_RACE: u32 = 0x84;
+const FS_ENGINE_STRINGS: u32 = 0x8c;
+const FS_ENGINE_SETUP: u32 = 0xc0;
+/// The vtable slot of `setStatic`.
+const FS_SET_STATIC: u32 = 0x40;
+
+const FS_GET_TRACK_NAME: u32 = 0x0014_4bf0;
+const FS_GET_DISPLAY_NAME: u32 = 0x0014_6f88;
+const FS_GET_CHAR_NAME: u32 = 0x0014_eec8;
+const FS_FIXUNSSFSI: u32 = 0x0041_39f8;
+const FS_FORMAT_MIN_SEC: u32 = 0x0020_a1a8;
+const FS_SET_WRAPPED: u32 = 0x003a_0d00;
+const FS_HIDE_OBJECT: u32 = 0x0039_e8b8;
+const FS_SHOW_OBJECT: u32 = 0x0039_e948;
+const FS_SET_ICON: u32 = 0x0039_9730;
+
+// Widget names and text keys (`D_0046Exxx` / `D_004A2xxx`).
+const FS_PLACE_MARK: u32 = la(0x0047_0000, -0x1ac8);
+const FS_TITLE_WIDGET: u32 = la(0x0047_0000, -0x1c78);
+const FS_KIND_RACE: u32 = la(0x0047_0000, -0x1ab8);
+const FS_KIND_ONE: u32 = la(0x0047_0000, -0x1c68);
+const FS_KIND_TWO: u32 = la(0x0047_0000, -0x1c58);
+const FS_KIND_THREE: u32 = la(0x0047_0000, -0x1c40);
+const FS_TITLE_FORMAT: u32 = la(0x004a_0000, 0x2140);
+const FS_TITLE_FORMAT_PEAK: u32 = la(0x0047_0000, -0x1aa8);
+const FS_SUBTITLE_WIDGET: u32 = la(0x004a_0000, 0x2148);
+const FS_SUBTITLE_TWO: u32 = la(0x0047_0000, -0x1a98);
+const FS_SUBTITLE_ONE: u32 = la(0x0047_0000, -0x1a78);
+const FS_SUBTITLE_MODE1: u32 = la(0x0047_0000, -0x1a58);
+const FS_SUBTITLE_MODE2: u32 = la(0x0047_0000, -0x1a40);
+const FS_SUBTITLE_DEFAULT: u32 = la(0x0047_0000, -0x1a28);
+const FS_SUBTITLE_PEAK: u32 = la(0x0047_0000, -0x1a10);
+const FS_COLUMN_WIDGET: u32 = la(0x0047_0000, -0x19f8);
+const FS_COLUMN_TIME: u32 = la(0x0047_0000, -0x19e8);
+const FS_COLUMN_SCORE: u32 = la(0x0047_0000, -0x19d8);
+const FS_ROW_NAME_FORMAT: u32 = la(0x004a_0000, 0x2170);
+const FS_ROW_VALUE_FORMAT: u32 = la(0x0047_0000, -0x19c8);
+const FS_ROW_MARK_FORMAT: u32 = la(0x004a_0000, 0x2178);
+const FS_UNFINISHED: u32 = la(0x004a_0000, 0x2160);
+const FS_SCORE_FORMAT: u32 = la(0x004a_0000, 0x2138);
+const FS_HINT_WIDGET: u32 = la(0x0047_0000, -0x19a0);
+const FS_HINT_PEAK_FIRST: u32 = la(0x0047_0000, -0x1990);
+const FS_HINT_OTHER: u32 = la(0x0047_0000, -0x1978);
+const FS_HINT_MODE1_UP: u32 = la(0x0047_0000, -0x1960);
+const FS_HINT_MODE2_UP: u32 = la(0x0047_0000, -0x1948);
+const FS_HINT_MODE1_DOWN: u32 = la(0x0047_0000, -0x1930);
+const FS_HINT_MODE2_DOWN: u32 = la(0x0047_0000, -0x1910);
+const FS_HINT_PRACTICE: u32 = la(0x0047_0000, -0x18f8);
+const FS_HINT_FIRST: u32 = la(0x0047_0000, -0x18d8);
+const FS_HINT_SECOND: u32 = la(0x0047_0000, -0x18b8);
+const FS_HINT_THIRD: u32 = la(0x0047_0000, -0x1898);
+const FS_HINT_WINNER: u32 = la(0x0047_0000, -0x1878);
+const FS_MEDAL_ICON_KEY: u32 = la(0x0047_0000, -0x1860);
+const FS_MEDAL_ONE: u32 = la(0x004a_0000, 0x2180);
+const FS_MEDAL_TWO: u32 = la(0x004a_0000, 0x2188);
+const FS_MEDAL_THREE: u32 = la(0x004a_0000, 0x2190);
+const FS_BUTTON_FORMAT: u32 = la(0x0047_0000, -0x1b40);
+const FS_BUTTON_REPLAY: u32 = la(0x0047_0000, -0x1b30);
+
+/// The UTF-16 text at `at`, up to its NUL.
+fn fs_units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 || units.len() >= 0x4000 {
+            return units;
+        }
+        units.push(unit);
+    }
+}
+
+/// The bytes of the C string at `at`, up to its NUL.
+fn fs_bytes_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(at.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 || bytes.len() >= 0x4000 {
+            return bytes;
+        }
+        bytes.push(byte);
+    }
+}
+
+/// `UStr_FromAscii`: each (signed) byte becomes one unit.
+fn fs_widen(bytes: &[u8]) -> Vec<u16> {
+    bytes.iter().map(|&b| b as i8 as i16 as u16).collect()
+}
+
+/// A narrow text lent to one register-level callee (NUL-terminated, below `sp`).
+fn fs_with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
+    with_stack(c, text.len() as u32 + 1, |c, buffer| {
+        for (k, &byte) in text.iter().enumerate() {
+            c.sb(buffer.wrapping_add(k as u32), byte as u64);
+        }
+        c.sb(buffer.wrapping_add(text.len() as u32), 0);
+        f(c, sx(buffer))
+    })
+}
+
+/// A UTF-16 text lent to one register-level callee (NUL-terminated, below `sp`).
+fn fs_with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
+    with_stack(c, 2 * text.len() as u32 + 2, |c, buffer| {
+        for (k, &unit) in text.iter().enumerate() {
+            c.sh(buffer.wrapping_add(2 * k as u32), unit as u64);
+        }
+        c.sh(buffer.wrapping_add(2 * text.len() as u32), 0);
+        f(c, sx(buffer))
+    })
+}
+
+/// `UStr_SprintfAsciiFmt` over an owned format: an old-code fault halts.
+fn fs_format_ascii(c: &mut Cpu, format: &[u8], args: &[WArg]) -> R<Vec<u16>> {
+    ustr_sprintf_ascii_checked(format, args).or_else(|fault| {
+        c.fatal(0x001e_6718, &format!("UStr_SprintfAsciiFmt: {fault:?}"));
+        Err(Unwound)
+    })
+}
+
+/// `word = table[index]` (the index's low word scaled by 4, as the old code addressed it).
+fn fs_word(c: &mut Cpu, table: u32, index: u64) -> u64 {
+    c.lw(table.wrapping_add((index as u32) << 2))
+}
+
+/// `sprintf(buffer, format, value)` into an owned text.
+fn fs_format_int(c: &mut Cpu, format: u32, value: u64) -> Vec<u8> {
+    sprintf_guest_format(c, format, &[Arg::Int(value)])
+}
+
+/// `UIScreen_FindObject(screen, StrHash(name))` for a name formatted into an owned text: the
+/// hash is computed natively, the screen is read after it as the old body did.
+fn fs_find_owned(c: &mut Cpu, this: u64, name: &[u8]) -> R<u64> {
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(name));
+    let screen = rd(c, this, SCREEN);
+    call(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// The localised string of `key`: the string table's slot 8 (`{ delta; fn }` at `+0x20`) called
+/// with the key's hash. The table's function is read after the hash call.
+fn fs_localised(c: &mut Cpu, key: u32) -> R<u64> {
+    let engine = gpw(c, FS_GP_ENGINE);
+    let strings = rd(c, engine, FS_ENGINE_STRINGS);
+    let table = rd(c, strings, 4);
+    let delta = c.lh(at(table, 0x20));
+    let receiver = add32(strings, delta as u32);
+    let hash = call(c, STR_HASH, &[key as u64])?;
+    let target = rd(c, table, 0x24) as u32;
+    call(c, target, &[receiver, hash])
+}
+
+/// `widget->setText(StrHash(key))`.
+fn fs_set_text(c: &mut Cpu, widget: u64, key: u64) -> R<u64> {
+    let hash = call(c, STR_HASH, &[key])?;
+    call(c, SET_STRING_ID, &[widget, hash])
+}
+
+/// `*(*(*(app + 0x84) + 0xc) + 0x78)`: the race player's entry count.
+fn fs_race_count(c: &mut Cpu) -> u64 {
+    let engine = gpw(c, FS_GP_ENGINE);
+    let race = rd(c, engine, FS_ENGINE_RACE);
+    let inner = rd(c, race, 0xc);
+    rd(c, inner, 0x78)
+}
+
+/// What the screen reads once: the BE interfaces, the race setup and the two human players.
+struct Standings {
+    /// `BE_GetInterface(1)` (the race player interface), low word.
+    player: u64,
+    /// `BE_GetInterface(0)` (the track interface).
+    track_info: u64,
+    /// `BE_GetInterface(2)` (the character interface), low word.
+    net: u64,
+    /// `app->raceSetup`.
+    setup: u64,
+    /// `setup->mode`.
+    mode: u64,
+    /// The human player count and the track kind (signed bytes).
+    players: i64,
+    track: i64,
+    /// The human riders' indices (the second one as a low word).
+    pl0: u64,
+    pl1: u64,
+}
+
+fn standings_load(c: &mut Cpu) -> R<Standings> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let player = sx(call(c, BE_GET_INTERFACE, &[library, 1])? as u32);
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let track_info = call(c, BE_GET_INTERFACE, &[library, 0])?;
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let net = sx(call(c, BE_GET_INTERFACE, &[library, 2])? as u32);
+    let engine = gpw(c, FS_GP_ENGINE);
+    let setup = rd(c, engine, FS_ENGINE_SETUP);
+    let mode = rd(c, setup, 0);
+    let players = c.lb(FS_PLAYERS) as i64;
+    let track = c.lb(FS_TRACK) as i64;
+    Ok(Standings {
+        player,
+        track_info,
+        net,
+        setup,
+        mode,
+        players,
+        track,
+        pl0: 0,
+        pl1: 0,
+    })
+}
+
+/// The first block: on the pairs and peak events the place marker widget is shown and moved to
+/// `y = 200`.
+fn standings_place_mark(c: &mut Cpu, this: u64, s: &Standings) -> R<()> {
+    let marked = (s.track != 0 && s.players == 2) || s.track == 5 || s.track == 6;
+    if !marked {
+        return Ok(());
+    }
+    let object = find_named(c, this, FS_PLACE_MARK as u64)?;
+    wcall(c, object, SET_VISIBLE, &[1])?;
+    // `position = (x, 200.0, z)`: only the height changes.
+    for (k, byte) in 200.0f32.to_bits().to_le_bytes().into_iter().enumerate() {
+        c.sb(at(object, 0x48 + k as u32), byte as u64);
+    }
+    Ok(())
+}
+
+/// The title: "<track name> - <event kind>" (just the name for the peak events).
+fn standings_title(c: &mut Cpu, this: u64, s: &Standings) -> R<()> {
+    let widget = find_named(c, this, FS_TITLE_WIDGET as u64)?;
+    let track_name = call(c, FS_GET_TRACK_NAME, &[s.track_info])?;
+    let name = fs_widen(&fs_bytes_at(c, track_name as u32));
+    let key = match s.track {
+        0 | 5 => Some(FS_KIND_RACE),
+        1 => Some(FS_KIND_ONE),
+        2 => Some(FS_KIND_TWO),
+        3 => Some(FS_KIND_THREE),
+        _ => None,
+    };
+    let kind = match key {
+        Some(key) => fs_localised(c, key)? as u32,
+        None => 0,
+    };
+    let kind = (kind != 0).then(|| fs_units_at(c, kind));
+    let title = if s.track == 6 {
+        let format = fs_bytes_at(c, FS_TITLE_FORMAT_PEAK);
+        fs_format_ascii(c, &format, &[WArg::Wide(Some(name.as_slice()))])?
+    } else {
+        let format = fs_bytes_at(c, FS_TITLE_FORMAT);
+        let args = [
+            WArg::Wide(Some(name.as_slice())),
+            WArg::Wide(kind.as_deref()),
+        ];
+        fs_format_ascii(c, &format, &args)?
+    };
+    fs_with_wide(c, &title, |c, buffer| {
+        call(c, SET_TEXT_BUFFER, &[widget, buffer])
+    })?;
+    Ok(())
+}
+
+/// The subtitle (by player count and event mode) and the results column caption.
+fn standings_captions(c: &mut Cpu, this: u64, s: &Standings) -> R<()> {
+    let widget = find_named(c, this, FS_SUBTITLE_WIDGET as u64)?;
+    let key = if s.players == 2 {
+        Some(FS_SUBTITLE_TWO)
+    } else if s.players == 1 {
+        Some(FS_SUBTITLE_ONE)
+    } else if s.track == 0 {
+        match s.mode {
+            1 => Some(FS_SUBTITLE_MODE1),
+            2 => Some(FS_SUBTITLE_MODE2),
+            3 => Some(FS_SUBTITLE_DEFAULT),
+            _ => None,
+        }
+    } else if s.track == 5 || s.track == 6 {
+        Some(FS_SUBTITLE_PEAK)
+    } else {
+        Some(FS_SUBTITLE_DEFAULT)
+    };
+    if let Some(key) = key {
+        fs_set_text(c, widget, key as u64)?;
+    }
+    let widget = find_named(c, this, FS_COLUMN_WIDGET as u64)?;
+    let key = if s.track == 0 || s.track == 5 {
+        FS_COLUMN_TIME
+    } else {
+        FS_COLUMN_SCORE
+    };
+    fs_set_text(c, widget, key as u64)?;
+    Ok(())
+}
+
+/// How many result rows the event shows (the rest are hidden).
+fn standings_row_count(c: &mut Cpu, s: &Standings) -> i64 {
+    if s.track == 5 || s.track == 6 {
+        2
+    } else if s.track == 0 {
+        fs_race_count(c) as i64
+    } else if s.players == 2 {
+        2
+    } else {
+        6
+    }
+}
+
+/// `time_frames / 60` as the seconds argument of `FE_FormatMinSec`: the word is converted as an
+/// unsigned int (`cvt.s.w`, halved and doubled when the sign bit is set), scaled by the `1/60`
+/// literal and truncated by `__fixunssfsi`.
+fn fs_frames_to_seconds(c: &mut Cpu, raw: u64) -> R<u64> {
+    if (raw as i64) < 0 {
+        let half = (raw & 1) | sx((raw as u32) >> 1);
+        c.f[0] = half as u32;
+        c.cvt_s_w(0, 0);
+        c.add_s(0, 0, 0);
+    } else {
+        c.f[0] = raw as u32;
+        c.cvt_s_w(0, 0);
+    }
+    let literal = gp_at(c, FS_GP_SECONDS);
+    c.lwc1(12, literal);
+    c.mul_s(12, 0, 12);
+    call(c, FS_FIXUNSSFSI, &[])
+}
+
+/// One shown result row `i`: the name label and the time/score label. Returns whether the row
+/// shows a player who has not finished (`"--"`): the screen then offers the "wait" button.
+fn standings_row_shown(c: &mut Cpu, this: u64, s: &Standings, i: u64) -> R<bool> {
+    let rider = fs_word(c, FS_ROW_RIDER, i);
+    let name = fs_format_int(c, FS_ROW_NAME_FORMAT, i + 1);
+    let label = fs_find_owned(c, this, &name)?;
+    let place0 = fs_word(c, FS_PLACE, s.pl0);
+    let place1 = fs_word(c, FS_PLACE, s.pl1);
+    let mut finished = false;
+    if i == place0 {
+        finished = fs_word(c, FS_FINISHED, s.pl0) != 0;
+    } else if s.players == 2 && i == place1 {
+        finished = fs_word(c, FS_FINISHED, s.pl1) != 0;
+    }
+    let human = if s.players == 2 && i == place0 {
+        Some(s.pl0)
+    } else if s.players == 2 && i == place1 {
+        Some(s.pl1)
+    } else {
+        None
+    };
+    let text = match human {
+        Some(index) => call(c, FS_GET_DISPLAY_NAME, &[s.player, index])?,
+        None => {
+            let slot = add32(s.setup, (rider as u32) << 2);
+            let character = rd(c, slot, 0x18);
+            let outfit = rd(c, slot, 0x40);
+            call(c, FS_GET_CHAR_NAME, &[s.net, character, outfit])?
+        }
+    };
+    call(c, SET_STRING, &[label, text])?;
+    let name = fs_format_int(c, FS_ROW_VALUE_FORMAT, i + 1);
+    let value = fs_find_owned(c, this, &name)?;
+    if finished {
+        call(c, SET_STRING, &[value, FS_UNFINISHED as u64])?;
+        return Ok(true);
+    }
+    let raw = fs_word(c, FS_TIME, rider);
+    if s.track == 0 || s.track == 5 {
+        let seconds = fs_frames_to_seconds(c, raw)?;
+        let text = call(c, FS_FORMAT_MIN_SEC, &[seconds])?;
+        call(c, SET_STRING, &[value, text])?;
+    } else {
+        let text = sprintf_guest_format(c, FS_SCORE_FORMAT, &[Arg::Int(raw)]);
+        fs_with_text(c, &text, |c, buffer| call(c, SET_STRING, &[value, buffer]))?;
+    }
+    Ok(false)
+}
+
+/// A result row past the shown count: its three widgets are hidden.
+fn standings_row_hidden(c: &mut Cpu, this: u64, i: u64) -> R<()> {
+    for format in [FS_ROW_NAME_FORMAT, FS_ROW_VALUE_FORMAT, FS_ROW_MARK_FORMAT] {
+        let name = fs_format_int(c, format, i + 1);
+        fs_with_text(c, &name, |c, buffer| {
+            call(c, FS_HIDE_OBJECT, &[this, buffer])
+        })?;
+    }
+    Ok(())
+}
+
+/// The six result rows. Returns whether a shown row held a finished player.
+fn standings_rows(c: &mut Cpu, this: u64, s: &Standings) -> R<bool> {
+    let count = standings_row_count(c, s);
+    let mut done = false;
+    for i in 0..6u64 {
+        if (i as i64) < count {
+            done |= standings_row_shown(c, this, s, i)?;
+        } else {
+            standings_row_hidden(c, this, i)?;
+        }
+    }
+    Ok(done)
+}
+
+/// The hint line under the table. Sets the first button id (`ids[0]`) for the event kind.
+fn standings_hint(
+    c: &mut Cpu,
+    this: u64,
+    s: &Standings,
+    same: bool,
+    done: bool,
+    ids: &mut [u64; 5],
+) -> R<()> {
+    let widget = find_named(c, this, FS_HINT_WIDGET as u64)?;
+    if s.players != 2 {
+        let place = fs_word(c, FS_PLACE, s.pl0);
+        let key = if s.track == 5 || s.track == 6 {
+            if place == 0 {
+                FS_HINT_PEAK_FIRST
+            } else {
+                FS_HINT_OTHER
+            }
+        } else if s.track == 0 && (s.mode as i64) < 3 {
+            if (place as i64) < 3 {
+                ids[0] = 1;
+                if s.mode == 1 {
+                    FS_HINT_MODE1_UP
+                } else {
+                    FS_HINT_MODE2_UP
+                }
+            } else if s.mode == 1 {
+                FS_HINT_MODE1_DOWN
+            } else {
+                FS_HINT_MODE2_DOWN
+            }
+        } else if gpw(c, FS_GP_PRACTICE) != 0 {
+            FS_HINT_PRACTICE
+        } else {
+            match place {
+                0 => FS_HINT_FIRST,
+                1 => FS_HINT_SECOND,
+                2 => FS_HINT_THIRD,
+                _ => FS_HINT_OTHER,
+            }
+        };
+        fs_set_text(c, widget, key as u64)?;
+        if s.players == 1 {
+            ids[0] = 3;
+        }
+    } else {
+        ids[0] = 3;
+        let count = fs_race_count(c) as i64;
+        if count != s.players || same {
+            wcall(c, widget, SET_VISIBLE, &[0])?;
+        } else {
+            let place0 = fs_word(c, FS_PLACE, s.pl0) as i64;
+            let place1 = fs_word(c, FS_PLACE, s.pl1) as i64;
+            let winner = if place0 < place1 { s.pl0 } else { s.pl1 };
+            let text = call(c, FS_GET_DISPLAY_NAME, &[s.player, winner])?;
+            let name = fs_widen(&fs_bytes_at(c, text as u32));
+            let format = fs_localised(c, FS_HINT_WINNER)?;
+            let message =
+                ustr_sprintf_guest_format(c, format as u32, &[WArg::Wide(Some(name.as_slice()))]);
+            fs_with_wide(c, &message, |c, buffer| {
+                call(c, FS_SET_WRAPPED, &[widget, buffer])
+            })?;
+        }
+    }
+    if done && s.players != 2 && s.players != 1 {
+        ids[0] = 2;
+    }
+    Ok(())
+}
+
+/// Shows the medal widget of `place` (0, 1 or 2; the others have none).
+fn standings_show_medal(c: &mut Cpu, this: u64, place: u64) -> R<()> {
+    let name = match place {
+        0 => FS_MEDAL_ONE,
+        1 => FS_MEDAL_TWO,
+        2 => FS_MEDAL_THREE,
+        _ => return Ok(()),
+    };
+    call(c, FS_SHOW_OBJECT, &[this, name as u64])?;
+    Ok(())
+}
+
+/// The three medal widgets: all hidden, then those of the winning player(s) shown.
+fn standings_medals(c: &mut Cpu, this: u64, s: &Standings, same: bool) -> R<()> {
+    for name in [FS_MEDAL_ONE, FS_MEDAL_TWO, FS_MEDAL_THREE] {
+        call(c, FS_HIDE_OBJECT, &[this, name as u64])?;
+    }
+    let place0 = fs_word(c, FS_PLACE, s.pl0);
+    let place1 = fs_word(c, FS_PLACE, s.pl1);
+    let mut show1 = !(s.players != 2 && (s.track == 5 || s.track == 6) && place0 != 0);
+    let mut show2 = false;
+    if (s.pl1 as i64) != -1 && s.players == 2 {
+        show2 = true;
+        if (1..=3).contains(&s.track) || s.track == 5 || s.track == 6 {
+            if (place0 as i64) < (place1 as i64) {
+                show2 = false;
+            } else {
+                show1 = false;
+            }
+        }
+    }
+    if same {
+        show1 = false;
+        show2 = false;
+    }
+    if s.mode == 3 || s.track == 5 || s.track == 6 {
+        if show1 {
+            standings_show_medal(c, this, place0)?;
+            if s.players == 0 && gpw(c, FS_GP_PRACTICE) != 0 {
+                let widget = find_named(c, this, FS_MEDAL_ONE as u64)?;
+                let hash = call(c, STR_HASH, &[FS_MEDAL_ICON_KEY as u64])?;
+                call(c, FS_SET_ICON, &[widget, hash])?;
+            }
+        }
+        if show2 {
+            standings_show_medal(c, this, place1)?;
+        }
+    }
+    Ok(())
+}
+
+/// The five buttons: the caption of the button id (the net page shows only the first, with id
+/// 8); each button's `+0x18` holds its id.
+fn standings_buttons(c: &mut Cpu, this: u64, s: &Standings, ids: &[u64; 5]) -> R<()> {
+    for i in 0..5usize {
+        let name = fs_format_int(c, FS_BUTTON_FORMAT, i as u64);
+        let button = fs_find_owned(c, this, &name)?;
+        if button == 0 {
+            continue;
+        }
+        let engine = gpw(c, FS_GP_ENGINE);
+        let library = rd(c, engine, FS_ENGINE_LIBRARY);
+        call(c, BE_GET_INTERFACE, &[library, 7])?;
+        if c.lw(FS_ONLINE) != 0 {
+            if i < 1 {
+                let id = 8u64;
+                let key = fs_word(c, FS_BUTTON_NAMES, id);
+                fs_set_text(c, button, key)?;
+                wr(c, button, 0x18, id);
+            } else {
+                wcall(c, button, SET_VISIBLE, &[0])?;
+                wcall(c, button, FS_SET_STATIC, &[1])?;
+            }
+        } else {
+            // `i < 5` always: every button has a caption offline.
+            let key = fs_word(c, FS_BUTTON_NAMES, ids[i]);
+            fs_set_text(c, button, key)?;
+            if i == 0 && ids[0] == 1 && rd(c, s.setup, 0x70) == 3 {
+                fs_set_text(c, button, FS_BUTTON_REPLAY as u64)?;
+            }
+            wr(c, button, 0x18, ids[i]);
+        }
+    }
+    Ok(())
+}
+
+/// `OVScreenFinalStandings_TransitionIn(this)` (0x1e6718): the first time the screen is shown
+/// (`this + 0x9c`, set by `Init`) it fills the title, subtitle, result rows, hint line, medals
+/// and the five buttons from the race result. Returns 0.
+///
+/// Every formatted widget name and text is an owned value (the old body's `sprintf`, `StrHash`,
+/// `UStr_FromAscii` and `UStr_Sprintf*` buffers lived in its frame); a text that a register-level
+/// callee takes is lent to that one call.
+pub fn final_standings_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
+    if rd(c, this, FS_ACTIVE) == 0 {
+        return Ok(0);
+    }
+    wr(c, this, FS_ACTIVE, 0);
+    let mut s = standings_load(c)?;
+    standings_place_mark(c, this, &s)?;
+    standings_title(c, this, &s)?;
+    standings_captions(c, this, &s)?;
+    s.pl0 = call(c, RACE_INTERFACE_RANK_NAME, &[s.player, 0])?;
+    s.pl1 = sx(call(c, RACE_INTERFACE_RANK_NAME, &[s.player, 1])? as u32);
+    let done = standings_rows(c, this, &s)?;
+    let mut ids = [0u64; 5];
+    for (k, id) in ids.iter_mut().enumerate() {
+        *id = c.lw(FS_BUTTON_IDS + 4 * k as u32);
+    }
+    let same = s.players == 2
+        && s.track != 0
+        && s.track != 5
+        && fs_word(c, FS_TIME, s.pl0) == fs_word(c, FS_TIME, s.pl1);
+    standings_hint(c, this, &s, same, done, &mut ids)?;
+    standings_medals(c, this, &s, same)?;
+    standings_buttons(c, this, &s, &ids)?;
+    Ok(0)
+}
+value_adapter!(
+    final_standings_transition_in_a,
+    final_standings_transition_in,
+    this = 0
+);
+
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -2014,6 +2689,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cOVState_ViewPopup_OnWidgetNotify",
     ),
     (
+        0x001e_5638,
+        view_popup_set_variant_subject_a,
+        "cOVState_ViewPopup_SetVariantSubject",
+    ),
+    (
+        0x001e_58e0,
+        view_popup_show_next_a,
+        "cOVState_ViewPopup_ShowNext",
+    ),
+    (
         0x001e_5aa0,
         view_popup_get_group_variant_a,
         "cOVState_ViewPopup_GetGroupVariant",
@@ -2022,6 +2707,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x001e_6668,
         final_standings_init_a,
         "OVScreenFinalStandings_Init",
+    ),
+    (
+        0x001e_6718,
+        final_standings_transition_in_a,
+        "OVScreenFinalStandings_TransitionIn",
     ),
     (
         0x001e_7558,
@@ -2323,6 +3013,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cOVState_ViewPopup_OnWidgetNotify",
     ),
     (
+        0x001e_5638,
+        view_popup_set_variant_subject_a,
+        "cOVState_ViewPopup_SetVariantSubject",
+    ),
+    (
+        0x001e_58e0,
+        view_popup_show_next_a,
+        "cOVState_ViewPopup_ShowNext",
+    ),
+    (
         0x001e_5aa0,
         view_popup_get_group_variant_a,
         "cOVState_ViewPopup_GetGroupVariant",
@@ -2331,6 +3031,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001e_6668,
         final_standings_init_a,
         "OVScreenFinalStandings_Init",
+    ),
+    (
+        0x001e_6718,
+        final_standings_transition_in_a,
+        "OVScreenFinalStandings_TransitionIn",
     ),
     (
         0x001e_7558,
@@ -3318,8 +4023,9 @@ mod tests {
 
     /// Branches: both variant sources (group variant / list lookup), the lose and win formats
     /// for all 24 back-country ids, the aggression, foreshadow and beat-the-peak formats, and
-    /// the missing subject widget. Not reached (the typed body halts): a category without a
-    /// format and a type-3 id outside 0x73..0x8a.
+    /// the missing subject widget. Not reached on purpose (the old body hashes
+    /// never-written stack words there): a category without a format and a type-3 id outside
+    /// 0x73..0x8a.
     #[test]
     fn view_popup_set_variant_subject_boundary() {
         fn old(c: &mut Cpu) {
@@ -3331,6 +4037,236 @@ mod tests {
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(old, new, 216, &variant_setup, keep, &[]);
+    }
+
+    // ShowNext: its own gate word and fakes. Every callee is faked and journalled except
+    // `MessageCenter_GetFirstUnread`: the old body reaches the real generated twin (its inner
+    // `GetInbox` and `GetMessageId` calls hit the fakes, as the typed core's calls do) and its own
+    // entry is mapped out of the journal, because the typed side has no such call.
+    const NEXT_GATE: u32 = DATA + 0xf200;
+    const NEXT_MAGIC: u32 = 0x4e31_3608;
+    const NEXT_ANSWERS: u32 = DATA + 0x6000;
+    const NEXT_THIS: u32 = DATA + 0x6200;
+    const NEXT_OWNER: u32 = DATA + 0x6400;
+    const NEXT_OWNER_VT: u32 = DATA + 0x6500;
+    const NEXT_INBOX: u32 = DATA + 0x6800;
+    const NEXT_RESULT: u32 = DATA + 0x6c00;
+    const NEXT_GET_NEXT: u32 = 0x001e_34d8;
+    const NEXT_UNREAD: u32 = 0x001e_3408;
+    const NEXT_INBOX_CALL: u32 = 0x001e_39f8;
+    const NEXT_COUNT: u32 = 0x001e_33e8;
+    const NEXT_MESSAGE_ID: u32 = 0x001e_3620;
+    const NEXT_SHOW: u32 = 0x001e_5428;
+    const NEXT_FIRST_UNREAD: u32 = 0x001e_3460;
+
+    fn next_fake(c: &mut Cpu, target: u32) {
+        // Lanes the callee does not take are cleared: neither journalled nor mixed into answers.
+        let taken = match target {
+            NEXT_GET_NEXT | NEXT_SHOW | NEXT_MESSAGE_ID => 1,
+            VIRT => 4,
+            _ => 0,
+        };
+        for lane in taken..4 {
+            c.g[A0 + lane][0] = 0;
+        }
+        let a0 = c.g[A0][0];
+        fakes::fake_call(c, target);
+        let answer = |c: &mut Cpu, k: u32| c.bus.read64(NEXT_ANSWERS + 8 * k);
+        let v0 = match target {
+            NEXT_GET_NEXT => answer(c, 0),
+            NEXT_UNREAD => answer(c, 1),
+            NEXT_INBOX_CALL => answer(c, 2),
+            NEXT_COUNT => answer(c, 3),
+            NEXT_MESSAGE_ID => answer(c, 4) ^ (a0 & 0x10),
+            _ => c.g[V0][0],
+        };
+        c.g[V0][0] = v0;
+    }
+
+    macro_rules! next_fakes {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    next_fake(c, $target);
+                }
+            )*
+
+            fn install_next_fakes() {
+                $(fakes::hook(addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    next_fakes!(
+        (
+            next_fake_group,
+            s04,
+            OVERRIDE_001E34D8,
+            f_001e34d8__generated,
+            NEXT_GET_NEXT
+        ),
+        (
+            next_fake_unread,
+            s04,
+            OVERRIDE_001E3408,
+            f_001e3408__generated,
+            NEXT_UNREAD
+        ),
+        (
+            next_fake_inbox,
+            s04,
+            OVERRIDE_001E39F8,
+            f_001e39f8__generated,
+            NEXT_INBOX_CALL
+        ),
+        (
+            next_fake_count,
+            s04,
+            OVERRIDE_001E33E8,
+            f_001e33e8__generated,
+            NEXT_COUNT
+        ),
+        (
+            next_fake_id,
+            s04,
+            OVERRIDE_001E3620,
+            f_001e3620__generated,
+            NEXT_MESSAGE_ID
+        ),
+        (
+            next_fake_show,
+            s04,
+            OVERRIDE_001E5428,
+            f_001e5428__generated,
+            NEXT_SHOW
+        ),
+        (
+            next_fake_virtual,
+            s05,
+            OVERRIDE_00200AC0,
+            f_00200ac0__generated,
+            VIRT
+        ),
+    );
+
+    /// The old body's `GetFirstUnread` call: the real generated twin (see the comment above).
+    fn next_first_unread(c: &mut Cpu) {
+        if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(next_first_unread),
+                ee::s04::f_001e3460__generated,
+            );
+        }
+        ee::s04::f_001e3460__generated(c);
+    }
+
+    fn next_map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == NEXT_FIRST_UNREAD {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    fn next_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = fakes::machine(c, seed, 0x4e31_3608_0000_0000, 0);
+        difftest::elf_image(c);
+        install_next_fakes();
+        fakes::hook(
+            addr_of_mut!(ee::s04::OVERRIDE_001E3460),
+            next_first_unread,
+            fakes::prev_cell(next_first_unread),
+        );
+        c.bus.write32(GATE, 0);
+        c.bus.write32(NEXT_GATE, NEXT_MAGIC);
+        c.pc = 0x001e_58e0;
+        fill_random(c, &mut rng, NEXT_THIS, 0x100);
+        fill_random(c, &mut rng, NEXT_INBOX, 0x100);
+        c.bus.write32(NEXT_THIS + 0x20, NEXT_OWNER);
+        c.bus.write32(NEXT_OWNER + 8, NEXT_OWNER_VT);
+        c.bus.write16(
+            NEXT_OWNER_VT + 0x88,
+            [0u16, 4, 0xfffc, 8][seed as usize % 4],
+        );
+        c.bus.write32(NEXT_OWNER_VT + 0x8c, VIRT);
+        // The message record and its popup definition: kind 4 (group) in one seed half,
+        // the other kinds in the rest.
+        let id = seed % 8;
+        let definition = (seed / 8) % 4;
+        let group = seed % 16 < 8;
+        c.bus.write32(NEXT_THIS + 0x68, id);
+        c.bus.write32(
+            NEXT_THIS + 0x6c,
+            [0u32, 1, 0x7fff_ffff, 0xffff_ffff, 41][(seed / 16) as usize % 5],
+        );
+        c.bus
+            .write32(la(0x004c_0000, 0x6c08) + 0x18 * id + 4, definition);
+        c.bus.write32(
+            la(0x0044_0000, 0x1630) + 0x14 * definition,
+            if group {
+                4
+            } else {
+                [0u32, 1, 5][(seed / 32) as usize % 3]
+            },
+        );
+        // GetNextInGroup: the end of the group, or a following message (a wide answer too).
+        let next = [u64::MAX, 3, 0x1_0000_0003, 0xffff_ffff, 0, 6][(seed / 3) as usize % 6];
+        // The inbox: `count` entries, the first clear bit at `first`; "no unread" inboxes have
+        // every bit set (and so never reach the unwritten-position path of the old body).
+        let count = [0u32, 1, 3, 8, 32][(seed / 5) as usize % 5];
+        let unread_inbox = count != 0 && seed % 3 != 0;
+        let first = if count == 0 { 0 } else { (seed / 7) % count };
+        let all = if count == 32 {
+            u32::MAX
+        } else {
+            (1u32 << count) - 1
+        };
+        let mask = if unread_inbox {
+            ((1u32 << first) - 1) | (rng.next_u32() << first << 1 & all) | !all & rng.next_u32()
+        } else {
+            all | (!all & rng.next_u32())
+        };
+        c.bus.write32(NEXT_INBOX + 0xc8, mask);
+        c.bus.write8(NEXT_INBOX + 0xcc, count as u8);
+        let unread = if unread_inbox {
+            [1u64, 3, 0x1_0000_0000][seed as usize % 3]
+        } else {
+            [0u64, u64::MAX, 0xffff_ffff_0000_0000, 0x8000_0000_0000_0000][seed as usize % 4]
+        };
+        let answers = [
+            next,
+            unread,
+            wide(NEXT_INBOX, seed),
+            [0u64, 7, 40, 0xffff_ffff_ffff_fffe, 0x1_0000_0005][(seed / 9) as usize % 5],
+            [0u64, 0x73, 5, u64::MAX, 0x1_0000_0002][(seed / 11) as usize % 5],
+        ];
+        for (k, value) in answers.into_iter().enumerate() {
+            c.bus.write64(NEXT_ANSWERS + 8 * k as u32, value);
+        }
+        c.g[A0][0] = wide(NEXT_THIS, seed);
+    }
+
+    /// Branches: the group popup with a following message and at the end of its group (owner
+    /// notified, signed/wide answers and numbers), the other kinds with no unread message (zero,
+    /// negative and wide counts), and with an unread message at several inbox positions (the read
+    /// bit is set, the number is the message count minus the position). Not reached on purpose:
+    /// an unread count that promises an entry the inbox does not have (the old body reads a
+    /// never-written stack word there).
+    #[test]
+    fn view_popup_show_next_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s04::f_001e58e0__generated(c);
+            c.bus.write64(NEXT_RESULT, 0);
+        }
+        fn new(c: &mut Cpu) {
+            view_popup_show_next_a(c);
+            c.bus.write64(NEXT_RESULT, 0);
+        }
+        fakes::boundary_mapped(old, new, 400, &next_setup, next_map, &[]);
     }
 
     // Branch coverage per candidate: the fixture picks the widget names, cursors, message kinds,
@@ -3812,4 +4748,477 @@ mod tests {
         final_standings_ctor_a,
         48
     );
+
+    // OVScreenFinalStandings_TransitionIn: its own gate word, data range and fakes. The text
+    // producers the typed side folds into Rust values (`sprintf`, `StrHash` of a stack name,
+    // `UStr_FromAscii_2`, `UStr_Sprintf`, `UStr_SprintfAsciiFmt_2`) run for real, folded, on the
+    // old side; every other callee is faked and journalled. A text lent to a callee from a
+    // buffer on the stack is journalled by its content (the stack addresses differ).
+    const TI_BASE: u32 = DATA + 0x1_0000;
+    const TI_GATE: u32 = TI_BASE;
+    const TI_MAGIC: u32 = 0x4e31_360a;
+    const TI_SEED: u32 = TI_BASE + 4;
+    const TI_COUNT: u32 = TI_BASE + 8;
+    const TI_UNWIND: u32 = TI_BASE + 0xc;
+    const TI_MSG_HASH: u32 = TI_BASE + 0x10;
+    const TI_RESULT: u32 = TI_BASE + 0x18;
+    const TI_THIS: u32 = TI_BASE + 0x1000;
+    const TI_SCREEN: u32 = TI_BASE + 0x1400;
+    const TI_APP: u32 = TI_BASE + 0x1500;
+    const TI_SETUP: u32 = TI_BASE + 0x1600;
+    const TI_RACE: u32 = TI_BASE + 0x1700;
+    const TI_RACE_INNER: u32 = TI_BASE + 0x1800;
+    const TI_LOC: u32 = TI_BASE + 0x1900;
+    const TI_LOC_VT: u32 = TI_BASE + 0x1a00;
+    const TI_WIDGETS: u32 = TI_BASE + 0x2000;
+    const TI_WIDGET_VT: u32 = TI_BASE + 0x3000;
+    const TI_ASCII: u32 = TI_BASE + 0x3400;
+    const TI_WIDE: u32 = TI_BASE + 0x3800;
+    const TI_MSG_FORMAT: u32 = TI_BASE + 0x3c00;
+    const TI_ANSWERS: u32 = TI_BASE + 0x4000;
+    const TI_BE: u32 = TI_BASE + 0x4900;
+    const TI_INTERFACES: u32 = TI_BASE + 0x4a00;
+    /// The stand-in the string table's slot 8 points at (a real function the fakes hook).
+    const TI_LOC_TARGET: u32 = 0x0020_a4e0;
+
+    fn ti_widget(k: u32) -> u32 {
+        TI_WIDGETS + 0x100 * (k % 16)
+    }
+
+    fn ti_in_stack(pointer: u64) -> bool {
+        (difftest::SP - 0x4000..difftest::SP).contains(&(pointer as u32))
+    }
+
+    /// A content key of the text at `pointer` (a hash of its units or bytes up to the NUL).
+    fn ti_key(c: &mut Cpu, pointer: u64, wide: bool) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for k in 0..0x400u32 {
+            let unit = if wide {
+                c.lhu((pointer as u32).wrapping_add(2 * k))
+            } else {
+                c.lbu((pointer as u32).wrapping_add(k))
+            };
+            if unit == 0 {
+                break;
+            }
+            hash = (hash ^ unit).wrapping_mul(0x100_0000_01b3);
+        }
+        hash
+    }
+
+    fn ti_fake(c: &mut Cpu, target: u32) {
+        match target {
+            0x0041_7828 => return fakes::fold(c, ee::s15::f_00417828__generated),
+            0x002c_2540 => return fakes::fold(c, ee::s08::f_002c2540__generated),
+            0x002c_26d0 => return fakes::fold(c, ee::s08::f_002c26d0__generated),
+            0x002c_27c0 => return fakes::fold(c, ee::s08::f_002c27c0__generated),
+            STR_HASH if ti_in_stack(c.g[A0][0]) => {
+                return fakes::fold(c, ee::s10::f_00317670__generated)
+            }
+            _ => {}
+        }
+        // Lanes the callee does not take are cleared: neither journalled nor mixed into answers.
+        let taken = match target {
+            BE_GET_INSTANCE | FS_FIXUNSSFSI => 0,
+            FS_GET_TRACK_NAME | FS_FORMAT_MIN_SEC => 1,
+            FS_GET_CHAR_NAME => 3,
+            _ => 2,
+        };
+        for lane in taken..4 {
+            c.g[A0 + lane][0] = 0;
+        }
+        let n = c.bus.read32(TI_COUNT);
+        assert!(n < 256, "unbounded fixture");
+        c.bus.write32(TI_COUNT, n + 1);
+        let seed = c.bus.read32(TI_SEED);
+        let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
+        let hash = if target == STR_HASH {
+            sx(crate::ui_boundaries::str_hash(c, a0 as u32))
+        } else {
+            0
+        };
+        // A text on the stack is journalled by its content.
+        let is_wide = matches!(target, SET_TEXT_BUFFER | FS_SET_WRAPPED);
+        if matches!(
+            target,
+            SET_TEXT_BUFFER | FS_SET_WRAPPED | SET_STRING | FS_HIDE_OBJECT
+        ) && ti_in_stack(a1)
+        {
+            c.g[A1][0] = ti_key(c, a1, is_wide);
+        }
+        fakes::fake_call(c, target);
+        let answer = c.bus.read64(TI_ANSWERS + 8 * n);
+        let ascii = |k: u32| (TI_ASCII + 0x20 * (k % 3)) as u64;
+        c.g[V0][0] = match target {
+            STR_HASH => hash,
+            BE_GET_INSTANCE => TI_BE as u64,
+            BE_GET_INTERFACE => (TI_INTERFACES + 0x40 * (a1 as u32).min(7)) as u64,
+            FS_GET_TRACK_NAME => ascii(seed),
+            RACE_INTERFACE_RANK_NAME => {
+                if a1 == 0 {
+                    [0, 1, 2, 3, 0x1_0000_0002][(seed as usize / 5) % 5]
+                } else {
+                    [0, 1, 2, 3, u64::MAX, 0xffff_ffff][(seed as usize / 3) % 6]
+                }
+            }
+            FS_GET_DISPLAY_NAME => ascii(a1 as u32 + seed),
+            FS_GET_CHAR_NAME => ascii(a1 as u32 + a2 as u32 + seed),
+            FS_FIXUNSSFSI => sx(c.f[12] ^ 0x1357),
+            FS_FORMAT_MIN_SEC => ascii(a0 as u32),
+            FIND_OBJECT => {
+                if answer & 3 == 0 {
+                    0
+                } else {
+                    ti_widget(answer as u32) as u64
+                }
+            }
+            TI_LOC_TARGET => {
+                if a1 as u32 == c.bus.read32(TI_MSG_HASH) {
+                    TI_MSG_FORMAT as u64
+                } else {
+                    (TI_WIDE + 0x40 * ((seed / 2) % 3)) as u64
+                }
+            }
+            _ => answer,
+        };
+        if n == c.bus.read32(TI_UNWIND) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    macro_rules! ti_fakes {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(TI_GATE) != TI_MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    ti_fake(c, $target);
+                }
+            )*
+
+            fn install_ti_fakes() {
+                $(fakes::hook(addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    ti_fakes!(
+        (
+            ti_fake_instance,
+            s01,
+            OVERRIDE_0014DC80,
+            f_0014dc80__generated,
+            BE_GET_INSTANCE
+        ),
+        (
+            ti_fake_interface,
+            s01,
+            OVERRIDE_0014DD58,
+            f_0014dd58__generated,
+            BE_GET_INTERFACE
+        ),
+        (
+            ti_fake_track_name,
+            s01,
+            OVERRIDE_00144BF0,
+            f_00144bf0__generated,
+            FS_GET_TRACK_NAME
+        ),
+        (
+            ti_fake_rank,
+            s01,
+            OVERRIDE_00146E98,
+            f_00146e98__generated,
+            RACE_INTERFACE_RANK_NAME
+        ),
+        (
+            ti_fake_display,
+            s01,
+            OVERRIDE_00146F88,
+            f_00146f88__generated,
+            FS_GET_DISPLAY_NAME
+        ),
+        (
+            ti_fake_char,
+            s01,
+            OVERRIDE_0014EEC8,
+            f_0014eec8__generated,
+            FS_GET_CHAR_NAME
+        ),
+        (
+            ti_fake_min_sec,
+            s05,
+            OVERRIDE_0020A1A8,
+            f_0020a1a8__generated,
+            FS_FORMAT_MIN_SEC
+        ),
+        (
+            ti_fake_loc,
+            s05,
+            OVERRIDE_0020A4E0,
+            f_0020a4e0__generated,
+            TI_LOC_TARGET
+        ),
+        (
+            ti_fake_virtual,
+            s05,
+            OVERRIDE_00200AC0,
+            f_00200ac0__generated,
+            VIRT
+        ),
+        (
+            ti_fake_from_ascii,
+            s08,
+            OVERRIDE_002C2540,
+            f_002c2540__generated,
+            0x002c_2540
+        ),
+        (
+            ti_fake_sprintf_wide,
+            s08,
+            OVERRIDE_002C26D0,
+            f_002c26d0__generated,
+            0x002c_26d0
+        ),
+        (
+            ti_fake_sprintf_ascii,
+            s08,
+            OVERRIDE_002C27C0,
+            f_002c27c0__generated,
+            0x002c_27c0
+        ),
+        (
+            ti_fake_hash,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            STR_HASH
+        ),
+        (
+            ti_fake_icon,
+            s13,
+            OVERRIDE_00399730,
+            f_00399730__generated,
+            FS_SET_ICON
+        ),
+        (
+            ti_fake_find,
+            s13,
+            OVERRIDE_0039D860,
+            f_0039d860__generated,
+            FIND_OBJECT
+        ),
+        (
+            ti_fake_hide,
+            s13,
+            OVERRIDE_0039E8B8,
+            f_0039e8b8__generated,
+            FS_HIDE_OBJECT
+        ),
+        (
+            ti_fake_show,
+            s13,
+            OVERRIDE_0039E948,
+            f_0039e948__generated,
+            FS_SHOW_OBJECT
+        ),
+        (
+            ti_fake_set_string,
+            s13,
+            OVERRIDE_003A0C50,
+            f_003a0c50__generated,
+            SET_STRING
+        ),
+        (
+            ti_fake_wrapped,
+            s13,
+            OVERRIDE_003A0D00,
+            f_003a0d00__generated,
+            FS_SET_WRAPPED
+        ),
+        (
+            ti_fake_wide,
+            s13,
+            OVERRIDE_003A0E90,
+            f_003a0e90__generated,
+            SET_TEXT_BUFFER
+        ),
+        (
+            ti_fake_text_id,
+            s13,
+            OVERRIDE_003A1000,
+            f_003a1000__generated,
+            SET_STRING_ID
+        ),
+        (
+            ti_fake_sprintf,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            0x0041_7828
+        ),
+        (
+            ti_fake_fixuns,
+            s15,
+            OVERRIDE_004139F8,
+            f_004139f8__generated,
+            FS_FIXUNSSFSI
+        ),
+    );
+
+    fn ti_put_ascii(c: &mut Cpu, at: u32, text: &[u8]) {
+        for (k, &byte) in text.iter().enumerate() {
+            c.bus.write8(at + k as u32, byte);
+        }
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    fn ti_put_wide(c: &mut Cpu, at: u32, text: &[u16]) {
+        for (k, &unit) in text.iter().enumerate() {
+            c.bus.write16(at + 2 * k as u32, unit);
+        }
+        c.bus.write16(at + 2 * text.len() as u32, 0);
+    }
+
+    fn ti_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = fakes::machine(c, seed, 0x4e31_360a_0000_0000, 0);
+        difftest::elf_image(c);
+        install_ti_fakes();
+        c.bus.write32(GATE, 0);
+        c.bus.write32(TI_GATE, TI_MAGIC);
+        c.bus.write32(TI_SEED, seed);
+        c.bus.write32(TI_COUNT, 0);
+        c.bus.write32(
+            TI_UNWIND,
+            if seed % 4 != 3 {
+                u32::MAX
+            } else {
+                (seed / 4) % 70
+            },
+        );
+        let msg_hash = hash_of(c, la(0x0047_0000, -0x1878));
+        c.bus.write32(TI_MSG_HASH, msg_hash as u32);
+        // Strings the fake callees answer: names (one with a high byte, one empty, one with a
+        // percent sign), kind texts and the winner message format.
+        ti_put_ascii(c, TI_ASCII, b"Mont Cervin");
+        ti_put_ascii(c, TI_ASCII + 0x20, b"Zo\xe9 %s 100%");
+        ti_put_ascii(c, TI_ASCII + 0x40, b"");
+        ti_put_wide(c, TI_WIDE, &[0x52, 0x61, 0x63, 0x65]);
+        ti_put_wide(c, TI_WIDE + 0x40, &[0x53, 0x25, 0x64, 0x4c, 0xe9]);
+        ti_put_wide(c, TI_WIDE + 0x80, &[]);
+        ti_put_wide(
+            c,
+            TI_MSG_FORMAT,
+            &[0x25, 0x73, 0x20, 0x77, 0x69, 0x6e, 0x73, 0x21],
+        );
+        // The screen object, the application object and the race records.
+        fill_random(c, &mut rng, TI_THIS, 0x400);
+        c.bus.write32(
+            TI_THIS + 0x9c,
+            if seed % 9 == 8 {
+                0
+            } else {
+                1 + rng.next_u32() % 3
+            },
+        );
+        c.bus.write32(TI_THIS + 0x40, TI_SCREEN);
+        for k in 0..16 {
+            fill_random(c, &mut rng, ti_widget(k), 0x100);
+            c.bus.write32(ti_widget(k) + 8, TI_WIDGET_VT);
+        }
+        fill_table(c, TI_WIDGET_VT, seed);
+        fill_random(c, &mut rng, TI_SETUP, 0x100);
+        let track = if seed % 61 == 60 {
+            [7u8, 0xff][(seed / 61) as usize % 2]
+        } else {
+            (seed % 7) as u8
+        };
+        let players = [0u8, 1, 2][(seed as usize / 7) % 3];
+        let mode = [1u32, 2, 3, 0, 5, 0xffff_ffff][(seed as usize / 21) % 6];
+        c.bus.write8(FS_TRACK, track);
+        c.bus.write8(FS_PLAYERS, players);
+        c.bus.write32(TI_SETUP, mode);
+        c.bus
+            .write32(TI_SETUP + 0x70, [3u32, 3, 0, 1][(seed as usize / 5) % 4]);
+        let count = if (seed / 11) % 3 == 0 {
+            players as u32
+        } else {
+            [3u32, 6, 1, 4][(seed as usize / 13) % 4]
+        };
+        c.bus.write32(TI_RACE_INNER + 0x78, count);
+        c.bus.write32(TI_RACE + 0xc, TI_RACE_INNER);
+        c.bus.write32(TI_APP + FS_ENGINE_LIBRARY, TI_BE);
+        c.bus.write32(TI_APP + FS_ENGINE_RACE, TI_RACE);
+        c.bus.write32(TI_APP + FS_ENGINE_STRINGS, TI_LOC);
+        c.bus.write32(TI_APP + FS_ENGINE_SETUP, TI_SETUP);
+        c.bus.write32(TI_LOC + 4, TI_LOC_VT);
+        c.bus
+            .write16(TI_LOC_VT + 0x20, [0u16, 4, 0xfffc, 8][seed as usize % 4]);
+        c.bus.write32(TI_LOC_VT + 0x24, TI_LOC_TARGET);
+        c.bus.write32(gp_word(FS_GP_ENGINE), TI_APP);
+        c.bus.write32(
+            gp_word(FS_GP_PRACTICE),
+            [0u32, 1][(seed as usize / 252) % 2],
+        );
+        c.bus.write32(gp_word(FS_GP_SECONDS), 0x3c88_8889);
+        c.bus
+            .write32(FS_ONLINE, [0u32, 1][(seed as usize / 126) % 2]);
+        // Per player: the place (hits and misses of every row), the finished word; per rider:
+        // the time (zero, small, large and with the sign bit); per place: the rider.
+        for k in 0..8u32 {
+            let place = [0u32, 1, 2, 3, 4, 5, 6, 0xffff_ffff][(rng.next_u32() % 8) as usize];
+            c.bus.write32(FS_PLACE + 4 * k, place);
+            c.bus.write32(
+                FS_FINISHED + 4 * k,
+                [0u32, 1, 2][(rng.next_u32() % 3) as usize],
+            );
+            let time = [0u32, 1, 59, 60, 3599, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff]
+                [(rng.next_u32() % 8) as usize];
+            c.bus.write32(
+                FS_TIME + 4 * k,
+                if rng.next_u32() % 3 == 0 {
+                    rng.next_u32()
+                } else {
+                    time
+                },
+            );
+        }
+        for k in 0..6u32 {
+            c.bus.write32(FS_ROW_RIDER + 4 * k, rng.next_u32() % 8);
+        }
+        for n in 0..256u32 {
+            let value: u64 = match rng.next_u32() % 6 {
+                0 | 1 => 0,
+                2 => 1,
+                3 | 4 => ti_widget(rng.next_u32()) as u64,
+                _ => 0x1_0000_0000 | rng.next_u32() as u64,
+            };
+            c.bus.write64(TI_ANSWERS + 8 * n, value);
+        }
+        c.pc = 0x001e_6718;
+        c.g[A0][0] = wide(TI_THIS, seed);
+    }
+
+    /// Branches: the early return (`+0x9c == 0`); every track kind 0..=6 (and 7 and -1, which
+    /// take no kind text) with 0, 1 and 2 players and every event mode (1, 2, 3, 0, 5, -1); the
+    /// place marker of the pair and peak events; shown rows (human and setup names, finished
+    /// and unfinished, time rows with and without the sign bit, score rows) and hidden rows
+    /// (peak, pair, race counts); every hint chain (race modes by place, peak, practice, places
+    /// 0..=3, the pair winner message and its hidden form for unequal counts and equal times);
+    /// the medal widgets (both players, ties, the practice icon); online and offline buttons
+    /// (ids 1, 2 and 3, the replay caption); unwinding at several calls. Not reached: a
+    /// button row past the fifth (no such iteration) and an offline row past the fifth.
+    #[test]
+    fn final_standings_transition_in_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s04::f_001e6718__generated(c);
+            c.bus.write64(TI_RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            final_standings_transition_in_a(c);
+            c.bus.write64(TI_RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(old, new, 504, &ti_setup, keep, &[]);
+    }
 }

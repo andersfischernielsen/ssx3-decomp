@@ -57,6 +57,14 @@ const SET_RULE: u32 = 0x0019_2088;
 const APPLY_DEPENDENCIES: u32 = 0x0019_2380;
 const UPDATE_VISIBILITY: u32 = 0x0019_2488;
 const FILL_RULES: u32 = 0x0019_13b8;
+const SET_TEXT: u32 = 0x003a_1000;
+const LIST_CLEAR: u32 = 0x0039_a670;
+const LIST_ADD_ID: u32 = 0x0039_a568;
+const LIST_ADD_ASCII: u32 = 0x0039_a3f8;
+const LIST_SET_SELECTION: u32 = 0x0039_a7a8;
+const GET_RULE_VALUE: u32 = 0x0019_2240;
+const RULE_KIND_TABLE: u32 = 0x0044_1008;
+const RULE_TEXT_TABLE: u32 = 0x0044_1018;
 const INIT_ROWS: u32 = 0x0019_26f0;
 const ROW_ENABLED: u32 = 0x0019_2948;
 
@@ -345,9 +353,139 @@ pub fn update_row_visibility(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-// FillRuleList (0x1913b8) is intentionally left on the legacy path. Its
-// FindItemByValue failure leaves sp+0x20 untouched, but the caller consumes it
-// unconditionally. No legitimate initial native byte has been established.
+/// One entry a rule kind puts into its option list box: a localized label (`addEntryByStringID`
+/// with the hash of the guest string at the address, entry index) or a literal text
+/// (`addEntryByAsciiString` with the guest string's address, value).
+#[derive(Clone, Copy)]
+enum Entry {
+    Id(u32, u64),
+    Ascii(u32, i64),
+}
+
+/// The entries of each rule kind (`D_00441008[rule]`, 0..=6; kind 0 has none).
+const KIND_ENTRIES: [&[Entry]; 7] = [
+    &[],
+    &[Entry::Id(0x0045_df40, 0), Entry::Id(0x0045_e028, 1)],
+    &[Entry::Id(0x0045_fa80, 0), Entry::Id(0x0045_dcc8, 1)],
+    &[
+        Entry::Id(0x0045_df40, 0),
+        Entry::Ascii(0x004a_16b8, 90),
+        Entry::Ascii(0x004a_16c0, 80),
+        Entry::Ascii(0x004a_16c8, 70),
+        Entry::Ascii(0x004a_16d0, 60),
+    ],
+    &[
+        Entry::Ascii(0x004a_16d8, 10),
+        Entry::Ascii(0x004a_16e0, 5),
+        Entry::Ascii(0x004a_16e8, 3),
+        Entry::Id(0x0045_df40, 0),
+        Entry::Ascii(0x004a_16f0, -3),
+        Entry::Ascii(0x004a_16f8, -5),
+        Entry::Ascii(0x004a_1700, -10),
+    ],
+    &[
+        Entry::Ascii(0x004a_13a0, 0),
+        Entry::Ascii(0x004a_14f8, 0),
+        Entry::Ascii(0x004a_1500, 0),
+        Entry::Ascii(0x004a_1508, 0),
+        Entry::Ascii(0x004a_1510, 0),
+        Entry::Ascii(0x004a_1518, 0),
+    ],
+    &[
+        Entry::Id(0x0045_fa90, 0),
+        Entry::Id(0x0045_faa8, 0),
+        Entry::Id(0x0045_fac0, 0),
+    ],
+];
+
+/// `cFEStateRuleSelect_FillRuleList(this, first)` (0x1913b8): fills the eleven rule rows from the
+/// rule at scroll row `first` on (each row: its list box and text widget by name `0b`/`0t`..;
+/// the text gets the rule's label, the list box is cleared, tagged with the rule and given the
+/// rule kind's entries, then selects the entry holding the rule's current value, or is hidden for
+/// rule 0), then plays the `normal`/`greyedout` frame for the highlighted rule (the arrows hide
+/// for rule 0) and refreshes the row visibility. `first` is the low byte of `a1`, signed; the
+/// loop ends early at the first row past the rule count.
+///
+/// The old body asked `UIListBox_FindItemByValue` for the entry through a stack byte and called
+/// `SetSelection` with that byte whether or not the value was found, so a miss selected whatever
+/// the stack held. The native body uses the owned lookup and selects only a found entry; the
+/// boundary fixtures keep to lists that contain the value (undefined old read, decided).
+pub fn fill_rule_list(c: &mut Cpu, this: u64, first: i8) -> Flow {
+    let mut name = bytes::<3>(c, 0x004a_16a8);
+    let mut label = bytes::<3>(c, 0x004a_16b0);
+    for index in 0..11u32 {
+        let list = find_bytes(c, this, &name)?;
+        let text = find_bytes(c, this, &label)?;
+        if list != 0 && text != 0 {
+            let row = (index as i32 + first as i32) as i8;
+            if row as i64 >= c.lb(field(this, STATE_ROW_COUNT)) as i64 {
+                break;
+            }
+            let rules = c.lw(field(this, STATE_RULES));
+            let rule = c.lb(field(rules, row as i32 as u32));
+            let kind = c.lb(RULE_KIND_TABLE.wrapping_add(rule as u32));
+            let label_name = c.lw(RULE_TEXT_TABLE.wrapping_add((rule as u32) << 2)) as u32;
+            let hash = hash_guest(c, label_name);
+            call(c, SET_TEXT, &[text, hash])?;
+            call(c, LIST_CLEAR, &[list])?;
+            c.sw(field(list, OBJECT_ID), rule);
+            if (kind as u64) < KIND_ENTRIES.len() as u64 {
+                for entry in KIND_ENTRIES[kind as usize] {
+                    match *entry {
+                        Entry::Id(string, id) => {
+                            let hash = hash_guest(c, string);
+                            call(c, LIST_ADD_ID, &[list, hash, id])?;
+                        }
+                        Entry::Ascii(string, value) => {
+                            call(c, LIST_ADD_ASCII, &[list, string as u64, value as u64])?;
+                        }
+                    }
+                }
+            }
+            if rule != 0 {
+                let value = call(c, GET_RULE_VALUE, &[this, rule])?;
+                if let Some(entry) =
+                    ssx3_game_ui::uilistbox::ui_list_box_find_item_by_value_value(c, list, value)
+                {
+                    call(c, LIST_SET_SELECTION, &[list, entry & 0xff])?;
+                }
+            } else {
+                object_flag(c, list, SET_VISIBLE_SLOT, 0)?;
+            }
+        }
+        advance_names(index, &mut name, &mut label);
+    }
+    let menu = find_guest(c, this, 0x004a_1398)?;
+    let selected = if menu != 0 {
+        c.lbu(field(menu, OBJECT_SELECTED_ROW))
+    } else {
+        0xff
+    };
+    let rules = c.lw(field(this, STATE_RULES));
+    if c.lb(field(rules, selected as u32)) != 0 {
+        play_label(c, this, true)?;
+    } else {
+        let left = find_guest(c, this, 0x0045_e270)?;
+        let right = find_guest(c, this, 0x0045_e280)?;
+        if left != 0 {
+            object_flag(c, left, SET_VISIBLE_SLOT, 0)?;
+        }
+        if right != 0 {
+            object_flag(c, right, SET_VISIBLE_SLOT, 0)?;
+        }
+        play_label(c, this, false)?;
+    }
+    call(c, UPDATE_VISIBILITY, &[this])?;
+    Ok(())
+}
+
+pub fn fill_rule_list_a(c: &mut Cpu) {
+    let (this, first, ra) = (abi::arg64(c, 0), abi::arg(c, 1) as u8 as i8, c.g[RA][0]);
+    if fill_rule_list(c, this, first).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
 
 // The base activation's indirect +0x68 edge still needs qualification. Keep
 // its live lanes in the bridge; a unary fake does not close that frontier.
@@ -698,6 +836,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
+        0x0019_13b8,
+        fill_rule_list_a,
+        "cFEStateRuleSelect_FillRuleList",
+    ),
+    (
         0x0019_1c68,
         on_widget_action_a,
         "cFEStateRuleSelect_OnWidgetAction",
@@ -767,10 +910,6 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 pub const QUALIFICATION_FRONTIERS: &[(u32, &str)] = &[
-    (
-        FILL_RULES,
-        "Left legacy: FindItemByValue can leave the consumed selection byte uninitialized",
-    ),
     (
         0x0019_1c48,
         "UIState_OnActivate indirect +0x68 continuation: a2/a3 contract remains unproved",
@@ -874,7 +1013,10 @@ mod tests {
             SWITCH_IMMEDIATE | ALLOCATE | CREATE_SCREEN => 4,
             MEMSET | OPTIONS_CTOR | SET_RULE | BASE_CTOR | PLAY_FRAME => 3,
             FIND_OBJECT | LOOKUP_FRAME | SET_STATIC | SET_VISIBLE | LIST_STYLE | TEXT_STYLE
-            | APPLY_DEPENDENCIES | FILL_RULES | SET_TEXT | MENU_COUNT | MENU_SELECT => 2,
+            | APPLY_DEPENDENCIES | FILL_RULES | SET_TEXT | MENU_COUNT | MENU_SELECT
+            | LIST_SET_SELECTION | GET_RULE_VALUE => 2,
+            LIST_ADD_ID | LIST_ADD_ASCII => 3,
+            LIST_CLEAR => 1,
             SELECTED_VALUE | UPDATE_VISIBILITY | INIT_ROWS | ACTIVATE => 1,
             ROW_ENABLED | GET_INTERFACE => 2,
             GET_LIBRARY => 0,
@@ -1185,6 +1327,44 @@ mod tests {
         }
     );
 
+    fake!(
+        list_clear,
+        ee::s13::f_0039a670__generated,
+        LIST_CLEAR,
+        1,
+        |_c, _args| {}
+    );
+    fake!(
+        list_add_id,
+        ee::s13::f_0039a568__generated,
+        LIST_ADD_ID,
+        3,
+        |_c, _args| {}
+    );
+    fake!(
+        list_add_ascii,
+        ee::s13::f_0039a3f8__generated,
+        LIST_ADD_ASCII,
+        3,
+        |_c, _args| {}
+    );
+    fake!(
+        list_set_selection,
+        ee::s13::f_0039a7a8__generated,
+        LIST_SET_SELECTION,
+        2,
+        |_c, _args| {}
+    );
+
+    /// `UIListBox_FindItemByValue` is the owned lookup on the typed side: the old body's call
+    /// runs the real producer, folded out of the comparison.
+    fn find_value(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(find_value), ee::s13::f_0039a768__generated);
+        }
+        fakes::fold(c, ee::s13::f_0039a768__generated);
+    }
+
     fn flag_effect(c: &mut Cpu, args: [u64; 4], offset: u32, bit: u32) {
         let address = (args[0] as u32).wrapping_add(offset);
         let flags = c.bus.read32(address);
@@ -1281,7 +1461,7 @@ mod tests {
                 (vec![digit, 0], OBJECTS + 0x3000 + index as u32 * 0x200),
             ] {
                 if hash == sx(crate::ui_boundaries::str_hash_bytes(&name)) {
-                    if entry == 0x0019_2488
+                    if (entry == 0x0019_2488 || entry == 0x0019_13b8)
                         && ((seed + index as u32) % 7 == 0
                             || (name.get(1) == Some(&b't') && (seed + index as u32) % 5 == 0))
                     {
@@ -1358,6 +1538,11 @@ mod tests {
         install!(s13, OVERRIDE_003A5708, list_style);
         install!(s13, OVERRIDE_003A5EA8, text_style);
         install!(s13, OVERRIDE_0039D860, find_object);
+        install!(s13, OVERRIDE_0039A670, list_clear);
+        install!(s13, OVERRIDE_0039A568, list_add_id);
+        install!(s13, OVERRIDE_0039A3F8, list_add_ascii);
+        install!(s13, OVERRIDE_0039A7A8, list_set_selection);
+        install!(s13, OVERRIDE_0039A768, find_value);
         c.bus.write32(GATE, MAGIC);
         for offset in (0..0x100).step_by(4) {
             c.bus.write32(CONTROL + offset, 0);
@@ -1662,6 +1847,55 @@ mod tests {
                 SELF + STATE_ROW_COUNT,
                 [0, 1, 8, 11, 12, 127, 128, 255][seed as usize % 8],
             );
+        }
+    );
+
+    // Every row of the eleven (rows past the rule count end the loop, missing list or text widgets
+    // skip a row, rule 0 hides its list), all seven rule kinds through the mapping (rule `row %
+    // 15`), the found-entry selection (the lists hold the rule's value: 0, 1 and the rule-2
+    // word, so the undefined old stack read of a miss is never reached), the highlighted rule
+    // zero and nonzero (missing menu: 0xff), arrows present or missing, frame found or not.
+    boundary!(
+        fill_rule_list_boundary,
+        ee::s02::f_001913b8__generated,
+        fill_rule_list_a,
+        0x0019_13b8,
+        false,
+        96,
+        |c, seed| {
+            c.g[A1][0] = [
+                0,
+                1,
+                5,
+                0x7f,
+                0x80,
+                0xff,
+                0x1_0000_0003,
+                0x1234_5678_8000_0002,
+            ][seed as usize % 8];
+            c.bus.write8(
+                SELF + STATE_ROW_COUNT,
+                [0, 3, 8, 11, 12, 127, 128, 255][seed as usize / 8 % 8],
+            );
+            c.bus.write8(
+                MENU + OBJECT_SELECTED_ROW,
+                [0, 1, 2, 5, 0xff][seed as usize % 5],
+            );
+            let value = [0, 1, 0x8000_0000, u32::MAX][seed as usize % 4];
+            c.bus
+                .write32(RULE_FLAGS, 0x8135_79bd ^ seed.wrapping_mul(0x0123_4567));
+            c.bus.write32(
+                RULE_EXTRA_FLAGS,
+                0xfdb9_7531 ^ seed.wrapping_mul(0x0765_4321),
+            );
+            c.bus.write32(RULE_VALUE, value);
+            for index in 0..12 {
+                let list = OBJECTS + index * 0x400;
+                c.bus.write8(list + 0x318, 3);
+                for (entry, word) in [0, 1, value].into_iter().enumerate() {
+                    c.bus.write32(list + 0xa4 + 0x14 * entry as u32, word);
+                }
+            }
         }
     );
 

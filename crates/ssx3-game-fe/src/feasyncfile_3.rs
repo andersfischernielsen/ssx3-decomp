@@ -9,12 +9,16 @@
 //! mutex words stay in guest RAM and are still taken and released through the legacy
 //! `MUTEX_lock`/`MUTEX_unlock` bridges.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists what is installed (n47 added `NetConfig` Init/Update/OnLoginPopupEvent/
+//! OnCreateConfigPopupEvent/OnWidgetAction and `CreateDuplicate` OnWidgetAction/v31, and, in f7c,
+//! `NetConfig` ShowCardErrorPopup/LoadConfigList, `CreateDuplicate` FillNameSuggestions and
+//! `AsyncFile_Shutdown`: owned texts and Rust locals in place of the old guest-stack buffers, the
+//! native EA thread/timer library in place of the kernel-shaped waits); the
+//! test-only `CANDIDATES` is what was authored.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -1980,6 +1984,79 @@ pub fn net_config_on_info_popup_closed(
     widget_call(c, widget, WIDGET_SET_STATIC, 0)
 }
 
+const ENGINE_AUDIO_PURGE: u32 = 0x0028_6200;
+const FE_ASSET_REFRESH: u32 = 0x0025_6088;
+const SCREEN_GET_OBJECT_BY_HASH: u32 = 0x0039_d860;
+const CREATE_CONFIG_TEXT_NAME: u64 = 0x0046_3f98;
+/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
+/// guest memory; the scratch is filled by typed code, lent to one call and never read back) and
+/// restores the stack pointer afterwards.
+fn with_scratch<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+/// `cFEStateNetConfig_OnCreateConfigPopupEvent(this, popup, kind)` (0x1b5bd8): every kind goes to
+/// the base popup handler first (the incoming `a3` rides along, the old body never touches it);
+/// kind 0xf (the 64-bit compare) then purges the front-end audio, refreshes the assets, greys out
+/// the "create config" text (disabled, colour `(1.0, 0.5, 0.5, 0.5)`) and sets the screen mode 7.
+pub fn net_config_on_create_config_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+    a3: u64,
+) -> Flow {
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind, a3])?;
+    if kind != 0xf {
+        return Ok(());
+    }
+    let engine = call(c, CURRENT_ENGINE, &[])?;
+    call(c, ENGINE_AUDIO_PURGE, &[engine])?;
+    call(c, FE_ASSET_REFRESH, &[])?;
+    let name = call(c, HASH, &[CREATE_CONFIG_TEXT_NAME])?;
+    let screen = rd(c, this, net::SCREEN);
+    let text = call(c, SCREEN_GET_OBJECT_BY_HASH, &[screen, name])?;
+    if text != 0 {
+        vcall(c, text, 8, WIDGET_SET_ENABLED, &[0])?;
+        // The colour vector is a real boundary: typed code fills a 16-byte `sColourF`, lends it
+        // to the virtual `setColour` and never reads it back.
+        let table = rd(c, text, 8) as u32;
+        let delta = c.lh(table.wrapping_add(WIDGET_SET_COLOUR));
+        let target = c.lw(table.wrapping_add(WIDGET_SET_COLOUR + 4)) as u32;
+        let receiver = sx((text as u32).wrapping_add(delta as u32));
+        with_scratch(c, 0x10, |c, colour| {
+            c.sw(colour, 0x3f80_0000);
+            c.sw(colour.wrapping_add(4), 0x3f00_0000);
+            c.sw(colour.wrapping_add(8), 0x3f00_0000);
+            c.sw(colour.wrapping_add(0xc), 0x3f00_0000);
+            call(c, target, &[receiver, sx(colour)])
+        })?;
+    }
+    let flags = rd(c, this, 0x1c) as u32;
+    wr(c, this, 0x1c, sx((flags & 0xffff_c0ff) | 0x700));
+    Ok(())
+}
+
+flow_adapter!(
+    net_config_on_create_config_popup_event_a,
+    net_config_on_create_config_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2,
+    a3 = 3
+);
+
 /// `cFEStateNetConfig_OnChildEvent(this, popup, kind)`: route a popup's event by its id.
 pub fn net_config_on_child_event(
     c: &mut Cpu,
@@ -2760,6 +2837,525 @@ flow_adapter!(
     item = 1
 );
 
+// ---------------------------------------------------------------------------------------------
+// n47 f7c: the card error popup, the config list, the name suggestions and `AsyncFile_Shutdown`.
+
+/// The NUL-terminated UTF-16 text at `address` (at most 0x4000 units).
+fn wide_text_at(c: &mut Cpu, address: u32) -> Vec<u16> {
+    let mut text = Vec::new();
+    while text.len() < 0x4000 {
+        let unit = c.lhu(address.wrapping_add(2 * text.len() as u32)) as u16;
+        if unit == 0 {
+            break;
+        }
+        text.push(unit);
+    }
+    text
+}
+
+/// Store `text` and its terminator at `address` (a buffer the guest keeps a pointer to, or one
+/// lent to a single call).
+fn store_wide_text(c: &mut Cpu, address: u32, text: &[u16]) {
+    for (k, &unit) in text.iter().enumerate() {
+        c.sh(address.wrapping_add(2 * k as u32), u64::from(unit));
+    }
+    c.sh(address.wrapping_add(2 * text.len() as u32), 0);
+}
+
+/// The ASCII text at `address` up to its NUL (at most `limit` bytes).
+fn ascii_text_at(c: &mut Cpu, address: u32, limit: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    while (text.len() as u32) < limit {
+        let byte = c.lbu(address.wrapping_add(text.len() as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        text.push(byte);
+    }
+    text
+}
+
+/// `"kT_..."` names of the card error popup (hashed by `StrHash`; the localised strings are looked
+/// up through the string owner by `localised`).
+const CARD_ERR_NAME: u32 = 0x0046_3f08;
+const CARD_ERR_FORMAT_NOT_DETECTED: u32 = 0x0046_3f20;
+const CARD_ERR_FORMAT_NOT_FORMATTED: u32 = 0x0045_dc90;
+const CARD_ERR_FORMAT_CORRUPT: u32 = 0x0046_3f70;
+const CARD_ERR_KEY_DIFFERENT: u32 = 0x0046_2688;
+const CARD_ERR_KEY_RETRY: u32 = 0x0045_dcd8;
+const CARD_ERR_KEY_CONTINUE: u32 = 0x0045_f7e0;
+const CARD_ERR_KEY_CANCEL: u32 = 0x0046_2c88;
+
+/// `cFEStateNetConfig_ShowCardErrorPopup(this, popup_id, error, slot)` (0x1b4888): fill the
+/// popup of `cFEStateNet_GetPopup` with the message for a memory card error (2 not detected, 0x14
+/// not formatted, 0x18 corrupt, 6 a different card; anything else leaves the text as it was),
+/// give it the Retry button and a Continue (or, after a numbered card, Cancel) button, and show
+/// it. The texts are the owned UTF-16 formatter's: the card number (`"%d"` of `slot + 1`) is a
+/// Rust value, the localised strings are read as values, and the result is written once into
+/// the state's wide text buffer (`this + 0x71c`), which the popup keeps a pointer to. `slot` is
+/// compared as the whole 64-bit register (-1 means "no card number"), as the old body did.
+pub fn net_config_show_card_error_popup(
+    c: &mut Cpu,
+    this: u64,
+    popup_id: u64,
+    error: u64,
+    slot: u64,
+) -> Flow {
+    let popup = call(c, POPUP_BUILD, &[this])?;
+    let info = sx(at(popup, 0xbc));
+    let text_address = at(this, net::TEXT);
+    let mut numbered = false;
+    let number = (slot as u32).wrapping_add(1);
+    match error {
+        2 => {
+            let (count, later) = if slot == u64::MAX {
+                (1, false)
+            } else {
+                (number, true)
+            };
+            numbered = later;
+            let name = localised(c, CARD_ERR_NAME)?;
+            let format = localised(c, CARD_ERR_FORMAT_NOT_DETECTED)?;
+            let name_text = wide_text_at(c, name as u32);
+            let text = ustr_sprintf_guest_format(
+                c,
+                format as u32,
+                &[WArg::Int(count), WArg::Wide(Some(name_text.as_slice()))],
+            );
+            store_wide_text(c, text_address, &text);
+            wr(c, popup, 0xc4, sx(text_address));
+            wr(c, popup, 0xc0, 1);
+        }
+        0x14 => {
+            let Some(card) = card_number_text(c, number) else {
+                return Ok(());
+            };
+            let format = localised(c, CARD_ERR_FORMAT_NOT_FORMATTED)?;
+            let text =
+                ustr_sprintf_guest_format(c, format as u32, &[WArg::Wide(Some(card.as_slice()))]);
+            store_wide_text(c, text_address, &text);
+            wr(c, popup, 0xc4, sx(text_address));
+            wr(c, popup, 0xc0, 1);
+        }
+        0x18 => {
+            let Some(card) = card_number_text(c, number) else {
+                return Ok(());
+            };
+            let name = localised(c, CARD_ERR_NAME)?;
+            let format = localised(c, CARD_ERR_FORMAT_CORRUPT)?;
+            let name_text = wide_text_at(c, name as u32);
+            let text = ustr_sprintf_guest_format(
+                c,
+                format as u32,
+                &[
+                    WArg::Wide(Some(name_text.as_slice())),
+                    WArg::Wide(Some(card.as_slice())),
+                ],
+            );
+            store_wide_text(c, text_address, &text);
+            wr(c, popup, 0xc4, sx(text_address));
+            wr(c, popup, 0xc0, 1);
+        }
+        6 => {
+            let hash = call(c, HASH, &[u64::from(CARD_ERR_KEY_DIFFERENT)])?;
+            wr(c, popup, 0xc4, hash);
+            wr(c, popup, 0xc0, 3);
+        }
+        _ => {}
+    }
+    wr(c, popup, 0xbc, 2);
+    let hash = call(c, HASH, &[u64::from(CARD_ERR_KEY_RETRY)])?;
+    call(c, POPUP_SET_HASH, &[info, 0, hash])?;
+    let second = if numbered {
+        CARD_ERR_KEY_CANCEL
+    } else {
+        CARD_ERR_KEY_CONTINUE
+    };
+    let hash = call(c, HASH, &[u64::from(second)])?;
+    call(c, POPUP_SET_HASH, &[info, 1, hash])?;
+    wr(c, info, 0x94, popup_id);
+    wr(c, info, 0xa8, 0);
+    call(c, POPUP_SHOW, &[this, popup])?;
+    Ok(())
+}
+flow_adapter!(
+    net_config_show_card_error_popup_a,
+    net_config_show_card_error_popup,
+    this = 0,
+    popup_id = 1,
+    error = 2,
+    slot = 3
+);
+
+/// `UStr_SprintfAsciiFmt(buf, "%d", number)` as an owned text; a format fault halts the machine.
+fn card_number_text(c: &mut Cpu, number: u32) -> Option<Vec<u16>> {
+    let format = ascii_text_at(c, CHECKING_CARD_NUMBER_FORMAT, 0x400);
+    match ustr_sprintf_ascii_checked(&format, &[WArg::Int(number)]) {
+        Ok(text) => Some(text),
+        Err(_) => {
+            c.fatal(
+                NET_ERROR_POPUP,
+                "ShowCardErrorPopup: card number format fault",
+            );
+            None
+        }
+    }
+}
+
+const LOAD_QUERY_CONNECTIONS: u32 = 0x0025_5f20;
+/// `gp - 0x1560`: one word per card (the toggle selects it); `gp - 0x238`: the query owner;
+/// `gp - 0x234`: the number of configurations the query found.
+const LOAD_CARD_TABLE_GP: i32 = -0x1560;
+const LOAD_QUERY_OWNER_GP: i32 = -0x238;
+const LOAD_FOUND_GP: i32 = -0x234;
+/// `"List"` (the screen's list widget name) and the row number format (`"%d "`).
+const LOAD_LIST_NAME: u32 = 0x0046_3f88;
+const LOAD_ROW_NUMBER_FORMAT: u32 = 0x004a_1b98;
+const FIND_WIDGET: u32 = 0x0039_d860;
+/// The list widget's size query (virtual slot `0xa0`: `(this, &out_width)`).
+const LIST_SIZE_SLOT: u32 = 0xa0;
+const LIST_FONT: u32 = 0x0039_9920;
+const FONT_MEASURE: u32 = 0x0039_1fb0;
+const LIST_ADD_WIDE: u32 = 0x0039_a4b0;
+const LIST_ADD_ASCII: u32 = 0x0039_a3f8;
+/// The configurations' names (UTF-8) and their ASCII rows, `0x100` bytes each.
+const CONFIG_NAMES: u32 = 0x0053_67d2;
+const CONFIG_ROWS: u32 = 0x0053_6794;
+/// The list's rows hold 0x40 UTF-16 units.
+const ROW_UNITS: u32 = 0x40;
+const NET_CONFIG_POPUP_DELAY_FRAMES: u32 = 15;
+
+/// `Utf8_GetSeqLen(lead)`: one more than the lead byte's leading one bits, at most 7.
+fn utf8_seq_len(lead: u8) -> u32 {
+    let mut v1 = u32::from(lead);
+    let mut count = 1u32;
+    if v1 & 0x80 != 0 {
+        v1 = (v1 << 1) as i32 as u32;
+        loop {
+            count += 1;
+            let within = count < 7;
+            v1 &= 0xff;
+            if !within {
+                break;
+            }
+            let cont = v1 & 0x80 != 0;
+            v1 = (v1 << 1) as i32 as u32;
+            if !cont {
+                break;
+            }
+        }
+    }
+    count
+}
+
+/// `Utf8DecodeToUCS2(dst, 0x40, src)` as an owned value: the UCS-2 units (without the
+/// terminator) of the NUL-terminated UTF-8 `bytes`, at most `ROW_UNITS - 1` of them. A sequence of
+/// four or more bytes stores no unit (the SDK's width of a four-byte lead is 5) and does not
+/// advance the output; a stray continuation byte as a lead (width 2) advances it without storing:
+/// the old buffer word stays, which is undefined data (not reproduced: it is a zero unit here and
+/// the fixtures keep to well-formed text).
+fn utf8_name_units(bytes: &[u8]) -> Vec<u16> {
+    let byte = |i: usize| bytes.get(i).copied().unwrap_or(0);
+    let limit = (ROW_UNITS - 1) as usize;
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    if byte(0) != 0 {
+        loop {
+            let first = u32::from(byte(offset));
+            let (width, unit) = if first & 0x80 == 0 {
+                (1u32, Some(first as u16))
+            } else if first & 0xe0 == 0xc0 {
+                let b1 = u32::from(byte(offset + 1));
+                (2, Some((((first & 0x1f) << 6) | (b1 & 0x3f)) as u16))
+            } else if first & 0xf0 == 0xe0 {
+                let b1 = u32::from(byte(offset + 1));
+                let b2 = u32::from(byte(offset + 2));
+                (
+                    3,
+                    Some((((first & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)) as u16),
+                )
+            } else {
+                (utf8_seq_len(first as u8), None)
+            };
+            offset += width as usize;
+            if width <= 3 {
+                out.push(unit.unwrap_or(0));
+            }
+            if byte(offset) == 0 || out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// One row of the configuration list (`i` is the row, `count` the number of configurations): the
+/// wide row is the `"<n> "` prefix (several configurations only) and the UTF-8 name wrapped to the
+/// width left after it, added to the list with data `i + 0x14`; the ASCII row follows with data
+/// `i + 0x1e`. `scale` are the list font scale words the old body copied out of the list widget
+/// before the loop, `width` the list's width word the size query wrote.
+fn load_config_row(
+    c: &mut Cpu,
+    this: u64,
+    i: u64,
+    count: u64,
+    scale: (u32, u32),
+    width: u32,
+) -> Flow {
+    let name_address = CONFIG_NAMES.wrapping_add((i as u32) << 8);
+    let ascii_address = CONFIG_ROWS.wrapping_add((i as u32) << 8);
+    let name_bytes = ascii_text_at(c, name_address, 0x103);
+    let (prefix, room) = if (count as i64) < 2 {
+        (Vec::new(), width)
+    } else {
+        let prefix = sprintf_guest_format(c, LOAD_ROW_NUMBER_FORMAT, &[Arg::Int(i + 1)]);
+        let widget = rd(c, this, net::F6E8);
+        let font = call(c, LIST_FONT, &[widget])?;
+        c.f[12] = scale.0;
+        c.f[13] = scale.1;
+        // The number text and the callee's out cell, lent to the one measuring call.
+        with_scratch(c, 0x40, |c, buffer| {
+            for (k, &byte) in prefix.iter().enumerate() {
+                c.sb(buffer.wrapping_add(k as u32), u64::from(byte));
+            }
+            c.sb(buffer.wrapping_add(prefix.len() as u32), 0);
+            call(
+                c,
+                FONT_MEASURE,
+                &[font, sx(buffer), sx(buffer.wrapping_add(0x20)), 1],
+            )
+        })?;
+        let measured = c.f[0];
+        (prefix, ssx3_ee_rt::float::value::sub(width, measured))
+    };
+    let name_units = utf8_name_units(&name_bytes);
+    let prefix_units = crate::ui_runtime_support::ui_ascii_to_wide_bytes(&prefix);
+    let widget = rd(c, this, net::F6E8);
+    let font = call(c, LIST_FONT, &[widget])?;
+    let max = ROW_UNITS.wrapping_sub(prefix.len() as u32);
+    with_scratch(c, 0x100, |c, buffer| {
+        let row = buffer;
+        let name = buffer.wrapping_add(0x80);
+        store_wide_text(c, row, &prefix_units);
+        store_wide_text(c, name, &name_units);
+        ssx3_game_render::font_5::font_find_line_break_w(
+            c,
+            font as u32,
+            sx(name),
+            row.wrapping_add(2 * prefix.len() as u32),
+            max,
+            ssx3_game_base::ps2f::FpuF32(scale.0),
+            ssx3_game_base::ps2f::FpuF32(room),
+        );
+        // The scale and the width stay in f12/f13 for the register-level callee that follows,
+        // as the old body left them.
+        c.f[12] = scale.0;
+        c.f[13] = room;
+        let list = rd(c, this, net::F6E8);
+        call(c, LIST_ADD_WIDE, &[list, sx(row), i + 0x14])
+    })?;
+    // The old body compared the first row text with a global string (`strcmp`, a pure libc
+    // call) and added the ASCII row on both outcomes: the compare has no effect.
+    let list = rd(c, this, net::F6E4);
+    call(c, LIST_ADD_ASCII, &[list, sx(ascii_address), i + 0x1e])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_LoadConfigList(this)` (0x1b4cd8): query the configurations of the selected
+/// card (the count is capped at 4 and kept at `+0x6d4`) and fill the list: none or an error on
+/// the first try selects card 1 and shows the "checking card" popup; no configurations arm the
+/// popup delay (state 5); an error after a retry shows the load error popup, else goes back to
+/// card 0 with the delay; otherwise one list row per configuration, then the list is shown. The
+/// list widget's width (a float the size query writes into a lent cell: a virtual slot is a real
+/// boundary) and the font scale words are Rust values.
+pub fn net_config_load_config_list(c: &mut Cpu, this: u64) -> Flow {
+    let toggle = c.lw(global(c, NET_TOGGLE_GP));
+    let table = global(c, LOAD_CARD_TABLE_GP);
+    let card = c.lw((toggle as u32).wrapping_shl(2).wrapping_add(table));
+    let owner = c.lw(global(c, LOAD_QUERY_OWNER_GP));
+    call(c, LOAD_QUERY_CONNECTIONS, &[owner, card])?;
+    let found = c.lw(global(c, LOAD_FOUND_GP));
+    wr(c, this, net::F6D4, found);
+    if (found as i64) >= 5 {
+        wr(c, this, net::F6D4, 4);
+    }
+    let count = rd(c, this, net::F6D4);
+    let delay = u64::from(ssx3_game_base::tick::ticks_from_frames60(
+        c,
+        NET_CONFIG_POPUP_DELAY_FRAMES,
+    ));
+    if (count as i64) <= 0 {
+        if c.lw(global(c, NET_TOGGLE_GP)) == 0 {
+            // First try: card 1 and the "checking card" popup.
+            c.sw(global(c, NET_TOGGLE_GP), 1);
+            call(c, NET_CHECKING_POPUP, &[this, 2])?;
+            let queried = rd(c, this, net::F6D4);
+            wr(c, this, net::STATE, 1);
+            wr(c, this, net::ERROR, queried);
+            return Ok(());
+        }
+        if count != 0 {
+            if rd(c, this, net::ERROR) != 0 {
+                // The old body leaves the (negative) configuration count in `a1`: the error code.
+                call(c, NET_LOAD_ERROR, &[this, count])?;
+                wr(c, this, net::STATE, 0);
+            } else {
+                c.sw(global(c, NET_TOGGLE_GP), 0);
+                wr(c, this, net::STATE, 5);
+                wr(c, this, net::RETRIES, delay);
+            }
+            return Ok(());
+        }
+    } else {
+        let hash = call(c, HASH, &[u64::from(LOAD_LIST_NAME)])?;
+        let screen = rd(c, this, net::SCREEN);
+        let list = call(c, FIND_WIDGET, &[screen, hash])?;
+        // The size query writes the list's width into a lent cell; read it back.
+        let width = with_scratch(c, 0x10, |c, out| {
+            vcall(c, list, 8, LIST_SIZE_SLOT, &[sx(out)])?;
+            Ok(c.lw(out) as u32)
+        })?;
+        let font_widget = rd(c, this, net::F6E8);
+        let scale = (
+            c.lw(at(font_widget, 0x50)) as u32,
+            c.lw(at(font_widget, 0x54)) as u32,
+        );
+        if (rd(c, this, net::F6D4) as i64) >= 5 {
+            wr(c, this, net::F6D4, 4);
+        }
+        let mut count = rd(c, this, net::F6D4);
+        if (count as i64) > 0 {
+            let mut i = 0u64;
+            loop {
+                load_config_row(c, this, i, count, scale, width)?;
+                count = rd(c, this, net::F6D4);
+                i += 1;
+                if !((i as i64) < (count as i64)) {
+                    break;
+                }
+            }
+        }
+        let shown = rd(c, this, net::F6D4);
+        call(c, NET_LIST_VISIBLE, &[this, shown])?;
+    }
+    // State 5 with the popup delay.
+    wr(c, this, net::RETRIES, delay);
+    wr(c, this, net::STATE, 5);
+    Ok(())
+}
+flow_adapter!(
+    net_config_load_config_list_a,
+    net_config_load_config_list,
+    this = 0
+);
+
+const DUP_NAME_SUGGESTION_FORMAT: u32 = 0x0046_4cb8; // "SelectName%d"
+const WIDGET_SET_TEXT: u32 = 0x003a_0c50;
+/// The state's suggestion table (`+0x6d8`): the word count at `+0x24`, the words from `+0x14`.
+const DUP_SUGGESTION_COUNT: u32 = 0x24;
+const DUP_SUGGESTION_WORDS: u32 = 0x14;
+
+/// `cFEStateCreateDuplicate_FillNameSuggestions(this)` (0x1bc400): for the four widgets
+/// `SelectName0..3` of the screen (the names are formatted and hashed natively) set the text of
+/// each to the matching suggestion and show it, or to the placeholder text and hide it when
+/// there are fewer suggestions.
+pub fn dup_fill_name_suggestions(c: &mut Cpu, this: u64) -> Flow {
+    for i in 0..4u64 {
+        let name = sprintf_guest_format(c, DUP_NAME_SUGGESTION_FORMAT, &[Arg::Int(i)]);
+        let hash = sx(crate::ui_boundaries::str_hash_bytes(&name));
+        let screen = rd(c, this, dup::SCREEN);
+        let widget = call(c, FIND_WIDGET, &[screen, hash])?;
+        if widget == 0 {
+            continue;
+        }
+        let suggestions = rd(c, this, dup::STRINGS);
+        let available = rd(c, suggestions, DUP_SUGGESTION_COUNT);
+        if (i as i64) < (available as i64) {
+            let word = c.lw(at(suggestions, DUP_SUGGESTION_WORDS).wrapping_add((i as u32) << 2));
+            call(c, WIDGET_SET_TEXT, &[widget, word])?;
+            widget_call(c, widget, WIDGET_SET_STATIC, 0)?;
+        } else {
+            call(c, WIDGET_SET_TEXT, &[widget, sx(POPUP_TEXT_PTR)])?;
+            widget_call(c, widget, WIDGET_SET_STATIC, 1)?;
+        }
+    }
+    Ok(())
+}
+flow_adapter!(
+    dup_fill_name_suggestions_a,
+    dup_fill_name_suggestions,
+    this = 0
+);
+
+const ASYNC_CANCEL: u32 = 0x003d_faf0;
+const ASYNC_SHUTDOWN: u32 = 0x003d_f570;
+/// How many times `AsyncFile_Shutdown` yields for a request that does not complete before the
+/// machine halts.
+const SHUTDOWN_ROUNDS: u32 = 0x4000;
+
+/// `AsyncFile_Shutdown()` (0x3df570): without a pool nothing happens; otherwise cancel every
+/// request record, wait until none has a live operation (servicing the EA timer callbacks when on
+/// the current thread, then yielding: both are the native EA thread/timer library), free the pool
+/// through the allocator hook and destroy the file mutex. A wait nothing completes halts.
+pub fn async_file_shutdown(c: &mut Cpu) -> Flow {
+    let pool = c.lw(POOL_BASE);
+    if pool == 0 {
+        return Ok(());
+    }
+    if (c.lw(POOL_COUNT) as i64) > 0 {
+        let mut done = 0i64;
+        let mut offset = 0u32;
+        let mut base = pool;
+        loop {
+            done += 1;
+            let id = c.lw((base as u32).wrapping_add(offset));
+            offset = offset.wrapping_add(req::SIZE);
+            call(c, ASYNC_CANCEL, &[id])?;
+            let count = c.lw(POOL_COUNT) as i64;
+            base = c.lw(POOL_BASE);
+            if !(done < count) {
+                break;
+            }
+        }
+    }
+    let mut rounds = 0u32;
+    loop {
+        let mut busy = false;
+        if (c.lw(POOL_COUNT) as i64) > 0 {
+            let mut record = c.lw(POOL_BASE) as u32;
+            let count = c.lw(POOL_COUNT) as u32;
+            for _ in 0..count {
+                if c.lw(record.wrapping_add(req::OP)) != 0 {
+                    busy = true;
+                }
+                record = record.wrapping_add(req::SIZE);
+            }
+        }
+        if !busy {
+            break;
+        }
+        rounds += 1;
+        if rounds > SHUTDOWN_ROUNDS {
+            c.fatal(
+                ASYNC_SHUTDOWN,
+                "AsyncFile_Shutdown: a request never completes",
+            );
+            return Ok(());
+        }
+        if ssx3_game_sys::eafile::ea_thread_is_current(c, 0) != 0 {
+            ssx3_game_sys::ealib::timer_service_callbacks(c, 0)?;
+        }
+        ssx3_game_sys::eafile::ea_thread_yield(c, 0)?;
+    }
+    let free = c.lw(MEM_FREE) as u32;
+    let pool = c.lw(POOL_BASE);
+    call(c, free, &[pool])?;
+    ssx3_game_sys::eafile::ea_mutex_destroy(c, FILE_MUTEX);
+    c.sw(POOL_BASE, 0);
+    Ok(())
+}
+flow_adapter!(async_file_shutdown_a, async_file_shutdown);
+
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -2992,6 +3588,49 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         net_config_show_checking_card_popup_a,
         "cFEStateNetConfig_ShowCheckingCardPopup",
     ),
+    (0x001b_40d0, net_config_init_a, "cFEStateNetConfig_Init"),
+    (0x001b_41a8, net_config_update_a, "cFEStateNetConfig_Update"),
+    (
+        0x001b_5a58,
+        net_config_on_login_popup_event_a,
+        "cFEStateNetConfig_OnLoginPopupEvent",
+    ),
+    (
+        0x001b_60a8,
+        net_config_on_widget_action_a,
+        "cFEStateNetConfig_OnWidgetAction",
+    ),
+    (
+        0x001b_bf18,
+        dup_on_widget_action_a,
+        "cFEStateCreateDuplicate_OnWidgetAction",
+    ),
+    (
+        0x001b_c4f0,
+        dup_widget_command_a,
+        "cFEStateCreateDuplicate_v31",
+    ),
+    (
+        0x001b_5bd8,
+        net_config_on_create_config_popup_event_a,
+        "cFEStateNetConfig_OnCreateConfigPopupEvent",
+    ),
+    (
+        0x001b_4888,
+        net_config_show_card_error_popup_a,
+        "cFEStateNetConfig_ShowCardErrorPopup",
+    ),
+    (
+        0x001b_4cd8,
+        net_config_load_config_list_a,
+        "cFEStateNetConfig_LoadConfigList",
+    ),
+    (
+        0x001b_c400,
+        dup_fill_name_suggestions_a,
+        "cFEStateCreateDuplicate_FillNameSuggestions",
+    ),
+    (0x003d_f570, async_file_shutdown_a, "AsyncFile_Shutdown"),
 ];
 
 #[cfg(test)]
@@ -3134,6 +3773,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         0x001b_5a58,
         net_config_on_login_popup_event_a,
         "cFEStateNetConfig_OnLoginPopupEvent",
+    ),
+    (
+        0x001b_5bd8,
+        net_config_on_create_config_popup_event_a,
+        "cFEStateNetConfig_OnCreateConfigPopupEvent",
     ),
     (
         0x001b_5cf8,
@@ -4405,6 +5049,15 @@ mod tests {
             0x001b_5740 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
             0x001b_5830 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
             0x001b_5a58 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5bd8 => [
+                0,
+                WIDGETS as u64 + 0x100,
+                WIDGETS as u64 + 0x200,
+                WIDGETS as u64 + 0x100,
+                1,
+                WIDGETS as u64 + 0x300,
+            ]
+            .to_vec(),
             0x001b_5cf8 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
             0x001b_5e28 => [0, SCRATCH as u64, 0, 1, 7, 0x1_0000_0000].to_vec(),
             0x001b_60a8 => [0, 1, 0, SCRATCH as u64, 2].to_vec(),
@@ -4559,6 +5212,14 @@ mod tests {
                 c.bus.write32(THIS + 0x700, seed / 8 % 2);
                 c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
                 c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            // Branches: kind 0xf (the audio purge, asset refresh and widget lookup) with the widget
+            // missing or present (both slots called) and any other kind (base handler only); the
+            // incoming a3 is random and must reach the base handler; every call unwinds in turn.
+            // Not covered: the colour vector's contents (the fake callee reads no memory).
+            0x001b_5bd8 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
             }
             0x001b_5cf8 => {
                 c.g[A1][0] = wide(ITEM, seed);
@@ -5231,6 +5892,16 @@ mod tests {
     }
 
     #[test]
+    fn t_001b5bd8_cfestatenetconfigoncreateconfigpopupevent() {
+        boundary(
+            ssx3_ee::s03::f_001b5bd8__generated,
+            net_config_on_create_config_popup_event_a,
+            0x001b_5bd8,
+            96,
+        );
+    }
+
+    #[test]
     fn t_001b5cf8_cfestatenetconfigoninfopopupclosed() {
         boundary(old_001b5cf8, new_001b5cf8, 0x001b_5cf8, 32);
     }
@@ -5872,6 +6543,612 @@ mod checking_card_tests {
             net_config_show_checking_card_popup_a,
             64,
             &setup,
+        );
+    }
+}
+
+/// n47 f7c: `ShowCardErrorPopup` (0x1b4888), `LoadConfigList` (0x1b4cd8),
+/// `FillNameSuggestions` (0x1bc400) and `AsyncFile_Shutdown` (0x3df570) against their generated
+/// twins (authored without a build: the orchestrator compiles and runs them).
+///
+/// Shared fixture: one gate (`MAGIC` at `BASE`) arms the fakes; the callees the typed side keeps
+/// as address bridges (the popup builder, `Show`, `SetHash`, the text setters, the list widget
+/// calls, `AsyncFile_Cancel`) are fakes on both sides. The producers the typed side folds into
+/// Rust (`sprintf`, `UStr_Sprintf`, `StrHash`, `Utf8DecodeToUCS2`, `UI_AsciiToWide`, `strcmp`,
+/// `Font_FindLineBreakW`) run real code on the old side and are dropped from the comparison.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod f7c_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    // Fixture map inside this unit's range 0x0108_0000..0x010c_0000; every test owns its machine,
+    // so the area may overlap the other modules' (their gates differ).
+    const BASE: u32 = 0x010b_4000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x4e31_3547;
+    const ENTRY_WORD: u32 = BASE + 4;
+    const SLOT_N: u32 = BASE + 8;
+    const FIND_N: u32 = BASE + 0xc;
+    const MEASURE_N: u32 = BASE + 0x10;
+    const FIND_MASK: u32 = BASE + 0x14;
+    const WIDTH_WORD: u32 = BASE + 0x18;
+    const CURRENT: u32 = BASE + 0x1c;
+    const SCRIPT: u32 = BASE + 0x20;
+    const THIS: u32 = BASE + 0x400;
+    const POPUP: u32 = BASE + 0xc00;
+    const OWNER: u32 = BASE + 0xe00;
+    const MANAGER: u32 = BASE + 0xe40;
+    const TABLE: u32 = BASE + 0xe80;
+    const WTABLE: u32 = BASE + 0xf00;
+    const WIDGETS: u32 = BASE + 0x1000;
+    const LISTW: u32 = BASE + 0x1400;
+    const FONTW: u32 = BASE + 0x1500;
+    const FONT: u32 = BASE + 0x1600;
+    const SUGG: u32 = BASE + 0x1700;
+    const SCREEN: u32 = BASE + 0x1800;
+    const STR: u32 = BASE + 0x2000;
+    const GLYPHS: u32 = BASE + 0x3000;
+    const SLOT_TARGET: u32 = fakes::FAKE + 0x10;
+    const VSLOT_TARGET: u32 = fakes::FAKE + 0x20;
+    const SIZE_TARGET: u32 = fakes::FAKE + 0x30;
+    const FREE_TARGET: u32 = fakes::FAKE + 0x40;
+
+    const BUILD: u32 = 0x001a_9c50;
+    const FIND: u32 = 0x0039_d860;
+    const LIST_FONT_ENTRY: u32 = 0x0039_9920;
+    const MEASURE: u32 = 0x0039_1fb0;
+    /// The libc range `sprintf`/`strcmp` run through on the old side.
+    const LIBC: std::ops::Range<u32> = 0x0041_5000..0x0043_0000;
+    const PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
+    const FILE_BLOCK: u32 = 0x0045_0dfc;
+    const TIMERS: u32 = 0x0051_ed98;
+    const TIMER_NOW: u32 = 0x0045_0dd0;
+    const TBLK: u32 = TIMERS + 0xc;
+
+    /// The fake's answer for `target` (`a1` is the argument register before the call).
+    fn answer(c: &mut Cpu, target: u32, a1: u64) {
+        let n = |c: &mut Cpu, at: u32| {
+            let n = c.bus.read32(at);
+            c.bus.write32(at, n + 1);
+            n
+        };
+        match target {
+            BUILD => c.g[V0][0] = u64::from(POPUP),
+            SLOT_TARGET => {
+                let k = n(c, SLOT_N);
+                c.g[V0][0] = u64::from(c.bus.read32(SCRIPT + 4 * k));
+            }
+            FIND => {
+                let k = n(c, FIND_N);
+                let hidden = c.bus.read32(FIND_MASK) >> k & 1 != 0;
+                let entry = c.bus.read32(ENTRY_WORD);
+                c.g[V0][0] = match (entry, hidden) {
+                    (_, true) => 0,
+                    (0x001b_c400, _) => u64::from(WIDGETS + 0x100 * k),
+                    _ => u64::from(LISTW),
+                };
+            }
+            SIZE_TARGET => {
+                let width = c.bus.read32(WIDTH_WORD);
+                c.bus.write32(a1 as u32, width);
+            }
+            LIST_FONT_ENTRY => c.g[V0][0] = u64::from(FONT),
+            MEASURE => {
+                let k = n(c, MEASURE_N);
+                c.f[0] = [0x4120_0000, 0, 0x42c8_0000, 0x3f00_0000, 0xc0a0_0000][k as usize % 5];
+            }
+            0x003d_faf0 => c.g[V0][0] = 1,
+            _ => {}
+        }
+    }
+
+    macro_rules! gated {
+        ($(($name:ident, $prev:ident, $slot:path, $generated:path, $addr:expr)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, &$prev, $generated);
+                    }
+                    let a1 = c.g[A1][0];
+                    fakes::fake_call(c, $addr);
+                    answer(c, $addr, a1);
+                }
+            )*
+            fn install_fakes() {
+                $( fakes::hook(addr_of_mut!($slot), $name, &$prev); )*
+            }
+        };
+    }
+
+    gated!(
+        (
+            f_build,
+            P_BUILD,
+            ssx3_ee::s03::OVERRIDE_001A9C50,
+            ssx3_ee::s03::f_001a9c50__generated,
+            0x001a_9c50
+        ),
+        (
+            f_show,
+            P_SHOW,
+            ssx3_ee::s03::OVERRIDE_001A9BC0,
+            ssx3_ee::s03::f_001a9bc0__generated,
+            0x001a_9bc0
+        ),
+        (
+            f_set_hash,
+            P_SET_HASH,
+            ssx3_ee::s03::OVERRIDE_001C57C0,
+            ssx3_ee::s03::f_001c57c0__generated,
+            0x001c_57c0
+        ),
+        (
+            f_find,
+            P_FIND,
+            ssx3_ee::s13::OVERRIDE_0039D860,
+            ssx3_ee::s13::f_0039d860__generated,
+            0x0039_d860
+        ),
+        (
+            f_set_text,
+            P_SET_TEXT,
+            ssx3_ee::s13::OVERRIDE_003A0C50,
+            ssx3_ee::s13::f_003a0c50__generated,
+            0x003a_0c50
+        ),
+        (
+            f_query,
+            P_QUERY,
+            ssx3_ee::s06::OVERRIDE_00255F20,
+            ssx3_ee::s06::f_00255f20__generated,
+            0x0025_5f20
+        ),
+        (
+            f_checking,
+            P_CHECKING,
+            ssx3_ee::s03::OVERRIDE_001B47C0,
+            ssx3_ee::s03::f_001b47c0__generated,
+            0x001b_47c0
+        ),
+        (
+            f_load_error,
+            P_LOAD_ERROR,
+            ssx3_ee::s03::OVERRIDE_001B4FA0,
+            ssx3_ee::s03::f_001b4fa0__generated,
+            0x001b_4fa0
+        ),
+        (
+            f_visible,
+            P_VISIBLE,
+            ssx3_ee::s03::OVERRIDE_001B5068,
+            ssx3_ee::s03::f_001b5068__generated,
+            0x001b_5068
+        ),
+        (
+            f_list_font,
+            P_LIST_FONT,
+            ssx3_ee::s13::OVERRIDE_00399920,
+            ssx3_ee::s13::f_00399920__generated,
+            0x0039_9920
+        ),
+        (
+            f_measure,
+            P_MEASURE,
+            ssx3_ee::s12::OVERRIDE_00391FB0,
+            ssx3_ee::s12::f_00391fb0__generated,
+            0x0039_1fb0
+        ),
+        (
+            f_add_wide,
+            P_ADD_WIDE,
+            ssx3_ee::s13::OVERRIDE_0039A4B0,
+            ssx3_ee::s13::f_0039a4b0__generated,
+            0x0039_a4b0
+        ),
+        (
+            f_add_ascii,
+            P_ADD_ASCII,
+            ssx3_ee::s13::OVERRIDE_0039A3F8,
+            ssx3_ee::s13::f_0039a3f8__generated,
+            0x0039_a3f8
+        ),
+        (
+            f_cancel,
+            P_CANCEL,
+            ssx3_ee::s14::OVERRIDE_003DFAF0,
+            ssx3_ee::s14::f_003dfaf0__generated,
+            0x003d_faf0
+        ),
+        (
+            f_is_current,
+            P_IS_CURRENT,
+            ssx3_ee::s14::OVERRIDE_003E5440,
+            ssx3_ee::s14::f_003e5440__generated,
+            0x003e_5440
+        ),
+    );
+
+    static P_FORMAT: AtomicUsize = AtomicUsize::new(0);
+    static P_ASCII: AtomicUsize = AtomicUsize::new(0);
+    static P_BREAK: AtomicUsize = AtomicUsize::new(0);
+
+    fn format_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &P_FORMAT, ssx3_ee::s08::f_002c26d0__generated);
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+    }
+
+    fn ascii_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &P_ASCII, ssx3_ee::s08::f_002c2718__generated);
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+    }
+
+    /// The old `Font_FindLineBreakW` runs for real; `f12`/`f13` (the scale and width the typed
+    /// side leaves in the registers for the callee that follows) are put back afterwards.
+    fn break_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &P_BREAK, ssx3_ee::s12::f_00392680__generated);
+        }
+        let (scale, width) = (c.f[12], c.f[13]);
+        ssx3_ee::s12::f_00392680__generated(c);
+        c.f[12] = scale;
+        c.f[13] = width;
+    }
+
+    fn install() {
+        install_fakes();
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
+            format_old,
+            &P_FORMAT,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2718),
+            ascii_old,
+            &P_ASCII,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392680),
+            break_old,
+            &P_BREAK,
+        );
+    }
+
+    fn miss(c: &mut Cpu, target: u32) {
+        let a1 = c.g[A1][0];
+        fakes::fake_call(c, target);
+        answer(c, target, a1);
+    }
+
+    /// The old body's real producers are not compared; thread/timer natives are the typed side's
+    /// direct calls; everything else is as the kernel boundary maps it.
+    fn map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let target = call[0] as u32;
+        if LIBC.contains(&target)
+            || matches!(
+                target,
+                0x0031_7670
+                    | 0x0031_7618
+                    | 0x003e_fa48
+                    | 0x0039_7ad8
+                    | 0x0039_2680
+                    | 0x003e_5928
+                    | 0x003e_5398
+                    | 0x003e_56e0
+                    // `Utf8_DecodeCodePt`: the typed list-row code decodes the names natively.
+                    | 0x003e_f640
+                    | 0x003e_f600
+            )
+        {
+            return fakes::Map::Drop(0);
+        }
+        if target == 0x003e_5440 {
+            return fakes::Map::Drop(u64::from(c.bus.read32(CURRENT)));
+        }
+        fakes::kernel_map(c, call)
+    }
+
+    fn wide(seed: u32, low: u32) -> u64 {
+        u64::from(low)
+            | match seed % 3 {
+                0 => 0,
+                1 => 0x1234_5678_0000_0000,
+                _ => 0xffff_ffff_0000_0000,
+            }
+    }
+
+    fn put_wide(c: &mut Cpu, at: u32, text: &str) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for (k, unit) in units.iter().enumerate() {
+            c.bus.write16(at + 2 * k as u32, *unit);
+        }
+        c.bus.write16(at + 2 * units.len() as u32, 0);
+    }
+
+    fn put_bytes(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (k, byte) in bytes.iter().enumerate() {
+            c.bus.write8(at + k as u32, *byte);
+        }
+        c.bus.write8(at + bytes.len() as u32, 0);
+    }
+
+    fn base(c: &mut Cpu, seed: u32, entry: u32, calls: u32) -> difftest::Rng {
+        let r = fakes::machine(c, seed, 0x4e31_3547_0000_0000 ^ entry as u64, calls);
+        difftest::elf_image(c);
+        install();
+        c.hooks.miss = miss;
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(ENTRY_WORD, entry);
+        for at in [SLOT_N, FIND_N, MEASURE_N, FIND_MASK, WIDTH_WORD, CURRENT] {
+            c.bus.write32(at, 0);
+        }
+        c.pc = entry;
+        r
+    }
+
+    /// The string owner chain of `localised` (`gp - 0x848`): slot 4 of the table answers the
+    /// scripted pointers.
+    fn strings_chain(c: &mut Cpu) {
+        let gp = c.g[GP][0] as u32;
+        c.bus.write32(gp.wrapping_sub(0x848), OWNER);
+        c.bus.write32(OWNER + 0x8c, MANAGER);
+        c.bus.write32(MANAGER + 4, TABLE);
+        c.bus.write16(TABLE + 0x20, 8);
+        c.bus.write32(TABLE + 0x24, SLOT_TARGET);
+    }
+
+    fn fill(c: &mut Cpu, r: &mut difftest::Rng, at: u32, bytes: u32) {
+        for offset in (0..bytes).step_by(4) {
+            c.bus.write32(at + offset, r.next_u32());
+        }
+    }
+
+    // ---- ShowCardErrorPopup. ----------------------------------------------------------------
+
+    const NAMES: [&str; 4] = ["A", "", "Memory Card (8MB)(PS2)", "Slot \u{e9}"];
+    const FORMAT_INT_WIDE: [&str; 5] = ["Card %d: %s", "%d%s", "[%3d] %-8s|", "%%%d %s", "none"];
+    const FORMAT_WIDE: [&str; 5] = ["Card: %s", "%s", "x%sy", "[%10s]", "none"];
+    const FORMAT_WIDE_WIDE: [&str; 5] = ["%s / %s", "%s%s", "%s", "none", "[%-6s] %5s"];
+    /// (error, slot): every case, both slot paths of 2, 64-bit compares that must not match.
+    const CASES: [(u64, u64); 12] = [
+        (2, u64::MAX),
+        (2, 0),
+        (2, 7),
+        (2, 0xffff_ffff),
+        (0x14, 4),
+        (0x14, u64::MAX),
+        (0x18, 0),
+        (0x18, 0xffff_ffff),
+        (6, 1),
+        (0, 1),
+        (0x1_0000_0014, 2),
+        (u64::MAX, 3),
+    ];
+
+    fn card_error_setup(c: &mut Cpu, seed: u32) {
+        let mut r = base(c, seed, 0x001b_4888, 12);
+        fill(c, &mut r, THIS, 0x800);
+        fill(c, &mut r, POPUP, 0x200);
+        strings_chain(c);
+        let (error, slot) = CASES[seed as usize % CASES.len()];
+        let pick = (seed / CASES.len() as u32) as usize;
+        for (k, name) in NAMES.iter().enumerate() {
+            put_wide(c, STR + 0x100 * k as u32, name);
+        }
+        for k in 0..5u32 {
+            put_wide(c, STR + 0x400 + 0x80 * k, FORMAT_INT_WIDE[k as usize]);
+            put_wide(c, STR + 0x600 + 0x80 * k, FORMAT_WIDE[k as usize]);
+            put_wide(c, STR + 0x800 + 0x80 * k, FORMAT_WIDE_WIDE[k as usize]);
+        }
+        let name = STR + 0x100 * (pick % 4) as u32;
+        let script: &[u32] = match error {
+            2 => &[name, STR + 0x400 + 0x80 * (pick % 5) as u32],
+            0x14 => &[STR + 0x600 + 0x80 * (pick % 5) as u32],
+            0x18 => &[name, STR + 0x800 + 0x80 * (pick % 5) as u32],
+            _ => &[],
+        };
+        for (k, word) in script.iter().enumerate() {
+            c.bus.write32(SCRIPT + 4 * k as u32, *word);
+        }
+        c.g[A0][0] = wide(seed, THIS);
+        c.g[A1][0] = wide(seed + 1, 0x840 + seed);
+        c.g[A2][0] = error;
+        c.g[A3][0] = slot;
+    }
+
+    // Branches reached: error 2 with and without a card number (slot -1, 0, 7 and a 32-bit -1),
+    // 0x14 and 0x18 with five formats each, 6, an error that matches nothing and two that only
+    // differ in the upper register half; every fake call unwinds in turn. Not reproduced: a
+    // format the engine faults on (the old buffer would overflow).
+    #[test]
+    fn show_card_error_popup_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001b4888__generated,
+            net_config_show_card_error_popup_a,
+            96,
+            &card_error_setup,
+            map,
+            &[],
+        );
+    }
+
+    // ---- FillNameSuggestions. ---------------------------------------------------------------
+
+    fn names_setup(c: &mut Cpu, seed: u32) {
+        let mut r = base(c, seed, 0x001b_c400, 12);
+        fill(c, &mut r, THIS, 0x800);
+        c.bus.write32(THIS + 0x40, SCREEN);
+        c.bus.write32(THIS + 0x6d8, SUGG);
+        fill(c, &mut r, SUGG, 0x40);
+        c.bus.write32(SUGG + 0x24, seed % 6);
+        c.bus.write32(FIND_MASK, seed / 6 % 16);
+        for i in 0..4u32 {
+            let widget = WIDGETS + 0x100 * i;
+            c.bus.write32(widget + 8, WTABLE);
+        }
+        c.bus
+            .write16(WTABLE + 0x40, [0u16, 8, 0xfff8][(seed % 3) as usize]);
+        c.bus.write32(WTABLE + 0x44, VSLOT_TARGET);
+        c.g[A0][0] = wide(seed, THIS);
+    }
+
+    // Branches reached: every suggestion count 0..5 (text from the table or the placeholder,
+    // shown or hidden), every subset of the four widgets missing, three receiver deltas, and each
+    // fake call unwinding in turn.
+    #[test]
+    fn fill_name_suggestions_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001bc400__generated,
+            dup_fill_name_suggestions_a,
+            96,
+            &names_setup,
+            map,
+            &[PRINTF_STATICS],
+        );
+    }
+
+    // ---- LoadConfigList. --------------------------------------------------------------------
+
+    const CONFIG_TEXT: [&str; 6] = [
+        "Config",
+        "A very long network configuration name that will certainly need wrapping across rows",
+        "caf\u{e9} \u{f1}",
+        "",
+        "x y z  w",
+        "\u{1F600}smile",
+    ];
+
+    fn load_list_setup(c: &mut Cpu, seed: u32) {
+        let mut r = base(c, seed, 0x001b_4cd8, 24);
+        fill(c, &mut r, THIS, 0x800);
+        let gp = c.g[GP][0] as u32;
+        let found = [u32::MAX, 0, 1, 2, 3, 4, 5, 9, 2, 3, 1, 4][seed as usize % 12];
+        let toggle = seed / 12 % 2;
+        c.bus.write32(gp.wrapping_sub(0x1570), toggle);
+        c.bus
+            .write32(gp.wrapping_sub(0x1560) + 4 * toggle, r.next_u32());
+        c.bus.write32(gp.wrapping_sub(0x238), r.next_u32());
+        c.bus.write32(gp.wrapping_sub(0x234), found);
+        c.bus.write32(THIS + 0x40, SCREEN);
+        c.bus.write32(THIS + 0x6e4, WIDGETS);
+        c.bus.write32(THIS + 0x6e8, FONTW);
+        c.bus.write32(THIS + 0x70c, seed / 24 % 2);
+        c.bus.write32(
+            FONTW + 0x50,
+            [0x3f80_0000, 0x3f00_0000, 0x4000_0000][(seed % 3) as usize],
+        );
+        c.bus.write32(
+            FONTW + 0x54,
+            [0x3f80_0000, 0x3e80_0000, 0x3fc0_0000][(seed / 3 % 3) as usize],
+        );
+        c.bus.write32(LISTW + 8, WTABLE);
+        c.bus
+            .write16(WTABLE + 0xa0, [0u16, 8, 0xfff8][(seed % 3) as usize]);
+        c.bus.write32(WTABLE + 0xa4, SIZE_TARGET);
+        c.bus.write32(
+            WIDTH_WORD,
+            [0x4220_0000, 0, 0x4400_0000, 0x49f4_2400][(seed / 2 % 4) as usize],
+        );
+        // A font whose glyph table is indexed directly (every unit below `last`).
+        c.bus.write32(FONT, 0);
+        c.bus.write32(FONT + 4, GLYPHS);
+        c.bus.write32(FONT + 8, 0);
+        c.bus.write32(FONT + 0xc, 0x20);
+        c.bus.write32(FONT + 0x10, 0x1_0000);
+        c.bus.write32(
+            FONT + 0x28,
+            [0, 0x4000_0000, 0xc0a0_0000][(seed % 3) as usize],
+        );
+        for offset in 0..0xd00u32 {
+            c.bus.write8(GLYPHS + offset, (r.next_u32() % 9) as u8);
+        }
+        for i in 0..4u32 {
+            let text = CONFIG_TEXT[((seed + i) % 6) as usize];
+            put_bytes(c, 0x0053_67d2 + 0x100 * i, text.as_bytes());
+        }
+        c.g[A0][0] = wide(seed, THIS);
+    }
+
+    // Branches reached: no configuration or an error, first try (toggle 0: card 1 and the
+    // checking popup) and later (error word set: the load error popup; clear: back to card 0);
+    // count 0; one to four configurations (the count of nine and five are capped at 4), with
+    // and without the numbered prefix, plain, accented, empty, wrapped (long) and four-byte
+    // names; list widths zero, small, large; three receiver deltas; each fake call unwinding in
+    // turn. Not reproduced: a continuation byte as a lead byte (the old buffer word is stale),
+    // the old body's event delivery at the loop back edge and the pure `strcmp`.
+    #[test]
+    fn load_config_list_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001b4cd8__generated,
+            net_config_load_config_list_a,
+            144,
+            &load_list_setup,
+            map,
+            &[PRINTF_STATICS],
+        );
+    }
+
+    // ---- AsyncFile_Shutdown. ----------------------------------------------------------------
+
+    fn shutdown_setup(c: &mut Cpu, seed: u32) {
+        let _r = base(c, seed, 0x003d_f570, 0);
+        let mode = seed % 7;
+        let (count, busy, current) = match mode {
+            0 | 1 => (0, false, false),
+            2 => (1, false, false),
+            3 => (2, false, false),
+            4 | 6 => (1, true, true),
+            _ => (2, true, true),
+        };
+        // The timer table (`EATimer_ServiceCallbacks`): timer 2 overlays the block's request
+        // word; while busy the first service pass runs it and reschedules it, which clears it.
+        for i in 0..0x40u32 {
+            c.bus.write32(TIMERS + 4 * i, 0);
+        }
+        c.bus.write32(TIMER_NOW, 0x100);
+        if busy {
+            c.bus.write32(TIMERS + 0x20, fakes::FAKE);
+            c.bus.write32(TIMERS + 0x24, 0xffff_ff00);
+            c.bus.write32(TIMERS + 0x28, 0x42);
+        }
+        c.bus.write32(CURRENT, current as u32);
+        // The thread the native `EAThread_IsCurrent(0)` compares with: equal ids when current.
+        c.bus.write32(FILE_BLOCK, 0x7777_0001);
+        c.hooks.thread_id = |c| {
+            if c.bus.read32(CURRENT) != 0 {
+                0x7777_0001
+            } else {
+                0x7777_0002
+            }
+        };
+        c.bus.write32(POOL_BASE, if mode == 0 { 0 } else { TBLK });
+        c.bus.write32(POOL_COUNT, count);
+        c.bus.write32(MEM_FREE, FREE_TARGET);
+    }
+
+    // Branches reached: no pool; an empty pool; one or two idle records (cancelled, then torn
+    // down, the current-thread answer either way); one or two busy records that the wait loop
+    // services (the timer pass clears the request word, then the yield). Not reached: a wait on
+    // another thread's request (nothing here would complete it: the typed side halts after 0x4000
+    // rounds). Not reproduced: the old body's event delivery in its loops (native code charges no
+    // cycles).
+    #[test]
+    fn async_file_shutdown_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003df570__generated,
+            async_file_shutdown_a,
+            28,
+            &shutdown_setup,
+            map,
+            &[],
         );
     }
 }

@@ -963,6 +963,82 @@ value_adapter!(
     flag = 1
 );
 
+/// The `UIListBox` words the owned list helpers read: the entry count (`+0x318`), the selected
+/// index (`+0x319`) and the entries (`+0xa4` is the data word of entry 0, `0x14` apart).
+pub(crate) mod list_box {
+    pub const COUNT: u32 = 0x318;
+    pub const SELECTED: u32 = 0x319;
+    pub const ENTRY_DATA: u32 = 0xa4;
+    pub const ENTRY_STRIDE: u32 = 0x14;
+}
+
+/// `UIListBox_FindItemByValue` (0x39a768) as an owned result: the index of the first entry whose
+/// whole data word (sign-extended) equals `key`. The old body stored it through an out pointer;
+/// the typed callers keep it in Rust. (The boundary oracle's old side runs the real routine and
+/// drops its call from the comparison.)
+pub(crate) fn list_box_find_value(c: &mut Cpu, list: u64, key: u64) -> Option<u8> {
+    let count = c.lbu(at(list, list_box::COUNT));
+    (0..count).find_map(|index| {
+        let entry = at(
+            list,
+            list_box::ENTRY_DATA + index as u32 * list_box::ENTRY_STRIDE,
+        );
+        (c.lw(entry) == key).then_some(index as u8)
+    })
+}
+
+/// `UIListBox_SetSelection` (0x39a7a8): the low byte of `index` becomes the selection when it
+/// is below the entry count.
+pub(crate) fn list_box_set_selection(c: &mut Cpu, list: u64, index: u64) {
+    let index = index & 0xff;
+    if index < c.lbu(at(list, list_box::COUNT)) {
+        c.sb(at(list, list_box::SELECTED), index);
+    }
+}
+
+/// Select the entry holding `key`. The old bodies handed the out byte of the lookup to the
+/// selection call even when nothing matched (an unwritten stack byte, zero in practice); the
+/// typed code selects the first entry then.
+pub(crate) fn list_box_select_value(c: &mut Cpu, list: u64, key: u64) {
+    let index = list_box_find_value(c, list, key).unwrap_or(0);
+    list_box_set_selection(c, list, index as u64);
+}
+
+/// `cFEStateOptionsController_RefreshListBoxes` (0x18cdc0): sets each of the four list boxes'
+/// current entry from the player interface: "1lb"/"2lb" the dual-shock flag of pad 0/1,
+/// "3lb"/"4lb" the controller mapping of pad 0/1 (and the config text for pad 0's mapping).
+/// Answers the last call's `v0` (the old body's result is whatever its last call left).
+pub fn options_controller_refresh_list_boxes(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[library, 1])?;
+    let mut answer = interface;
+    for (name, getter, pad) in [
+        (la(0x004a_0000, 0x1568), PLAYER_GET_VIBRATION, 0),
+        (la(0x004a_0000, 0x1570), PLAYER_GET_VIBRATION, 1),
+        (la(0x004a_0000, 0x15c8), PLAYER_GET_CONTROL_MAP, 0),
+        (la(0x004a_0000, 0x1578), PLAYER_GET_CONTROL_MAP, 1),
+    ] {
+        let list = find_named(c, this, name as u64)?;
+        answer = list;
+        if list == 0 {
+            continue;
+        }
+        let key = call(c, getter, &[interface, pad])?;
+        list_box_select_value(c, list, key);
+        answer = key;
+        if name == la(0x004a_0000, 0x15c8) {
+            let mapping = call(c, PLAYER_GET_CONTROL_MAP, &[interface, 0])?;
+            answer = call(c, OPTIONS_SHOW_CONFIG_TEXT, &[this, (mapping == 0) as u64])?;
+        }
+    }
+    Ok(answer)
+}
+value_adapter!(
+    options_controller_refresh_list_boxes_a,
+    options_controller_refresh_list_boxes,
+    this = 0
+);
+
 /// One vibration countdown of the controller's update: while the pending bit is set the counter
 /// ticks down; at zero the bit is cleared and the motor shut off. Answers the `v0` the block
 /// leaves: the decremented counter, or the shut-off call's answer.
@@ -1959,6 +2035,116 @@ value_adapter!(
     scale = 3,
     color = 4
 );
+
+// ---------------------------------------------------------------------------------------------
+// HUD_DrawPanelSegment (0x21ea00).
+
+/// A panel taller than this gets 36-pixel end caps (eight vertices instead of four).
+const PANEL_CAP_MIN_HEIGHT: FpuF32 = FpuF32(0x4290_0000);
+/// The height of one cap.
+const PANEL_CAP_HEIGHT: FpuF32 = FpuF32(0x4210_0000);
+
+/// One strip vertex of a panel segment: texture `(u, v)`, the four integer colour words and the
+/// position `(x, y)`.
+#[derive(Clone, Copy)]
+struct PanelVertex {
+    u: FpuF32,
+    v: FpuF32,
+    colour: [u64; 4],
+    x: FpuF32,
+    y: FpuF32,
+}
+
+/// The vertices of `HUD_DrawPanelSegment` as Rust values: a strip of rows, each a left and a
+/// right vertex (`u0` and `u1`). One row pair (four vertices) for a panel up to 72 high; above
+/// that three row pairs: the top cap (36 high, `v0` to the middle v), the body (between the
+/// caps, all at the middle v) and the bottom cap (`middle v` to `v1`).
+fn panel_segment_vertices(
+    colour: [u64; 4],
+    (x0, y0): (FpuF32, FpuF32),
+    (width, height): (FpuF32, FpuF32),
+    (u0, v0, u1, v1): (FpuF32, FpuF32, FpuF32, FpuF32),
+) -> Vec<PanelVertex> {
+    let x1 = x0 + width;
+    let y1 = y0 + height;
+    // (y, v) of each row.
+    let rows: Vec<(FpuF32, FpuF32)> = if PANEL_CAP_MIN_HEIGHT.lt(height) {
+        let middle = (v0 + v1) * FpuF32(0x3f00_0000);
+        vec![
+            (y0, v0),
+            (y0 + PANEL_CAP_HEIGHT, middle),
+            (y1 - PANEL_CAP_HEIGHT, middle),
+            (y1, v1),
+        ]
+    } else {
+        vec![(y0, v0), (y1, v1)]
+    };
+    rows.into_iter()
+        .flat_map(|(y, v)| [(x0, u0), (x1, u1)].map(|(x, u)| PanelVertex { u, v, colour, x, y }))
+        .collect()
+}
+
+/// `HUD_DrawPanelSegment(_, colour, pos, w, h, u0, v0, u1, v1)` (0x21ea00): a textured panel piece
+/// as one vertex strip through the graphics owner's draw slot. The colour channels are scaled by
+/// 128 to integers (red goes in the word at `+0x1c`, the others at `+0x10..+0x18`), `q` is 1.
+/// The vertices (0x30 bytes each) are written into scratch lent to the draw call: the strip's
+/// consumer is a virtual slot, so this is an ABI view at a real boundary. Answers its `v0`.
+pub fn hud_draw_panel_segment(
+    c: &mut Cpu,
+    colour: u64,
+    pos: u64,
+    size: (FpuF32, FpuF32),
+    texture: (FpuF32, FpuF32, FpuF32, FpuF32),
+) -> R<u64> {
+    let k128 = FpuF32(0x4300_0000);
+    let scaled = |c: &mut Cpu, field: u32| (fl(c, colour, field) * k128).to_i32() as u32 as u64;
+    let words = [scaled(c, 0), scaled(c, 4), scaled(c, 8), scaled(c, 0xc)];
+    let origin = (fl(c, pos, 0), fl(c, pos, 4));
+    let vertices = panel_segment_vertices(words, origin, size, texture);
+    with_stack(c, vertices.len() as u32 * HUD_VERTEX_SIZE, |c, buffer| {
+        for (index, vertex) in vertices.iter().enumerate() {
+            let base = buffer.wrapping_add(HUD_VERTEX_SIZE * index as u32);
+            fw_at(c, base, vertex.u);
+            fw_at(c, base.wrapping_add(4), vertex.v);
+            fw_at(c, base.wrapping_add(8), FpuF32::ONE);
+            c.sw(base.wrapping_add(0x1c), vertex.colour[0]);
+            c.sw(base.wrapping_add(0x10), vertex.colour[1]);
+            c.sw(base.wrapping_add(0x14), vertex.colour[2]);
+            c.sw(base.wrapping_add(0x18), vertex.colour[3]);
+            fw_at(c, base.wrapping_add(0x20), vertex.x);
+            fw_at(c, base.wrapping_add(0x24), vertex.y);
+            c.sw(base.wrapping_add(0x28), 0);
+            fw_at(c, base.wrapping_add(0x2c), FpuF32::ONE);
+        }
+        let owner = gpw(c, GP_TEXTURE_OWNER);
+        vcall(
+            c,
+            owner,
+            0x10d8,
+            GRAPHICS_DRAW_SLOT,
+            &[vertices.len() as u64, buffer as u64, 0],
+        )
+    })
+}
+
+/// The register-level entry: `a1` the colour, `a2` the position, `f12..f17` the size and the
+/// texture rectangle.
+pub fn hud_draw_panel_segment_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let size = (abi::farg(c, 0), abi::farg(c, 1));
+    let texture = (
+        abi::farg(c, 2),
+        abi::farg(c, 3),
+        abi::farg(c, 4),
+        abi::farg(c, 5),
+    );
+    let (colour, pos) = (abi::arg64(c, 1), abi::arg64(c, 2));
+    if let Ok(value) = hud_draw_panel_segment(c, colour, pos, size, texture) {
+        c.g[V0][0] = value;
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // The in-race text, time and meter draws (n45 list H2). The element getters, the text measure,
@@ -3013,6 +3199,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateOptionsController_v21",
     ),
     (
+        0x0018_cdc0,
+        options_controller_refresh_list_boxes_a,
+        "cFEStateOptionsController_RefreshListBoxes",
+    ),
+    (
         0x0018_cf50,
         options_controller_show_config_text_a,
         "cFEStateOptionsController_ShowConfigText",
@@ -3118,6 +3309,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001e_94e0, hud_set_icon_text_a, "HUD_SetIconText"),
     (0x001e_9540, hud_set_icon_text_w_a, "HUD_SetIconTextW"),
     (0x001f_1338, hud_draw_rect_a, "HUD_DrawRect"),
+    (
+        0x0021_ea00,
+        hud_draw_panel_segment_a,
+        "HUD_DrawPanelSegment",
+    ),
     (
         0x001f_1b30,
         hud_draw::hud_draw_text_elem_a,
@@ -3241,6 +3437,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateOptionsController_v21",
     ),
     (
+        0x0018_cdc0,
+        options_controller_refresh_list_boxes_a,
+        "cFEStateOptionsController_RefreshListBoxes",
+    ),
+    (
         0x0018_cf50,
         options_controller_show_config_text_a,
         "cFEStateOptionsController_ShowConfigText",
@@ -3371,6 +3572,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x001e_94e0, hud_set_icon_text_a, "HUD_SetIconText"),
     (0x001e_9540, hud_set_icon_text_w_a, "HUD_SetIconTextW"),
     (0x001f_1338, hud_draw_rect_a, "HUD_DrawRect"),
+    (
+        0x0021_ea00,
+        hud_draw_panel_segment_a,
+        "HUD_DrawPanelSegment",
+    ),
     (
         0x001f_1b30,
         hud_draw::hud_draw_text_elem_a,
@@ -3992,6 +4198,7 @@ mod tests {
             }
             0x001e_92a8 => hud_layout_fixture(c, &mut rng, seed),
             0x001f_1338 => hud_rect_fixture(c, &mut rng, seed, &mut a1, &mut a2, &mut a3, &mut t0),
+            0x0021_ea00 => hud_panel_fixture(c, &mut rng, seed, &mut a1, &mut a2),
             _ => {}
         }
         c.g[A0][0] = a0;
@@ -4089,6 +4296,36 @@ mod tests {
         }
         c.bus.write32(GOBJ + 0xe84, HUD + 0x300);
         c.bus.write32(HUD + 0x300 + 0x10, rng.next_u32());
+    }
+
+    /// `HUD_DrawPanelSegment`: a colour and a position, the size in `f12`/`f13` (heights below,
+    /// at and above 72: four or eight vertices) and the texture rectangle in `f14..f17`.
+    fn hud_panel_fixture(
+        c: &mut Cpu,
+        rng: &mut difftest::Rng,
+        seed: u32,
+        colour: &mut u64,
+        pos: &mut u64,
+    ) {
+        *colour = (HUD + 0x100) as u64;
+        *pos = (HUD + 0x120) as u64;
+        for k in 0..4u32 {
+            let value = [0.0f32, 1.0, 0.5, 0.2, 1.2, -0.1, 0.999][(rng.next_u32() % 7) as usize];
+            put_float(c, HUD + 0x100 + 4 * k, value);
+        }
+        for k in 0..2u32 {
+            put_float(c, HUD + 0x120 + 4 * k, (rng.next_u32() % 640) as f32 / 2.0);
+        }
+        c.f[12] = ((rng.next_u32() % 400) as f32 / 2.0).to_bits();
+        c.f[13] = match seed % 4 {
+            0 => 72.0f32.to_bits(),
+            1 => ((rng.next_u32() % 72) as f32).to_bits(),
+            _ => (72.5 + (rng.next_u32() % 300) as f32).to_bits(),
+        };
+        for register in 14..18 {
+            c.f[register] = ((rng.next_u32() % 1000) as f32 / 500.0).to_bits();
+        }
+        c.bus.write32(GOBJ + 0xe84, HUD + 0x300);
     }
 
     macro_rules! boundary_test {
@@ -4638,6 +4875,51 @@ mod tests {
         options_controller_show_config_text_a,
         64
     );
+    /// The old side runs the real `UIListBox_FindItemByValue` / `SetSelection` (generated); the
+    /// typed side does the lookup in Rust, so those two calls are not compared.
+    fn drop_list_calls(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0039_a768 | 0x0039_a7a8 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    /// Real list boxes behind the first thirteen widgets: an entry count (zero to four, so
+    /// `SetSelection` both takes and refuses an index), a stale selection byte and entry data
+    /// words that the player interface's answers (0, 1, 2, -1) match or miss.
+    fn list_boxes(c: &mut Cpu, seed: u32) {
+        for k in 0..13u32 {
+            let list = widget(k);
+            c.bus.write8(list + list_box::COUNT, ((seed + k) % 5) as u8);
+            c.bus.write8(list + list_box::SELECTED, 7);
+            for i in 0..4u32 {
+                let word = [0u32, 1, 2, 0xffff_ffff, 5][((seed / 3 + k + 2 * i) % 5) as usize];
+                c.bus.write32(
+                    list + list_box::ENTRY_DATA + i * list_box::ENTRY_STRIDE,
+                    word,
+                );
+            }
+        }
+    }
+
+    /// `cFEStateOptionsController_RefreshListBoxes`: each of the four list boxes present or
+    /// missing, a key found at some index, at the first entry or not at all (the old body then
+    /// selects through a zeroed stack byte, the typed code selects entry 0), the pad mapping
+    /// zero or not. `v0` is not compared (the old body leaves the last call's).
+    #[test]
+    fn options_controller_refresh_list_boxes_boundary() {
+        fakes::boundary_mapped(
+            ee::s02::f_0018cdc0__generated,
+            options_controller_refresh_list_boxes_a,
+            96,
+            &|c, seed| {
+                setup(c, seed, 0x0018_cdc0);
+                list_boxes(c, seed);
+            },
+            drop_list_calls,
+            &[],
+        );
+    }
     boundary_test!(
         options_controller_update_boundary,
         0x0018_d058,
@@ -4846,6 +5128,16 @@ mod tests {
         0x001f_1338,
         ee::s04::f_001f1338__generated,
         hud_draw_rect_a,
+        96
+    );
+    // `HUD_DrawPanelSegment`: heights below 72 (four vertices), at 72 and above (eight, with the
+    // end caps), random colours, position and texture rectangle; the draw slot is the fake (its
+    // vertex array is journaled).
+    boundary_test!(
+        hud_draw_panel_segment_boundary,
+        0x0021_ea00,
+        ee::s05::f_0021ea00__generated,
+        hud_draw_panel_segment_a,
         96
     );
 }
