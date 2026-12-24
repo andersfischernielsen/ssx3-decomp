@@ -3,10 +3,13 @@
 //! save and remove-flag methods, the manager save, the animation-object base constructor and
 //! the group mesh release.
 //!
-//! `cFlagManager`, its fifteen `0x188`-byte flag groups, the flag-group fields, the stream and
+//! The flag manager's head and its fifteen flag groups are typed state
+//! ([`crate::flagstate`]), taken once per call in the per-frame functions; the stream and
 //! mesh-manager vtables, the animation-object object/node/definition layouts and the `gp`
 //! constants stay in guest RAM at their real addresses, reached through the named offsets
-//! below. Calls into code that is still register-level stay `call_full` calls by address with
+//! below. `GroupSave` releases a group before its stream copies the header from the block
+//! and takes the member count and roster back after the call, as the old body loaded them.
+//! Calls into code that is still register-level stay `call_full` calls by address with
 //! whole 64-bit argument lanes (same-unit calls included), so the call logs match the
 //! generated twins'.
 //!
@@ -22,6 +25,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::flagstate::{FlagGroup, FlagManager, ROSTER_LEN};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -57,40 +61,8 @@ const GP_RIPPLE_PHASE: u32 = 0x2af0; // 0.01
 const GP_RIPPLE_OMEGA: u32 = 0x2aec; // +2*pi
 const GP_RIPPLE_PHASE_SCALE: u32 = 0x2ae8; // 81.4873
 
-/// Flag-group layout (a `0x188`-byte group inside `cFlagManager`, embedded from `+0x20`).
-const GROUP_PINNED: u32 = 0x00;
-const GROUP_MIRROR: u32 = 0x01;
-const GROUP_EDGE_ONLY: u32 = 0x02;
-const GROUP_AMP: u32 = 0x14;
-const GROUP_FREQ_0: u32 = 0x24;
-const GROUP_FREQ_1: u32 = 0x28;
-const GROUP_RIPPLE_FREQ_0: u32 = 0x2c;
-const GROUP_RIPPLE_FREQ_1: u32 = 0x30;
-const GROUP_SHAPE_CALM: u32 = 0x34;
-const GROUP_SHAPE_CALM_1: u32 = 0x38;
-const GROUP_SHAPE_CALM_2: u32 = 0x3c;
-const GROUP_SHAPE_WIND: u32 = 0x40;
-const GROUP_SHAPE_WIND_1: u32 = 0x44;
-const GROUP_SHAPE_WIND_2: u32 = 0x48;
-const GROUP_WIND_BLEND: u32 = 0x4c;
-const GROUP_ACTIVE: u32 = 0x5c;
-const GROUP_MESH: u32 = 0x60;
-const GROUP_COLUMNS: u32 = 0x64;
-const GROUP_ROWS: u32 = 0x68;
-const GROUP_COLUMN_SPAN: u32 = 0x6c;
-const GROUP_ROW_SPAN: u32 = 0x70;
-const GROUP_MEM: u32 = 0x74;
-const GROUP_REST_VERTS: u32 = 0x74;
-const GROUP_PHASES: u32 = 0x78;
-const GROUP_ITEMS: u32 = 0x94;
-
-/// `cFlagManager` layout.
-const MANAGER_WIND: u32 = 0x10;
-const MANAGER_BASE: u32 = 0x14;
-const MANAGER_OFFSET: u32 = 0x18;
-const MANAGER_PHASE: u32 = 0x1c;
-const MANAGER_GROUPS: u32 = 0x20;
-const MANAGER_GROUP_STRIDE: u32 = 0x188;
+/// The manager's mesh manager (the graphics manager at `gp + 0x2a90`): its virtual table at
+/// `+0x10d8`.
 const MANAGER_MESH_MANAGER_VTABLE: u32 = 0x10d8;
 const MANAGER_GLOBAL_GP: u32 = 0x2a90;
 const TIMING_GP: u32 = 0x2a74;
@@ -150,11 +122,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-#[inline]
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.sw(a, v.0 as u64);
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -165,20 +132,24 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-fn copy12(c: &mut Cpu, dst: u32, src: u32) {
-    let mut bytes = [0u8; 12];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = c.bus.read8(src.wrapping_add(i as u32));
-    }
-    for (i, b) in bytes.into_iter().enumerate() {
-        c.bus.write8(dst.wrapping_add(i as u32), b);
-    }
-}
-
 fn write_vertex(c: &mut Cpu, at: u32, v: [FpuF32; 3]) {
     c.sw(at, v[0].0 as u64);
     c.sw(at.wrapping_add(4), v[1].0 as u64);
     c.sw(at.wrapping_add(8), v[2].0 as u64);
+}
+
+/// The group values `GroupComputeVerts` needs, taken once for the whole call.
+#[derive(Clone, Copy)]
+struct VertsGroup {
+    mirror: bool,
+    edge_only: bool,
+    cols: i32,
+    col_span: u32,
+    row_span: u32,
+    freq: [u32; 2],
+    ripple_freq: [u32; 2],
+    shape_calm: [u32; 3],
+    shape_wind: [u32; 3],
 }
 
 /// One column of the cloth flag's offset table: the wave weights, travelling-wave
@@ -186,7 +157,7 @@ fn write_vertex(c: &mut Cpu, at: u32, v: [FpuF32; 3]) {
 #[allow(clippy::too_many_arguments)]
 fn compute_column_offsets(
     c: &mut Cpu,
-    group: u32,
+    group: &VertsGroup,
     wind_blend: FpuF32,
     not_animated: bool,
     folded: bool,
@@ -200,7 +171,7 @@ fn compute_column_offsets(
 ) {
     let gp = c.g[GP][0] as u32;
     let half = FpuF32(0x3f00_0000);
-    let span = rdf(c, group.wrapping_add(GROUP_COLUMN_SPAN));
+    let span = FpuF32(group.col_span);
     let mut slot_index = col_index;
     let f4 = col_float.div(span);
     let mut f3 = f4;
@@ -210,9 +181,8 @@ fn compute_column_offsets(
         if half.lt(f3) {
             f3 = FpuF32::ONE - f3;
         }
-    } else if c.lb(group.wrapping_add(GROUP_MIRROR)) == 1 {
-        let columns = c.lw(group.wrapping_add(GROUP_COLUMNS)) as u32;
-        slot_index = columns.wrapping_sub(col_index).wrapping_sub(1);
+    } else if group.mirror {
+        slot_index = (group.cols as u32).wrapping_sub(col_index).wrapping_sub(1);
     }
 
     // First wave: `f5 = ratio * omega`; the index scale and sin/cos table.
@@ -221,7 +191,7 @@ fn compute_column_offsets(
     let phase0 = phases[0];
     let index_scale = rdf(c, gp.wrapping_sub(GP_WAVE_INDEX));
     let amp0 = amps[0];
-    let f1 = f5 * rdf(c, group.wrapping_add(GROUP_FREQ_0));
+    let f1 = f5 * FpuF32(group.freq[0]);
     let f0 = (phase0 + f1) * index_scale;
     let idx1 = (f0.to_i32() as u32) & 0x1ff;
     let sin1 = rdf(c, WAVE_TABLE.wrapping_add(idx1.wrapping_mul(4)));
@@ -238,7 +208,7 @@ fn compute_column_offsets(
     // Second wave.
     let phase1 = phases[1];
     let amp1 = amps[1];
-    let f1 = f5 * rdf(c, group.wrapping_add(GROUP_FREQ_1));
+    let f1 = f5 * FpuF32(group.freq[1]);
     let f0 = (phase1 + f1) * index_scale;
     let idx2 = (f0.to_i32() as u32) & 0x1ff;
     let sin2 = rdf(c, WAVE_TABLE.wrapping_add(idx2.wrapping_mul(4)));
@@ -254,12 +224,12 @@ fn compute_column_offsets(
 
     // Wind-blended static shape terms.
     let one_minus_wind = FpuF32::ONE - wind_blend;
-    let static_x_wind = (rdf(c, group.wrapping_add(GROUP_SHAPE_WIND)) * f3) * wind_blend;
-    let static_x_calm = (rdf(c, group.wrapping_add(GROUP_SHAPE_CALM)) * f3) * one_minus_wind;
-    let static_y_wind = (rdf(c, group.wrapping_add(GROUP_SHAPE_WIND_1)) * f3) * wind_blend;
-    let static_y_calm = (rdf(c, group.wrapping_add(GROUP_SHAPE_CALM_1)) * f3) * one_minus_wind;
-    let static_z_wind = (rdf(c, group.wrapping_add(GROUP_SHAPE_WIND_2)) * f3) * wind_blend;
-    let static_z_calm = (rdf(c, group.wrapping_add(GROUP_SHAPE_CALM_2)) * f3) * one_minus_wind;
+    let static_x_wind = (FpuF32(group.shape_wind[0]) * f3) * wind_blend;
+    let static_x_calm = (FpuF32(group.shape_calm[0]) * f3) * one_minus_wind;
+    let static_y_wind = (FpuF32(group.shape_wind[1]) * f3) * wind_blend;
+    let static_y_calm = (FpuF32(group.shape_calm[1]) * f3) * one_minus_wind;
+    let static_z_wind = (FpuF32(group.shape_wind[2]) * f3) * wind_blend;
+    let static_z_calm = (FpuF32(group.shape_calm[2]) * f3) * one_minus_wind;
     let static_x = static_x_wind + static_x_calm;
     let static_y = static_y_wind + static_y_calm;
     let static_z = static_z_wind + static_z_calm;
@@ -277,7 +247,8 @@ fn compute_column_offsets(
 #[allow(clippy::too_many_arguments)]
 fn grid_vertex(
     c: &mut Cpu,
-    group: u32,
+    group: &VertsGroup,
+    rest: &[[u32; 3]],
     out: u32,
     rest_off: u32,
     slot: [FpuF32; 3],
@@ -292,8 +263,8 @@ fn grid_vertex(
     phase_scale: FpuF32,
 ) -> bool {
     let half = FpuF32(0x3f00_0000);
-    let col_span = rdf(c, group.wrapping_add(GROUP_COLUMN_SPAN));
-    let row_span = rdf(c, group.wrapping_add(GROUP_ROW_SPAN));
+    let col_span = FpuF32(group.col_span);
+    let row_span = FpuF32(group.row_span);
     let mut f8 = f13.div(col_span);
     let f9 = f18.div(row_span);
     let mut f10 = f8;
@@ -301,24 +272,31 @@ fn grid_vertex(
         if half.lt(f8) {
             f8 = FpuF32::ONE - f8;
         }
-    } else if c.lb(group.wrapping_add(GROUP_MIRROR)) == 1 {
+    } else if group.mirror {
         f8 = FpuF32::ONE - f8;
         f10 = f8;
     } else if not_animated {
         f8 = FpuF32::ONE;
     }
-    let edge_only = c.lb(group.wrapping_add(GROUP_EDGE_ONLY)) != 0;
-    let rest_base = c.lw(group.wrapping_add(GROUP_REST_VERTS)) as u32;
+    let edge_only = group.edge_only;
+    let rest_vertex = rest[(rest_off / 12) as usize];
     if edge_only && f9.eq_s(FpuF32::ZERO) {
-        copy12(c, out, rest_off.wrapping_add(rest_base));
+        write_vertex(
+            c,
+            out,
+            [
+                FpuF32(rest_vertex[0]),
+                FpuF32(rest_vertex[1]),
+                FpuF32(rest_vertex[2]),
+            ],
+        );
         return false;
     }
 
     let ripple_enabled = FpuF32::ZERO.lt(f10);
-    let rest = rest_off.wrapping_add(rest_base);
-    let rest_x = rdf(c, rest);
-    let rest_y = rdf(c, rest.wrapping_add(4));
-    let rest_z = rdf(c, rest.wrapping_add(8));
+    let rest_x = FpuF32(rest_vertex[0]);
+    let rest_y = FpuF32(rest_vertex[1]);
+    let rest_z = FpuF32(rest_vertex[2]);
     let x = rest_x + slot[0];
     let y = rest_y + slot[1];
     let z = rest_z + slot[2];
@@ -328,7 +306,7 @@ fn grid_vertex(
         let amp2 = amps[2];
         if ripple_threshold.lt(amp2) {
             let mut f0 = f10 + f9;
-            let g2c = rdf(c, group.wrapping_add(GROUP_RIPPLE_FREQ_0));
+            let g2c = FpuF32(group.ripple_freq[0]);
             let mut f3 = f8 + f9;
             let f2 = g2c * two_pi;
             let mut f5 = rdf(c, out);
@@ -364,7 +342,7 @@ fn grid_vertex(
         let amp3 = amps[3];
         if ripple_threshold.lt(amp3) {
             let mut f0 = f10 + f9;
-            let g30 = rdf(c, group.wrapping_add(GROUP_RIPPLE_FREQ_1));
+            let g30 = FpuF32(group.ripple_freq[1]);
             let mut f4 = f8 + f9;
             let f2 = g30 * two_pi;
             let mut f6 = rdf(c, out);
@@ -405,15 +383,50 @@ fn grid_vertex(
 /// vertices plus two travelling ripples whose row weights are folded/mirrored for pinned and
 /// edge-only styles.
 pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
-    let pinned = c.lb(group.wrapping_add(GROUP_PINNED)) != 0;
-    let folded = pinned && c.lb(group.wrapping_add(GROUP_MIRROR)) != 0;
-    let flags16 = c.lhu(group) as u32;
-    let not_animated = flags16 == 0;
+    // The group's values are taken once for the whole computation.
+    let (vgroup, pinned, mirror, blend_raw, amps_raw, rows_signed, rest_verts, phases_raw) =
+        c.read_object::<FlagGroup, _>(group, |g| {
+            (
+                VertsGroup {
+                    // The column and vertex walks test the mirror byte against exactly 1.
+                    mirror: g.mirror == 1,
+                    edge_only: g.edge_only != 0,
+                    cols: g.cols,
+                    col_span: g.col_span,
+                    row_span: g.row_span,
+                    freq: g.freq,
+                    ripple_freq: g.ripple_freq,
+                    shape_calm: g.shape_calm,
+                    shape_wind: g.shape_wind,
+                },
+                g.pinned,
+                g.mirror,
+                g.wind_blend,
+                g.amps,
+                g.rows,
+                g.verts,
+                g.phases,
+            )
+        });
+    let folded = pinned != 0 && mirror != 0;
+    let not_animated = pinned == 0 && mirror == 0;
+    let columns_signed = vgroup.cols as i64;
+    // The rest grid is taken once, for the whole computation.
+    let rest_n = (columns_signed * rows_signed as i64).max(0) as usize;
+    let mut rest_snap: Vec<[u32; 3]> = Vec::with_capacity(rest_n);
+    while rest_snap.len() < rest_n {
+        let at = rest_verts.wrapping_add(12 * rest_snap.len() as u32);
+        rest_snap.push([
+            c.bus.read32(at),
+            c.bus.read32(at.wrapping_add(4)),
+            c.bus.read32(at.wrapping_add(8)),
+        ]);
+    }
 
     let manager_full = call_full(c, WORLD_GET_FLAG_MANAGER, [0; 8])?;
     let manager = manager_full as u32;
-    let blend = rdf(c, group.wrapping_add(GROUP_WIND_BLEND));
-    let wind = rdf(c, manager.wrapping_add(MANAGER_WIND));
+    let blend = FpuF32(blend_raw);
+    let wind = FpuF32(c.read_object::<FlagManager, _>(manager, |m| m.wind));
     let wind_blend = blend + wind * (FpuF32::ONE - blend);
     let gp = c.g[GP][0] as u32;
     let phase_scale = rdf(c, gp.wrapping_sub(GP_PHASE_SCALE));
@@ -421,8 +434,8 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
     let mut phases = [FpuF32::ZERO; 4];
     let mut amps = [FpuF32::ZERO; 4];
     for i in 0..4u32 {
-        let ph = rdf(c, group.wrapping_add(GROUP_PHASES).wrapping_add(4 * i));
-        let am = rdf(c, group.wrapping_add(GROUP_AMP).wrapping_add(4 * i));
+        let ph = FpuF32(phases_raw[i as usize]);
+        let am = FpuF32(amps_raw[i as usize]);
         phases[i as usize] = ph * phase_scale;
         amps[i as usize] = am * wind_blend;
         if i < 3 && event_due(c) {
@@ -430,7 +443,6 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
         }
     }
 
-    let columns_signed = c.lw(group.wrapping_add(GROUP_COLUMNS)) as i64;
     let mut offsets: Vec<[FpuF32; 3]> = Vec::new();
     let mut f15 = FpuF32::ZERO;
     let mut f16 = FpuF32::ZERO;
@@ -441,7 +453,7 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
         loop {
             compute_column_offsets(
                 c,
-                group,
+                &vgroup,
                 wind_blend,
                 not_animated,
                 folded,
@@ -455,7 +467,7 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
             );
             col_index = col_index.wrapping_add(1);
             col_float = col_float + FpuF32::ONE;
-            let columns_now = c.lw(group.wrapping_add(GROUP_COLUMNS)) as i64;
+            let columns_now = columns_signed;
             if !((col_index as i32 as i64) < columns_now) {
                 break;
             }
@@ -465,14 +477,14 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
         }
     }
 
-    let mut rows_now = c.lw(group.wrapping_add(GROUP_ROWS)) as i64;
+    let mut rows_now = rows_signed as i64;
     let mut t2: i32 = 0;
     let mut t1: i32 = 0;
     let mut row_seen: i32 = 0;
     let mut row_float = FpuF32::ZERO;
     if rows_now > 0 {
         loop {
-            let columns_now = c.lw(group.wrapping_add(GROUP_COLUMNS)) as i64;
+            let columns_now = columns_signed;
             let t3 = row_seen.wrapping_add(1);
             let mut col_float = FpuF32::ZERO;
             let mut a3: i32 = 0;
@@ -488,7 +500,8 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
                     let slot = offsets[slot_index];
                     let advanced = grid_vertex(
                         c,
-                        group,
+                        &vgroup,
+                        &rest_snap,
                         out as u32,
                         rest_off as u32,
                         slot,
@@ -508,7 +521,7 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
                         t1 = t1.wrapping_add(0xc);
                         t2 = t2.wrapping_add(1);
                     }
-                    let columns_after = c.lw(group.wrapping_add(GROUP_COLUMNS)) as i64;
+                    let columns_after = columns_signed;
                     a3 = a3.wrapping_add(1);
                     slot_index += 1;
                     col_float = col_float + FpuF32::ONE;
@@ -521,7 +534,7 @@ pub fn group_compute_verts(c: &mut Cpu, group: u32, verts: u32) -> R<()> {
                 }
             }
             row_seen = t3;
-            rows_now = c.lw(group.wrapping_add(GROUP_ROWS)) as i64;
+            rows_now = rows_signed as i64;
             let more = (row_seen as i64) < rows_now;
             row_float = row_float + FpuF32::ONE;
             if !more {
@@ -552,62 +565,54 @@ pub fn cflag_manager_update(c: &mut Cpu, this: u32) -> R<()> {
     let timing = c.lw(gp.wrapping_add(TIMING_GP)) as u32;
     let rate_bits = c.lw(timing.wrapping_add(TIMING_RATE)) as u32;
     let rate = FpuF32::from_i32(rate_bits as i32);
-    let phase = rdf(c, this.wrapping_add(MANAGER_PHASE));
+    // The head's values are taken once and written back once.
+    let (phase0, base0, delta0) =
+        c.read_object::<FlagManager, _>(this, |m| (m.phase, m.base, m.delta));
+    let phase = FpuF32(phase0);
+    let mut base = FpuF32(base0);
+    let mut offset = FpuF32(delta0);
     let inv_rate = FpuF32::ONE.div(rate);
     let t = phase + inv_rate;
     let wrapped = FpuF32::ONE.le(t);
-    wrf(c, this.wrapping_add(MANAGER_PHASE), t);
-    let offset;
+    let mut phase_now = t;
     if wrapped {
-        let phase_wrap = t - FpuF32::ONE;
-        let base = rdf(c, this.wrapping_add(MANAGER_BASE));
-        let old_offset = rdf(c, this.wrapping_add(MANAGER_OFFSET));
-        let neg_amp = -amp;
-        let base_plus_offset = base + old_offset;
-        wrf(c, this.wrapping_add(MANAGER_PHASE), phase_wrap);
-        wrf(c, this.wrapping_add(MANAGER_BASE), base_plus_offset);
+        phase_now = t - FpuF32::ONE;
+        base = base + offset;
         let raw = call_full(c, BX_RAND, [0; 8])?;
         let rand_float = FpuF32((raw as u32 & 0x7f_ffff) | 0x3f80_0000);
+        let neg_amp = -amp;
         let two_amp = amp - neg_amp;
         let delta = rand_float - FpuF32::ONE;
         let scaled = two_amp * delta;
-        let new_offset = neg_amp + scaled;
-        let base_again = rdf(c, this.wrapping_add(MANAGER_BASE));
-        let sum = base_again + new_offset;
-        let below = sum.lt(FpuF32::ZERO);
-        wrf(c, this.wrapping_add(MANAGER_OFFSET), new_offset);
-        if below {
-            let neg_base = -base_again;
-            wrf(c, this.wrapping_add(MANAGER_OFFSET), neg_base);
+        let mut new_offset = neg_amp + scaled;
+        let sum = base + new_offset;
+        if sum.lt(FpuF32::ZERO) {
+            new_offset = -base;
         }
-        let base_final = rdf(c, this.wrapping_add(MANAGER_BASE));
-        let off_final = rdf(c, this.wrapping_add(MANAGER_OFFSET));
-        let total = base_final + off_final;
+        offset = new_offset;
+        let total = base + offset;
         if FpuF32::ONE.lt(total) {
-            let clamped = FpuF32::ONE - base_final;
-            wrf(c, this.wrapping_add(MANAGER_OFFSET), clamped);
-            offset = clamped;
-        } else {
-            offset = off_final;
+            offset = FpuF32::ONE - base;
         }
-    } else {
-        offset = rdf(c, this.wrapping_add(MANAGER_OFFSET));
+    }
+    let wind = base + offset * phase_now;
+    {
+        let m = c.object::<FlagManager>(this);
+        m.phase = phase_now.0;
+        m.base = base.0;
+        m.delta = offset.0;
+        m.wind = wind.0;
     }
 
-    let phase_now = rdf(c, this.wrapping_add(MANAGER_PHASE));
-    let base_now = rdf(c, this.wrapping_add(MANAGER_BASE));
-    let wind = base_now + offset * phase_now;
-    wrf(c, this.wrapping_add(MANAGER_WIND), wind);
-
-    let mut group = sx(this.wrapping_add(MANAGER_GROUPS)) as u64;
-    let mut remaining: i32 = 0xe;
+    let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
+    let mut remaining: i32 = FlagManager::LAST_GROUP as i32;
     loop {
-        if c.lw((group as u32).wrapping_add(GROUP_ACTIVE)) != 0 {
+        if c.read_object::<FlagGroup, _>(group as u32, |g| g.count) != 0 {
             call_full(c, FLAG_MANAGER_GROUP_UPDATE, [group, 0, 0, 0, 0, 0, 0, 0])?;
         }
         remaining -= 1;
         let more = remaining >= 0;
-        group = sx((group as u32).wrapping_add(MANAGER_GROUP_STRIDE)) as u64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -623,15 +628,15 @@ pub fn cflag_manager_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `void cFlagManager_Render(cFlagManager* self)` (0x34c7f8): render each of the fifteen flag
 /// groups that has models (`group + 0x5c` non-zero).
 pub fn flag_manager_render(c: &mut Cpu, this: u32) -> R<()> {
-    let mut group = sx(this.wrapping_add(MANAGER_GROUPS)) as u64;
-    let mut remaining: i32 = 0xe;
+    let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
+    let mut remaining: i32 = FlagManager::LAST_GROUP as i32;
     loop {
-        if c.lw((group as u32).wrapping_add(GROUP_ACTIVE)) != 0 {
+        if c.read_object::<FlagGroup, _>(group as u32, |g| g.count) != 0 {
             call_full(c, FLAG_MANAGER_GROUP_RENDER, [group, 0, 0, 0, 0, 0, 0, 0])?;
         }
         remaining -= 1;
         let more = remaining >= 0;
-        group = sx((group as u32).wrapping_add(MANAGER_GROUP_STRIDE)) as u64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -645,31 +650,58 @@ pub fn flag_manager_render(c: &mut Cpu, this: u32) -> R<()> {
 // --- cFlagManager_GroupSave (0x0034c2e0). -------------------------------------------------------
 
 /// `void cFlagManager_GroupSave(cFlagGroup* group, Stream* stream)` (0x34c2e0): write the
-/// group's 0x60-byte header through the stream's `Write` slot, then each item through
-/// `WriteObject`.
+/// group's 0x60-byte header (the descriptor, the track key and the member count) through the
+/// stream's `Write` slot, then each rostered item through `WriteObject`. The member count
+/// and the roster are taken after the header call, as the old body loaded them.
 pub fn cflag_manager_group_save(c: &mut Cpu, group_full: u64, stream: u32) -> R<()> {
     let group = group_full as u32;
+    // The stream copies the header out of the block: write the view back and release the
+    // group before the stream gets the bytes.
+    c.release_object(group);
     let vt = c.lw(stream) as u32;
     let delta = c.lh(vt.wrapping_add(STREAM_WRITE_SLOT)) as u32;
     let target = c.lw(vt.wrapping_add(STREAM_WRITE_SLOT + 4)) as u32;
     let a0 = sx(stream.wrapping_add(delta));
-    call_full(c, target, [a0 as u64, group_full, 0x60, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        target,
+        [
+            a0 as u64,
+            group_full,
+            FlagGroup::STREAM_BYTES as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
 
-    let count = c.lw(group.wrapping_add(GROUP_ACTIVE)) as i64;
-    let mut items = sx(group.wrapping_add(GROUP_ITEMS)) as u64;
-    if count > 0 {
+    // Taken after the call, as the old body loaded them. Writing an item cannot change the
+    // group, so the loop keeps this copy of the roster.
+    let (count, roster) = c.read_object::<FlagGroup, _>(group, |g| (g.count, g.roster));
+    if count as i64 > ROSTER_LEN as i64 {
+        (c.hooks.fatal)(
+            c,
+            FLAG_MANAGER_GROUP_SAVE,
+            &format!(
+                "cFlagManager_GroupSave: roster count {count} is above the {} flags a group holds",
+                ROSTER_LEN
+            ),
+        );
+        return Err(Unwound);
+    }
+    if (count as i64) > 0 {
         let mut vt = c.lw(stream) as u32;
         let mut done: i32 = 0;
         loop {
             done = done.wrapping_add(1);
-            let item = c.lw(items as u32);
-            items = sx((items as u32).wrapping_add(4)) as u64;
+            let item = roster[(done - 1) as usize];
             let delta = c.lh(vt.wrapping_add(STREAM_WRITE_OBJECT_SLOT)) as u32;
             let target = c.lw(vt.wrapping_add(STREAM_WRITE_OBJECT_SLOT + 4)) as u32;
             let a0 = sx(stream.wrapping_add(delta));
-            call_full(c, target, [a0 as u64, item, 0, 0, 0, 0, 0, 0])?;
-            let count_now = c.lw(group.wrapping_add(GROUP_ACTIVE)) as i64;
-            let more = (sx(done as u32) as i64) < count_now;
+            call_full(c, target, [a0 as u64, sx(item), 0, 0, 0, 0, 0, 0])?;
+            let more = (sx(done as u32) as i64) < (count as i64);
             if !more {
                 break;
             }
@@ -687,10 +719,10 @@ pub fn cflag_manager_group_save(c: &mut Cpu, group_full: u64, stream: u32) -> R<
 /// `void cFlagManager_RemoveFlag(cFlagManager* self, Flag* flag)` (0x34c600): offer the flag
 /// to each used group in turn until one removes it.
 pub fn c_flag_manager_remove_flag(c: &mut Cpu, this: u32, flag_full: u64) -> R<()> {
-    let mut group = sx(this.wrapping_add(MANAGER_GROUPS)) as u64;
+    let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
     let mut done: i32 = 0;
     loop {
-        if c.lw((group as u32).wrapping_add(GROUP_ACTIVE)) != 0 {
+        if c.read_object::<FlagGroup, _>(group as u32, |g| g.count) != 0 {
             let removed = call_full(
                 c,
                 FLAG_MANAGER_GROUP_REMOVE_FLAG,
@@ -701,8 +733,8 @@ pub fn c_flag_manager_remove_flag(c: &mut Cpu, this: u32, flag_full: u64) -> R<(
             }
         }
         done = done.wrapping_add(1);
-        let more = (sx(done as u32) as i64) < 15;
-        group = sx((group as u32).wrapping_add(MANAGER_GROUP_STRIDE)) as u64;
+        let more = (sx(done as u32) as i64) < FlagManager::GROUP_COUNT as i64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -718,8 +750,8 @@ pub fn c_flag_manager_remove_flag(c: &mut Cpu, this: u32, flag_full: u64) -> R<(
 /// `void cFlagManager_Save(cFlagManager* self, Stream* stream)` (0x34c848): save all fifteen
 /// embedded flag groups.
 pub fn c_flag_manager_save(c: &mut Cpu, this: u32, stream_full: u64) -> R<()> {
-    let mut group = sx(this.wrapping_add(MANAGER_GROUPS)) as u64;
-    let mut remaining: i32 = 0xe;
+    let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
+    let mut remaining: i32 = FlagManager::LAST_GROUP as i32;
     loop {
         call_full(
             c,
@@ -728,7 +760,7 @@ pub fn c_flag_manager_save(c: &mut Cpu, this: u32, stream_full: u64) -> R<()> {
         )?;
         remaining -= 1;
         let more = remaining >= 0;
-        group = sx((group as u32).wrapping_add(MANAGER_GROUP_STRIDE)) as u64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -822,7 +854,7 @@ pub fn anim_object_base_ctor(
 /// `void cFlagManager_GroupFreeMesh(cFlagGroup* self)` (0x34b7b8): release the group's mesh
 /// through the manager's mesh-manager slot and free its memory block, clearing both pointers.
 pub fn c_flag_manager_group_free_mesh(c: &mut Cpu, this: u32) -> R<()> {
-    let mesh = c.lw(this.wrapping_add(GROUP_MESH));
+    let (mesh, mem) = c.read_object::<FlagGroup, _>(this, |g| (g.mesh, g.verts));
     let manager = c.lw((c.g[GP][0] as u32).wrapping_add(MANAGER_GLOBAL_GP));
     if mesh != 0 {
         let mgr = manager as u32;
@@ -830,13 +862,12 @@ pub fn c_flag_manager_group_free_mesh(c: &mut Cpu, this: u32) -> R<()> {
         let delta = c.lh(vt.wrapping_add(MESH_FREE_SLOT)) as u32;
         let target = c.lw(vt.wrapping_add(MESH_FREE_SLOT + 4)) as u32;
         let a0 = sx(mgr.wrapping_add(delta));
-        call_full(c, target, [a0 as u64, mesh, manager, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(GROUP_MESH), 0);
+        call_full(c, target, [a0 as u64, sx(mesh), manager, 0, 0, 0, 0, 0])?;
+        c.object::<FlagGroup>(this).mesh = 0;
     }
-    let mem = c.lw(this.wrapping_add(GROUP_MEM));
     if mem != 0 {
-        call_full(c, EA_MEM_FREE, [mem, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(GROUP_MEM), 0);
+        call_full(c, EA_MEM_FREE, [sx(mem), 0, 0, 0, 0, 0, 0, 0])?;
+        c.object::<FlagGroup>(this).verts = 0;
     }
     Ok(())
 }
@@ -967,6 +998,33 @@ mod tests {
     const CFG_NEW_RET: u32 = 0x20;
     const CFG_ALLOC_MESH: u32 = 0x28;
     const CFG_DURATION: u32 = 0x30;
+    /// `CFG + 0x38`: the member count the save fixtures' stream `Write` leaves in the block
+    /// (`u32::MAX`: it leaves the header as it found it).
+    const CFG_SAVE_COUNT: u32 = 0x38;
+
+    /// Group fields the fixtures write.
+    const GROUP_PINNED: u32 = 0x00;
+    const GROUP_MIRROR: u32 = 0x01;
+    const GROUP_EDGE_ONLY: u32 = 0x02;
+    const GROUP_WIND_BLEND: u32 = 0x4c;
+    const GROUP_ACTIVE: u32 = 0x5c;
+    const GROUP_MESH: u32 = 0x60;
+    const GROUP_COLUMNS: u32 = 0x64;
+    const GROUP_ROWS: u32 = 0x68;
+    const GROUP_COLUMN_SPAN: u32 = 0x6c;
+    const GROUP_ROW_SPAN: u32 = 0x70;
+    /// The rest-vertex array (`FlagGroup::verts`).
+    const GROUP_REST_VERTS: u32 = 0x74;
+    const GROUP_ITEMS: u32 = 0x94;
+
+    /// The manager's head fields.
+    const MANAGER_WIND: u32 = 0x10;
+    const MANAGER_BASE: u32 = 0x14;
+    const MANAGER_OFFSET: u32 = 0x18;
+    const MANAGER_PHASE: u32 = 0x1c;
+
+    /// Where the save fixtures' stream `Write` copies the header it is handed.
+    const SAVED: u32 = DATA + 0x51000;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1379,18 +1437,14 @@ mod tests {
                 put32(c, this + MANAGER_OFFSET, r.f32(0.5));
                 put32(c, this + MANAGER_WIND, r.f32(1.0));
                 for i in 0..15u32 {
-                    put32(
-                        c,
-                        this + MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i + GROUP_ACTIVE,
-                        0,
-                    );
+                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, 0);
                 }
                 if seed % 3 != 0 {
                     let active = if seed % 11 == 0 {
                         for i in 0..15u32 {
                             put32(
                                 c,
-                                this + MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i + GROUP_ACTIVE,
+                                FlagManager::group_addr(this, i) + GROUP_ACTIVE,
                                 1 + (r.next_u32() % 4),
                             );
                         }
@@ -1401,7 +1455,7 @@ mod tests {
                     if let Some(i) = active {
                         put32(
                             c,
-                            this + MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i + GROUP_ACTIVE,
+                            FlagManager::group_addr(this, i) + GROUP_ACTIVE,
                             1 + (r.next_u32() % 4),
                         );
                     }
@@ -1442,11 +1496,7 @@ mod tests {
                     } else {
                         r.next_u32() | 1
                     };
-                    put32(
-                        c,
-                        this + MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i + GROUP_ACTIVE,
-                        models,
-                    );
+                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, models);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1460,29 +1510,105 @@ mod tests {
     // Branches: item count negative, zero and 1..5; header `Write` slot and per-item
     // `WriteObject` slot with signed deltas; stream vtable reloaded between item calls;
     // whole incoming group pointer forwarded in a1; non-advancing item pointer; events.
+    // Every fourth seed saves a live typed group whose block holds other bytes (the old body
+    // gets the live bytes: `old_group_save` releases it first). On those seeds the stream
+    // `Write` copies the header it is handed to `SAVED`, and on every fourth of them it also
+    // changes the member count in the block, so the items saved are counted after the call.
 
-    pair_void!(
-        old_cflag_manager_group_save,
-        new_cflag_manager_group_save,
-        ssx3_ee::s11::f_0034c2e0__generated,
-        a_cflag_manager_group_save
-    );
+    const SAVE_GROUP: u32 = DATA + 0x10000;
+    const ENTRY_GROUP_SAVE: u32 = 0x0034_c2e0;
+
+    thread_local! {
+        /// Whether a `FlagGroup` was live when the save fixtures' stream `Write` was last called.
+        static LIVE_AT_WRITE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The save fixtures' stream `Write(this, group, 0x60)`: copies the header it is handed to
+    /// `SAVED`, changes the member count in the block when `CFG_SAVE_COUNT` says so, then
+    /// answers like the other fakes. Records whether the group was live.
+    fn stream_takes_header(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE {
+            let header = c.g[A1][0] as u32;
+            LIVE_AT_WRITE.with(|l| l.set(Some(c.live_object::<FlagGroup>(header).is_some())));
+            for i in 0..FlagGroup::STREAM_BYTES {
+                let b = c.bus.read8(header.wrapping_add(i));
+                c.bus.write8(SAVED.wrapping_add(i), b);
+            }
+            let count = c.bus.read32(CFG_SAVE_COUNT);
+            if count != u32::MAX {
+                c.bus.write32(header.wrapping_add(GROUP_ACTIVE), count);
+            }
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The stream and its vtable for the save fixtures.
+    fn save_stream(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        let stream = DATA + 0x11000;
+        let vt = DATA + 0x12000;
+        fill(c, r, stream, 0x10 / 4);
+        fill(c, r, vt, 0x40 / 4);
+        put32(c, stream, vt);
+        put16(c, vt + STREAM_WRITE_SLOT, delta_for(seed, r) as u16);
+        put32(c, vt + STREAM_WRITE_SLOT + 4, fakes::FAKE);
+        put16(
+            c,
+            vt + STREAM_WRITE_OBJECT_SLOT,
+            delta_for(seed / 3, r) as u16,
+        );
+        put32(c, vt + STREAM_WRITE_OBJECT_SLOT + 4, fakes::FAKE + 0x10);
+        put32(c, CFG_SAVE_COUNT, u32::MAX);
+        c.hooks.miss = stream_takes_header;
+        stream
+    }
+
+    /// A live group holding `count` flags on track `0x71` whose block then claims nine on
+    /// track `0x72`: the typed values and the block disagree everywhere the save looks.
+    fn live_group_to_save(c: &mut Cpu, count: i32) {
+        {
+            let g = c.object::<FlagGroup>(SAVE_GROUP);
+            g.count = count;
+            g.track = 0x71;
+            g.speeds = [0x11, 0x12, 0x13, 0x14];
+            for (i, slot) in g.roster.iter_mut().enumerate() {
+                *slot = if (i as i32) < count {
+                    0x1000 + 0x10 * i as u32
+                } else {
+                    0
+                };
+            }
+        }
+        put32(c, SAVE_GROUP + 0x58, 0x72);
+        put32(c, SAVE_GROUP + GROUP_ACTIVE, 9);
+        for i in 0..6 {
+            put32(c, SAVE_GROUP + GROUP_ITEMS + 4 * i, 0xdead_0000 + i);
+        }
+        put32(c, SAVE_GROUP + 0x04, 0x9999);
+    }
+
+    fn new_group_save(c: &mut Cpu) {
+        a_cflag_manager_group_save(c);
+    }
+
+    fn old_group_save(c: &mut Cpu) {
+        // The old body reads the block: it gets the live group's bytes.
+        c.release_object(SAVE_GROUP);
+        ssx3_ee::s11::f_0034c2e0__generated(c);
+    }
 
     #[test]
     fn cflag_manager_group_save_boundary() {
-        const ENTRY: u32 = 0x0034_c2e0;
-        fakes::boundary(
-            old_cflag_manager_group_save,
-            new_cflag_manager_group_save,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let group = DATA + 0x10000;
-                let stream = DATA + 0x11000;
-                let vt = DATA + 0x12000;
-                fill(c, &mut r, group, 0x100 / 4);
-                fill(c, &mut r, stream, 0x10 / 4);
-                fill(c, &mut r, vt, 0x40 / 4);
+        fakes::boundary(old_group_save, new_group_save, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GROUP_SAVE);
+            let group = SAVE_GROUP;
+            fill(c, &mut r, group, 0x100 / 4);
+            let stream = save_stream(c, &mut r, seed);
+            if seed % 4 == 0 {
+                live_group_to_save(c, 1 + (seed % 5) as i32);
+                if seed % 16 == 0 {
+                    put32(c, CFG_SAVE_COUNT, 2);
+                }
+            } else {
                 let count = match seed % 6 {
                     0 => 0u32,
                     1 => (-(1 + (r.next_u32() % 4) as i32)) as u32,
@@ -1492,20 +1618,129 @@ mod tests {
                 for i in 0..6u32 {
                     put32(c, group + GROUP_ITEMS + 4 * i, r.next_u32());
                 }
-                put32(c, stream, vt);
-                put16(c, vt + STREAM_WRITE_SLOT, delta_for(seed, &mut r) as u16);
-                put32(c, vt + STREAM_WRITE_SLOT + 4, fakes::FAKE);
-                put16(
-                    c,
-                    vt + STREAM_WRITE_OBJECT_SLOT,
-                    delta_for(seed / 3, &mut r) as u16,
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    /// `a1` of fake call `n` (the fakes log every call's registers in RAM).
+    fn logged_a1(c: &mut Cpu, n: u32) -> u64 {
+        c.bus
+            .read64(fakes::LOG_START + 0x220 * n + 0x10 + 16 * A1 as u32)
+    }
+
+    /// `GroupSave` hands the stream a released group: the header the stream copies holds the
+    /// live descriptor, track and member count, not the block's, and the live roster's items
+    /// are written.
+    #[test]
+    fn group_save_hands_the_stream_the_live_group() {
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare(&mut c, 0, ENTRY_GROUP_SAVE);
+        LIVE_AT_WRITE.with(|l| l.set(None));
+        live_group_to_save(&mut c, 3);
+        let header = c.read_object::<FlagGroup, _>(SAVE_GROUP, |g| g.header_bytes());
+        let stream = save_stream(&mut c, &mut r, 0);
+        c.g[A0][0] = SAVE_GROUP as u64;
+        c.g[A1][0] = stream as u64;
+        new_group_save(&mut c);
+        assert_eq!(
+            LIVE_AT_WRITE.with(|l| l.get()),
+            Some(false),
+            "the group was released before the stream call"
+        );
+        let mut expected = header.to_vec();
+        expected.extend_from_slice(&0x71u32.to_le_bytes());
+        expected.extend_from_slice(&3i32.to_le_bytes());
+        assert_eq!(
+            c.bus.read_bytes(SAVED, 0x60),
+            expected,
+            "what the stream copied"
+        );
+        assert_eq!(
+            c.bus.read32(fakes::LOG_COUNT),
+            4,
+            "the header and three items"
+        );
+        for i in 0..3u32 {
+            assert_eq!(
+                logged_a1(&mut c, i + 1),
+                sx(0x1000 + 0x10 * i) as u64,
+                "item {i}"
+            );
+        }
+    }
+
+    /// The items are counted after the header call: a stream that changes the member count in
+    /// the block while writing the header changes how many items follow.
+    #[test]
+    fn group_save_counts_the_items_after_the_header_write() {
+        for (live, written) in [(5i32, 2u32), (1, 5), (5, 0)] {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, 0, ENTRY_GROUP_SAVE);
+            live_group_to_save(&mut c, live);
+            for i in 0..8u32 {
+                c.object::<FlagGroup>(SAVE_GROUP).roster[i as usize] = 0x2000 + 0x10 * i;
+            }
+            let stream = save_stream(&mut c, &mut r, 0);
+            put32(&mut c, CFG_SAVE_COUNT, written);
+            c.g[A0][0] = SAVE_GROUP as u64;
+            c.g[A1][0] = stream as u64;
+            new_group_save(&mut c);
+            assert_eq!(
+                c.bus.read32(fakes::LOG_COUNT),
+                written + 1,
+                "the header and {written} items"
+            );
+            for i in 0..written {
+                assert_eq!(
+                    logged_a1(&mut c, i + 1),
+                    sx(0x2000 + 0x10 * i) as u64,
+                    "item {i}"
                 );
-                put32(c, vt + STREAM_WRITE_OBJECT_SLOT + 4, fakes::FAKE + 0x10);
-                c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            }
+            assert_eq!(
+                c.bus.read32(SAVED + 0x5c),
+                live as u32,
+                "the header was copied first"
+            );
+        }
+    }
+
+    /// A member count above the 60 flags a group holds, left by the header call, halts before
+    /// any item is written, naming the function and the count.
+    #[test]
+    fn group_save_halts_on_a_count_above_the_roster() {
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare(&mut c, 0, ENTRY_GROUP_SAVE);
+        live_group_to_save(&mut c, 1);
+        let stream = save_stream(&mut c, &mut r, 0);
+        put32(&mut c, CFG_SAVE_COUNT, 61);
+        c.hooks.fatal = halting;
+        c.g[A0][0] = SAVE_GROUP as u64;
+        c.g[A1][0] = stream as u64;
+        assert!(cflag_manager_group_save(&mut c, sx(SAVE_GROUP) as u64, stream).is_err());
+        let halt = HALT.with(|h| h.borrow().clone());
+        assert_eq!(
+            halt.as_ref().map(|(pc, _)| *pc),
+            Some(FLAG_MANAGER_GROUP_SAVE)
+        );
+        assert_eq!(
+            halt.as_ref().map(|(_, m)| m.as_str()),
+            Some("cFlagManager_GroupSave: roster count 61 is above the 60 flags a group holds")
+        );
+        assert_eq!(
+            c.bus.read32(fakes::LOG_COUNT),
+            1,
+            "only the header call was made"
         );
     }
 
@@ -1547,16 +1782,10 @@ mod tests {
                     if Some(i) == found_idx && members == 0 {
                         members = 1;
                     }
-                    put32(
-                        c,
-                        this + MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i + GROUP_ACTIVE,
-                        members,
-                    );
+                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, members);
                 }
                 let found = found_idx
-                    .map(|i| {
-                        sx(this.wrapping_add(MANAGER_GROUPS + MANAGER_GROUP_STRIDE * i)) as u64
-                    })
+                    .map(|i| sx(FlagManager::group_addr(this, i)) as u64)
                     .unwrap_or(0);
                 put64(c, CFG + CFG_FOUND, found);
                 let flag_full = high_bits(&mut r, seed) | flag as u64;
@@ -1700,12 +1929,49 @@ mod tests {
                 let has_mesh = seed % 2 == 0;
                 put32(c, this + GROUP_MESH, if has_mesh { mesh } else { 0 });
                 let has_mem = seed % 4 >= 2;
-                put32(c, this + GROUP_MEM, if has_mem { mem } else { 0 });
+                put32(c, this + GROUP_REST_VERTS, if has_mem { mem } else { 0 });
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    /// The manager update advances a live head whose block holds other bytes, and it
+    /// updates no group the live groups say is inactive, whatever the blocks claim.
+    #[test]
+    fn manager_update_reads_the_live_head_and_groups() {
+        use crate::flagstate::{FlagGroup, FlagManager};
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_c668);
+        let f = |x: f32| x.to_bits();
+        put32(&mut c, GAME_GP.wrapping_sub(0x2ae4), f(0.15));
+        let timing = DATA + 0x9000;
+        put32(&mut c, GAME_GP + TIMING_GP, timing);
+        put32(&mut c, timing + TIMING_RATE, 60);
+        let this = DATA + 0x10000;
+        put64(&mut c, CFG + CFG_PEAK, 1);
+        {
+            let m = c.object::<FlagManager>(this);
+            m.phase = f(0.5);
+            m.base = f(0.5);
+            m.delta = f(0.25);
+        }
+        for i in 0..15u32 {
+            c.object::<FlagGroup>(FlagManager::group_addr(this, i))
+                .count = 0;
+            put32(&mut c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, 3);
+        }
+        // The block's head now holds other bytes too.
+        put32(&mut c, this + MANAGER_PHASE, f(0.0));
+        put32(&mut c, this + MANAGER_BASE, f(0.0));
+        cflag_manager_update(&mut c, this).unwrap();
+        let phase = FpuF32(f(0.5)) + FpuF32::ONE.div(FpuF32::from_i32(60));
+        let wind = FpuF32(f(0.5)) + FpuF32(f(0.25)) * phase;
+        assert_eq!(c.read_object::<FlagManager, _>(this, |m| m.wind), wind.0);
+        assert_eq!(c.bus.read64(JOURNAL + 0xa0), 0, "no group was updated");
+        c.flush_objects();
+        assert_eq!(c.bus.read32(this + MANAGER_WIND), wind.0);
     }
 }

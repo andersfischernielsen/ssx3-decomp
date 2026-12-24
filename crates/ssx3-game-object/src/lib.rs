@@ -29,6 +29,7 @@ pub mod flagset_2;
 pub mod flagset_3;
 pub mod flagset_4;
 pub mod flagset_5;
+mod flagstate;
 pub mod flexbridgenode;
 pub mod flexbridgenode_2;
 pub mod flexbridgenode_3;

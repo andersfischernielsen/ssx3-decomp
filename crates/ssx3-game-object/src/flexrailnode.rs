@@ -5,6 +5,9 @@
 //!
 //! The rail/flag objects, their node arrays, the stream vtables and the global flag counter stay
 //! in guest RAM at their real addresses and layouts, reached through the named offsets below.
+//! The flag groups are typed state ([`crate::flagstate`]): the group helpers below reach them
+//! through it (the group vtable word stays guest), and `GroupMatches` compares the typed
+//! header with the descriptor's bytes in Rust instead of calling `memcmp` on the block.
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes so the call logs match the generated bodies' (same-unit calls included).
 //!
@@ -26,6 +29,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::flagstate::FlagGroup;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -48,7 +52,6 @@ const INSTANCE_NODE_CTOR: u32 = 0x0034_fb90;
 const GROUP_INIT_KEY: u32 = 0x0034_af20;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const GROUP_FREE_MESH: u32 = 0x0034_b7b8;
-const MEM_CMP: u32 = 0x0041_5fc8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -73,15 +76,8 @@ const FLOAT_RAIL_IDX: u32 = 0x64;
 const STREAM_SLOT_DELTA: u32 = 0x08;
 const STREAM_SLOT_FN: u32 = 0x0c;
 
-/// `cFlagSet` / `cFlagNode` fields.
-const SET_COUNT: u32 = 0x5c;
-const SET_TRACK: u32 = 0x58;
-const SET_BLOCK_60: u32 = 0x60;
-const SET_VTABLE_184: u32 = 0x184;
-const SET_ID_90: u32 = 0x90;
-const SET_ROSTER_94: u32 = 0x94;
+/// `cFlagNode` fields.
 const FLAG_NODE_FIELD_08: u32 = 0x08;
-const FLAG_NODE_FIELD_74: u32 = 0x74;
 
 /// `gp + 0x2a74`: the frame-rate singleton (`+0x10` = frame rate integer); `gp + 0xf20`: the flag
 /// set serial id; `gp + 0x2a90`: graphics manager (not used here).
@@ -91,7 +87,6 @@ const GP_FLAG_SET_ID: u32 = 0xf20;
 /// `cFlagContext` / `cFlagManager_GroupMatches`: the context's track pointer at `+0x80` and the
 /// 0x58-byte flag block comparison size.
 const CTX_TRACK_PTR: u32 = 0x80;
-const FLAG_BLOCK_LEN: u64 = 0x58;
 
 /// `Rider` fields for flag removal.
 const RIDER_ID: u32 = 0x78;
@@ -101,7 +96,6 @@ const RIDER_TRACK_PTR: u32 = 0x80;
 const V50_FLOAT_LOOP_HEAD: u32 = 0x0034_9140;
 const V50_SPRING_LOOP_HEAD: u32 = 0x0034_9f48;
 const SPRING_IMPULSE_LOOP_HEAD: u32 = 0x0034_a670;
-const GROUP_CTOR_LOOP_HEAD: u32 = 0x0034_af68;
 const GROUP_REMOVE_LOOP_HEAD: u32 = 0x0034_b1a8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -616,8 +610,9 @@ pub fn flag_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
 /// (`+0x58 = -1`, `+0x5c = 0`) and return the whole incoming `g`.
 pub fn c_flag_manager_group_init_key(c: &mut Cpu, this: u64) -> R<u64> {
     let lo = this as u32;
-    c.sw(lo.wrapping_add(SET_COUNT), 0);
-    c.sw(lo.wrapping_add(SET_TRACK), u64::MAX);
+    let g = c.object::<FlagGroup>(lo);
+    g.count = 0;
+    g.track = u32::MAX;
     Ok(this)
 }
 
@@ -628,28 +623,20 @@ pub fn c_flag_manager_group_init_key(c: &mut Cpu, this: u64) -> R<u64> {
 pub fn c_flag_manager_group_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     call_full(c, GROUP_INIT_KEY, [this, 0, 0, 0, 0, 0, 0, 0])?;
     let lo = this as u32;
-    c.sw(lo.wrapping_add(SET_BLOCK_60), 0);
-    c.sw(lo.wrapping_add(FLAG_NODE_FIELD_74), 0);
-    c.sw(lo.wrapping_add(SET_VTABLE_184), FLAG_SET_VTABLE as u64);
-    let mut ptr = lo.wrapping_add(0x180);
-    let mut count: u32 = 0x3b;
-    loop {
-        c.sw(ptr, 0);
-        count = count.wrapping_sub(1);
-        let more = (sx(count) as i64) >= 0;
-        ptr = ptr.wrapping_sub(4);
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, GROUP_CTOR_LOOP_HEAD);
-        }
+    {
+        let g = c.object::<FlagGroup>(lo);
+        g.mesh = 0;
+        g.verts = 0;
+        g.roster = [0; 60];
     }
+    // The vtable word stays guest.
+    c.bus
+        .write32(lo.wrapping_add(FlagGroup::VTABLE), FLAG_SET_VTABLE);
     let gp = c.g[GP][0] as u32;
     let slot = gp.wrapping_add(GP_FLAG_SET_ID);
     let id = c.lw(slot);
     let next = sx((id as u32).wrapping_add(1));
-    c.sw(lo.wrapping_add(SET_ID_90), id);
+    c.object::<FlagGroup>(lo).parity = id as u32 as i32;
     let keep = (next as i64) < 2;
     c.sw(slot, next);
     if !keep {
@@ -663,7 +650,9 @@ pub fn c_flag_manager_group_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 /// live `v0`: the vtable constant on the non-delete path, the callee's `v0` on the delete path.
 pub fn c_flag_manager_group_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     let lo = this as u32;
-    c.sw(lo.wrapping_add(SET_VTABLE_184), FLAG_SET_VTABLE as u64);
+    // The vtable word stays guest.
+    c.bus
+        .write32(lo.wrapping_add(FlagGroup::VTABLE), FLAG_SET_VTABLE);
     let tail = flags & 1;
     if tail != 0 {
         return call_full(c, BUILTIN_DELETE, [this, tail, 0, 0, 0, 0, 0, 0]);
@@ -673,22 +662,24 @@ pub fn c_flag_manager_group_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
 
 /// `int cFlagManager_GroupMatches(cFlagSet* self, const void* data, cFlagContext* ctx)`
 /// (0x34afe8): true when the group has riders, its track word matches the context's track, and
-/// the 0x58-byte flag block comparison returns zero. Returns 0/1.
+/// the 0x58-byte flag descriptor compares equal. Returns 0/1.
 pub fn c_flag_manager_group_matches(c: &mut Cpu, this: u64, data: u64, ctx: u64) -> R<u64> {
     let this_lo = this as u32;
-    let count = c.lw(this_lo.wrapping_add(SET_COUNT));
+    // The descriptor is compared in Rust, not with a guest `memcmp` of the block.
+    let descriptor = c.bus.read_bytes(data as u32, FlagGroup::HEADER_SIZE);
+    let (count, group_track, header_matches) = c.read_object::<FlagGroup, _>(this_lo, |g| {
+        (g.count, g.track, g.header_matches(&descriptor))
+    });
     if count == 0 {
         return Ok(0);
     }
     let ctx_lo = ctx as u32;
     let track_base = c.lw(ctx_lo.wrapping_add(CTX_TRACK_PTR));
-    let group_track = c.lw(this_lo.wrapping_add(SET_TRACK));
     let ctx_track = c.lw(track_base as u32);
-    if ctx_track != group_track {
+    if ctx_track as u32 != group_track {
         return Ok(0);
     }
-    let result = call_full(c, MEM_CMP, [data, this, FLAG_BLOCK_LEN, 0, 0, 0, 0, 0])?;
-    Ok((result < 1) as u64)
+    Ok(header_matches as u64)
 }
 
 /// `int cFlagManager_GroupRemoveFlag(cFlagSet* group, Rider* rider)` (0x34b168): when the group
@@ -698,47 +689,41 @@ pub fn c_flag_manager_group_matches(c: &mut Cpu, this: u64, data: u64, ctx: u64)
 pub fn c_flag_manager_group_remove_flag(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     let group_lo = this as u32;
     let rider_lo = rider as u32;
-    let count = c.lw(group_lo.wrapping_add(SET_COUNT));
+    let (count, group_track, roster) =
+        c.read_object::<FlagGroup, _>(group_lo, |g| (g.count, g.track, g.roster));
     if count == 0 {
         return Ok(0);
     }
     let track_raw = c.lw(rider_lo.wrapping_add(RIDER_TRACK_PTR));
-    let group_track = c.lw(group_lo.wrapping_add(SET_TRACK));
     let rider_track = c.lw(track_raw as u32);
-    if rider_track != group_track {
+    if rider_track as u32 != group_track {
         return Ok(0);
     }
-    if (count as i64) <= 0 {
+    if count <= 0 {
         return Ok(0);
     }
-    let roster_base = group_lo.wrapping_add(SET_ROSTER_94);
-    let mut slot = roster_base;
+    let rider_id = c.lw(rider_lo.wrapping_add(RIDER_ID)) as u32;
     let mut index: i64 = 0;
     loop {
-        let member_raw = c.lw(slot);
-        let rider_id = c.lw(rider_lo.wrapping_add(RIDER_ID));
-        let member_id = c.lw((member_raw as u32).wrapping_add(RIDER_ID));
-        let count_now = c.lw(group_lo.wrapping_add(SET_COUNT));
+        let member_raw = roster[index as usize];
+        let member_id = c.lw(member_raw.wrapping_add(RIDER_ID)) as u32;
         if member_id == rider_id {
-            let last_slot = roster_base.wrapping_add((count_now as u32).wrapping_sub(1) << 2);
-            let last = c.lw(last_slot);
-            c.sw(slot, last);
-            let count2 = c.lw(group_lo.wrapping_add(SET_COUNT)) as u32;
-            let last_slot2 = roster_base.wrapping_add(count2.wrapping_sub(1) << 2);
-            c.sw(last_slot2, 0);
-            let count3 = c.lw(group_lo.wrapping_add(SET_COUNT)) as u32;
-            let new_count = sx(count3.wrapping_sub(1));
-            c.sw(group_lo.wrapping_add(SET_COUNT), new_count);
+            let new_count = {
+                let g = c.object::<FlagGroup>(group_lo);
+                let last = g.roster[(count - 1) as usize];
+                g.roster[index as usize] = last;
+                g.roster[(count - 1) as usize] = 0;
+                g.count = count - 1;
+                g.count
+            };
             if new_count != 0 {
                 return Ok(1);
             }
             call_full(c, GROUP_FREE_MESH, [this, 0, 0, 0, 0, 0, 0, 0])?;
             return Ok(1);
         }
-        index = sx((index as u32).wrapping_add(1)) as i64;
-        let more = index < (count_now as i64);
-        slot = slot.wrapping_add(4);
-        if !more {
+        index += 1;
+        if !(index < count as i64) {
             return Ok(0);
         }
         if event_due(c) {
@@ -934,12 +919,16 @@ mod tests {
     const GATE: u32 = DATA + 0x2c10;
     const MAGIC: u32 = 0x5e22_0012;
 
+    /// `cFlagSet` fields.
+    const SET_COUNT: u32 = 0x5c;
+    const SET_TRACK: u32 = 0x58;
+    const SET_ROSTER_94: u32 = 0x94;
+
     /// `v0` result word compared outside the stack window.
     const RESULT: u32 = DATA + 0x0f000;
     const CFG: u32 = DATA + 0x10000;
     const CFG_GETFM: u32 = CFG;
     const CFG_DELETE: u32 = CFG + 8;
-    const CFG_MEMCMP: u32 = CFG + 0x10;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1062,8 +1051,14 @@ mod tests {
             set_v0(c, 0)
         };
         fake_mem_cmp s15 OVERRIDE_00415FC8 f_00415fc8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_MEMCMP);
-            set_v0(c, v)
+            // The real comparison, so the old side answers what the typed side computes.
+            let a = c.g[A0][0] as u32;
+            let b = c.g[A1][0] as u32;
+            let n = c.g[A2][0] as u32;
+            let equal = (0..n).all(|i| {
+                c.bus.read8(a.wrapping_add(i)) == c.bus.read8(b.wrapping_add(i))
+            });
+            set_v0(c, if equal { 0 } else { 1 })
         };
     }
 
@@ -1691,8 +1686,9 @@ mod tests {
     }
 
     // --- cFlagManager_GroupMatches. --------------------------------------------------------
-    // Branches: count zero, track mismatch, track match with the 0x58-byte comparison returning
-    // 0 (-> 1), 1, high-half-only/negative/random (-> 0, whole 64-bit unsigned `< 1`).
+    // Branches: count zero, track mismatch, track match with the header bytes equal (-> 1)
+    // or differing in the first/last byte (-> 0). The old side's `memcmp` call is dropped
+    // (the typed side compares in Rust); its fake does the real comparison.
 
     pair_u64!(
         old_group_matches,
@@ -1701,49 +1697,63 @@ mod tests {
         a_c_flag_manager_group_matches
     );
 
+    fn matches_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_5fc8 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
     #[test]
     fn c_flag_manager_group_matches_boundary() {
-        fakes::boundary(old_group_matches, new_group_matches, 96, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0034_afe8);
-            let this = DATA + 0x20000;
-            let data = DATA + 0x21000;
-            let ctx = DATA + 0x22000;
-            let ptr = DATA + 0x23000;
-            fill(c, &mut r, this, 0x80 / 4);
-            fill(c, &mut r, data, 0x80 / 4);
-            fill(c, &mut r, ctx, 0x90 / 4);
-            fill(c, &mut r, ptr, 0x20 / 4);
-            let track = r.next_u32();
-            put32(c, this + SET_TRACK, track);
-            let mode = (seed / 8) % 3;
-            let count = if mode == 0 {
-                0u32
-            } else {
-                match (seed / 3) % 3 {
-                    0 => 1,
-                    1 => 0xffff_ffff,
-                    _ => r.next_u32() | 1,
+        fakes::boundary_mapped(
+            old_group_matches,
+            new_group_matches,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_afe8);
+                let this = DATA + 0x20000;
+                let data = DATA + 0x21000;
+                let ctx = DATA + 0x22000;
+                let ptr = DATA + 0x23000;
+                fill(c, &mut r, this, 0x80 / 4);
+                fill(c, &mut r, data, 0x80 / 4);
+                fill(c, &mut r, ctx, 0x90 / 4);
+                fill(c, &mut r, ptr, 0x20 / 4);
+                let track = r.next_u32();
+                put32(c, this + SET_TRACK, track);
+                let mode = (seed / 8) % 3;
+                let count = if mode == 0 {
+                    0u32
+                } else {
+                    match (seed / 3) % 3 {
+                        0 => 1,
+                        1 => 0xffff_ffff,
+                        _ => r.next_u32() | 1,
+                    }
+                };
+                put32(c, this + SET_COUNT, count);
+                put32(c, ctx + CTX_TRACK_PTR, ptr);
+                put32(c, ptr, if mode == 2 { track } else { track ^ 1 });
+                // The descriptor at `data`: a copy of the group's descriptor, or a copy with one
+                // byte flipped (odd seeds; bit 4 picks the first or the last byte).
+                for i in 0..0x58u32 {
+                    let b = c.bus.read8(this.wrapping_add(i));
+                    c.bus.write8(data.wrapping_add(i), b);
                 }
-            };
-            put32(c, this + SET_COUNT, count);
-            put32(c, ctx + CTX_TRACK_PTR, ptr);
-            put32(c, ptr, if mode == 2 { track } else { track ^ 1 });
-            let ret = match seed % 8 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0001_0000_0000,
-                3 => 0xffff_ffff_0000_0000,
-                4 => u64::MAX,
-                5 => 0x0000_0000_ffff_ffff,
-                6 => 0xffff_ffff_ffff_fffe,
-                _ => full64(&mut r),
-            };
-            put64(c, CFG + CFG_MEMCMP, ret);
-            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | data as u64;
-            c.g[A2][0] = high_bits(&mut r, seed / 3) | ctx as u64;
-            c.g[A3][0] = full64(&mut r);
-        });
+                if seed % 2 == 1 {
+                    let at = if (seed >> 4) & 1 == 0 { 0 } else { 0x57 };
+                    let b = c.bus.read8(data.wrapping_add(at));
+                    c.bus.write8(data.wrapping_add(at), b ^ 1);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | data as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 3) | ctx as u64;
+                c.g[A3][0] = full64(&mut r);
+            },
+            matches_map,
+            &[],
+        );
     }
 
     // --- cFlagManager_GroupRemoveFlag. -----------------------------------------------------
@@ -1805,6 +1815,75 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+        );
+    }
+
+    /// The group helpers follow a live group whose block holds other bytes, and a flush
+    /// writes the live values back over the block.
+    #[test]
+    fn group_helpers_read_the_live_group() {
+        use crate::flagstate::FlagGroup;
+        let group = DATA + 0x20000;
+        let mut c = crate::difftest::fresh();
+        put32(&mut c, group + SET_TRACK, 111);
+        put32(&mut c, group + SET_COUNT, 222);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.track = 333;
+            g.count = 444;
+        }
+        put32(&mut c, group + SET_TRACK, 111);
+        put32(&mut c, group + SET_COUNT, 222);
+        c_flag_manager_group_init_key(&mut c, group as u64).unwrap();
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(group, |g| (g.track, g.count)),
+            (u32::MAX, 0)
+        );
+        c.flush_objects();
+        assert_eq!(c.bus.read32(group + SET_TRACK), u32::MAX);
+        assert_eq!(c.bus.read32(group + SET_COUNT), 0);
+
+        // Matches: the live header and track answer, not the block's.
+        let data = DATA + 0x21000;
+        let ctx = DATA + 0x22000;
+        let cell = DATA + 0x23000;
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.count = 2;
+            g.track = 77;
+            g.speeds = [1, 2, 3, 4];
+        }
+        let header = c.read_object::<FlagGroup, _>(group, |g| g.header_bytes());
+        c.bus.write_bytes(data, &header);
+        put32(&mut c, ctx + CTX_TRACK_PTR, cell);
+        put32(&mut c, cell, 77);
+        put32(&mut c, group + SET_COUNT, 0);
+        assert_eq!(
+            c_flag_manager_group_matches(&mut c, group as u64, data as u64, ctx as u64).unwrap(),
+            1
+        );
+
+        // RemoveFlag: the live roster and count answer, not the block's.
+        let rider = DATA + 0x24000;
+        let m0 = DATA + 0x25000;
+        let m1 = DATA + 0x26000;
+        put32(&mut c, rider + RIDER_ID, 9);
+        put32(&mut c, rider + RIDER_TRACK_PTR, cell);
+        put32(&mut c, m0 + RIDER_ID, 8);
+        put32(&mut c, m1 + RIDER_ID, 9);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.roster[0] = m0;
+            g.roster[1] = m1;
+        }
+        put32(&mut c, group + SET_COUNT, 0);
+        assert_eq!(
+            c_flag_manager_group_remove_flag(&mut c, group as u64, rider as u64).unwrap(),
+            1
+        );
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(group, |g| (g.count, g.roster[1])),
+            (1, 0)
         );
     }
 }

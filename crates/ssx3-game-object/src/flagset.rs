@@ -2,9 +2,12 @@
 //! `list-n22-object-flagset-1`): the flag-manager lifecycle and group loader, the flag-add
 //! search, and the fence update/impulse helpers.
 //!
-//! `cFlagManager` and its fifteen `0x188`-byte flag groups, the fence fields, the stream/object
-//! vtables and the `gp`-relative constants stay in guest RAM at their real addresses and layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
+//! The flag manager's head and its fifteen flag groups are typed state
+//! ([`crate::flagstate`]): the manager and group fields are reached through them, and the
+//! offsets below are only the view's layout and the fixtures'. The vtable words, the fence
+//! fields, the stream/object vtables and the `gp`-relative constants stay in guest RAM.
+//! `cFlagManager_Load` releases a group before the stream reads its header from the block.
+//! Calls into code that is still register-level stay
 //! `call_full` calls by address with whole 64-bit argument lanes, so the call logs match the
 //! generated bodies' (same-unit calls included). The whole 64-bit `a1` of `cFlagManager_ctor`,
 //! `cFlagManager_dtor`'s flags and `cFlagManager_AddFlag`'s node/desc are forwarded unchanged.
@@ -32,6 +35,7 @@
 use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::flagstate::{FlagGroup, FlagManager, ROSTER_LEN};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -54,21 +58,9 @@ const FENCE_UPDATE_VERTS: u32 = 0x0034_cf98;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `cFlagManager` / `sFlagSetList` fields.
+/// `cFlagManager`'s guest vtable word: its offset and the value the constructor installs.
 const MANAGER_VTABLE: u32 = 0x0c;
-const MANAGER_LEVEL: u32 = 0x10;
-const MANAGER_BASE: u32 = 0x14;
-const MANAGER_DELTA: u32 = 0x18;
-const MANAGER_T: u32 = 0x1c;
-const MANAGER_ELEMS: u32 = 0x20;
 const MANAGER_VTABLE_VALUE: u32 = 0x0048_fb80;
-
-/// The fifteen flag groups embedded from `+0x20`.
-const GROUP_STRIDE: u32 = 0x188;
-const GROUP_ACTIVE: u32 = 0x5c;
-const GROUP_ITEMS: u32 = 0x94;
-const GROUP_VTABLE: u32 = 0x184;
-const GROUPS: i32 = 15;
 
 /// `Fence` fields.
 const FENCE_VTABLE: u32 = 0x0c;
@@ -99,21 +91,6 @@ const GP_IMPACT_SCALE: u32 = 0x2ab8;
 const GP_FENCE_NEG: u32 = 0x2ac0;
 const GP_FENCE_NEG_UP: u32 = 0x2ac4;
 const GP_FENCE_EPS: u32 = 0x2ac8;
-
-/// Group fields used by `cFlagManager_GroupUpdate` / `cFlagManager_GroupRender`.
-const GROUP_FLAG_MODE: u32 = 0x03;
-const GROUP_PHASE_STEP: u32 = 0x04;
-const GROUP_BLEND: u32 = 0x4c;
-const GROUP_SCROLL_V: u32 = 0x50;
-const GROUP_SCROLL_U: u32 = 0x54;
-const GROUP_MESH: u32 = 0x60;
-const GROUP_PHASE_ACC: u32 = 0x78;
-const GROUP_V: u32 = 0x88;
-const GROUP_U: u32 = 0x8c;
-const GROUP_PARITY: u32 = 0x90;
-
-/// The shared wind object (`World_GetFlagManager`): the gust strength at `+0x10`.
-const WIND_STRENGTH: u32 = 0x10;
 
 /// Group mesh vtable (`mesh+4`): slot 3 (`setVertices`) `{i16 delta; u16; u32 fn}` at `+0x18`;
 /// the model draw handler's slot 7 at `+0x38`.
@@ -272,20 +249,50 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 // --- cFlagManager_GroupLoad (0x34c378). -------------------------------------------------------
 
 /// `void cFlagManager_GroupLoad(cFlagGroup* self, Stream* stream)` (0x34c378): let the stream's
-/// virtual slot 2 create the mesh data `(self, 0x60)`, read `count` items through slot 3 into
-/// `self + 0x94`, then build the mesh for the first item when the re-read count is positive.
+/// virtual slot 2 create the mesh data `(self, 0x60)` (the descriptor, the track key and the
+/// member count), read `count` items through slot 3 into `self + 0x94`, then build the mesh for
+/// the first item when the re-read count is positive. A stream count above 60 halts: the
+/// roster holds 60 flags.
 pub fn cflag_manager_group_load(c: &mut Cpu, group_full: u64, stream_full: u64) -> R<()> {
     let group = group_full as u32;
     let stream = stream_full as u32;
+    // The stream reads and writes the group's header in the block: hand it the bytes.
+    c.release_object(group);
 
     // stream->vt[2](stream + delta, self, 0x60)
     let vt = rd32(c, stream);
     let delta = c.lh(vt.wrapping_add(STREAM_SLOT2)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_SLOT2 + 4));
     let a0 = sx(stream.wrapping_add(delta));
-    call_full(c, target, [a0 as u64, group_full, 0x60, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        target,
+        [
+            a0 as u64,
+            group_full,
+            FlagGroup::STREAM_BYTES as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
 
-    if (c.lw(group.wrapping_add(GROUP_ACTIVE)) as i64) > 0 {
+    // The header the stream just wrote is loaded as the typed group from here on.
+    let mut count = c.read_object::<FlagGroup, _>(group, |g| g.count);
+    if count as i64 > ROSTER_LEN as i64 {
+        (c.hooks.fatal)(
+            c,
+            C_FLAG_MANAGER_GROUP_LOAD,
+            &format!(
+                "cFlagManager_GroupLoad: roster count {count} is above the {} flags a group holds",
+                ROSTER_LEN
+            ),
+        );
+        return Err(Unwound);
+    }
+    if (count as i64) > 0 {
         let mut index: u32 = 0;
         loop {
             index = index.wrapping_add(1);
@@ -294,12 +301,10 @@ pub fn cflag_manager_group_load(c: &mut Cpu, group_full: u64, stream_full: u64) 
             let target = rd32(c, vt.wrapping_add(STREAM_SLOT3 + 4));
             let a0 = sx(stream.wrapping_add(delta));
             let item = call_full(c, target, [a0 as u64, 0, 0, 0, 0, 0, 0, 0])?;
-            let slot = group
-                .wrapping_add(GROUP_ITEMS)
-                .wrapping_add(index.wrapping_sub(1).wrapping_mul(4));
-            c.sw(slot, item);
-            let count = c.lw(group.wrapping_add(GROUP_ACTIVE)) as i64;
-            let more = ((index as i32) as i64) < count;
+            c.object::<FlagGroup>(group).roster[(index - 1) as usize] = item as u32;
+            // An item stream or an event at the loop head may have changed the group.
+            count = c.read_object::<FlagGroup, _>(group, |g| g.count);
+            let more = ((index as i32) as i64) < (count as i64);
             if !more {
                 break;
             }
@@ -309,12 +314,14 @@ pub fn cflag_manager_group_load(c: &mut Cpu, group_full: u64, stream_full: u64) 
         }
     }
 
-    if (c.lw(group.wrapping_add(GROUP_ACTIVE)) as i64) > 0 {
-        let first = c.lw(group.wrapping_add(GROUP_ITEMS));
+    // The old body loaded the count once more before this decision.
+    count = c.read_object::<FlagGroup, _>(group, |g| g.count);
+    if (count as i64) > 0 {
+        let first = c.read_object::<FlagGroup, _>(group, |g| g.roster[0]);
         call_full(
             c,
             FLAG_MANAGER_GROUP_BUILD_MESH,
-            [group_full, first, 0, 0, 0, 0, 0, 0],
+            [group_full, sx(first), 0, 0, 0, 0, 0, 0],
         )?;
     }
     Ok(())
@@ -329,17 +336,16 @@ pub fn cflag_manager_group_load(c: &mut Cpu, group_full: u64, stream_full: u64) 
 pub fn c_flag_manager_ctor(c: &mut Cpu, self_full: u64, a1_full: u64) -> R<u64> {
     let this = self_full as u32;
     call_full(c, GAME_PROCESS_CTOR, [self_full, a1_full, 0, 0, 0, 0, 0, 0])?;
-    c.sw(
-        this.wrapping_add(MANAGER_VTABLE),
-        MANAGER_VTABLE_VALUE as u64,
-    );
-    let mut group = sx(this.wrapping_add(MANAGER_ELEMS)) as u64;
-    let mut remaining: u32 = 14;
+    // The vtable word stays guest.
+    c.bus
+        .write32(this.wrapping_add(MANAGER_VTABLE), MANAGER_VTABLE_VALUE);
+    let mut group = sx(FlagManager::group_addr(this, 0)) as u64;
+    let mut remaining: u32 = FlagManager::LAST_GROUP;
     loop {
         call_full(c, C_FLAG_MANAGER_GROUP_CTOR, [group, 0, 0, 0, 0, 0, 0, 0])?;
         remaining = remaining.wrapping_sub(1);
         let more = remaining != u32::MAX;
-        group = sx((group as u32).wrapping_add(GROUP_STRIDE)) as u64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -347,10 +353,13 @@ pub fn c_flag_manager_ctor(c: &mut Cpu, self_full: u64, a1_full: u64) -> R<u64> 
             deliver_event_here(c, CTOR_LOOP_HEAD);
         }
     }
-    c.sw(this.wrapping_add(MANAGER_BASE), 0x3f00_0000u64);
-    c.sw(this.wrapping_add(MANAGER_DELTA), 0x3e80_0000u64);
-    c.sw(this.wrapping_add(MANAGER_T), 0);
-    c.sw(this.wrapping_add(MANAGER_LEVEL), 0);
+    {
+        let m = c.object::<FlagManager>(this);
+        m.base = 0x3f00_0000;
+        m.delta = 0x3e80_0000;
+        m.phase = 0;
+        m.wind = 0;
+    }
     Ok(self_full)
 }
 
@@ -360,23 +369,21 @@ pub fn c_flag_manager_ctor(c: &mut Cpu, self_full: u64, a1_full: u64) -> R<u64> 
 /// vtable, call each embedded group's virtual destructor slot backwards from group 14 to 0 with
 /// the delete flag 0, then destroy the game process with the whole 64-bit flags word.
 pub fn c_flag_manager_dtor(c: &mut Cpu, self_low: u32, flags_full: u64) -> R<()> {
-    c.sw(
-        self_low.wrapping_add(MANAGER_VTABLE),
-        MANAGER_VTABLE_VALUE as u64,
-    );
-    let elems = self_low.wrapping_add(MANAGER_ELEMS);
-    let end = self_low.wrapping_add(0x1718);
-    if elems != 0 && elems != end {
-        let start = elems;
-        let mut group = end.wrapping_sub(GROUP_STRIDE);
+    // The vtable word stays guest.
+    c.bus
+        .write32(self_low.wrapping_add(MANAGER_VTABLE), MANAGER_VTABLE_VALUE);
+    let end = self_low.wrapping_add(FlagManager::SIZE);
+    let first_group = FlagManager::group_addr(self_low, 0);
+    if first_group != 0 && first_group != end {
+        let mut group = end.wrapping_sub(FlagGroup::SIZE);
         loop {
-            let vt = c.lw(group.wrapping_add(GROUP_VTABLE)) as u32;
+            let vt = c.lw(group.wrapping_add(FlagGroup::VTABLE)) as u32;
             let delta = c.lh(vt.wrapping_add(ELEM_DTOR_SLOT)) as u32;
             let target = c.lw(vt.wrapping_add(ELEM_DTOR_SLOT + 4)) as u32;
             let a0 = sx(group.wrapping_add(delta));
             call_full(c, target, [a0 as u64, 0, 0, 0, 0, 0, 0, 0])?;
-            let more = start != group;
-            group = group.wrapping_sub(GROUP_STRIDE);
+            let more = first_group != group;
+            group = group.wrapping_sub(FlagGroup::SIZE);
             if !more {
                 break;
             }
@@ -399,11 +406,11 @@ pub fn c_flag_manager_dtor(c: &mut Cpu, self_low: u32, flags_full: u64) -> R<()>
 /// fifteen groups for an active group whose `GroupMatches(group, desc, node)` returns nonzero and
 /// call `GroupAddFlag` on it, or if none matches call `GroupAddFlag` on the first inactive group.
 pub fn cflag_manager_add_flag(c: &mut Cpu, this_low: u32, node_full: u64, desc_full: u64) -> R<()> {
-    let mut group = this_low.wrapping_add(MANAGER_ELEMS);
+    let mut group = FlagManager::group_addr(this_low, 0);
     let mut step = 0u32;
     loop {
         step = step.wrapping_add(1);
-        if rd32(c, group.wrapping_add(GROUP_ACTIVE)) != 0 {
+        if c.read_object::<FlagGroup, _>(group, |g| g.count) != 0 {
             let matched = call_full(
                 c,
                 C_FLAG_MANAGER_GROUP_MATCHES,
@@ -418,8 +425,8 @@ pub fn cflag_manager_add_flag(c: &mut Cpu, this_low: u32, node_full: u64, desc_f
                 return Ok(());
             }
         }
-        group = group.wrapping_add(GROUP_STRIDE);
-        let more = ((step as i32) as i64) < (GROUPS as i64);
+        group = group.wrapping_add(FlagGroup::SIZE);
+        let more = ((step as i32) as i64) < (FlagManager::GROUP_COUNT as i64);
         if !more {
             break;
         }
@@ -428,11 +435,11 @@ pub fn cflag_manager_add_flag(c: &mut Cpu, this_low: u32, node_full: u64, desc_f
         }
     }
 
-    let mut group = this_low.wrapping_add(MANAGER_ELEMS);
+    let mut group = FlagManager::group_addr(this_low, 0);
     let mut step = 0u32;
     loop {
         step = step.wrapping_add(1);
-        if rd32(c, group.wrapping_add(GROUP_ACTIVE)) == 0 {
+        if c.read_object::<FlagGroup, _>(group, |g| g.count) == 0 {
             call_full(
                 c,
                 C_FLAG_MANAGER_GROUP_ADD_FLAG,
@@ -440,8 +447,8 @@ pub fn cflag_manager_add_flag(c: &mut Cpu, this_low: u32, node_full: u64, desc_f
             )?;
             return Ok(());
         }
-        group = group.wrapping_add(GROUP_STRIDE);
-        let more = ((step as i32) as i64) < (GROUPS as i64);
+        group = group.wrapping_add(FlagGroup::SIZE);
+        let more = ((step as i32) as i64) < (FlagManager::GROUP_COUNT as i64);
         if !more {
             break;
         }
@@ -455,10 +462,10 @@ pub fn cflag_manager_add_flag(c: &mut Cpu, this_low: u32, node_full: u64, desc_f
 // --- cFlagManager_Load (0x34c898). ------------------------------------------------------------
 
 /// `void cFlagManager_Load(cFlagManager* self, void* arg)` (0x34c898): load all fifteen embedded
-/// groups from `self + 0x20` with stride `0x188`, forwarding the whole incoming `a1`.
+/// groups in order, forwarding the whole incoming `a1`.
 pub fn c_flag_manager_load(c: &mut Cpu, self_low: u32, arg_full: u64) -> R<()> {
-    let mut group = sx(self_low.wrapping_add(MANAGER_ELEMS)) as u64;
-    let mut remaining: i32 = 14;
+    let mut group = sx(FlagManager::group_addr(self_low, 0)) as u64;
+    let mut remaining: i32 = FlagManager::LAST_GROUP as i32;
     loop {
         call_full(
             c,
@@ -467,7 +474,7 @@ pub fn c_flag_manager_load(c: &mut Cpu, self_low: u32, arg_full: u64) -> R<()> {
         )?;
         remaining -= 1;
         let more = remaining >= 0;
-        group = sx((group as u32).wrapping_add(GROUP_STRIDE)) as u64;
+        group = sx((group as u32).wrapping_add(FlagGroup::SIZE)) as u64;
         if !more {
             break;
         }
@@ -696,32 +703,46 @@ pub fn cflag_manager_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
     if rd32(c, gp.wrapping_add(GP_UPDATE_ON)) == 0 {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(GROUP_ACTIVE)) == 0 {
+    // The group's values are taken once for the whole update.
+    let (count, mesh, blend, speeds, mut phases, scroll_speeds, tex_v, tex_u, parity) = c
+        .read_object::<FlagGroup, _>(this, |g| {
+            (
+                g.count,
+                g.mesh,
+                g.wind_blend,
+                g.speeds,
+                g.phases,
+                g.scroll_speeds,
+                g.tex_v,
+                g.tex_u,
+                g.parity,
+            )
+        });
+    if count == 0 {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(GROUP_MESH)) == 0 {
+    if mesh == 0 {
         return Ok(());
     }
     let wind_object = call_full(c, WORLD_GET_FLAG_MANAGER, [0; 8])? as u32;
 
     // step = blend + wind * (1 - blend); phase[i] += speed[i] * step, wrapping at 1.0.
-    let blend = rdf(c, this.wrapping_add(GROUP_BLEND));
-    let wind = rdf(c, wind_object.wrapping_add(WIND_STRENGTH));
+    let blend = FpuF32(blend);
+    let wind = FpuF32(c.read_object::<FlagManager, _>(wind_object, |m| m.wind));
     let step = blend + wind * (FpuF32::ONE - blend);
-    for i in 0..4u32 {
-        let speed = rdf(c, this.wrapping_add(GROUP_PHASE_STEP + 4 * i));
-        let acc_at = this.wrapping_add(GROUP_PHASE_ACC + 4 * i);
-        let acc = rdf(c, acc_at);
+    for i in 0..4usize {
+        let speed = FpuF32(speeds[i]);
+        let acc = FpuF32(phases[i]);
         let mut phase = acc + speed * step;
         if FpuF32::ONE.le(phase) {
             phase = phase - FpuF32::ONE;
         }
-        wrf(c, acc_at, phase);
+        phases[i] = phase.0;
     }
+    c.object::<FlagGroup>(this).phases = phases;
 
     // Rebuild the vertices on the frames whose parity the group was set up for.
     let frame = call_full(c, WORLD_GET_AI_FRAME_COUNT, [0; 8])? as u32 as i32;
-    let parity = rd32(c, this.wrapping_add(GROUP_PARITY)) as i32;
     if frame.wrapping_rem(2) == parity {
         with_stack(c, GROUP_UPDATE_FRAME, |c, buf| {
             call_full(
@@ -729,7 +750,6 @@ pub fn cflag_manager_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 GROUP_COMPUTE_VERTS,
                 [this_full, sx(buf), 0, 0, 0, 0, 0, 0],
             )?;
-            let mesh = rd32(c, this.wrapping_add(GROUP_MESH));
             let vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
             let delta = c.lh(vt.wrapping_add(MESH_SET_VERTS_SLOT)) as u32;
             let target = rd32(c, vt.wrapping_add(MESH_SET_VERTS_SLOT + 4));
@@ -752,24 +772,21 @@ pub fn cflag_manager_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Scroll the texture offsets while either speed is above the threshold.
-    let scroll_v = rdf(c, this.wrapping_add(GROUP_SCROLL_V));
+    let scroll_v = FpuF32(scroll_speeds[0]);
+    let scroll_u = FpuF32(scroll_speeds[1]);
     let eps = gp_float(c, GP_SCROLL_EPS);
-    let moving = eps.lt(scroll_v) || {
-        let scroll_u = rdf(c, this.wrapping_add(GROUP_SCROLL_U));
-        eps.lt(scroll_u)
-    };
-    if moving {
-        let mut v = rdf(c, this.wrapping_add(GROUP_V)) + scroll_v;
+    if eps.lt(scroll_v) || eps.lt(scroll_u) {
+        let mut v = FpuF32(tex_v) + scroll_v;
         if FpuF32::ONE.lt(v) {
             v = v - FpuF32::ONE;
         }
-        wrf(c, this.wrapping_add(GROUP_V), v);
-        let scroll_u = rdf(c, this.wrapping_add(GROUP_SCROLL_U));
-        let mut u = rdf(c, this.wrapping_add(GROUP_U)) + scroll_u;
+        let mut u = FpuF32(tex_u) + scroll_u;
         if FpuF32::ONE.lt(u) {
             u = u - FpuF32::ONE;
         }
-        wrf(c, this.wrapping_add(GROUP_U), u);
+        let g = c.object::<FlagGroup>(this);
+        g.tex_v = v.0;
+        g.tex_u = u.0;
     }
     Ok(())
 }
@@ -808,7 +825,13 @@ pub(crate) fn model_loaded(c: &mut Cpu, gp: u32, model: u32) -> bool {
 /// Cull one model against the context's box test (slot 93, with the camera matrix slot 43 wrote
 /// into the hidden buffer at `frame+0x20`) and draw it through the group mesh (slot 7) or the
 /// context (slot 96).
-fn render_group_model(c: &mut Cpu, ctx: u32, group: u32, model: u32, frame: u32) -> R<()> {
+fn render_group_model(
+    c: &mut Cpu,
+    ctx: u32,
+    tex: (u32, u32, u32),
+    model: u32,
+    frame: u32,
+) -> R<()> {
     let vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
     let cull_delta = c.lh(vt.wrapping_add(CTX_SLOT_CULL)) as u32;
     let cull_this = ctx.wrapping_add(cull_delta);
@@ -862,11 +885,9 @@ fn render_group_model(c: &mut Cpu, ctx: u32, group: u32, model: u32, frame: u32)
         let q = c.bus.read128(IDENTITY_MATRIX.wrapping_add(16 * row));
         c.bus.write128(frame.wrapping_add(16 * row), q);
     }
-    let offset_x = rd32(c, group.wrapping_add(GROUP_V));
-    let offset_y = rd32(c, group.wrapping_add(GROUP_U));
+    let (offset_x, offset_y, handler) = tex;
     wr32(c, frame.wrapping_add(0x30), offset_x);
     wr32(c, frame.wrapping_add(0x34), offset_y);
-    let handler = rd32(c, group.wrapping_add(GROUP_MESH));
     let pos = model.wrapping_add(MODEL_POS);
     if handler != 0 {
         let handler_vt = rd32(c, handler.wrapping_add(MESH_VTABLE));
@@ -922,7 +943,10 @@ pub fn cflag_manager_group_render(c: &mut Cpu, group_full: u64) -> R<()> {
     let pushed = top.wrapping_add(RENDER_STATE_SIZE);
     wr32(c, top_at, pushed);
     copy_render_state(c, FLAG_RENDER_STATE, pushed);
-    let modeled = c.lb(group.wrapping_add(GROUP_FLAG_MODE)) != 0;
+    // The group's values are taken once for the whole render.
+    let (modeled, count, roster, tex_v, tex_u, mesh) = c.read_object::<FlagGroup, _>(group, |g| {
+        (g.mode != 0, g.count, g.roster, g.tex_v, g.tex_u, g.mesh)
+    });
     if !modeled {
         let state = rd32(c, top_at);
         let w = rd32(c, state.wrapping_add(4));
@@ -937,15 +961,15 @@ pub fn cflag_manager_group_render(c: &mut Cpu, group_full: u64) -> R<()> {
     }
 
     with_stack(c, GROUP_RENDER_FRAME, |c, frame| {
-        if (rd32(c, group.wrapping_add(GROUP_ACTIVE)) as i32) > 0 {
+        if count > 0 {
             let mut i: u32 = 0;
             loop {
-                let model = rd32(c, group.wrapping_add(GROUP_ITEMS + 4 * i));
+                let model = roster[i as usize];
                 if model_loaded(c, gp, model) {
-                    render_group_model(c, ctx, group, model, frame)?;
+                    render_group_model(c, ctx, (tex_v, tex_u, mesh), model, frame)?;
                 }
                 i += 1;
-                if (i as i32) >= rd32(c, group.wrapping_add(GROUP_ACTIVE)) as i32 {
+                if (i as i32) >= count {
                     break;
                 }
             }
@@ -1090,6 +1114,23 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset`).
     const GATE: u32 = DATA + 0x2b90;
     const MAGIC: u32 = 0x5e22_000a;
+
+    /// Group fields the fixtures write.
+    const GROUP_TRACK: u32 = 0x58;
+    const GROUP_ACTIVE: u32 = 0x5c;
+    const GROUP_ITEMS: u32 = 0x94;
+    const GROUP_FLAG_MODE: u32 = 0x03;
+    const GROUP_PHASE_STEP: u32 = 0x04;
+    const GROUP_BLEND: u32 = 0x4c;
+    const GROUP_SCROLL_V: u32 = 0x50;
+    const GROUP_SCROLL_U: u32 = 0x54;
+    const GROUP_MESH: u32 = 0x60;
+    const GROUP_PHASE_ACC: u32 = 0x78;
+    const GROUP_V: u32 = 0x88;
+    const GROUP_U: u32 = 0x8c;
+    const GROUP_PARITY: u32 = 0x90;
+    /// The manager's gust strength (`FlagManager::wind`).
+    const WIND_STRENGTH: u32 = 0x10;
 
     // This module's fixture range: DATA + 0x60000 .. 0x67000.
     const RESULT: u32 = DATA + 0x60000;
@@ -1396,13 +1437,78 @@ mod tests {
     // slot-3 loop that many times, stores each whole returned item pointer at self+0x94+i*4, and
     // calls GroupBuildMesh with the whole group pointer and the first item; the slot-2 call gets
     // the whole group pointer in a1 and 0x60 in a2; signed slot deltas (0, +-, extremes, random).
+    // Every third seed starts from a live typed group with no flags whose block claims nine:
+    // the stream's slot 2 then writes a header of 1..3 items, which the old body sees because
+    // `old_group_load` releases the group first.
 
-    pair_void!(
-        old_group_load,
-        new_group_load,
-        ssx3_ee::s11::f_0034c378__generated,
-        a_cflag_manager_group_load
-    );
+    /// `CFG + 0x10`: one more than the member count the load fixtures' slot-2 fake writes
+    /// (0: it writes nothing, and the body reads the count in the block).
+    const CFG_LOAD_COUNT: u32 = CFG + 0x10;
+    /// `CFG + 0x14`: the track key the same fake writes.
+    const CFG_LOAD_TRACK: u32 = CFG + 0x14;
+
+    thread_local! {
+        /// Whether a `FlagGroup` was live when the load fixtures' stream was last called.
+        static LIVE_AT_STREAM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The load fixtures' stream slot 2 (`Read(this, group, 0x60)`): writes the header a real
+    /// stream would, then answers like the other fakes. Records whether the group was live.
+    fn stream_reads_header(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE {
+            let group = c.g[A1][0] as u32;
+            LIVE_AT_STREAM.with(|l| l.set(Some(c.live_object::<FlagGroup>(group).is_some())));
+            let count = c.bus.read32(CFG_LOAD_COUNT);
+            if count != 0 {
+                let track = c.bus.read32(CFG_LOAD_TRACK);
+                c.bus.write32(group + GROUP_TRACK, track);
+                c.bus.write32(group + GROUP_ACTIVE, count - 1);
+            }
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// A live group with no flags (typed track `0x1111`) whose block claims nine flags on
+    /// another track; the stream's slot 2 then writes `count` items on track `0x3333`.
+    fn live_group_loaded_from(
+        c: &mut Cpu,
+        group: u32,
+        stream: u32,
+        vt: u32,
+        r: &mut Rng,
+        seed: u32,
+        count: u32,
+    ) {
+        fill(c, r, group, 0x100 / 4);
+        fill(c, r, stream, 0x10 / 4);
+        fill(c, r, vt, 0x40 / 4);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.count = 0;
+            g.track = 0x1111;
+            g.roster = [0; 60];
+        }
+        put32(c, group + GROUP_TRACK, 0x2222);
+        put32(c, group + GROUP_ACTIVE, 9);
+        put32(c, stream, vt);
+        put16(c, vt + STREAM_SLOT2, delta_for(seed, r) as u16);
+        put32(c, vt + STREAM_SLOT2 + 4, fakes::FAKE);
+        put16(c, vt + STREAM_SLOT3, delta_for(seed / 3, r) as u16);
+        put32(c, vt + STREAM_SLOT3 + 4, fakes::FAKE + 0x10);
+        put32(c, CFG_LOAD_COUNT, count.wrapping_add(1));
+        put32(c, CFG_LOAD_TRACK, 0x3333);
+        c.hooks.miss = stream_reads_header;
+    }
+
+    fn new_group_load(c: &mut Cpu) {
+        a_cflag_manager_group_load(c);
+    }
+
+    fn old_group_load(c: &mut Cpu) {
+        // The old body reads the block: it gets the live group's bytes.
+        c.release_object(SELF);
+        ssx3_ee::s11::f_0034c378__generated(c);
+    }
 
     #[test]
     fn cflag_manager_group_load_boundary() {
@@ -1411,21 +1517,133 @@ mod tests {
             let group = SELF;
             let stream = STREAM;
             let vt = VT;
-            fill(c, &mut r, group, 0x100 / 4);
-            fill(c, &mut r, stream, 0x10 / 4);
-            fill(c, &mut r, vt, 0x40 / 4);
-            let count = [0xffff_ffffu32, 0, 1, 2, 3, 5][(seed % 6) as usize];
-            put32(c, group + GROUP_ACTIVE, count);
-            put32(c, stream, vt);
-            put16(c, vt + STREAM_SLOT2, delta_for(seed, &mut r) as u16);
-            put32(c, vt + STREAM_SLOT2 + 4, fakes::FAKE);
-            put16(c, vt + STREAM_SLOT3, delta_for(seed / 3, &mut r) as u16);
-            put32(c, vt + STREAM_SLOT3 + 4, fakes::FAKE + 0x10);
+            if seed % 3 == 0 {
+                live_group_loaded_from(c, group, stream, vt, &mut r, seed, 1 + seed % 3);
+            } else {
+                fill(c, &mut r, group, 0x100 / 4);
+                fill(c, &mut r, stream, 0x10 / 4);
+                fill(c, &mut r, vt, 0x40 / 4);
+                let count = [0xffff_ffffu32, 0, 1, 2, 3, 5][(seed % 6) as usize];
+                put32(c, group + GROUP_ACTIVE, count);
+                put32(c, stream, vt);
+                put16(c, vt + STREAM_SLOT2, delta_for(seed, &mut r) as u16);
+                put32(c, vt + STREAM_SLOT2 + 4, fakes::FAKE);
+                put16(c, vt + STREAM_SLOT3, delta_for(seed / 3, &mut r) as u16);
+                put32(c, vt + STREAM_SLOT3 + 4, fakes::FAKE + 0x10);
+            }
             c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+
+    /// `GroupLoad` hands the stream a released group and takes the header the stream wrote
+    /// back: the live count of zero gives way to the stream's items, which reach the roster,
+    /// and the mesh is rebuilt from the first.
+    #[test]
+    fn group_load_takes_the_header_the_stream_wrote() {
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare(&mut c, 1, ENTRY_GROUP_LOAD);
+        LIVE_AT_STREAM.with(|l| l.set(None));
+        live_group_loaded_from(&mut c, SELF, STREAM, VT, &mut r, 1, 2);
+        c.g[A0][0] = SELF as u64;
+        c.g[A1][0] = STREAM as u64;
+        new_group_load(&mut c);
+        assert_eq!(
+            LIVE_AT_STREAM.with(|l| l.get()),
+            Some(false),
+            "the group was released before the stream call"
+        );
+        let (count, track, first, second) =
+            c.read_object::<FlagGroup, _>(SELF, |g| (g.count, g.track, g.roster[0], g.roster[1]));
+        assert_eq!((count, track), (2, 0x3333));
+        assert_ne!(first, 0, "the stream's first item is in the roster");
+        assert_ne!(second, 0, "and its second");
+        assert_eq!(c.bus.read32(JOURNAL), 1, "the mesh was rebuilt");
+        assert_eq!(c.bus.read64(JOURNAL + 0x20), SELF as u64);
+        assert_eq!(c.bus.read64(JOURNAL + 0x28), sx(first) as u64);
+    }
+
+    /// Three loads in a row with different counts, keys and items: each load replaces the
+    /// previous one (a count of zero leaves no item behind), and a flush writes it to the block.
+    #[test]
+    fn group_load_reloads_and_flushes() {
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare(&mut c, 0, ENTRY_GROUP_LOAD);
+        for (count, track) in [(1u32, 0x3333u32), (3, 0x4444), (0, 0x5555)] {
+            live_group_loaded_from(&mut c, SELF, STREAM, VT, &mut r, 0, count);
+            put32(&mut c, CFG_LOAD_TRACK, track);
+            c.g[A0][0] = SELF as u64;
+            c.g[A1][0] = STREAM as u64;
+            new_group_load(&mut c);
+            let (loaded, key, items) = c.read_object::<FlagGroup, _>(SELF, |g| {
+                (g.count, g.track, [g.roster[0], g.roster[1], g.roster[2]])
+            });
+            assert_eq!((loaded, key), (count as i32, track));
+            assert!(
+                items[..count as usize].iter().all(|&i| i != 0),
+                "the items were read"
+            );
+            assert!(
+                items[count as usize..].iter().all(|&i| i == 0),
+                "no item of an earlier load is left: {items:x?}"
+            );
+            c.flush_objects();
+            assert_eq!(c.bus.read32(SELF + GROUP_ACTIVE), count);
+            assert_eq!(c.bus.read32(SELF + GROUP_TRACK), track);
+        }
+        assert_eq!(c.bus.read32(JOURNAL), 2, "a mesh per load that had items");
+    }
+
+    /// A stream count above the 60 flags a group holds halts before any item is read, naming
+    /// the function and the count; 60 flags load.
+    #[test]
+    fn group_load_halts_on_a_count_above_the_roster() {
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        let mut halts = 0;
+        for count in [60u32, 61, 0x7fff_ffff] {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, 0, ENTRY_GROUP_LOAD);
+            live_group_loaded_from(&mut c, SELF, STREAM, VT, &mut r, 0, count);
+            c.hooks.fatal = halting;
+            c.g[A0][0] = SELF as u64;
+            c.g[A1][0] = STREAM as u64;
+            let loaded = cflag_manager_group_load(&mut c, sx(SELF) as u64, STREAM as u64);
+            let halt = HALT.with(|h| h.borrow().clone());
+            HALT.with(|h| *h.borrow_mut() = None);
+            if count <= 60 {
+                assert!(loaded.is_ok(), "count {count} loads");
+                assert_eq!(halt, None);
+                assert_eq!(c.bus.read32(JOURNAL), 1, "the mesh was rebuilt");
+                assert_eq!(
+                    c.read_object::<FlagGroup, _>(SELF, |g| g.count),
+                    60,
+                    "every roster slot holds an item"
+                );
+            } else {
+                halts += 1;
+                assert!(loaded.is_err(), "count {count} halted");
+                assert_eq!(halt.as_ref().map(|(pc, _)| *pc), Some(ENTRY_GROUP_LOAD));
+                assert_eq!(
+                    halt.as_ref()
+                        .map(|(_, m)| m.contains(&format!("roster count {count}"))),
+                    Some(true),
+                    "{halt:?}"
+                );
+                assert_eq!(
+                    c.bus.read32(JOURNAL),
+                    0,
+                    "no item was read and no mesh built"
+                );
+            }
+        }
+        assert_eq!(halts, 2);
     }
 
     // --- cFlagManager_ctor. --------------------------------------------------------------------
@@ -2032,6 +2250,48 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+
+    /// The group update advances a live group (and reads the live manager's wind) whose
+    /// blocks hold other bytes: the phase advances from the live values and the vertices
+    /// are rebuilt, where the block alone would have returned at once.
+    #[test]
+    fn group_update_reads_the_live_group() {
+        use crate::flagstate::{FlagGroup, FlagManager};
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare2(&mut c, 0, ENTRY_GROUP_UPDATE);
+        let _ = &mut r;
+        let group = SELF;
+        put32(&mut c, GAME_GP + GP_UPDATE_ON, 1);
+        put32(&mut c, OBJ + MESH_VTABLE, VT);
+        put16(&mut c, VT + MESH_SET_VERTS_SLOT, 0);
+        put32(&mut c, VT + MESH_SET_VERTS_SLOT + 4, fakes::FAKE);
+        c.bus.write64(CFG_WIND, sx(NEIGH));
+        c.bus.write64(CFG_FRAME, 1);
+        put32(&mut c, GAME_GP - GP_SCROLL_EPS, 0.001f32.to_bits());
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.count = 1;
+            g.mesh = OBJ;
+            g.wind_blend = 0;
+            g.speeds = [0.5f32.to_bits(), 0, 0, 0];
+            g.phases = [0, 0, 0, 0];
+            g.parity = 1;
+        }
+        c.object::<FlagManager>(NEIGH).wind = 1.0f32.to_bits();
+        // The blocks now hold other bytes: inactive, and a different phase.
+        put32(&mut c, group + GROUP_ACTIVE, 0);
+        put32(&mut c, group + GROUP_PHASE_ACC, 0.9f32.to_bits());
+        put32(&mut c, NEIGH + WIND_STRENGTH, 0);
+        c.g[A0][0] = group as u64;
+        new_group_update(&mut c);
+        assert!(c.bus.read32(JOURNAL) > 0, "the vertices were rebuilt");
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(group, |g| g.phases[0]),
+            0.5f32.to_bits()
+        );
+        c.flush_objects();
+        assert_eq!(c.bus.read32(group + GROUP_PHASE_ACC), 0.5f32.to_bits());
     }
 
     // --- cFlagManager_GroupRender. -------------------------------------------------------------

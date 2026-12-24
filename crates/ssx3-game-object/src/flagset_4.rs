@@ -8,7 +8,8 @@
 //! still register-level stay `call_full` calls by address with whole 64-bit argument lanes
 //! (same-unit calls included), so the call logs match the generated bodies'.
 //!
-//! `cFlagManager_GroupBuildMesh` (0x0034_b228) is typed here: the manager's virtual `GetQuad` call
+//! The flag groups are typed state ([`crate::flagstate`]); `cFlagManager_GroupBuildMesh`
+//! (0x0034_b228) is typed here: the manager's virtual `GetQuad` call
 //! (slot 97 at `vt+0x308`/`0x30c`) is lent the `0x900`-byte frame as `a3 = frame+0x60`
 //! (positions), `t0 = frame` (texture coordinates) and `t1 = frame+0x20` (colours) and the body
 //! reads the `0x90` bytes of arrays back from the frame (the accepted `with_stack` bridge; the
@@ -35,6 +36,7 @@ use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::flagset::with_stack;
+use crate::flagstate::FlagGroup;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -98,20 +100,6 @@ const FENCE_CTOR_BUCKET: u64 = 1;
 const BX_RAND: u32 = 0x0031_77f0;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const FLAG_MANAGER_GROUP_COMPUTE_VERTS: u32 = 0x0034_bca0;
-
-/// `cFlagGroup` fields used by `cFlagManager_GroupBuildMesh`: wind amounts, mesh, grid size and
-/// spans, vertex array, phases and texture scroll.
-const GROUP_WIND_X: u32 = 0x1c;
-const GROUP_WIND_Y: u32 = 0x20;
-const GROUP_MESH: u32 = 0x60;
-const GROUP_COLS: u32 = 0x64;
-const GROUP_ROWS: u32 = 0x68;
-const GROUP_COL_SPAN: u32 = 0x6c;
-const GROUP_ROW_SPAN: u32 = 0x70;
-const GROUP_VERTS: u32 = 0x74;
-const GROUP_PHASES: u32 = 0x78;
-const GROUP_SCROLL_V: u32 = 0x88;
-const GROUP_SCROLL_U: u32 = 0x8c;
 
 /// The render context (`gp + 0x2a90`) and its virtual table (`+0x10d8`): slot 76 (`CreateMesh`)
 /// at `+0x260`, slot 97 (`GetQuad`) at `+0x308`; the mesh's vertex-fill slot 6 at `vt + 0x30`.
@@ -565,14 +553,18 @@ fn bilinear(corners: [FpuF32; 4], fc: FpuF32, fr: FpuF32, wc: FpuF32, wr: FpuF32
 /// back-edge delivery of the phase and grid loops.
 pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: u64) -> R<()> {
     let group = group_full as u32;
-    for i in 0..4u32 {
+    let mut phases = [0u32; 4];
+    for phase in phases.iter_mut() {
         let raw = call_full(c, BX_RAND, [0; 8])?;
         let random = FpuF32((raw as u32 & 0x7f_ffff) | 0x3f80_0000);
-        let at = group.wrapping_add(GROUP_PHASES + 4 * i);
-        wr32(c, at, (random - FpuF32::ONE).0);
+        *phase = (random - FpuF32::ONE).0;
     }
-    wr32(c, group.wrapping_add(GROUP_SCROLL_V), 0);
-    wr32(c, group.wrapping_add(GROUP_SCROLL_U), 0);
+    {
+        let g = c.object::<FlagGroup>(group);
+        g.phases = phases;
+        g.tex_v = 0;
+        g.tex_u = 0;
+    }
 
     let gp = c.g[GP][0] as u32;
     let mgr = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
@@ -598,21 +590,24 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
 
         // 8x2 in a calm wind, else 8x5.
         let calm = gp_float(c, GP_CALM_WIND);
-        let wind_x = FpuF32(rd32(c, group.wrapping_add(GROUP_WIND_X)));
-        let rows: u32 =
-            if wind_x.lt(calm) && FpuF32(rd32(c, group.wrapping_add(GROUP_WIND_Y))).lt(calm) {
-                2
-            } else {
-                5
-            };
-        wr32(c, group.wrapping_add(GROUP_COLS), GRID_COLS);
-        wr32(c, group.wrapping_add(GROUP_ROWS), rows);
-        let cols = rd32(c, group.wrapping_add(GROUP_COLS)) as i32;
-        let rows = rd32(c, group.wrapping_add(GROUP_ROWS)) as i32;
+        let amps = c.read_object::<FlagGroup, _>(group, |g| g.amps);
+        let wind_x = FpuF32(amps[2]);
+        let rows: u32 = if wind_x.lt(calm) && FpuF32(amps[3]).lt(calm) {
+            2
+        } else {
+            5
+        };
+        let cols = GRID_COLS as i32;
+        let rows = rows as i32;
         let col_scale = FpuF32::from_i32(cols.wrapping_sub(1));
         let row_scale = FpuF32::from_i32(rows.wrapping_sub(1));
-        wr32(c, group.wrapping_add(GROUP_COL_SPAN), col_scale.0);
-        wr32(c, group.wrapping_add(GROUP_ROW_SPAN), row_scale.0);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.cols = cols;
+            g.rows = rows;
+            g.col_span = col_scale.0;
+            g.row_span = row_scale.0;
+        }
 
         // mesh = ctx->CreateMesh(cols, rows, 0x60000000); none means done.
         let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
@@ -632,14 +627,13 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
                 0,
             ],
         )?;
-        wr32(c, group.wrapping_add(GROUP_MESH), mesh as u32);
+        c.object::<FlagGroup>(group).mesh = mesh as u32;
         if mesh == 0 {
             return Ok(());
         }
 
         // verts = new("Flag_Verts", 0x20000000) V3[cols * rows].
-        let cols = rd32(c, group.wrapping_add(GROUP_COLS)) as i32;
-        let rows = rd32(c, group.wrapping_add(GROUP_ROWS)) as i32;
+        let (cols, rows) = c.read_object::<FlagGroup, _>(group, |g| (g.cols, g.rows));
         let count = cols.wrapping_mul(rows);
         let size = count.wrapping_mul(VERTEX_BYTES as i32);
         let verts = call_full(
@@ -647,7 +641,8 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             OPERATOR_NEW_NAMED,
             [sx(size as u32), VERTS_NAME, VERTS_POOL_FLAGS, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, group.wrapping_add(GROUP_VERTS), verts as u32);
+        c.object::<FlagGroup>(group).verts = verts as u32;
+        let verts_base = verts as u32;
 
         // The bilinear fill over the grid.
         let at = |off: u32| frame.wrapping_add(off);
@@ -659,8 +654,7 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
                 let fr = FpuF32::from_i32(row).div(row_scale);
                 let wc = FpuF32::ONE - fc;
                 let wr = FpuF32::ONE - fr;
-                let verts_at =
-                    rd32(c, group.wrapping_add(GROUP_VERTS)).wrapping_add(VERTEX_BYTES * index);
+                let verts_at = verts_base.wrapping_add(VERTEX_BYTES * index);
                 for k in 0..3u32 {
                     let corners = std::array::from_fn(|j| {
                         FpuF32(rd32(c, at(BUILD_POS + 12 * j as u32 + 4 * k)))
@@ -708,7 +702,7 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             FLAG_MANAGER_GROUP_COMPUTE_VERTS,
             [group_full, sx(at(BUILD_VERTS)), 0, 0, 0, 0, 0, 0],
         )?;
-        let mesh = rd32(c, group.wrapping_add(GROUP_MESH));
+        let mesh = c.read_object::<FlagGroup, _>(group, |g| g.mesh);
         let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
         let delta = c.lh(mesh_vt.wrapping_add(MESH_FILL_SLOT)) as u32;
         let fill = rd32(c, mesh_vt.wrapping_add(MESH_FILL_SLOT + 4));
@@ -822,6 +816,11 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset_4`).
     const GATE: u32 = DATA + 0x2bc0;
     const MAGIC: u32 = 0x5e22_000d;
+
+    /// Group fields the fixtures write.
+    const GROUP_WIND_X: u32 = 0x1c;
+    const GROUP_WIND_Y: u32 = 0x20;
+    const GROUP_ROWS: u32 = 0x68;
 
     // This module's fixture range: DATA + 0x80000 .. 0x81000.
     const RESULT: u32 = DATA + 0x80000;
@@ -1453,5 +1452,43 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    /// `GroupBuildMesh` builds from a live group whose block holds other bytes: the calm
+    /// live amplitudes give an 8x2 grid, where the block's windy ones would give 8x5.
+    #[test]
+    fn group_build_mesh_reads_the_live_group() {
+        use crate::flagstate::FlagGroup;
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_b228);
+        arm2(&mut c);
+        put32(&mut c, GAME_GP + GP_RENDER_CTX, G_CTX);
+        put32(&mut c, G_CTX + CTX_VTABLE, G_CVT);
+        put16(&mut c, G_CVT + CTX_SLOT_GET_QUAD, 0);
+        put32(&mut c, G_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE);
+        put16(&mut c, G_CVT + CTX_SLOT_CREATE_MESH, 0);
+        put32(&mut c, G_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_FN);
+        put32(&mut c, G_MESH + MESH_VTABLE, G_MVT);
+        put16(&mut c, G_MVT + MESH_FILL_SLOT, 0);
+        put32(&mut c, G_MVT + MESH_FILL_SLOT + 4, FILL_FN);
+        c.bus.write64(G_CFG_MESH, sx(G_MESH));
+        c.bus.write64(G_CFG_NEW_RET, sx(G_HEAP));
+        put32(&mut c, GAME_GP - GP_CALM_WIND, 0.01f32.to_bits());
+        {
+            let g = c.object::<FlagGroup>(G_GROUP);
+            g.amps = [0, 0, 0, 0];
+        }
+        put32(&mut c, G_GROUP + GROUP_WIND_X, 0.5f32.to_bits());
+        put32(&mut c, G_GROUP + GROUP_WIND_Y, 0.5f32.to_bits());
+        c.g[A0][0] = G_GROUP as u64;
+        c.g[A1][0] = G_ITEM as u64;
+        new_group_build_mesh(&mut c);
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(G_GROUP, |g| (g.cols, g.rows, g.mesh, g.verts)),
+            (8, 2, G_MESH, G_HEAP)
+        );
+        assert_eq!(c.bus.read64(G_JOURNAL), 192, "8x2 vertices were allocated");
+        c.flush_objects();
+        assert_eq!(c.bus.read32(G_GROUP + GROUP_ROWS), 2);
     }
 }
