@@ -185,6 +185,21 @@ pub fn crowd_group_set(i: &mut CrowdInstance, g: usize, w: usize, v: u32) {
     }
 }
 
+/// Halts unless the name at `src` ends within the `room` bytes its object has for it: `strcpy`
+/// would run on into the next object. The game's longest stream name has 68 characters, its
+/// longest swap trigger name 17.
+pub(crate) fn check_name(
+    c: &mut ssx3_ee_rt::Cpu,
+    src: u32,
+    room: u32,
+) -> Result<(), crate::call::Unwound> {
+    if (0..room).any(|i| c.bus.read8(src.wrapping_add(i)) == 0) {
+        return Ok(());
+    }
+    let what = format!("the sound name at {src:#x} overruns its {room} bytes");
+    Err(crate::guest_call::halt(c, &what))
+}
+
 /// `strcmp` of the instance's swap name against the guest string at `other`, as the old call
 /// answered it (the difference of the first two bytes that differ, NUL included).
 pub fn world_trigger_name_cmp(c: &mut ssx3_ee_rt::Cpu, inst: u32, other: u32) -> i32 {
@@ -204,21 +219,6 @@ pub fn world_trigger_name_cmp(c: &mut ssx3_ee_rt::Cpu, inst: u32, other: u32) ->
         }
         k += 1;
     }
-}
-
-/// Halts unless the name at `src` ends within the `room` bytes its object has for it: `strcpy`
-/// would run on into the next object. The game's longest stream name has 68 characters, its
-/// longest swap trigger name 17.
-pub(crate) fn check_name(
-    c: &mut ssx3_ee_rt::Cpu,
-    src: u32,
-    room: u32,
-) -> Result<(), crate::call::Unwound> {
-    if (0..room).any(|i| c.bus.read8(src.wrapping_add(i)) == 0) {
-        return Ok(());
-    }
-    let what = format!("the sound name at {src:#x} overruns its {room} bytes");
-    Err(crate::guest_call::halt(c, &what))
 }
 
 /// For fixtures: adopts the `T` at `addr` as its block holds it, then turns every byte it owns

@@ -36,8 +36,11 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::sound_state::WorldTriggerInstance;
 use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::Cpu;
+
+type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -69,14 +72,18 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `cWorldTriggerManager` (`0x344` bytes) fields used here.
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_INSTANCES: u32 = 0x000;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_TRIGGER_INFO_FILE: u32 = 0x338;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_TRIGGER_TABLE: u32 = 0x33c;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_NUM_TRIGGERS: u32 = 0x340;
 /// `tTriggerTypePointer` (`8` bytes): type and data pointer.
 const TTP_DATA: u32 = 0x4;
 /// `cWorldTriggerInstance` (`0x70` bytes): in-use word and audio trigger number.
-const WTI_IN_USE: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_AUDIO_TRIGGER: u32 = 0xc;
 const WTI_SIZE: u32 = 0x70;
 const WTI_ARRAY_COOKIE_COUNT: u32 = 0x10;
@@ -556,21 +563,21 @@ pub fn world_trigger_manager_load_trigger_info(c: &mut Cpu, this: u64) -> R<u32>
     let exists = call_words64(c, BXFILE_EXISTS, [path, 0, 0, 0, 0, 0, 0, 0])?;
     let path2 = c.lw(gp_at(c, GP_STR_P5H));
     if exists == 0 {
-        wr32(c, mgr.wrapping_add(WTM_TRIGGER_TABLE), 0);
-        wr32(c, mgr.wrapping_add(WTM_TRIGGER_INFO_FILE), 0);
-        wr32(c, mgr.wrapping_add(WTM_NUM_TRIGGERS), 0);
+        c.object::<Wtm>(mgr).trigger_table = 0;
+        c.object::<Wtm>(mgr).trigger_info_file = 0;
+        c.object::<Wtm>(mgr).num_triggers = 0;
         return Ok(1);
     }
     let data = call_words64(c, FILE_LOADPACK, [path2, 0, 0, 0, 0, 0, 0, 0])?;
     let data32 = data as u32;
-    wr32(c, mgr.wrapping_add(WTM_TRIGGER_INFO_FILE), data32);
+    c.object::<Wtm>(mgr).trigger_info_file = data32;
     if c.lb(data32) != 0 {
         return Ok(0);
     }
     let count = rd32(c, data32.wrapping_add(0x8));
     let num_triggers = sx(count.wrapping_add(2)) as u32;
     let size_arg = sx(num_triggers.wrapping_shl(3)) as u64;
-    wr32(c, mgr.wrapping_add(WTM_NUM_TRIGGERS), num_triggers);
+    c.object::<Wtm>(mgr).num_triggers = num_triggers;
     let table = call_words64(
         c,
         OPERATOR_NEW_NAMED,
@@ -586,8 +593,8 @@ pub fn world_trigger_manager_load_trigger_info(c: &mut Cpu, this: u64) -> R<u32>
         ],
     )?;
     let table32 = table as u32;
-    wr32(c, mgr.wrapping_add(WTM_TRIGGER_TABLE), table32);
-    let count_now = c.lw(mgr.wrapping_add(WTM_NUM_TRIGGERS)) as i64;
+    c.object::<Wtm>(mgr).trigger_table = table32;
+    let count_now = sx(c.read_object::<Wtm, _>(mgr, |m| m.num_triggers)) as i64;
     let mut cursor = sx(data32.wrapping_add(0xc)) as u32;
     if !(2i64 < count_now) {
         return Ok(1);
@@ -595,10 +602,10 @@ pub fn world_trigger_manager_load_trigger_info(c: &mut Cpu, this: u64) -> R<u32>
     let mut index: i64 = 2;
     loop {
         let entry_off = (index as u32).wrapping_shl(3);
-        let table1 = rd32(c, mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let table1 = c.read_object::<Wtm, _>(mgr, |m| m.trigger_table);
         let typ_word = c.lw(cursor);
         wr32(c, table1.wrapping_add(entry_off), typ_word as u32);
-        let table2 = rd32(c, mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let table2 = c.read_object::<Wtm, _>(mgr, |m| m.trigger_table);
         wr32(c, table2.wrapping_add(entry_off).wrapping_add(4), cursor);
         let typ = c.lw(cursor);
         if typ == 1 {
@@ -610,7 +617,7 @@ pub fn world_trigger_manager_load_trigger_info(c: &mut Cpu, this: u64) -> R<u32>
         } else if (typ ^ 4) == 0 {
             cursor = sx(cursor.wrapping_add(0x10)) as u32;
         }
-        let count_loop = c.lw(mgr.wrapping_add(WTM_NUM_TRIGGERS)) as i64;
+        let count_loop = sx(c.read_object::<Wtm, _>(mgr, |m| m.num_triggers)) as i64;
         index = sx((index as u32).wrapping_add(1)) as i64;
         let more = index < count_loop;
         if more {
@@ -633,16 +640,18 @@ pub fn world_trigger_manager_get_trigger_name(
     out: u64,
 ) -> R<u64> {
     let mgr = this as u32;
-    let count = c.lw(mgr.wrapping_add(WTM_NUM_TRIGGERS)) as i64;
+    let count = sx(c.read_object::<Wtm, _>(mgr, |m| m.num_triggers)) as i64;
     if !((idx as i64) < count) {
         return Ok(0);
     }
-    let table = rd32(c, mgr.wrapping_add(WTM_TRIGGER_TABLE));
+    let table = c.read_object::<Wtm, _>(mgr, |m| m.trigger_table);
     let entry = sx(((idx as u32).wrapping_shl(3)).wrapping_add(table)) as u32;
     let typ = c.lw(entry);
     if typ == 3 {
         let data = rd32(c, entry.wrapping_add(TTP_DATA));
         let src = sx(data.wrapping_add(0x10)) as u64;
+        // The one caller passes the 32 name bytes of a trigger instance.
+        crate::sound_state::check_name(c, src as u32, 32)?;
         call_words64(c, STRCPY, [out, src, out, typ, 0, 0, 0, 0])?;
         return Ok(1);
     }
@@ -743,7 +752,7 @@ pub fn c_world_sound_relocate_emitters(c: &mut Cpu, this: u64, blob: u64) -> R<u
 /// from the last element down, free the array cookie, then delete the manager when `flags & 1`.
 pub fn world_trigger_manager_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let mgr = this as u32;
-    let instances = c.lw(mgr.wrapping_add(WTM_INSTANCES));
+    let instances = sx(c.read_object::<Wtm, _>(mgr, |m| m.instances));
     if instances != 0 {
         let base = instances as u32;
         let count = rd32(c, base.wrapping_sub(WTI_ARRAY_COOKIE_COUNT));
@@ -753,7 +762,7 @@ pub fn world_trigger_manager_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
             loop {
                 let entry = sx(s0 as u32) as u64;
                 call_words64(c, WORLD_TRIGGER_INSTANCE_DTOR, [entry, 0, 0, 0, 0, 0, 0, 0])?;
-                let base_now = c.lw(mgr.wrapping_add(WTM_INSTANCES));
+                let base_now = sx(c.read_object::<Wtm, _>(mgr, |m| m.instances));
                 let more = base_now != s0;
                 s0 = sx((s0 as u32).wrapping_sub(WTI_SIZE)) as u64;
                 if more {
@@ -765,7 +774,7 @@ pub fn world_trigger_manager_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
                 }
             }
         }
-        let base_now = rd32(c, mgr.wrapping_add(WTM_INSTANCES));
+        let base_now = c.read_object::<Wtm, _>(mgr, |m| m.instances);
         call_words64(
             c,
             EA_MEM_FREE,
@@ -791,18 +800,18 @@ pub fn world_trigger_manager_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 /// clear its pointer, free the trigger table when present, and clear the trigger count.
 pub fn world_trigger_manager_free_trigger_info(c: &mut Cpu, this: u64) -> R<()> {
     let mgr = this as u32;
-    let file = c.lw(mgr.wrapping_add(WTM_TRIGGER_INFO_FILE));
+    let file = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_info_file));
     if file == 0 {
         return Ok(());
     }
     call_words64(c, MEM_FREE, [file, 0, 0, 0, 0, 0, 0, 0])?;
-    let table = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+    let table = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
     let empty = table == 0;
-    wr32(c, mgr.wrapping_add(WTM_TRIGGER_INFO_FILE), 0);
+    c.object::<Wtm>(mgr).trigger_info_file = 0;
     if !empty {
         call_words64(c, EA_MEM_FREE, [table, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    wr32(c, mgr.wrapping_add(WTM_NUM_TRIGGERS), 0);
+    c.object::<Wtm>(mgr).num_triggers = 0;
     Ok(())
 }
 
@@ -813,23 +822,21 @@ pub fn world_trigger_manager_stop_all_with_owner(c: &mut Cpu, mgr: u32, owner: u
     let mut offset: u32 = 0;
     let mut remaining: i32 = 0x27;
     loop {
-        let base = rd32(c, mgr.wrapping_add(WTM_INSTANCES));
+        let base = c.read_object::<Wtm, _>(mgr, |m| m.instances);
         let slot = sx(offset.wrapping_add(base)) as u32;
-        let active = c.lw(slot.wrapping_add(WTI_IN_USE));
+        let (active, trigger) =
+            c.read_object::<WorldTriggerInstance, _>(slot, |i| (i.in_use, i.audio_trigger));
         let skip = active != 1;
         remaining = remaining.wrapping_sub(1);
-        if !skip {
-            let trigger = c.lw(slot.wrapping_add(WTI_AUDIO_TRIGGER));
-            if trigger == owner {
-                wr32(c, slot.wrapping_add(WTI_IN_USE), 0);
-                let base2 = rd32(c, mgr.wrapping_add(WTM_INSTANCES));
-                let slot2 = sx(offset.wrapping_add(base2)) as u32;
-                call_words64(
-                    c,
-                    WORLD_TRIGGER_INSTANCE_STOP,
-                    [sx(slot2) as u64, owner, 0, 0, 0, 0, 0, 0],
-                )?;
-            }
+        if !skip && sx(trigger) == owner {
+            c.object::<WorldTriggerInstance>(slot).in_use = 0;
+            let base2 = c.read_object::<Wtm, _>(mgr, |m| m.instances);
+            let slot2 = sx(offset.wrapping_add(base2)) as u32;
+            call_words64(
+                c,
+                WORLD_TRIGGER_INSTANCE_STOP,
+                [sx(slot2) as u64, owner, 0, 0, 0, 0, 0, 0],
+            )?;
         }
         let more = (remaining as i64) >= 0;
         offset = sx(offset.wrapping_add(WTI_SIZE)) as u32;
@@ -1857,12 +1864,15 @@ mod tests {
                             _ => 4,
                         }
                     };
-                    let data = GTN_DATA + i * 0x20;
+                    let data = GTN_DATA + i * 0x30;
                     c.bus.write32(GTN_TABLE + i * 8, typ);
                     c.bus.write32(GTN_TABLE + i * 8 + 4, data);
-                    for w in 0..8u32 {
-                        c.bus.write32(data + 4 * w, r.next_u32());
+                    for w in 0..12u32 {
+                        c.bus.write32(data + 4 * w, r.next_u32() | 0x0101_0101);
                     }
+                    // 31 characters fill the name; some are shorter.
+                    let end = if seed % 4 == 0 { r.next_u32() % 31 } else { 31 };
+                    c.bus.write8(data + 0x10 + end, 0);
                 }
                 let idx: u64 = match seed % 10 {
                     0 => 0,
@@ -1887,6 +1897,22 @@ mod tests {
                 set_args64(c, &[GTN_MGR as u64, idx, GTN_OUT as u64]);
             },
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "overruns its 32 bytes")]
+    fn world_trigger_manager_get_trigger_name_halts_on_32_characters() {
+        let get_name = a_world_trigger_manager_get_trigger_name;
+        crate::driver_fakes::run_typed(0x002b_65b0, get_name, |c, _, _| {
+            c.bus.write32(GTN_MGR + WTM_NUM_TRIGGERS, 1);
+            c.bus.write32(GTN_MGR + WTM_TRIGGER_TABLE, GTN_TABLE);
+            c.bus.write32(GTN_TABLE, 3);
+            c.bus.write32(GTN_TABLE + 4, GTN_DATA);
+            for k in 0..32 {
+                c.bus.write8(GTN_DATA + 0x10 + k, b'a');
+            }
+            set_args64(c, &[GTN_MGR as u64, 0, GTN_OUT as u64]);
+        });
     }
 
     // --- WorldTriggerManager_Reset. -----------------------------------------------------------
@@ -2056,8 +2082,14 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_stop_all_with_owner_boundary() {
+        fn old_stop_all(c: &mut Cpu) {
+            for i in 0..40u32 {
+                c.release_object(STOP_ARRAY + i * WTI_SIZE);
+            }
+            ssx3_ee::s08::f_002b5ed8__generated(c);
+        }
         fakes::boundary(
-            ssx3_ee::s08::f_002b5ed8__generated,
+            old_stop_all,
             a_world_trigger_manager_stop_all_with_owner,
             80,
             &|c, seed| {
@@ -2088,6 +2120,11 @@ mod tests {
                         _ => (owner as u32) ^ 0x1000_0000,
                     };
                     c.bus.write32(slot + WTI_AUDIO_TRIGGER, trig);
+                    // Live, the slot disagrees with RAM on both words: only the
+                    // typed values may decide the match.
+                    let inst = c.object::<WorldTriggerInstance>(slot);
+                    inst.in_use = if active == 1 { 0 } else { 1 };
+                    inst.audio_trigger = trig ^ 0x1000_0000;
                 }
                 set_args64(c, &[STOP_MGR as u64, owner]);
             },

@@ -29,9 +29,9 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::Cpu;
-use crate::sound_state::{WorldSoundList};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -77,10 +77,15 @@ const WTM_TYPE_MUTED: u32 = 3;
 
 /// `sWorldTrigger70` (world trigger instance): sound handle, crowd-source flag, active byte,
 /// sound words and fade value.
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_HANDLE: u32 = 0x30;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_CROWD: u32 = 0x38;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_ACTIVE: u32 = 0x40;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_SND: u32 = 0x60;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTI_FADE: u32 = 0x68;
 const WTI_NO_HANDLE: u32 = 0xffff_d8f1;
 
@@ -141,8 +146,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 pub fn c_world_sound_update(c: &mut Cpu, self_ptr: u32, listener: u32, index: u32) -> R<()> {
     let list = self_ptr.wrapping_add(index.wrapping_mul(WS_LIST_STRIDE));
     gcall(c, CWORLD_REFRESH_NEARBY_EMITTERS, [list, listener])?;
-    let mut count =
-        c.read_object::<WorldSoundList, _>(list, |l| l.count) as i32 as i64;
+    let mut count = c.read_object::<WorldSoundList, _>(list, |l| l.count) as i32 as i64;
     if count > 0 {
         let mut i: u32 = 0;
         loop {
@@ -157,8 +161,7 @@ pub fn c_world_sound_update(c: &mut Cpu, self_ptr: u32, listener: u32, index: u3
                 )?;
             }
             i = i.wrapping_add(1);
-            count = c.read_object::<WorldSoundList, _>(list, |l| l.count)
-                as i32 as i64;
+            count = c.read_object::<WorldSoundList, _>(list, |l| l.count) as i32 as i64;
             if !((sx(i) as i64) < count) {
                 break;
             }
@@ -569,23 +572,23 @@ fn trigger_records(c: &mut Cpu, obj: u32) -> Vec<u32> {
 /// crowd-audio source or sound instance (fading it out over 0.25 s), then reset the handle to
 /// -1, deactivate it with the global active byte, and clear the sound words/fade to -1.0f.
 pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
-    let handle_at = this.wrapping_add(WTI_HANDLE);
-    let crowd = rd32(c, this.wrapping_add(WTI_CROWD)) != 0;
+    type Wti = WorldTriggerInstance;
+    let crowd = c.read_object::<Wti, _>(this, |i| i.crowd) != 0;
     if crowd {
-        let handle = rd32(c, handle_at);
+        let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
-            let handle = rd32(c, handle_at);
+            let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(c, CROWD_AUDIO_REMOVE_SOURCE, [audio, handle])?;
         }
     } else {
-        let handle = rd32(c, handle_at);
+        let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
             let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
             let monitor = rd32(c, root);
-            let handle = rd32(c, handle_at);
+            let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(
                 c,
@@ -594,14 +597,15 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
             )?;
         }
     }
-    wr32(c, handle_at, u32::MAX);
     c.f[0] = MINUS_ONE_F32;
     let active = c.lbu(ACTIVE_BYTE_GLOBAL);
-    c.swc1(0, this.wrapping_add(WTI_FADE));
-    c.sb(this.wrapping_add(WTI_ACTIVE), active);
-    wr32(c, this.wrapping_add(WTI_SND + 0xc), 0);
-    wr32(c, this.wrapping_add(WTI_SND), 0);
-    wr32(c, this.wrapping_add(WTI_SND + 4), 0);
+    c.bus.write8(this.wrapping_add(0x40), active as u8);
+    let inst = c.object::<Wti>(this);
+    inst.audio_handle = u32::MAX;
+    inst.last_frame = MINUS_ONE_F32;
+    inst.decrease = 0;
+    inst.bank_ref = 0;
+    inst.patch_ref = 0;
     Ok(())
 }
 

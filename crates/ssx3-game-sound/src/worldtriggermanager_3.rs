@@ -25,8 +25,9 @@
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use ssx3_ee_rt::Cpu;
-use crate::sound_state::{WorldSoundList};
+
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
@@ -37,7 +38,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b180;
-const STRCMP: u32 = 0x0041_65a8;
 const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
 const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
 const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
@@ -57,6 +57,7 @@ const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 /// (`+0x40`); 40 instances of 0x70 bytes through the pointer at `self+0`.
 const TRIGGER_SIZE: u32 = 0x70;
 const TRIGGER_COUNT: u32 = 40;
+#[cfg(all(test, feature = "ee-reference"))]
 const TRIGGER_TOUCHED: u32 = 0x34;
 const TRIGGER_NAME: u32 = 0x40;
 
@@ -538,9 +539,7 @@ pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> 
 /// value. The tree query gets a stack copy of it.
 pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     with_stack(c, 0x40, |c, base| -> R<()> {
-        let flag = FpuF32(
-            c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]),
-        );
+        let flag = FpuF32(c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]));
         if !flag.eq_s(FpuF32::ZERO) {
             c.sync_object(list);
             for (i, w) in pos.iter().enumerate() {
@@ -618,27 +617,30 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
         let off = TRIGGER_SIZE.wrapping_mul(i);
         let list = rd32(c, self_);
         let inst = list.wrapping_add(off);
-        if rd32(c, inst) != 1 {
+        if c.read_object::<WorldTriggerInstance, _>(inst, |x| x.in_use) != 1 {
             continue;
         }
-        if rd32(c, inst.wrapping_add(TRIGGER_TOUCHED)) != 0 {
+        if c.read_object::<WorldTriggerInstance, _>(inst, |x| x.touch) != 0 {
             gcall(c, WORLD_TRIGGER_INSTANCE_UPDATE, [inst])?;
         } else {
-            let name = inst.wrapping_add(TRIGGER_NAME);
-            let cmp = gcall(c, STRCMP, [name, EMPTY_TRIGGER_NAME])?;
-            if cmp != 0 {
+            // `strcmp` of the swap name against the empty name, in Rust.
+            if crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME) != 0 {
                 let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
                 let list = rd32(c, self_);
                 let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
+                // The callee reads the name through the address: write the view out first.
+                c.sync_object(inst);
                 gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
             }
             let list = rd32(c, self_);
-            wr32(c, list.wrapping_add(off), 0);
+            let inst = list.wrapping_add(off);
+            c.object::<WorldTriggerInstance>(inst).in_use = 0;
             let list = rd32(c, self_);
             gcall(c, WORLD_TRIGGER_INSTANCE_STOP, [list.wrapping_add(off)])?;
         }
         let list = rd32(c, self_);
-        wr32(c, list.wrapping_add(off).wrapping_add(TRIGGER_TOUCHED), 0);
+        let inst = list.wrapping_add(off);
+        c.object::<WorldTriggerInstance>(inst).touch = 0;
     }
     Ok(())
 }
@@ -865,9 +867,17 @@ mod tests {
     // 0/1/2; active touched (Update); active untouched with strcmp equal (skip EmptyTriggerUpdate,
     // still clear active and Stop) and unequal (second GetApp + EmptyTriggerUpdate, clear active,
     // Stop); touched flag cleared after both paths; instance pointer list re-read after each call.
+    fn update_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_65a8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn world_trigger_manager_update_boundary() {
-        fakes::boundary(
+        // `strcmp` is done in Rust on the typed side: its call is not compared.
+        fakes::boundary_mapped(
             ssx3_ee::s08::f_002b5d78__generated,
             a_world_trigger_manager_update,
             120,
@@ -903,6 +913,8 @@ mod tests {
                 }
                 c.g[A0][0] = sx(THIS);
             },
+            update_map,
+            &[],
         );
     }
 
