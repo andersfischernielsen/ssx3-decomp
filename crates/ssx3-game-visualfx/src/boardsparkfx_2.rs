@@ -25,6 +25,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,10 +49,8 @@ const GFX_SET_ALPHA: u32 = 0x0036_d3d8;
 // --- cBoardSparkFX / rider layouts, strings and vtables. ---------------------------------------
 
 const FX_VBASE: u32 = 0x00;
-const FX_EMITTER: u32 = 0x20;
-const FX_PARAMS: u32 = 0x24;
-const FX_GFX: u32 = 0x28;
-const FX_ACTIVE: u32 = 0x6c;
+// Slot data (`spark_draw_state` / `spark_flash_draw_state` words) and the two id halfwords after
+// each (not named by the declaration).
 const FX_SLOT_A_DATA: u32 = 0x7c;
 const FX_SLOT_A_IDS: u32 = 0x8c;
 const FX_SLOT_B_DATA: u32 = 0x90;
@@ -238,17 +237,20 @@ fn install_rider_hooks(c: &mut Cpu, this: u32) {
 /// The two slot id initialisers: two `-1` halfwords with the old loop's event check.
 fn init_ids(c: &mut Cpu, addr: u32, head: u32) {
     for i in 0..2u32 {
-        wr16(c, addr.wrapping_add(2 * i), 0xffff);
+        // The id halfwords sit inside the draw-state part.
+        c.lend_span(addr.wrapping_add(2 * i), 2, |c| {
+            wr16(c, addr.wrapping_add(2 * i), 0xffff)
+        });
         if i + 1 < 2 && event_due(c) {
             deliver_event_here(c, head);
         }
     }
 }
 
-/// One parameter-table store: reload the block pointer from `self+0x24` first, as the old body does.
+/// One parameter-table store: reload the block pointer (`emitter_data`) first, as the old body does.
 #[inline]
 fn put_param(c: &mut Cpu, this: u32, off: u32, bits: u32) {
-    let params = rd32(c, this.wrapping_add(FX_PARAMS));
+    let params = read_board_spark_fx(c, this, |b| b.emitter_data);
     wr32(c, params.wrapping_add(off), bits);
 }
 
@@ -319,7 +321,10 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         if in_charge != 0 {
             let rider = this.wrapping_add(RIDER_OFFSET);
             wr32(c, this.wrapping_add(FX_VBASE), rider);
-            call_full(c, RIDER_CTOR, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
+            // The base constructor writes the object at `self + 0xb0`.
+            c.lend_at(&[rider], |c| {
+                call_full(c, RIDER_CTOR, [sx(rider), 0, 0, 0, 0, 0, 0, 0])
+            })?;
         }
         install_rider_hooks(c, this);
         if in_charge == 0 {
@@ -339,37 +344,25 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
             }
         }
 
-        wr32(c, this.wrapping_add(FX_ACTIVE), 1);
+        with_board_spark_fx(c, this, |b| b.setup_emitters = 1);
         init_ids(c, this.wrapping_add(FX_SLOT_A_IDS), CTOR_SLOT_A_LOOP_HEAD);
-        call_full(
-            c,
-            MEMSET,
-            [
-                sx(this.wrapping_add(FX_SLOT_A_DATA)),
-                0,
-                SLOT_DATA_BYTES as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
+        let data = this.wrapping_add(FX_SLOT_A_DATA);
+        c.lend_span(data, SLOT_DATA_BYTES, |c| {
+            call_full(
+                c,
+                MEMSET,
+                [sx(data), 0, SLOT_DATA_BYTES as u64, 0, 0, 0, 0, 0],
+            )
+        })?;
         init_ids(c, this.wrapping_add(FX_SLOT_B_IDS), CTOR_SLOT_B_LOOP_HEAD);
-        call_full(
-            c,
-            MEMSET,
-            [
-                sx(this.wrapping_add(FX_SLOT_B_DATA)),
-                0,
-                SLOT_DATA_BYTES as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
+        let data = this.wrapping_add(FX_SLOT_B_DATA);
+        c.lend_span(data, SLOT_DATA_BYTES, |c| {
+            call_full(
+                c,
+                MEMSET,
+                [sx(data), 0, SLOT_DATA_BYTES as u64, 0, 0, 0, 0, 0],
+            )
+        })?;
 
         let emitter_alloc = call_full(
             c,
@@ -386,7 +379,7 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
             ],
         )?;
         let emitter = call_full(c, EMITTER_CTOR, [emitter_alloc, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, this.wrapping_add(FX_EMITTER), emitter as u32);
+        with_board_spark_fx(c, this, |b| b.emitter = emitter as u32);
         let params_alloc = call_full(
             c,
             MEM_MAN_ALLOC,
@@ -401,7 +394,7 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
                 0,
             ],
         )?;
-        wr32(c, this.wrapping_add(FX_PARAMS), params_alloc as u32);
+        with_board_spark_fx(c, this, |b| b.emitter_data = params_alloc as u32);
         let gfx_alloc = call_full(
             c,
             MEM_MAN_ALLOC,
@@ -412,7 +405,7 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
             BOARD_SPARK_EMITTER_CTOR,
             [gfx_alloc, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, this.wrapping_add(FX_GFX), gfx_ctor as u32);
+        with_board_spark_fx(c, this, |b| b.spark_emitter = gfx_ctor as u32);
         call_full(c, GFX_CONFIG, [gfx_ctor, 0, 0, 0, 0, 0, 0, 0])?;
 
         let gp = c.g[GP][0] as u32;
@@ -428,10 +421,10 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         c.f[12] = flags_f12;
         c.f[13] = flags_f13;
         c.f[14] = F32_HALF;
-        let gfx = sx(rd32(c, this.wrapping_add(FX_GFX)));
+        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
         call_full(c, GFX_SET_FLAGS, [gfx, 0x1e, 8, sx(vec), 0, 0, 0, 0])?;
 
-        let gfx = sx(rd32(c, this.wrapping_add(FX_GFX)));
+        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
         c.f[12] = F32_7_5;
         c.f[13] = 0;
         c.f[14] = F32_7_5;
@@ -441,20 +434,19 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         let fade_f12 = gp_word(c, gp, GP_FADE_F12);
         c.f[13] = fade_f13;
         c.f[12] = fade_f12;
-        let gfx = sx(rd32(c, this.wrapping_add(FX_GFX)));
+        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
         call_full(c, GFX_SET_FADE, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let gfx = sx(rd32(c, this.wrapping_add(FX_GFX)));
+        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
         call_full(c, GFX_SETUP, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let gfx = sx(rd32(c, this.wrapping_add(FX_GFX)));
+        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
         c.f[12] = 0;
         call_full(c, GFX_SET_ALPHA, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
 
         fill_params(c, this, gp);
 
-        let emitter = rd32(c, this.wrapping_add(FX_EMITTER));
-        let params = rd32(c, this.wrapping_add(FX_PARAMS));
+        let (emitter, params) = read_board_spark_fx(c, this, |b| (b.emitter, b.emitter_data));
         let vt = rd32(c, emitter.wrapping_add(EMITTER_VT));
         let rate = rd32(c, emitter.wrapping_add(EMITTER_RATE));
         let delta = rd16(c, vt.wrapping_add(EMITTER_SLOT_DELTA)) as i16 as i32 as u32;
@@ -462,8 +454,11 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         let emitter_this = emitter.wrapping_add(delta);
         c.f[12] = rate;
         call_full(c, target, [sx(emitter_this), sx(params), 0, 0, 0, 0, 0, 0])?;
-        wr32(c, this.wrapping_add(FX_ACTIVE), 0);
-        call_full(c, BOARD_SPARK_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        with_board_spark_fx(c, this, |b| b.setup_emitters = 0);
+        // The reset reads and writes the part's fields.
+        c.lend_at(&[this], |c| {
+            call_full(c, BOARD_SPARK_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])
+        })?;
         Ok(())
     })?;
     Ok(this_full)
@@ -488,7 +483,7 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
         if flags == 0 {
             copy_dtor_tables(c, this, frame);
         }
-        let effect = rd32(c, this.wrapping_add(FX_EMITTER));
+        let effect = read_board_spark_fx(c, this, |b| b.emitter);
         if effect != 0 {
             let vt = rd32(c, effect.wrapping_add(EFFECT_VT));
             let delta = rd16(c, vt.wrapping_add(EFFECT_DESTROY_DELTA)) as i16 as i32 as u32;
@@ -496,9 +491,9 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
             let effect_this = effect.wrapping_add(delta);
             call_full(c, target, [sx(effect_this), 3, 0, 0, 0, 0, 0, 0])?;
         }
-        let params = rd32(c, this.wrapping_add(FX_PARAMS));
+        let params = read_board_spark_fx(c, this, |b| b.emitter_data);
         call_full(c, OPERATOR_DELETE, [sx(params), 0, 0, 0, 0, 0, 0, 0])?;
-        let gfx = rd32(c, this.wrapping_add(FX_GFX));
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
         call_full(c, OPERATOR_DELETE, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
         if flags & 2 != 0 {
             let vbase = rd32(c, this.wrapping_add(FX_VBASE));
@@ -624,6 +619,11 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardsparkfx_2`).
     const GATE: u32 = DATA + 0x3d20;
     const MAGIC: u32 = 0x5e27_000a;
+
+    // `BoardSparkFx` fields the fixtures write raw.
+    const FX_EMITTER: u32 = 0x20;
+    const FX_PARAMS: u32 = 0x24;
+    const FX_GFX: u32 = 0x28;
 
     const F: u32 = DATA + 0x174_0000;
     const RESULT: u32 = F;

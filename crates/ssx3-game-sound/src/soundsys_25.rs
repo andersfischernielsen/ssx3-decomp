@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,9 +80,6 @@ const GP_CROWD_AUDIO: u32 = 0x608;
 
 /// World object pointer field (`+0xc0`) to the mode word.
 const WORLD_MODE_PTR: u32 = 0xc0;
-
-/// `Rider`/`who` float word (`+0x470`) tested against zero by `ArcadeSay2145`.
-const WHO_FLOAT: u32 = 0x470;
 
 /// The 64-bit bank-monitor timer constant (`.lit4`/`.rodata`, 8-byte aligned quadword).
 const TIMER_KEY_ADDR: u32 = 0x004a_3650;
@@ -369,7 +366,7 @@ pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u
     if who == 0 {
         return Ok(());
     }
-    let value = FpuF32(c.bus.read32((who as u32).wrapping_add(WHO_FLOAT)));
+    let value = FpuF32::from_f32(read_rider(c, who as u32, |x| x.finish_time));
     if FpuF32::ZERO.le(value) {
         return Ok(());
     }
@@ -773,6 +770,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// `Rider::finish_time` (`+0x470`), written raw by the fixtures.
+    const WHO_FLOAT: u32 = 0x470;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill, put_words};
     use crate::ssx3_ee;

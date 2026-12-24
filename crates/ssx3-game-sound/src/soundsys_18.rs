@@ -4,7 +4,8 @@
 //!
 //! The audio system, the bank monitor and its push queue, the two rider slots and the race
 //! module stay in guest RAM at their addresses and layouts because the remaining sound code is
-//! still register-level; fields are accessed through named offsets. Calls to every other
+//! still register-level; fields are accessed through named offsets (the rider through the typed
+//! `Rider`). Calls to every other
 //! function stay calls by address (`gcall` / `call_ptr`, with whole 64-bit registers prepared
 //! where a callee takes the 64-bit timer key or gain pointer), so the call logs match the old
 //! body's (the virtual BE interface calls included).
@@ -29,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,19 +62,8 @@ const SYS_LAST_LEVEL: u32 = 0x5fe0;
 const SYS_TICK_PITCH: u32 = 0x5fe8;
 const SYS_LAST_STEP: u32 = 0x5fec;
 
-/// `Rider`: the step-source float (`+0x2f0`), the sign float (`+0x470`), the meter owner
-/// (`+0x790`), the pitch slot index (`+0x870`), the human flag (`+0x874`) and the local flag
-/// (`+0x87c`).
-const RIDER_STEP: u32 = 0x2f0;
-const RIDER_SIGN: u32 = 0x470;
-const RIDER_OWNER: u32 = 0x790;
-const RIDER_PITCH_SLOT: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
-
 /// The rider's meter object: the meter pointer (`+0x1b0`); the meter's values record (`+0x3a8`):
 /// max (`+4`) and current (`+8`).
-const OWNER_METER: u32 = 0x1b0;
 const METER_VALUES: u32 = 0x3a8;
 
 /// The race manager's rider pointer slots (`+0x28`), the game module's replay pointer
@@ -205,7 +195,7 @@ fn boost_meter_tick(c: &mut Cpu, this: u32, rider: u32, pitch_base: u32) -> R<()
     let owner = rd32(c, root);
     let queue = owner.wrapping_add(PUSH_QUEUE);
     let gain = call_ret(c, GET_CHANNEL_GAIN, &[sx(this), 9, 0])?;
-    let slot = rd32(c, rider.wrapping_add(RIDER_PITCH_SLOT));
+    let slot = read_rider(c, rider, |x| x.view_index) as u32;
     let pitch_at = pitch_base.wrapping_add(slot.wrapping_shl(1));
     let key = Addr(TIMER_KEY_ADDR).read_u64_unaligned(c);
     let pitch = c.lhu(pitch_at);
@@ -214,7 +204,7 @@ fn boost_meter_tick(c: &mut Cpu, this: u32, rider: u32, pitch_base: u32) -> R<()
         ADD_TIMER,
         [sx(queue), 0x96, key, gain, 0, 0x65, 0x7f, pitch],
     )?;
-    let slot = rd32(c, rider.wrapping_add(RIDER_PITCH_SLOT));
+    let slot = read_rider(c, rider, |x| x.view_index) as u32;
     let pitch_at = pitch_base.wrapping_add(slot.wrapping_shl(1));
     let pitch = sx((c.lhu(pitch_at) as u32).wrapping_add(0x100));
     c.sh(pitch_at, pitch);
@@ -335,7 +325,7 @@ fn boost_meter_push_and_play(c: &mut Cpu, this: u32) -> R<()> {
 /// The step-sound conditions: `f470 < 0`, race-flag bit 0 clear, replay not busy, module state 4;
 /// then push and play sound 0x68.
 fn boost_meter_step_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    let sign = FpuF32(Addr(rider.wrapping_add(RIDER_SIGN)).read_u32(c));
+    let sign = FpuF32(read_rider(c, rider, |x| x.finish_time.to_bits()));
     c.f[1] = sign.0;
     c.f[0] = FpuF32::ZERO.0;
     let non_negative = FpuF32::ZERO.le(sign);
@@ -384,21 +374,16 @@ fn race_rider(c: &mut Cpu, race: u32, slot_offset: u32) -> R<u32> {
 fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) -> R<()> {
     let race = call_ret(c, GET_RACE_MAN, &[])? as u32;
     let rider = race_rider(c, race, slot_offset)?;
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local = if human == 0 {
-        0
-    } else {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL))
-    };
-    if local == 0 {
+    let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     let race = call_ret(c, GET_RACE_MAN, &[])? as u32;
     let rider = race_rider(c, race, slot_offset)?;
 
     // The boost meter: level = floor(cur / max * 10).
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
-    let meter = rd32(c, owner.wrapping_add(OWNER_METER));
+    let owner = read_rider(c, rider, |x| x.metrix);
+    let meter = read_metrix(c, owner, |x| x.hu_dfx);
     let values = if meter == 0 {
         0
     } else {
@@ -419,7 +404,7 @@ fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) 
     wr32(c, last_base.wrapping_add(slot_offset), level as u32);
 
     // The half step: w = floor(f2F0 * 2).
-    let step = FpuF32(Addr(rider.wrapping_add(RIDER_STEP)).read_u32(c));
+    let step = FpuF32(read_rider(c, rider, |x| x.uber_timer.to_bits()));
     let fl = floor_f0(c, step + step);
     let w = floor_to_int(c, fl) as i64;
     let last_step_base = this.wrapping_add(SYS_LAST_STEP);
@@ -487,6 +472,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const OWNER_METER: u32 = 0x1b0;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
@@ -513,6 +499,14 @@ mod tests {
     const MONITOR: u32 = DATA + 0x28000;
     const OWNER_ALT: u32 = DATA + 0x29000;
     const RACE_MAN: u32 = DATA + 0x2a000;
+    // Rider offsets the fixture writes raw (`Rider`: uber_timer, finish_time, metrix, view_index,
+    // is_human, is_local).
+    const RIDER_STEP: u32 = 0x2f0;
+    const RIDER_SIGN: u32 = 0x470;
+    const RIDER_OWNER: u32 = 0x790;
+    const RIDER_PITCH_SLOT: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     const RIDER0: u32 = DATA + 0x2b000;
     const RIDER1: u32 = DATA + 0x2c000;
     const OWNER0: u32 = DATA + 0x2d000;

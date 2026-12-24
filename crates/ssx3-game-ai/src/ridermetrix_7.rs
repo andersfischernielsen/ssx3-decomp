@@ -4,7 +4,7 @@
 //! `RiderTuning_FillTable4a6310` (0x11b2c0), `Trick_GetBonusTrickName` (0x116e08),
 //! `RiderMetrix_ctor` (0x117248) and `RiderMetrix_dtor` (0x117290).
 //!
-//! Struct offsets are named after the C++ fields (`RM_*`). Calls into register-level code are
+//! The metrix is read through `race::RiderMetrix`. Calls into register-level code are
 //! `gcall` by address with every argument register the generated twin leaves set: the stale
 //! `a3` of the caller travels through `AwardPoints` and `GetBonusTrickName` (the oracle compares
 //! a0-a3 at each call), `a1`..`a3` through the constructor and destructor.
@@ -28,26 +28,15 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
+// --- The rider's id slot. -----------------------------------------------------------------------
 
-/// The handplant count (+0x80), the trick state word cleared by `FinishHandplant` (+0x30), the
-/// combo count (+0x9c), the rider (+0x1ac), the HUD bank (+0x1b0), +0x1b4, the float +0x1c4
-/// (1.0 after construction) and +0x1c8.
-const RM_HANDPLANTS: u32 = 0x80;
-const RM_TRICK_STATE: u32 = 0x30;
-const RM_COMBO_COUNT: u32 = 0x9c;
-const RM_RIDER: u32 = 0x1ac;
-const RM_HUDFX: u32 = 0x1b0;
-const RM_1B4: u32 = 0x1b4;
-const RM_SCALE: u32 = 0x1c4;
-const RM_1C8: u32 = 0x1c8;
 /// The rider's vtable pointer of the cash-profile base class (`rider + 0x6c0`), and the slot the
 /// award reads (`{ short delta; short; fn }` at vtable + 0x38).
 const R_ID_VT: u32 = 0x6c0;
@@ -158,14 +147,15 @@ fn done_i(c: &mut Cpu, ra: u64, r: R<u32>) {
 /// (+0x80), the running trick finished (`FinishTrick(m, 0, 0, 0, 0, 1)`), the trick state reset
 /// and +0x30 cleared. The result is the float `FinishTrick` answered.
 pub fn finish_handplant(c: &mut Cpu, m: u32) -> R<FpuF32> {
-    let n = rd32(c, m + RM_HANDPLANTS).wrapping_add(1);
-    wr32(c, m + RM_HANDPLANTS, n);
+    with_metrix(c, m, |x| {
+        x.cur_trick_num_handplants = x.cur_trick_num_handplants.wrapping_add(1)
+    });
     c.g[T0][0] = 0;
     c.g[T1][0] = 1;
     gcall(c, FINISH_TRICK, [m, 0, 0, 0])?;
     let finished = c.f[0];
     gcall(c, RESET_TRICK, [m])?;
-    wr32(c, m + RM_TRICK_STATE, 0);
+    with_metrix(c, m, |x| x.cur_trick_air_sec = 0.0);
     Ok(FpuF32(finished))
 }
 
@@ -217,7 +207,7 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
             gcall(c, SHOW_HUD_NUMBER, [m, number, cash, 0])?;
         }
         CASH_COMBO => {
-            let combos = rd32(c, m + RM_COMBO_COUNT);
+            let combos = read_metrix(c, m, |x| x.num_combos) as u32;
             c.f[12] = F_2_5;
             gcall(c, SHOW_HUD_NUMBER, [m, 0x30, cash, combos])?;
         }
@@ -234,7 +224,7 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
 /// `this = rider + 0x6c0 + delta`, `a1 = delta` (the register the old body leaves there), the
 /// cash and the caller's `a3`.
 fn rider_id(c: &mut Cpu, m: u32, cash: u32, a3: u32) -> R<u32> {
-    let rider = rd32(c, m + RM_RIDER);
+    let rider = read_metrix(c, m, |x| x.rider);
     let obj = rider.wrapping_add(R_ID_VT);
     let vt = rd32(c, obj);
     let delta = c.lh(vt.wrapping_add(VT_ID_SLOT)) as u32;
@@ -350,11 +340,13 @@ fn a_get_bonus_trick_name(c: &mut Cpu) {
 /// +0x1b4 and +0x1c8 are cleared, +0x1c4 is 1.0, then `RiderMetrix_Reset(m)` (with the caller's
 /// `a1`..`a3`, as the old body leaves them). Returns `m`.
 pub fn ctor(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    wr32(c, m + RM_RIDER, 0);
-    wr32(c, m + RM_HUDFX, 0);
-    wr32(c, m + RM_1B4, 0);
-    wr32(c, m + RM_1C8, 0);
-    wr32(c, m + RM_SCALE, F_1_0);
+    with_metrix(c, m, |x| {
+        x.rider = 0;
+        x.hu_dfx = 0;
+        x.num_hu_dfx = 0;
+        x.points_total_initial = 0;
+        x.points_multiplier = 1.0;
+    });
     gcall(c, RESET, [m, a1, a2, a3])?;
     Ok(m)
 }
@@ -369,7 +361,7 @@ fn a_ctor(c: &mut Cpu) {
 /// freed; with bit 0 of `flags` the object is deleted too. Both calls get the caller's
 /// `a1`..`a3` as the old body leaves them.
 pub fn dtor(c: &mut Cpu, m: u32, flags: u32, a2: u32, a3: u32) -> R<()> {
-    let hud = rd32(c, m + RM_HUDFX);
+    let hud = read_metrix(c, m, |x| x.hu_dfx);
     if hud != 0 {
         gcall(c, EA_MEMFREE, [hud, flags, a2, a3])?;
     }
@@ -412,6 +404,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RM_HANDPLANTS: u32 = 0x80;
+    const RM_RIDER: u32 = 0x1ac;
+    const RM_HUDFX: u32 = 0x1b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

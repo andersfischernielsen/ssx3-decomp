@@ -4,8 +4,9 @@
 //! the overlap list and the hit object's handler), `PlayLandAnim`, the air state's `LoadState`
 //! forwarder and the railslide state's `Enter`.
 //!
-//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level (the
+//! The rider's named fields go through the typed `Rider` (`read_rider`, `with_rider`); the other
+//! guest state stays in guest RAM at its address and layout (the register-level code still reads
+//! it), through the named offsets below. Calls into code that is still register-level (the
 //! wind force, the air predictor step, `Rider_UpdateOrientation`, the collision segment and the
 //! overlap list, the animation controller ...) are `gcall`s by address, so the call logs match the
 //! old bodies'.
@@ -32,13 +33,18 @@
 
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{
+    SPIN_CONTROL, read_air_motion, read_spin_control, with_railslide_motion,
+};
+use ssx3_game_base::race::{
+    GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
+};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -102,49 +108,18 @@ const LIT_HARD_LANDING: u32 = 0x71a0;
 /// `Enter`: the rail-value slew step (per 60 Hz tick).
 const LIT_RAIL_SLEW: u32 = 0x7184;
 
-/// The air state: the rider pointer (`+4`); `+0` is non-zero while the board is not flat.
+/// The air state (`AirMotion`): the rider pointer (`+4`, the part's virtual-base pointer);
+/// `+0` (`is_land_vel_align`) is non-zero while the board is not flat.
 const STATE_RIDER: u32 = 0x4;
-/// The railslide state: the rider pointer.
+/// The railslide state (`RailslideMotion`): the rider pointer (virtual-base pointer, no named
+/// field).
 const RS_RIDER: u32 = 0x50;
 
-/// The rider fields this unit touches.
+/// The rider's position and velocity: pointers into the rider that the air predictor and the
+/// board lean read (left as addresses).
 const R_POS: u32 = 0x110;
 const R_VEL: u32 = 0x1e0;
-/// The up vector and the copy the physics step reads; the gravity the air state sets.
-const R_UP: u32 = 0x180;
-const R_NORMAL_COPY: u32 = 0x370;
-const R_GRAVITY: u32 = 0x3d0;
-/// The board's orientation row the air state steers.
-const R_ORIENT: u32 = 0x1b0;
-/// The time scale (normally 1.0).
-const R_TIME_SCALE: u32 = 0x300;
-/// The sub state object (`+0x258` is the rail tilt angle).
-const R_SUB_OBJECT: u32 = 0x77c;
-const SUB_ANGLE: u32 = 0x258;
-/// The animation controller and the air predictor.
-const R_ANIM: u32 = 0x784;
-const R_PREDICTOR: u32 = 0x788;
-/// `CastBoardRay`: the object holding the origin table (`+0x2c`), the table index (entries of 32
-/// bytes), and the overlap list's two words.
-const R_ORIGIN_SOURCE: u32 = 0x780;
-#[cfg(all(test, feature = "ee-reference"))]
-const ORIGIN_TABLE: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
-const R_ORIGIN_INDEX: u32 = 0x8a0;
-const R_LIST: u32 = 0x860;
-const R_LIST_EXTRA: u32 = 0x864;
-/// `PlayLandAnim`: the landing flag it clears (hard landing).
-const R_LANDING: u32 = 0x2dc;
 
-/// The air predictor: the sim state (1 and 3 steer), the target orientation row and the "thin"
-/// threshold, the section index and flags (bit 3 marks a boost section), the air window
-/// (total `+0x98`, elapsed `+0xa0`).
-const PD_TARGET: u32 = 0x10;
-const PD_THIN: u32 = 0x28;
-const PD_SECTION: u32 = 0x90;
-const PD_FLAGS: u32 = 0x94;
-const PD_TOTAL: u32 = 0x98;
-const PD_ELAPSED: u32 = 0xa0;
-const PD_STATE: u32 = 0xac;
 /// The orientation target `Rider_UpdateOrientation` is given (`predictor + 0x20`).
 const PD_ORIENT_TARGET: u32 = 0x20;
 
@@ -176,10 +151,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
@@ -209,12 +180,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
-}
-
-/// `lq` then `sq`: a quadword moved bit for bit.
-fn copy_q(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -274,7 +239,7 @@ fn last_turn_gain(c: &mut Cpu, time_scale: FpuF32) -> FpuF32 {
 /// `Rider_UpdateOrientation(rider, predictor + 0x20, up)` with the turn gain in `f12` and the
 /// turn amount in `f13`.
 fn orient(c: &mut Cpu, rider: u32, up: u32, gain: FpuF32, amount: FpuF32) -> R<()> {
-    let predictor = rd32(c, rider + R_PREDICTOR);
+    let predictor = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = gain.0;
     c.f[13] = amount.0;
     gcall(
@@ -297,9 +262,11 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider = rider_of(c, this);
     gcall(c, APPLY_WIND, [rider])?;
     let rider = rider_of(c, this);
-    let step = rdf(c, rider + R_TIME_SCALE) * lit(c, LIT_PREDICT_STEP);
+    let (time_scale, predictor) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.time_scale), r.air_predictor)
+    });
+    let step = time_scale * lit(c, LIT_PREDICT_STEP);
     c.f[12] = step.0;
-    let predictor = rd32(c, rider + R_PREDICTOR);
     gcall(
         c,
         PREDICTOR_UPDATE,
@@ -308,14 +275,15 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 
     // The up vector for the physics step, then the constant gravity step.
     let rider = rider_of(c, this);
-    copy_q(c, rider + R_UP, rider + R_NORMAL_COPY);
+    with_rider(c, rider, |r| r.ground_normal = r.rider_root[2]);
     let rider = rider_of(c, this);
-    copy_q(c, GRAVITY_STEP, rider + R_GRAVITY);
+    let gravity = ps2f::floats(rdq(c, GRAVITY_STEP));
+    with_rider(c, rider, |r| r.ground_velocity = gravity);
 
     // Steer only while the predictor simulates in the air (states 1 and 3).
     let rider = rider_of(c, this);
-    let predictor = rd32(c, rider + R_PREDICTOR);
-    let state = rd32(c, predictor + PD_STATE);
+    let predictor = read_rider(c, rider, |r| r.air_predictor);
+    let state = read_air_predictor(c, predictor, |p| p.sim_state as u32);
     if state == 1 || state == 3 {
         steer(c, this, sp)?;
     }
@@ -324,29 +292,49 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     Ok(())
 }
 
+/// Whether the surface row `section` of the cache at `table` is blocked (`is_reset_surface`).
+fn section_blocked(c: &mut Cpu, table: u32, section: u32) -> bool {
+    match read_surf_prop(c, table, |t| {
+        t.surf_data
+            .get(section as usize)
+            .map(|d| d.is_reset_surface)
+    }) {
+        Some(flag) => flag != 0,
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let record = table.wrapping_add(section.wrapping_mul(SECTION_SIZE));
+            rd32(c, record + SECTION_BLOCKED) != 0
+        }
+    }
+}
+
 /// The orientation steering (0x139af4..0x139c64): in a boost section (flag bit 3, record not
 /// blocked, not the skipped section type) choose the turn gain and amount and the up vector
 /// `Rider_UpdateOrientation` aims at.
 fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let rider = rider_of(c, this);
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
-    let predictor = rd32(c, rider + R_PREDICTOR);
+    let (predictor, time_scale) = read_rider(c, rider, |r| {
+        (r.air_predictor, FpuF32::from_f32(r.time_scale))
+    });
     let world = rd32(c, game + GAME_WORLD);
-    let section = rd32(c, predictor + PD_SECTION);
+    let (section, flags, total, elapsed) = read_air_predictor(c, predictor, |p| {
+        (
+            p.guess_land_surface as u32,
+            // `lh` sign-extended: -1 means no flags.
+            p.surface_flags as i32 as u32,
+            FpuF32::from_f32(p.total_air_time),
+            FpuF32::from_f32(p.cur_air_time),
+        )
+    });
     let sections = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
-    // `lh` sign-extended: -1 means no flags.
-    let flags = c.lh(predictor + PD_FLAGS) as u32;
     let boost = flags != u32::MAX && flags & 0x8 != 0;
-    let record = sections.wrapping_add(section.wrapping_mul(SECTION_SIZE));
-    if section == SECTION_SKIPPED || rd32(c, record + SECTION_BLOCKED) != 0 || !boost {
+    if section == SECTION_SKIPPED || section_blocked(c, sections, section) || !boost {
         return Ok(());
     }
 
     // Turn gain: time scale over the air window left, or the one-tick gain when less than the
     // minimum is left.
-    let time_scale = rdf(c, rider + R_TIME_SCALE);
-    let total = rdf(c, predictor + PD_TOTAL);
-    let elapsed = rdf(c, predictor + PD_ELAPSED);
     let left = total - elapsed;
     let minimum = lit(c, LIT_WINDOW_MIN);
     c.f[12] = time_scale.0;
@@ -358,13 +346,17 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 
     // Turn amount for the frame.
     let rider = rider_of(c, this);
-    let amount = rdf(c, rider + R_TIME_SCALE) * lit(c, LIT_TURN_SCALE);
+    let amount = read_rider(c, rider, |r| FpuF32::from_f32(r.time_scale)) * lit(c, LIT_TURN_SCALE);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
     let rider = rider_of(c, this);
     if sub == 5 {
         // On a rail: keep the up vector unless it has tilted too far.
-        let sub_object = rd32(c, rider + R_SUB_OBJECT);
-        let angle = rdf(c, sub_object + SUB_ANGLE).abs();
+        let sub_object = read_rider(c, rider, |r| r.rider_handler);
+        // `+0x258` of the handler: `SpinControl::air_adj_spin`.
+        let angle = FpuF32::from_f32(read_spin_control(c, sub_object + SPIN_CONTROL, |s| {
+            s.air_adj_spin
+        }))
+        .abs();
         if lit(c, LIT_ANGLE_LIMIT).lt(angle) {
             return orient(c, rider, GRAVITY_STEP, gain, amount);
         }
@@ -372,14 +364,15 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 
     // Steep or flipped: steer towards the target.
     let rider = rider_of(c, this);
-    let predictor = rd32(c, rider + R_PREDICTOR);
-    let thin = rdf(c, predictor + PD_THIN).lt(lit(c, LIT_THIN));
-    if !thin && rd32(c, this) == 0 {
+    let predictor = read_rider(c, rider, |r| r.air_predictor);
+    let thin = FpuF32::from_f32(read_air_predictor(c, predictor, |p| p.guess_land_normal[2]))
+        .lt(lit(c, LIT_THIN));
+    if !thin && read_air_motion(c, this, |a| a.is_land_vel_align) == 0 {
         return orient(c, rider, GRAVITY_STEP, gain, amount);
     }
     // The target row, turned to face the rider's own row.
-    let target = rdq(c, predictor + PD_TARGET);
-    let facing = rdq(c, rider + R_ORIENT);
+    let target = ps2f::lanes(read_air_predictor(c, predictor, |p| p.guess_land_velocity));
+    let facing = read_rider(c, rider, |r| ps2f::lanes(r.matrix[1]));
     let dot = fp(vdot(target, facing));
     let up = if dot.lt(FpuF32::ZERO) {
         vscale(target, VuF32::from_f32(-1.0))
@@ -404,8 +397,7 @@ pub fn rider_air_state_cast_board_ray(c: &mut Cpu, this: u32, hit: u32) -> R<Fpu
 fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
     let segment = sp + SEGMENT;
     let rider = rider_of(c, this);
-    let source = rd32(c, rider + R_ORIGIN_SOURCE);
-    let index = rd32(c, rider + R_ORIGIN_INDEX);
+    let (source, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
     let Some(entry) = skel_bone(c, source, index) else {
         (c.hooks.fatal)(
             c,
@@ -420,7 +412,7 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
         VuF32(entry[2]),
         VuF32(entry[3]),
     ];
-    let axis = rdq(c, rider + R_UP);
+    let axis = read_rider(c, rider, |r| ps2f::lanes(r.rider_root[2]));
     let along = vscale(axis, VuF32::from_f32(RAY_LENGTH));
     wrq(c, sp + SEG_START, vsub(origin, along));
     wrq(c, sp + SEG_END, vadd(origin, along));
@@ -432,8 +424,7 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
     )?;
 
     let rider = rider_of(c, this);
-    let extra = rd32(c, rider + R_LIST_EXTRA);
-    let list = rd32(c, rider + R_LIST);
+    let (extra, list) = read_rider(c, rider, |r| (r.line_hint, r.overlap_list));
     gcall(c, FIND_CLOSEST, [list, segment, hit, extra])?;
     let reach = FpuF32(c.f[0]);
     if FpuF32::ZERO.le(reach) {
@@ -463,12 +454,12 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
 pub fn rider_air_state_play_land_anim(c: &mut Cpu, this: u32, speed: FpuF32) -> R<()> {
     let hard = speed.lt(lit(c, LIT_HARD_LANDING));
     let rider = rider_of(c, this);
-    let controller = rd32(c, rider + R_ANIM);
+    let controller = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = FpuF32::from_f32(-1.0).0;
     if hard {
         gcall(c, PLAY_ANIM, [controller, ANIM_HARD_LANDING, 0])?;
         let rider = rider_of(c, this);
-        wr32(c, rider + R_LANDING, 0);
+        with_rider(c, rider, |r| r.spin_rate = 0.0);
     } else {
         gcall(c, PLAY_ANIM, [controller, ANIM_SOFT_LANDING, 0])?;
     }
@@ -480,7 +471,8 @@ pub fn rider_air_state_play_land_anim(c: &mut Cpu, this: u32, speed: FpuF32) -> 
 /// `void RiderAirState_LoadState(State* this, Iface* iface)` (0x13ace8): slot 2 of the interface
 /// object: `iface->v02(this, 4)`. The old body leaves `iface` in `a3` too.
 pub fn rider_air_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 4, iface])?;
+    // The callee fills the state's 4 bytes through `this`.
+    c.lend_span(this, 4, |c| gvcall(c, iface, 0, 2, &[this, 4, iface]))?;
     Ok(())
 }
 
@@ -502,31 +494,28 @@ pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
         slew = slew * FpuF32::from_f32(60.0f32 / hz as f32);
     }
     let rider = rd32(c, this + RS_RIDER);
-    for off in [0x1f4, 0x1f8, 0x1f0] {
-        wr32(c, rider + off, 0);
-    }
-    let rider = rd32(c, this + RS_RIDER);
-    for off in [0x20c, 0x210, 0x208] {
-        wr32(c, rider + off, 0);
-    }
-    let rider = rd32(c, this + RS_RIDER);
-    for off in [0x254, 0x258, 0x250] {
-        wr32(c, rider + off, 0);
-    }
-    wr32(c, this + 0x10, 0);
-    let rider = rd32(c, this + RS_RIDER);
-    wr32(c, this + 0x14, 0);
-    wr32(c, this + 0x18, 0);
-    wr32(c, rider + 0x2dc, 0);
-    let rider = rd32(c, this + RS_RIDER);
-    wr32(c, rider + 0x260, slew.0);
-    wr32(c, rider + 0x264, 0);
-    wr32(c, this + 0x20, 0);
-    wr32(c, this + 0x1c, 0);
-    let rider = rd32(c, this + RS_RIDER);
-    let position = c.bus.read128(rider + R_POS);
-    wr32(c, this + 0x40, 0);
-    c.bus.write128(this + 0x30, position);
+    // The rail accumulators: slewed channels 0, 2 and 8 cleared, the landing spin, channel 9's
+    // rate seeded and its target cleared.
+    with_rider(c, rider, |r| {
+        for channel in [0, 2, 8] {
+            r.slewed[channel].cur = 0.0;
+            r.slewed[channel].rate = 0.0;
+            r.slewed[channel].target = 0.0;
+        }
+        r.spin_rate = 0.0;
+        r.slewed[9].rate = slew.to_f32();
+        r.slewed[9].target = 0.0;
+    });
+    let position = read_rider(c, rider, |r| r.position);
+    with_railslide_motion(c, this, |m| {
+        m.rail_lean_angle = 0.0;
+        m.rail_time = 0.0;
+        m.rail_off_center = 0.0;
+        m.force_natural_air = 0;
+        m.crooked_slide_angle = 0.0;
+        m.stuck_sec = 0.0;
+        m.prev_pos = position;
+    });
     Ok(())
 }
 
@@ -606,8 +595,33 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The air predictor's fields the fixtures write raw.
+    const PD_TARGET: u32 = 0x10;
+    const PD_THIN: u32 = 0x28;
+    const PD_SECTION: u32 = 0x90;
+    const PD_FLAGS: u32 = 0x94;
+    const PD_TOTAL: u32 = 0x98;
+    const PD_ELAPSED: u32 = 0xa0;
+    const PD_STATE: u32 = 0xac;
+    // Rider offsets the fixtures write raw (the layout the old body reads).
+    const R_UP: u32 = 0x180;
+    const R_NORMAL_COPY: u32 = 0x370;
+    const R_GRAVITY: u32 = 0x3d0;
+    const R_ORIENT: u32 = 0x1b0;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_SUB_OBJECT: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_PREDICTOR: u32 = 0x788;
+    const R_ORIGIN_SOURCE: u32 = 0x780;
+    const R_ORIGIN_INDEX: u32 = 0x8a0;
+    const R_LIST: u32 = 0x860;
+    const R_LIST_EXTRA: u32 = 0x864;
+    const R_LANDING: u32 = 0x2dc;
+    const ORIGIN_TABLE: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_SECTIONS: u32 = 0x44;
+    /// The handler's air-adjust spin word, written raw (`SpinControl` at `+0x230`).
+    const SUB_ANGLE: u32 = 0x258;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};

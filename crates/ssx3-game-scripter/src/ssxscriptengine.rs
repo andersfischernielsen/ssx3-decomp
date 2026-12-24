@@ -46,6 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::read_player_fields;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
@@ -682,7 +683,7 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                 let mut seen = 0i32;
                 loop {
                     let rider = player_at(c, riders, seen as u32)?;
-                    let input = rd32(c, rider.wrapping_add(RIDER_INPUT));
+                    let input = read_player_fields(c, rider.wrapping_add(RIDER_INPUT), |f| f.input);
                     // The binding's pad (`cInput::Pad`) has buttons.
                     let pad = rd32(c, input);
                     let has_input = ssx3_game_input::pad::read(c, pad, |p| p.count != 0);

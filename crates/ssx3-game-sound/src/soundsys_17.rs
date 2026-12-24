@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,16 +68,10 @@ const SYS_ROOT_HOLDER: u32 = 0x118;
 const SYS_LANDING_HANDLE: u32 = 0x5fb8;
 const SYS_TAKEOFF_HANDLE: u32 = 0x5fbc;
 
-/// `Rider`: controller object (`+0x6c0`), takeoff speed (`+0x75c`), landing speed
-/// (`+0x770`), view/listener index (`+0x870`), is-human (`+0x874`), is-local (`+0x87c`)
-/// and position (`+0x110`).
+/// `Rider` offsets left raw: the position (its address is handed on, never read here) and the
+/// controller object (`+0x6c0`, not a named field).
 const RIDER_SOURCE: u32 = 0x110;
 const RIDER_CONTROLLER: u32 = 0x6c0;
-const RIDER_TAKEOFF_SPEED: u32 = 0x75c;
-const RIDER_LANDING_SPEED: u32 = 0x770;
-const RIDER_VIEW: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// Controller vtable slots: position (`+0x28`) and is-computer (`+0x48`).
 const VT_POSITION: u32 = 0x28;
@@ -289,14 +284,9 @@ pub fn ssx_audio_system_play_landing_sound(
     let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
-        let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-        let mut local = false;
-        if human != 0 {
-            let local_word = rd32(c, rider.wrapping_add(RIDER_LOCAL));
-            local = local_word != 0;
-        }
+        let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
         if local {
-            view = rd32(c, rider.wrapping_add(RIDER_VIEW));
+            view = read_rider(c, rider, |x| x.view_index) as u32;
         }
     } else {
         view = 0;
@@ -329,7 +319,7 @@ pub fn ssx_audio_system_play_landing_sound(
     let is_computer = c.g[V0][0] != 0;
     let mut skip_range = false;
     if !is_computer {
-        let local = rd32(c, rider.wrapping_add(RIDER_LOCAL));
+        let local = read_rider(c, rider, |x| x.is_local);
         if local != 0 {
             skip_range = true;
         }
@@ -348,7 +338,7 @@ pub fn ssx_audio_system_play_landing_sound(
     }
 
     // Volume from the landing-speed curve, sample from the surface type.
-    let landing_speed = FpuF32(c.lw(rider.wrapping_add(RIDER_LANDING_SPEED)) as u32);
+    let landing_speed = FpuF32::from_f32(read_rider(c, rider, |x| x.last_land_speed));
     c.f[12] = landing_speed.0;
     let (volume, sample) = with_stack(c, 0x30, |c, base| -> R<(u32, u32)> {
         for i in 0..5u32 {
@@ -364,11 +354,7 @@ pub fn ssx_audio_system_play_landing_sound(
         if vol <= -1 {
             vol = 0;
         }
-        let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-        let mut local = false;
-        if human != 0 {
-            local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
-        }
+        let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
         let _ = gcall(c, GET_SURFACE_SOUND_TYPE, [sys, rider])?;
         let surface = c.g[V0][0] as u32;
         let add = if local { 1u32 } else { 5u32 };
@@ -392,11 +378,7 @@ pub fn ssx_audio_system_play_landing_sound(
     }
 
     // Replay flag: human local rider in mode 2 outside replays.
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let mut local = false;
-    if human != 0 {
-        local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
-    }
+    let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
     let mut fp = false;
     let monitor;
     if !local {
@@ -457,7 +439,7 @@ pub fn ssx_audio_system_play_landing_sound(
         let root = rd32(c, holder);
         let count = rd32(c, root.wrapping_add(MON_PUSH_COUNT));
         let table = rd32(c, root.wrapping_add(MON_REPLAY_LISTENER));
-        let view = rd32(c, rider.wrapping_add(RIDER_VIEW));
+        let view = read_rider(c, rider, |x| x.view_index) as u32;
         wr32(c, table.wrapping_add(count.wrapping_shl(2)), view);
     }
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
@@ -478,13 +460,9 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
     let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
-        let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-        let mut local = false;
-        if human != 0 {
-            local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
-        }
+        let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
         if local {
-            view = rd32(c, rider.wrapping_add(RIDER_VIEW));
+            view = read_rider(c, rider, |x| x.view_index) as u32;
         }
     } else {
         view = 0;
@@ -494,7 +472,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
     let found = c.g[V0][0] == sx(rider);
     if found {
         // Volume: speed * 127, truncated, clamped 64..127.
-        let speed = FpuF32(c.lw(rider.wrapping_add(RIDER_TAKEOFF_SPEED)) as u32);
+        let speed = FpuF32::from_f32(read_rider(c, rider, |x| x.audio_speed));
         let prod = speed * FpuF32(0x42fe_0000);
         let v1 = prod.to_i32() as i64;
         let volume: u32 = if v1 >= 127 {
@@ -520,11 +498,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         }
 
         // Replay flag: human local rider in mode 2 outside replays.
-        let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-        let mut local = false;
-        if human != 0 {
-            local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
-        }
+        let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
         let mut fp = false;
         if local {
             let _ = gcall(c, CBE_GET_BE, [])?;
@@ -577,7 +551,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
             let root = rd32(c, holder);
             let count = rd32(c, root.wrapping_add(MON_PUSH_COUNT));
             let table = rd32(c, root.wrapping_add(MON_REPLAY_LISTENER));
-            let view = rd32(c, rider.wrapping_add(RIDER_VIEW));
+            let view = read_rider(c, rider, |x| x.view_index) as u32;
             wr32(c, table.wrapping_add(count.wrapping_shl(2)), view);
         }
         let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
@@ -629,6 +603,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_TAKEOFF_SPEED: u32 = 0x75c;
+    const RIDER_LANDING_SPEED: u32 = 0x770;
+    const RIDER_VIEW: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

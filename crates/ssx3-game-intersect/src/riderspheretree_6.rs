@@ -38,6 +38,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ps2f::{floats, lanes};
+use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -53,13 +55,12 @@ const VU0_TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// A sphere tree node: the centre quad, the radius, the mask of the children to test, the number
-/// of children, and the children from `NODE_KIDS` on (`KID_STRIDE` bytes each: the position quad,
-/// the radius at `KID_RADIUS`).
+/// A sphere tree node is a typed `RiderSphereTree` (centre, radius, mask of the children to
+/// test, number of children, the children). The children past the declared 20 stay raw: from
+/// `NODE_KIDS` on, `KID_STRIDE` bytes each (the position quad, the radius at `KID_RADIUS`).
+const SPHERE_SLOTS: u32 = 20;
+/// The centre's offset (the pointer handed to `Collide_SphereVsBoxEdges`).
 const NODE_CENTER: u32 = 0x10;
-const NODE_RADIUS: u32 = 0x20;
-const NODE_MASK: u32 = 0x28;
-const NODE_COUNT: u32 = 0x2c;
 const NODE_KIDS: u32 = 0x30;
 const KID_CENTER: u32 = 0x00;
 const KID_RADIUS: u32 = 0x10;
@@ -89,6 +90,68 @@ const LIT_BEST_NONE: u32 = 0x2dc4;
 const NEG_ONE: u32 = 0xbf80_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// A sphere of the tree at `.0`: the root (`None`) or child `.1`.
+#[derive(Clone, Copy)]
+struct Sphere(u32, Option<u32>);
+
+impl Sphere {
+    /// The address of a child past the declared 20.
+    fn raw(self) -> Option<u32> {
+        let i = self.1?;
+        (i >= SPHERE_SLOTS).then(|| {
+            self.0
+                .wrapping_add(NODE_KIDS)
+                .wrapping_add(i.wrapping_mul(KID_STRIDE))
+        })
+    }
+
+    fn centre(self, c: &mut Cpu) -> V4 {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => rdq(c, at.wrapping_add(KID_CENTER)),
+            (Some(i), None) => lanes(read_sphere_tree(c, self.0, |t| t.sph_list[i as usize].cen)),
+            (None, None) => lanes(read_sphere_tree(c, self.0, |t| t.bound_cen)),
+        }
+    }
+
+    fn radius(self, c: &mut Cpu) -> FpuF32 {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => rdf(c, at.wrapping_add(KID_RADIUS)),
+            (Some(i), None) => FpuF32(read_sphere_tree(c, self.0, |t| {
+                t.sph_list[i as usize].rad.to_bits()
+            })),
+            (None, None) => FpuF32(read_sphere_tree(c, self.0, |t| t.bound_rad.to_bits())),
+        }
+    }
+
+    fn set_centre(self, c: &mut Cpu, v: V4) {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => wrq(c, at.wrapping_add(KID_CENTER), v),
+            (Some(i), None) => with_sphere_tree(c, self.0, |t| {
+                t.sph_list[i as usize].cen = floats(v);
+            }),
+            (None, None) => with_sphere_tree(c, self.0, |t| t.bound_cen = floats(v)),
+        }
+    }
+
+    fn set_radius(self, c: &mut Cpu, v: FpuF32) {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => wrf(c, at.wrapping_add(KID_RADIUS), v),
+            (Some(i), None) => with_sphere_tree(c, self.0, |t| {
+                t.sph_list[i as usize].rad = f32::from_bits(v.0);
+            }),
+            (None, None) => with_sphere_tree(c, self.0, |t| t.bound_rad = f32::from_bits(v.0)),
+        }
+    }
+}
+
+fn tree_mask(c: &mut Cpu, tree: u32) -> u32 {
+    read_sphere_tree(c, tree, |t| t.sph_mask)
+}
+
+fn tree_count(c: &mut Cpu, tree: u32) -> i32 {
+    read_sphere_tree(c, tree, |t| t.list_len)
+}
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -196,26 +259,26 @@ fn transform(c: &mut Cpu, mat: u32, p: V4, factor: [FpuF32; 4]) -> V4 {
 /// more does at least the first child.
 fn rider_sphere_tree_scale(c: &mut Cpu, tree: u32, mat: u32, scale: FpuF32) {
     let factor = [scale, scale, scale, FpuF32::ONE];
-    let p = rdq(c, tree.wrapping_add(NODE_CENTER));
+    let root = Sphere(tree, None);
+    let p = root.centre(c);
     let centre = transform(c, mat, p, factor);
-    let radius = rdf(c, tree.wrapping_add(NODE_RADIUS)) * scale;
-    let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
-    wrf(c, tree.wrapping_add(NODE_RADIUS), radius);
-    wrq(c, tree.wrapping_add(NODE_CENTER), centre);
+    let radius = root.radius(c) * scale;
+    let count = tree_count(c, tree);
+    root.set_radius(c, radius);
+    root.set_centre(c, centre);
     if count <= 0 {
         return;
     }
     let mut i = 0i32;
-    let mut kid = tree.wrapping_add(NODE_KIDS);
     loop {
-        let p = rdq(c, kid.wrapping_add(KID_CENTER));
+        let kid = Sphere(tree, Some(i as u32));
+        let p = kid.centre(c);
         let centre = transform(c, mat, p, factor);
-        let radius = rdf(c, kid.wrapping_add(KID_RADIUS)) * scale;
-        wrf(c, kid.wrapping_add(KID_RADIUS), radius);
-        wrq(c, kid.wrapping_add(KID_CENTER), centre);
-        let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
+        let radius = kid.radius(c) * scale;
+        kid.set_radius(c, radius);
+        kid.set_centre(c, centre);
+        let count = tree_count(c, tree);
         i = i.wrapping_add(1);
-        kid = kid.wrapping_add(KID_STRIDE);
         if i >= count {
             break;
         }
@@ -237,9 +300,10 @@ impl BoxQuery {
     /// The call (the same registers every time, the first included): the whole of `v0` nonzero is
     /// a hit.
     fn collide(&self, c: &mut Cpu) -> R<bool> {
-        let radius = rd32(c, self.tree.wrapping_add(NODE_RADIUS));
+        let radius = Sphere(self.tree, None).radius(c).0;
         c.g[A0][0] = self.min;
         c.g[A1][0] = self.max;
+        // The callee reads the centre through this pointer into the tree.
         c.g[A2][0] = sx(self.tree.wrapping_add(NODE_CENTER));
         c.g[A3][0] = sx(self.buf.wrapping_add(BOX_HIT));
         c.g[T0][0] = sx(self.buf.wrapping_add(BOX_NORMAL));
@@ -287,18 +351,18 @@ fn rider_sphere_tree_collide_box(
         if !q.collide(c)? {
             return Ok(false);
         }
-        if rd32(c, tree.wrapping_add(NODE_MASK)) == 0 {
+        if tree_mask(c, tree) == 0 {
             let t = q.dist(c);
             q.publish(c, t, out_push, out_point);
             return Ok(true);
         }
-        let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
+        let count = tree_count(c, tree);
         let none = FpuF32(NEG_ONE);
         let mut best = none;
         if count > 0 {
             let mut i = 0i32;
             loop {
-                let mask = rd32(c, tree.wrapping_add(NODE_MASK));
+                let mask = tree_mask(c, tree);
                 if mask & (1u32 << (i as u32 & 31)) != 0 && q.collide(c)? {
                     let t = q.dist(c);
                     if best.lt(t) {
@@ -306,7 +370,7 @@ fn rider_sphere_tree_collide_box(
                         best = q.dist(c);
                     }
                 }
-                let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
+                let count = tree_count(c, tree);
                 i = i.wrapping_add(1);
                 if i >= count {
                     break;
@@ -349,13 +413,13 @@ struct Probe {
 }
 
 impl Probe {
-    /// A sphere (centre at `centre_at`, read as `centre`; radius `r`; `d` along the normal from
+    /// A sphere (centre read as `centre`; radius `r`; `d` along the normal from
     /// the plane): its contact point on the plane goes to the buffer and the triangle test (the
     /// epsilon at `eps`); when that says no, the sphere against the vertices and edges.
     fn test(
         &self,
         c: &mut Cpu,
-        centre_at: u32,
+        sphere: Sphere,
         centre: V4,
         d: FpuF32,
         r: FpuF32,
@@ -373,13 +437,13 @@ impl Probe {
         if c.g[V0][0] != 0 {
             return Ok(true);
         }
-        Ok(self.sphere_touches(c, centre_at, r * r))
+        Ok(self.sphere_touches(c, sphere, r * r))
     }
 
-    /// The sphere (centre at `centre_at`, squared radius `rr`) against the triangle's vertex 1,
+    /// The sphere (squared radius `rr`) against the triangle's vertex 1,
     /// edges 1-2 and 1-3, then edge 2-3 (everything read again from guest memory).
-    fn sphere_touches(&self, c: &mut Cpu, centre_at: u32, rr: FpuF32) -> bool {
-        let centre = rdq(c, centre_at);
+    fn sphere_touches(&self, c: &mut Cpu, sphere: Sphere, rr: FpuF32) -> bool {
+        let centre = sphere.centre(c);
         let a = rdq(c, self.p[0] as u32);
         let b = rdq(c, self.p[1] as u32);
         let d = rdq(c, self.p[2] as u32);
@@ -424,9 +488,10 @@ fn rider_sphere_tree_collide_triangle2(
 ) -> R<bool> {
     framed(c, TRI_FRAME, |c, buf| {
         let n = rdq(c, normal);
-        let centre = rdq(c, tree.wrapping_add(NODE_CENTER));
+        let root = Sphere(tree, None);
+        let centre = root.centre(c);
         let a = rdq(c, p[0] as u32);
-        let radius = rdf(c, tree.wrapping_add(NODE_RADIUS));
+        let radius = root.radius(c);
         let mut dist = fp(vdot(n, vsub(centre, a)));
         if radius.lt(dist.abs()) {
             return Ok(false);
@@ -443,37 +508,32 @@ fn rider_sphere_tree_collide_triangle2(
             out_push,
             out_point,
         };
-        let centre_at = tree.wrapping_add(NODE_CENTER);
-        if !probe.test(c, centre_at, centre, dist, radius, LIT_ROOT_EPS)? {
+        if !probe.test(c, root, centre, dist, radius, LIT_ROOT_EPS)? {
             return Ok(false);
         }
-        if rd32(c, tree.wrapping_add(NODE_MASK)) == 0 {
+        if tree_mask(c, tree) == 0 {
             probe.publish(c, radius - dist);
             return Ok(true);
         }
-        let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
+        let count = tree_count(c, tree);
         let mut best = FpuF32(lit(c, LIT_BEST_INIT));
         if count > 0 {
             let mut i = 0i32;
-            let mut kid = tree.wrapping_add(NODE_KIDS);
             loop {
-                let mask = rd32(c, tree.wrapping_add(NODE_MASK));
+                let mask = tree_mask(c, tree);
                 if mask & (1u32 << (i as u32 & 31)) != 0 {
-                    let centre = rdq(c, kid.wrapping_add(KID_CENTER));
+                    let kid = Sphere(tree, Some(i as u32));
+                    let centre = kid.centre(c);
                     let a = rdq(c, p[0] as u32);
-                    let r = rdf(c, kid.wrapping_add(KID_RADIUS));
+                    let r = kid.radius(c);
                     let d = fp(vdot(probe.n, vsub(centre, a)));
-                    if d.lt(r)
-                        && d.lt(best)
-                        && probe.test(c, kid.wrapping_add(KID_CENTER), centre, d, r, LIT_KID_EPS)?
-                    {
+                    if d.lt(r) && d.lt(best) && probe.test(c, kid, centre, d, r, LIT_KID_EPS)? {
                         probe.publish(c, r - d);
                         best = d;
                     }
                 }
-                let count = rd32(c, tree.wrapping_add(NODE_COUNT)) as i32;
+                let count = tree_count(c, tree);
                 i = i.wrapping_add(1);
-                kid = kid.wrapping_add(KID_STRIDE);
                 if i >= count {
                     break;
                 }
@@ -543,6 +603,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_vec};
 
     const SEEDS: u32 = 300;
+    /// The node's raw offsets (the fixtures write the bytes the old body reads).
+    const NODE_RADIUS: u32 = 0x20;
+    const NODE_MASK: u32 = 0x28;
+    const NODE_COUNT: u32 = 0x2c;
     /// This list's gate word (the real bodies run when it is off) and magic.
     const GATE: u32 = DATA + 0x80c0;
     const MAGIC: u32 = 0x5e0a_000c;
@@ -1107,14 +1171,10 @@ mod tests {
         let mut scale = float(r);
         let count: i32 = match alias {
             1 => {
-                tree = TREE + 4;
-                // The count word is the first child's x; its y is 1.0 and its z and w are 0, the
-                // matrix's row 1 starts with -2.0 and the scale is positive.
+                // The typed tree sits on a quadword (was 4 bytes past one, so that the first
+                // child's position covered the count).
+                tree = TREE + 0x10;
                 scale = rnd(r, 0.25, 4.0).to_bits();
-                put_f(c, MAT + 0x10, -2.0);
-                put_f(c, TREE + NODE_KIDS + 4, 1.0);
-                c.bus.write32(TREE + NODE_KIDS + 8, 0);
-                c.bus.write32(TREE + NODE_KIDS + 12, 0);
                 3
             }
             2 => {

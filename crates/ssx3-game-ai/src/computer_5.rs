@@ -5,8 +5,9 @@
 //! (`cRiderHandler::writeToReplayFrame`) and `Rider_SelectRacePath`
 //! (`cRider::checkTrackPathSwitch`'s path choice).
 //!
-//! The AI manager, the riders and the replay stream stay in guest RAM where the register-level
-//! code reads them, through the named offsets below. Everything the bodies call (the rider
+//! The AI manager and the replay stream stay in guest RAM where the register-level code reads
+//! them, through the named offsets below; the rider's named fields go through the typed
+//! [`Rider`] (`read_rider` / `with_rider`). Everything the bodies call (the rider
 //! position getter, `Math_Atan`, the aggression interface, the shell sort, the audio system, the
 //! path data, the sub-state savers, the stream's `Write`) is still register-level and stays a
 //! `gcall` / `gvcall` by address, so the call logs match the old bodies' (the float arguments the
@@ -30,12 +31,18 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::rider::{Rider, RiderPair};
+use ssx3_game_base::race::rider_handler::{
+    AirMotion, BoardPressControl, CheatFx, FinishLineControl, GateControl, GroundMotion,
+    HandplantControl, HandplantMotion, NaturalAirControl, RailslideControl, RailslideMotion,
+    ResetControl, SpinControl, UberGrindControl, WipeoutControl, WipeoutMotion,
+};
+use ssx3_game_base::race::{Ai, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,24 +97,24 @@ const PATH_CLOSEST_POINT: u32 = 0x0026_a428;
 const PATH_POINT_AT: u32 = 0x0026_ab20;
 
 /// The sub-state `SaveState(self + offset, stream)` functions of `RiderBase`, in the order the
-/// old body saved them: (offset, address).
-const SUB_STATE_SAVERS: [(u32, u32); 16] = [
-    (0x000, 0x0013_f848),
-    (0x020, 0x0013_acb0),
-    (0x030, 0x0013_8ad8),
-    (0x0b0, 0x0013_c5e0),
-    (0x110, 0x0013_9970),
-    (0x1d0, 0x0013_1598),
-    (0x210, 0x0012_fbf0),
-    (0x230, 0x0013_61f8),
-    (0x290, 0x0012_c558),
-    (0x2b0, 0x0013_2840),
-    (0x2c0, 0x0012_e708),
-    (0x350, 0x0012_f5b0),
-    (0x360, 0x0012_c9c0),
-    (0x370, 0x0013_30b8),
-    (0x390, 0x0013_68e8),
-    (0xd20, 0x002f_6a58),
+/// old body saved them: (offset, size of the typed part, address).
+const SUB_STATE_SAVERS: [(u32, u32, u32); 16] = [
+    (0x000, GroundMotion::SIZE, 0x0013_f848),
+    (0x020, AirMotion::SIZE, 0x0013_acb0),
+    (0x030, WipeoutMotion::SIZE, 0x0013_8ad8),
+    (0x0b0, RailslideMotion::SIZE, 0x0013_c5e0),
+    (0x110, HandplantMotion::SIZE, 0x0013_9970),
+    (0x1d0, BoardPressControl::SIZE, 0x0013_1598),
+    (0x210, NaturalAirControl::SIZE, 0x0012_fbf0),
+    (0x230, SpinControl::SIZE, 0x0013_61f8),
+    (0x290, GateControl::SIZE, 0x0012_c558),
+    (0x2b0, RailslideControl::SIZE, 0x0013_2840),
+    (0x2c0, WipeoutControl::SIZE, 0x0012_e708),
+    (0x350, ResetControl::SIZE, 0x0012_f5b0),
+    (0x360, FinishLineControl::SIZE, 0x0012_c9c0),
+    (0x370, HandplantControl::SIZE, 0x0013_30b8),
+    (0x390, UberGrindControl::SIZE, 0x0013_68e8),
+    (0xd20, CheatFx::SIZE, 0x002f_6a58),
 ];
 
 // --- Guest data and constants. -------------------------------------------------------------------
@@ -134,51 +141,22 @@ const PATH_AHEAD: FpuF32 = FpuF32(0x4447_0000);
 // The AI manager is `race::Ai` (`tick`, the `riders` table, `race_rank_type`, `riders_allocated`
 // and `actors_allocated`, the number of riders that take no part).
 
-/// The rider: the per-other-rider relation records (`0x24` bytes each, from offset 0) and their
-/// fields; the distance window; the position (race rank); the score object; the finished flag;
-/// the position object (virtual `getPosition` at slot 5).
-const REL_SIZE: u32 = 0x24;
-const REL_VALID: u32 = 0x0;
-const REL_DISTANCE: u32 = 0x8;
-const REL_ANGLE: u32 = 0xc;
-const REL_AGGRESSIVE: u32 = 0x1c;
-const R_MIN_DIST: u32 = 0xdc;
-const R_MAX_DIST: u32 = 0xe0;
-const R_POSITION: u32 = 0xec;
-const R_SCORE_OBJ: u32 = 0x790;
-const R_FINISHED: u32 = 0x878;
+/// The rider's position object (the `cBeing` base, virtual `getPosition` at slot 5), handed to
+/// `gvcall`.
 const R_POS_OBJ: u32 = 0x6c0;
 const SLOT_GET_POSITION: u32 = 5;
-/// The score object's points word.
-const SCORE_POINTS: u32 = 0x198;
 
-/// `RiderBase`: the rider (`+0x18`) and its fields the save reads.
+/// `RiderBase`: the rider (`+0x18`) and its state words.
 const RB_RIDER: u32 = 0x18;
 const RB_MAIN_STATE: u32 = 0xde0;
 const RB_SUB_STATE: u32 = 0xde4;
-const R_ANIM: u32 = 0x784;
-const R_MODEL: u32 = 0x780;
-const R_AIR_PREDICTOR: u32 = 0x788;
-const R_METRIX: u32 = 0x790;
-const R_TARGET0: u32 = 0x864;
-const R_TARGET1: u32 = 0x868;
-const R_BLOCK0: u32 = 0xabc;
-const R_BLOCK1: u32 = 0xac0;
-const R_TRACK_PATH: u32 = 0xab4;
-const R_AI_PATH: u32 = 0xab8;
 /// A target object's id word.
 const TARGET_ID: u32 = 0x150;
 /// The stream's `Write(buf, len)`: slot 1 of its vtable (`{ short delta; short; fn }` at `+8`).
 const SLOT_STREAM_WRITE: u32 = 1;
 
-/// `Rider_SelectRacePath`: the position and velocity quads, the track distance, the current path,
-/// the AI state object (its `+0x14` word is reset to -1 when the path jumped) and a path's
-/// distance float.
-const R_POS: u32 = 0x110;
-const R_VEL: u32 = 0x1e0;
-const R_TRACK_DIST: u32 = 0x4d0;
-const R_CURRENT_PATH: u32 = 0xab4;
-const R_AI_STATE: u32 = 0xac0;
+/// `Rider_SelectRacePath`: the AI state object (its `+0x14` word is reset to -1 when the path
+/// jumped) and a path's distance float.
 const AI_STATE_RESET: u32 = 0x14;
 const PATH_DIST: u32 = 0x38;
 
@@ -266,14 +244,24 @@ fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
     }
 }
 
+/// Change the relation record of `rider` towards the rider at table index `other`.
+fn set_pair(c: &mut Cpu, rider: u32, other: u32, f: impl FnOnce(&mut RiderPair)) {
+    with_rider(c, rider, |r| {
+        if let Some(pair) = r.relations.get_mut(other as usize) {
+            f(pair);
+        }
+    });
+}
+
 /// One (i, j) pair of [`ai_update_rider_relations`], `i < j`: when rider i tracks rider j, the
 /// planar distance between them (stored in both records), the angle `atan2(dy, dx)` from j to i
 /// (stored raw in j's record) and its opposite wrapped into `[-pi, pi)` (stored in i's), and
 /// whether the rivalry level of i towards j is at least 2 (stored in i's record).
 fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
     let rider_i = ai_rider(c, ai, i)?;
-    let info = rider_i.wrapping_add(j.wrapping_mul(REL_SIZE));
-    if rd32(c, info.wrapping_add(REL_VALID)) == 0 {
+    // A pair past the six records cannot happen (the AI has six riders).
+    let valid = read_rider(c, rider_i, |r| r.relations.get(j as usize).map(|p| p.valid));
+    if valid.unwrap_or(0) == 0 {
         return Ok(());
     }
 
@@ -293,7 +281,7 @@ fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
         SLOT_GET_POSITION,
         &[],
     )?;
-    let (a, b) = (rdq(c, pos_i), rdq(c, pos_j));
+    let (a, b) = c.peek_at(&[pos_i, pos_j], |c| (rdq(c, pos_i), rdq(c, pos_j)));
     let d = vsub(a, b);
     let (dx, dy) = (fp(d[0]), fp(d[1]));
     let zero = FpuF32::ZERO;
@@ -332,36 +320,19 @@ fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
     }
     let wrapped = opposite - whole * TWO_PI;
 
-    let (ij, ji) = (j.wrapping_mul(REL_SIZE), i.wrapping_mul(REL_SIZE));
     let rider_i = ai_rider(c, ai, i)?;
-    wr32(
-        c,
-        rider_i.wrapping_add(ij).wrapping_add(REL_DISTANCE),
-        dist.0,
-    );
+    set_pair(c, rider_i, j, |p| p.distance = dist.to_f32());
     let rider_j = ai_rider(c, ai, j)?;
-    wr32(
-        c,
-        rider_j.wrapping_add(ji).wrapping_add(REL_DISTANCE),
-        dist.0,
-    );
-    wr32(
-        c,
-        rider_i.wrapping_add(ij).wrapping_add(REL_ANGLE),
-        wrapped.0,
-    );
-    wr32(c, rider_j.wrapping_add(ji).wrapping_add(REL_ANGLE), angle.0);
+    set_pair(c, rider_j, i, |p| p.distance = dist.to_f32());
+    set_pair(c, rider_i, j, |p| p.angle = wrapped.to_f32());
+    set_pair(c, rider_j, i, |p| p.angle = angle.to_f32());
 
     // The rivalry level.
     let iface = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let level = gcall(c, AGGRESSION_GET_RIVAL_LEVEL, [iface, i, j])? as i32;
     let rider_i = ai_rider(c, ai, i)?;
     let aggressive = if level < 2 { 0 } else { 1 };
-    wr32(
-        c,
-        rider_i.wrapping_add(ij).wrapping_add(REL_AGGRESSIVE),
-        aggressive,
-    );
+    set_pair(c, rider_i, j, |p| p.aggressive = aggressive);
     Ok(())
 }
 
@@ -382,9 +353,9 @@ pub fn ai_update_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
     }
     for i in 0..n as u32 {
         let rider = ai_rider(c, ai, i)?;
-        wr32(c, rider.wrapping_add(R_MIN_DIST), MIN_DIST.0);
+        with_rider(c, rider, |r| r.rubber_band_behind = MIN_DIST.to_f32());
         let rider = ai_rider(c, ai, i)?;
-        wr32(c, rider.wrapping_add(R_MAX_DIST), MAX_DIST.0);
+        with_rider(c, rider, |r| r.rubber_band_ahead = MAX_DIST.to_f32());
         for j in i + 1..n as u32 {
             relate_pair(c, ai, i, j)?;
         }
@@ -425,21 +396,21 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
                 let rider = ai_rider(c, ai, i)?;
                 if mode == 1 {
                     // Rank by distance to the finish.
-                    if rd32(c, rider.wrapping_add(R_FINISHED)) != 0 {
+                    if read_rider(c, rider, |r| r.is_actor) != 0 {
                         wr32(c, keys + 4 * i, 0xffff);
                     } else {
                         gcall(c, GET_DIST_TO_FINISH, [rider])?;
                         let dist = FpuF32(c.f[0]);
-                        let position = rd32(c, rider.wrapping_add(R_POSITION));
-                        let bias = FpuF32::from_i32((position as i32).wrapping_mul(0x14));
+                        let position = read_rider(c, rider, |r| r.race_ranking);
+                        let bias = FpuF32::from_i32(position.wrapping_mul(0x14));
                         let key = (dist + bias).to_i32();
                         wr32(c, keys + 4 * i, 0u32.wrapping_sub(key as u32));
                     }
                 } else if mode == 2 {
                     // Rank by score.
-                    if rd32(c, rider.wrapping_add(R_FINISHED)) == 0 {
-                        let score = rd32(c, rider.wrapping_add(R_SCORE_OBJ));
-                        let points = rd32(c, score.wrapping_add(SCORE_POINTS));
+                    if read_rider(c, rider, |r| r.is_actor) == 0 {
+                        let score = read_rider(c, rider, |r| r.metrix);
+                        let points = read_metrix(c, score, |x| x.totals.total_points) as u32;
                         wr32(c, keys + 4 * i, points);
                     } else {
                         wr32(c, keys + 4 * i, 0xffff_0001);
@@ -463,7 +434,7 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
         let mut k = 0i32;
         while k < count {
             let rider = at(c, k)?;
-            let old = rd32(c, rider.wrapping_add(R_POSITION));
+            let old = read_rider(c, rider, |r| r.race_ranking) as u32;
             if old != k as u32 {
                 let ahead = if k > 0 { at(c, k - 1)? } else { 0 };
                 let last = c
@@ -472,13 +443,13 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
                 let behind = if k < last { at(c, k + 1)? } else { 0 };
                 let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
                 let rider = at(c, k)?;
-                let old = rd32(c, rider.wrapping_add(R_POSITION));
+                let old = read_rider(c, rider, |r| r.race_ranking) as u32;
                 c.g[T0][0] = sx(old);
                 c.g[T1][0] = sx(k as u32);
                 gcall(c, AUDIO_ON_POSITION_CHANGE, [audio, rider, behind, ahead])?;
             }
             let rider = at(c, k)?;
-            wr32(c, rider.wrapping_add(R_POSITION), k as u32);
+            with_rider(c, rider, |r| r.race_ranking = k);
             k += 1;
             if k >= c.read_object::<Ai, _>(ai, |a| a.riders_allocated) {
                 break;
@@ -492,14 +463,17 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
 
 /// `stream->Write(buf, len)`: virtual slot 1 of the replay stream.
 fn stream_write(c: &mut Cpu, stream: u32, buf: u32, len: u32) -> R<()> {
-    gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[buf, len])?;
+    // The stream copies the bytes in bulk: a rider block is written back for it first.
+    c.peek_span(buf, len, |c| {
+        gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[buf, len])
+    })?;
     Ok(())
 }
 
 /// The id word of a target slot: `-1`, or the id of the object the slot's record points to.
-fn target_id(c: &mut Cpu, this: u32, field: u32) -> u32 {
+fn target_id(c: &mut Cpu, this: u32, field: fn(&Rider) -> u32) -> u32 {
     let rider = rd32(c, this + RB_RIDER);
-    let record = rd32(c, rider.wrapping_add(field));
+    let record = read_rider(c, rider, field);
     let target = rd32(c, record);
     if target != 0 {
         rd32(c, target.wrapping_add(TARGET_ID))
@@ -519,47 +493,53 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         let rider = rd32(c, this + RB_RIDER);
         stream_write(c, stream, rider, 0x6c0)?;
 
-        for (field, saver) in [
-            (R_ANIM, ANIM_SAVE_STATE),
-            (R_MODEL, MODEL_SAVE_STATE),
-            (R_AIR_PREDICTOR, AIR_PREDICTOR_SAVE_STATE),
-            (R_METRIX, METRIX_SAVE_STATE),
-        ] {
+        let parts: [(fn(&Rider) -> u32, u32); 4] = [
+            (|r| r.rider_anim, ANIM_SAVE_STATE),
+            (|r| r.anim_model, MODEL_SAVE_STATE),
+            (|r| r.air_predictor, AIR_PREDICTOR_SAVE_STATE),
+            (|r| r.metrix, METRIX_SAVE_STATE),
+        ];
+        for (field, saver) in parts {
             let rider = rd32(c, this + RB_RIDER);
-            let part = rd32(c, rider.wrapping_add(field));
+            let part = read_rider(c, rider, field);
             gcall(c, saver, [part, stream])?;
         }
 
         // The targets: their ids, then the 16-byte records.
-        for (field, slot) in [(R_TARGET0, 0x10), (R_TARGET1, 0x14)] {
+        let targets: [(fn(&Rider) -> u32, u32); 2] =
+            [(|r| r.line_hint, 0x10), (|r| r.wall_hint, 0x14)];
+        for (field, slot) in targets {
             let id = target_id(c, this, field);
             wr32(c, buf + slot, id);
             stream_write(c, stream, buf + slot, 4)?;
             let rider = rd32(c, this + RB_RIDER);
-            let record = rd32(c, rider.wrapping_add(field));
+            let record = read_rider(c, rider, field);
             stream_write(c, stream, record, 0x10)?;
         }
 
         stream_write(c, stream, this.wrapping_add(RB_MAIN_STATE), 4)?;
         stream_write(c, stream, this.wrapping_add(RB_SUB_STATE), 4)?;
 
-        for (offset, saver) in SUB_STATE_SAVERS {
-            gcall(c, saver, [this.wrapping_add(offset), stream])?;
+        for (offset, size, saver) in SUB_STATE_SAVERS {
+            // The saver reads the part through the pointer: the typed part is written back first.
+            let part = this.wrapping_add(offset);
+            c.peek_span(part, size, |c| gcall(c, saver, [part, stream]))?;
         }
 
-        for field in [R_BLOCK0, R_BLOCK1] {
+        let blocks: [fn(&Rider) -> u32; 2] = [|r| r.ai_path_hint, |r| r.track_path_hint];
+        for field in blocks {
             let rider = rd32(c, this + RB_RIDER);
-            let block = rd32(c, rider.wrapping_add(field));
+            let block = read_rider(c, rider, field);
             stream_write(c, stream, block, 0x20)?;
         }
 
         // The path indices.
         let rider = rd32(c, this + RB_RIDER);
-        let path = rd32(c, rider.wrapping_add(R_TRACK_PATH));
+        let path = read_rider(c, rider, |r| r.track_path);
         let track = gcall(c, PATH_TRACK_INDEX, [PATH_DATA, path])?;
         wr32(c, buf, track);
         let rider = rd32(c, this + RB_RIDER);
-        let path = rd32(c, rider.wrapping_add(R_AI_PATH));
+        let path = read_rider(c, rider, |r| r.ai_path);
         let ai = gcall(c, PATH_AI_INDEX, [PATH_DATA, path])?;
         wr32(c, buf + 4, ai);
         stream_write(c, stream, buf, 8)?;
@@ -576,7 +556,7 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// optionally skipping the current one, choose the one minimising |pos - closest point|^2 +
 /// |probe - point 796 further along|^2 (`Path_GetClosestPoint`, `Path_GetPointAtDistance`). When
 /// the current path's distance disagrees with the rider's by more than 1592, the AI state's
-/// `+0x14` is reset to -1. The choice goes to `+0xab4`.
+/// `+0x14` is reset to -1. The choice goes to `track_path`.
 pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<()> {
     // The old frame's buffers (its first register save is at `sp + 0x70`): the near paths at
     // `sp`, the closest point at `+0x10`, the probe at `+0x20`, the offset from the point ahead
@@ -584,19 +564,19 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
     // point's out word at `+0x60`.
     framed(c, 0x70, |c, s| {
         let zero = FpuF32::ZERO;
-        let vel = rdq(c, this + R_VEL);
+        let vel = lanes(read_rider(c, this, |r| r.velocity));
         let speed = fp(VuF32::sqrt(vdot(vel, vel)));
         let mut best = BEST_START;
-        let mut best_path = rd32(c, this + R_CURRENT_PATH);
+        let mut best_path = read_rider(c, this, |r| r.track_path);
         let probe = s + 0x20;
         if speed.eq_s(zero) {
-            let pos = rdq(c, this + R_POS);
+            let pos = lanes(read_rider(c, this, |r| r.position));
             wrq(c, probe, pos);
         } else {
             // probe = pos + vel * (lookahead / |vel|)
             gcall(c, GET_LOOK_AHEAD, [this, 1])?;
             let scale = VuF32(FpuF32(c.f[0]).div(speed).0);
-            let vel = rdq(c, this + R_VEL);
+            let vel = lanes(read_rider(c, this, |r| r.velocity));
             let step = [
                 vel[0] * scale,
                 vel[1] * scale,
@@ -604,7 +584,7 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                 vel[3] * scale,
             ];
             wrq(c, s + 0x40, step);
-            let pos = rdq(c, this + R_POS);
+            let pos = lanes(read_rider(c, this, |r| r.position));
             let step = rdq(c, s + 0x40);
             let at = vadd(pos, step);
             wrq(c, probe, at);
@@ -616,7 +596,7 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
         let mut cursor = s;
         while left > 0 {
             let slot = rd32(c, cursor);
-            let current = rd32(c, this + R_CURRENT_PATH);
+            let current = read_rider(c, this, |r| r.track_path);
             if skip_current && slot == current {
                 left -= 1;
             } else {
@@ -626,13 +606,11 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                 let along = FpuF32(c.f[0]);
                 c.f[12] = along.0;
                 let path = rd32(c, cursor);
-                if path == rd32(c, this + R_CURRENT_PATH) {
-                    let jump = (rdf(c, path.wrapping_add(PATH_DIST))
-                        - rdf(c, this + R_TRACK_DIST)
-                        - along)
-                        .abs();
+                if path == read_rider(c, this, |r| r.track_path) {
+                    let track_dist = FpuF32::from_f32(read_rider(c, this, |r| r.dist_to_finish));
+                    let jump = (rdf(c, path.wrapping_add(PATH_DIST)) - track_dist - along).abs();
                     if PATH_LOST.lt(jump) {
-                        let state = rd32(c, this + R_AI_STATE);
+                        let state = read_rider(c, this, |r| r.track_path_hint);
                         wr32(c, state.wrapping_add(AI_STATE_RESET), 0xffff_ffff);
                     }
                 }
@@ -645,7 +623,8 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                 let (probe_q, ahead_q) = (rdq(c, probe), rdq(c, s + 0x40));
                 let to_ahead = vsub(probe_q, ahead_q);
                 wrq(c, s + 0x30, to_ahead);
-                let (pos, closest) = (rdq(c, this + R_POS), rdq(c, s + 0x10));
+                let pos = lanes(read_rider(c, this, |r| r.position));
+                let closest = rdq(c, s + 0x10);
                 let to_closest = vsub(pos, closest);
                 wrq(c, s + 0x40, to_closest);
                 let near = fp(vdot(to_closest, to_closest));
@@ -660,7 +639,7 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
             cursor += 4;
         }
 
-        wr32(c, this + R_CURRENT_PATH, best_path);
+        with_rider(c, this, |r| r.track_path = best_path);
         Ok(())
     })
 }
@@ -721,6 +700,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The score object's points word.
+    const SCORE_POINTS: u32 = 0x198;
+    // The rider's guest layout the fixtures write (the code reads `race::rider::Rider`).
+    const REL_SIZE: u32 = 0x24;
+    const REL_VALID: u32 = 0x0;
+    const R_POSITION: u32 = 0xec;
+    const R_SCORE_OBJ: u32 = 0x790;
+    const R_FINISHED: u32 = 0x878;
+    const R_ANIM: u32 = 0x784;
+    const R_MODEL: u32 = 0x780;
+    const R_AIR_PREDICTOR: u32 = 0x788;
+    const R_METRIX: u32 = 0x790;
+    const R_TARGET0: u32 = 0x864;
+    const R_TARGET1: u32 = 0x868;
+    const R_BLOCK0: u32 = 0xabc;
+    const R_BLOCK1: u32 = 0xac0;
+    const R_POS: u32 = 0x110;
+    const R_VEL: u32 = 0x1e0;
+    const R_TRACK_DIST: u32 = 0x4d0;
+    const R_CURRENT_PATH: u32 = 0xab4;
+    const R_AI_STATE: u32 = 0xac0;
     // The AI manager's guest layout the fixtures write (the code reads `race::Ai`).
     const AI_FRAME: u32 = 0x8;
     const AI_RIDERS: u32 = 0x28;

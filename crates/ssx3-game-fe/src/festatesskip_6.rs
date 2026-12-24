@@ -28,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -649,8 +649,8 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 let world = gpw(c, GP_WORLD);
                 let object = player_object(c, world, i)?;
                 let sub = rd(c, object, 0x18);
-                let flag = rd(c, sub, 0x87c);
-                if flag != 0 {
+                let local = read_rider(c, sub as u32, |x| x.is_local);
+                if local != 0 {
                     wr(c, this, 0x4c + 0x8c * k, i);
                     let object2 = player_object(c, world, i)?;
                     let sub2 = rd(c, object2, 0x18);

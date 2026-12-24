@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,12 +86,17 @@ const MDF_DTOR: u32 = 0x0031_4988;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
-/// Rider: the position (`+0x110`), the script object embedded at `+0x6d0`, the anim model
-/// (`+0x780`), the rider's AI index (`+0x86c`) and the four scripted-sound handles (`-1` = none).
+/// Rider: the position (`+0x110`, its address is handed on) and the script object embedded at
+/// `+0x6d0` (its address is handed to the sound lookup) stay raw; the anim model, the AI index and
+/// the four scripted-sound handles (`-1` = none) are read through the typed `Rider`.
 const R_POSITION: u32 = 0x110;
 const R_SCRIPT_OBJ: u32 = 0x6d0;
+/// The test fixtures write these raw.
+#[cfg(all(test, feature = "ee-reference"))]
 const R_MODEL: u32 = 0x780;
+#[cfg(all(test, feature = "ee-reference"))]
 const R_AI_INDEX: u32 = 0x86c;
+#[cfg(all(test, feature = "ee-reference"))]
 const R_SCRIPT_SOUND_IDS: u32 = 0xb08;
 
 /// The script event: its sound list head (`+0xc`).
@@ -262,6 +268,18 @@ fn push_play_slot(c: &mut Cpu, bm: u32) -> R<()> {
     Ok(())
 }
 
+/// Store a sound handle in the rider's table. A node slot past the table (never in the game's
+/// scripts) wrote past it in the old body, into the fields after it: reproduced raw.
+fn set_sound_handle(c: &mut Cpu, rider: u32, slot: u32, handle: u32) {
+    if slot < 4 {
+        with_rider(c, rider, |r| r.sound_handles[slot as usize] = handle as i32);
+    } else {
+        c.release_object(rider);
+        let at = rider.wrapping_add(0xb08).wrapping_add(slot << 2);
+        wr32(c, at, handle);
+    }
+}
+
 /// `void Rider_UpdateScriptSounds(Rider* rider, ScriptEvent* ev, float when, int flags)`
 /// (0x125448; the adapter takes `when` from `f12`, `flags` from `a2`): forget the rider's sound
 /// handles whose bank instance is gone; with `flags & 1` start each of the event's sounds that is
@@ -276,18 +294,16 @@ pub fn rider_update_script_sounds(
     flags: u32,
     when: FpuF32,
 ) -> R<()> {
-    let ids = rider.wrapping_add(R_SCRIPT_SOUND_IDS);
     let snd = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
 
     // Forget handles whose bank instance is gone.
     for i in 0..4u32 {
-        let at = ids.wrapping_add(4 * i);
-        let handle = rd32(c, at);
+        let handle = read_rider(c, rider, |r| r.sound_handles[i as usize]) as u32;
         if (handle as i32) >= 0 {
             let bank = monitor(c, snd);
             let found = gcall(c, FIND_INSTANCE, [bank, handle, 1])?;
             if found == 0 {
-                wr32(c, at, u32::MAX);
+                with_rider(c, rider, |r| r.sound_handles[i as usize] = -1);
             }
         }
     }
@@ -384,7 +400,7 @@ pub fn rider_update_script_sounds(
                 // Play it and keep the handle.
                 let handle = gcall(c, PLAY_PUSHED, [snd])?;
                 let slot = rd32(c, node.wrapping_add(SN_SLOT));
-                wr32(c, ids.wrapping_add(slot << 2), handle);
+                set_sound_handle(c, rider, slot, handle);
                 node = rd32(c, node.wrapping_add(SN_NEXT));
                 if node == 0 {
                     return Ok(());
@@ -408,14 +424,13 @@ pub fn rider_update_script_sounds(
             if !kept {
                 continue;
             }
-            let at = ids.wrapping_add(4 * i as u32);
-            let handle = rd32(c, at);
+            let handle = read_rider(c, rider, |r| r.sound_handles[i]) as u32;
             if (handle as i32) >= 0 {
                 let bank = monitor(c, snd);
                 // The fade-out time argument is 0.0.
                 c.f[12] = 0;
                 gcall(c, STOP_HANDLE, [bank, handle, 1])?;
-                wr32(c, at, u32::MAX);
+                with_rider(c, rider, |r| r.sound_handles[i] = -1);
             }
         }
     }
@@ -448,9 +463,9 @@ const SLOT_EQUIPPED: u32 = 0x10;
 pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let interface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
-    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
     let character = gcall(c, GET_CHARACTER_ID, [ai_index])?;
-    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
     let cheat = gcall(c, GET_CHEAT_CHARACTER_ID, [ai_index])?;
     let db = gcall(c, GET_BOLT_DB, NO_ARGS)?;
     let mut n: u32 = 0;
@@ -472,7 +487,7 @@ pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
         return Ok(n);
     }
     // Everyone else: the bolts the profile has equipped.
-    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
     let profile = gcall(c, GET_RIDER_CHAR_PROFILE, [interface, ai_index])?;
     let count = gcall(c, GET_NUM_CHAR_BOLTS, [db, character])? as i32;
     let first = gcall(c, GET_CHAR_BOLTS, [db, character])?;
@@ -528,7 +543,7 @@ pub fn rider_load_bolt_models(c: &mut Cpu, rider: u32, mdf_data: u32) -> R<()> {
                     if name != 0 {
                         let part = gcall(c, MDF_GET_MODEL_PART, [archive, name])?;
                         if part != 0 {
-                            let model = rd32(c, rider.wrapping_add(R_MODEL));
+                            let model = read_rider(c, rider, |r| r.anim_model);
                             gcall(c, ADD_MODEL_PART_LOD, [model, j, part, 0])?;
                         }
                     }

@@ -30,7 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -148,37 +148,12 @@ const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xc4, 0x0045_8500),
     (0xc8, 0x0045_84d8),
 ];
-/// The AI state block: the sub-state (`+0`) and three words (`+0xd0..`).
-const STATE_WORD0: u32 = 0x00;
-const STATE_D0: u32 = 0xd0;
-const STATE_D4: u32 = 0xd4;
-const STATE_D8: u32 = 0xd8;
 
 /// A player object (and a computer actor): the rider (`+0x18`); a player's input (`+0xdf0`) and
 /// pad (`+0xdf4`).
 const PLAYER_RIDER: u32 = 0x18;
 const PLAYER_INPUT: u32 = 0xdf0;
 const PLAYER_PAD: u32 = 0xdf4;
-
-/// The rider: the index and the controller (`+0x86c`, `+0x870`), the "remote" flag (`+0x87c`),
-/// the boost setting (`+0x304`), the boost meter (`+0xb24`), the boost mode (`+0xb28`), the
-/// handicap (`+0xb30`), the rider flags (`+0xb20`, `+0xb34`), the load word (`+0x2f8`), the
-/// metrics (`+0x790`), the animation controller (`+0x784`) and the wipeout flag (`+0x150`).
-const RIDER_INDEX: u32 = 0x86c;
-const RIDER_CONTROLLER: u32 = 0x870;
-const RIDER_REMOTE: u32 = 0x87c;
-const RIDER_BOOST_SETTING: u32 = 0x304;
-const RIDER_BOOST_METER: u32 = 0xb24;
-const RIDER_BOOST_MODE: u32 = 0xb28;
-const RIDER_HANDICAP: u32 = 0xb30;
-const RIDER_FLAGS_B20: u32 = 0xb20;
-const RIDER_FLAGS_B34: u32 = 0xb34;
-const RIDER_LOAD_WORD: u32 = 0x2f8;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_WIPEOUT_FLAG: u32 = 0x150;
-/// The rider metrics: the score scale (`+0x1c4`).
-const METRIX_SCALE: u32 = 0x1c4;
 
 /// A wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
@@ -253,11 +228,15 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         wr32(c, this.wrapping_add(off), word);
     }
     let state = gcall(c, EA_MEM_ALLOC_NAMED, [0x8e0, 0x0045_7f00, 0, 0])?;
-    wr32(c, state.wrapping_add(STATE_WORD0), 0);
+    // The focus is a typed object from here on.
+    let f = c.object::<FocusMan>(state);
+    {
+        f.num_boxes = 0;
+        f.last_update_tick = -1;
+        f.is_even = 1;
+        f.num_focus_instances = 0;
+    }
     c.object::<Ai>(this).focus_man = state;
-    wr32(c, state.wrapping_add(STATE_D0), 0xffff_ffff);
-    wr32(c, state.wrapping_add(STATE_D4), 1);
-    wr32(c, state.wrapping_add(STATE_D8), 0);
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0xb60, 0x0045_7f10, 0, 0])?;
     let danger = gcall(c, DANGERMAN_CTOR, [mem, this])?;
     let a = c.object::<Ai>(this);
@@ -319,9 +298,9 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                 rd32(c, player.wrapping_add(PLAYER_RIDER))
             };
             list_set(c, ai, RiderList::Roster, i, rider);
-            wr32(c, rider.wrapping_add(RIDER_INDEX), i);
+            with_rider(c, rider, |x| x.ai_index = i as i32);
             let rider = list_get(c, ai, RiderList::Roster, i);
-            wr32(c, rider.wrapping_add(RIDER_CONTROLLER), i);
+            with_rider(c, rider, |x| x.view_index = i as i32);
             let map_index = gcall(c, BE_PLAYER_GET_CONTROL_MAP, [iface, i])?;
             if rd32(c, SPLIT) != 0 {
                 // Split-screen setup: the local pad of one player, the remote pad of the other.
@@ -351,7 +330,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                     wr32(c, player.wrapping_add(PLAYER_PAD), pad);
                 } else {
                     let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-                    wr32(c, rider.wrapping_add(RIDER_REMOTE), 0);
+                    with_rider(c, rider, |x| x.is_local = 0);
                     let module = gp_word(c, G_GAME);
                     let map = rd32(
                         c,
@@ -383,7 +362,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                 wr32(c, player.wrapping_add(PLAYER_INPUT), input);
                 wr32(c, player.wrapping_add(PLAYER_PAD), pad);
                 let rider = list_get(c, ai, RiderList::Roster, i);
-                wr32(c, rider.wrapping_add(RIDER_CONTROLLER), i);
+                with_rider(c, rider, |x| x.view_index = i as i32);
             }
             let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_FOCUS_BOX, [rider])?;
@@ -391,7 +370,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
             gcall(c, AI_APPLY_PLAYER_RIDER_SETTINGS, [ai, player, i])?;
             let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-            wr32(c, rider.wrapping_add(RIDER_LOAD_WORD), 0);
+            with_rider(c, rider, |x| x.boost_power_bar = 0.0);
             let rider = list_get(c, ai, RiderList::Roster, i);
             gcall(c, RIDER_LOAD, [rider, 0])?;
             gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, i, i])?;
@@ -406,16 +385,16 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
         // The two players' controllers: (0, -2) when the setup's order word is set, else
         // (-2, 0).
         let (first, second) = if rd32(c, SPLIT + SPLIT_ORDER) != 0 {
-            (0, 0xffff_fffe)
+            (0, -2)
         } else {
-            (0xffff_fffe, 0)
+            (-2, 0)
         };
         let player = list_get(c, ai, RiderList::Players, 0);
         let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_CONTROLLER), first);
+        with_rider(c, rider, |x| x.view_index = first);
         let player = list_get(c, ai, RiderList::Players, 1);
         let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_CONTROLLER), second);
+        with_rider(c, rider, |x| x.view_index = second);
     }
     gvcall(c, rm, 0xc, 1, &[rm])?;
     let a = c.object::<Ai>(ai);
@@ -452,14 +431,14 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
                 rd32(c, actor.wrapping_add(PLAYER_RIDER))
             };
             list_set(c, ai, RiderList::Roster, slot, rider);
-            wr32(c, rider.wrapping_add(RIDER_INDEX), idx);
+            with_rider(c, rider, |x| x.ai_index = idx as i32);
             left -= 1;
             gcall(c, BE_PLAYER_SET_PAD_INDEX, [iface, idx, 0xffff_ffff])?;
             gcall(c, BE_PLAYER_SET_CHARACTER, [iface, idx, character])?;
             gvcall(c, iface, 0xc, 1, &[])?;
             let rider = list_get(c, ai, RiderList::Roster, slot);
             slot = slot.wrapping_add(1);
-            wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0xffff_ffff);
+            with_rider(c, rider, |x| x.view_index = -1);
             let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
             gcall(c, COMPUTER_SET_ATTRIBS_FOR_PEAK, [actor])?;
@@ -502,15 +481,15 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
         setting = 2;
     }
     let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-    wr32(c, rider.wrapping_add(RIDER_BOOST_SETTING), setting);
+    with_rider(c, rider, |x| x.boost_mode = setting as i32);
     gcall(c, RIDER_RESET_BOOST_METER, [rider, setting])?;
     if (rd32(c, entry) >> 3) & 1 != 0 {
         let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_BOOST_METER), 0x3f80_0000);
+        with_rider(c, rider, |x| x.boost_meter_start = 1.0);
     }
     if (rd32(c, OPTIONS + OPT_GLOBAL_BITS) as i32 >> 4) & 1 != 0 {
         let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_BOOST_MODE), 2);
+        with_rider(c, rider, |x| x.boost_source_mask = 2);
     }
     if (rd32(c, entry) >> 4) & 1 != 0 {
         let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
@@ -521,27 +500,29 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
     }
     if rd32(c, entry) & 1 != 0 {
         let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_FLAGS_B20), 2);
+        with_rider(c, rider, |x| x.wipeout_recovery_mode = 2);
     }
     let handicap = gcall(c, BE_OPTION_GET_PLAYER_HANDICAP, [i])?;
     let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-    wr32(c, rider.wrapping_add(RIDER_HANDICAP), handicap);
+    with_rider(c, rider, |x| x.start_handicap = handicap as i32);
     let module = gp_word(c, G_GAME);
     let owner = rd32(c, module.wrapping_add(MODULE_OWNER));
     gcall(c, BE_GET_INTERFACE, [owner, 7])?;
     if rd32(c, SPLIT) != 0 {
         if rd32(c, SPLIT + SPLIT_SECOND) != 0 {
             let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-            wr32(c, rider.wrapping_add(RIDER_FLAGS_B34), 8);
+            with_rider(c, rider, |x| x.stats_index = 8);
         }
     } else if (rd32(c, entry) >> 1) & 1 != 0 {
         let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_FLAGS_B34), 1);
+        with_rider(c, rider, |x| x.stats_index = 1);
     }
     let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
-    let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+    let metrix = read_rider(c, rider, |x| x.metrix);
     if (rd32(c, entry) >> 2) & 1 != 0 {
-        wr32(c, metrix.wrapping_add(METRIX_SCALE), 0x3f00_0000);
+        with_metrix(c, metrix, |m| {
+            m.points_multiplier = f32::from_bits(0x3f00_0000)
+        });
     }
     let score = rd32(c, entry.wrapping_add(OPT_SCORE));
     gcall(c, RIDER_METRIX_SET_BASE_SCORE, [metrix, score])?;
@@ -602,10 +583,10 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
 /// always gets 0x17f. A changed animation is played with blend -1.0 and the speed is updated.
 pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
     let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
-    let ctrl = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let ctrl = read_rider(c, rider, |x| x.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
     let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
-    let target = if rd32(c, rider.wrapping_add(RIDER_WIPEOUT_FLAG)) == 1 {
+    let target = if read_rider(c, rider, |x| x.use_root_pose_override) == 1 {
         0x17f
     } else {
         let idx = current.wrapping_sub(0x16a);
@@ -617,7 +598,7 @@ pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
     };
     if target != current {
         let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
-        let ctrl = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let ctrl = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = BLEND_MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [ctrl, target, 0])?;
         gcall(c, WIPEOUT_SUB_UPDATE_ANIM_SPEED, [sub])?;
@@ -630,12 +611,12 @@ pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
 /// blend -1.0.
 pub fn rider_wipeout_sub_play_final_anim(c: &mut Cpu, sub: u32) -> R<()> {
     let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
-    let ctrl = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let ctrl = read_rider(c, rider, |x| x.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
     let idx = current.wrapping_sub(0x17b);
     if idx < 5 {
         let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
-        let ctrl = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let ctrl = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = BLEND_MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [ctrl, 0x180 + idx, 0])?;
     }
@@ -748,6 +729,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_WIPEOUT_FLAG: u32 = 0x150;
+
+    const RIDER_ANIM: u32 = 0x784;
+
+    const RIDER_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;

@@ -713,7 +713,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         SPD_SLOT_GET_VELOCITY,
         &[],
     )?;
-    let length = quad_length(c, velocity);
+    let length = c.peek_at(&[velocity as u32], |c| quad_length(c, velocity));
     let speed_scale = lit(c, SPD_GP_SPEED_SCALE);
     let mut speed = length * speed_scale;
     let mut label = SPD_LABEL_A;

@@ -7,7 +7,7 @@
 //!
 //! The audio system, its sound manager and the bank monitor stay in guest RAM where the
 //! register-level code still reads them, through named offsets (`M_*` for the manager's words and
-//! arrays, `RIDER_*` for the rider's fields). `Replay_OnRiderLand` and
+//! arrays); the rider's named fields go through the typed rider (`read_rider` / `with_rider`). `Replay_OnRiderLand` and
 //! `Replay_OnRiderCheckpoint` are native already (`ssx3-game-replay`), and
 //! `Replay_FindRiderIndex` too: they are not repeated here and are called by address.
 //!
@@ -29,7 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,14 +123,7 @@ const M_TRACK: u32 = 0x260;
 
 // A rider.
 const RIDER_POS: u32 = 0x110;
-const RIDER_STATE: u32 = 0x438;
 const RIDER_OBJ: u32 = 0x6c0;
-const RIDER_VOLUME: u32 = 0x770;
-const RIDER_LOOP1: u32 = 0x774;
-const RIDER_LOOP2: u32 = 0x778;
-const RIDER_PLAYER: u32 = 0x870;
-const RIDER_LISTENER_A: u32 = 0x874;
-const RIDER_LISTENER_B: u32 = 0x87c;
 /// The embedded object's method-table slots.
 const SLOT_QUAD: u32 = 2;
 const SLOT_POS: u32 = 5;
@@ -304,9 +297,8 @@ pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: 
 pub fn stop_trick_meter_sound(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
     if rider != 0 {
         let rider = rider as u32;
-        if rd32(c, rider.wrapping_add(RIDER_LISTENER_A)) == 0
-            || rd32(c, rider.wrapping_add(RIDER_LISTENER_B)) == 0
-        {
+        let (human, local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
+        if human == 0 || local == 0 {
             return Ok(());
         }
     }
@@ -459,8 +451,8 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
 }
 
 fn has_listener(c: &mut Cpu, rider: u32) -> bool {
-    rd32(c, rider.wrapping_add(RIDER_LISTENER_A)) != 0
-        && rd32(c, rider.wrapping_add(RIDER_LISTENER_B)) != 0
+    let (human, local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
+    human != 0 && local != 0
 }
 
 /// Whether the rider's sound is audible: a rider without a computer and with the second
@@ -468,7 +460,7 @@ fn has_listener(c: &mut Cpu, rider: u32) -> bool {
 /// the check; a negative answer means none).
 fn wipeout_in_range(c: &mut Cpu, this: u32, rider: u32) -> R<bool> {
     let computer = gvcall64(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_COMPUTER, &[])?;
-    if computer == 0 && rd32(c, rider.wrapping_add(RIDER_LISTENER_B)) != 0 {
+    if computer == 0 && read_rider(c, rider, |r| r.is_local) != 0 {
         return Ok(true);
     }
     let pos = gvcall(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_POS, &[])?;
@@ -480,7 +472,7 @@ fn wipeout_in_range(c: &mut Cpu, this: u32, rider: u32) -> R<bool> {
 /// The volume (0..=127) of the rider's curve: `EvalCurve5` on a copy of the ten curve words with
 /// the rider's volume in `f12`.
 fn curve_volume(c: &mut Cpu, rider: u32) -> R<u32> {
-    c.lwc1(12, rider.wrapping_add(RIDER_VOLUME));
+    c.f[12] = read_rider(c, rider, |r| r.last_land_speed).to_bits();
     let sp = c.g[SP][0];
     let buf = (sp as u32).wrapping_sub(0x30);
     c.g[SP][0] = sx(buf);
@@ -517,7 +509,7 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         return Ok(());
     }
     let vol = curve_volume(c, rider)?;
-    let state = rd32(c, rider.wrapping_add(RIDER_STATE));
+    let state = read_rider(c, rider, |r| r.surface_type) as u32;
     let (bank, patch) = if state == 2 || state == 3 {
         (10, 9)
     } else {
@@ -532,7 +524,7 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     view_of(c, this, rider)?;
     if flag {
         put_viewer(c, this, M_LISTENER, 1);
-        let player = rd32(c, rider.wrapping_add(RIDER_PLAYER));
+        let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, M_LISTENER_PLAYER, player);
     }
     gcall(c, PLAY_PUSHED_SOUND, [this])?;
@@ -542,25 +534,33 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// What differs between the two wipeout loops: the rider's handle word, the patch and the
 /// method-pointer words stored in the record.
 struct Loop {
-    handle: u32,
+    /// Which handle word: the slide (first loop) or the tumble (second).
+    tumble: bool,
     patch: u32,
     ptmf: u32,
 }
 
 const LOOP1: Loop = Loop {
-    handle: RIDER_LOOP1,
+    tumble: false,
     patch: 0x33,
     ptmf: PTMF_LOOP1,
 };
 const LOOP2: Loop = Loop {
-    handle: RIDER_LOOP2,
+    tumble: true,
     patch: 0x34,
     ptmf: PTMF_LOOP2,
 };
 
 fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
     let rider = rd32(c, wc.wrapping_add(WC_RIDER));
-    if (rd32(c, rider.wrapping_add(l.handle)) as i32) >= 0 {
+    let handle = read_rider(c, rider, |r| {
+        if l.tumble {
+            r.wipeout_tumble_handle
+        } else {
+            r.wipeout_slide_handle
+        }
+    });
+    if handle >= 0 {
         return Ok(());
     }
     if !wipeout_in_range(c, this, rider)? {
@@ -586,12 +586,18 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
     if flag {
         put_viewer(c, this, M_LISTENER, 1);
         let rider = rd32(c, wc.wrapping_add(WC_RIDER));
-        let player = rd32(c, rider.wrapping_add(RIDER_PLAYER));
+        let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, M_LISTENER_PLAYER, player);
     }
     let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
     let rider = rd32(c, wc.wrapping_add(WC_RIDER));
-    wr32(c, rider.wrapping_add(l.handle), handle);
+    with_rider(c, rider, |r| {
+        if l.tumble {
+            r.wipeout_tumble_handle = handle as i32;
+        } else {
+            r.wipeout_slide_handle = handle as i32;
+        }
+    });
     Ok(())
 }
 
@@ -631,8 +637,9 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     }
     let quad_a = gvcall(c, a.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
     let quad_b = gvcall(c, b.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
-    let qa = rd_quad(c, quad_a);
-    let qb = rd_quad(c, quad_b);
+    let (qa, qb) = c.peek_at(&[quad_a, quad_b], |c| {
+        (rd_quad(c, quad_a), rd_quad(c, quad_b))
+    });
     let sum = [0, 1, 2, 3].map(|i| qa[i] + qb[i]);
     let length = VuF32::sqrt(dot4(sum, sum));
     let rounded = FpuF32(length.0).to_i32();
@@ -674,12 +681,12 @@ fn sample(c: &mut Cpu, layer: u32, x: u32, y: u32, scale: u32) -> R<u32> {
 /// `void SSXAudioSystem_UpdateRiderWorldPaint(SSXAudioSystem*, Rider*)` (0x2898a8): the audit's
 /// `a2` / `a3` are not read.
 pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
-    let player = rd32(c, rider.wrapping_add(RIDER_PLAYER));
+    let player = read_rider(c, rider, |r| r.view_index) as u32;
     if player >= 2 {
         return Ok(());
     }
     let pos = gvcall(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_POS, &[])?;
-    let q = c.bus.read128(pos);
+    let q = c.peek_at(&[pos], |c| c.bus.read128(pos));
     let (x, y) = (q as u32, (q >> 32) as u32);
     let slot = player.wrapping_mul(4);
     if gcall64(c, IS_GAME_MUSIC_ENABLED, [sys])? != 0 {
@@ -877,6 +884,15 @@ mod tests {
     const GATE: u32 = DATA + 0x7f0;
     const MAGIC: u32 = 0x4e38_4301;
     const SALT: u64 = 0x4e38_4301;
+
+    // Rider fields the fixtures write raw.
+    const RIDER_STATE: u32 = 0x438;
+    const RIDER_VOLUME: u32 = 0x770;
+    const RIDER_LOOP1: u32 = 0x774;
+    const RIDER_LOOP2: u32 = 0x778;
+    const RIDER_PLAYER: u32 = 0x870;
+    const RIDER_LISTENER_A: u32 = 0x874;
+    const RIDER_LISTENER_B: u32 = 0x87c;
 
     // The fixtures live in `DATA + 0x10000..0x20000`.
     const W: u32 = DATA + 0x1_0000;

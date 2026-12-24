@@ -424,7 +424,7 @@ fn near_entry(c: &mut Cpu, entry: u32, pos: [VuF32; 4], limit: FpuF32) -> R<bool
     let func = rd32(c, block.wrapping_add(BEING_VT_GET_POSITION + 4));
     let this = sx(base.wrapping_add(delta));
     let answer = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    let other = rdq(c, answer as u32);
+    let other = c.peek_at(&[answer as u32], |c| rdq(c, answer as u32));
     let diff = [
         pos[0] - other[0],
         pos[1] - other[1],

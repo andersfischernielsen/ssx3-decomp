@@ -581,7 +581,7 @@ pub fn spoke_chase_camera_algorithm_get_focus_point_value(c: &mut Cpu, this: u32
         SLOT_RIDER_POSITION,
         &NO_ARGS,
     )?;
-    let rider_position = rdq(c, p);
+    let rider_position = c.peek_at(&[p], |c| rdq(c, p));
     let a = vscale(rider_position, lit(c, -0x5e0c));
     let position = target_out_vec(c, this, TARGET_SLOT_POSITION)?;
     let b = vscale(position, lit(c, -0x5e08));
@@ -611,7 +611,7 @@ pub fn spoke_chase_camera_algorithm_compute_desired_eye_value(
     let mut dir = if motion == MOTION_STATE_SPECIAL {
         let (f, target) = target_slot(c, this, TARGET_SLOT_DIRECTION);
         let p = gcall(c, f, [target])?;
-        rdq(c, p)
+        c.peek_at(&[p], |c| rdq(c, p))
     } else {
         input
     };
@@ -647,7 +647,7 @@ pub fn spoke_chase_camera_algorithm_compute_desired_eye(
     this: u32,
     input: u32,
 ) -> R<u32> {
-    let input = rdq(c, input);
+    let input = c.peek_at(&[input], |c| rdq(c, input));
     let v = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, input)?;
     wrq(c, out, v);
     Ok(out)

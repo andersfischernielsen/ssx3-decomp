@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,24 +131,16 @@ const RACE_RIDERS: u32 = 0x28;
 
 /// `Rider` / `cController` fields.
 const RIDER_CONTROLLER: u32 = 0x6c0;
-const RIDER_ANIM: u32 = 0x788;
-const RIDER_PLAYER_ID: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_HUMAN2: u32 = 0x87c;
-const RIDER_STATE: u32 = 0x2f4;
 const CONTROLLER_AI_INDEX_SLOT: u32 = 0x38;
 const CONTROLLER_POS_SLOT: u32 = 0x28;
 const CONTROLLER_VEL_SLOT: u32 = 0x10;
 
 /// Anim/air-state fields and the air-time threshold (2.0 s).
-const ANIM_AIR_TIME: u32 = 0x98;
-const ANIM_AIR_MODE: u32 = 0xac;
 const F_TWO: FpuF32 = FpuF32(0x4000_0000);
 
 /// `SSXAudioSystem` speech/uber mode fields.
 #[cfg(all(test, feature = "ee-reference"))]
 const UBER_GAME_MODE: u32 = 0x214;
-const UBER_RIDER_PLAYER_ID: u32 = 0x870;
 
 /// `CrowdAudio` and its 0x190-byte instances (reaction at +0x18c).
 const CROWD_COUNT: u32 = 0x14;
@@ -389,15 +381,15 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
     }
     let rider64 = call_words(c, FIND_RIDER, &[this64, u64::MAX])?;
     let rider = rider64 as u32;
-    let tracked = c.lw(this.wrapping_add(SYS_UBER_RIDER_ID));
-    let id = c.lw(rider.wrapping_add(UBER_RIDER_PLAYER_ID));
+    let tracked = c.lw(this.wrapping_add(SYS_UBER_RIDER_ID)) as u32;
+    let id = read_rider(c, rider, |r| r.view_index) as u32;
     if id != tracked {
-        wr32(c, this.wrapping_add(SYS_UBER_RIDER_ID), id as u32);
+        wr32(c, this.wrapping_add(SYS_UBER_RIDER_ID), id);
     } else {
-        let state = c.lw(rider.wrapping_add(RIDER_STATE));
+        let state = read_rider(c, rider, |r| r.uber_level);
         if state == 10 {
             let last = c.lw(this.wrapping_add(SYS_UBER_LAST_STATE));
-            if last != state {
+            if last as u32 != state as u32 {
                 let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
                 let mode = c.read_object::<GameModule, _>(module, |g| g.current_state_id);
                 if mode == 4 {
@@ -406,7 +398,7 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
             }
         }
     }
-    let final_state = c.lw(rider.wrapping_add(RIDER_STATE));
+    let final_state = read_rider(c, rider, |r| r.uber_level);
     wr32(
         c,
         this.wrapping_add(SYS_UBER_LAST_STATE),
@@ -480,7 +472,7 @@ pub fn ssx_audio_system_play_wall_hit_sound(
     }
     let vt = rd32(c, base);
     let vel_ptr = call_virtual_this(c, vt, base, CONTROLLER_VEL_SLOT)? as u32;
-    let q = c.bus.read128(vel_ptr);
+    let q = c.peek_at(&[vel_ptr], |c| c.bus.read128(vel_ptr));
     let lanes = [
         q as u32,
         (q >> 32) as u32,
@@ -579,8 +571,8 @@ pub fn crowd_audio_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64: u64) -> R<()> {
     let _this = this64 as u32;
     let rider = rider64 as u32;
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
-    let mode = rd32(c, anim.wrapping_add(ANIM_AIR_MODE));
+    let anim = read_rider(c, rider, |r| r.air_predictor);
+    let mode = read_air_predictor(c, anim, |a| a.sim_state as u32);
     let airborne = mode == 1 || mode == 3;
     let base = rider.wrapping_add(RIDER_CONTROLLER);
     let vt = rd32(c, base);
@@ -591,22 +583,23 @@ pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64
     }
     let slot = call_virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT)?;
     call_words(c, SET_RIDER_AIR_FLAG, &[this64, slot, 0, 0, 0, 0, 0, 0])?;
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
-    let air_time = FpuF32(c.bus.read32(anim.wrapping_add(ANIM_AIR_TIME)));
+    let anim = read_rider(c, rider, |r| r.air_predictor);
+    let air_time = read_air_predictor(c, anim, |a| FpuF32::from_f32(a.total_air_time));
     call_words(c, RIDER_SAY_2083, &[this64, rider64])?;
     let replay = call_words(c, IS_REPLAY_PLAYING, &[this64])?;
     let choose: u64;
     if replay != 0 {
         choose = 0;
     } else {
-        let human = c.lw(rider.wrapping_add(RIDER_HUMAN));
+        let human = read_rider(c, rider, |r| r.is_human);
         let mut human_ok = false;
         if human != 0 {
-            let human2 = c.lw(rider.wrapping_add(RIDER_HUMAN2));
-            human_ok = 0u64 < human2;
+            let local = read_rider(c, rider, |r| r.is_local);
+            // `sltu` against zero on the loaded word: any nonzero value, negative ones too.
+            human_ok = local != 0;
         }
         if human_ok {
-            choose = c.lw(rider.wrapping_add(RIDER_PLAYER_ID));
+            choose = read_rider(c, rider, |r| r.view_index) as i64 as u64;
         } else {
             choose = u64::MAX;
         }
@@ -665,11 +658,15 @@ pub(crate) fn surface_loop_group1(
     with_stack(c, SURFACE_LOOP_FRAME, |c, frame| {
         let gp = c.g[GP][0] as u32;
         let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(SURFACE_THRESHOLD_GP)));
-        let f754 = FpuF32(c.bus.read32(rider.wrapping_add(0x754)));
-        let f750 = FpuF32(c.bus.read32(rider.wrapping_add(0x750)));
-        let f75c = FpuF32(c.bus.read32(rider.wrapping_add(0x75c)));
-        let sum = f754 + f750;
-        let speed = FpuF32(c.bus.read32(rider.wrapping_add(0x758)));
+        let (edging, braking, f75c, speed) = read_rider(c, rider, |r| {
+            (
+                FpuF32(r.audio_edging.to_bits()),
+                FpuF32(r.audio_braking.to_bits()),
+                FpuF32(r.audio_speed.to_bits()),
+                FpuF32(r.audio_pressure.to_bits()),
+            )
+        });
+        let sum = edging + braking;
         let boost = f75c.lt(threshold);
         let factor = FpuF32::ONE - sum;
         let mut level = speed * factor;
@@ -943,7 +940,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const ANIM_AIR_TIME: u32 = 0x98;
+    const ANIM_AIR_MODE: u32 = 0xac;
     use super::*;
+    const RIDER_ANIM: u32 = 0x788;
+    const RIDER_PLAYER_ID: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_HUMAN2: u32 = 0x87c;
+    const RIDER_STATE: u32 = 0x2f4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

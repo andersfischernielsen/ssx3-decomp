@@ -74,6 +74,7 @@ fn mark_span(c: &mut Cpu, at: usize, len: usize) {
 pub fn memset(c: &mut Cpu, dst: u32, byte: u32, n: u32) -> u32 {
     let byte = byte as u8;
     if let Some(at) = ram_span(dst, n) {
+        c.bus.guard.bulk(at, n as usize, true);
         c.bus.ram[at..at + n as usize].fill(byte);
         mark_span(c, at, n as usize);
         return dst;
@@ -155,6 +156,7 @@ pub fn ea_mem_set(c: &mut Cpu, dst: u32, word: u32, n: i32) {
         let bulk = n as u32 & !3;
         if let Some(at) = ram_span(p, bulk) {
             let w = word.to_le_bytes();
+            c.bus.guard.bulk(at, bulk as usize, true);
             for chunk in c.bus.ram[at..at + bulk as usize].as_chunks_mut::<4>().0 {
                 chunk.copy_from_slice(&w);
             }
@@ -234,6 +236,8 @@ pub fn ea_mem_copy(c: &mut Cpu, dst: u32, src: u32, n: i32) {
     if let (Some(d), Some(s)) = (ram_span(dst, len), ram_span(src, len))
         && (d <= s || d >= s + len as usize)
     {
+        c.bus.guard.bulk(s, len as usize, false);
+        c.bus.guard.bulk(d, len as usize, true);
         c.bus.ram.copy_within(s..s + len as usize, d);
         mark_span(c, d, len as usize);
         return;
@@ -263,6 +267,8 @@ pub fn strcpy(c: &mut Cpu, dst: u32, src: u32) -> u32 {
             if let Some(d) = ram_span(dst, n) {
                 let s = src as usize;
                 if d <= s || d >= s + n as usize {
+                    c.bus.guard.bulk(s, n as usize, false);
+                    c.bus.guard.bulk(d, n as usize, true);
                     c.bus.ram.copy_within(s..s + n as usize, d);
                     mark_span(c, d, n as usize);
                     return dst;

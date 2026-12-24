@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,7 +98,6 @@ const ENTRY_T: u32 = 0x30;
 const ENTRY_K: u32 = 0x34;
 
 const RIDER_BEING_VPTR: u32 = 0x6c0;
-const RIDER_VIEW_INDEX: u32 = 0x870;
 const BEING_SLOT_GET_POSITION: u32 = 0x28;
 const BEING_SLOT_IS_HUMAN: u32 = 0x40;
 const SLOT_V05: u32 = 0x8cc;
@@ -433,7 +433,7 @@ pub fn speech_system_apply_event_context(c: &mut Cpu, self_: u32, id: u64, key: 
                 let this_ = voice.wrapping_add(delta);
                 u = gcall(c, func, [this_])?;
                 let obj = rd32(c, obj_addr);
-                z = rd32(c, obj.wrapping_add(RIDER_VIEW_INDEX));
+                z = read_rider(c, obj, |r| r.view_index) as u32;
             }
             let slots = rd32(c, self_.wrapping_add(SPEECH_INSTANCES));
             let slot = rd32(c, slots.wrapping_add(slot_off));

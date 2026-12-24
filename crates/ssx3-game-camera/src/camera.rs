@@ -34,12 +34,14 @@
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, lanes as vec_lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule, camera_base};
+use ssx3_game_base::race::{
+    Ai, GameCamera, GameModule, camera_base, read_air_predictor, read_rider,
+};
 use ssx3_game_base::tick;
 
 pub mod preview;
@@ -137,11 +139,6 @@ const CAM_VTABLE_BASE: u32 = 0x0045_b8b0;
 
 // The rider camera target.
 const TARGET_RIDER: u32 = 0x4;
-const RIDER_STATE: u32 = 0x788;
-const STATE_AIR_TIME: u32 = 0x98;
-const STATE_AIR_TIME_9C: u32 = 0x9c;
-const STATE_AIR_LIMIT: u32 = 0xa0;
-const STATE_SURFACE: u32 = 0xac;
 
 // The roll jitterer (`CameraWobble`).
 const WB_NEXT: u32 = 0x8;
@@ -616,10 +613,20 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 
 // --- The rider camera target's getters. -------------------------------------------------------
 
-/// Read a target vector by value when the caller needs no guest buffer.
+/// Read a target vector by value when the caller needs no guest buffer. `off` is the vector's
+/// offset in the rider (rotation, the matrix rows, the ground normals); another offset halts.
 pub(crate) fn target_quad(c: &mut Cpu, target: u32, off: u32) -> Vec4 {
     let rider = rd32(c, target + TARGET_RIDER);
-    Vec4::from_bits(c.bus.read128(rider.wrapping_add(off)))
+    let q = read_rider(c, rider, |r| match off {
+        0x120 => r.rotation,
+        0x1a0 => r.matrix[0],
+        0x1b0 => r.matrix[1],
+        0x1c0 => r.matrix[2],
+        0x370 => r.ground_normal,
+        0x380 => r.last_ground_normal,
+        _ => panic!("target_quad: no rider vector at {off:#x}"),
+    });
+    Vec4::from_f32s(q)
 }
 
 /// Copy the quadword at `*(target + 4) + off` to `out` and return `out`.
@@ -659,18 +666,22 @@ pub fn rider_camera_target_get_prev_ground_normal(c: &mut Cpu, out: u32, target:
     copy_target_quad(c, out, target, 0x380)
 }
 
-/// The rider's surface state (`*(*(target + 4) + 0x788)`).
+/// The rider's surface state (the air predictor, `rider.air_predictor`).
 fn target_state(c: &mut Cpu, target: u32) -> u32 {
     let rider = rd32(c, target + TARGET_RIDER);
-    rd32(c, rider + RIDER_STATE)
+    read_rider(c, rider, |r| r.air_predictor)
 }
 
 /// `float RiderCameraTarget_GetAirTimeRemaining(target)` (0x15f6b0): the `+0x98` timer minus the
 /// `+0xa0` limit.
 pub fn rider_camera_target_get_air_time_remaining(c: &mut Cpu, target: u32) -> FpuF32 {
     let state = target_state(c, target);
-    let limit = rdf(c, state + STATE_AIR_LIMIT);
-    let time = rdf(c, state + STATE_AIR_TIME);
+    let (time, limit) = read_air_predictor(c, state, |x| {
+        (
+            FpuF32::from_f32(x.total_air_time),
+            FpuF32::from_f32(x.cur_air_time),
+        )
+    });
     time - limit
 }
 
@@ -678,8 +689,12 @@ pub fn rider_camera_target_get_air_time_remaining(c: &mut Cpu, target: u32) -> F
 /// the `+0xa0` limit.
 pub fn rider_camera_target_get_air_time_9c_remaining(c: &mut Cpu, target: u32) -> FpuF32 {
     let state = target_state(c, target);
-    let limit = rdf(c, state + STATE_AIR_LIMIT);
-    let time = rdf(c, state + STATE_AIR_TIME_9C);
+    let (time, limit) = read_air_predictor(c, state, |x| {
+        (
+            FpuF32::from_f32(x.apex_time),
+            FpuF32::from_f32(x.cur_air_time),
+        )
+    });
     time - limit
 }
 
@@ -687,7 +702,7 @@ pub fn rider_camera_target_get_air_time_9c_remaining(c: &mut Cpu, target: u32) -
 /// 1 or 3.
 pub fn rider_camera_target_is_landing_predicted(c: &mut Cpu, target: u32) -> bool {
     let state = target_state(c, target);
-    let surface = rd32(c, state + STATE_SURFACE);
+    let surface = read_air_predictor(c, state, |x| x.sim_state as u32);
     surface == 1 || surface == 3
 }
 
@@ -2657,9 +2672,13 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
 /// either vector is zero or that root is below `gp - 0x6c50`.
 pub fn rider_camera_target_v23(c: &mut Cpu, this: u32) -> R<FpuF32> {
     let rider = rd32(c, this + TARGET_RIDER);
-    let state = rd32(c, rider + RIDER_STATE);
-    let a = rdq(c, state + 0x20);
-    let b = rdq(c, state + 0x10);
+    let state = read_rider(c, rider, |r| r.air_predictor);
+    let (a, b) = read_air_predictor(c, state, |x| {
+        (
+            vec_lanes(x.guess_land_normal),
+            vec_lanes(x.guess_land_velocity),
+        )
+    });
     let zero = FpuF32::ZERO;
     if !(zero.lt(fp(vdot(a, a))) && zero.lt(fp(vdot(b, b)))) {
         return Ok(zero);
@@ -3084,14 +3103,13 @@ pub fn game_camera_snap_to_default_chase_view(
 /// The heading filter of `ChaseCameraAlgorithm_UpdateChaseHeading`: the smoothed heading
 /// (`+0x80`), the last valid look direction (`+0x1c0`), the filter's history (`+0x340`: five
 /// angles, five filtered values at `+0x14`, five errors at `+0x28`, the cursor at `+0x3c`, the
-/// gains at `+0x40`, `+0x44`, `+0x48`) and the rider state word (`+0x434` of the rider).
+/// gains at `+0x40`, `+0x44`, `+0x48`).
 const CH_HEADING: u32 = 0x80;
 const CH_LAST_DIR: u32 = 0x1c0;
 const CH_HIST: u32 = 0x340;
 const CH_H_B: u32 = 0x14;
 const CH_H_C: u32 = 0x28;
 const CH_H_IDX: u32 = 0x3c;
-const CH_RIDER_STATE: u32 = 0x434;
 /// The gathered travel info: the speed (`+0x44`) and the normalised heading it gets (`+0x30`).
 const INFO_SPEED: u32 = 0x44;
 const INFO_OUT: u32 = 0x30;
@@ -3200,7 +3218,7 @@ fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
     wr32(c, hist + CH_H_IDX, next as u32);
     let owner = rd32(c, this + CA_RIG);
     let rider = rd32(c, owner + 4);
-    let state = rd32(c, rider + CH_RIDER_STATE);
+    let state = read_rider(c, rider, |r| r.ground_material) as u32;
     let mut s = om + base;
     if state.wrapping_sub(0xb) < 3 {
         s = s.sqrt().sqrt();
@@ -4190,6 +4208,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    const STATE_AIR_TIME: u32 = 0x98;
+    const STATE_AIR_TIME_9C: u32 = 0x9c;
+    const STATE_AIR_LIMIT: u32 = 0xa0;
+    const STATE_SURFACE: u32 = 0xac;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 200;
@@ -4232,6 +4254,7 @@ mod tests {
     const VT: u32 = DATA + 0x2800;
     /// The output quad, the rider camera target, its rider and the rider's state.
     const OUT: u32 = DATA + 0x3000;
+    const RIDER_STATE: u32 = 0x788;
     const TARGET: u32 = DATA + 0x3100;
     const RIDER: u32 = DATA + 0x3200;
     const STATE: u32 = DATA + 0x4100;

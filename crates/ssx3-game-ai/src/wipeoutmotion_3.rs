@@ -23,16 +23,16 @@
 use crate::abi::arg;
 use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{floats, lanes};
 use crate::wipeoutmotion::{
-    AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, R_AIR_PREDICTOR, R_GROUND_NORMAL,
-    R_GROUND_POINT, R_GROUND_VELOCITY, R_HANDLER, R_MODEL, R_POSITION, R_ROOT_OVERRIDE,
-    R_SNOW_OFFSET, R_SURFACE_TYPE, R_TIME_SCALE, R_VELOCITY, SPRAY_BURST, V4, WS_RIDER, copyq,
-    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wr32, wrf, wrq,
+    AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, SPRAY_BURST, V4, WS_RIDER,
+    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wrq,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
+use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
 
 type R<T> = Result<T, crate::call::Unwound>;
 
@@ -51,20 +51,10 @@ pub const CAST_GROUND_RAY: u32 = 0x0013_8960;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The wipeout state: the in-air flag (`+0x4`) and the spin vector (`+0x30`).
-const WS_IN_AIR: u32 = 0x4;
-const WS_SPIN: u32 = 0x30;
-
-/// The rider: the forward vector (`+0x1b0`) and the animation controller (`+0x784`).
-const R_FRONT: u32 = 0x1b0;
-const R_ANIM: u32 = 0x784;
-
-/// A surface material (0xb0 bytes): the penetration factor (`+0x18`), the "reset the rider" flag
-/// (`+0x44`) and the friction curve's four `(x, y)` points (from `+0x90`).
-const MAT_SIZE: u32 = 0xb0;
-const MAT_PEN: u32 = 0x18;
-const MAT_RESET: u32 = 0x44;
-const MAT_CURVE: u32 = 0x90;
+/// The rider offsets of the vectors a callee reads through a pointer into the rider.
+const R_POSITION: u32 = 0x110;
+const R_VELOCITY: u32 = 0x1e0;
+const R_GROUND_NORMAL: u32 = 0x370;
 
 /// The application object's world (`app + 0x84`) and its material table (`+0x44`).
 const APP_WORLD: u32 = 0x84;
@@ -97,33 +87,45 @@ const HIT: u32 = 0xb0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+/// A rider's float field as an FPU value.
+fn rfl(c: &mut Cpu, rider: u32, get: impl FnOnce(&Rider) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, get))
+}
+
+/// A rider's vector field as VU lanes.
+fn rvec(c: &mut Cpu, rider: u32, get: impl FnOnce(&Rider) -> [f32; 4]) -> V4 {
+    lanes(read_rider(c, rider, get))
+}
+
+/// Store VU lanes into a rider's vector field.
+fn wvec(c: &mut Cpu, rider: u32, v: V4, set: impl FnOnce(&mut Rider, [f32; 4])) {
+    with_rider(c, rider, |r| set(r, floats(v)));
+}
+
 /// `|v|` with the game's VU0 length sequence (`vsqrt`), as an FPU value.
 fn vlen(v: V4) -> FpuF32 {
     fp(VuF32::sqrt(vdot(v, v)))
 }
 
-/// The friction curve at `x` (`material` the record): the first / last point's `y` outside the
-/// curve, else the linear interpolation between the two points around `x`.
-fn friction_curve(c: &mut Cpu, material: u32, x: FpuF32) -> FpuF32 {
-    let at = |i: u32| material.wrapping_add(MAT_CURVE + 8 * i);
-    let p1x = rdf(c, at(1));
+/// The friction curve at `x` (`points` the material's `(x, y)` pairs): the first / last point's
+/// `y` outside the curve, else the linear interpolation between the two points around `x`.
+fn friction_curve(points: [[f32; 2]; 4], x: FpuF32) -> FpuF32 {
+    let px = |i: usize| FpuF32::from_f32(points[i][0]);
+    let py = |i: usize| FpuF32::from_f32(points[i][1]);
+    let p1x = px(1);
     let (x0, y0, x1, y1) = if !p1x.lt(x) {
-        let p0x = rdf(c, at(0));
-        let p0y = rdf(c, at(0) + 4);
-        if x.lt(p0x) {
-            return p0y;
+        if x.lt(px(0)) {
+            return py(0);
         }
-        (p0x, p0y, p1x, rdf(c, at(1) + 4))
+        (px(0), py(0), p1x, py(1))
     } else {
-        let p2x = rdf(c, at(2));
+        let p2x = px(2);
         if !p2x.lt(x) {
-            (p1x, rdf(c, at(1) + 4), p2x, rdf(c, at(2) + 4))
+            (p1x, py(1), p2x, py(2))
+        } else if px(3).lt(x) {
+            return py(3);
         } else {
-            let p3x = rdf(c, at(3));
-            if p3x.lt(x) {
-                return rdf(c, at(3) + 4);
-            }
-            (p2x, rdf(c, at(2) + 4), p3x, rdf(c, at(3) + 4))
+            (p2x, py(2), px(3), py(3))
         }
     };
     let t = x - x0;
@@ -135,9 +137,9 @@ fn friction_curve(c: &mut Cpu, material: u32, x: FpuF32) -> FpuF32 {
 /// state's in-air flag.
 fn launch(c: &mut Cpu, state: u32, rider: u32, max_speed: FpuF32) -> R<()> {
     c.f[12] = max_speed.0;
-    let air = rd32(c, rider + R_AIR_PREDICTOR);
+    let air = read_rider(c, rider, |r| r.air_predictor);
     gcall(c, AIR_LAUNCH, [air, rider + R_POSITION, rider + R_VELOCITY])?;
-    wr32(c, state + WS_IN_AIR, 1);
+    with_wipeout_motion(c, state, |s| s.force_natural_air = 1);
     Ok(())
 }
 
@@ -169,38 +171,39 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
 
     // The spin eases toward |vel| * 0.0125: len + (target - len) * 5 * dt.
-    let spin = rdq(c, state + WS_SPIN);
+    let spin = read_wipeout_motion(c, state, |s| lanes(s.rider_ang_velocity));
     let len = vlen(spin);
     let tick = lit(c, LIT_TICK);
-    let vel = rdq(c, rider + R_VELOCITY);
+    let vel = rvec(c, rider, |r| r.velocity);
     let target = vlen(vel) * lit(c, LIT_SPIN_SCALE);
-    let rate = rdf(c, rider + R_TIME_SCALE);
+    let rate = rfl(c, rider, |r| r.time_scale);
     let spin_min = lit(c, LIT_SPIN_MIN);
     let dt = rate * tick;
     let five = FpuF32(0x40a0_0000);
     let eased = len + ((target - len) * five) * dt;
     if spin_min.lt(len) {
         let k = eased.div(len);
-        wrq(c, state + WS_SPIN, vscale(spin, vu(k)));
+        let scaled = floats(vscale(spin, vu(k)));
+        with_wipeout_motion(c, state, |s| s.rider_ang_velocity = scaled);
     }
 
     // The sliding velocity and the surface's friction.
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let world = rd32(c, app + APP_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
-    let surface = rd32(c, rider + R_SURFACE_TYPE);
-    let ground_vel = rdq(c, rider + R_GROUND_VELOCITY);
+    let surface = read_rider(c, rider, |r| r.surface_type) as u32;
+    let material = read_surf_prop(c, materials, |t| t.surf_data[surface as usize]);
+    let ground_vel = rvec(c, rider, |r| r.ground_velocity);
     let relative = vsub(vel, ground_vel);
-    let normal = rdq(c, rider + R_GROUND_NORMAL);
+    let normal = rvec(c, rider, |r| r.ground_normal);
     let along = fp(vdot(relative, normal));
     let curve_x = lit(c, LIT_CURVE_X);
-    let material = materials.wrapping_add(surface.wrapping_mul(MAT_SIZE));
-    let normal = rdq(c, rider + R_GROUND_NORMAL);
+    let normal = rvec(c, rider, |r| r.ground_normal);
     let part = vscale(normal, vu(along));
     let tangent = vsub(relative, part);
     let speed = vlen(tangent);
     let x = speed * curve_x;
-    let curve = friction_curve(c, material, x);
+    let curve = friction_curve(material.slip_friction, x);
 
     // friction = curve * 3 + 1.5; at low speed in a stick pose, blend toward 40 by
     // (1 - speed * 0.0009)^4.
@@ -208,12 +211,12 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let half_more = FpuF32(0x3fc0_0000);
     let mut friction = curve * three + half_more;
     if speed.lt(lit(c, LIT_SLOW)) {
-        let mut stick = rd32(c, rider + R_ROOT_OVERRIDE) != 0;
+        let mut stick = read_rider(c, rider, |r| r.use_root_pose_override) != 0;
         if !stick {
-            let anim = rd32(c, rider + R_ANIM);
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x1d;
             if !stick {
-                let anim = rd32(c, rider + R_ANIM);
+                let anim = read_rider(c, rider, |r| r.rider_anim);
                 stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x19;
             }
         }
@@ -229,7 +232,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     }
 
     // friction *= clamp(normal.z + 0.3, 0, 1); at most 1 / dt.
-    let nz = rdf(c, rider + R_GROUND_NORMAL + 8);
+    let nz = rfl(c, rider, |r| r.ground_normal[2]);
     let bias = lit(c, LIT_NORMAL_BIAS);
     let flat = nz + bias;
     let clamp = if zero.le(flat) { flat.min(one) } else { zero };
@@ -246,29 +249,29 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let max_speed = lit(c, LIT_MAX_SPEED);
     let drag = vscale(tangent, vu(-friction));
     let acc = vadd(gravity, drag);
-    let vel = rdq(c, rider + R_VELOCITY);
+    let vel = rvec(c, rider, |r| r.velocity);
     let step = vscale(vel, vu(dt));
-    let pos = rdq(c, rider + R_POSITION);
-    wrq(c, rider + R_POSITION, vadd(pos, step));
+    let pos = rvec(c, rider, |r| r.position);
+    wvec(c, rider, vadd(pos, step), |r, v| r.position = v);
     let gain = vscale(acc, vu(dt));
     let vel = vadd(vel, gain);
-    wrq(c, rider + R_VELOCITY, vel);
+    wvec(c, rider, vel, |r, v| r.velocity = v);
     let top = vlen(vel);
     if max_speed.lt(top) {
         let k = max_speed.div(top);
-        wrq(c, rider + R_VELOCITY, vscale(vel, vu(k)));
+        wvec(c, rider, vscale(vel, vu(k)), |r, v| r.velocity = v);
     }
 
     // Turn toward normalize(front + vel * 0.0036).
-    let front = rdq(c, rider + R_FRONT);
+    let front = rvec(c, rider, |r| r.matrix[1]);
     let blend = lit(c, LIT_FRONT_BLEND);
     let align = lit(c, LIT_ALIGN_SCALE);
-    let vel = rdq(c, rider + R_VELOCITY);
+    let vel = rvec(c, rider, |r| r.velocity);
     let ahead = vscale(vel, vu(blend));
     let aim = vadd(front, ahead);
     let inv = VuF32::rsqrt(VuF32::ONE, vdot(aim, aim));
     wrq(c, buf + DIRECTION, vscale(aim, inv));
-    let rate = rdf(c, rider + R_TIME_SCALE);
+    let rate = rfl(c, rider, |r| r.time_scale);
     c.f[12] = (rate + rate).0;
     c.f[13] = (rate * align).0;
     gcall(
@@ -278,7 +281,9 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     )?;
 
     // The ground ray.
-    gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])?;
+    c.lend_at(&[state], |c| {
+        gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+    })?;
     let depth = FpuF32(c.f[0]);
     if zero.le(depth) {
         let g = Ground {
@@ -286,7 +291,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
             rider,
             hit,
             buf,
-            material,
+            penetration: FpuF32::from_f32(material.powder_depth3_g),
             relative,
             dt,
             max_speed,
@@ -300,14 +305,14 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
 }
 
 /// What the ground hit needs from the step: the state, the rider, the hit record and the frame,
-/// the material the rider was on (its penetration factor limits the push), the sliding velocity
+/// the penetration factor of the material the rider was on (it limits the push), the sliding velocity
 /// at the start of the tick, the tick and the top speed.
 struct Ground {
     state: u32,
     rider: u32,
     hit: u32,
     buf: u32,
-    material: u32,
+    penetration: FpuF32,
     relative: V4,
     dt: FpuF32,
     max_speed: FpuF32,
@@ -318,24 +323,28 @@ struct Ground {
 fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     let (rider, hit) = (g.rider, g.hit);
     let zero = FpuF32::ZERO;
-    copyq(c, hit + HIT_IVEL, rider + R_GROUND_VELOCITY);
-    copyq(c, hit + HIT_INORM, rider + R_GROUND_NORMAL);
+    let hit_velocity = rdq(c, hit + HIT_IVEL);
+    wvec(c, rider, hit_velocity, |r, v| r.ground_velocity = v);
+    let hit_ground_normal = rdq(c, hit + HIT_INORM);
+    wvec(c, rider, hit_ground_normal, |r, v| r.ground_normal = v);
     let surface = rd32(c, hit + HIT_STYPE);
-    wr32(c, rider + R_SURFACE_TYPE, surface);
-    copyq(c, hit + HIT_IPOS, rider + R_GROUND_POINT);
+    with_rider(c, rider, |r| r.surface_type = surface as i32);
+    let hit_point = rdq(c, hit + HIT_IPOS);
+    wvec(c, rider, hit_point, |r, v| r.ground_contact_point = v);
 
     // The height over the ground.
-    let pos = rdq(c, rider + R_POSITION);
+    let pos = rvec(c, rider, |r| r.position);
     let at = rdq(c, hit + HIT_IPOS);
     let offset = vsub(pos, at);
-    let normal = rdq(c, rider + R_GROUND_NORMAL);
-    wrf(c, rider + R_SNOW_OFFSET, fp(vdot(offset, normal)));
+    let normal = rvec(c, rider, |r| r.ground_normal);
+    let snow_offset = fp(vdot(offset, normal)).to_f32();
+    with_rider(c, rider, |r| r.snow_offset = snow_offset);
 
     // The penetration along the hit normal against the limit (model scale times the factor).
-    let factor = rdf(c, g.material + MAT_PEN);
-    let model = rd32(c, rider + R_MODEL);
+    let factor = g.penetration;
+    let model = read_rider(c, rider, |r| r.anim_model);
     let scale = rdf(c, model + 0x140);
-    let pos = rdq(c, rider + R_POSITION);
+    let pos = rvec(c, rider, |r| r.position);
     let at = rdq(c, hit + HIT_IPOS);
     let offset = vsub(pos, at);
     let limit = scale * factor;
@@ -347,44 +356,44 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
         // Deep: drop the velocity into the ground, push out to the limit.
         let hit_vel = rdq(c, hit + HIT_IVEL);
         let spray_speed = vlen(hit_vel);
-        let vel = rdq(c, rider + R_VELOCITY);
+        let vel = rvec(c, rider, |r| r.velocity);
         let into = fp(vdot(vel, hit_normal));
         if into.lt(zero) {
             let part = vscale(hit_normal, vu(into));
-            let vel = rdq(c, rider + R_VELOCITY);
-            wrq(c, rider + R_VELOCITY, vsub(vel, part));
+            let vel = rvec(c, rider, |r| r.velocity);
+            wvec(c, rider, vsub(vel, part), |r, v| r.velocity = v);
         }
         let depth = pen + limit;
         let out = vscale(hit_normal, vu(depth));
-        let pos = rdq(c, rider + R_POSITION);
-        wrq(c, rider + R_POSITION, vsub(pos, out));
+        let pos = rvec(c, rider, |r| r.position);
+        wvec(c, rider, vsub(pos, out), |r, v| r.position = v);
         spray = Some(spray_speed);
     } else if pen.lt(zero) {
         // Shallow: spring back, vel += n * dt * (pen * -2700 / limit - vel . n).
         let k = lit(c, LIT_SPRING);
         let pushed = pen * k;
-        let vel = rdq(c, rider + R_VELOCITY);
+        let vel = rvec(c, rider, |r| r.velocity);
         let spray_speed = vlen(vel);
-        let normal = rdq(c, rider + R_GROUND_NORMAL);
+        let normal = rvec(c, rider, |r| r.ground_normal);
         let into = fp(vdot(vel, normal));
         let q = pushed.div(limit) - into;
         let q = g.dt * q;
         let kick = vscale(normal, vu(q));
-        wrq(c, rider + R_VELOCITY, vadd(vel, kick));
+        wvec(c, rider, vadd(vel, kick), |r, v| r.velocity = v);
         spray = Some(spray_speed);
     } else if FpuF32(0x4120_0000).lt(pen) {
         // More than 10 above: drop the velocity into the ground, launch.
-        let vel = rdq(c, rider + R_VELOCITY);
-        let normal = rdq(c, rider + R_GROUND_NORMAL);
+        let vel = rvec(c, rider, |r| r.velocity);
+        let normal = rvec(c, rider, |r| r.ground_normal);
         let into = fp(vdot(vel, normal));
         if into.lt(zero) {
             let part = vscale(normal, vu(into));
-            wrq(c, rider + R_VELOCITY, vsub(vel, part));
+            wvec(c, rider, vsub(vel, part), |r, v| r.velocity = v);
         }
         launch(c, g.state, rider, g.max_speed)?;
     }
     if let Some(spray_speed) = spray {
-        let handler = rd32(c, rider + R_HANDLER);
+        let handler = read_rider(c, rider, |r| r.rider_handler);
         let material = rd32(c, hit + HIT_STYPE);
         c.f[12] = spray_speed.0;
         gcall(c, SPRAY_BURST, [handler, hit, hit + HIT_INORM, material])?;
@@ -397,9 +406,9 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
         if owner != 0 {
             let vt = rd32(c, owner + 0xc);
             let delta = c.lh(vt.wrapping_add(0x158)) as u32;
-            let vel = rdq(c, rider + R_VELOCITY);
+            let vel = rvec(c, rider, |r| r.velocity);
             let lost = vsub(g.relative, vel);
-            let ground_vel = rdq(c, rider + R_GROUND_VELOCITY);
+            let ground_vel = rvec(c, rider, |r| r.ground_velocity);
             let moved = vadd(lost, ground_vel);
             let inv = VuF32::div(VuF32::ONE, vu(g.dt));
             wrq(c, g.buf + IMPULSE, vscale(moved, inv));
@@ -414,8 +423,9 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     let world = rd32(c, app + APP_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let index = rd32(c, hit + HIT_STYPE);
-    let landed = materials.wrapping_add(index.wrapping_mul(MAT_SIZE));
-    let mut reset = rd32(c, landed + MAT_RESET) != 0;
+    let mut reset = read_surf_prop(c, materials, |t| {
+        t.surf_data[index as usize].is_reset_surface
+    }) != 0;
     if !reset {
         let tri = rd32(c, hit + HIT_TRI);
         if tri != 0 {
@@ -444,6 +454,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     const WORLD_MATERIALS: u32 = 0x44;
+
+    /// The wipeout part's in-air flag and spin vector the fixtures write raw.
+    const WS_IN_AIR: u32 = 0x4;
+    const WS_SPIN: u32 = 0x30;
+
+    /// The rider offsets the fixtures write raw.
+    const R_GROUND_VELOCITY: u32 = 0x3d0;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_ROOT_OVERRIDE: u32 = 0x150;
+    const R_FRONT: u32 = 0x1b0;
+    const R_ANIM: u32 = 0x784;
+    const R_HANDLER: u32 = 0x77c;
+    const R_MODEL: u32 = 0x780;
+    const R_AIR_PREDICTOR: u32 = 0x788;
+    const R_SURFACE_TYPE: u32 = 0x438;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
@@ -474,6 +499,12 @@ mod tests {
     /// The application object, its world and the material table (four materials).
     const APP: u32 = FIX + 0x6200;
     const WORLD: u32 = FIX + 0x6400;
+    /// A surface material (0xb0 bytes): the penetration factor (`+0x18`), the reset flag (`+0x44`)
+    /// and the friction curve's four `(x, y)` points (from `+0x90`).
+    const MAT_SIZE: u32 = 0xb0;
+    const MAT_PEN: u32 = 0x18;
+    const MAT_RESET: u32 = 0x44;
+    const MAT_CURVE: u32 = 0x90;
     const MATS: u32 = FIX + 0x8000;
     /// The hit object, its owner, the owner's vtable, a triangle.
     const OBJ: u32 = FIX + 0x7000;

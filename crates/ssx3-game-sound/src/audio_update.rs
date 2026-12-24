@@ -22,7 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -145,10 +145,6 @@ const RACE_PLAYER_COUNT: u32 = 0x7c;
 const VIEW_RIDER: u32 = 0x18;
 
 /// A rider: its place in the race, its id and the two flags of a player on this machine.
-const RIDER_RANKING: u32 = 0xec;
-const RIDER_ID: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 /// `FindRider` selectors: the leading and the first player on this machine.
 const LEADING_PLAYER: u64 = -1i64 as u64;
 const FIRST_PLAYER: u64 = -2i64 as u64;
@@ -199,7 +195,7 @@ fn gp(c: &Cpu) -> u32 {
 
 /// Whether `rider` is a player on this machine.
 fn is_local_player(c: &mut Cpu, rider: u32) -> bool {
-    c.lw(rider.wrapping_add(RIDER_HUMAN)) != 0 && c.lw(rider.wrapping_add(RIDER_LOCAL)) != 0
+    read_rider(c, rider, |r| r.is_human != 0 && r.is_local != 0)
 }
 
 /// The race manager's rider `index` (the race manager is asked for each time).
@@ -360,7 +356,7 @@ pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
             while below_race_count(c, i, true)? {
                 let rider = race_rider(c, i)? as u32;
                 if is_local_player(c, rider) {
-                    let ranking = c.lw(rider.wrapping_add(RIDER_RANKING)) as i64;
+                    let ranking = read_rider(c, rider, |r| r.race_ranking) as i64;
                     if ranking < best {
                         best = ranking;
                         leader = i;
@@ -376,7 +372,7 @@ pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
             let found = if which == FIRST_PLAYER {
                 is_local_player(c, rider as u32)
             } else {
-                c.lw((rider as u32).wrapping_add(RIDER_ID)) == which
+                read_rider(c, rider as u32, |r| r.view_index) as i64 as u64 == which
             };
             if found {
                 return Ok(rider);
@@ -803,6 +799,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
+    const RIDER_RANKING: u32 = 0xec;
+    const RIDER_ID: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use crate::ssx3_ee;

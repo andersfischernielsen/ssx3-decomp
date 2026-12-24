@@ -33,7 +33,7 @@ use crate::soundsys_37::{self, audio_push_params_bank_sound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_visualfx::avalanche_6::proximity;
 
 type R<T> = Result<T, Unwound>;
@@ -71,10 +71,6 @@ const AVALANCHE_SLOT_FIRST: u32 = 0x6038;
 const AVALANCHE_REFCOUNT: u32 = 0x6040;
 const AVALANCHE_DATA: u32 = 0x6050;
 pub(crate) const AVALANCHE_INDEX: u32 = 0x6070;
-
-/// `cRider`: the human/local audio flags.
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// `cRider`/listener virtual base: the vtable pointer is at `+0x6c0`; the two methods used here
 /// are slots `+0x28` (listener position) and `+0x38` (listener index).
@@ -279,10 +275,8 @@ pub fn ssx_audio_system_on_mission_start(c: &mut Cpu, this: u32) -> R<()> {
 /// the rider's `+0x874` and `+0x87c` words are both nonzero, push and play voice sample `0x61`
 /// of bank 9 on the monitor queue.
 pub fn ssx_audio_system_play_handplant_sfx(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    if rd32(c, rider.wrapping_add(RIDER_HUMAN)) == 0 {
-        return Ok(());
-    }
-    if rd32(c, rider.wrapping_add(RIDER_LOCAL)) == 0 {
+    let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     push_voice_and_play(c, this, 0x61)
@@ -508,6 +502,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// `cRider`: the human/local audio flags (fixtures write them raw).
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
 
     const GATE: u32 = DATA + 0x24c0;
     const MAGIC: u32 = 0x5e20_003d;

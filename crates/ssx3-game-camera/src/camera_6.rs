@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::race::{GameCamera, GameModule, read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,8 +107,6 @@ const CONTROLLER_INPUT: u32 = 0xc;
 
 // The rider camera target.
 const TARGET_RIDER: u32 = 0x4;
-const RIDER_STATE: u32 = 0x788;
-const STATE_AIR_TIME: u32 = 0x98;
 
 // The algorithm (`ChaseCameraAlgorithm` and the manual cameras).
 const CA_FOV: u32 = 0x0;
@@ -308,35 +306,35 @@ fn target_rider(c: &mut Cpu, target: u32) -> u32 {
 /// `float RiderCameraTarget_GetSteer(target)` (0x15f640): the rider's `+0x1f0`.
 pub fn rider_camera_target_get_steer(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
-    rdf(c, rider.wrapping_add(0x1f0))
+    FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[0].cur))
 }
 
 /// `void* RiderCameraTarget_GetHandplantData0(target)` (0x15f680): the address
 /// `*(rider + 0x77c) + 0x130`.
 pub fn rider_camera_target_get_handplant_data0(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(0x77c)).wrapping_add(0x130)
+    read_rider(c, rider, |x| x.rider_handler).wrapping_add(0x130)
 }
 
 /// `void* RiderCameraTarget_GetHandplantData1(target)` (0x15f690): the address
 /// `*(rider + 0x77c) + 0x140`.
 pub fn rider_camera_target_get_handplant_data1(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(0x77c)).wrapping_add(0x140)
+    read_rider(c, rider, |x| x.rider_handler).wrapping_add(0x140)
 }
 
 /// `float RiderCameraTarget_GetAirTime(target)` (0x15f6a0): the surface state's `+0x98` timer.
 pub fn rider_camera_target_get_air_time(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
-    let state = rd32(c, rider.wrapping_add(RIDER_STATE));
-    rdf(c, state.wrapping_add(STATE_AIR_TIME))
+    let state = read_rider(c, rider, |x| x.air_predictor);
+    read_air_predictor(c, state, |x| FpuF32::from_f32(x.total_air_time))
 }
 
 /// `void* RiderCameraTarget_GetJumpOrigin(target)` (0x15f6e0): the address of the surface
 /// state's `+0x40` vector.
 pub fn rider_camera_target_get_jump_origin(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_STATE)).wrapping_add(0x40)
+    read_rider(c, rider, |x| x.air_predictor).wrapping_add(0x40)
 }
 
 /// `void* RiderCameraTarget_GetJumpDir(target)` (0x15f6f0): the address of the rider's `+0x3c0`
@@ -348,13 +346,13 @@ pub fn rider_camera_target_get_jump_dir(c: &mut Cpu, target: u32) -> u32 {
 /// `float RiderCameraTarget_GetBoost(target)` (0x15f700): the rider's `+0x2fc`.
 pub fn rider_camera_target_get_boost(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
-    rdf(c, rider.wrapping_add(0x2fc))
+    FpuF32::from_f32(read_rider(c, rider, |x| x.boost_strength))
 }
 
 /// `float RiderCameraTarget_GetSlopeTerm(target)` (0x15f710): the rider's `+0x220`.
 pub fn rider_camera_target_get_slope_term(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
-    rdf(c, rider.wrapping_add(0x220))
+    FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[4].cur))
 }
 
 // --- The fixed direction and the manual cameras. ----------------------------------------------
@@ -1413,6 +1411,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
     const SEEDS: u32 = 200;
+    const RIDER_STATE: u32 = 0x788;
     /// The gate word of this unit's fakes (the real bodies run when it is off) and where the
     /// wrappers store `v0` and `f0`.
     const GATE: u32 = DATA + 0x7f80;

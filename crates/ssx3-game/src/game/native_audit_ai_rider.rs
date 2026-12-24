@@ -3,10 +3,10 @@
 //! register-level in `dispatch.rs`): `Rider_SetMainState`, `Rider_SetSubState`,
 //! `Rider_ProcessControlInput`, `Rider_UpdateMainState` and `Rider_PostUpdateMainState`.
 //!
-//! A rider keeps its `RiderBase` state machine behind `+0x77c` (the owner) and its model behind
-//! `+0x780`; the owner holds the main and sub state words at `+0xde0` / `+0xde4` and a
-//! controller object (vtable pointer at `+0xde8`). All of that stays in guest RAM where the
-//! register-level `RiderBase_*` bodies read it, through named offsets.
+//! A rider keeps its `RiderBase` state machine (`rider_handler`, the owner) and its model
+//! (`anim_model`), read through the typed rider. The owner holds the main and sub state words at
+//! `+0xde0` / `+0xde4` and a controller object (vtable pointer at `+0xde8`); that stays in guest
+//! RAM where the register-level `RiderBase_*` bodies read it, through named offsets.
 //!
 //! Calls into code that is still register-level (`RiderBase_*`, the controller's method table,
 //! `RiderModel_SetPosition`) stay `gcall` / `gvcall` by address, with exactly the arguments the
@@ -34,6 +34,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,11 +52,8 @@ const BASE_HANDLE_SUB_STATE_INPUT: u32 = 0x0011_1728;
 /// `RiderModel_SetPosition(model, delta)`: moves the model's nodes by the vec4 `delta`.
 const MODEL_SET_POSITION: u32 = 0x0031_0530;
 
-// A rider (`cRider`).
-/// The `RiderBase` state machine behind the rider.
-const RIDER_OWNER: u32 = 0x77c;
-const RIDER_MODEL: u32 = 0x780;
-/// The model position (a vec4).
+/// The rider's model position (`model_offset`, a vec4 at `+0x9d0`); its address goes to
+/// `RiderModel_SetPosition`.
 const RIDER_MODEL_POS: u32 = 0x9d0;
 
 // The owner (`RiderBase`).
@@ -72,24 +71,29 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
+/// The `RiderBase` state machine behind the rider.
+fn owner_of(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |r| r.rider_handler)
+}
+
 /// `void Rider_SetMainState(cRider* rider, int state)` (0x11fe78): hands `state` to the rider's
 /// `RiderBase` (exits the old main state, enters the new one).
 pub fn rider_set_main_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = owner_of(c, rider);
     gcall(c, BASE_SET_MAIN_STATE, [owner, state])?;
     Ok(())
 }
 
 /// `void Rider_SetSubState(cRider* rider, int state)` (0x11fec8): the same for the sub state.
 pub fn rider_set_sub_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = owner_of(c, rider);
     gcall(c, BASE_SET_SUB_STATE, [owner, state])?;
     Ok(())
 }
 
 /// `void Rider_UpdateMainState(cRider* rider)` (0x1216e0): the owner's main state update.
 pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = owner_of(c, rider);
     gcall(c, BASE_UPDATE_MAIN_STATE, [owner])?;
     Ok(())
 }
@@ -100,15 +104,18 @@ pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
 /// adapter provides it); the owner's sub state then handles it. The owner is read again after
 /// the controller's method ran.
 pub fn rider_process_control_input(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
-    gvcall(
-        c,
-        owner,
-        OWNER_CONTROLLER,
-        CONTROLLER_SLOT_RECORD,
-        &[record],
-    )?;
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = owner_of(c, rider);
+    // The controller's method is register-level: it may read or write the handler's state words.
+    c.lend_at(&[owner.wrapping_add(RIDER_HANDLER_STATE)], |c| {
+        gvcall(
+            c,
+            owner,
+            OWNER_CONTROLLER,
+            CONTROLLER_SLOT_RECORD,
+            &[record],
+        )
+    })?;
+    let owner = owner_of(c, rider);
     gcall(c, BASE_HANDLE_SUB_STATE_INPUT, [owner, record])?;
     Ok(())
 }
@@ -117,16 +124,16 @@ pub fn rider_process_control_input(c: &mut Cpu, rider: u32, record: u32) -> R<()
 /// the rider's model position differs in any lane from the vec4 at `MODEL_ORIGIN` (`c.eq.s`:
 /// `-0` equals `+0`, denormals compare as zero), the model's nodes are moved by it.
 pub fn rider_post_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = owner_of(c, rider);
     gcall(c, BASE_POST_UPDATE_MAIN_STATE, [owner])?;
     let pos = rider.wrapping_add(RIDER_MODEL_POS);
+    let at = read_rider(c, rider, |r| r.model_offset);
     let moved = (0..4u32).any(|i| {
-        let at = rd32(c, pos.wrapping_add(4 * i));
         let origin = rd32(c, MODEL_ORIGIN.wrapping_add(4 * i));
-        !FpuF32(at).eq_s(FpuF32(origin))
+        !FpuF32::from_f32(at[i as usize]).eq_s(FpuF32(origin))
     });
     if moved {
-        let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+        let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, MODEL_SET_POSITION, [model, pos])?;
     }
     Ok(())
@@ -208,6 +215,8 @@ mod tests {
     use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 200;
+    const RIDER_OWNER: u32 = 0x77c;
+    const RIDER_MODEL: u32 = 0x780;
     /// The rider, its owner, its model and the controller's method table.
     const RIDER: u32 = DATA + 0x5_0000;
     const OWNER: u32 = DATA + 0x5_2000;

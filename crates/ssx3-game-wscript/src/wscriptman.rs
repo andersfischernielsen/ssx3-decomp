@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -390,7 +390,7 @@ pub fn wscript_man_get_hud_target_height(c: &mut Cpu, this: u32) -> R<FpuF32> {
         &[],
     )?;
     let target = v0_64(c) as u32;
-    let height = FpuF32(rd32(c, target + 8));
+    let height = FpuF32(c.peek_at(&[target], |c| rd32(c, target + 8)));
     // The third word of the quadword at `record + 0x40` (a quadword load ignores the low four
     // address bits).
     let quad = c.bus.read128(record.wrapping_add(RECORD_POINT));
@@ -1033,9 +1033,10 @@ const OBJ_SLOT_ID: u32 = 7;
 const OBJ_SLOT_POSTS_EVENT: u32 = 8;
 const EFFECT_VTABLE: u32 = 0xc;
 const EFFECT_SLOT_PLAY: u32 = 41;
-/// The rider whose interface sits at `+0x6c0` of the object, and its "finished" word.
+/// The rider whose interface sits at `+0x6c0` of the object.
 const OBJ_RIDER_DELTA: u32 = 0x6c0;
-const RIDER_FINISHED: u32 = 0x480;
+/// Where the old body looked for the finished word of a null object (`0 + 0x480`).
+const RIDER_FINISHED_ADDR: u32 = 0x480;
 /// The game's event mode (`+0x214`) in which the finished rider still posts.
 #[cfg(all(test, feature = "ee-reference"))]
 const GAME_EVENT_MODE: u32 = 0x214;
@@ -1426,12 +1427,14 @@ pub fn wscript_man_on_object_trigger(
         let game = rd32(c, app + APP_GAME);
         let mode = c.read_object::<GameModule, _>(game, |g| g.current_state_id as u32);
         if mode != EVENT_MODE_RIDER {
-            let rider = if obj == 0 {
-                0
+            let finished = if obj == 0 {
+                // No object: the old body read the word at address 0x480 (not a rider).
+                rd32(c, RIDER_FINISHED_ADDR) != 0
             } else {
-                obj.wrapping_sub(OBJ_RIDER_DELTA)
+                let rider = obj.wrapping_sub(OBJ_RIDER_DELTA);
+                read_rider(c, rider, |x| x.did_not_finish) != 0
             };
-            if rd32(c, rider.wrapping_add(RIDER_FINISHED)) != 0 {
+            if finished {
                 wr32(c, this + WM_CURRENT_ID, previous);
                 run = false;
             }
@@ -2902,7 +2905,7 @@ pub fn wscript_man_check_rider_gate(c: &mut Cpu, who: u32, id0: u64, id1: u64, i
     }
     gvcall(c, sub, 0, TARGET_SLOT, &[])?;
     let at = v0_64(c) as u32;
-    let pos = vector_at(c, at);
+    let pos = c.peek_at(&[at], |c| vector_at(c, at));
     let point = |c: &mut Cpu, o: u32| vector_at(c, o.wrapping_add(RECORD_POINT));
     // The distance of the rider to `a`, against the distance of `b` to `c` times `scale`.
     let near = |c: &mut Cpu, a: u32, b: u32, d: u32, scale: u32| {
@@ -5971,7 +5974,7 @@ mod tests {
                 );
                 put32(
                     c,
-                    TRIG_OBJ - OBJ_RIDER_DELTA + RIDER_FINISHED,
+                    TRIG_OBJ - OBJ_RIDER_DELTA + RIDER_FINISHED_ADDR,
                     pick(r, &[0, 1, 0x8000_0000]),
                 );
                 // The volume, its trigger and the trigger's effect.

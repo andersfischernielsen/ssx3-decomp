@@ -38,6 +38,8 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{SPIN_CONTROL, WIPEOUT_CONTROL, read_wipeout_control};
+use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -47,40 +49,31 @@ const NO_ARGS: [u32; 0] = [];
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` fields. ---------------------------------------------------------------------
-
-/// `+0x14`: the trick boost added to the boost strength.
-const M_TRICK_BOOST: u32 = 0x14;
-/// `+0x1c`: the style power the grade adds to.
-const M_STYLE_POWER: u32 = 0x1c;
-/// `+0x54`: the running trick counter, `+0x5c`: the "a trick landed" flag.
-const M_TRICK_COUNT: u32 = 0x54;
-const M_TRICK_FLAG: u32 = 0x5c;
-/// `+0x84`: the bonus points.
-const M_BONUS: u32 = 0x84;
-/// `+0x9c` combo count, `+0xa0` combo points, `+0xa4` combo clock.
-const M_COMBO_COUNT: u32 = 0x9c;
-const M_COMBO_POINTS: u32 = 0xa0;
-const M_COMBO_CLOCK: u32 = 0xa4;
-/// `+0x198`: the points total.
-const M_POINTS_TOTAL: u32 = 0x198;
-/// `+0x1ac`: the rider, `+0x1b0`: the HUD slot bank.
-const M_RIDER: u32 = 0x1ac;
-const M_SLOTS: u32 = 0x1b0;
-
 // --- The rider fields. --------------------------------------------------------------------------
 
-/// `+0x2f0` boost meter, `+0x2f4` boost level, `+0x2f8` boost strength, `+0x304` boost mode.
-const R_BOOST_METER: u32 = 0x2f0;
-const R_BOOST_LEVEL: u32 = 0x2f4;
-const R_BOOST_STRENGTH: u32 = 0x2f8;
-const R_BOOST_MODE: u32 = 0x304;
 /// `+0x6c0`: the board object (its vtable pointer is its first word).
 const R_BOARD: u32 = 0x6c0;
-/// `+0x77c`: the owner (handler); `+0x2c0` its mode, `+0x330` its meter.
-const R_OWNER: u32 = 0x77c;
-const O_MODE: u32 = 0x2c0;
-const O_METER: u32 = 0x330;
+
+/// The boost meter (`uber_timer`), level (`uber_level`), strength (`boost_power_bar`) and mode.
+fn boost_meter(c: &mut Cpu, rider: u32) -> FpuF32 {
+    read_rider(c, rider, |x| FpuF32::from_f32(x.uber_timer))
+}
+
+fn boost_level(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |x| x.uber_level as u32)
+}
+
+fn boost_strength(c: &mut Cpu, rider: u32) -> FpuF32 {
+    read_rider(c, rider, |x| FpuF32::from_f32(x.boost_power_bar))
+}
+
+fn boost_mode(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |x| x.boost_mode as u32)
+}
+
+fn rider_owner(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |x| x.rider_handler)
+}
 
 // --- The HUD slots (`cHUDFX`, 0x9c bytes). -------------------------------------------------------
 
@@ -229,10 +222,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
@@ -341,11 +330,11 @@ fn slot_fraction(c: &mut Cpu, slot: u32) -> FpuF32 {
 }
 
 fn bank(c: &mut Cpu, m: u32) -> u32 {
-    rd32(c, m + M_SLOTS)
+    read_metrix(c, m, |x| x.hu_dfx)
 }
 
 fn rider_of(c: &mut Cpu, m: u32) -> u32 {
-    rd32(c, m + M_RIDER)
+    read_metrix(c, m, |x| x.rider)
 }
 
 fn remove(c: &mut Cpu, m: u32, id: u32) -> R<()> {
@@ -572,11 +561,15 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     wr32(c, buf, 0);
     let st = sub_state(c, m)?;
     let rider = rider_of(c, m);
-    let owner = rd32(c, rider + R_OWNER);
+    let owner = rider_owner(c, rider);
     if st == 2 {
-        gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, buf])?;
+        c.peek_at(&[owner + 0x1f0], |c| {
+            gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, buf])
+        })?;
     } else {
-        gcall(c, BOARD_HUD_ANGLE, [owner + 0x230, buf])?;
+        c.peek_at(&[owner + SPIN_CONTROL], |c| {
+            gcall(c, BOARD_HUD_ANGLE, [owner + SPIN_CONTROL, buf])
+        })?;
     }
     let heading = FpuF32(c.f[0]);
     if rd32(c, buf) != 0 {
@@ -597,8 +590,10 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     }
     wr32(c, buf | 4, 0);
     let rider = rider_of(c, m);
-    let owner = rd32(c, rider + R_OWNER);
-    gcall(c, BOARD_HUD_PITCH, [owner + 0x230, buf | 4])?;
+    let owner = rider_owner(c, rider);
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_HUD_PITCH, [owner + SPIN_CONTROL, buf | 4])
+    })?;
     let pitch = FpuF32(c.f[0]);
     if rd32(c, buf | 4) != 0 {
         remove(c, m, 0xc)?;
@@ -610,12 +605,16 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     let abs_pitch = pitch.abs();
     let (id, near) = arrow_ids(c, pitch, abs_pitch);
     let rider = rider_of(c, m);
-    let owner = rd32(c, rider + R_OWNER);
-    gcall(c, BOARD_SPIN_BLEND, [owner + 0x230])?;
+    let owner = rider_owner(c, rider);
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_SPIN_BLEND, [owner + SPIN_CONTROL])
+    })?;
     let blend_a = FpuF32(c.f[0]);
     let rider = rider_of(c, m);
-    let owner = rd32(c, rider + R_OWNER);
-    gcall(c, BOARD_FLIP_BLEND, [owner + 0x230])?;
+    let owner = rider_owner(c, rider);
+    c.peek_at(&[owner + SPIN_CONTROL], |c| {
+        gcall(c, BOARD_FLIP_BLEND, [owner + SPIN_CONTROL])
+    })?;
     let blend_b = FpuF32(c.f[0]);
     // The arrows: the main one full, the neighbours by the blends.
     let slots = bank(c, m);
@@ -649,11 +648,12 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     // The style power gains `grade / 1200` per 60 Hz tick.
     let k = lit(c, L_GRADE_GAIN);
     let gain = rate_step_60(c, grade * k);
-    let style = rdf(c, m + M_STYLE_POWER);
-    wrf(c, m + M_STYLE_POWER, style + gain);
+    let style = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_style_power));
+    let style = (style + gain).to_f32();
+    with_metrix(c, m, |x| x.cur_trick_style_power = style);
     if kind != prev {
         let n = gcall(c, GET_TRICK_BONUS, [m])?;
-        let bonus = rd32(c, m + M_BONUS);
+        let bonus = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
         let slots = bank(c, m);
         set_f12(c, FpuF32::ZERO);
         show_delayed(c, slot_ptr(slots, 2), 2, bonus.wrapping_add(n), n)?;
@@ -684,10 +684,11 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let mut shown = false;
     if sub_state(c, m)? == 8 {
         let rider = rider_of(c, m);
-        let owner = rd32(c, rider + R_OWNER);
-        let mode = rd32(c, owner + O_MODE);
+        let owner = rider_owner(c, rider);
+        let (mode, meter) = read_wipeout_control(c, owner + WIPEOUT_CONTROL, |w| {
+            (w.rider_state as u32, FpuF32::from_f32(w.recover_percent))
+        });
         if mode ^ 3 != 0 {
-            let meter = rdf(c, owner + O_METER);
             set_f12(c, meter.min(FpuF32::ONE));
             let slots = bank(c, m);
             show_delayed(c, slot_ptr(slots, 11), 0xb, 0, 0)?;
@@ -707,14 +708,14 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let s5 = slot_ptr(slots, 5);
     let rider = rider_of(c, m);
     let bar5 = if slot_free(c, s5) {
-        rdf(c, rider + R_BOOST_STRENGTH)
+        boost_strength(c, rider)
     } else {
-        let mode = rd32(c, rider + R_BOOST_MODE);
-        let strength = rdf(c, rider + R_BOOST_STRENGTH);
+        let mode = boost_mode(c, rider);
+        let strength = boost_strength(c, rider);
         let goal = if mode == 3 {
             strength
         } else {
-            let boost = rdf(c, m + M_TRICK_BOOST);
+            let boost = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_power));
             strength + boost
         };
         let cur = slot_fraction(c, s5);
@@ -724,11 +725,11 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let s6 = slot_ptr(slots, 6);
     let bar6 = if slot_free(c, s6) {
         let rider = rider_of(c, m);
-        rdf(c, rider + R_BOOST_STRENGTH)
+        boost_strength(c, rider)
     } else {
         let cur = slot_fraction(c, s6);
         let rider = rider_of(c, m);
-        let goal = rdf(c, rider + R_BOOST_STRENGTH);
+        let goal = boost_strength(c, rider);
         let step = lit(c, L_BAR6_STEP);
         approach(goal, cur, step)
     };
@@ -741,7 +742,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Bar 8 (the boost level as a fraction of ten), or gone without a level.
     let rider = rider_of(c, m);
-    if rd32(c, rider + R_BOOST_LEVEL) == 0 {
+    if boost_level(c, rider) == 0 {
         remove(c, m, 8)?;
     } else {
         let slots = bank(c, m);
@@ -753,7 +754,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let rider = rider_of(c, m);
         let slots = bank(c, m);
         let s8 = slot_ptr(slots, 8);
-        let level = rd32(c, rider + R_BOOST_LEVEL) as i32;
+        let level = boost_level(c, rider) as i32;
         let n = (if level < 11 { level } else { 10 }).wrapping_sub(1);
         let cur = slot_fraction(c, s8);
         let ninth = lit(c, L_NINTH_8);
@@ -765,12 +766,13 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Bar 10 (the pending tricks, limited by the room the level leaves): appears with the sound.
     let rider = rider_of(c, m);
-    let flag = rd32(c, m + M_TRICK_FLAG);
-    let level = rd32(c, rider + R_BOOST_LEVEL) as i32;
+    let (flag, count) = read_metrix(c, m, |x| {
+        (x.cur_trick_is_uber as u32, x.cur_trick_num_ubers as u32)
+    });
+    let level = boost_level(c, rider) as i32;
     let room = 10i32.wrapping_sub(if level < 11 { level } else { 10 });
-    let count = rd32(c, m + M_TRICK_COUNT);
     if (flag != 0 || count != 0) && room > 0 {
-        let count = rd32(c, m + M_TRICK_COUNT) as i32;
+        let count = read_metrix(c, m, |x| x.cur_trick_num_ubers);
         let slots = bank(c, m);
         let s10 = slot_ptr(slots, 10);
         let mut n = if flag != 0 {
@@ -808,7 +810,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     if slot_free(c, s9) {
         let rider = rider_of(c, m);
         set_f12(c, FpuF32::ZERO);
-        let meter = rdf(c, rider + R_BOOST_METER);
+        let meter = boost_meter(c, rider);
         if FpuF32::ZERO.lt(meter) {
             show_delayed(c, s9, 9, 0, 0)?;
             audio_with_rider(c, m, AUDIO_BOOST_METER_MESSAGE)?;
@@ -816,7 +818,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     } else {
         let cur = slot_fraction(c, s9);
         let rider = rider_of(c, m);
-        let meter = rdf(c, rider + R_BOOST_METER);
+        let meter = boost_meter(c, rider);
         if cur.eq_s(FpuF32::ONE) && meter.eq_s(FpuF32::ZERO) {
             remove(c, m, 9)?;
             audio_with_rider(c, m, AUDIO_METER_FULL)?;
@@ -826,7 +828,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
             let slots = bank(c, m);
             let step = lit(c, L_BAR9_STEP);
             set_f12(c, approach(goal, cur, step));
-            let level = rd32(c, rider + R_BOOST_LEVEL) as i32;
+            let level = boost_level(c, rider) as i32;
             let a3 = if level < 12 { level } else { 11 };
             show_delayed(c, slot_ptr(slots, 9), 9, 0, a3 as u32)?;
         }
@@ -834,7 +836,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Slot 7: the points total.
     let slots = bank(c, m);
-    let total = rd32(c, m + M_POINTS_TOTAL);
+    let total = read_metrix(c, m, |x| x.totals.total_points) as u32;
     set_f12(c, FpuF32::ZERO);
     show_delayed(c, slot_ptr(slots, 7), 7, total, 0)?;
 
@@ -842,7 +844,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let slots = bank(c, m);
     let s3 = slot_ptr(slots, 3);
     if !slot_free(c, s3) {
-        let target = rd32(c, m + M_COMBO_POINTS) as i32;
+        let target = read_metrix(c, m, |x| x.combo_points);
         let shown = rd32(c, s3 + SLOT_VALUE) as i32;
         let cur = slot_fraction(c, s3);
         let points = approach_i(target, shown, 70);
@@ -850,10 +852,10 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let hi = band(c, L_S3_HI, step, true);
         let lo = band(c, L_S3_LO, step, false);
         set_f12(c, approach_band(cur, hi, lo, step));
-        let count = rd32(c, m + M_COMBO_COUNT);
+        let count = read_metrix(c, m, |x| x.num_combos) as u32;
         show_delayed(c, s3, 3, points as u32, count)?;
         // The clock tag: 4 while the clock is off, else the seconds in 3.27 steps.
-        let clock = rdf(c, m + M_COMBO_CLOCK);
+        let clock = FpuF32::from_f32(read_metrix(c, m, |x| x.combo_reset_delay));
         let slots = bank(c, m);
         let tag = if clock.lt(FpuF32::ZERO) {
             4
@@ -867,7 +869,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     // Slot 2: the bonus the combo would bank; the number shows the new total.
     let n = gcall(c, GET_TRICK_BONUS, [m])?;
     let slots = bank(c, m);
-    let points = rd32(c, m + M_BONUS);
+    let points = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
     let sum = points.wrapping_add(n);
     let s2 = slot_ptr(slots, 2);
     if !slot_free(c, s2) {
@@ -928,6 +930,35 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The owner's wipeout control: the mode (`+0x2c0`) and the meter (`+0x330`) the fixture writes raw.
+    const O_MODE: u32 = WIPEOUT_CONTROL;
+    const O_METER: u32 = WIPEOUT_CONTROL + 0x70;
+
+    /// `+0x14`: the trick boost added to the boost strength.
+    const M_TRICK_BOOST: u32 = 0x14;
+    /// `+0x1c`: the style power the grade adds to.
+    const M_STYLE_POWER: u32 = 0x1c;
+    /// `+0x54`: the running trick counter, `+0x5c`: the "a trick landed" flag.
+    const M_TRICK_COUNT: u32 = 0x54;
+    const M_TRICK_FLAG: u32 = 0x5c;
+    /// `+0x84`: the bonus points.
+    const M_BONUS: u32 = 0x84;
+    /// `+0x9c` combo count, `+0xa0` combo points, `+0xa4` combo clock.
+    const M_COMBO_COUNT: u32 = 0x9c;
+    const M_COMBO_POINTS: u32 = 0xa0;
+    const M_COMBO_CLOCK: u32 = 0xa4;
+    /// `+0x198`: the points total.
+    const M_POINTS_TOTAL: u32 = 0x198;
+    /// `+0x1ac`: the rider, `+0x1b0`: the HUD slot bank.
+    const M_RIDER: u32 = 0x1ac;
+    const M_SLOTS: u32 = 0x1b0;
+
+    const R_BOOST_METER: u32 = 0x2f0;
+    const R_BOOST_LEVEL: u32 = 0x2f4;
+    const R_BOOST_STRENGTH: u32 = 0x2f8;
+    const R_BOOST_MODE: u32 = 0x304;
+    const R_OWNER: u32 = 0x77c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

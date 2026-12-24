@@ -1,6 +1,6 @@
 //! `src/ai/ai.cpp`, native (cluster n7, list `list-n7-ai-rider-9`): `Rider_UpdateBoostTimers`.
 //!
-//! The rider stays in guest RAM at its layout, through the named offsets below. The step (the
+//! The rider fields go through the typed `Rider` (`read_rider`/`with_rider`). The step (the
 //! frame's `dt` times 1/60) and every intermediate value are Rust values.
 //!
 //! Floats: all FPU code (`mul.s`, `sub.s`, `add.s`, `neg.s`, the compares) goes through
@@ -17,6 +17,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -27,15 +28,7 @@ const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
 const SET_TIMED_EVENT: u32 = 0x0010_e028;
 
-/// The two boost timers, the boost amount, its phase and effect scale, the boost kind, the
-/// frame's `dt`, and the rider base object (its vtable pointer is its first word).
-const R_BOOST_A: u32 = 0x2e8;
-const R_BOOST_B: u32 = 0x2ec;
-const R_BOOST: u32 = 0x2f0;
-const R_BOOST_PHASE: u32 = 0x2f4;
-const R_BOOST_SCALE: u32 = 0x2f8;
-const R_DELTA_TIME: u32 = 0x300;
-const R_BOOST_KIND: u32 = 0x304;
+/// The rider base object (its vtable pointer is its first word); it stays in guest RAM.
 const R_BASE: u32 = 0x6c0;
 /// The slot of the base's vtable called every frame (`+0x48`).
 const BASE_HOOK_SLOT: u32 = 9;
@@ -60,21 +53,9 @@ const EVENT_BOOST_END: u32 = 6;
 /// 20.0: the restarted boost amount.
 const RESTART_AMOUNT: u32 = 0x41a0_0000;
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
-    rdf(c, gp.wrapping_sub(off))
+    FpuF32(c.lw(gp.wrapping_sub(off)) as u32)
 }
 
 /// `x` moved towards zero by `step` (`step < x`: `x - step`; below `-step`: `x + step`; else 0).
@@ -96,20 +77,26 @@ fn decay(x: FpuF32, step: FpuF32) -> FpuF32 {
 /// effect scale (`+0x2f8`) is reset (kind 0) or decayed (kinds 1 and 2, unless sub-state 6).
 pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     let per_frame = lit(c, LIT_PER_FRAME);
-    let delta = rdf(c, r.wrapping_add(R_DELTA_TIME));
+    let (delta, a) = read_rider(c, r, |x| {
+        (
+            FpuF32::from_f32(x.time_scale),
+            FpuF32::from_f32(x.power_up_boost_timer),
+        )
+    });
     let step = delta * per_frame;
 
-    let a = rdf(c, r.wrapping_add(R_BOOST_A));
     let new_a = decay(a, step);
-    let b = rdf(c, r.wrapping_add(R_BOOST_B));
+    let b = read_rider(c, r, |x| FpuF32::from_f32(x.power_up_trick_timer));
     let limit = lit(c, LIT_TIMER_LIMIT);
-    wr32(c, r.wrapping_add(R_BOOST_A), new_a.0);
+    with_rider(c, r, |x| x.power_up_boost_timer = new_a.to_f32());
     // The second timer decays, except when it is not over the limit and the rider is in the air
     // (main state 1).
     let hold_b = !limit.lt(b) && gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR;
     if !hold_b {
-        let x = rdf(c, r.wrapping_add(R_BOOST_B));
-        wr32(c, r.wrapping_add(R_BOOST_B), decay(x, step).0);
+        with_rider(c, r, |x| {
+            let v = decay(FpuF32::from_f32(x.power_up_trick_timer), step);
+            x.power_up_trick_timer = v.to_f32();
+        });
     }
 
     // The base's per-frame hook: `this = base + delta`, `a1 = base`.
@@ -124,22 +111,22 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     };
     let mut give_up = true;
     if in_air {
-        let amount = rdf(c, r.wrapping_add(R_BOOST));
+        let amount = read_rider(c, r, |x| FpuF32::from_f32(x.uber_timer));
         if FpuF32::ZERO.lt(amount) {
             let one_frame = lit(c, LIT_ONE_FRAME);
             if amount.le(one_frame) {
-                wr32(c, r.wrapping_add(R_BOOST), one_frame.0);
+                with_rider(c, r, |x| x.uber_timer = one_frame.to_f32());
                 give_up = false;
             }
         }
     }
     if give_up {
-        let amount = rdf(c, r.wrapping_add(R_BOOST));
+        let amount = read_rider(c, r, |x| FpuF32::from_f32(x.uber_timer));
         if FpuF32::ZERO.lt(amount) {
             let left = decay(amount, step);
             // The old compare leaves zero in `f12`.
             c.f[12] = 0;
-            wr32(c, r.wrapping_add(R_BOOST), left.0);
+            with_rider(c, r, |x| x.uber_timer = left.to_f32());
             if left.eq_s(FpuF32::ZERO) {
                 gcall(c, SET_TIMED_EVENT, [r, EVENT_BOOST_END])?;
             }
@@ -147,18 +134,20 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     }
 
     // Phase 10 restarts the boost, else the effect scale by kind.
-    let phase = rd32(c, r.wrapping_add(R_BOOST_PHASE));
+    let phase = read_rider(c, r, |x| x.uber_level as u32);
     if phase == PHASE_RESTART {
-        let amount = rdf(c, r.wrapping_add(R_BOOST));
-        wr32(c, r.wrapping_add(R_BOOST_SCALE), FpuF32::ONE.0);
+        let amount = read_rider(c, r, |x| FpuF32::from_f32(x.uber_timer));
+        with_rider(c, r, |x| x.boost_power_bar = FpuF32::ONE.to_f32());
         if amount.eq_s(FpuF32::ZERO) {
-            wr32(c, r.wrapping_add(R_BOOST_PHASE), PHASE_BOOSTING);
-            wr32(c, r.wrapping_add(R_BOOST), RESTART_AMOUNT);
+            with_rider(c, r, |x| {
+                x.uber_level = PHASE_BOOSTING as i32;
+                x.uber_timer = FpuF32(RESTART_AMOUNT).to_f32();
+            });
         }
     } else {
-        let kind = rd32(c, r.wrapping_add(R_BOOST_KIND)) as i32;
+        let kind = read_rider(c, r, |x| x.boost_mode);
         match kind {
-            0 => wr32(c, r.wrapping_add(R_BOOST_SCALE), FpuF32::ONE.0),
+            0 => with_rider(c, r, |x| x.boost_power_bar = FpuF32::ONE.to_f32()),
             1 | 2 if gcall(c, GET_SUB_STATE, [r])? != SUB_STATE_NO_DECAY => {
                 let off = if kind == 1 {
                     LIT_RATE_KIND1
@@ -166,9 +155,11 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
                     LIT_RATE_KIND2
                 };
                 let rate = lit(c, off);
-                let scale = rdf(c, r.wrapping_add(R_BOOST_SCALE));
                 let dec = step * rate;
-                wr32(c, r.wrapping_add(R_BOOST_SCALE), decay(scale, dec).0);
+                with_rider(c, r, |x| {
+                    let v = decay(FpuF32::from_f32(x.boost_power_bar), dec);
+                    x.boost_power_bar = v.to_f32();
+                });
             }
             _ => {}
         }
@@ -195,6 +186,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const R_BOOST_A: u32 = 0x2e8;
+    const R_BOOST_B: u32 = 0x2ec;
+    const R_BOOST: u32 = 0x2f0;
+    const R_BOOST_PHASE: u32 = 0x2f4;
+    const R_BOOST_SCALE: u32 = 0x2f8;
+    const R_DELTA_TIME: u32 = 0x300;
+    const R_BOOST_KIND: u32 = 0x304;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_ee_rt::cpu::sx;

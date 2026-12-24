@@ -2,7 +2,8 @@
 //! (`cRider::OnStartObjectUse`), `Rider_GetStartPoseAngle`, `Rider_ctor`,
 //! `Rider_AddBoltNamesToLoadList` and `Rider_AddBoltFilesToLoadList`.
 //!
-//! The rider, its animation-name table, the bolt records and the script objects stay in guest
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); its
+//! animation-name table, the bolt records and the script objects (`+0x6c0..+0x750`) stay in guest
 //! RAM at their layout, through the named offsets below. Every temporary the old bodies parked
 //! on their stacks (the pose vector, the quaternions, the loop counters, the iterator and answers
 //! of the bolt interface) is a Rust value; only what a register-level callee fills through a
@@ -27,11 +28,11 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -105,48 +106,17 @@ const AUDIO_RIDER_INIT: u32 = 0x0028_9af0;
 
 // --- Rider fields. ---------------------------------------------------------------------------
 
-/// The rider's position, the orientation quaternion, the velocity, and the 19 slewed channels
-/// (3 words each, from `+0x1f0`).
-const R_POSITION: u32 = 0x110;
-const R_ROTATION: u32 = 0x120;
-const R_VELOCITY: u32 = 0x1e0;
-const R_SLEW: u32 = 0x1f0;
-const SLEW_COUNT: u32 = 19;
-/// The slewed channel that starts at 1.0 (the others at 0).
-const SLEW_ONE: u32 = 9;
-/// The facing the script copies (`+0x2d8` = `+0x320`, "is riding fakie").
-const R_FACING: u32 = 0x2d8;
-const R_RIDING_FAKIE: u32 = 0x320;
-/// `mBaseTransform` (the 4x4 base matrix) and the base rotation angles added to the script's.
+/// The script object part (`+0x6d0`) and the script player behind it (`+0x6d8`), and the base
+/// transform (the 4x4 base matrix) and rotation angles added to the script's: the `cBeing` /
+/// `cScriptObjRider` region the typed rider leaves in guest RAM.
+const R_SCRIPT_OBJ: u32 = 0x6d0;
+const R_SCRIPT_PLAYER: u32 = 0x6d8;
 const R_BASE_TRANSFORM: u32 = 0x700;
 const R_BASE_ROT_X: u32 = 0x740;
 const R_BASE_ROT_Y: u32 = 0x744;
 const R_BASE_ROT_Z: u32 = 0x748;
-/// The script object part (`+0x6d0`) and the script player behind it (`+0x6d8`).
-const R_SCRIPT_OBJ: u32 = 0x6d0;
-const R_SCRIPT_PLAYER: u32 = 0x6d8;
-/// The state object (`+0x77c`), the animation model (`+0x780`) and the animation controller
-/// (`+0x784`).
-const R_STATE: u32 = 0x77c;
-const R_MODEL: u32 = 0x780;
-const R_ANIM: u32 = 0x784;
-/// The AI index (character slot), and the bolt load list (the anim-name table).
-const R_AI_INDEX: u32 = 0x86c;
-const R_LOAD_LIST: u32 = 0x894;
-/// NIS state: the script position offset (quad), the script angles, the in-NIS flag, the
-/// event flag, the header flags, the last speed and the sound handles (`+0xb08..+0xb14`).
-const R_SCRIPT_POS_OFFSET: u32 = 0xae0;
-const R_SCRIPT_ROT_X: u32 = 0xaf0;
-const R_SCRIPT_ROT_Y: u32 = 0xaf4;
-const R_SCRIPT_ROT_Z: u32 = 0xaf8;
-const R_IS_IN_NIS: u32 = 0xac4;
-const R_HAS_SPEECH_EVENTS: u32 = 0xac8;
-const R_NIS_BOARD_FX: u32 = 0xad0;
-const R_HIDDEN_NIS: u32 = 0xafc;
-const R_ON_GROUND_NIS: u32 = 0xb00;
-const R_LAST_SPEED: u32 = 0xb04;
-const R_SOUND_HANDLES_LAST: u32 = 0xb14;
-const SOUND_HANDLES: u32 = 4;
+/// The slewed channel that starts at 1.0 (the others at 0).
+const SLEW_ONE: usize = 9;
 
 /// The anim-name table: 40 entries of 0x108 bytes (the name, then `-1` at `+0x100` and 0 at
 /// `+0x104`), the count of the model names and the count of the texture names after them.
@@ -240,12 +210,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
-
 /// `opmula` then `opmsub` (`vf4 = a`, `vf5 = b`): the cross product `a x b` (`w = 0`).
 fn vcross(a: V4, b: V4) -> V4 {
     let acc = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
@@ -323,7 +287,7 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 pub fn rider_get_start_pose_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
-    let character = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let character = read_rider(c, r, |x| x.ai_index) as u32;
     gcall(c, BE_GET_SCALE, [iface, character])?;
     let scale = FpuF32(c.f[0]);
     Ok(scale * NINETY - NINETY)
@@ -348,104 +312,116 @@ fn a_rider_get_start_pose_angle(c: &mut Cpu) {
 /// cheat steer and speed lerp from `.lit4`). Returns `self`.
 pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     let at = |off: u32| this.wrapping_add(off);
-    const NONE: u32 = u32::MAX;
     gcall(c, RIDER_INIT_DATA, [this])?;
     wr32(c, at(0x6c0), 0x0046_0000 - 0x6338);
     gcall(c, SCRIPT_OBJ_RIDER_CTOR, [at(R_SCRIPT_OBJ)])?;
     wr32(c, at(0x6e8), 0x0046_0000 - 0x6430); // script object vtable
-    wr32(c, at(0x888), NONE); // safe render tick
-    wr32(c, at(R_AI_INDEX), NONE);
-    wr32(c, at(0x870), NONE); // view index
     wr32(c, at(0x6c0), 0x0046_0000 - 0x63e8); // rider vtable
-    wr32(c, at(0x434), 0x31); // ground material
     wr32(c, at(R_SCRIPT_OBJ), 0x0046_0000 - 0x6470); // script-object-rider vtable
-    wr32(c, at(0x880), 0);
-    wr32(c, at(0x884), 1);
-    wr32(c, at(0x874), 0);
-    wr32(c, at(0x878), 0);
-    wr32(c, at(0x87c), 1);
-    wr32(c, at(R_ANIM), 0);
-    wr32(c, at(R_MODEL), 0);
-    wr32(c, at(0xaa0), 0);
-    wr32(c, at(0x3fc), 0);
-    wr32(c, at(0x430), NONE); // ground poly id
     // The 8-byte key at 0x4a5960 -> self + 0xaac (an unaligned doubleword).
-    let key_lo = rd32(c, RIDER_KEY);
-    let key_hi = rd32(c, RIDER_KEY + 4);
-    wr32(c, at(0xaac), key_lo);
-    wr32(c, at(0xab0), key_hi);
+    let key = [
+        f32::from_bits(rd32(c, RIDER_KEY)),
+        f32::from_bits(rd32(c, RIDER_KEY + 4)),
+    ];
+    with_rider(c, this, |r| {
+        r.safe_render_tick = -1;
+        r.ai_index = -1;
+        r.view_index = -1;
+        r.ground_material = 0x31;
+        r.load_step = 0;
+        r.render_flag = 1;
+        r.is_human = 0;
+        r.is_actor = 0;
+        r.is_local = 1;
+        r.rider_anim = 0;
+        r.anim_model = 0;
+        r.sphere_tree = 0;
+        r.in_tunnel = 0;
+        r.ground_poly_id = u32::MAX;
+        r.patch_uv = key;
+    });
     // "Track path intersect info" and "AI path intersect info".
     let v = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_0000 + 0x78a8, 0, 0])?;
-    wr32(c, at(0xac0), v);
+    with_rider(c, this, |r| r.track_path_hint = v);
     let v = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_0000 + 0x78c8, 0, 0])?;
-    wr32(c, at(0xabc), v);
+    with_rider(c, this, |r| r.ai_path_hint = v);
     // "OverlapList" (0xa14 bytes), the Nash grid of the game in its first word.
     let list = gcall(c, MEM_ALLOC_NAMED, [0xa14, 0x0045_0000 + 0x78e0, 0, 0])?;
     let g = (c.g[GP][0] as u32).wrapping_sub(GP_GAME);
     let game = rd32(c, g);
     let world = rd32(c, game.wrapping_add(0x84));
     let grid = c.read_object::<GameModule, _>(world, |g| g.nash);
-    wr32(c, list.wrapping_add(0x210), NONE);
+    wr32(c, list.wrapping_add(0x210), u32::MAX);
     wr32(c, list, grid);
-    wr32(c, at(0x860), list);
+    with_rider(c, this, |r| r.overlap_list = list);
     wr32(c, list.wrapping_add(4), 0);
-    wr32(c, list.wrapping_add(8), NONE);
-    wr32(c, list.wrapping_add(0x10c), NONE);
+    wr32(c, list.wrapping_add(8), u32::MAX);
+    wr32(c, list.wrapping_add(0x10c), u32::MAX);
     // "AttachedEmitterFX" (168 bytes) and its constructor.
     let fx = gcall(c, MEM_ALLOC_NAMED, [0xa8, 0x0045_0000 + 0x78f0, 0, 0])?;
     let fx = gcall(c, EMITTER_FX_CTOR, [fx, this])?;
-    wr32(c, at(0x88c), fx);
+    with_rider(c, this, |r| r.attached_emitter_fx = fx);
     // "cBoltOnFXInterface" (200 bytes).
     let bolt_on = gcall(c, MEM_ALLOC_NAMED, [0xc8, 0x0045_0000 + 0x7908, 0, 0])?;
-    let handle = rd32(c, at(0x88c));
+    let handle = read_rider(c, this, |r| r.attached_emitter_fx);
     let v = gcall(c, BOLT_ON_FX_CTOR, [bolt_on, this, handle])?;
-    wr32(c, at(0x890), v);
+    with_rider(c, this, |r| r.bolt_on_fx = v);
     // "Line Intersect Hint" and "Wall Intersect Hint" (0x10 bytes each).
     let v = gcall(c, MEM_ALLOC_NAMED, [0x10, 0x0045_0000 + 0x7920, 0, 0])?;
-    wr32(c, at(0x864), v);
+    with_rider(c, this, |r| r.line_hint = v);
     let v = gcall(c, MEM_ALLOC_NAMED, [0x10, 0x0045_0000 + 0x7938, 0, 0])?;
-    wr32(c, at(0x868), v);
-    // MEM_fill(self + 0x794, 0, 0x20)
+    with_rider(c, this, |r| r.wall_hint = v);
+    // MEM_fill(self + 0x794, 0, 0x20): `active_lights`, a pointer handed to the callee.
     gcall(c, MEM_SET, [at(0x794), 0, 0x20])?;
-    wr32(c, at(R_ON_GROUND_NIS), 1);
-    c.bus.write128(at(R_SCRIPT_POS_OFFSET), 0);
-    wr32(c, at(0x78c), 0);
-    wr32(c, at(0x5b0), 0);
-    for off in [0xac4, 0xac8, 0xad0, 0xaf0, 0xaf4, 0xaf8, 0xafc, 0xb04] {
-        wr32(c, at(off), 0);
-    }
-    // The four sound handles at +0xb08 = -1.
-    for k in 0..SOUND_HANDLES {
-        wr32(c, at(R_SOUND_HANDLES_LAST - 4 * k), NONE);
-    }
+    with_rider(c, this, |r| {
+        r.on_ground_nis = 1;
+        r.script_curr_pos_offset = [0.0; 4];
+        r.focus_box = 0;
+        r.danger_level = 0;
+        r.is_in_nis = 0;
+        r.has_triggered_speech_events = 0;
+        r.hidden_nis = 0;
+        r.script_curr_rot_x = 0.0;
+        r.script_curr_rot_y = 0.0;
+        r.script_curr_rot_z = 0.0;
+        r.nis_show_board_visual_fx = 0;
+        r.last_speed = 0.0;
+        r.sound_handles = [-1; 4];
+    });
     // "BoaderShadow" (0x1a0 bytes) and its constructor.
     let shadow = gcall(c, MEM_ALLOC_NAMED, [0x1a0, 0x0045_0000 + 0x7950, 0, 0])?;
     let shadow = gcall(c, SHADOW_CTOR, [shadow])?;
-    wr32(c, at(0x450), NONE);
-    wr32(c, at(0xaa4), 0);
-    wr32(c, at(0xb18), 0);
-    wr32(c, at(0xb1c), 0);
-    wr32(c, at(0xaa8), shadow);
+    with_rider(c, this, |r| {
+        r.test_surface_type = -1;
+        r.shadow_rendered = 0;
+        r.is_on_screen = 0;
+        r.update_min_anim_only = 0;
+        r.shadow = shadow;
+    });
     // ScriptObject_InitScriptObject(self + 0x6dc)
     gcall(c, SCRIPT_OBJ_REGISTER, [at(0x6dc)])?;
-    wr32(c, at(0x778), NONE);
-    wr32(c, at(0x774), NONE);
+    with_rider(c, this, |r| {
+        r.wipeout_tumble_handle = -1;
+        r.wipeout_slide_handle = -1;
+    });
     // cSSXAudio_RiderCreated(audio instance, self)
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     gcall(c, AUDIO_RIDER_INIT, [audio, this])?;
     let steer = lit(c, LIT_CHEAT_STEER);
     let lerp = lit(c, LIT_CHEAT_LERP);
-    wr32(c, at(0xb28), 0x1f); // boost source mask
-    wr32(c, at(0xb2c), 3); // uber flags
-    wr32(c, at(0x308), 1);
-    wr32(c, at(0x30c), 0x457a_0000); // boost max speed 4000.0
-    wr32(c, at(0x310), steer.0); // cheat steer align
-    wr32(c, at(0x314), lerp.0); // cheat speed lerp
-    wr32(c, at(0xb24), 0);
-    wr32(c, at(0x304), 1);
-    wr32(c, at(0xb20), 1);
-    wr32(c, at(0xb30), 0);
-    wr32(c, at(0xb34), 0);
+    with_rider(c, this, |r| {
+        r.boost_source_mask = 0x1f;
+        r.uber_flags = 3;
+        r.allow_natural_air = 1;
+        r.boost_max_speed = 4000.0;
+        r.cheat_steer_align = steer.to_f32();
+        r.cheat_speed_lerp = lerp.to_f32();
+        r.boost_meter_start = 0.0;
+        r.boost_mode = 1;
+        r.wipeout_recovery_mode = 1;
+        r.start_handicap = 0;
+        r.stats_index = 0;
+    });
     Ok(this)
 }
 
@@ -491,7 +467,7 @@ pub fn rider_add_bolt_names_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
     for i in 0..n.max(0) as u32 {
         let item = rd32(c, list.wrapping_add(i << 2));
         let name = rd32(c, item.wrapping_add(BOLT_MODEL_NAME));
-        let table = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+        let table = read_rider(c, rider, |r| r.load_list);
         if name == 0 || c.lb(name) == 0 {
             continue;
         }
@@ -516,7 +492,7 @@ pub fn rider_add_bolt_names_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
             append_name(c, table, count as u32, name, TABLE_COUNT)?;
         }
     }
-    let table = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+    let table = read_rider(c, rider, |r| r.load_list);
     let count = rd32(c, table.wrapping_add(TABLE_COUNT));
     sort_table(c, table, count)
 }
@@ -566,21 +542,21 @@ fn add_texture_name(c: &mut Cpu, table: u32, name: u32) -> R<()> {
 pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: i32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     let a = gcall(c, BOLT_QUERY_A, [ai])?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     if gcall(c, BOLT_QUERY_FLAT, [ai])? != 0 {
         for i in 0..n.max(0) as u32 {
             let item = rd32(c, list.wrapping_add(i << 2));
             let name = rd32(c, item.wrapping_add(BOLT_TEXTURE_NAME));
-            let table = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+            let table = read_rider(c, rider, |r| r.load_list);
             if name == 0 || c.lb(name) == 0 {
                 continue;
             }
             add_texture_name(c, table, name)?;
         }
     } else {
-        let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+        let ai = read_rider(c, rider, |r| r.ai_index) as u32;
         let b = gcall(c, BOLT_QUERY_B, [ai])?;
         framed(c, 0x100, |c, buf| {
             for i in 0..n.max(0) as u32 {
@@ -594,7 +570,7 @@ pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
                     continue;
                 }
                 let first = c.lb(buf);
-                let table = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+                let table = read_rider(c, rider, |r| r.load_list);
                 if first == 0 {
                     continue;
                 }
@@ -603,7 +579,7 @@ pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
             Ok(())
         })?;
     }
-    let table = rd32(c, rider.wrapping_add(R_LOAD_LIST));
+    let table = read_rider(c, rider, |r| r.load_list);
     let count = rd32(c, table.wrapping_add(TABLE_COUNT));
     let extra = rd32(c, table.wrapping_add(TABLE_EXTRA));
     sort_table(c, entry(table, count), extra)
@@ -637,28 +613,29 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
     gcall(c, SCRIPT_START, [at(R_SCRIPT_OBJ), player])?;
     gcall(c, SET_SUB_STATE, [rider, 13])?;
     gcall(c, SET_MAIN_STATE, [rider, 3])?;
-    let anim = rd32(c, at(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
-    let anim = rd32(c, at(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE;
     gcall(c, ANIM_PLAY, [anim, 5, 0])?;
-    let facing = rd32(c, at(R_RIDING_FAKIE));
-    wr32(c, at(R_IS_IN_NIS), 1);
-    wr32(c, at(R_FACING), facing);
-    wr32(c, at(R_HAS_SPEECH_EVENTS), 0);
-    for k in 0..SOUND_HANDLES {
-        wr32(c, at(R_SOUND_HANDLES_LAST - 4 * k), u32::MAX);
-    }
+    with_rider(c, rider, |r| {
+        r.is_in_nis = 1;
+        r.was_flipped = r.is_riding_fakie;
+        r.has_triggered_speech_events = 0;
+        r.sound_handles = [-1; 4];
+    });
 
     // The script actor's header: the board-FX and hidden flags.
     let player_obj = rd32(c, at(R_SCRIPT_PLAYER));
     let header = gcall(c, SCRIPT_GET_PARAMS, [player_obj])?;
     let player_obj = rd32(c, at(R_SCRIPT_PLAYER));
     let hidden = c.lb(header.wrapping_add(H_HIDDEN)) != 0;
-    wr32(c, at(R_ON_GROUND_NIS), 1);
-    wr32(c, at(R_HIDDEN_NIS), hidden as u32);
     let board_fx = c.lb(header.wrapping_add(H_BOARD_FX)) != 0;
-    wr32(c, at(R_NIS_BOARD_FX), board_fx as u32);
+    with_rider(c, rider, |r| {
+        r.on_ground_nis = 1;
+        r.nis_show_board_visual_fx = hidden as i32;
+        r.hidden_nis = board_fx as i32;
+    });
     // The frame: the position, and the three angles in degrees as radians.
     gcall(c, SCRIPT_READ_FIELDS, [player_obj, buf])?;
     let deg = lit(c, LIT_DEG_TO_RAD);
@@ -671,10 +648,12 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
     ];
     let rot_x = rdf(c, buf.wrapping_add(FRAME_ROT_X)) * deg;
     let rot_y = rdf(c, buf.wrapping_add(FRAME_ROT_Y)) * deg;
-    wr32(c, at(R_SCRIPT_ROT_Z), rot_z.0);
-    wr32(c, at(R_SCRIPT_ROT_X), rot_x.0);
-    wr32(c, at(R_SCRIPT_ROT_Y), rot_y.0);
-    wrq(c, at(R_SCRIPT_POS_OFFSET), pos);
+    with_rider(c, rider, |r| {
+        r.script_curr_rot_z = rot_z.to_f32();
+        r.script_curr_rot_x = rot_x.to_f32();
+        r.script_curr_rot_y = rot_y.to_f32();
+        r.script_curr_pos_offset = floats(pos);
+    });
     // The position: the base matrix times the script position.
     let base = at(R_BASE_TRANSFORM);
     let m = [
@@ -684,7 +663,7 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
         rdq(c, base.wrapping_add(0x30)),
     ];
     let world = mat_mul_vec(m, pos);
-    wrq(c, at(R_POSITION), world);
+    with_rider(c, rider, |r| r.position = floats(world));
 
     // The orientation: Euler quaternion (x = 0) times the Z-axis turn of the script angle.
     let base_y = rdf(c, at(R_BASE_ROT_Y));
@@ -714,32 +693,34 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
         VuF32((sin * az).0),
         VuF32(cos.0),
     ];
-    wrq(c, at(R_ROTATION), turn);
     let rotation = qmul(euler, turn);
-    wrq(c, at(R_ROTATION), rotation);
+    with_rider(c, rider, |r| r.rotation = floats(rotation));
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
 
     // The velocity and the FX.
-    let state = rd32(c, at(R_STATE));
     let zero = rdq(c, ZERO_VEC);
-    wr32(c, at(R_LAST_SPEED), 0);
-    wrq(c, at(R_VELOCITY), zero);
+    let state = with_rider(c, rider, |r| {
+        r.last_speed = 0.0;
+        r.velocity = floats(zero);
+        r.rider_handler
+    });
     gcall(c, RESET_FX, [state])?;
-    for chan in 0..SLEW_COUNT {
-        let one = if chan == SLEW_ONE { FpuF32::ONE.0 } else { 0 };
-        let w = at(R_SLEW + 12 * chan);
-        wr32(c, w, one);
-        wr32(c, w.wrapping_add(4), 0);
-        wr32(c, w.wrapping_add(8), one);
-    }
+    with_rider(c, rider, |r| {
+        for (chan, slew) in r.slewed.iter_mut().enumerate() {
+            let one = if chan == SLEW_ONE { 1.0 } else { 0.0 };
+            slew.cur = one;
+            slew.rate = 0.0;
+            slew.target = one;
+        }
+    });
 
     // The layers: 5, 6, 8, 9 shown, 4 and 7 hidden.
     for part in [5u32, 6, 8, 9] {
-        let model = rd32(c, at(R_MODEL));
+        let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, MODEL_SHOW_PART, [model, part, 0])?;
     }
     for part in [4u32, 7] {
-        let model = rd32(c, at(R_MODEL));
+        let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, MODEL_HIDE_PART, [model, part, 0])?;
     }
     // The header marks the bolt-ons to hide: the parts of the rider's owned items whose
@@ -748,7 +729,7 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
         let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
         let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
         let db_table = gcall(c, BOLTS_GET_DB, NO_ARGS)?;
-        let ai = rd32(c, at(R_AI_INDEX));
+        let ai = read_rider(c, rider, |r| r.ai_index) as u32;
         let db = gcall(c, BOLT_PROFILE_DATA, [iface, ai])?;
         let identity = gcall(c, GET_CHARACTER, [rider])?;
         let count = gcall(c, BOLTS_CHAR_COUNT, [db_table, identity])? as i32;
@@ -767,7 +748,7 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
                 };
                 if c.lhu(rec.wrapping_add(ITEM_FLAGS)) as u32 & ITEM_FLAG_OWNED != 0 {
                     for channel in 0..4u32 {
-                        let model = rd32(c, at(R_MODEL));
+                        let model = read_rider(c, rider, |r| r.anim_model);
                         gcall(c, MODEL_HIDE_PART, [model, part as u32, channel])?;
                     }
                 }
@@ -820,6 +801,8 @@ mod tests {
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64e0;
     const MAGIC: u32 = 0x5e07_004e;
+    /// `Rider::load_list`.
+    const R_LOAD_LIST: u32 = 0x894;
 
     // Fixture data lives in `DATA+0x10000..0x40000`.
     const RIDER: u32 = DATA + 0x20000;

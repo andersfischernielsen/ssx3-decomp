@@ -10,8 +10,9 @@
 //! typed callers such as `ComputerActorRider_UpdateSpinPlan` use them); the adapters keep the
 //! guest-pointer body, so two aliasing output pointers behave as before.
 //!
-//! The sub-states, the riders and the pad stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below. Calls into code that is still register-level
+//! The riders' named fields go through the typed `Rider` (`read_rider`); the sub-states and the
+//! pad stay in guest RAM where the register-level code still reads them, through the named
+//! offsets below. Calls into code that is still register-level
 //! (`Math_Atan`, the animation controller, the behaviour engine, the audio system, the wipeout
 //! phase updates, `Rider_HandleBoostInput`, `Rider_CheckResetPath`) are `gcall`s by address, so the
 //! call logs match the old bodies'. The `.lit4` constants are read through `gp` (they are in the
@@ -38,6 +39,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    SpinControl, read_spin_control, read_wipeout_control, with_wipeout_control,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,14 +82,8 @@ const PHASE_UPDATES: [u32; 5] = [
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
 
-/// The prewind sub-state's rider (`+0`); the rider's stick x and y (floats), the switch flag, the
-/// column of the animation table and the animation controller.
+/// The prewind sub-state's rider (`+0`).
 const PREWIND_RIDER: u32 = 0x0;
-const R_STICK_X: u32 = 0x2a4;
-const R_STICK_Y: u32 = 0x2b0;
-const R_SWITCH: u32 = 0x320;
-const R_ANIM_COLUMN: u32 = 0x328;
-const R_ANIM_CTL: u32 = 0x784;
 /// The `.lit4` pool of the directional animation: the quarter turn up and down, the half turn
 /// added and taken, and the sector edges (back, three right, three left edges).
 const L_DIR_QUARTER_NEG: i32 = -0x775c;
@@ -114,10 +113,8 @@ const L_HUD_QUARTER_POS: i32 = -0x7728;
 const L_HUD_PI_ADD: i32 = -0x7724;
 const L_HUD_PI_SUB: i32 = -0x7720;
 
-/// The spin sub-state: the rider (`+0x58`); the rider's stick input (`+0x2dc` x, `+0x2e0` y).
+/// The spin sub-state: the rider (`+0x58`).
 const SPIN_RIDER: u32 = 0x58;
-const R_SPIN_SPEED: u32 = 0x2dc;
-const R_FLIP_SPEED: u32 = 0x2e0;
 /// The `.lit4` pool of the spin factor: 1/7, the atan of x == 0 (down, up), the dead zone 0.3,
 /// the range 0.7, pi/4 and 1/0.7.
 const L_FACTOR_SCALE: i32 = -0x7380;
@@ -128,46 +125,38 @@ const L_FACTOR_RANGE: i32 = -0x7368;
 const L_FACTOR_DIAGONAL: i32 = -0x7364;
 const L_FACTOR_RANGE_INV: i32 = -0x7360;
 
-/// A progress report of the spin sub-state: the sub-state's start and current angles and rate
-/// (offsets), and the `.lit4` entries the report uses (the full turn, the rate slowdown of a
-/// boosted rider, the attribute scale).
+/// A progress report of the spin sub-state: its start angle, current angle and rate (read from
+/// the spin control), and the `.lit4` entries the report uses (the full turn, the rate slowdown
+/// of a boosted rider, the attribute scale).
 struct Progress {
-    start: u32,
-    angle: u32,
-    rate: u32,
+    start: fn(&SpinControl) -> f32,
+    angle: fn(&SpinControl) -> f32,
+    rate: fn(&SpinControl) -> f32,
     full_turn: i32,
     boosted: i32,
     attrib_scale: i32,
 }
 
 const FLIP_PROGRESS: Progress = Progress {
-    start: 0x14,
-    angle: 0x1c,
-    rate: 0x38,
+    start: |s| s.des_spin,
+    angle: |s| s.cur_spin,
+    rate: |s| s.max_spin_ang_vel,
     full_turn: -0x7330,
     boosted: -0x732c,
     attrib_scale: -0x7328,
 };
 const SPIN_PROGRESS: Progress = Progress {
-    start: 0x10,
-    angle: 0x18,
-    rate: 0x3c,
+    start: |s| s.des_flip,
+    angle: |s| s.cur_flip,
+    rate: |s| s.max_flip_ang_vel,
     full_turn: -0x7324,
     boosted: -0x7320,
     attrib_scale: -0x731c,
 };
-/// The rider's boost scale (a positive one slows the spin), the behaviour-engine player and
-/// character ids.
-const R_BOOST_SCALE: u32 = 0x2ec;
-const R_PLAYER: u32 = 0x86c;
-const R_CHARACTER: u32 = 0xb34;
 
-/// The wipeout sub-state: the phase (`+0`, 3 = recovering), the slide amount (`+0x70`) and the
-/// rider (`+0x80`); the rider's wipeout kind; the pad's slide button.
-const WIPE_PHASE: u32 = 0x0;
-const WIPE_SLIDE: u32 = 0x70;
+/// The wipeout control's rider (`+0x80`, not a named field; the phase and the slide amount are
+/// `rider_state` and `recover_percent`); the pad's slide button.
 const WIPE_RIDER: u32 = 0x80;
-const R_WIPEOUT_KIND: u32 = 0xb20;
 const SLIDE_BUTTON: u32 = 0x2000;
 /// The `.lit4` pool of the wipeout input: the slide decay per tick, zero, the slide rates
 /// (default, kind 0, kind 2) and the tick length.
@@ -208,13 +197,17 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 /// with flags 0 and blend -1.0 when it is not the one already playing there.
 pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32) -> R<()> {
     let rider = rd32(c, sub + PREWIND_RIDER);
-    let x = rdf(c, rider + R_STICK_X);
-    let y = rdf(c, rider + R_STICK_Y);
+    let (x, y, switch) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.slewed[15].cur),
+            FpuF32::from_f32(r.slewed[16].cur),
+            r.is_riding_fakie as u32,
+        )
+    });
     c.f[12] = y.0;
     // The stick magnitude (max norm).
     let (ax, ay) = (x.abs(), y.abs());
     let mag = if ay.lt(ax) { ax } else { ay };
-    let switch = rd32(c, rider + R_SWITCH);
     let (num, den) = if switch != 0 { (-y, -x) } else { (-y, x) };
 
     // The angle: `atan2(num, den)` as the game builds it (the zero denominator gives zero or
@@ -243,7 +236,7 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
 
     // The animation playing on layer 2.
     let rider = rd32(c, sub + PREWIND_RIDER);
-    let ctl = rd32(c, rider + R_ANIM_CTL);
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctl, ANIM_LAYER])?;
 
     // The row of the table by the angle's sector.
@@ -259,10 +252,10 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
         ROW_FORWARD
     };
     let rider = rd32(c, sub + PREWIND_RIDER);
-    let column = rd32(c, rider + R_ANIM_COLUMN);
+    let column = read_rider(c, rider, |r| r.railslide_mode as u32);
     let want = rd32(c, (column << 2).wrapping_add(table).wrapping_add(row));
     if want != current {
-        let ctl = rd32(c, rider + R_ANIM_CTL);
+        let ctl = read_rider(c, rider, |r| r.rider_anim);
         c.f[12] = PLAY_BLEND;
         gcall(c, ANIM_PLAY_ANIM, [ctl, want, 0])?;
     }
@@ -279,11 +272,17 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
 pub fn rider_prewind_sub_get_hud_angle(c: &mut Cpu, sub: u32, centred: u32) -> R<FpuF32> {
     let rider = rd32(c, sub + PREWIND_RIDER);
     let dead = lit(c, L_HUD_DEAD_ZONE);
-    let mut y = rdf(c, rider + R_STICK_Y);
+    let (stick_x, stick_y) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.slewed[15].cur),
+            FpuF32::from_f32(r.slewed[16].cur),
+        )
+    });
+    let mut y = stick_y;
     if y.abs().lt(dead) {
         y = ZERO;
     }
-    let mut x = rdf(c, rider + R_STICK_X);
+    let mut x = stick_x;
     if x.abs().lt(dead) {
         x = ZERO;
     }
@@ -323,8 +322,9 @@ pub fn rider_prewind_sub_get_hud_angle(c: &mut Cpu, sub: u32, centred: u32) -> R
 pub fn rider_spin_sub_get_spin_factor(c: &mut Cpu, sub: u32) -> R<FpuF32> {
     let scale = lit(c, L_FACTOR_SCALE);
     let rider = rd32(c, sub + SPIN_RIDER);
-    let y = rdf(c, rider + R_FLIP_SPEED);
-    let x = rdf(c, rider + R_SPIN_SPEED);
+    let (x, y) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.spin_rate), FpuF32::from_f32(r.flip_rate))
+    });
     let (ax, ay) = (x.abs(), y.abs());
     let magnitude = (x * x + y * y).sqrt() * scale;
 
@@ -367,8 +367,7 @@ pub fn rider_spin_sub_get_spin_factor(c: &mut Cpu, sub: u32) -> R<FpuF32> {
 fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let lib = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [lib, 3])?;
-    let player = rd32(c, rider + R_PLAYER);
-    let character = rd32(c, rider + R_CHARACTER);
+    let (player, character) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(
         c,
         BE_CHAR_INT_GET_ATTRIB4_FACTOR,
@@ -383,18 +382,21 @@ fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 /// of the character's spin attribute. Returned as `(done, full)`.
 fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
     let turn = lit(c, p.full_turn);
-    let start = rdf(c, sub + p.start);
-    let angle = rdf(c, sub + p.angle);
+    let (start, angle, rate) = read_spin_control(c, sub, |s| {
+        (
+            FpuF32::from_f32((p.start)(s)),
+            FpuF32::from_f32((p.angle)(s)),
+            FpuF32::from_f32((p.rate)(s)),
+        )
+    });
     let mut turned = (angle - start).abs();
     if turn.lt(turned) {
         turned = turned - turn;
     }
-    let rate = rdf(c, sub + p.rate);
     let mut done = turned.div(rate);
-    let rate = rdf(c, sub + p.rate);
     let mut full = turn.div(rate);
     let rider = rd32(c, sub + SPIN_RIDER);
-    let boost = rdf(c, rider + R_BOOST_SCALE);
+    let boost = read_rider(c, rider, |r| FpuF32::from_f32(r.power_up_trick_timer));
     if ZERO.lt(boost) {
         let slow = lit(c, p.boosted);
         full = full * slow;
@@ -416,20 +418,31 @@ fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
 /// and `*full` at its original points and reads them back, so two output pointers that alias
 /// behave as before. Same arithmetic as [`progress`].
 fn progress_to_guest(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
+    // The two output words are the caller's: raw writes through them are lent.
+    c.lend_at(&[done, full], |c| {
+        progress_to_guest_lent(c, sub, done, full, p)
+    })
+}
+
+fn progress_to_guest_lent(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
     let turn = lit(c, p.full_turn);
-    let start = rdf(c, sub + p.start);
-    let angle = rdf(c, sub + p.angle);
+    let (start, angle) = read_spin_control(c, sub, |s| {
+        (
+            FpuF32::from_f32((p.start)(s)),
+            FpuF32::from_f32((p.angle)(s)),
+        )
+    });
     let mut turned = (angle - start).abs();
     if turn.lt(turned) {
         turned = turned - turn;
     }
-    let rate = rdf(c, sub + p.rate);
+    let rate = read_spin_control(c, sub, |s| FpuF32::from_f32((p.rate)(s)));
     wr32(c, done, turned.div(rate).0);
-    let rate = rdf(c, sub + p.rate);
+    let rate = read_spin_control(c, sub, |s| FpuF32::from_f32((p.rate)(s)));
     let per_turn = turn.div(rate);
     wr32(c, full, per_turn.0);
     let rider = rd32(c, sub + SPIN_RIDER);
-    let boost = rdf(c, rider + R_BOOST_SCALE);
+    let boost = read_rider(c, rider, |r| FpuF32::from_f32(r.power_up_trick_timer));
     if ZERO.lt(boost) {
         let slow = lit(c, p.boosted);
         wr32(c, full, (per_turn * slow).0);
@@ -492,9 +505,9 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
     if reset != 0 {
         return Ok(());
     }
-    if rd32(c, sub + WIPE_PHASE) != 3 {
+    if read_wipeout_control(c, sub, |w| w.rider_state) != 3 {
         // The slide amount eases toward 0 by one step.
-        let slide = rdf(c, sub + WIPE_SLIDE);
+        let slide = read_wipeout_control(c, sub, |w| FpuF32::from_f32(w.recover_percent));
         let step = lit(c, L_WIPE_DECAY);
         let decayed = if step.lt(slide) {
             slide - step
@@ -503,11 +516,11 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
         } else {
             ZERO
         };
-        wr32(c, sub + WIPE_SLIDE, decayed.0);
+        with_wipeout_control(c, sub, |w| w.recover_percent = decayed.to_f32());
         if rd32(c, pad) & SLIDE_BUTTON != 0 {
             // The slide button pushes it up at the wipeout kind's rate.
             let rider = rd32(c, sub + WIPE_RIDER);
-            let kind = rd32(c, rider + R_WIPEOUT_KIND);
+            let kind = read_rider(c, rider, |r| r.wipeout_recovery_mode as u32);
             let rate = if kind == 0 {
                 lit(c, L_WIPE_RATE_KIND0)
             } else if kind == 2 {
@@ -516,9 +529,9 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
                 lit(c, L_WIPE_RATE)
             };
             let tick = lit(c, L_WIPE_TICK);
-            let slide = rdf(c, sub + WIPE_SLIDE);
+            let slide = read_wipeout_control(c, sub, |w| FpuF32::from_f32(w.recover_percent));
             let pushed = slide + rate * tick;
-            wr32(c, sub + WIPE_SLIDE, pushed.0);
+            with_wipeout_control(c, sub, |w| w.recover_percent = pushed.to_f32());
             if FpuF32::ONE.le(pushed) {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
                 let rider = rd32(c, sub + WIPE_RIDER);
@@ -526,15 +539,16 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
             } else {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
                 let rider = rd32(c, sub + WIPE_RIDER);
-                c.f[12] = rd32(c, sub + WIPE_SLIDE);
+                c.f[12] = read_wipeout_control(c, sub, |w| w.recover_percent.to_bits());
                 gcall(c, AUDIO_IMPACT_SFX, [audio, rider])?;
             }
         }
     }
     // The current phase's update.
-    let phase = rd32(c, sub + WIPE_PHASE);
+    let phase = read_wipeout_control(c, sub, |w| w.rider_state as u32);
     if let Some(&update) = PHASE_UPDATES.get(phase as usize) {
-        gcall(c, update, [sub])?;
+        // The phase update reads and changes the control through the pointer.
+        c.lend_at(&[sub], |c| gcall(c, update, [sub]))?;
     }
     Ok(())
 }
@@ -638,6 +652,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Rider offsets the fixtures write raw (the layout the old body reads).
+    const R_STICK_X: u32 = 0x2a4;
+    const R_STICK_Y: u32 = 0x2b0;
+    const R_SWITCH: u32 = 0x320;
+    const R_ANIM_COLUMN: u32 = 0x328;
+    const R_SPIN_SPEED: u32 = 0x2dc;
+    const R_FLIP_SPEED: u32 = 0x2e0;
+    const R_BOOST_SCALE: u32 = 0x2ec;
+    const R_WIPEOUT_KIND: u32 = 0xb20;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
@@ -658,6 +682,9 @@ mod tests {
     const SCRIPT: u32 = DATA + 0x10f40;
     /// Fixture data: the sub-state, the rider, the animation table and the pad.
     const SELF: u32 = DATA + 0x11000;
+    // The wipeout control's phase and slide amount, written raw by the fixture.
+    const WIPE_PHASE: u32 = 0x0;
+    const WIPE_SLIDE: u32 = 0x70;
     const RIDER: u32 = DATA + 0x12000;
     const TABLE: u32 = DATA + 0x14000;
     const PAD: u32 = DATA + 0x15000;

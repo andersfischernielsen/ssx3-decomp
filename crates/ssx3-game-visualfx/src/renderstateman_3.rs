@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,7 +147,10 @@ const AIR_FX_HOOK_6D0: u32 = 0x6d0;
 const AIR_FX_HOOK_6C0: u32 = 0x6c0;
 const AIR_FX_STATIC_6D0: u32 = 0x0046_0000 - 0x6470;
 const AIR_FX_OWNER_OFFSET: u32 = 0x20;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_FX_BUFFER_PTR: u32 = 0x04;
+/// The size of the `cAirStreamerFX` part, lent to its register-level reset.
+const AIR_FX_LEN: u32 = 0x20;
 const AIR_FX_CTOR_FRAME: u32 = 0x140;
 const AIR_FX_DTOR_FRAME: u32 = 0x130;
 const AIR_FX_CTOR_COPY_HEAD: u32 = 0x002e_f430;
@@ -404,8 +408,10 @@ pub fn c_air_streamer_fx_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u6
                 0,
             ],
         )?;
-        wr32(c, this.wrapping_add(AIR_FX_BUFFER_PTR), alloc as u32);
-        call_full(c, AIR_STREAMER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        with_air_streamer_fx(c, this, |x| x.stream_buf = alloc as u32);
+        c.lend_span(this, AIR_FX_LEN, |c| {
+            call_full(c, AIR_STREAMER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])
+        })?;
         Ok(this_full)
     })
 }
@@ -484,7 +490,7 @@ pub fn c_air_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
         if flags_full == 0 {
             copy_air_streamer_tables(c, frame, this, AIR_FX_DTOR_COPY_HEAD, AIR_FX_DTOR_FILL_HEAD);
         }
-        let saved = c.lw(this.wrapping_add(AIR_FX_BUFFER_PTR));
+        let saved = read_air_streamer_fx(c, this, |x| x.stream_buf) as i32 as i64 as u64;
         if saved != 0 {
             call_full(c, EA_MEM_FREE, [saved, 0, 0, 0, 0, 0, 0, 0])?;
         }

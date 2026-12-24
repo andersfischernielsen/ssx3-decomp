@@ -1,8 +1,8 @@
 //! `src/ai/ai.cpp`, native (cluster n7, list `list-n7-ai-rider-7`): `Rider_UpdateSkeleton`
 //! (`cRider_updateSkeleton`).
 //!
-//! The rider, its model (bone tables) and the bones stay in guest RAM at their layout, through
-//! the named offsets below. The transform the pose is built from (position and rotation), the
+//! The rider's fields go through the typed `Rider`; its model (bone tables) and the bones stay in
+//! guest RAM at their layout, through the named offsets below. The transform the pose is built from (position and rotation), the
 //! four-quadword pose handed to `RiderModel_ApplyPose`, the leg target handed to
 //! `Rider_SolveLegIK` and the sine/cosine outputs live in a scratch frame below `sp` of the size
 //! the old body's frame gave them (`0x1b0`), because register-level callees fill or read them.
@@ -20,7 +20,7 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
     BoneRecord, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,6 +38,8 @@ type V4 = [VuF32; 4];
 // --- Guest functions still called by address. ------------------------------------------------
 
 /// `int Rider_GetSubState(Rider*)`.
+/// The spin sub-state's pose record (`RiderSpinSub_ApplyPoseRotation`'s first argument).
+const SPIN_SUB_POSE: u32 = 0x230;
 const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void RiderSpinSub_ApplyPoseRotation(SpinSub*, Xform* root)`.
 const SPIN_SUB_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
@@ -55,30 +58,6 @@ const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's position (`+0x110`) and rotation quaternion (`+0x120`), the root transform.
-const R_POS: u32 = 0x110;
-const R_ROT: u32 = 0x120;
-/// The root transform used when the bones are reset (`+0x130` position, `+0x140` rotation).
-const R_ROOT_POS: u32 = 0x130;
-const R_ROOT_ROT: u32 = 0x140;
-/// Non-zero: reset the root bones this frame.
-const R_RESET_ROOT: u32 = 0x150;
-/// The world matrix (three rows, then the position at `+0x30`).
-const R_WORLD_MATRIX: u32 = 0x160;
-/// The spin input (`+0x2c8`), the spine twist amount (`+0x2bc`), the leg weight (`+0x318`) and
-/// the spine tilt amount (`+0x31c`).
-const R_SPIN: u32 = 0x2c8;
-const R_TWIST: u32 = 0x2bc;
-const R_LEG_WEIGHT: u32 = 0x318;
-const R_TILT: u32 = 0x31c;
-/// The ground up vector (`+0x370`) and the vector the spine turns towards (`+0x390`).
-const R_UP: u32 = 0x370;
-const R_TWIST_TARGET: u32 = 0x390;
-/// The spin sub-state object (`+0x77c`; its `+0x230` is the pose rotation part).
-const R_SPIN_SUB: u32 = 0x77c;
-const SPIN_SUB_POSE: u32 = 0x230;
-/// The rider's model (`+0x780`).
-const R_MODEL: u32 = 0x780;
 /// The model's bone offsets (`+0x24`, 16 bytes a bone), bone rotations (`+0x28`, 16 bytes a bone),
 /// bones (`+0x2c`, 32 bytes a bone: position, then rotation at `+0x10`) and scale (`+0x140`).
 const M_BONE_OFFSETS: u32 = 0x24;
@@ -86,17 +65,13 @@ const M_BONE_ROTATIONS: u32 = 0x28;
 #[cfg(all(test, feature = "ee-reference"))]
 const M_BONES: u32 = 0x2c;
 const M_SCALE: u32 = 0x140;
-/// The bone indices: the spine (`+0x8a0`) and the pelvis (`+0x8a4`).
-const R_SPINE_BONE: u32 = 0x8a0;
-const R_PELVIS_BONE: u32 = 0x8a4;
-/// The leg descriptors (`+0x8e0`, `+0x910`): the hip offset at `+0x10`, the rotation at `+0x20`.
+/// The leg descriptors (`+0x8e0`, `+0x910`), handed to `Rider_SolveLegIK` by address.
 const R_LEG_A: u32 = 0x8e0;
 const R_LEG_B: u32 = 0x910;
-const LEG_OFFSET: u32 = 0x10;
-const LEG_ROTATION: u32 = 0x20;
-/// A bone's rotation quaternion (`+0x10`).
-#[cfg(all(test, feature = "ee-reference"))]
-const BONE_ROT: u32 = 0x10;
+/// The smoothed channels whose current value is the spin input (18) and the spine twist amount
+/// (17).
+const SPIN_CHANNEL: usize = 18;
+const TWIST_CHANNEL: usize = 17;
 /// The sub-state in which the board spins (5) and the one without leg and spin work (13).
 const SUB_STATE_SPIN: u32 = 5;
 const SUB_STATE_NO_LEGS: u32 = 0xd;
@@ -365,13 +340,12 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
 
 fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     // The root transform, spun and leaned by the register-level helpers through the frame.
-    let rot = rdq(c, r.wrapping_add(R_ROT));
-    let pos = rdq(c, r.wrapping_add(R_POS));
+    let (rot, pos) = read_rider(c, r, |x| (lanes(x.rotation), lanes(x.position)));
     wrq(c, buf + FR_ROT, rot);
     wrq(c, buf + FR_POS, pos);
     let sub = gcall(c, GET_SUB_STATE, [r])?;
     if sub == SUB_STATE_SPIN {
-        let spin_sub = rd32(c, r.wrapping_add(R_SPIN_SUB));
+        let spin_sub = read_rider(c, r, |x| x.rider_handler);
         gcall(
             c,
             SPIN_SUB_APPLY_POSE_ROTATION,
@@ -387,7 +361,7 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     let mut pose_pos = pos;
     let sub = gcall(c, GET_SUB_STATE, [r])?;
     if sub != SUB_STATE_NO_LEGS {
-        let spin = rdf(c, r.wrapping_add(R_SPIN));
+        let spin = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[SPIN_CHANNEL].cur));
         if !spin.eq_s(FpuF32::ZERO) {
             let axis = rdq(c, AXIS_Y);
             let scaled = vscale(axis, vu(spin));
@@ -399,28 +373,32 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     wrq(c, buf + FR_POSE + 0x10, rot);
     wrq(c, buf + FR_POSE + 0x20, pos);
     wrq(c, buf + FR_POSE + 0x30, rot);
-    if rd32(c, r.wrapping_add(R_RESET_ROOT)) != 0 {
+    if read_rider(c, r, |x| x.use_root_pose_override) != 0 {
         reset_root_bones(c, r);
-        let root_pos = rdq(c, r.wrapping_add(R_ROOT_POS));
-        let root_rot = rdq(c, r.wrapping_add(R_ROOT_ROT));
+        let (root_pos, root_rot) = read_rider(c, r, |x| {
+            (
+                lanes(x.root_pose_override_pos),
+                lanes(x.root_pose_override_rot),
+            )
+        });
         wrq(c, buf + FR_POSE + 0x20, root_pos);
         wrq(c, buf + FR_POSE + 0x30, root_rot);
     }
 
     // Forward kinematics.
-    let model = rd32(c, r.wrapping_add(R_MODEL));
+    let model = read_rider(c, r, |x| x.anim_model);
     gcall(c, MODEL_APPLY_POSE, [model, buf + FR_POSE])?;
 
     // The spine: twist, tilt, and the pelvis hung from it.
-    let twist = rdf(c, r.wrapping_add(R_TWIST));
+    let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
     if !twist.eq_s(FpuF32::ZERO) {
         let bone = spine_twist(c, r, buf)?;
-        let spine_model = rd32(c, r.wrapping_add(R_MODEL));
-        let tilt = rdf(c, r.wrapping_add(R_TILT));
+        let spine_model = read_rider(c, r, |x| x.anim_model);
+        let tilt = FpuF32::from_f32(read_rider(c, r, |x| x.chatter_mag));
         if FpuF32::ZERO.lt(tilt) {
-            let up = rdq(c, r.wrapping_add(R_UP));
+            let up = lanes(read_rider(c, r, |x| x.ground_normal));
             let lifted = vscale(up, vu(tilt));
-            let twist = rdf(c, r.wrapping_add(R_TWIST));
+            let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
             let moved = vscale(lifted, vu(twist));
             let mut rec = bone_rec(c, spine_model, bone);
             let at = rec_pos(&rec);
@@ -428,17 +406,17 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
             rec[..4].copy_from_slice(&new.map(|l| l.0));
             set_bone_rec(c, spine_model, bone, rec);
         }
-        let model = rd32(c, r.wrapping_add(R_MODEL));
+        let model = read_rider(c, r, |x| x.anim_model);
         rehang_pelvis(c, r, model, bone);
     }
 
     // The legs.
     let sub = gcall(c, GET_SUB_STATE, [r])?;
     if sub != SUB_STATE_NO_LEGS {
-        let weight = rdf(c, r.wrapping_add(R_LEG_WEIGHT));
+        let weight = FpuF32::from_f32(read_rider(c, r, |x| x.leg_ik));
         if !weight.eq_s(FpuF32::ZERO) {
-            let model = rd32(c, r.wrapping_add(R_MODEL));
-            let index = rd32(c, r.wrapping_add(R_PELVIS_BONE));
+            let model = read_rider(c, r, |x| x.anim_model);
+            let index = read_rider(c, r, |x| x.bone_board_child as u32);
             leg(c, r, buf, model, index, R_LEG_A)?;
             leg(c, r, buf, model, index, R_LEG_B)?;
         }
@@ -448,11 +426,14 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     let rot = rdq(c, buf + FR_ROT);
     let pos = rdq(c, buf + FR_POS);
     let rows = quat_rows(rot);
-    let world = r.wrapping_add(R_WORLD_MATRIX);
-    wrq(c, world + 0x30, pos);
-    wrq(c, world, rows[0]);
-    wrq(c, world + 0x10, rows[1]);
-    wrq(c, world + 0x20, rows[2]);
+    with_rider(c, r, |x| {
+        x.rider_root = [
+            floats(rows[0]),
+            floats(rows[1]),
+            floats(rows[2]),
+            floats(pos),
+        ];
+    });
     gcall(c, UPDATE_SPHERE_TREE, [r])?;
     Ok(())
 }
@@ -460,14 +441,16 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
 /// Root bones `+0x8a0` and `+0x8a4`: offsets reset to the pivot, rotations to the identity (each
 /// store reloads the model and the bone index, as the old body did).
 fn reset_root_bones(c: &mut Cpu, r: u32) {
+    let spine: fn(&Rider) -> u32 = |x| x.bone_board_root as u32;
+    let pelvis: fn(&Rider) -> u32 = |x| x.bone_board_child as u32;
     for (index_at, table, src) in [
-        (R_SPINE_BONE, M_BONE_OFFSETS, PIVOT),
-        (R_SPINE_BONE, M_BONE_ROTATIONS, IDENTITY_QUAT),
-        (R_PELVIS_BONE, M_BONE_OFFSETS, PIVOT),
-        (R_PELVIS_BONE, M_BONE_ROTATIONS, IDENTITY_QUAT),
+        (spine, M_BONE_OFFSETS, PIVOT),
+        (spine, M_BONE_ROTATIONS, IDENTITY_QUAT),
+        (pelvis, M_BONE_OFFSETS, PIVOT),
+        (pelvis, M_BONE_ROTATIONS, IDENTITY_QUAT),
     ] {
-        let model = rd32(c, r.wrapping_add(R_MODEL));
-        let index = rd32(c, r.wrapping_add(index_at));
+        let model = read_rider(c, r, |x| x.anim_model);
+        let index = read_rider(c, r, index_at);
         let q = rdq(c, src);
         set_pose_q(c, model, table, index, q);
     }
@@ -477,8 +460,8 @@ fn reset_root_bones(c: &mut Cpu, r: u32) {
 /// angle between them (`asin` of the axis length, mirrored when the dot product is negative);
 /// nothing happens when the axis is too short. Returns the bone (its index).
 fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let index = rd32(c, r.wrapping_add(R_SPINE_BONE));
+    let model = read_rider(c, r, |x| x.anim_model);
+    let index = read_rider(c, r, |x| x.bone_board_root as u32);
     let bone = index;
     let rec = bone_rec(c, model, bone);
     let min_len = lit(c, LIT_MIN_LEN);
@@ -505,7 +488,7 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let axis: V4 = [vu(x), vu(y), vu(z), VuF32::ZERO];
 
     // The turn axis `+0x390 x axis`, its length through the VU's `sqrt`.
-    let target = rdq(c, r.wrapping_add(R_TWIST_TARGET));
+    let target = lanes(read_rider(c, r, |x| x.damp_ground_normal));
     let turn = vcross(target, axis);
     let len = VuF32::sqrt(vdot(turn, turn));
     // The old body moves Q (the length) into `f12` for the compare and leaves it there.
@@ -517,7 +500,7 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     // Unit turn axis (`div` into Q, then a vector times Q), and which way the axes lean.
     let q = VuF32::div(VuF32::ONE, len);
     let unit = vscale(turn, q);
-    let target = rdq(c, r.wrapping_add(R_TWIST_TARGET));
+    let target = lanes(read_rider(c, r, |x| x.damp_ground_normal));
     let along = FpuF32(vdot(target, axis).0);
     let behind = along.lt(FpuF32::ZERO);
     let reach = FpuF32(len.0).min(FpuF32::ONE);
@@ -528,12 +511,12 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let asin = FpuF32(c.f[0]);
     let (angle, at) = if behind {
         let offset = lit(c, LIT_ANGLE_BEHIND);
-        let twist = rdf(c, r.wrapping_add(R_TWIST));
+        let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
         let t = (asin - offset) * twist;
         (t * HALF, buf + FR_SIN_COS_BEHIND)
     } else {
         let offset = lit(c, LIT_ANGLE_AHEAD);
-        let twist = rdf(c, r.wrapping_add(R_TWIST));
+        let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
         let t = (offset - asin) * twist;
         (t * HALF, buf + FR_SIN_COS_AHEAD)
     };
@@ -560,7 +543,7 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 /// The pelvis (`+0x8a4`) re-hung from the twisted spine bone: rotation `bone.rot (x) local rot`,
 /// position `bone.pos + rotate(bone.rot, scaled offset - pivot)`. `bone` is the spine bone's index.
 fn rehang_pelvis(c: &mut Cpu, r: u32, model: u32, bone: u32) {
-    let index = rd32(c, r.wrapping_add(R_PELVIS_BONE));
+    let index = read_rider(c, r, |x| x.bone_board_child as u32);
     let scale = [
         rdf(c, model.wrapping_add(M_SCALE)),
         rdf(c, model.wrapping_add(M_SCALE + 4)),
@@ -593,11 +576,17 @@ fn rehang_pelvis(c: &mut Cpu, r: u32, model: u32, bone: u32) {
 /// (`sp+0x60`: position, rotation, and the copies the old body left at `+0x80`, `+0x90`,
 /// `+0xa0`), then `Rider_SolveLegIK(r, desc, &target)` with the leg weight in `f12`.
 fn leg(c: &mut Cpu, r: u32, buf: u32, model: u32, pelvis_bone: u32, desc: u32) -> R<()> {
+    let right = desc == R_LEG_A;
     let pelvis = bone_rec(c, model, pelvis_bone);
     let pelvis_rot = rec_rot(&pelvis);
-    let local = rdq(c, r.wrapping_add(desc + LEG_ROTATION));
+    let (offset, local) = read_rider(c, r, |x| {
+        let leg = if right { &x.right_leg } else { &x.left_leg };
+        (
+            lanes(leg.board_relative_pose[0]),
+            lanes(leg.board_relative_pose[1]),
+        )
+    });
     let rot = qmul(pelvis_rot, local);
-    let offset = rdq(c, r.wrapping_add(desc + LEG_OFFSET));
     let pivot = rdq(c, PIVOT);
     let rel = vsub(offset, pivot);
     let turned = rotate_by_quat(pelvis_rot, rel);
@@ -609,7 +598,7 @@ fn leg(c: &mut Cpu, r: u32, buf: u32, model: u32, pelvis_bone: u32, desc: u32) -
     wrq(c, target + 0x20, pos);
     wrq(c, target + 0x30, rot);
     wrq(c, target + 0x40, pos);
-    c.f[12] = rd32(c, r.wrapping_add(R_LEG_WEIGHT));
+    c.f[12] = read_rider(c, r, |x| x.leg_ik.to_bits());
     gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])?;
     Ok(())
 }
@@ -627,6 +616,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const BONE_ROT: u32 = 0x10;
+
+    // The rider's field offsets the fixtures write (the old body reads the raw bytes).
+    const R_POS: u32 = 0x110;
+    const R_ROT: u32 = 0x120;
+    const R_ROOT_POS: u32 = 0x130;
+    const R_ROOT_ROT: u32 = 0x140;
+    const R_RESET_ROOT: u32 = 0x150;
+    const R_SPIN: u32 = 0x2c8;
+    const R_TWIST: u32 = 0x2bc;
+    const R_LEG_WEIGHT: u32 = 0x318;
+    const R_TILT: u32 = 0x31c;
+    const R_UP: u32 = 0x370;
+    const R_TWIST_TARGET: u32 = 0x390;
+    const R_SPIN_SUB: u32 = 0x77c;
+    const R_MODEL: u32 = 0x780;
+    const R_SPINE_BONE: u32 = 0x8a0;
+    const R_PELVIS_BONE: u32 = 0x8a4;
+    const LEG_OFFSET: u32 = 0x10;
+    const LEG_ROTATION: u32 = 0x20;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, elf_image};
 

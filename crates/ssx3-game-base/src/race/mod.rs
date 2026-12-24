@@ -8,9 +8,23 @@
 //! typed object owns (an embedded sub-object with its own methods) is a `skip` range.
 
 pub mod ai;
+pub mod air_predictor;
 pub mod camera;
+pub mod focus_man;
 pub mod game_module;
+pub mod metrix;
+pub mod rider;
+pub mod rider_handler;
+pub mod rider_owner;
+pub mod sphere_tree;
+pub mod surf_prop;
 
 pub use ai::{Ai, ai_table_word};
+pub use air_predictor::{AirPredictor, read_air_predictor, with_air_predictor};
 pub use camera::{CameraBase, ChaseAlgorithm, GameCamera, camera_base, read_camera_base};
+pub use focus_man::{FocusMan, read_focus_man, with_focus_man};
 pub use game_module::GameModule;
+pub use metrix::{RiderMetrix, TrickNameDef, read_metrix, with_metrix};
+pub use rider::{Rider, lend_rider, read_rider, with_rider};
+pub use sphere_tree::{RiderSphereTree, read_sphere_tree, with_sphere_tree};
+pub use surf_prop::{SurfData, SurfPropCache, read_surf_prop, with_surf_prop};

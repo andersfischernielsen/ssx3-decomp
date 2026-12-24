@@ -2,11 +2,13 @@
 //! `list-n10-intersect-riderspheretree-1`): the rider sphere tree (`RiderSphereTree`) and the
 //! triangle segment test that goes with it.
 //!
-//! The tree stays in guest RAM where the register-level collision code still reads it, through
-//! the named offsets below: `+0x00` the type, `+0x10` the centre (a quadword), `+0x20` the
-//! radius, `+0x24` the user word, `+0x28` the mask of live spheres (all ones after `Init`, zero
-//! for a leaf), `+0x2c` the sphere count, and from `+0x30` the spheres, `0x20` bytes each (the
-//! position quadword, the radius at `+0x10`, the id at `+0x14`).
+//! The tree is a typed `RiderSphereTree` (`ssx3_game_base::race`): `bone_poses` the type word,
+//! `bound_cen` / `bound_rad` the centre and radius, `bound_bone` the user word, `sph_mask` the
+//! mask of live spheres (all ones after `Init`, zero for a leaf), `list_len` the sphere count and
+//! `sph_list` the 20 spheres (position, radius, id). A count over 20 reaches words past the
+//! declared struct: those spheres stay raw (`child` and the `CHILD_*` offsets). The caller's
+//! arrays and output buffers are raw guest words, read through `peek_at` and written through
+//! `lend_at`.
 //!
 //! `RiderSphereTree_dtor` still calls the register-level `__builtin_delete` by address.
 //! `VU0_TriangleIntersect` no longer runs the VU0 microprogram at `0x6e0`: it is the same
@@ -47,6 +49,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ps2f::{floats, lanes};
+use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,15 +63,11 @@ type V3 = [VuF32; 3];
 /// `__builtin_delete(ptr, flags)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
-// --- `RiderSphereTree` layout. ----------------------------------------------------------------
+// --- Spheres past the declared 20. -------------------------------------------------------------
 
-const TYPE: u32 = 0x00;
-const CENTER: u32 = 0x10;
-const RADIUS: u32 = 0x20;
-const USER: u32 = 0x24;
-const MASK: u32 = 0x28;
-const COUNT: u32 = 0x2c;
-/// The first sphere, and the size of one.
+/// The spheres the typed struct declares.
+const SPHERE_SLOTS: u32 = 20;
+/// The first sphere, and the size of one (the spheres past `SPHERE_SLOTS`, raw).
 const CHILDREN: u32 = 0x30;
 const CHILD_STRIDE: u32 = 0x20;
 const CHILD_POS: u32 = 0x00;
@@ -160,6 +160,74 @@ fn child(tree: u32, i: u32) -> u32 {
         .wrapping_add(i.wrapping_mul(CHILD_STRIDE))
 }
 
+/// A raw word the caller owns (an array or a pointer it passed), read through `peek_at`.
+fn peek32(c: &mut Cpu, a: u32) -> u32 {
+    c.peek_at(&[a], |c| rd32(c, a))
+}
+
+fn peekq(c: &mut Cpu, a: u32) -> V4 {
+    c.peek_at(&[a], |c| rdq(c, a))
+}
+
+/// The sphere's typed slot, if it is one of the declared 20.
+fn slot(i: u32) -> Option<usize> {
+    (i < SPHERE_SLOTS).then_some(i as usize)
+}
+
+fn tree_mask(c: &mut Cpu, tree: u32) -> u32 {
+    read_sphere_tree(c, tree, |t| t.sph_mask)
+}
+
+fn tree_count(c: &mut Cpu, tree: u32) -> i32 {
+    read_sphere_tree(c, tree, |t| t.list_len)
+}
+
+fn sphere_pos(c: &mut Cpu, tree: u32, i: u32) -> V4 {
+    match slot(i) {
+        Some(s) => lanes(read_sphere_tree(c, tree, |t| t.sph_list[s].cen)),
+        None => rdq(c, child(tree, i).wrapping_add(CHILD_POS)),
+    }
+}
+
+fn sphere_radius(c: &mut Cpu, tree: u32, i: u32) -> FpuF32 {
+    match slot(i) {
+        Some(s) => FpuF32(read_sphere_tree(c, tree, |t| t.sph_list[s].rad.to_bits())),
+        None => rdf(c, child(tree, i).wrapping_add(CHILD_RADIUS)),
+    }
+}
+
+/// Sphere `i`'s position and radius.
+fn sphere(c: &mut Cpu, tree: u32, i: u32) -> (V4, FpuF32) {
+    match slot(i) {
+        Some(s) => {
+            let (p, r) = read_sphere_tree(c, tree, |t| (t.sph_list[s].cen, t.sph_list[s].rad));
+            (lanes(p), FpuF32(r.to_bits()))
+        }
+        None => (sphere_pos(c, tree, i), sphere_radius(c, tree, i)),
+    }
+}
+
+fn set_sphere_id(c: &mut Cpu, tree: u32, i: u32, id: u32) {
+    match slot(i) {
+        Some(s) => with_sphere_tree(c, tree, |t| t.sph_list[s].bone = id as i32),
+        None => wr32(c, child(tree, i).wrapping_add(CHILD_ID), id),
+    }
+}
+
+fn set_sphere_radius(c: &mut Cpu, tree: u32, i: u32, bits: u32) {
+    match slot(i) {
+        Some(s) => with_sphere_tree(c, tree, |t| t.sph_list[s].rad = f32::from_bits(bits)),
+        None => wr32(c, child(tree, i).wrapping_add(CHILD_RADIUS), bits),
+    }
+}
+
+fn set_sphere_pos(c: &mut Cpu, tree: u32, i: u32, p: V4) {
+    match slot(i) {
+        Some(s) => with_sphere_tree(c, tree, |t| t.sph_list[s].cen = floats(p)),
+        None => wrq(c, child(tree, i).wrapping_add(CHILD_POS), p),
+    }
+}
+
 // --- RiderSphereTree_dtor. ---------------------------------------------------------------------
 
 /// `RiderSphereTree::~RiderSphereTree(flags)`: the tree owns nothing; bit 0 of `flags` asks for
@@ -198,26 +266,29 @@ fn rider_sphere_tree_init(
     user: u32,
     radius: FpuF32,
 ) {
-    wr32(c, this.wrapping_add(COUNT), count as u32);
-    wr32(c, this.wrapping_add(MASK), u32::MAX);
+    with_sphere_tree(c, this, |t| {
+        t.list_len = count as i32;
+        t.sph_mask = u32::MAX;
+    });
     if count > 0 {
         let stored = count as i32;
         let mut i = 0u32;
         loop {
-            let k = child(this, i);
-            let id = rd32(c, ids.wrapping_add(4u32.wrapping_mul(i)));
-            wr32(c, k.wrapping_add(CHILD_ID), id);
-            let r = rd32(c, radii.wrapping_add(4u32.wrapping_mul(i)));
-            wr32(c, k.wrapping_add(CHILD_RADIUS), r);
+            let id = peek32(c, ids.wrapping_add(4u32.wrapping_mul(i)));
+            set_sphere_id(c, this, i, id);
+            let r = peek32(c, radii.wrapping_add(4u32.wrapping_mul(i)));
+            set_sphere_radius(c, this, i, r);
             i = i.wrapping_add(1);
             if (i as i32) >= stored {
                 break;
             }
         }
     }
-    wr32(c, this.wrapping_add(USER), user);
-    wr32(c, this.wrapping_add(TYPE), kind);
-    wrf(c, this.wrapping_add(RADIUS), radius);
+    with_sphere_tree(c, this, |t| {
+        t.bound_bone = user as i32;
+        t.bone_poses = kind;
+        t.bound_rad = f32::from_bits(radius.0);
+    });
 }
 
 // --- RiderSphereTree_SetSpheres. ---------------------------------------------------------------
@@ -238,25 +309,26 @@ fn rider_sphere_tree_set_spheres(
     center: u32,
     radius: FpuF32,
 ) {
-    wr32(c, this.wrapping_add(COUNT), count as u32);
+    with_sphere_tree(c, this, |t| t.list_len = count as i32);
     if count > 0 {
         let mut i = 0u32;
         loop {
-            let k = child(this, i);
-            let q = c.bus.read128(pos.wrapping_add(16u32.wrapping_mul(i)));
-            c.bus.write128(k.wrapping_add(CHILD_POS), q);
-            let r = rd32(c, radii.wrapping_add(4u32.wrapping_mul(i)));
-            wr32(c, k.wrapping_add(CHILD_RADIUS), r);
-            let stored = rd32(c, this.wrapping_add(COUNT)) as i32;
+            let q = peekq(c, pos.wrapping_add(16u32.wrapping_mul(i)));
+            set_sphere_pos(c, this, i, q);
+            let r = peek32(c, radii.wrapping_add(4u32.wrapping_mul(i)));
+            set_sphere_radius(c, this, i, r);
+            let stored = tree_count(c, this);
             i = i.wrapping_add(1);
             if (i as i32) >= stored {
                 break;
             }
         }
     }
-    let q = c.bus.read128(center);
-    wrf(c, this.wrapping_add(RADIUS), radius);
-    c.bus.write128(this.wrapping_add(CENTER), q);
+    let q = peekq(c, center);
+    with_sphere_tree(c, this, |t| {
+        t.bound_rad = f32::from_bits(radius.0);
+        t.bound_cen = floats(q);
+    });
 }
 
 // --- RiderSphereTree_GetBounds. ----------------------------------------------------------------
@@ -273,55 +345,59 @@ fn rider_sphere_tree_get_bounds(c: &mut Cpu, tree: u32, mn: u32, mx: u32) {
     let large = rd32(c, gp.wrapping_sub(LARGE_LIT));
     let neg_large = rd32(c, gp.wrapping_sub(NEG_LARGE_LIT));
     let one = VuF32::ONE;
-    wrq(c, mn, [VuF32(large), VuF32(large), VuF32(large), one]);
-    wrq(
-        c,
-        mx,
-        [VuF32(neg_large), VuF32(neg_large), VuF32(neg_large), one],
-    );
-    if rd32(c, tree.wrapping_add(MASK)) == 0 {
-        let radius = |c: &mut Cpu| vu(rdf(c, tree.wrapping_add(RADIUS)));
-        let rad = radius(c);
-        let r = [rad, rad, rad, VuF32::ZERO];
-        let center = rdq(c, tree.wrapping_add(CENTER));
-        wrq(c, mn, vsub(center, r));
-        let rad = radius(c);
-        let r = [rad, rad, rad, VuF32::ZERO];
-        let center = rdq(c, tree.wrapping_add(CENTER));
-        wrq(c, mx, vadd(center, r));
-        return;
-    }
-    let mut count = rd32(c, tree.wrapping_add(COUNT)) as i32;
-    if count <= 0 {
-        return;
-    }
-    let mut i = 0u32;
-    loop {
-        if rd32(c, tree.wrapping_add(MASK)) & (1u32 << (i & 31)) != 0 {
-            let k = child(tree, i);
-            let rad = vu(rdf(c, k.wrapping_add(CHILD_RADIUS)));
-            let r = [rad, rad, rad, one];
-            let below = vsub(rdq(c, k.wrapping_add(CHILD_POS)), r);
-            for (l, lane) in below.iter().take(3).enumerate() {
-                let at = mn.wrapping_add(4 * l as u32);
-                if fp(*lane).lt(rdf(c, at)) {
-                    wrf(c, at, fp(*lane));
+    // The two output boxes are the caller's raw words.
+    c.lend_at(&[mn, mx], |c| {
+        wrq(c, mn, [VuF32(large), VuF32(large), VuF32(large), one]);
+        wrq(
+            c,
+            mx,
+            [VuF32(neg_large), VuF32(neg_large), VuF32(neg_large), one],
+        );
+        if tree_mask(c, tree) == 0 {
+            let radius =
+                |c: &mut Cpu| vu(FpuF32(read_sphere_tree(c, tree, |t| t.bound_rad.to_bits())));
+            let center = |c: &mut Cpu| lanes(read_sphere_tree(c, tree, |t| t.bound_cen));
+            let rad = radius(c);
+            let r = [rad, rad, rad, VuF32::ZERO];
+            let cen = center(c);
+            wrq(c, mn, vsub(cen, r));
+            let rad = radius(c);
+            let r = [rad, rad, rad, VuF32::ZERO];
+            let cen = center(c);
+            wrq(c, mx, vadd(cen, r));
+            return;
+        }
+        let mut count = tree_count(c, tree);
+        if count <= 0 {
+            return;
+        }
+        let mut i = 0u32;
+        loop {
+            if tree_mask(c, tree) & (1u32 << (i & 31)) != 0 {
+                let rad = vu(sphere_radius(c, tree, i));
+                let r = [rad, rad, rad, one];
+                let below = vsub(sphere_pos(c, tree, i), r);
+                for (l, lane) in below.iter().take(3).enumerate() {
+                    let at = mn.wrapping_add(4 * l as u32);
+                    if fp(*lane).lt(rdf(c, at)) {
+                        wrf(c, at, fp(*lane));
+                    }
+                }
+                let above = vadd(sphere_pos(c, tree, i), r);
+                for (l, lane) in above.iter().take(3).enumerate() {
+                    let at = mx.wrapping_add(4 * l as u32);
+                    if rdf(c, at).lt(fp(*lane)) {
+                        wrf(c, at, fp(*lane));
+                    }
                 }
             }
-            let above = vadd(rdq(c, k.wrapping_add(CHILD_POS)), r);
-            for (l, lane) in above.iter().take(3).enumerate() {
-                let at = mx.wrapping_add(4 * l as u32);
-                if rdf(c, at).lt(fp(*lane)) {
-                    wrf(c, at, fp(*lane));
-                }
+            count = tree_count(c, tree);
+            i = i.wrapping_add(1);
+            if (i as i32) >= count {
+                break;
             }
         }
-        count = rd32(c, tree.wrapping_add(COUNT)) as i32;
-        i = i.wrapping_add(1);
-        if (i as i32) >= count {
-            break;
-        }
-    }
+    });
 }
 
 // --- RiderSphereTree_Intersect. ----------------------------------------------------------------
@@ -353,26 +429,27 @@ fn probe(c1: V4, r1: FpuF32, c2: V4, r2: FpuF32) -> Probe {
 /// sphere), `point` the surface point of `a`'s sphere that it ends at; answers whether a pair
 /// overlapped.
 fn rider_sphere_tree_intersect(c: &mut Cpu, a: u32, b: u32, push: u32, point: u32) -> bool {
-    let a_center = rdq(c, a.wrapping_add(CENTER));
-    let a_radius = rdf(c, a.wrapping_add(RADIUS));
-    let b_center = rdq(c, b.wrapping_add(CENTER));
-    let b_radius = rdf(c, b.wrapping_add(RADIUS));
+    let (a_center, a_radius, a_count) = read_sphere_tree(c, a, |t| {
+        (
+            lanes(t.bound_cen),
+            FpuF32(t.bound_rad.to_bits()),
+            t.list_len,
+        )
+    });
+    let (b_center, b_radius) = read_sphere_tree(c, b, |t| {
+        (lanes(t.bound_cen), FpuF32(t.bound_rad.to_bits()))
+    });
     if probe(b_center, b_radius, a_center, a_radius).apart {
         return false;
     }
-    let a_count = rd32(c, a.wrapping_add(COUNT)) as i32;
     for i in 0..a_count.max(0) as u32 {
-        let ak = child(a, i);
-        let a_pos = rdq(c, ak.wrapping_add(CHILD_POS));
-        let a_rad = rdf(c, ak.wrapping_add(CHILD_RADIUS));
+        let (a_pos, a_rad) = sphere(c, a, i);
         if probe(b_center, b_radius, a_pos, a_rad).apart {
             continue;
         }
-        let b_count = rd32(c, b.wrapping_add(COUNT)) as i32;
+        let b_count = tree_count(c, b);
         for j in 0..b_count.max(0) as u32 {
-            let bk = child(b, j);
-            let b_pos = rdq(c, bk.wrapping_add(CHILD_POS));
-            let b_rad = rdf(c, bk.wrapping_add(CHILD_RADIUS));
+            let (b_pos, b_rad) = sphere(c, b, j);
             let p = probe(b_pos, b_rad, a_pos, a_rad);
             if p.apart {
                 continue;
@@ -380,12 +457,13 @@ fn rider_sphere_tree_intersect(c: &mut Cpu, a: u32, b: u32, push: u32, point: u3
             let inv = VuF32::rsqrt(VuF32::ONE, vu(p.dist2));
             let normal = vscale(p.diff, inv);
             let depth = p.sum - p.dist2.sqrt();
-            wrq(c, push, vscale(normal, vu(depth)));
+            let pushed = vscale(normal, vu(depth));
+            c.lend_at(&[push], |c| wrq(c, push, pushed));
             // The surface point: the sphere of `a` read after the store to `push`.
-            let rad = rdf(c, ak.wrapping_add(CHILD_RADIUS));
+            let rad = sphere_radius(c, a, i);
             let along = vscale(normal, vu(rad - depth));
-            let pos = rdq(c, ak.wrapping_add(CHILD_POS));
-            wrq(c, point, vsub(pos, along));
+            let pos = sphere_pos(c, a, i);
+            c.lend_at(&[point], |c| wrq(c, point, vsub(pos, along)));
             return true;
         }
     }
@@ -676,6 +754,11 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     const SEEDS: u32 = 300;
+    /// The tree's raw offsets (the fixtures write the bytes the old body reads).
+    const CENTER: u32 = 0x10;
+    const RADIUS: u32 = 0x20;
+    const MASK: u32 = 0x28;
+    const COUNT: u32 = 0x2c;
     /// The gate word of this unit's fake, its magic, where the wrappers store `v0`, and where the
     /// fake `__builtin_delete` records its arguments (four registers, low then high word) and how
     /// often it ran (outside the random-filled scratch, in the fixture area).
@@ -885,10 +968,8 @@ mod tests {
 
     /// `SetSpheres`: no spheres and 1 to 8 (each position quadword and radius), the whole-register
     /// counts of `WIDE_COUNTS`, the position and centre pointers now and then with low bits set
-    /// (`lq` ignores them), the radius an edge float. By a random pick: a tree at 4, 8 or 12
-    /// bytes past a quadword (the first sphere's position quadword covers the count, which then
-    /// is lane x, y or z of the first position: 0, 1, 2, 5 or negative, so the loop ends
-    /// early or late), the position array starting at the tree's first sphere (later positions
+    /// (`lq` ignores them), the radius an edge float. By a random pick: a tree 16, 32 or 48
+    /// bytes past `TREE_A` (the typed tree is on a quadword), the position array starting at the tree's first sphere (later positions
     /// are spheres already written), or the radius array at the first sphere's position quadword
     /// or one word before the first sphere's radius. Not reachable: none.
     #[test]
@@ -908,11 +989,8 @@ mod tests {
                 };
                 match r.next_u32() % 6 {
                     1 | 2 => {
-                        this = TREE_A + 4 * (1 + r.next_u32() % 3);
-                        const SMALL: [u32; 6] = [0, 1, 2, 5, u32::MAX, 0x8000_0000];
-                        let lane = (this - TREE_A) / 4 - 1;
-                        c.bus
-                            .write32(POS + 4 * lane, SMALL[(r.next_u32() % 6) as usize]);
+                        // The typed tree sits on a quadword (was 4, 8 or 12 bytes past one).
+                        this = TREE_A + 0x10 * (1 + r.next_u32() % 3);
                         pos = POS;
                     }
                     3 => pos = TREE_A + CHILDREN,
@@ -1028,12 +1106,12 @@ mod tests {
 
     /// `GetBounds` with an output buffer on the tree or its spheres, by seed % 10 (the box starts
     /// in the buffers, before the mask is read, so the tree can change under it):
-    /// 0, 1 a leaf whose centre quadword is `min` or `max`; 2 a leaf at 8 bytes past a quadword
-    /// with `min` over its radius and user words; 3 a leaf at 4 bytes past one with `min` or
+    /// 0, 1 a leaf whose centre quadword is `min` or `max`; 2 a leaf 16 bytes past `TREE_A`
+    /// with `min` over its radius and user words; 3 the same with `min` or
     /// `max` over its radius, user and mask (the mask becomes 1.0: sphere 23 to 29 live); 4, 5
     /// `min` or `max` over sphere j's position (a large radius, so every lane of the box moves
     /// the position, which is read again for the upper corner), 6 over its radius word, 7 `min`
-    /// and `max` the same buffer (leaf or not); 8 the tree at 4, 8 or 12 bytes past a quadword,
+    /// and `max` the same buffer (leaf or not); 8 the tree 32 or 64 bytes past `TREE_A`,
     /// `min` over the first sphere's position quadword, which holds the count (and the mask):
     /// the count starts at +1e10 and the first sphere's lower corner makes it negative, the
     /// loop ends only because the count is read again; 9 the same with `max` (the count is
@@ -1050,9 +1128,10 @@ mod tests {
                 lits(c);
                 let scene = seed % 10;
                 let skew = match scene {
-                    2 => 8,
-                    3 => 4,
-                    8 | 9 => 4 * (1 + r.next_u32() % 3),
+                    2 | 3 => 0x10,
+                    // 0x20 or 0x40: the quad at `TREE_A + 0x30` lies on the centre or below the
+                    // tree, never on its mask and count (those would run away).
+                    8 | 9 => 0x20 * (1 + r.next_u32() % 2),
                     _ => 0,
                 };
                 let t = TREE_A + skew;

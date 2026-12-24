@@ -1,7 +1,7 @@
 //! `boardsparkfx` (visual effects), native (`docs/plans/single-loop.md`, cluster n27, list
 //! `list-n27-visualfx-boardsparkfx-1`): the board-spark active update.
 //!
-//! The effect, its rider, the app/game/surface chain, the rider's model/bone matrices, the
+//! The rider is read through the typed `Rider`. The effect, the app/game/surface chain, the rider's bone matrices, the
 //! dynamic emitter and its restart vtable, the global random seed, the frame clock, the
 //! board-colour table at `0x004fa398` and the gp-relative float literals stay in guest RAM at
 //! their original addresses and layouts, reached through the named offsets below. Calls into
@@ -32,6 +32,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
+use ssx3_game_base::race::{read_rider, read_surf_prop};
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,28 +48,14 @@ const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-/// `sSparkFx` fields (`boardsparkfx.cpp`: `sSparkFx_ABC8`).
+/// `sSparkFx` fields (`boardsparkfx.cpp`: `sSparkFx_ABC8`): the rider pointer (the part's
+/// virtual-base pointer) and the burst arrays stay raw, the rest is typed through `BoardSparkFx`.
 const FX_RIDER: u32 = 0x00;
-const FX_POS: u32 = 0x10;
-const FX_EMITTER: u32 = 0x20;
-const FX_RESTART_ARG: u32 = 0x24;
-const FX_DESC: u32 = 0x28;
 const FX_BURST_POINTS: u32 = 0x30;
 const FX_BURST_SCALES: u32 = 0x60;
-const FX_ACTIVE: u32 = 0x6c;
-const FX_SPRAY: u32 = 0x70;
-const FX_BURST: u32 = 0x74;
-const FX_GRIND: u32 = 0x78;
 
-/// `cRider` fields (`docs/investigation/structs/rider.md`).
-const RIDER_MATRIX: u32 = 0x1a0;
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_UBER_TIMER: u32 = 0x2f0;
-const RIDER_SURFACE: u32 = 0x438;
-const RIDER_GROUND_CONTACT_POINT: u32 = 0x460;
+/// The rider's sub-object at `+0x6c0` (vtable at its start); not a named field.
 const RIDER_VTABLE: u32 = 0x6c0;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE: u32 = 0x8a4;
 
 /// `Rider` primary vtable slots used for `being->getAIIndex()`.
 const RIDER_AI_DELTA: u32 = 0x38;
@@ -85,8 +73,6 @@ const EMITTER_RESTART_FN: u32 = 0x1c;
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
 const SURF_DATA_STRIDE: u32 = 0xb0;
-const SURF_GRINDING_PARTICLES: u32 = 0x88;
-const SURF_GRINDING_SPARKS: u32 = 0x8c;
 
 /// `gp + 0x2a74` frame clock; `+0x10` is the timer rate (`TimerHz`).
 const GP_FRAME_CLOCK: u32 = 0x2a74;
@@ -161,11 +147,6 @@ fn row(m: &[u32; 16], at: usize) -> Vec4 {
         z: VuF32(m[at + 2]),
         w: VuF32(m[at + 3]),
     }
-}
-
-#[inline]
-fn rd_vec(c: &mut Cpu, a: u32) -> Vec4 {
-    Vec4::from_bits(c.bus.read128(a))
 }
 
 #[inline]
@@ -248,12 +229,12 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
         let hz = rd32(c, clock.wrapping_add(CLOCK_TIMER_HZ));
         let dt = FpuF32::ONE.div(FpuF32::from_i32(hz as i32));
         let rider0 = rd32(c, fx.wrapping_add(FX_RIDER));
-        let surface = rd32(c, rider0.wrapping_add(RIDER_SURFACE));
+        let surface = read_rider(c, rider0, |r| r.surface_type) as u32;
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
         let surf_cache = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-        let surf = surf_cache.wrapping_add(surface.wrapping_mul(SURF_DATA_STRIDE));
-        let desc = rd32(c, fx.wrapping_add(FX_DESC));
+        let surf_row = surface as usize;
+        let desc = read_board_spark_fx(c, fx, |b| b.spark_emitter);
         c.f[12] = dt.0;
         call_full(
             c,
@@ -261,27 +242,31 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             [sx(desc), sx(game), SURF_DATA_STRIDE as u64, 0, 0, 0, 0, 0],
         )?;
 
-        if rd32(c, fx.wrapping_add(FX_ACTIVE)) != 0 {
-            let em = rd32(c, fx.wrapping_add(FX_EMITTER));
-            let restart_arg = c.lw(fx.wrapping_add(FX_RESTART_ARG));
+        if read_board_spark_fx(c, fx, |b| b.setup_emitters) != 0 {
+            let (em, restart) = read_board_spark_fx(c, fx, |b| (b.emitter, b.emitter_data));
+            let restart_arg = sx(restart);
             let vt = rd32(c, em.wrapping_add(EMITTER_VTABLE));
             c.f[12] = rd32(c, em.wrapping_add(EMITTER_RATE));
             let delta = c.lh(vt.wrapping_add(EMITTER_RESTART_DELTA)) as u32;
             let target = rd32(c, vt.wrapping_add(EMITTER_RESTART_FN));
             let this = sx(em.wrapping_add(delta));
             call_full(c, target, [this, restart_arg, sx(target), 0, 0, 0, 0, 0])?;
-            wr32(c, fx.wrapping_add(FX_ACTIVE), 1);
-            wr32(c, fx.wrapping_add(FX_SPRAY), 0);
+            with_board_spark_fx(c, fx, |b| {
+                b.setup_emitters = 1;
+                b.render_sparks = 0;
+            });
         } else {
-            wr32(c, fx.wrapping_add(FX_SPRAY), 0);
+            with_board_spark_fx(c, fx, |b| b.render_sparks = 0);
         }
 
-        wr32(c, fx.wrapping_add(FX_BURST), 0);
-        wr32(c, fx.wrapping_add(FX_GRIND), 0);
+        with_board_spark_fx(c, fx, |b| {
+            b.render_spark_flash = 0;
+            b.render_chunks = 0;
+        });
 
         // Fast enough? (|velocity| > gp-0x3c94), then main state 4 (S7 landed).
         let rider = rd32(c, fx.wrapping_add(FX_RIDER));
-        let velocity = rd_vec(c, rider.wrapping_add(RIDER_VELOCITY));
+        let velocity = Vec4::from_f32s(read_rider(c, rider, |r| r.velocity));
         let speed_bits = {
             let sq = Vec4 {
                 x: velocity.x * velocity.x,
@@ -300,45 +285,46 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
         let landed = (state ^ 4) == 0;
 
         if fast {
-            if rd32(c, surf.wrapping_add(SURF_GRINDING_SPARKS)) != 0 {
-                wr32(c, fx.wrapping_add(FX_SPRAY), 1);
+            if read_surf_prop(c, surf_cache, |x| x.surf_data[surf_row].grinding_sparks) != 0 {
+                with_board_spark_fx(c, fx, |b| b.render_sparks = 1);
                 if landed {
-                    wr32(c, fx.wrapping_add(FX_BURST), 1);
+                    with_board_spark_fx(c, fx, |b| b.render_spark_flash = 1);
                 }
             }
             let grind = if landed {
-                if rd32(c, surf.wrapping_add(SURF_GRINDING_PARTICLES)) != 0 {
+                if read_surf_prop(c, surf_cache, |x| x.surf_data[surf_row].grinding_particles) != 0
+                {
                     true
                 } else {
                     let rider_now = rd32(c, fx.wrapping_add(FX_RIDER));
-                    rd32(c, rider_now.wrapping_add(RIDER_SURFACE)) == 9
+                    read_rider(c, rider_now, |r| r.surface_type) == 9
                 }
             } else {
                 let rider_now = rd32(c, fx.wrapping_add(FX_RIDER));
-                rd32(c, rider_now.wrapping_add(RIDER_SURFACE)) == 9
+                read_rider(c, rider_now, |r| r.surface_type) == 9
             };
             if grind {
-                wr32(c, fx.wrapping_add(FX_GRIND), 1);
+                with_board_spark_fx(c, fx, |b| b.render_chunks = 1);
             }
         }
         let rider = rd32(c, fx.wrapping_add(FX_RIDER));
 
         // The source: the rider's ground point + velocity * gp-0x3c90.
         let vel_scale = VuF32(rd32(c, gp.wrapping_sub(GP_SOURCE_VELOCITY_SCALE)));
-        let velocity = rd_vec(c, rider.wrapping_add(RIDER_VELOCITY));
+        let velocity = Vec4::from_f32s(read_rider(c, rider, |r| r.velocity));
         let scaled_velocity = vscale(velocity, vel_scale);
         let rider_reload = rd32(c, fx.wrapping_add(FX_RIDER));
-        let ground = rd_vec(c, rider_reload.wrapping_add(RIDER_GROUND_CONTACT_POINT));
+        let ground = Vec4::from_f32s(read_rider(c, rider_reload, |r| r.ground_contact_point));
         let source = vadd(ground, scaled_velocity);
-        let grind = rd32(c, fx.wrapping_add(FX_GRIND));
-        wr_vec(c, fx.wrapping_add(FX_POS), source);
+        let grind = read_board_spark_fx(c, fx, |b| b.render_chunks);
+        with_board_spark_fx(c, fx, |b| b.flash_base_position = source.to_f32s());
         wr_vec(c, base, source);
 
         if grind != 0 {
             // Grinding spark: colour, velocity, hot roll, then spawn.
             let rider_g = c.lw(fx.wrapping_add(FX_RIDER));
             let rider_g32 = rider_g as u32;
-            let character = rd32(c, rider_g32.wrapping_add(RIDER_SURFACE));
+            let character = read_rider(c, rider_g32, |r| r.surface_type);
             let mut max_size_bits = rd32(c, gp.wrapping_sub(GP_SPARK_SIZE_MAX));
             if character != 9 {
                 let vt = rd32(c, rider_g32.wrapping_add(RIDER_VTABLE));
@@ -379,12 +365,12 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             // The velocity: direction * speed * 0.25 plus velocity * scale, minus a random
             // sideways part; the spark size from gp-0x3c74/0x3c70 capped by max_size_bits.
             let rider_a = rd32(c, fx.wrapping_add(FX_RIDER));
-            let direction = rd_vec(c, rider_a.wrapping_add(RIDER_MATRIX));
+            let direction = Vec4::from_f32s(read_rider(c, rider_a, |r| r.matrix[0]));
             let dir_speed = vscale(direction, VuF32(speed_bits));
             let sideways = vscale(dir_speed, VuF32(QUARTER_BITS));
             let vel_scalar = VuF32(rd32(c, gp.wrapping_sub(GP_GRIND_VELOCITY_SCALE)));
             let rider_b = rd32(c, fx.wrapping_add(FX_RIDER));
-            let rider_velocity = rd_vec(c, rider_b.wrapping_add(RIDER_VELOCITY));
+            let rider_velocity = Vec4::from_f32s(read_rider(c, rider_b, |r| r.velocity));
             let vel_scaled = vscale(rider_velocity, vel_scalar);
             let size = FpuF32(speed_bits).div(FpuF32(rd32(c, gp.wrapping_sub(GP_GRIND_SIZE_DIV))));
             let size = size * FpuF32(rd32(c, gp.wrapping_sub(GP_GRIND_SIZE_NUM)));
@@ -406,7 +392,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             wr32(c, gp.wrapping_add(GP_RAND_SEED), seed2);
             let roll = FpuF32(seed2) - FpuF32::ONE;
             let hot = roll.lt(spark_size);
-            let emitter = rd32(c, fx.wrapping_add(FX_EMITTER));
+            let emitter = read_board_spark_fx(c, fx, |b| b.emitter);
             c.f[12] = rd32(c, gp.wrapping_sub(GP_UPDATE_DT_GRIND));
             call_full(
                 c,
@@ -423,7 +409,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
                 ],
             )?;
         } else {
-            let emitter = rd32(c, fx.wrapping_add(FX_EMITTER));
+            let emitter = read_board_spark_fx(c, fx, |b| b.emitter);
             c.f[12] = rd32(c, gp.wrapping_sub(GP_UPDATE_DT_IDLE));
             call_full(
                 c,
@@ -432,11 +418,11 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             )?;
         }
 
-        let spray = rd32(c, fx.wrapping_add(FX_SPRAY));
+        let spray = read_board_spark_fx(c, fx, |b| b.render_sparks);
         if spray != 0 {
             let rider_sp = rd32(c, fx.wrapping_add(FX_RIDER));
-            let skel = rd32(c, rider_sp.wrapping_add(RIDER_MODEL));
-            let bone_index = rd32(c, rider_sp.wrapping_add(RIDER_BONE));
+            let (skel, bone_index) =
+                read_rider(c, rider_sp, |r| (r.anim_model, r.bone_board_child as u32));
             let (side, front) = match skel_matrix(c, skel, MODEL_SKEL_SCALED, bone_index) {
                 Some(m) => (row(&m, 8), row(&m, 0)),
                 None => {
@@ -457,11 +443,11 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
                 if uber_toggle != 0 {
                     true
                 } else {
-                    FpuF32::ZERO.lt(FpuF32(rd32(c, rider_sp.wrapping_add(RIDER_UBER_TIMER))))
+                    FpuF32::ZERO.lt(FpuF32::from_f32(read_rider(c, rider_sp, |r| r.uber_timer)))
                 }
             };
 
-            let desc = rd32(c, fx.wrapping_add(FX_DESC));
+            let desc = read_board_spark_fx(c, fx, |b| b.spark_emitter);
             if hot_uber {
                 let a = Vec4 {
                     x: VuF32(0x437f_0000),
@@ -514,7 +500,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
                 ],
             )?;
 
-            let desc = rd32(c, fx.wrapping_add(FX_DESC));
+            let desc = read_board_spark_fx(c, fx, |b| b.spark_emitter);
             let vel_a = Vec4 {
                 x: VuF32::ZERO,
                 y: VuF32::ZERO,
@@ -567,7 +553,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             let front_scaled = vscale(front, VuF32(front_scale));
             wr_vec(c, base.wrapping_add(0x30), side_scaled);
             wr_vec(c, base.wrapping_add(0x40), front_scaled);
-            let desc = rd32(c, fx.wrapping_add(FX_DESC));
+            let desc = read_board_spark_fx(c, fx, |b| b.spark_emitter);
             call_full(
                 c,
                 T_PARTICLE_EMITTER_SET_PLANE,
@@ -584,7 +570,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             )?;
         }
 
-        if rd32(c, fx.wrapping_add(FX_BURST)) != 0 {
+        if read_board_spark_fx(c, fx, |b| b.render_spark_flash) != 0 {
             let seed_at = gp.wrapping_add(GP_RAND_SEED);
             let seed = rd32(c, seed_at);
             let next = rand_next(seed);
@@ -621,7 +607,8 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
                         z: VuF32(z.0),
                         w: VuF32::ZERO,
                     };
-                    let source = rd_vec(c, fx.wrapping_add(FX_POS));
+                    let source =
+                        Vec4::from_f32s(read_board_spark_fx(c, fx, |b| b.flash_base_position));
                     let point = vadd(source, offset);
                     wr_vec(
                         c,
@@ -633,10 +620,10 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
                     }
                 }
             } else {
-                wr32(c, fx.wrapping_add(FX_BURST), 0);
+                with_board_spark_fx(c, fx, |b| b.render_spark_flash = 0);
             }
         } else {
-            wr32(c, fx.wrapping_add(FX_BURST), 0);
+            with_board_spark_fx(c, fx, |b| b.render_spark_flash = 0);
         }
         Ok(())
     })
@@ -675,6 +662,12 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use std::ptr::addr_of_mut;
+
+    // `BoardSparkFx` fields the fixtures write raw.
+    const FX_EMITTER: u32 = 0x20;
+    const FX_RESTART_ARG: u32 = 0x24;
+    const FX_DESC: u32 = 0x28;
+    const FX_ACTIVE: u32 = 0x6c;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardsparkfx`).
     const GATE: u32 = DATA + 0x3d10;
@@ -1050,7 +1043,7 @@ mod tests {
         putf(c, RIDER + 0x1e4, 0.0);
         putf(c, RIDER + 0x1e8, 0.0);
         putf(c, RIDER + 0x1ec, 0.0);
-        put32(c, RIDER + RIDER_SURFACE, surface);
+        put32(c, RIDER + 0x438, surface);
         let timer = match variant {
             0 | 1 => 0u32,
             2 => 0x3f00_0000,

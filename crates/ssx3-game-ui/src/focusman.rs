@@ -2,10 +2,14 @@
 //! `list-n28-ui-focusman-1`): the focus-manager object list, focus-box list, section purge,
 //! reset and the replay-frame state save/load bodies.
 //!
-//! `cFocusMan` stays in guest RAM at its real layout and is reached through the named offsets
-//! below: box/entry count at `+0x0`, box slots from `+0x10` (`0x20` stride: owner word at the
-//! slot start, `0x10`-byte box quad at `+0x10`), the current focus at `+0xd0`, the locked/loaded
-//! word at `+0xd4`, the object/value count at `+0xd8` and their pointer array at `+0xdc`. Calls
+//! `cFocusMan` is `ssx3_game_base::race::FocusMan` (fields read and changed through
+//! `read_focus_man` / `with_focus_man`): box count `num_boxes`, the six `boxes` (`0x20` stride:
+//! owner word `box_` at the slot start, the `0x10`-byte box quad `last_update_pos` after it),
+//! `last_update_tick` (the current focus), `is_even` (the locked/loaded word), and
+//! `num_focus_instances` / `focus_instances`. Indices past the declared arrays (`6` boxes, `512`
+//! instances) reach the bytes after them through raw accesses wrapped in pointer windows;
+//! pointers into the object handed to the register-level `cStream` slots are lent or peeked
+//! with their length. Calls
 //! into code that is still register-level (including the `cStream` virtual slots) stay `call_full`
 //! calls by address with whole 64-bit argument lanes, so the call logs match the generated
 //! bodies'. The incoming section and owner words are compared as whole 64-bit values, as the
@@ -23,20 +27,22 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_focus_man, with_focus_man};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `cFocusMan` fields.
-const FOCUS_COUNT: u32 = 0x00;
+/// `cFocusMan` offsets still needed as pointers (`cStream` buffers, indices past the arrays).
 const FOCUS_CURRENT: u32 = 0xd0;
-const FOCUS_FLAG_D4: u32 = 0xd4;
 const FOCUS_VALUE_COUNT: u32 = 0xd8;
 const FOCUS_VALUES: u32 = 0xdc;
 const FOCUS_ENTRIES: u32 = 0x20;
 const SLOT_HALF: u32 = 0x10;
 const SLOT_STRIDE: u32 = 0x20;
+/// Declared array lengths of `FocusMan::boxes` and `FocusMan::focus_instances`.
+const BOXES: u32 = 6;
+const INSTANCES: u32 = 512;
 
 /// Focus object fields.
 const OBJECT_FLAGS: u32 = 0x08;
@@ -113,65 +119,154 @@ fn stream_read_object(c: &mut Cpu, vt: u32, stream: u32) -> R<u32> {
     Ok(v as u32)
 }
 
+// --- Typed access. -----------------------------------------------------------------------------
+
+fn quad_f32s(q: u128) -> [f32; 4] {
+    [0, 32, 64, 96].map(|s| f32::from_bits((q >> s) as u32))
+}
+
+fn f32s_quad(v: [f32; 4]) -> u128 {
+    v.iter()
+        .enumerate()
+        .fold(0, |q, (i, f)| q | (u128::from(f.to_bits()) << (32 * i)))
+}
+
+fn num_boxes(c: &mut Cpu, fm: u32) -> i32 {
+    read_focus_man(c, fm, |x| x.num_boxes)
+}
+
+fn num_instances(c: &mut Cpu, fm: u32) -> i32 {
+    read_focus_man(c, fm, |x| x.num_focus_instances)
+}
+
+/// `focus_instances[i]`; an index past the array reads the raw word.
+fn instance(c: &mut Cpu, fm: u32, i: u32) -> u32 {
+    if i < INSTANCES {
+        read_focus_man(c, fm, |x| x.focus_instances[i as usize])
+    } else {
+        let a = fm
+            .wrapping_add(i.wrapping_shl(2))
+            .wrapping_add(FOCUS_VALUES);
+        c.peek_span(a, 4, |c| rd32(c, a))
+    }
+}
+
+fn set_instance(c: &mut Cpu, fm: u32, i: u32, v: u32) {
+    if i < INSTANCES {
+        with_focus_man(c, fm, |x| x.focus_instances[i as usize] = v);
+    } else {
+        let a = fm
+            .wrapping_add(i.wrapping_shl(2))
+            .wrapping_add(FOCUS_VALUES);
+        c.lend_span(a, 4, |c| c.sw(a, v as u64));
+    }
+}
+
+/// `boxes[k].box_` (the owner word); an index past the array reads the raw word.
+fn box_owner(c: &mut Cpu, fm: u32, k: u32) -> u32 {
+    if k < BOXES {
+        read_focus_man(c, fm, |x| x.boxes[k as usize].box_)
+    } else {
+        let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_HALF);
+        c.peek_span(a, 4, |c| rd32(c, a))
+    }
+}
+
+fn set_box_owner(c: &mut Cpu, fm: u32, k: u32, v: u32) {
+    if k < BOXES {
+        with_focus_man(c, fm, |x| x.boxes[k as usize].box_ = v);
+    } else {
+        let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_HALF);
+        c.lend_span(a, 4, |c| c.sw(a, v as u64));
+    }
+}
+
+/// The 16 bytes at `fm + 0x10 + k * 0x20` (the owner word and the bytes the struct does not name).
+fn read_owner_quad(c: &mut Cpu, fm: u32, k: u32) -> u128 {
+    let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_HALF);
+    c.peek_span(a, 16, |c| c.bus.read128(a))
+}
+
+fn write_owner_quad(c: &mut Cpu, fm: u32, k: u32, q: u128) {
+    let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_HALF);
+    c.lend_span(a, 16, |c| c.bus.write128(a, q));
+}
+
+/// `boxes[k].last_update_pos` (the quad at `fm + 0x20 + k * 0x20`).
+fn read_box_pos(c: &mut Cpu, fm: u32, k: u32) -> u128 {
+    if k < BOXES {
+        f32s_quad(read_focus_man(c, fm, |x| {
+            x.boxes[k as usize].last_update_pos
+        }))
+    } else {
+        let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_STRIDE);
+        c.peek_span(a, 16, |c| c.bus.read128(a))
+    }
+}
+
+fn write_box_pos(c: &mut Cpu, fm: u32, k: u32, q: u128) {
+    if k < BOXES {
+        let v = quad_f32s(q);
+        with_focus_man(c, fm, |x| x.boxes[k as usize].last_update_pos = v);
+    } else {
+        let a = fm.wrapping_add(k.wrapping_shl(5)).wrapping_add(SLOT_STRIDE);
+        c.lend_span(a, 16, |c| c.bus.write128(a, q));
+    }
+}
+
 // --- FocusMan_AddObject (0x1032c0). ------------------------------------------------------------
 
 /// `void FocusMan_AddObject(cFocusMan* self, FocusObject* obj)` (0x1032c0): tag `obj->flags`
-/// with `0x100`, store the new flags (`flags | 0x300` when `self+0xd4` is zero, otherwise the
-/// tagged value with `0x200` cleared), append `obj` to the list at `self+0xdc` at index
-/// `self+0xd8` and bump the count.
+/// with `0x100`, store the new flags (`flags | 0x300` when `is_even` is zero, otherwise the
+/// tagged value with `0x200` cleared), append `obj` to `focus_instances` at index
+/// `num_focus_instances` and bump the count.
 pub fn focus_man_add_object(c: &mut Cpu, this: u32, obj: u32) {
     let flags = rd32(c, obj.wrapping_add(OBJECT_FLAGS));
     let tagged = flags | 0x100;
     c.sw(obj.wrapping_add(OBJECT_FLAGS), tagged as u64);
-    let stored = if c.lw(this.wrapping_add(FOCUS_FLAG_D4)) == 0 {
+    let (even, count) = read_focus_man(c, this, |x| (x.is_even, x.num_focus_instances));
+    let stored = if even == 0 {
         flags | 0x300
     } else {
         tagged & !0x200
     };
     c.sw(obj.wrapping_add(OBJECT_FLAGS), stored as u64);
-    let count = rd32(c, this.wrapping_add(FOCUS_VALUE_COUNT));
-    let slot = this.wrapping_add(count.wrapping_shl(2));
-    c.sw(slot.wrapping_add(FOCUS_VALUES), obj as u64);
-    c.sw(
-        this.wrapping_add(FOCUS_VALUE_COUNT),
-        count.wrapping_add(1) as u64,
-    );
+    let count = count as u32;
+    set_instance(c, this, count, obj);
+    with_focus_man(c, this, |x| {
+        x.num_focus_instances = count.wrapping_add(1) as i32
+    });
 }
 
 // --- FocusMan_AddFocusBox (0x1033b0). ----------------------------------------------------------
 
 /// `void FocusMan_AddFocusBox(cFocusMan* self, FocusBox* box)` (0x1033b0): set the current
-/// focus (`+0xd0`) to -1, store `box` in slot `self->count`'s owner word, copy the box's
-/// 16-byte quad to that slot's quad field, then bump the count (the count is re-read before
-/// each step).
+/// focus (`last_update_tick`) to -1, store `box` in slot `num_boxes`'s owner word, copy the
+/// box's 16-byte quad to that slot's `last_update_pos`, then bump the count (the count is
+/// re-read before each step).
 pub fn focus_man_add_focus_box(c: &mut Cpu, this: u32, focus_box: u32) {
-    let count = rd32(c, this.wrapping_add(FOCUS_COUNT));
-    c.sw(this.wrapping_add(FOCUS_CURRENT), u64::MAX);
-    let owner_slot = this
-        .wrapping_add(count.wrapping_shl(5))
-        .wrapping_add(SLOT_HALF);
-    c.sw(owner_slot, focus_box as u64);
-    let count = rd32(c, this.wrapping_add(FOCUS_COUNT));
+    let count = num_boxes(c, this) as u32;
+    with_focus_man(c, this, |x| x.last_update_tick = -1);
+    set_box_owner(c, this, count, focus_box);
+    let count = num_boxes(c, this) as u32;
     let quad = c.bus.read128(focus_box);
-    let quad_slot = this
-        .wrapping_add(count.wrapping_shl(5))
-        .wrapping_add(SLOT_STRIDE);
-    c.bus.write128(quad_slot, quad);
-    let count = rd32(c, this.wrapping_add(FOCUS_COUNT));
-    c.sw(this.wrapping_add(FOCUS_COUNT), count.wrapping_add(1) as u64);
+    write_box_pos(c, this, count, quad);
+    let count = num_boxes(c, this) as u32;
+    with_focus_man(c, this, |x| x.num_boxes = count.wrapping_add(1) as i32);
 }
 
 // --- FocusMan_SaveState (0x103480). ------------------------------------------------------------
 
-/// `void FocusMan::SaveState(cStream* s)` (0x103480): write the current focus (`+0xd0`, 4
-/// bytes), each of the `count` (`+0x0`) `0x10`-byte entries (stride `0x20` from `+0x20`), the
-/// value count (`+0xd8`, 4 bytes) and then every value (`+0xdc`, 4 bytes each) with
-/// `s->WriteInt`. Counts and the stream vtable pointer are re-read after every call.
+/// `void FocusMan::SaveState(cStream* s)` (0x103480): write the current focus (4 bytes), each
+/// of the `num_boxes` `0x10`-byte entries (the `last_update_pos` quads), the instance count (4
+/// bytes) and then every instance (4 bytes each) with `s->WriteInt`. Counts and the stream
+/// vtable pointer are re-read after every call.
 pub fn focus_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
-    stream_write(c, vt, stream, this.wrapping_add(FOCUS_CURRENT), 4)?;
+    let src = this.wrapping_add(FOCUS_CURRENT);
+    c.peek_span(src, 4, |c| stream_write(c, vt, stream, src, 4))?;
 
-    if (c.lw(this.wrapping_add(FOCUS_COUNT)) as i64) > 0 {
+    if (num_boxes(c, this) as i64) > 0 {
         let mut cursor = this.wrapping_add(FOCUS_ENTRIES);
         let mut index: u32 = 0;
         let mut vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
@@ -179,8 +274,8 @@ pub fn focus_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             let entry = cursor;
             cursor = cursor.wrapping_add(SLOT_STRIDE);
             index = index.wrapping_add(1);
-            stream_write(c, vt, stream, entry, 0x10)?;
-            let count = c.lw(this.wrapping_add(FOCUS_COUNT)) as i64;
+            c.peek_span(entry, 0x10, |c| stream_write(c, vt, stream, entry, 0x10))?;
+            let count = num_boxes(c, this) as i64;
             let more = (sx(index) as i64) < count;
             if !more {
                 break;
@@ -193,18 +288,18 @@ pub fn focus_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     }
 
     let vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
-    stream_write(c, vt, stream, this.wrapping_add(FOCUS_VALUE_COUNT), 4)?;
+    let src = this.wrapping_add(FOCUS_VALUE_COUNT);
+    c.peek_span(src, 4, |c| stream_write(c, vt, stream, src, 4))?;
 
-    if (c.lw(this.wrapping_add(FOCUS_VALUE_COUNT)) as i64) > 0 {
-        let mut cursor = this.wrapping_add(FOCUS_VALUES);
+    if (num_instances(c, this) as i64) > 0 {
         let mut index: u32 = 0;
         let mut vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
         loop {
+            let at = index;
             index = index.wrapping_add(1);
-            let value = rd32(c, cursor);
-            cursor = cursor.wrapping_add(4);
+            let value = instance(c, this, at);
             stream_write_int(c, vt, stream, value)?;
-            let count = c.lw(this.wrapping_add(FOCUS_VALUE_COUNT)) as i64;
+            let count = num_instances(c, this) as i64;
             let more = (sx(index) as i64) < count;
             if !more {
                 break;
@@ -222,24 +317,21 @@ pub fn focus_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 
 /// `void FocusMan_RemoveSectionObjects(cFocusMan* fm, int section)` (0x103308): compact the
 /// object list in place, keeping only objects whose section byte (`+0x78`) does not equal the
-/// whole 64-bit `section` word, and store the kept count at `+0xd8`.
+/// whole 64-bit `section` word, and store the kept count in `num_focus_instances`.
 pub fn focus_man_remove_section_objects(c: &mut Cpu, fm: u32, section_full: u64) {
     let mut kept: u32 = 0;
-    if (c.lw(fm.wrapping_add(FOCUS_VALUE_COUNT)) as i64) > 0 {
-        let mut read = fm.wrapping_add(FOCUS_VALUES);
-        let mut write = read;
+    if (num_instances(c, fm) as i64) > 0 {
         let mut index: u32 = 0;
         loop {
-            let obj = rd32(c, read);
+            let at = index;
+            let obj = instance(c, fm, at);
             if c.lbu(obj.wrapping_add(OBJECT_SECTION)) != section_full {
-                c.sw(write, obj as u64);
+                set_instance(c, fm, kept, obj);
                 kept = kept.wrapping_add(1);
-                write = write.wrapping_add(4);
             }
-            let count = c.lw(fm.wrapping_add(FOCUS_VALUE_COUNT)) as i64;
+            let count = num_instances(c, fm) as i64;
             index = index.wrapping_add(1);
             let more = (sx(index) as i64) < count;
-            read = read.wrapping_add(4);
             if !more {
                 break;
             }
@@ -248,25 +340,25 @@ pub fn focus_man_remove_section_objects(c: &mut Cpu, fm: u32, section_full: u64)
             }
         }
     }
-    c.sw(fm.wrapping_add(FOCUS_VALUE_COUNT), kept as u64);
+    with_focus_man(c, fm, |x| x.num_focus_instances = kept as i32);
 }
 
 // --- FocusMan_Reset (0x103358). ----------------------------------------------------------------
 
 /// `void cFocusMan::reset()` (0x103358): clear flag `0x100` of every object (`+0x8`), empty
-/// the object list (`+0xd8` = 0) and set the current focus (`+0xd0`) to -1.
+/// the object list (`num_focus_instances` = 0) and set the current focus
+/// (`last_update_tick`) to -1.
 pub fn focus_man_reset(c: &mut Cpu, fm: u32) {
-    if (c.lw(fm.wrapping_add(FOCUS_VALUE_COUNT)) as i64) > 0 {
-        let mut cursor = fm.wrapping_add(FOCUS_VALUES);
+    if (num_instances(c, fm) as i64) > 0 {
         let mut index: u32 = 0;
         loop {
-            let obj = rd32(c, cursor);
+            let at = index;
+            let obj = instance(c, fm, at);
             index = index.wrapping_add(1);
             let flags = rd32(c, obj.wrapping_add(OBJECT_FLAGS));
             c.sw(obj.wrapping_add(OBJECT_FLAGS), (flags & !0x100) as u64);
-            let count = c.lw(fm.wrapping_add(FOCUS_VALUE_COUNT)) as i64;
+            let count = num_instances(c, fm) as i64;
             let more = (sx(index) as i64) < count;
-            cursor = cursor.wrapping_add(4);
             if !more {
                 break;
             }
@@ -275,40 +367,43 @@ pub fn focus_man_reset(c: &mut Cpu, fm: u32) {
             }
         }
     }
-    c.sw(fm.wrapping_add(FOCUS_VALUE_COUNT), 0);
-    c.sw(fm.wrapping_add(FOCUS_CURRENT), u64::MAX);
+    with_focus_man(c, fm, |x| {
+        x.num_focus_instances = 0;
+        x.last_update_tick = -1;
+    });
 }
 
 // --- FocusMan_RemoveFocusBox (0x1033f8). -------------------------------------------------------
 
 /// `void FocusMan_RemoveFocusBox(cFocusMan* fm, void* owner)` (0x1033f8): set the current
-/// focus (`+0xd0`) to -1 and scan the `count` (`+0x0`) box slots (stride `0x20`, owner at
-/// slot+`0x10`) for the whole 64-bit `owner`; when found, shift the later slots down in
-/// 16-byte halves and decrement the count.
+/// focus (`last_update_tick`) to -1 and scan the `num_boxes` box slots (stride `0x20`) for the
+/// whole 64-bit `owner`; when found, shift the later slots down in 16-byte halves and
+/// decrement the count.
 pub fn focus_man_remove_focus_box(c: &mut Cpu, fm: u32, owner_full: u64) {
-    let mut count = c.lw(fm.wrapping_add(FOCUS_COUNT)) as i64;
-    c.sw(fm.wrapping_add(FOCUS_CURRENT), u64::MAX);
+    let mut count = num_boxes(c, fm) as i64;
+    with_focus_man(c, fm, |x| x.last_update_tick = -1);
     if count <= 0 {
         return;
     }
     let mut index: u32 = 0;
-    let mut entry = fm;
+    // Slot of the scan; the shift loop's slot is `index` there.
+    let mut entry: u32 = 0;
     loop {
-        let owner = c.lw(entry.wrapping_add(SLOT_HALF));
+        let owner = sx(box_owner(c, fm, entry));
         if owner == owner_full {
             index = index.wrapping_add(1);
             let more_entries = (sx(index) as i64) < count;
             if more_entries {
-                let mut cursor = fm.wrapping_add(index.wrapping_shl(5));
+                let mut slot = index;
                 loop {
-                    let second = c.bus.read128(cursor.wrapping_add(SLOT_STRIDE));
+                    let second = read_box_pos(c, fm, slot);
                     index = index.wrapping_add(1);
-                    let first = c.bus.read128(cursor.wrapping_add(SLOT_HALF));
-                    c.bus.write128(cursor, second);
-                    c.bus.write128(cursor.wrapping_sub(SLOT_HALF), first);
-                    let count_now = c.lw(fm.wrapping_add(FOCUS_COUNT)) as i64;
+                    let first = read_owner_quad(c, fm, slot);
+                    write_box_pos(c, fm, slot.wrapping_sub(1), second);
+                    write_owner_quad(c, fm, slot.wrapping_sub(1), first);
+                    let count_now = num_boxes(c, fm) as i64;
                     let more = (sx(index) as i64) < count_now;
-                    cursor = cursor.wrapping_add(SLOT_STRIDE);
+                    slot = slot.wrapping_add(1);
                     if !more {
                         break;
                     }
@@ -317,14 +412,14 @@ pub fn focus_man_remove_focus_box(c: &mut Cpu, fm: u32, owner_full: u64) {
                     }
                 }
             }
-            let new_count = (c.lw(fm.wrapping_add(FOCUS_COUNT)) as u32).wrapping_sub(1);
-            c.sw(fm.wrapping_add(FOCUS_COUNT), new_count as u64);
+            let new_count = (num_boxes(c, fm) as u32).wrapping_sub(1);
+            with_focus_man(c, fm, |x| x.num_boxes = new_count as i32);
             return;
         }
-        count = c.lw(fm.wrapping_add(FOCUS_COUNT)) as i64;
+        count = num_boxes(c, fm) as i64;
         index = index.wrapping_add(1);
         let more = (sx(index) as i64) < count;
-        entry = sx(entry.wrapping_add(SLOT_STRIDE)) as u32;
+        entry = entry.wrapping_add(1);
         if !more {
             return;
         }
@@ -337,16 +432,16 @@ pub fn focus_man_remove_focus_box(c: &mut Cpu, fm: u32, owner_full: u64) {
 // --- FocusMan_LoadState (0x103578). ------------------------------------------------------------
 
 /// `void FocusMan::LoadState(cFocusMan* fm, cStream* s)` (0x103578): read the current focus
-/// (`+0xd0`, 4 bytes), the `count` (`+0x0`) box slots (stride `0x20` from `+0x20`, `0x10`
-/// bytes each), set the loaded word (`+0xd4`) to 1, read the object count (`+0xd8`, 4 bytes),
-/// then read each object with `s->ReadObject()`, set `0x100` and clear `0x200` in its flags
-/// (`+0x8`), and store it in the list at `+0xdc`. Counts and the stream vtable pointer are
-/// re-read after every call.
+/// (4 bytes), the `num_boxes` box quads (`0x10` bytes each), set `is_even` to 1, read the
+/// instance count (4 bytes), then read each object with `s->ReadObject()`, set `0x100` and
+/// clear `0x200` in its flags (`+0x8`), and store it in `focus_instances`. Counts and the
+/// stream vtable pointer are re-read after every call.
 pub fn focus_man_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
-    stream_read(c, vt, stream, this.wrapping_add(FOCUS_CURRENT), 4)?;
+    let dst = this.wrapping_add(FOCUS_CURRENT);
+    c.lend_span(dst, 4, |c| stream_read(c, vt, stream, dst, 4))?;
 
-    if (c.lw(this.wrapping_add(FOCUS_COUNT)) as i64) > 0 {
+    if (num_boxes(c, this) as i64) > 0 {
         let mut cursor = this.wrapping_add(FOCUS_ENTRIES);
         let mut index: u32 = 0;
         let mut vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
@@ -354,8 +449,8 @@ pub fn focus_man_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             let entry = cursor;
             cursor = cursor.wrapping_add(SLOT_STRIDE);
             index = index.wrapping_add(1);
-            stream_read(c, vt, stream, entry, 0x10)?;
-            let count = c.lw(this.wrapping_add(FOCUS_COUNT)) as i64;
+            c.lend_span(entry, 0x10, |c| stream_read(c, vt, stream, entry, 0x10))?;
+            let count = num_boxes(c, this) as i64;
             let more = (sx(index) as i64) < count;
             if !more {
                 break;
@@ -367,14 +462,15 @@ pub fn focus_man_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         }
     }
 
-    c.sw(this.wrapping_add(FOCUS_FLAG_D4), 1);
+    with_focus_man(c, this, |x| x.is_even = 1);
     let vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
-    stream_read(c, vt, stream, this.wrapping_add(FOCUS_VALUE_COUNT), 4)?;
+    let dst = this.wrapping_add(FOCUS_VALUE_COUNT);
+    c.lend_span(dst, 4, |c| stream_read(c, vt, stream, dst, 4))?;
 
-    let mut cursor = this.wrapping_add(FOCUS_VALUES);
-    if (c.lw(this.wrapping_add(FOCUS_VALUE_COUNT)) as i64) > 0 {
+    if (num_instances(c, this) as i64) > 0 {
         let mut index: u32 = 0;
         loop {
+            let at = index;
             let vt = rd32(c, stream.wrapping_add(STREAM_VTABLE));
             index = index.wrapping_add(1);
             let obj = stream_read_object(c, vt, stream)?;
@@ -383,10 +479,9 @@ pub fn focus_man_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
                 obj.wrapping_add(OBJECT_FLAGS),
                 ((flags | 0x100) & !0x200) as u64,
             );
-            c.sw(cursor, obj as u64);
-            let count = c.lw(this.wrapping_add(FOCUS_VALUE_COUNT)) as i64;
+            set_instance(c, this, at, obj);
+            let count = num_instances(c, this) as i64;
             let more = (sx(index) as i64) < count;
-            cursor = cursor.wrapping_add(4);
             if !more {
                 break;
             }
@@ -487,6 +582,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
     use ssx3_ee_rt::cpu::sx;
+
+    const FOCUS_COUNT: u32 = 0x00;
+    const FOCUS_FLAG_D4: u32 = 0xd4;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `focusman`).
     const GATE: u32 = DATA + 0x3fe0;

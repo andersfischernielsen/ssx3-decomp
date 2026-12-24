@@ -4,8 +4,9 @@
 //! check, start state and held state (`RiderBoardPressSub_HandleInput`, `_HandleAirborne`,
 //! `_UpdateStart`, `_UpdatePress`).
 //!
-//! The sub-states, the rider, its model, animation controller and metrix stay in guest RAM where
-//! the register-level code still reads them, through the named offsets below. Everything the
+//! The rider is the typed `Rider` (named fields through `read_rider`/`with_rider`); the
+//! sub-states, its model, animation controller and metrix object stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below. Everything the
 //! old bodies call (the animation controller, the rider helpers, the metrix, the press checks
 //! and the other press states) is still register-level: `gcall` by address, so the call logs
 //! match the old bodies' (the press sub-state's own functions too).
@@ -35,11 +36,13 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -102,35 +105,10 @@ const PRESS_CHECK_RELEASE: u32 = 0x0013_1200;
 
 /// The wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
-/// The board-press sub-state: the state (`+0x00`: 0 start, 1 press, 2 phase 2, 3 end) and the
-/// rider (`+0x14`).
-const PRESS_STATE: u32 = 0x00;
+/// The board-press sub-state (`BoardPressControl`): its rider (`+0x14`, the virtual base: not a
+/// named field). The state (`+0x00`: 0 start, 1 press, 2 phase 2, 3 end) is the typed field.
 const PRESS_RIDER: u32 = 0x14;
 
-/// The rider: the position and rotation quadwords (`+0x110`, `+0x120`), the get-up variant flag
-/// (`+0x150`: 1 plays animation 0x199, else 0x19a), the press words (`+0x268` the press value,
-/// `+0x26c` and `+0x270` the press target and rate, `+0x278`/`+0x27c` the second pair), the
-/// slew values (`+0x280`, `+0x284`, `+0x288`), the step scale (`+0x300`), the press-start flag
-/// (`+0x328`), the press mode (`+0x330`), the model (`+0x780`), the animation controller
-/// (`+0x784`), the metrix (`+0x790`) and the model node index (`+0x89c`).
-const RIDER_POS: u32 = 0x110;
-const RIDER_ROT: u32 = 0x120;
-const RIDER_GETUP_FLAG: u32 = 0x150;
-const RIDER_PRESS_VALUE: u32 = 0x268;
-const RIDER_PRESS_TARGET: u32 = 0x26c;
-const RIDER_PRESS_RATE: u32 = 0x270;
-const RIDER_SLEW_B_TARGET: u32 = 0x278;
-const RIDER_SLEW_B_RATE: u32 = 0x27c;
-const RIDER_SLEW0: u32 = 0x280;
-const RIDER_SLEW1: u32 = 0x284;
-const RIDER_SLEW2: u32 = 0x288;
-const RIDER_STEP_SCALE: u32 = 0x300;
-const RIDER_PRESS_FLAG: u32 = 0x328;
-const RIDER_PRESS_MODE: u32 = 0x330;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_NODE: u32 = 0x89c;
 /// The model: the node vectors (`+0x24`), the root rotations (`+0x28`) and the scale quadword
 /// (`+0x140`).
 const MODEL_NODES: u32 = 0x24;
@@ -165,16 +143,12 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
+fn ff(x: f32) -> FpuF32 {
+    FpuF32::from_f32(x)
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -275,6 +249,15 @@ fn conjugate(q: V4) -> V4 {
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers
 /// the register-level callees fill and read); `sp` is put back.
+/// The press state (0 start, 1 press, 2 phase 2, 3 end).
+fn press_state(c: &mut Cpu, this: u32) -> u32 {
+    read_board_press_control(c, this, |p| p.state as u32)
+}
+
+fn set_press_state(c: &mut Cpu, this: u32, state: u32) {
+    with_board_press_control(c, this, |p| p.state = state as i32);
+}
+
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let old = c.g[SP][0];
     let buf = (old as u32).wrapping_sub(size);
@@ -295,14 +278,14 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0x1a0, |c, buf| {
         c.f[12] = 0;
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
-        let flag = rd32(c, rider.wrapping_add(RIDER_GETUP_FLAG));
+        let flag = read_rider(c, rider, |x| x.use_root_pose_override as u32);
         let id: u32 = if flag ^ 1 != 0 { 0x19a } else { 0x199 };
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         let gp = c.g[GP][0] as u32;
         let word = rd32(c, gp.wrapping_add(GP_SAMPLE_WORD));
         gcall(c, ANIM_SAMPLE_POSE, [buf, anim, id, word])?;
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
-        let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+        let model = read_rider(c, rider, |x| x.anim_model);
         gcall(
             c,
             MODEL_SAMPLE_PART,
@@ -311,8 +294,8 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
 
         // The sampled pose (position quadword, rotation quadword) against the model's node.
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
-        let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-        let node = rd32(c, rider.wrapping_add(RIDER_NODE));
+        let model = read_rider(c, rider, |x| x.anim_model);
+        let node = read_rider(c, rider, |x| x.bone_hips as u32);
         let (Some(nodes), Some(roots)) = (
             local_pose_entry(c, model, MODEL_NODES, node),
             local_pose_entry(c, model, MODEL_ROOTS, node),
@@ -349,12 +332,13 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         let u = vqmul(r, conj);
         let v = vadd(vrot(r, vsub(t1, k)), p);
         // The rider's pose moves by the anchored pose.
-        let rq = rdq(c, rider.wrapping_add(RIDER_ROT));
-        let rp = rdq(c, rider.wrapping_add(RIDER_POS));
+        let (rq, rp) = read_rider(c, rider, |x| (lanes(x.rotation), lanes(x.position)));
         let w = vqmul(rq, u);
         let z = vadd(vrot(rq, vsub(v, k)), rp);
-        wrq(c, rider.wrapping_add(RIDER_POS), z);
-        wrq(c, rider.wrapping_add(RIDER_ROT), w);
+        with_rider(c, rider, |x| {
+            x.position = floats(z);
+            x.rotation = floats(w);
+        });
         gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
 
         // The inverse of the anchored pose for the roots transform.
@@ -363,7 +347,7 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         wrq(c, buf.wrapping_add(0xc0), pos2);
         wrq(c, buf.wrapping_add(0xd0), n);
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(
             c,
             ANIM_TRANSFORM_ROOTS,
@@ -371,7 +355,7 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         )?;
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
         c.f[12] = MINUS_ONE_BITS;
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
         Ok(())
     })
@@ -401,7 +385,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     if gcall64(c, RIDER_TRY_START_RAILSLIDE, &[rider])? != 0 {
         return Ok(());
     }
-    if gcall64(c, PRESS_HANDLE_AIRBORNE, &[this])? != 0 {
+    if c.lend_at(&[this], |c| gcall64(c, PRESS_HANDLE_AIRBORNE, &[this]))? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input);
@@ -421,7 +405,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     gcall(c, RIDER_SET_SLEW34, [rider])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    if rd32(c, rider.wrapping_add(RIDER_PRESS_FLAG)) != 0 {
+    if read_rider(c, rider, |x| x.railslide_mode as u32) != 0 {
         // Slew 5 follows the pivot stick (bits 24..29 of the command), clamped to +-0.5.
         let buttons = rd32(c, input);
         let scale = lit(c, LIT_INPUT_SLEW5);
@@ -436,7 +420,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     } else {
         // Slew 0 follows the press stick (bits 18..23) up to what is left of 0.5 around the
         // current slew value.
-        let slew = rdf(c, rider.wrapping_add(RIDER_SLEW0)).abs();
+        let slew = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
         let room = if HALF.lt(slew) {
             slew - HALF
         } else {
@@ -455,19 +439,19 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
-    let state = rd32(c, this.wrapping_add(PRESS_STATE)) as i32;
+    let state = press_state(c, this) as i32;
     match state {
         0 => {
-            gcall(c, PRESS_UPDATE_START, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_START, [this, input]))?;
         }
         1 => {
-            gcall(c, PRESS_UPDATE_PRESS, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PRESS, [this, input]))?;
         }
         2 => {
-            gcall(c, PRESS_UPDATE_PHASE2, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PHASE2, [this, input]))?;
         }
         3 => {
-            gcall(c, PRESS_UPDATE_END, [this, input])?;
+            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_END, [this, input]))?;
         }
         _ => {}
     }
@@ -491,24 +475,24 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok(0);
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    if rd32(c, rider.wrapping_add(RIDER_PRESS_FLAG)) != 0 {
-        wr32(c, rider.wrapping_add(RIDER_PRESS_FLAG), 0);
+    if read_rider(c, rider, |x| x.railslide_mode as u32) != 0 {
+        with_rider(c, rider, |x| x.railslide_mode = 0);
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
         gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_GET_LAYER_ID, [anim, 2])?;
-    let state = rd32(c, this.wrapping_add(PRESS_STATE));
+    let state = press_state(c, this);
     if state != 2 {
         // Not in state 2: a spin or trick animation moves to state 2, any other lands.
         if id.wrapping_sub(0x25) < 2 || id == 0x1d || id == 0x1e {
-            wr32(c, this.wrapping_add(PRESS_STATE), 2);
+            set_press_state(c, this, 2);
             return Ok(1);
         }
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let mode = read_rider(c, rider, |x| x.press_mode as u32);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE_BITS;
         let land = if mode != 1 { 0x23 } else { 0x1b };
         gcall(c, ANIM_PLAY_ANIM, [anim, land, 0])?;
@@ -520,28 +504,32 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     let spun = if id.wrapping_sub(0x25) < 2 {
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
         let rate = lit(c, LIT_AIR_RATE_A);
-        let scale = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
-        wr32(c, rider.wrapping_add(RIDER_SLEW2), 0);
-        wrf(c, rider.wrapping_add(RIDER_SLEW1), scale * rate);
+        let scale = ff(read_rider(c, rider, |x| x.time_scale));
+        with_rider(c, rider, |x| {
+            x.slewed[12].target = 0.0;
+            x.slewed[12].rate = (scale * rate).to_f32();
+        });
         let limit = lit(c, LIT_AIR_LIMIT_A);
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        let slew = rdf(c, rider.wrapping_add(RIDER_SLEW0)).abs();
+        let slew = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
         c.f[0] = slew.0;
         slew.le(limit)
     } else if id.wrapping_sub(0x1d) < 2 {
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        let slew = rdf(c, rider.wrapping_add(RIDER_SLEW0));
-        let scale = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
+        let slew = ff(read_rider(c, rider, |x| x.slewed[12].cur));
+        let scale = ff(read_rider(c, rider, |x| x.time_scale));
         let (rate, dir) = if slew.lt(FpuF32::ZERO) {
             (lit(c, LIT_AIR_RATE_NEG), FpuF32(MINUS_ONE_BITS))
         } else {
             (lit(c, LIT_AIR_RATE_POS), FpuF32::ONE)
         };
-        wrf(c, rider.wrapping_add(RIDER_SLEW2), dir);
-        wrf(c, rider.wrapping_add(RIDER_SLEW1), scale * rate);
+        with_rider(c, rider, |x| {
+            x.slewed[12].target = dir.to_f32();
+            x.slewed[12].rate = (scale * rate).to_f32();
+        });
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
         let limit = lit(c, LIT_AIR_LIMIT_B);
-        let slew = rdf(c, rider.wrapping_add(RIDER_SLEW0)).abs();
+        let slew = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
         c.f[0] = slew.0;
         limit.le(slew)
     } else {
@@ -551,20 +539,20 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok(1);
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-    let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+    let mode = read_rider(c, rider, |x| x.press_mode as u32);
+    let metrix = read_rider(c, rider, |x| x.metrix);
     gcall(c, METRIX_SET_PRESS_SPIN, [metrix, mode])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+    let metrix = read_rider(c, rider, |x| x.metrix);
     gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
@@ -594,17 +582,15 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
         // At rest: release.
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
         let rate = lit(c, LIT_START_RATE);
-        let step = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
-        wr32(c, rider.wrapping_add(RIDER_PRESS_RATE), 0);
-        wrf(
-            c,
-            rider.wrapping_add(RIDER_PRESS_TARGET),
-            (step + step) * rate,
-        );
-        wr32(c, this.wrapping_add(PRESS_STATE), 3);
+        let step = ff(read_rider(c, rider, |x| x.time_scale));
+        with_rider(c, rider, |x| {
+            x.slewed[10].target = 0.0;
+            x.slewed[10].rate = ((step + step) * rate).to_f32();
+        });
+        set_press_state(c, this, 3);
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let mode = read_rider(c, rider, |x| x.press_mode as u32);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         let id = if mode != 2 { 0x19 } else { 0x21 };
         c.f[12] = MINUS_ONE_BITS;
         gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
@@ -612,47 +598,51 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     let rate = lit(c, LIT_START_RATE2);
-    let step = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
-    wrf(c, rider.wrapping_add(RIDER_SLEW_B_RATE), HALF);
-    wrf(c, rider.wrapping_add(RIDER_SLEW_B_TARGET), step * rate);
+    let step = ff(read_rider(c, rider, |x| x.time_scale));
+    with_rider(c, rider, |x| {
+        x.slewed[11].target = HALF.to_f32();
+        x.slewed[11].rate = (step * rate).to_f32();
+    });
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let step = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
-    wrf(c, rider.wrapping_add(RIDER_PRESS_RATE), FpuF32::ONE);
-    wrf(
-        c,
-        rider.wrapping_add(RIDER_PRESS_TARGET),
-        (step + step) * rate,
-    );
+    let step = ff(read_rider(c, rider, |x| x.time_scale));
+    with_rider(c, rider, |x| {
+        x.slewed[10].target = 1.0;
+        x.slewed[10].rate = ((step + step) * rate).to_f32();
+    });
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let value = rdf(c, rider.wrapping_add(RIDER_PRESS_VALUE));
+    let value = ff(read_rider(c, rider, |x| x.slewed[10].cur));
     if !value.eq_s(FpuF32::ONE) {
         return Ok(());
     }
     // The press value reached 1.0: start the press.
-    let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-    let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+    let mode = read_rider(c, rider, |x| x.press_mode as u32);
+    let metrix = read_rider(c, rider, |x| x.metrix);
     c.f[0] = value.0;
     gcall(c, METRIX_START_BOARD_PRESS, [metrix, mode])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    wr32(c, this.wrapping_add(PRESS_STATE), 1);
-    let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    set_press_state(c, this, 1);
+    let mode = read_rider(c, rider, |x| x.press_mode as u32);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     c.f[12] = MINUS_ONE_BITS;
     if mode != 2 {
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x1c, 0])?;
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_SLEW1), 0);
-        wr32(c, rider.wrapping_add(RIDER_SLEW2), 0);
-        wr32(c, rider.wrapping_add(RIDER_SLEW0), 0);
+        with_rider(c, rider, |x| {
+            x.slewed[12].rate = 0.0;
+            x.slewed[12].target = 0.0;
+            x.slewed[12].cur = 0.0;
+        });
     } else {
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x24, 0])?;
         let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-        wr32(c, rider.wrapping_add(RIDER_SLEW0), 0x3f80_0000);
-        wr32(c, rider.wrapping_add(RIDER_SLEW1), 0);
-        wr32(c, rider.wrapping_add(RIDER_SLEW2), 0x3f80_0000);
+        with_rider(c, rider, |x| {
+            x.slewed[12].cur = 1.0;
+            x.slewed[12].rate = 0.0;
+            x.slewed[12].target = 1.0;
+        });
     }
     Ok(())
 }
@@ -671,29 +661,27 @@ pub fn rider_board_press_sub_update_press(c: &mut Cpu, this: u32, input: u32) ->
         PRESS_CHECK_SPIN,
         PRESS_UPDATE_BALANCE,
     ] {
-        if gcall64(c, check, &[this, input])? != 0 {
+        if c.lend_at(&[this], |c| gcall64(c, check, &[this, input]))? != 0 {
             return Ok(());
         }
     }
-    if gcall64(c, PRESS_CHECK_RELEASE, &[this, input])? == 0 {
+    if c.lend_at(&[this], |c| gcall64(c, PRESS_CHECK_RELEASE, &[this, input]))? == 0 {
         return Ok(());
     }
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
     let rate = lit(c, LIT_PRESS_RATE);
-    let step = rdf(c, rider.wrapping_add(RIDER_STEP_SCALE));
-    wr32(c, rider.wrapping_add(RIDER_PRESS_RATE), 0);
-    wrf(
-        c,
-        rider.wrapping_add(RIDER_PRESS_TARGET),
-        (step + step) * rate,
-    );
+    let step = ff(read_rider(c, rider, |x| x.time_scale));
+    with_rider(c, rider, |x| {
+        x.slewed[10].target = 0.0;
+        x.slewed[10].rate = ((step + step) * rate).to_f32();
+    });
     let rider = rd32(c, this.wrapping_add(PRESS_RIDER));
-    let mode = rd32(c, rider.wrapping_add(RIDER_PRESS_MODE));
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let mode = read_rider(c, rider, |x| x.press_mode as u32);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = if mode == 2 { 0x21 } else { 0x19 };
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
-    wr32(c, this.wrapping_add(PRESS_STATE), 3);
+    set_press_state(c, this, 3);
     Ok(())
 }
 
@@ -787,6 +775,25 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The press state's raw offset (the fixtures write raw).
+    const PRESS_STATE: u32 = 0x00;
+
+    /// Raw offsets of the rider fields the fixtures write.
+    const RIDER_POS: u32 = 0x110;
+    const RIDER_ROT: u32 = 0x120;
+    const RIDER_GETUP_FLAG: u32 = 0x150;
+    const RIDER_PRESS_VALUE: u32 = 0x268;
+    const RIDER_SLEW0: u32 = 0x280;
+    const RIDER_SLEW1: u32 = 0x284;
+    const RIDER_SLEW2: u32 = 0x288;
+    const RIDER_STEP_SCALE: u32 = 0x300;
+    const RIDER_PRESS_FLAG: u32 = 0x328;
+    const RIDER_PRESS_MODE: u32 = 0x330;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_METRIX: u32 = 0x790;
+    const RIDER_NODE: u32 = 0x89c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

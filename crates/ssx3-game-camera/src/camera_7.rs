@@ -5,7 +5,8 @@
 //! look-at chase camera's half-pipe air swing (`cLookAtChaseAlgorithm::updateHalfPipeCam`, named
 //! `ChaseCameraAlgorithm_ApplyAirSwing` in the override table).
 //!
-//! The camera algorithm and the rider camera target stay in guest RAM where the register-level
+//! The camera algorithm and the rider camera target stay in guest RAM (the rider's fields go
+//! through the typed rider) where the register-level
 //! code still reads them, through named offsets. Calls into code that is still register-level
 //! (the rig's virtual methods, the cubic spline, `Math_SinCos` and `Math_Asin`, the distance
 //! check) stay `gcall`s by address, so the call logs match the old body's. The float registers
@@ -31,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,13 +67,8 @@ const G_CUR_SPLINE: u32 = GP_BASE + 0x1cf0;
 /// World up (`t4vect_ZAxis`).
 const WORLD_UP: u32 = 0x004f_f160;
 
-// The rider camera target: its rider (`+4`), the rider's surface state (`+0x788`).
+// The rider camera target: its rider (`+4`).
 const TARGET_RIDER: u32 = 0x4;
-const RIDER_STATE: u32 = 0x788;
-const RIDER_SURFACE_TYPE: u32 = 0x438;
-const RIDER_TAKEOFF_POP: u32 = 0x5a4;
-const RIDER_IS_OLLIE: u32 = 0x5a8;
-const RIDER_RAIL_FLAG: u32 = 0x5ac;
 /// The landing normal and velocity are vectors inside the surface state.
 const STATE_LANDING_NORMAL: u32 = 0x20;
 const STATE_LANDING_VELOCITY: u32 = 0x10;
@@ -251,39 +248,39 @@ fn target_rider(c: &mut Cpu, target: u32) -> u32 {
 /// `int RiderCameraTarget_GetSurfaceType(target)` (0x15f750): the rider's `+0x438`.
 pub fn rider_camera_target_get_surface_type(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_SURFACE_TYPE))
+    read_rider(c, rider, |r| r.surface_type) as u32
 }
 
 /// `float RiderCameraTarget_GetTakeoffPop(target)` (0x15f760): the rider's `+0x5a4`.
 pub fn rider_camera_target_get_takeoff_pop(c: &mut Cpu, target: u32) -> FpuF32 {
     let rider = target_rider(c, target);
-    rdf(c, rider.wrapping_add(RIDER_TAKEOFF_POP))
+    FpuF32::from_f32(read_rider(c, rider, |r| r.vertical_jump))
 }
 
 /// `int RiderCameraTarget_IsOllie(target)` (0x15f770): the rider's `+0x5a8`.
 pub fn rider_camera_target_is_ollie(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_IS_OLLIE))
+    read_rider(c, rider, |r| r.did_pop) as u32
 }
 
 /// `int RiderCameraTarget_GetRailFlag(target)` (0x15f908): the rider's `+0x5ac`.
 pub fn rider_camera_target_get_rail_flag(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_RAIL_FLAG))
+    read_rider(c, rider, |r| r.riding_flex_rail) as u32
 }
 
 /// `void* RiderCameraTarget_GetLandingNormal(target)` (0x15f918): the address
 /// `*(rider + 0x788) + 0x20`.
 pub fn rider_camera_target_get_landing_normal(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_STATE)).wrapping_add(STATE_LANDING_NORMAL)
+    read_rider(c, rider, |r| r.air_predictor).wrapping_add(STATE_LANDING_NORMAL)
 }
 
 /// `void* RiderCameraTarget_GetLandingVelocity(target)` (0x15f928): the address
 /// `*(rider + 0x788) + 0x10`.
 pub fn rider_camera_target_get_landing_velocity(c: &mut Cpu, target: u32) -> u32 {
     let rider = target_rider(c, target);
-    rd32(c, rider.wrapping_add(RIDER_STATE)).wrapping_add(STATE_LANDING_VELOCITY)
+    read_rider(c, rider, |r| r.air_predictor).wrapping_add(STATE_LANDING_VELOCITY)
 }
 
 // --- The camera algorithms' leaf methods. -----------------------------------------------------
@@ -350,7 +347,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
     let rig = rd32(c, this + CA_RIG);
     gvcall(c, rig, 0, SLOT_HALF_PIPE_NORMAL, &NO_ARGS)?;
     let up_at = c.g[V0][0] as u32;
-    let up = rdq(c, up_at);
+    let up = c.peek_at(&[up_at], |c| rdq(c, up_at));
     let zaxis = rdq(c, WORLD_UP);
     let mut side = vnormalize(vcross(zaxis, up));
     let tvel = rdq(c, info + INFO_TVEL);
@@ -803,6 +800,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+
+    const RIDER_SURFACE_TYPE: u32 = 0x438;
+    const RIDER_TAKEOFF_POP: u32 = 0x5a4;
 
     const SEEDS: u32 = 200;
     const AIR_SEEDS: u32 = 400;

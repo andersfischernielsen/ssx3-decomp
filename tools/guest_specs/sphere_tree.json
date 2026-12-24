@@ -1,0 +1,24 @@
+{
+  "header": "include/intersect/riderspheretree.h",
+  "records": [
+    {
+      "cpp": "tSphereList",
+      "rust": "SphereList",
+      "size": "0x20"
+    }
+  ],
+  "structs": [
+    {
+      "rust": "RiderSphereTree",
+      "size": "0x2b0",
+      "doc": [
+        "`cRiderSphereTree` (0x2b0 bytes): the rider's collision spheres (`Rider::sphere_tree`)."
+      ],
+      "parts": [
+        {
+          "cpp": "cRiderSphereTree"
+        }
+      ]
+    }
+  ]
+}

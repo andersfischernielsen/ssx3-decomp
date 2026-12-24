@@ -24,7 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,14 +87,11 @@ const RR_ACC_B: u32 = 0x5808;
 const RR_ALT: u32 = 0x580c;
 const RR_TRACK: u32 = 0x5810;
 const RR_POSITION: u32 = 0x5814;
-const RIDER_TRACK_OBJ: u32 = 0x790;
-const RIDER_EVENT_FLAG: u32 = 0x480;
 const TRACK_OBJ_EVENT_ARG: u32 = 0x128;
 const TRACK_OBJ_TRACK_ARG: u32 = 0x114;
 const STATE_FINISHED: u32 = 0x98;
 const STATE_LIMIT: u32 = 0x70;
 const WORLD_RACE: u32 = 0xc0;
-const ARCADE_FALL_FIELD: u32 = 0x470;
 const RIDER_SPEECH_OBJ: u32 = 0x6c0;
 const VT_DELTA: u32 = 0x38;
 const VT_FN: u32 = 0x3c;
@@ -304,7 +301,7 @@ pub fn ssx_audio_system_arcade_say20a7(c: &mut Cpu, this: u64, obj: u64, arg: u6
     if obj == 0 {
         return Ok(());
     }
-    let loaded = FpuF32(c.bus.read32((obj as u32).wrapping_add(ARCADE_FALL_FIELD)));
+    let loaded = FpuF32(read_rider(c, obj as u32, |x| x.finish_time.to_bits()));
     let le = FpuF32::ZERO.le(loaded);
     set_fcc(c, le);
     if le {
@@ -492,16 +489,16 @@ pub fn ssx_audio_system_record_race_result(c: &mut Cpu, this: u64) -> R<()> {
     let rider = sx(c.read_object::<Ai, _>(race as u32, |a| a.riders[0]));
     let event = call4(c, IS_TRACK_GROUP0_EVENT, [this, 0, 0, 0])?;
     let (a2, a3) = if event == 0 {
-        let track_obj = c.lw((rider as u32).wrapping_add(RIDER_TRACK_OBJ));
+        let track_obj = read_rider(c, rider as u32, |x| sx(x.metrix));
         let a3 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_TRACK_ARG));
         (0u64, a3)
     } else {
-        let track_obj = c.lw((rider as u32).wrapping_add(RIDER_TRACK_OBJ));
+        let track_obj = read_rider(c, rider as u32, |x| sx(x.metrix));
         let a2 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_EVENT_ARG));
         let a3 = c.lw((track_obj as u32).wrapping_add(TRACK_OBJ_TRACK_ARG));
         (a2, a3)
     };
-    let t0 = c.lw((rider as u32).wrapping_add(RIDER_EVENT_FLAG)) ^ 1;
+    let t0 = read_rider(c, rider as u32, |x| sx(x.did_not_finish as u32)) ^ 1;
     call8(c, STORE_RACE_RESULT, [this, source, a2, a3, t0, 0, 0, 0])?;
     Ok(())
 }
@@ -966,6 +963,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_TRACK_OBJ: u32 = 0x790;
+    const RIDER_EVENT_FLAG: u32 = 0x480;
+    const ARCADE_FALL_FIELD: u32 = 0x470;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

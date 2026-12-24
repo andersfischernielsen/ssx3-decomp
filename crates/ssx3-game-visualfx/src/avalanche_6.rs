@@ -803,12 +803,13 @@ impl Proximity {
 /// query's limit.
 pub fn proximity(c: &mut Cpu, pos: u32) -> Proximity {
     let gp = c.g[GP][0] as u32;
-    let at = Vec4 {
+    // `pos` may point into a rider's position.
+    let at = c.peek_at(&[pos], |c| Vec4 {
         x: VuF32(rd32(c, pos)),
         y: VuF32(rd32(c, pos.wrapping_add(4))),
         z: VuF32(rd32(c, pos.wrapping_add(8))),
         w: VuF32::ONE,
-    };
+    });
     let mut sum = vec_at(c, PROXIMITY_SUM_START);
     let mut scale = FpuF32::ZERO;
     let mut nearest = rdf(c, gp.wrapping_sub(GP_PROXIMITY_FAR));

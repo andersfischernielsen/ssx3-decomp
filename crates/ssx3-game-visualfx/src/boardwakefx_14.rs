@@ -25,6 +25,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,15 +46,7 @@ const LENS_FX_INIT_FLARE_SET: u32 = 0x002f_4380;
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
 /// `cBoardWakeFX` fields.
-const BWFX_COLUMNS: u32 = 0xb4;
-const BWFX_COLUMN_B8: u32 = 0xb8;
-const BWFX_FACTOR_BC: u32 = 0xbc;
-const BWFX_WHITE_A0: u32 = 0xa0;
 const BWFX_SUB_PARAMS: u32 = 0x60;
-const BWFX_ROW_POINTERS: u32 = 0x10;
-const BWFX_VALUES: u32 = 0x24;
-const BWFX_STRIPS: u32 = 0x0c;
-const BWFX_ROWS: u32 = 0x10;
 const BWFX_RIDER_OFFSET: u32 = 0xc0;
 const BWFX_ROW_STRIDE: u32 = 0x30;
 const BWFX_ROW_COUNT: u32 = 32;
@@ -70,8 +66,7 @@ const BOARD_WAKE_FRAME: u32 = 0x160;
 const BWFX_STRIPS_NAME: u32 = 0x0048_7968;
 const BWFX_ROWS_NAME: u32 = 0x0048_7980;
 
-/// Board view index and gp-relative `.lit4` constants of `cBoardWakeFX_Reset`.
-const BOARD_VIEW_INDEX: u32 = 0x870;
+/// gp-relative `.lit4` constants of `cBoardWakeFX_Reset`.
 const GP_FACTOR_AI: i32 = -0x3c44;
 const GP_FACTOR_STEP: i32 = -0x3c40;
 const GP_FACTOR_TOP: i32 = -0x3c3c;
@@ -84,15 +79,10 @@ const PLAYER_FACTOR_F32: u32 = 0x3fa0_0000;
 
 /// `cBoardWakeFX_ResetHead`'s default vector (`0x500000 - 0xee0`).
 const WAKE_HEAD_DEFAULT: u32 = 0x004f_f120;
+/// `cWakeParams` (0x40 bytes).
+const WAKE_PARAMS_SIZE: u32 = 0x40;
 
 /// `cDynamicSprayFX` fields and the 30 bone-name string literals.
-const SPRAY_EMITTERS: u32 = 0x28;
-const SPRAY_PARAMS: u32 = 0x2c;
-const SPRAY_BONES: u32 = 0x7c;
-const SPRAY_READY: u32 = 0x80;
-const SPRAY_IS_PLAYER: u32 = 0x124;
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_ANIM_MODEL: u32 = 0x780;
 const SPRAY_TUNING: [(u32, u32); 6] = [
     (0x498, 0),
     (0x4a0, 1),
@@ -188,14 +178,6 @@ fn gp_at(gp: u32, off: i32) -> u32 {
     gp.wrapping_add(off as u32)
 }
 
-/// A 64-bit unaligned store (`sdl`/`sdr` pair semantics).
-#[inline]
-fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    for i in 0..8u32 {
-        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
-    }
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 #[inline]
@@ -228,8 +210,8 @@ pub fn c_transition_man_script_dtor(c: &mut Cpu, this_full: u64, flags_full: u64
 /// 32-entry tables and the five value words.
 pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
     let obj = c.bus.read32(this);
-    let view = c.bus.read32(obj.wrapping_add(BOARD_VIEW_INDEX));
-    let old_count = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+    let view = read_rider(c, obj, |r| r.view_index) as u32;
+    let old_count = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
     let (count, b8, factor) = if (view as i32) < 0 {
         let gp = c.g[GP][0] as u32;
         (4u32, 0x16u32, FpuF32(c.bus.read32(gp_at(gp, GP_FACTOR_AI))))
@@ -237,22 +219,24 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
         (5u32, 0x20u32, FpuF32(PLAYER_FACTOR_F32))
     };
 
-    c.bus.write32(this.wrapping_add(BWFX_COLUMNS), count);
-    c.bus.write32(this.wrapping_add(BWFX_COLUMN_B8), b8);
-    c.bus.write32(this.wrapping_add(BWFX_FACTOR_BC), factor.0);
-    let white = (ONE_F32 as u64) | ((ONE_F32 as u64) << 32);
-    store_u64_unaligned(c, this.wrapping_add(BWFX_WHITE_A0), white);
-    store_u64_unaligned(c, this.wrapping_add(BWFX_WHITE_A0 + 8), white);
-    for off in [0x38u32, 0x04, 0x08, 0x3c, 0x40] {
-        c.bus.write32(this.wrapping_add(off), 0);
-    }
+    with_board_wake_fx(c, this, |w| {
+        w.wake_line_segs = count as i32;
+        w.wake_max_num_lines = b8 as i32;
+        w.wake_life = factor.to_f32();
+        w.ground_colour = [1.0; 4];
+        w.wake_randomness_seed = 0.0;
+        w.num_wake_lines = 0;
+        w.current_wake_line = 0;
+        w.was_spraying = 0;
+        w.wake_length = 0;
+    });
     let _ = call_full(
         c,
         BOARD_WAKE_RESET_HEAD,
         [sx(this.wrapping_add(BWFX_SUB_PARAMS)), 0, 0, 0, 0, 0, 0, 0],
     )?;
 
-    let new_count = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+    let new_count = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
     if new_count != old_count {
         let gp = c.g[GP][0] as u32;
         let step = FpuF32(c.bus.read32(gp_at(gp, GP_FACTOR_STEP)));
@@ -260,32 +244,29 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
         let scale = FpuF32(c.bus.read32(gp_at(gp, GP_VALUE_SCALE)));
         let one = FpuF32(ONE_F32);
         for i in 0..BWFX_COLUMN_COUNT {
-            let count_now = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+            let count_now = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
             let denom = FpuF32::from_i32(count_now.wrapping_sub(1) as i32);
             let fi = FpuF32::from_i32(i as i32);
             let height = top - (fi * step.div(denom));
-            let rows_slot = this
-                .wrapping_add(BWFX_ROW_POINTERS)
-                .wrapping_add(i.wrapping_shl(2));
+            let slot = i as usize;
             let mut offset = 0u32;
             for _ in 0..BWFX_ROW_COUNT {
-                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
                 c.bus.write32(at, 0);
-                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
                 c.bus.write32(at.wrapping_add(4), height.0);
-                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
                 c.bus.write32(at.wrapping_add(8), one.0);
-                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
                 c.bus.write32(at.wrapping_add(0xc), 0);
                 offset = offset.wrapping_add(BWFX_ROW_STRIDE);
             }
-            let count_v = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+            let count_v = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
             let denom_v = FpuF32::from_i32(count_v.wrapping_sub(1) as i32);
             let value = fi.div(denom_v) * scale;
-            let vals_slot = this
-                .wrapping_add(BWFX_VALUES)
-                .wrapping_add(i.wrapping_shl(2));
-            c.bus.write32(vals_slot, value.0);
+            with_board_wake_fx(c, this, |w| {
+                w.pre_calculated_gravity_multiplier[slot] = value.to_f32()
+            });
         }
     }
     Ok(())
@@ -299,12 +280,12 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
 pub fn cdynamic_spray_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
     for (i, &name) in SPRAY_BONE_NAMES.iter().enumerate() {
         let rider = c.bus.read32(this);
-        let model = c.bus.read32(rider.wrapping_add(RIDER_ANIM_MODEL));
+        let model = read_rider(c, rider, |r| r.anim_model);
         let bone = gcall(c, GET_BONE_SKEL_INDEX, [model, 0, name])?;
-        let out = c.bus.read32(this.wrapping_add(SPRAY_BONES));
+        let out = read_dynamic_spray_fx(c, this, |s| s.bone_indicies);
         c.bus.write32(out.wrapping_add(4 * i as u32), bone);
     }
-    c.bus.write32(this.wrapping_add(SPRAY_READY), 1);
+    with_dynamic_spray_fx(c, this, |s| s.bone_indicies_valid = 1);
     Ok(1)
 }
 
@@ -402,15 +383,15 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
             OPERATOR_NEW_NAMED,
             [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
         )?;
-        c.bus.write32(this.wrapping_add(BWFX_STRIPS), first);
+        with_board_wake_fx(c, this, |w| w.wake_lines = first);
         let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
-        c.bus.write32(this.wrapping_add(BWFX_ROWS), second);
+        with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
         for i in 1..=4u32 {
-            let rows = c.bus.read32(this.wrapping_add(BWFX_ROWS));
+            let rows = read_board_wake_fx(c, this, |w| w.wake_verts[0]);
             let row = rows.wrapping_add(BWFX_ROWS_STRIDE.wrapping_mul(i));
-            c.bus.write32(this.wrapping_add(BWFX_ROWS + 4 * i), row);
+            with_board_wake_fx(c, this, |w| w.wake_verts[i as usize] = row);
         }
-        c.bus.write32(this.wrapping_add(BWFX_COLUMNS), 0xffff_ffff);
+        with_board_wake_fx(c, this, |w| w.wake_line_segs = -1);
         let _ = call_full(c, BOARD_WAKE_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })();
@@ -428,15 +409,18 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
 /// `this+0x10`, re-reading the source before each store. Returns the low word of the last
 /// quadword load in `v0` as the old body left it.
 pub fn c_board_wake_fx_reset_head(c: &mut Cpu, this: u32) -> u64 {
-    c.bus.write32(this.wrapping_add(0x34), 0);
-    c.bus.write32(this.wrapping_add(0x30), 0);
-    let q0 = c.bus.read128(WAKE_HEAD_DEFAULT);
-    c.bus.write128(this, q0);
-    let q1 = c.bus.read128(WAKE_HEAD_DEFAULT);
-    c.bus.write128(this.wrapping_add(0x20), q1);
-    let q2 = c.bus.read128(WAKE_HEAD_DEFAULT);
-    c.bus.write128(this.wrapping_add(0x10), q2);
-    q2 as u64
+    // `this` is the wake's `mWakeParams` record inside the part: raw writes through it.
+    c.lend_span(this, WAKE_PARAMS_SIZE, |c| {
+        c.bus.write32(this.wrapping_add(0x34), 0);
+        c.bus.write32(this.wrapping_add(0x30), 0);
+        let q0 = c.bus.read128(WAKE_HEAD_DEFAULT);
+        c.bus.write128(this, q0);
+        let q1 = c.bus.read128(WAKE_HEAD_DEFAULT);
+        c.bus.write128(this.wrapping_add(0x20), q1);
+        let q2 = c.bus.read128(WAKE_HEAD_DEFAULT);
+        c.bus.write128(this.wrapping_add(0x10), q2);
+        q2 as u64
+    })
 }
 
 // --- cDynamicSprayFX_ConfigureForRider (0x2e26b8). ---------------------------------------------
@@ -444,7 +428,7 @@ pub fn c_board_wake_fx_reset_head(c: &mut Cpu, this: u32) -> u64 {
 /// Write one spray tuning word, reloading the parameter block pointer as the old body does.
 #[inline]
 fn spray_store(c: &mut Cpu, this: u32, off: u32, bits: u32) {
-    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    let params = read_dynamic_spray_fx(c, this, |s| s.spray_data);
     c.bus.write32(params.wrapping_add(off), bits);
 }
 
@@ -454,10 +438,10 @@ fn spray_store(c: &mut Cpu, this: u32, off: u32, bits: u32) {
 /// through vtable slot 3 with their parameter slices and f12.
 pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
     let rider = c.bus.read32(this);
-    let view = c.bus.read32(rider.wrapping_add(RIDER_VIEW_INDEX));
+    let view = read_rider(c, rider, |r| r.view_index) as u32;
     let is_player = (view as i32) >= 0;
     let flag = is_player as u32;
-    c.bus.write32(this.wrapping_add(SPRAY_IS_PLAYER), flag);
+    with_dynamic_spray_fx(c, this, |s| s.is_player = flag as i32);
     let values = if is_player {
         &SPRAY_PLAYER_VALUES
     } else {
@@ -467,8 +451,7 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
         spray_store(c, this, off, values[idx as usize]);
     }
 
-    let emitters = c.bus.read32(this.wrapping_add(SPRAY_EMITTERS));
-    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    let (emitters, params) = read_dynamic_spray_fx(c, this, |s| (s.emitters, s.spray_data));
     let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_VTABLE));
     let obj = emitters.wrapping_add(SPRAY_EMITTER5_OBJ);
     let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_F12));
@@ -479,8 +462,7 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
     let a0 = obj.wrapping_add(delta);
     let _ = gcall(c, func, [a0, a1])?;
 
-    let emitters = c.bus.read32(this.wrapping_add(SPRAY_EMITTERS));
-    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    let (emitters, params) = read_dynamic_spray_fx(c, this, |s| (s.emitters, s.spray_data));
     let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_VTABLE));
     let obj = emitters.wrapping_add(SPRAY_EMITTER6_OBJ);
     let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_F12));
@@ -640,7 +622,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const BWFX_COLUMNS: u32 = 0xb4;
+    const BWFX_ROW_POINTERS: u32 = 0x10;
+    const SPRAY_EMITTERS: u32 = 0x28;
+    const SPRAY_PARAMS: u32 = 0x2c;
+    const SPRAY_BONES: u32 = 0x7c;
+    const SPRAY_READY: u32 = 0x80;
     use super::*;
+
+    const BOARD_VIEW_INDEX: u32 = 0x870;
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_ANIM_MODEL: u32 = 0x780;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;

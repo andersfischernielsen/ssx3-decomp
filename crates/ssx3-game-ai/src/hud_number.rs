@@ -7,6 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{call, enter};
+use ssx3_game_base::race::read_metrix;
 
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_7b88, a_show_hud_number, "RiderMetrix_ShowHUDNumber")];
@@ -14,8 +15,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 const FIND_HUD_SLOT: u32 = 0x0011_7a58;
 const SHOW_NUMBER: u32 = 0x0011_70a8;
 
-/// The metrix's array of messages, null for a rider without a HUD.
-const MESSAGES: u32 = 0x1b0;
 const MESSAGE_SIZE: u32 = 0x9c;
 
 const NO_SLOT: u64 = u64::MAX;
@@ -29,14 +28,14 @@ fn show_hud_number(
     style: u64,
     timer: FpuF32,
 ) -> Result<u64, Unwound> {
-    let messages = (metrix as u32).wrapping_add(MESSAGES);
-    let table = c.lw(messages);
+    let metrix_at = metrix as u32;
+    let table = sx(read_metrix(c, metrix_at, |x| x.hu_dfx));
     if table == 0 {
         return Ok(NO_SLOT);
     }
     c.g[V0][0] = table;
     let slot = call(c, FIND_HUD_SLOT, &[metrix, kind, number, style])?;
-    let table = c.lw(messages);
+    let table = sx(read_metrix(c, metrix_at, |x| x.hu_dfx));
     let message = (table as u32).wrapping_add((slot as u32).wrapping_mul(MESSAGE_SIZE));
     c.g[V0][0] = table;
     c.f[12] = timer.0;
@@ -57,6 +56,9 @@ fn a_show_hud_number(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
+
+    /// The metrix's array of messages, null for a rider without a HUD.
+    const MESSAGES: u32 = 0x1b0;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use ssx3_ee::s00;
     use ssx3_game_base::object_calls::testing::*;

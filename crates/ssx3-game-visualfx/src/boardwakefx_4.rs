@@ -6,6 +6,7 @@
 //! named offsets below. Calls into code that is still register-level go
 //! through `call_full`/`gcall` by address with whole 64-bit register lanes
 //! where the old body forwards one.
+//! The rider handler's `cPlayerIndicatorFX` part goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Floats: the fade arithmetic in `cTransitionMan_Update`,
 //! `cTransitionMan_GetTimeRemaining` and `cTransitionMan_Render` uses
@@ -26,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::with_player_indicator_fx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,12 +103,6 @@ const TRANSITION_VTABLE_1C: u32 = 0x0048_8100;
 
 /// `cTransitionObj` vtable installed by `TransitionEffect_ctor`.
 const TRANSITION_OBJ_VTABLE: u32 = 0x0048_80e0;
-
-/// `cPlayerPulseFX` fields.
-const PULSE_FLAG: u32 = 0x04;
-const PULSE_VEC_A: u32 = 0x08;
-const PULSE_VEC_B: u32 = 0x18;
-const PULSE_VEC_C: u32 = 0x28;
 
 /// `cSnowBox` fields used by the constructor/reset.
 const SB_V0_A: u32 = 0x00;
@@ -243,25 +239,18 @@ fn call_ctx_slot(c: &mut Cpu, ctx: u32, off: u32, extra: &[u32]) -> R<()> {
 /// its three tint lanes), a copy of `a` into `c`, and clear the flag word.
 pub fn c_player_pulse_fx_reset(c: &mut Cpu, this: u32) {
     let gp = c.g[GP][0] as u32;
-    let tint = c.bus.read32(gp_at(gp, GP_PULSE_TINT));
-    let half = 0x3f00_0000u32;
-    let one = 0x3f80_0000u32;
+    let tint = f32::from_bits(c.bus.read32(gp_at(gp, GP_PULSE_TINT)));
+    let half = f32::from_bits(0x3f00_0000);
+    let one = f32::from_bits(0x3f80_0000);
 
-    let a_lo = (half as u64) | ((one as u64) << 32);
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_A), a_lo);
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_A + 8), 0);
-
-    let b_lo = (tint as u64) | ((one as u64) << 32);
-    let b_hi = (tint as u64) | ((tint as u64) << 32);
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_B), b_lo);
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_B + 8), b_hi);
-
-    let c0 = load_u64_unaligned(c, this.wrapping_add(PULSE_VEC_A));
-    let c1 = load_u64_unaligned(c, this.wrapping_add(PULSE_VEC_A + 8));
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_C), c0);
-    store_u64_unaligned(c, this.wrapping_add(PULSE_VEC_C + 8), c1);
-
-    c.bus.write32(this.wrapping_add(PULSE_FLAG), 0);
+    let a = [half, one, 0.0, 0.0];
+    let b = [tint, one, tint, tint];
+    with_player_indicator_fx(c, this, |p| {
+        p.min_color = a;
+        p.max_color = b;
+        p.cur_color = a;
+        p.pulse_ang = 0.0;
+    });
 }
 
 // --- cTransitionMan_ctor (0x2e4228). -----------------------------------------------------------
@@ -475,7 +464,8 @@ pub fn c_transition_man_update(c: &mut Cpu, this: u64) -> R<()> {
             let w1 = rd_fpu(c, this_lo.wrapping_add(TM_HOLD));
             let w2 = rd_fpu(c, this_lo.wrapping_add(TM_FADE_OUT));
             let total = (w0 + w1) + w2;
-            let surface = rd_fpu(c, ptr);
+            // The fade source may be a field of a typed rider part.
+            let surface = c.peek_at(&[ptr], |c| rd_fpu(c, ptr));
             pos_new = surface * total;
         }
     } else {
@@ -1690,7 +1680,7 @@ mod tests {
 
     // --- cPlayerPulseFX_Reset. -----------------------------------------------------------------
     // Straight-line leaf (no branches): the three vectors, the gp-relative
-    // tint float read, the unaligned object offsets (seed % 8) and the flag
+    // tint float read, the 16-byte aligned object offsets (seed % 4) and the flag
     // word, with high pointer garbage ignored.
 
     #[test]
@@ -1704,8 +1694,8 @@ mod tests {
                 let gp = c.g[GP][0] as u32;
                 let tint = gp_at(gp, GP_PULSE_TINT);
                 c.bus.write32(tint, r.edge_f32());
-                let obj = THIS + (seed % 8);
-                fill(c, &mut r, THIS, 0x40 / 4);
+                let obj = THIS + 0x10 * (seed % 4);
+                fill(c, &mut r, THIS, 0x80 / 4);
                 c.g[A0][0] = hi_this(obj, seed);
                 c.g[A1][0] = r.next_u32() as u64;
             },

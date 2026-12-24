@@ -5,8 +5,9 @@
 //! (0x123128), `Rider_GetPlayerCharacterInfo` (0x123168), `Rider_BuildLightSet` (0x1220d8) and
 //! `Player_SaveState` (0x128660).
 //!
-//! The riders, the player, the pad and the light set stay in guest RAM at their layout (other
-//! areas still read them), through the named offsets below. Every intermediate vector, scalar and
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`) and the
+//! player's own fields through `PlayerFields`; the pad, the irradiance block (`+0x7c0`) and the rider's vtable (`+0x6c0`) stay in guest RAM
+//! at their layout (other areas still read them), through the named offsets below. Every intermediate vector, scalar and
 //! the buffers the old bodies kept in their frames are Rust values; the buffers a register-level
 //! callee fills (the sine/cosine pair, the hips position and the light direction temporary) live
 //! in a small scratch frame below `sp` (`framed`), as large as the old frame gave the callee.
@@ -26,12 +27,15 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
+use ssx3_game_base::race::{
+    GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,32 +88,15 @@ const PAD_SLOT_STATUS: u32 = 3;
 const PAD_SLOT_MOTOR: u32 = 4;
 /// The player: its rider, its pad, and the rumble state (two floats: heavy and light level).
 const PL_RIDER: u32 = 0x18;
-const PL_PAD: u32 = 0xdf4;
-const PL_RUMBLE: u32 = 0xdfc;
+/// The rumble pair (`vibration_bump`, `vibration_rumble`) inside the player's own fields.
+const RUMBLE_IN_FIELDS: u32 = 0xc;
 /// The rider's vtable (`+0x6c0`), slot 7 (`+0x38`): the AI / view index getter.
 const R_VTABLE: u32 = 0x6c0;
 const AI_INDEX_SLOT: u32 = 7;
-/// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
-const R_AI_INDEX: u32 = 0x86c;
-const R_STATS_INDEX: u32 = 0xb34;
-/// The rider's collision sphere tree.
-const R_SPHERE_TREE: u32 = 0xaa0;
 
-/// The air reverse: position, orientation quaternion, velocity, up, ground point, character,
-/// pivot bone index and the air predictor.
+/// The air reverse hands pointers to the rider's position and velocity to the predictor.
 const R_POS: u32 = 0x110;
-const R_ROT: u32 = 0x120;
-const R_VEL: u32 = 0x170;
-const R_UP: u32 = 0x180;
 const R_GROUND: u32 = 0x1e0;
-const R_CHARACTER: u32 = 0x780;
-const R_PIVOT_BONE: u32 = 0x89c;
-const R_PREDICTOR: u32 = 0x788;
-/// Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
-const PRED_SURFACE: u32 = 0x90;
-const PRED_NORMAL: u32 = 0x10;
-const PRED_POINT: u32 = 0x20;
-const PRED_STATE: u32 = 0xac;
 /// The world: `*(gp - 0x848)`; its game at `+0x84`; the game's surface table at `+0x44`
 /// (`0xb0` bytes per surface, a plane pointer at `+0x44` of an entry).
 const GP_WORLD: u32 = 0x848;
@@ -134,14 +121,6 @@ const ORIGIN: u32 = 0x004f_f130;
 
 /// The stance change: flag, animation controller, the two mirrored direction quadwords and the
 /// negated floats and the last one.
-const R_STANCE_FLAG: u32 = 0x320;
-const R_STANCE_ANIM: u32 = 0x784;
-const R_DIR_A: u32 = 0x3a0;
-const R_DIR_B: u32 = 0x3b0;
-const NEGATED: [u32; 9] = [
-    0x1f0, 0x1f8, 0x214, 0x21c, 0x208, 0x210, 0x1fc, 0x204, 0x280,
-];
-const NEGATED_LAST: u32 = 0x288;
 /// Animation controller: stance copy, root translation and root rotation quaternion.
 const ANIM_STANCE: u32 = 0x18;
 const ANIM_ROOT_POS: u32 = 0x30;
@@ -154,8 +133,7 @@ const ROOT_AXIS: u32 = 0x004f_f160;
 /// The light set: the handler, the eight dynamic light pointers, the irradiance, the handler's
 /// directional block (`{x, y, z, n}`, `n` points of 12 bytes at `+0x10`, `n` directions of 16
 /// bytes at `+0x50`).
-const R_HANDLER: u32 = 0x77c;
-const R_DYNAMIC_LIGHTS: u32 = 0x794;
+/// The irradiance block (`+0x7c0`) stays in guest RAM: the lighting functions fill it through a pointer.
 const R_LIGHTS: u32 = 0x7c0;
 const HANDLER_LIGHTS: u32 = 0xd30;
 const BLOCK_COUNT: u32 = 0xc;
@@ -281,14 +259,22 @@ fn be_interface(c: &mut Cpu, id: u32) -> R<u32> {
 /// `+0x20`: motor `m` to `max(max((light - b) * s, (heavy - a) / d), 0)` with (a, b) = (2, 0.5)
 /// for motor 0 and (100, 70) for motor 1.
 pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()> {
+    let fields = r.wrapping_sub(RUMBLE_IN_FIELDS);
     if !active {
-        wr32(c, r, 0);
-        wr32(c, r.wrapping_add(4), 0);
+        with_player_fields(c, fields, |f| {
+            f.vibration_bump = 0.0;
+            f.vibration_rumble = 0.0;
+        });
         gcall(c, PAD_STOP_ACTUATORS, [pad])?;
         return Ok(());
     }
     // The decays.
-    let heavy = rdf(c, r);
+    let (heavy, light) = read_player_fields(c, fields, |f| {
+        (
+            FpuF32::from_f32(f.vibration_bump),
+            FpuF32::from_f32(f.vibration_rumble),
+        )
+    });
     let k = lit(c, 0x7860);
     let drop = lit(c, 0x785c);
     let decayed = heavy * k - drop;
@@ -297,10 +283,11 @@ pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()>
     } else {
         FpuF32::ZERO
     };
-    let light = rdf(c, r.wrapping_add(4));
     let k = lit(c, 0x7858);
-    wr32(c, r, new_heavy.0);
-    wr32(c, r.wrapping_add(4), (light * k).0);
+    with_player_fields(c, fields, |f| {
+        f.vibration_bump = new_heavy.to_f32();
+        f.vibration_rumble = (light * k).to_f32();
+    });
 
     // The pad answers 2 when it has rumble motors.
     if gvcall(c, pad, 0, PAD_SLOT_STATUS, &[pad])? != 2 {
@@ -311,8 +298,12 @@ pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()>
         (0u32, (0x4000_0000u32, 0x3f00_0000u32, 0x7854u32, 0x7850u32)),
         (1, (0x42c8_0000, 0x428c_0000, 0x784c, 0x7848)),
     ] {
-        let heavy = rdf(c, r);
-        let light = rdf(c, r.wrapping_add(4));
+        let (heavy, light) = read_player_fields(c, fields, |f| {
+            (
+                FpuF32::from_f32(f.vibration_bump),
+                FpuF32::from_f32(f.vibration_rumble),
+            )
+        });
         let d = lit(c, d_off);
         let s = lit(c, s_off);
         let from_heavy = (heavy - FpuF32(a)).div(d);
@@ -338,7 +329,7 @@ fn a_player_apply_rumble(c: &mut Cpu) {
 /// bones: `RiderSphereTree_UpdateFromBones(rider->sphereTree)`. The other argument registers go
 /// on unchanged, and so does the result.
 pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
-    let tree = rd32(c, args[0].wrapping_add(R_SPHERE_TREE));
+    let tree = read_rider(c, args[0], |r| r.sphere_tree);
     gcall(c, SPHERE_TREE_UPDATE, [tree, args[1], args[2], args[3]])
 }
 
@@ -353,6 +344,22 @@ fn a_rider_update_sphere_tree(c: &mut Cpu) {
 
 // --- Rider_TryAirReverse. ----------------------------------------------------------------------
 
+/// Whether the surface row `surface` of the cache at `table` has a plane (`is_reset_surface`'s word).
+fn surface_plane(c: &mut Cpu, table: u32, surface: u32) -> bool {
+    match read_surf_prop(c, table, |t| {
+        t.surf_data
+            .get(surface as usize)
+            .map(|d| d.is_reset_surface)
+    }) {
+        Some(plane) => plane != 0,
+        // A row past the table's 19: not part of the struct, read as bytes.
+        None => {
+            let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
+            rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
+        }
+    }
+}
+
 /// `bool Rider_TryAirReverse(Rider* rider)` (0x114db8): in the air with a landing predicted
 /// (predictor state 1 or 3), check the rider is above the landing plane (`up . A >= 0`), moving
 /// into the ground slowly enough (`vel . ground <= 277.8`) and along the plane (`vel . A <= 0.9`),
@@ -363,31 +370,29 @@ fn a_rider_update_sphere_tree(c: &mut Cpu) {
 /// predictor. `A` is the rider's up (its own plane: surface 0x12 or a plane pointer in the
 /// table) or the predictor's landing point.
 pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
-    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
-    let state = rd32(c, pred.wrapping_add(PRED_STATE));
+    let pred = read_rider(c, rider, |r| r.air_predictor);
+    let state = read_air_predictor(c, pred, |p| p.sim_state as u32);
     if state != 1 && state != 3 {
         return Ok(false);
     }
 
     // The plane: `a` (the direction the rider must be above) and `b` (its second axis).
     let world = gp_word(c, GP_WORLD);
-    let surface = rd32(c, pred.wrapping_add(PRED_SURFACE));
+    let surface = read_air_predictor(c, pred, |p| p.guess_land_surface as u32);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let up = rdq(c, rider.wrapping_add(R_UP));
+    let (up, ground) = read_rider(c, rider, |r| (lanes(r.rider_root[2]), lanes(r.velocity)));
     let table = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-    let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
     let own_plane = if surface == SURFACE_OWN_PLANE {
         true
     } else {
-        rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
+        surface_plane(c, table, surface)
     };
     let (a, b) = if own_plane {
-        (up, rdq(c, rider.wrapping_add(R_GROUND)))
+        (up, ground)
     } else {
-        (
-            rdq(c, pred.wrapping_add(PRED_POINT)),
-            rdq(c, pred.wrapping_add(PRED_NORMAL)),
-        )
+        read_air_predictor(c, pred, |p| {
+            (lanes(p.guess_land_normal), lanes(p.guess_land_velocity))
+        })
     };
 
     // Above the plane ...
@@ -395,8 +400,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         return Ok(false);
     }
     // ... moving into the ground slowly enough ...
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
-    let ground = rdq(c, rider.wrapping_add(R_GROUND));
+    let vel = read_rider(c, rider, |r| lanes(r.rider_root[1]));
     let limit = lit(c, LIT_VEL_LIMIT);
     if limit.lt(FpuF32(vdot(vel, ground).0)) {
         return Ok(false);
@@ -419,8 +423,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // The flip: the pivot bone scaled by the character's scale, relative to the origin (z
     // cleared), doubled and rotated by the orientation.
-    let ch = rd32(c, rider.wrapping_add(R_CHARACTER));
-    let bone_index = rd32(c, rider.wrapping_add(R_PIVOT_BONE));
+    let (ch, bone_index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
     let bones = rd32(c, ch.wrapping_add(CH_BONES));
     let Some(bone) = local_pose_entry(c, ch, CH_BONES, bone_index) else {
         (c.hooks.fatal)(
@@ -450,7 +453,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // Rotate by the orientation quaternion (VU0 macro sequence): `v + q.w * 2 * (q x v) + 2 *
     // (q x (q x v))`, each step a rounded multiply-add.
-    let q = rdq(c, rider.wrapping_add(R_ROT));
+    let q = read_rider(c, rider, |r| lanes(r.rotation));
     let v6 = vcross(q, two);
     let v7 = vcross(q, v6);
     let mut rotated = [VuF32::ZERO; 4];
@@ -461,8 +464,9 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         let acc = VuF32::madd(acc, v7[k], VuF32::ONE);
         rotated[k] = VuF32::madd(acc, v7[k], VuF32::ONE);
     }
-    let pos = rdq(c, rider.wrapping_add(R_POS));
-    wrq(c, rider.wrapping_add(R_POS), vadd(pos, rotated));
+    with_rider(c, rider, |r| {
+        r.position = floats(vadd(lanes(r.position), rotated));
+    });
 
     // The registers the old body leaves for its callees: `a1` the bone table, `a2` 0x12, `a3`
     // the low word of the up quadword.
@@ -477,7 +481,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         RIDER_TOGGLE_STANCE,
         [rider, extra[0], extra[1], extra[2]],
     )?;
-    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
+    let pred = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = lit(c, LIT_PRIME_TIME).0;
     gcall(
         c,
@@ -508,8 +512,7 @@ fn a_rider_try_air_reverse(c: &mut Cpu) {
 /// (`BECharInt_GetAttrib2Factor(iface 3, aiIndex, statsIndex)`).
 pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let iface = be_interface(c, 3)?;
-    let stats = rd32(c, rider.wrapping_add(R_STATS_INDEX));
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let (ai, stats) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, BE_GET_ATTRIB2_FACTOR, [iface, ai, stats])?;
     let attrib = FpuF32(c.f[0]);
     let scale = lit(c, 0x7960);
@@ -550,7 +553,8 @@ fn a_rider_is_on_ground_wrapper(c: &mut Cpu) {
 /// `!(setting != 0 && setting < 10)` for the setting word behind `world->game->+0x28`. Then
 /// `Player_ApplyRumble(&player->rumble, pad, flag)`.
 pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
-    let pad = rd32(c, player.wrapping_add(PL_PAD));
+    let fields = player.wrapping_add(OWN_FIELDS);
+    let pad = read_player_fields(c, fields, |f| f.pad);
     if pad == 0 {
         return Ok(());
     }
@@ -572,12 +576,12 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
         let low = setting != 0 && setting < 10;
         flag = (!low) as u32;
     }
-    let pad = rd32(c, player.wrapping_add(PL_PAD));
-    gcall(
-        c,
-        PLAYER_APPLY_RUMBLE,
-        [player.wrapping_add(PL_RUMBLE), pad, flag],
-    )?;
+    let pad = read_player_fields(c, fields, |f| f.pad);
+    // The callee reads and writes the rumble pair through the pointer (typed or raw).
+    let rumble = fields.wrapping_add(RUMBLE_IN_FIELDS);
+    c.lend_whole(&[rumble], |c| {
+        gcall(c, PLAYER_APPLY_RUMBLE, [rumble, pad, flag])
+    })?;
     Ok(())
 }
 
@@ -609,14 +613,12 @@ fn sin_cos(c: &mut Cpu, angle: u32) -> R<(u32, u32)> {
 /// the rider's direction quadwords (times -1 on VU0) and the lateral floats (sign flipped).
 pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     c.f[12] = lit(c, LIT_PI).0;
-    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) ^ 1;
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
-    wr32(c, rider.wrapping_add(R_STANCE_FLAG), flag);
+    let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32 ^ 1, r.rider_anim));
+    with_rider(c, rider, |r| r.is_riding_fakie = flag as i32);
     gcall(c, ANIM_ROTATE_ROOTS, [ctrl])?;
 
     // The root transform.
-    let switch = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) != 0;
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    let (switch, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie != 0, r.rider_anim));
     let angle = if switch {
         lit(c, LIT_HALF_ANGLE).0
     } else {
@@ -639,18 +641,20 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     wrq(c, ctrl.wrapping_add(ANIM_ROOT_ROT), quat);
 
     // The stance copy and the mirrored state.
-    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32, r.rider_anim));
     wr32(c, ctrl.wrapping_add(ANIM_STANCE), flag);
     let minus_one = VuF32(0xbf80_0000);
-    for off in [R_DIR_A, R_DIR_B] {
-        let q = rdq(c, rider.wrapping_add(off));
-        wrq(c, rider.wrapping_add(off), vscale(q, minus_one));
-    }
-    for off in NEGATED.into_iter().chain([NEGATED_LAST]) {
-        let v = rdf(c, rider.wrapping_add(off));
-        wr32(c, rider.wrapping_add(off), (-v).0);
-    }
+    with_rider(c, rider, |r| {
+        for dir in [&mut r.ground_forward, &mut r.ground_side] {
+            *dir = floats(vscale(lanes(*dir), minus_one));
+        }
+        // The slewed channels' `cur` and `target` of 0 to 3, and of 12.
+        for ch in [0, 1, 2, 3, 12] {
+            let s = &mut r.slewed[ch];
+            s.cur = (-FpuF32::from_f32(s.cur)).to_f32();
+            s.target = (-FpuF32::from_f32(s.target)).to_f32();
+        }
+    });
     Ok(())
 }
 
@@ -668,7 +672,7 @@ fn a_rider_toggle_stance(c: &mut Cpu) {
 /// `BENewPlayerInt_GetRiderCharID(BELibrary_GetInterface(.., 1), rider->aiIndex)`.
 pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index as u32);
     gcall(c, BE_GET_RIDER_CHAR_ID, [iface, ai])
 }
 
@@ -676,7 +680,7 @@ pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
 /// the rider's slot, `BENewPlayerInt_GetAltCharacter(iface 1, rider->aiIndex)`.
 pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index as u32);
     gcall(c, BE_GET_ALT_CHARACTER, [iface, ai])
 }
 
@@ -735,14 +739,14 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
         c.f[12] = c.f[0];
         gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [lights, buf])?;
         for i in 0..8u32 {
-            let light = rd32(c, rider.wrapping_add(R_DYNAMIC_LIGHTS + 4 * i));
+            let light = read_rider(c, rider, |r| r.active_lights[i as usize]);
             if light != 0 {
                 gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [lights, buf, light])?;
             }
         }
 
         // The handler's directional block.
-        let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+        let handler = read_rider(c, rider, |r| r.rider_handler);
         if handler == 0 {
             return Ok(());
         }
@@ -824,9 +828,37 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
+    const PRED_SURFACE: u32 = 0x90;
+    const PRED_NORMAL: u32 = 0x10;
+    const PRED_POINT: u32 = 0x20;
+    const PRED_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
+
+    // Rider offsets the typed body reads through the named fields.
+    /// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_STATS_INDEX: u32 = 0xb34;
+    /// The rider's collision sphere tree.
+    const R_SPHERE_TREE: u32 = 0xaa0;
+    const R_ROT: u32 = 0x120;
+    const R_VEL: u32 = 0x170;
+    const R_UP: u32 = 0x180;
+    const R_CHARACTER: u32 = 0x780;
+    const R_PIVOT_BONE: u32 = 0x89c;
+    const R_PREDICTOR: u32 = 0x788;
+    const R_STANCE_FLAG: u32 = 0x320;
+    const R_STANCE_ANIM: u32 = 0x784;
+    const R_DIR_A: u32 = 0x3a0;
+    const R_DIR_B: u32 = 0x3b0;
+    const NEGATED: [u32; 9] = [
+        0x1f0, 0x1f8, 0x214, 0x21c, 0x208, 0x210, 0x1fc, 0x204, 0x280,
+    ];
+    const NEGATED_LAST: u32 = 0x288;
+    const R_HANDLER: u32 = 0x77c;
+    const R_DYNAMIC_LIGHTS: u32 = 0x794;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6450;
@@ -862,7 +894,7 @@ mod tests {
     const VIEW: u32 = DATA + 0x1e000;
     const DYN: u32 = DATA + 0x1e400;
     const TREE: u32 = DATA + 0x1e800;
-    const RUMBLE: u32 = DATA + 0x1ec00;
+    const RUMBLE: u32 = DATA + 0x1ec0c;
 
     /// Callee stand-ins for the virtual methods: the pad status and motor setter, the rider's
     /// slot-7 getter (all hooked below with these addresses).
@@ -1423,7 +1455,7 @@ mod tests {
                 };
                 put32(c, SETTING, setting);
                 put32(c, ANS_VIBRATION, (seed % 3 != 0) as u32);
-                put32(c, PLAYER + PL_PAD, if seed % 5 == 4 { 0 } else { PAD });
+                put32(c, PLAYER + 0xdf4, if seed % 5 == 4 { 0 } else { PAD });
                 put32(c, PLAYER + PL_RIDER, RIDER);
                 put32(c, RIDER + R_VTABLE, RIDER_VT);
                 let d = (r.next_u32() % 0x100) as i16 - 0x80;

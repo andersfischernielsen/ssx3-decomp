@@ -30,7 +30,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
+use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -139,10 +140,15 @@ const GS_TEX_OFFSET: u32 = 0x10;
 
 /// `cAirStreamerFX` fields and the renderer's stack layout.
 const AIR_RIDER: u32 = 0x00;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_POINTS: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_HEAD: u32 = 0x08;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_COUNT: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_START: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const AIR_LEN: u32 = 0x14;
 const AIR_FRAME: u32 = 0x1430;
 const AIR_ARRAY_STRIDE: u32 = 0x9c0;
@@ -154,11 +160,6 @@ const AIR_POINT_LOOP_HEAD: u32 = 0x002e_fb78;
 const AIR_SEGMENT_HEAD: u32 = 0x002e_fcc8;
 const AIR_EDGE_ITERATIONS: usize = 0x33;
 
-/// Rider/model/bone layout used by the air streamer.
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE_HIPS: u32 = 0x89c;
-const RIDER_BONE_BOARD: u32 = 0x8a4;
-const RIDER_SPEED: u32 = 0x2ec;
 const RENDER_ENTRY: u32 = 0x002e_f950;
 /// The rows of a bone matrix read: the hips' position (row 3) and the board's row 2.
 const BONE_HIPS_ROW: usize = 3;
@@ -341,6 +342,11 @@ fn air_draw_strip(c: &mut Cpu, nverts: u32, verts: u32) -> R<()> {
     Ok(())
 }
 
+/// The segment count as `lw` loads it (sign-extended into the register).
+fn air_count(c: &mut Cpu, this: u32) -> u64 {
+    read_air_streamer_fx(c, this, |x| x.stream_buf_len) as i64 as u64
+}
+
 /// `void cAirStreamerFX_Render(cAirStreamerFX* fx)` (0x2ef950): with at least two segments,
 /// push a GS state (textured with `gfx+0x1044` when `gp+0x1630` is set or the rider is
 /// moving, else flat with `gfx+0x104c`), build the two triangle strips (each point pair
@@ -348,7 +354,7 @@ fn air_draw_strip(c: &mut Cpu, nverts: u32, verts: u32) -> R<()> {
 /// `1 - (i/len)²`) into the old `0x1430`-byte frame, draw them through the graphics manager's
 /// slot 0x238, and pop the state.
 pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
-    let count_word = c.lw(this.wrapping_add(AIR_COUNT));
+    let count_word = air_count(c, this);
     if (count_word as i64) < 2 {
         return Ok(());
     }
@@ -373,7 +379,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
             true
         } else {
             let rider = rd32(c, this.wrapping_add(AIR_RIDER));
-            let speed = FpuF32(rd32(c, rider.wrapping_add(RIDER_SPEED)));
+            let speed = FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()));
             FpuF32::ZERO.lt(speed)
         };
         let mut textured_state = 0u32;
@@ -388,7 +394,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
             wr32(c, top, v);
             textured_state = 1;
             alpha_scale = FpuF32::ONE;
-            start = FpuF32(rd32(c, this.wrapping_add(AIR_START)));
+            start = FpuF32::from_f32(read_air_streamer_fx(c, this, |x| x.v_offset));
         } else {
             let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
             let top = rd32(c, gfx.wrapping_add(GS_TOP));
@@ -431,23 +437,21 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
 
         let gp = c.g[GP][0] as u32;
         let rider = rd32(c, this.wrapping_add(AIR_RIDER));
-        let len = rd32(c, this.wrapping_add(AIR_LEN));
-        let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-        let hips = rd32(c, rider.wrapping_add(RIDER_BONE_HIPS));
+        let len = read_air_streamer_fx(c, this, |x| x.max_streamer_segments) as u32;
+        let (model, hips) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
         let bone_row = bone_matrix_row(c, model, MODEL_SKEL, hips, BONE_HIPS_ROW);
         let scale = FpuF32(rd32(c, gp.wrapping_sub(GP_AIR_SCALE)));
         let offset = vu_mul_bc(bone_row, scale);
         let len_m1 = (len as i32).wrapping_sub(1);
         let len_sq = len_m1.wrapping_mul(len_m1);
         let inv_sq = FpuF32::ONE.div(FpuF32::from_i32(len_sq));
-        let count_f = FpuF32::from_i32(rd32(c, this.wrapping_add(AIR_COUNT)) as i32);
+        let count_f = FpuF32::from_i32(read_air_streamer_fx(c, this, |x| x.stream_buf_len));
         let dv = FpuF32::ONE.div(count_f);
 
         let mut color = [F32_ONE; 4];
         let rider2 = rd32(c, this.wrapping_add(AIR_RIDER));
         let mut size = FpuF32(F32_15);
-        let model2 = rd32(c, rider2.wrapping_add(RIDER_MODEL));
-        let board = rd32(c, rider2.wrapping_add(RIDER_BONE_BOARD));
+        let (model2, board) = read_rider(c, rider2, |r| (r.anim_model, r.bone_board_child as u32));
         let col = bone_matrix_row(c, model2, MODEL_SKEL_SCALED, board, BONE_BOARD_ROW);
         if textured_state != 0 {
             let k = rd32(c, gp.wrapping_add(GP_GLOW_K));
@@ -457,8 +461,8 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let half_scalar = size * FpuF32(F32_HALF);
         let half = vu_mul_bc(col, half_scalar);
 
-        let none = (c.lw(this.wrapping_add(AIR_COUNT)) as i64) <= 0;
-        let mut j = c.lw(this.wrapping_add(AIR_HEAD)) as u32 as i32;
+        let none = (air_count(c, this) as i64) <= 0;
+        let mut j = read_air_streamer_fx(c, this, |x| x.stream_buf_head);
         let mut nverts: u32 = 0;
         let mut a = frame.wrapping_add(AIR_ARRAY_STRIDE);
         if !none {
@@ -476,11 +480,11 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
                 color[0] = alpha.0;
 
                 let j_used = j;
-                let points = rd32(c, this.wrapping_add(AIR_POINTS));
+                let points = read_air_streamer_fx(c, this, |x| x.stream_buf);
                 let p0 = points.wrapping_add((j_used as u32).wrapping_mul(AIR_POINTS_STRIDE));
                 j = j.wrapping_sub(1);
                 let pa = vu_add(read_quad(c, p0), offset, false);
-                let points2 = rd32(c, this.wrapping_add(AIR_POINTS));
+                let points2 = read_air_streamer_fx(c, this, |x| x.stream_buf);
                 let p1 = points2
                     .wrapping_add((j_used as u32).wrapping_mul(AIR_POINTS_STRIDE))
                     .wrapping_add(AIR_POINT_PAIR);
@@ -509,7 +513,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
                 a = a1.wrapping_add(AIR_VERTEX_SIZE);
                 nverts = nverts.wrapping_add(2);
                 segments = segments.wrapping_add(1);
-                let count_now = c.lw(this.wrapping_add(AIR_COUNT)) as i64;
+                let count_now = air_count(c, this) as i64;
                 let more = segments < count_now;
                 t = t + FpuF32::ONE;
                 uvy = uvy + dv;
@@ -961,6 +965,10 @@ mod tests {
     const CFG_WEATHER_PTR: u32 = CFG + 0x18;
     const SELF: u32 = FIX + 0x1000;
     const RIDER: u32 = FIX + 0x2000;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE_HIPS: u32 = 0x89c;
+    const RIDER_BONE_BOARD: u32 = 0x8a4;
+    const RIDER_SPEED: u32 = 0x2ec;
     const MODEL: u32 = FIX + 0x4000;
     const BONES_A: u32 = FIX + 0x5000;
     const BONES_B: u32 = FIX + 0x6000;

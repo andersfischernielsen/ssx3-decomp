@@ -26,6 +26,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,9 +45,6 @@ const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 // --- Guest state and offsets. ------------------------------------------------------------------
 
 /// Rider fields: listener index, is-human, is-local, sound source position.
-const RIDER_LISTENER_VIEW: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 const RIDER_SOURCE: u32 = 0x110;
 
 /// `SSXAudioSystem`: the bank monitor, the push-bank and push-sample tables, the sound root
@@ -155,12 +153,8 @@ pub fn ssx_audio_system_start_board_surface_loop(
     rider: u32,
     surface: u32,
 ) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local_human = if human != 0 {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0
-    } else {
-        false
-    };
+    let (human, local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
+    let local_human = human != 0 && local != 0;
     if local_human {
         start_local_loop(c, sys, rider, surface)
     } else {
@@ -369,7 +363,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
         let table_flag = rd32(c, mon_flag.wrapping_add(MON_TABLE_258));
         wr32(c, table_flag.wrapping_add(count_flag.wrapping_mul(4)), 1);
         let root_view = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-        let view = rd32(c, rider.wrapping_add(RIDER_LISTENER_VIEW));
+        let view = read_rider(c, rider, |r| r.view_index) as u32;
         let mon_view = rd32(c, root_view);
         let count_view = rd32(c, mon_view.wrapping_add(PUSH_COUNT));
         let table_view = rd32(c, mon_view.wrapping_add(MON_TABLE_25C));
@@ -463,6 +457,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_LISTENER_VIEW: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
     use crate::ssx3_ee;

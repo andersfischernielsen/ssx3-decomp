@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-7`): `cSpeedBoostStreamerFX_Render` and its inlined boost
 //! draw / boost flame helpers from `src/visualfx/boardwakefx.cpp`.
 //!
-//! The streamer object, rider, model/bone tables, point pairs, flame ring, GS state stack and
+//! The rider's fields go through the typed rider (`read_rider`). The streamer object, model/bone tables, point pairs, flame ring, GS state stack and
 //! graphics manager stay in guest RAM at their real layouts through the named offsets below. The
 //! old `0x1090`-byte frame is a `with_stack` bridge: it holds the two 0x7e0-byte streamer vertex
 //! arrays handed to the renderer's `Draw` slot (0x238) and the `0x20`-byte flame colour/position
@@ -20,11 +20,13 @@
 use crate::abi::{arg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{SpeedBoostFx, read_speed_boost_fx};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -58,23 +60,8 @@ const DRAW_SLOT: u32 = 0x238;
 
 /// `cSpeedBoostStreamerFX` fields.
 const BOOST_RIDER: u32 = 0x00;
-const BOOST_FADE: u32 = 0x04;
-const BOOST_ALPHA: u32 = 0x08;
-const BOOST_WIDTH: u32 = 0x0c;
-const BOOST_V_START: u32 = 0x10;
-const BOOST_FLAMES: u32 = 0x14;
-const BOOST_FLAME_CLAMP: u32 = 0x18;
-const BOOST_FLAME_HEAD: u32 = 0x30;
 const BOOST_FLAME_RING: u32 = 0x50;
-const BOOST_TEXTURE: u32 = 0x398;
-const BOOST_FIRST: u32 = 0x39c;
-const BOOST_COUNT: u32 = 0x3a0;
-const BOOST_POINTS: u32 = 0x3ac;
 
-/// Rider and model fields.
-const RIDER_DIRECTION: u32 = 0x1a0;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE: u32 = 0x89c;
 const RENDER_ENTRY: u32 = 0x002e_7a10;
 
 /// Frame layout and streamer/flame geometry.
@@ -87,6 +74,56 @@ const STREAMER_LOOP_HEAD: u32 = 0x002e_7d18;
 const FLAME_LOOP_HEAD: u32 = 0x002e_8040;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// A float field of the speed-boost part.
+fn sb_f(c: &mut Cpu, fx: u32, field: fn(&SpeedBoostFx) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_speed_boost_fx(c, fx, field))
+}
+
+/// A signed word field of the speed-boost part.
+fn sb_i(c: &mut Cpu, fx: u32, field: fn(&SpeedBoostFx) -> i32) -> i32 {
+    read_speed_boost_fx(c, fx, field)
+}
+
+/// A word field of the speed-boost part.
+fn sb_u(c: &mut Cpu, fx: u32, field: fn(&SpeedBoostFx) -> u32) -> u32 {
+    read_speed_boost_fx(c, fx, field)
+}
+
+/// The length word of trail segment `i`: typed inside the 30-entry ring, raw past it.
+fn trail_length(c: &mut Cpu, fx: u32, i: i32) -> FpuF32 {
+    if (0..30).contains(&i) {
+        FpuF32::from_f32(read_speed_boost_fx(c, fx, |s| {
+            s.speed_boost_trail[i as usize].length
+        }))
+    } else {
+        FpuF32(rd32(c, trail_at(fx, i)))
+    }
+}
+
+/// The address of trail segment `i` (the old pointer arithmetic).
+fn trail_at(fx: u32, i: i32) -> u32 {
+    fx.wrapping_add(BOOST_FLAME_RING)
+        .wrapping_add(i.wrapping_mul(FLAME_RING_STRIDE as i32) as u32)
+}
+
+/// The three lane words of a trail segment's `left` (or `right`) corner.
+fn trail_corner(c: &mut Cpu, fx: u32, i: i32, right: bool) -> [u32; 3] {
+    if (0..30).contains(&i) {
+        let v = read_speed_boost_fx(c, fx, |s| {
+            let seg = &s.speed_boost_trail[i as usize];
+            if right { seg.right } else { seg.left }
+        });
+        v.map(f32::to_bits)
+    } else {
+        let at = trail_at(fx, i).wrapping_add(if right { 0x10 } else { 4 });
+        [
+            rd32(c, at),
+            rd32(c, at.wrapping_add(4)),
+            rd32(c, at.wrapping_add(8)),
+        ]
+    }
+}
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -230,14 +267,14 @@ fn write_streamer_vertex(c: &mut Cpu, v: u32, pos: V4, v_coord: FpuF32, alpha: F
 /// to [0, 1]); pop the state.
 pub fn c_speed_boost_streamer_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    if rd32(c, fx.wrapping_add(BOOST_COUNT)) == 0 {
+    if sb_i(c, fx, |s| s.stream_buf_len) == 0 {
         return Ok(());
     }
-    let fade = FpuF32(rd32(c, fx.wrapping_add(BOOST_FADE)));
+    let fade = sb_f(c, fx, |s| s.trail_length);
     if fade.lt(FpuF32(0x4040_0000)) {
         return Ok(());
     }
-    let alpha = FpuF32(rd32(c, fx.wrapping_add(BOOST_ALPHA)));
+    let alpha = sb_f(c, fx, |s| s.alpha);
     let min_alpha = FpuF32(rd32(c, gp.wrapping_sub(GP_MIN_ALPHA)));
     if alpha.lt(min_alpha) {
         return Ok(());
@@ -264,7 +301,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     copy_record20(c, GS_DEFAULT, top);
 
     // Texture from the state index, then the field edits.
-    let tex_index = rd32(c, fx.wrapping_add(BOOST_TEXTURE));
+    let tex_index = sb_i(c, fx, |s| s.current_texture) as u32;
     let g = rd32(c, gp.wrapping_sub(GP_GFX));
     let tex_slot = g
         .wrapping_add(GFX_TEXTURE_TABLE)
@@ -284,13 +321,12 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     gs_edit(c, g, 4, 0xffff_ff83, 0x1c);
 
     // The streamer setup: offset along the rider's bone, reciprocals, half width.
-    let count = rd32(c, fx.wrapping_add(BOOST_COUNT)) as i32;
+    let count = sb_i(c, fx, |s| s.stream_buf_len);
     let rider = rd32(c, fx.wrapping_add(BOOST_RIDER));
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-    let bone_idx = rd32(c, rider.wrapping_add(RIDER_BONE));
+    let (model, bone_idx) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips));
     let width_scale = FpuF32(rd32(c, gp.wrapping_sub(GP_WIDTH_SCALE)));
     // Row 3 (the position) of the bone's matrix.
-    let bone_q = match skel_matrix(c, model, MODEL_SKEL, bone_idx) {
+    let bone_q = match skel_matrix(c, model, MODEL_SKEL, bone_idx as u32) {
         Some(m) => [VuF32(m[12]), VuF32(m[13]), VuF32(m[14]), VuF32(m[15])],
         None => {
             (c.hooks.fatal)(
@@ -311,13 +347,14 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     let f8 = FpuF32::ONE.div(FpuF32::from_i32(count));
     let mut f7 = FpuF32::ZERO;
 
-    let width = FpuF32(rd32(c, fx.wrapping_add(BOOST_WIDTH)));
+    let width = sb_f(c, fx, |s| s.width);
     let half_width = width * FpuF32(0x3f00_0000);
     let rider2 = rd32(c, fx.wrapping_add(BOOST_RIDER));
-    let dir = rdq(c, rider2.wrapping_add(RIDER_DIRECTION));
-    let mut f4 = FpuF32(rd32(c, fx.wrapping_add(BOOST_V_START)));
+    // The rider's side row (matrix row 0).
+    let dir = lanes(read_rider(c, rider2, |r| r.matrix[0]));
+    let mut f4 = sb_f(c, fx, |s| s.v_offset);
     let half_vec = vmul_broadcast(dir, half_width.0);
-    let mut point_idx = rd32(c, fx.wrapping_add(BOOST_FIRST)) as i32;
+    let mut point_idx = sb_i(c, fx, |s| s.stream_buf_head);
     let mut segments = 0i32;
     let mut verts = 0i32;
     let mut second_ptr = base.wrapping_add(STREAMER_HALF);
@@ -325,7 +362,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     if count > 0 {
         loop {
             let f0 = (f7 * f7) * f9;
-            let alpha_field = FpuF32(rd32(c, fx.wrapping_add(BOOST_ALPHA)));
+            let alpha_field = sb_f(c, fx, |s| s.alpha);
             if point_idx < 0 {
                 point_idx = 0x13;
             }
@@ -341,11 +378,11 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
             let p_off = idx.wrapping_shl(5);
             segments = segments.wrapping_add(1);
             verts = verts.wrapping_add(2);
-            let points0 = rd32(c, fx.wrapping_add(BOOST_POINTS));
+            let points0 = sb_u(c, fx, |s| s.stream_buf);
             let p0 = points0.wrapping_add(p_off);
             let seg_pa = vadd4(rdq(c, p0), offset);
             f7 = f7 + FpuF32::ONE;
-            let points1 = rd32(c, fx.wrapping_add(BOOST_POINTS));
+            let points1 = sb_u(c, fx, |s| s.stream_buf);
             let p1 = points1.wrapping_add(p_off).wrapping_add(0x10);
             let seg_pb = vadd4(rdq(c, p1), offset);
             point_idx = point_idx.wrapping_sub(1);
@@ -373,7 +410,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
             f4 = f4 + f8;
             second_ptr = a2.wrapping_add(VERTEX_STRIDE);
 
-            let n = rd32(c, fx.wrapping_add(BOOST_COUNT)) as i32 as i64;
+            let n = sb_i(c, fx, |s| s.stream_buf_len) as i64;
             if (segments as i64) >= n {
                 break;
             }
@@ -394,7 +431,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     }
 
     // The flame strip.
-    let flames = rd32(c, fx.wrapping_add(BOOST_FLAMES)) as i32;
+    let flames = sb_i(c, fx, |s| s.speed_boost_trail_num_segs);
     if flames >= 2 {
         let gp_now = c.g[GP][0] as u32;
         let gm = rd32(c, gp_now.wrapping_add(GP_GRAPHICS_MAN));
@@ -405,9 +442,9 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
             [sx(gm), sx(begin_arg), 0, 0, 0, 0, 0, 0],
         )? as u32;
 
-        let fade = FpuF32(rd32(c, fx.wrapping_add(BOOST_FADE)));
-        let clamp = FpuF32(rd32(c, fx.wrapping_add(BOOST_FLAME_CLAMP)));
-        let flames_after = rd32(c, fx.wrapping_add(BOOST_FLAMES)) as i32;
+        let fade = sb_f(c, fx, |s| s.trail_length);
+        let clamp = sb_f(c, fx, |s| s.speed_boost_trail_current_length);
+        let flames_after = sb_i(c, fx, |s| s.speed_boost_trail_num_segs);
         let f10 = fade.min(clamp);
         if flames_after > 0 {
             let f4 = FpuF32::ONE;
@@ -415,14 +452,13 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
             let f6 = FpuF32(0x437f_0000);
             let f9 = FpuF32(0x4300_0000);
             let mut a0 = packet.wrapping_sub(VERTEX_STRIDE);
-            let mut ring_ptr = fx.wrapping_add(BOOST_FLAME_RING);
-            let mut f0 = FpuF32(rd32(c, ring_ptr));
+            let mut f0 = trail_length(c, fx, 0);
             let mut ring_acc = FpuF32::ZERO;
             let mut i = 0i32;
             loop {
-                let f1 = FpuF32(rd32(c, fx.wrapping_add(BOOST_V_START)));
+                let f1 = sb_f(c, fx, |s| s.v_offset);
                 ring_acc = ring_acc + f0;
-                let alpha_field = FpuF32(rd32(c, fx.wrapping_add(BOOST_ALPHA)));
+                let alpha_field = sb_f(c, fx, |s| s.alpha);
                 let f0_div = ring_acc.div(f10);
                 let f7 = f1 + f0_div;
                 let f0_rem = f4 - f0_div;
@@ -437,23 +473,16 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
                 if above2 {
                     f0_clamped = f3.min(f4);
                 }
-                let head = rd32(c, fx.wrapping_add(BOOST_FLAME_HEAD));
+                let head = sb_i(c, fx, |s| s.speed_boost_trail_current_seg) as u32;
                 a0 = a0.wrapping_add(VERTEX_STRIDE);
                 wr32(c, base, f0_clamped.0);
-                ring_ptr = ring_ptr.wrapping_add(FLAME_RING_STRIDE);
                 let sum = head.wrapping_add(i as u32);
                 wr32(c, base.wrapping_add(4), f4.0);
                 let rem = (sum as i32) % (FLAME_RING_COUNT as i32);
                 wr32(c, base.wrapping_add(8), f4.0);
                 wr32(c, base.wrapping_add(0x0c), f4.0);
                 i = i.wrapping_add(1);
-                let entry = fx.wrapping_add((rem.wrapping_mul(FLAME_RING_STRIDE as i32)) as u32);
-                let pa = entry.wrapping_add(0x54);
-                let pb = entry.wrapping_add(0x60);
-
-                let pax = rd32(c, pa);
-                let pay = rd32(c, pa.wrapping_add(4));
-                let paz = rd32(c, pa.wrapping_add(8));
+                let [pax, pay, paz] = trail_corner(c, fx, rem, false);
                 wr32(c, base.wrapping_add(0x10), pax);
                 wr32(c, base.wrapping_add(0x14), pay);
                 wr32(c, base.wrapping_add(0x18), paz);
@@ -475,9 +504,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
                 wr32(c, a0.wrapping_add(4), f7.0);
 
                 a0 = a0.wrapping_add(VERTEX_STRIDE);
-                let pbx = rd32(c, pb);
-                let pby = rd32(c, pb.wrapping_add(4));
-                let pbz = rd32(c, pb.wrapping_add(8));
+                let [pbx, pby, pbz] = trail_corner(c, fx, rem, true);
                 wr32(c, base.wrapping_add(0x10), pbx);
                 wr32(c, base.wrapping_add(0x14), pby);
                 wr32(c, base.wrapping_add(0x18), pbz);
@@ -497,9 +524,9 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
                 wr32(c, a0, f4.0);
                 wr32(c, a0.wrapping_add(4), f7.0);
 
-                let n = rd32(c, fx.wrapping_add(BOOST_FLAMES)) as i32 as i64;
+                let n = sb_i(c, fx, |s| s.speed_boost_trail_num_segs) as i64;
                 if (i as i64) < n {
-                    f0 = FpuF32(rd32(c, ring_ptr));
+                    f0 = trail_length(c, fx, i);
                     if event_due(c) {
                         deliver_event_here(c, FLAME_LOOP_HEAD);
                     }
@@ -547,6 +574,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const BOOST_FADE: u32 = 0x04;
+    const BOOST_ALPHA: u32 = 0x08;
+    const BOOST_FLAMES: u32 = 0x14;
+    const BOOST_FLAME_CLAMP: u32 = 0x18;
+    const BOOST_FLAME_HEAD: u32 = 0x30;
+    const BOOST_TEXTURE: u32 = 0x398;
+    const BOOST_FIRST: u32 = 0x39c;
+    const BOOST_COUNT: u32 = 0x3a0;
+    const BOOST_POINTS: u32 = 0x3ac;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
     use crate::ssx3_ee;
@@ -572,6 +608,9 @@ mod tests {
     const JOURNAL: u32 = F + 0x10000;
     const FX: u32 = F + 0x1000;
     const RIDER: u32 = F + 0x2000;
+    const RIDER_DIRECTION: u32 = 0x1a0;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE: u32 = 0x89c;
     const POINTS: u32 = F + 0x5000;
     const GFX: u32 = F + 0x6000;
     const VT: u32 = F + 0xa000;

@@ -1,9 +1,10 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-3`): `Rider_FindWallContact`
 //! (`cRider_objectIntersect`) and `Rider_HandleWallCollision` (`cRider_checkObjectCollisions`).
 //!
-//! The rider object, the contact records (`tIntersectInfo`, 0x80 bytes), the surface records and
-//! the rider's saved contact and impact record stay in guest RAM at their layout, through the
-//! named offsets below. State only these functions use (the sums, the push-out vectors, the
+//! The rider is read and changed through the typed `Rider`; the contact records
+//! (`tIntersectInfo`, 0x80 bytes), the surface records and the rider's saved contact and impact
+//! record (`CollideIntersectInfo` / `CollideInfo`, which the typed rider leaves in guest RAM) stay
+//! in guest RAM at their layout, through the named offsets below. State only these functions use (the sums, the push-out vectors, the
 //! best-contact bookkeeping) is Rust values. Callees that are still register-level are `gcall`s by
 //! address with every argument register the old body left set for them (the owner's contact
 //! method gets the owner in `a2`; the bounce and the sound call get the surface in `a1` / `a2`).
@@ -23,11 +24,13 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
+use ssx3_game_base::race::{read_rider, read_sphere_tree, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,23 +64,13 @@ const PLAY_WALL_HIT_SOUND: u32 = 0x0029_6088;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's velocity (`mVelocity`, a Vec4).
-const R_VELOCITY: u32 = 0x1e0;
-/// The ground up vector (`mUp`, a Vec4).
-const R_UP: u32 = 0x370;
-/// The list of wall surface ids touched this frame (64 words, `-1` terminated).
-const R_WALL_IDS: u32 = 0x5b8;
-/// The overlap list.
-const R_OVERLAP_LIST: u32 = 0x860;
-/// The rider's board object (`+0x77c`); its `+0xb0` is the board normal.
-const R_BOARD: u32 = 0x77c;
-const BOARD_NORMAL: u32 = 0xb0;
+/// The wall-id list (`visited_ids`) holds 64 words; the terminator of a full list lands just past
+/// it (`+0x6b8`, bytes the typed rider does not name).
+const WALL_IDS_LEN: u32 = 64;
+const R_WALL_IDS_END: u32 = 0x6b8;
 /// The rider's saved wall contact (0x80 bytes) and saved impact record (0x40 bytes).
 const R_SAVED_CONTACT: u32 = 0x9e0;
 const R_SAVED_IMPACT: u32 = 0xa60;
-/// The sphere tree (`+0xaa0`); its `+0x10` is the centre.
-const R_SPHERE_TREE: u32 = 0xaa0;
-const TREE_CENTER: u32 = 0x10;
 
 /// The collision hull's method table (`+0x50`) and its height slot (`{ i16 delta; i16; fn }`).
 const HULL_VTABLE: u32 = 0x50;
@@ -301,7 +294,7 @@ fn is_wall(c: &mut Cpu, contact: u32) -> bool {
 /// normal: `dot(pos - centre, normal) < 0`.
 fn is_back(c: &mut Cpu, tree: u32, contact: u32) -> bool {
     let pos = rdq(c, contact.wrapping_add(CONTACT_POS));
-    let centre = rdq(c, tree.wrapping_add(TREE_CENTER));
+    let centre = lanes(read_sphere_tree(c, tree, |x| x.bound_cen));
     let normal = rdq(c, contact.wrapping_add(CONTACT_NORMAL));
     let rel = vsub(pos, centre);
     fp(vdot(rel, normal)).lt(FpuF32::ZERO)
@@ -365,7 +358,7 @@ pub fn rider_find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32) -> R<Fp
 }
 
 fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<FpuF32> {
-    let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
+    let list = read_rider(c, r, |x| x.overlap_list);
     c.g[T0][0] = 0;
     let n = gcall(
         c,
@@ -378,14 +371,15 @@ fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<Fp
     // The contacts after the first (none for a negative count).
     let count_n = if n > 0 { n as u32 } else { 0 };
     let contact = |i: u32| buf.wrapping_add(i.wrapping_mul(CONTACT_SIZE));
-    let id_at = |i: u32| r.wrapping_add(R_WALL_IDS).wrapping_add(i << 2);
 
     // The first contact's surface starts the id list.
     let mut count = 0u32;
+    let mut ids = [0u32; WALL_IDS_LEN as usize];
     let surf0 = rd32(c, contact(0).wrapping_add(CONTACT_SURFACE));
     if surf0 != 0 {
         let id = rd32(c, surf0.wrapping_add(SURF_ID));
-        wr32(c, id_at(0), id);
+        ids[0] = id;
+        with_rider(c, r, |x| x.visited_ids[0] = id);
         count = 1;
     }
 
@@ -396,7 +390,7 @@ fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<Fp
     gcall(c, func, [hull.wrapping_add(delta)])?;
     let height = FpuF32(c.f[0]);
 
-    let tree = rd32(c, r.wrapping_add(R_SPHERE_TREE));
+    let tree = read_rider(c, r, |x| x.sphere_tree);
     let depth0 = rdf(c, contact(0).wrapping_add(CONTACT_DEPTH));
     let mut best = 0u32;
     let mut best_dist = (depth0 - height).abs();
@@ -409,15 +403,9 @@ fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<Fp
         let surf = rd32(c, ci.wrapping_add(CONTACT_SURFACE));
         if surf != 0 {
             let id = rd32(c, surf.wrapping_add(SURF_ID));
-            let mut known = false;
-            for j in 0..count {
-                if rd32(c, id_at(j)) == id {
-                    known = true;
-                    break;
-                }
-            }
-            if !known {
-                wr32(c, id_at(count), id);
+            if !ids[..count as usize].contains(&id) {
+                ids[count as usize] = id;
+                with_rider(c, r, |x| x.visited_ids[count as usize] = id);
                 count += 1;
             }
         }
@@ -477,7 +465,11 @@ fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<Fp
     }
 
     // Terminate the id list; tell the surface's owner (`owner->vt[0x150](out)`).
-    wr32(c, id_at(count), u32::MAX);
+    if count < WALL_IDS_LEN {
+        with_rider(c, r, |x| x.visited_ids[count as usize] = u32::MAX);
+    } else {
+        wr32(c, r.wrapping_add(R_WALL_IDS_END), u32::MAX);
+    }
     let surf = rd32(c, out.wrapping_add(CONTACT_SURFACE));
     if surf != 0 {
         let owner = rd32(c, surf.wrapping_add(SURF_OWNER));
@@ -519,7 +511,7 @@ fn wall_collision(c: &mut Cpu, r: u32, ground: u32, buf: u32) -> R<()> {
     let contact = buf + FR_CONTACT;
     let hull = buf + FR_HULL;
     gcall(c, HANDLE_WALL_RAIL_CONTACT, [r])?;
-    let tree = rd32(c, r.wrapping_add(R_SPHERE_TREE));
+    let tree = read_rider(c, r, |x| x.sphere_tree);
     gcall(c, COLL_HULL_CTOR, [hull, tree, 1])?;
     gcall(c, FIND_WALL_CONTACT, [r, hull, contact])?;
     let depth = FpuF32(c.f[0]);
@@ -541,14 +533,15 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
     // rider's up vector when on the ground), or the board's normal facing the contact when
     // grinding.
     let on_ground = gcall(c, IS_ON_GROUND, [r])?;
-    let ground = if on_ground != 0 {
-        r.wrapping_add(R_UP)
-    } else {
-        ground
-    };
     let normal = rdq(c, contact + CONTACT_NORMAL);
-    if ground != 0 {
-        let g = rdq(c, ground);
+    let g = if on_ground != 0 {
+        Some(read_rider(c, r, |x| lanes(x.ground_normal)))
+    } else if ground != 0 {
+        Some(rdq(c, ground))
+    } else {
+        None
+    };
+    if let Some(g) = g {
         let along = vdot(normal, g);
         let rest = vsub(normal, vscale(g, along));
         let length = vlength(rest);
@@ -560,8 +553,12 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
         };
         wrq(c, contact + CONTACT_NORMAL, flat);
     } else if gcall(c, GET_MAIN_STATE, [r])? == STATE_GRINDING {
-        let board = rd32(c, r.wrapping_add(R_BOARD));
-        let b = rdq(c, board.wrapping_add(BOARD_NORMAL));
+        let board = read_rider(c, r, |x| x.rider_handler);
+        let b = lanes(read_railslide_motion(
+            c,
+            board.wrapping_add(RAILSLIDE_MOTION),
+            |m| m.rail_norm,
+        ));
         let facing = if FpuF32::ZERO.lt(fp(vdot(normal, b))) {
             b
         } else {
@@ -572,7 +569,7 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
 
     // The speed into the wall: max(dot(-normal, velocity - surface velocity), 0).
     let normal = rdq(c, contact + CONTACT_NORMAL);
-    let vel = rdq(c, r.wrapping_add(R_VELOCITY));
+    let vel = read_rider(c, r, |x| lanes(x.velocity));
     let surface_vel = rdq(c, contact + CONTACT_VEL);
     let into = fp(vdot(vscale(normal, MINUS_ONE), vsub(vel, surface_vel)));
     let speed = if FpuF32::ZERO.le(into) {
@@ -643,9 +640,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The sphere tree's `+0x10` is the centre.
+    const TREE_CENTER: u32 = 0x10;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
+
+    // The rider's fields the fixtures fill.
+    /// The board object's (`rider_handler`) `+0xb0` is the board normal.
+    const BOARD_NORMAL: u32 = 0xb0;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_UP: u32 = 0x370;
+    const R_WALL_IDS: u32 = 0x5b8;
+    const R_BOARD: u32 = 0x77c;
+    const R_OVERLAP_LIST: u32 = 0x860;
+    const R_SPHERE_TREE: u32 = 0xaa0;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6540;

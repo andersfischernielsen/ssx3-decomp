@@ -2,7 +2,8 @@
 //! per-frame callback and the dynamic-spray emitter enable update from
 //! `src/visualfx/boardwakefx.cpp`.
 //!
-//! The lens-flare object, its source lists (`self + 0x60` counts, `+0x88` 0x3000-byte
+//! The rider's spray mode (`lod`) and forced flag (`is_in_nis`) are read through the typed
+//! rider. The lens-flare object, its source lists (`self + 0x60` counts, `+0x88` 0x3000-byte
 //! per-list item arrays), the spray object, its rider and its emitter block stay in
 //! guest RAM at their real addresses and layouts, reached through the named offsets
 //! below. Calls into code that is still register-level go through `call_full`
@@ -25,6 +26,8 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,14 +45,6 @@ const ADD_SOURCES_LOOP_HEAD: u32 = 0x002e_3028;
 
 /// `cDynamicSprayFX` fields read/updated by the enable update.
 const SPRAY_RIDER: u32 = 0x00;
-const SPRAY_EMITTERS: u32 = 0x28;
-const SPRAY_ACTIVE: u32 = 0x124;
-const SPRAY_MODE: u32 = 0x128;
-
-/// Rider -> spray mode (0 = full, 1 = reduced, else board-only).
-const RIDER_SPRAY_MODE: u32 = 0x898;
-/// Rider -> forced-spray flag (keeps the 0x9b4 emitter on in mode 0).
-const RIDER_FORCE_SPRAY: u32 = 0xac4;
 
 /// Emitter enable words inside the emitter block (`self + 0x28`).
 const ENABLE_174: u32 = 0x174;
@@ -79,7 +74,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// pointer at each store as the old body does.
 #[inline]
 fn store_enable(c: &mut Cpu, fx: u32, off: u32, value: u32) {
-    let block = c.lw(fx.wrapping_add(SPRAY_EMITTERS)) as u32;
+    let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
     c.sw(block.wrapping_add(off), value as u64);
 }
 
@@ -87,8 +82,8 @@ fn store_enable(c: &mut Cpu, fx: u32, off: u32, value: u32) {
 /// active flag.
 #[inline]
 fn copy_active_block_first(c: &mut Cpu, fx: u32, off: u32) {
-    let block = c.lw(fx.wrapping_add(SPRAY_EMITTERS)) as u32;
-    let active = c.lw(fx.wrapping_add(SPRAY_ACTIVE));
+    let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
+    let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
     c.sw(block.wrapping_add(off), active);
 }
 
@@ -96,8 +91,8 @@ fn copy_active_block_first(c: &mut Cpu, fx: u32, off: u32) {
 /// block pointer.
 #[inline]
 fn copy_active_flag_first(c: &mut Cpu, fx: u32, off: u32) {
-    let active = c.lw(fx.wrapping_add(SPRAY_ACTIVE));
-    let block = c.lw(fx.wrapping_add(SPRAY_EMITTERS)) as u32;
+    let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
+    let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
     c.sw(block.wrapping_add(off), active);
 }
 
@@ -153,21 +148,22 @@ pub fn lens_fx_update_callback(c: &mut Cpu, this: u64) -> R<u64> {
 pub fn dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, this: u32) {
     let fx = this;
     let rider = c.lw(fx.wrapping_add(SPRAY_RIDER)) as u32;
-    let mode = c.lw(rider.wrapping_add(RIDER_SPRAY_MODE));
-    c.sw(fx.wrapping_add(SPRAY_MODE), mode);
+    // The rider's LOD is the spray mode (0 = full, 1 = reduced, else board-only).
+    let mode = read_rider(c, rider, |r| r.lod);
+    with_dynamic_spray_fx(c, fx, |d| d.lod = mode);
 
     if mode == 0 {
         store_enable(c, fx, ENABLE_BC4, 1);
         store_enable(c, fx, ENABLE_DD4, 1);
         store_enable(c, fx, ENABLE_174, 1);
-        let active = c.lw(fx.wrapping_add(SPRAY_ACTIVE));
+        let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
         let mut on = active != 0;
         if !on {
             let rider = c.lw(fx.wrapping_add(SPRAY_RIDER)) as u32;
-            let forced = c.lw(rider.wrapping_add(RIDER_FORCE_SPRAY));
-            on = forced != 0;
+            // The forced-spray flag is the rider's "in NIS" word.
+            on = read_rider(c, rider, |r| r.is_in_nis) != 0;
         }
-        let block = c.lw(fx.wrapping_add(SPRAY_EMITTERS)) as u32;
+        let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
         c.sw(block.wrapping_add(ENABLE_9B4), on as u64);
         copy_active_block_first(c, fx, ENABLE_384);
         copy_active_block_first(c, fx, ENABLE_594);
@@ -258,6 +254,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const SPRAY_EMITTERS: u32 = 0x28;
+    const SPRAY_ACTIVE: u32 = 0x124;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
@@ -291,6 +289,9 @@ mod tests {
     const CFG_ADD_RET: u32 = 0x08;
     const CFG_UPDATE_UNWIND: u32 = 0x10;
     const CFG_UPDATE_RET: u32 = 0x18;
+
+    const RIDER_SPRAY_MODE: u32 = 0x898;
+    const RIDER_FORCE_SPRAY: u32 = 0xac4;
 
     const ENTRY_ADD_SOURCES: u32 = 0x002e_2ff8;
     const ENTRY_UPDATE_CALLBACK: u32 = 0x002e_3110;

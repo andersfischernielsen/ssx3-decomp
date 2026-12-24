@@ -1,7 +1,8 @@
 //! `quadtree_5` (world painter), native (`docs/plans/single-loop.md`, cluster n26, list
 //! `list-n26-worldpainter-quadtree-5`): the surface-property cache default initializer.
 //!
-//! `SurfPropCache_InitDefaults` fills 19 `0xb0`-byte surface-property rows in guest RAM: a
+//! `SurfPropCache_InitDefaults` fills the 19 `0xb0`-byte surface-property rows of a
+//! `ssx3_game_base::race::SurfPropCache` (typed fields through `with_surf_prop`): a
 //! default scalar/curve pass over all rows (with the original event check at the loop back
 //! edge), then the tuned scalar fields of every row, then one `EA_MemCopy` of the tuned
 //! `0x20`-byte curve per row in the original copy order (`row 18` after `row 7`). The scalar
@@ -9,7 +10,7 @@
 //! pointers are guest state read from the `gp + 0x7b4` table just before each copy call.
 //!
 //! The calls stay `gcall` calls by address (`EA_MemCopy`, 0x003e6574) so the call log matches
-//! the generated body; row field writes use named offsets. Not reproduced on purpose: cycle
+//! the generated body; the curve copies lend their `0x20` bytes to the callee. Not reproduced on purpose: cycle
 //! charges, the guest stack frame and its saved `s0`/`ra`/`f20`..`f31` registers, the stack
 //! scratch the curve qword stores passed through, the other compiled-code register leftovers,
 //! and register snapshots at event back edges (native code charges no cycles; the 60 Hz fixture
@@ -22,6 +23,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{SurfData, with_surf_prop};
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,50 +48,7 @@ const COPY_ORDER: [u32; 19] = [
 const COPY_F12_BITS: u32 = 0x424f_6683;
 const COPY_F13_BITS: u32 = 0x425c_5da6;
 
-/// `SurfProp` row scalar fields, named after the C++ field names (row-relative byte offsets).
-const F00: u32 = 0x00;
-const F04: u32 = 0x04;
-const F08: u32 = 0x08;
-const F0C: u32 = 0x0c;
-const F10: u32 = 0x10;
-const F14: u32 = 0x14;
-const F18: u32 = 0x18;
-const F1C: u32 = 0x1c;
-const F20: u32 = 0x20;
-const F24: u32 = 0x24;
-const F28: u32 = 0x28;
-const F2C: u32 = 0x2c;
-const F30: u32 = 0x30;
-const F34: u32 = 0x34;
-const F38: u32 = 0x38;
-const F3C: u32 = 0x3c;
-const F40: u32 = 0x40;
-const F44: u32 = 0x44;
-const F48: u32 = 0x48;
-const F4C: u32 = 0x4c;
-const F50: u32 = 0x50;
-const F54: u32 = 0x54;
-const F58: u32 = 0x58;
-const F5C: u32 = 0x5c;
-const F60: u32 = 0x60;
-const F64: u32 = 0x64;
-const F68: u32 = 0x68;
-const F6C: u32 = 0x6c;
-const F70: u32 = 0x70;
-const F74: u32 = 0x74;
-const F78: u32 = 0x78;
-const F7C: u32 = 0x7c;
-const F80: u32 = 0x80;
-const F84: u32 = 0x84;
-const F88: u32 = 0x88;
-const F8C: u32 = 0x8c;
-
-const ROW_FIELDS: [u32; 36] = [
-    F00, F04, F08, F0C, F10, F14, F18, F1C, F20, F24, F28, F2C, F30, F34, F38, F3C, F40, F44, F48,
-    F4C, F50, F54, F58, F5C, F60, F64, F68, F6C, F70, F74, F78, F7C, F80, F84, F88, F8C,
-];
-
-/// Fields every row gets in the 19-row loop, `f00`..`f8c` (raw IEEE-754/int word bits).
+/// Fields every row gets in the 19-row loop, `gravity`..`grinding_sparks` in offset order (`0x00`..`0x8c`; raw IEEE-754/int word bits).
 const ROW_DEFAULTS: [u32; 36] = [
     0x4475_0000,
     0x0000_0000,
@@ -866,9 +825,45 @@ const TUNED_ROWS: [[u32; 36]; 19] = [
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-#[inline]
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
+/// Store the 36 scalar words of a row, in offset order (`0x00`..`0x8c`).
+fn set_scalars(row: &mut SurfData, v: &[u32; 36]) {
+    let f = f32::from_bits;
+    row.gravity = f(v[0]);
+    row.terminal_velocity = f(v[1]);
+    row.dig = f(v[2]);
+    row.max_lean_angle = f(v[3]);
+    row.air_height = f(v[4]);
+    row.powder_depth1_g = f(v[5]);
+    row.powder_depth3_g = f(v[6]);
+    row.powder_damping = f(v[7]);
+    row.auto_boost_speed = f(v[8]);
+    row.auto_boost_factor = f(v[9]);
+    row.slope_factor_head_mult = f(v[10]);
+    row.back_turn_head_mult = f(v[11]);
+    row.turn_kick_flare = f(v[12]);
+    row.turn_head_adjust_rate = f(v[13]);
+    row.turn_adjust_rate = f(v[14]);
+    row.landing_hardness = f(v[15]);
+    row.max_landing_penetration_vel = f(v[16]);
+    row.is_reset_surface = v[17] as i32;
+    row.wake_alpha = f(v[18]);
+    row.wake_speed = f(v[19]);
+    row.cloudy_spray_active = v[20] as i32;
+    row.cloudy_spray_max_height = f(v[21]);
+    row.particle_snow_trail_active = v[22] as i32;
+    row.snow_buildup_amount = f(v[23]);
+    row.impact_active = v[24] as i32;
+    row.impact_large = v[25] as i32;
+    row.impact_multiplier = f(v[26]);
+    row.rock_spray_chance = f(v[27]);
+    row.small_chunky_spray_chance_scale = f(v[28]);
+    row.large_chunky_spray_chance_scale = f(v[29]);
+    row.chunks_use_wake_velocity = v[30] as i32;
+    row.min_chunk_wake_velocity_mult = f(v[31]);
+    row.max_chunk_wake_velocity_mult = f(v[32]);
+    row.has_very_tight_turn_wake = v[33] as i32;
+    row.grinding_particles = v[34] as i32;
+    row.grinding_sparks = v[35] as i32;
 }
 
 // --- SurfPropCache_InitDefaults (0x2c2f18). ----------------------------------------------------
@@ -881,25 +876,22 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// address and propagate an unwind.
 pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
     for row in 0..ROWS {
-        let base = this.wrapping_add(row * ROW_SIZE);
-        for (&field, &bits) in ROW_FIELDS.iter().zip(ROW_DEFAULTS.iter()) {
-            wr32(c, base.wrapping_add(field), bits);
-        }
-        for (k, &(x, y)) in CURVE_DEFAULTS.iter().enumerate() {
-            let at = base.wrapping_add(CURVE + 8 * k as u32);
-            wr32(c, at, x);
-            wr32(c, at.wrapping_add(4), y);
-        }
+        with_surf_prop(c, this, |x| {
+            let r = &mut x.surf_data[row as usize];
+            set_scalars(r, &ROW_DEFAULTS);
+            for (k, &(px, py)) in CURVE_DEFAULTS.iter().enumerate() {
+                r.slip_friction[k] = [f32::from_bits(px), f32::from_bits(py)];
+            }
+        });
         if row + 1 < ROWS && event_due(c) {
             deliver_event_here(c, LOOP_HEAD);
         }
     }
-    for (row, values) in TUNED_ROWS.iter().enumerate() {
-        let base = this.wrapping_add(row as u32 * ROW_SIZE);
-        for (&field, &bits) in ROW_FIELDS.iter().zip(values.iter()) {
-            wr32(c, base.wrapping_add(field), bits);
+    with_surf_prop(c, this, |x| {
+        for (row, values) in TUNED_ROWS.iter().enumerate() {
+            set_scalars(&mut x.surf_data[row], values);
         }
-    }
+    });
     // The generated body's leftover float-argument lanes at each copy call.
     c.f[12] = COPY_F12_BITS;
     c.f[13] = COPY_F13_BITS;
@@ -907,7 +899,10 @@ pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let src = c.lw(gp.wrapping_add(SOURCE_TABLE_GP + 8 * k as u32)) as u32;
         let dst = this.wrapping_add(CURVE + ROW_SIZE * row);
-        let _ = gcall(c, EA_MEM_COPY, [dst, src, CURVE_BYTES])?;
+        // `EA_MemCopy` writes the row's curve through `dst`.
+        let _ = c.lend_span(dst, CURVE_BYTES, |c| {
+            gcall(c, EA_MEM_COPY, [dst, src, CURVE_BYTES])
+        })?;
     }
     Ok(())
 }
@@ -1004,7 +999,7 @@ mod tests {
                 c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
                 elf_image(c);
                 arm(c);
-                let cache = CACHE_BASE + 4 * ((seed % 4) as u32);
+                let cache = CACHE_BASE + 16 * ((seed % 4) as u32);
                 fill(c, &mut r, cache, CACHE_BYTES / 4);
                 for k in 0..ROWS {
                     let src = SOURCE_BASE + SOURCE_STRIDE * k;

@@ -21,14 +21,13 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::{STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::ai_table_word;
+use ssx3_game_base::race::{ai_table_word, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,7 +116,6 @@ const RANKING_TABLE: u32 = 0x0053_6730;
 
 /// The rider's finish time float (`+0x470`), checked by the arcade wrappers and the section
 /// speech flag (`+0x5818`).
-const RIDER_FINISH_TIME: u32 = 0x470;
 const SECTION_PENDING: u32 = 0x5818;
 /// The monitor's stream handle word (`+0x1c`) used by the crowd callback.
 const MONITOR_STREAM: u32 = 0x1c;
@@ -543,7 +541,7 @@ pub fn ssx_audio_system_arcade_say_20a9(c: &mut Cpu, this: u32, rider: u64, n: u
     if rider == 0 {
         return Ok(());
     }
-    let finish = Addr((rider as u32).wrapping_add(RIDER_FINISH_TIME)).read_fpu(c);
+    let finish = FpuF32::from_f32(read_rider(c, rider as u32, |x| x.finish_time));
     if FpuF32::ZERO.le(finish) {
         return Ok(());
     }
@@ -583,7 +581,7 @@ pub fn ssx_audio_system_arcade_say_2133(c: &mut Cpu, this: u32, obj: u64, ev: u3
     if obj == 0 {
         return Ok(());
     }
-    let finish = Addr((obj as u32).wrapping_add(RIDER_FINISH_TIME)).read_fpu(c);
+    let finish = FpuF32::from_f32(read_rider(c, obj as u32, |x| x.finish_time));
     if FpuF32::ZERO.le(finish) {
         return Ok(());
     }
@@ -756,6 +754,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const RIDER_FINISH_TIME: u32 = 0x470;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};

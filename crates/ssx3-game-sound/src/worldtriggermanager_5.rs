@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 #[cfg(all(test, feature = "ee-reference"))]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,7 +79,6 @@ const EMPTY_NAME: u32 = 0x004a_35a8;
 const GP_MANAGER: u32 = 0x21e4;
 const GP_FADE: u32 = 0x4548;
 const FADE_127: u32 = 0x42fe_0000;
-const RIDER_OWNER: u32 = 0x870;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -366,7 +366,7 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     if bank == BANKED_TYPE {
         let audio = gcall(c, GET_AUDIO, [])?;
         let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
-        let rider_owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+        let rider_owner = read_rider(c, rider, |x| x.view_index as u32);
         let owner = rd32(c, this.wrapping_add(WTI_OWNER));
         if rider_owner != owner {
             gcall(c, RESET, [this])?;
@@ -476,6 +476,7 @@ mod tests {
     const CFG_COUNT_OTHERS: u32 = 0x34;
     const CFG_AUDIO: u32 = 0x38;
     const CFG_RIDER: u32 = 0x3c;
+    const RIDER_OWNER: u32 = 0x870;
     const CFG_GAIN: u32 = 0x40;
     const CFG_ADD_SOURCE: u32 = 0x44;
     const CFG_PLAY_PUSHED: u32 = 0x48;

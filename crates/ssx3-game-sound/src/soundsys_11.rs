@@ -8,7 +8,6 @@
 //! - `SSXAudioSystem`: `+0` the bank monitor, `+4`/`+8` the push-bank/push-sample pointer
 //!   arrays, `+0x118` the sound root (`*root` is the bank monitor), `+0x62a8` the object-sound
 //!   suppression word (negative: object sounds enabled).
-//! - `Rider`: `+0x874` "has a pending grab sound" and `+0x87c` its pending count.
 //! - `BankMonitor`: its push queue starts at `+0x1d8`; the inline 24-byte play-record template
 //!   is at `+0x1dc`, the queue count at `+0x1f4` (also the queue's `+0x1c`), the position
 //!   pointer array at `+0x1fc`, the record base pointer at queue `+0x20`, the per-entry table
@@ -35,7 +34,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,10 +69,6 @@ const AUDIO_POS_SUPPRESS: u32 = 0x62a8;
 
 /// The audio settings byte that enables the race-type check.
 const AUDIO_RACE_TYPE_CHECK: u32 = 0x0053_5c10;
-
-/// `Rider`: pending grab-trick sound flag and count.
-const RIDER_PENDING: u32 = 0x874;
-const RIDER_PENDING_COUNT: u32 = 0x87c;
 
 /// `GameModule.raceType` (`+0x214`, 4 is a race) and `SSXRaceMan`'s two racer counts.
 #[cfg(all(test, feature = "ee-reference"))]
@@ -298,8 +293,7 @@ pub fn ssx_audio_system_on_race_position_change(
     }
 
     let rider32 = rider as u32;
-    let human = rd(c, rider32.wrapping_add(RIDER_PENDING));
-    let local = human != 0 && rd(c, rider32.wrapping_add(RIDER_PENDING_COUNT)) != 0;
+    let local = read_rider(c, rider32, |x| x.is_human != 0 && x.is_local != 0);
     if !local {
         gcall(c, FIND_RIDER, [sys, 0xffff_ffff])?;
         if c.g[V0][0] != rider {
@@ -487,15 +481,11 @@ pub fn ssx_audio_system_play_object_sound(c: &mut Cpu, sys: u32, obj: u32, sound
 // --- SSXAudioSystem_PlayGrabTrickSound (0x0029a530). ------------------------------------------
 
 /// `void SSXAudioSystem::PlayGrabTrickSound(Rider* rider)` (0x29a530): when the rider has a
-/// pending grab sound (`+0x874` non-zero and `+0x87c` non-zero), push sample `0x77` on the
+/// pending grab sound (`is_human` non-zero and `is_local` non-zero), push sample `0x77` on the
 /// monitor's queue, store the channel gain and play it.
 pub fn ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
-    let pending = rd(c, rider.wrapping_add(RIDER_PENDING));
-    if pending == 0 {
-        return Ok(());
-    }
-    let count = rd(c, rider.wrapping_add(RIDER_PENDING_COUNT));
-    if count == 0 {
+    let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
@@ -567,6 +557,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_PENDING: u32 = 0x874;
+    const RIDER_PENDING_COUNT: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
 

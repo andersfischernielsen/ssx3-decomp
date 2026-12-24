@@ -1,0 +1,9 @@
+{
+  "header": "include/ai/airpredictor.h",
+  "records": [],
+  "structs": [
+    {"rust": "AirPredictor", "size": "0xb0",
+     "doc": ["`cAirPredictor` (0xb0 bytes): the rider's flight simulation (`Rider::air_predictor`)."],
+     "parts": [{"cpp": "cAirPredictor"}]}
+  ]
+}

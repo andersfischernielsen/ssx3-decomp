@@ -2,8 +2,9 @@
 //! `list-n7-ai-ai-6`): the spin sub-state's pose rotation (`RiderSpinSub_ApplyPoseRotation`,
 //! 0x134dd0) and the AI manager's render pass (`AI_Render`, 0x1291e0).
 //!
-//! The sub-state, the rider, the pose and the manager stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below. Calls into code that is still
+//! The sub-state, the pose (a transform the caller hands in) and the body record stay in guest RAM
+//! where the register-level code still reads them, through the named offsets below; the rider is
+//! read and changed through the typed `Rider`. Calls into code that is still
 //! register-level (`Math_SinCos`, `RiderSpinSub_GetSpinFactor`, the rider render methods, the FX
 //! renderers, the graphics object's vtable slot) are `gcall`/`gvcall`s by address, so the call
 //! logs match the old bodies'.
@@ -36,7 +37,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -93,17 +95,8 @@ const LEAN_QUAT_OFF: u32 = 0x004f_f140;
 const LEAN_QUAT_ON: u32 = 0x004f_f150;
 const SPIN_AXIS: u32 = 0x004f_f160;
 
-/// The spin sub-state: the four spin angles (`+0x20`..`+0x2c`), the lean (`+0x40`) and its
-/// rider (`+0x58`).
-const SPIN_ANGLE_A: u32 = 0x20;
-const SPIN_ANGLE_B: u32 = 0x24;
-const SPIN_ANGLE_C: u32 = 0x28;
-const SPIN_ANGLE_D: u32 = 0x2c;
-const SPIN_LEAN: u32 = 0x40;
+/// The spin control's virtual-base pointer to the rider (`+0x58`, not a named field).
 const SPIN_RIDER: u32 = 0x58;
-/// The rider's body record (`+0x780`) and frame index (`+0x89c`).
-const RIDER_BODY: u32 = 0x780;
-const RIDER_FRAME_INDEX: u32 = 0x89c;
 /// The body record: the frame table (`+0x24`, 16-byte entries) and the four scale factors
 /// (`+0x140`..`+0x14c`) applied to an entry's lanes.
 const BODY_FRAME_TABLE: u32 = 0x24;
@@ -118,11 +111,8 @@ const ACTOR_RIDER: u32 = 0x18;
 const APP_GAME_MODULE: u32 = 0x84;
 /// The playback manager's hold word (`GameModule.playback_man + 0x70`).
 const SECTION_HOLD: u32 = 0x70;
-/// The rider: its effects owner (`+0x77c`), visible flag (`+0x884`) and light slot (`+0x888`,
-/// -1: none yet).
-const RIDER_OWNER: u32 = 0x77c;
-const RIDER_VISIBLE: u32 = 0x884;
-const RIDER_LIGHT_SLOT: u32 = 0x888;
+/// A rider's light slot (`safe_render_tick`) is -1 until it gets one.
+const NO_LIGHT_SLOT: i32 = -1;
 /// The graphics object's vtable pointer (`+0x10d8`) and the slot that allocates a light slot.
 const GFX_VTABLE: u32 = 0x10d8;
 const GFX_ALLOC_LIGHT_SLOT: u32 = 114;
@@ -254,11 +244,15 @@ fn add_to_position(c: &mut Cpu, pose: u32, off: [VuF32; 3]) {
 /// and turned about by `(b + d) / 2`, and applied to the rotation; the offset (negated) is
 /// rotated by the final rotation and added to the position again.
 pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
+    // The spin exit hands over the rider's own pose block (`+0x110`).
+    c.lend_at(&[pose], |c| apply_pose_rotation(c, this, pose))
+}
+
+fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
     framed(c, 0xe0, |c, buf| {
         // The frame offset and the two half angles.
         let rider = rd32(c, this + SPIN_RIDER);
-        let body = rd32(c, rider + RIDER_BODY);
-        let index = rd32(c, rider + RIDER_FRAME_INDEX);
+        let (body, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_hips as u32));
         let Some(entry) = local_pose_entry(c, body, BODY_FRAME_TABLE, index) else {
             (c.hooks.fatal)(
                 c,
@@ -273,10 +267,14 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
             let k = rdf(c, body + BODY_SCALE + 4 * i as u32);
             *lane = e * k;
         }
-        let a = rdf(c, this + SPIN_ANGLE_A);
-        let b = rdf(c, this + SPIN_ANGLE_B);
-        let cc = rdf(c, this + SPIN_ANGLE_C);
-        let d = rdf(c, this + SPIN_ANGLE_D);
+        let [a, b, cc, d] = read_spin_control(c, this, |s| {
+            [
+                FpuF32::from_f32(s.trick_spin),
+                FpuF32::from_f32(s.trick_flip),
+                FpuF32::from_f32(s.air_adj_spin),
+                FpuF32::from_f32(s.air_adj_flip),
+            ]
+        });
         let angle1 = -(a + cc) * HALF;
         let angle2 = (b + d) * HALF;
         let origin = rdq(c, POSE_ORIGIN);
@@ -309,9 +307,9 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
         wrq(c, pose + POSE_ROT, turned);
 
         // Ease the lean to the spin factor.
-        gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+        c.peek_at(&[this], |c| gcall(c, SPIN_GET_SPIN_FACTOR, [this]))?;
         let target = FpuF32(c.f[0]);
-        let current = rdf(c, this + SPIN_LEAN);
+        let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
         let k = lit(c, LIT_LEAN_STEP);
         let step = (current - target).abs() * k;
         let lean = if (target + step).lt(current) {
@@ -321,7 +319,7 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
         } else {
             target
         };
-        wr32(c, this + SPIN_LEAN, lean.0);
+        with_spin_control(c, this, |s| s.flip_axis_weight = lean.to_f32());
 
         // The blended lean quaternion, normalized, turned about by the second half angle.
         let on = rdq(c, LEAN_QUAT_ON);
@@ -416,12 +414,15 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
             let mut i = 0u32;
             loop {
                 let rider = ai_rider(c, this, i)?;
-                let visible = rd32(c, rider + RIDER_VISIBLE);
-                if visible == 0 && rd32(c, rider + RIDER_LIGHT_SLOT) == 0xffff_ffff {
+                let (visible, light_slot) =
+                    read_rider(c, rider, |x| (x.render_flag, x.safe_render_tick));
+                if visible == 0 && light_slot == NO_LIGHT_SLOT {
                     let gfx = rd32(c, GP_BASE.wrapping_add(GP_GFX as u32));
                     let slot = gvcall(c, gfx, GFX_VTABLE, GFX_ALLOC_LIGHT_SLOT, &[gfx])?;
                     let rider = ai_rider(c, this, i)?;
-                    wr32(c, rider + RIDER_LIGHT_SLOT, slot.wrapping_add(4));
+                    with_rider(c, rider, |x| {
+                        x.safe_render_tick = slot.wrapping_add(4) as i32
+                    });
                 }
                 i += 1;
                 if (i as i32) >= c.read_object::<Ai, _>(this, |a| a.riders_allocated) {
@@ -474,7 +475,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
         let mut owners = vec![0u32; n];
         for i in 0..n {
             active[i] = gcall(c, RIDER_UPDATE_VISIBILITY, [riders[i]])?;
-            owners[i] = rd32(c, riders[i] + RIDER_OWNER);
+            owners[i] = read_rider(c, riders[i], |x| x.rider_handler);
         }
         for addr in [
             RIDER_PREPARE_LIGHTING,
@@ -575,8 +576,21 @@ mod tests {
     const APP_WORLD: u32 = APP_GAME_MODULE;
     const WORLD_SECTION: u32 = 0x34;
     use super::*;
+    // The spin control's fields the fixture writes raw.
+    const SPIN_ANGLE_A: u32 = 0x20;
+    const SPIN_ANGLE_B: u32 = 0x24;
+    const SPIN_ANGLE_C: u32 = 0x28;
+    const SPIN_ANGLE_D: u32 = 0x2c;
+    const SPIN_LEAN: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+
+    // The rider's fields the fixtures fill.
+    const RIDER_BODY: u32 = 0x780;
+    const RIDER_OWNER: u32 = 0x77c;
+    const RIDER_VISIBLE: u32 = 0x884;
+    const RIDER_LIGHT_SLOT: u32 = 0x888;
+    const RIDER_FRAME_INDEX: u32 = 0x89c;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.

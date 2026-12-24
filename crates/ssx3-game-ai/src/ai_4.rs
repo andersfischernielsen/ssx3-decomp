@@ -32,6 +32,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_spin_control, read_uber_grind_control, with_uber_grind_control,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,16 +95,11 @@ const LIT_EXIT_STEP: i32 = -0x72c4;
 const UBER_RECORDS: u32 = 0x0045_a038;
 const UBER_RECORD_SIZE: u32 = 0x24;
 
-/// The spin sub-state: the phase (`+4`), its rider (`+0x58`).
-const SPIN_PHASE: u32 = 0x4;
+/// The spin control's rider (`+0x58`, the virtual-base pointer: not a named field). Its phase
+/// is `grab_state` (`+4`) and the HUD stick `cur_flip`/`cur_spin` (`+0x18`, `+0x1c`).
 const SPIN_RIDER: u32 = 0x58;
-/// The spin sub-state's HUD input: the stick (`+0x18`, `+0x1c`).
-const HUD_X: u32 = 0x18;
-const HUD_Y: u32 = 0x1c;
-/// The uber-grind sub-state: the phase (`+0`: 0 enter, 1 hold, 2 exit), the kind (`+4`), its
-/// rider (`+8`).
-const UBER_PHASE: u32 = 0x0;
-const UBER_KIND: u32 = 0x4;
+/// The uber-grind control's rider (`+8`, not a named field). Its phase (`grind_state`: 0 enter,
+/// 1 hold, 2 exit) and kind (`current_grind`) are named.
 const UBER_RIDER: u32 = 0x8;
 /// The animation record's ids: the hold, lean, interrupt and release animations.
 const REC_HOLD: u32 = 0x10;
@@ -157,10 +155,21 @@ fn model_of(c: &mut Cpu, rider: u32) -> u32 {
     rd32(c, rider + RIDER_MODEL)
 }
 
+/// The uber-grind control's phase.
+fn uber_phase(c: &mut Cpu, this: u32) -> u32 {
+    read_uber_grind_control(c, this, |u| u.grind_state as u32)
+}
+
+/// The uber-grind control's kind.
+fn uber_kind(c: &mut Cpu, this: u32) -> u32 {
+    read_uber_grind_control(c, this, |u| u.current_grind as u32)
+}
+
 /// A `LoadState(self, iface)` thunk: the object's vtable slot 2 (`{ delta; fn }` at `+0x10`),
 /// called with `this = iface + delta`, `self`, the state size and `iface` (in `a3`).
 fn load_state(c: &mut Cpu, this: u32, iface: u32, size: u32) -> R<u32> {
-    gvcall(c, iface, 0, 2, &[this, size, iface])
+    // The loader fills the state object at `this`.
+    c.lend_span(this, size, |c| gvcall(c, iface, 0, 2, &[this, size, iface]))
 }
 
 // --- Spin. -------------------------------------------------------------------------------------
@@ -168,7 +177,7 @@ fn load_state(c: &mut Cpu, this: u32, iface: u32, size: u32) -> R<u32> {
 /// `bool RiderSpinSub_IsTrickAnim14(self)` (0x135f30): phase 4 and the rider's layer 2 animation
 /// entry is 0x14.
 pub fn rider_spin_sub_is_trick_anim14(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this + SPIN_PHASE) != 4 {
+    if read_spin_control(c, this, |s| s.grab_state) != 4 {
         return Ok(0);
     }
     let rider = rd32(c, this + SPIN_RIDER);
@@ -195,8 +204,9 @@ fn axis_sign(v: FpuF32) -> FpuF32 {
 /// constant; otherwise `Math_Atan(sx / sy)`, plus a constant for a negative y with a positive
 /// x and minus another for a negative y otherwise.
 pub fn rider_spin_sub_get_hud_dir_angle(c: &mut Cpu, input: u32, centred: u32) -> R<FpuF32> {
-    let x = rdf(c, input + HUD_X);
-    let y = rdf(c, input + HUD_Y);
+    let (x, y) = read_spin_control(c, input, |s| {
+        (FpuF32::from_f32(s.cur_flip), FpuF32::from_f32(s.cur_spin))
+    });
     let sx_ = axis_sign(x);
     let sy = axis_sign(y);
     let both = sx_.eq_s(FpuF32::ZERO) && sy.eq_s(FpuF32::ZERO);
@@ -233,7 +243,7 @@ pub fn rider_spin_sub_get_hud_dir_angle(c: &mut Cpu, input: u32, centred: u32) -
 /// to the nearest multiple of a step (the scaled value plus a half, floored), scaled, less a
 /// half, floored at zero and doubled.
 pub fn rider_spin_sub_get_spin_hud_blend(c: &mut Cpu, input: u32) -> FpuF32 {
-    let v = rdf(c, input + HUD_X);
+    let v = read_spin_control(c, input, |s| FpuF32::from_f32(s.cur_flip));
     let scale = lit(c, LIT_BLEND_SCALE);
     let t = v * scale + HALF;
     let mut floor = FpuF32::from_i32(t.to_i32());
@@ -270,7 +280,7 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
     let model = model_of(c, rider);
     let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
     wr32(c, seq + SEQ_SPEED, FpuF32::ONE.0);
-    wr32(c, this + UBER_PHASE, phase);
+    with_uber_grind_control(c, this, |u| u.grind_state = phase as i32);
     Ok(())
 }
 
@@ -300,7 +310,7 @@ fn uber_enter(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
 /// animation.
 fn uber_hold(c: &mut Cpu, this: u32, rec: u32, input: u32) -> R<()> {
     let inp = rd32(c, input);
-    let kind = rd32(c, this + UBER_KIND);
+    let kind = uber_kind(c, this);
     let sel = ((inp << 9) as i32) >> 24;
     let mut release = sel as u32 != kind;
     if !release {
@@ -432,13 +442,13 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
     {
         return Ok(());
     }
-    let kind = rd32(c, this + UBER_KIND);
+    let kind = uber_kind(c, this);
     let rec = kind
         .wrapping_mul(UBER_RECORD_SIZE)
         .wrapping_add(UBER_RECORDS);
     let rider = rd32(c, this + UBER_RIDER);
     if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider, 0x24])? != 0 {
-        if rd32(c, this + UBER_PHASE) == 1 {
+        if uber_phase(c, this) == 1 {
             let anim = rd32(c, rec + REC_INTERRUPT);
             play_anim(c, this, anim)?;
         }
@@ -465,13 +475,13 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
     c.f[12] = 0;
     c.f[13] = 0;
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    if rd32(c, this + UBER_PHASE) == 0 {
+    if uber_phase(c, this) == 0 {
         uber_enter(c, this, rec)?;
     }
-    if rd32(c, this + UBER_PHASE) == 1 {
+    if uber_phase(c, this) == 1 {
         uber_hold(c, this, rec, input)?;
     }
-    if rd32(c, this + UBER_PHASE) == 2 {
+    if uber_phase(c, this) == 2 {
         uber_exit(c, this)?;
     }
     Ok(())
@@ -582,6 +592,13 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    // The control fields the fixtures write raw.
+    const SPIN_PHASE: u32 = 0x4;
+    const HUD_X: u32 = 0x18;
+    const HUD_Y: u32 = 0x1c;
+    const UBER_PHASE: u32 = 0x0;
+    const UBER_KIND: u32 = 0x4;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.

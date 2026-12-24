@@ -25,7 +25,7 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
 // ---------------------------------------------------------------------------------------------
@@ -411,10 +411,11 @@ fn opponent(c: &mut Cpu, r: &HudRender) -> Res<()> {
     } else {
         0
     };
-    let their_screen = sk::rd(c, rider, 0x790);
-    let theirs = sk::rd(c, their_screen, 0x198) as i32;
-    let my_screen = sk::rd(c, r.player, 0x790);
-    let mine = sk::rd(c, my_screen, 0x198) as i32;
+    // The two riders' points (`totals.TotalPoints`, metrix `+0x198`).
+    let their_screen = read_rider(c, rider as u32, |x| x.metrix);
+    let theirs = read_metrix(c, their_screen, |x| x.totals.total_points);
+    let my_screen = read_rider(c, r.player as u32, |x| x.metrix);
+    let mine = read_metrix(c, my_screen, |x| x.totals.total_points);
     let lead = theirs.wrapping_sub(mine);
     let colour = if lead < -5000 {
         colour_at(c, colours::LEAD_BEHIND_FAR)

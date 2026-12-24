@@ -1,7 +1,7 @@
 //! `boardtrailfx_2` (visual effects), native (`docs/plans/single-loop.md`, cluster n27, list
 //! `list-n27-visualfx-boardtrailfx-2`): the board-trail update (`cBoardTrailFX_Update`).
 //!
-//! The trail, its rider, the six vertex strips, the render-state colour table at `0x4fa398` and
+//! The rider is read through the typed `Rider`. The trail, the six vertex strips, the render-state colour table at `0x4fa398` and
 //! the gp-relative constants stay in guest RAM at their original addresses and layouts, reached
 //! through the named offsets below. Calls into code that is still register-level go by address
 //! with whole 64-bit argument lanes (`call_full`), so the call logs match the generated bodies'.
@@ -23,11 +23,13 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
+use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
+use ssx3_game_base::race::{Rider, read_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -53,38 +55,33 @@ const VERTEX_B: u32 = 0x18;
 
 /// `cBoardTrailFX`/`sBTrail_8938` fields.
 const S_RIDER: u32 = 0x00;
+/// The size of the `cBoardTrailFX` part, lent to the register-level callees.
+const TRAIL_LEN: u32 = 0xf0;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_W1: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_W2: u32 = 0x08;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_FLIP: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_STRIP0: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_HEAD: u32 = 0x8c;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_COUNT: u32 = 0x90;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_STATE: u32 = 0x94;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_FADE: u32 = 0x9c;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_LIFT: u32 = 0xa0;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_LAST_DIR: u32 = 0xc0;
+#[cfg(all(test, feature = "ee-reference"))]
 const S_SIDE: u32 = 0xd0;
 
-/// `cRider` fields read by the update.
-const R_USE_ROOT_POSE: u32 = 0x150;
-const R_VELOCITY: u32 = 0x1e0;
-const R_PRESS_MODE: u32 = 0x330;
-const R_FAKIE: u32 = 0x320;
-const R_GROUND_NORMAL: u32 = 0x370;
-const R_SNOW_OFFSET: u32 = 0x454;
-const R_GROUND_CONTACT: u32 = 0x460;
+/// The rider's `AI-index` getter subobject (its vtable is not a named field).
 const R_SUB: u32 = 0x6c0;
-const R_SKELETON: u32 = 0x780;
-const R_ANIM: u32 = 0x784;
-const R_BOARD_BONE: u32 = 0x8a4;
-const R_HAND_LEFT: u32 = 0x8b0;
-const R_HAND_RIGHT: u32 = 0x8b8;
-const R_FOOT_LEFT: u32 = 0x918;
-const R_FOOT_RIGHT: u32 = 0x8e8;
-const R_IS_IN_NIS: u32 = 0xac4;
-const R_HIDDEN_NIS: u32 = 0xad0;
-const R_NIS_BOARD_FX: u32 = 0xafc;
-const R_ON_GROUND_NIS: u32 = 0xb00;
 
 /// Row offsets in a bone matrix (the array is `cAnimModel::SkelMatricesScaled`, typed).
 const BONE_ROW0: u32 = 0x00;
@@ -135,16 +132,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.bus.write32(a, v);
-}
-
-#[inline]
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
-#[inline]
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 #[inline]
@@ -261,10 +248,14 @@ fn vertex_off(index: u32) -> u32 {
     index.wrapping_mul(VERTEX_STRIDE)
 }
 
+/// A vector field of the rider as VU lanes.
+fn rider_vec(c: &mut Cpu, rider: u32, field: fn(&Rider) -> [f32; 4]) -> V4 {
+    lanes(read_rider(c, rider, field))
+}
+
 /// One bone row (`row` is 0x00, 0x20 or 0x30) from the rider's scaled skeleton matrices.
-fn bone_row(c: &mut Cpu, rider: u32, bone_field: u32, row: u32) -> V4 {
-    let node = rd32(c, rider.wrapping_add(R_SKELETON));
-    let index = rd32(c, rider.wrapping_add(bone_field));
+fn bone_row(c: &mut Cpu, rider: u32, bone: fn(&Rider) -> i32, row: u32) -> V4 {
+    let (node, index) = read_rider(c, rider, |r| (r.anim_model, bone(r) as u32));
     match skel_matrix(c, node, MODEL_SKEL_SCALED, index) {
         Some(m) => {
             let at = (row / 4) as usize;
@@ -288,7 +279,7 @@ fn bone_row(c: &mut Cpu, rider: u32, bone_field: u32, row: u32) -> V4 {
 
 /// Write a strip vertex position at `strip[index]`.
 fn write_pos(c: &mut Cpu, this: u32, strip: u32, index: u32, v: V4) {
-    let base = rd32(c, this.wrapping_add(S_STRIP0 + 4 * strip));
+    let base = read_board_trail_fx(c, this, |x| x.buf_verts[strip as usize]);
     let addr = base
         .wrapping_add(vertex_off(index))
         .wrapping_add(VERTEX_POS);
@@ -312,32 +303,34 @@ fn project_ground(pt: V4, ct: V4, normal: V4, ground_offset: FpuF32) -> V4 {
 /// `cBoardTrailFX_ShouldEmit` says to sample.
 pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let head0 = rd32(c, this.wrapping_add(S_HEAD));
+    let head0 = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     let mut prev = rem54(head0.wrapping_add(0x35));
 
-    let active = call_full(c, IS_ACTIVE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let active = c.lend_span(this, TRAIL_LEN, |c| {
+        call_full(c, IS_ACTIVE, [this_full, 0, 0, 0, 0, 0, 0, 0])
+    })?;
     if active == 0 {
-        let state = rd32(c, this.wrapping_add(S_STATE));
+        let state = read_board_trail_fx(c, this, |x| x.state as u32);
         if state == 0 {
             return Ok(());
         }
         if state == 1 {
-            let head = rd32(c, this.wrapping_add(S_HEAD));
+            let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
             let h = rem54(head.wrapping_add(0x33));
-            wr32(c, this.wrapping_add(S_HEAD), h);
-            let count = rd32(c, this.wrapping_add(S_COUNT));
+            with_board_trail_fx(c, this, |x| x.buf_head = h as i32);
+            let count = read_board_trail_fx(c, this, |x| x.buf_len as u32);
             let v = count.wrapping_sub(3);
             let keep = -1i64 < (v as i32 as i64);
             let cval = if keep { v } else { 0 };
-            wr32(c, this.wrapping_add(S_COUNT), cval);
+            with_board_trail_fx(c, this, |x| x.buf_len = cval as i32);
         } else {
             let off = vertex_off(prev);
-            let s0 = rd32(c, this.wrapping_add(S_STRIP0));
-            let s1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-            let s2 = rd32(c, this.wrapping_add(S_STRIP0 + 8));
-            let s3 = rd32(c, this.wrapping_add(S_STRIP0 + 12));
-            let s4 = rd32(c, this.wrapping_add(S_STRIP0 + 0x10));
-            let s5 = rd32(c, this.wrapping_add(S_STRIP0 + 0x14));
+            let s0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+            let s1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+            let s2 = read_board_trail_fx(c, this, |x| x.buf_verts[2]);
+            let s3 = read_board_trail_fx(c, this, |x| x.buf_verts[3]);
+            let s4 = read_board_trail_fx(c, this, |x| x.buf_verts[4]);
+            let s5 = read_board_trail_fx(c, this, |x| x.buf_verts[5]);
             let q = rdq(c, s0.wrapping_add(off).wrapping_add(VERTEX_POS));
             wrq(c, s3.wrapping_add(off).wrapping_add(VERTEX_POS), q);
             let q = rdq(c, s3.wrapping_add(off).wrapping_add(VERTEX_POS));
@@ -348,9 +341,9 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             wrq(c, s5.wrapping_add(off).wrapping_add(VERTEX_POS), q);
 
             for i in 0..6u32 {
-                let head = rd32(c, this.wrapping_add(S_HEAD));
-                let s1p = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-                let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+                let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+                let s1p = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+                let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
                 let src = s1p.wrapping_add(off);
                 let dst = sp.wrapping_add(vertex_off(head));
                 let q = rdq(c, src.wrapping_add(VERTEX_POS));
@@ -369,29 +362,29 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 }
             }
         }
-        wr32(c, this.wrapping_add(S_STATE), 0);
+        with_board_trail_fx(c, this, |x| x.state = 0);
         return Ok(());
     }
 
     // `cBoardTrailFX_IsActive` said yes. A fresh trail (state 0) advances the ring head first.
-    let state = rd32(c, this.wrapping_add(S_STATE));
+    let state = read_board_trail_fx(c, this, |x| x.state as u32);
     if state == 0 {
-        let head = rd32(c, this.wrapping_add(S_HEAD));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
         let h = rem54(head.wrapping_add(3));
-        wr32(c, this.wrapping_add(S_HEAD), h);
+        with_board_trail_fx(c, this, |x| x.buf_head = h as i32);
         prev = rem54(h.wrapping_add(0x35));
     }
-    let fade = rdf(c, this.wrapping_add(S_FADE));
+    let fade = FpuF32::from_f32(read_board_trail_fx(c, this, |x| x.cur_depth));
     let height = rdf_gp(c, GP_HEIGHT_SCALE);
     let depth2height = rdf_gp(c, GP_DEPTH2HEIGHT_SCALE);
     let lift = height - fade * depth2height;
-    wrf(c, this.wrapping_add(S_LIFT), lift);
+    with_board_trail_fx(c, this, |x| x.cur_height = lift.to_f32());
 
     // Pose from the rider's board frame (or limbs, below).
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let pos = bone_row(c, rider, R_BOARD_BONE, BONE_ROW3);
-    let side_bone = bone_row(c, rider, R_BOARD_BONE, BONE_ROW2);
-    let fwd = bone_row(c, rider, R_BOARD_BONE, BONE_ROW0);
+    let pos = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW3);
+    let side_bone = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW2);
+    let fwd = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW0);
     let half_length = vscale(fwd, VuF32(0x42af_0000));
     let half_width = vscale(side_bone, VuF32(0x418c_0000));
 
@@ -400,12 +393,18 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         true
     } else {
         let mut can_draw = false;
-        if rd32(c, rider.wrapping_add(R_IS_IN_NIS)) != 0
-            && rd32(c, rider.wrapping_add(R_HIDDEN_NIS)) == 0
-        {
-            can_draw = rd32(c, rider.wrapping_add(R_NIS_BOARD_FX)) != 0;
+        let (in_nis, hidden_nis, board_fx, on_ground) = read_rider(c, rider, |r| {
+            (
+                r.is_in_nis,
+                r.hidden_nis,
+                r.nis_show_board_visual_fx,
+                r.on_ground_nis,
+            )
+        });
+        if in_nis != 0 && hidden_nis == 0 {
+            can_draw = board_fx != 0;
         }
-        can_draw && rd32(c, rider.wrapping_add(R_ON_GROUND_NIS)) != 0
+        can_draw && on_ground != 0
     };
 
     let mut pts: [V4; 4] = [[VuF32::ZERO; 4]; 4];
@@ -413,11 +412,11 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let mut left = vsub(pos, half_length);
         let mut right = vadd(pos, half_length);
         let mut side_sign = FpuF32::ZERO;
-        if rd32(c, rider.wrapping_add(R_PRESS_MODE)) != 0 {
-            let anim = rd32(c, rider.wrapping_add(R_ANIM));
+        if read_rider(c, rider, |r| r.press_mode) != 0 {
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             let k = call_full(c, ANIM_STATE, [sx(anim) as u64, 2, 0, 0, 0, 0, 0, 0])?;
             let in_range = (k as u32).wrapping_sub(0x17) < 8;
-            let fakie = rd32(c, rider.wrapping_add(R_FAKIE)) != 0;
+            let fakie = read_rider(c, rider, |r| r.is_riding_fakie) != 0;
             side_sign = if in_range {
                 if !fakie {
                     FpuF32(0xbf80_0000)
@@ -446,11 +445,11 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         pts[1] = vsub(right, half_width);
         pts[3] = vsub(left, half_width);
     } else {
-        pts[0] = bone_row(c, rider, R_HAND_LEFT, BONE_ROW3);
-        pts[1] = bone_row(c, rider, R_HAND_RIGHT, BONE_ROW3);
-        if rd32(c, rider.wrapping_add(R_USE_ROOT_POSE)) != 0 {
-            pts[2] = bone_row(c, rider, R_FOOT_LEFT, BONE_ROW3);
-            pts[3] = bone_row(c, rider, R_FOOT_RIGHT, BONE_ROW3);
+        pts[0] = bone_row(c, rider, |r| r.l_hand_skel_index, BONE_ROW3);
+        pts[1] = bone_row(c, rider, |r| r.r_hand_skel_index, BONE_ROW3);
+        if read_rider(c, rider, |r| r.use_root_pose_override) != 0 {
+            pts[2] = bone_row(c, rider, |r| r.left_leg.foot_skel_index, BONE_ROW3);
+            pts[3] = bone_row(c, rider, |r| r.right_leg.foot_skel_index, BONE_ROW3);
         } else {
             let left = vsub(pos, half_length);
             pts[2] = vadd(left, half_width);
@@ -460,23 +459,23 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
     // Travel direction.
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let velocity = rdq(c, rider.wrapping_add(R_VELOCITY));
+    let velocity = rider_vec(c, rider, |r| r.velocity);
     let speed = vlen(velocity);
     let eps = rdf_gp(c, GP_SPEED_EPS);
     let dir = if speed.lt(eps) {
-        rdq(c, this.wrapping_add(S_LAST_DIR))
+        lanes(read_board_trail_fx(c, this, |x| x.last_vel))
     } else {
         let q = VuF32::div(VuF32::ONE, VuF32(speed.0));
         vscale(velocity, q)
     };
 
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let normal = rdq(c, rider.wrapping_add(R_GROUND_NORMAL));
+    let normal = rider_vec(c, rider, |r| r.ground_normal);
     let dot = vdot(dir, normal);
     let projected = vsub(dir, vscale(normal, dot));
     let dir = vnormalize(projected);
     let mut across = vcross(dir, normal);
-    let side = rdq(c, this.wrapping_add(S_SIDE));
+    let side = lanes(read_board_trail_fx(c, this, |x| x.last_side));
     let side_dot = FpuF32(vdot(across, side).0);
     if side_dot.lt(FpuF32::ZERO) {
         across = vscale(across, VuF32(0xbf80_0000));
@@ -484,7 +483,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
     // Contact vectors and side distances, then the top/bottom edges.
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let contact = rdq(c, rider.wrapping_add(R_GROUND_CONTACT));
+    let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let ct1 = vsub(pts[1], contact);
     let ct0 = vsub(pts[0], contact);
     let ct3 = vsub(pts[3], contact);
@@ -495,7 +494,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let sd2 = FpuF32(vdot(ct2, across).0);
 
     let ground_offset = rdf_gp(c, GP_GROUND_OFFSET);
-    let normal = rdq(c, rider.wrapping_add(R_GROUND_NORMAL));
+    let normal = rider_vec(c, rider, |r| r.ground_normal);
     let mut top = if sd0.lt(sd1) && sd3.lt(sd1) && sd2.lt(sd1) {
         project_ground(pts[1], ct1, normal, ground_offset)
     } else if sd1.lt(sd0) && sd3.lt(sd0) && sd2.lt(sd0) {
@@ -516,7 +515,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     };
 
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let contact = rdq(c, rider.wrapping_add(R_GROUND_CONTACT));
+    let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let et = vsub(top, contact);
     let eb = vsub(bot, contact);
     let ft = FpuF32(vdot(et, dir).0);
@@ -528,8 +527,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let second_state = call_full(c, RIDER_MAIN_STATE, [sx(rider) as u64, 0, 0, 0, 0, 0, 0, 0])?;
     if second_state == 2 {
         let rider = rd32(c, this.wrapping_add(S_RIDER));
-        let normal = rdq(c, rider.wrapping_add(R_GROUND_NORMAL));
-        let contact = rdq(c, rider.wrapping_add(R_GROUND_CONTACT));
+        let normal = rider_vec(c, rider, |r| r.ground_normal);
+        let contact = rider_vec(c, rider, |r| r.ground_contact_point);
         let ground_offset = rdf_gp(c, GP_GROUND_OFFSET);
         let st_scaled = st * FpuF32(0x3f40_0000);
         let part = vscale(across, VuF32(st_scaled.0));
@@ -542,17 +541,17 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Store the head positions of the six strips.
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 2, head, top);
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 0, head, top);
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 3, head, top);
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 4, head, bot);
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 1, head, bot);
-    let head = rd32(c, this.wrapping_add(S_HEAD));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     write_pos(c, this, 5, head, bot);
 
     // btAtan2(AbsF(ft), AbsF(st)) and its clamp to [0, 1].
@@ -601,8 +600,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
     // Mid point, top/bottom edges, normal and widths.
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let normal = rdq(c, rider.wrapping_add(R_GROUND_NORMAL));
-    let contact = rdq(c, rider.wrapping_add(R_GROUND_CONTACT));
+    let normal = rider_vec(c, rider, |r| r.ground_normal);
+    let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let ground_offset = rdf_gp(c, GP_GROUND_OFFSET);
     let ground = vadd(contact, vscale(normal, VuF32(ground_offset.0)));
     let mid_scale = if ft.lt(fb) { k * ft } else { k * fb };
@@ -615,16 +614,16 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let outer_scale = rdf_gp(c, GP_OUTER_WIDTH_SCALE);
     let n_outer = vscale(n, VuF32(outer_scale.0));
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let snow = rdf(c, rider.wrapping_add(R_SNOW_OFFSET));
+    let snow = FpuF32::from_f32(read_rider(c, rider, |r| r.snow_offset));
     let min_snow = snow.min(zero);
     let outer_factor = min_snow.abs() + FpuF32(0x4120_0000);
     let outer = vscale(n_outer, VuF32(outer_factor.0));
-    let lift_now = rdf(c, this.wrapping_add(S_LIFT));
+    let lift_now = FpuF32::from_f32(read_board_trail_fx(c, this, |x| x.cur_height));
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let normal = rdq(c, rider.wrapping_add(R_GROUND_NORMAL));
+    let normal = rider_vec(c, rider, |r| r.ground_normal);
     let w = vscale(normal, VuF32(lift_now.0));
     let rider = rd32(c, this.wrapping_add(S_RIDER));
-    let snow2 = rdf(c, rider.wrapping_add(R_SNOW_OFFSET));
+    let snow2 = FpuF32::from_f32(read_rider(c, rider, |r| r.snow_offset));
     let min_snow2 = snow2.min(zero);
     let h = vscale(normal, VuF32(min_snow2.0));
 
@@ -632,13 +631,13 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let prev_head = prev;
     let t = vadd(vadd(vsub(top_edge, outer), h), h);
     write_pos(c, this, 2, prev_head, t);
-    let w1 = rdf(c, this.wrapping_add(S_W1));
+    let w1 = FpuF32::from_f32(read_board_trail_fx(c, this, |x| x.left_rand_width));
     let iw1 = vscale(inner, VuF32(w1.0));
     let t = vadd(vsub(top_edge, iw1), w);
     write_pos(c, this, 0, prev_head, t);
     write_pos(c, this, 3, prev_head, vadd(top_edge, h));
     write_pos(c, this, 4, prev_head, vadd(bot_edge, h));
-    let w2 = rdf(c, this.wrapping_add(S_W2));
+    let w2 = FpuF32::from_f32(read_board_trail_fx(c, this, |x| x.right_rand_width));
     let iw2 = vscale(inner, VuF32(w2.0));
     let t = vadd(vadd(bot_edge, iw2), w);
     write_pos(c, this, 1, prev_head, t);
@@ -673,29 +672,29 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     // Colour of both the head and previous vertices, strip by strip.
     for i in 0..6u32 {
         let a = clamp_byte(color[0]);
-        let head = rd32(c, this.wrapping_add(S_HEAD));
-        let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+        let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let prev_addr = sp.wrapping_add(vertex_off(prev_head));
         let head_addr = sp.wrapping_add(vertex_off(head));
         wr32(c, prev_addr.wrapping_add(VERTEX_A), a);
         wr32(c, head_addr.wrapping_add(VERTEX_A), a);
         let r = clamp_byte(color[1]);
-        let head = rd32(c, this.wrapping_add(S_HEAD));
-        let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+        let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let prev_addr = sp.wrapping_add(vertex_off(prev_head));
         let head_addr = sp.wrapping_add(vertex_off(head));
         wr32(c, prev_addr.wrapping_add(VERTEX_R), r);
         wr32(c, head_addr.wrapping_add(VERTEX_R), r);
         let g = clamp_byte(color[2]);
-        let head = rd32(c, this.wrapping_add(S_HEAD));
-        let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+        let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let prev_addr = sp.wrapping_add(vertex_off(prev_head));
         let head_addr = sp.wrapping_add(vertex_off(head));
         wr32(c, prev_addr.wrapping_add(VERTEX_G), g);
         wr32(c, head_addr.wrapping_add(VERTEX_G), g);
         let b = clamp_byte(color[3]);
-        let head = rd32(c, this.wrapping_add(S_HEAD));
-        let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+        let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let prev_addr = sp.wrapping_add(vertex_off(prev_head));
         let head_addr = sp.wrapping_add(vertex_off(head));
         wr32(c, prev_addr.wrapping_add(VERTEX_B), b);
@@ -707,8 +706,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
     // Position w = 1.0 on every head vertex.
     for i in 0..6u32 {
-        let head = rd32(c, this.wrapping_add(S_HEAD));
-        let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+        let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let addr = sp.wrapping_add(vertex_off(head)).wrapping_add(VERTEX_W);
         wr32(c, addr, 0x3f80_0000);
         if i < 5 && event_due(c) {
@@ -717,9 +716,9 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Backwards steps of strips 0 and 1.
-    let head = rd32(c, this.wrapping_add(S_HEAD));
-    let s0 = rd32(c, this.wrapping_add(S_STRIP0));
-    let s1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
+    let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+    let s0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+    let s1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
     let step0 = vsub(
         rdq(
             c,
@@ -750,9 +749,9 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let poff = vertex_off(prev_head);
     if back0 {
         if back1 {
-            let p0 = rd32(c, this.wrapping_add(S_STRIP0));
-            let p2 = rd32(c, this.wrapping_add(S_STRIP0 + 8));
-            let p3 = rd32(c, this.wrapping_add(S_STRIP0 + 12));
+            let p0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+            let p2 = read_board_trail_fx(c, this, |x| x.buf_verts[2]);
+            let p3 = read_board_trail_fx(c, this, |x| x.buf_verts[3]);
             let sum = vadd(
                 rdq(c, p0.wrapping_add(poff).wrapping_add(VERTEX_POS)),
                 delta,
@@ -763,9 +762,9 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             let v = rdq(c, p2.wrapping_add(hoff).wrapping_add(VERTEX_POS));
             wrq(c, p0.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
 
-            let p1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-            let p4 = rd32(c, this.wrapping_add(S_STRIP0 + 0x10));
-            let p5 = rd32(c, this.wrapping_add(S_STRIP0 + 0x14));
+            let p1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+            let p4 = read_board_trail_fx(c, this, |x| x.buf_verts[4]);
+            let p5 = read_board_trail_fx(c, this, |x| x.buf_verts[5]);
             let min_step2 = rdf_gp(c, GP_MIN_STEP);
             let delta2 = vscale(dir, VuF32(min_step2.0));
             let sum = vadd(
@@ -778,12 +777,12 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             let v = rdq(c, p5.wrapping_add(hoff).wrapping_add(VERTEX_POS));
             wrq(c, p1.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
         } else {
-            let head = rd32(c, this.wrapping_add(S_HEAD));
+            let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
             let hoff = vertex_off(head);
-            let p1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-            let p3 = rd32(c, this.wrapping_add(S_STRIP0 + 12));
-            let p0 = rd32(c, this.wrapping_add(S_STRIP0));
-            let p2 = rd32(c, this.wrapping_add(S_STRIP0 + 8));
+            let p1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+            let p3 = read_board_trail_fx(c, this, |x| x.buf_verts[3]);
+            let p0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+            let p2 = read_board_trail_fx(c, this, |x| x.buf_verts[2]);
             let v = rdq(c, p1.wrapping_add(hoff).wrapping_add(VERTEX_POS));
             wrq(c, p3.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
             let v = rdq(c, p3.wrapping_add(hoff).wrapping_add(VERTEX_POS));
@@ -792,12 +791,12 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             wrq(c, p0.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
         }
     } else if back1 {
-        let head = rd32(c, this.wrapping_add(S_HEAD));
+        let head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
         let hoff = vertex_off(head);
-        let p0 = rd32(c, this.wrapping_add(S_STRIP0));
-        let p4 = rd32(c, this.wrapping_add(S_STRIP0 + 0x10));
-        let p1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-        let p5 = rd32(c, this.wrapping_add(S_STRIP0 + 0x14));
+        let p0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+        let p4 = read_board_trail_fx(c, this, |x| x.buf_verts[4]);
+        let p1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+        let p5 = read_board_trail_fx(c, this, |x| x.buf_verts[5]);
         let v = rdq(c, p0.wrapping_add(hoff).wrapping_add(VERTEX_POS));
         wrq(c, p4.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
         let v = rdq(c, p4.wrapping_add(hoff).wrapping_add(VERTEX_POS));
@@ -806,14 +805,14 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         wrq(c, p1.wrapping_add(hoff).wrapping_add(VERTEX_POS), v);
     }
 
-    let post_state = rd32(c, this.wrapping_add(S_STATE));
+    let post_state = read_board_trail_fx(c, this, |x| x.state as u32);
     if post_state == 0 {
         let pp = rem54(prev_head.wrapping_add(0x35));
         let poff = vertex_off(prev_head);
         let pp_off = vertex_off(pp);
         for i in 0..6u32 {
-            let s1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-            let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+            let s1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+            let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
             let src = s1.wrapping_add(poff);
             let dst = sp.wrapping_add(pp_off);
             let q = rdq(c, src.wrapping_add(VERTEX_POS));
@@ -830,23 +829,23 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 deliver_event_here(c, LOOP_RESTART);
             }
         }
-        let p0 = rd32(c, this.wrapping_add(S_STRIP0));
-        let p3 = rd32(c, this.wrapping_add(S_STRIP0 + 12));
-        let p2 = rd32(c, this.wrapping_add(S_STRIP0 + 8));
+        let p0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
+        let p3 = read_board_trail_fx(c, this, |x| x.buf_verts[3]);
+        let p2 = read_board_trail_fx(c, this, |x| x.buf_verts[2]);
         let v = rdq(c, p0.wrapping_add(poff).wrapping_add(VERTEX_POS));
         wrq(c, p3.wrapping_add(poff).wrapping_add(VERTEX_POS), v);
         let v = rdq(c, p3.wrapping_add(poff).wrapping_add(VERTEX_POS));
         wrq(c, p2.wrapping_add(poff).wrapping_add(VERTEX_POS), v);
-        let p1 = rd32(c, this.wrapping_add(S_STRIP0 + 4));
-        let p4 = rd32(c, this.wrapping_add(S_STRIP0 + 0x10));
-        let p5 = rd32(c, this.wrapping_add(S_STRIP0 + 0x14));
+        let p1 = read_board_trail_fx(c, this, |x| x.buf_verts[1]);
+        let p4 = read_board_trail_fx(c, this, |x| x.buf_verts[4]);
+        let p5 = read_board_trail_fx(c, this, |x| x.buf_verts[5]);
         let v = rdq(c, p1.wrapping_add(poff).wrapping_add(VERTEX_POS));
         wrq(c, p4.wrapping_add(poff).wrapping_add(VERTEX_POS), v);
         let v = rdq(c, p4.wrapping_add(poff).wrapping_add(VERTEX_POS));
         wrq(c, p5.wrapping_add(poff).wrapping_add(VERTEX_POS), v);
 
         // btGrow three times.
-        let a0 = rd32(c, this.wrapping_add(S_COUNT));
+        let a0 = read_board_trail_fx(c, this, |x| x.buf_len as u32);
         let a0u = a0;
         let a0i = a0 as i32 as i64;
         if a0i < RING as i64 {
@@ -856,56 +855,58 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 let v2 = a0u.wrapping_add(2);
                 let v2i = v2 as i32 as i64;
                 if v2i < RING as i64 {
-                    wr32(c, this.wrapping_add(S_COUNT), a0u.wrapping_add(3));
+                    with_board_trail_fx(c, this, |x| x.buf_len = a0u.wrapping_add(3) as i32);
                 } else {
-                    wr32(c, this.wrapping_add(S_COUNT), v2);
+                    with_board_trail_fx(c, this, |x| x.buf_len = v2 as i32);
                 }
             } else {
-                wr32(c, this.wrapping_add(S_COUNT), v1);
+                with_board_trail_fx(c, this, |x| x.buf_len = v1 as i32);
             }
         }
-        wr32(c, this.wrapping_add(S_STATE), 1);
+        with_board_trail_fx(c, this, |x| x.state = 1);
     }
 
     // ShouldEmit sample check with the previous direction.
-    let last_dir = rdq(c, this.wrapping_add(S_LAST_DIR));
+    let last_dir = lanes(read_board_trail_fx(c, this, |x| x.last_vel));
     let dir_dot = FpuF32(vdot(dir, last_dir).0);
     c.f[12] = dir_dot.0;
-    let emit = call_full(c, SHOULD_EMIT, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let emit = c.lend_span(this, TRAIL_LEN, |c| {
+        call_full(c, SHOULD_EMIT, [this_full, 0, 0, 0, 0, 0, 0, 0])
+    })?;
     if emit != 0 {
         let seed = gp_rd(c, GP_RAND_SEED);
-        let old_head = rd32(c, this.wrapping_add(S_HEAD));
+        let old_head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
         let new_head = rem54(old_head.wrapping_add(1));
         let mul = 0x0001_8fcd;
         let add = 0x00e9_507c;
         let mask = 0x007f_ffff;
         let one_bits = 0x3f80_0000;
         let seed1 = (seed.wrapping_mul(mul).wrapping_add(add) & mask) | one_bits;
-        wrq(c, this.wrapping_add(S_SIDE), across);
+        with_board_trail_fx(c, this, |x| x.last_side = floats(across));
         gp_wr(c, GP_RAND_SEED, seed1);
         let f_one = FpuF32(one_bits);
         let jitter = rdf_gp(c, GP_JITTER);
         let rnd1 = FpuF32(gp_rd(c, GP_RAND_SEED)) - f_one;
         let w1 = jitter * rnd1 + f_one;
-        wrf(c, this.wrapping_add(S_W1), w1);
+        with_board_trail_fx(c, this, |x| x.left_rand_width = w1.to_f32());
         let jitter2 = rdf_gp(c, GP_JITTER);
         let seed2 = (seed1.wrapping_mul(mul).wrapping_add(add) & mask) | one_bits;
         gp_wr(c, GP_RAND_SEED, seed2);
         let rnd2 = FpuF32(gp_rd(c, GP_RAND_SEED)) - f_one;
         let w2 = jitter2 * rnd2 + f_one;
-        wrf(c, this.wrapping_add(S_W2), w2);
+        with_board_trail_fx(c, this, |x| x.right_rand_width = w2.to_f32());
 
-        let count = rd32(c, this.wrapping_add(S_COUNT));
+        let count = read_board_trail_fx(c, this, |x| x.buf_len as u32);
         let less = (count as i32 as i64) < RING as i64;
-        wr32(c, this.wrapping_add(S_HEAD), new_head);
+        with_board_trail_fx(c, this, |x| x.buf_head = new_head as i32);
         if less {
-            wr32(c, this.wrapping_add(S_COUNT), count.wrapping_add(1));
+            with_board_trail_fx(c, this, |x| x.buf_len = count.wrapping_add(1) as i32);
         }
 
         let old_off = vertex_off(old_head);
         for i in 0..6u32 {
-            let nh = rd32(c, this.wrapping_add(S_HEAD));
-            let sp = rd32(c, this.wrapping_add(S_STRIP0 + 4 * i));
+            let nh = read_board_trail_fx(c, this, |x| x.buf_head as u32);
+            let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
             let src = sp.wrapping_add(old_off);
             let dst = sp.wrapping_add(vertex_off(nh));
             let q = rdq(c, src.wrapping_add(VERTEX_POS));
@@ -922,13 +923,13 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 deliver_event_here(c, LOOP_HEAD_ADVANCE);
             }
         }
-        wr32(c, this.wrapping_add(S_STATE), 2);
+        with_board_trail_fx(c, this, |x| x.state = 2);
     }
 
-    let flip = rd32(c, this.wrapping_add(S_FLIP));
+    let flip = read_board_trail_fx(c, this, |x| x.buf_id as u32);
     let new_flip = 1u32.wrapping_sub(flip);
-    wr32(c, this.wrapping_add(S_FLIP), new_flip);
-    wrq(c, this.wrapping_add(S_LAST_DIR), dir);
+    with_board_trail_fx(c, this, |x| x.buf_id = new_flip as i32);
+    with_board_trail_fx(c, this, |x| x.last_vel = floats(dir));
     Ok(())
 }
 
@@ -969,6 +970,26 @@ mod tests {
     const CFG: u32 = FIX + 0x100;
     const THIS: u32 = FIX + 0x1000;
     const RIDER: u32 = FIX + 0x2000;
+
+    // `cRider` offsets the fixtures write raw.
+    const R_USE_ROOT_POSE: u32 = 0x150;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_PRESS_MODE: u32 = 0x330;
+    const R_FAKIE: u32 = 0x320;
+    const R_GROUND_NORMAL: u32 = 0x370;
+    const R_SNOW_OFFSET: u32 = 0x454;
+    const R_GROUND_CONTACT: u32 = 0x460;
+    const R_SKELETON: u32 = 0x780;
+    const R_ANIM: u32 = 0x784;
+    const R_BOARD_BONE: u32 = 0x8a4;
+    const R_HAND_LEFT: u32 = 0x8b0;
+    const R_HAND_RIGHT: u32 = 0x8b8;
+    const R_FOOT_LEFT: u32 = 0x918;
+    const R_FOOT_RIGHT: u32 = 0x8e8;
+    const R_IS_IN_NIS: u32 = 0xac4;
+    const R_HIDDEN_NIS: u32 = 0xad0;
+    const R_NIS_BOARD_FX: u32 = 0xafc;
+    const R_ON_GROUND_NIS: u32 = 0xb00;
     const STRIPS: u32 = FIX + 0x4000;
     const SKEL_NODE: u32 = FIX + 0x8000;
     const ANIM_TABLE: u32 = FIX + 0x9000;

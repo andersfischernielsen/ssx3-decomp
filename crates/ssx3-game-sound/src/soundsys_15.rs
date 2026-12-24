@@ -28,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,8 +69,6 @@ const PUSHED_ECHO_PERIOD: u32 = 0x004a_3678;
 
 /// `Rider`: the embedded `cBeing` object (`+0x6c0`, its vptr in the first word; cRider vtable slot
 /// 7 is the `getAIIndex` thunk), the is-human / is-local flags and the AI index.
-const GRR_HUMAN: u32 = 0x874;
-const GRR_LOCAL: u32 = 0x87c;
 const GRR_OBJECT: u32 = 0x6c0;
 const GRR_V07: u32 = 0x38;
 
@@ -165,10 +163,8 @@ fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
 
 /// Whether a rider is a human and local (both flags nonzero; the old body's `lw`/`sltu` check).
 fn is_human_local(c: &mut Cpu, rider: u32) -> bool {
-    if rd32(c, rider.wrapping_add(GRR_HUMAN)) == 0 {
-        return false;
-    }
-    rd32(c, rider.wrapping_add(GRR_LOCAL)) != 0
+    let (human, local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
+    human != 0 && local != 0
 }
 
 /// `rider->v07()`: the virtual call through the embedded `cBeing` object at `rider+0x6c0`,
@@ -634,6 +630,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const GRR_HUMAN: u32 = 0x874;
+    const GRR_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

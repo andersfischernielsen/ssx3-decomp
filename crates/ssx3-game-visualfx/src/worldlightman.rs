@@ -4,14 +4,12 @@
 //! spark/trail effect resets, the fog-particle base constructor and the strongest-light selector.
 //!
 //! Guest objects and tables stay in guest RAM at their original layouts, reached through named
-//! offsets. Calls into code that is still register-level (`operator new`/`delete`,
+//! offsets; the rider handler parts (spark and trail FX, the state words) go through the typed
+//! accessors. Calls into code that is still register-level (`operator new`/`delete`,
 //! `Avalanche_FreeHistories`, the byte fill at `0x416210`, `EA_MemFree` and
 //! `WorldLightMan_LightContribution`) go by address through [`call_full`]/[`gcall`] so the call
-//! logs match the generated bodies'. The spark reset's unaligned descriptor copies keep the
-//! old `ldl`/`ldr`/`sdl`/`sdr` byte effects through [`store_left`]/[`store_right`] (the sources
-//! are the aligned 16-byte descriptors at `0x501420`). The trail reset does its per-vertex
-//! colour arithmetic on [`FpuF32`] in the old operation order and reloads every base pointer at
-//! the old points so aliasing stores behave the same.
+//! logs match the generated bodies'. The trail reset does its per-vertex colour arithmetic
+//! on [`FpuF32`] in the old operation order.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (the
 //! strongest-light selector's score buffer is a Rust `Vec`); FPU/GPR scratch leftovers of void
@@ -22,10 +20,14 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    RIDER_HANDLER_STATE, read_board_spark_fx, read_board_trail_fx, read_rider_handler_state,
+    with_board_spark_fx, with_board_trail_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,9 +46,6 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldLightMan_LightContribution(self, point, light)` at `0x002f_5d30`.
 const LIGHT_CONTRIBUTION: u32 = 0x002f_5d30;
 
-/// Rider state-name tables and their default string.
-const RIDER_MAIN_STATE: u32 = 0xde0;
-const RIDER_SUB_STATE: u32 = 0xde4;
 const RIDER_MAIN_NAMES: u32 = 0x0045_9d70;
 const RIDER_SUB_NAMES: u32 = 0x0045_9dc8;
 const RIDER_DEFAULT_NAME: u32 = 0x0045_6c48;
@@ -87,36 +86,13 @@ const REGION_COUNT: u32 = 8;
 const INSTANCE_HEADS: u32 = 0x3210;
 const INSTANCE_HEADS_END: u32 = 0x3290;
 
-/// `WorldLightMan` spark/trail reset field offsets.
-const SPARK_STATE_A: u32 = 0x70;
-const SPARK_STATE_B: u32 = 0x74;
-const SPARK_STATE_C: u32 = 0x78;
-const SPARK_RS_A: u32 = 0x7c;
-const SPARK_RS_B: u32 = 0x90;
 const SPARK_TEX_A: u32 = 0x8c;
 const SPARK_TEX_B: u32 = 0xa0;
-const SPARK_POS: u32 = 0x10;
 
 /// `gp - 0x854`: the texture manager pointer; `+ 0xfa8` is the texture handle.
 const GP_TEXMAN: u32 = 0x854;
 const TEX_HANDLE_OFF: u32 = 0xfa8;
 
-/// `sBoardTrailFX` reset offsets.
-const TRAIL_COLOUR_B0: u32 = 0xb0;
-const TRAIL_COLOUR_C0: u32 = 0xc0;
-const TRAIL_COLOUR_D0: u32 = 0xd0;
-const TRAIL_ALPHA_A: u32 = 0x4;
-const TRAIL_ALPHA_B: u32 = 0x8;
-const TRAIL_FLAG_E0: u32 = 0xe0;
-#[cfg(all(test, feature = "ee-reference"))]
-const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
-const TRAIL_COLOR_A: u32 = 0x8c;
-const TRAIL_COLOR_B: u32 = 0x90;
-const TRAIL_COLOR_C: u32 = 0x94;
-const TRAIL_COLOR_D: u32 = 0x98;
-const TRAIL_COLOR_E: u32 = 0x9c;
-const TRAIL_COLOR_F: u32 = 0xa0;
-const TRAIL_COLOR_G: u32 = 0xa4;
 const TRAIL_BASE_OFF: u32 = 0x30;
 const TRAIL_COMPONENTS: i64 = 54;
 const GP_TRAIL_TEMPLATE: u32 = 0x14c0;
@@ -150,32 +126,14 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
     call_ptr(c, target, JOB_RA)
 }
 
-/// The `sdl` byte effect: merge the left bytes of `value` at `addr`.
-fn store_left(c: &mut Cpu, addr: u32, value: u64) {
-    let s = addr & 7;
-    let base = addr & !7;
-    let mem = c.bus.read64(base);
-    let mask = if s == 7 { 0 } else { u64::MAX << ((s + 1) * 8) };
-    let v = (mem & mask) | (value >> (56 - s * 8));
-    c.bus.write64(base, v);
-}
-
-/// The `sdr` byte effect: merge the right bytes of `value` at `addr`.
-fn store_right(c: &mut Cpu, addr: u32, value: u64) {
-    let s = addr & 7;
-    let base = addr & !7;
-    let mem = c.bus.read64(base);
-    let mask = if s == 0 { 0 } else { u64::MAX >> ((8 - s) * 8) };
-    let v = (mem & mask) | (value << (s * 8));
-    c.bus.write64(base, v);
-}
-
 // --- Rider state names. ------------------------------------------------------------------------
 
 /// `const char* RiderBase_GetMainStateName(RiderBase* self)` (0x111830): index
 /// `*(u32*)(self + 0xde0)` into the seven-entry main-state name table, or the default name.
 pub fn rider_base_get_main_state_name(c: &mut Cpu, this: u32) -> u32 {
-    let state = c.lw(this.wrapping_add(RIDER_MAIN_STATE)) as u32;
+    let state = read_rider_handler_state(c, this.wrapping_add(RIDER_HANDLER_STATE), |h| {
+        h.motion_state
+    }) as u32;
     if state < 7 {
         c.lw(RIDER_MAIN_NAMES.wrapping_add(state << 2)) as u32
     } else {
@@ -186,7 +144,9 @@ pub fn rider_base_get_main_state_name(c: &mut Cpu, this: u32) -> u32 {
 /// `const char* RiderBase_GetSubStateName(RiderBase* self)` (0x111860): index
 /// `*(u32*)(self + 0xde4)` into the fifteen-entry sub-state name table, or the default name.
 pub fn rider_base_get_sub_state_name(c: &mut Cpu, this: u32) -> u32 {
-    let state = c.lw(this.wrapping_add(RIDER_SUB_STATE)) as u32;
+    let state = read_rider_handler_state(c, this.wrapping_add(RIDER_HANDLER_STATE), |h| {
+        h.control_state
+    }) as u32;
     if state < 15 {
         c.lw(RIDER_SUB_NAMES.wrapping_add(state << 2)) as u32
     } else {
@@ -364,23 +324,30 @@ pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
 pub fn c_board_spark_fx_reset(c: &mut Cpu, this: u32) {
     let gp = c.g[GP][0] as u32;
 
-    let pos = c.bus.read128(DEFAULT_POS);
-    c.sw(this.wrapping_add(SPARK_STATE_A), 0);
-    c.bus.write128(this.wrapping_add(SPARK_POS), pos);
-    c.sw(this.wrapping_add(SPARK_STATE_B), 0);
-    c.sw(this.wrapping_add(SPARK_STATE_C), 0);
+    let pos = Vec4::from_bits(c.bus.read128(DEFAULT_POS)).to_f32s();
+    with_board_spark_fx(c, this, |s| {
+        s.render_sparks = 0;
+        s.flash_base_position = pos;
+        s.render_spark_flash = 0;
+        s.render_chunks = 0;
+    });
 
     let desc_lo = c.bus.read64(DEFAULT_GS_DESC);
     let desc_hi = c.bus.read64(DEFAULT_GS_DESC + 8);
     let desc_w4 = c.bus.read32(DEFAULT_GS_DESC + 0x10);
-    store_left(c, this.wrapping_add(SPARK_RS_A + 7), desc_lo);
-    store_right(c, this.wrapping_add(SPARK_RS_A), desc_lo);
-    store_left(c, this.wrapping_add(SPARK_RS_A + 15), desc_hi);
-    store_right(c, this.wrapping_add(SPARK_RS_A + 8), desc_hi);
-    c.sw(this.wrapping_add(SPARK_TEX_A), desc_w4 as u64);
+    let desc_words = [
+        desc_lo as u32,
+        (desc_lo >> 32) as u32,
+        desc_hi as u32,
+        (desc_hi >> 32) as u32,
+    ];
+    with_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups = desc_words);
+    // Word 4 of the draw state record: no named field, the record owns the bytes.
+    c.lend_span(this.wrapping_add(SPARK_TEX_A), 4, |c| {
+        c.sw(this.wrapping_add(SPARK_TEX_A), desc_w4 as u64)
+    });
 
-    let mut w0 = c.lw(this.wrapping_add(0x80)) as u32;
-    let mut w1 = c.lw(this.wrapping_add(0x84)) as u32;
+    let [_, mut w0, mut w1, _] = read_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups);
     w0 |= 0x0040_0000;
     w1 &= 0xffff_fc1f;
     w0 &= 0xfe7f_ffff;
@@ -388,45 +355,58 @@ pub fn c_board_spark_fx_reset(c: &mut Cpu, this: u32) {
     w0 &= 0xffcf_ffff;
     w1 |= 0xe0;
     w0 &= 0xfff0_0fff;
-    c.sw(this.wrapping_add(0x84), w1 as u64);
+    with_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups[2] = w1);
     w0 &= 0xffff_fffc;
     w0 |= 0x2;
     w0 &= 0xffff_ff83;
     w0 |= 0x1c;
-    c.sw(this.wrapping_add(0x80), w0 as u64);
+    with_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups[1] = w0);
     let tex = c.lw(texman.wrapping_add(TEX_HANDLE_OFF)) as u32;
-    c.sh(this.wrapping_add(SPARK_TEX_A), tex as u64);
+    // Word 4 of the draw state record: no named field, the record owns the bytes.
+    c.lend_span(this.wrapping_add(SPARK_TEX_A), 4, |c| {
+        c.sh(this.wrapping_add(SPARK_TEX_A), tex as u64)
+    });
 
     let desc2_lo = c.bus.read64(DEFAULT_GS_DESC);
     let desc2_hi = c.bus.read64(DEFAULT_GS_DESC + 8);
     let desc2_w4 = c.bus.read32(DEFAULT_GS_DESC + 0x10);
-    store_left(c, this.wrapping_add(SPARK_RS_B + 7), desc2_lo);
-    store_right(c, this.wrapping_add(SPARK_RS_B), desc2_lo);
-    store_left(c, this.wrapping_add(SPARK_RS_B + 15), desc2_hi);
-    store_right(c, this.wrapping_add(SPARK_RS_B + 8), desc2_hi);
-    c.sw(this.wrapping_add(SPARK_TEX_B), desc2_w4 as u64);
+    let desc2_words = [
+        desc2_lo as u32,
+        (desc2_lo >> 32) as u32,
+        desc2_hi as u32,
+        (desc2_hi >> 32) as u32,
+    ];
+    with_board_spark_fx(c, this, |s| {
+        s.spark_flash_draw_state.m_bit_groups = desc2_words
+    });
+    // Word 4 of the draw state record: no named field, the record owns the bytes.
+    c.lend_span(this.wrapping_add(SPARK_TEX_B), 4, |c| {
+        c.sw(this.wrapping_add(SPARK_TEX_B), desc2_w4 as u64)
+    });
 
-    let mut v0 = c.lw(this.wrapping_add(0x94)) as u32;
-    let mut v1 = c.lw(this.wrapping_add(0x98)) as u32;
+    let [mut w90, mut v0, mut v1, _] =
+        read_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups);
     v0 |= 0x0040_0000;
     let texman2 = c.lw(gp.wrapping_sub(GP_TEXMAN)) as u32;
     v1 &= 0xffff_fc1f;
     v0 &= 0xfe7f_ffff;
     v1 |= 0xe0;
     v0 &= 0xffcf_ffff;
-    c.sw(this.wrapping_add(0x98), v1 as u64);
+    with_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups[2] = v1);
     v0 &= 0xfff0_0fff;
-    let mut w90 = c.lw(this.wrapping_add(SPARK_RS_B)) as u32;
     v0 |= 0x9000;
     v0 &= 0xffff_fffc;
     w90 |= 0xc;
     v0 |= 0x2;
     v0 &= 0xffff_ff83;
     v0 |= 0x1c;
-    c.sw(this.wrapping_add(0x94), v0 as u64);
+    with_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups[1] = v0);
     let tex2 = c.lw(texman2.wrapping_add(TEX_HANDLE_OFF)) as u32;
-    c.sw(this.wrapping_add(SPARK_RS_B), w90 as u64);
-    c.sh(this.wrapping_add(SPARK_TEX_B), tex2 as u64);
+    with_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups[0] = w90);
+    // Word 4 of the draw state record: no named field, the record owns the bytes.
+    c.lend_span(this.wrapping_add(SPARK_TEX_B), 4, |c| {
+        c.sh(this.wrapping_add(SPARK_TEX_B), tex2 as u64)
+    });
 }
 
 /// `void cPS2FogParticleMan_BaseCtor(cPS2FogParticleMan* this)` (0x2dbf80): clear the first
@@ -442,84 +422,67 @@ pub fn c_ps2_fog_particle_man_base_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 /// copy the three default colour quads and fill the 54 trail vertex records.
 pub fn c_board_trail_fx_reset(c: &mut Cpu, this: u32) {
     let gp = c.g[GP][0] as u32;
-
-    c.sw(this.wrapping_add(TRAIL_COLOR_C), 2);
-    c.sw(this.wrapping_add(TRAIL_COLOR_B), 0);
-    c.sw(this.wrapping_add(TRAIL_COLOR_A), 0);
-    c.sw(this.wrapping_add(TRAIL_COLOR_D), 0);
-    c.sw(this.wrapping_add(TRAIL_COLOR_E), 0);
-    c.sw(this.wrapping_add(TRAIL_COLOR_F), 0);
-    c.sw(this.wrapping_add(TRAIL_COLOR_G), 0);
-
     let one = FpuF32::ONE;
-    let q_b0 = c.bus.read128(DEFAULT_POS);
-    c.bus.write128(this.wrapping_add(TRAIL_COLOUR_B0), q_b0);
-    let q_c0 = c.bus.read128(DEFAULT_ROW0);
-    c.bus.write128(this.wrapping_add(TRAIL_COLOUR_C0), q_c0);
-    let q_d0 = c.bus.read128(DEFAULT_ROW0);
-    c.sw(this.wrapping_add(TRAIL_ALPHA_A), one.0 as u64);
-    c.bus.write128(this.wrapping_add(TRAIL_COLOUR_D0), q_d0);
-    c.sw(this.wrapping_add(TRAIL_ALPHA_B), one.0 as u64);
-    c.sw(this.wrapping_add(TRAIL_FLAG_E0), 0);
 
+    let q_b0 = Vec4::from_bits(c.bus.read128(DEFAULT_POS)).to_f32s();
+    let q_c0 = Vec4::from_bits(c.bus.read128(DEFAULT_ROW0)).to_f32s();
+    let q_d0 = Vec4::from_bits(c.bus.read128(DEFAULT_ROW0)).to_f32s();
+    with_board_trail_fx(c, this, |t| {
+        t.state = 2;
+        t.buf_len = 0;
+        t.buf_head = 0;
+        t.cur_alpha = 0.0;
+        t.cur_depth = 0.0;
+        t.cur_height = 0.0;
+        t.light_side = 0.0;
+        t.last_cen = q_b0;
+        t.last_vel = q_c0;
+        t.left_rand_width = one.to_f32();
+        t.last_side = q_d0;
+        t.right_rand_width = one.to_f32();
+        t.delay_sampling = 0;
+    });
+
+    // The six vertex-buffer base pointers (`buf_verts[0..6]`), in the old body's field order
+    // 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24.
+    let verts = read_board_trail_fx(c, this, |t| t.buf_verts);
     let mut t3: u32 = 0;
     let mut t2: u32 = 0;
     loop {
-        // First component stores, one field pointer loaded just before its store.
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x18)) as u32);
+        // First component stores.
+        let addr = t2.wrapping_add(verts[2]);
         let c2 = c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE + 8));
         let t_bits = if t3 & 1 != 0 { FpuF32::ONE.0 } else { 0 };
         t3 = t3.wrapping_add(1);
         c.sw(addr, c2 as u64);
         let more = (t3 as i32 as i64) < TRAIL_COMPONENTS;
 
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x10)) as u32);
+        let addr = t2.wrapping_add(verts[0]);
         let t4 = c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE + 4));
         c.sw(addr, t4 as u64);
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x1c)) as u32);
+        let addr = t2.wrapping_add(verts[3]);
         let t0 = c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE));
         c.sw(addr, t0 as u64);
 
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x20)) as u32);
+        let addr = t2.wrapping_add(verts[4]);
         let c0 = FpuF32(c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE)));
         let inv0 = FpuF32::ONE - c0;
         c.sw(addr, inv0.0 as u64);
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x14)) as u32);
+        let addr = t2.wrapping_add(verts[1]);
         let c1 = FpuF32(c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE + 4)));
         let inv1 = FpuF32::ONE - c1;
         c.sw(addr, inv1.0 as u64);
-        let addr = t2.wrapping_add(c.lw(this.wrapping_add(0x24)) as u32);
+        let addr = t2.wrapping_add(verts[5]);
         let c2f = FpuF32(c.bus.read32(gp.wrapping_add(GP_TRAIL_TEMPLATE + 8)));
         let inv2 = FpuF32::ONE - c2f;
         c.sw(addr, inv2.0 as u64);
 
-        // Second channel: reload all six base pointers before the six +4 stores.
-        let p24 = t2.wrapping_add(c.lw(this.wrapping_add(0x24)) as u32);
-        let p14 = t2.wrapping_add(c.lw(this.wrapping_add(0x14)) as u32);
-        let p18 = t2.wrapping_add(c.lw(this.wrapping_add(0x18)) as u32);
-        let p10 = t2.wrapping_add(c.lw(this.wrapping_add(0x10)) as u32);
-        let p1c = t2.wrapping_add(c.lw(this.wrapping_add(0x1c)) as u32);
-        let p20 = t2.wrapping_add(c.lw(this.wrapping_add(0x20)) as u32);
-        c.sw(p24.wrapping_add(4), t_bits as u64);
-        c.sw(p14.wrapping_add(4), t_bits as u64);
-        c.sw(p20.wrapping_add(4), t_bits as u64);
-        c.sw(p1c.wrapping_add(4), t_bits as u64);
-        c.sw(p10.wrapping_add(4), t_bits as u64);
-        c.sw(p18.wrapping_add(4), t_bits as u64);
-
-        // Third channel: reload all six base pointers before the six +8 stores.
-        let p24 = t2.wrapping_add(c.lw(this.wrapping_add(0x24)) as u32);
-        let p14 = t2.wrapping_add(c.lw(this.wrapping_add(0x14)) as u32);
-        let p18 = t2.wrapping_add(c.lw(this.wrapping_add(0x18)) as u32);
-        let p10 = t2.wrapping_add(c.lw(this.wrapping_add(0x10)) as u32);
-        let p1c = t2.wrapping_add(c.lw(this.wrapping_add(0x1c)) as u32);
-        let p20 = t2.wrapping_add(c.lw(this.wrapping_add(0x20)) as u32);
-        c.sw(p24.wrapping_add(8), one.0 as u64);
-        c.sw(p14.wrapping_add(8), one.0 as u64);
-        c.sw(p20.wrapping_add(8), one.0 as u64);
-        c.sw(p1c.wrapping_add(8), one.0 as u64);
-        c.sw(p10.wrapping_add(8), one.0 as u64);
-        c.sw(p18.wrapping_add(8), one.0 as u64);
+        // Second channel (+4) and third channel (+8): the six strip pointers, in store order.
+        for (delta, value) in [(4u32, t_bits), (8, one.0)] {
+            for i in [5usize, 1, 4, 3, 0, 2] {
+                c.sw(t2.wrapping_add(verts[i]).wrapping_add(delta), value as u64);
+            }
+        }
 
         t2 = t2.wrapping_add(TRAIL_BASE_OFF);
         if !more {
@@ -541,9 +504,12 @@ pub fn world_light_man_find_strongest_lights(
     max: i64,
 ) -> R<()> {
     let lights = find_strongest_lights_value(c, a, b, mgr, max)?;
-    for (i, light) in lights.into_iter().enumerate() {
-        c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), light as u64);
-    }
+    // `out` is the rider's `active_lights`.
+    c.lend_at(&[out], |c| {
+        for (i, light) in lights.into_iter().enumerate() {
+            c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), light as u64);
+        }
+    });
     Ok(())
 }
 
@@ -758,6 +724,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

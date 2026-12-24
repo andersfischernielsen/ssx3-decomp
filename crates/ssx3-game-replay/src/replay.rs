@@ -152,6 +152,7 @@ const D_TIME: u32 = 0xa4;
 const D_SPEED: u32 = 0x44;
 /// The data block of a slot: 0xac bytes.
 const DATA_CHUNKS: u32 = 5;
+const DATA_BYTES: u32 = 0xac;
 
 /// The vtable of `ReplayStream`.
 const REPLAY_STREAM_VTABLE: u32 = 0x0048_1898;
@@ -417,29 +418,38 @@ pub fn replay_highlight_slot_begin(c: &mut Cpu, slot: u32, rider: u32, src: u32)
     gcall(c, SET_HIGHLIGHT_VALUE, [rider, index, 0])?;
     wr32(c, slot + H_RIDER, rider);
     let dst = slot + H_DATA;
-    for k in 0..DATA_CHUNKS {
-        let (s, d) = (src.wrapping_add(0x20 * k), dst.wrapping_add(0x20 * k));
-        let mut words = [0u32; 8];
-        for (i, w) in words.iter_mut().enumerate() {
-            *w = rd32(c, s.wrapping_add(4 * i as u32));
+    // `src` is the rider metrix's totals record: read the block out of the typed object.
+    c.peek_span(src, DATA_BYTES, |c| {
+        for k in 0..DATA_CHUNKS {
+            let (s, d) = (src.wrapping_add(0x20 * k), dst.wrapping_add(0x20 * k));
+            let mut words = [0u32; 8];
+            for (i, w) in words.iter_mut().enumerate() {
+                *w = rd32(c, s.wrapping_add(4 * i as u32));
+            }
+            for (i, w) in words.iter().enumerate() {
+                wr32(c, d.wrapping_add(4 * i as u32), *w);
+            }
         }
-        for (i, w) in words.iter().enumerate() {
+        let (s, d) = (
+            src.wrapping_add(0x20 * DATA_CHUNKS),
+            dst.wrapping_add(0x20 * DATA_CHUNKS),
+        );
+        let tail = [
+            rd32(c, s),
+            rd32(c, s.wrapping_add(4)),
+            rd32(c, s.wrapping_add(8)),
+        ];
+        for (i, w) in tail.iter().enumerate() {
             wr32(c, d.wrapping_add(4 * i as u32), *w);
         }
-    }
-    let (s, d) = (
-        src.wrapping_add(0x20 * DATA_CHUNKS),
-        dst.wrapping_add(0x20 * DATA_CHUNKS),
-    );
-    let tail = [
-        rd32(c, s),
-        rd32(c, s.wrapping_add(4)),
-        rd32(c, s.wrapping_add(8)),
-    ];
-    for (i, w) in tail.iter().enumerate() {
-        wr32(c, d.wrapping_add(4 * i as u32), *w);
-    }
+    });
     Ok(())
+}
+
+/// A word of the candidate's data block (the rider metrix's totals record, read through the
+/// pointer the caller gave).
+fn data_word(c: &mut Cpu, data: u32, field: u32) -> u32 {
+    c.peek_span(data, DATA_BYTES, |c| rd32(c, data + field))
 }
 
 /// `int Replay_HighlightSlotScore(slot, data, mode)` (0x26e838): compare a candidate's distance
@@ -450,12 +460,12 @@ pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32)
     let value;
     'time: {
         if mode != 0 {
-            let diff = rd32(c, data + D_DISTANCE).wrapping_sub(rd32(c, slot + H_DISTANCE));
+            let diff = data_word(c, data, D_DISTANCE).wrapping_sub(rd32(c, slot + H_DISTANCE));
             if diff == 0 {
                 return Ok(0);
             }
             if (diff as i32) < 1000 {
-                let speed = FpuF32(rd32(c, data + D_SPEED));
+                let speed = FpuF32(data_word(c, data, D_SPEED));
                 if !FpuF32(0x40a0_0000).le(speed) {
                     break 'time;
                 }
@@ -470,7 +480,7 @@ pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32)
         gcall(c, SET_HIGHLIGHT_VALUE, [rider, index, value])?;
         return Ok(1);
     }
-    let diff = rd32(c, data + D_TIME).wrapping_sub(rd32(c, slot + H_TIME));
+    let diff = data_word(c, data, D_TIME).wrapping_sub(rd32(c, slot + H_TIME));
     if diff == 0 {
         return Ok(0);
     }

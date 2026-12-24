@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,9 +60,6 @@ const SYS_LOOP_GATE: u32 = 0x62a8;
 
 /// `Rider`: human (`+0x874`), local (`+0x87c`), listener index (`+0x870`) and sound position
 /// (`+0x110`).
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
-const RIDER_LISTENER: u32 = 0x870;
 const RIDER_SOUND_POS: u32 = 0x110;
 
 /// Object scene node (`obj + 0xc`) and fallback position (`obj + 0x40`); the node's vtable is at
@@ -267,12 +265,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
     rider: u32,
     surface: u32,
 ) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local = if human == 0 {
-        0
-    } else {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL))
-    };
+    let (human, local) = read_rider(c, rider, |r| (r.is_human, r.is_local));
     if human == 0 || local == 0 {
         return Ok(());
     }
@@ -390,7 +383,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
         let table_258 = rd32(c, root_mon7.wrapping_add(MON_TABLE_258));
         wr32(c, table_258.wrapping_add(count_a.wrapping_shl(2)), 1);
         let root_ptr7 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-        let rider_listener = rd32(c, rider.wrapping_add(RIDER_LISTENER));
+        let rider_listener = read_rider(c, rider, |r| r.view_index) as u32;
         let root_mon8 = rd32(c, root_ptr7);
         let count_b = rd32(c, root_mon8.wrapping_add(MON_COUNT));
         let table_25c = rd32(c, root_mon8.wrapping_add(MON_TABLE_25C));
@@ -679,6 +672,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
+    const RIDER_LISTENER: u32 = 0x870;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

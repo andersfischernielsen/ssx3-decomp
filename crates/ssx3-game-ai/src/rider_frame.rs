@@ -14,7 +14,7 @@ use ssx3_ee_rt::{
     },
     funcs::GuestFn,
 };
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -73,27 +73,13 @@ const BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 const FX_TRAIL_RESET: u32 = 0x0039_2d18;
 const MEM_SET: u32 = 0x003e_6448;
 
-// Rider fields.
-const TIME_SCALE: u32 = 0x300;
-const GROUND_POLY_ID: u32 = 0x430;
-const GROUND_MATERIAL: u32 = 0x434;
-const GROUND_CONTACT_X: u32 = 0x460;
-const GROUND_CONTACT_Y: u32 = 0x464;
+// Rider fields not named by the typed rider, and addresses handed to callees.
 /// The base subobject with the vtable, which virtual callees get.
 const VBASE: u32 = 0x6c0;
-const OWNER: u32 = 0x77c;
-const MODEL: u32 = 0x780;
-const METRIX: u32 = 0x790;
 const LIGHTS: u32 = 0x794;
-const OVERLAP_LIST: u32 = 0x860;
-const ATTACHED_FX: u32 = 0x88c;
-const BOLT_ON_FX: u32 = 0x890;
 const TRIGGER_VOLUME: u32 = 0x9e0;
 const ATTACHED_OBJECT: u32 = 0xa30;
 const TRIGGER_SOURCE: u32 = 0xa60;
-const IS_PUPPET: u32 = 0xac4;
-/// Set while the rider casts a shadow and is lit.
-const SHADOW_FLAG: u32 = 0xb18;
 
 const LIGHT_COUNT: u32 = 8;
 /// The trail of the trick power-up, inside the rider's owner.
@@ -111,6 +97,11 @@ const NO_HEIGHT_GP: u32 = 0x7910;
 const SCRIPT_MAN_GP: u32 = 0xce8;
 
 const APP_GAME_MODULE: u32 = 0x84;
+
+/// Whether the rider is a puppet (`mIsInNIS`), as the sign-extended word.
+fn is_puppet(c: &mut Cpu, rider: u32) -> u64 {
+    read_rider(c, rider, |r| r.is_in_nis) as i64 as u64
+}
 
 /// Run `body` on the object whose whole register is in `a0`.
 fn adapt(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
@@ -135,9 +126,9 @@ fn game_module(c: &mut Cpu, gp: u32) -> u32 {
 fn update_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x20, |c| {
-        let fx = c.lw(at.wrapping_add(ATTACHED_FX));
+        let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
         call(c, ATTACHED_FX_UPDATE, &[(A0, fx)])?;
-        let fx = c.lw(at.wrapping_add(BOLT_ON_FX));
+        let fx = sx(read_rider(c, at, |r| r.bolt_on_fx));
         call(c, BOLT_ON_FX_UPDATE, &[(A0, fx)])
     })
 }
@@ -152,7 +143,7 @@ fn refresh_pose(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x20, |c| {
         call(c, BUILD_WORLD_MATRIX, &[(A0, rider)])?;
-        let puppet = c.lw(at.wrapping_add(IS_PUPPET));
+        let puppet = is_puppet(c, at);
         if puppet != 0 {
             return Ok(puppet);
         }
@@ -170,11 +161,11 @@ fn rider_refresh_pose(c: &mut Cpu) {
 fn update_animation(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let puppet = c.lw(at.wrapping_add(IS_PUPPET));
+        let puppet = is_puppet(c, at);
         if puppet != 0 {
             return Ok(puppet);
         }
-        c.f[12] = c.bus.read32(at.wrapping_add(TIME_SCALE));
+        c.f[12] = read_rider(c, at, |r| r.time_scale.to_bits());
         call(c, TICK_ANIMATION, &[(A0, rider), (V0, puppet)])
     })
 }
@@ -187,7 +178,7 @@ fn rider_update_animation(c: &mut Cpu) {
 fn update_pose(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let puppet = c.lw(at.wrapping_add(IS_PUPPET));
+        let puppet = is_puppet(c, at);
         if puppet != 0 {
             return Ok(puppet);
         }
@@ -203,7 +194,7 @@ fn rider_update_pose(c: &mut Cpu) {
 fn update_model(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let model = c.lw(at.wrapping_add(MODEL));
+        let model = sx(read_rider(c, at, |r| r.anim_model));
         call(c, BUILD_BONE_MATRICES, &[(A0, model)])
     })
 }
@@ -238,17 +229,17 @@ fn update_progress(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
             call(c, target, &args)?;
         }
         call(c, EMPTY_PROGRESS_HOOK, &[(A0, rider)])?;
-        let puppet = c.lw(at.wrapping_add(IS_PUPPET));
+        let puppet = is_puppet(c, at);
         c.g[V0][0] = puppet;
         if puppet == 0 {
             call(c, UPDATE_RACE_PROGRESS, &[(A0, rider)])?;
         }
         call(c, UPDATE_AI_PATH_PROGRESS, &[(A0, rider)])?;
         call(c, CHECK_RACE_FINISH, &[(A0, rider)])?;
-        let puppet = c.lw(at.wrapping_add(IS_PUPPET));
+        let puppet = is_puppet(c, at);
         c.g[V1][0] = puppet;
         if puppet == 0 {
-            let metrix = c.lw(at.wrapping_add(METRIX));
+            let metrix = sx(read_rider(c, at, |r| r.metrix));
             call(c, METRIX_UPDATE, &[(A0, metrix)])?;
         }
         call(c, UPDATE_FOCUS_BOX, &[(A0, rider)])
@@ -266,24 +257,30 @@ fn update_surface_fx(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
     let at = rider as u32;
     const NO_POLY: u64 = u64::MAX;
     in_frame(c, 0x20, |c| {
-        let poly = at.wrapping_add(GROUND_POLY_ID);
-        if c.lw(poly) != NO_POLY {
+        let poly = read_rider(c, at, |r| r.ground_poly_id);
+        if sx(poly) != NO_POLY {
             // The lookup takes only the low byte of the id.
-            let id = c.lbu(poly);
+            let id = poly as u8 as u64;
             let module = game_module(c, gp);
             let sections = c.read_object::<GameModule, _>(module, |g| g.section_man);
             let sections = sx(sections);
             let material = call(c, FIND_LOGICAL_SECTION, &[(A0, sections), (A1, id)])?;
-            c.sw(at.wrapping_add(GROUND_MATERIAL), material);
+            with_rider(c, at, |r| r.ground_material = material as u32 as i32);
         }
         let base = at.wrapping_add(VBASE);
         let (get_index, this) = virtual_method(c, base, 0, GET_INDEX);
         let index = call(c, get_index, &[(A0, this), (A1, sx(base))])?;
-        c.f[12] = c.bus.read32(at.wrapping_add(GROUND_CONTACT_X));
-        c.f[13] = c.bus.read32(at.wrapping_add(GROUND_CONTACT_Y));
+        let (x, y) = read_rider(c, at, |r| {
+            (
+                r.ground_contact_point[0].to_bits(),
+                r.ground_contact_point[1].to_bits(),
+            )
+        });
+        c.f[12] = x;
+        c.f[13] = y;
         c.f[14] = c.bus.read32(gp.wrapping_sub(NO_HEIGHT_GP));
         call(c, WORLD_PAINTER_UPDATE_VIEW, &[(A0, index)])?;
-        let owner = c.lw(at.wrapping_add(OWNER));
+        let owner = sx(read_rider(c, at, |r| r.rider_handler));
         let trail = if owner == 0 {
             0
         } else {
@@ -310,10 +307,11 @@ fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
         let app = c.lw(gp.wrapping_sub(APP_GP));
         let module = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
         let lights = sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_light_man));
+        let overlap = read_rider(c, at, |r| r.overlap_list);
         let args = [
             (A0, lights),
             (A1, position),
-            (A2, c.lw(at.wrapping_add(OVERLAP_LIST))),
+            (A2, sx(overlap)),
             (A3, sx(at.wrapping_add(LIGHTS))),
             (T0, LIGHT_COUNT as u64),
             // The answer when no light reaches the rider: the search then sets no result.
@@ -333,7 +331,7 @@ fn rider_find_nearby_lights(c: &mut Cpu) {
 fn prepare_lighting(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let flag = c.lw(at.wrapping_add(SHADOW_FLAG));
+        let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
         if flag != 0 {
             call(c, BUILD_LIGHT_SET, &[(A0, rider), (V0, flag)])?;
         }
@@ -349,7 +347,7 @@ fn rider_prepare_lighting(c: &mut Cpu) {
 fn render_shadow(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let flag = c.lw(at.wrapping_add(SHADOW_FLAG));
+        let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
         if flag == 0 {
             return Ok(flag);
         }
@@ -365,7 +363,7 @@ fn rider_render_shadow(c: &mut Cpu) {
 fn render_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x10, |c| {
-        let fx = c.lw(at.wrapping_add(ATTACHED_FX));
+        let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
         call(c, ATTACHED_FX_RENDER, &[(A0, fx)])
     })
 }
@@ -383,7 +381,10 @@ fn clear_nearby_lights(c: &mut Cpu, rider: u64) -> R<u64> {
             (A1, 0),
             (A2, 4 * LIGHT_COUNT as u64),
         ];
-        call(c, MEM_SET, &args)
+        // The clear is a bulk write into the rider's `active_lights`.
+        c.lend_span(at.wrapping_add(LIGHTS), 4 * LIGHT_COUNT, |c| {
+            call(c, MEM_SET, &args)
+        })
     })
 }
 
@@ -749,6 +750,19 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+
+    const TIME_SCALE: u32 = 0x300;
+    const GROUND_POLY_ID: u32 = 0x430;
+    const GROUND_CONTACT_X: u32 = 0x460;
+    const GROUND_CONTACT_Y: u32 = 0x464;
+    const OWNER: u32 = 0x77c;
+    const MODEL: u32 = 0x780;
+    const METRIX: u32 = 0x790;
+    const OVERLAP_LIST: u32 = 0x860;
+    const ATTACHED_FX: u32 = 0x88c;
+    const BOLT_ON_FX: u32 = 0x890;
+    const IS_PUPPET: u32 = 0xac4;
+    const SHADOW_FLAG: u32 = 0xb18;
 
     const RIDER: u32 = DATA + 0x1_0000;
     const RIDER_WORDS: u32 = 0xe00 / 4;

@@ -2,9 +2,10 @@
 //! `list-n10-intersect-riderspheretree-5`): the sphere tree's sphere/triangle test
 //! (`RiderSphereTree_CollideTriangle`).
 //!
-//! The tree node (centre, radius, child mask, child count and the children, 0x20 bytes each),
-//! the triangle's three vertices, the plane normal and the two output quads stay in guest RAM
-//! where register-level code still reads and writes them, through the named offsets below.
+//! The tree node is a typed `RiderSphereTree` (centre, radius, child mask, child count and the
+//! children; children past the declared 20 stay raw); the triangle's three vertices, the plane
+//! normal and the two output quads stay in guest RAM where register-level code still reads and
+//! writes them, through the named offsets below.
 //! Every guest read is made where the old body made it and from RAM again each time (the old
 //! body reloads its inputs from the argument pointers, so a callback or an output store that
 //! lands on an input is seen by the next read), and the outputs are stored in the old order
@@ -31,6 +32,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ps2f::lanes;
+use ssx3_game_base::race::read_sphere_tree;
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,12 +52,9 @@ const LIT_FAR: u32 = 0x2ddc;
 const LIT_CHILD_TOLERANCE: u32 = 0x2dd8;
 const LIT_NONE: u32 = 0x2dd4;
 
-/// `RiderSphereTree` node: the centre quad, the radius, the child mask and count, then the
-/// children (each: the centre quad, the radius at +0x10).
-const ST_CENTER: u32 = 0x10;
-const ST_RADIUS: u32 = 0x20;
-const ST_MASK: u32 = 0x28;
-const ST_COUNT: u32 = 0x2c;
+/// The children past the declared 20 of a `RiderSphereTree` stay raw: from +0x30, 0x20 bytes
+/// each (the centre quad, the radius at +0x10).
+const SPHERE_SLOTS: u32 = 20;
 const ST_CHILDREN: u32 = 0x30;
 const CHILD_STRIDE: u32 = 0x20;
 const CHILD_RADIUS: u32 = 0x10;
@@ -130,6 +130,39 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
+/// A sphere of the tree at `.0`: the root (`None`) or child `.1`.
+#[derive(Clone, Copy)]
+struct Sphere(u32, Option<u32>);
+
+impl Sphere {
+    fn raw(self) -> Option<u32> {
+        let i = self.1?;
+        (i >= SPHERE_SLOTS).then(|| {
+            self.0
+                .wrapping_add(ST_CHILDREN)
+                .wrapping_add(i.wrapping_mul(CHILD_STRIDE))
+        })
+    }
+
+    fn centre(self, c: &mut Cpu) -> V4 {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => rdq(c, at),
+            (Some(i), None) => lanes(read_sphere_tree(c, self.0, |t| t.sph_list[i as usize].cen)),
+            (None, None) => lanes(read_sphere_tree(c, self.0, |t| t.bound_cen)),
+        }
+    }
+
+    fn radius(self, c: &mut Cpu) -> FpuF32 {
+        match (self.1, self.raw()) {
+            (_, Some(at)) => rdf(c, at.wrapping_add(CHILD_RADIUS)),
+            (Some(i), None) => FpuF32(read_sphere_tree(c, self.0, |t| {
+                t.sph_list[i as usize].rad.to_bits()
+            })),
+            (None, None) => FpuF32(read_sphere_tree(c, self.0, |t| t.bound_rad.to_bits())),
+        }
+    }
+}
+
 // --- The function. -----------------------------------------------------------------------------
 
 /// Whether a sphere of squared radius `r2` touches the segment `e` (its start `d` away from the
@@ -150,13 +183,13 @@ fn edge_touches(d: V4, d2: FpuF32, e: V4, r2: FpuF32) -> bool {
     !len.lt(t - s)
 }
 
-/// The sphere around `centre_at` against the vertex `p[0]` and the edges (a-b, a-c, b-c), after
+/// The sphere against the vertex `p[0]` and the edges (a-b, a-c, b-c), after
 /// the triangle test said the plane contact point is outside. Each vector is read from RAM where
 /// the old body read it.
-fn sphere_touches_triangle(c: &mut Cpu, centre_at: u32, p: [u64; 3], radius: FpuF32) -> bool {
+fn sphere_touches_triangle(c: &mut Cpu, sphere: Sphere, p: [u64; 3], radius: FpuF32) -> bool {
     let (a, b, cc) = (p[0] as u32, p[1] as u32, p[2] as u32);
     let r2 = radius * radius;
-    let centre = rdq(c, centre_at);
+    let centre = sphere.centre(c);
     let first = rdq(c, a);
     let d = vsub(centre, first);
     let d2 = fp(vdot(d, d));
@@ -171,7 +204,7 @@ fn sphere_touches_triangle(c: &mut Cpu, centre_at: u32, p: [u64; 3], radius: Fpu
     if edge_touches(d, d2, e, r2) {
         return true;
     }
-    let centre = rdq(c, centre_at);
+    let centre = sphere.centre(c);
     let second = rdq(c, b);
     let d = vsub(centre, second);
     let d2 = fp(vdot(d, d));
@@ -179,12 +212,12 @@ fn sphere_touches_triangle(c: &mut Cpu, centre_at: u32, p: [u64; 3], radius: Fpu
     edge_touches(d, d2, e, r2)
 }
 
-/// The sphere at `centre_at` against the triangle: the point of the plane nearest to the centre
+/// The sphere against the triangle: the point of the plane nearest to the centre
 /// (`centre - normal * dist`) goes to the triangle test (with the tolerance `f12`); if it is
 /// outside, the sphere is tested against the vertex and the edges. The contact point on a hit.
 fn touches_triangle(
     c: &mut Cpu,
-    centre_at: u32,
+    sphere: Sphere,
     normal: u32,
     dist: FpuF32,
     radius: FpuF32,
@@ -193,7 +226,7 @@ fn touches_triangle(
 ) -> R<Option<V4>> {
     let offset = vscale(rdq(c, normal), vu(dist));
     c.f[12] = lit(c, tolerance).0;
-    let contact = vsub(rdq(c, centre_at), offset);
+    let contact = vsub(sphere.centre(c), offset);
     let on_triangle = framed(c, 0x10, |c, scratch| {
         wrq(c, scratch, contact);
         c.g[A0][0] = p[0];
@@ -203,7 +236,7 @@ fn touches_triangle(
         call_ptr(c, TRIANGLE_INTERSECT, JOB_RA)?;
         Ok(c.g[V0][0] != 0)
     })?;
-    let touches = on_triangle || sphere_touches_triangle(c, centre_at, p, radius);
+    let touches = on_triangle || sphere_touches_triangle(c, sphere, p, radius);
     Ok(touches.then_some(contact))
 }
 
@@ -234,46 +267,39 @@ pub fn rider_sphere_tree_collide_triangle(
 ) -> R<bool> {
     let p = [a, b, cc];
     let first_at = a as u32;
-    let centre = rdq(c, tree.wrapping_add(ST_CENTER));
+    let root = Sphere(tree, None);
+    let centre = root.centre(c);
     let first = rdq(c, first_at);
     let d = vsub(centre, first);
-    let radius = rdf(c, tree.wrapping_add(ST_RADIUS));
+    let radius = root.radius(c);
     let n = rdq(c, normal);
     let dist = fp(vdot(n, d));
     if radius.lt(dist.abs()) {
         return Ok(false);
     }
-    let Some(contact) = touches_triangle(
-        c,
-        tree.wrapping_add(ST_CENTER),
-        normal,
-        dist,
-        radius,
-        LIT_ROOT_TOLERANCE,
-        p,
-    )?
+    let Some(contact) = touches_triangle(c, root, normal, dist, radius, LIT_ROOT_TOLERANCE, p)?
     else {
         return Ok(false);
     };
-    if rd32(c, tree.wrapping_add(ST_MASK)) == 0 {
+    if read_sphere_tree(c, tree, |t| t.sph_mask) == 0 {
         let n = rdq(c, normal);
         let push = vscale(n, vu(radius - dist));
         wrq(c, out_push, push);
         wrq(c, out_point, contact);
         return Ok(true);
     }
-    let mut count = rd32(c, tree.wrapping_add(ST_COUNT)) as i32;
+    let mut count = read_sphere_tree(c, tree, |t| t.list_len);
     let mut best = lit(c, LIT_FAR);
     if count > 0 {
         let mut i = 0u32;
-        let mut kid = tree.wrapping_add(ST_CHILDREN);
         loop {
-            let mask = rd32(c, tree.wrapping_add(ST_MASK));
+            let mask = read_sphere_tree(c, tree, |t| t.sph_mask);
             if mask & (1u32 << (i & 31)) != 0 {
-                let centre = rdq(c, kid);
+                let kid = Sphere(tree, Some(i));
+                let centre = kid.centre(c);
                 let first = rdq(c, first_at);
                 let d = vsub(centre, first);
-                let kid_radius = rdf(c, kid.wrapping_add(CHILD_RADIUS));
+                let kid_radius = kid.radius(c);
                 let n = rdq(c, normal);
                 let kid_dist = fp(vdot(n, d));
                 if kid_dist.abs().lt(kid_radius) && kid_dist.lt(best) {
@@ -294,9 +320,8 @@ pub fn rider_sphere_tree_collide_triangle(
                     }
                 }
             }
-            count = rd32(c, tree.wrapping_add(ST_COUNT)) as i32;
+            count = read_sphere_tree(c, tree, |t| t.list_len);
             i = i.wrapping_add(1);
-            kid = kid.wrapping_add(CHILD_STRIDE);
             if (i as i32) >= count {
                 break;
             }

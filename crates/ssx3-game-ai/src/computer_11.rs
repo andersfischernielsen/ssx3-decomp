@@ -3,8 +3,8 @@
 //! `cRider::flagEventWorld`) and `ComputerActorRider_ScorePathBranch` (0x10d410,
 //! `cComputer::scorePath`).
 //!
-//! The AI actor, the rider, the AI manager and the path stay in guest RAM where the register-level
-//! code reads them, through the named offsets below. Everything the bodies call (the rider's
+//! The rider's fields go through the typed `Rider`; the AI actor, the AI manager and the path stay
+//! in guest RAM where the register-level code reads them, through the named offsets below. Everything the bodies call (the rider's
 //! virtuals, `Rider_AddBoost`, `Rider_AwardBonusBoost`, `Rider_CheckResetPath`, the class weight,
 //! the look-ahead distance, the closest-point query, the rider count and the game's random
 //! generator) is still register-level and stays a `gcall` / `gvcall` by address; the arguments
@@ -29,12 +29,13 @@
 
 use crate::abi::{arg, arg64, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,17 +86,9 @@ const RESET_REASON: u32 = 4;
 /// Path flags (`path + 0x38`): solo (bit 0), the three class bits (1-3), level (bits 4-6: 0 = top
 /// speed limit, 3 = minimum speed), speed class (bits 7-9).
 const PATH_FLAGS: u32 = 0x38;
-/// Computer fields: the rider (`+0x18`), the solo-path permission (`+0xe04`) and the random-bonus
-/// switch (`+0xe08`). Rider fields: position (`+0x110`), velocity (`+0x1e0`), chasing flag
-/// (`+0xf0`) and target (`+0xf8`), the rider's current path (`+0xab8`).
+/// The computer's rider (`+0x18`, the virtual base pointer; the solo-path permission and the
+/// random-bonus switch are `ComputerFields::should_take_shortcuts` / `should_be_random`).
 const AI_RIDER: u32 = 0x18;
-const AI_SOLO_OK: u32 = 0xe04;
-const AI_RANDOM_BONUS: u32 = 0xe08;
-const R_POS: u32 = 0x110;
-const R_VEL: u32 = 0x1e0;
-const R_CHASING: u32 = 0xf0;
-const R_TARGET: u32 = 0xf8;
-const R_PATH: u32 = 0xab8;
 
 /// The `.lit4` constants (offsets below `gp`): the velocity-to-speed factor, the closeness falloff,
 /// the beyond-reach distance (5000), the closeness weight (5/22) and the level weight (1/3).
@@ -142,17 +135,6 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 /// A VU result as an FPU value (the bits move through `cfc2` and `mtc1`).
 fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
-}
-
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
 }
 
 /// A quadword store (`sq` / `sqc2`).
@@ -262,22 +244,24 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let level = (flags >> 4) & 7;
     let solo = flags & 1 != 0;
 
-    gcall(
-        c,
-        CLASS_WEIGHT,
-        [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
-    )?;
+    c.lend_at(&[this], |c| {
+        gcall(
+            c,
+            CLASS_WEIGHT,
+            [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
+        )
+    })?;
     let weight = FpuF32(c.f[0]);
     if weight.le(FpuF32::ZERO) {
         return Ok(FpuF32::ZERO);
     }
-    if rd32(c, at(this, AI_SOLO_OK)) == 0 && solo {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_take_shortcuts) == 0 && solo {
         return Ok(FpuF32::ZERO);
     }
 
     // Speed = |velocity| * k against the class limit of the level 0 / 3 paths.
     let rider = rd32(c, at(this, AI_RIDER));
-    let velocity = rdq(c, at(rider, R_VEL));
+    let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let scale = lit(c, LIT_SPEED_SCALE);
     let speed = vlength(velocity) * scale;
     match level {
@@ -287,15 +271,15 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     }
 
     // Where the rider will be: pos + vel * (look_ahead / |vel|), and how far the path is from it.
-    let velocity = rdq(c, at(rider, R_VEL));
+    let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let length = vlength(velocity);
     gcall(c, LOOK_AHEAD, [rider, 1])?;
     let look_ahead = FpuF32(c.f[0]);
     let rider = rd32(c, at(this, AI_RIDER));
-    let velocity = rdq(c, at(rider, R_VEL));
+    let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let step = vscale(velocity, VuF32(look_ahead.div(length).0));
     let rider = rd32(c, at(this, AI_RIDER));
-    let position = rdq(c, at(rider, R_POS));
+    let position = lanes(read_rider(c, rider, |x| x.position));
     let ahead = vadd(position, step);
     let distance = framed(c, PROBE_FRAME, |c, buf| {
         wrq(c, at(buf, PROBE_POS), ahead);
@@ -330,8 +314,8 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
 
     // Chasing a rider that is on this path: 100.
     let rider = rd32(c, at(this, AI_RIDER));
-    if rd32(c, at(rider, R_CHASING)) != 0 {
-        let target = rd32(c, at(rider, R_TARGET));
+    let (chasing, target) = read_rider(c, rider, |x| (x.pissed_off, x.pissed_ai_index as u32));
+    if chasing != 0 {
         let Some(other) = c.read_object::<Ai, _>(ai, |a| a.riders.get(target as usize).copied())
         else {
             (c.hooks.fatal)(
@@ -341,7 +325,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
             );
             return Err(Unwound);
         };
-        if rd32(c, at(other, R_PATH)) == path {
+        if read_rider(c, other, |x| x.ai_path) == path {
             return Ok(HUNDRED);
         }
     }
@@ -352,7 +336,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     sc[2] = FpuF32::from_i32(level as i32) * (unit * level_weight);
     let on_path = gcall(c, COUNT_RIDERS, [ai, path])?;
     let rider = rd32(c, at(this, AI_RIDER));
-    let mine = (rd32(c, at(rider, R_PATH)) == path) as u32;
+    let mine = (read_rider(c, rider, |x| x.ai_path) == path) as u32;
     let others = on_path.wrapping_sub(mine) as i32;
     let crowding = if others <= 0 {
         HUNDRED
@@ -366,13 +350,13 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let five = FIVE.div(TWENTY_TWO);
     sc[3] = crowding * five;
     sc[4] = weight.div(TWENTY_TWO);
-    if rd32(c, at(this, AI_SOLO_OK)) != 0 && solo {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_take_shortcuts) != 0 && solo {
         sc[5] = five * HUNDRED;
     }
 
     // sc[6] = (rand % 100) * 2/22.
     let two = TWO.div(TWENTY_TWO);
-    if rd32(c, at(this, AI_RANDOM_BONUS)) != 0 {
+    if read_computer_fields(c, at(this, OWN_FIELDS), |f| f.should_be_random) != 0 {
         let roll = gcall(c, RAND, NO_ARGS)? % 100;
         sc[6] = FpuF32::from_i32(roll as i32) * two;
     }
@@ -426,6 +410,11 @@ mod tests {
     // The guest layout the fixture writes (the code reads `race::GameModule`/`race::Ai`).
     const GAME_AI: u32 = 0xc;
     const AI_RIDERS: u32 = 0x28;
+    const R_POS: u32 = 0x110;
+    const R_VEL: u32 = 0x1e0;
+    const R_CHASING: u32 = 0xf0;
+    const R_TARGET: u32 = 0xf8;
+    const R_PATH: u32 = 0xab8;
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
@@ -742,8 +731,8 @@ mod tests {
             put32(c, THIS + AI_RIDER, RIDER);
             let flags = r.next_u32() & 0x3ff;
             put32(c, PATH + PATH_FLAGS, flags);
-            put32(c, THIS + AI_SOLO_OK, r.next_u32() % 2);
-            put32(c, THIS + AI_RANDOM_BONUS, r.next_u32() % 2);
+            put32(c, THIS + OWN_FIELDS + 0x14, r.next_u32() % 2);
+            put32(c, THIS + OWN_FIELDS + 0x18, r.next_u32() % 2);
             let speed =
                 [0.0f32, 300.0, 700.0, 1200.0, 2000.0, 5000.0, 9000.0][r.next_u32() as usize % 7];
             let mut lanes = [speed.to_bits(), 0, 0, 0];

@@ -1,8 +1,9 @@
 //! `src/ai/rider.cpp` and `src/ai/ai.cpp`, native (cluster n7, list `list-n7-ai-rider-23`):
 //! `Rider_Reset` (`cRider::initAlways`) and `Rider_Place` (`cRider::putAt`).
 //!
-//! The rider, its handler, metrix and animation controller stay in guest RAM at their layout,
-//! through the named offsets below. `Rider_Place` is typed end to end: its temporaries (the
+//! The rider's named fields go through the typed `Rider` (`read_rider`, `with_rider`); its
+//! handler, metrix and animation controller stay in guest RAM at their layout, through the named
+//! offsets below. `Rider_Place` is typed end to end: its temporaries (the
 //! placed position, the ground normal, the rotation quaternions, the angles) are Rust values and
 //! its constants are Rust constants. The only guest memory it lays out is what the register-level
 //! callees read and fill through pointers (the world line, the hit record, the segment's
@@ -25,11 +26,14 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::rider_handler::{
+    BOARD_WAKE_FX, CHEAT_FX, CheatFx, RIDER_HANDLER_STATE, with_rider_handler_state,
+};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,72 +101,17 @@ const RESET_RADAR_RIDER: u32 = 0x0021_05b0;
 
 // --- Guest struct offsets and constants. ----------------------------------------------------------
 
-/// The rider (`cRider`).
-const R_FORWARD: u32 = 0x1b0;
-const R_POS: u32 = 0x110;
-const R_ROT: u32 = 0x120;
-const R_ROT_OVERRIDE: u32 = 0x150;
-const R_VELOCITY: u32 = 0x1e0;
-/// The 19 smoothed channels (`target`, `rate`, `cur` words) start here, 12 bytes each.
-const R_CHANNELS: u32 = 0x1f0;
-const R_CHANNEL_ONE: u32 = 0x25c;
-const R_STANCE_FLAG: u32 = 0x320;
-const R_GOOFY: u32 = 0x324;
-const R_GROUND_NORMAL: u32 = 0x370;
-const R_GROUND_FORWARD: u32 = 0x3a0;
-const R_GROUND_SIDE: u32 = 0x3b0;
-const R_GROUND_VELOCITY: u32 = 0x3d0;
-const R_IMPULSE: u32 = 0x3e0;
-const R_GROUND_CONTACT: u32 = 0x460;
-const R_PUNCH: u32 = 0x340;
-const R_VISITED_IDS: u32 = 0x5b8;
+/// The rider's vtable (`cBeing`, left in guest RAM; slot 16 resets the vibration).
 const R_VTABLE: u32 = 0x6c0;
-const R_HANDLER: u32 = 0x77c;
-const R_MODEL: u32 = 0x780;
-const R_ANIM: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_OVERLAP: u32 = 0x860;
-const R_LINE_HINT: u32 = 0x864;
-const R_WALL_HINT: u32 = 0x868;
-const R_AI_INDEX: u32 = 0x86c;
-const R_VIEW_INDEX: u32 = 0x870;
-const R_LOAD_STEP: u32 = 0x880;
 /// The rider's bounds, handed to the overlap list.
 const R_BOUNDS: u32 = 0x400;
-/// The state `Rider_Place` clears (`docs/investigation/structs/rider.md`): the trick rates, the
-/// boost strength, the time scale (1.0), the IK blend weights (the first 1.0), the rail style,
-/// the handplant phase, the press type, the attack blend, the HUD message (expiry -1 = none),
-/// the landing flag, the impact accumulators, the surface type and the ground contact distance.
-const R_SPIN_RATE: u32 = 0x2dc;
-const R_FLIP_RATE: u32 = 0x2e0;
-const R_BOOST_STRENGTH: u32 = 0x2fc;
-const R_TIME_SCALE: u32 = 0x300;
-const R_IK_BLEND_LEG: u32 = 0x318;
-const R_IK_BLEND_2: u32 = 0x31c;
-const R_RAIL_STYLE: u32 = 0x328;
-const R_HANDPLANT_PHASE: u32 = 0x32c;
-const R_PRESS_TYPE: u32 = 0x330;
-const R_ATTACK_BLEND: u32 = 0x350;
-const R_HUD_MSG_EXPIRE: u32 = 0x354;
-const R_HUD_MSG_ID: u32 = 0x358;
-const R_LANDING_FLAG: u32 = 0x35c;
-const R_IMPACT_ACCUM: u32 = 0x3f0;
-const R_IMPACT_ACCUM2: u32 = 0x3f4;
-const R_SURFACE_TYPE: u32 = 0x438;
-const R_CONTACT_DISTANCE: u32 = 0x454;
 
 /// `cRider::kLoadStepDone`.
 const LOAD_STEP_DONE: u32 = 7;
 /// The handler's motion and control state words, and the values `Rider_Reset` starts with
 /// (`MS_Static`, `CS_Void`).
-const H_MOTION_STATE: u32 = 0xde0;
-const H_CONTROL_STATE: u32 = 0xde4;
 const MS_STATIC: u32 = 3;
 const CS_VOID: u32 = 0xd;
-/// The rider's rubber-band values and check id (rider `+0xd8`, `+0xdc`, `+0xe0`).
-const R_CHECK_ID: u32 = 0xd8;
-const R_RUBBER_BEHIND: u32 = 0xdc;
-const R_RUBBER_AHEAD: u32 = 0xe0;
 
 /// The race description (`cBENewRaceInterface::newRace`): game mode and game path bytes.
 const NEW_RACE: u32 = 0x0053_5bc8;
@@ -395,32 +344,37 @@ fn race_byte(c: &mut Cpu, off: u32) -> i8 {
 /// start tick is taken from the game clock, the vibration (vtable slot 16) and the handler's FX
 /// are reset and the transition stopped.
 pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
-    if rd32(c, rider.wrapping_add(R_LOAD_STEP)) != LOAD_STEP_DONE {
+    if read_rider(c, rider, |r| r.load_step) as u32 != LOAD_STEP_DONE {
         return Ok(());
     }
 
     // The handler's states, the rubber band values and the check id.
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
-    wr32(c, handler.wrapping_add(H_MOTION_STATE), MS_STATIC);
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
-    wr32(c, handler.wrapping_add(H_CONTROL_STATE), CS_VOID);
-    wr32(c, rider.wrapping_add(R_RUBBER_BEHIND), 0);
-    let metrix = rd32(c, rider.wrapping_add(R_METRIX));
-    wr32(c, rider.wrapping_add(R_RUBBER_AHEAD), 0);
-    wr32(c, rider.wrapping_add(R_CHECK_ID), u32::MAX);
+    let handler = read_rider(c, rider, |r| r.rider_handler);
+    let state = handler.wrapping_add(RIDER_HANDLER_STATE);
+    with_rider_handler_state(c, state, |h| h.motion_state = MS_STATIC as i32);
+    let handler = read_rider(c, rider, |r| r.rider_handler);
+    let state = handler.wrapping_add(RIDER_HANDLER_STATE);
+    with_rider_handler_state(c, state, |h| h.control_state = CS_VOID as i32);
+    let metrix = with_rider(c, rider, |r| {
+        r.rubber_band_behind = 0.0;
+        let metrix = r.metrix;
+        r.rubber_band_ahead = 0.0;
+        r.check_id = -1;
+        metrix
+    });
     gcall(c, RIDER_METRIX_RESET, [metrix])?;
 
     // The anim controller, the stance and the track paths.
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
     let iface = be_interface(c, 2)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     let goofy = gcall(c, BE_IS_GOOFY, [iface, ai])?;
-    wr32(c, rider.wrapping_add(R_GOOFY), goofy);
+    with_rider(c, rider, |r| r.is_goofy_stance = goofy as i32);
     gcall(c, INIT_TRACK_PATHS, [rider, 1])?;
     let race_iface = be_interface(c, 0)?;
     let player_iface = be_interface(c, 1)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     let first_time = gcall(c, BE_FIRST_TIME_WC, [player_iface, ai])?;
 
     // The drop-off: a first-time world-circuit rider at ABC1 in free ride.
@@ -434,7 +388,7 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
                 gcall(c, PLACE_AT_START, [rider])?;
                 gcall(c, SET_MAIN_STATE, [rider, 1])?;
                 gcall(c, SET_SUB_STATE, [rider, 4])?;
-                let metrix = rd32(c, rider.wrapping_add(R_METRIX));
+                let metrix = read_rider(c, rider, |r| r.metrix);
                 gcall(c, METRIX_INTERRUPT_TRICK, [metrix, 0, 0])?;
                 dropped = true;
             } else {
@@ -455,7 +409,7 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
             let (id, kind) = if location < LOCATION_FIRST_ABC {
                 (1, 2)
             } else if location < LOCATION_FIRST_HUB {
-                (rd32(c, rider.wrapping_add(R_AI_INDEX)), 1)
+                (read_rider(c, rider, |r| r.ai_index) as u32, 1)
             } else if location < LOCATION_AFTER_HUBS {
                 (0, 2)
             } else {
@@ -476,33 +430,40 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
 
     // The timers and counters.
     let world = gp_word(c, GP_WORLD);
-    wr32(c, rider.wrapping_add(0x470), MINUS_ONE);
-    wr32(c, rider.wrapping_add(0x3fc), 0);
-    wr32(c, rider.wrapping_add(0x2f0), 0);
-    wr32(c, rider.wrapping_add(0x2f4), 0);
-    wr32(c, rider.wrapping_add(0x480), 0);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let clock = c.read_object::<GameModule, _>(game, |g| g.ai);
-    let tick = c.read_object::<Ai, _>(clock, |a| a.tick) as u32;
-    wr32(c, rider.wrapping_add(0x478), 0);
-    wr32(c, rider.wrapping_add(0x474), tick);
-    wr32(c, rider.wrapping_add(0x47c), 0);
-    wr32(c, rider.wrapping_add(0x59c), 0);
-    wr32(c, rider.wrapping_add(0x2e8), 0);
-    wr32(c, rider.wrapping_add(0x2ec), 0);
-    wr32(c, rider.wrapping_add(0x5a0), 0);
+    let tick = c.read_object::<Ai, _>(clock, |a| a.tick);
+    with_rider(c, rider, |r| {
+        r.finish_time = f32::from_bits(MINUS_ONE);
+        r.in_tunnel = 0;
+        r.uber_timer = 0.0;
+        r.uber_level = 0;
+        r.did_not_finish = 0;
+        r.finish_tick = 0;
+        r.start_tick = tick;
+        r.penalty_ticks = 0;
+        r.num_path_events_cur = 0;
+        r.power_up_boost_timer = 0.0;
+        r.power_up_trick_timer = 0.0;
+        r.consecutive_air_frames = 0;
+    });
     gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
-    gcall(c, BASE_RESET_FX, [handler])?;
-    wr32(c, rider.wrapping_add(0x5a4), 0);
-    wr32(c, rider.wrapping_add(0x5a8), 0);
-    wr32(c, rider.wrapping_add(0x5ac), 0);
-    wr32(c, rider.wrapping_add(0xf0), 0);
-    wr32(c, rider.wrapping_add(0xf4), 0);
-    wr32(c, rider.wrapping_add(0xf8), u32::MAX);
-    wr32(c, rider.wrapping_add(0x100), 1);
+    let handler = read_rider(c, rider, |r| r.rider_handler);
+    // The reset writes the FX parts (`+0x3b0..+0xd30`) through the handler pointer.
+    let fx = handler.wrapping_add(BOARD_WAKE_FX);
+    let fx_len = CHEAT_FX + CheatFx::SIZE - BOARD_WAKE_FX;
+    c.lend_span(fx, fx_len, |c| gcall(c, BASE_RESET_FX, [handler]))?;
+    with_rider(c, rider, |r| {
+        r.vertical_jump = 0.0;
+        r.did_pop = 0;
+        r.riding_flex_rail = 0;
+        r.pissed_off = 0;
+        r.last_punch_tick = 0;
+        r.pissed_ai_index = -1;
+        r.should_celebrate_at_finish = 1;
+    });
     gcall(c, STOP_TRANSITION, [rider])?;
-    wr32(c, rider.wrapping_add(0x5b0), 0);
+    with_rider(c, rider, |r| r.danger_level = 0);
     Ok(())
 }
 
@@ -689,13 +650,13 @@ pub fn rider_place(
     let mut n = rdq(c, AXIS);
 
     // The hint caches.
-    let hint = rd32(c, rider.wrapping_add(R_LINE_HINT));
+    let hint = read_rider(c, rider, |r| r.line_hint);
     clear_hint(c, hint);
-    let hint = rd32(c, rider.wrapping_add(R_WALL_HINT));
+    let hint = read_rider(c, rider, |r| r.wall_hint);
     clear_hint(c, hint);
 
     let angle = heading(c, dir.0, dir.1)?;
-    wr32(c, rider.wrapping_add(R_VISITED_IDS), u32::MAX);
+    with_rider(c, rider, |r| r.visited_ids[0] = u32::MAX);
 
     // The drop: ground position and normal, then `hold` above it.
     let mut p = pos;
@@ -709,85 +670,81 @@ pub fn rider_place(
 
     // The position and the rotation: the heading about the up axis, then the tilt.
     let half = (angle - YAW_OFFSET) * HALF;
-    wrq(c, rider.wrapping_add(R_POS), p);
+    with_rider(c, rider, |r| r.position = floats(p));
     let (sin, cos) = sin_cos(c, half, scratch)?;
-    wr32(c, rider.wrapping_add(R_ROT_OVERRIDE), 0);
     let axis = rdq(c, AXIS);
-    wrq(c, rider.wrapping_add(R_ROT), axis_quat(axis, sin, cos));
+    with_rider(c, rider, |r| {
+        r.use_root_pose_override = 0;
+        r.rotation = floats(axis_quat(axis, sin, cos));
+    });
     let tilt = vcross(axis, n);
     let length = VuF32::sqrt(vdot(tilt, tilt));
     if TILT_MIN.lt(FpuF32(length.0)) {
         let unit = vscale(tilt, VuF32::div(VuF32::ONE, length));
         let tilt_half = asin(c, FpuF32(length.0).min(FpuF32::ONE))? * HALF;
         let (sin, cos) = sin_cos(c, tilt_half, scratch)?;
-        let heading_rot = rdq(c, rider.wrapping_add(R_ROT));
-        wrq(
-            c,
-            rider.wrapping_add(R_ROT),
-            quat_mul(axis_quat(unit, sin, cos), heading_rot),
-        );
+        with_rider(c, rider, |r| {
+            let heading_rot = lanes(r.rotation);
+            r.rotation = floats(quat_mul(axis_quat(unit, sin, cos), heading_rot));
+        });
     }
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
 
     // The ground frame: the normal, the forward row flattened against it and normalised,
     // and the side.
-    let forward = rdq(c, rider.wrapping_add(R_FORWARD));
-    wrq(c, rider.wrapping_add(R_GROUND_NORMAL), n);
     let zero_vec = rdq(c, ZERO);
-    wrq(c, rider.wrapping_add(R_GROUND_VELOCITY), zero_vec);
-    let along = vdot(forward, n);
-    let flat = vsub(forward, vscale(n, along));
-    let ground_forward = vscale(flat, VuF32::rsqrt(VuF32::ONE, vdot(flat, flat)));
-    wrq(c, rider.wrapping_add(R_GROUND_FORWARD), ground_forward);
-    wrq(
-        c,
-        rider.wrapping_add(R_GROUND_SIDE),
-        vcross(n, ground_forward),
-    );
+    with_rider(c, rider, |r| {
+        let forward = lanes(r.matrix[1]);
+        r.ground_normal = floats(n);
+        r.ground_velocity = floats(zero_vec);
+        let along = vdot(forward, n);
+        let flat = vsub(forward, vscale(n, along));
+        let ground_forward = vscale(flat, VuF32::rsqrt(VuF32::ONE, vdot(flat, flat)));
+        r.ground_forward = floats(ground_forward);
+        r.ground_side = floats(vcross(n, ground_forward));
+    });
 
     // The reset state: contact point, velocity, impulse, the smoothed channels (channel 9
     // starts at 1.0), spin, flip, boost, rail, press and the reaction event.
-    let contact = rdq(c, rider.wrapping_add(R_POS));
-    wrq(c, rider.wrapping_add(R_GROUND_CONTACT), contact);
-    wrq(c, rider.wrapping_add(R_VELOCITY), zero_vec);
-    wr32(c, rider.wrapping_add(R_SURFACE_TYPE), 0);
-    wr32(c, rider.wrapping_add(R_CONTACT_DISTANCE), 0);
-    wrq(c, rider.wrapping_add(R_IMPULSE), zero_vec);
-    wr32(c, rider.wrapping_add(R_IMPACT_ACCUM), 0);
-    wr32(c, rider.wrapping_add(R_IMPACT_ACCUM2), 0);
-    // Channels 0..=8, then channel 9 (`target` and `cur` 1.0, `rate` 0), then 10..=18.
-    for off in (0..9 * 12).step_by(4) {
-        wr32(c, rider.wrapping_add(R_CHANNELS + off), 0);
-    }
-    wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 8), FpuF32::ONE.0);
-    wr32(c, rider.wrapping_add(R_CHANNEL_ONE), FpuF32::ONE.0);
-    wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 4), 0);
-    for off in (0..9 * 12).step_by(4) {
-        wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 12 + off), 0);
-    }
-    for off in [R_SPIN_RATE, R_FLIP_RATE, R_BOOST_STRENGTH] {
-        wr32(c, rider.wrapping_add(off), 0);
-    }
-    wr32(c, rider.wrapping_add(R_TIME_SCALE), FpuF32::ONE.0);
-    wr32(c, rider.wrapping_add(R_IK_BLEND_LEG), FpuF32::ONE.0);
-    for off in [R_IK_BLEND_2, R_RAIL_STYLE, R_HANDPLANT_PHASE, R_PRESS_TYPE] {
-        wr32(c, rider.wrapping_add(off), 0);
-    }
-    let goofy = rd32(c, rider.wrapping_add(R_GOOFY));
-    for off in [R_ATTACK_BLEND, R_HUD_MSG_ID, R_LANDING_FLAG] {
-        wr32(c, rider.wrapping_add(off), 0);
-    }
-    wrq(c, rider.wrapping_add(R_PUNCH), zero_vec);
-    wr32(c, rider.wrapping_add(R_STANCE_FLAG), goofy);
-    wr32(c, rider.wrapping_add(R_HUD_MSG_EXPIRE), u32::MAX);
+    with_rider(c, rider, |r| {
+        r.ground_contact_point = r.position;
+        r.velocity = floats(zero_vec);
+        r.surface_type = 0;
+        r.snow_offset = 0.0;
+        r.impulse = floats(zero_vec);
+        r.impact_accum = 0.0;
+        r.impact_accum2 = 0.0;
+        // Channel 9 starts at 1.0 (`cur` and `target`, `rate` 0), the others at zero.
+        for (i, channel) in r.slewed.iter_mut().enumerate() {
+            let value = if i == 9 { 1.0 } else { 0.0 };
+            channel.cur = value;
+            channel.rate = 0.0;
+            channel.target = value;
+        }
+        r.spin_rate = 0.0;
+        r.flip_rate = 0.0;
+        r.boost_strength = 0.0;
+        r.time_scale = 1.0;
+        r.leg_ik = 1.0;
+        r.chatter_mag = 0.0;
+        r.railslide_mode = 0;
+        r.handplant_mode = 0;
+        r.press_mode = 0;
+        let goofy = r.is_goofy_stance;
+        r.punch_strength = 0.0;
+        r.reaction_event_type = 0;
+        r.proximity_action_delay = 0.0;
+        r.punch_vect = floats(zero_vec);
+        r.is_riding_fakie = goofy;
+        r.reaction_event_tick = -1;
+    });
 
     // The anim controller: reset, then the flipped stance and the root orientation offset
     // (the yaw of the flipped stance is minus zero or minus pi). The reset may repoint the
     // controller or change the stance: both are read back after it.
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
-    let stance = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
+    let (anim, stance) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
     wr32(c, anim.wrapping_add(ANIM_FLIPPED), stance);
     let yaw = if stance == 0 { -zero } else { -PI };
     let origin = rdq(c, ORIGIN);
@@ -802,29 +759,29 @@ pub fn rider_place(
 
     // Play the animation and set it up: the controller is read again before each call, the
     // one before may have repointed it (the orientation above went to the one the reset left).
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     fcall(c, ANIM_PLAY, DEFAULT_BLEND, &[anim, anim_id, 0])?;
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_SETUP, [anim, 0])?;
     // Refresh everything that follows from the pose.
     fcall(c, TICK_ANIMATION, FpuF32::ONE, &[rider])?;
     gcall(c, UPDATE_SKELETON, [rider])?;
-    let model = rd32(c, rider.wrapping_add(R_MODEL));
+    let model = read_rider(c, rider, |r| r.anim_model);
     gcall(c, BUILD_BONE_MATRICES, [model])?;
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-    let overlap = rd32(c, rider.wrapping_add(R_OVERLAP));
+    let overlap = read_rider(c, rider, |r| r.overlap_list);
     gcall(
         c,
         OVERLAP_GATHER_ALL,
         [overlap, rider.wrapping_add(R_BOUNDS)],
     )?;
     gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     gcall(c, RESET_RADAR_RIDER, [ai])?;
     gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
 
     // A rider with a view resets its camera.
-    let view = rd32(c, rider.wrapping_add(R_VIEW_INDEX));
+    let view = read_rider(c, rider, |r| r.view_index) as u32;
     if view < 2 {
         let world = gp_word(c, GP_WORLD);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
@@ -859,8 +816,11 @@ fn a_rider_place(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let hold = FpuF32(c.f[12]);
     let (rider, pos_ptr, dir_ptr, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    let pos = rdq(c, pos_ptr);
-    let dir = (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4)));
+    // The place is often the rider's own path point (`path_pos`).
+    let (pos, dir) = c.peek_at(&[pos_ptr, dir_ptr], |c| {
+        let pos = rdq(c, pos_ptr);
+        (pos, (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4))))
+    });
     if rider_place_framed(c, rider, pos, dir, anim, hold).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -882,6 +842,22 @@ mod tests {
     use std::thread::LocalKey;
 
     /// The gate word of this module's fakes and its magic.
+    // The rider's fields the fixtures fill.
+    const R_FORWARD: u32 = 0x1b0;
+    const R_POS: u32 = 0x110;
+    const R_ROT: u32 = 0x120;
+    const R_STANCE_FLAG: u32 = 0x320;
+    const R_GOOFY: u32 = 0x324;
+    const R_HANDLER: u32 = 0x77c;
+    const R_MODEL: u32 = 0x780;
+    const R_ANIM: u32 = 0x784;
+    const R_METRIX: u32 = 0x790;
+    const R_OVERLAP: u32 = 0x860;
+    const R_LINE_HINT: u32 = 0x864;
+    const R_WALL_HINT: u32 = 0x868;
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_VIEW_INDEX: u32 = 0x870;
+    const R_LOAD_STEP: u32 = 0x880;
     const GATE: u32 = DATA + 0x64d0;
     const MAGIC: u32 = 0x5e07_004d;
 

@@ -49,6 +49,34 @@ pub fn write(o: usize, n: usize) {
     let _ = (o, n);
 }
 
+/// While one lives, accesses are not counted: typed objects loading, writing back and syncing
+/// their views (`state.rs`) are not raw accessors of the struct.
+#[must_use]
+pub struct Hush(());
+
+impl Hush {
+    #[inline(always)]
+    pub fn new() -> Self {
+        #[cfg(feature = "census")]
+        imp::hush(1);
+        Hush(())
+    }
+}
+
+impl Default for Hush {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Hush {
+    #[inline(always)]
+    fn drop(&mut self) {
+        #[cfg(feature = "census")]
+        imp::hush(-1);
+    }
+}
+
 /// Whether allocations are being recorded (read the tag only then).
 #[inline(always)]
 pub fn recording() -> bool {
@@ -113,6 +141,7 @@ mod imp {
     thread_local! {
         static STACK: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         static ON: Cell<bool> = const { Cell::new(false) };
+        static HUSHED: Cell<i32> = const { Cell::new(0) };
         static FRAME: Cell<u64> = const { Cell::new(0) };
         static COUNTS: RefCell<HashMap<(u32, u32), (u32, u32)>> = RefCell::new(HashMap::new());
         static ALLOCS: RefCell<Vec<(u64, u32, u32, String)>> = const { RefCell::new(Vec::new()) };
@@ -126,8 +155,12 @@ mod imp {
         STACK.with(|s| s.borrow_mut().pop());
     }
 
+    pub fn hush(d: i32) {
+        HUSHED.with(|h| h.set(h.get() + d));
+    }
+
     pub fn access(o: usize, n: usize, write: bool) {
-        if !ON.with(|on| on.get()) {
+        if !ON.with(|on| on.get()) || HUSHED.with(|h| h.get()) != 0 {
             return;
         }
         let entry = STACK.with(|s| s.borrow().last().copied().unwrap_or(0));

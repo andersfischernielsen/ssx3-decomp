@@ -2,7 +2,9 @@
 //! `Rider_UpdateSpeedAnims` (`cRider::updateLookAnims`), `Rider_UpdateLegIKBlend`
 //! (`cRider::updateLegIK`) and `Rider_RefreshOverlaps` (`cRider::updateOverlapList`).
 //!
-//! The rider and its model stay in guest RAM at their layout, through the named offsets below.
+//! The rider is read and changed through the typed `Rider`; its model stays in guest RAM at its layout.
+//! The look channels' enable words, local rotations and the second bone index (`+0x940..+0x9c0`,
+//! `+0x8ac`) are bytes the typed rider does not name: they stay raw, through the offsets below.
 //! The relative velocity, the quaternion of each look channel, the rotation rows and every other
 //! temporary of the old body (it round-tripped them through its stack frame) are Rust values.
 //!
@@ -24,11 +26,13 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::with_rider;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -58,26 +62,9 @@ const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's velocity (`+0x1e0`) and the ground's (`+0x3d0`).
-const R_VELOCITY: u32 = 0x1e0;
-const R_GROUND_VELOCITY: u32 = 0x3d0;
-/// The leg-IK blend (`+0x318`).
-const R_LEG_BLEND: u32 = 0x318;
-/// Non-zero: the rider rides fakie (the look channels use their second rotation).
-const R_FAKIE: u32 = 0x320;
-/// The bounds the overlap list is queried with (`+0x400`).
+/// The bounds the overlap list is queried with (`+0x400`, `bounds_min`): the callee reads them
+/// through this pointer.
 const R_BOUNDS_MIN: u32 = 0x400;
-/// The rider's model (`+0x780`; its `+0x2c` is the bone table, 32 bytes a bone, the rotation
-/// quaternion at `+0x10`) and the animation controller (`+0x784`).
-const R_MODEL: u32 = 0x780;
-#[cfg(all(test, feature = "ee-reference"))]
-const M_BONES: u32 = 0x2c;
-#[cfg(all(test, feature = "ee-reference"))]
-const BONE_ROT: u32 = 0x10;
-const R_ANIM: u32 = 0x784;
-/// The overlap list (`+0x860`) and the AI index the channels run on (every sixth tick, `+0x86c`).
-const R_OVERLAP_LIST: u32 = 0x860;
-const R_AI_INDEX: u32 = 0x86c;
 /// `AnimSequence + 0x90`: the playback rate.
 const SEQ_TIME_SCALE: u32 = 0x90;
 
@@ -115,6 +102,14 @@ const LEG_IK_LAYER: u32 = 2;
 /// `-1.0`: the blend of the played look animations.
 const PLAY_BLEND: u32 = 0xbf80_0000;
 
+/// Where a channel's bone index sits in the rider.
+enum Bone {
+    Head,
+    Hips,
+    /// An offset the typed rider does not name.
+    Raw(u32),
+}
+
 /// One look channel: the animation layer, the first of its seven animations (still, up/down,
 /// forward/back, side, upside down), the enable word, the bone index field, and the two local
 /// rotations (plain, fakie).
@@ -122,7 +117,7 @@ struct Channel {
     layer: u32,
     base: u32,
     enable: u32,
-    bone: u32,
+    bone: Bone,
     local: u32,
     local_fakie: u32,
 }
@@ -132,7 +127,7 @@ const CHANNELS: [Channel; 3] = [
         layer: 3,
         base: 0x19b,
         enable: 0x940,
-        bone: 0x8a8,
+        bone: Bone::Head,
         local: 0x950,
         local_fakie: 0x960,
     },
@@ -140,7 +135,7 @@ const CHANNELS: [Channel; 3] = [
         layer: 4,
         base: 0x1a2,
         enable: 0x970,
-        bone: 0x8ac,
+        bone: Bone::Raw(0x8ac),
         local: 0x980,
         local_fakie: 0x990,
     },
@@ -148,7 +143,7 @@ const CHANNELS: [Channel; 3] = [
         layer: 5,
         base: 0x1a9,
         enable: 0x9a0,
-        bone: 0x89c,
+        bone: Bone::Hips,
         local: 0x9b0,
         local_fakie: 0x9c0,
     },
@@ -272,9 +267,19 @@ fn pick_look_anim(
     up_limit: FpuF32,
     fwd_limit: FpuF32,
 ) -> u32 {
-    let fakie = rd32(c, r.wrapping_add(R_FAKIE)) != 0;
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let bone_index = rd32(c, r.wrapping_add(ch.bone));
+    let (fakie, model, head, hips) = read_rider(c, r, |x| {
+        (
+            x.is_riding_fakie != 0,
+            x.anim_model,
+            x.bone_head,
+            x.bone_hips,
+        )
+    });
+    let bone_index = match ch.bone {
+        Bone::Head => head as u32,
+        Bone::Hips => hips as u32,
+        Bone::Raw(off) => rd32(c, r.wrapping_add(off)),
+    };
     let bone = match skel_bone(c, model, bone_index) {
         Some(b) => b,
         None => {
@@ -374,8 +379,7 @@ fn pick_look_anim(
 pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
     let max_speed = lit(c, LIT_MAX_SPEED);
     let fwd_limit = lit(c, LIT_FWD_LIMIT);
-    let velocity = rdq(c, r.wrapping_add(R_VELOCITY));
-    let ground = rdq(c, r.wrapping_add(R_GROUND_VELOCITY));
+    let (velocity, ground) = read_rider(c, r, |x| (lanes(x.velocity), lanes(x.ground_velocity)));
     let mut v = vsub(velocity, ground);
     let speed = fpu(vlength(v));
     let up_limit = lit(c, LIT_UP_LIMIT);
@@ -387,9 +391,9 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
         rate = ratio.min(TWO);
     }
     for layer in RATE_LAYERS {
-        let anim = rd32(c, r.wrapping_add(R_ANIM));
+        let anim = read_rider(c, r, |x| x.rider_anim);
         if gcall(c, GET_LAYER_SEQUENCE, [anim, layer])? != 0 {
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, layer])?;
             wr32(c, seq.wrapping_add(SEQ_TIME_SCALE), rate.0);
         }
@@ -397,7 +401,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
 
     // Every sixth tick, on the rider's phase: the channels.
     let counter = gcall(c, AI_GET_FRAME_COUNTER, [0u32; 0])? as i32;
-    let phase = rd32(c, r.wrapping_add(R_AI_INDEX)) as i32;
+    let phase = read_rider(c, r, |x| x.ai_index);
     if counter.wrapping_rem(CHANNEL_PERIOD) != phase {
         return Ok(());
     }
@@ -412,7 +416,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
         if rd32(c, r.wrapping_add(ch.enable)) == 0 {
             continue;
         }
-        let anim = rd32(c, r.wrapping_add(R_ANIM));
+        let anim = read_rider(c, r, |x| x.rider_anim);
         let current = gcall(c, GET_LAYER_ANIM_ID, [anim, ch.layer])?;
         let wanted = if still {
             ch.base
@@ -420,7 +424,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
             pick_look_anim(c, r, ch, v, up_limit, fwd_limit)
         };
         if wanted != current {
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             c.f[12] = PLAY_BLEND;
             gcall(c, PLAY_ANIM, [anim, wanted, 0])?;
         }
@@ -444,9 +448,9 @@ fn a_rider_update_speed_anims(c: &mut Cpu) {
 /// by 0.05 per 60 Hz tick, never overshooting: above `target + step` it drops by the step, below
 /// `target - step` it rises by it, inside the band it snaps to the target.
 pub fn rider_update_leg_ik_blend(c: &mut Cpu, r: u32) -> R<()> {
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, LEG_IK_LAYER])?;
-    let blend = rdf(c, r.wrapping_add(R_LEG_BLEND));
+    let blend = FpuF32::from_f32(read_rider(c, r, |x| x.leg_ik));
     let at_60 = tick::rate(c) == 60;
     let new = if entry.wrapping_sub(AIR_ANIM_FIRST) < AIR_ANIM_COUNT {
         // Towards 0.
@@ -487,7 +491,7 @@ pub fn rider_update_leg_ik_blend(c: &mut Cpu, r: u32) -> R<()> {
             }
         }
     };
-    wr32(c, r.wrapping_add(R_LEG_BLEND), new.0);
+    with_rider(c, r, |x| x.leg_ik = new.to_f32());
     Ok(())
 }
 
@@ -505,7 +509,7 @@ fn a_rider_update_leg_ik_blend(c: &mut Cpu) {
 /// `void Rider_RefreshOverlaps(Rider* r)` (0x120e50): query the rider's overlap list (`+0x860`)
 /// with the bounds at `+0x400`, then pick the rider's nearby lights.
 pub fn rider_refresh_overlaps(c: &mut Cpu, r: u32) -> R<()> {
-    let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
+    let list = read_rider(c, r, |x| x.overlap_list);
     gcall(
         c,
         OVERLAP_LIST_GATHER_ALL,
@@ -556,6 +560,23 @@ mod tests {
 
     // Fixture data lives in `DATA+0x10000..0x40000`.
     const RIDER: u32 = DATA + 0x30000;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_GROUND_VELOCITY: u32 = 0x3d0;
+    const R_LEG_BLEND: u32 = 0x318;
+    const R_FAKIE: u32 = 0x320;
+    const R_MODEL: u32 = 0x780;
+    const R_AI_INDEX: u32 = 0x86c;
+    const M_BONES: u32 = 0x2c;
+    const BONE_ROT: u32 = 0x10;
+
+    /// The rider offset of a channel's bone index field.
+    fn bone_offset(b: &Bone) -> u32 {
+        match b {
+            Bone::Head => 0x8a8,
+            Bone::Hips => 0x89c,
+            Bone::Raw(o) => *o,
+        }
+    }
     const MODEL: u32 = DATA + 0x31000;
     const BONES: u32 = DATA + 0x32000;
     const SEQS: u32 = DATA + 0x33000;
@@ -762,7 +783,7 @@ mod tests {
                     } else {
                         0
                     };
-                    c.bus.write32(RIDER + ch.bone, bone);
+                    c.bus.write32(RIDER + bone_offset(&ch.bone), bone);
                     let enable = if r.next_u32() % 4 == 0 {
                         0
                     } else {

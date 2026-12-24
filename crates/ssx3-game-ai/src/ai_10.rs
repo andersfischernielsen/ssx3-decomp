@@ -4,8 +4,12 @@
 //! input (`RiderBumpSub_HandleInput`), the spin sub-state's reverse (`RiderSpinSub_TryReverse`)
 //! and the replay-frame writers `AI_SaveState` and `RiderGateSub_SaveState`.
 //!
-//! The sub-states, the rider, its animation controller and the pose arrays stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything
+//! The wipeout and spin sub-states and the owner's wipeout motion are the typed handler parts
+//! (`WipeoutControl`, `SpinControl`, `WipeoutMotion`: `read_*`/`with_*`); the parts handed to
+//! register-level callees are lent or peeked (`lend_whole`, `peek_at`). The animation controller and
+//! the pose arrays stay in guest RAM where the register-level code still reads them, through the
+//! named offsets below; the rider's own fields go through the typed `Rider`
+//! (`read_rider`/`with_rider`). Everything
 //! the old bodies call (the animation controller, the rider helpers, the audio system, the
 //! wipeout state, the replay stream and its objects) is still register-level: `gcall`/`gvcall`
 //! by address, so the call logs match the old bodies'.
@@ -36,11 +40,16 @@
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, MODEL_BONES, expose_skel_bone, skel_bone};
+use ssx3_game_base::race::rider_handler::{
+    GROUND_MOTION, RAILSLIDE_CONTROL, RIDER_HANDLER_STATE, WIPEOUT_MOTION, read_spin_control,
+    read_wipeout_control, read_wipeout_motion, with_spin_control, with_wipeout_control,
+};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -94,32 +103,15 @@ const WORLD_PAINTER_SAVE_VIEW_STATE: u32 = 0x002e_f248;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider: the rider vtable (`+0x6c0`), its owner (`+0x77c`: the computer flag at `+0x30`,
-/// the wipeout state's mode at `+0x30` as well, the velocity at `+0x60`), the model (`+0x780`,
-/// its pose array at `+0x2c`), the animation controller (`+0x784`), the metrix (`+0x790`), the
-/// tracked node indices (`+0x89c`, `+0x8a4`), the progress along the course (`+0x470`), the
-/// velocity (`+0x1e0`), the facing (`+0x3a0`), the slew-1 words (`+0x200` rate, `+0x204`
-/// target) and the trick words (`+0x320`, `+0x324`).
+/// The rider's typed fields go through `read_rider`/`with_rider`; the vtable (`+0x6c0`, called
+/// through `gvcall`) and the velocity's address (`+0x1e0`, handed to a callee) stay raw offsets.
+/// The owner (`rider_handler`) is not a rider: its words stay raw below.
 const RIDER_VTABLE: u32 = 0x6c0;
-const RIDER_OWNER: u32 = 0x77c;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_NODE1: u32 = 0x89c;
-const RIDER_NODE2: u32 = 0x8a4;
-const RIDER_PROGRESS: u32 = 0x470;
 const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_FACING: u32 = 0x3a0;
-const RIDER_SLEW1_RATE: u32 = 0x200;
-const RIDER_SLEW1_TARGET: u32 = 0x204;
-const RIDER_TRICK_A: u32 = 0x320;
-const RIDER_TRICK_B: u32 = 0x324;
-/// The owner's computer flag (zero: a human rider), the same word the tumble start tests for
-/// mode 1 (`owner + 0x30` is also the wipeout state passed to the state callees) and the
-/// owner's velocity (`+0x60`, the animation speed).
-const OWNER_AI: u32 = 0x30;
-const OWNER_STATE: u32 = 0x30;
-const OWNER_VELOCITY: u32 = 0x60;
+/// The owner's wipeout motion part (`owner + WIPEOUT_MOTION`, typed `WipeoutMotion`): its state
+/// word is the computer flag the recovery tests (zero: a human rider) and the mode the tumble
+/// start tests for 1; the part is also the state passed to the state callees. Its angular
+/// velocity (`+0x30`) is what the animation speed reads as the owner's velocity.
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
 #[cfg(all(test, feature = "ee-reference"))]
 const MODEL_POSES: u32 = MODEL_BONES;
@@ -127,19 +119,9 @@ const MODEL_POSES: u32 = MODEL_BONES;
 const ANIM_SCALE: u32 = 0x1c;
 const SEQ_SPEED: u32 = 0x10;
 const SEQ_SCALE: u32 = 0x90;
-/// The wipeout sub-state: the mode word (`+0`), the recorded poses (`+0x10` position and
-/// `+0x20` rotation of node 1, `+0x30`, `+0x40` of node 2), the recorded phase (`+0x50`), the
-/// first-update flag (`+0x54`), the impact vector (`+0x60`), the tumble timer (`+0x70`) and the
-/// rider (`+0x80`).
-const WIPEOUT_MODE: u32 = 0x0;
-const WIPEOUT_REC_POS1: u32 = 0x10;
-const WIPEOUT_REC_ROT1: u32 = 0x20;
-const WIPEOUT_REC_POS2: u32 = 0x30;
-const WIPEOUT_REC_ROT2: u32 = 0x40;
-const WIPEOUT_REC_PHASE: u32 = 0x50;
-const WIPEOUT_STARTED: u32 = 0x54;
-const WIPEOUT_IMPACT: u32 = 0x60;
-const WIPEOUT_TIMER: u32 = 0x70;
+/// The wipeout sub-state is the typed `WipeoutControl` part (mode `rider_state`, the recorded poses
+/// `rider_prev_pose`/`board_prev_pose`, `prev_frame_percent`, `is_new_impact`, `latest_impact`,
+/// `recover_percent`); the rider (`+0x80`) is a virtual-base pointer and stays raw.
 const WIPEOUT_RIDER: u32 = 0x80;
 /// The animation layer the wipeout plays on and its special animation entries.
 const LAYER: u32 = 2;
@@ -149,13 +131,8 @@ const ENTRY_LOOP_B: u64 = 0x19;
 /// The bump sub-state: the rider (`+0`); the pad: the buttons (`+0`).
 const BUMP_RIDER: u32 = 0x0;
 const PAD_BUTTONS: u32 = 0x0;
-/// The spin sub-state: the velocity-turn fields (`+0x10`, `+0x18`, `+0x20` angle, `+0x24` rate,
-/// `+0x2c`) and the rider (`+0x58`).
-const SPIN_F10: u32 = 0x10;
-const SPIN_F18: u32 = 0x18;
-const SPIN_ANGLE: u32 = 0x20;
-const SPIN_RATE: u32 = 0x24;
-const SPIN_F2C: u32 = 0x2c;
+/// The spin sub-state is the typed `SpinControl` part; its rider (`+0x58`) is a virtual-base
+/// pointer and stays raw.
 const SPIN_RIDER: u32 = 0x58;
 /// The reverse-spin animation.
 const SPIN_REVERSE_ANIM: u32 = 0x120;
@@ -176,7 +153,6 @@ const AI_NUM_MISSION: u32 = 0x80;
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_ACTORS: u32 = 0x84;
 const ACTOR_RIDER: u32 = 0x18;
-const RIDER_REPLAY: u32 = 0x77c;
 const REPLAY_VTABLE: u32 = 0xde8;
 /// Slot 1 of the stream's vtable is `Write(stream, src, size)`, slot 2 of a replay object's
 /// `Save(frame)`.
@@ -226,17 +202,6 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 fn gcall64(c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
     gcall(c, f, a)?;
     Ok(c.g[V0][0])
-}
-
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
 }
 
 /// A quadword store (`sq` / `sqc2`).
@@ -340,27 +305,29 @@ fn quad_of(w: &[u32]) -> V4 {
     [VuF32(w[0]), VuF32(w[1]), VuF32(w[2]), VuF32(w[3])]
 }
 
+/// The owner's wipeout motion state word (`owner + 0x30`).
+fn wipeout_motion_state(c: &mut Cpu, owner: u32) -> u32 {
+    read_wipeout_motion(c, owner + WIPEOUT_MOTION, |m| m.wipeout_motion_state) as u32
+}
+
 // --- RiderWipeoutSub_UpdatePhase0. -------------------------------------------------------------
 
 /// The linear and angular velocity of a tracked node since the recorded pose: the position
 /// change scaled by the animation's scale and `inv_dt`, and the rotation change (the quaternion
 /// difference times the conjugate of the current rotation, xyz only) scaled by `two_inv`.
 fn pose_velocity(
-    c: &mut Cpu,
     pose: &BoneRecord,
-    rec_pos: u32,
-    rec_rot: u32,
+    rec_pos: V4,
+    rec_rot: V4,
     k: FpuF32,
     inv_dt: FpuF32,
     two_inv: FpuF32,
 ) -> (V4, V4) {
     let cur_pos = quad_of(&pose[0..4]);
-    let rec = rdq(c, rec_pos);
-    let dpos = vsub(cur_pos, rec);
+    let dpos = vsub(cur_pos, rec_pos);
     let vel = vscale(vscale(dpos, VuF32(k.0)), VuF32(inv_dt.0));
     let cur_rot = quad_of(&pose[4..8]);
-    let rec = rdq(c, rec_rot);
-    let dq = vsub(cur_rot, rec);
+    let dq = vsub(cur_rot, rec_rot);
     let q = vqmul(dq, conjugate(cur_rot));
     let ang = vscale([q[0], q[1], q[2], VuF32::ZERO], VuF32(two_inv.0));
     (vel, ang)
@@ -374,127 +341,121 @@ fn pose_velocity(
 /// mode 1, else mode 2 and start the wipeout audio loop (entry 0x1d/0x19 or the other one).
 pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let model = rd32(c, rider + RIDER_MODEL);
-    let node1 = rd32(c, rider + RIDER_NODE1);
-    let node2 = rd32(c, rider + RIDER_NODE2);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let (model, node1, node2, anim) = read_rider(c, rider, |x| {
+        (
+            x.anim_model,
+            x.bone_hips as u32,
+            x.bone_board_child as u32,
+            x.rider_anim,
+        )
+    });
     gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
     let phase = FpuF32(c.f[0]);
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? == 0 {
         // Still playing: record the phase and the poses until the record limit.
         let limit = lit(c, LIT_RECORD_LIMIT);
         if phase.lt(limit) {
-            wrf(c, this + WIPEOUT_REC_PHASE, phase);
+            with_wipeout_control(c, this, |w| w.prev_frame_percent = phase.to_f32());
             let pose1 = pose_of(c, model, node1);
             let pose2 = pose_of(c, model, node2);
-            for (src, dst) in [
-                (&pose1[0..4], WIPEOUT_REC_POS1),
-                (&pose1[4..8], WIPEOUT_REC_ROT1),
-                (&pose2[0..4], WIPEOUT_REC_POS2),
-                (&pose2[4..8], WIPEOUT_REC_ROT2),
-            ] {
-                wrq(c, this + dst, quad_of(src));
-            }
+            let quad = |p: &[u32]| floats(quad_of(p));
+            with_wipeout_control(c, this, |w| {
+                w.rider_prev_pose = [quad(&pose1[0..4]), quad(&pose1[4..8])];
+                w.board_prev_pose = [quad(&pose2[0..4]), quad(&pose2[4..8])];
+            });
         }
         return Ok(());
     }
     // Done: the velocities since the record.
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
     let seq_speed = rdf(c, seq + SEQ_SPEED);
     let seq_scale = rdf(c, seq + SEQ_SCALE);
-    let rec_phase = rdf(c, this + WIPEOUT_REC_PHASE);
+    let rec_phase = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.prev_frame_percent));
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let k = rdf(c, anim + ANIM_SCALE);
     let inv_dt = seq_scale.div((phase - rec_phase) * seq_speed);
     let two_inv = inv_dt + inv_dt;
     let pose1 = pose_of(c, model, node1);
-    let (vel, ang) = pose_velocity(
-        c,
-        &pose1,
-        this + WIPEOUT_REC_POS1,
-        this + WIPEOUT_REC_ROT1,
-        k,
-        inv_dt,
-        two_inv,
-    );
+    let [rec_pos, rec_rot] = read_wipeout_control(c, this, |w| w.rider_prev_pose.map(lanes));
+    let (vel, ang) = pose_velocity(&pose1, rec_pos, rec_rot, k, inv_dt, two_inv);
     framed(c, 0xe0, |c, buf| {
         wrq(c, buf, vel);
         wrq(c, buf + 0x30, ang);
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let owner = rd32(c, rider + RIDER_OWNER);
-        gcall(
-            c,
-            WIPEOUT_STATE_SET_VELOCITY,
-            [
-                owner.wrapping_add(OWNER_STATE),
-                rider.wrapping_add(RIDER_VELOCITY),
-                buf + 0x30,
-            ],
-        )?;
+        let owner = read_rider(c, rider, |x| x.rider_handler);
+        let state = owner.wrapping_add(WIPEOUT_MOTION);
+        c.lend_whole(&[state], |c| {
+            gcall(
+                c,
+                WIPEOUT_STATE_SET_VELOCITY,
+                [state, rider.wrapping_add(RIDER_VELOCITY), buf + 0x30],
+            )
+        })?;
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_ROOT_OVERRIDE {
             // The second node drives the root pose.
             let rider = rd32(c, this + WIPEOUT_RIDER);
-            let anim = rd32(c, rider + RIDER_ANIM);
+            let anim = read_rider(c, rider, |x| x.rider_anim);
             let k = rdf(c, anim + ANIM_SCALE);
             let pose2 = pose_of(c, model, node2);
-            let (vel, ang) = pose_velocity(
-                c,
-                &pose2,
-                this + WIPEOUT_REC_POS2,
-                this + WIPEOUT_REC_ROT2,
-                k,
-                inv_dt,
-                two_inv,
-            );
+            let [rec_pos, rec_rot] =
+                read_wipeout_control(c, this, |w| w.board_prev_pose.map(lanes));
+            let (vel, ang) = pose_velocity(&pose2, rec_pos, rec_rot, k, inv_dt, two_inv);
             wrq(c, buf, vel);
             wrq(c, buf + 0x30, ang);
             let rider = rd32(c, this + WIPEOUT_RIDER);
-            let owner = rd32(c, rider + RIDER_OWNER);
+            let owner = read_rider(c, rider, |x| x.rider_handler);
             // The callee reads the pose through a pointer: expose it; the skeleton stays typed.
             let poses = rd32(c, model + MODEL_BONES);
             expose_skel_bone(c, model, node2);
             let pose2_at = poses.wrapping_add(node2 << 5);
-            gcall(
-                c,
-                WIPEOUT_STATE_ROOT_OVERRIDE,
-                [owner.wrapping_add(OWNER_STATE), buf, buf + 0x30, pose2_at],
-            )?;
+            let state = owner.wrapping_add(WIPEOUT_MOTION);
+            c.lend_whole(&[state], |c| {
+                gcall(
+                    c,
+                    WIPEOUT_STATE_ROOT_OVERRIDE,
+                    [state, buf, buf + 0x30, pose2_at],
+                )
+            })?;
         }
         Ok(())
     })?;
     // Select the tumble animation: mode 1 when the state is in mode 1, else mode 2 and the audio
     // loop for the entry.
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let owner = rd32(c, rider + RIDER_OWNER);
-    if rd32(c, owner + OWNER_STATE) == 1 {
-        wr32(c, this + WIPEOUT_MODE, 1);
-        gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this])?;
+    let owner = read_rider(c, rider, |x| x.rider_handler);
+    if wipeout_motion_state(c, owner) == 1 {
+        with_wipeout_control(c, this, |w| w.rider_state = 1);
+        c.lend_whole(&[this], |c| gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this]))?;
         return Ok(());
     }
-    wr32(c, this + WIPEOUT_MODE, 2);
-    gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this])?;
+    with_wipeout_control(c, this, |w| w.rider_state = 2);
+    c.lend_whole(&[this], |c| gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this]))?;
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
     if entry != ENTRY_LOOP_A {
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
         if entry != ENTRY_LOOP_B {
             let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-            gcall(c, AUDIO_START_WIPEOUT_LOOP2, [audio, this])?;
+            c.lend_whole(&[this], |c| {
+                gcall(c, AUDIO_START_WIPEOUT_LOOP2, [audio, this])
+            })?;
             return Ok(());
         }
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    gcall(c, AUDIO_START_WIPEOUT_LOOP, [audio, this])?;
+    c.lend_whole(&[this], |c| {
+        gcall(c, AUDIO_START_WIPEOUT_LOOP, [audio, this])
+    })?;
     Ok(())
 }
 
@@ -508,10 +469,10 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
 /// interrupted (`+0x320 != +0x324`), animation 0x11f plays and the rider goes to sub-state 5 /
 /// main state 1.
 pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this + WIPEOUT_STARTED) != 0 {
-        wr32(c, this + WIPEOUT_STARTED, 0);
+    if read_wipeout_control(c, this, |w| w.is_new_impact) != 0 {
+        with_wipeout_control(c, this, |w| w.is_new_impact = 0);
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let impact = rdq(c, this + WIPEOUT_IMPACT);
+        let impact = lanes(read_wipeout_control(c, this, |w| w.latest_impact));
         c.f[12] = vlength(impact).0;
         gvcall(c, rider, RIDER_VTABLE, RIDER_SLOT_IMPACT, &[rider])?;
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -521,9 +482,9 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
     }
     // A human rider: feed the recovery progress to slot 0x90.
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let owner = rd32(c, rider + RIDER_OWNER);
-    if rd32(c, owner + OWNER_AI) == 0 {
-        let anim = rd32(c, rider + RIDER_ANIM);
+    let owner = read_rider(c, rider, |x| x.rider_handler);
+    if wipeout_motion_state(c, owner) == 0 {
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
         let left = FpuF32::ONE - FpuF32(c.f[0]);
         c.f[12] = (left + left).0;
@@ -531,14 +492,14 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
     }
     // Layer 2 finished: leave the wipeout.
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? == 0 {
         return Ok(());
     }
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let owner = rd32(c, rider + RIDER_OWNER);
-    if rd32(c, owner + OWNER_AI) == 0 {
-        let anim = rd32(c, rider + RIDER_ANIM);
+    let owner = read_rider(c, rider, |x| x.rider_handler);
+    if wipeout_motion_state(c, owner) == 0 {
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 5, 0])?;
         let rider = rd32(c, this + WIPEOUT_RIDER);
@@ -546,13 +507,13 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, this + WIPEOUT_RIDER);
         gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
     } else {
-        let trick_b = rd32(c, rider + RIDER_TRICK_B);
-        let trick_a = rd32(c, rider + RIDER_TRICK_A);
-        let metrix = rd32(c, rider + RIDER_METRIX);
+        let (trick_b, trick_a, metrix) = read_rider(c, rider, |x| {
+            (x.is_goofy_stance as u32, x.is_riding_fakie as u32, x.metrix)
+        });
         let changed = (trick_a ^ trick_b != 0) as u32;
         gcall(c, METRIX_INTERRUPT_TRICK, [metrix, changed, 0])?;
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
         let rider = rd32(c, this + WIPEOUT_RIDER);
@@ -572,11 +533,13 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
 /// at least 2; otherwise the clamped value. Answers the clamped value.
 pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
-    let owner = rd32(c, rider + RIDER_OWNER);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
+    let owner = read_rider(c, rider, |x| x.rider_handler);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
     let seq_speed = rdf(c, seq + SEQ_SPEED);
-    let velocity = rdq(c, owner + OWNER_VELOCITY);
+    let velocity = lanes(read_wipeout_motion(c, owner + WIPEOUT_MOTION, |m| {
+        m.rider_ang_velocity
+    }));
     let speed = fp(vlength(velocity));
     let inv_two_pi = lit(c, LIT_ANIM_INV_TWO_PI);
     let half = FpuF32::from_f32(0.5);
@@ -586,27 +549,27 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
 
     // The animation playing on the layer decides the scale.
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let mut fixed = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_A;
     if !fixed {
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         fixed = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_B;
     }
     if fixed {
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
         wrf(c, seq + SEQ_SCALE, FpuF32::ONE);
     } else {
-        let timer = rdf(c, this + WIPEOUT_TIMER);
+        let timer = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.recover_percent));
         let rider = rd32(c, this + WIPEOUT_RIDER);
         let mut at_least_two = FpuF32::ONE.le(timer);
         if !at_least_two {
-            let progress = rdf(c, rider + RIDER_PROGRESS);
+            let progress = FpuF32::from_f32(read_rider(c, rider, |x| x.finish_time));
             at_least_two = FpuF32::ZERO.le(progress);
         }
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
         let scale = if at_least_two {
             clamped.max(two)
@@ -672,8 +635,8 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
             // Slew 0 follows the axis in bits 15..20, signed by the direction of travel.
             let rider = rd32(c, this + BUMP_RIDER);
             let axis = ((buttons << 11) as i32) >> 26;
-            let velocity = rdq(c, rider + RIDER_VELOCITY);
-            let facing = rdq(c, rider + RIDER_FACING);
+            let (velocity, facing) =
+                read_rider(c, rider, |x| (lanes(x.velocity), lanes(x.ground_forward)));
             let dot = fp(vdot(velocity, facing));
             let scale = lit(c, LIT_BUMP_AXIS0);
             let mut lean = FpuF32::from_i32(axis) * scale;
@@ -691,10 +654,12 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
     let rider = rd32(c, this + BUMP_RIDER);
     let rate = lit(c, LIT_BUMP_SLEW1_RATE);
-    wr32(c, rider + RIDER_SLEW1_TARGET, 0);
-    wrf(c, rider + RIDER_SLEW1_RATE, rate);
+    with_rider(c, rider, |x| {
+        x.slewed[1].target = 0.0;
+        x.slewed[1].rate = rate.to_f32();
+    });
     let rider = rd32(c, this + BUMP_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? == 0 {
         return Ok(());
     }
@@ -702,8 +667,9 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let rider = rd32(c, this + BUMP_RIDER);
     if gcall64(c, RIDER_GET_MAIN_STATE, &[rider])? == 4 {
         let rider = rd32(c, this + BUMP_RIDER);
-        let owner = rd32(c, rider + RIDER_OWNER);
-        gcall(c, PLAY_LAND_ANIM, [owner.wrapping_add(0x2b0)])?;
+        let owner = read_rider(c, rider, |x| x.rider_handler);
+        let ctrl = owner.wrapping_add(RAILSLIDE_CONTROL);
+        c.lend_whole(&[ctrl], |c| gcall(c, PLAY_LAND_ANIM, [ctrl]))?;
         let rider = rd32(c, this + BUMP_RIDER);
         gcall(c, RIDER_SET_SUB_STATE, [rider, 7])?;
         return Ok(());
@@ -733,7 +699,7 @@ pub fn rider_spin_sub_try_reverse(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok(0);
     }
     let pi = lit(c, LIT_PI);
-    let angle = rdf(c, this + SPIN_ANGLE);
+    let angle = FpuF32::from_f32(read_spin_control(c, this, |s| s.trick_spin));
     let inv_two_pi = lit(c, LIT_INV_TWO_PI);
     let half = FpuF32::from_f32(0.5);
     let turned = angle + pi;
@@ -743,19 +709,25 @@ pub fn rider_spin_sub_try_reverse(c: &mut Cpu, this: u32) -> R<u32> {
         whole = whole - FpuF32::ONE;
     }
     let two_pi = lit(c, LIT_TWO_PI);
-    let rate = -rdf(c, this + SPIN_RATE);
-    let f2c = -rdf(c, this + SPIN_F2C);
-    let f18 = -rdf(c, this + SPIN_F18);
-    let f10 = -rdf(c, this + SPIN_F10);
+    let (rate, f2c, f18, f10) = read_spin_control(c, this, |s| {
+        (
+            -FpuF32::from_f32(s.trick_flip),
+            -FpuF32::from_f32(s.air_adj_flip),
+            -FpuF32::from_f32(s.cur_flip),
+            -FpuF32::from_f32(s.des_flip),
+        )
+    });
     let wrapped = turned - whole * two_pi;
-    wrf(c, this + SPIN_RATE, rate);
-    wrf(c, this + SPIN_F2C, f2c);
-    wrf(c, this + SPIN_ANGLE, wrapped);
-    wrf(c, this + SPIN_F18, f18);
-    wrf(c, this + SPIN_F10, f10);
+    with_spin_control(c, this, |s| {
+        s.trick_flip = rate.to_f32();
+        s.air_adj_flip = f2c.to_f32();
+        s.trick_spin = wrapped.to_f32();
+        s.cur_flip = f18.to_f32();
+        s.des_flip = f10.to_f32();
+    });
     c.f[12] = MINUS_ONE;
     let rider = rd32(c, this + SPIN_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, ANIM_PLAY_ANIM, [anim, SPIN_REVERSE_ANIM, 0])?;
     Ok(1)
 }
@@ -770,8 +742,16 @@ fn save_list(c: &mut Cpu, this: u32, frame: u32, list: RiderList) -> R<()> {
     loop {
         let actor = list_get(c, this, list, i as u32);
         let rider = rd32(c, actor + ACTOR_RIDER);
-        let replay = rd32(c, rider + RIDER_REPLAY);
-        gvcall(c, replay, REPLAY_VTABLE, REPLAY_SAVE_SLOT, &[frame])?;
+        let replay = read_rider(c, rider, |x| x.rider_handler);
+        // The replay object is the rider handler: `Save` reads its ground motion and handler
+        // state parts.
+        let parts = [
+            replay.wrapping_add(GROUND_MOTION),
+            replay.wrapping_add(RIDER_HANDLER_STATE),
+        ];
+        c.peek_at(&parts, |c| {
+            gvcall(c, replay, REPLAY_VTABLE, REPLAY_SAVE_SLOT, &[frame])
+        })?;
         i = i.wrapping_add(1);
         if i >= list_count(c, this, list) {
             return Ok(());
@@ -799,7 +779,10 @@ pub fn ai_save_state(c: &mut Cpu, this: u32, frame: u32) -> R<()> {
 /// `s->Write(self, 0x14)`, the slot-1 call with the stream also riding in `a3`. Answers the
 /// callee's `v0`.
 pub fn rider_gate_sub_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<u32> {
-    gvcall(c, stream, 0, STREAM_WRITE_SLOT, &[this, 0x14, stream])
+    // `this` is the gate control part: `Write` reads its 0x14 bytes.
+    c.peek_span(this, 0x14, |c| {
+        gvcall(c, stream, 0, STREAM_WRITE_SLOT, &[this, 0x14, stream])
+    })
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -912,9 +895,38 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The raw layouts the fixtures write (the typed parts' own fields).
+    const OWNER_STATE: u32 = 0x30;
+    const OWNER_VELOCITY: u32 = 0x60;
+    const WIPEOUT_REC_POS1: u32 = 0x10;
+    const WIPEOUT_REC_ROT1: u32 = 0x20;
+    const WIPEOUT_REC_POS2: u32 = 0x30;
+    const WIPEOUT_REC_ROT2: u32 = 0x40;
+    const WIPEOUT_REC_PHASE: u32 = 0x50;
+    const WIPEOUT_STARTED: u32 = 0x54;
+    const WIPEOUT_IMPACT: u32 = 0x60;
+    const WIPEOUT_TIMER: u32 = 0x70;
+    const SPIN_F10: u32 = 0x10;
+    const SPIN_F18: u32 = 0x18;
+    const SPIN_ANGLE: u32 = 0x20;
+    const SPIN_RATE: u32 = 0x24;
+    const SPIN_F2C: u32 = 0x2c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+
+    // Rider offsets only the fixtures write.
+    const RIDER_OWNER: u32 = 0x77c;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_METRIX: u32 = 0x790;
+    const RIDER_NODE1: u32 = 0x89c;
+    const RIDER_NODE2: u32 = 0x8a4;
+    const RIDER_PROGRESS: u32 = 0x470;
+    const RIDER_FACING: u32 = 0x3a0;
+    const RIDER_TRICK_A: u32 = 0x320;
+    const RIDER_TRICK_B: u32 = 0x324;
+    const RIDER_REPLAY: u32 = 0x77c;
 
     const SEEDS: u32 = 300;
     const SEEDS_PHASE0: u32 = 900;

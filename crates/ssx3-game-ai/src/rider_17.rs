@@ -1,8 +1,9 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-17`): `Rider_TryStartHandplant`,
 //! `Rider_ResolveRiderCollision` and `Rider_PlayBumpAnim`.
 //!
-//! The rider, its input/state objects and the records the register-level code still reads stay in
-//! guest RAM at their layout, through the named offsets below. Every temporary of the old bodies
+//! The rider's named fields go through the typed `Rider`; its input/state objects and the records
+//! the register-level code still reads stay in guest RAM at their layout, through the named
+//! offsets below. Every temporary of the old bodies
 //! (the board axes, the dot products, the speed factor, the clamped impulse, the dead-end
 //! scratch quadwords they parked on their frames) is a Rust value. The buffers register-level
 //! callees fill or read live in a scratch frame below `sp` of the size and at the offsets the old
@@ -28,11 +29,16 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    BOARD_PRESS_CONTROL, CHEAT_FX, HANDPLANT_CONTROL, HANDPLANT_MOTION, WIPEOUT_MOTION,
+    read_handplant_motion, read_wipeout_motion,
+};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,49 +90,13 @@ const SPEECH_RIDER_BUMP: u32 = 0x002a_0e70;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's position (`+0x110`), the board axes (`+0x160` z, `+0x170` y, `+0x180` x; the
-/// `+0x180` quadword's `z` lane is the up vector's), the side axis (`+0x1a0`), the forward vector
-/// (`+0x1b0`), the facing (`+0x1c0`), the velocity (`+0x1e0`, the height at `+0x1e8`).
-const R_POS: u32 = 0x110;
-const R_AXIS_Z: u32 = 0x160;
-const R_AXIS_Y: u32 = 0x170;
-const R_AXIS_X: u32 = 0x180;
-const R_UP_Z: u32 = 0x188;
-const R_SIDE: u32 = 0x1a0;
-const R_FORWARD: u32 = 0x1b0;
-const R_FACING: u32 = 0x1c0;
-const R_VEL: u32 = 0x1e0;
-const R_HEIGHT: u32 = 0x1e8;
-/// The maximum speed handed to the air predictor (`+0x2e4`), the spin angle (`+0x2dc`) and the
-/// goofy flag (`+0x320`).
-const R_LAUNCH: u32 = 0x2e4;
-const R_SPIN: u32 = 0x2dc;
-const R_GOOFY: u32 = 0x320;
-/// The ground normal (`+0x370`).
-const R_GROUND_NORMAL: u32 = 0x370;
-/// The rider's actor subobject (its vtable pointer first), the state handler (`+0x77c`; its
-/// `+0x30` is the air state; also the AI/control object), the animation controller (`+0x784`),
-/// the air predictor (`+0x788`), the overlap list (`+0x860`) and the index into the other
-/// rider's collision records (`+0x86c`; the records are 0x24 bytes each from the object's start,
-/// the distance at `+8`).
+/// The rider's actor subobject (its vtable pointer first, `+0x6c0`: left in guest RAM) handed to
+/// the vtable calls; the collision records of the rider (`relations`, 0x24 bytes each from the
+/// object's start, the distance at `+8`; `RECORDS` of them).
 const R_ACTOR: u32 = 0x6c0;
-const R_HANDLER: u32 = 0x77c;
-const R_ANIM: u32 = 0x784;
-const R_PREDICTOR: u32 = 0x788;
-const R_OVERLAPS: u32 = 0x860;
-const R_RECORD_INDEX: u32 = 0x86c;
+const RECORDS: u32 = 6;
 const RECORD_SIZE: u32 = 0x24;
 const RECORD_DIST: u32 = 8;
-/// The handler's air state (`+0x30`).
-const H_AIR_STATE: u32 = 0x30;
-/// The handler (control) object's fields the handplant start uses: the cheat-code record
-/// (`+0xd20`), the handplant state (`+0x110`), the handplant sub (`+0x370`) and the flag that
-/// goes into its init (`+0x1a4`); the board press sub of `Rider_PlayBumpAnim` (`+0x1d0`).
-const AI_CHEAT: u32 = 0xd20;
-const AI_STATE: u32 = 0x110;
-const AI_SUB: u32 = 0x370;
-const AI_SUB_FLAG: u32 = 0x1a4;
-const AI_BOARD_PRESS: u32 = 0x1d0;
 /// The actor's vtable slots: `getDirection` (slot 2) and `getPosition` (slot 5).
 const ACTOR_GET_DIRECTION: u32 = 2;
 const ACTOR_GET_POSITION: u32 = 5;
@@ -320,18 +290,21 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// return 1; otherwise return 0.
 pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
     framed(c, 0x110, |c, buf| {
-        let ai = rd32(c, r.wrapping_add(R_HANDLER));
-        gcall(c, RECORD_CHEAT_CODE_INPUT, [ai.wrapping_add(AI_CHEAT), 2])?;
+        let ai = read_rider(c, r, |x| x.rider_handler);
+        let cheat = ai.wrapping_add(CHEAT_FX);
+        c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 2]))?;
         if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
             // In the air: high enough, upright, not already planting.
             let lowest = lit(c, LIT_MIN_HEIGHT);
-            if rdf(c, r.wrapping_add(R_HEIGHT)).lt(lowest) {
+            let height = read_rider(c, r, |x| FpuF32::from_f32(x.velocity[2]));
+            if height.lt(lowest) {
                 return Ok(0);
             }
-            if rdf(c, r.wrapping_add(R_UP_Z)).lt(FpuF32::ZERO) {
+            let up_z = read_rider(c, r, |x| FpuF32::from_f32(x.rider_root[2][2]));
+            if up_z.lt(FpuF32::ZERO) {
                 return Ok(0);
             }
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, HANDPLANT_ANIM_LAYER])?;
             if entry.wrapping_sub(HANDPLANT_ANIM_FIRST) < HANDPLANT_ANIM_COUNT {
                 return Ok(0);
@@ -340,20 +313,22 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
 
         // The speed, and the probe direction (the normalised velocity when moving, else the
         // forward vector).
-        let vel = rdq(c, r.wrapping_add(R_VEL));
+        let (vel, forward, pos) = read_rider(c, r, |x| {
+            (lanes(x.velocity), lanes(x.matrix[1]), lanes(x.position))
+        });
         let speed = fpu(vlength(vel));
         let moving = lit(c, LIT_MOVING);
         let dir = if moving.lt(speed) {
             vscale(vel, VuF32::div(VuF32::ONE, vu(speed)))
         } else {
-            rdq(c, r.wrapping_add(R_FORWARD))
+            forward
         };
 
         // probe = pos + dir * 300; the nearest rail to the probe.
-        let probe = vadd(rdq(c, r.wrapping_add(R_POS)), vscale(dir, vu(RADIUS)));
+        let probe = vadd(pos, vscale(dir, vu(RADIUS)));
         wrq(c, buf.wrapping_add(RAIL_PROBE), probe);
         c.f[12] = RADIUS.0;
-        let overlaps = rd32(c, r.wrapping_add(R_OVERLAPS));
+        let overlaps = read_rider(c, r, |x| x.overlap_list);
         let out = buf.wrapping_add(RAIL_OUT);
         let found = gcall(
             c,
@@ -378,9 +353,8 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         }
         // Ahead of the rider: (rail - pos) . vel >= 0.
         let rail_pos = rdq(c, out);
-        let pos = rdq(c, r.wrapping_add(R_POS));
+        let (pos, vel_now) = read_rider(c, r, |x| (lanes(x.position), lanes(x.velocity)));
         let to_rail = vsub(rail_pos, pos);
-        let vel_now = rdq(c, r.wrapping_add(R_VEL));
         if fpu(vdot(vel_now, to_rail)).lt(FpuF32::ZERO) {
             return Ok(0);
         }
@@ -397,7 +371,6 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         };
         // The rail direction, flipped to face the velocity.
         let rail_dir = rdq(c, out.wrapping_add(RAIL_DIR));
-        let vel_now = rdq(c, r.wrapping_add(R_VEL));
         let factor = clamped * HALF;
         if fpu(vdot(rail_dir, vel_now)).lt(FpuF32::ZERO) {
             let flipped = vscale(rail_dir, VuF32(MINUS_ONE));
@@ -407,11 +380,14 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         // Start the handplant.
         gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT_START])?;
         c.f[12] = factor.0;
-        let ai = rd32(c, r.wrapping_add(R_HANDLER));
-        gcall(c, HANDPLANT_STATE_SETUP, [ai.wrapping_add(AI_STATE), out])?;
-        let ai = rd32(c, r.wrapping_add(R_HANDLER));
-        let flag = rd32(c, ai.wrapping_add(AI_SUB_FLAG));
-        gcall(c, HANDPLANT_SUB_INIT, [ai.wrapping_add(AI_SUB), out, flag])?;
+        let ai = read_rider(c, r, |x| x.rider_handler);
+        let state = ai.wrapping_add(HANDPLANT_MOTION);
+        c.lend_at(&[state], |c| gcall(c, HANDPLANT_STATE_SETUP, [state, out]))?;
+        let ai = read_rider(c, r, |x| x.rider_handler);
+        let flag =
+            read_handplant_motion(c, ai.wrapping_add(HANDPLANT_MOTION), |m| m.is_toeside) as u32;
+        let sub = ai.wrapping_add(HANDPLANT_CONTROL);
+        c.lend_at(&[sub], |c| gcall(c, HANDPLANT_SUB_INIT, [sub, out, flag]))?;
         gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT])?;
         gcall(c, SET_MAIN_STATE, [r, MAIN_STATE_HANDPLANT])?;
         Ok(1)
@@ -435,14 +411,21 @@ fn a_rider_try_start_handplant(c: &mut Cpu) {
 /// random), the side axis 0x14b, the forward axis 0x149 / 0x148 by its sign.
 fn pick_wipeout(c: &mut Cpu, me: u32, n: u32) -> R<u32> {
     let nq = rdq(c, n);
-    let dz = fpu(vdot(rdq(c, me.wrapping_add(R_AXIS_Z)), nq));
-    let dy = fpu(vdot(rdq(c, me.wrapping_add(R_AXIS_Y)), nq));
-    let dx = fpu(vdot(rdq(c, me.wrapping_add(R_AXIS_X)), nq));
+    let (axis_z, axis_y, axis_x) = read_rider(c, me, |x| {
+        (
+            lanes(x.rider_root[0]),
+            lanes(x.rider_root[1]),
+            lanes(x.rider_root[2]),
+        )
+    });
+    let dz = fpu(vdot(axis_z, nq));
+    let dy = fpu(vdot(axis_y, nq));
+    let dx = fpu(vdot(axis_x, nq));
     let (adz, ady, adx) = (dz.abs(), dy.abs(), dx.abs());
     if adz.lt(ady) && adx.lt(ady) {
         if dy.lt(FpuF32::ZERO) {
             // Falling forward: six falls when fast, else three.
-            let speed = fpu(vlength(rdq(c, me.wrapping_add(R_VEL))));
+            let speed = fpu(vlength(lanes(read_rider(c, me, |x| x.velocity))));
             let gp = c.g[GP][0] as u32;
             let fast_limit = rdf(c, gp.wrapping_add(GP_FAST_FALL));
             let modulus = if fast_limit.lt(speed) { 6 } else { 3 };
@@ -491,21 +474,26 @@ pub fn rider_resolve_rider_collision(
         let impulse = vscale(normal, vu(clamped));
         if gcall(c, IS_ON_GROUND, [me])? != 0 {
             // vel += impulse - ground_normal * (impulse . ground_normal).
-            let ground = rdq(c, me.wrapping_add(R_GROUND_NORMAL));
-            let along = vdot(impulse, ground);
-            let rest = vsub(impulse, vscale(ground, along));
-            let vel = rdq(c, me.wrapping_add(R_VEL));
-            wrq(c, me.wrapping_add(R_VEL), vadd(vel, rest));
+            with_rider(c, me, |x| {
+                let ground = lanes(x.ground_normal);
+                let along = vdot(impulse, ground);
+                let rest = vsub(impulse, vscale(ground, along));
+                x.velocity = floats(vadd(lanes(x.velocity), rest));
+            });
         } else {
             // vel += impulse; in the air (main state 1, or 2 with air state 1) prime the air
             // predictor.
-            let vel = rdq(c, me.wrapping_add(R_VEL));
-            wrq(c, me.wrapping_add(R_VEL), vadd(vel, impulse));
+            with_rider(c, me, |x| {
+                x.velocity = floats(vadd(lanes(x.velocity), impulse))
+            });
             let air = if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_AIR {
                 true
             } else if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
-                let handler = rd32(c, me.wrapping_add(R_HANDLER));
-                rd32(c, handler.wrapping_add(H_AIR_STATE)) == AIR_STATE_PRIME
+                let handler = read_rider(c, me, |x| x.rider_handler);
+                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                    m.wipeout_motion_state
+                }) as u32
+                    == AIR_STATE_PRIME
             } else {
                 false
             };
@@ -516,10 +504,11 @@ pub fn rider_resolve_rider_collision(
                 let actor = me.wrapping_add(R_ACTOR);
                 let pos = gvcall(c, actor, 0, ACTOR_GET_POSITION, &[])?;
                 let dir = gvcall(c, actor, 0, ACTOR_GET_DIRECTION, &[])?;
-                let predictor = rd32(c, me.wrapping_add(R_PREDICTOR));
-                c.f[12] = rd32(c, me.wrapping_add(R_LAUNCH));
+                let (predictor, launch) =
+                    read_rider(c, me, |x| (x.air_predictor, x.terminal_velocity.to_bits()));
+                c.f[12] = launch;
                 gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, dir])?;
-                let facing = rdq(c, me.wrapping_add(R_FACING));
+                let facing = lanes(read_rider(c, me, |x| x.matrix[2]));
                 let n_now = rdq(c, n);
                 let moving_into = fpu(vdot(n_now, facing)) * clamped;
                 if FpuF32::ZERO.lt(moving_into) {
@@ -542,13 +531,19 @@ pub fn rider_resolve_rider_collision(
 
         // The hit record: contact point `pos + n * record.dist`, velocity direction, `n`, impulse.
         let info = buf.wrapping_add(COLLISION_HIT);
-        let index = rd32(c, other.wrapping_add(R_RECORD_INDEX));
-        let record = me.wrapping_add(index.wrapping_mul(RECORD_SIZE));
-        let dist = rd32(c, record.wrapping_add(RECORD_DIST));
+        let index = read_rider(c, other, |x| x.ai_index) as u32;
+        let dist = if index < RECORDS {
+            read_rider(c, me, |x| x.relations[index as usize].distance.to_bits())
+        } else {
+            // An index past the six records reads whatever the rider holds there.
+            let record = me.wrapping_add(index.wrapping_mul(RECORD_SIZE));
+            rd32(c, record.wrapping_add(RECORD_DIST))
+        };
         let n_now = rdq(c, n);
-        let contact = vadd(rdq(c, me.wrapping_add(R_POS)), vscale(n_now, VuF32(dist)));
+        let position = read_rider(c, me, |x| lanes(x.position));
+        let contact = vadd(position, vscale(n_now, VuF32(dist)));
         wrq(c, info.wrapping_add(HIT_POINT), contact);
-        let velocity_dir = vnormalize(rdq(c, me.wrapping_add(R_VEL)));
+        let velocity_dir = vnormalize(lanes(read_rider(c, me, |x| x.velocity)));
         let debug = rd32(c, DEBUG_FLAGS);
         let n_now = rdq(c, n);
         wrq(c, info.wrapping_add(HIT_DIR), velocity_dir);
@@ -598,7 +593,7 @@ fn a_rider_resolve_rider_collision(c: &mut Cpu) {
 
 /// Start the bump animation `id` on the rider's animation controller (blend -1.0 in `f12`).
 fn play(c: &mut Cpu, me: u32, id: u32) -> R<()> {
-    let anim = rd32(c, me.wrapping_add(R_ANIM));
+    let anim = read_rider(c, me, |x| x.rider_anim);
     c.f[12] = MINUS_ONE;
     gcall(c, PLAY_ANIM, [anim, id, 0])?;
     Ok(())
@@ -620,8 +615,9 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
         }
         // Sub state 1 (cancel the board press), 0, 2 or 7.
         if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_PRESS {
-            let ai = rd32(c, me.wrapping_add(R_HANDLER));
-            gcall(c, BOARD_PRESS_CANCEL, [ai.wrapping_add(AI_BOARD_PRESS)])?;
+            let ai = read_rider(c, me, |x| x.rider_handler);
+            let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
+            c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
         } else {
             let plays = gcall(c, GET_SUB_STATE, [me])? == 0
                 || gcall(c, GET_SUB_STATE, [me])? == 2
@@ -633,7 +629,7 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
 
         // d = dot(forward, normal): front and back bumps by the limits.
         let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
-        let forward = rdq(c, me.wrapping_add(R_FORWARD));
+        let forward = lanes(read_rider(c, me, |x| x.matrix[1]));
         let d = fpu(vdot(forward, normal));
         let mut played = 0;
         let front = lit(c, LIT_FRONT);
@@ -645,8 +641,8 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
                 play(c, me, BUMP_BACK)?;
             } else {
                 // The side bump: side = dot(side axis, normal), negated for goofy riders.
-                let side_axis = rdq(c, me.wrapping_add(R_SIDE));
-                let goofy = rd32(c, me.wrapping_add(R_GOOFY));
+                let (side_axis, goofy) =
+                    read_rider(c, me, |x| (lanes(x.matrix[0]), x.is_riding_fakie as u32));
                 let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
                 let mut side = fpu(vdot(side_axis, normal));
                 if goofy != 0 {
@@ -657,14 +653,14 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
                 let hard = bump_speed.lt(hard_speed)
                     && {
                         let hard_vel = lit(c, LIT_HARD_VEL);
-                        let vel = rdq(c, me.wrapping_add(R_VEL));
+                        let vel = lanes(read_rider(c, me, |x| x.velocity));
                         hard_vel.lt(fpu(vlength(vel)))
                     }
                     && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1];
                 let negative = side.lt(FpuF32::ZERO) as usize;
                 if hard {
                     // A small spin (|a| < 2 pi) gets a random number of half turns.
-                    let spin = rdf(c, me.wrapping_add(R_SPIN));
+                    let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
                     let two_pi = lit(c, LIT_TWO_PI);
                     if spin.abs().lt(two_pi) {
                         let (modulus, step, bias) = if spin.lt(FpuF32::ZERO) {
@@ -675,10 +671,10 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
                             (5, LIT_STEP_ZERO, 2)
                         };
                         let k = (gcall(c, RAND_NEXT_GAME, [0u32; 0])? % modulus).wrapping_sub(bias);
-                        let spin = rdf(c, me.wrapping_add(R_SPIN));
+                        let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
                         let step = lit(c, step);
                         let turned = spin + FpuF32::from_i32(k as i32) * step;
-                        wr32(c, me.wrapping_add(R_SPIN), turned.0);
+                        with_rider(c, me, |x| x.spin_rate = turned.to_f32());
                     }
                     played = 1;
                     play(c, me, BUMP_HARD[negative])?;
@@ -723,7 +719,33 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// The handler's wipeout motion state (`+0x30`).
+    const H_AIR_STATE: u32 = 0x30;
     use super::*;
+
+    // The rider's fields the fixtures fill: the position, the board axes (`rider_root` rows, the
+    // up vector's z at `+0x188`), the side, forward and facing rows of the matrix, the velocity
+    // (the height at `+0x1e8`), the launch speed (`terminal_velocity`), the spin, the stance
+    // flag (`is_riding_fakie`), the ground normal, the handler, the animation controller, the air
+    // predictor, the overlap list and the index into the other rider's collision records
+    // (`ai_index`).
+    const R_POS: u32 = 0x110;
+    const R_AXIS_Z: u32 = 0x160;
+    const R_AXIS_Y: u32 = 0x170;
+    const R_AXIS_X: u32 = 0x180;
+    const R_SIDE: u32 = 0x1a0;
+    const R_FORWARD: u32 = 0x1b0;
+    const R_FACING: u32 = 0x1c0;
+    const R_VEL: u32 = 0x1e0;
+    const R_LAUNCH: u32 = 0x2e4;
+    const R_SPIN: u32 = 0x2dc;
+    const R_GOOFY: u32 = 0x320;
+    const R_GROUND_NORMAL: u32 = 0x370;
+    const R_HANDLER: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_PREDICTOR: u32 = 0x788;
+    const R_OVERLAPS: u32 = 0x860;
+    const R_RECORD_INDEX: u32 = 0x86c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 

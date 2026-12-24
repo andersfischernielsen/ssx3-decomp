@@ -23,6 +23,10 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_MOTION, read_wipeout_motion, with_board_trail_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,15 +45,6 @@ const EVENT_FLAGS_IS_SET: u32 = 0x0014_46a0;
 
 /// `cBoardTrailFX` / rider / handler / anim controller fields.
 const SELF_OWNER: u32 = 0x00;
-const SELF_DEPTH: u32 = 0x9c;
-const OWNER_STATE: u32 = 0x77c;
-const STATE_HIDDEN: u32 = 0x30;
-const OWNER_ANIM: u32 = 0x784;
-const OWNER_SURFACE: u32 = 0x438;
-const OWNER_AC4: u32 = 0xac4;
-const OWNER_AD0: u32 = 0xad0;
-const OWNER_AFC: u32 = 0xafc;
-const OWNER_B00: u32 = 0xb00;
 const EVENTS_OFFSET: u32 = 0xb0;
 const ANIM_ID_GET_GOING: u32 = 0x16;
 const ANIM_LAYER: u32 = 2;
@@ -76,7 +71,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// The surface switch: read the rider's surface, select the matching gp-relative depth constant
 /// and store its raw word at `self + 0x9c`, returning 1; unknown/out-of-range surfaces return 0.
 fn switch_surface(c: &mut Cpu, fx: u32, owner: u32) -> u64 {
-    let surface = c.lw(owner.wrapping_add(OWNER_SURFACE));
+    let surface = read_rider(c, owner, |r| r.surface_type) as i64 as u64;
     if surface >= 0xe {
         return 0;
     }
@@ -89,7 +84,7 @@ fn switch_surface(c: &mut Cpu, fx: u32, owner: u32) -> u64 {
     };
     let gp = c.g[GP][0] as u32;
     let value = c.bus.read32(gp.wrapping_add(offset));
-    c.bus.write32(fx.wrapping_add(SELF_DEPTH), value);
+    with_board_trail_fx(c, fx, |t| t.cur_depth = f32::from_bits(value));
     1
 }
 
@@ -109,8 +104,10 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
     let state = call_full(c, RIDER_GET_MAIN_STATE, [owner_full, 0, 0, 0, 0, 0, 0, 0])?;
     if state == 2 {
         let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
-        let handler = c.lw(owner.wrapping_add(OWNER_STATE)) as u32;
-        let hidden = c.lw(handler.wrapping_add(STATE_HIDDEN));
+        let handler = read_rider(c, owner, |r| r.rider_handler);
+        let hidden = read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+            m.wipeout_motion_state
+        });
         if hidden != 0 {
             return Ok(0);
         }
@@ -119,24 +116,26 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
         let state = call_full(c, RIDER_GET_MAIN_STATE, [owner_full, 0, 0, 0, 0, 0, 0, 0])?;
         if state != 0 {
             let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
-            let can_draw = if c.lw(owner.wrapping_add(OWNER_AC4)) == 0 {
-                false
-            } else if c.lw(owner.wrapping_add(OWNER_AD0)) != 0 {
-                false
-            } else {
-                0u64 < c.lw(owner.wrapping_add(OWNER_AFC))
-            };
+            let (in_nis, hidden_nis, show_board_fx, on_ground_nis) = read_rider(c, owner, |r| {
+                (
+                    r.is_in_nis,
+                    r.hidden_nis,
+                    r.nis_show_board_visual_fx,
+                    r.on_ground_nis,
+                )
+            });
+            let can_draw = in_nis != 0 && hidden_nis == 0 && show_board_fx != 0;
             if !can_draw {
                 return Ok(0);
             }
-            if c.lw(owner.wrapping_add(OWNER_B00)) == 0 {
+            if on_ground_nis == 0 {
                 return Ok(0);
             }
         }
     }
 
     let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
-    let anim = c.lw(owner.wrapping_add(OWNER_ANIM));
+    let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
     let anim_id = call_full(
         c,
         ANIM_GET_CURRENT_ID,
@@ -144,7 +143,7 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
     )?;
     let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
     if anim_id == ANIM_ID_GET_GOING as u64 {
-        let anim = c.lw(owner.wrapping_add(OWNER_ANIM));
+        let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
         let seq = call_full(
             c,
             ANIM_GET_CURRENT_SEQUENCE,
@@ -154,7 +153,7 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
         let flags0 = call_full(c, EVENT_FLAGS_IS_SET, [events, 0, 0, 0, 0, 0, 0, 0])?;
         let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
         if flags0 != 0 {
-            let anim = c.lw(owner.wrapping_add(OWNER_ANIM));
+            let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
             let seq = call_full(
                 c,
                 ANIM_GET_CURRENT_SEQUENCE,
@@ -201,12 +200,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const STATE_HIDDEN: u32 = 0x30;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use std::ptr::addr_of_mut;
+
+    const OWNER_STATE: u32 = 0x77c;
+    const OWNER_ANIM: u32 = 0x784;
+    const OWNER_SURFACE: u32 = 0x438;
+    const OWNER_AC4: u32 = 0xac4;
+    const OWNER_AD0: u32 = 0xad0;
+    const OWNER_AFC: u32 = 0xafc;
+    const OWNER_B00: u32 = 0xb00;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardtrailfx`).
     const GATE: u32 = DATA + 0x3d30;

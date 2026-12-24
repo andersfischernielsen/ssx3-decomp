@@ -532,7 +532,7 @@ fn boost_node_apply_boost(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
     framed(c, APPLY_FRAME, |c, buf| {
         let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
         let boost = rdq(c, at(this, NODE_BOOST));
-        let vel = rdq(c, velocity);
+        let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
         let zero = FpuF32::ZERO;
         let boost = if boost[..3].iter().all(|l| FpuF32(l.0).eq_s(zero)) {
             normalised(vel)
@@ -572,7 +572,7 @@ fn boost_modifier_v07(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
     framed(c, MODIFIER_FRAME, |c, buf| {
         let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
         let limit = rdf(c, at(this, MOD_LIMIT));
-        let vel = rdq(c, velocity);
+        let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
         let dir = rdq(c, at(this, MOD_DIRECTION));
         let room = limit - FpuF32(dot4(vel, dir).0);
         if !FpuF32::ZERO.lt(room) {
