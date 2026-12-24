@@ -7,7 +7,7 @@
 //!
 //! All state stays in guest RAM where the register-level code reads it, through named offsets
 //! (the owner's sub-state word, the AI manager's race-state words and state objects, the HUD
-//! message array, the rider's fields). Calls into code that is still register-level (the
+//! message array; the rider's fields go through the typed `Rider`). Calls into code that is still register-level (the
 //! `RiderBase_*` and `Rider_Set*State` bodies, the race-state virtuals, the audio and replay
 //! reset calls, the path's event query, `Path_GetPointAtDistance`, `ComputerActorRider_ComputeSteer`)
 //! stay `gcall` / `gvcall`, with exactly the arguments the callee reads: the audit found no read of
@@ -32,13 +32,13 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdf, rdq, vlength, wr32};
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,21 +88,6 @@ const STATE_VTABLE: u32 = 0;
 const STATE_SLOT_ENTER: u32 = 1;
 const STATE_SLOT_EXIT: u32 = 2;
 const STATE_SLOT_UPDATE: u32 = 3;
-
-// A rider (`cRider`).
-const RIDER_POS: u32 = 0x110;
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_POWERUP_BOOST_TIMER: u32 = 0x2e8;
-const RIDER_POWERUP_TRICK_TIMER: u32 = 0x2ec;
-const RIDER_FINISH_TIME: u32 = 0x470;
-const RIDER_AHEAD: u32 = 0x490;
-/// Distance along the path and the lateral offset: the event query's range start and end.
-const RIDER_PATH_DIST: u32 = 0x4c0;
-const RIDER_PATH_SIDE: u32 = 0x4c4;
-const RIDER_OWNER: u32 = 0x77c;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_INDEX: u32 = 0x86c;
-const RIDER_PATH: u32 = 0xab8;
 
 /// `gp - 0x848`: the game object whose `+0x84` object holds the replay at `+0x28`.
 const GP_GAME: u32 = 0x848;
@@ -241,7 +226,7 @@ pub fn ai_update_race_state(c: &mut Cpu, ai: u32) -> R<()> {
 /// `bool Rider_TryEnterFinishLine(cRider* rider)` (0x116378): once the finish time (`+0x470`) is
 /// not negative (`c.le.s`: `-0` and denormals count as zero) the rider enters sub state 10.
 pub fn rider_try_enter_finish_line(c: &mut Cpu, rider: u32) -> R<u32> {
-    let finish = rdf(c, rider.wrapping_add(RIDER_FINISH_TIME));
+    let finish = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
     if !FpuF32::ZERO.le(finish) {
         return Ok(0);
     }
@@ -257,13 +242,15 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
     if force == 0 && reason == 0 {
         return Ok(0);
     }
-    wr32(c, rider.wrapping_add(RIDER_POWERUP_BOOST_TIMER), 0);
-    wr32(c, rider.wrapping_add(RIDER_POWERUP_TRICK_TIMER), 0);
+    with_rider(c, rider, |r| {
+        r.power_up_boost_timer = 0.0;
+        r.power_up_trick_timer = 0.0;
+    });
     if reason == 1 || reason == 4 {
-        let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+        let metrix = read_rider(c, rider, |r| r.metrix);
         gcall(c, SHOW_WRONG_WAY, [metrix])?;
     }
-    let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+    let owner = read_rider(c, rider, |r| r.rider_handler);
     wr32(
         c,
         owner.wrapping_add(OWNER_AUTO_RESET),
@@ -276,7 +263,7 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
     let app = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
     let module = rd32(c, app.wrapping_add(GAME_REPLAY_HOLDER));
     let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
-    let index = rd32(c, rider.wrapping_add(RIDER_INDEX));
+    let index = read_rider(c, rider, |r| r.ai_index) as u32;
     gcall(c, REPLAY_ON_RIDER_RESET, [replay, index])?;
     Ok(1)
 }
@@ -321,7 +308,7 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
 pub fn computer_actor_rider_set_cruise_crouch(c: &mut Cpu, this: u32, cmd: u32) {
     let fast = lit(c, LIT_FAST_SPEED);
     let rider = rd32(c, this.wrapping_add(CAR_RIDER));
-    let speed = vlength(rdq(c, rider.wrapping_add(RIDER_VELOCITY)));
+    let speed = vlength(lanes(read_rider(c, rider, |r| r.velocity)));
     let mut crouch = lit(c, LIT_CRUISE_CROUCH);
     let own_speed = rdf(c, this.wrapping_add(CAR_SPEED));
     if speed.lt(fast) {
@@ -355,9 +342,9 @@ pub fn computer_actor_rider_think_prewind(c: &mut Cpu, this: u32, pad: u32) -> R
 
 fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     let rider = rd32(c, this.wrapping_add(CAR_RIDER));
-    let path = rd32(c, rider.wrapping_add(RIDER_PATH));
-    c.f[12] = rd32(c, rider.wrapping_add(RIDER_PATH_DIST));
-    c.f[13] = (rdf(c, rider.wrapping_add(RIDER_PATH_SIDE)) + FpuF32::from_f32(50.0)).0;
+    let (path, dist, side) = read_rider(c, rider, |r| (r.ai_path, r.prev_path_param, r.path_param));
+    c.f[12] = FpuF32::from_f32(dist).0;
+    c.f[13] = (FpuF32::from_f32(side) + FpuF32::from_f32(50.0)).0;
     let n = gvcall(c, path, PATH_VTABLE, PATH_SLOT_EVENTS, &[buf, MAX_EVENTS])? as i32;
     if n > MAX_EVENTS as i32 {
         (c.hooks.fatal)(
@@ -370,7 +357,7 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     let buttons = pad.wrapping_add(PAD_BUTTONS);
     let rider = rd32(c, this.wrapping_add(CAR_RIDER));
     let limit = rdf(c, this.wrapping_add(CAR_DESIRED_SPEED)) - lit(c, LIT_SPEED_MARGIN);
-    if vlength(rdq(c, rider.wrapping_add(RIDER_VELOCITY))).lt(limit) {
+    if vlength(lanes(read_rider(c, rider, |r| r.velocity))).lt(limit) {
         let w = rd32(c, buttons);
         wr32(c, buttons, w | BUTTON_BOOST);
     }
@@ -379,7 +366,7 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         let start = rdq(c, this.wrapping_add(CAR_JUMP_START));
         let span = sub4(rdq(c, this.wrapping_add(CAR_JUMP_END)), start);
         let rider = rd32(c, this.wrapping_add(CAR_RIDER));
-        let from = sub4(rdq(c, rider.wrapping_add(RIDER_POS)), start);
+        let from = sub4(lanes(read_rider(c, rider, |r| r.position)), start);
         if vlength(from).lt(vlength(span) - FpuF32::from_f32(50.0)) {
             let w = rd32(c, buttons);
             wr32(c, buttons, w | BUTTON_JUMP);
@@ -394,10 +381,8 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         let w = rd32(c, buttons);
         wr32(c, buttons, w | BUTTON_JUMP);
         let rider = rd32(c, this.wrapping_add(CAR_RIDER));
-        let diff = sub4(
-            rdq(c, rider.wrapping_add(RIDER_AHEAD)),
-            rdq(c, rider.wrapping_add(RIDER_POS)),
-        );
+        let (ahead, position) = read_rider(c, rider, |r| (r.path_pos, r.position));
+        let diff = sub4(lanes(ahead), lanes(position));
         let half = diff.map(|lane| lane * VuF32::from_f32(0.5));
         let out = buf.wrapping_add(PREWIND_VEC_OUT);
         let target = buf.wrapping_add(PREWIND_VEC_TARGET);
@@ -533,6 +518,15 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
 
     const SEEDS: u32 = 300;
+    // The rider's fields the fixtures write raw.
+    const RIDER_POS: u32 = 0x110;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_AHEAD: u32 = 0x490;
+    const RIDER_PATH_DIST: u32 = 0x4c0;
+    const RIDER_PATH_SIDE: u32 = 0x4c4;
+    const RIDER_OWNER: u32 = 0x77c;
+    const RIDER_PATH: u32 = 0xab8;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x7e8;
     const MAGIC: u32 = 0x4e38_a431;

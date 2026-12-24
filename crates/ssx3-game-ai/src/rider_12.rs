@@ -5,8 +5,9 @@
 //! `Rider_EmptyProgressHook`, `Rider_GetSyncChecksum`, `Player_GetTrickButton`,
 //! `Player_GetUberGrindButton`, `Player_PulseRumble` and `SSXAudioSystem_ArcadeSay20A8`.
 //!
-//! The rider, the player, the game object chain and the other records the register-level code
-//! still reads stay in guest RAM at their layout, through the named offsets below. Everything the
+//! The rider's fields go through the typed rider (`read_rider` / `with_rider`). The player, the
+//! game object chain and the other records the register-level code still reads stay in guest RAM
+//! at their layout, through the named offsets below. Everything the
 //! old bodies parked on their stacks is a Rust value, except the buffers a register-level callee
 //! fills or reads (`ScriptRider_ReadFields`, `Math_SinCos`, the wind impulse), which live in a
 //! scratch frame below `sp` of the size the old frame gave them (below its lowest register save).
@@ -28,11 +29,11 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -70,30 +71,17 @@ const WEATHER20: u32 = 0x002e_e570;
 
 // --- Rider fields. -----------------------------------------------------------------------------
 
+/// The rider's position and velocity quads, whose addresses go to `AirPredictor_Prime`.
 const R_POSITION: u32 = 0x110;
 const R_VELOCITY: u32 = 0x1e0;
-const R_BOOST: u32 = 0x2f0;
-const R_BOOST_PHASE: u32 = 0x2f4;
-/// The state object's records (`+0x77c`): `+0x350` is set to 1 and `+0x290` cleared on a reset.
-const R_STATE: u32 = 0x77c;
+/// The state object's records (`rider_handler`): `+0x350` is set to 1 and `+0x290` cleared on a
+/// reset.
 const STATE_RESET_FLAG: u32 = 0x350;
 const STATE_CLEAR: u32 = 0x290;
-const R_FINISH_TIME: u32 = 0x470;
-const R_QUIT: u32 = 0x480;
-const R_DIST_ESTIMATE: u32 = 0x4d0;
+/// The base object (`cScriptObjRider`, which the typed rider leaves in guest RAM).
 const R_BASE: u32 = 0x6c0;
-const R_AIR: u32 = 0x788;
-/// The metrix (`+0x790`): `+0x198` is the number of rows.
-const R_METRIX: u32 = 0x790;
+/// The metrix (`metrix`): `+0x198` is the number of rows.
 const METRIX_COUNT: u32 = 0x198;
-const R_AI_INDEX: u32 = 0x86c;
-const R_TRANSITION: u32 = 0x870;
-const R_IS_HUMAN: u32 = 0x874;
-const R_SCRIPT: u32 = 0xac4;
-const R_BOOST_ENABLED: u32 = 0xb2c;
-/// The checksummed words: position (three), then four more.
-const R_CHECKSUM_A: [u32; 3] = [0x110, 0x114, 0x118];
-const R_CHECKSUM_B: [u32; 4] = [0x120, 0x124, 0x128, 0x12c];
 
 /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
 const P_BINDING: u32 = 0xdf0;
@@ -240,6 +228,16 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
+/// A rider's finish time as an FPU value.
+fn finish_time(c: &mut Cpu, r: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, r, |x| x.finish_time))
+}
+
+/// A rider's estimated distance to the finish as an FPU value.
+fn dist_to_finish(c: &mut Cpu, r: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, r, |x| x.dist_to_finish))
+}
+
 // --- Rider_EstimateFinishTime (0x122d78). --------------------------------------------------------
 
 /// `int Rider_EstimateFinishTime(Rider* r)`: the tick count plus the estimate distance over the
@@ -251,7 +249,7 @@ pub fn rider_estimate_finish_time(c: &mut Cpu, r: u32) -> R<u32> {
     let ticks = event_ticks(c, world);
     gcall(c, GET_START_DIST, [r])?;
     let start = FpuF32(c.f[0]);
-    let est = rdf(c, r.wrapping_add(R_DIST_ESTIMATE));
+    let est = dist_to_finish(c, r);
     let n = FpuF32::from_i32(ticks as i32);
     let mut speed = (start - est).div(n);
     let base = r.wrapping_add(R_BASE);
@@ -263,7 +261,7 @@ pub fn rider_estimate_finish_time(c: &mut Cpu, r: u32) -> R<u32> {
         let floor = THIRTY - FpuF32::from_i32(idx as i32);
         speed = rate_step_60(c, floor);
     }
-    let est = rdf(c, r.wrapping_add(R_DIST_ESTIMATE));
+    let est = dist_to_finish(c, r);
     Ok(ticks.wrapping_add(est.div(speed).to_i32() as u32))
 }
 
@@ -279,12 +277,12 @@ fn a_rider_estimate_finish_time(c: &mut Cpu) {
 /// `int Rider_EstimateFinalScore(Rider* r)`: the row count plus one, plus the distance past 1000
 /// times rows per remaining distance (at least 1).
 pub fn rider_estimate_final_score(c: &mut Cpu, r: u32) -> R<u32> {
-    let metrix = rd32(c, r.wrapping_add(R_METRIX));
+    let metrix = read_rider(c, r, |x| x.metrix);
     let rows = rd32(c, metrix.wrapping_add(METRIX_COUNT));
     let n = rows.wrapping_add(1);
     gcall(c, GET_START_DIST, [r])?;
     let start = FpuF32(c.f[0]);
-    let est = rdf(c, r.wrapping_add(R_DIST_ESTIMATE));
+    let est = dist_to_finish(c, r);
     let mut left = start - est;
     if left.lt(FpuF32::ONE) {
         left = FpuF32::ONE;
@@ -308,11 +306,11 @@ fn a_rider_estimate_final_score(c: &mut Cpu) {
 
 /// `void Rider_ForceReset(Rider* r)`: flag the state object, sub-state 9, main state 3, clear.
 pub fn rider_force_reset(c: &mut Cpu, r: u32) -> R<()> {
-    let st = rd32(c, r.wrapping_add(R_STATE));
+    let st = read_rider(c, r, |x| x.rider_handler);
     wr32(c, st.wrapping_add(STATE_RESET_FLAG), 1);
     gcall(c, SET_SUB_STATE, [r, 9])?;
     gcall(c, SET_MAIN_STATE, [r, 3])?;
-    let st = rd32(c, r.wrapping_add(R_STATE));
+    let st = read_rider(c, r, |x| x.rider_handler);
     wr32(c, st.wrapping_add(STATE_CLEAR), 0);
     Ok(())
 }
@@ -337,7 +335,7 @@ pub fn rider_update_from_script(
     f12: u32,
     f13: u32,
 ) -> R<()> {
-    if rd32(c, r.wrapping_add(R_SCRIPT)) == 0 {
+    if read_rider(c, r, |x| x.is_in_nis) == 0 {
         return Ok(());
     }
     framed(c, 0x30, |c, buf| {
@@ -411,7 +409,7 @@ pub fn rider_stop_transition(c: &mut Cpu, r: u32) -> R<()> {
     if c.read_object::<GameModule, _>(world, |m| m.view_man) == 0 {
         return Ok(());
     }
-    let index = rd32(c, r.wrapping_add(R_TRANSITION));
+    let index = read_rider(c, r, |x| x.view_index as u32);
     if (index as i32) < 0 {
         return Ok(());
     }
@@ -420,7 +418,7 @@ pub fn rider_stop_transition(c: &mut Cpu, r: u32) -> R<()> {
         return Ok(());
     }
     let g = game(c);
-    let index = rd32(c, r.wrapping_add(R_TRANSITION));
+    let index = read_rider(c, r, |x| x.view_index as u32);
     let world = rd32(c, g.wrapping_add(G_WORLD));
     let man = gcall(c, GET_TRANSITION_MAN, [world, index])?;
     gcall(c, TRANSITION_STOP, [man])?;
@@ -439,17 +437,15 @@ fn a_rider_stop_transition(c: &mut Cpu) {
 /// `void Rider_AddVelocity(Rider* r, const Vec4* v)`: add `v` to the velocity (`+0x1e0`); in main
 /// state 1, prime the air predictor with the new velocity.
 pub fn rider_add_velocity(c: &mut Cpu, r: u32, v: u32) -> R<()> {
-    let a = rdq(c, r.wrapping_add(R_VELOCITY));
     let b = rdq(c, v);
-    wrq(
-        c,
-        r.wrapping_add(R_VELOCITY),
-        [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]],
-    );
+    with_rider(c, r, |x| {
+        let a = lanes(x.velocity);
+        x.velocity = floats([a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]);
+    });
     if gcall(c, GET_MAIN_STATE, [r])? != 1 {
         return Ok(());
     }
-    let air = rd32(c, r.wrapping_add(R_AIR));
+    let air = read_rider(c, r, |x| x.air_predictor);
     c.f[12] = lit(c, LIT_AIR_STEP).0;
     gcall(
         c,
@@ -479,7 +475,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
         if c.g[V0][0] == 0 {
             break 'finish;
         }
-        let t = rdf(c, r.wrapping_add(R_FINISH_TIME));
+        let t = finish_time(c, r);
         if FpuF32::ZERO.le(t) {
             break 'finish;
         }
@@ -509,7 +505,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
                 c.f[12] = (f * per).0;
                 let whole = gcall(c, FIXUNSSFSI, [secs, settings])?;
                 if (whole as i32).wrapping_mul(60) < limit as i32 {
-                    wr32(c, r.wrapping_add(R_QUIT), 1);
+                    with_rider(c, r, |x| x.did_not_finish = 1);
                     gcall(c, ON_FINISH_RACE, [r])?;
                     let inst = gcall(c, AUDIO_GET_INSTANCE, [])?;
                     gcall(c, AUDIO_ARCADE_SAY_20A8, [inst, r, 2])?;
@@ -517,7 +513,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
                 }
             }
         }
-        if rd32(c, r.wrapping_add(R_QUIT)) == 1 {
+        if read_rider(c, r, |x| x.did_not_finish) == 1 {
             let g = game(c);
             let world = rd32(c, g.wrapping_add(G_WORLD));
             if c.read_object::<GameModule, _>(world, |m| m.current_state_id) == 4 {
@@ -525,7 +521,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
             }
         }
     }
-    let t = rdf(c, r.wrapping_add(R_FINISH_TIME));
+    let t = finish_time(c, r);
     Ok(FpuF32::ZERO.le(t))
 }
 
@@ -541,11 +537,11 @@ fn a_rider_check_race_finish(c: &mut Cpu) {
 /// `void Rider_MarkQuitRequested(Rider* r)`: a rider with a negative finish time becomes a
 /// did-not-finish, and its AI index entry in the DNF table is set.
 pub fn rider_mark_quit_requested(c: &mut Cpu, r: u32) -> R<()> {
-    let t = rdf(c, r.wrapping_add(R_FINISH_TIME));
+    let t = finish_time(c, r);
     if FpuF32::ZERO.le(t) {
         return Ok(());
     }
-    wr32(c, r.wrapping_add(R_QUIT), 1);
+    with_rider(c, r, |x| x.did_not_finish = 1);
     let base = r.wrapping_add(R_BASE);
     let idx = gvcall(c, base, 0, SLOT_AI_INDEX, &[base])?;
     wr32(c, (idx << 2).wrapping_add(QUIT_TABLE), 1);
@@ -563,11 +559,13 @@ fn a_rider_mark_quit_requested(c: &mut Cpu) {
 
 /// `void Rider_SetBoostEnabled(Rider* r, int on)`: the flag is tested as the whole register.
 pub fn rider_set_boost_enabled(c: &mut Cpu, r: u32, on: u64) {
-    wr32(c, r.wrapping_add(R_BOOST_ENABLED), on as u32);
-    if on == 0 {
-        wr32(c, r.wrapping_add(R_BOOST), 0);
-        wr32(c, r.wrapping_add(R_BOOST_PHASE), 0);
-    }
+    with_rider(c, r, |x| {
+        x.uber_flags = on as u32 as i32;
+        if on == 0 {
+            x.uber_timer = 0.0;
+            x.uber_level = 0;
+        }
+    });
 }
 
 fn a_rider_set_boost_enabled(c: &mut Cpu) {
@@ -583,11 +581,11 @@ fn a_rider_set_boost_enabled(c: &mut Cpu) {
 /// from the table: when the wind speed exceeds the rider's velocity along it, push the base with
 /// an impulse of the difference along the direction, times a factor.
 pub fn rider_apply_wind_force(c: &mut Cpu, r: u32) -> R<()> {
-    if rd32(c, r.wrapping_add(R_IS_HUMAN)) == 0 {
+    if read_rider(c, r, |x| x.is_human) == 0 {
         return Ok(());
     }
     let max = lit(c, LIT_WIND_MAX);
-    let ai = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, r, |x| x.ai_index as u32);
     gcall(c, WEATHER28, [ai])?;
     let wind = FpuF32(c.f[0]);
     let per = lit(c, LIT_WIND_PER_UNIT);
@@ -599,7 +597,7 @@ pub fn rider_apply_wind_force(c: &mut Cpu, r: u32) -> R<()> {
     if !min.le(speed) {
         return Ok(());
     }
-    let ai = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, r, |x| x.ai_index as u32);
     gcall(c, WEATHER20, [ai])?;
     let angle = FpuF32(c.f[0]);
     let to_rad = lit(c, LIT_DEG_TO_RAD);
@@ -608,7 +606,7 @@ pub fn rider_apply_wind_force(c: &mut Cpu, r: u32) -> R<()> {
     let sin = rd32(c, WIND_TABLE.wrapping_add(idx << 2));
     let cos = rd32(c, WIND_TABLE.wrapping_add((idx + 0x80) << 2));
     let dir: V4 = [VuF32(cos), VuF32(sin), VuF32::ZERO, VuF32::ZERO];
-    let vel = rdq(c, r.wrapping_add(R_VELOCITY));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let along = FpuF32(vdot(vel, dir).0);
     let diff = speed - along;
     if !FpuF32::ZERO.lt(diff) {
@@ -642,12 +640,13 @@ fn a_rider_empty_progress_hook(c: &mut Cpu) {
 /// `float Rider_GetSyncChecksum(Rider* r)` (the float's bits in `v0`): the sum of seven words of
 /// the rider, in the old order.
 pub fn rider_get_sync_checksum(c: &mut Cpu, r: u32) -> u32 {
-    let f = |c: &mut Cpu, o: u32| rdf(c, r.wrapping_add(o));
-    let b = f(c, R_CHECKSUM_B[0]) + f(c, R_CHECKSUM_B[1]);
-    let a = f(c, R_CHECKSUM_A[0]) + f(c, R_CHECKSUM_A[1]);
-    let b = b + f(c, R_CHECKSUM_B[2]);
-    let a = a + f(c, R_CHECKSUM_A[2]);
-    let b = b + f(c, R_CHECKSUM_B[3]);
+    let (p, q) = read_rider(c, r, |x| (x.position, x.rotation));
+    let f = FpuF32::from_f32;
+    let b = f(q[0]) + f(q[1]);
+    let a = f(p[0]) + f(p[1]);
+    let b = b + f(q[2]);
+    let a = a + f(p[2]);
+    let b = b + f(q[3]);
     (a + b).0
 }
 
@@ -733,7 +732,7 @@ pub fn ssx_audio_system_arcade_say20a8(c: &mut Cpu, this: u32, obj: u32, arg: u3
         return Ok(());
     }
     if arg != 2 {
-        let t = rdf(c, obj.wrapping_add(R_FINISH_TIME));
+        let t = finish_time(c, obj);
         if FpuF32::ZERO.le(t) {
             return Ok(());
         }
@@ -850,6 +849,17 @@ mod tests {
     /// This module's gate word and magic.
     const GATE: u32 = DATA + 0x6410;
     const MAGIC: u32 = 0x5e07_0041;
+
+    // Rider offsets the tests write raw.
+    const R_DIST_ESTIMATE: u32 = 0x4d0;
+    const R_STATE: u32 = 0x77c;
+    const R_FINISH_TIME: u32 = 0x470;
+    const R_QUIT: u32 = 0x480;
+    const R_METRIX: u32 = 0x790;
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_TRANSITION: u32 = 0x870;
+    const R_IS_HUMAN: u32 = 0x874;
+    const R_SCRIPT: u32 = 0xac4;
 
     // Fixture data lives in `DATA+0x10000..0x40000`.
     const RIDER: u32 = DATA + 0x30000;

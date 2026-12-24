@@ -5,7 +5,8 @@
 //! (`visualfx/{angerfx,boardwakefx,boardtrailfx,worldlightman,renderstateman}.rs`,
 //! `world_painter.rs`); the generated twins are the oracle of the tests.
 //!
-//! The effect objects, the riders, the `WorldPainter` records at `0x4fa370` (six of 0xf0 bytes)
+//! The riders' named fields go through the typed rider (`read_rider` / `with_rider`). The effect
+//! objects, the `WorldPainter` records at `0x4fa370` (six of 0xf0 bytes)
 //! and the render state stack of the graphics object stay in guest RAM where register-level code
 //! still reads them, through named offsets. Calls into code that is still register-level (the
 //! emitters, the cheat code helpers, the animation and rider state queries, the graphics object's
@@ -28,7 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,6 +65,11 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
+}
+
+/// A typed float field as the FPU value with the same bits.
+fn fpu(x: f32) -> FpuF32 {
+    FpuF32::from_f32(x)
 }
 
 /// The word at `gp + off`.
@@ -385,65 +391,78 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
     }
     let rider = rd32(c, this);
     if c.lb(this.wrapping_add(4)) as u8 != 1 {
-        wr32(c, rider.wrapping_add(0x308), 1);
-        if rd32(c, rider.wrapping_add(0x2f4)) != 11 {
+        let active = with_rider(c, rider, |r| {
+            r.allow_natural_air = 1;
+            if r.uber_level != 11 {
+                return false;
+            }
+            r.uber_level = 0;
+            r.boost_power_bar = 0.0;
+            r.uber_timer = 0.0;
+            r.power_up_trick_timer = 0.0;
+            r.power_up_boost_timer = 0.0;
+            r.boost_mode = 1;
+            true
+        });
+        if !active {
             return Ok(());
         }
-        for off in [0x2f4, 0x2f8, 0x2f0, 0x2ec, 0x2e8] {
-            wr32(c, rider.wrapping_add(off), 0);
-        }
-        wr32(c, rider.wrapping_add(0x304), 1);
     } else {
-        let hold = 60.0f32.to_bits();
-        wr32(c, rider.wrapping_add(0x2f4), 11);
         let flag = (c.lbu(this.wrapping_add(7)) as u32 >> 1) & 1;
-        wr32(c, rider.wrapping_add(0x308), flag);
-        wr32(c, rider.wrapping_add(0x2f8), FpuF32::ONE.0);
-        wr32(c, rider.wrapping_add(0x2f0), hold);
-        wr32(c, rider.wrapping_add(0x2ec), hold);
-        wr32(c, rider.wrapping_add(0x2e8), hold);
-        wr32(c, rider.wrapping_add(0x304), 0);
+        with_rider(c, rider, |r| {
+            r.uber_level = 11;
+            r.allow_natural_air = flag as i32;
+            r.boost_power_bar = 1.0;
+            r.uber_timer = 60.0;
+            r.power_up_trick_timer = 60.0;
+            r.power_up_boost_timer = 60.0;
+            r.boost_mode = 0;
+        });
     }
-    if rd32(c, rider.wrapping_add(0x2f4)) != 11 {
+    let (level, strength) = read_rider(c, rider, |r| (r.uber_level, fpu(r.boost_strength)));
+    if level != 11 {
         return Ok(());
     }
-    if !FpuF32::ZERO.lt(rdf(c, rider.wrapping_add(0x2fc))) {
+    if !FpuF32::ZERO.lt(strength) {
         return Ok(());
     }
-    let max_speed = rdf(c, rider.wrapping_add(0x30c));
-    let mut len = vlen(vec_at(c, rider.wrapping_add(0x1e0)));
+    let (max_speed, vel, steer, dir, blend) = read_rider(c, rider, |r| {
+        (
+            fpu(r.boost_max_speed),
+            Vec4::from_f32s(r.velocity),
+            fpu(r.cheat_steer_align),
+            Vec4::from_f32s(r.ground_forward),
+            fpu(r.cheat_speed_lerp),
+        )
+    });
+    let mut vel = vel;
+    let mut len = vlen(vel);
     if len.lt(max_speed) && !len.eq_s(FpuF32::ZERO) {
-        let dir = vnorm(vec_at(c, rider.wrapping_add(0x1e0)));
-        put_vec(c, rider.wrapping_add(0x1e0), dir);
-        let blend = rdf(c, rider.wrapping_add(0x314));
-        let max_speed = rdf(c, rider.wrapping_add(0x30c));
-        let speed = max_speed * blend + len * (FpuF32::ONE - blend);
-        let v = vec_at(c, rider.wrapping_add(0x1e0));
-        put_vec(c, rider.wrapping_add(0x1e0), vscale(v, VuF32(speed.0)));
-        len = vlen(vec_at(c, rider.wrapping_add(0x1e0)));
+        vel = vscale(vnorm(vel), VuF32(max_speed_scale(max_speed, blend, len).0));
+        len = vlen(vel);
+        with_rider(c, rider, |r| r.velocity = vel.to_f32s());
     }
-    let steer = rdf(c, rider.wrapping_add(0x310));
     if steer.eq_s(FpuF32::ZERO) {
         return Ok(());
     }
     let min_dir = lit(c, -0x3898);
-    if !min_dir.lt(vlen(vec_at(c, rider.wrapping_add(0x3a0)))) {
+    if !min_dir.lt(vlen(dir)) {
         return Ok(());
     }
     let min_vel = lit(c, -0x3894);
-    if !min_vel.lt(vlen(vec_at(c, rider.wrapping_add(0x1e0)))) {
+    if !min_vel.lt(vlen(vel)) {
         return Ok(());
     }
-    let toward = vscale(
-        vnorm(vec_at(c, rider.wrapping_add(0x3a0))),
-        VuF32((len * steer).0),
-    );
-    let keep = vscale(
-        vnorm(vec_at(c, rider.wrapping_add(0x1e0))),
-        VuF32((len * (FpuF32::ONE - steer)).0),
-    );
-    put_vec(c, rider.wrapping_add(0x1e0), vadd(toward, keep));
+    let toward = vscale(vnorm(dir), VuF32((len * steer).0));
+    let keep = vscale(vnorm(vel), VuF32((len * (FpuF32::ONE - steer)).0));
+    let steered = vadd(toward, keep);
+    with_rider(c, rider, |r| r.velocity = steered.to_f32s());
     Ok(())
+}
+
+/// The speed the cheat code pulls a slower rider to: `max * blend + len * (1 - blend)`.
+fn max_speed_scale(max_speed: FpuF32, blend: FpuF32, len: FpuF32) -> FpuF32 {
+    max_speed * blend + len * (FpuF32::ONE - blend)
 }
 
 // --- cAngerFX_Update. ----------------------------------------------------------------------------
@@ -487,7 +506,7 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
         let p = c.read_object::<GameModule, _>(game, |g| g.replay);
         rd32(c, p)
     };
-    if rd32(c, rider.wrapping_add(0xac4)) != 0 || (split != 0 && (split as i32) < 10) {
+    if read_rider(c, rider, |r| r.is_in_nis) != 0 || (split != 0 && (split as i32) < 10) {
         wr32(c, slot, 0);
         return Ok(true);
     }
@@ -712,8 +731,7 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
     let gfx = gp_rd(c, -0x854);
     let m = gvcall(c, gfx, GFX_SUB, GFX_MATRIX, &[])?;
     let rider = rd32(c, this);
-    let model = rd32(c, rider.wrapping_add(0x780));
-    let bone = rd32(c, rider.wrapping_add(0x8a8));
+    let (model, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_head as u32));
     let matrix = skel_bone_matrix(c, model, bone, 0x002d_5048, "cAngerFX_Render");
     let head = matrix_row(&matrix, 3);
     let rows = [
@@ -801,7 +819,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
             let viewman = game_view_man(c, game);
             if rd32(c, viewman.wrapping_add(0x10)) >= 2 {
                 let rider = rd32(c, this);
-                show = rd32(c, viewman.wrapping_add(0x14)) != rd32(c, rider.wrapping_add(0x870));
+                let view_index = read_rider(c, rider, |r| r.view_index) as u32;
+                show = rd32(c, viewman.wrapping_add(0x14)) != view_index;
             }
         }
         let world = gp_rd(c, -0x848);
@@ -809,7 +828,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, BE_CALL, [be, 7])?;
         if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
             let rider = rd32(c, this);
-            show = rd32(c, rider.wrapping_add(0x87c)) == 0;
+            show = read_rider(c, rider, |r| r.is_local) == 0;
         }
     } else {
         let rider = rd32(c, this);
@@ -825,7 +844,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     let rider = rd32(c, this);
-    if rd32(c, rider.wrapping_add(0xac4)) != 0 || !show {
+    if read_rider(c, rider, |r| r.is_in_nis) != 0 || !show {
         return Ok(());
     }
 
@@ -842,8 +861,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     let right = column(c, 0);
     let up = column(c, 4);
     let rider = rd32(c, this);
-    let model = rd32(c, rider.wrapping_add(0x780));
-    let bone = rd32(c, rider.wrapping_add(0x8a8));
+    let (model, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_head as u32));
     let matrix = skel_bone_matrix(c, model, bone, 0x002e_3af8, "cPlayerPulseFX_Render");
     let head = matrix_row(&matrix, 3);
     let near = vadd(head, vscale(up, VuF32(lit(c, -0x3a24).0)));
@@ -936,9 +954,10 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, at(0x12c), 0);
 
     let rider = rd32(c, this);
-    let flipped = |c: &mut Cpu| rd32(c, rider.wrapping_add(0x320)) != 0;
-    if rd32(c, rider.wrapping_add(0x330)) != 0 {
-        let layer = rd32(c, rider.wrapping_add(0x784));
+    let flipped = |c: &mut Cpu| read_rider(c, rider, |r| r.is_riding_fakie) != 0;
+    let (press_mode, rider_anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
+    if press_mode != 0 {
+        let layer = rider_anim;
         let anim = gcall(c, ANIM_LAYER_ID, [layer, 2])?;
         let stance_side = anim.wrapping_sub(0x17) < 6 || anim == 0x25 || anim == 0x26;
         let side = if stance_side != flipped(c) {
@@ -948,8 +967,9 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
         };
         wrf(c, at(0x12c), side);
     }
-    let lean = -rdf(c, rider.wrapping_add(0x1f0))
-        * (FpuF32::ONE - rdf(c, rider.wrapping_add(0x214)).abs());
+    let (lean_cur, lean_other) =
+        read_rider(c, rider, |r| (fpu(r.slewed[0].cur), fpu(r.slewed[3].cur)));
+    let lean = -lean_cur * (FpuF32::ONE - lean_other.abs());
     let flip = flipped(c);
     wrf(c, at(0xb4), if flip { -lean } else { lean });
 
@@ -957,7 +977,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     let speed = vlen(vec_at(c, velocity));
     wrf(c, at(0xb8), speed);
     wrf(c, at(0xbc), speed.abs());
-    let heading = vec_at(c, rider.wrapping_add(0x1e0));
+    let heading = Vec4::from_f32s(read_rider(c, rider, |r| r.velocity));
     put_vec(c, at(0xc0), heading);
     if FpuF32::ZERO.lt(speed) {
         let len = vlen(heading);
@@ -971,20 +991,24 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, at(0xb0), 1);
     let state = gcall(c, RIDER_STATE, [rider])?;
     wr32(c, at(0xd4), state);
-    let off = state.wrapping_sub(1) < 2
-        || state == 4
-        || gcall(c, RIDER_SUB_STATE, [rider])? == 9
-        || (rd32(c, rider.wrapping_add(0xac4)) != 0
-            && !(rd32(c, rider.wrapping_add(0xad0)) == 0
-                && rd32(c, rider.wrapping_add(0xafc)) != 0
-                && rd32(c, rider.wrapping_add(0xb00)) != 0));
+    let off =
+        state.wrapping_sub(1) < 2 || state == 4 || gcall(c, RIDER_SUB_STATE, [rider])? == 9 || {
+            let (in_nis, hidden, show_fx, on_ground) = read_rider(c, rider, |r| {
+                (
+                    r.is_in_nis,
+                    r.hidden_nis,
+                    r.nis_show_board_visual_fx,
+                    r.on_ground_nis,
+                )
+            });
+            in_nis != 0 && !(hidden == 0 && show_fx != 0 && on_ground != 0)
+        };
     if off {
         wr32(c, at(0xb0), 0);
     }
 
     let world = gp_rd(c, -0x848);
-    let model = rd32(c, rider.wrapping_add(0x780));
-    let spray_bone = rd32(c, rider.wrapping_add(0x8a4));
+    let (model, spray_bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
     let rows = skel_bone_matrix(c, model, spray_bone, 0x002d_f920, "cDynamicSprayFX_Update");
     let accel = (rdf(c, at(0x74)) - speed) * lit(c, -0x3b88);
     for (k, to) in [(0, 0x50), (1, 0x30), (2, 0x40), (3, 0xa0)] {
@@ -993,7 +1017,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     let table = rd32(c, world.wrapping_add(0x84));
     let base = c.read_object::<GameModule, _>(table, |g| g.surf_prop_cache);
-    let view = rd32(c, rider.wrapping_add(0x438));
+    let view = read_rider(c, rider, |r| r.surface_type) as u32;
     wr32(c, at(0xd0), base.wrapping_add(view.wrapping_mul(0xb0)));
     let fast = lit(c, -0x3b84);
     let mut burst = false;
@@ -1001,22 +1025,21 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
         burst = gcall(c, RIDER_SUB_STATE, [rider])? != 9;
     }
     let mut strength = accel * FpuF32(0x3f00_0000);
-    if rd32(c, rider.wrapping_add(0xac4)) != 0
-        && rd32(c, rider.wrapping_add(0xad0)) == 0
-        && rd32(c, rider.wrapping_add(0xafc)) != 0
-    {
+    let (in_nis, hidden, show_fx) = read_rider(c, rider, |r| {
+        (r.is_in_nis, r.hidden_nis, r.nis_show_board_visual_fx)
+    });
+    if in_nis != 0 && hidden == 0 && show_fx != 0 {
         burst = lit(c, -0x3b80).le(accel);
         strength = accel;
     }
     // Every later callee sees the strength in `f12`, as the burst does.
     c.f[12] = strength.0;
     if rd32(c, at(0xb0)) != 0 && burst {
+        // The burst reads the ground normal through this pointer.
         let velocity = rider.wrapping_add(0x370);
-        let pos = vadd(
-            vec_at(c, at(0xa0)),
-            vscale(vec_at(c, velocity), VuF32(0x4120_0000)),
-        );
-        let view = rd32(c, rider.wrapping_add(0x438));
+        let normal = Vec4::from_f32s(read_rider(c, rider, |r| r.ground_normal));
+        let pos = vadd(vec_at(c, at(0xa0)), vscale(normal, VuF32(0x4120_0000)));
+        let view = read_rider(c, rider, |r| r.surface_type) as u32;
         c.g[T0][0] = 1;
         framed(c, 0x70, |c, buf| {
             put_vec(c, buf, pos);
@@ -1025,7 +1048,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     let speed = rdf(c, at(0xb8));
     wrf(c, at(0x74), speed);
-    if rd32(c, at(0x128)) != rd32(c, rider.wrapping_add(0x898)) {
+    if rd32(c, at(0x128)) != read_rider(c, rider, |r| r.lod) as u32 {
         gcall(c, SPRAY_ENABLES, [this])?;
     }
 

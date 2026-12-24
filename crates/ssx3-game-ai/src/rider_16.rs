@@ -5,8 +5,9 @@
 //! (0x123128), `Rider_GetPlayerCharacterInfo` (0x123168), `Rider_BuildLightSet` (0x1220d8) and
 //! `Player_SaveState` (0x128660).
 //!
-//! The riders, the player, the pad and the light set stay in guest RAM at their layout (other
-//! areas still read them), through the named offsets below. Every intermediate vector, scalar and
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); the player,
+//! the pad, the irradiance block (`+0x7c0`) and the rider's vtable (`+0x6c0`) stay in guest RAM
+//! at their layout (other areas still read them), through the named offsets below. Every intermediate vector, scalar and
 //! the buffers the old bodies kept in their frames are Rust values; the buffers a register-level
 //! callee fills (the sine/cosine pair, the hips position and the light direction temporary) live
 //! in a small scratch frame below `sp` (`framed`), as large as the old frame gave the callee.
@@ -26,12 +27,12 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,22 +90,10 @@ const PL_RUMBLE: u32 = 0xdfc;
 /// The rider's vtable (`+0x6c0`), slot 7 (`+0x38`): the AI / view index getter.
 const R_VTABLE: u32 = 0x6c0;
 const AI_INDEX_SLOT: u32 = 7;
-/// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
-const R_AI_INDEX: u32 = 0x86c;
-const R_STATS_INDEX: u32 = 0xb34;
-/// The rider's collision sphere tree.
-const R_SPHERE_TREE: u32 = 0xaa0;
 
-/// The air reverse: position, orientation quaternion, velocity, up, ground point, character,
-/// pivot bone index and the air predictor.
+/// The air reverse hands pointers to the rider's position and velocity to the predictor.
 const R_POS: u32 = 0x110;
-const R_ROT: u32 = 0x120;
-const R_VEL: u32 = 0x170;
-const R_UP: u32 = 0x180;
 const R_GROUND: u32 = 0x1e0;
-const R_CHARACTER: u32 = 0x780;
-const R_PIVOT_BONE: u32 = 0x89c;
-const R_PREDICTOR: u32 = 0x788;
 /// Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
 const PRED_SURFACE: u32 = 0x90;
 const PRED_NORMAL: u32 = 0x10;
@@ -134,14 +123,6 @@ const ORIGIN: u32 = 0x004f_f130;
 
 /// The stance change: flag, animation controller, the two mirrored direction quadwords and the
 /// negated floats and the last one.
-const R_STANCE_FLAG: u32 = 0x320;
-const R_STANCE_ANIM: u32 = 0x784;
-const R_DIR_A: u32 = 0x3a0;
-const R_DIR_B: u32 = 0x3b0;
-const NEGATED: [u32; 9] = [
-    0x1f0, 0x1f8, 0x214, 0x21c, 0x208, 0x210, 0x1fc, 0x204, 0x280,
-];
-const NEGATED_LAST: u32 = 0x288;
 /// Animation controller: stance copy, root translation and root rotation quaternion.
 const ANIM_STANCE: u32 = 0x18;
 const ANIM_ROOT_POS: u32 = 0x30;
@@ -154,8 +135,7 @@ const ROOT_AXIS: u32 = 0x004f_f160;
 /// The light set: the handler, the eight dynamic light pointers, the irradiance, the handler's
 /// directional block (`{x, y, z, n}`, `n` points of 12 bytes at `+0x10`, `n` directions of 16
 /// bytes at `+0x50`).
-const R_HANDLER: u32 = 0x77c;
-const R_DYNAMIC_LIGHTS: u32 = 0x794;
+/// The irradiance block (`+0x7c0`) stays in guest RAM: the lighting functions fill it through a pointer.
 const R_LIGHTS: u32 = 0x7c0;
 const HANDLER_LIGHTS: u32 = 0xd30;
 const BLOCK_COUNT: u32 = 0xc;
@@ -338,7 +318,7 @@ fn a_player_apply_rumble(c: &mut Cpu) {
 /// bones: `RiderSphereTree_UpdateFromBones(rider->sphereTree)`. The other argument registers go
 /// on unchanged, and so does the result.
 pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
-    let tree = rd32(c, args[0].wrapping_add(R_SPHERE_TREE));
+    let tree = read_rider(c, args[0], |r| r.sphere_tree);
     gcall(c, SPHERE_TREE_UPDATE, [tree, args[1], args[2], args[3]])
 }
 
@@ -363,7 +343,7 @@ fn a_rider_update_sphere_tree(c: &mut Cpu) {
 /// predictor. `A` is the rider's up (its own plane: surface 0x12 or a plane pointer in the
 /// table) or the predictor's landing point.
 pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
-    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
+    let pred = read_rider(c, rider, |r| r.air_predictor);
     let state = rd32(c, pred.wrapping_add(PRED_STATE));
     if state != 1 && state != 3 {
         return Ok(false);
@@ -373,7 +353,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     let world = gp_word(c, GP_WORLD);
     let surface = rd32(c, pred.wrapping_add(PRED_SURFACE));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let up = rdq(c, rider.wrapping_add(R_UP));
+    let (up, ground) = read_rider(c, rider, |r| (lanes(r.rider_root[2]), lanes(r.velocity)));
     let table = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
     let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
     let own_plane = if surface == SURFACE_OWN_PLANE {
@@ -382,7 +362,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
     };
     let (a, b) = if own_plane {
-        (up, rdq(c, rider.wrapping_add(R_GROUND)))
+        (up, ground)
     } else {
         (
             rdq(c, pred.wrapping_add(PRED_POINT)),
@@ -395,8 +375,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         return Ok(false);
     }
     // ... moving into the ground slowly enough ...
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
-    let ground = rdq(c, rider.wrapping_add(R_GROUND));
+    let vel = read_rider(c, rider, |r| lanes(r.rider_root[1]));
     let limit = lit(c, LIT_VEL_LIMIT);
     if limit.lt(FpuF32(vdot(vel, ground).0)) {
         return Ok(false);
@@ -419,8 +398,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // The flip: the pivot bone scaled by the character's scale, relative to the origin (z
     // cleared), doubled and rotated by the orientation.
-    let ch = rd32(c, rider.wrapping_add(R_CHARACTER));
-    let bone_index = rd32(c, rider.wrapping_add(R_PIVOT_BONE));
+    let (ch, bone_index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
     let bones = rd32(c, ch.wrapping_add(CH_BONES));
     let Some(bone) = local_pose_entry(c, ch, CH_BONES, bone_index) else {
         (c.hooks.fatal)(
@@ -450,7 +428,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // Rotate by the orientation quaternion (VU0 macro sequence): `v + q.w * 2 * (q x v) + 2 *
     // (q x (q x v))`, each step a rounded multiply-add.
-    let q = rdq(c, rider.wrapping_add(R_ROT));
+    let q = read_rider(c, rider, |r| lanes(r.rotation));
     let v6 = vcross(q, two);
     let v7 = vcross(q, v6);
     let mut rotated = [VuF32::ZERO; 4];
@@ -461,8 +439,9 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         let acc = VuF32::madd(acc, v7[k], VuF32::ONE);
         rotated[k] = VuF32::madd(acc, v7[k], VuF32::ONE);
     }
-    let pos = rdq(c, rider.wrapping_add(R_POS));
-    wrq(c, rider.wrapping_add(R_POS), vadd(pos, rotated));
+    with_rider(c, rider, |r| {
+        r.position = floats(vadd(lanes(r.position), rotated));
+    });
 
     // The registers the old body leaves for its callees: `a1` the bone table, `a2` 0x12, `a3`
     // the low word of the up quadword.
@@ -477,7 +456,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         RIDER_TOGGLE_STANCE,
         [rider, extra[0], extra[1], extra[2]],
     )?;
-    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
+    let pred = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = lit(c, LIT_PRIME_TIME).0;
     gcall(
         c,
@@ -508,8 +487,7 @@ fn a_rider_try_air_reverse(c: &mut Cpu) {
 /// (`BECharInt_GetAttrib2Factor(iface 3, aiIndex, statsIndex)`).
 pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let iface = be_interface(c, 3)?;
-    let stats = rd32(c, rider.wrapping_add(R_STATS_INDEX));
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let (ai, stats) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, BE_GET_ATTRIB2_FACTOR, [iface, ai, stats])?;
     let attrib = FpuF32(c.f[0]);
     let scale = lit(c, 0x7960);
@@ -609,14 +587,12 @@ fn sin_cos(c: &mut Cpu, angle: u32) -> R<(u32, u32)> {
 /// the rider's direction quadwords (times -1 on VU0) and the lateral floats (sign flipped).
 pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     c.f[12] = lit(c, LIT_PI).0;
-    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) ^ 1;
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
-    wr32(c, rider.wrapping_add(R_STANCE_FLAG), flag);
+    let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32 ^ 1, r.rider_anim));
+    with_rider(c, rider, |r| r.is_riding_fakie = flag as i32);
     gcall(c, ANIM_ROTATE_ROOTS, [ctrl])?;
 
     // The root transform.
-    let switch = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) != 0;
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    let (switch, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie != 0, r.rider_anim));
     let angle = if switch {
         lit(c, LIT_HALF_ANGLE).0
     } else {
@@ -639,18 +615,20 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
     wrq(c, ctrl.wrapping_add(ANIM_ROOT_ROT), quat);
 
     // The stance copy and the mirrored state.
-    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
-    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32, r.rider_anim));
     wr32(c, ctrl.wrapping_add(ANIM_STANCE), flag);
     let minus_one = VuF32(0xbf80_0000);
-    for off in [R_DIR_A, R_DIR_B] {
-        let q = rdq(c, rider.wrapping_add(off));
-        wrq(c, rider.wrapping_add(off), vscale(q, minus_one));
-    }
-    for off in NEGATED.into_iter().chain([NEGATED_LAST]) {
-        let v = rdf(c, rider.wrapping_add(off));
-        wr32(c, rider.wrapping_add(off), (-v).0);
-    }
+    with_rider(c, rider, |r| {
+        for dir in [&mut r.ground_forward, &mut r.ground_side] {
+            *dir = floats(vscale(lanes(*dir), minus_one));
+        }
+        // The slewed channels' `cur` and `target` of 0 to 3, and of 12.
+        for ch in [0, 1, 2, 3, 12] {
+            let s = &mut r.slewed[ch];
+            s.cur = (-FpuF32::from_f32(s.cur)).to_f32();
+            s.target = (-FpuF32::from_f32(s.target)).to_f32();
+        }
+    });
     Ok(())
 }
 
@@ -668,7 +646,7 @@ fn a_rider_toggle_stance(c: &mut Cpu) {
 /// `BENewPlayerInt_GetRiderCharID(BELibrary_GetInterface(.., 1), rider->aiIndex)`.
 pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index as u32);
     gcall(c, BE_GET_RIDER_CHAR_ID, [iface, ai])
 }
 
@@ -676,7 +654,7 @@ pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
 /// the rider's slot, `BENewPlayerInt_GetAltCharacter(iface 1, rider->aiIndex)`.
 pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
-    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let ai = read_rider(c, rider, |r| r.ai_index as u32);
     gcall(c, BE_GET_ALT_CHARACTER, [iface, ai])
 }
 
@@ -735,14 +713,14 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
         c.f[12] = c.f[0];
         gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [lights, buf])?;
         for i in 0..8u32 {
-            let light = rd32(c, rider.wrapping_add(R_DYNAMIC_LIGHTS + 4 * i));
+            let light = read_rider(c, rider, |r| r.active_lights[i as usize]);
             if light != 0 {
                 gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [lights, buf, light])?;
             }
         }
 
         // The handler's directional block.
-        let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+        let handler = read_rider(c, rider, |r| r.rider_handler);
         if handler == 0 {
             return Ok(());
         }
@@ -827,6 +805,29 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
+
+    // Rider offsets the typed body reads through the named fields.
+    /// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_STATS_INDEX: u32 = 0xb34;
+    /// The rider's collision sphere tree.
+    const R_SPHERE_TREE: u32 = 0xaa0;
+    const R_ROT: u32 = 0x120;
+    const R_VEL: u32 = 0x170;
+    const R_UP: u32 = 0x180;
+    const R_CHARACTER: u32 = 0x780;
+    const R_PIVOT_BONE: u32 = 0x89c;
+    const R_PREDICTOR: u32 = 0x788;
+    const R_STANCE_FLAG: u32 = 0x320;
+    const R_STANCE_ANIM: u32 = 0x784;
+    const R_DIR_A: u32 = 0x3a0;
+    const R_DIR_B: u32 = 0x3b0;
+    const NEGATED: [u32; 9] = [
+        0x1f0, 0x1f8, 0x214, 0x21c, 0x208, 0x210, 0x1fc, 0x204, 0x280,
+    ];
+    const NEGATED_LAST: u32 = 0x288;
+    const R_HANDLER: u32 = 0x77c;
+    const R_DYNAMIC_LIGHTS: u32 = 0x794;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6450;

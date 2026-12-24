@@ -5,8 +5,8 @@
 //! `Rider_OnItemCollected`, `AI_ResetRiderRelations_2`, `AI_CountRidersOnPath`, the five `RiderBase`
 //! main/sub-state dispatchers and `RiderBase_ResetFX`.
 //!
-//! The rider and the AI manager stay in guest RAM where the register-level code reads them, through
-//! the named offsets below. Everything else the bodies call (the BE library, the audio system, the
+//! The rider's fields go through the typed `Rider` (`read_rider` / `with_rider`); the AI manager
+//! and the `RiderBase` owner stay in guest RAM, through the named offsets below. Everything else the bodies call (the BE library, the audio system, the
 //! metrics, the state objects' methods) is still register-level and stays a `gcall` / `gvcall` by
 //! address, so the call logs match the old bodies' (the float arguments the old bodies set, `f12`
 //! and `f13`, are set where they set them and left alone elsewhere).
@@ -26,7 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,30 +100,10 @@ const RULE_ALWAYS: u32 = 0x49;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider (`Rider`): the boost bookkeeping.
-const R_BOOST_TIMER: u32 = 0x2f0;
-const R_BOOST_COUNT: u32 = 0x2f4;
-const R_BOOST_METER: u32 = 0x2f8;
-const R_BOOST_STATE: u32 = 0x304;
-const R_BOOST_MASK: u32 = 0xb28;
-const R_BOOST_FLAG: u32 = 0xb2c;
-/// The character slot and component the attribute factor takes.
-const R_CHAR_ID: u32 = 0x86c;
-const R_CHAR_COMP: u32 = 0xb34;
-/// The rider's metrics object.
-const R_METRIX: u32 = 0x790;
-/// The split marker words (`+0xe8` takes `+0xec`).
-const R_SPLIT_PREV: u32 = 0xe8;
-const R_SPLIT_CUR: u32 = 0xec;
-/// The signed path distance the finish check looks at.
-const R_PATH_SIGNED: u32 = 0x470;
-/// The rider object inside the AI actor (`RiderBase`'s owner, `+0x18`); its field at `+0x870`.
+/// The rider object inside the AI actor (`RiderBase`'s owner, `+0x18`).
 const RB_RIDER: u32 = 0x18;
-const RIDER_ATTACK_SLOT: u32 = 0x870;
 /// The motion object inside the rider (vtable pointer at its first word).
 const R_MOTION: u32 = 0x6c0;
-/// The rider's path id (`AI_CountRidersOnPath` compares it).
-const R_PATH_ID: u32 = 0xab8;
 /// The motion object's virtual methods (slot = vtable byte offset / 8): the checkpoint index
 /// query (`+0x38`) and the "rider is on a path" query (`+0x48`).
 const SLOT_CHECKPOINT: u32 = 7;
@@ -146,18 +126,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 // --- Rider_AddBoost. -----------------------------------------------------------------------------
 
 /// `void Rider_AddBoost(Rider* self, uint mask /*a1*/, float amount /*f12*/)` (0x10e098): add
@@ -169,57 +137,57 @@ fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
 /// not used). The countdown word (`+0x2f4`) is bumped once when it is not positive.
 pub fn rider_add_boost(c: &mut Cpu, this: u32, mask: u32, amount: FpuF32) -> R<()> {
     let zero = FpuF32::ZERO;
-    if rd32(c, this + R_BOOST_STATE) == 3 || amount.eq_s(zero) {
+    if read_rider(c, this, |x| x.boost_mode) == 3 || amount.eq_s(zero) {
         return Ok(());
     }
     let adding = zero.lt(amount);
     if adding {
         let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
         let iface = gcall(c, BE_GET_INTERFACE, [be, 3])?;
-        let id = rd32(c, this + R_CHAR_ID);
-        let comp = rd32(c, this + R_CHAR_COMP);
+        let (id, comp) = read_rider(c, this, |x| (x.ai_index as u32, x.stats_index as u32));
         gcall(c, BE_ATTRIB_FACTOR, [iface, id, comp])?;
-        if mask & rd32(c, this + R_BOOST_MASK) == 0 {
+        if mask & read_rider(c, this, |x| x.boost_source_mask) as u32 == 0 {
             return Ok(());
         }
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    c.f[12] = rd32(c, this + R_BOOST_METER);
+    c.f[12] = FpuF32::from_f32(read_rider(c, this, |x| x.boost_power_bar)).0;
     c.f[13] = amount.0;
     gcall(c, AUDIO_RESET_BOOST_PITCH, [audio, this])?;
 
     // The new meter value, clamped to 0..1.
-    let sum = rdf(c, this + R_BOOST_METER) + amount;
+    let sum = FpuF32::from_f32(read_rider(c, this, |x| x.boost_power_bar)) + amount;
     let meter = if zero.le(sum) {
         sum.min(FpuF32::ONE)
     } else {
         zero
     };
-    wrf(c, this + R_BOOST_METER, meter);
+    with_rider(c, this, |x| x.boost_power_bar = meter.to_f32());
 
-    if meter.eq_s(FpuF32::ONE) && adding && rd32(c, this + R_BOOST_FLAG) != 0 {
+    if meter.eq_s(FpuF32::ONE) && adding && read_rider(c, this, |x| x.uber_flags) != 0 {
         // Full: start the timed boost event once, then run the countdown.
-        let timer = rdf(c, this + R_BOOST_TIMER);
+        let timer = FpuF32::from_f32(read_rider(c, this, |x| x.uber_timer));
         c.f[12] = zero.0;
         if timer.eq_s(zero) {
             gcall(c, SET_TIMED_EVENT, [this, 5])?;
         }
-        let count = rd32(c, this + R_BOOST_COUNT);
+        let count = read_rider(c, this, |x| x.uber_level) as u32;
         let left = if (count as i32) > 0 {
             count.wrapping_sub(1)
         } else {
-            wr32(c, this + R_BOOST_COUNT, count.wrapping_add(1));
+            with_rider(c, this, |x| x.uber_level = count.wrapping_add(1) as i32);
             count
         };
         if left < 9 {
-            let timer = rdf(c, this + R_BOOST_TIMER);
-            wrf(c, this + R_BOOST_TIMER, timer.max(FpuF32::from_f32(20.0)));
+            let timer = FpuF32::from_f32(read_rider(c, this, |x| x.uber_timer));
+            let timer = timer.max(FpuF32::from_f32(20.0));
+            with_rider(c, this, |x| x.uber_timer = timer.to_f32());
         }
         return Ok(());
     }
     // Not full (or removing): removing boost clears the timer while the count is low.
-    if amount.lt(zero) && (rd32(c, this + R_BOOST_COUNT) as i32) < 10 {
-        wrf(c, this + R_BOOST_TIMER, zero);
+    if amount.lt(zero) && read_rider(c, this, |x| x.uber_level) < 10 {
+        with_rider(c, this, |x| x.uber_timer = zero.to_f32());
     }
     Ok(())
 }
@@ -231,15 +199,14 @@ pub fn rider_add_boost(c: &mut Cpu, this: u32, mask: u32, amount: FpuF32) -> R<(
 /// marker to the rider's metrics when the metrics mode byte is 1. The BE library lookup is made
 /// either way (its answers are not used).
 pub fn rider_on_split_marker(c: &mut Cpu, this: u32, marker: u32) -> R<()> {
-    let cur = rd32(c, this + R_SPLIT_CUR);
-    wr32(c, this + R_SPLIT_PREV, cur);
+    with_rider(c, this, |x| x.prev_ranking = x.race_ranking);
     if (rd32(c, GAME_OPTIONS) as i32 >> 9) & 1 != 0 {
         return Ok(());
     }
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
     if c.lb(METRICS_MODE) as i8 == 1 {
-        let metrix = rd32(c, this + R_METRIX);
+        let metrix = read_rider(c, this, |x| x.metrix);
         let id = rd32(c, marker);
         gcall(c, METRIX_ON_SPLIT_MARKER, [metrix, id])?;
     }
@@ -279,7 +246,7 @@ pub fn rider_handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()>
     let allowed = race_event_allowed(c, rule, mode, race_state);
 
     if rd32(c, event) == 1 && allowed {
-        let dist = rdf(c, this + R_PATH_SIGNED);
+        let dist = FpuF32::from_f32(read_rider(c, this, |x| x.finish_time));
         if !FpuF32::ZERO.le(dist) {
             gcall(c, ON_FINISH_RACE, [this])?;
         }
@@ -308,7 +275,7 @@ pub fn rider_v15(c: &mut Cpu, this: u32, height: FpuF32) -> R<()> {
             return Ok(());
         }
     }
-    let metrix = rd32(c, this + R_METRIX);
+    let metrix = read_rider(c, this, |x| x.metrix);
     c.f[12] = height.0;
     gcall(c, RECORD_BEST_JUMP, [metrix])?;
     c.f[12] = c.f[0];
@@ -326,7 +293,7 @@ pub fn rider_v15(c: &mut Cpu, this: u32, height: FpuF32) -> R<()> {
 /// multiplier sound (kind 3, value 1.0).
 /// `a1` is the caller's, passed on untouched to `AwardBonusPoints`, which reads it.
 pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
-    let metrix = rd32(c, this + R_METRIX);
+    let metrix = read_rider(c, this, |x| x.metrix);
     gcall(c, METRIX_AWARD_BONUS_POINTS, [metrix, a1])?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [this, 0x10])?;
@@ -342,11 +309,11 @@ pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
 /// forward the result to the rider's metrics, then to the reward interface (BE interface 13) with
 /// the character slot and `what`.
 pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32) -> R<()> {
-    let metrix = rd32(c, this + R_METRIX);
+    let metrix = read_rider(c, this, |x| x.metrix);
     gcall(c, METRIX_ON_MISSION_COMPLETED, [metrix, result])?;
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
-    let id = rd32(c, this + R_CHAR_ID);
+    let id = read_rider(c, this, |x| x.ai_index as u32);
     gcall(c, REWARD_ON_MISSION_COMPLETED, [iface, id, what])?;
     Ok(())
 }
@@ -355,11 +322,11 @@ pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32
 /// points (kind 3) to the rider's metrics and tell the reward interface (BE interface 13).
 /// `a2` is the caller's, passed on untouched to `AwardPoints`, which reads it.
 pub fn rider_on_item_collected(c: &mut Cpu, this: u32, item: u32, a2: u32) -> R<()> {
-    let metrix = rd32(c, this + R_METRIX);
+    let metrix = read_rider(c, this, |x| x.metrix);
     gcall(c, METRIX_AWARD_POINTS, [metrix, 3, a2])?;
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
-    let id = rd32(c, this + R_CHAR_ID);
+    let id = read_rider(c, this, |x| x.ai_index as u32);
     gcall(c, REWARD_ON_COLLECTIBLE, [iface, id, item])?;
     Ok(())
 }
@@ -405,7 +372,7 @@ pub fn ai_count_riders_on_path(c: &mut Cpu, ai: u32, path: u32) -> R<u32> {
         let on_path = gvcall(c, rider + R_MOTION, 0, SLOT_ON_PATH, &[])?;
         if on_path != 0 {
             let rider = ai_rider(c, ai, i)?;
-            if rd32(c, rider + R_PATH_ID) == path {
+            if read_rider(c, rider, |x| x.ai_path) == path {
                 count = count.wrapping_add(1);
             }
         }
@@ -557,13 +524,14 @@ pub fn rider_base_reset_fx(c: &mut Cpu, this: u32) -> R<()> {
     }
     gcall(c, WORLD_PAINTER_RESET_ALL, NO_ARGS)?;
     let rider = rd32(c, this + RB_RIDER);
-    if (rd32(c, rider + RIDER_ATTACK_SLOT) as i32) < 0 {
+    let slot = read_rider(c, rider, |x| x.view_index);
+    if slot < 0 {
         return Ok(());
     }
     let mgr = rd32(c, AI_MANAGER_PTR);
     let holder = rd32(c, mgr + AIM_HOLDER);
     // The second argument is the rider's attack slot, as the old body loads it into `a1`.
-    let slot = rd32(c, rider + RIDER_ATTACK_SLOT);
+    let slot = slot as u32;
     // The callee reads the game module's splash manager table itself.
     c.release_object(holder);
     let splash = gcall(c, GET_SPLASH_MANAGER, [holder, slot])?;
@@ -745,6 +713,16 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP as STACK, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    const R_BOOST_TIMER: u32 = 0x2f0;
+    const R_BOOST_COUNT: u32 = 0x2f4;
+    const R_BOOST_METER: u32 = 0x2f8;
+    const R_BOOST_STATE: u32 = 0x304;
+    const R_BOOST_MASK: u32 = 0xb28;
+    const R_BOOST_FLAG: u32 = 0xb2c;
+    const R_PATH_SIGNED: u32 = 0x470;
+    const R_PATH_ID: u32 = 0xab8;
+    const RIDER_ATTACK_SLOT: u32 = 0x870;
 
     const SEEDS: u32 = 400;
     /// The gate word of this unit's fakes (the real bodies run when it is off), the word where the

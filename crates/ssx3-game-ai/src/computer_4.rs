@@ -3,8 +3,9 @@
 //! progress updates, the look-ahead helpers, the distance to the finish, the `AirPredictor`
 //! constructor, the rider destructor, the jump marker search and the attack-back decision.
 //!
-//! The rider, the AI actor and the paths stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below. Calls into code that is still register-level (the
+//! The rider is the typed `race::Rider` (`read_rider` / `with_rider`); the AI actor and the paths
+//! stay in guest RAM where the register-level code still reads them, through the named offsets
+//! below, as do the rider fields handed to register-level callees by address. Calls into code that is still register-level (the
 //! path queries, the path selection, the race event handler, the maths library, the rider's
 //! virtual methods) stay `gcall`/`gvcall`s by address, so the call logs match the old bodies'. The
 //! boundary oracle compares `f12` and `f13` at every call, so the typed bodies set them exactly
@@ -27,12 +28,13 @@
 
 use crate::abi::{arg, arg64, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
+use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -93,38 +95,17 @@ const SPLITS: u32 = 0x004d_33b8;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider: position (vec4), the AI path look-ahead point and its saved copy, the AI path
-/// progress words, the distances to the finish, the race event records, the race and AI paths.
+/// The rider's fields the code hands to register-level callees by address: the position (vec4),
+/// the nearest AI-path point and the AI search distance (outputs of the path query), the path
+/// event entries, and the embedded interface object (virtual slot 7 answers the rider's index, slot
+/// 8 whether it attacks).
 const R_POSITION: u32 = 0x110;
 const R_AI_POINT_TARGET: u32 = 0x490;
-const R_AI_POINT: u32 = 0x4a0;
-const R_AI_POINT_SAVED: u32 = 0x4b0;
-const R_AI_ARC_LEN: u32 = 0x4c0;
-const R_AI_PROGRESS: u32 = 0x4c4;
 const R_AI_SEARCH_DIST: u32 = 0x4c8;
-const R_AI_HEADING: u32 = 0x4cc;
-/// Distance to the finish now (`+0x4d0`) and at the previous update (`+0x4d4`).
-const R_DIST: u32 = 0x4d0;
-const R_DIST_PREV: u32 = 0x4d4;
 const R_RACE_ENTRIES: u32 = 0x4dc;
-const R_RACE_ENTRY_COUNT: u32 = 0x59c;
-/// What the path's segment query returned.
-const R_SEGMENT_RESULT: u32 = 0x59c;
-const R_RACE_PATH: u32 = 0xab4;
-const R_AI_PATH: u32 = 0xab8;
-const R_AI_PATH_CURSOR: u32 = 0xabc;
-const R_RACE_PATH_CURSOR: u32 = 0xac0;
-/// The rider's embedded interface object: virtual slot 7 answers the rider's index, slot 8 whether
-/// it attacks.
 const R_IFACE: u32 = 0x6c0;
 const SLOT_AI_INDEX: u32 = 7;
 const SLOT_ATTACKING: u32 = 8;
-/// Animation controller.
-const R_ANIM_CTL: u32 = 0x784;
-/// The track (`+0xab8`), the track position across (`+0x4c0`) and along (`+0x4c4`).
-const R_TRACK: u32 = 0xab8;
-const R_TRACK_X: u32 = 0x4c0;
-const R_TRACK_DIST: u32 = 0x4c4;
 
 /// A path: vtable pointer (slot 1: segment query, slot 2: event test; slot 1 of a track: marker
 /// query) and total length.
@@ -145,7 +126,7 @@ const AI_JUMP_FROM: u32 = 0xe50;
 const AI_JUMP_TO: u32 = 0xe60;
 const AI_ATTACK_TIMER: u32 = 0xf30;
 const AI_ATTACK_DECISION: u32 = 0xf34;
-/// The rider's table of other riders (0x24 bytes each, at offset 0): the distance.
+/// The rider's table of other riders (`relations`, 0x24 bytes each, at offset 0).
 const LINK_SIZE: u32 = 0x24;
 const LINK_DIST: u32 = 0x8;
 
@@ -249,6 +230,47 @@ fn reselect_due(c: &mut Cpu) -> bool {
     rem_s(now as i32, period as i32) == 0
 }
 
+/// The rider's distance to the finish now (`dist_to_finish`).
+fn dist_to_finish(c: &mut Cpu, rider: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, |x| x.dist_to_finish))
+}
+
+/// The rider's distance to the finish at the previous update (`min_distance_left`).
+fn dist_prev(c: &mut Cpu, rider: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, |x| x.min_distance_left))
+}
+
+/// The distance to `rider`'s `i`-th other rider (`relations[i].distance`); past the table the
+/// old flat read.
+fn relation_distance(c: &mut Cpu, rider: u32, i: u32) -> FpuF32 {
+    let typed = read_rider(c, rider, |x| {
+        x.relations.get(i as usize).map(|p| p.distance)
+    });
+    match typed {
+        Some(d) => FpuF32::from_f32(d),
+        None => rdf(
+            c,
+            rider
+                .wrapping_add(LINK_SIZE.wrapping_mul(i))
+                .wrapping_add(LINK_DIST),
+        ),
+    }
+}
+
+/// The key words (`kind`, `arg`) of the rider's `i`-th path event entry; past the 12 entries the old
+/// flat read.
+fn path_event_key(c: &mut Cpu, rider: u32, i: u32) -> (u32, u32) {
+    let typed = read_rider(c, rider, |x| {
+        x.path_events_cur
+            .get(i as usize)
+            .map(|e| (e.kind as u32, e.arg as u32))
+    });
+    typed.unwrap_or_else(|| {
+        let at = rider.wrapping_add(R_RACE_ENTRIES).wrapping_add(i << 4);
+        (rd32(c, at), rd32(c, at.wrapping_add(4)))
+    })
+}
+
 // --- Rider_GetAIPathLookAheadDist / Rider_SaveAIPathLookAhead / Rider_ReturnZero_25b8. ---------
 
 /// `float Rider_GetAIPathLookAheadDist(Rider *rider, int flag)` (0x112588): 796.0 when `flag` (the
@@ -264,11 +286,7 @@ pub fn rider_get_ai_path_look_ahead_dist(_rider: u32, flag: u64) -> FpuF32 {
 /// `void Rider_SaveAIPathLookAhead(Rider *rider)` (0x1125a8): copies the 16-byte look-ahead quad at
 /// `+0x4a0` to `+0x4b0`.
 pub fn rider_save_ai_path_look_ahead(c: &mut Cpu, rider: u32) {
-    copy_quad(
-        c,
-        rider.wrapping_add(R_AI_POINT),
-        rider.wrapping_add(R_AI_POINT_SAVED),
-    );
+    with_rider(c, rider, |x| x.aim_target_pos = x.intersect_pos);
 }
 
 /// `int Rider_ReturnZero_25b8(void *self)` (0x1125b8): a virtual method that always answers 0.
@@ -281,7 +299,7 @@ pub fn rider_return_zero_25b8() -> u32 {
 /// `float Rider_GetDistToFinish(Rider *r)` (0x113128): the rider's distance to the finish line, a
 /// plain field read at `+0x4d0`.
 pub fn rider_get_dist_to_finish(c: &mut Cpu, rider: u32) -> FpuF32 {
-    rdf(c, rider.wrapping_add(R_DIST))
+    dist_to_finish(c, rider)
 }
 
 // --- AirPredictor_ctor / Rider_dtorFree. ---------------------------------------------------------
@@ -321,8 +339,7 @@ pub fn rider_update_dist_to_finish(
     along_out: u32,
     a3: u32,
 ) -> R<()> {
-    let path = rd32(c, rider.wrapping_add(R_RACE_PATH));
-    let hint = rd32(c, rider.wrapping_add(R_RACE_PATH_CURSOR));
+    let (path, hint) = read_rider(c, rider, |x| (x.track_path, x.track_path_hint));
     c.g[T0][0] = sx(hint);
     c.g[T1][0] = 1;
     gcall(
@@ -332,19 +349,19 @@ pub fn rider_update_dist_to_finish(
     )?;
     let along = FpuF32(c.f[0]);
     wrf(c, along_out, along);
-    let path = rd32(c, rider.wrapping_add(R_RACE_PATH));
-    let prev = rdf(c, rider.wrapping_add(R_DIST_PREV));
+    let (path, prev) = read_rider(c, rider, |x| (x.track_path, x.min_distance_left));
+    let prev = FpuF32::from_f32(prev);
     c.f[12] = prev.0;
     let length = rdf(c, path.wrapping_add(PATH_LENGTH));
     let dist = length - along;
-    wrf(c, rider.wrapping_add(R_DIST), dist);
+    with_rider(c, rider, |x| x.dist_to_finish = dist.to_f32());
     let segment = rider.wrapping_add(R_RACE_ENTRIES);
 
     if !dist.lt(prev) {
         // Not closer: refresh the segment cache at the old distance.
         c.f[13] = c.f[12];
         let r = gvcall(c, path, PATH_VTABLE, SLOT_SEGMENT, &[segment, 0xc])?;
-        wr32(c, rider.wrapping_add(R_SEGMENT_RESULT), r);
+        with_rider(c, rider, |x| x.num_path_events_cur = r as i32);
         return Ok(());
     }
 
@@ -355,7 +372,7 @@ pub fn rider_update_dist_to_finish(
         let mut count = 0u32;
         let mut at = first;
         loop {
-            let prev_now = rdf(c, rider.wrapping_add(R_DIST_PREV));
+            let prev_now = dist_prev(c, rider);
             if at.lt(prev_now) {
                 gcall(c, ON_SPLIT_MARKER, [rider, marker])?;
             }
@@ -370,7 +387,7 @@ pub fn rider_update_dist_to_finish(
             if next.eq_s(FpuF32::ZERO) {
                 break;
             }
-            let now = rdf(c, rider.wrapping_add(R_DIST));
+            let now = dist_to_finish(c, rider);
             if next.lt(now) {
                 break;
             }
@@ -378,13 +395,17 @@ pub fn rider_update_dist_to_finish(
     }
 
     // Update the segment cache over [dist, prev dist].
-    let path = rd32(c, rider.wrapping_add(R_RACE_PATH));
-    c.f[12] = rd32(c, rider.wrapping_add(R_DIST_PREV));
-    c.f[13] = rd32(c, rider.wrapping_add(R_DIST));
+    let (path, prev, dist) = read_rider(c, rider, |x| {
+        (x.track_path, x.min_distance_left, x.dist_to_finish)
+    });
+    c.f[12] = FpuF32::from_f32(prev).0;
+    c.f[13] = FpuF32::from_f32(dist).0;
     let r = gvcall(c, path, PATH_VTABLE, SLOT_SEGMENT, &[segment, 0xc])?;
-    let now = rdf(c, rider.wrapping_add(R_DIST));
-    wr32(c, rider.wrapping_add(R_SEGMENT_RESULT), r);
-    wrf(c, rider.wrapping_add(R_DIST_PREV), now);
+    let now = dist_to_finish(c, rider);
+    with_rider(c, rider, |x| {
+        x.num_path_events_cur = r as i32;
+        x.min_distance_left = now.to_f32();
+    });
     Ok(())
 }
 
@@ -405,15 +426,15 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let p_other = buf.wrapping_add(0x14);
     let entries = rider.wrapping_add(R_RACE_ENTRIES);
 
-    let n0 = rd32(c, rider.wrapping_add(R_RACE_ENTRY_COUNT));
+    let n0 = read_rider(c, rider, |x| x.num_path_events_cur) as u32;
     gcall(c, EA_MEM_COPY, [RACE_EVENTS, entries, n0 << 4])?;
-    let s3 = rd32(c, rider.wrapping_add(R_RACE_ENTRY_COUNT)) as i32;
+    let s3 = read_rider(c, rider, |x| x.num_path_events_cur);
     gcall(c, UPDATE_DIST_TO_FINISH, [rider, p_along, p_other, buf])?;
 
-    let prev = rdf(c, rider.wrapping_add(R_DIST_PREV));
+    let prev = dist_prev(c, rider);
     if FpuF32::ZERO.lt(prev) {
         // The path selection.
-        let old_path = rd32(c, rider.wrapping_add(R_RACE_PATH));
+        let old_path = read_rider(c, rider, |x| x.track_path);
         let along = rdf(c, p_along);
         let mut selected = false;
         if fc(500.0).lt(along) && reselect_due(c) {
@@ -422,7 +443,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         }
         if !selected {
             // The path's own end check.
-            let path = rd32(c, rider.wrapping_add(R_RACE_PATH));
+            let path = read_rider(c, rider, |x| x.track_path);
             gcall(c, PATH_GET_LENGTH, [path])?;
             let length = FpuF32(c.f[0]);
             let other = rdf(c, p_other);
@@ -431,9 +452,11 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                 gcall(c, SELECT_RACE_PATH, [rider, 1])?;
             } else {
                 // The path's event test (virtual slot 2): distance now and its estimate.
-                let path = rd32(c, rider.wrapping_add(R_RACE_PATH));
-                c.f[12] = rd32(c, rider.wrapping_add(R_DIST_PREV));
-                c.f[13] = rd32(c, rider.wrapping_add(R_DIST));
+                let (path, prev, dist) = read_rider(c, rider, |x| {
+                    (x.track_path, x.min_distance_left, x.dist_to_finish)
+                });
+                c.f[12] = FpuF32::from_f32(prev).0;
+                c.f[13] = FpuF32::from_f32(dist).0;
                 let event = gvcall(c, path, PATH_VTABLE, SLOT_EVENT, &[])?;
                 if event != 0 {
                     gcall(c, SELECT_RACE_PATH, [rider, 0])?;
@@ -441,24 +464,22 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
             }
         }
         // The path changed: reset the new path's cursor and re-measure.
-        let new_path = rd32(c, rider.wrapping_add(R_RACE_PATH));
+        let (new_path, cursor) = read_rider(c, rider, |x| (x.track_path, x.track_path_hint));
         if new_path != old_path {
-            let cursor = rd32(c, rider.wrapping_add(R_RACE_PATH_CURSOR));
             wr32(c, cursor.wrapping_add(0x14), 0xffff_ffff);
             gcall(c, UPDATE_DIST_TO_FINISH, [rider, p_along, p_other, buf])?;
         }
     }
 
     // The event loops: every entry of the rider against the shared list.
-    let n = rd32(c, rider.wrapping_add(R_RACE_ENTRY_COUNT)) as i32;
+    let n = read_rider(c, rider, |x| x.num_path_events_cur);
     if n > 0 {
         let mut i: i32 = 0;
         loop {
             let off = (i as u32) << 4;
             let mut j: i32 = 0;
             if s3 > 0 {
-                let key_a = rd32(c, entries.wrapping_add(off));
-                let key_b = rd32(c, entries.wrapping_add(4).wrapping_add(off));
+                let (key_a, key_b) = path_event_key(c, rider, i as u32);
                 let mut shared = RACE_EVENTS;
                 loop {
                     let sa = rd32(c, shared);
@@ -487,7 +508,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                 [rider, entries.wrapping_add(off), found, 1],
             )?;
             i += 1;
-            let n = rd32(c, rider.wrapping_add(R_RACE_ENTRY_COUNT)) as i32;
+            let n = read_rider(c, rider, |x| x.num_path_events_cur);
             if i >= n {
                 break;
             }
@@ -535,14 +556,12 @@ pub fn rider_update_ai_path_progress(c: &mut Cpu, rider: u32) -> R<()> {
 fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let at = |off: u32| rider.wrapping_add(off);
 
-    let progress0 = rd32(c, at(R_AI_PROGRESS));
-    wr32(c, at(R_AI_ARC_LEN), progress0);
+    with_rider(c, rider, |x| x.prev_path_param = x.path_param);
     let zero = gcall(c, RETURN_ZERO, [rider])?;
     let search = zero ^ 1;
 
-    let path = rd32(c, at(R_AI_PATH));
+    let (path, cursor) = read_rider(c, rider, |x| (x.ai_path, x.ai_path_hint));
     if search != 0 {
-        let cursor = rd32(c, at(R_AI_PATH_CURSOR));
         c.g[T0][0] = sx(cursor);
         c.g[T1][0] = sx(search);
         gcall(
@@ -568,23 +587,23 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
             ],
         )?;
     }
-    let closest = c.f[0];
-    wr32(c, at(R_AI_PROGRESS), closest);
+    let closest = FpuF32(c.f[0]);
+    with_rider(c, rider, |x| x.path_param = closest.to_f32());
 
     // The look-ahead point.
     gcall(c, AI_LOOK_AHEAD, [rider, search])?;
     let look_ahead = FpuF32(c.f[0]);
-    let progress = rdf(c, at(R_AI_PROGRESS));
-    c.f[12] = (progress + look_ahead).0;
-    let path = rd32(c, at(R_AI_PATH));
+    let (progress, path) = read_rider(c, rider, |x| (x.path_param, x.ai_path));
+    c.f[12] = (FpuF32::from_f32(progress) + look_ahead).0;
     gcall(c, PATH_GET_POINT_AT_DISTANCE, [buf, path, 0])?;
-    copy_quad(c, buf, at(R_AI_POINT));
+    let point = Addr(buf).read_vec4(c).to_f32s();
+    with_rider(c, rider, |x| x.intersect_pos = point);
     gcall(c, SAVE_AI_LOOK_AHEAD, [rider, search])?;
 
-    let remaining = rdf(c, at(R_DIST_PREV));
+    let remaining = dist_prev(c, rider);
     if FpuF32::ZERO.lt(remaining) {
         // Re-select the AI path when it ends too soon.
-        let search_dist = rdf(c, at(R_AI_SEARCH_DIST));
+        let search_dist = FpuF32::from_f32(read_rider(c, rider, |x| x.path_dist_xy));
         let mut selected = false;
         if fc(500.0).lt(search_dist) && reselect_due(c) {
             gcall(c, SELECT_AI_PATH, [rider, 0])?;
@@ -592,17 +611,17 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         }
         if !selected {
             // The path's own end check.
-            let path = rd32(c, at(R_AI_PATH));
+            let (path, progress) = read_rider(c, rider, |x| (x.ai_path, x.path_param));
             gcall(c, PATH_GET_LENGTH, [path])?;
             let length = FpuF32(c.f[0]);
-            c.f[13] = rd32(c, at(R_AI_PROGRESS));
+            c.f[13] = FpuF32::from_f32(progress).0;
             let left = length - fc(200.0);
             if left.lt(FpuF32(c.f[13])) {
                 gcall(c, SELECT_AI_PATH, [rider, 1])?;
             } else {
                 // The path's event test: virtual slot 2 of the path, the arc length in `f12`.
-                let path = rd32(c, at(R_AI_PATH));
-                c.f[12] = rd32(c, at(R_AI_ARC_LEN));
+                let (path, arc_len) = read_rider(c, rider, |x| (x.ai_path, x.prev_path_param));
+                c.f[12] = FpuF32::from_f32(arc_len).0;
                 let event = gvcall(c, path, PATH_VTABLE, SLOT_EVENT, &[])?;
                 if event != 0 {
                     gcall(c, SELECT_AI_PATH, [rider, 0])?;
@@ -612,14 +631,11 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     }
 
     // The AI heading from the look-ahead offset.
-    let point_x = rdf(c, at(R_AI_POINT));
-    let target_x = rdf(c, at(R_AI_POINT_TARGET));
-    let dx = point_x - target_x;
-    let point_y = rdf(c, at(R_AI_POINT + 4));
-    let target_y = rdf(c, at(R_AI_POINT_TARGET + 4));
-    let dy = point_y - target_y;
+    let (point, target) = read_rider(c, rider, |x| (x.intersect_pos, x.path_pos));
+    let dx = FpuF32::from_f32(point[0]) - FpuF32::from_f32(target[0]);
+    let dy = FpuF32::from_f32(point[1]) - FpuF32::from_f32(target[1]);
     let heading = heading_angle(c, dx, dy)?;
-    wrf(c, at(R_AI_HEADING), heading);
+    with_rider(c, rider, |x| x.path_heading = heading.to_f32());
     Ok(())
 }
 
@@ -743,9 +759,8 @@ fn find_jump_marker(
 ) -> R<u32> {
     let point = buf.wrapping_add(0xc0);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let track = rd32(c, rider.wrapping_add(R_TRACK));
-    let dist = rdf(c, rider.wrapping_add(R_TRACK_DIST));
-    let x = rdf(c, rider.wrapping_add(R_TRACK_X));
+    let (track, dist, x) = read_rider(c, rider, |x| (x.ai_path, x.path_param, x.prev_path_param));
+    let (dist, x) = (FpuF32::from_f32(dist), FpuF32::from_f32(x));
     c.f[12] = x.0;
     c.f[13] = (dist + fc(300.0)).0;
     let count = gvcall(c, track, PATH_VTABLE, SLOT_MARKERS, &[buf, MARKER_MAX])? as i32;
@@ -773,7 +788,7 @@ fn find_jump_marker(
             ],
         );
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
-        let now = rdf(c, rider.wrapping_add(R_TRACK_DIST));
+        let now = FpuF32::from_f32(read_rider(c, rider, |x| x.path_param));
         outs.set_below(c, start.le(now) as u32);
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
         copy_quad(c, point, this.wrapping_add(AI_JUMP_FROM));
@@ -830,11 +845,10 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
             if attacking != 0 {
                 // Distance to rider i from my rider's table.
                 let table = rd32(c, this.wrapping_add(AI_RIDER));
-                let entry = table.wrapping_add(LINK_SIZE.wrapping_mul(i));
-                let dist = rdf(c, entry.wrapping_add(LINK_DIST));
+                let dist = relation_distance(c, table, i);
                 if dist.lt(fc(200.0)) {
                     let other = ai_rider(c, ai, i)?;
-                    let ctl = rd32(c, other.wrapping_add(R_ANIM_CTL));
+                    let ctl = read_rider(c, other, |x| x.rider_anim);
                     let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctl, 1])?;
                     if kind == 0xd {
                         // New decision: 25% attack, for 2 s.
@@ -1003,6 +1017,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
+    const R_RACE_ENTRY_COUNT: u32 = 0x59c;
+    const R_DIST: u32 = 0x4d0;
+    const R_DIST_PREV: u32 = 0x4d4;
+    const R_RACE_PATH: u32 = 0xab4;
+    const R_AI_PATH: u32 = 0xab8;
+    const R_AI_PATH_CURSOR: u32 = 0xabc;
+    const R_RACE_PATH_CURSOR: u32 = 0xac0;
+    const R_AI_PROGRESS: u32 = 0x4c4;
+    const R_TRACK: u32 = 0xab8;
+    const R_TRACK_X: u32 = 0x4c0;
+    const R_TRACK_DIST: u32 = 0x4c4;
+    const R_ANIM_CTL: u32 = 0x784;
     const HOLDER_AI: u32 = 0xc;
     const AI_FRAME: u32 = 0x8;
     const AI_RIDERS: u32 = 0x28;

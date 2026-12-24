@@ -1,8 +1,9 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-4`): `Rider_CheckRiderCollisions`,
 //! `Rider_SetSlew5Target` and `Rider_UpdateTimedEventAnim`.
 //!
-//! The rider objects and the records the register-level code still reads stay in guest RAM at
-//! their layout, through the named offsets below. State only these functions use (the pair's
+//! The riders are read and changed through the typed `Rider` (`read_rider`, `with_rider`); the
+//! other records the register-level code still reads stay in guest RAM. State only these
+//! functions use (the pair's
 //! push vectors, the strengths, the impulses) is Rust values. Callees that are still
 //! register-level are `gcall`s by address, with every argument register the old body left set
 //! for them; the floats they read (`f12`) are set where the old body set them, and `f12` is left
@@ -33,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -84,29 +85,15 @@ const GET_SUB_STATE: u32 = 0x0011_fee8;
 
 /// The pair slots: `rider + 0x24 * i` is non-zero for an AI rider slot `i` (six of them), and
 /// `rider + 0x24 * other_index` is the pair record against that other rider.
-const PAIR_STRIDE: u32 = 0x24;
 const RIDER_SLOTS: u32 = 6;
 /// The pair record: when the last resolve ran (`+0x10`), the last bump (`+0x14`) and the last
 /// knock-down (`+0x18`), in frame counter ticks.
-const PAIR_RESOLVED: u32 = 0x10;
-const PAIR_BUMPED: u32 = 0x14;
-const PAIR_KNOCKED: u32 = 0x18;
 /// The rider's position (`mPos`, a Vec4), velocity, up vector and forward vector.
-const R_POS: u32 = 0x110;
-const R_VELOCITY: u32 = 0x1e0;
-const R_UP: u32 = 0x370;
-const R_FORWARD: u32 = 0x340;
 /// The knock-down scale (`+0x350`), added to 0.5.
-const R_KNOCK_SCALE: u32 = 0x350;
 /// The rider's animation controller.
-const R_ANIM: u32 = 0x784;
 /// Non-zero while the rider is out of the race.
-const R_OUT: u32 = 0x878;
 /// The rider's index (`mAIIndex`) and the attribute selector the knock-down factor reads.
-const R_INDEX: u32 = 0x86c;
-const R_ATTRIB: u32 = 0xb34;
 /// The rider's sphere tree.
-const R_SPHERE_TREE: u32 = 0xaa0;
 /// The world singleton (`gp - 0x848`), its game module (`+0x84`), whose AI (`GameModule::ai`)
 /// holds the rider pointers (`Ai::riders`).
 const GP_WORLD: u32 = 0x848;
@@ -162,10 +149,6 @@ const COOLDOWN_FRAMES: u32 = 4;
 /// The timed event animation: the event code (`+0x358`, 0: none), the frame it last changed
 /// (`+0x354`), the doubleword handed to the animation as its blend source (`+0x8c8`), and the
 /// current sub-state's blend value (`+0x1fc`).
-const R_EVENT: u32 = 0x358;
-const R_EVENT_FRAME: u32 = 0x354;
-const R_BLEND_SOURCE: u32 = 0x8c8;
-const R_SUB_BLEND: u32 = 0x1fc;
 /// The animation controller's blend doubleword (`+0x20`).
 const ANIM_BLEND: u32 = 0x20;
 /// The window (in 60 Hz frames) in which an event is still played: 3 s.
@@ -187,16 +170,8 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -229,6 +204,11 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
+}
+
+/// A typed rider vector as VU lanes.
+fn quad(v: [f32; 4]) -> V4 {
+    v.map(VuF32::from_f32)
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -289,7 +269,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 /// `FLAGS64_TEST(sequence(anim, 1) + 0xb0, flag)` for the rider's animation controller.
 fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, LAYER])?;
     let set = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQ_FLAGS), flag])?;
     Ok(set != 0)
@@ -302,7 +282,8 @@ fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
 struct Pair {
     r: u32,
     other: u32,
-    theirs: u32,
+    /// This rider's slot in the other's pair table (the other's record keeps the times for it).
+    slot: u32,
     buf: u32,
     strength_self: FpuF32,
     factor_self: FpuF32,
@@ -326,7 +307,7 @@ fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     let strength_self = FpuF32(c.f[0]);
 
     // Protected: not in the protected pose, or flag 1 set, or flag 0 clear.
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     let entry = gcall(c, GET_LAYER_ENTRY, [anim, LAYER])?;
     let protected = if entry != ENTRY_PROTECTED {
         true
@@ -340,7 +321,7 @@ fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     let factor_other = lit(c, LIT_BUMP_OTHER);
 
     for i in 0..RIDER_SLOTS {
-        if rd32(c, r.wrapping_add(PAIR_STRIDE * i)) == 0 {
+        if read_rider(c, r, |x| x.relations[i as usize].valid) == 0 {
             continue;
         }
         let gp = c.g[GP][0] as u32;
@@ -348,22 +329,22 @@ fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
         let list = rd32(c, world.wrapping_add(WORLD_AI_LIST));
         let roster = c.read_object::<GameModule, _>(list, |g| g.ai);
         let other = c.read_object::<Ai, _>(roster, |a| a.riders[i as usize]);
-        if rd32(c, other.wrapping_add(R_OUT)) != 0 {
+        if read_rider(c, other, |x| x.is_actor) != 0 {
             continue;
         }
-        let self_index = rd32(c, r.wrapping_add(R_INDEX));
-        let theirs = self_index.wrapping_mul(PAIR_STRIDE).wrapping_add(other);
+        let slot = read_rider(c, r, |x| x.ai_index) as u32;
         let pair = Pair {
             r,
             other,
-            theirs,
+            slot,
             buf,
             strength_self,
             factor_self,
             factor_other,
         };
         let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-        if (rd32(c, theirs.wrapping_add(PAIR_BUMPED)) as i32) < (now as i32) {
+        let bumped = read_rider(c, other, |x| x.relations[slot as usize].overlap_tick);
+        if bumped < (now as i32) {
             pair_bump(c, pair)?;
         }
         if protected {
@@ -385,22 +366,22 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     let Pair {
         r,
         other,
-        theirs,
+        slot,
         buf,
         strength_self,
         factor_self,
         factor_other,
     } = p;
     // The pair's record in this rider's table.
-    let other_index = rd32(c, other.wrapping_add(R_INDEX));
-    let ours = other_index.wrapping_mul(PAIR_STRIDE).wrapping_add(r);
+    let ours = read_rider(c, other, |x| x.ai_index) as usize;
+    let slot = slot as usize;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, ours.wrapping_add(PAIR_BUMPED), t);
+    with_rider(c, r, |x| x.relations[ours].overlap_tick = t as i32);
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, theirs.wrapping_add(PAIR_BUMPED), t);
+    with_rider(c, other, |x| x.relations[slot].overlap_tick = t as i32);
 
-    let tree = rd32(c, r.wrapping_add(R_SPHERE_TREE));
-    let other_tree = rd32(c, other.wrapping_add(R_SPHERE_TREE));
+    let tree = read_rider(c, r, |x| x.sphere_tree);
+    let other_tree = read_rider(c, other, |x| x.sphere_tree);
     let hit = gcall(
         c,
         SPHERE_TREE_INTERSECT,
@@ -418,12 +399,12 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     let mut self_shift = vscale(push, vu(factor_self));
     let mut other_shift = vscale(push, vu(factor_other));
     if gcall(c, IS_ON_GROUND, [r])? != 0 {
-        let up = rdq(c, r.wrapping_add(R_UP));
+        let up = quad(read_rider(c, r, |x| x.ground_normal));
         let along = fp(vdot(self_shift, up));
         self_shift = vsub(self_shift, vscale(up, vu(along)));
     }
     if gcall(c, IS_ON_GROUND, [other])? != 0 {
-        let up = rdq(c, other.wrapping_add(R_UP));
+        let up = quad(read_rider(c, other, |x| x.ground_normal));
         let along = fp(vdot(other_shift, up));
         other_shift = vsub(other_shift, vscale(up, vu(along)));
     }
@@ -435,23 +416,23 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     // Resolve the relative velocity when the pair's resolve timer allows.
     let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     let limit = cooldown_limit(c, now);
-    if (rd32(c, ours.wrapping_add(PAIR_RESOLVED)) as i32) >= limit {
+    if read_rider(c, r, |x| x.relations[ours].collide_tick) >= limit {
         return Ok(());
     }
     let normal = vnormalize(rdq(c, buf + FR_PUSH));
     wrq(c, buf + FR_DIR, normal);
     let total = strength_self + strength_other;
-    let along_other = fp(vdot(rdq(c, other.wrapping_add(R_VELOCITY)), normal));
-    let along_self = fp(vdot(rdq(c, r.wrapping_add(R_VELOCITY)), normal));
+    let along_other = fp(vdot(quad(read_rider(c, other, |x| x.velocity)), normal));
+    let along_self = fp(vdot(quad(read_rider(c, r, |x| x.velocity)), normal));
     let impulse = (along_other - along_self).div(total);
     c.f[12] = (strength_other * impulse).0;
     gcall(c, RESOLVE_RIDER_COLLISION, [r, other, buf + FR_DIR, 0])?;
     c.f[12] = ((-strength_self) * impulse).0;
     gcall(c, RESOLVE_RIDER_COLLISION, [other, r, buf + FR_DIR, 0])?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, ours.wrapping_add(PAIR_RESOLVED), t);
+    with_rider(c, r, |x| x.relations[ours].collide_tick = t as i32);
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, theirs.wrapping_add(PAIR_RESOLVED), t);
+    with_rider(c, other, |x| x.relations[slot].collide_tick = t as i32);
     Ok(())
 }
 
@@ -462,17 +443,18 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     let Pair {
         r,
         other,
-        theirs,
+        slot,
         buf,
         ..
     } = p;
+    let slot = slot as usize;
     let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     let limit = cooldown_limit(c, now);
-    if (rd32(c, theirs.wrapping_add(PAIR_KNOCKED)) as i32) >= limit {
+    if read_rider(c, other, |x| x.relations[slot].punch_tick) >= limit {
         return Ok(());
     }
     // Not while tumbling: layer-1 entry 3 with flag 0 set and flag 1 clear.
-    let anim = rd32(c, other.wrapping_add(R_ANIM));
+    let anim = read_rider(c, other, |x| x.rider_anim);
     let entry = gcall(c, GET_LAYER_ENTRY, [anim, LAYER])?;
     if entry == ENTRY_TUMBLING && layer_flag(c, other, FLAG_0)? && !layer_flag(c, other, FLAG_1)? {
         return Ok(());
@@ -481,8 +463,8 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     // Close (farther than 150 or nearer than the `.lit4` distance is no knock-down) and in
     // front.
     let to_other = vsub(
-        rdq(c, other.wrapping_add(R_POS)),
-        rdq(c, r.wrapping_add(R_POS)),
+        quad(read_rider(c, other, |x| x.position)),
+        quad(read_rider(c, r, |x| x.position)),
     );
     let distance = fp(vlength(to_other));
     if FAR.lt(distance) {
@@ -493,7 +475,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
         return Ok(());
     }
     let dir = vscale(to_other, VuF32::div(VuF32::ONE, vu(distance)));
-    let forward = rdq(c, r.wrapping_add(R_FORWARD));
+    let forward = quad(read_rider(c, r, |x| x.punch_vect));
     if !FpuF32::ZERO.lt(fp(vdot(dir, forward))) {
         return Ok(());
     }
@@ -501,14 +483,14 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     // The attribute factor of this rider, and the impulse.
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [instance, 3])?;
-    let index = rd32(c, r.wrapping_add(R_INDEX));
-    let attrib = rd32(c, r.wrapping_add(R_ATTRIB));
+    let (index, attrib) = read_rider(c, r, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, BE_ATTRIB5_FACTOR, [iface, index, attrib])?;
     let factor = FpuF32(c.f[0]);
     let attrib_scale = lit(c, LIT_ATTRIB_FACTOR);
-    let speed = fp(vlength(rdq(c, r.wrapping_add(R_VELOCITY))));
+    let velocity = quad(read_rider(c, r, |x| x.velocity));
+    let speed = fp(vlength(velocity));
     let fast = too_close.lt(speed);
-    let knock_scale = rdf(c, r.wrapping_add(R_KNOCK_SCALE));
+    let knock_scale = FpuF32::from_f32(read_rider(c, r, |x| x.punch_strength));
     let impulse_scale = lit(c, LIT_KNOCK_IMPULSE);
     let strength = (factor * attrib_scale + FpuF32::ONE) * (knock_scale + HALF);
     c.f[12] = (strength * impulse_scale).0;
@@ -516,7 +498,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     if fast {
         let half_dir = vscale(dir, vu(HALF));
         let along = HALF.div(speed);
-        let boost = vscale(rdq(c, r.wrapping_add(R_VELOCITY)), vu(along));
+        let boost = vscale(quad(read_rider(c, r, |x| x.velocity)), vu(along));
         wrq(c, buf + FR_KNOCK_DIR, vadd(half_dir, boost));
     }
     gcall(
@@ -525,7 +507,7 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
         [other, r, buf + FR_KNOCK_DIR, 1],
     )?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, theirs.wrapping_add(PAIR_KNOCKED), t);
+    with_rider(c, other, |x| x.relations[slot].punch_tick = t as i32);
     Ok(())
 }
 
@@ -543,7 +525,7 @@ fn a_rider_check_rider_collisions(c: &mut Cpu) {
 /// step is limited to 8, otherwise it is the cap itself. The unscaled target goes to `+0x234`
 /// and `step * multiplier` to `+0x230`.
 pub fn rider_set_slew5_target(c: &mut Cpu, rider: u32, target: FpuF32) {
-    let current = rdf(c, rider.wrapping_add(0x22c));
+    let current = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[5].cur));
     let diff = target - current;
     let cap = lit(c, LIT_SLEW_CAP);
     let scaled = diff.abs() * SEVEN;
@@ -553,8 +535,10 @@ pub fn rider_set_slew5_target(c: &mut Cpu, rider: u32, target: FpuF32) {
         cap
     };
     let mul = lit(c, LIT_SLEW_MUL);
-    wrf(c, rider.wrapping_add(0x234), target);
-    wrf(c, rider.wrapping_add(0x230), step * mul);
+    with_rider(c, rider, |x| {
+        x.slewed[5].target = target.to_f32();
+        x.slewed[5].rate = (step * mul).to_f32();
+    });
 }
 
 fn a_rider_set_slew5_target(c: &mut Cpu) {
@@ -567,20 +551,21 @@ fn a_rider_set_slew5_target(c: &mut Cpu) {
 
 /// Clear the event and remember `-1` as the frame it ended on.
 fn clear_event(c: &mut Cpu, rider: u32) {
-    wr32(c, rider.wrapping_add(R_EVENT), 0);
-    wr32(c, rider.wrapping_add(R_EVENT_FRAME), 0xffff_ffff);
+    with_rider(c, rider, |x| {
+        x.reaction_event_type = 0;
+        x.reaction_event_tick = -1;
+    });
 }
 
 /// Start the landing animation `anim`: the controller's blend doubleword is the rider's blend
 /// source while it starts (no blend change: `f12 = -1`) and `-1` afterwards.
 fn play_landing(c: &mut Cpu, rider: u32, anim: u32) -> R<()> {
-    let controller = rd32(c, rider.wrapping_add(R_ANIM));
-    let source = c.ld(rider.wrapping_add(R_BLEND_SOURCE));
+    let (controller, source) = read_rider(c, rider, |x| (x.rider_anim, x.graft_from_upper_spine));
     c.f[12] = MINUS_ONE_BITS;
     c.sd(controller.wrapping_add(ANIM_BLEND), source);
-    let controller = rd32(c, rider.wrapping_add(R_ANIM));
+    let controller = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, PLAY_ANIM, [controller, anim, 0])?;
-    let controller = rd32(c, rider.wrapping_add(R_ANIM));
+    let controller = read_rider(c, rider, |x| x.rider_anim);
     c.sd(controller.wrapping_add(ANIM_BLEND), u64::MAX);
     Ok(())
 }
@@ -596,14 +581,14 @@ fn land_sound(c: &mut Cpu, rider: u32, which: u32) -> R<()> {
 /// Events 5 and 6: the soft landing, only while the sub-state's blend is below 0.75 and the
 /// rider's sub-state is 0.
 fn land_soft(c: &mut Cpu, rider: u32) -> R<()> {
-    let blend = rdf(c, rider.wrapping_add(R_SUB_BLEND)).abs();
+    let blend = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[1].cur)).abs();
     if !blend.lt(THREE_QUARTERS) {
         return Ok(());
     }
     if gcall(c, GET_SUB_STATE, [rider])? != 0 {
         return Ok(());
     }
-    let controller = rd32(c, rider.wrapping_add(R_ANIM));
+    let controller = read_rider(c, rider, |x| x.rider_anim);
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, PLAY_ANIM, [controller, ANIM_LAND_SOFT, 0])?;
     Ok(())
@@ -616,26 +601,26 @@ fn land_soft(c: &mut Cpu, rider: u32) -> R<()> {
 /// frames (3 s, a duration), or after the landing animation ran; an event from the future
 /// stays.
 pub fn rider_update_timed_event_anim(c: &mut Cpu, rider: u32) -> R<()> {
-    if rd32(c, rider.wrapping_add(R_EVENT)) == 0 {
+    let (event, anim) = read_rider(c, rider, |x| (x.reaction_event_type, x.rider_anim));
+    if event == 0 {
         return Ok(());
     }
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
     if gcall(c, GET_LAYER_ENTRY, [anim, LAYER_BUSY])? == ENTRY_LAYER2_WAIT {
         return Ok(());
     }
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall(c, GET_LAYER_ENTRY, [anim, LAYER])? != 0 {
         return Ok(());
     }
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall(c, GET_LAYER_ENTRY, [anim, LAYER_BUSY])? == ENTRY_LAYER2_BUSY {
         return Ok(());
     }
 
     // Recent enough (under 180 frames, as a duration) and not in the future.
     let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
-    let last = rd32(c, rider.wrapping_add(R_EVENT_FRAME));
-    let age = now.wrapping_sub(last) as i32 as i64;
+    let last = read_rider(c, rider, |x| x.reaction_event_tick);
+    let age = now.wrapping_sub(last as u32) as i32 as i64;
     let window = tick::ticks_from_frames60(c, EVENT_WINDOW_FRAMES) as i64;
     if age >= window {
         clear_event(c, rider);
@@ -645,7 +630,7 @@ pub fn rider_update_timed_event_anim(c: &mut Cpu, rider: u32) -> R<()> {
         return Ok(());
     }
 
-    let event = rd32(c, rider.wrapping_add(R_EVENT)).wrapping_sub(1);
+    let event = (read_rider(c, rider, |x| x.reaction_event_type) as u32).wrapping_sub(1);
     if event >= EVENT_COUNT {
         clear_event(c, rider);
         return Ok(());
@@ -691,6 +676,26 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+
+    /// The rider offsets the fixtures write raw.
+    const PAIR_STRIDE: u32 = 0x24;
+    const PAIR_RESOLVED: u32 = 0x10;
+    const PAIR_BUMPED: u32 = 0x14;
+    const PAIR_KNOCKED: u32 = 0x18;
+    const R_POS: u32 = 0x110;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_UP: u32 = 0x370;
+    const R_FORWARD: u32 = 0x340;
+    const R_KNOCK_SCALE: u32 = 0x350;
+    const R_ANIM: u32 = 0x784;
+    const R_OUT: u32 = 0x878;
+    const R_INDEX: u32 = 0x86c;
+    const R_ATTRIB: u32 = 0xb34;
+    const R_SPHERE_TREE: u32 = 0xaa0;
+    const R_EVENT: u32 = 0x358;
+    const R_EVENT_FRAME: u32 = 0x354;
+    const R_BLEND_SOURCE: u32 = 0x8c8;
+    const R_SUB_BLEND: u32 = 0x1fc;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6550;

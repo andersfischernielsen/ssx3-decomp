@@ -3,8 +3,8 @@
 //! (`throwRider`), the air step (`stepAirMotion`), the thrown board's collision with the world
 //! (`resolveThrownBoard`) and the replay-frame writer (`writeToReplayFrame`).
 //!
-//! The wipeout state, the rider and the intersection records stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Calls into code that is
+//! The wipeout state and the intersection records stay in guest RAM where the register-level
+//! code still reads them, through the named offsets below; the rider is the typed `Rider`. Calls into code that is
 //! still register-level (the air predictor, the rider's orientation helpers, the world query, the
 //! hull, the random and sine helpers, the virtual methods of hit objects and of the replay
 //! interface) are `gcall`s by address, so the call logs match the old bodies'; the float
@@ -24,12 +24,12 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,15 +84,11 @@ pub const WS_TREE: u32 = 0x44;
 pub const WS_BOX_A: u32 = 0x50;
 pub const WS_BOX_B: u32 = 0x60;
 
-/// The rider: position (`+0x110`), the root pose override (position `+0x130`, active flag
-/// `+0x150`), velocity (`+0x1e0`), the two words `Enter` clears (`+0x2dc`, `+0x2e0`), the time
-/// scale (`+0x300`), the ground normal (`+0x370`) and the air predictor (`+0x788`).
+/// Rider offsets: position and velocity are handed to register-level callees by pointer (the
+/// rest are for the other wipeout units and the tests; the typed `Rider` names them).
 pub const R_POSITION: u32 = 0x110;
-pub const R_ROOT_POS: u32 = 0x130;
 pub const R_ROOT_OVERRIDE: u32 = 0x150;
 pub const R_VELOCITY: u32 = 0x1e0;
-pub const R_CLEAR_A: u32 = 0x2dc;
-pub const R_CLEAR_B: u32 = 0x2e0;
 pub const R_TIME_SCALE: u32 = 0x300;
 pub const R_GROUND_NORMAL: u32 = 0x370;
 pub const R_AIR_PREDICTOR: u32 = 0x788;
@@ -252,12 +248,13 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         wr32(c, state + WS_TREE, tree);
     }
     let rider = rd32(c, state + WS_RIDER);
-    copyq(c, rider + R_POSITION, state + WS_BOX_A);
-    copyq(c, rider + R_POSITION, state + WS_BOX_B);
+    let position = lanes(read_rider(c, rider, |r| r.position));
+    wrq(c, state + WS_BOX_A, position);
+    wrq(c, state + WS_BOX_B, position);
     if launched != 0 {
         wr32(c, state + WS_LAUNCHED, 1);
         c.f[12] = lit(c, LIT_LAUNCH_SPEED).0;
-        let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+        let predictor = read_rider(c, rider, |r| r.air_predictor);
         gcall(
             c,
             AIR_PRIME,
@@ -265,21 +262,18 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         )?;
     } else {
         // `vel -= up * dot(vel, up)`.
-        let vel = rdq(c, rider + R_VELOCITY);
-        let up = rdq(c, rider + R_GROUND_NORMAL);
-        let along = vdot(vel, up);
-        let up = rdq(c, rider + R_GROUND_NORMAL);
-        let part = vscale(up, along);
-        let rider = rd32(c, state + WS_RIDER);
-        let vel = rdq(c, rider + R_VELOCITY);
-        wrq(c, rider + R_VELOCITY, vsub(vel, part));
+        let (vel, up) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_normal)));
+        let part = vscale(up, vdot(vel, up));
+        with_rider(c, rider, |r| {
+            r.velocity = floats(vsub(lanes(r.velocity), part));
+        });
         wr32(c, state + WS_LAUNCHED, 0);
     }
     wr32(c, state + WS_PENDING, 0);
-    let rider = rd32(c, state + WS_RIDER);
-    wr32(c, rider + R_CLEAR_A, 0);
-    let rider = rd32(c, state + WS_RIDER);
-    wr32(c, rider + R_CLEAR_B, 0);
+    with_rider(c, rider, |r| {
+        r.spin_rate = 0.0;
+        r.flip_rate = 0.0;
+    });
     Ok(())
 }
 
@@ -300,11 +294,12 @@ fn a_enter(c: &mut Cpu) {
 pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
     copyq(c, ang, state + WS_SPIN);
     let rider = rd32(c, state + WS_RIDER);
-    copyq(c, vel, rider + R_VELOCITY);
+    let thrown = rdq(c, vel);
+    with_rider(c, rider, |r| r.velocity = floats(thrown));
     if rd32(c, state + WS_LAUNCHED) != 0 {
         let rider = rd32(c, state + WS_RIDER);
         c.f[12] = lit(c, LIT_THROW_SPEED).0;
-        let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+        let predictor = read_rider(c, rider, |r| r.air_predictor);
         gcall(
             c,
             AIR_PRIME,
@@ -313,13 +308,13 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
         wr32(c, state + WS_PENDING, 0);
     } else {
         let rider = rd32(c, state + WS_RIDER);
-        let up = rdq(c, rider + R_GROUND_NORMAL);
+        let up = lanes(read_rider(c, rider, |r| r.ground_normal));
         let thrown = rdq(c, vel);
         let along = vdot(up, thrown);
-        let up = rdq(c, rider + R_GROUND_NORMAL);
         let part = vscale(up, along);
-        let current = rdq(c, rider + R_VELOCITY);
-        wrq(c, rider + R_VELOCITY, vsub(current, part));
+        with_rider(c, rider, |r| {
+            r.velocity = floats(vsub(lanes(r.velocity), part));
+        });
         wr32(c, state + WS_PENDING, 0);
     }
     Ok(())
@@ -343,8 +338,9 @@ fn a_set_velocity(c: &mut Cpu) {
 pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
     let tick = lit(c, LIT_TICK);
     let rider = rd32(c, state + WS_RIDER);
-    let rate = rdf(c, rider + R_TIME_SCALE);
-    let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+    let (rate, predictor) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.time_scale), r.air_predictor)
+    });
     let dt = rate * tick;
     c.f[12] = dt.0;
     gcall(
@@ -354,26 +350,26 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
     )?;
 
     let rider = rd32(c, state + WS_RIDER);
-    let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+    let predictor = read_rider(c, rider, |r| r.air_predictor);
     let mode = rd32(c, predictor + AP_MODE);
     if mode == 1 || mode == 3 {
         let rider = rd32(c, state + WS_RIDER);
         let one_tick = lit(c, LIT_ONE_TICK);
-        let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+        let predictor = read_rider(c, rider, |r| r.air_predictor);
         let start = rdf(c, predictor + AP_START);
         let clock = rdf(c, predictor + AP_CLOCK);
         let left = clock - start;
-        let rate = rdf(c, rider + R_TIME_SCALE);
+        let rate = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
         let aim = if one_tick.le(left) {
             rate.div(left)
         } else {
             rate * lit(c, LIT_SIXTY)
         };
         c.f[12] = aim.0;
-        let rate = rdf(c, rider + R_TIME_SCALE);
+        let rate = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
         let turn = lit(c, LIT_TURN_RATE);
         c.f[13] = (rate * turn).0;
-        let predictor = rd32(c, rider + R_AIR_PREDICTOR);
+        let predictor = read_rider(c, rider, |r| r.air_predictor);
         gcall(
             c,
             UPDATE_ORIENTATION,
@@ -439,7 +435,7 @@ fn a_save_state(c: &mut Cpu) {
 /// cosine words (`+0x410..+0x420`).
 pub fn post_update_root_pose(c: &mut Cpu, state: u32) -> R<()> {
     let rider = rd32(c, state + WS_RIDER);
-    if rd32(c, rider + R_ROOT_OVERRIDE) == 0 {
+    if read_rider(c, rider, |r| r.use_root_pose_override) == 0 {
         return Ok(());
     }
     framed(c, 0x470, |c, buf| thrown_board(c, state, buf))
@@ -477,8 +473,9 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let push = vscale(vscale(normal, vu(k)), vu(depth));
     wrq(c, buf + TB_PUSH, push);
     let rider = rd32(c, state + WS_RIDER);
-    let at = rdq(c, rider + R_ROOT_POS);
-    wrq(c, rider + R_ROOT_POS, vadd(at, push));
+    with_rider(c, rider, |r| {
+        r.root_pose_override_pos = floats(vadd(lanes(r.root_pose_override_pos), push));
+    });
     let tree = rd32(c, state + WS_TREE);
     gcall(c, TREE_TRANSLATE, [tree, buf + TB_PUSH])?;
     let push = rdq(c, buf + TB_PUSH);
@@ -622,6 +619,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 
+    const R_ROOT_POS: u32 = 0x130;
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off).
     const GATE: u32 = DATA + 0x6610;

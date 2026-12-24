@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -251,15 +252,13 @@ const WAKE_EMITTER: u32 = 0x174;
 const WAKE_SIZE: u32 = 0x210;
 const WAKE_COUNT: u32 = 10;
 const SPRAY_WAKES: u32 = 0x28;
-/// The spray's configuration (`*spray`) and its enable word.
-const SPRAY_ENABLED: u32 = 0xb18;
 
 /// `void cDynamicSprayFX_Render(cDynamicSprayFX* this)` (0x2e24d0): when the configuration is
 /// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that has an emitter and
 /// live particles.
 pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
     let config = rd32(c, this);
-    if rd32(c, config.wrapping_add(SPRAY_ENABLED)) == 0 {
+    if read_rider(c, config, |r| r.is_on_screen) == 0 {
         return Ok(());
     }
     for i in 0..WAKE_COUNT {

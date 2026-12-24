@@ -28,11 +28,12 @@
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,23 +94,12 @@ const PATH_SET: u32 = 0x004d_33a0;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider: position (vec4), velocity (vec4), the trick skill and level, the AI path look-ahead
-/// target / point / progress words, the rider's embedded interface object (vtable pointer), the
-/// animation controller, the AI path and its cursor, the trick flags.
+/// The rider fields handed to register-level callees (pointers into the rider) and the rider's
+/// embedded interface object (vtable pointer, not a named field).
 const R_POSITION: u32 = 0x110;
-const R_VELOCITY: u32 = 0x1e0;
-const R_TRICK_SKILL: u32 = 0x2f0;
-const R_TRICK_LEVEL: u32 = 0x2f4;
 const R_AI_POINT_TARGET: u32 = 0x490;
-const R_AI_POINT: u32 = 0x4a0;
-const R_AI_ARC_LEN: u32 = 0x4c0;
-const R_AI_PROGRESS: u32 = 0x4c4;
 const R_AI_SEARCH_DIST: u32 = 0x4c8;
 const R_IFACE: u32 = 0x6c0;
-const R_ANIM_CTL: u32 = 0x784;
-const R_AI_PATH: u32 = 0xab8;
-const R_AI_PATH_CURSOR: u32 = 0xabc;
-const R_TRICK_FLAGS: u32 = 0xb2c;
 /// The rider's interface object: virtual slot 7 answers the trick kind, slot 9 whether the path
 /// choice is weighted (the answer 1), slot 20 the path weight.
 const SLOT_TRICK_KIND: u32 = 7;
@@ -213,12 +203,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     c.bus.write128(a, q);
 }
 
-/// A quadword copy (`lq` / `sq`).
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
-}
-
 /// `vadd.xyzw`.
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
@@ -293,9 +277,8 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
 
     // The look-ahead position: the rider's position plus its velocity scaled to 796 units.
     let best_dist_init = lit(c, LIT_BEST_DIST);
-    let velocity = rdq(c, at(R_VELOCITY));
+    let (velocity, position) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.position)));
     let length = fp(vlength(velocity));
-    let position = rdq(c, at(R_POSITION));
     let look = if length.eq_s(FpuF32::ZERO) {
         position
     } else {
@@ -319,7 +302,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
         for i in 0..found as u32 {
             let slot = buf.wrapping_add(SEL_PATHS).wrapping_add(i << 2);
             let path = rd32(c, slot);
-            let current = rd32(c, at(R_AI_PATH));
+            let current = read_rider(c, rider, |r| r.ai_path);
             if path == current && keep {
                 continue;
             }
@@ -356,7 +339,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
             let look = rdq(c, pos_at);
             let to_ahead = vsub(look, ahead);
             let closest = rdq(c, buf.wrapping_add(SEL_CLOSEST));
-            let position = rdq(c, at(R_POSITION));
+            let position = read_rider(c, rider, |r| lanes(r.position));
             let to_closest = vsub(position, closest);
             let dot_ahead = fp(vdot(to_ahead, to_ahead));
             let dot_closest = fp(vdot(to_closest, to_closest));
@@ -379,7 +362,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
                 best = rd32(c, slot);
                 best_dist = dist;
             }
-            if best == rd32(c, at(R_AI_PATH)) {
+            if best == read_rider(c, rider, |r| r.ai_path) {
                 best = 0;
             }
         }
@@ -388,11 +371,10 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
     if best != 0 {
         // Switch to the new path: reset its cursor, find where the rider is on it, and the point
         // 796 units ahead.
-        let cursor = rd32(c, at(R_AI_PATH_CURSOR));
-        wr32(c, at(R_AI_PATH), best);
+        let cursor = read_rider(c, rider, |r| r.ai_path_hint);
+        with_rider(c, rider, |r| r.ai_path = best);
         wr32(c, cursor.wrapping_add(CURSOR_LAST), 0xffff_ffff);
-        let path = rd32(c, at(R_AI_PATH));
-        let hint = rd32(c, at(R_AI_PATH_CURSOR));
+        let (path, hint) = read_rider(c, rider, |r| (r.ai_path, r.ai_path_hint));
         c.g[T0][0] = sx(hint);
         c.g[T1][0] = 1;
         gcall(
@@ -408,12 +390,14 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
         let progress = FpuF32(c.f[0]);
         c.f[12] = (progress + fc(796.0)).0;
         let point = buf.wrapping_add(SEL_FINAL_POINT);
-        let path = rd32(c, at(R_AI_PATH));
-        wrf(c, at(R_AI_PROGRESS), progress);
+        let path = read_rider(c, rider, |r| r.ai_path);
+        with_rider(c, rider, |r| r.path_param = progress.to_f32());
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, path, 0])?;
-        copy_quad(c, point, at(R_AI_POINT));
-        let progress = rdf(c, at(R_AI_PROGRESS));
-        wrf(c, at(R_AI_ARC_LEN), progress);
+        let ahead = floats(rdq(c, point));
+        with_rider(c, rider, |r| {
+            r.intersect_pos = ahead;
+            r.prev_path_param = r.path_param;
+        });
     }
     Ok(())
 }
@@ -558,7 +542,7 @@ pub fn computer_actor_rider_save_state(c: &mut Cpu, this: u32, stream: u32) -> R
 pub fn computer_actor_rider_crouch_and_boost(c: &mut Cpu, this: u32, pad: u32) {
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
     let full_below = lit(c, LIT_CROUCH_FULL_BELOW);
-    let velocity = rdq(c, rider.wrapping_add(R_VELOCITY));
+    let velocity = read_rider(c, rider, |r| lanes(r.velocity));
     let speed = fp(vlength(velocity));
     let mut scale = lit(c, LIT_CROUCH_FAST_SCALE);
     if speed.lt(full_below) {
@@ -631,7 +615,7 @@ fn trick_kind(c: &mut Cpu, rider: u32) -> R<u32> {
 /// table).
 fn high_level(c: &mut Cpu, this: u32) -> u32 {
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    (rd32(c, rider.wrapping_add(R_TRICK_LEVEL)) as i32 >= 5) as u32
+    (read_rider(c, rider, |r| r.uber_level) >= 5) as u32
 }
 
 /// The three animation times of trick `index` with animation `anim`, each divided by the skill
@@ -649,15 +633,15 @@ fn trick_times(
     let kind = trick_kind(c, rider)?;
     let anim2 = gcall(c, BE_TRICK_FIELD0, [iface, kind, index])?;
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let ctl = rd32(c, rider.wrapping_add(R_ANIM_CTL));
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim2, 1])?;
     let a = FpuF32(c.f[0]).div(skill);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let ctl = rd32(c, rider.wrapping_add(R_ANIM_CTL));
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 1])?;
     let b = FpuF32(c.f[0]).div(skill);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let ctl = rd32(c, rider.wrapping_add(R_ANIM_CTL));
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 2])?;
     let end = FpuF32(c.f[0]).div(skill);
     Ok((a, b, end))
@@ -721,7 +705,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
             continue;
         }
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
-        let alt = if rd32(c, rider.wrapping_add(R_TRICK_FLAGS)) & 1 != 0 {
+        let alt = if read_rider(c, rider, |r| r.uber_flags) & 1 != 0 {
             let kind = trick_kind(c, rider)?;
             let level = high_level(c, this);
             gcall(c, BE_TRICK_ANIM, [iface, kind, index, level])?
@@ -729,7 +713,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
             NO_ANIM
         };
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
-        let skill_now = rdf(c, rider.wrapping_add(R_TRICK_SKILL));
+        let skill_now = FpuF32::from_f32(read_rider(c, rider, |r| r.uber_timer));
         if FpuF32::ZERO.lt(skill_now) && alt != NO_ANIM {
             continue;
         }
@@ -759,7 +743,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
 pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
     wr32(c, this.wrapping_add(AI_PICKED_FITTED), 0);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let skill_now = rdf(c, rider.wrapping_add(R_TRICK_SKILL));
+    let skill_now = FpuF32::from_f32(read_rider(c, rider, |r| r.uber_timer));
     if skill_now.le(FpuF32::ZERO) {
         return Ok(u32::MAX);
     }
@@ -930,6 +914,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_TRICK_SKILL: u32 = 0x2f0;
+    const R_TRICK_LEVEL: u32 = 0x2f4;
+    const R_ANIM_CTL: u32 = 0x784;
+    const R_AI_PATH: u32 = 0xab8;
+    const R_AI_PATH_CURSOR: u32 = 0xabc;
+    const R_TRICK_FLAGS: u32 = 0xb2c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP as STACK, fill, put_vec};
 

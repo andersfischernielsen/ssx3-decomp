@@ -3,8 +3,8 @@
 //! difficulty tables, the "should the path reset" check, the human-rider helpers, the attack target
 //! search and the timed event deadline.
 //!
-//! The AI actor and the rider stay in guest RAM where the register-level code still reads them,
-//! through the named offsets below. Calls into code that is still register-level (the frame
+//! The AI actor stays in guest RAM through the named offsets below; the rider's named fields go
+//! through the typed `Rider` (`read_rider`/`with_rider`). Calls into code that is still register-level (the frame
 //! counter, the random generator, the arctangent, the rider state getters, the aggression
 //! interface, the rider's virtual `getAIIndex`) stay `gcall`/`gvcall`s by address, so the call logs
 //! match the old bodies'. The old bodies leave a float in `f12` for the calls after the angle
@@ -32,7 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -84,34 +84,12 @@ const AI_DIR: u32 = 0xe70;
 const AI_STUCK_TIME: u32 = 0xe74;
 const AI_WRONG_TIME: u32 = 0xe78;
 
-/// The rider object (`ai->+0x18`): the motion object inside it (vtable pointer at its first word;
-/// slot 7 answers the rider's index in the race), the velocity quad, the heading, the speed, the
-/// distance to finish and the tuning record's fields.
+/// The rider object (`ai->+0x18`): the motion object inside it (`cBeing` part, left in guest RAM:
+/// vtable pointer at its first word; slot 7 answers the rider's index in the race).
 const R_MOTION: u32 = 0x6c0;
 const SLOT_AI_INDEX: u32 = 7;
-const R_VELOCITY: u32 = 0x1b0;
-const R_HEADING: u32 = 0x4cc;
-const R_SPEED: u32 = 0x4c8;
-const R_DIST_TO_FINISH: u32 = 0x4d0;
-const R_AIR_PREDICTOR: u32 = 0x788;
+/// The air predictor's height (the predictor is a separate object).
 const AIRPRED_HEIGHT: u32 = 0xa0;
-const R_FAR_BEHIND: u32 = 0xdc;
-const R_FAR_AHEAD: u32 = 0xe0;
-const R_TUNE_BOOST: u32 = 0xe4;
-/// `+0xf0`: set when the rider has an opponent record; `+0xf8`: its id.
-const R_HAS_ID: u32 = 0xf0;
-const R_ID: u32 = 0xf8;
-/// The AI frame counter at the last attack.
-const R_LAST_ATTACK: u32 = 0xf4;
-/// The six rider links (stride 0x24): character at `+0`, model at `+4`, and, per other rider,
-/// the distance at `+8` and the direction at `+0xc`.
-const LINK_SIZE: u32 = 0x24;
-const LINKS: u32 = 6;
-const LINK_DIST: u32 = 0x8;
-const LINK_ANGLE: u32 = 0xc;
-/// Timed event (boost timer) words of the rider.
-const R_TIMER_DEADLINE: u32 = 0x354;
-const R_TIMER_MODE: u32 = 0x358;
 /// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the rider count at `+0x78`
 /// of the array.
 const AIM_HOLDER: u32 = 0x84;
@@ -222,10 +200,10 @@ fn heading_angle(c: &mut Cpu, x: FpuF32, y: FpuF32, l: AtanLits) -> R<FpuF32> {
     Ok(angle)
 }
 
-/// The rider's velocity (x, y) from the quad at `rider + 0x1b0` (`lq`: low address bits ignored).
+/// The rider's heading vector (x, y): the second row of its matrix (`+0x1b0`).
 fn velocity_xy(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
-    let q = c.bus.read128(rider.wrapping_add(R_VELOCITY));
-    (FpuF32(q as u32), FpuF32((q >> 32) as u32))
+    let row = read_rider(c, rider, |r| r.matrix[1]);
+    (FpuF32::from_f32(row[0]), FpuF32::from_f32(row[1]))
 }
 
 /// `rider->getAIIndex()`: virtual slot 7 of the motion object inside the rider.
@@ -360,11 +338,13 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
         let vb = skill(c, b);
         wrf(c, this.wrapping_add(AI_SKILL_A), va);
         wrf(c, this.wrapping_add(AI_SKILL_B), vb);
-        let v = lit(c, behind);
-        wrf(c, rider.wrapping_add(R_FAR_BEHIND), v);
-        let v = lit(c, ahead);
-        wrf(c, rider.wrapping_add(R_FAR_AHEAD), v);
-        wr32(c, rider.wrapping_add(R_TUNE_BOOST), boost);
+        let behind = lit(c, behind).to_f32();
+        let ahead = lit(c, ahead).to_f32();
+        with_rider(c, rider, |r| {
+            r.rubber_band_behind = behind;
+            r.rubber_band_ahead = ahead;
+            r.glue_strength_level = boost as i32;
+        });
     }
     let table = match mode {
         0 => Some(&LEVELS_MODE0),
@@ -378,8 +358,8 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
         let vb = skill(c, b);
         wrf(c, this.wrapping_add(AI_SKILL_A), va);
         wrf(c, this.wrapping_add(AI_SKILL_B), vb);
-        let v = lit(c, ahead);
-        wrf(c, rider.wrapping_add(R_FAR_AHEAD), v);
+        let ahead = lit(c, ahead).to_f32();
+        with_rider(c, rider, |r| r.rubber_band_ahead = ahead);
     }
     let b = rdf(c, this.wrapping_add(AI_SKILL_B));
     let k = lit(c, 0x7d20);
@@ -436,7 +416,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     )?;
 
     // d = wrap(heading - angle).
-    let heading = rdf(c, rider.wrapping_add(R_HEADING));
+    let heading = FpuF32::from_f32(read_rider(c, rider, |r| r.path_heading));
     let err = heading - angle;
     let d = wrap_angle(c, err, 0x7d08, 0x7d04);
     let dir = rd32(c, this.wrapping_add(AI_DIR)) as i32;
@@ -474,7 +454,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
             wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
         } else {
             let rider = rd32(c, this.wrapping_add(AI_RIDER));
-            let speed = rdf(c, rider.wrapping_add(R_SPEED));
+            let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy));
             if speed.lt(fc(1000.0)) {
                 wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
             } else {
@@ -488,7 +468,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
             let rider = rd32(c, this.wrapping_add(AI_RIDER));
             if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
                 let rider = rd32(c, this.wrapping_add(AI_RIDER));
-                let pred = rd32(c, rider.wrapping_add(R_AIR_PREDICTOR));
+                let pred = read_rider(c, rider, |r| r.air_predictor);
                 let height = rdf(c, pred.wrapping_add(AIRPRED_HEIGHT));
                 if fc(30.0).lt(height) {
                     return Ok(1);
@@ -521,22 +501,21 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
 // --- Human rider helpers. ------------------------------------------------------------------------
 
 /// `int ComputerActorRider_FindHumanRiderIndex(ComputerActor *self)` (0x10d8f8): the index of the
-/// first of the six rider links (`+0x18`, stride 0x24) whose character and model words are both
-/// set, or -1.
+/// first of the rider's six relations (`+0x0`, stride 0x24) whose `valid` and `is_human` words are
+/// both set, or -1.
 pub fn computer_actor_rider_find_human_rider_index(c: &mut Cpu, this: u32) -> u32 {
-    let links = rd32(c, this.wrapping_add(AI_RIDER));
-    for i in 0..LINKS {
-        let link = links.wrapping_add(i * LINK_SIZE);
-        if rd32(c, link) != 0 && rd32(c, link.wrapping_add(4)) != 0 {
-            return i;
-        }
-    }
-    u32::MAX
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let found = read_rider(c, rider, |r| {
+        r.relations
+            .iter()
+            .position(|p| p.valid != 0 && p.is_human != 0)
+    });
+    found.map_or(u32::MAX, |i| i as u32)
 }
 
 /// The shared tail of `IsFarBehindHuman` / `IsFarAheadOfHuman`: the human rider's finish distance
 /// minus this actor's rider's (`+0x4d0`), against the rider's threshold at `threshold_off`.
-fn far_from_human(c: &mut Cpu, this: u32, threshold_off: u32, behind: bool) -> R<u32> {
+fn far_from_human(c: &mut Cpu, this: u32, behind: bool) -> R<u32> {
     let human = gcall(c, GET_HUMAN_RIDER, [this])?;
     if human == 0 {
         return Ok(0);
@@ -544,8 +523,15 @@ fn far_from_human(c: &mut Cpu, this: u32, threshold_off: u32, behind: bool) -> R
     gcall(c, GET_DIST_TO_FINISH, [human])?;
     let human_dist = FpuF32(c.f[0]);
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    let own = rdf(c, rider.wrapping_add(R_DIST_TO_FINISH));
-    let threshold = rdf(c, rider.wrapping_add(threshold_off));
+    let (own, threshold) = read_rider(c, rider, |r| {
+        let threshold = if behind {
+            r.rubber_band_behind
+        } else {
+            r.rubber_band_ahead
+        };
+        (r.dist_to_finish, threshold)
+    });
+    let (own, threshold) = (FpuF32::from_f32(own), FpuF32::from_f32(threshold));
     let diff = human_dist - own;
     let far = if behind {
         diff.lt(threshold)
@@ -559,25 +545,23 @@ fn far_from_human(c: &mut Cpu, this: u32, threshold_off: u32, behind: bool) -> R
 /// human rider; else the human's finish distance minus this actor's rider's is below the rider's
 /// threshold (`+0xdc`).
 pub fn computer_actor_rider_is_far_behind_human(c: &mut Cpu, this: u32) -> R<u32> {
-    far_from_human(c, this, R_FAR_BEHIND, true)
+    far_from_human(c, this, true)
 }
 
 /// `bool ComputerActorRider_IsFarAheadOfHuman(ComputerActorRider *self)` (0x10d990): false without
 /// a human rider; else the rider's threshold (`+0xe0`) is below the human's finish distance minus
 /// this actor's rider's.
 pub fn computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu, this: u32) -> R<u32> {
-    far_from_human(c, this, R_FAR_AHEAD, false)
+    far_from_human(c, this, false)
 }
 
 /// `bool ComputerActorRider_IsRivalTarget(ComputerActor *self, uint id)` (0x10d9e8): false unless
 /// the actor's rider (`+0x18`) has an opponent record (`+0xf0`) whose id (`+0xf8`) equals `id`.
 pub fn computer_actor_rider_is_rival_target(c: &mut Cpu, this: u32, id: u32) -> u32 {
     let rider = rd32(c, this.wrapping_add(AI_RIDER));
-    if rd32(c, rider.wrapping_add(R_HAS_ID)) != 0 {
-        (rd32(c, rider.wrapping_add(R_ID)) == id) as u32
-    } else {
-        0
-    }
+    read_rider(c, rider, |r| {
+        r.pissed_off != 0 && r.pissed_ai_index as u32 == id
+    }) as u32
 }
 
 // --- FindAttackTarget. ---------------------------------------------------------------------------
@@ -651,8 +635,8 @@ fn attack_candidate(
     }
     // Closer than 200.
     let rider = rd32(c, ai.wrapping_add(AI_RIDER));
-    let link = rider.wrapping_add(i.wrapping_mul(LINK_SIZE));
-    if !rdf(c, link.wrapping_add(LINK_DIST)).lt(fc(200.0)) {
+    let dist = read_rider(c, rider, |r| r.relations[i as usize].distance);
+    if !FpuF32::from_f32(dist).lt(fc(200.0)) {
         return Ok(false);
     }
 
@@ -670,8 +654,7 @@ fn attack_candidate(
         },
     )?;
     let rider = rd32(c, ai.wrapping_add(AI_RIDER));
-    let link = rider.wrapping_add(i.wrapping_mul(LINK_SIZE));
-    let other = rdf(c, link.wrapping_add(LINK_ANGLE));
+    let other = FpuF32::from_f32(read_rider(c, rider, |r| r.relations[i as usize].angle));
     let err = angle - other;
     c.f[12] = err.0;
     let d = wrap_angle(c, err, 0x7ccc, 0x7cc8);
@@ -691,7 +674,7 @@ fn attack_candidate(
 
     // The cooldown: last attack + 120 frames is before now.
     let rider = rd32(c, ai.wrapping_add(AI_RIDER));
-    let last = rd32(c, rider.wrapping_add(R_LAST_ATTACK));
+    let last = read_rider(c, rider, |r| r.last_punch_tick) as u32;
     let cooldown = tick::ticks_from_frames60(c, 120);
     let deadline = last.wrapping_add(cooldown) as i32;
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
@@ -703,7 +686,7 @@ fn attack_candidate(
     publish(c, FpuF32::ZERO.lt(d));
     let stamp = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
     let rider = rd32(c, ai.wrapping_add(AI_RIDER));
-    wr32(c, rider.wrapping_add(R_LAST_ATTACK), stamp);
+    with_rider(c, rider, |r| r.last_punch_tick = stamp as i32);
     Ok(true)
 }
 
@@ -717,8 +700,10 @@ fn attack_candidate(
 /// `seconds * 60` is converted with `ticks_from_frames60` (exact at 60).
 pub fn rider_set_timed_event(c: &mut Cpu, this: u32, mode: u32, seconds: FpuF32) -> R<()> {
     if mode == 0 {
-        wr32(c, this.wrapping_add(R_TIMER_MODE), 0);
-        wr32(c, this.wrapping_add(R_TIMER_DEADLINE), u32::MAX);
+        with_rider(c, this, |r| {
+            r.reaction_event_type = 0;
+            r.reaction_event_tick = -1;
+        });
         return Ok(());
     }
     let mut frames = (seconds * fc(60.0)).to_i32();
@@ -726,12 +711,10 @@ pub fn rider_set_timed_event(c: &mut Cpu, this: u32, mode: u32, seconds: FpuF32)
         frames = tick::ticks_from_frames60(c, frames as u32) as i32;
     }
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, this.wrapping_add(R_TIMER_MODE), mode);
-    wr32(
-        c,
-        this.wrapping_add(R_TIMER_DEADLINE),
-        now.wrapping_add(frames as u32),
-    );
+    with_rider(c, this, |r| {
+        r.reaction_event_type = mode as i32;
+        r.reaction_event_tick = now.wrapping_add(frames as u32) as i32;
+    });
     Ok(())
 }
 
@@ -879,6 +862,26 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// Rider offsets the fixtures write raw (`Rider` fields: `matrix[1]`, `path_heading`,
+    /// `path_dist_xy`, `dist_to_finish`, `air_predictor`, `rubber_band_*`, `pissed_off`,
+    /// `pissed_ai_index`, `last_punch_tick`, `reaction_event_*`, `relations`).
+    const R_VELOCITY: u32 = 0x1b0;
+    const R_HEADING: u32 = 0x4cc;
+    const R_SPEED: u32 = 0x4c8;
+    const R_DIST_TO_FINISH: u32 = 0x4d0;
+    const R_AIR_PREDICTOR: u32 = 0x788;
+    const R_FAR_BEHIND: u32 = 0xdc;
+    const R_FAR_AHEAD: u32 = 0xe0;
+    const R_HAS_ID: u32 = 0xf0;
+    const R_ID: u32 = 0xf8;
+    const R_LAST_ATTACK: u32 = 0xf4;
+    const LINK_SIZE: u32 = 0x24;
+    const LINKS: u32 = 6;
+    const LINK_DIST: u32 = 0x8;
+    const LINK_ANGLE: u32 = 0xc;
+    const R_TIMER_DEADLINE: u32 = 0x354;
+    const R_TIMER_MODE: u32 = 0x358;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec, put_words};
     use ssx3_ee_rt::cpu::sx;

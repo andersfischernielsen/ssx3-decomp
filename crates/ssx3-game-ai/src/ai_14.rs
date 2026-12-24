@@ -3,8 +3,9 @@
 //! `AI_SetTrackPathsBuffer`, `RiderRailslideSub_RotateStance` and
 //! `RiderRailslideSub_PlayEnterAnim`.
 //!
-//! The sub-states, the riders, the AI manager and the animation controller stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything
+//! The riders are the typed `Rider` (`read_rider`, `with_rider`). The sub-states, the AI manager
+//! and the animation controller stay in guest RAM where the register-level code still reads
+//! them, through the named offsets below. Everything
 //! the bodies call (the rider's state setters, the animation controller, the metrix, the path
 //! data, the interface lookups, `Math_SinCos`, the transition manager) is still
 //! register-level: `gcall` by address, so the call logs match the old bodies'.
@@ -36,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -135,21 +136,8 @@ const AI_RIDERS: u32 = 0x28;
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_RIDERS: u32 = 0x78;
 
-/// The rider: the speed (`+0x300`), the rail flip flag (`+0x320`), the rail stance (`+0x328`),
-/// the model flip floats (`+0x238`, `+0x240`), the reset position (`+0x490`), the distance along
-/// the path (`+0x4c4`), the animation controller (`+0x784`), the metrix (`+0x790`), the path
-/// (`+0xab8`) and the camera index (`+0x870`).
-const R_SPEED: u32 = 0x300;
-const R_FLIP: u32 = 0x320;
-const R_STANCE: u32 = 0x328;
-const R_FLIP_X: u32 = 0x238;
-const R_FLIP_Y: u32 = 0x240;
+/// The rider's reset position (`+0x490`, `path_pos`): its address is passed to `Rider_Place`.
 const R_RESET_POS: u32 = 0x490;
-const R_PATH_DISTANCE: u32 = 0x4c4;
-const R_ANIM: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_PATH: u32 = 0xab8;
-const R_CAMERA: u32 = 0x870;
 /// The animation controller's flip word (`+0x18`), rotation base (`+0x30`) and quaternion
 /// (`+0x40`); a layer sequence's blend (`+0x90`) and flag words (`+0xb0`).
 const ANIM_FLIP: u32 = 0x18;
@@ -219,8 +207,8 @@ fn put_rider_back(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, RIDER_SNAP_TO_NEAREST_AI_PATH, [rider])?;
     let rider = rd32(c, this + RS_RIDER);
     framed(c, 0x50, |c, buf| {
-        let path = rd32(c, rider + R_PATH);
-        c.f[12] = rd32(c, rider + R_PATH_DISTANCE);
+        let (path, distance) = read_rider(c, rider, |r| (r.ai_path, r.path_param.to_bits()));
+        c.f[12] = distance;
         gcall(c, PATH_GET_DIR_AT_DISTANCE, [buf, path])?;
         let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
         let iface = gcall64(c, BE_GET_INTERFACE, &[be, 0])?;
@@ -235,7 +223,7 @@ fn put_rider_back(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, RIDER_RESET_MOTION, [rider, 1])?;
         let flag = rd32(c, this + RS_FLAG);
         let rider = rd32(c, this + RS_RIDER);
-        let metrix = rd32(c, rider + R_METRIX);
+        let metrix = read_rider(c, rider, |r| r.metrix);
         gcall(c, METRIX_ON_RIDER_RESET, [metrix, (flag == 0) as u32])?;
         let rider = rd32(c, this + RS_RIDER);
         c.f[12] = c.f[0];
@@ -253,7 +241,7 @@ pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
     let k = lit(c, LIT_RESET_STEP);
     let t = rdf(c, this + RS_FADE);
     let rider = rd32(c, this + RS_RIDER);
-    let step = rdf(c, rider + R_SPEED) * k;
+    let step = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale)) * k;
     let n = if (step + ONE).lt(t) {
         t - step
     } else if t.lt(ONE - step) {
@@ -274,15 +262,15 @@ pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
             let world = gp_word(c, G_WORLD);
             let rider = rd32(c, this + RS_RIDER);
             let section = rd32(c, world + WORLD_SECTION);
-            let camera = rd32(c, rider + R_CAMERA);
+            let camera = read_rider(c, rider, |r| r.view_index) as u32;
             let man = gcall(c, GET_TRANSITION_MAN, [section, camera])?;
             gcall(c, TRANSITION_STOP, [man])?;
         }
         let rider = rd32(c, this + RS_RIDER);
-        let metrix = rd32(c, rider + R_METRIX);
+        let metrix = read_rider(c, rider, |r| r.metrix);
         gcall(c, METRIX_INTERRUPT_TRICK, [metrix, 0, 0])?;
         let rider = rd32(c, this + RS_RIDER);
-        let anim = rd32(c, rider + R_ANIM);
+        let anim = read_rider(c, rider, |r| r.rider_anim);
         let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
         wr32(c, seq.wrapping_add(SEQ_BLEND), ONE.0);
         let rider = rd32(c, this + RS_RIDER);
@@ -306,10 +294,10 @@ pub fn rider_railslide_sub_check_airborne(c: &mut Cpu, this: u32, input: u32) ->
         return Ok(0);
     }
     let rider = rd32(c, this + RAIL_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, 2])? == 0xe {
         let rider = rd32(c, this + RAIL_RIDER);
-        let anim = rd32(c, rider + R_ANIM);
+        let anim = read_rider(c, rider, |r| r.rider_anim);
         let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
         if gcall64(c, FLAGS64_TEST, &[seq.wrapping_add(SEQ_FLAGS), 0])? == 0 {
             return Ok(0);
@@ -444,30 +432,31 @@ fn stance_case(neg: bool, stance: i32) -> Option<Case> {
 fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()> {
     let anim = match case.spin {
         Spin::Plain(off) => {
-            let anim = rd32(c, rider + R_ANIM);
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
             c.f[12] = gp_word(c, off);
             anim
         }
         Spin::Flip(flip, off) => {
-            wr32(c, rider + R_FLIP, flip);
+            with_rider(c, rider, |x| x.is_riding_fakie = flip as i32);
             c.f[12] = gp_word(c, off);
             let r = rd32(c, this + RAIL_RIDER);
-            let anim = rd32(c, r + R_ANIM);
+            let anim = read_rider(c, r, |x| x.rider_anim);
             wr32(c, anim + ANIM_FLIP, flip);
-            for field in [R_FLIP_X, R_FLIP_Y] {
-                let r = rd32(c, this + RAIL_RIDER);
-                let v = rd32(c, r + field);
-                wr32(c, r + field, v ^ 0x8000_0000);
-            }
             let r = rd32(c, this + RAIL_RIDER);
-            let anim = rd32(c, r + R_ANIM);
+            with_rider(c, r, |x| {
+                for v in [&mut x.slewed[6].cur, &mut x.slewed[6].target] {
+                    *v = f32::from_bits(v.to_bits() ^ 0x8000_0000);
+                }
+            });
+            let r = rd32(c, this + RAIL_RIDER);
+            let anim = read_rider(c, r, |x| x.rider_anim);
             copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
             anim
         }
         Spin::Zero => {
             c.f[12] = 0x8000_0000;
-            let anim = rd32(c, rider + R_ANIM);
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
             anim
         }
@@ -505,22 +494,21 @@ pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<
         let angle = if neg { angle - step } else { angle + step };
         wr32(c, this + RAIL_ANGLE, angle.0);
         let rider = rd32(c, this + RAIL_RIDER);
-        let stance = rd32(c, rider + R_STANCE) as i32;
+        let stance = read_rider(c, rider, |r| r.railslide_mode);
         if let Some(case) = stance_case(neg, stance) {
             build_spin(c, buf, this, rider, &case)?;
             // Play the spin animation (blend -1.0) and step the stance.
             let r = rd32(c, this + RAIL_RIDER);
-            let anim = rd32(c, r + R_ANIM);
+            let anim = read_rider(c, r, |x| x.rider_anim);
             c.f[12] = MINUS_ONE_BITS;
             gcall(c, ANIM_PLAY_ANIM, [anim, case.anim_id, 0])?;
             let r = rd32(c, this + RAIL_RIDER);
-            wr32(c, r + R_STANCE, case.next);
+            with_rider(c, r, |x| x.railslide_mode = case.next as i32);
         }
         // Report the spin.
         let rider = rd32(c, this + RAIL_RIDER);
         c.f[12] = rd32(c, this + RAIL_ANGLE);
-        let stance = rd32(c, rider + R_STANCE);
-        let metrix = rd32(c, rider + R_METRIX);
+        let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
         gcall(c, METRIX_SET_GRIND_ORIENTATION, [metrix, stance])?;
         let rider = rd32(c, this + RAIL_RIDER);
         c.f[12] = c.f[0];
@@ -540,13 +528,13 @@ pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<
 /// (alt: 68).
 pub fn rider_railslide_sub_play_enter_anim(c: &mut Cpu, this: u32, alt: u32) -> R<()> {
     let rider = rd32(c, this + RAIL_RIDER);
-    let (main, other) = match rd32(c, rider + R_STANCE) as i32 {
+    let (stance, anim) = read_rider(c, rider, |r| (r.railslide_mode, r.rider_anim));
+    let (main, other) = match stance {
         4 => (0x14, 0x45),
         3 => (0x13, 0x46),
         _ => (0x12, 0x44),
     };
     let id = if alt == 0 { main } else { other };
-    let anim = rd32(c, rider + R_ANIM);
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
     Ok(())
@@ -662,6 +650,14 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 300;
+    /// Rider offsets the fixtures write raw.
+    const R_SPEED: u32 = 0x300;
+    const R_STANCE: u32 = 0x328;
+    const R_FLIP_X: u32 = 0x238;
+    const R_FLIP_Y: u32 = 0x240;
+    const R_PATH_DISTANCE: u32 = 0x4c4;
+    const R_ANIM: u32 = 0x784;
+    const R_METRIX: u32 = 0x790;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6140;
     const MAGIC: u32 = 0x5e07_0014;

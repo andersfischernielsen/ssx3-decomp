@@ -1,9 +1,11 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-8`): `Rider_SolveLegIK`,
 //! `Rider_UpdateBoardLean`, `Rider_GetMainStateName` and `cRider_getMass`.
 //!
-//! The rider object, its model (bone offsets, bone transforms `{pos, quat}`, scale), the leg
-//! index triple and the transforms the functions fill stay in guest RAM at their layout, through
-//! the named offsets below. Everything the old bodies parked on their stacks (the scaled bone
+//! The rider is the typed `Rider` (`read_rider`, `with_rider`). Its model (bone offsets, bone
+//! transforms `{pos, quat}`, scale) and the transforms the functions fill stay in guest RAM at
+//! their layout, through the named offsets below; the leg index triple and the pose `xf` are the
+//! rider's own `right_leg`/`left_leg` and position/rotation when the caller passes them (a
+//! pointer anywhere else is read raw). Everything the old bodies parked on their stacks (the scaled bone
 //! vectors, the intermediate quaternions and positions) is Rust values; the only buffers left in
 //! a scratch frame below `sp` are the ones a register-level callee fills (`Math_SinCos`'s two
 //! floats, `Quat_Slerp`'s result), sized as the old frames gave them. Callees that are still
@@ -32,6 +34,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
     BoneRecord, MODEL_BONES, expose_skel_bone, local_pose_entry, set_skel_bone, skel_bone,
 };
+use ssx3_game_base::race::rider::LegInfo;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,34 +63,17 @@ const BE_GET_ATTRIB: u32 = 0x0014_8f50;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's model (`+0x780`): its bone offset table (`+0x24`, 16 bytes a bone), the bone
+/// The rider's model (`anim_model`): its bone offset table (`+0x24`, 16 bytes a bone), the bone
 /// transform array (`+0x2c`, 32 bytes a bone: position quadword, orientation quaternion at
 /// `+0x10`) and the scale vector (`+0x140`, x y z w).
-const R_MODEL: u32 = 0x780;
 const MODEL_BONE_OFFSETS: u32 = 0x24;
 const MODEL_SCALE: u32 = 0x140;
 /// The orientation quaternion of a transform.
 const XF_QUAT: u32 = 0x10;
-/// The leg's bone indices: hip, knee, foot.
-const LEG_HIP: u32 = 0;
-const LEG_KNEE: u32 = 4;
-const LEG_FOOT: u32 = 8;
-
-/// The roll input (`+0x208`), the pitch input (`+0x1f0`), the dead zone (`+0x214`), the spin
-/// input (`+0x250`), the body offset vector (`+0x3b0`) and the index of the pivot bone (`+0x8a0`).
-const R_ROLL: u32 = 0x208;
-const R_PITCH: u32 = 0x1f0;
-const R_DEAD_ZONE: u32 = 0x214;
-const R_SPIN: u32 = 0x250;
-const R_BODY_OFFSET: u32 = 0x3b0;
-const R_PIVOT_BONE: u32 = 0x8a0;
-/// `cRider.aiIndex` (`+0x86c`), the collision-toughness kind (`+0xb34`) and the mass scale
-/// (`+0x2fc`).
-const R_AI_INDEX: u32 = 0x86c;
-const R_TOUGHNESS_KIND: u32 = 0xb34;
-const R_MASS_SCALE: u32 = 0x2fc;
-/// The rider's base object (`+0x77c`).
-const R_BASE: u32 = 0x77c;
+/// Where the legs and the pose (`position`, `rotation`) sit in the rider.
+const R_RIGHT_LEG: u32 = 0x8e0;
+const R_LEFT_LEG: u32 = 0x910;
+const R_POSE: u32 = 0x110;
 
 /// Global vectors (`.bss`, set up at boot): the bone pivot subtracted before rotating a bone
 /// offset, and the rotation axes.
@@ -230,6 +217,64 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
+}
+
+/// A typed rider vector as VU lanes, and back.
+fn quad(v: [f32; 4]) -> V4 {
+    v.map(VuF32::from_f32)
+}
+
+fn unquad(v: V4) -> [f32; 4] {
+    v.map(VuF32::to_f32)
+}
+
+/// The hip, knee and foot bone indices of the leg descriptor `leg` (the rider's own legs, else
+/// raw words).
+fn leg_bones(c: &mut Cpu, r: u32, leg: u32) -> (u32, u32, u32) {
+    let bones = |l: &LegInfo| (l.thigh_skel_index, l.calf_skel_index, l.foot_skel_index);
+    let (h, k, f) = if leg == r.wrapping_add(R_RIGHT_LEG) {
+        read_rider(c, r, |x| bones(&x.right_leg))
+    } else if leg == r.wrapping_add(R_LEFT_LEG) {
+        read_rider(c, r, |x| bones(&x.left_leg))
+    } else {
+        let w = |c: &mut Cpu, o: u32| c.lw(leg.wrapping_add(o)) as i32;
+        (w(c, 0), w(c, 4), w(c, 8))
+    };
+    (h as u32, k as u32, f as u32)
+}
+
+/// The pose `xf` (`{position, quaternion}`): the rider's own position and rotation when `xf` is
+/// them, else raw.
+fn pose_pos(c: &mut Cpu, r: u32, xf: u32) -> V4 {
+    if xf == r.wrapping_add(R_POSE) {
+        quad(read_rider(c, r, |x| x.position))
+    } else {
+        rdq(c, xf)
+    }
+}
+
+fn pose_quat(c: &mut Cpu, r: u32, xf: u32) -> V4 {
+    if xf == r.wrapping_add(R_POSE) {
+        quad(read_rider(c, r, |x| x.rotation))
+    } else {
+        rdq(c, xf + XF_QUAT)
+    }
+}
+
+fn set_pose_pos(c: &mut Cpu, r: u32, xf: u32, v: V4) {
+    if xf == r.wrapping_add(R_POSE) {
+        with_rider(c, r, |x| x.position = unquad(v));
+    } else {
+        wrq(c, xf, v);
+    }
+}
+
+fn set_pose_quat(c: &mut Cpu, r: u32, xf: u32, v: V4) {
+    if xf == r.wrapping_add(R_POSE) {
+        with_rider(c, r, |x| x.rotation = unquad(v));
+    } else {
+        wrq(c, xf + XF_QUAT, v);
+    }
 }
 
 fn wrq(c: &mut Cpu, a: u32, v: V4) {
@@ -390,8 +435,8 @@ pub fn rider_solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: Fpu
 fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: u32) -> R<()> {
     // The foot: onto the target, or towards it.
     let full = blend.eq_s(FpuF32::ONE);
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
+    let model = read_rider(c, r, |x| x.anim_model);
+    let (hip_index, knee_index, foot_index) = leg_bones(c, r, leg);
     if full {
         let pos = rdq(c, target);
         let quat = rdq(c, target.wrapping_add(XF_QUAT));
@@ -422,15 +467,12 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     }
 
     // Bone lengths: the x of the scaled offsets of the knee and foot bones.
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let knee_index = rd32(c, leg.wrapping_add(LEG_KNEE));
+    let model = read_rider(c, r, |x| x.anim_model);
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
     let upper = FpuF32(bone_offset(c, model, knee_index)[0]) * scale_x;
     let upper2 = upper * upper;
-    let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
     let lower = FpuF32(bone_offset(c, model, foot_index)[0]) * scale_x;
-    let hip_index = rd32(c, leg.wrapping_add(LEG_HIP));
     let lower2 = lower * lower;
     let toward_foot = vsub(
         bone_pos(c, model, foot_index),
@@ -521,9 +563,8 @@ fn a_rider_solve_leg_ik(c: &mut Cpu) {
 // --- Rider_UpdateBoardLean. ----------------------------------------------------------------------
 
 /// `sign(v) * max(|v| - 2|dead|, 0)`.
-fn dead_zone(c: &mut Cpu, value_at: u32, dead_at: u32) -> FpuF32 {
-    let dead = rdf(c, dead_at).abs();
-    let v = rdf(c, value_at);
+fn dead_zone(v: FpuF32, dead: FpuF32) -> FpuF32 {
+    let dead = dead.abs();
     let dead2 = dead + dead;
     let mag = v.abs();
     let res = mag - dead2;
@@ -545,26 +586,28 @@ pub fn rider_update_board_lean(c: &mut Cpu, r: u32, xf: u32) -> R<()> {
 }
 
 fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
-    let roll = dead_zone(c, r.wrapping_add(R_ROLL), r.wrapping_add(R_DEAD_ZONE));
-    let pitch = dead_zone(c, r.wrapping_add(R_PITCH), r.wrapping_add(R_DEAD_ZONE));
+    // The inputs: roll, pitch and spin are the slew channels 2, 0 and 8, the dead zone channel 3.
+    let (roll_in, pitch_in, dead, spin) = read_rider(c, r, |x| {
+        let cur = |i: usize| FpuF32::from_f32(x.slewed[i].cur);
+        (cur(2), cur(0), cur(3), cur(8))
+    });
+    let roll = dead_zone(roll_in, dead);
+    let pitch = dead_zone(pitch_in, dead);
     if !pitch.eq_s(FpuF32::ZERO) || !roll.eq_s(FpuF32::ZERO) {
         lean_board(c, r, xf, roll, pitch, buf)?;
     }
-    let spin = rdf(c, r.wrapping_add(R_SPIN));
     if !spin.eq_s(FpuF32::ZERO) {
-        spin_board(c, xf, spin, buf)?;
+        spin_board(c, r, xf, spin, buf)?;
     }
 
     // xf.pos += body offset * scale.x * (pitch input * 45)
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let pitch_in = rdf(c, r.wrapping_add(R_PITCH));
+    let (model, body) = read_rider(c, r, |x| (x.anim_model, x.ground_side));
     let scaled = pitch_in * PITCH_BODY;
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
     let k = scale_x * scaled;
-    let body = rdq(c, r.wrapping_add(R_BODY_OFFSET));
-    let shift = vscale(body, vu(k));
-    let pos = vadd(rdq(c, xf), shift);
-    wrq(c, xf, pos);
+    let shift = vscale(quad(body), vu(k));
+    let pos = vadd(pose_pos(c, r, xf), shift);
+    set_pose_pos(c, r, xf, pos);
     Ok(())
 }
 
@@ -572,8 +615,7 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
 /// to its position; `xf.rot` is turned about X by the roll and about Z by the pitch (half angles
 /// through `Math_SinCos`); the offset is taken back out rotated by the new orientation.
 fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u32) -> R<()> {
-    let model = rd32(c, r.wrapping_add(R_MODEL));
-    let bone = rd32(c, r.wrapping_add(R_PIVOT_BONE));
+    let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
     let at = bone_offset(c, model, bone);
     let scale = model.wrapping_add(MODEL_SCALE);
     let mut offset = [VuF32::ZERO; 4];
@@ -588,48 +630,48 @@ fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u3
     // xf.pos += rotate(xf.rot, offset - pivot)
     let k_roll = lit(c, LIT_LEAN_ROLL);
     let roll_angle = roll * k_roll;
-    let xf_quat = rdq(c, xf + XF_QUAT);
+    let xf_quat = pose_quat(c, r, xf);
     let rot = rotate(xf_quat, d);
     let roll_angle = roll_angle * HALF;
     let k_pitch = lit(c, LIT_LEAN_PITCH);
-    let pos = vadd(rdq(c, xf), rot);
-    wrq(c, xf, pos);
+    let pos = vadd(pose_pos(c, r, xf), rot);
+    set_pose_pos(c, r, xf, pos);
 
     // xf.rot *= {X * sin, cos} of the roll
     let (sin, cos) = sin_cos(c, roll_angle, buf + LEAN_ROLL_SINCOS)?;
     let pitch_angle = pitch * k_pitch;
     let qx = axis_quat(c, AXIS_X, sin, cos);
     let pitch_angle = pitch_angle * HALF;
-    let xf_quat = rdq(c, xf + XF_QUAT);
+    let xf_quat = pose_quat(c, r, xf);
     let turned = qmul(xf_quat, qx);
-    wrq(c, xf + XF_QUAT, turned);
+    set_pose_quat(c, r, xf, turned);
 
     // xf.rot *= {Z * sin, cos} of the pitch
     let (sin, cos) = sin_cos(c, pitch_angle, buf + LEAN_PITCH_SINCOS)?;
     let qz = axis_quat(c, AXIS_Z, sin, cos);
-    let xf_quat = rdq(c, xf + XF_QUAT);
+    let xf_quat = pose_quat(c, r, xf);
     let turned = qmul(xf_quat, qz);
-    wrq(c, xf + XF_QUAT, turned);
+    set_pose_quat(c, r, xf, turned);
 
     // xf.pos += rotate(xf.rot, -(offset - pivot))
     let back = vscale(d, MINUS_ONE);
-    let xf_quat = rdq(c, xf + XF_QUAT);
+    let xf_quat = pose_quat(c, r, xf);
     let rot = rotate(xf_quat, back);
-    let pos = vadd(rdq(c, xf), rot);
-    wrq(c, xf, pos);
+    let pos = vadd(pose_pos(c, r, xf), rot);
+    set_pose_pos(c, r, xf, pos);
     Ok(())
 }
 
 /// The spin yaw: `xf.rot *= {X * sin, cos}` of `spin * k * 0.5`.
-fn spin_board(c: &mut Cpu, xf: u32, spin: FpuF32, buf: u32) -> R<()> {
+fn spin_board(c: &mut Cpu, r: u32, xf: u32, spin: FpuF32, buf: u32) -> R<()> {
     let k = lit(c, LIT_LEAN_SPIN);
     let angle = spin * k;
     let angle = angle * HALF;
     let (sin, cos) = sin_cos(c, angle, buf + LEAN_SPIN_SINCOS)?;
     let q = axis_quat(c, AXIS_X, sin, cos);
-    let xf_quat = rdq(c, xf + XF_QUAT);
+    let xf_quat = pose_quat(c, r, xf);
     let turned = qmul(xf_quat, q);
-    wrq(c, xf + XF_QUAT, turned);
+    set_pose_quat(c, r, xf, turned);
     Ok(())
 }
 
@@ -645,7 +687,7 @@ fn a_rider_update_board_lean(c: &mut Cpu) {
 /// `char* Rider_GetMainStateName(Rider* r)` (0x11fea8): the base object's
 /// `RiderBase_GetMainStateName`. A forwarding wrapper: the callee gets `a1..a3` as they came.
 pub fn rider_get_main_state_name(c: &mut Cpu, r: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    let base = rd32(c, r.wrapping_add(R_BASE));
+    let base = read_rider(c, r, |x| x.rider_handler);
     gcall(c, BASE_GET_MAIN_STATE_NAME, [base, a1, a2, a3])
 }
 
@@ -665,20 +707,19 @@ pub fn rider_get_mass(c: &mut Cpu, r: u32) -> R<FpuF32> {
     // weight = getWeight(getInterface(getInstance(), 2), r->aiIndex)
     let lib = gcall(c, BE_GET_INSTANCE, [r])?;
     let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_WEIGHT])?;
-    let index = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let index = read_rider(c, r, |x| x.ai_index) as u32;
     let weight = gcall(c, BE_GET_WEIGHT, [iface, index])?;
     // attrib = getAttrib(getInterface(getInstance(), 3), r->aiIndex, r->toughnessKind)
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
     let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_COLLISION])?;
-    let index = rd32(c, r.wrapping_add(R_AI_INDEX));
-    let kind = rd32(c, r.wrapping_add(R_TOUGHNESS_KIND));
+    let (index, kind) = read_rider(c, r, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, BE_GET_ATTRIB, [iface, index, kind])?;
     let attrib = FpuF32(c.f[0]);
 
     // weight * (attrib * 1.5003352 + 1) * (massScale * 10 + 1)
     let k = lit(c, LIT_TOUGHNESS);
     let weight = FpuF32::from_i32(weight as i32);
-    let scale = rdf(c, r.wrapping_add(R_MASS_SCALE));
+    let scale = FpuF32::from_f32(read_rider(c, r, |x| x.boost_strength));
     let toughness = attrib * k;
     let toughness = toughness + FpuF32::ONE;
     let scale = scale * MASS_SCALE_STEP;
@@ -715,6 +756,19 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+
+    /// The rider offsets the fixtures write raw.
+    const R_MODEL: u32 = 0x780;
+    const R_ROLL: u32 = 0x208;
+    const R_PITCH: u32 = 0x1f0;
+    const R_DEAD_ZONE: u32 = 0x214;
+    const R_SPIN: u32 = 0x250;
+    const R_BODY_OFFSET: u32 = 0x3b0;
+    const R_PIVOT_BONE: u32 = 0x8a0;
+    const R_AI_INDEX: u32 = 0x86c;
+    const R_TOUGHNESS_KIND: u32 = 0xb34;
+    const R_MASS_SCALE: u32 = 0x2fc;
+    const R_BASE: u32 = 0x77c;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6590;

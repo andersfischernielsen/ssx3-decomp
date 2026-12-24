@@ -2,8 +2,9 @@
 //! `Rider_EmptyStanceHook`, `Rider_CreateFocusBox`, `Rider_HasRenderSlot`, `Rider_PlaceAtMarker`
 //! and `Rider_ResetMotion`.
 //!
-//! The rider object and the records the register-level code still reads stay in guest RAM at
-//! their layout, through the named offsets below. State only these functions use (the heading,
+//! The rider's named fields go through the typed `Rider` (`read_rider`, `with_rider`); its AI
+//! object (`+0x6c0`, the `cBeing` base) stays raw, and the records the register-level code still
+//! reads stay in guest RAM at their layout. State only these functions use (the heading,
 //! the wrapped angles, the roll, the look candidates) is Rust values. Callees that are still
 //! register-level are `gcall`s by address, with every argument register the old body left set
 //! for them; the float registers the old body left set for a callee (`f12`) are set where the
@@ -27,12 +28,13 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -78,42 +80,13 @@ const POST_RESET_EVENT: u32 = 0x0030_99f8;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's animation controller (`+0x784`), the controller's blend source word (`+0x20`, a
-/// 64-bit value the look and glance animations are started from).
-const R_ANIM: u32 = 0x784;
+/// The controller's blend source word (`+0x20`, a 64-bit value the look and glance animations
+/// are started from).
 const ANIM_BLEND_SOURCE: u32 = 0x20;
-/// The idle clock (`+0x35c`, seconds the layer has been idle).
-const R_IDLE_CLOCK: u32 = 0x35c;
-/// The quadword whose `x` and `y` give the heading (`+0x1b0`).
-const R_HEADING_VEC: u32 = 0x1b0;
-/// The rail side flag the look direction is compared with (`+0x320`).
-const R_SIDE_FLAG: u32 = 0x320;
-/// The 64-bit blend sources of the look (`+0x8c0`) and the glance (`+0x8d0`).
-const R_LOOK_SOURCE: u32 = 0x8c0;
-const R_GLANCE_SOURCE: u32 = 0x8d0;
-/// The six slots of the other riders at the start of the rider (`0x24` bytes each): a presence
-/// word (`+0`), the distance (`+8`), the angle (`+0xc`), a visible flag (`+0x1c`) and the tick
-/// the rider was last looked at (`+0x20`).
-const SLOT_SIZE: u32 = 0x24;
-const SLOT_COUNT: u32 = 6;
-const SLOT_PRESENT: u32 = 0x0;
-const SLOT_DIST: u32 = 0x8;
-const SLOT_ANGLE: u32 = 0xc;
-const SLOT_VISIBLE: u32 = 0x1c;
-const SLOT_STAMP: u32 = 0x20;
-/// The focus box the rider owns (`+0x78c`), the trick record (`+0x790`) and the state object
-/// (`+0x77c`).
-const R_FOCUS_BOX: u32 = 0x78c;
-const R_TRICK: u32 = 0x790;
-const R_STATE: u32 = 0x77c;
-/// The tick of the rider's last safe render (`+0x888`; -1: none).
-const R_SAFE_TICK: u32 = 0x888;
-/// The velocity row (`+0x1e0`, a Vec4; `+0x1e8` its `z` word) and the quadword it is scaled from.
-const R_VELOCITY: u32 = 0x1e0;
-const R_VELOCITY_Z: u32 = 0x1e8;
-const R_MOTION_VEC: u32 = 0x1b0;
-/// The rider's AI object (`+0x6c0`): its `this` adjustment (`+0x38`, a halfword) and method
-/// (`+0x3c`).
+/// The number of slots of the other riders (`Rider::relations`).
+const SLOT_COUNT: usize = 6;
+/// The rider's AI object (`+0x6c0`, left raw: the `cBeing` base; a pointer into it goes to a
+/// callee): its `this` adjustment (`+0x38`, a halfword) and method (`+0x3c`).
 const R_AI_OBJECT: u32 = 0x6c0;
 const AI_DELTA: u32 = 0x38;
 const AI_METHOD: u32 = 0x3c;
@@ -207,10 +180,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// The sign-extended halfword at `a`, as a 32-bit value (a `this` adjustment).
 fn rd16s(c: &mut Cpu, a: u32) -> u32 {
     c.lh(a) as u32
@@ -230,23 +199,6 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 fn gp_word(c: &mut Cpu, off: u32) -> u32 {
     let a = gp(c).wrapping_sub(off);
     rd32(c, a)
-}
-
-/// A quadword (`lq`/`lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
-}
-
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// `vmulx.xyzw`: every lane times a scalar (the scalar's bits come from a GPR).
@@ -314,10 +266,10 @@ fn whole_turns(diff: FpuF32, inv_turn: FpuF32) -> FpuF32 {
 
 /// Start the look or glance animation `id` (blend -1) and clear the controller's blend source.
 fn play_look(c: &mut Cpu, rider: u32, id: u32) -> R<()> {
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE.0;
     gcall(c, PLAY_ANIM, [anim, id, 0])?;
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), u64::MAX);
     Ok(())
 }
@@ -328,27 +280,28 @@ fn play_look(c: &mut Cpu, rider: u32, id: u32) -> R<()> {
 fn look_at_slot(
     c: &mut Cpu,
     rider: u32,
-    slot: u32,
+    slot: usize,
     heading: FpuF32,
     cooldown: u32,
 ) -> R<Option<u32>> {
-    if rd32(c, slot.wrapping_add(SLOT_PRESENT)) == 0
-        || rd32(c, slot.wrapping_add(SLOT_VISIBLE)) == 0
-    {
+    let (present, visible, stamp) = read_rider(c, rider, |r| {
+        let s = &r.relations[slot];
+        (s.valid, s.aggressive, s.last_taunt_tick)
+    });
+    if present == 0 || visible == 0 {
         return Ok(None);
     }
-    let stamp_at = slot.wrapping_add(SLOT_STAMP);
-    let ready_at = rd32(c, stamp_at).wrapping_add(cooldown);
+    let ready_at = (stamp as u32).wrapping_add(cooldown);
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
     if (now as i32) < (ready_at as i32) {
         return Ok(None);
     }
-    let angle = rdf(c, slot.wrapping_add(SLOT_ANGLE));
+    let angle = read_rider(c, rider, |r| FpuF32::from_f32(r.relations[slot].angle));
     let diff = angle - heading;
     let inv_turn = lit(c, LIT_INV_TURN);
     let turns = whole_turns(diff, inv_turn);
     let turn = lit(c, LIT_TURN);
-    let dist = rdf(c, slot.wrapping_add(SLOT_DIST));
+    let dist = read_rider(c, rider, |r| FpuF32::from_f32(r.relations[slot].distance));
     let off = diff - turns * turn;
     if !dist.lt(THOUSAND) {
         return Ok(None);
@@ -360,15 +313,16 @@ fn look_at_slot(
     }
     let behind = lit(c, LIT_LOOK_BEHIND);
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    wr32(c, stamp_at, now);
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
-    let source = c.ld(rider.wrapping_add(R_LOOK_SOURCE));
+    let (anim, source) = with_rider(c, rider, |r| {
+        r.relations[slot].last_taunt_tick = now as i32;
+        (r.rider_anim, r.upper_body_bone_mask)
+    });
     c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), source);
     if behind.lt(off_abs) {
         return Ok(Some(ANIM_LOOK_BEHIND));
     }
     let left = off.lt(FpuF32::ZERO);
-    let side = rd32(c, rider.wrapping_add(R_SIDE_FLAG));
+    let side = read_rider(c, rider, |r| r.is_riding_fakie as u32);
     Ok(Some(if left as u32 != side {
         ANIM_LOOK_OTHER
     } else {
@@ -379,16 +333,19 @@ fn look_at_slot(
 /// One slot of the glance loop: the animation to play when the rider is present, within 1000
 /// units and over 120 degrees off the heading (the controller's blend source is set from the
 /// glance source first).
-fn glance_at_slot(c: &mut Cpu, rider: u32, slot: u32, heading: FpuF32) -> R<Option<u32>> {
-    if rd32(c, slot.wrapping_add(SLOT_PRESENT)) == 0 {
+fn glance_at_slot(c: &mut Cpu, rider: u32, slot: usize, heading: FpuF32) -> R<Option<u32>> {
+    let (present, angle) = read_rider(c, rider, |r| {
+        let s = &r.relations[slot];
+        (s.valid, FpuF32::from_f32(s.angle))
+    });
+    if present == 0 {
         return Ok(None);
     }
-    let angle = rdf(c, slot.wrapping_add(SLOT_ANGLE));
     let diff = angle - heading;
     let inv_turn = lit(c, LIT_GLANCE_INV_TURN);
     let turns = whole_turns(diff, inv_turn);
     let turn = lit(c, LIT_GLANCE_TURN);
-    let dist = rdf(c, slot.wrapping_add(SLOT_DIST));
+    let dist = read_rider(c, rider, |r| FpuF32::from_f32(r.relations[slot].distance));
     let off = diff - turns * turn;
     if !dist.lt(THOUSAND) {
         return Ok(None);
@@ -398,11 +355,11 @@ fn glance_at_slot(c: &mut Cpu, rider: u32, slot: u32, heading: FpuF32) -> R<Opti
     if !limit.lt(off_abs) {
         return Ok(None);
     }
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
-    let source = c.ld(rider.wrapping_add(R_GLANCE_SOURCE));
+    let (anim, source, side) = read_rider(c, rider, |r| {
+        (r.rider_anim, r.head_bone_mask, r.is_riding_fakie as u32)
+    });
     c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), source);
     let left = off.lt(FpuF32::ZERO);
-    let side = rd32(c, rider.wrapping_add(R_SIDE_FLAG));
     Ok(Some(if left as u32 != side {
         ANIM_GLANCE_OTHER
     } else {
@@ -419,27 +376,33 @@ fn glance_at_slot(c: &mut Cpu, rider: u32, slot: u32, heading: FpuF32) -> R<Opti
 /// units and more than 120 degrees off. Busy: the clock restarts. The second roll (`% 100 <
 /// 100`) is always true; its call stays (the random state advances).
 pub fn rider_update_idle_look_anim(c: &mut Cpu, rider: u32) -> R<()> {
-    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     if gcall(c, GET_LAYER_ANIM_ENTRY, [anim, IDLE_LAYER])? != 0 {
-        wr32(c, rider.wrapping_add(R_IDLE_CLOCK), 0);
+        with_rider(c, rider, |r| r.proximity_action_delay = 0.0);
         return Ok(());
     }
     let step = lit(c, LIT_IDLE_STEP);
-    let clock = rdf(c, rider.wrapping_add(R_IDLE_CLOCK)) + step;
-    wrf(c, rider.wrapping_add(R_IDLE_CLOCK), clock);
+    let clock = with_rider(c, rider, |r| {
+        let clock = FpuF32::from_f32(r.proximity_action_delay) + step;
+        r.proximity_action_delay = clock.to_f32();
+        clock
+    });
     if clock.lt(FpuF32::ONE) {
         return Ok(());
     }
 
-    let x = rdf(c, rider.wrapping_add(R_HEADING_VEC));
-    let y = rdf(c, rider.wrapping_add(R_HEADING_VEC + 4));
+    let (x, y) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.matrix[1][0]),
+            FpuF32::from_f32(r.matrix[1][1]),
+        )
+    });
     let heading = heading_of(c, x, y)?;
 
     let roll = gcall(c, RAND_NEXT_GAME, NO_ARGS)? % 100;
     if roll < LOOK_PERCENT {
         let cooldown = tick::ticks_from_frames60(c, LOOK_COOLDOWN_FRAMES);
-        for i in 0..SLOT_COUNT {
-            let slot = rider.wrapping_add(SLOT_SIZE * i);
+        for slot in 0..SLOT_COUNT {
             if let Some(id) = look_at_slot(c, rider, slot, heading, cooldown)? {
                 return play_look(c, rider, id);
             }
@@ -447,8 +410,7 @@ pub fn rider_update_idle_look_anim(c: &mut Cpu, rider: u32) -> R<()> {
     }
 
     gcall(c, RAND_NEXT_GAME, NO_ARGS)?;
-    for i in 0..SLOT_COUNT {
-        let slot = rider.wrapping_add(SLOT_SIZE * i);
+    for slot in 0..SLOT_COUNT {
         if let Some(id) = glance_at_slot(c, rider, slot, heading)? {
             return play_look(c, rider, id);
         }
@@ -481,7 +443,7 @@ fn a_rider_empty_stance_hook(c: &mut Cpu) {
 /// +0xa4`).
 pub fn rider_create_focus_box(c: &mut Cpu, this: u32) -> R<()> {
     let focus_box = gcall(c, MEM_ALLOC_NAMED, [FOCUS_BOX_SIZE, FOCUS_BOX_NAME, 0, 0])?;
-    wr32(c, this.wrapping_add(R_FOCUS_BOX), focus_box);
+    with_rider(c, this, |r| r.focus_box = focus_box);
     let world = gp_word(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let owner = c.read_object::<GameModule, _>(game, |g| g.ai);
@@ -501,7 +463,7 @@ fn a_rider_create_focus_box(c: &mut Cpu) {
 /// `bool Rider_HasRenderSlot(Rider* self)` (0x11c0e0): whether the rider's safe render tick is
 /// older than the renderer's current tick (tick `-1` means never: false, with no call).
 pub fn rider_has_render_slot(c: &mut Cpu, this: u32) -> R<bool> {
-    let safe = rd32(c, this.wrapping_add(R_SAFE_TICK));
+    let safe = read_rider(c, this, |r| r.safe_render_tick as u32);
     if safe == u32::MAX {
         return Ok(false);
     }
@@ -510,7 +472,7 @@ pub fn rider_has_render_slot(c: &mut Cpu, this: u32) -> R<bool> {
     let delta = rd16s(c, view.wrapping_add(VIEW_DELTA));
     let method = rd32(c, view.wrapping_add(VIEW_METHOD));
     let now = gcall(c, method, [renderer.wrapping_add(delta)])?;
-    let safe = rd32(c, this.wrapping_add(R_SAFE_TICK));
+    let safe = read_rider(c, this, |r| r.safe_render_tick as u32);
     Ok((safe as i32) < (now as i32))
 }
 
@@ -543,7 +505,7 @@ pub fn rider_place_at_marker(c: &mut Cpu, this: u32, id: u32, kind: u32) -> R<()
         rd32(c, marker.wrapping_add(MARKER_DIR + 8)),
         FpuF32::ONE.0,
     ];
-    let trick = rd32(c, this.wrapping_add(R_TRICK));
+    let trick = read_rider(c, this, |r| r.metrix);
     gcall(c, ON_RIDER_RESET, [trick, 1])?;
     gcall(c, SET_SUB_STATE, [this, 0])?;
     gcall(c, SET_MAIN_STATE, [this, 0])?;
@@ -578,15 +540,16 @@ fn a_rider_place_at_marker(c: &mut Cpu) {
 /// rider's AI object (the receiver's method gets the AI object's method's answer); then post the
 /// reset event to the script manager.
 pub fn rider_reset_motion(c: &mut Cpu, this: u32, notify: bool) -> R<()> {
-    let motion = rdq(c, this.wrapping_add(R_MOTION_VEC));
-    let anim = rd32(c, this.wrapping_add(R_ANIM));
+    let (motion, anim) = read_rider(c, this, |r| (ps2f::lanes(r.matrix[1]), r.rider_anim));
     let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, 2])?;
     wr32(c, seq.wrapping_add(SEQ_RESET_WORD), 0);
     let scale = VuF32(lit(c, LIT_RESET_SCALE).0);
     let velocity = vscale(motion, scale);
-    let state = rd32(c, this.wrapping_add(R_STATE));
-    wrq(c, this.wrapping_add(R_VELOCITY), velocity);
-    wr32(c, this.wrapping_add(R_VELOCITY_Z), 0);
+    let state = with_rider(c, this, |r| {
+        r.velocity = ps2f::floats(velocity);
+        r.velocity[2] = 0.0;
+        r.rider_handler
+    });
     gcall(c, RESET_FX, [state])?;
     if notify {
         let ai_at = this.wrapping_add(R_AI_OBJECT);
@@ -643,6 +606,26 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+
+    // Rider offsets the fixtures write raw (the layout the old body reads).
+    const R_ANIM: u32 = 0x784;
+    const R_IDLE_CLOCK: u32 = 0x35c;
+    const R_HEADING_VEC: u32 = 0x1b0;
+    const R_SIDE_FLAG: u32 = 0x320;
+    const R_LOOK_SOURCE: u32 = 0x8c0;
+    const R_GLANCE_SOURCE: u32 = 0x8d0;
+    const SLOT_SIZE: u32 = 0x24;
+    const SLOT_PRESENT: u32 = 0x0;
+    const SLOT_DIST: u32 = 0x8;
+    const SLOT_ANGLE: u32 = 0xc;
+    const SLOT_VISIBLE: u32 = 0x1c;
+    const SLOT_STAMP: u32 = 0x20;
+    const R_FOCUS_BOX: u32 = 0x78c;
+    const R_TRICK: u32 = 0x790;
+    const R_STATE: u32 = 0x77c;
+    const R_SAFE_TICK: u32 = 0x888;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_MOTION_VEC: u32 = 0x1b0;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6560;
@@ -922,7 +905,7 @@ mod tests {
         put32(c, THIS + R_SIDE_FLAG, r.next_u32() % 2);
         put64(c, THIS + R_LOOK_SOURCE, rand64(r));
         put64(c, THIS + R_GLANCE_SOURCE, rand64(r));
-        for i in 0..SLOT_COUNT {
+        for i in 0..SLOT_COUNT as u32 {
             let slot = THIS + SLOT_SIZE * i;
             put32(c, slot + SLOT_PRESENT, (r.next_u32() % 4 != 0) as u32);
             put32(c, slot + SLOT_VISIBLE, (r.next_u32() % 5 != 0) as u32);
@@ -996,7 +979,7 @@ mod tests {
             arm(&mut c);
             tick::set_for_test(&mut c, hz);
             idle_fixture(&mut c, &mut r, 1, 0, 2.0, [1.0f32.to_bits(), 0]);
-            for i in 0..SLOT_COUNT {
+            for i in 0..SLOT_COUNT as u32 {
                 put32(&mut c, THIS + SLOT_SIZE * i + SLOT_PRESENT, 0);
             }
             let slot = THIS;

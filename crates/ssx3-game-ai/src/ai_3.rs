@@ -4,8 +4,9 @@
 //! hooks, `LoadState` thunks, the board press stance flip, exit check and cancel, the animation
 //! switches of the wipeout sub-state and the two spin trick queries.
 //!
-//! The sub-state objects and the riders stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below. Calls into code that is still register-level
+//! The sub-state objects stay in guest RAM where the register-level code still reads them,
+//! through the named offsets below; the rider's fields go through the typed `Rider`
+//! (`read_rider`/`with_rider`). Calls into code that is still register-level
 //! (the animation controller, the transition manager, the rider methods, the audio system, the
 //! vtable slot of `LoadState`) are `gcall`/`gvcall`s by address, so the call logs match the old
 //! bodies'. Same-unit callees (`SettleSlew`, `FinishPress`, `IsLocalPlayer`) are `gcall`s by
@@ -39,6 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,35 +129,6 @@ const HANDPLANT_RIDER: u32 = 0x14;
 const SPIN_PHASE: u32 = 0x4;
 const SPIN_RIDER: u32 = 0x58;
 
-/// The rider fields these functions touch: the animation model (`+0x784`), the state record
-/// (`+0x77c`, whose `+0x394` takes the rail), the metrics (`+0x790`), the player record and id
-/// (`+0x87c`, `+0x870`), the rail speed and flags, and the board press, cruise, railslide and
-/// handplant words.
-const RIDER_MODEL: u32 = 0x784;
-const RIDER_STATE_RECORD: u32 = 0x77c;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_TUMBLE_FLAG: u32 = 0x150;
-const RIDER_PLAYER_RECORD: u32 = 0x87c;
-const RIDER_PLAYER_ID: u32 = 0x870;
-const RIDER_RAIL_SPEED: u32 = 0x2f0;
-const RIDER_RAIL_FLAGS: u32 = 0xb2c;
-const RIDER_PRESS_SIDE: u32 = 0x320;
-const RIDER_PRESS_STANCE: u32 = 0x328;
-const RIDER_PRESS_PHASE: u32 = 0x330;
-const RIDER_PRESS_STEER: u32 = 0x280;
-const RIDER_PRESS_STEER2: u32 = 0x288;
-const RIDER_PRESS_SLEW_OUT: u32 = 0x284;
-const RIDER_PRESS_SPEED: u32 = 0x300;
-const RIDER_PRESS_TIMER: u32 = 0x274;
-const RIDER_PRESS_TIMER2: u32 = 0x278;
-const RIDER_PRESS_CLEAR: u32 = 0x27c;
-const RIDER_CRUISE_A: u32 = 0x35c;
-const RIDER_CRUISE_B: u32 = 0x360;
-const RIDER_RAIL_PITCH: u32 = 0x23c;
-const RIDER_RAIL_WORD: u32 = 0x240;
-const RIDER_HAND_WORD_A: u32 = 0x32c;
-const RIDER_HAND_PITCH: u32 = 0x248;
-const RIDER_HAND_WORD_B: u32 = 0x24c;
 /// The model fields: the board press side (`+0x18`) and the two flip quads (`+0x30`, `+0x40`);
 /// the state record's rail word.
 const MODEL_PRESS_SIDE: u32 = 0x18;
@@ -242,7 +215,7 @@ fn gp_word(c: &mut Cpu, off: i32) -> u32 {
 
 /// The animation model of the rider at `rider`.
 fn model_of(c: &mut Cpu, rider: u32) -> u32 {
-    rd32(c, rider + RIDER_MODEL)
+    read_rider(c, rider, |x| x.rider_anim)
 }
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
@@ -313,7 +286,7 @@ pub fn rider_wipeout_sub_switch_to_anim_set_a(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
     let cur = current_anim(c, rider)?;
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let flag = rd32(c, rider + RIDER_TUMBLE_FLAG);
+    let flag = read_rider(c, rider, |x| x.use_root_pose_override) as u32;
     let mut anim = cur;
     if flag == 1 {
         anim = 0x174;
@@ -372,7 +345,7 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     }
     let world = gp_word(c, G_WORLD);
     let rider = rd32(c, this + RESET_RIDER);
-    let player = rd32(c, rider + RIDER_PLAYER_ID);
+    let player = read_rider(c, rider, |x| x.view_index) as u32;
     let section = rd32(c, world + 0x84);
     let manager = gcall(c, GET_TRANSITION_MAN, [section, player])?;
     if rd32(c, manager + 0x44) != 0 {
@@ -404,10 +377,11 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// (`+0x87c`) is present, else whether the player id (`+0x870`) is not negative.
 pub fn rider_reset_sub_is_local_player(c: &mut Cpu, this: u32) -> u32 {
     let rider = rd32(c, this + RESET_RIDER);
-    if rd32(c, rider + RIDER_PLAYER_RECORD) == 0 {
+    let (local, view) = read_rider(c, rider, |x| (x.is_local, x.view_index));
+    if local == 0 {
         return 0;
     }
-    ((rd32(c, rider + RIDER_PLAYER_ID) as i32) >= 0) as u32
+    (view >= 0) as u32
 }
 
 /// `RiderResetSub_LoadState(self, iface)` (0x12f5e8): the interface's slot 2 with size 8.
@@ -429,7 +403,7 @@ pub fn rider_natural_air_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R
 pub fn rider_board_press_sub_enter(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + PRESS_RIDER);
     wr32(c, this + PRESS_PHASE, 0);
-    wr32(c, rider + RIDER_CRUISE_B, 0);
+    with_rider(c, rider, |x| x.jump_held_sec = 0.0);
     wr32(c, this + 0x10, 0);
     wr32(c, this + 0x4, 0);
     wr32(c, this + 0x8, 0);
@@ -443,10 +417,10 @@ pub fn rider_board_press_sub_enter(c: &mut Cpu, this: u32) {
 pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0x70, |c, buf| {
         let rider = rd32(c, this + PRESS_RIDER);
-        let side = rd32(c, rider + RIDER_PRESS_SIDE) ^ 1;
-        wr32(c, rider + RIDER_PRESS_SIDE, side);
-        let rider = rd32(c, this + PRESS_RIDER);
-        let side = rd32(c, rider + RIDER_PRESS_SIDE);
+        let side = with_rider(c, rider, |x| {
+            x.is_riding_fakie ^= 1;
+            x.is_riding_fakie
+        }) as u32;
         let angle = if side == 0 {
             -FpuF32::ZERO
         } else {
@@ -470,23 +444,18 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
         wrf(c, model + MODEL_FLIP_QUAD_B + 4, y);
         wrf(c, model + MODEL_FLIP_QUAD_B + 8, z);
         wrf(c, model + MODEL_FLIP_QUAD_B + 12, cos);
-        let rider = rd32(c, this + PRESS_RIDER);
-        let side = rd32(c, rider + RIDER_PRESS_SIDE);
         let model = model_of(c, rider);
         wr32(c, model + MODEL_PRESS_SIDE, side);
-        let rider = rd32(c, this + PRESS_RIDER);
-        match rd32(c, rider + RIDER_PRESS_STANCE) {
-            1 => wr32(c, rider + RIDER_PRESS_STANCE, 2),
-            2 => wr32(c, rider + RIDER_PRESS_STANCE, 1),
-            _ => {}
-        }
-        let rider = rd32(c, this + PRESS_RIDER);
-        let w = rd32(c, rider + RIDER_PRESS_STEER) ^ 0x8000_0000;
-        wr32(c, rider + RIDER_PRESS_STEER, w);
-        let rider = rd32(c, this + PRESS_RIDER);
-        let w = rd32(c, rider + RIDER_PRESS_STEER2) ^ 0x8000_0000;
-        wr32(c, rider + RIDER_PRESS_STEER2, w);
-        let rider = rd32(c, this + PRESS_RIDER);
+        with_rider(c, rider, |x| {
+            match x.railslide_mode {
+                1 => x.railslide_mode = 2,
+                2 => x.railslide_mode = 1,
+                _ => {}
+            }
+            let flip = |v: f32| f32::from_bits(v.to_bits() ^ 0x8000_0000);
+            x.slewed[12].cur = flip(x.slewed[12].cur);
+            x.slewed[12].target = flip(x.slewed[12].target);
+        });
         gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
         Ok(())
     })
@@ -517,7 +486,8 @@ pub fn rider_board_press_sub_check_release(c: &mut Cpu, this: u32, state: u32) -
     } else {
         let rider = rd32(c, this + PRESS_RIDER);
         let step = lit(c, LIT_RELEASE_STEP);
-        let delta = rdf(c, rider + RIDER_PRESS_SPEED) * step;
+        let speed = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
+        let delta = speed * step;
         let slew = rdf(c, this + PRESS_SLEW);
         wrf(c, this + PRESS_SLEW, slew + delta);
     }
@@ -526,25 +496,27 @@ pub fn rider_board_press_sub_check_release(c: &mut Cpu, this: u32, state: u32) -
     let finish = if HALF.lt(slew) {
         true
     } else {
-        match rd32(c, rider + RIDER_PRESS_PHASE) {
+        match read_rider(c, rider, |x| x.press_mode) as u32 {
             2 => lit(c, LIT_RELEASE_FWD).lt(f_lo),
             1 => f_lo.lt(lit(c, LIT_RELEASE_BACK)),
             _ => false,
         }
     };
     if finish {
-        let speed = rdf(c, rider + RIDER_PRESS_SPEED);
+        let speed = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
         let boost = lit(c, LIT_RELEASE_BOOST);
         let value = (speed + speed) * boost;
-        wr32(c, rider + RIDER_PRESS_CLEAR, 0);
-        wrf(c, rider + RIDER_PRESS_TIMER2, value);
-        let rider = rd32(c, this + PRESS_RIDER);
-        if rdf(c, rider + RIDER_PRESS_TIMER).lt(HALF) {
+        let timer = with_rider(c, rider, |x| {
+            x.slewed[11].target = 0.0;
+            x.slewed[11].rate = value.to_f32();
+            FpuF32::from_f32(x.slewed[11].cur)
+        });
+        if timer.lt(HALF) {
             return 1;
         }
     }
-    let rider = rd32(c, this + PRESS_RIDER);
-    rdf(c, rider + RIDER_PRESS_TIMER).eq_s(FpuF32::ZERO) as u32
+    let timer = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[11].cur));
+    timer.eq_s(FpuF32::ZERO) as u32
 }
 
 /// `void RiderBoardPressSub_Cancel(self)` (0x131348): settle the slew, finish the press and,
@@ -554,8 +526,8 @@ pub fn rider_board_press_sub_cancel(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, BOARD_PRESS_SETTLE_SLEW, [this])?;
     gcall(c, BOARD_PRESS_FINISH_PRESS, [this])?;
     let rider = rd32(c, this + PRESS_RIDER);
-    if rd32(c, rider + RIDER_PRESS_PHASE).wrapping_sub(1) < 2 {
-        let metrix = rd32(c, rider + RIDER_METRIX);
+    let (phase, metrix) = read_rider(c, rider, |x| (x.press_mode as u32, x.metrix));
+    if phase.wrapping_sub(1) < 2 {
         gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
         let rider = rd32(c, this + PRESS_RIDER);
         c.f[12] = c.f[0];
@@ -569,7 +541,12 @@ pub fn rider_board_press_sub_cancel(c: &mut Cpu, this: u32) -> R<()> {
 /// is 1 with the right constant, else 0 with the centre one.
 pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + PRESS_RIDER);
-    let steer = rdf(c, rider + RIDER_PRESS_STEER);
+    let (steer, speed) = read_rider(c, rider, |x| {
+        (
+            FpuF32::from_f32(x.slewed[12].cur),
+            FpuF32::from_f32(x.time_scale),
+        )
+    });
     let (side, k) = if steer.lt(MINUS_HALF) {
         (MINUS_ONE, lit(c, LIT_SLEW_LEFT))
     } else if HALF.lt(steer) {
@@ -577,9 +554,11 @@ pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     } else {
         (0, lit(c, LIT_SLEW_CENTRE))
     };
-    let value = rdf(c, rider + RIDER_PRESS_SPEED) * k;
-    wr32(c, rider + RIDER_PRESS_STEER2, side);
-    wrf(c, rider + RIDER_PRESS_SLEW_OUT, value);
+    let value = speed * k;
+    with_rider(c, rider, |x| {
+        x.slewed[12].target = f32::from_bits(side);
+        x.slewed[12].rate = value.to_f32();
+    });
 }
 
 /// `RiderBoardPressSub_LoadState(self, iface)` (0x1315d0): the interface's slot 2 with size 0x14.
@@ -592,9 +571,10 @@ pub fn rider_board_press_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R
 /// `void RiderCruiseSub_Enter(self)` (0x131608): clear the two board press words of the rider.
 pub fn rider_cruise_sub_enter(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + CRUISE_RIDER);
-    wr32(c, rider + RIDER_CRUISE_A, 0);
-    let rider = rd32(c, this + CRUISE_RIDER);
-    wr32(c, rider + RIDER_CRUISE_B, 0);
+    with_rider(c, rider, |x| {
+        x.proximity_action_delay = 0.0;
+        x.jump_held_sec = 0.0;
+    });
 }
 
 // --- Railslide. --------------------------------------------------------------------------------
@@ -605,8 +585,10 @@ pub fn rider_railslide_sub_exit(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + RAIL_RIDER);
     let pitch = gp_word(c, LIT_RAILSLIDE_EXIT);
     c.f[0] = pitch;
-    wr32(c, rider + RIDER_RAIL_WORD, 0);
-    wr32(c, rider + RIDER_RAIL_PITCH, pitch);
+    with_rider(c, rider, |x| {
+        x.slewed[6].target = 0.0;
+        x.slewed[6].rate = f32::from_bits(pitch);
+    });
 }
 
 /// `bool RiderRailslideSub_SetRail(self, rail)` (0x132620): `rail` -1 only stores it. Otherwise,
@@ -617,9 +599,14 @@ pub fn rider_railslide_sub_exit(c: &mut Cpu, this: u32) {
 pub fn rider_railslide_sub_set_rail(c: &mut Cpu, this: u32, rail: u32) -> R<u32> {
     if rail != u32::MAX {
         let rider = rd32(c, this + RAIL_RIDER);
-        let speed = rdf(c, rider + RIDER_RAIL_SPEED);
-        if FpuF32::ZERO.lt(speed) && (rd32(c, rider + RIDER_RAIL_FLAGS) >> 1) & 1 != 0 {
-            let record = rd32(c, rider + RIDER_STATE_RECORD);
+        let (speed, flags, record) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.uber_timer),
+                x.uber_flags as u32,
+                x.rider_handler,
+            )
+        });
+        if FpuF32::ZERO.lt(speed) && (flags >> 1) & 1 != 0 {
             wr32(c, record + RECORD_RAIL, rail);
             let rider = rd32(c, this + RAIL_RIDER);
             gcall(c, RIDER_SET_SUB_STATE, [rider, 0xc])?;
@@ -648,10 +635,11 @@ pub fn rider_handplant_sub_exit(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + HANDPLANT_RIDER);
     let pitch = gp_word(c, LIT_HANDPLANT_EXIT);
     c.f[0] = pitch;
-    wr32(c, rider + RIDER_HAND_WORD_A, 0);
-    let rider = rd32(c, this + HANDPLANT_RIDER);
-    wr32(c, rider + RIDER_HAND_PITCH, pitch);
-    wr32(c, rider + RIDER_HAND_WORD_B, 0);
+    with_rider(c, rider, |x| {
+        x.handplant_mode = 0;
+        x.slewed[7].rate = f32::from_bits(pitch);
+        x.slewed[7].target = 0.0;
+    });
 }
 
 /// `RiderHandplantSub_LoadState(self, iface)` (0x1330f0): the interface's slot 2 with size 0x14.
@@ -976,6 +964,22 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 150;
+    /// Rider offsets the fixtures write raw: the animation model, the state record, the metrics,
+    /// the player record and id, the rail speed and flags, and the board press words.
+    const RIDER_MODEL: u32 = 0x784;
+    const RIDER_STATE_RECORD: u32 = 0x77c;
+    const RIDER_METRIX: u32 = 0x790;
+    const RIDER_TUMBLE_FLAG: u32 = 0x150;
+    const RIDER_PLAYER_RECORD: u32 = 0x87c;
+    const RIDER_PLAYER_ID: u32 = 0x870;
+    const RIDER_RAIL_SPEED: u32 = 0x2f0;
+    const RIDER_RAIL_FLAGS: u32 = 0xb2c;
+    const RIDER_PRESS_SIDE: u32 = 0x320;
+    const RIDER_PRESS_STANCE: u32 = 0x328;
+    const RIDER_PRESS_PHASE: u32 = 0x330;
+    const RIDER_PRESS_STEER: u32 = 0x280;
+    const RIDER_PRESS_SPEED: u32 = 0x300;
+    const RIDER_PRESS_TIMER: u32 = 0x274;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x61d0;
     const MAGIC: u32 = 0x5e07_001d;

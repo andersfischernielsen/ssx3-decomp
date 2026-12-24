@@ -4,8 +4,9 @@
 //! enter, input dispatch and charge update (`RiderGateSub_Enter`, `_HandleInput`,
 //! `_UpdateCharge`).
 //!
-//! The sub-states, the rider, its animation controller and the sequences stay in guest RAM where
-//! the register-level code still reads them, through the named offsets below. Everything the old
+//! The sub-states, the animation controller and the sequences stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below; the rider's named
+//! fields go through the typed `Rider` (`read_rider` / `with_rider`). Everything the old
 //! bodies call (the animation controller, the rider helpers, the audio system, the gate and
 //! wipeout sub-state's other methods, the maths library) is still register-level:
 //! `gcall`/`gvcall` by address, so the call logs match the old bodies' (the gate sub-state's
@@ -26,10 +27,11 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -88,38 +90,9 @@ const AUDIO_PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider: the trick words (`+0x320`, `+0x324`), the vtable (`+0x6c0`), its owner (`+0x77c`:
-/// the computer flag at `+0x30`), the animation controller (`+0x784`), the velocity (`+0x1e0`),
-/// the ground normal (`+0x370`, its z lane at `+0x378`), the progress along the course
-/// (`+0x470`), the grounded flag (`+0x150`), the gate charge words (`+0x2c8`, `+0x2cc`, `+0x2d0`)
-/// and the slew words of the natural-air input: the lean value (`+0x1f0`), the x target and
-/// rate (`+0x1f8`, `+0x1f4`), the lean rate and target (`+0x200`, `+0x204`), the value at
-/// `+0x214`, the rate/target pairs at `+0x218`/`+0x21c` and `+0x224`/`+0x228` and the value at
-/// `+0x220`.
-const RIDER_TRICK_A: u32 = 0x320;
-const RIDER_TRICK_B: u32 = 0x324;
+/// The rider's vtable (`+0x6c0`, handed to `gvcall`).
 const RIDER_VTABLE: u32 = 0x6c0;
-const RIDER_OWNER: u32 = 0x77c;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_NORMAL: u32 = 0x370;
-const RIDER_NORMAL_Z: u32 = 0x378;
-const RIDER_PROGRESS: u32 = 0x470;
-const RIDER_GROUNDED: u32 = 0x150;
-const RIDER_CHARGE_A: u32 = 0x2c8;
-const RIDER_CHARGE_B: u32 = 0x2cc;
-const RIDER_CHARGE_C: u32 = 0x2d0;
-const RIDER_LEAN: u32 = 0x1f0;
-const RIDER_X_RATE: u32 = 0x1f4;
-const RIDER_X_TARGET: u32 = 0x1f8;
-const RIDER_LEAN_RATE: u32 = 0x200;
-const RIDER_LEAN_TARGET: u32 = 0x204;
-const RIDER_VALUE_214: u32 = 0x214;
-const RIDER_C_RATE: u32 = 0x218;
-const RIDER_C_TARGET: u32 = 0x21c;
-const RIDER_VALUE_220: u32 = 0x220;
-const RIDER_E_RATE: u32 = 0x224;
-const RIDER_E_TARGET: u32 = 0x228;
+/// The rider's owner (`rider_handler`): the computer flag at `+0x30`.
 /// The owner's computer flag (zero: a human rider).
 const OWNER_AI: u32 = 0x30;
 /// The animation controller's facing word (`+0x18`) and the two quadwords the gate enter sets
@@ -290,23 +263,22 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// and high words are cleared (the high word first when the animation plays).
 pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + GATE_RIDER);
-    let twin = rd32(c, rider + RIDER_TRICK_B);
-    wr32(c, rider + RIDER_TRICK_A, twin);
+    let twin = read_rider(c, rider, |r| r.is_goofy_stance);
+    with_rider(c, rider, |r| r.is_riding_fakie = twin);
     let rider = rd32(c, this + GATE_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
     let rider = rd32(c, this + GATE_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
-    let facing = rd32(c, rider + RIDER_TRICK_A);
+    let (anim, facing) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
     wr32(c, anim + ANIM_FACING, facing);
     let rider = rd32(c, this + GATE_RIDER);
-    let facing = rd32(c, rider + RIDER_TRICK_A);
+    let facing = read_rider(c, rider, |r| r.is_riding_fakie);
     let angle = if facing == 0 {
         -FpuF32::ZERO
     } else {
         -lit(c, LIT_GATE_PI)
     };
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     let quad = c.bus.read128(GATE_QUAD);
     c.bus.write128(anim + ANIM_QUAD_A, quad);
     let half_angle = angle * HALF;
@@ -327,7 +299,7 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     wrq(c, anim + ANIM_QUAD_B, quad);
     let mode = rd32(c, this + GATE_MODE);
     let rider = rd32(c, this + GATE_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE;
     if mode == 2 {
         gcall(c, ANIM_PLAY_ANIM, [anim, 1, 0])?;
@@ -388,9 +360,12 @@ pub fn rider_gate_sub_update_charge(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     gcall(c, RIDER_GATE_CHARGE_ANGLE, [rider])?;
     let angle = FpuF32(c.f[0]);
     let rider = rd32(c, this + GATE_RIDER);
-    wrf(c, rider + RIDER_CHARGE_A, angle);
-    wr32(c, rider + RIDER_CHARGE_B, 0);
-    wrf(c, rider + RIDER_CHARGE_C, angle);
+    with_rider(c, rider, |r| {
+        let charge = &mut r.slewed[18];
+        charge.cur = angle.to_f32();
+        charge.rate = f32::from_bits(0);
+        charge.target = angle.to_f32();
+    });
     let near = lit(c, LIT_CHARGE_NEAR);
     let charge = rdf(c, this + GATE_CHARGE);
     let distance = (target - charge).abs();
@@ -468,35 +443,36 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, WIPEOUT_UPDATE_ANIM_SPEED, [this])?;
     if rd32(c, this + WIPEOUT_STARTED) != 0 {
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let owner = rd32(c, rider + RIDER_OWNER);
+        let owner = read_rider(c, rider, |r| r.rider_handler);
         if rd32(c, owner + OWNER_AI) == 0 {
             let up = lit(c, LIT_GETUP_UP);
-            let normal_z = rdf(c, rider + RIDER_NORMAL_Z);
+            let normal_z = FpuF32::from_f32(read_rider(c, rider, |r| r.ground_normal[2]));
             let mut gets_up = false;
             if up.lt(normal_z) {
                 let neg = lit(c, LIT_GETUP_NEG);
                 let impact = rdq(c, this + WIPEOUT_IMPACT);
                 let length = fp(vlength(impact));
-                let normal = rdq(c, rider + RIDER_NORMAL);
+                let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
                 let along = fp(vdot(impact, normal));
                 gets_up = along.lt(length * neg);
             }
             if gets_up {
                 gcall(c, WIPEOUT_START_GET_UP, [this])?;
                 let rider = rd32(c, this + WIPEOUT_RIDER);
-                let normal = rdq(c, rider + RIDER_NORMAL);
-                let velocity = rdq(c, rider + RIDER_VELOCITY);
+                let (normal, velocity) =
+                    read_rider(c, rider, |r| (lanes(r.ground_normal), lanes(r.velocity)));
                 let along = vdot(normal, velocity);
-                wrq(c, rider + RIDER_VELOCITY, vscale(normal, along));
+                let projected = floats(vscale(normal, along));
+                with_rider(c, rider, |r| r.velocity = projected);
                 wr32(c, this + WIPEOUT_MODE, 4);
             } else {
                 let rider = rd32(c, this + WIPEOUT_RIDER);
-                let anim = rd32(c, rider + RIDER_ANIM);
+                let anim = read_rider(c, rider, |r| r.rider_anim);
                 let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
                 let mut looped = entry == ENTRY_LOOP_A;
                 if !looped {
                     let rider = rd32(c, this + WIPEOUT_RIDER);
-                    let anim = rd32(c, rider + RIDER_ANIM);
+                    let anim = read_rider(c, rider, |r| r.rider_anim);
                     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
                     looped = entry == ENTRY_LOOP_B;
                 }
@@ -506,16 +482,16 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     gcall(c, AUDIO_START_WIPEOUT_LOOP, [audio, this])?;
                 } else {
                     let rider = rd32(c, this + WIPEOUT_RIDER);
-                    let anim = rd32(c, rider + RIDER_ANIM);
+                    let anim = read_rider(c, rider, |r| r.rider_anim);
                     gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
                     let progress = FpuF32(c.f[0]);
                     gcall(c, WIPEOUT_SWITCH_ANIM_SET_A, [this])?;
                     let rider = rd32(c, this + WIPEOUT_RIDER);
-                    let anim = rd32(c, rider + RIDER_ANIM);
+                    let anim = read_rider(c, rider, |r| r.rider_anim);
                     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
                     let rider = rd32(c, this + WIPEOUT_RIDER);
                     let speed = rdf(c, seq + SEQ_SPEED);
-                    let anim = rd32(c, rider + RIDER_ANIM);
+                    let anim = read_rider(c, rider, |r| r.rider_anim);
                     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
                     c.f[12] = (speed * progress).0;
                     gcall(c, ANIM_SEQ_SET_TRACK_TIME, [seq, 0])?;
@@ -536,15 +512,15 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let rider = rd32(c, this + WIPEOUT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     let mut go = gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? != 0;
     if !go {
         let rider = rd32(c, this + WIPEOUT_RIDER);
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |r| r.rider_anim);
         go = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_A;
         if !go {
             let rider = rd32(c, this + WIPEOUT_RIDER);
-            let anim = rd32(c, rider + RIDER_ANIM);
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             go = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_B;
         }
     }
@@ -555,11 +531,11 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
     let mut recovers = FpuF32::ONE.le(timer);
     if !recovers {
-        let progress = rdf(c, rider + RIDER_PROGRESS);
+        let progress = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         recovers = FpuF32::ZERO.le(progress);
     }
     if recovers {
-        if rd32(c, rider + RIDER_GROUNDED) == 1 {
+        if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
             gcall(c, RIDER_CHECK_RESET_PATH, [rider, 0, 3])?;
             let rider = rd32(c, this + WIPEOUT_RIDER);
             gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
@@ -570,12 +546,12 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
         }
         return Ok(());
     }
-    let owner = rd32(c, rider + RIDER_OWNER);
+    let owner = read_rider(c, rider, |r| r.rider_handler);
     if rd32(c, owner + OWNER_AI) == 0 {
         gcall(c, WIPEOUT_SWITCH_ANIM_SET_A, [this])?;
         wr32(c, this + WIPEOUT_MODE, 2);
     } else {
-        let anim = rd32(c, rider + RIDER_ANIM);
+        let anim = read_rider(c, rider, |r| r.rider_anim);
         if gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? != 0 {
             gcall(c, WIPEOUT_SWITCH_ANIM_SET_B, [this])?;
         }
@@ -709,35 +685,41 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     // The rider's slews.
     let rider = rd32(c, this + NAT_RIDER);
     let rate = lit(c, LIT_NAT_RATE);
-    wrf(c, rider + RIDER_X_TARGET, x);
-    wrf(c, rider + RIDER_X_RATE, rate);
-    let rider = rd32(c, this + NAT_RIDER);
-    let lean = rdf(c, rider + RIDER_LEAN);
-    wrf(c, rider + RIDER_LEAN_RATE, rate);
-    wrf(c, rider + RIDER_LEAN_TARGET, lean);
-    let rider = rd32(c, this + NAT_RIDER);
-    wrf(c, rider + RIDER_E_RATE, rate);
-    wrf(c, rider + RIDER_E_TARGET, y);
-    let rider = rd32(c, this + NAT_RIDER);
-    wrf(c, rider + RIDER_C_RATE, rate);
-    wr32(c, rider + RIDER_C_TARGET, 0);
+    with_rider(c, rider, |r| {
+        r.slewed[0].target = x.to_f32();
+        r.slewed[0].rate = rate.to_f32();
+        // The lean channel's target follows its own current value.
+        r.slewed[1].rate = rate.to_f32();
+        r.slewed[1].target = r.slewed[0].cur;
+        r.slewed[4].rate = rate.to_f32();
+        r.slewed[4].target = y.to_f32();
+        r.slewed[3].rate = rate.to_f32();
+        r.slewed[3].target = f32::from_bits(0);
+    });
 
     // The animation.
     let rider = rd32(c, this + NAT_RIDER);
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     let current = gcall64(c, ANIM_LAYER_ID, &[anim, LAYER])?;
     let rider = rd32(c, this + NAT_RIDER);
-    let still = rdf(c, rider + RIDER_VALUE_220).eq_s(FpuF32::ZERO)
-        && rdf(c, rider + RIDER_VALUE_214).eq_s(FpuF32::ZERO)
-        && rdf(c, rider + RIDER_LEAN).eq_s(FpuF32::ZERO)
+    let (v220, v214, lean) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.slewed[4].cur),
+            FpuF32::from_f32(r.slewed[3].cur),
+            FpuF32::from_f32(r.slewed[0].cur),
+        )
+    });
+    let still = v220.eq_s(FpuF32::ZERO)
+        && v214.eq_s(FpuF32::ZERO)
+        && lean.eq_s(FpuF32::ZERO)
         && rd32(c, this + NAT_HOLD) == 0;
     if still {
         if current != ID_AIR_IDLE {
-            let anim = rd32(c, rider + RIDER_ANIM);
+            let anim = read_rider(c, rider, |r| r.rider_anim);
             let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
             if entry != ENTRY_AIR_A {
                 let rider = rd32(c, this + NAT_RIDER);
-                let anim = rd32(c, rider + RIDER_ANIM);
+                let anim = read_rider(c, rider, |r| r.rider_anim);
                 c.f[12] = MINUS_ONE;
                 gcall(c, ANIM_PLAY_ANIM, [anim, ID_AIR_IDLE as u32, 0])?;
             }
@@ -746,22 +728,23 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
         gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
         return Ok(());
     }
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_AIR_A {
         return Ok(());
     }
     let rider = rd32(c, this + NAT_RIDER);
-    let lean = rdf(c, rider + RIDER_LEAN).abs();
+    let (lean, v220) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.slewed[0].cur).abs(),
+            FpuF32::from_f32(r.slewed[4].cur),
+        )
+    });
     let limit = (FpuF32::ONE - lean) * HALF;
-    let wanted: u32 = if rdf(c, rider + RIDER_VALUE_220).le(limit) {
-        9
-    } else {
-        10
-    };
+    let wanted: u32 = if v220.le(limit) { 9 } else { 10 };
     if wanted as u64 == current {
         return Ok(());
     }
-    let anim = rd32(c, rider + RIDER_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE;
     gcall(c, ANIM_PLAY_ANIM, [anim, wanted, 0])?;
     Ok(())
@@ -842,6 +825,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The rider's guest layout the fixtures write (the code reads `race::rider::Rider`).
+    const RIDER_TRICK_B: u32 = 0x324;
+    const RIDER_OWNER: u32 = 0x77c;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_NORMAL: u32 = 0x370;
+    const RIDER_NORMAL_Z: u32 = 0x378;
+    const RIDER_PROGRESS: u32 = 0x470;
+    const RIDER_GROUNDED: u32 = 0x150;
+    const RIDER_LEAN: u32 = 0x1f0;
+    const RIDER_VALUE_214: u32 = 0x214;
+    const RIDER_VALUE_220: u32 = 0x220;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
