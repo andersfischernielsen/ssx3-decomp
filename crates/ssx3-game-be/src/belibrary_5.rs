@@ -74,18 +74,18 @@ const DB_ENTRIES: u32 = 0x04;
 const GROUP_COUNT: u32 = 0x2c;
 const GROUP_FIRST: u32 = 0xa4;
 const LOOKUP_COUNTS: u32 = 0x11c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const LOOKUP_INDEX: u32 = 0x194;
 
 /// The 0x4c-byte race DB, 0xa8-byte player DB, 0x20-byte rules block and profile blocks.
 const RACE_DB: u32 = 0x0053_05b0;
 const PLAYER_DB: u32 = 0x0053_5b20;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const PLAYER_DB_SIZE: u32 = 0xa8;
 const PLAYER_CHAR0: u32 = 0x11;
 const PLAYER_CHAR1: u32 = 0x2d;
 const RULES_BLOCK: u32 = 0x0053_08b8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RULES_SIZE: u32 = 0x20;
 
 /// `BEBoltInt_DispatchCategory`: the 10-word category jump table and the base of the name strings.
@@ -590,8 +590,40 @@ pub fn bolts_collect_children(
     depth: u64,
     all: u64,
 ) -> R<u32> {
-    let mut total: u32 = 0;
     let mut out_ptr = out;
+    collect_children_walk(c, self_full, group_full, key, depth, all, |c, entry| {
+        c.sw(out_ptr, entry as u64);
+        out_ptr = out_ptr.wrapping_add(4);
+    })
+}
+
+/// Owned result of `Bolts_CollectChildren`: the bolt pointers it writes, in order, for typed
+/// callers that need no out-array (the count is the list's length, as a 32-bit wrap).
+pub fn bolts_collect_children_value(
+    c: &mut Cpu,
+    self_full: u64,
+    group_full: u64,
+    key: u64,
+    depth: u64,
+    all: u64,
+) -> R<Vec<u32>> {
+    let mut list = Vec::new();
+    collect_children_walk(c, self_full, group_full, key, depth, all, |_, entry| {
+        list.push(entry)
+    })?;
+    Ok(list)
+}
+
+fn collect_children_walk(
+    c: &mut Cpu,
+    self_full: u64,
+    group_full: u64,
+    key: u64,
+    depth: u64,
+    all: u64,
+    mut emit: impl FnMut(&mut Cpu, u32),
+) -> R<u32> {
+    let mut total: u32 = 0;
     let mut stack: Vec<CollectFrame> = Vec::new();
     if let Some(frame) = enter_collect_frame(c, self_full, group_full, key, depth, all)? {
         stack.push(frame);
@@ -635,9 +667,8 @@ pub fn bolts_collect_children(
                             }
                         }
                     } else {
-                        c.sw(out_ptr, ent as u64);
+                        emit(c, ent);
                         total = total.wrapping_add(1);
-                        out_ptr = out_ptr.wrapping_add(4);
                         let mut recurse = false;
                         let mut child_key = 0u64;
                         if depth != 0 {
@@ -671,9 +702,8 @@ pub fn bolts_collect_children(
                 }
                 CollectState::Lookup { remaining, entry } => {
                     let ent = *entry;
-                    c.sw(out_ptr, ent as u64);
+                    emit(c, ent);
                     total = total.wrapping_add(1);
-                    out_ptr = out_ptr.wrapping_add(4);
                     let mut recurse = false;
                     let mut child_key = 0u64;
                     if depth != 0 {

@@ -21,11 +21,10 @@
 //! `BEBoltInt_UnlockBolt` frame slot that spills `t0` (the typed body keeps the low-word flag in a
 //! Rust local).
 //!
-//! Held: `BEBoltInt_GetRiderBoltStates` (0x0014ae60) stays register-level. Its old frame lends a
-//! 4-byte stack word at `frame+0..frame+3` to legacy `BEBoltInt_GetRiderProfileAndChar`
-//! (`0x0014ac70`) as the character out-pointer and reads it back (`lw`) as the next call's
-//! character argument (Rule 4; frontier `frame+0..frame+3`). No kernel services are used by the
-//! converted bodies.
+//! `BEBoltInt_GetRiderBoltStates` (0x0014ae60) takes the rider's profile and character from the
+//! owned core `rider_profile_and_char_value` (the `BEBoltInt_GetRiderProfileAndChar` body without
+//! its out-pointer store) and calls the typed `be_bolt_int_get_bolt_states` directly: no stack
+//! word is lent to a register-level callee. No kernel services are used by the converted bodies.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -370,6 +369,14 @@ pub fn beb_bolt_int_get_rider_profile_and_char(c: &mut Cpu, rider: u64, out: u32
     call_full(c, BE_GET_RIDER_PROFILE, [rider, 0, 0, 0, 0, 0, 0, 0])
 }
 
+/// Owned result of `BEBoltInt_GetRiderProfileAndChar`: the rider's whole profile result and the
+/// low word of its character, for typed callers that need no out-pointer.
+pub fn rider_profile_and_char_value(c: &mut Cpu, rider: u64) -> R<(u64, u32)> {
+    let character = call_full(c, BE_GET_RIDER_CHARACTER, [rider, 0, 0, 0, 0, 0, 0, 0])?;
+    let profile = call_full(c, BE_GET_RIDER_PROFILE, [rider, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok((profile, character as u32))
+}
+
 // --- BEBoltInt_SetBoltStates (0x0014acb0). ---------------------------------------------------
 
 /// `void BEBoltInt_SetBoltStates(self, slot, character, src)` (0x14acb0): copy `0x834` bytes
@@ -417,8 +424,19 @@ pub fn be_bolt_int_get_bolt_states(c: &mut Cpu, profile: u32, character: u32, ou
 }
 
 // --- BEBoltInt_GetRiderBoltStates (0x0014ae60). ----------------------------------------------
-// Held: the old frame lends its stack word at frame+0..frame+3 to legacy 0x0014ac70 as the
-// character out-pointer and reads it back as the next call's argument (Rule 4).
+
+/// `int* BEBoltInt_GetRiderBoltStates(self, rider, int* out)` (0x14ae60): the rider's profile and
+/// character, then `BEBoltInt_GetBoltStates(self, profile, character, out)`; returns its entries
+/// pointer. The character is a Rust value (no stack word).
+pub fn beb_bolt_int_get_rider_bolt_states(c: &mut Cpu, rider: u64, out: u32) -> R<u32> {
+    let (profile, character) = rider_profile_and_char_value(c, rider)?;
+    Ok(be_bolt_int_get_bolt_states(
+        c,
+        profile as u32,
+        character,
+        out,
+    ))
+}
 
 // --- BEBoltInt_SaveEquipFlags (0x0014aea8). --------------------------------------------------
 
@@ -921,6 +939,12 @@ fn a_beb_bolt_int_get_rider_profile_and_char(c: &mut Cpu) {
     done_u64_result(c, ra, r);
 }
 
+fn a_beb_bolt_int_get_rider_bolt_states(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = beb_bolt_int_get_rider_bolt_states(c, arg64(c, 1), arg(c, 2));
+    done_u32_result(c, ra, r);
+}
+
 fn a_beb_bolt_int_set_bolt_states(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = beb_bolt_int_set_bolt_states(c, arg(c, 1), arg(c, 2), arg64(c, 3));
@@ -1058,7 +1082,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_be_bolt_int_get_bolt_states,
         "BEBoltInt_GetBoltStates",
     ),
-    // 0x0014_ae60 BEBoltInt_GetRiderBoltStates: held (Rule 4, frame+0..frame+3).
+    (
+        0x0014_ae60,
+        a_beb_bolt_int_get_rider_bolt_states,
+        "BEBoltInt_GetRiderBoltStates",
+    ),
     (
         0x0014_aea8,
         a_be_bolt_int_save_equip_flags,
@@ -2125,6 +2153,57 @@ mod tests {
                 c.g[A3][0] = full_lane(&mut r, seed / 4, PROFILE_FIX);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- BEBoltInt_GetRiderBoltStates. ------------------------------------------------------
+    // Branches: none besides the two leaf calls and unwinds at call 0 and 1; the old body's
+    // `GetRiderProfileAndChar` and `GetBoltStates` calls run their real bodies and are dropped
+    // from the comparison (the typed side folds them into Rust); the count word is stored at
+    // `*out`, the sign-extended entries pointer returned; whole noncanonical profile (low word
+    // used) and character (low word used) results; slot/character select in-range records.
+
+    fn bolt_states_map(c: &mut Cpu, a: &[u64; 7]) -> fakes::Map {
+        match a[0] as u32 {
+            0x0014_ac70 | 0x0014_ae28 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, a),
+        }
+    }
+
+    pair!(
+        old_beb_bolt_int_get_rider_bolt_states,
+        new_beb_bolt_int_get_rider_bolt_states,
+        ssx3_ee::s01::f_0014ae60__generated,
+        a_beb_bolt_int_get_rider_bolt_states
+    );
+
+    #[test]
+    fn beb_bolt_int_get_rider_bolt_states_boundary() {
+        fakes::boundary_mapped(
+            old_beb_bolt_int_get_rider_bolt_states,
+            new_beb_bolt_int_get_rider_bolt_states,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0014_ae60);
+                set_unwind(c, seed, 2);
+                let slot = (seed % 3) as u32;
+                let ch = ((seed / 3) % 4) as u32;
+                put64(c, CFG_PROFILE, full_lane(&mut r, seed / 5, slot));
+                put64(c, CFG_CHAR, full_lane(&mut r, seed / 7, ch));
+                put32(
+                    c,
+                    record_at(slot, ch).wrapping_add(PROFILE_COUNT),
+                    r.next_u32(),
+                );
+                clear(c, PROFILE_FIX, 0x20);
+                put32(c, PROFILE_FIX, r.next_u32());
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full_lane(&mut r, seed / 2, 3);
+                c.g[A2][0] = full_lane(&mut r, seed / 4, PROFILE_FIX);
+                c.g[A3][0] = full64(&mut r);
+            },
+            bolt_states_map,
             &[],
         );
     }

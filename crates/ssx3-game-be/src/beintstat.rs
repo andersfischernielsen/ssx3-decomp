@@ -9,11 +9,12 @@
 //! argument lanes (same-unit calls included, so the call logs match the generated bodies').
 //! Floats: none.
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old body):
-//! - `BELibrary_ResetPlayerProfile` (0x00149a88): its `0x90`-byte frame holds a 64-byte buffer at
-//!   `frame+0` written by legacy `FormatTagged`/`0x002c2580` (copied from the locale's UTF-16
-//!   label) and then passed in `a1` to legacy `sprintf` `0x00417828`, which formats the rider
-//!   name into the guest profile entry. Frontier: `frame+0..frame+0x3f` (`0x2c2580`/`sprintf`).
+//! `BELibrary_ResetPlayerProfile` (0x00149a88) hashes the default player-name key in Rust
+//! (`beintoption::str_hash`), narrows the locale's UTF-16 label into a Rust `Vec`, and formats the
+//! rider name with the owned printf core (`ssx3_game_sys::printf::sprintf_bytes`, the label is
+//! the format, the 1-based slot its one argument) straight into the guest profile entry. No
+//! `StrHash`, `UStr_ToAscii` or `sprintf` call is made. Needs `ssx3-game-sys` in this crate's
+//! `Cargo.toml` (and `ssx3-game-sys/ee-reference` in its `ee-reference` feature).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, `mult`
 //! LO/HI leftovers, stale argument registers for callees that ignore them, and event back-edge
@@ -23,11 +24,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
+use crate::beintoption::str_hash;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_bytes, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,8 +48,25 @@ const MEMCPY: u32 = 0x0041_605c;
 const FILE_LOAD: u32 = 0x003e_18c8;
 const CMEM_FREE: u32 = 0x0031_7e98;
 const PROFILE_LIB_INIT: u32 = 0x0015_67b8;
+const BENEWPLAYER_INT_GET_INSTANCE: u32 = 0x0014_5970;
+const BECHAR_INT_GET_INSTANCE: u32 = 0x0014_7f78;
+const BEBAGT_INT_GET_INSTANCE: u32 = 0x0014_f900;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
+
+/// `gp - 0x848`: the world singleton pointer; its `+0x8c` is the locale object.
+const WORLD_GP: u32 = 0x848;
+const WORLD_LOCALE: u32 = 0x8c;
+/// Locale object vtable pointer at `+4`; label slot (`delta` at `+0x20`, function at `+0x24`).
+const LOCALE_VTABLE: u32 = 0x4;
+const LOCALE_LABEL_DELTA: u32 = 0x20;
+const LOCALE_LABEL_FN: u32 = 0x24;
+/// The default player-name key hashed for the label lookup (`0x0045a268`, read-only text).
+const DEFAULT_PLAYER_KEY: u32 = 0x0045_a268;
+/// Interface object vtable pointer at `+0xc`; reset slot (`delta` at `+0x10`, function `+0x14`).
+const IFACE_VTABLE: u32 = 0xc;
+const IFACE_RESET_DELTA: u32 = 0x10;
+const IFACE_RESET_FN: u32 = 0x14;
 
 /// `D_0045A2B0` (`sLevelTable_00149778`): eleven signed rating thresholds (`0x2c` bytes).
 const RATING_THRESHOLDS: u32 = 0x0045_a2b0;
@@ -549,6 +569,94 @@ pub fn belibrary_load_char_db(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
+// --- BELibrary_ResetPlayerProfile (0x00149a88). -----------------------------------------------
+
+/// The bytes of the NUL-terminated string at `at`.
+fn guest_cstring(c: &mut Cpu, mut at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let b = c.lbu(at) as u8;
+        if b == 0 {
+            return bytes;
+        }
+        bytes.push(b);
+        at = at.wrapping_add(1);
+    }
+}
+
+/// The low byte of each unit of the zero-terminated UTF-16 string at `at` (`UStr_ToAscii`
+/// without a destination buffer).
+fn narrow_utf16(c: &mut Cpu, mut at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while c.lhu(at) != 0 {
+        bytes.push(c.lbu(at) as u8);
+        at = at.wrapping_add(2);
+    }
+    bytes
+}
+
+/// `void BELibrary_ResetPlayerProfile(self, int idx)` (0x00149a88): clear rider slot
+/// `playerDB[idx]` (`0x1c` bytes), mark it as character 4 (flag bit 2), format its name from the
+/// locale's player-name label (`sprintf(entry, label, idx + 1)`), reset that rider's profile
+/// library (`0x1567b8`) and then the player, character and BAGT interfaces' per-rider state
+/// through their virtual reset slot. `idx` is the signed low byte of the incoming lane. Returns
+/// the last reset call's whole `v0` (the old body leaves it).
+pub fn be_library_reset_player_profile(c: &mut Cpu, index: u64) -> R<u64> {
+    let idx = index as u8 as i8 as i32 as u32;
+    let entry = RIDER_DB.wrapping_add(idx.wrapping_mul(RIDER_ENTRY_STRIDE));
+    call_full(
+        c,
+        MEMSET,
+        [sx(entry), 0, RIDER_ENTRY_STRIDE as u64, 0, 0, 0, 0, 0],
+    )?;
+    let flags = c.lw(entry.wrapping_add(RIDER_FLAGS));
+    c.sw(entry.wrapping_add(RIDER_FLAGS), flags | RIDER_FLAG_BIT);
+    c.sb(entry.wrapping_add(RIDER_CHARACTER), RIDER_CHARACTER_ID);
+
+    let gp = c.g[GP][0] as u32;
+    let world = c.lw(gp.wrapping_sub(WORLD_GP)) as u32;
+    let locale = c.lw(world.wrapping_add(WORLD_LOCALE)) as u32;
+    let vtable = c.lw(locale.wrapping_add(LOCALE_VTABLE)) as u32;
+    let delta = c.lh(vtable.wrapping_add(LOCALE_LABEL_DELTA)) as u32;
+    let key = guest_cstring(c, DEFAULT_PLAYER_KEY);
+    let hash = str_hash(&key);
+    let label_fn = c.lw(vtable.wrapping_add(LOCALE_LABEL_FN)) as u32;
+    let label = call_full(
+        c,
+        label_fn,
+        [sx(locale.wrapping_add(delta)), sx(hash), 0, 0, 0, 0, 0, 0],
+    )?;
+    // The label is the `sprintf` format, the one argument is the 1-based slot; the owned printf
+    // core formats it and the bytes (and the NUL) land in the entry's name field.
+    let format = narrow_utf16(c, label as u32);
+    let name = sprintf_bytes(c, &format, &[Arg::Int(sx(idx.wrapping_add(1)))]);
+    for (i, b) in name.iter().enumerate() {
+        c.sb(entry.wrapping_add(i as u32), *b as u64);
+    }
+    c.sb(entry.wrapping_add(name.len() as u32), 0);
+
+    let profile = PROFILE_LIBS.wrapping_add(idx.wrapping_mul(PROFILE_LIB_STRIDE));
+    call_full(c, PROFILE_LIB_INIT, [sx(profile), 1, 0, 0, 0, 0, 0, 0])?;
+
+    let mut last = 0;
+    for getter in [
+        BENEWPLAYER_INT_GET_INSTANCE,
+        BECHAR_INT_GET_INSTANCE,
+        BEBAGT_INT_GET_INSTANCE,
+    ] {
+        let object = call_full(c, getter, [0; 8])?;
+        let vtable = c.lw((object as u32).wrapping_add(IFACE_VTABLE)) as u32;
+        let delta = c.lh(vtable.wrapping_add(IFACE_RESET_DELTA)) as u32;
+        let reset = c.lw(vtable.wrapping_add(IFACE_RESET_FN)) as u32;
+        last = call_full(
+            c,
+            reset,
+            [sx((object as u32).wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    Ok(last)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -597,6 +705,12 @@ fn a_be_library_ctor(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_be_library_reset_player_profile(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = be_library_reset_player_profile(c, arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
 fn a_belibrary_load_char_db(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = belibrary_load_char_db(c);
@@ -614,6 +728,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_a078, a_be_empty_stub_a078, "BE_EmptyStub_a078"),
     (0x0014_9860, a_be_library_ctor, "BELibrary_ctor"),
     (
+        0x0014_9a88,
+        a_be_library_reset_player_profile,
+        "BELibrary_ResetPlayerProfile",
+    ),
+    (
         0x0014_9bb8,
         a_belibrary_load_char_db,
         "BELibrary_LoadCharDB",
@@ -628,7 +747,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintstat`).
@@ -644,6 +763,13 @@ mod tests {
     const CFG_SHARE_RET: u32 = 0x08;
     const CFG_RATING_RET: u32 = 0x10;
     const CFG_FILE_RET: u32 = 0x18;
+    const CFG_LABEL_RET: u32 = 0x20;
+    const CFG_METHOD0: u32 = 0x28;
+    const CFG_METHOD1: u32 = 0x30;
+    const CFG_METHOD2: u32 = 0x38;
+    const CFG_PLAYER_OBJ: u32 = 0x40;
+    const CFG_CHAR_OBJ: u32 = 0x48;
+    const CFG_BAGT_OBJ: u32 = 0x50;
     const NEVER: u32 = 0xffff_ffff;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -672,6 +798,12 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    // Inside a folded producer (`GATE + 8`) the leaves run real code: they
+                    // neither count nor unwind, and keep their effects (the typed side does
+                    // the producer's work in Rust).
+                    if $c.bus.read32(GATE + 8) != 0 {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
                     let n = $c.bus.read32(CFG + CFG_CALLS);
@@ -718,13 +850,13 @@ mod tests {
             c.g[V0][0] = 0;
         };
         fake_new_player_get s01 OVERRIDE_00145970 f_00145970__generated |c| {
-            c.g[V0][0] = 0;
+            c.g[V0][0] = c.bus.read64(CFG + CFG_PLAYER_OBJ);
         };
         fake_char_db_get s01 OVERRIDE_0014EDD8 f_0014edd8__generated |c| {
             c.g[V0][0] = 0;
         };
         fake_char_get s01 OVERRIDE_00147F78 f_00147f78__generated |c| {
-            c.g[V0][0] = 0;
+            c.g[V0][0] = c.bus.read64(CFG + CFG_CHAR_OBJ);
         };
         fake_option_get s01 OVERRIDE_0014F250 f_0014f250__generated |c| {
             c.g[V0][0] = 0;
@@ -733,7 +865,7 @@ mod tests {
             c.g[V0][0] = 0;
         };
         fake_bagt_get s01 OVERRIDE_0014F900 f_0014f900__generated |c| {
-            c.g[V0][0] = 0;
+            c.g[V0][0] = c.bus.read64(CFG + CFG_BAGT_OBJ);
         };
         fake_network_get s01 OVERRIDE_0014E0E0 f_0014e0e0__generated |c| {
             c.g[V0][0] = 0;
@@ -777,6 +909,18 @@ mod tests {
         fake_profile_init s01 OVERRIDE_001567B8 f_001567b8__generated |c| {
             c.g[V0][0] = 0;
         };
+        fake_label s01 OVERRIDE_00145750 f_00145750__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_LABEL_RET);
+        };
+        fake_method0 s04 OVERRIDE_001E2A08 f_001e2a08__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_METHOD0);
+        };
+        fake_method1 s01 OVERRIDE_0014A0E0 f_0014a0e0__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_METHOD1);
+        };
+        fake_method2 s01 OVERRIDE_0014A080 f_0014a080__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_METHOD2);
+        };
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -789,8 +933,82 @@ mod tests {
         put64(c, CFG + CFG_SHARE_RET, 0);
         put64(c, CFG + CFG_RATING_RET, 0);
         put64(c, CFG + CFG_FILE_RET, 0);
+        for off in [
+            CFG_LABEL_RET,
+            CFG_METHOD0,
+            CFG_METHOD1,
+            CFG_METHOD2,
+            CFG_PLAYER_OBJ,
+            CFG_CHAR_OBJ,
+            CFG_BAGT_OBJ,
+        ] {
+            put64(c, CFG + off, 0);
+        }
         arm(c);
         r
+    }
+
+    /// `StrHash` and `UStr_ToAscii` of the old `ResetPlayerProfile`, folded: their real bodies run
+    /// unrecorded (the typed side hashes and narrows in Rust). Active only while `GATE + 4`
+    /// holds the magic.
+    fn fold_str_hash(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_str_hash),
+                ssx3_ee::s10::f_00317670__generated,
+            );
+        }
+        put32(c, GATE + 8, 1);
+        fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+        put32(c, GATE + 8, 0);
+    }
+
+    fn fold_to_ascii(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_to_ascii),
+                ssx3_ee::s08::f_002c2580__generated,
+            );
+        }
+        put32(c, GATE + 8, 1);
+        fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
+        put32(c, GATE + 8, 0);
+    }
+
+    fn fold_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        put32(c, GATE + 8, 1);
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        put32(c, GATE + 8, 0);
+    }
+
+    fn install_folds() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
+                fold_str_hash,
+                prev_cell(fold_str_hash),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2580),
+                fold_to_ascii,
+                prev_cell(fold_to_ascii),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fold_sprintf,
+                prev_cell(fold_sprintf),
+            );
+        });
     }
 
     // --- BECharInt_IsTrickScoreAboveRating. -----------------------------------------------------------------
@@ -887,6 +1105,114 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
             c.g[A1][0] = high_bits(&mut r, seed.wrapping_add(1)) | (F + 0x1100) as u64;
             c.g[A2][0] = value_full;
+        });
+    }
+
+    // --- BELibrary_ResetPlayerProfile. ----------------------------------------------------------
+    // The old body's `StrHash` and `UStr_ToAscii` run for real, folded (unrecorded); `memset`,
+    // the label slot, `sprintf`, `cBEProfileLib_init`, the three interface getters and their
+    // reset slots are fakes compared by target and arguments (the buffer is a stack pointer,
+    // equal on both sides by the stack normalisation). Branches reached: rider index 0..5 and
+    // negative (signed low byte, high-garbage lane), slot delta zero / positive / negative on the
+    // locale and the three interfaces, a label of 0..9 units (empty included), the name key text
+    // random, the entry's old flag word random (bit 2 set), and unwind at each of the ten fake
+    // calls.
+
+    fn old_reset_player(c: &mut Cpu) {
+        let ret = c.g[RA][0] as u32;
+        ssx3_ee::s01::f_00149a88__generated(c);
+        if c.pc == ret {
+            let v = c.g[V0][0];
+            c.bus.write64(RESULT, v);
+        }
+    }
+
+    fn new_reset_player(c: &mut Cpu) {
+        let ret = c.g[RA][0] as u32;
+        a_be_library_reset_player_profile(c);
+        if c.pc == ret {
+            let v = c.g[V0][0];
+            c.bus.write64(RESULT, v);
+        }
+    }
+
+    #[test]
+    fn be_library_reset_player_profile_boundary() {
+        const WORLD: u32 = F + 0x3_0000;
+        const LOCALE: u32 = F + 0x3_0100;
+        const LOCALE_VT: u32 = F + 0x3_0200;
+        const LABEL: u32 = F + 0x3_0400;
+        const OBJ: [u32; 3] = [F + 0x3_0600, F + 0x3_0800, F + 0x3_0a00];
+        const VT: [u32; 3] = [F + 0x3_0700, F + 0x3_0900, F + 0x3_0b00];
+        const METHODS: [u32; 3] = [0x001e_2a08, 0x0014_a0e0, 0x0014_a080];
+        const LABEL_FN: u32 = 0x0014_5750;
+        fakes::boundary(old_reset_player, new_reset_player, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_9a88);
+            // The real `sprintf` (folded on the old side) reads libc state: the reent behind
+            // `_impure_ptr`, its locale name and `MB_CUR_MAX`. The typed side's owned printf
+            // reads the same words.
+            crate::difftest::elf_image(c);
+            install_folds();
+            put32(c, GATE + 4, MAGIC);
+            put32(c, GAME_GP.wrapping_sub(WORLD_GP), WORLD);
+            put32(c, WORLD + WORLD_LOCALE, LOCALE);
+            put32(c, LOCALE + LOCALE_VTABLE, LOCALE_VT);
+            let delta = |k: u32| -> u16 { [0u16, 8, 0xfff8, 0x10][((seed / 3 + k) % 4) as usize] };
+            c.bus.write16(LOCALE_VT + LOCALE_LABEL_DELTA, delta(0));
+            put32(c, LOCALE_VT + LOCALE_LABEL_FN, LABEL_FN);
+            // The name key text (read-only data in the real image).
+            for i in 0..8u32 {
+                c.bus
+                    .write8(DEFAULT_PLAYER_KEY + i, 0x41 + (r.next_u32() % 26) as u8);
+            }
+            c.bus.write8(DEFAULT_PLAYER_KEY + 8, 0);
+            let units = (seed / 7) % 10;
+            for i in 0..units {
+                // Plain text without `%`; every third seed puts a `%d` first.
+                let ch = 0x20 + (r.next_u32() % 0x5f) as u16;
+                c.bus
+                    .write16(LABEL + 2 * i, if ch == 0x25 { 0x24 } else { ch });
+            }
+            if units >= 2 && seed % 3 == 0 {
+                c.bus.write16(LABEL, 0x25);
+                c.bus.write16(LABEL + 2, 0x64);
+            }
+            c.bus.write16(LABEL + 2 * units, 0);
+            put64(
+                c,
+                CFG + CFG_LABEL_RET,
+                LABEL as u64 | high_bits(&mut r, seed / 2),
+            );
+            let cfgs = [CFG_PLAYER_OBJ, CFG_CHAR_OBJ, CFG_BAGT_OBJ];
+            let methods = [CFG_METHOD0, CFG_METHOD1, CFG_METHOD2];
+            for k in 0..3usize {
+                put32(c, OBJ[k] + IFACE_VTABLE, VT[k]);
+                c.bus
+                    .write16(VT[k] + IFACE_RESET_DELTA, delta(k as u32 + 1));
+                put32(c, VT[k] + IFACE_RESET_FN, METHODS[k]);
+                put64(
+                    c,
+                    CFG + cfgs[k],
+                    OBJ[k] as u64 | high_bits(&mut r, seed / 5 + k as u32),
+                );
+                put64(c, CFG + methods[k], full64(&mut r));
+            }
+            let idx = [0u64, 1, 2, 3, 4, 5, 0xff, 0x80][(seed % 8) as usize];
+            let entry = RIDER_DB.wrapping_add((idx as u8 as i8 as i32 as u32).wrapping_mul(0x1c));
+            put32(c, entry + RIDER_FLAGS, r.next_u32());
+            put32(
+                c,
+                CFG + CFG_UNWIND,
+                if seed % 5 == 4 {
+                    (seed / 5) % 10
+                } else {
+                    NEVER
+                },
+            );
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = idx | (high_bits(&mut r, seed / 11) & !0xff);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
         });
     }
 

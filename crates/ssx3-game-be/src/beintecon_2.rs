@@ -5,10 +5,8 @@
 //! vtable objects stay in guest RAM at their real layouts (the named offsets below).
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (same-unit calls included, so the call logs match the generated
-//! bodies'). `BE_ApplyBoltDependencies` is held under Rule 4: legacy
-//! `Bolts_FindTable2EntriesByFlag` (0x0014db40) writes the link count through its `t0`
-//! out-pointer at the caller's old stack word (`sp+0`, 4 bytes), which the caller reads back
-//! as its loop bound.
+//! bodies'). `BE_ApplyBoltDependencies` calls the owned core `bolts_find_table2_entries_value`
+//! directly (the link count is a Rust value; no guest word is lent).
 //!
 //! Floats: none. Kernel services: none. Not reproduced on purpose: cycle charges, guest stack
 //! frames and saved registers, event back-edge delivery (the 60 Hz boundary fixtures never make
@@ -17,7 +15,9 @@
 //! that ignore them, and `lo`/`hi` side effects.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::belibrary_6::bolts_find_table2_entries_value;
 use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -34,6 +34,8 @@ const BOLTS_GET_DB: u32 = 0x0014_bdb8;
 const BOLTS_GET_CHAR_BOLT_COUNT: u32 = 0x0014_d988;
 const BOLTS_GET_CHAR_BOLTS: u32 = 0x0014_d998;
 const BE_APPLY_BOLT_DEPENDENCIES: u32 = 0x0015_1ef0;
+const BE_SET_CHAR_PROFILE_BOLT_EQUIPPED: u32 = 0x0015_1c90;
+const BOLTS_FIND_BOLT_INDEX: u32 = 0x0014_d448;
 const BE_ECON_INT_GET_ATTRIBUTE_COST: u32 = 0x0015_0e50;
 const BE_CHAR_INT_GET_INSTANCE: u32 = 0x0014_7f78;
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -154,6 +156,16 @@ const SPECIAL_EVENT_PLACE_COUNT: u32 = 6;
 const BOLT_DEF_STRIDE: u32 = 0x38;
 const BOLT_DEF_ID: u32 = 0x4;
 const BOLT_DEF_FLAGS: u32 = 0x34;
+/// Link record (`0xc` bytes) of `Bolts_FindTable2EntriesByFlag`: condition value, condition id,
+/// wanted state and target id.
+const LINK_STRIDE: u32 = 0xc;
+const LINK_COND_VALUE: u32 = 0x5;
+const LINK_COND_ID: u32 = 0x6;
+const LINK_ON: u32 = 0x9;
+const LINK_TARGET: u32 = 0xa;
+/// `D_004A6750 + 4`: the bolt definitions array pointer.
+const DB_DEFS: u32 = 0x4;
+const BOLT_DEF_FLAG_DEFAULT_OFF: u64 = 0x8;
 const BOLT_DEF_EXCLUSIVE: u64 = 0x1000;
 const ITEM_FLAGS: u32 = 0x2;
 const ITEM_OWNED: u64 = 0x10;
@@ -442,10 +454,115 @@ pub fn be_init_char_profile_bolt_map(c: &mut Cpu, profile: u64, kind: u64) -> R<
     Ok(())
 }
 
-// --- BE_ApplyBoltDependencies (0x151ef0) is held. ---------------------------------------------
-// Rule 4: legacy Bolts_FindTable2EntriesByFlag (0x0014db40) writes the link count through its
-// t0 out-pointer at the caller's old stack word (frame+0, 4 bytes), which the caller reads back
-// as the loop bound. Exact frontier: that out-word / Bolts_FindTable2EntriesByFlag.
+// --- BE_ApplyBoltDependencies (0x151ef0). -----------------------------------------------------
+
+/// The item address of bolt `id` in `this`'s lookup (`lookup[id]`, items from `+0x290`, 4 bytes
+/// each), or 0 when the lookup holds a negative index.
+fn lookup_item(c: &mut Cpu, this: u32, lookup: u32, id: u32) -> u32 {
+    let index = c.lh(id.wrapping_shl(1).wrapping_add(lookup));
+    if (index as i64) < 0 {
+        0
+    } else {
+        this.wrapping_add(PROFILE_ITEMS)
+            .wrapping_add((index as u32).wrapping_shl(2))
+    }
+}
+
+/// `int BE_ApplyBoltDependencies(self, int id, int on)` (0x151ef0): switching bolt `id` on or
+/// off follows its dependency links from the bolt database (`Bolts_FindTable2EntriesByFlag`):
+/// a link is skipped without a target or when its condition item is not owned as the link
+/// wants; the target item is either `id` itself (set or clear its `0x10` flag, item address 0
+/// when `id` has no item: the old body then touched address 2) or another bolt switched through
+/// `BE_SetCharProfileBoltEquipped`; a target in the wanted state is skipped, and so is an unowned
+/// one whose definition lacks flag 8. Returns 0 as soon as a switch fails, else 1.
+pub fn be_apply_bolt_dependencies(c: &mut Cpu, this: u64, id: u64, on: u64) -> R<u32> {
+    let at = this as u32;
+    let db = call_full(c, BOLTS_GET_DB, [0; 8])?;
+    let kind = c.lb(at.wrapping_add(PROFILE_KIND));
+    let (links, count) = bolts_find_table2_entries_value(c, db as u32, kind as u32, id, on);
+    let count = count as i32 as i64;
+    let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
+    let own_item = lookup_item(c, at, lookup, id as u32);
+    if count <= 0 {
+        return Ok(1);
+    }
+    let mut link = links;
+    let mut i: i64 = 0;
+    loop {
+        'link: {
+            let target = c.lh(link.wrapping_add(LINK_TARGET));
+            if target == u64::MAX {
+                break 'link;
+            }
+            let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
+            let cond_id = c.lh(link.wrapping_add(LINK_COND_ID));
+            if cond_id != u64::MAX {
+                let cond_item = lookup_item(c, at, lookup, cond_id as u32);
+                let owned = c.lhu(cond_item.wrapping_add(ITEM_FLAGS)) & ITEM_OWNED != 0;
+                let wanted = c.lb(link.wrapping_add(LINK_COND_VALUE)) != 0;
+                if owned != wanted {
+                    break 'link;
+                }
+            }
+            let target_id = target as u16 as i16 as i64 as u64;
+            let link_on = c.lb(link.wrapping_add(LINK_ON)) != 0;
+            // The target's item: `lookup[target]` unchecked (a negative index is read as is).
+            let index = c.lh((target_id as u32).wrapping_shl(1).wrapping_add(lookup));
+            let item = at
+                .wrapping_add(PROFILE_ITEMS)
+                .wrapping_add((index as u32).wrapping_shl(2));
+            let has = c.lhu(item.wrapping_add(ITEM_FLAGS)) & ITEM_OWNED != 0;
+            if has == link_on {
+                if has {
+                    break 'link;
+                }
+                // Not owned and the link wants it off: only a definition with flag 8 goes on.
+                let kind = c.lb(at.wrapping_add(PROFILE_KIND));
+                let index = call_full(
+                    c,
+                    BOLTS_FIND_BOLT_INDEX,
+                    [db, kind, target_id, 0, 0, 0, 0, 0],
+                )?;
+                let def = if (index as i64) >= 0 {
+                    (c.lw((db as u32).wrapping_add(DB_DEFS)) as u32)
+                        .wrapping_add((index as u32).wrapping_mul(BOLT_DEF_STRIDE))
+                } else {
+                    0
+                };
+                if c.lw(def.wrapping_add(BOLT_DEF_FLAGS)) & BOLT_DEF_FLAG_DEFAULT_OFF == 0 {
+                    break 'link;
+                }
+            }
+            let item_id = c.lh(item);
+            if item_id != id {
+                let ok = call_full(
+                    c,
+                    BE_SET_CHAR_PROFILE_BOLT_EQUIPPED,
+                    [this, item_id, link_on as u64, 0, 0, 0, 0, 0],
+                )?;
+                if ok == 0 {
+                    return Ok(0);
+                }
+            } else {
+                let flags = c.lhu(own_item.wrapping_add(ITEM_FLAGS));
+                let flags = if link_on {
+                    flags | ITEM_OWNED
+                } else {
+                    flags & 0xffef
+                };
+                c.sh(own_item.wrapping_add(ITEM_FLAGS), flags);
+            }
+        }
+        i += 1;
+        link = link.wrapping_add(LINK_STRIDE);
+        if i >= count {
+            return Ok(1);
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0015_1f88);
+        }
+    }
+}
 
 // --- BE_TestCharProfileBoltFlags (0x152368). --------------------------------------------------
 
@@ -606,13 +723,29 @@ pub fn be_reward_int_get_event_reward_points(
 /// `*changed = 1` and re-apply it with `BE_ApplyBoltDependencies(profile, id, 1)`. Returns 0 as
 /// soon as a re-apply returns zero (whole 64-bit), else 1.
 pub fn be_validate_exclusive_bolts(c: &mut Cpu, profile: u64, changed: u32) -> R<u32> {
+    validate_exclusive_walk(c, profile, |c, v| c.sw(changed, v as u64))
+}
+
+/// Owned result of `BE_ValidateExclusiveBolts`: the result and the value the old body leaves in
+/// its `*changed` word, for typed callers that need no out-pointer.
+pub fn validate_exclusive_bolts_value(c: &mut Cpu, profile: u64) -> R<(u32, u32)> {
+    let mut changed = 0;
+    let result = validate_exclusive_walk(c, profile, |_, v| changed = v)?;
+    Ok((result, changed))
+}
+
+fn validate_exclusive_walk(
+    c: &mut Cpu,
+    profile: u64,
+    mut set_changed: impl FnMut(&mut Cpu, u32),
+) -> R<u32> {
     let db = call_full(c, BOLTS_GET_DB, [0; 8])?;
     let at = profile as u32;
     let kind = c.lb(at.wrapping_add(PROFILE_KIND));
     let count = call_full(c, BOLTS_GET_CHAR_BOLT_COUNT, [db, kind, 0, 0, 0, 0, 0, 0])?;
     let kind = c.lb(at.wrapping_add(PROFILE_KIND));
     let bolts = call_full(c, BOLTS_GET_CHAR_BOLTS, [db, kind, 0, 0, 0, 0, 0, 0])?;
-    c.sw(changed, 0);
+    set_changed(c, 0);
     if (count as i64) <= 0 {
         return Ok(1);
     }
@@ -633,7 +766,7 @@ pub fn be_validate_exclusive_bolts(c: &mut Cpu, profile: u64, changed: u32) -> R
                     .wrapping_add((index as u32).wrapping_shl(2))
             };
             if (c.lhu(item.wrapping_add(ITEM_FLAGS)) & ITEM_OWNED) != 0 {
-                c.sw(changed, 1);
+                set_changed(c, 1);
                 let result = call_full(
                     c,
                     BE_APPLY_BOLT_DEPENDENCIES,
@@ -722,6 +855,12 @@ fn a_be_reward_int_get_event_reward_points(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_be_apply_bolt_dependencies(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = be_apply_bolt_dependencies(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u32(c, ra, r);
+}
+
 fn a_be_validate_exclusive_bolts(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = be_validate_exclusive_bolts(c, arg64(c, 0), arg(c, 1));
@@ -750,6 +889,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0015_1040,
         a_be_reward_int_get_event_reward_points,
         "BERewardInt_GetEventRewardPoints",
+    ),
+    (
+        0x0015_1ef0,
+        a_be_apply_bolt_dependencies,
+        "BE_ApplyBoltDependencies",
     ),
     (
         0x0015_20e8,
@@ -793,6 +937,8 @@ mod tests {
     const CFG_IFACE: u32 = CFG + 0x60;
     const CFG_SCORE: u32 = CFG + 0x68;
     const CFG_JUMP_COUNT: u32 = CFG + 0x70;
+    const CFG_FIND_INDEX: u32 = CFG + 0x80;
+    const CFG_SET_EQUIPPED: u32 = CFG + 0x88;
     const JOURNAL: u32 = F + 0x4000;
     const PROFILE: u32 = F + 0x10000;
     const RETURN: u32 = 0x0040_0000;
@@ -972,6 +1118,39 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    fn fake_find_bolt_index(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_find_bolt_index),
+                ssx3_ee::s01::f_0014d448__generated,
+            );
+        }
+        if check_unwind(c) {
+            return;
+        }
+        c.g[V0][0] = c.bus.read64(CFG_FIND_INDEX);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_set_equipped(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_set_equipped),
+                ssx3_ee::s01::f_00151c90__generated,
+            );
+        }
+        if check_unwind(c) {
+            return;
+        }
+        journal_reg(c, 0xb0, A0);
+        journal_reg(c, 0xb8, A1);
+        journal_reg(c, 0xc0, A2);
+        c.g[V0][0] = c.bus.read64(CFG_SET_EQUIPPED);
+        c.pc = c.g[RA][0] as u32;
+    }
+
     fn fake_apply_dependencies(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1113,6 +1292,16 @@ mod tests {
             prev_cell(fake_get_db),
         );
         hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D448),
+            fake_find_bolt_index,
+            prev_cell(fake_find_bolt_index),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
+            fake_set_equipped,
+            prev_cell(fake_set_equipped),
+        );
+        hook(
             addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151EF0),
             fake_apply_dependencies,
             prev_cell(fake_apply_dependencies),
@@ -1150,7 +1339,7 @@ mod tests {
         c.pc = entry;
         c.g[RA][0] = sx(RETURN);
         put64(c, RESULT, 0);
-        for i in 0..0x80 / 4 {
+        for i in 0..0x100 / 4 {
             put32(c, CFG + 4 * i, 0);
         }
         put32(c, CFG + CFG_UNWIND, u32::MAX);
@@ -1666,6 +1855,134 @@ mod tests {
             c.g[A2][0] = key;
             c.g[A3][0] = place;
         });
+    }
+
+    // --- BE_ApplyBoltDependencies. ------------------------------------------------------------
+    // Real `Bolts_FindTable2EntriesByFlag` over a small table-2 (its entry is dropped from the
+    // old log: the typed side calls the Rust function). Branches reached: no links (want lane
+    // mismatch or no matching entry), links without target (-1), with condition item (absent
+    // lookup, owned/unowned against the wanted value, condition -1), target item owned equal to
+    // the link (skipped when owned; unowned and off: bolt-index lookup found/not found, definition
+    // flag 8 clear (skip) / set), target `id` itself (flag set / clear, item address 0 touches
+    // address 2) and another bolt (equip answer zero returns 0, nonzero continues), the
+    // noncanonical `id` lane, and each fake call unwound. Not reached: event back-edge delivery.
+
+    fn old_apply_dependencies(c: &mut Cpu) {
+        ssx3_ee::s01::f_00151ef0__generated(c);
+        record_result(c);
+    }
+
+    fn new_apply_dependencies(c: &mut Cpu) {
+        a_be_apply_bolt_dependencies(c);
+        record_result(c);
+    }
+
+    fn map_drop_find_table2(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0014_db40 {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    #[test]
+    fn be_apply_bolt_dependencies_boundary() {
+        const DBX: u32 = F + 0x18000;
+        const LOOKUP: u32 = F + 0x12000;
+        const TABLE2: u32 = F + 0x1a000;
+        const DEFS: u32 = F + 0x1c000;
+        fakes::boundary_mapped(
+            old_apply_dependencies,
+            new_apply_dependencies,
+            400,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0015_1ef0);
+                fill(c, &mut r, PROFILE, 0x400);
+                for i in 0..0x400u32 {
+                    put32(c, DBX + 4 * i, 0);
+                }
+                for i in 0..0x80u32 {
+                    put32(c, DEFS + 4 * i, r.next_u32() & 8);
+                }
+                put32(c, DBX + 8, TABLE2);
+                put32(c, DBX + DB_DEFS, DEFS);
+                let kind = (seed % 4) as u8;
+                c.bus.write8(PROFILE + PROFILE_KIND, kind);
+                put32(c, PROFILE + PROFILE_LOOKUP, LOOKUP);
+                // Bolts 0..3: lookup index (or -1), item id and flags (owned bit random).
+                for i in 0..4u32 {
+                    let idx: u16 = if (seed / 3 + i) % 5 == 0 {
+                        0xffff
+                    } else {
+                        i as u16
+                    };
+                    c.bus.write16(LOOKUP + 2 * i, idx);
+                    c.bus.write16(PROFILE + PROFILE_ITEMS + 4 * i, i as u16);
+                    let owned = ((seed / 5).wrapping_add(i * 7) & 1) as u16 * 0x10;
+                    c.bus
+                        .write16(PROFILE + PROFILE_ITEMS + 4 * i + ITEM_FLAGS, owned | 0x2);
+                }
+                let id = ((seed / 7) % 4) as u64;
+                let on = ((seed / 11) % 2) as u64;
+                let nlinks = (seed % 5) as u32;
+                // Group `kind`: `nlinks` matching links first, then one entry of another key.
+                put32(c, DBX + 0x20c + 4 * kind as u32, nlinks + 1);
+                put32(c, DBX + 0x284 + 4 * kind as u32, 0);
+                for i in 0..(nlinks + 1) {
+                    let e = TABLE2 + LINK_STRIDE * i;
+                    for k in 0..LINK_STRIDE {
+                        c.bus.write8(e + k, 0);
+                    }
+                    if i < nlinks {
+                        c.bus.write16(e + 2, id as u16);
+                        c.bus.write8(e + 1, on as u8);
+                        let target: u16 =
+                            [0xffff, id as u16, 0, 1, 2, 3][((seed / 13 + i * 3) % 6) as usize];
+                        let cond: u16 =
+                            [0xffff, 0xffff, 0, 1, 2, 3][((seed / 17 + i) % 6) as usize];
+                        c.bus
+                            .write8(e + LINK_COND_VALUE, ((seed / 19 + i) & 1) as u8);
+                        c.bus.write16(e + LINK_COND_ID, cond);
+                        c.bus.write8(e + LINK_ON, ((seed / 23 + i) & 1) as u8);
+                        c.bus.write16(e + LINK_TARGET, target);
+                    } else {
+                        c.bus.write16(e + 2, 9);
+                    }
+                }
+                put64(c, CFG + CFG_DB, DBX as u64 | high_bits(&mut r, seed / 2));
+                let find = [u64::MAX, 0, 1, 3][(seed % 4) as usize];
+                put64(c, CFG_FIND_INDEX, find);
+                put64(
+                    c,
+                    CFG_SET_EQUIPPED,
+                    [1u64, 1, 0, 1u64 << 32][((seed / 29) % 4) as usize],
+                );
+                put32(
+                    c,
+                    CFG + CFG_UNWIND,
+                    if seed % 9 == 8 {
+                        (seed / 9) % 4
+                    } else {
+                        u32::MAX
+                    },
+                );
+                let id_lane = if seed % 13 == 12 {
+                    id | 0x1_0000_0000
+                } else {
+                    id
+                };
+                let on_lane = if seed % 17 == 16 {
+                    on | 0x1_0000_0000
+                } else {
+                    on
+                };
+                c.g[A0][0] = high_bits(&mut r, seed / 5) | PROFILE as u64;
+                c.g[A1][0] = id_lane;
+                c.g[A2][0] = on_lane;
+                c.g[A3][0] = full64(&mut r);
+            },
+            map_drop_find_table2,
+            &[],
+        );
     }
 
     // --- BE_ValidateExclusiveBolts. -----------------------------------------------------------
