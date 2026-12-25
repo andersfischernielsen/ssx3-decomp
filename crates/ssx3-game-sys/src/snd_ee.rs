@@ -81,8 +81,6 @@ const SERVICE: u32 = 0x003b_5540;
 const RUN_CHANGE_CALLBACKS: u32 = 0x003b_54e0;
 const MEM_COPY: u32 = 0x003c_51e8;
 const RELEASE_FINISHED_VOICES: u32 = 0x003c_1298;
-const SAVE_VU0_CONTEXT: u32 = 0x003c_0858;
-const RESTORE_VU0_CONTEXT: u32 = 0x003c_08f8;
 const SAVE_SPR_DMA: u32 = 0x003c_09b8;
 const RESTORE_SPR_DMA: u32 = 0x003c_0a60;
 const RUN_STREAM_CALLBACKS: u32 = 0x003c_7080;
@@ -196,11 +194,10 @@ const Y_STATUS_SRC: u32 = 0xa40;
 const Y_STATUS_BYTES: u32 = 0x240;
 const Y_SWAP_A: u32 = 0xcb4;
 const Y_SWAP_B: u32 = 0xcb8;
-/// Globals: the pre-mix hook, the last hook, the output hook, the VU0 save area, the tag buffer.
+/// Globals: the pre-mix hook, the last hook, the output hook, the tag buffer.
 const PRE_MIX_HOOK: u32 = 0x0044_c46c;
 const LAST_HOOK: u32 = 0x0044_c470;
 const OUTPUT_HOOK: u32 = 0x0050_c848;
-const VU0_SAVE_AREA: u32 = 0x0050_c910;
 const TAG_BUFFER: u32 = 0x0050_c800;
 /// The resampler's mode byte (`D_0050AA62`).
 const RESAMPLE_MODE: u32 = 0x0050_aa62;
@@ -1021,10 +1018,13 @@ pub fn mix(c: &mut Cpu, outs: u32, len: i32) -> R<()> {
 /// it once per IOP tick). With the mix flag clear it does nothing. Otherwise: the pre-mix and
 /// optional hooks, `SND_Service(0x5e)` (a missed frame is counted when the service flag is
 /// negative), the change callbacks, a copy of the 0x240-byte voice status block, release of
-/// finished voices, save of the VU0 context (and the scratchpad DMA state when its flag is set),
-/// one block through `SND_EeMix`, the block handed to the output hook or copied, the contexts
-/// restored, the stream callbacks, the two buffer words set to the tag word, a cache flush, the
-/// tag buffer's SIF DMA with interrupts off, and the last two hooks.
+/// finished voices, save of the scratchpad DMA state when its flag is set, one block through
+/// `SND_EeMix`, the block handed to the output hook or copied, the DMA state restored, the stream
+/// callbacks, the two buffer words set to the tag word, a cache flush, the tag buffer's SIF DMA
+/// with interrupts off, and the last two hooks.
+///
+/// The game also saves VU0's registers to 0x50c910 before the mix and restores them after it. This
+/// mixer does not use VU0, so both calls are left out.
 pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if rd8s(c, SND_SYNC + Y_MIX_FLAG) == 0 {
         return Ok(());
@@ -1048,7 +1048,6 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     ];
     gcall(c, MEM_COPY, status)?;
     gcall(c, RELEASE_FINISHED_VOICES, NO_ARGS)?;
-    gcall(c, SAVE_VU0_CONTEXT, [VU0_SAVE_AREA])?;
     if rd16(c, SND_SYNC + Y_SPR_FLAG) != 0 {
         gcall(c, SAVE_SPR_DMA, NO_ARGS)?;
     }
@@ -1068,7 +1067,6 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if rd16(c, SND_SYNC + Y_SPR_FLAG) != 0 {
         gcall(c, RESTORE_SPR_DMA, NO_ARGS)?;
     }
-    gcall(c, RESTORE_VU0_CONTEXT, [VU0_SAVE_AREA])?;
     gcall(c, RUN_STREAM_CALLBACKS, NO_ARGS)?;
     // The two buffer words get the tag word.
     let tag = rd32(c, SND_STATE + S_TAG_WORD);
@@ -2207,6 +2205,14 @@ mod tests {
         f_sif_set_dma 0x0042_4160 s15 OVERRIDE_00424160 f_00424160__generated;
     }
 
+    /// The kernel's map, without the two calls [`ee_thread_pass`] leaves out.
+    fn call_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] {
+            0x003c_0858 | 0x003c_08f8 => fakes::Map::Drop(0),
+            _ => kernel_map(c, call),
+        }
+    }
+
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), the callee
     /// fakes switched on, then `fix`.
     fn run(
@@ -2228,7 +2234,7 @@ mod tests {
                 c.bus.write32(GATE, MAGIC);
                 fix(c, &mut r, seed);
             },
-            kernel_map,
+            call_map,
             &[],
         );
     }

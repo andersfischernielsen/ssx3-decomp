@@ -64,7 +64,7 @@ pub type Row = [u32; 4];
 ///
 /// The rows are read after the refresh and before the caller stores anything, so an output that
 /// overlaps the matrix still sees the refreshed rows. VF1..VF4 hold the rows afterwards, as the
-/// old copy left them (the sound mixer's VU0 state save exposes all four loaded vectors).
+/// old copy left them (`VU0_SaveContext` exposes all four loaded vectors).
 pub fn world_to_clip_matrix_value(c: &mut Cpu, manager: u64) -> Result<[Row; 4], Unwound> {
     abi::set_reg(c, A0, manager);
     abi::set_reg(c, A1, manager);

@@ -236,6 +236,8 @@ pub fn mem_free(c: &mut Cpu, p: u32) -> u32 {
 /// VU0 does not come out unchanged. The MAC flags are written to the status register, whose own
 /// sticky bits are lost, and ACC can only be read by adding zero to it into vf1, which leaves ACC
 /// in the live vf1 and sets the flags anew.
+///
+/// The mixer no longer calls it (`snd_ee::ee_thread_pass`).
 pub fn save_vu0_context(c: &mut Cpu, ctx: u32) {
     let vf_at = |vf: usize| ctx.wrapping_add((vf as u32 - 1) * 0x10);
     let mac = c.vu0().read_ctrl(CTRL_MAC);
