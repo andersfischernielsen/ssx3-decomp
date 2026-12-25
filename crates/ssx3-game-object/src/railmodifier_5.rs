@@ -1028,7 +1028,10 @@ mod tests {
     const CFG_SYNC_RET: u32 = CFG + 0x50;
     const CFG_HAS_RET: u32 = CFG + 0x58;
     const CFG_BOUNDS: u32 = CFG + 0x60;
-    const CFG_DELETE_UNWINDS: u32 = CFG + 0x68;
+    /// An offset in the cleared words at `CFG`.
+    const CFG_DELETE_UNWINDS: u32 = 0x68;
+    /// Where the unwinding delete stops.
+    const UNWOUND_PC: u32 = 0xdead_0000;
 
     const DEFER_MAN: u32 = F + 0x1000;
     const DEFER_STREAM: u32 = F + 0x7_0000;
@@ -1067,6 +1070,13 @@ mod tests {
 
     fn record_v0(c: &mut Cpu) {
         c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `v0`, and whether the body stopped where its callee did instead of returning.
+    fn record_v0_and_stop(c: &mut Cpu) {
+        record_v0(c);
+        let stopped = c.pc == UNWOUND_PC;
+        c.bus.write32(RESULT + 8, stopped as u32);
     }
 
     fn rand_vec(r: &mut Rng, edge: bool) -> [u32; 4] {
@@ -1233,7 +1243,7 @@ mod tests {
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DELETE_RET);
         c.pc = if c.bus.read32(CFG + CFG_DELETE_UNWINDS) != 0 {
-            0xdead_0000
+            UNWOUND_PC
         } else {
             c.g[RA][0] as u32
         };
@@ -1467,20 +1477,20 @@ mod tests {
 
     fn old_free_uv(c: &mut Cpu) {
         ssx3_ee::s11::f_00353118__generated(c);
-        record_v0(c);
+        record_v0_and_stop(c);
     }
     fn new_free_uv(c: &mut Cpu) {
         a_modifier_block_free_uv_scroll(c);
-        record_v0(c);
+        record_v0_and_stop(c);
     }
 
     fn old_free_tex(c: &mut Cpu) {
         ssx3_ee::s11::f_00353150__generated(c);
-        record_v0(c);
+        record_v0_and_stop(c);
     }
     fn new_free_tex(c: &mut Cpu) {
         a_modifier_block_free_tex_flip(c);
-        record_v0(c);
+        record_v0_and_stop(c);
     }
 
     fn old_v02(c: &mut Cpu) {

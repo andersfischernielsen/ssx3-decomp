@@ -2,8 +2,9 @@
 //! `list-n22-object-movenode-2`): the object/particle constructors, the position, parent, magnet
 //! and avalanche-spline modifiers, and the multi-particle manager and particle lifecycle.
 //!
-//! The objects stay in guest RAM at their real layouts and fields are reached through the named
-//! offsets below. Calls into code that is still register-level stay `call_full` calls by address
+//! The words of the four modifiers are typed (`transform_modifiers`). Their boxes and matrices and
+//! the other objects stay in guest RAM at their real layouts, and those fields are reached through
+//! the named offsets below. Calls into code that is still register-level stay `call_full` calls by address
 //! with whole 64-bit argument lanes (same-unit calls included, so the call logs match the
 //! generated bodies). Whole incoming argument lanes the old wrappers hand to a base constructor
 //! are forwarded unchanged; virtual calls pass their real arguments only.
@@ -29,11 +30,14 @@
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::mod_state::block_of;
+use ssx3_game_intersect::transform_modifiers::{
+    AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -83,31 +87,23 @@ const OBJ_VTABLE: u32 = 0x0c;
 const BLOCK_FIELD_10: u32 = 0x10;
 const OBJ_FIELD_5C: u32 = 0x5c;
 
-/// `PositionModifier` / `ParentModifier` fields.
-const POSMOD_POS: u32 = 0x30;
-const POSMOD_PENDING: u32 = 0x44;
-const POSMOD_IDENTITY: u32 = 0x50;
-const POSMOD_OUT: u32 = 0x80;
-const PARENTMOD_FIELD_90: u32 = 0x90;
-const PARENTMOD_PARENT: u32 = 0xa0;
+/// The matrix of a `PositionModifier` / `ParentModifier` and its translation row.
+const POSMOD_MATRIX: u32 = 0x50;
+const POSMOD_TRANSLATION: u32 = 0x80;
 
-/// `MagnetModifier` fields.
-const MAGNET_POS: u32 = 0x10;
-const MAGNET_FIELD_40: u32 = 0x40;
-const MAGNET_TARGET: u32 = 0x44;
-const MAGNET_SPEED: u32 = 0x48;
-const MAGNET_TIME: u32 = 0x4c;
-const MAGNET_MOVED: u32 = 0x50;
-const MAGNET_ARRIVED: u32 = 0x54;
+/// The part of a `MagnetModifier` the stream moves before the matrix, and the matrix with its
+/// translation row.
+const MAGNET_STATE: u32 = 0x10;
 const MAGNET_MATRIX: u32 = 0x60;
-const MAGNET_CURRENT: u32 = 0x90;
-const MAGNET_OWNER: u32 = 0xa0;
+const MAGNET_TRANSLATION: u32 = 0x90;
+/// A magnet nearer than this to its rider has arrived.
+const MAGNET_ARRIVAL_DISTANCE: f32 = 50.0;
 
-/// `AvaSplineModifier` fields.
-const AVA_DATA: u32 = 0x40;
-const AVA_SRC: u32 = 0x80;
-const AVA_FIELD_30: u32 = 0x30;
-const AVA_WRITE_SRC: u32 = 0x10;
+/// The part of an `AvaSplineModifier` the stream moves, and its matrix.
+const AVA_STATE: u32 = 0x10;
+const AVA_MATRIX: u32 = 0x40;
+/// An instance's matrix.
+const INSTANCE_MATRIX: u32 = 0x10;
 
 /// `MultiParticle` / `sMultiPart_7DD8` fields.
 const MP_OWNER: u32 = 0x00;
@@ -158,11 +154,6 @@ fn wrq(c: &mut Cpu, a: u32, q: u128) {
 }
 
 #[inline]
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(c.bus.read32(a))
-}
-
-#[inline]
 fn to_v4(q: u128) -> V4 {
     [
         VuF32(q as u32),
@@ -170,11 +161,6 @@ fn to_v4(q: u128) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-#[inline]
-fn from_v4(v: V4) -> u128 {
-    (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96
 }
 
 #[inline]
@@ -301,14 +287,14 @@ pub fn particle_ctor(
 /// and copy the home position (`+0x30`) to `+0x80`; return whole `self`.
 pub fn position_modifier_ctor(c: &mut Cpu, this_full: u64, pos_full: u64) -> u64 {
     let this = this_full as u32;
-    let pos = pos_full as u32;
     c.sw(this, POSITION_MODIFIER_VTABLE as u64);
-    let pos_quad = rdq(c, pos);
-    wrq(c, this.wrapping_add(POSMOD_POS), pos_quad);
-    copy_matrix_quads(c, IDENTITY_MATRIX, this.wrapping_add(POSMOD_IDENTITY));
-    let out_quad = rdq(c, this.wrapping_add(POSMOD_POS));
-    c.sw(this.wrapping_add(POSMOD_PENDING), 1);
-    wrq(c, this.wrapping_add(POSMOD_OUT), out_quad);
+    let position = rdq(c, pos_full as u32);
+    c.with_view(this, |m: &mut PositionModifier| {
+        m.position = Vec4::from_bits(position).to_f32s();
+        m.changed = 1;
+    });
+    copy_matrix_quads(c, IDENTITY_MATRIX, this.wrapping_add(POSMOD_MATRIX));
+    wrq(c, this.wrapping_add(POSMOD_TRANSLATION), position);
     this_full
 }
 
@@ -316,9 +302,10 @@ pub fn position_modifier_ctor(c: &mut Cpu, this_full: u64, pos_full: u64) -> u64
 /// node's offset (`+0x30`, a quadword) at `+0x80` and clear the pending flag at `+0x44`.
 pub fn position_modifier_update_transform(c: &mut Cpu, this_full: u64) {
     let this = this_full as u32;
-    let q = rdq(c, this.wrapping_add(POSMOD_POS));
-    c.sw(this.wrapping_add(POSMOD_PENDING), 0);
-    wrq(c, this.wrapping_add(POSMOD_OUT), q);
+    let m = c.object::<PositionModifier>(this);
+    m.changed = 0;
+    let position = Vec4::from_f32s(m.position).to_bits();
+    wrq(c, this.wrapping_add(POSMOD_TRANSLATION), position);
 }
 
 // --- ParentModifier (0x357038 / 0x357090 / 0x357210 / 0x357278). -------------------------------
@@ -339,8 +326,10 @@ pub fn parent_modifier_ctor(
         [this_full, a3_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
     let this = this_full as u32;
-    c.sw(this.wrapping_add(PARENTMOD_PARENT), a1_full);
-    c.sw(this.wrapping_add(PARENTMOD_FIELD_90), a2_full);
+    c.with_view(ParentPart::of(this), |m: &mut ParentPart| {
+        m.instance = a1_full as u32;
+        m.node = a2_full as u32;
+    });
     c.sw(this, PARENT_MODIFIER_VTABLE as u64);
     Ok(this_full)
 }
@@ -356,20 +345,24 @@ pub fn parent_modifier_ctor_2(
     a2_full: u64,
     a3_full: u64,
 ) -> R<u64> {
+    let this = this_full as u32;
+    c.release_object(this);
+    c.release_object(ParentPart::of(this));
     call_full(
         c,
         POSITION_MODIFIER_CTOR_3,
         [this_full, stream_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
-    let this = this_full as u32;
     let stream = stream_full as u32;
     c.sw(this, PARENT_MODIFIER_VTABLE as u64);
-    let src = sx(this.wrapping_add(PARENTMOD_FIELD_90)) as u64;
+    let node = sx(ParentPart::of(this)) as u64;
     let vt = c.lw(stream);
-    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[src, 4])?;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[node, 4])?;
     let vt = c.lw(stream);
-    let parent = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
-    c.sw(this.wrapping_add(PARENTMOD_PARENT), parent);
+    let instance = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
+    c.with_view(ParentPart::of(this), |m: &mut ParentPart| {
+        m.instance = instance as u32
+    });
     Ok(this_full)
 }
 
@@ -377,19 +370,19 @@ pub fn parent_modifier_ctor_2(
 /// its owner exist, temporarily store `self->+0x90` in `obj->+0x5c`, call the parent's attach
 /// slot with `(parent, obj)`, and restore the saved word.
 pub fn parent_modifier_v22(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<()> {
-    let this = this_full as u32;
     let obj = obj_full as u32;
-    let parent = c.lw(this.wrapping_add(PARENTMOD_PARENT));
-    if parent == 0 {
+    let (instance, node) = c.read_object(ParentPart::of(this_full as u32), |m: &ParentPart| {
+        (m.instance, m.node)
+    });
+    if instance == 0 {
         return Ok(());
     }
-    let owner = c.lw((parent as u32).wrapping_add(OBJ_VTABLE));
+    let owner = c.lw(instance.wrapping_add(OBJ_VTABLE));
     if owner == 0 {
         return Ok(());
     }
-    let value = c.lw(this.wrapping_add(PARENTMOD_FIELD_90));
     let saved = c.lw(obj.wrapping_add(OBJ_FIELD_5C));
-    c.sw(obj.wrapping_add(OBJ_FIELD_5C), value);
+    c.sw(obj.wrapping_add(OBJ_FIELD_5C), node as u64);
     let vt = c.lw((owner as u32).wrapping_add(OBJ_VTABLE));
     vcall_slot(c, owner as u32, vt, PARENT_ATTACH_SLOT, &[obj_full])?;
     c.sw(obj.wrapping_add(OBJ_FIELD_5C), saved);
@@ -406,19 +399,21 @@ pub fn parent_modifier_save(
     a2_full: u64,
     a3_full: u64,
 ) -> R<()> {
+    let this = this_full as u32;
+    c.release_object(this);
+    c.release_object(ParentPart::of(this));
     call_full(
         c,
         POSITION_MODIFIER_SAVE,
         [this_full, stream_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
-    let this = this_full as u32;
     let stream = stream_full as u32;
     let vt = c.lw(stream);
-    let src = sx(this.wrapping_add(PARENTMOD_FIELD_90)) as u64;
-    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 4])?;
+    let node = sx(ParentPart::of(this)) as u64;
+    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[node, 4])?;
     let vt = c.lw(stream);
-    let parent = c.lw(this.wrapping_add(PARENTMOD_PARENT));
-    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[parent])?;
+    let instance = c.read_object(ParentPart::of(this), |m: &ParentPart| sx(m.instance));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[instance])?;
     Ok(())
 }
 
@@ -443,16 +438,18 @@ pub fn magnet_modifier_ctor(
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_MAGNET_SCALE)));
     let speed = b * scale;
     c.sw(this, MAGNET_MODIFIER_VTABLE as u64);
-    c.sw(this.wrapping_add(MAGNET_OWNER), owner_full);
-    c.sw(this.wrapping_add(MAGNET_FIELD_40), a.0 as u64);
-    c.sw(this.wrapping_add(MAGNET_SPEED), speed.0 as u64);
-    c.sw(this.wrapping_add(MAGNET_TARGET), 0xffff_ffff);
-    c.sw(this.wrapping_add(MAGNET_TIME), 0);
-    c.sw(this.wrapping_add(MAGNET_ARRIVED), 0);
     copy_matrix_quads(c, mat, this.wrapping_add(MAGNET_MATRIX));
-    let current = rdq(c, this.wrapping_add(MAGNET_CURRENT));
-    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
-    wrq(c, this.wrapping_add(MAGNET_POS), current);
+    let place = rdq(c, this.wrapping_add(MAGNET_TRANSLATION));
+    c.with_view(this, |m: &mut MagnetModifier| {
+        m.position = Vec4::from_bits(place).to_f32s();
+        m.radius = a.to_f32();
+        m.target = -1;
+        m.speed = speed.to_f32();
+        m.time = 0.0;
+        m.changed = 1;
+        m.arrived = 0;
+        m.instance = owner_full as u32;
+    });
     this_full
 }
 
@@ -463,17 +460,18 @@ pub fn magnet_modifier_ctor(
 pub fn magnet_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
     let stream = stream_full as u32;
+    c.release_object(this);
     c.sw(this, MAGNET_MODIFIER_VTABLE as u64);
     let vt = c.lw(stream);
-    let owner = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
-    c.sw(this.wrapping_add(MAGNET_OWNER), owner);
+    let instance = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
+    c.with_view(this, |m: &mut MagnetModifier| m.instance = instance as u32);
     let vt = c.lw(stream);
-    let dst = sx(this.wrapping_add(MAGNET_POS)) as u64;
+    let dst = sx(this.wrapping_add(MAGNET_STATE)) as u64;
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst, 0x50])?;
     let vt = c.lw(stream);
     let dst = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst, 0x40])?;
-    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
+    c.with_view(this, |m: &mut MagnetModifier| m.changed = 1);
     Ok(this_full)
 }
 
@@ -483,21 +481,27 @@ pub fn magnet_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
 /// (negative target word on the early exit, otherwise 1).
 pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let target0 = c.lw(this.wrapping_add(MAGNET_TARGET));
-    if (target0 as i64) < 0 {
-        return Ok(target0);
+    // A magnet that waits for a rider is taken up too: it is asked for its state every frame.
+    let target = c.object::<MagnetModifier>(this).target;
+    if target < 0 {
+        return Ok(sx(target as u32));
     }
 
     call_full(c, WORLD_GET_SECONDS_PER_TICK, [0; 8])?;
     let tick = FpuF32(c.f[0]);
-    let time = rdf(c, this.wrapping_add(MAGNET_TIME)) + tick;
-    c.sw(this.wrapping_add(MAGNET_TIME), time.0 as u64);
-
-    let target = c.lw(this.wrapping_add(MAGNET_TARGET));
+    let m = c.object::<MagnetModifier>(this);
+    m.time = (FpuF32::from_f32(m.time) + tick).to_f32();
+    let target = sx(m.target as u32);
     let rider_ptr = call_full(c, WORLD_GET_RIDER_POSITION, [target, 0, 0, 0, 0, 0, 0, 0])?;
     let rider = rider_ptr as u32;
     let target_vec = to_v4(c.peek_at(&[rider], |c| rdq(c, rider)));
-    let pos = to_v4(rdq(c, this.wrapping_add(MAGNET_POS)));
+    let (pos, speed, now) = c.read_object(this, |m: &MagnetModifier| {
+        (
+            lanes(m.position),
+            FpuF32::from_f32(m.speed),
+            FpuF32::from_f32(m.time),
+        )
+    });
     let d = vsub(target_vec, pos);
     let len = vu_length(d);
     let len_f = FpuF32(len.0);
@@ -505,11 +509,9 @@ pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let mut vf3 = d;
     let mut vf4 = step_squares(d);
     let mut vf5 = d;
-    if len_f.lt(FpuF32(0x4248_0000)) {
-        c.sw(this.wrapping_add(MAGNET_ARRIVED), 1);
-    } else {
-        let speed = rdf(c, this.wrapping_add(MAGNET_SPEED));
-        let now = rdf(c, this.wrapping_add(MAGNET_TIME));
+    let mut arrived = len_f.lt(FpuF32::from_f32(MAGNET_ARRIVAL_DISTANCE));
+    let mut moved_to = None;
+    if !arrived {
         let mut scalar = speed.div(len_f) * now;
         let hz = ssx3_game_base::tick::rate(c);
         if hz != 60 {
@@ -518,14 +520,10 @@ pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
         let step0 = vscale(d, VuF32(scalar.0));
         let step_len = vu_length(step0);
-        let step = if len_f.lt(FpuF32(step_len.0)) {
-            c.sw(this.wrapping_add(MAGNET_ARRIVED), 1);
-            d
-        } else {
-            step0
-        };
+        arrived = len_f.lt(FpuF32(step_len.0));
+        let step = if arrived { d } else { step0 };
         let new_pos = vadd(pos, step);
-        wrq(c, this.wrapping_add(MAGNET_POS), from_v4(new_pos));
+        moved_to = Some(floats(new_pos));
         vf3 = pos;
         vf4 = step;
         vf5 = new_pos;
@@ -534,7 +532,14 @@ pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     vu0_scratch::set_vf(c, 4, 0b1111, as_vec4(vf4));
     vu0_scratch::set_vf(c, 5, 0b1111, as_vec4(vf5));
 
-    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
+    let m = c.object::<MagnetModifier>(this);
+    if let Some(position) = moved_to {
+        m.position = position;
+    }
+    if arrived {
+        m.arrived = 1;
+    }
+    m.changed = 1;
     Ok(1)
 }
 
@@ -548,9 +553,10 @@ fn step_squares(v: V4) -> V4 {
 /// target (`+0x10`) at `+0x90` and clear the pending flag at `+0x50`.
 pub fn magnet_modifier_update_transform(c: &mut Cpu, this_full: u64) {
     let this = this_full as u32;
-    let q = rdq(c, this.wrapping_add(MAGNET_POS));
-    c.sw(this.wrapping_add(MAGNET_MOVED), 0);
-    wrq(c, this.wrapping_add(MAGNET_CURRENT), q);
+    let m = c.object::<MagnetModifier>(this);
+    m.changed = 0;
+    let position = Vec4::from_f32s(m.position).to_bits();
+    wrq(c, this.wrapping_add(MAGNET_TRANSLATION), position);
 }
 
 /// `int MagnetModifier_v09(MagnetModifier* self, int id)` (0x357660): with an unset target id
@@ -559,12 +565,10 @@ pub fn magnet_modifier_update_transform(c: &mut Cpu, this_full: u64) {
 /// or 0 otherwise.
 pub fn magnet_modifier_v09(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let cur = c.lw(this.wrapping_add(MAGNET_TARGET));
-    if (cur as i64) >= 0 {
-        if cur == id_full {
-            return Ok(c.lw(this.wrapping_add(MAGNET_ARRIVED)));
-        }
-        return Ok(0);
+    let (target, arrived) = c.read_object(this, |m: &MagnetModifier| (m.target, m.arrived));
+    if target >= 0 {
+        let same = sx(target as u32) == id_full;
+        return Ok(if same { sx(arrived) } else { 0 });
     }
     let obj = call_full(c, WORLD_GET_RIDER, [id_full, 0, 0, 0, 0, 0, 0, 0])?;
     let obj_lo = obj as u32;
@@ -574,7 +578,7 @@ pub fn magnet_modifier_v09(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64> 
     let recv = sx(obj_lo.wrapping_add(delta));
     let ok = call_full(c, func, [recv as u64, 0, 0, 0, 0, 0, 0, 0])?;
     if ok != 0 {
-        c.sw(this.wrapping_add(MAGNET_TARGET), id_full);
+        c.with_view(this, |m: &mut MagnetModifier| m.target = id_full as i32);
     }
     Ok(0)
 }
@@ -585,11 +589,12 @@ pub fn magnet_modifier_v09(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64> 
 pub fn magnet_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
     let stream = stream_full as u32;
+    c.release_object(this);
     let vt = c.lw(stream);
-    let owner = c.lw(this.wrapping_add(MAGNET_OWNER));
-    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[owner])?;
+    let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[instance])?;
     let vt = c.lw(stream);
-    let src = sx(this.wrapping_add(MAGNET_POS)) as u64;
+    let src = sx(this.wrapping_add(MAGNET_STATE)) as u64;
     vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x50])?;
     let vt = c.lw(stream);
     let src = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
@@ -606,12 +611,14 @@ pub fn ava_spline_modifier_ctor(c: &mut Cpu, this_full: u64, src_full: u64) -> u
     let this = this_full as u32;
     let src = src_full as u32;
     c.sw(this, AVA_SPLINE_MODIFIER_VTABLE as u64);
-    c.sw(this.wrapping_add(AVA_SRC), src_full);
-    c.sw(this.wrapping_add(AVA_FIELD_30), 0);
+    c.with_view(this, |m: &mut AvaSplineModifier| {
+        m.instance = src;
+        m.radius = 0.0;
+    });
     copy_matrix_quads(
         c,
-        src.wrapping_add(AVA_WRITE_SRC),
-        this.wrapping_add(AVA_DATA),
+        src.wrapping_add(INSTANCE_MATRIX),
+        this.wrapping_add(AVA_MATRIX),
     );
     this_full
 }
@@ -625,12 +632,12 @@ pub fn ava_spline_modifier_update(
     a3_full: u64,
 ) -> R<()> {
     let this = this_full as u32;
-    let src = c.lw(this.wrapping_add(AVA_SRC));
-    let out = sx(this.wrapping_add(AVA_DATA)) as u64;
+    let instance = sx(c.object::<AvaSplineModifier>(this).instance);
+    let out = sx(this.wrapping_add(AVA_MATRIX)) as u64;
     call_full(
         c,
         WORLD_GET_AVALANCHE_MATRIX,
-        [src, out, a2_full, a3_full, 0, 0, 0, 0],
+        [instance, out, a2_full, a3_full, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -641,11 +648,12 @@ pub fn ava_spline_modifier_update(
 pub fn ava_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
     let stream = stream_full as u32;
+    c.release_object(this);
     let vt = c.lw(stream);
-    let owner = c.lw(this.wrapping_add(AVA_SRC));
-    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[owner])?;
+    let instance = c.read_object(this, |m: &AvaSplineModifier| sx(m.instance));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[instance])?;
     let vt = c.lw(stream);
-    let src = sx(this.wrapping_add(AVA_WRITE_SRC)) as u64;
+    let src = sx(this.wrapping_add(AVA_STATE)) as u64;
     vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x30])?;
     Ok(())
 }
@@ -1324,16 +1332,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{adopt_stale, maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::rider::Rider;
     use ssx3_game_intersect::mod_state::ModPart;
 
     /// The typed words as the guest lays them out.
     const OBJ_BLOCK: u32 = 0x1c;
+    const PARENTMOD_NODE: u32 = 0x90;
+    const PARENTMOD_INSTANCE: u32 = 0xa0;
+    const MAGNET_POS: u32 = 0x10;
+    const MAGNET_TARGET: u32 = 0x44;
+    const MAGNET_SPEED: u32 = 0x48;
+    const MAGNET_TIME: u32 = 0x4c;
+    const MAGNET_ARRIVED: u32 = 0x54;
+    const MAGNET_INSTANCE: u32 = 0xa0;
+    const RIDER_POSITION: u32 = 0x110;
+    const AVA_INSTANCE: u32 = 0x80;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_2`).
     const GATE: u32 = DATA + 0x2cd0;
@@ -1358,8 +1377,24 @@ mod tests {
     const CFG_MUT_VAL: u32 = 0x44;
     const CFG_HAS_MASK: u32 = 0x48;
     const CFG_HAS_N: u32 = 0x4c;
+    /// How many bytes the stream has moved.
+    const CFG_MOVED: u32 = 0x50;
+    /// A write (address, word) that `World_GetSecondsPerTick`, `World_GetRiderPosition` make.
+    const CFG_MUT_TICK: u32 = 0x60;
+    const CFG_MUT_RIDER: u32 = 0x68;
+    /// The modifier of the modifier tests, and what the stream took of it.
+    const MODIFIER: u32 = FIX + 0x1000;
+    const TAKEN: u32 = FIX + 0x7000;
+    /// The owner a save hands to the stream.
+    const OWNER: u32 = FIX + 0x7100;
     /// The stream's slot-2 `Read(&has, 4)`: writes the scripted `has` word through `a1`.
     const READ_FN: u32 = FAKE + 0x20;
+    /// A modifier's stream: `Write(from, n)` takes the bytes, `Read(to, n)` writes other ones.
+    const STREAM_TAKES: u32 = FAKE + 0x30;
+    const STREAM_FILLS: u32 = FAKE + 0x40;
+    /// ... `WriteObjectRef(owner)` and the getter of the owner.
+    const STREAM_TAKES_OWNER: u32 = FAKE + 0x50;
+    const STREAM_GIVES_OWNER: u32 = FAKE + 0x60;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1367,6 +1402,11 @@ mod tests {
 
     fn put64(c: &mut Cpu, a: u32, v: u64) {
         c.bus.write64(a, v);
+    }
+
+    /// The owner of the modifier in a save's test: never zero, another one for each seed.
+    fn owner_of(seed: u32) -> u32 {
+        (seed % 2) << 31 | (0x0012_3400 + seed)
     }
 
     fn full64(r: &mut Rng) -> u64 {
@@ -1407,7 +1447,7 @@ mod tests {
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         put64(c, RESULT, 0);
-        for i in 0..(0x60 / 4) {
+        for i in 0..(0x80 / 4) {
             put32(c, CFG + 4 * i, 0);
         }
         c.hooks.miss = miss_cfg;
@@ -1415,8 +1455,55 @@ mod tests {
         r
     }
 
+    /// The block of the modifier is the stream's from the first call on: no part of it may be live.
+    fn block_is_released(c: &mut Cpu) {
+        assert!(
+            c.live_object::<PositionModifier>(MODIFIER).is_none()
+                && c.live_object::<ParentPart>(ParentPart::of(MODIFIER))
+                    .is_none()
+                && c.live_object::<MagnetModifier>(MODIFIER).is_none()
+                && c.live_object::<AvaSplineModifier>(MODIFIER).is_none(),
+            "the block belongs to the stream now"
+        );
+    }
+
+    fn stream_moves(c: &mut Cpu, fills: bool) {
+        let (at, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let moved = c.bus.read32(CFG + CFG_MOVED);
+        for off in (0..len).step_by(4) {
+            if fills {
+                put32(c, at + off, 0x5eed_0000 + moved + off);
+            } else {
+                let word = c.bus.read32(at + off);
+                put32(c, TAKEN + moved + off, word);
+            }
+        }
+        put32(c, CFG + CFG_MOVED, moved + len);
+    }
+
+    /// The write a callee makes to a word that may be typed.
+    fn callee_writes(c: &mut Cpu, entry: u32) {
+        let to = c.bus.read32(CFG + entry);
+        if to != 0 {
+            let word = c.bus.read32(CFG + entry + 4);
+            store32(c, to, word);
+        }
+    }
+
     fn miss_cfg(c: &mut Cpu, target: u32) {
         let a1 = c.g[A1][0] as u32;
+        if (STREAM_TAKES..=STREAM_GIVES_OWNER).contains(&target) {
+            block_is_released(c);
+        }
+        match target {
+            STREAM_TAKES | STREAM_FILLS => stream_moves(c, target == STREAM_FILLS),
+            // The comparison of calls ignores a last argument of zero.
+            STREAM_TAKES_OWNER => {
+                let owner = c.g[A1][0];
+                put64(c, OWNER, owner);
+            }
+            _ => {}
+        }
         fakes::fake_call(c, target);
         if target == READ_FN {
             let n = c.bus.read32(CFG + CFG_HAS_N);
@@ -1504,10 +1591,12 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_position_modifier_ctor_3 s11 OVERRIDE_00356F68 f_00356f68__generated |c| {
+            block_is_released(c);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
         fake_position_modifier_save s11 OVERRIDE_00357000 f_00357000__generated |c| {
+            block_is_released(c);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -1556,10 +1645,12 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_world_get_rider_position s09 OVERRIDE_002D1B58 f_002d1b58__generated |c| {
+            callee_writes(c, CFG_MUT_RIDER);
             c.g[V0][0] = c.bus.read64(CFG + CFG_RIDER_POS);
             c.pc = c.g[RA][0] as u32;
         };
         fake_world_get_seconds_per_tick s09 OVERRIDE_002D1C70 f_002d1c70__generated |c| {
+            callee_writes(c, CFG_MUT_TICK);
             c.f[0] = c.bus.read32(CFG + CFG_TICK_F0);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
@@ -1654,6 +1745,9 @@ mod tests {
                 c.g[A1][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                if pos == pos_base && r.next_u32() % 2 == 0 {
+                    adopt_stale::<PositionModifier>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1684,6 +1778,7 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<PositionModifier>(c, &mut r, this);
             },
             fakes::kernel_map,
             &[],
@@ -1716,6 +1811,7 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
+                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
             },
         );
     }
@@ -1748,10 +1844,34 @@ mod tests {
                 fill(c, &mut r, vt1, 0x40 / 4);
                 fill(c, &mut r, vt2, 0x40 / 4);
                 put32(c, stream, vt1);
-                set_slot(c, vt1, STREAM_READ_SLOT, delta_i16(seed, &mut r), FAKE);
-                set_slot(c, vt1, STREAM_PTR_SLOT, delta_i16(seed + 1, &mut r), FAKE);
-                set_slot(c, vt2, STREAM_READ_SLOT, delta_i16(seed + 2, &mut r), FAKE);
-                set_slot(c, vt2, STREAM_PTR_SLOT, delta_i16(seed + 3, &mut r), FAKE);
+                set_slot(
+                    c,
+                    vt1,
+                    STREAM_READ_SLOT,
+                    delta_i16(seed, &mut r),
+                    STREAM_FILLS,
+                );
+                set_slot(
+                    c,
+                    vt1,
+                    STREAM_PTR_SLOT,
+                    delta_i16(seed + 1, &mut r),
+                    STREAM_GIVES_OWNER,
+                );
+                set_slot(
+                    c,
+                    vt2,
+                    STREAM_READ_SLOT,
+                    delta_i16(seed + 2, &mut r),
+                    STREAM_FILLS,
+                );
+                set_slot(
+                    c,
+                    vt2,
+                    STREAM_PTR_SLOT,
+                    delta_i16(seed + 3, &mut r),
+                    STREAM_GIVES_OWNER,
+                );
                 if seed % 2 == 0 {
                     put32(c, CFG + CFG_MUT_STREAM, stream);
                     put32(c, CFG + CFG_MUT_VT, vt2);
@@ -1763,6 +1883,8 @@ mod tests {
                 c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<PositionModifier>(c, &mut r, this);
+                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
             },
         );
     }
@@ -1799,12 +1921,12 @@ mod tests {
                 let kind = seed % 4;
                 put32(
                     c,
-                    this + PARENTMOD_PARENT,
+                    this + PARENTMOD_INSTANCE,
                     if kind == 0 { 0 } else { parent },
                 );
                 put32(c, parent + OBJ_VTABLE, if kind == 1 { 0 } else { owner });
                 put32(c, owner + OBJ_VTABLE, vt);
-                put32(c, this + PARENTMOD_FIELD_90, r.next_u32());
+                put32(c, this + PARENTMOD_NODE, r.next_u32());
                 set_slot(c, vt, PARENT_ATTACH_SLOT, delta_i16(seed, &mut r), FAKE);
                 if seed % 3 == 0 {
                     put32(c, CFG + CFG_MUT_ADDR, obj + OBJ_FIELD_5C);
@@ -1814,6 +1936,7 @@ mod tests {
                 c.g[A1][0] = ptr_hi(obj, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
             },
         );
     }
@@ -1842,14 +1965,39 @@ mod tests {
                 let vt1 = FIX + 0x6100;
                 let vt2 = FIX + 0x6200;
                 fill(c, &mut r, this, 0x100 / 4);
+                put32(c, this + PARENTMOD_INSTANCE, owner_of(seed));
                 fill(c, &mut r, stream, 0x40 / 4);
                 fill(c, &mut r, vt1, 0x40 / 4);
                 fill(c, &mut r, vt2, 0x40 / 4);
                 put32(c, stream, vt1);
-                set_slot(c, vt1, STREAM_WRITE_SLOT, delta_i16(seed, &mut r), FAKE);
-                set_slot(c, vt1, STREAM_OBJ_SLOT, delta_i16(seed + 1, &mut r), FAKE);
-                set_slot(c, vt2, STREAM_WRITE_SLOT, delta_i16(seed + 2, &mut r), FAKE);
-                set_slot(c, vt2, STREAM_OBJ_SLOT, delta_i16(seed + 3, &mut r), FAKE);
+                set_slot(
+                    c,
+                    vt1,
+                    STREAM_WRITE_SLOT,
+                    delta_i16(seed, &mut r),
+                    STREAM_TAKES,
+                );
+                set_slot(
+                    c,
+                    vt1,
+                    STREAM_OBJ_SLOT,
+                    delta_i16(seed + 1, &mut r),
+                    STREAM_TAKES_OWNER,
+                );
+                set_slot(
+                    c,
+                    vt2,
+                    STREAM_WRITE_SLOT,
+                    delta_i16(seed + 2, &mut r),
+                    STREAM_TAKES,
+                );
+                set_slot(
+                    c,
+                    vt2,
+                    STREAM_OBJ_SLOT,
+                    delta_i16(seed + 3, &mut r),
+                    STREAM_TAKES_OWNER,
+                );
                 if seed % 2 == 0 {
                     put32(c, CFG + CFG_MUT_STREAM, stream);
                     put32(c, CFG + CFG_MUT_VT, vt2);
@@ -1858,6 +2006,8 @@ mod tests {
                 c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<PositionModifier>(c, &mut r, this);
+                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
             },
         );
     }
@@ -1907,6 +2057,7 @@ mod tests {
                 c.g[A1][0] = ptr_hi(FIX + 0x2000, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = ptr_hi(mat, high_bits(&mut r, seed + 1));
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
             fakes::kernel_map,
             &[],
@@ -1950,14 +2101,14 @@ mod tests {
                         vt,
                         STREAM_PTR_SLOT,
                         delta_i16(seed + i as u32, &mut r),
-                        FAKE,
+                        STREAM_GIVES_OWNER,
                     );
                     set_slot(
                         c,
                         vt,
                         STREAM_READ_SLOT,
                         delta_i16(seed + 4 + i as u32, &mut r),
-                        FAKE,
+                        STREAM_FILLS,
                     );
                 }
                 match seed % 3 {
@@ -1980,6 +2131,7 @@ mod tests {
                 c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
         );
     }
@@ -2063,43 +2215,130 @@ mod tests {
                     }
                     _ => {}
                 }
+                // A callee that changes the target, the speed or the place: read after the call.
+                let (entry, field, word) = match seed / 8 % 4 {
+                    1 => (CFG_MUT_TICK, MAGNET_TARGET, 9),
+                    2 => (CFG_MUT_RIDER, MAGNET_SPEED, 0.25f32.to_bits()),
+                    3 => (CFG_MUT_RIDER, MAGNET_POS + 4, 2.0f32.to_bits()),
+                    _ => (CFG_MUT_RIDER, 0, 0),
+                };
+                // The rider's position in an object that is live, of whatever type.
+                if r.next_u32() % 2 == 0 {
+                    adopt_stale::<PositionModifier>(c, tgt - 0x30);
+                }
+                if field != 0 {
+                    put32(c, CFG + entry, this + field);
+                    put32(c, CFG + entry + 4, word);
+                }
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
         );
     }
 
-    /// Typed-only tick-rate check: the distance step scales by 60/rate, so one second of motion
-    /// at 120 Hz covers the same distance as a 60 Hz frame.
+    /// The step scales by 60 over the rate, which the generated body cannot check (it knows 60 Hz
+    /// only): half as far in a tick at 120 Hz. Magnet and rider are live over other words.
     #[test]
     fn magnet_modifier_update_follows_the_rate() {
-        let run = |hz: u32| -> f32 {
+        let run = |hz: u32| {
             let mut c = crate::difftest::fresh();
-            let mut r = prepare(&mut c, 0, 0x003573f8);
-            let this = FIX + 0x1000;
-            let tgt = FIX + 0x5000;
-            fill(&mut c, &mut r, this, 0x100 / 4);
-            for i in 0..4 {
-                put32(&mut c, this + MAGNET_POS + 4 * i, 0);
-                put32(&mut c, tgt + 4 * i, 0);
+            prepare(&mut c, 0, 0x003573f8);
+            let rider = FIX + 0x5000;
+            adopt_stale::<Rider>(&mut c, rider);
+            c.object::<Rider>(rider).position = [70.0, 100.0, 30.0, 40.0];
+            let m = c.object::<MagnetModifier>(MODIFIER);
+            m.position = [10.0, 20.0, 30.0, 40.0];
+            (m.radius, m.speed, m.time) = (7.0, 50.0, 1.0);
+            // 0: the first human player.
+            (m.target, m.arrived, m.changed, m.instance) = (0, 0, 0, 8);
+            for off in (0..MagnetModifier::SIZE).step_by(4) {
+                c.bus.set_ram_u32(MODIFIER + off, 0x5eed_0000 | off);
             }
-            put32(&mut c, tgt, 100.0f32.to_bits());
-            put32(&mut c, this + MAGNET_TARGET, 1);
-            put32(&mut c, this + MAGNET_SPEED, 50.0f32.to_bits());
-            put32(&mut c, this + MAGNET_TIME, 1.0f32.to_bits());
             put32(&mut c, CFG + CFG_TICK_F0, 1.0f32.to_bits());
-            put64(&mut c, CFG + CFG_RIDER_POS, tgt as u64);
+            put64(&mut c, CFG + CFG_RIDER_POS, (rider + RIDER_POSITION) as u64);
             ssx3_game_base::tick::set_for_test(&mut c, hz);
-            c.g[A0][0] = sx(this);
-            magnet_modifier_update(&mut c, sx(this)).unwrap();
-            f32::from_bits(c.bus.read32(this + MAGNET_POS))
+            magnet_modifier_update(&mut c, sx(MODIFIER)).unwrap();
+            assert_eq!(
+                c.bus.ram_u32(MODIFIER + MAGNET_POS),
+                0x5eed_0010,
+                "the block is not written"
+            );
+            let m = c
+                .live_object::<MagnetModifier>(MODIFIER)
+                .expect("still live");
+            assert_eq!((m.radius, m.speed, m.time), (7.0, 50.0, 2.0));
+            assert_eq!(
+                (m.target, m.arrived, m.changed, m.instance),
+                (0, 0, 1, 8),
+                "moved, not arrived"
+            );
+            m.position
         };
-        assert_eq!(run(60), 100.0);
-        assert_eq!(run(120), 50.0);
+        assert_eq!(run(60), [70.0, 100.0, 30.0, 40.0]);
+        assert_eq!(run(120), [40.0, 60.0, 30.0, 40.0]);
+    }
+
+    /// A magnet that waits for a rider is live after its update, so that the questions asked of it
+    /// every frame do not load the whole block each time.
+    #[test]
+    fn a_waiting_magnet_is_taken_up() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x003573f8);
+        put32(&mut c, MODIFIER + MAGNET_TARGET, u32::MAX);
+        let waits = magnet_modifier_update(&mut c, sx(MODIFIER)).unwrap();
+        assert_eq!(waits, u64::MAX);
+        assert!(c.live_object::<MagnetModifier>(MODIFIER).is_some());
+    }
+
+    /// Allocations that failed (the game goes on with a null modifier): the words land where the
+    /// old bodies put them, and no constructor makes an object there.
+    #[test]
+    fn a_null_modifier_is_not_adopted() {
+        let none_live = |c: &mut Cpu, by: &str| {
+            assert!(
+                c.live_object::<PositionModifier>(0).is_none()
+                    && c.live_object::<ParentPart>(ParentPart::of(0)).is_none()
+                    && c.live_object::<MagnetModifier>(0).is_none()
+                    && c.live_object::<AvaSplineModifier>(0).is_none(),
+                "adopted by the {by}"
+            );
+        };
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x00356eb8);
+        let (source, stream, vt) = (FIX + 0x3000, FIX + 0x6000, FIX + 0x6100);
+        put32(&mut c, stream, vt);
+        for off in [STREAM_READ_SLOT, STREAM_PTR_SLOT] {
+            set_slot(&mut c, vt, off, 0, FAKE);
+        }
+        let (source, stream) = (source as u64, stream as u64);
+        position_modifier_ctor(&mut c, 0, source);
+        assert_eq!(c.bus.read32(0x44), 1);
+        none_live(&mut c, "position constructor");
+        parent_modifier_ctor(&mut c, 0, 5, 6, source).unwrap();
+        assert_eq!((c.bus.read32(0xa0), c.bus.read32(0x90)), (5, 6));
+        none_live(&mut c, "parent constructor");
+        parent_modifier_ctor_2(&mut c, 0, stream, 0, 0).unwrap();
+        none_live(&mut c, "parent stream constructor");
+        magnet_modifier_ctor(&mut c, 0, 7, source, FpuF32::ONE, FpuF32::ONE);
+        assert_eq!((c.bus.read32(0xa0), c.bus.read32(0x44)), (7, u32::MAX));
+        none_live(&mut c, "magnet constructor");
+        let (rider, rider_vt) = (FIX + 0x2000, FIX + 0x2100);
+        put32(&mut c, rider, rider_vt);
+        set_slot(&mut c, rider_vt, RIDER_CHECK_SLOT, 0, FAKE);
+        put32(&mut c, CFG + CFG_WORLD_GET, rider);
+        assert_eq!(magnet_modifier_v09(&mut c, 0, 9).unwrap(), 0);
+        assert_eq!(c.bus.read32(0x44), 9);
+        none_live(&mut c, "rider check");
+        magnet_modifier_ctor_2(&mut c, 0, stream).unwrap();
+        none_live(&mut c, "magnet stream constructor");
+        ava_spline_modifier_ctor(&mut c, 0, source);
+        assert_eq!(c.bus.read32(0x80), source as u32);
+        none_live(&mut c, "avalanche constructor");
     }
 
     // --- MagnetModifier_UpdateTransform (0x357528). ---------------------------------------------
@@ -2126,6 +2365,7 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
             fakes::kernel_map,
             &[],
@@ -2175,8 +2415,13 @@ mod tests {
                     2 => 0x0000_0020u32,
                     _ => 0xffff_ffffu32,
                 };
+                // The first human player is rider 0: asked before and after the arrival.
+                let (id, cur, arrived) = match seed % 8 {
+                    5 => (0, 0, seed / 8 % 2),
+                    _ => (id, cur, 0x8000_0005),
+                };
                 put32(c, this + MAGNET_TARGET, cur);
-                put32(c, this + MAGNET_ARRIVED, 0x8000_0005u32);
+                put32(c, this + MAGNET_ARRIVED, arrived);
                 if seed % 5 == 0 {
                     put32(c, CFG + CFG_MISS_ZERO, 1);
                 }
@@ -2184,6 +2429,7 @@ mod tests {
                 c.g[A1][0] = id;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
         );
     }
@@ -2213,6 +2459,7 @@ mod tests {
                 let vt2 = FIX + 0x6200;
                 let vt3 = FIX + 0x6300;
                 fill(c, &mut r, this, 0x100 / 4);
+                put32(c, this + MAGNET_INSTANCE, owner_of(seed));
                 fill(c, &mut r, stream, 0x40 / 4);
                 for vt in [vt1, vt2, vt3] {
                     fill(c, &mut r, vt, 0x40 / 4);
@@ -2224,14 +2471,14 @@ mod tests {
                         vt,
                         STREAM_OBJ_SLOT,
                         delta_i16(seed + i as u32, &mut r),
-                        FAKE,
+                        STREAM_TAKES_OWNER,
                     );
                     set_slot(
                         c,
                         vt,
                         STREAM_WRITE_SLOT,
                         delta_i16(seed + 4 + i as u32, &mut r),
-                        FAKE,
+                        STREAM_TAKES,
                     );
                 }
                 match seed % 3 {
@@ -2251,6 +2498,7 @@ mod tests {
                 c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<MagnetModifier>(c, &mut r, this);
             },
         );
     }
@@ -2288,6 +2536,9 @@ mod tests {
                 c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                if src == src_base && r.next_u32() % 2 == 0 {
+                    adopt_stale::<AvaSplineModifier>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2316,13 +2567,14 @@ mod tests {
                 fill(c, &mut r, this, 0x100 / 4);
                 put32(
                     c,
-                    this + AVA_SRC,
+                    this + AVA_INSTANCE,
                     0x8000_3000u32.wrapping_add((seed % 4) * 0x100),
                 );
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<AvaSplineModifier>(c, &mut r, this);
             },
         );
     }
@@ -2352,6 +2604,7 @@ mod tests {
                 let vt2 = FIX + 0x6200;
                 let vt3 = FIX + 0x6300;
                 fill(c, &mut r, this, 0x100 / 4);
+                put32(c, this + AVA_INSTANCE, owner_of(seed));
                 fill(c, &mut r, stream, 0x40 / 4);
                 for vt in [vt1, vt2, vt3] {
                     fill(c, &mut r, vt, 0x40 / 4);
@@ -2363,14 +2616,14 @@ mod tests {
                         vt,
                         STREAM_OBJ_SLOT,
                         delta_i16(seed + i as u32, &mut r),
-                        FAKE,
+                        STREAM_TAKES_OWNER,
                     );
                     set_slot(
                         c,
                         vt,
                         STREAM_WRITE_SLOT,
                         delta_i16(seed + 4 + i as u32, &mut r),
-                        FAKE,
+                        STREAM_TAKES,
                     );
                 }
                 if seed % 3 != 0 {
@@ -2385,6 +2638,7 @@ mod tests {
                 c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<AvaSplineModifier>(c, &mut r, this);
             },
         );
     }

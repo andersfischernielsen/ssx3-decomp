@@ -270,9 +270,10 @@ fn a_spline_owner_call(c: &mut Cpu) {
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::FAKE;
+    use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{Rng, fresh};
+    use crate::ssx3_ee::s11;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
 
@@ -599,9 +600,36 @@ mod tests {
         }
     }
 
+    /// A generated method of the object in `a0`: it reads the blocks, so what is live there is
+    /// written back while it runs.
+    fn on_the_blocks(c: &mut Cpu, fake: fn(&mut Cpu), generated: fn(&mut Cpu)) {
+        let object = c.g[A0][0] as u32;
+        let block = block_of(c, object) as u32;
+        c.lend_whole(&[object, block], |c| {
+            fall_back(c, prev_cell(fake), generated)
+        });
+    }
+
+    fn has_focus_count(c: &mut Cpu) {
+        on_the_blocks(c, has_focus_count, s11::f_00356bf0__generated);
+    }
+
+    fn focus_count(c: &mut Cpu) {
+        on_the_blocks(c, focus_count, s11::f_00356d48__generated);
+    }
+
     /// With the three methods most moving objects have, which ask the transform modifier.
     #[test]
     fn mod_obj_update_with_real_methods() {
+        for (slot, method) in [
+            (
+                std::ptr::addr_of_mut!(s11::OVERRIDE_00356BF0),
+                has_focus_count as fn(&mut Cpu),
+            ),
+            (std::ptr::addr_of_mut!(s11::OVERRIDE_00356D48), focus_count),
+        ] {
+            hook(slot, method, prev_cell(method));
+        }
         compare(old_object, new_object, 200, (0, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0035_6198, 0);
             object_fixture(c, &mut r);

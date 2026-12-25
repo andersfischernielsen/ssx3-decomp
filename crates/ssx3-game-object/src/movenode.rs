@@ -1648,6 +1648,12 @@ mod tests {
             c.g[V0][0] = c.bus.read64(CFG + CFG_R_OCC);
         };
         fake_uv_matrix s12 OVERRIDE_0035FC20 f_0035fc20__generated |c| {
+            // The matrix goes to the caller's frame, which has room for all of it.
+            let (out, sp) = (c.g[A1][0] as u32, c.g[SP][0] as u32);
+            assert!(out >= sp && out + 0x40 <= crate::difftest::SP, "matrix buffer {out:#x}");
+            for i in 0..0x10u32 {
+                c.bus.write32(out + 4 * i, 0x5e2e_0000 + i);
+            }
             swap_block(c, CFG_R_BLOCK_UV);
             let alpha = c.bus.read32(CFG + CFG_R_ALPHA_UV);
             if alpha != 0 {

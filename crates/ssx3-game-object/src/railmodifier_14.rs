@@ -5,8 +5,9 @@
 //! `VramHeap_EvictRange` reads the heap link array (`+0x1ff0`, head at `+0x23c0`, `0x1c`-byte
 //! links), the owner-cost table at `0x0053ab80` and frees each used link of the cheapest run
 //! through the still register-level `VramHeap_FreeBlock` (0x003663d8) by address with whole
-//! 64-bit lanes. The modifier getters/setters leave their object in guest RAM at the original
-//! field offsets (`+0x18`, `+0x24`, `+0x30`, `+0x40`, `+0x44`, `+0x4c`, `+0x50`, `+0x58`, `+0x90`).
+//! 64-bit lanes. The getters/setters of the position, parent, magnet and Ava spline modifiers
+//! use the typed objects of `transform_modifiers`; the other kinds stay in guest RAM at the
+//! original field offsets (`+0x18`, `+0x24`, `+0x4c`, `+0x50`, `+0x58`).
 //!
 //! Floats: the radius getters/setters and the zero-float returns copy raw 32-bit words (no
 //! arithmetic); `mtc1(0,0)` returns the 0.0f bit pattern in `f0`.
@@ -24,6 +25,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::transform_modifiers::{
+    AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,13 +59,8 @@ const WORLD_OBJ_TARGET_OFFSET: u32 = 0x10;
 const SYNC_PROCESS_ID: u32 = 0x14;
 const BOOST_MODIFIER_KIND: u32 = 0x00;
 const ANIM_OBJECT_KIND: u32 = 0x08;
-const MODIFIER_CHANGED: u32 = 0x44;
-const PARENT_MODIFIER_CHILD: u32 = 0x90;
 const SPLINE_MODIFIER_FINISHED: u32 = 0x50;
 const SPLINE_MODIFIER_CHANGED: u32 = 0x58;
-const MAGNET_MODIFIER_CHANGED: u32 = 0x50;
-const MODIFIER_TRANSFORM_RADIUS: u32 = 0x40;
-const AVA_SPLINE_TRANSFORM_RADIUS: u32 = 0x30;
 const SPLINE_MODIFIER_TRANSFORM_RADIUS: u32 = 0x4c;
 const MULTI_SPLINE_TRANSFORM_RADIUS: u32 = 0x18;
 const ROLLER_MODIFIER_TRANSFORM_RADIUS: u32 = 0x24;
@@ -995,7 +994,7 @@ pub fn position_modifier_update_003618f8() {}
 
 /// `int PositionModifier_HasTransformChanged(void* this)` (0x00361900): the sign-extended word at `this+0x44`.
 pub fn position_modifier_has_transform_changed_00361900(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(MODIFIER_CHANGED))
+    sx(c.read_object(this_full as u32, |m: &PositionModifier| m.changed))
 }
 
 // --- PositionModifier_GetType (0x00361908). -------------------------------------
@@ -1009,10 +1008,8 @@ pub fn position_modifier_get_type_00361908() -> u64 {
 
 /// `float PositionModifier_GetTransformRadius(void* this)` (0x00361930): the float at `this+0x40`.
 pub fn position_modifier_get_transform_radius_00361930(c: &mut Cpu, this_full: u64) -> FpuF32 {
-    FpuF32(rd32(
-        c,
-        (this_full as u32).wrapping_add(MODIFIER_TRANSFORM_RADIUS),
-    ))
+    let radius = |m: &PositionModifier| m.radius.to_bits();
+    FpuF32(c.read_object(this_full as u32, radius))
 }
 
 // --- PositionModifier_SetTransformRadius (0x00361938). --------------------------
@@ -1023,18 +1020,16 @@ pub fn position_modifier_set_transform_radius_00361938(
     this_full: u64,
     radius: FpuF32,
 ) {
-    wr32(
-        c,
-        (this_full as u32).wrapping_add(MODIFIER_TRANSFORM_RADIUS),
-        radius.0,
-    );
+    c.with_view(this_full as u32, |m: &mut PositionModifier| {
+        m.radius = radius.to_f32()
+    });
 }
 
 // --- ParentModifier_Update (0x003619b8). ----------------------------------------
 
 /// `int ParentModifier_Update(void* this)` (0x003619b8): store 1 at `this+0x44` and return 1.
 pub fn parent_modifier_update_003619b8(c: &mut Cpu, this_full: u64) -> u64 {
-    wr32(c, (this_full as u32).wrapping_add(MODIFIER_CHANGED), 1);
+    c.object::<PositionModifier>(this_full as u32).changed = 1;
     1
 }
 
@@ -1042,7 +1037,7 @@ pub fn parent_modifier_update_003619b8(c: &mut Cpu, this_full: u64) -> u64 {
 
 /// `int ParentModifier_v16(void* this)` (0x003619c8): the sign-extended word at `this+0x90`.
 pub fn parent_modifier_v16_003619c8(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(PARENT_MODIFIER_CHILD))
+    sx(c.read_object(ParentPart::of(this_full as u32), |m: &ParentPart| m.node))
 }
 
 // --- ParentModifier_GetType (0x003619d0). ---------------------------------------
@@ -1056,18 +1051,16 @@ pub fn parent_modifier_get_type_003619d0() -> u64 {
 
 /// `bool MagnetModifier_HasTransformChanged(void* this)` (0x00361a10): whether the word at `this+0x50` is non-zero.
 pub fn magnet_modifier_has_transform_changed_00361a10(c: &mut Cpu, this_full: u64) -> u64 {
-    let word = c.lw((this_full as u32).wrapping_add(MAGNET_MODIFIER_CHANGED));
-    (word != 0) as u64
+    let changed = |m: &MagnetModifier| m.changed;
+    (c.read_object(this_full as u32, changed) != 0) as u64
 }
 
 // --- MagnetModifier_GetTransformRadius (0x00361a48). ----------------------------
 
 /// `float MagnetModifier_GetTransformRadius(void* this)` (0x00361a48): the float at `this+0x40`.
 pub fn magnet_modifier_get_transform_radius_00361a48(c: &mut Cpu, this_full: u64) -> FpuF32 {
-    FpuF32(rd32(
-        c,
-        (this_full as u32).wrapping_add(MODIFIER_TRANSFORM_RADIUS),
-    ))
+    let radius = |m: &MagnetModifier| m.radius.to_bits();
+    FpuF32(c.read_object(this_full as u32, radius))
 }
 
 // --- MagnetModifier_SetTransformRadius (0x00361a50). ----------------------------
@@ -1086,10 +1079,8 @@ pub fn magnet_modifier_get_type_00361a58() -> u64 {
 
 /// `float AvaSplineModifier_GetTransformRadius(void* this)` (0x00361af8): the float at `this+0x30`.
 pub fn ava_spline_modifier_get_transform_radius_00361af8(c: &mut Cpu, this_full: u64) -> FpuF32 {
-    FpuF32(rd32(
-        c,
-        (this_full as u32).wrapping_add(AVA_SPLINE_TRANSFORM_RADIUS),
-    ))
+    let radius = |m: &AvaSplineModifier| m.radius.to_bits();
+    FpuF32(c.read_object(this_full as u32, radius))
 }
 
 // --- AvaSplineModifier_SetTransformRadius (0x00361b00). -------------------------
@@ -1100,11 +1091,9 @@ pub fn ava_spline_modifier_set_transform_radius_00361b00(
     this_full: u64,
     radius: FpuF32,
 ) {
-    wr32(
-        c,
-        (this_full as u32).wrapping_add(AVA_SPLINE_TRANSFORM_RADIUS),
-        radius.0,
-    );
+    c.with_view(this_full as u32, |m: &mut AvaSplineModifier| {
+        m.radius = radius.to_f32()
+    });
 }
 
 // --- AvaSplineModifier_GetType (0x00361b08). ------------------------------------
@@ -2856,7 +2845,7 @@ mod tests {
     }
 
     macro_rules! leaf_case {
-        ($test:ident, $old:ident, $new:ident, $oldf:path, $adm:ident, $entry:expr, $kind:ident, $off:expr, $pair:ident) => {
+        ($test:ident, $old:ident, $new:ident, $oldf:path, $adm:ident, $entry:expr, $kind:ident, $off:expr, $pair:ident $(, $live:ident $($of:ident)?)?) => {
             $pair!($old, $new, $oldf, $adm);
             #[test]
             fn $test() {
@@ -2865,7 +2854,12 @@ mod tests {
                     $old,
                     $new,
                     24,
-                    &|c, seed| setup_leaf(c, seed, ENTRY, Kind::$kind, $off),
+                    &|c, seed| {
+                        setup_leaf(c, seed, ENTRY, Kind::$kind, $off);
+                        $(if seed % 2 == 1 {
+                            crate::difftest::adopt_stale::<$live>(c, $($live::$of)?(SELF));
+                        })?
+                    },
                     fakes::kernel_map,
                     &[],
                 );
@@ -4163,7 +4157,8 @@ mod tests {
         0x00361900,
         Load,
         68,
-        pair_u64
+        pair_u64,
+        PositionModifier
     );
     leaf_case!(
         position_modifier_get_type_00361908_boundary,
@@ -4185,7 +4180,8 @@ mod tests {
         0x00361930,
         FloatLoad,
         0,
-        pair_v0_f0
+        pair_v0_f0,
+        PositionModifier
     );
     leaf_case!(
         position_modifier_set_transform_radius_00361938_boundary,
@@ -4196,7 +4192,8 @@ mod tests {
         0x00361938,
         Store,
         0,
-        pair_void
+        pair_void,
+        PositionModifier
     );
     leaf_case!(
         parent_modifier_update_003619b8_boundary,
@@ -4207,7 +4204,8 @@ mod tests {
         0x003619b8,
         Store,
         0,
-        pair_u64
+        pair_u64,
+        PositionModifier
     );
     leaf_case!(
         parent_modifier_v16_003619c8_boundary,
@@ -4218,7 +4216,8 @@ mod tests {
         0x003619c8,
         Load,
         144,
-        pair_u64
+        pair_u64,
+        ParentPart of
     );
     leaf_case!(
         parent_modifier_get_type_003619d0_boundary,
@@ -4240,7 +4239,8 @@ mod tests {
         0x00361a10,
         Magnet,
         80,
-        pair_u64
+        pair_u64,
+        MagnetModifier
     );
     leaf_case!(
         magnet_modifier_get_transform_radius_00361a48_boundary,
@@ -4251,7 +4251,8 @@ mod tests {
         0x00361a48,
         FloatLoad,
         0,
-        pair_v0_f0
+        pair_v0_f0,
+        MagnetModifier
     );
     leaf_case!(
         magnet_modifier_set_transform_radius_00361a50_boundary,
@@ -4284,7 +4285,8 @@ mod tests {
         0x00361af8,
         FloatLoad,
         0,
-        pair_v0_f0
+        pair_v0_f0,
+        AvaSplineModifier
     );
     leaf_case!(
         ava_spline_modifier_set_transform_radius_00361b00_boundary,
@@ -4295,7 +4297,8 @@ mod tests {
         0x00361b00,
         Store,
         0,
-        pair_void
+        pair_void,
+        AvaSplineModifier
     );
     leaf_case!(
         ava_spline_modifier_get_type_00361b08_boundary,
@@ -4495,4 +4498,17 @@ mod tests {
         0,
         pair_u64
     );
+
+    /// The radius setters change an object that is not live in its block, and leave it there.
+    #[test]
+    fn a_radius_setter_does_not_adopt() {
+        let mut c = crate::difftest::fresh();
+        let radius = FpuF32(0x4120_0000);
+        position_modifier_set_transform_radius_00361938(&mut c, SELF as u64, radius);
+        assert_eq!(c.bus.read32(SELF + 0x40), radius.0);
+        assert!(c.live_object::<PositionModifier>(SELF).is_none());
+        ava_spline_modifier_set_transform_radius_00361b00(&mut c, SELF as u64, radius);
+        assert_eq!(c.bus.read32(SELF + 0x30), radius.0);
+        assert!(c.live_object::<AvaSplineModifier>(SELF).is_none());
+    }
 }

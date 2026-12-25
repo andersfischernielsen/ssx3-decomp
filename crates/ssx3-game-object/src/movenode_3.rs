@@ -2,9 +2,9 @@
 //! `list-n22-object-movenode-3`): the move-node saves and modifier-block maintenance, the
 //! modifier/particle/rail/halo installer entry points and the multi-particle manager loops.
 //!
-//! The move node, modifier objects, streams and vtables stay in guest RAM at their original
-//! addresses and layouts and are reached through named field offsets below; the shared words of a
-//! `ModObj` and its modifier block are typed (`mod_state`). Calls
+//! The move node, streams and vtables stay in guest RAM at their original addresses and layouts
+//! and are reached through named field offsets below; the shared words of a `ModObj`, its modifier
+//! block (`mod_state`) and the position modifier (`transform_modifiers`) are typed. Calls
 //! into code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included) so the call logs match the generated twins'. Object
 //! v-table methods use the slot's signed halfword `this` adjustment and whole `v0`.
@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
+use ssx3_game_intersect::transform_modifiers::PositionModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -142,9 +143,7 @@ const RAIL_MODIFIER_TAG: u64 = 0x0048_e9b8;
 const HALO_MODIFIER_SIZE: u64 = 0x40;
 const HALO_MODIFIER_TAG: u64 = 0x0048_e9a8;
 
-/// Position modifier fields written by its constructor.
-const POSITION_MODIFIER_COPY_ROW: u32 = 0x30;
-const POSITION_MODIFIER_FLAG: u32 = 0x44;
+/// The matrix of a position modifier.
 const POSITION_MODIFIER_MATRIX: u32 = 0x50;
 
 /// `ModObj` list / constructor types.
@@ -666,9 +665,11 @@ pub fn mod_obj_link_particle_modifier(c: &mut Cpu, this: u64, item: u64) -> R<()
 // --- PositionModifier_Save (0x357000). ---------------------------------------------------------
 
 /// `void PositionModifier_Save(PositionModifier* self, Stream* out)` (0x357000): write the
-/// modifier's 0x40-byte transform block (`self+0x10`) through the stream's `Write` slot.
+/// modifier's 0x40-byte transform block (`self+0x10`) through the stream's `Write` slot. The stream
+/// copies the bytes out of the block: the modifier is released first.
 pub fn position_modifier_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
+    c.release_object(this_lo);
     let stream_lo = stream as u32;
     let vt = c.lw(stream_lo) as u32;
     let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
@@ -1018,9 +1019,6 @@ pub fn position_modifier_ctor_2(c: &mut Cpu, this: u64, desc: u64) -> R<u64> {
     let self_lo = this as u32;
     let src = desc as u32;
     c.bus.write32(self_lo, POSITION_VTABLE);
-    let row = c.bus.read128(src.wrapping_add(POSITION_MODIFIER_COPY_ROW));
-    c.bus
-        .write128(self_lo.wrapping_add(POSITION_MODIFIER_COPY_ROW), row);
     let mut quads = [0u128; 4];
     for (i, q) in quads.iter_mut().enumerate() {
         *q = c.bus.read128(src.wrapping_add(0x10 * i as u32));
@@ -1034,8 +1032,10 @@ pub fn position_modifier_ctor_2(c: &mut Cpu, this: u64, desc: u64) -> R<u64> {
         );
         publish_vf_row(c, 1 + i, row_of(q));
     }
-    c.bus
-        .write32(self_lo.wrapping_add(POSITION_MODIFIER_FLAG), 1);
+    c.with_view(self_lo, |m: &mut PositionModifier| {
+        m.position = Vec4::from_bits(quads[3]).to_f32s();
+        m.changed = 1;
+    });
     Ok(this)
 }
 
@@ -1916,7 +1916,8 @@ mod tests {
         let src = c.g[A1][0] as u32;
         if (SELF..SELF + ModPart::SIZE).contains(&src) {
             assert!(
-                c.live_object::<ModPart>(SELF).is_none(),
+                c.live_object::<ModPart>(SELF).is_none()
+                    && c.live_object::<PositionModifier>(SELF).is_none(),
                 "the words belong to the stream now"
             );
         }
@@ -2612,6 +2613,7 @@ mod tests {
             c.g[A1][0] = hi ^ STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<PositionModifier>(c, &mut r, SELF);
         });
     }
 
@@ -3024,10 +3026,10 @@ mod tests {
     }
 
     // --- PositionModifier_ctor_2. --------------------------------------------------------------
-    // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branches:
-    // distinct and overlapping descriptors (self+0x10, self, self+0x30) check the store/load order
-    // of the vtable, the row at +0x30 and the 4x4 matrix at +0x50; whole self returned and
-    // VF1..VF4 published and compared through VUOUT.
+    // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). No branches:
+    // the vtable, the matrix at +0x50 and its last row at +0x30 (the matrix comes from the caller's
+    // frame, so it never overlaps the modifier); whole self returned and VF1..VF4 published and
+    // compared through VUOUT.
 
     fn old_position_ctor_2(c: &mut Cpu) {
         ssx3_ee::s11::f_00356f10__generated(c);
@@ -3053,19 +3055,24 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0035_6f10);
                 fill(c, &mut r, SELF, 0x120 / 4);
                 fill(c, &mut r, OTHER, 0x120 / 4);
-                let desc = match seed % 4 {
-                    0 => OTHER,
-                    1 => SELF.wrapping_add(0x10),
-                    2 => SELF,
-                    _ => SELF.wrapping_add(0x30),
-                };
                 let hi = high_bits(&mut r, seed);
                 c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = hi ^ desc as u64;
+                c.g[A1][0] = hi ^ OTHER as u64;
+                maybe_stale::<PositionModifier>(c, &mut r, SELF);
             },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// An allocation that failed: no object is made at address zero.
+    #[test]
+    fn a_null_position_modifier_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0035_6f10);
+        position_modifier_ctor_2(&mut c, 0, OTHER as u64).unwrap();
+        assert_eq!(c.bus.read32(0x44), 1);
+        assert!(c.live_object::<PositionModifier>(0).is_none());
     }
 
     // --- ModObj_AddRailModifier. ---------------------------------------------------------------

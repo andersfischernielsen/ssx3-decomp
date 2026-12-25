@@ -818,10 +818,11 @@ mod tests {
             let flags = c.bus.read32(CFG + CFG_FLAGS) as u16;
             c.bus.write16(me.wrapping_add(MOD_FLAGS), flags);
             c.bus.write32(me.wrapping_add(OBJ_VTABLE), 0xdead_0000);
-            c.bus.write32(me.wrapping_add(MOD_SCALE), 0xdead_0001);
-            c.bus.write32(me.wrapping_add(MOD_FIELD_1C), 0xdead_0002);
-            c.bus.write32(me.wrapping_add(MOD_FIELD_20), 0xdead_0003);
-            c.bus.write32(me.wrapping_add(MOD_FIELD_28), 0xdead_0004);
+            // The words of a part that a test left live: written behind its back.
+            c.bus.set_ram_u32(me.wrapping_add(MOD_SCALE), 0xdead_0001);
+            c.bus.set_ram_u32(me.wrapping_add(MOD_FIELD_1C), 0xdead_0002);
+            c.bus.set_ram_u32(me.wrapping_add(MOD_FIELD_20), 0xdead_0003);
+            c.bus.set_ram_u32(me.wrapping_add(MOD_FIELD_28), 0xdead_0004);
             c.g[V0][0] = c.bus.read64(CFG + CFG_WORLD_RET);
             c.pc = c.g[RA][0] as u32;
         };

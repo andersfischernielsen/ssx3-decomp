@@ -52,6 +52,7 @@ pub mod riderspheretree_7;
 pub mod riderspheretree_8;
 pub mod riderspheretree_9;
 pub mod sphere_tree;
+pub mod transform_modifiers;
 pub mod worldsphtree;
 pub mod worldsphtree_10;
 pub mod worldsphtree_11;

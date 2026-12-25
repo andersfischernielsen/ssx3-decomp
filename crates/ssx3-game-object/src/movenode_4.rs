@@ -37,6 +37,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
+use ssx3_game_intersect::transform_modifiers::{
+    AvaSplineModifier, MagnetModifier, PositionModifier,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,11 +76,9 @@ const STREAM_GETTER_SLOT: u32 = 0x18;
 const STREAM_WRITE_SLOT: u32 = 0x10;
 const STREAM_WRITE_SIZE: u32 = 0x40;
 const AVA_WRITE_SIZE: u32 = 0x30;
-const AVA_SRC_FIELD: u32 = 0x80;
 const AVA_DATA_FIELD: u32 = 0x40;
 const POSITION_COPY_SRC: u32 = 0x10;
 const POSITION_MATRIX: u32 = 0x50;
-const POSITION_FLAG: u32 = 0x44;
 
 const MULTI_SPLINE_SIZE: u64 = 0x58;
 const MULTI_SPLINE_TAG: u64 = 0x0048_e9e8;
@@ -88,7 +89,6 @@ const MAGNET_OBJ_VTABLE: u32 = 0x50;
 const COLLISION_SLOT: u32 = 0x38;
 const MAGNET_VEC1: u32 = 0x20;
 const MAGNET_VEC2: u32 = 0x30;
-const MAGNET_VALUE: u32 = 0xa0;
 const CONTACT_SIZE: u32 = 0x80;
 const CONTACT_ROW0: u32 = 0x20;
 const CONTACT_ROW1: u32 = 0x30;
@@ -316,9 +316,9 @@ pub fn magnet_modifier_v21(
             c.sw(contact.wrapping_add(CONTACT_6C), 0);
             c.sw(contact.wrapping_add(CONTACT_70), 0);
             c.sw(contact.wrapping_add(CONTACT_STATE), 1);
-            let value = c.lw(this.wrapping_add(MAGNET_VALUE));
+            let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
             c.sw(contact.wrapping_add(CONTACT_5C), 0);
-            c.sw(contact.wrapping_add(CONTACT_50), value);
+            c.sw(contact.wrapping_add(CONTACT_50), instance);
             c.sw(contact.wrapping_add(CONTACT_48), 0);
             let q = c.bus.read128(CONTACT_QUAD);
             c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
@@ -448,6 +448,7 @@ pub fn mod_obj_call_v41_with_arg(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
 pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
     let stream = stream_full as u32;
+    c.release_object(this);
     c.bus.write32(this, POSITION_MODIFIER_VTABLE);
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_WRITE_SLOT);
@@ -470,7 +471,7 @@ pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -
         );
         publish_vf_quad(c, 1 + i, q);
     }
-    c.sw(this.wrapping_add(POSITION_FLAG), 1);
+    c.with_view(this, |m: &mut PositionModifier| m.changed = 1);
     Ok(this_full)
 }
 
@@ -485,12 +486,15 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
     let this = this_full as u32;
     let stream = stream_full as u32;
     let data = sx(this.wrapping_add(POSITION_COPY_SRC));
+    c.release_object(this);
     c.bus.write32(this, AVA_SPLINE_MODIFIER_VTABLE);
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_GETTER_SLOT);
     let receiver = sx(stream.wrapping_add(delta));
-    let first = call_full(c, target, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(AVA_SRC_FIELD), first);
+    let instance = call_full(c, target, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+    c.with_view(this, |m: &mut AvaSplineModifier| {
+        m.instance = instance as u32
+    });
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_WRITE_SLOT);
     let receiver = sx(stream.wrapping_add(delta));
@@ -499,9 +503,13 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
         target,
         [receiver, data, AVA_WRITE_SIZE as u64, 0, 0, 0, 0, 0],
     )?;
-    let src = c.lw(this.wrapping_add(AVA_SRC_FIELD));
+    let instance = c.read_object(this, |m: &AvaSplineModifier| sx(m.instance));
     let out = sx(this.wrapping_add(AVA_DATA_FIELD));
-    call_full(c, WORLD_GET_AVALANCHE_MATRIX, [src, out, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        WORLD_GET_AVALANCHE_MATRIX,
+        [instance, out, 0, 0, 0, 0, 0, 0],
+    )?;
     Ok(this_full)
 }
 
@@ -640,6 +648,9 @@ mod tests {
     const OBJ_MODIFIERS: u32 = 0x1c;
     const MOD_ROT_UV: u32 = 0x04;
     const MOD_LIGHT: u32 = 0x08;
+    const POSITION_FLAG: u32 = 0x44;
+    const AVA_INSTANCE: u32 = 0x80;
+    const MAGNET_INSTANCE: u32 = 0xa0;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_4`).
     const GATE: u32 = DATA + 0x2cf0;
@@ -817,9 +828,32 @@ mod tests {
         }
     }
 
+    /// The block of the modifier is the stream's from the first call on: no part of it may be live.
+    fn block_is_released(c: &mut Cpu) {
+        assert!(
+            c.live_object::<PositionModifier>(SELF).is_none()
+                && c.live_object::<AvaSplineModifier>(SELF).is_none(),
+            "the block belongs to the stream now"
+        );
+    }
+
+    /// The stream writes `a2` bytes to `a1`.
+    fn stream_fills(c: &mut Cpu) {
+        let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        for off in (0..len).step_by(4) {
+            put32(c, to + off, 0x5eed_0000 + off);
+        }
+    }
+
     // --- Virtual miss dispatcher. -------------------------------------------------------------
 
     fn miss_dispatch(c: &mut Cpu, target: u32) {
+        if matches!(target, T_STREAM | T_AVA_GET | T_AVA_WRITE) {
+            block_is_released(c);
+        }
+        if matches!(target, T_STREAM | T_AVA_WRITE) {
+            stream_fills(c);
+        }
         fakes::fake_call(c, target);
         let unwind = c.bus.read32(CFG + CFG_UNWIND);
         match target {
@@ -844,6 +878,7 @@ mod tests {
             }
             T_MAGNET => {
                 journal(c, J_MAGNET, 0, c.g[T0][0]);
+                journal(c, J_MAGNET, 1, c.g[A3][0]);
                 copy_bytes(c, J_MAGNET_VEC1, c.g[A1][0] as u32, 0x0c);
                 copy_bytes(c, J_MAGNET_VEC2, c.g[A2][0] as u32, 0x0c);
                 mutate(c, CFG_MUT1_ADDR, CFG_MUT1_VAL);
@@ -1212,6 +1247,11 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.g[T0][0] = flags;
             c.g[T1][0] = full64(&mut r);
+            if seed % 3 == 1 {
+                put32(c, CFG + CFG_MUT1_ADDR, SELF + MAGNET_INSTANCE);
+                put32(c, CFG + CFG_MUT1_VAL, 0x8000_1234);
+            }
+            maybe_stale::<MagnetModifier>(c, &mut r, SELF);
         });
     }
 
@@ -1470,7 +1510,25 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<PositionModifier>(c, &mut r, SELF);
         });
+    }
+
+    /// Allocations that failed: the stream constructors make no object at address zero.
+    #[test]
+    fn a_null_modifier_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x00356f68);
+        put32(&mut c, STREAM + STREAM_OBJ_FIELD, STREAM_VT);
+        set_slot(&mut c, STREAM_VT, STREAM_GETTER_SLOT, 0, T_AVA_GET);
+        set_slot(&mut c, STREAM_VT, STREAM_WRITE_SLOT, 0, T_AVA_WRITE);
+        put64(&mut c, CFG + CFG_AVA_GET_RET, 0x1234);
+        position_modifier_ctor_3(&mut c, 0, STREAM as u64).unwrap();
+        assert_eq!(c.bus.read32(POSITION_FLAG), 1);
+        ava_spline_modifier_ctor_2_2(&mut c, 0, STREAM as u64).unwrap();
+        assert_eq!(c.bus.read32(AVA_INSTANCE), 0x1234);
+        assert!(c.live_object::<PositionModifier>(0).is_none());
+        assert!(c.live_object::<AvaSplineModifier>(0).is_none());
     }
 
     // --- AvaSplineModifier_ctor_2 (0x00357798). ----------------------------------------------
@@ -1535,7 +1593,7 @@ mod tests {
                 put32(c, CFG + CFG_MUT1_VAL, STREAM_VT2);
             }
             if seed % 4 == 2 {
-                put32(c, CFG + CFG_MUT2_ADDR, SELF + AVA_SRC_FIELD);
+                put32(c, CFG + CFG_MUT2_ADDR, SELF + AVA_INSTANCE);
                 put32(c, CFG + CFG_MUT2_VAL, 0x8000_1234);
             }
             match seed % 12 {
@@ -1548,6 +1606,7 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<AvaSplineModifier>(c, &mut r, SELF);
         });
     }
 }
