@@ -593,7 +593,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The air predictor's fields the fixtures write raw.
     const PD_TARGET: u32 = 0x10;

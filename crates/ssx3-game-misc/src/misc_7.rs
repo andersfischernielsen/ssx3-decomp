@@ -828,7 +828,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const RGO_GRIND_SIDE: u32 = 0x328;
@@ -1635,7 +1635,7 @@ mod tests {
 /// both parities of the random generator for the spin and the flip direction; the steer branch
 /// with the up axis's z positive and not; a virtual call that unwinds (seeds with an unwind
 /// index below 2).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod natural_air_tests {
     const NA_RIDER_AIR: u32 = 0x788;
     /// The air predictor's height above the landing (`+0x98` minus ground `+0xa0`) and state

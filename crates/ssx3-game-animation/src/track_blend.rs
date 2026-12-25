@@ -193,7 +193,7 @@ fn get_track_blend_weight(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh, require_paths};

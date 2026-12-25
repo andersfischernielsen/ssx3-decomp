@@ -2466,7 +2466,6 @@ fn adapt_stop(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod status_value_tests {
     use super::*;
     use crate::difftest::DATA;
@@ -2900,7 +2899,7 @@ mod status_value_tests {
 // instances in the test data area and at the fixed driver addresses. Not tested: a callee that
 // unwinds (the machine's unwind index is 0 here).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};

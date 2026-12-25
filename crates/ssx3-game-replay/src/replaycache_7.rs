@@ -666,7 +666,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_4808, a_instance_set_speed, "InSeq_InstanceSetSpeed"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

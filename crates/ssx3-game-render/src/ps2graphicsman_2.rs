@@ -718,7 +718,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::SP as STACK_TOP;
@@ -773,8 +773,12 @@ mod tests {
     }
 
     /// Copy the loader's four jump tables (`0x492090..0x4922b4`) from the game image: the
-    /// generated twin jumps through them.
+    /// generated twin jumps through them. The typed side alone (a replay or a record) needs none,
+    /// and a build without the oracle has no executable to read them from.
     fn tex_load_texture_tables(c: &mut Cpu) {
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         static TABLES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let bytes = TABLES.get_or_init(|| {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");

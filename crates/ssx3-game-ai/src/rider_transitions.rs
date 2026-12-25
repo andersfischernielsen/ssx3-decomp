@@ -91,18 +91,18 @@ const SUB_NATURAL_AIR: u64 = 4;
 #[cfg(test)]
 const TIME_SCALE: u32 = 0x300;
 /// 1.0 once the jump button was up, 0.0 while a new press may start a jump.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const JUMP_REARM: u32 = 0x360;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OWNER: u32 = 0x77c;
 
 // Fields of the rider's owner the tests place by offset.
 /// The first word of the wipeout state: 0 on the ground, else in the air.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OWNER_WIPEOUT_AIRBORNE: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OWNER_MAIN_STATE: u32 = 0xde0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SPIN_ANGLE: u32 = 0x50;
 
 /// The handplant part's pointer to its rider (a virtual-base pointer, not a named field).
@@ -365,7 +365,7 @@ mod rate_tests {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill};

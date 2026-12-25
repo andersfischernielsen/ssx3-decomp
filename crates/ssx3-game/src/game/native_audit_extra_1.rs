@@ -55,15 +55,15 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 /// The application object (`gp - 0x848`): its manager (`+0x84`) and the manager's AI (`+0xc`).
 const GP_APP: u32 = 0x848;
 const APP_MANAGER: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MANAGER_AI: u32 = 0xc;
 
 /// The AI manager: the six rider pointers, their count, and the "rivalries on" flag.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIVALS_ENABLED: u32 = 0x80;
 /// The wall contact's normal.
 const CONTACT_NORMAL: u32 = 0x10;
@@ -613,7 +613,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

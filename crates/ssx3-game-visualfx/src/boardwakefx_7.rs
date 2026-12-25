@@ -571,7 +571,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const BOOST_FADE: u32 = 0x04;
