@@ -3996,46 +3996,9 @@ pub(crate) mod tests {
     // ----------------------------------------------------------------------
     // ScriptEngine_GetTargetPose
 
-    use crate::difftest::fakes::fake;
-
-    use crate::difftest::fakes::LOG_COUNT;
-
     // --------------------------------------- ScriptEngine_IsObjBoundToProcess
 
     // ------------------------------------------ ScriptEngine_GetTargetObject
-
-    /// Gate and scripted results of this module's fakes (by call index & 7).
-    pub(crate) const OC423_CTRL: u32 = DATA + 0xf_e000;
-
-    pub(crate) const OC423_MAGIC: u32 = 0x0423_a11e;
-
-    pub(crate) const OC423_RET: u32 = OC423_CTRL + 0x10;
-
-    /// Log the call like every fake, then return the scripted result for this
-    /// call index (sign-extended in v0, raw bits in f0).
-    pub(crate) fn oc423_fake_call(c: &mut Cpu, addr: u32) {
-        let n = c.bus.read32(LOG_COUNT);
-        let ra = c.g[RA][0] as u32;
-        fake(c, addr, ra);
-        if c.pc == ra {
-            let word = c.bus.read32(OC423_RET + 4 * (n & 7));
-            c.g[V0][0] = sx(word);
-            c.f[0] = word;
-        }
-    }
-
-    macro_rules! oc423_fake {
-        ($name:ident, $prev:ident, $addr:expr, $gen:path) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC423_CTRL) != OC423_MAGIC {
-                    return fall_back(c, &$prev, $gen);
-                }
-                oc423_fake_call(c, $addr);
-            }
-        };
-    }
-    pub(crate) use oc423_fake;
 
     // The real ScriptData_GetBankList forwards to InSeq_GetHeaderExtra.
 
