@@ -793,20 +793,35 @@ fn jump_tables() -> Vec<(u32, u32)> {
         IMAGE,
         "the executable's load segment moved"
     );
-    let table = &ssx3_ee::FUNCTIONS;
-    let starts: std::collections::HashSet<u32> = table.iter().map(|f| f.start).collect();
-    let mut spans: Vec<(u32, u32)> = table.iter().map(|f| (f.start, f.end)).collect();
-    spans.sort_unstable();
-    let inside = |v: u32| {
-        let i = spans.partition_point(|s| s.0 <= v);
-        i > 0 && v < spans[i - 1].1
-    };
     (0..size / 4)
         .filter_map(|i| {
             let w = u32_at(off + 4 * i);
-            (w & 3 == 0 && inside(w) && !starts.contains(&w)).then_some((vaddr + 4 * i as u32, w))
+            jump_table_like(w).then_some((vaddr + 4 * i as u32, w))
         })
         .collect()
+}
+
+/// A word that could be a switch jump-table entry: an aligned address inside a function but
+/// not its start. The digest leaves such words in the image out: the oracle runs lay the real
+/// tables over the image and some fixtures write them themselves, so only words like these can
+/// differ between a record run and a replay without the typed side doing anything.
+pub fn jump_table_like(w: u32) -> bool {
+    struct Code {
+        starts: std::collections::HashSet<u32>,
+        spans: Vec<(u32, u32)>,
+    }
+    static CODE: std::sync::OnceLock<Code> = std::sync::OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        let table = &ssx3_ee::FUNCTIONS;
+        let mut spans: Vec<(u32, u32)> = table.iter().map(|f| (f.start, f.end)).collect();
+        spans.sort_unstable();
+        Code {
+            starts: table.iter().map(|f| f.start).collect(),
+            spans,
+        }
+    });
+    let i = code.spans.partition_point(|s| s.0 <= w);
+    w & 3 == 0 && i > 0 && w < code.spans[i - 1].1 && !code.starts.contains(&w)
 }
 
 thread_local! {

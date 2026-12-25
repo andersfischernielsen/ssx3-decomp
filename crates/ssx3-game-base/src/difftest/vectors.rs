@@ -115,9 +115,14 @@ impl Digest {
                     let (lo, hi) = (v as u32, (v >> 32) as u32);
                     for (a, x) in [(at, lo), (at + 4, hi)] {
                         // Inside the game image a word counts when it differs from what
-                        // `elf_image` wrote there (each mode writes its own image).
+                        // `elf_image` wrote there (each mode writes its own image) and is not
+                        // a jump-table entry (`jump_table_like`: oracle runs have the real ones).
                         let base_word = if image { super::image_word(a) } else { None };
-                        if x != base_word.unwrap_or(0) && !skip.iter().any(|r| r.contains(&a)) {
+                        let jump = base_word.is_some() && super::jump_table_like(x);
+                        if x != base_word.unwrap_or(0)
+                            && !jump
+                            && !skip.iter().any(|r| r.contains(&a))
+                        {
                             self.u64((a as u64) << 32 | x as u64);
                         }
                     }
