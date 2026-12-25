@@ -547,7 +547,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_82d0, a_ssxapp_boot_load, "
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -114,11 +114,11 @@ const APP_GAME_MODULE: u32 = 0x84;
 const APP_GAME_MODE_MAN: u32 = 0xc0;
 /// The game module: the race manager, the replay and the module's state (4: riders in the air are
 /// updated).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_RACE_MAN: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const MODULE_STATE_AIR_UPDATES: u64 = 4;
 /// A replay's state (its first word): 0 is stopped, 1..9 are the playing ones.
@@ -132,15 +132,15 @@ const OPTION_NO_COUNTDOWN_BIT: u32 = 9;
 
 /// The race manager: the ticks raced, the rider pointers, the view a replay is watched through,
 /// and the numbers of riders and players.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_TICKS: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_REPLAY_VIEW: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_RIDER_COUNT: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_PLAYER_COUNT: u32 = 0x7c;
 const VIEW_RIDER: u32 = 0x18;
 
@@ -796,7 +796,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     const RIDER_RANKING: u32 = 0xec;

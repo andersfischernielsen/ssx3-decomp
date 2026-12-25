@@ -106,7 +106,6 @@ fn a_ustr_copy(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, elf_image, fakes};

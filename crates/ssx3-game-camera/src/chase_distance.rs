@@ -9,27 +9,37 @@ use crate::chase_view::{
     set_vec, sub, vector,
 };
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 const ZERO: FpuF32 = FpuF32::ZERO;
 const ONE: FpuF32 = FpuF32::ONE;
 
-// ChaseCameraAlgorithm
-const FOV: u32 = 0;
-const LOOK_AT: u32 = 0x20;
-const EYE: u32 = 0x40;
-const FOLLOW: u32 = 0x1d0;
-const EYE_DROP: u32 = 0x1d4;
-const FOV_SCALE: u32 = 0x1dc;
-const LOOK_HEIGHT: u32 = 0x1e4;
-const BOOST_BONUS: u32 = 0x1e8;
-const LAST_BOOST: u32 = 0x1ec;
-const EYE_SLOPE: u32 = 0x204;
-const LOOK_SLOPE: u32 = 0x208;
+/// A chase-algorithm vector field as VU lanes.
+fn vec(v: [u32; 4]) -> Vec4 {
+    Vec4 {
+        x: VuF32(v[0]),
+        y: VuF32(v[1]),
+        z: VuF32(v[2]),
+        w: VuF32(v[3]),
+    }
+}
+
+/// VU lanes as a chase-algorithm vector field.
+fn field(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
+/// Which point `offset_point` moves.
+#[derive(Clone, Copy)]
+enum Point {
+    LookAt,
+    Eye,
+}
 
 // Rider camera state, often in the caller's frame
 const DIRECTION: u32 = 0x30;
@@ -48,16 +58,22 @@ fn blend(old: FpuF32, sample: FpuF32, keep: FpuF32) -> (FpuF32, FpuF32) {
 
 /// Move the look-at point up or the eye down. The scaled up vector remains
 /// in v0, including its upper two lanes, and the height in v1.
-fn offset_point(c: &mut Cpu, point: Addr, amount: FpuF32, down: bool) {
+fn offset_point(c: &mut Cpu, algo: Addr, point: Point, amount: FpuF32, down: bool) {
     let up = WORLD_UP.read_vec4(c);
     let offset = scale(c, up, amount);
-    let old = point.read_vec4(c);
+    let old = read_chase(c, algo.0, |x| match point {
+        Point::LookAt => vec(x.target_pos),
+        Point::Eye => vec(x.position),
+    });
     let new = if down {
         sub(c, old, offset)
     } else {
         add(c, old, offset)
     };
-    point.write_vec4(c, new);
+    with_chase(c, algo.0, |x| match point {
+        Point::LookAt => x.target_pos = field(new),
+        Point::Eye => x.position = field(new),
+    });
     abi::set_reg(c, AT, u64::from(ONE.0));
     abi::set_gpr128(c, V0, offset.to_bits());
     abi::set_reg(c, V1, abi::mfc1(amount));
@@ -93,15 +109,15 @@ fn a_apply_target_height(c: &mut Cpu) {
         let slope = if state.off(AIR).lw(c) == 0 {
             state.off(SLOPE).read_fpu(c)
         } else {
-            algo.off(LOOK_SLOPE).read_fpu(c)
+            FpuF32(read_chase(c, algo.0, |x| x.last_target_crouch_factor))
         };
         // Both height steps publish their slope before sampling boost.
-        algo.off(LOOK_SLOPE).write_fpu(c, slope);
+        with_chase(c, algo.0, |x| x.last_target_crouch_factor = slope.0);
         let boost = state.off(BOOST).read_fpu(c);
-        let old = algo.off(LOOK_HEIGHT).read_fpu(c);
+        let old = FpuF32(read_chase(c, algo.0, |x| x.last_height));
         let height = target_height(c, old, ramp, slope, boost, tuning);
-        algo.off(LOOK_HEIGHT).write_fpu(c, height);
-        offset_point(c, algo.off(LOOK_AT), height, false);
+        with_chase(c, algo.0, |x| x.last_height = height.0);
+        offset_point(c, algo, Point::LookAt, height, false);
         abi::set_reg(c, A2, algorithm);
         call_ptr(c, CHECK_DISTANCE, 0x0016_2c68)
     });
@@ -155,21 +171,26 @@ fn a_apply_follow_distance(c: &mut Cpu) {
         let dir = state.off(DIRECTION).read_vec4(c);
         let distance = speed_distance(speed, base, gain, offset, gp_float(c, 0x6ac4));
         let boost = state.off(BOOST).read_fpu(c);
-        if algo.off(LAST_BOOST).read_fpu(c).lt(boost) {
-            algo.off(BOOST_BONUS)
-                .write_fpu(c, boost_gain * boost.sqrt());
+        if FpuF32(read_chase(c, algo.0, |x| x.last_boost_warp)).lt(boost) {
+            let warp = (boost_gain * boost.sqrt()).0;
+            with_chase(c, algo.0, |x| x.extra_boost_dist = warp);
         }
-        let bonus = (algo.off(BOOST_BONUS).read_fpu(c) - per_tick_step(c, decay)).max(ZERO);
-        let old = algo.off(FOLLOW).read_fpu(c);
+        let stored = FpuF32(read_chase(c, algo.0, |x| x.extra_boost_dist));
+        let bonus = (stored - per_tick_step(c, decay)).max(ZERO);
+        let old = FpuF32(read_chase(c, algo.0, |x| x.last_dist));
         // The second boost read sees the new bonus if the two fields overlap.
         let current = state.off(BOOST).read_fpu(c);
-        algo.off(LAST_BOOST).write_fpu(c, current);
-        algo.off(BOOST_BONUS).write_fpu(c, bonus);
+        with_chase(c, algo.0, |x| {
+            x.last_boost_warp = current.0;
+            x.extra_boost_dist = bonus.0;
+        });
         let (follow, back) = follow_distance(c, dir, old, distance + bonus, grow, shrink);
-        algo.off(FOLLOW).write_fpu(c, follow);
-        let look = algo.off(LOOK_AT).read_vec4(c);
+        let look = with_chase(c, algo.0, |x| {
+            x.last_dist = follow.0;
+            vec(x.target_pos)
+        });
         let eye = sub(c, look, back);
-        algo.off(EYE).write_vec4(c, eye);
+        with_chase(c, algo.0, |x| x.position = field(eye));
         abi::set_reg(c, AT, u64::from(ONE.0));
         abi::set_reg(c, V1, algorithm);
         abi::set_gpr128(c, V0, eye.to_bits());
@@ -223,12 +244,13 @@ fn a_apply_side_offset(c: &mut Cpu) {
     let side = abi::farg(c, 0);
     let look_factor = abi::farg(c, 1);
     with_frame(c, 0x50, |c| {
-        let look = algo.off(LOOK_AT).read_vec4(c);
-        let eye = algo.off(EYE).read_vec4(c);
+        let (look, eye) = read_chase(c, algo.0, |x| (vec(x.target_pos), vec(x.position)));
         let up = WORLD_UP.read_vec4(c);
         if let Some((eye, look)) = side_offset(c, look, eye, up, side, look_factor) {
-            algo.off(EYE).write_vec4(c, eye);
-            algo.off(LOOK_AT).write_vec4(c, look);
+            with_chase(c, algo.0, |x| {
+                x.position = field(eye);
+                x.target_pos = field(look);
+            });
         }
         call_ptr(c, CHECK_DISTANCE, 0x0016_3264)
     });
@@ -280,12 +302,12 @@ fn a_apply_camera_height(c: &mut Cpu) {
             let term = state.off(SLOPE).read_fpu(c);
             ramp * ramp * slope_gain * (term - FpuF32(0x3f00_0000))
         } else {
-            algo.off(EYE_SLOPE).read_fpu(c)
+            FpuF32(read_chase(c, algo.0, |x| x.last_crouch_factor))
         };
         let scaled = over * gp_float(c, 0x6ab4);
-        algo.off(EYE_SLOPE).write_fpu(c, slope);
+        with_chase(c, algo.0, |x| x.last_crouch_factor = slope.0);
         let boost = state.off(BOOST).read_fpu(c);
-        let old = algo.off(EYE_DROP).read_fpu(c);
+        let old = FpuF32(read_chase(c, algo.0, |x| x.last_drop));
         let drop = camera_height(
             c,
             old,
@@ -295,8 +317,8 @@ fn a_apply_camera_height(c: &mut Cpu) {
             boost,
             [gain, offset, boost_gain, smoothing],
         );
-        algo.off(EYE_DROP).write_fpu(c, drop);
-        offset_point(c, algo.off(EYE), drop, true);
+        with_chase(c, algo.0, |x| x.last_drop = drop.0);
+        offset_point(c, algo, Point::Eye, drop, true);
         abi::set_reg(c, A2, algorithm);
         call_ptr(c, CHECK_DISTANCE, 0x0016_33a0)
     });
@@ -343,10 +365,12 @@ fn a_apply_fov(c: &mut Cpu) {
         let speed = rider.off(SPEED).read_fpu(c);
         let boost = rider.off(BOOST).read_fpu(c);
         let state = rider.off(MAIN_STATE).lw(c);
-        let old = algo.off(FOV_SCALE).read_fpu(c);
+        let old = FpuF32(read_chase(c, algo.0, |x| x.last_view_scalar));
         let (scale, angle) = fov(c, state, speed, boost, old, tuning);
-        algo.off(FOV_SCALE).write_fpu(c, scale);
-        algo.off(FOV).write_fpu(c, angle);
+        with_chase(c, algo.0, |x| {
+            x.last_view_scalar = scale.0;
+            x.fov = angle.0;
+        });
         abi::set_reg(c, A2, state);
         abi::set_reg(c, AT, u64::from(ONE.0));
         abi::set_reg(c, V0, 1);
@@ -380,7 +404,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, STATE, apply_boundary, apply_machine};

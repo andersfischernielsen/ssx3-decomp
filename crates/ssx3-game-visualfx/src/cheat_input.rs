@@ -40,7 +40,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x002f_6ac8, a_record, "RiderBase_RecordCheatCodeInput")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes, fill};

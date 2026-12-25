@@ -750,7 +750,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_10b0, a_rider_update_impacts, "Rider_UpdateImpacts"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // Rider offsets the fixtures write raw.
     const BRAKE_CUR: u32 = 0x214;

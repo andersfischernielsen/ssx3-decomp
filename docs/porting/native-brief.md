@@ -77,6 +77,11 @@ One `#[test]` per function, from `difftest::fakes::boundary(old, typed, seeds, s
 - A function that awaits: use `run_job` with a driver that polls it to completion; compare as above.
 - A function with no guest-visible effect except through hooks (the SND link): test through a
   recording hook (see `game/lib/sndlink.rs`).
+- The test's outcomes are recorded and replayed on another platform without the oracle
+  (`docs/porting/oracle-vectors.md`). So the fixture writes no game data and reads no file, and
+  computes the same bits everywhere: `difftest::Portable` (`x.psin()`, ...) in place of host
+  libm, `difftest::canon(v)` for host arithmetic that can meet a NaN, `difftest::fmin` in place
+  of `f32::min`. Call old bodies only through the harness.
 - Never weaken a fixture to hide a failing case without saying so. In a failing test's
   `"x vs y"` lines, x is the old body and y the typed one.
 

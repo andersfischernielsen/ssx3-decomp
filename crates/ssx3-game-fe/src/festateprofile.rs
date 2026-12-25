@@ -125,7 +125,7 @@ const BEGIN_SAVE: u32 = 0x0023_cae8;
 const STATUS_TEXT: u32 = 0x0024_1e18;
 const NO_CARDS: u32 = 0x001d_8240;
 const NEXT_DEVICE: u32 = 0x001d_97e0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CARD_ERROR_TEXT: u32 = 0x0024_1710;
 const SET_WRAPPED: u32 = 0x003a_0d00;
 const SET_WIDE_STRING: u32 = 0x003a_0e90;
@@ -1293,7 +1293,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};

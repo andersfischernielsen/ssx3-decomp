@@ -608,7 +608,7 @@ fn a_game_module_render(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0022_b008, a_game_module_render, "GameModule_Render")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     //! `GameModule_Render` against the old body. Branches: graphics not ready (returns 0), the
     //! views already latched / just ready / not ready (latching `+0x9c`/`+0xa0`), the loader

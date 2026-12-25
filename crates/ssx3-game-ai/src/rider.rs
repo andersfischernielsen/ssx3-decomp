@@ -67,7 +67,7 @@ const HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// position quadword, then the orientation quaternion at `+0x10`.
 const SKEL_BONES: u32 = 0x2c;
 /// A bone's orientation quaternion (x, y, z, w) at `+0x10..+0x1c`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BONE_QUAT: u32 = 0x10;
 
 /// The start marker (`sPathEntry`): position at `+8` (x, y, z), direction at `+0x14`.
@@ -569,7 +569,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const R_START_ID: u32 = 0x86c;

@@ -193,7 +193,7 @@ const GP_ENGINE: u32 = 0x84c;
 const E_ANIM_BANKS: u32 = 0xa28;
 const E_SOUND_BANKS: u32 = 0xa38;
 /// The rider table's rider limit (`+0x78`; `+0x7c` is the other count).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_LIMIT: u32 = 0x78;
 /// A script node: three rider indices (`+0`, `+4`, `+8`).
 const NODE_RIDER_B: u32 = 0x4;
@@ -264,11 +264,11 @@ const VIEW_WORD: u32 = 0x4;
 // The world (`gp - 0x848`).
 const GP_WORLD: u32 = 0x848;
 const W_MANAGER: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const M_RIDERS: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_COUNT: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_SLOTS: u32 = 0x40;
 /// A rider's input map, and the HUD owner's state table offset.
 const RIDER_INPUT: u32 = 0xdf0;
@@ -1541,7 +1541,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

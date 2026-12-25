@@ -278,7 +278,6 @@ mod tests {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod boundary {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

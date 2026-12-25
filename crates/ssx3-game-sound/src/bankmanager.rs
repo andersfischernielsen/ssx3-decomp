@@ -1174,7 +1174,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // read their answers from a script in the fixture area.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

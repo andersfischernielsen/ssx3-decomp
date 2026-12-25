@@ -74,18 +74,18 @@ const DB_ENTRIES: u32 = 0x04;
 const GROUP_COUNT: u32 = 0x2c;
 const GROUP_FIRST: u32 = 0xa4;
 const LOOKUP_COUNTS: u32 = 0x11c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LOOKUP_INDEX: u32 = 0x194;
 
 /// The 0x4c-byte race DB, 0xa8-byte player DB, 0x20-byte rules block and profile blocks.
 const RACE_DB: u32 = 0x0053_05b0;
 const PLAYER_DB: u32 = 0x0053_5b20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PLAYER_DB_SIZE: u32 = 0xa8;
 const PLAYER_CHAR0: u32 = 0x11;
 const PLAYER_CHAR1: u32 = 0x2d;
 const RULES_BLOCK: u32 = 0x0053_08b8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RULES_SIZE: u32 = 0x20;
 
 /// `BEBoltInt_DispatchCategory`: the 10-word category jump table and the base of the name strings.
@@ -1087,7 +1087,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -31,7 +31,7 @@ type R<T> = Result<T, Unwound>;
 /// `libmpeg_SetupPredBlock` (0x00404758).
 const LIBMPEG_SETUP_PRED_BLOCK: u32 = 0x0040_4758;
 /// `libmpeg_DualPrimeArithmetic` (0x00405e30).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIBMPEG_DUAL_PRIME: u32 = 0x0040_5e30;
 /// `libmpeg_Errorf` (0x00403470).
 const LIBMPEG_ERRORF: u32 = 0x0040_3470;
@@ -830,7 +830,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

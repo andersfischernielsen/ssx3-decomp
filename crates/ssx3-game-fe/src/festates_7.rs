@@ -6215,7 +6215,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -10204,7 +10203,6 @@ mod tests {
 /// Not compared on purpose: `v0` at the end (a void function: the old body leaves a constant from
 /// its loop test there).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod display_status_tests {
     use super::*;
     use crate::difftest::{self, fakes};

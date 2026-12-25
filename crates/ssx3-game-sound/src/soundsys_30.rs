@@ -71,7 +71,7 @@ const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 
 /// The race-manager AI rider 0 pointer (`((cAI*)cAudioInterface_getAI())->Riders[0]`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS_0: u32 = 0x28;
 
 /// `cBankManager` / `cBankMonitor`: the monitor/queue base inside the manager (`+0x1d8`), the
@@ -447,7 +447,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

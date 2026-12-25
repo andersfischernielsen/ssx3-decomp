@@ -149,7 +149,7 @@ fn a_rider_update_bounds(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_e150, a_rider_update_bounds, "Rider_UpdateBounds")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

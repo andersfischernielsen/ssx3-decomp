@@ -713,7 +713,6 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
 // state behind the caller's back. A seed reaches every sub-block of the block over the 256 runs.
 // Not covered: more than five trick-name lines. Not reproduced: cycle charges, register residue.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::hud_render::Item;

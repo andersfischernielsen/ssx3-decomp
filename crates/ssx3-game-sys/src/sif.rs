@@ -2418,7 +2418,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // dropped, its interrupt masks become `irq_enable` records). The heavy library callees are
 // replaced by gated fakes (gate word `GATE`; a callee's result can be forced).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{

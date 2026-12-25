@@ -2380,7 +2380,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 // (0x4c6c08) are filled by the fixture: the group counts and starts as the game builds them
 // (sometimes perturbed), every message in the group that covers it.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

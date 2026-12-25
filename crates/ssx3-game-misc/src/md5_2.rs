@@ -172,7 +172,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0031_c350, a_md5_transform, "MD5
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

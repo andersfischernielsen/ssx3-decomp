@@ -241,9 +241,9 @@ const STRCPY: u32 = 0x0041_66f4;
 const STRCAT: u32 = 0x0041_62d0;
 const STRNCPY: u32 = 0x0041_6ce0;
 const MEMSET: u32 = 0x0041_6210;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SPRINTF: u32 = 0x0041_7828;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_TEXT: u32 = 0x0039_1fb0;
 const UI_TEXT_GET_FONT: u32 = 0x003a_04f0;
 const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
@@ -251,7 +251,7 @@ const UI_TEXT_SET_WIDE_STRING: u32 = 0x003a_0e90;
 const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
 const USTR_LEN: u32 = 0x003d_bca0;
 const USTR_COPY: u32 = 0x003d_be20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const USTR_TO_ASCII: u32 = 0x003d_cb20;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BX_STRING_RELEASE: u32 = 0x0031_80b8;
@@ -3075,7 +3075,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
