@@ -43,6 +43,7 @@ use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_render::model_view::{Row, world_to_clip_matrix_value};
 
 type R<T> = Result<T, Unwound>;
@@ -94,8 +95,6 @@ const NASH_CLEARED: [u32; 13] = [
     0x94, 0x1098, 0x209c, 0x40a0, 0x50a8, 0x70ac, 0x78b4, 0x7abc, 0x7bc0, 0x7fc4, 0x50a4, 0x78b0,
     0x7ab8,
 ];
-/// The occlusion manager's occluder mask.
-const OCC_MASK: u32 = 0x110;
 /// The eight octant roots: cell at +0, node at +0x10, `0x14` bytes apart.
 const ROOT_NODE: u32 = 0x10;
 const ROOT_SIZE: u32 = 0x14;
@@ -835,10 +834,10 @@ pub fn nash_gather_visible(
 
     let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
     let first_node = c.lw(roots.wrapping_add(ROOT_NODE));
-    let mask = c.lw((occ as u32).wrapping_add(OCC_MASK));
+    let mask = c.read_object::<OcclusionMan, _>(occ as u32, |man| man.mask);
     with_stack(c, CULL_CONTEXT_BYTES, |c, ctx| {
         c.sw(ctx.wrapping_add(CULL_OCCLUSION), occ);
-        c.sw(ctx.wrapping_add(CULL_MASK), mask);
+        c.bus.write32(ctx.wrapping_add(CULL_MASK), mask);
         c.sw(ctx.wrapping_add(CULL_WORLD), this64);
         c.sw(ctx.wrapping_add(CULL_INSIDE), 0);
         if first_node != 0 {
@@ -2167,7 +2166,7 @@ mod gather_tests {
     //! (the typed side halts there), unwinding callees (DET fakes never unwind).
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
@@ -2230,7 +2229,7 @@ mod gather_tests {
             ssx3_ee::s06::f_002425c0__generated,
             OCCLUSION_MAN_BUILD_VISIBLE,
         ) {
-            bump(c, OCC + OCC_MASK);
+            c.with_view::<OcclusionMan, _>(OCC, |man| man.mask = man.mask.wrapping_add(1));
         }
     }
 
@@ -2454,6 +2453,7 @@ mod gather_tests {
         let hook_arg = r.next_u32();
         c.g[A3][0] = hook_arg as u64;
         c.g[T0][0] = r.next_u32() as u64;
+        hold_live::<OcclusionMan>(c, OCC);
     }
 
     #[test]

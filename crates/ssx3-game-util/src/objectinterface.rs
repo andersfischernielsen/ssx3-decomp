@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, OcclusionMan};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,12 +57,15 @@ const WORLD_INSTANCES_MAN: u32 = 0x84;
 const MAN_INSTANCES: u32 = 0x88;
 #[cfg(all(test, feature = "ee-reference"))]
 const MAN_OCCLUSION: u32 = 0x8c;
-/// The occlusion manager: the instance count (`+0x10c`), the candidate mask (`+0x110`) and the
-/// instance pointers (`+0x8`, 8 bytes apart).
+/// The occlusion manager: the number of active curtains (`+0x10c`), the candidate mask (`+0x110`)
+/// and the curtain pointers (`+0x8`, 8 bytes apart).
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_COUNT: u32 = 0x10c;
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_MASK: u32 = 0x110;
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_INSTANCES: u32 = 0x8;
-/// An instance's six clip-test quadwords (`+0x50..+0x90`).
+/// An instance's five clip-test quadwords (`+0x50..+0x90`).
 const INST_CLIP: u32 = 0x50;
 /// The VU0 microprogram of the clip test, as VI27 wants it (byte address 0x828 >> 3).
 const OCC_MICROPROGRAM: u32 = 0x828 >> 3;
@@ -152,13 +155,8 @@ pub fn world_is_occluded(c: &mut Cpu, p: u32) -> bool {
     let world = rd32(c, WORLD_PTR);
     let man = rd32(c, world + WORLD_INSTANCES_MAN);
     let occ = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
-    let count = rd32(c, occ + OCC_COUNT) as i32;
-    let mask = rd32(c, occ + OCC_MASK);
-    for i in 0..count.max(0) as u32 {
-        if mask & (1u32 << (i & 31)) == 0 {
-            continue;
-        }
-        let m = rd32(c, occ + OCC_INSTANCES + 8 * i);
+    let curtains = c.read_object::<OcclusionMan, _>(occ, |man| man.active_in(man.mask));
+    for (_, m) in curtains {
         for q in 0..5 {
             c.lqc2(1 + q, m.wrapping_add(INST_CLIP + 0x10 * q as u32));
         }
@@ -933,7 +931,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.
@@ -1118,6 +1116,7 @@ mod tests {
                 pts,
                 [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
             );
+            hold_live::<OcclusionMan>(c, inst);
             args(c, &[pts]);
         });
     }
