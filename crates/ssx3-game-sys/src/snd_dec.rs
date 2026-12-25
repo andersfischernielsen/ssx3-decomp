@@ -407,54 +407,62 @@ const FRAME_SCRATCH: u32 = 0x210;
 
 /// `void SND_UtkLpcFilter(int blocks, float a[12], float hist[12], float *x)` (0x3ce410,
 /// `lpcSynthesisFilter`): the 12-tap all-pole synthesis filter, in place over `blocks` (at least
-/// one) blocks of 12 samples: `y[n] = x[n] + sum_k a[k] y[n - 1 - k]`. The history is a ring in
-/// `h` (sample `j` reads tap `k` from `h[(k - j) mod 12]` and writes `h[11 - j]`); each sum is
-/// accumulated in the original order (tap 0 first in a block's first sample, taps 1..11 then 0
-/// in the others), every product rounded as `madd.s` does.
+/// one) blocks of 12 samples: `y[n] = x[n] + sum_k a[k] y[n - 1 - k]`. `hist` holds the last
+/// outputs, newest first. Each sum is accumulated in the original order (tap 0 first in a block's
+/// first sample, taps 1..11 then 0 in the others), every product rounded as `madd.s` does.
+///
+/// After the first sample of a block, tap 0 comes last. So two samples run side by side there: only
+/// the last term of the second waits for the first.
 pub fn utk_lpc_filter(c: &mut Cpu, blocks: u32, coefs: u32, hist: u32, x: u32) {
+    const LAST: usize = LPC_ORDER - 1;
+    const NEWEST: usize = 2 * LPC_ORDER - 1;
     let zero = FpuF32::ZERO;
-    let mut a = [zero; 12];
-    for (k, tap) in a.iter_mut().enumerate() {
-        *tap = rf(c, coefs.wrapping_add(4 * k as u32));
+    let a: [FpuF32; LPC_ORDER] = std::array::from_fn(|k| rf(c, coefs.wrapping_add(4 * k as u32)));
+    // The outputs before the block, then the block's, oldest first.
+    let mut y = [zero; NEWEST + 1];
+    for k in 0..LPC_ORDER {
+        y[LAST - k] = rf(c, hist.wrapping_add(4 * k as u32));
     }
-    let mut h = [zero; 12];
-    for (k, y) in h.iter_mut().enumerate() {
-        *y = rf(c, hist.wrapping_add(4 * k as u32));
-    }
-    for (k, tap) in a.iter().enumerate() {
-        c.f[k] = tap.0;
-    }
-    c.f[31] = zero.0;
+    let term =
+        |acc, y: &[FpuF32; NEWEST + 1], n: usize, k: usize| FpuF32::madd(acc, a[k], y[n - 1 - k]);
     let mut left = blocks as i32;
     let mut x_at = x;
-    loop {
+    let (last, acc) = loop {
         left = left.wrapping_sub(1);
-        let mut last = zero;
-        let mut acc = zero;
-        for j in 0..12usize {
-            last = rf(c, x_at.wrapping_add(4 * j as u32));
-            acc = last + zero;
-            for t in 0..12usize {
-                let k = if j == 0 { t } else { (t + 1) % 12 };
-                acc = FpuF32::madd(acc, a[k], h[(k + 12 - j) % 12]);
+        let x: [FpuF32; LPC_ORDER] =
+            std::array::from_fn(|j| rf(c, x_at.wrapping_add(4 * j as u32)));
+        let acc = (0..LPC_ORDER).fold(x[0] + zero, |acc, k| term(acc, &y, LPC_ORDER, k));
+        y[LPC_ORDER] = FpuF32::madd(acc, zero, zero);
+        for j in (1..LAST).step_by(2) {
+            let n = LPC_ORDER + j;
+            let (mut first, mut second) = (x[j] + zero, x[j + 1] + zero);
+            for k in 1..LPC_ORDER {
+                first = term(first, &y, n, k);
+                second = term(second, &y, n + 1, k);
             }
-            let y = FpuF32::madd(acc, zero, zero);
-            h[11 - j] = y;
-            wf(c, x_at.wrapping_add(4 * j as u32), y);
+            y[n] = FpuF32::madd(term(first, &y, n, 0), zero, zero);
+            y[n + 1] = FpuF32::madd(term(second, &y, n + 1, 0), zero, zero);
         }
-        x_at = x_at.wrapping_add(0x30);
-        for (k, y) in h.iter().enumerate() {
-            c.f[12 + k] = y.0;
+        let acc = (1..LPC_ORDER).fold(x[LAST] + zero, |acc, k| term(acc, &y, NEWEST, k));
+        let acc = term(acc, &y, NEWEST, 0);
+        y[NEWEST] = FpuF32::madd(acc, zero, zero);
+        y.copy_within(LPC_ORDER.., 0);
+        for (j, y) in y[..LPC_ORDER].iter().enumerate() {
+            wf(c, x_at.wrapping_add(4 * j as u32), *y);
         }
-        c.f[30] = last.0;
-        c.facc = acc.0;
+        x_at = x_at.wrapping_add(4 * LPC_ORDER as u32);
         if left <= 0 {
-            break;
+            break (x[LAST], acc);
         }
+    };
+    for k in 0..LPC_ORDER {
+        c.f[k] = a[k].0;
+        c.f[12 + k] = y[LAST - k].0;
+        wf(c, hist.wrapping_add(4 * k as u32), y[LAST - k]);
     }
-    for (k, y) in h.iter().enumerate() {
-        wf(c, hist.wrapping_add(4 * k as u32), *y);
-    }
+    c.f[30] = last.0;
+    c.f[31] = zero.0;
+    c.facc = acc.0;
 }
 
 // --- The bit reader and the synthesis helpers. -----------------------------------------------
@@ -3327,12 +3335,27 @@ mod tests {
     }
 
     /// One to three blocks, and the counts below one (one block still runs); finite and edge
-    /// floats.
+    /// floats. The first case has one block whose last sum ends at -0, which the final `+ 0` makes
+    /// +0, and a denormal tap.
     #[test]
     fn utk_lpc_filter_boundary() {
+        /// The FPU registers the filter leaves, for the comparison.
+        fn record(c: &mut Cpu) {
+            let left = c.f;
+            for (i, bits) in left.into_iter().chain([c.facc]).enumerate() {
+                word(c, FPU_LEFT + 4 * i as u32, bits);
+            }
+        }
+        const FPU_LEFT: u32 = OUT + 0x1000;
         run(
-            ssx3_ee::s14::f_003ce410__generated,
-            a_utk_lpc_filter,
+            |c| {
+                ssx3_ee::s14::f_003ce410__generated(c);
+                record(c);
+            },
+            |c| {
+                a_utk_lpc_filter(c);
+                record(c);
+            },
             0x003c_e410,
             SEEDS,
             &|c, r, seed| {
@@ -3343,7 +3366,19 @@ mod tests {
                 } else {
                     floats(c, r, OUT, 36, 100.0);
                 }
-                let blocks = pick(r, &[1, 2, 3, 0, 0xffff_ffff]);
+                let mut blocks = pick(r, &[1, 2, 3, 0, 0xffff_ffff]);
+                if seed == 0 {
+                    blocks = 1;
+                    for i in 0..LPC_ORDER as u32 {
+                        for at in [ARR, ARR + 0x40, OUT] {
+                            word(c, at + 4 * i, 0);
+                        }
+                    }
+                    word(c, ARR, 1.0f32.to_bits());
+                    word(c, ARR + 4, 1);
+                    word(c, OUT + 4 * 10, 0x0080_0000);
+                    word(c, OUT + 4 * 11, 0x8080_0001);
+                }
                 args(c, &[blocks, ARR, ARR + 0x40, OUT]);
             },
         );
