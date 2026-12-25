@@ -2,17 +2,14 @@
 
 use super::{
     BUILD_OUTPUT_VIEW, COMPUTE_ANGLES, Cpu, DEFAULT3_CTOR, DEFAULT3_DTOR, FpuF32, GET_VIEW, R, V4,
-    VuF32, build_view_matrix, framed, gcall, rdq, wrf, wrq,
+    VuF32, build_view_matrix, framed, gcall, rdq,
 };
 
-use ssx3_game_base::race::camera_base;
+use ssx3_game_base::race::{camera_base, with_chase};
 
 const LEGACY_ABI_BYTES: u32 = 0x450;
-const ALGORITHM_LOOK: u32 = 0x20;
-const ALGORITHM_POSITION: u32 = 0x40;
 const OUTPUT_VIEW: u32 = 0x390;
 const VIEW_ROTATION: u32 = 0x10;
-const W_LANE: u32 = 0x0c;
 
 enum Inputs {
     Addresses { position: u32, look: u32 },
@@ -44,16 +41,21 @@ fn legacy_algorithm_bridge(c: &mut Cpu, camera: u32, inputs: Inputs) -> R<()> {
 fn snap(c: &mut Cpu, camera: u32, algorithm: u32, inputs: Inputs) -> R<()> {
     gcall(c, DEFAULT3_CTOR, [algorithm])?;
     let (position, look) = match inputs {
-        Inputs::Addresses { position, look } => {
+        // Either can point into a typed chase algorithm (the camera's own).
+        Inputs::Addresses { position, look } => c.peek_at(&[position, look], |c| {
             let look = rdq(c, look);
             (rdq(c, position), look)
-        }
+        }),
         Inputs::Values { position, look } => (position, look),
     };
-    wrq(c, algorithm + ALGORITHM_LOOK, look);
-    wrq(c, algorithm + ALGORITHM_POSITION, position);
-    wrf(c, algorithm + ALGORITHM_POSITION + W_LANE, FpuF32::ONE);
-    wrf(c, algorithm + ALGORITHM_LOOK + W_LANE, FpuF32::ONE);
+    // The constructor made the frame's algorithm a typed object.
+    with_chase(c, algorithm, |a| {
+        let one = FpuF32::ONE.0;
+        a.target_pos = look.map(|l| l.0);
+        a.position = position.map(|l| l.0);
+        a.position[3] = one;
+        a.target_pos[3] = one;
+    });
     gcall(c, COMPUTE_ANGLES, [algorithm, 1])?;
     gcall(c, BUILD_OUTPUT_VIEW, [algorithm])?;
     let output = algorithm + OUTPUT_VIEW;

@@ -851,7 +851,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0013_fad8, a_obj_ptr_array_sort, "ObjPtrArray_Sort"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const WALLS_MASK: u32 = 0x28;
     use super::*;

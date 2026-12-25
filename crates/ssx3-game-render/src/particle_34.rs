@@ -64,7 +64,7 @@ const GM_BUF_ADDR: u32 = 0x5a00;
 const GM_MATRICES_VALID: u32 = 0x6b90;
 
 /// Deferred-draw ring (`cPS2DeferManager`) fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RING_COUNT: u32 = 0x00;
 const RING_ENTRIES: u32 = 0x80;
 const RING_KEY: u32 = 0x69cc0;
@@ -899,7 +899,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

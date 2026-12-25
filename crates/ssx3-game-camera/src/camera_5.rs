@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,13 +79,9 @@ const WORLD_SIDE: u32 = 0x004f_f140;
 /// image.
 const VTABLE_BASE: u32 = 0x0046_0000;
 
-/// The chase algorithm: the vtable (`+0x10`), the focus and eye the update stores (`+0x20`,
-/// `+0x40`), the owner rig (`+0x30`, its first word is the vtable of the virtual methods called
-/// below).
+/// The chase algorithm's vtable (`+0x10`); its other fields (focus `target_pos`, owner rig
+/// `target`, eye `position`) are `ChaseAlgorithm` fields.
 const CA_VTABLE: u32 = 0x10;
-const CA_FOCUS: u32 = 0x20;
-const CA_RIG: u32 = 0x30;
-const CA_EYE: u32 = 0x40;
 /// The rig's virtual methods, as byte offsets into its vtable (`{ short delta; short; fn }`): the
 /// focus point (slot 1) and the forward direction (slot 4); both write a quad through a hidden
 /// first argument.
@@ -96,14 +93,12 @@ const INFO_DIRECTION: u32 = 0x20;
 /// The matrix chase algorithm's orbit angle.
 const MC_ANGLE: u32 = 0x390;
 
-/// The spline camera: the three splines (x, y, z; 0xc bytes each), the field of view (`+0`), the
+/// The spline camera: the three splines (x, y, z; 0xc bytes each), the
 /// path length in time (`+0x3b4`), the time along the path (`+0x3b8`), the speed (`+0x3bc`), the
 /// lead along the forward direction (`+0x3c0`) and the height above the focus (`+0x3c4`).
 const SC_SPLINE_X: u32 = 0x390;
 const SC_SPLINE_Y: u32 = 0x39c;
 const SC_SPLINE_Z: u32 = 0x3a8;
-const SC_FOV: u32 = 0x0;
-const SC_KIND: u32 = 0xc;
 const SC_END: u32 = 0x3b4;
 const SC_TIME: u32 = 0x3b8;
 const SC_SPEED: u32 = 0x3bc;
@@ -166,10 +161,13 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
+/// A `ChaseAlgorithm` vector field (float bits) as VU lanes, and back.
+fn vq(a: [u32; 4]) -> V4 {
+    a.map(VuF32)
+}
+
+fn uq(v: V4) -> [u32; 4] {
+    v.map(|x| x.0)
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -759,7 +757,7 @@ fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let mut dir = if moving {
         gathered
     } else {
-        let rig = rd32(c, this + CA_RIG);
+        let rig = read_chase(c, this, |a| a.target);
         rig_quad_call(c, rig, RIG_FORWARD, buf + 0x80)?;
         let forward = rdq(c, buf + 0x80);
         if abs(forward[0]).lt(min) && abs(forward[1]).lt(min) {
@@ -777,11 +775,11 @@ fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let side = vscale(side, inv);
 
     // The focus: the rig's, plus a zero lift (up * 0).
-    let rig = rd32(c, this + CA_RIG);
+    let rig = read_chase(c, this, |a| a.target);
     rig_quad_call(c, rig, RIG_FOCUS, buf + 0xa0)?;
     let rig_focus = rdq(c, buf + 0xa0);
     let focus = vadd(rig_focus, vscale(up, VuF32::ZERO));
-    wrq(c, this + CA_FOCUS, focus);
+    with_chase(c, this, |a| a.target_pos = uq(focus));
 
     // The orbit angle, advanced and wrapped into one turn.
     let step = lit(c, 0x6bc0);
@@ -802,14 +800,14 @@ fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let angle = rdf(c, this + MC_ANGLE);
     let cos = math(c, MATH_COS, angle)?;
     let along = vscale(dir, vu(cos * radius));
-    let moved = vadd(rdq(c, this + CA_FOCUS), along);
+    let moved = vadd(vq(read_chase(c, this, |a| a.target_pos)), along);
     let angle = rdf(c, this + MC_ANGLE);
     let sin = math(c, MATH_SIN, angle)?;
     let across = vscale(side, vu(sin * radius));
     let on_orbit = vadd(moved, across);
     let height = lit(c, 0x6bb0);
     let eye = vadd(on_orbit, vscale(up, vu(height)));
-    wrq(c, this + CA_EYE, eye);
+    with_chase(c, this, |a| a.position = uq(eye));
     Ok(())
 }
 
@@ -840,8 +838,10 @@ pub fn spline_camera_ctor(
     }
     wrf(c, this + SC_LEAD, lead);
     wrf(c, this + SC_HEIGHT, height);
-    wrf(c, this + SC_FOV, fov);
-    wr32(c, this + SC_KIND, 0x4b);
+    with_chase(c, this, |a| {
+        a.fov = fov.0;
+        a.algorithm_type = 0x4b;
+    });
     for spline in splines {
         gcall(c, SPLINE_INIT, [spline, 4])?;
     }
@@ -894,7 +894,7 @@ fn spline_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let time = rdf(c, this + SC_TIME);
     let end = rdf(c, this + SC_END);
     let t = (time + dt).min(end);
-    let previous = rdq(c, this + CA_EYE);
+    let previous = vq(read_chase(c, this, |a| a.position));
     let step = rdf(c, this + SC_SPEED) * dt;
     let sample = spline_point(c, this, t)?;
     let length = fp(vlength(vsub(sample, previous)));
@@ -905,21 +905,22 @@ fn spline_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         let eased = (time + (t - time).div(rate)).min(end);
         wrf(c, this + SC_TIME, eased);
         let eye = spline_point(c, this, eased)?;
-        wrq(c, this + CA_EYE, eye);
+        with_chase(c, this, |a| a.position = uq(eye));
     }
 
     // The focus: the rig's, lifted along world up, and led along the rig's forward vector.
-    let rig = rd32(c, this + CA_RIG);
+    let rig = read_chase(c, this, |a| a.target);
     rig_quad_call(c, rig, RIG_FOCUS, buf + 0x20)?;
     let rig_focus = rdq(c, buf + 0x20);
     let height = rdf(c, this + SC_HEIGHT);
     let up = rdq(c, WORLD_UP);
     let lifted = vadd(rig_focus, vscale(up, vu(height)));
-    let rig = rd32(c, this + CA_RIG);
+    let rig = read_chase(c, this, |a| a.target);
     let lead = rdf(c, this + SC_LEAD);
     rig_quad_call(c, rig, RIG_FORWARD, buf + 0x50)?;
     let forward = rdq(c, buf + 0x50);
-    wrq(c, this + CA_FOCUS, vadd(lifted, vscale(forward, vu(lead))));
+    let focus = vadd(lifted, vscale(forward, vu(lead)));
+    with_chase(c, this, |a| a.target_pos = uq(focus));
     Ok(())
 }
 
@@ -1122,7 +1123,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1140,6 +1141,9 @@ mod tests {
     /// The algorithm / controller under test, the owner rig with its vtable, the spline points.
     const OBJ: u32 = DATA + 0xd000;
     const OWNER: u32 = DATA + 0xe000;
+    /// Chase algorithm offsets: the owner rig (`target`) and the eye (`position`).
+    const CA_RIG: u32 = 0x30;
+    const CA_EYE: u32 = 0x40;
     const VT: u32 = DATA + 0xe100;
     const PTS: u32 = DATA + 0xe200;
     /// A guest function with an override slot, used as the rig's method.

@@ -771,7 +771,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_9898, a_set_spin_amount, "RiderMetrix_SetSpinAmount"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

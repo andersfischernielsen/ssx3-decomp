@@ -52,7 +52,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0031_d5a8, a_eval_segment, "cCSICubicSpline_EvalSegment")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

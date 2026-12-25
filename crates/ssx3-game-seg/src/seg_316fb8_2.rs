@@ -975,7 +975,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_7ab8, a_svfscanf, "__svfsca
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
