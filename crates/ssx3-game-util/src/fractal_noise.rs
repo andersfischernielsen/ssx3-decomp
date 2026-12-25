@@ -44,7 +44,6 @@ fn a_fractal_1d(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use ssx3_ee_rt::cpu::reg::*;

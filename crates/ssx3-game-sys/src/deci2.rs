@@ -170,7 +170,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // (high bits of the 16-bit and byte arguments, both signs of the byte for `ReqSend`) and
 // unwind the callee in a third of the seeds (the `Err` path).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

@@ -3308,7 +3308,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // returning 0. Functions with no result compare RAM and calls only; the others also compare
 // `v0` (stored to `RES`; `f0` for `SND_Sinf`).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

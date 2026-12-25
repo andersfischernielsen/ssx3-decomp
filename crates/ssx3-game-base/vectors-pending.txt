@@ -1,0 +1,5 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+difftest::fakes::machine_rt_tests::extended_arguments_reach_the_audit_from_both_recorders
+difftest::fakes::machine_rt_tests::machine_rt_sets_up_the_runtime

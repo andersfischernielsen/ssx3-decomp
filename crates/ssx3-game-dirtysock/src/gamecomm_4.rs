@@ -78,7 +78,7 @@ const APP_BE: u32 = 0x78;
 const APP_GAME_MODULE: u32 = 0x84;
 
 /// `cGameComm` fields (C++ names from `include/online/gamecomm.h`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const C_CONNECTED: u32 = 0x0;
 const C_ERROR: u32 = 0x4;
 const C_DESYNC: u32 = 0xc;
@@ -681,7 +681,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

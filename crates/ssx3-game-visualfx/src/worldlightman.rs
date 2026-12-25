@@ -721,7 +721,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];

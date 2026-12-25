@@ -247,7 +247,6 @@ fn a_merge_pending(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};

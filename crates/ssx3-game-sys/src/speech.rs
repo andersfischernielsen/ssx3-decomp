@@ -3688,7 +3688,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_b3e0, a_get_event_param, "SPCH_GetEventParam"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

@@ -1,0 +1,23 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+engine_render::tests::a_state_finds_what_the_engine_leaves
+engine_render::tests::draw_states_that_move_between_edits
+engine_render::tests::engine_render_boundary
+engine_render::tests::overlapping_draw_states
+state_passes::tests::a_parent_that_closes_is_not_drawn
+state_passes::tests::a_parent_that_closes_is_not_updated
+state_passes::tests::close_all_boundary
+state_passes::tests::close_all_stops_and_goes_on
+state_passes::tests::find_state_boundary
+state_passes::tests::find_state_stops_and_goes_on
+state_passes::tests::get_active_state_boundary
+state_passes::tests::get_active_state_stops_and_goes_on
+state_passes::tests::has_state_in_phase_boundary
+state_passes::tests::render_boundary
+state_passes::tests::restart_state_in_phase_boundary
+state_passes::tests::set_parent_chain_visible_boundary
+state_passes::tests::update_boundary
+state_passes::tests::update_screens_boundary
+uistatestack::tests::ui_state_mgr_push_popup_boundary
+uistatestack::tests::ui_state_mgr_switch_state_close_popups_boundary

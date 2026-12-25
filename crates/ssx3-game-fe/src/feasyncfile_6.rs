@@ -3756,7 +3756,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
@@ -6430,7 +6429,6 @@ mod tests {
 /// `LABEL`, `StrHash` answers the real hash and `strlen` the real length of the remembered
 /// account.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod text_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
@@ -6908,7 +6906,6 @@ mod text_tests {
 /// not compared; the leaves, the real `strchr`/`strcmp` and every outside call are, with the
 /// heap (a bump allocator both sides advance alike) and the strings in it.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod room_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};

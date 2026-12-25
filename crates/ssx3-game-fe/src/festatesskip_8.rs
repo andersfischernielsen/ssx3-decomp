@@ -1421,7 +1421,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x001e_a930, hud1p_update_a, "cOVS
 /// do the same work and the whole-RAM diff checks their effects. The fakes of callees that take
 /// no float argument zero `f12`/`f13` before logging (the typed body leaves them alone).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod update_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
