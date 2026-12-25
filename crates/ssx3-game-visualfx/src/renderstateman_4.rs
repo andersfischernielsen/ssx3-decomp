@@ -79,9 +79,9 @@ const WP_KEY_LAST_WORD: u64 = 0x0b0b;
 /// manager (`gp + 0x2a90`, v-table at `+0x10d8`, slot `+0x248` = `DrawLineStrip(n, verts)`).
 const GP_APP_SUB: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PLAYER0: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_VTABLE: u32 = 0x6c0;
@@ -504,7 +504,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};

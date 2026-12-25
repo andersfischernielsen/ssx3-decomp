@@ -1513,7 +1513,6 @@ pub const OPEN_OWNED_INTERFACES: &[(u32, &str)] = &[
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};
@@ -2691,7 +2690,6 @@ mod tests {
 /// `map`: the typed side does the same work in Rust (the text setter's outside calls, the dirty and
 /// style slots, `FreeText`, the allocation and `CountLines`, stay faked and compared).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod n37_tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};

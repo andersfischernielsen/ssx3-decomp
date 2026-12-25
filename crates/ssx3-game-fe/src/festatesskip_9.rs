@@ -1028,7 +1028,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------------------------
 // Boundary tests.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};

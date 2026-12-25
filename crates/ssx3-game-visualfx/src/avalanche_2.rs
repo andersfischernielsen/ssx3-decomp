@@ -87,7 +87,7 @@ const GFX_SET_ROT_FN: u32 = 0x114;
 const WORLD_CAMERA: u32 = 0x84;
 const CAMERA_CURRENT: u32 = 0x14;
 const CAMERA_VIEWS: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
 const CAMERA_MATS: u32 = 0x18;
 const VIEW_ROTATION: u32 = 0x40;
@@ -109,7 +109,7 @@ const NODE_LENGTH: u32 = 0x100;
 const ONE_F32_BITS: u32 = 0x3f80_0000;
 
 /// Save-state record size and the stream `Write` slot.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SAVE_RECORD_WORDS: u32 = 32;
 const SAVE_RECORD_BYTES: u32 = 0x80;
 const SAVE_SLOT_TIME: u32 = 0x18;
@@ -126,9 +126,9 @@ const PAIR_NODE: u32 = 0x14;
 const PAIR_NODE_POSITION: u32 = 0x40;
 
 /// Rider chain `world+0x84 -> +0xc -> +0x28 -> +0x6c0`, and its `getPos` slot.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDER: u32 = 0x28;
 const RIDER_AVATAR: u32 = 0x6c0;
 const AVATAR_GET_POS_DELTA: u32 = 0x28;
@@ -728,7 +728,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

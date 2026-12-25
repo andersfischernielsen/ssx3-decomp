@@ -1,0 +1,17 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+debugmenu_13::tests::aivisual_effects_menus_static_init_destroy_boundary
+debugmenu_5::tests::visual_effects_menus_static_init_destroy_boundary
+game_3::tests::game_module_render_ui_boundary
+gameload_6::tests::app_module_enter_boundary
+gameload_6::tests::app_module_unload_boundary
+module_requests::tests::overlay_states_answer_through_their_own_tables
+render_passes::tests::game_module_end_bezier_pass_boundary
+render_passes::tests::game_module_render_bezier_patches_boundary
+render_passes::tests::game_module_render_models_boundary
+render_passes::tests::game_module_render_process_lists_boundary
+ssxapp_7::tests::game_module_render_boundary
+ssxappdtor::tests::stats_process_render_boundary
+streampause::tests::ssxapp_static_init_destruct_boundary
+view_cameras::tests::game_view_man_update_cameras_boundary

@@ -42,7 +42,6 @@ fn a_wrap_angle_pi(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0016_bce0, a_wrap_angle_pi, "Math_WrapAnglePi")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};

@@ -351,7 +351,6 @@ pub fn fe_module_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
 // Hold 0x001a1d50: fe_module_dtor omits unproved a2/a3 at the base
 // destructor (0x001957d0). Boundary prototype: tests::fe_module_dtor_boundary.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn fe_module_dtor_a(c: &mut Cpu) {
     let (this, flags) = (abi::arg64(c, 0), abi::arg64(c, 1));
     let ra = c.g[RA][0];
@@ -442,7 +441,6 @@ macro_rules! unary_value_adapter {
 macro_rules! unary_void_adapter {
     ($adapter:ident, $body:ident) => {
         #[cfg(test)]
-        #[cfg(feature = "ee-reference")]
         fn $adapter(c: &mut Cpu) {
             let this = abi::arg64(c, 0);
             let ra = c.g[RA][0];
@@ -457,7 +455,6 @@ macro_rules! unary_void_adapter {
 // Hold 0x001a2128: femodule_try_exit omits unproved a2/a3 at the movie
 // destructor (0x00253418). Boundary prototype: tests::femodule_try_exit_boundary.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 unary_value_adapter!(femodule_try_exit_a, femodule_try_exit);
 // Hold 0x001a2190: fe_module_unload omits the unproved CacheShutdown
 // (0x0019cf40).a3 and PreviewUnload (0x0019eba0).a3 via 0x001a04c8.
@@ -470,7 +467,6 @@ unary_value_adapter!(ovui_sound_ctor_a, ovui_sound_ctor);
 // FreeChanCaches (0x00311110); its compatibility lane is not yet a closed
 // consumer contract. Boundary prototype: tests::femodule_unload_anim_data_boundary.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn femodule_unload_anim_data_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if femodule_unload_anim_data(c).is_ok() {
@@ -737,7 +733,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

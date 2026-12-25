@@ -174,7 +174,7 @@ fn think_wipeout(c: &mut Cpu) {
     answer(c, |c| computer_actor_rider_think_wipeout(c, ai, control));
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     // The computer's `to_rail` word the fixtures write raw.
