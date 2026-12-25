@@ -34,7 +34,6 @@ pub mod path;
 pub mod sce;
 pub mod scripter;
 pub mod seg;
-pub mod sound;
 pub mod ui;
 pub mod util;
 pub mod visualfx;
@@ -63,7 +62,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(sce::overrides());
     v.extend(scripter::overrides());
     v.extend(seg::overrides());
-    v.extend(sound::overrides());
     v.extend(ui::overrides());
     v.extend(util::overrides());
     v.extend(visualfx::overrides());

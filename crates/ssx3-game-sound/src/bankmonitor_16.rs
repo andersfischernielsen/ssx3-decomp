@@ -946,6 +946,7 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -1169,6 +1170,18 @@ mod tests {
         );
     }
 
+    /// The comparison with every call coming back.
+    fn run_whole(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary(old, typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
+    }
+
+    /// [`run_whole`], and again with one of the first seven faked calls not coming back.
     fn run_calls(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
@@ -1176,17 +1189,23 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-            c.pc = entry;
-            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            arm(c);
-            put64(c, RESULT, 0);
-            for i in 0..64u32 {
-                put32(c, CFG + 4 * i, 0);
-            }
-            fix(c, &mut r, seed);
-        });
+        run_whole(old, typed, entry, seeds, fix);
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
+        fakes::boundary_mapped_unwinding(old, typed, 3 * seeds, 7, &setup, all, &[]);
+    }
+
+    /// A scrambled machine at `entry` with the fakes armed, then `fix`.
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        arm(c);
+        put64(c, RESULT, 0);
+        for i in 0..64u32 {
+            put32(c, CFG + 4 * i, 0);
+        }
+        fix(c, &mut r, seed);
     }
 
     macro_rules! v0_pair {
@@ -1813,7 +1832,7 @@ mod tests {
 
     #[test]
     fn path_nop_stub_wrapper_boundary() {
-        run_calls(
+        run_whole(
             old_nop_wrapper,
             new_nop_wrapper,
             0x003d_2fa0,
@@ -1839,7 +1858,7 @@ mod tests {
 
     #[test]
     fn path_get_time_value_wrapper_boundary() {
-        run_calls(
+        run_whole(
             old_time_wrapper,
             new_time_wrapper,
             0x003d_2fc0,

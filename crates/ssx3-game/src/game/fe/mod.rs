@@ -11,7 +11,6 @@ pub mod fememcardcallbacks;
 pub mod fepopup;
 pub mod fepopupmisc;
 pub mod fereal;
-pub mod feridermanager;
 pub mod festateaudiooptions;
 pub mod festatebigradio;
 pub mod festatebonusmaterial;
@@ -70,7 +69,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(fepopup::OVERRIDES);
     v.extend_from_slice(fepopupmisc::OVERRIDES);
     v.extend_from_slice(fereal::OVERRIDES);
-    v.extend_from_slice(feridermanager::OVERRIDES);
     v.extend_from_slice(festateaudiooptions::OVERRIDES);
     v.extend_from_slice(festatebigradio::OVERRIDES);
     v.extend_from_slice(festatebonusmaterial::OVERRIDES);

@@ -811,11 +811,13 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn answer64(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     macro_rules! gated_fakes {
@@ -1016,14 +1018,33 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-            c.pc = entry;
-            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            arm(c);
-            c.bus.write64(RESULT, 0);
-            fix(c, &mut r, seed);
-        });
+        fakes::boundary(old, typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
+    }
+
+    /// [`run_calls`], and `seeds` more machines on which one of the first `calls` calls does not
+    /// come back, each in turn.
+    fn run_stops(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        calls: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_calls(old, typed, entry, seeds, fix);
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
+        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, all, &[]);
+    }
+
+    /// A scrambled machine at `entry` with the fakes armed, then `fix`.
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        arm(c);
+        c.bus.write64(RESULT, 0);
+        fix(c, &mut r, seed);
     }
 
     // --- PATH_TrackUpdateAuxSendFade. -----------------------------------------------------------
@@ -1185,11 +1206,12 @@ mod tests {
     // hook-table stores and the v0 address 0x2ae000.
     #[test]
     fn path_plat_init_boundary() {
-        run_calls(
+        run_stops(
             old_plat_init,
             new_plat_init,
             0x002a_e048,
             160,
+            2,
             &|c, r, _| {
                 put64(c, CFG_ANS_CLIENT, rand64(r));
                 put64(c, CFG_CLOBBER_A3, rand64(r));
@@ -1207,11 +1229,12 @@ mod tests {
     // forwarded as the constructor's `this`, and the full 64-bit returned v0.
     #[test]
     fn song_instance_create_boundary() {
-        run_calls(
+        run_stops(
             old_song_create,
             new_song_create,
             0x002b_1b98,
             160,
+            2,
             &|c, r, seed| {
                 put64(c, CFG_ALLOC_RET, rand64(r));
                 put64(c, CFG_CTOR_RET, rand64(r));

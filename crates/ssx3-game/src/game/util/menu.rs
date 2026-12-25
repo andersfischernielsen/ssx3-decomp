@@ -7,13 +7,18 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
-pub(crate) use crate::game::sound::bankmonitor::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// `a + off` (32-bit address arithmetic).
+#[inline(always)]
+pub(crate) fn p(a: u32, off: u32) -> u32 {
+    a.wrapping_add(off)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
