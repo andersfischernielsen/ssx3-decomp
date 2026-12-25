@@ -777,7 +777,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001d_d718, a_fe_state_ctor_4, "cFEState_ctor_4"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

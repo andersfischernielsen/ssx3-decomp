@@ -142,28 +142,28 @@ const LIT_FAST_GET_UP: i32 = -0x77b0;
 /// (`computers_active`), the player, computer and other (`actors`) records, the mission record
 /// (`mission_rider`), their counts, "has others" (`computer_actors_active`), the focus manager
 /// and the danger manager.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_HAVE_COMPUTERS: u32 = 0x14;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PLAYERS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_PLAYERS: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_COMPUTERS: u32 = 0x80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_OTHERS: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_MISSIONS: u32 = 0x88;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_HAVE_OTHERS: u32 = 0x8c;
 /// A rider record's rider.
 const REC_RIDER: u32 = 0x18;
 /// The world's (app's) game module (`+0x84`: the typed `GameModule`, whose `playback_man` is the
 /// mission object and `view_man` the camera array).
 const WORLD_SECTION: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SECTION_MISSION: u32 = 0x34;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SECTION_CAMERAS: u32 = 0x84;
 const MISSION_BUSY: u32 = 0x70;
 
@@ -533,7 +533,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

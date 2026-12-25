@@ -75,9 +75,9 @@ const STRCMP: u32 = 0x0041_65a8;
 
 // --- SectionMan, game view and global tables. -------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SELF_QUEUE_HEAD: u32 = 0x19c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SELF_QUEUE_COUNT: u32 = 0x1a0;
 const SELF_SKY_ENABLED: u32 = 0x1a4;
 const SELF_SKY_PENDING: u32 = 0x1a8;
@@ -93,7 +93,7 @@ const SELF_FADE_PENDING: u32 = 0x1c8;
 const SELF_RESTART: u32 = 0x1cc;
 const SELF_IDLE: u32 = 0x1d0;
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_HOLDER: u32 = 0x10;
 const VIEW_CACHE: u32 = 0x10;
 const VIEW_ACTIVE: u32 = 0x250;
@@ -1007,7 +1007,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

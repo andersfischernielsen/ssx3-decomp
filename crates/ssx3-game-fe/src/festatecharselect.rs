@@ -885,26 +885,20 @@ macro_rules! void_adapter {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(init_a, init, [0]);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(shutdown_a, shutdown, [0]);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(update_a, update, [0]);
 void_adapter!(cheat_init_a, cheat_init, [0]);
 void_adapter!(cheat_apply_outfit_a, cheat_apply_outfit, [0]);
 void_adapter!(dtor_a, dtor, [0, 1]);
 void_adapter!(render_a, render, [0]);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(widget_created_a, on_widget_created, [0, 1]);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(preview_a, update_rider_preview, [0]);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(activate_a, on_activate, [0, 1]);
 void_adapter!(cheat_created_a, cheat_on_widget_created, [0, 1]);
 void_adapter!(cheat_action_a, cheat_on_widget_action, [0, 1, 2]);
@@ -1013,7 +1007,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest;

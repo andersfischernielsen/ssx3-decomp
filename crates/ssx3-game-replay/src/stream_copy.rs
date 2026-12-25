@@ -73,7 +73,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0026_e9d0, a_replay_stream_write, "ReplayStream_Write")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

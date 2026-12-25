@@ -977,7 +977,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::DATA;
@@ -1852,7 +1852,6 @@ mod tests {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 #[test]
 fn binary_words_matches_pointer() {
     use crate::difftest::{DATA, elf_image, fresh};

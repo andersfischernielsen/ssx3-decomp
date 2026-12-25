@@ -278,7 +278,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, Rng, elf_image, fakes, fill, put_vec};

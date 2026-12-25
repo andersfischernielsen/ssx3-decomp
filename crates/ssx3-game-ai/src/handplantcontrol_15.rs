@@ -827,7 +827,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_0708, a_reset_at_matrix, "RiderIface_ResetAtMatrix"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The air predictor's word at this offset (the fixtures write it raw).
     const AP_STATE: u32 = 0xac;

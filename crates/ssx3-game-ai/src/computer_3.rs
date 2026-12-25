@@ -708,7 +708,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_1890, a_rider_base_reset_fx, "RiderBase_ResetFX"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
     const AI_RIDER_COUNT: u32 = 0x78;

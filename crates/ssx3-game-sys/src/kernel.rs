@@ -2882,7 +2882,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // entries of kernel stubs (their syscalls are compared); `kmap` drops the entries of the guarded
 // wrappers and the kernel patch area, which the typed side does not call.
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{

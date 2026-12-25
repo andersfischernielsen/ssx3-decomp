@@ -53,7 +53,7 @@ const MC_REQ_DRIVER_GP: u32 = 0x1aec;
 /// offset (`+0x70`).
 const MC_OP: u32 = 0x0;
 const MC_ST: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MC_ERROR: u32 = 0x8;
 const MC_PORT: u32 = 0xc;
 const MC_DEVICE: u32 = 0x10;
@@ -712,7 +712,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

@@ -678,7 +678,6 @@ pub fn message_tail_b(c: &mut Cpu, r: &HudRender) -> Res<()> {
 // ---------------------------------------------------------------------------------------------
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::hud_render::tests::{ArmSetup, arm_boundary};

@@ -37,7 +37,6 @@ fn a_advance(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0023_1f80, a_advance, "LoadIndicator_Advance")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

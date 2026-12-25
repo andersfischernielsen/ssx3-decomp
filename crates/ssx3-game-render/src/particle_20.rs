@@ -44,7 +44,7 @@ const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 /// `fSinCos(float* sin, float* cos, float angle /*f12*/)` (0x0031_be50).
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `PS2GraphicsMan_v92` (0x0037_dd20), the installed typed screen-projection implementation.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SCREEN_COORD_IMPL: u32 = 0x0037_dd20;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
@@ -515,7 +515,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

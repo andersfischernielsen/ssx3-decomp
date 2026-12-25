@@ -142,7 +142,7 @@ const GP_APP: u32 = 0x848;
 /// `cSSXApp`: the game pointer at `+0x84`.
 const APP_GAME: u32 = 0x84;
 /// `cGame`: the UI engine at `+0x48`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_UI: u32 = 0x48;
 /// `cUIEngine`: the state stack at `+0x18`.
 const UI_STATE_STACK: u32 = 0x18;
@@ -787,7 +787,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
