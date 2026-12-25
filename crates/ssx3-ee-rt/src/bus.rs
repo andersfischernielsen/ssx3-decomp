@@ -6,6 +6,8 @@
 //! (`0x8000_0000`/`0xA000_0000`) map RAM and the I/O space directly.
 //! I/O goes to the [`Platform`].
 
+use std::borrow::Cow;
+
 use crate::platform::{NullPlatform, Platform};
 
 pub const RAM_SIZE: usize = 32 * 1024 * 1024;
@@ -326,8 +328,13 @@ impl Bus {
 
     /// Read bytes from guest memory (HLE use; no side effects).
     pub fn read_bytes(&self, addr: u32, len: usize) -> Vec<u8> {
+        self.bytes(addr, len).into_owned()
+    }
+
+    /// [`Bus::read_bytes`] without the copy where RAM has the bytes in one piece.
+    pub(crate) fn bytes(&self, addr: u32, len: usize) -> Cow<'_, [u8]> {
         if let Some(o) = ram_span(addr, len) {
-            return self.ram[o..o + len].to_vec();
+            return Cow::Borrowed(&self.ram[o..o + len]);
         }
         (0..len)
             .map(|i| match target(addr.wrapping_add(i as u32)) {

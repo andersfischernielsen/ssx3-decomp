@@ -12,8 +12,10 @@
 //! (`docs/plans/typed-state.md`.)
 
 use std::any::{Any, TypeId};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
 
 use crate::{Bus, Cpu};
 
@@ -120,13 +122,14 @@ fn check_fields<T: GuestObject>(bus: &Bus, addr: u32, write: bool) {
     }
 }
 
-/// Own or release the guarded bytes of an `S` at `addr` within the offsets `[lo, hi)`.
-fn guard_window<S: Store>(bus: &mut Bus, addr: u32, lo: u32, hi: u32, on: bool) {
+/// Own or release the guarded bytes of an `S` at `addr` within the offsets `[lo, hi)`, for raw
+/// writes or for reads.
+fn guard_window<S: Store>(bus: &mut Bus, addr: u32, lo: u32, hi: u32, write: bool, on: bool) {
     if cfg!(feature = "guard") {
         for (o, n) in S::guard_ranges() {
             let (s, e) = (o.max(lo), o.saturating_add(n).min(hi));
             if s < e {
-                bus.guard.own(addr.wrapping_add(s), e - s, on);
+                bus.guard.own_for(write, addr.wrapping_add(s), e - s, on);
             }
         }
     }
@@ -184,13 +187,13 @@ trait Table: Any {
     /// Take the object at `addr` back from raw code: load it again from its block.
     fn take_back(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32);
     /// Open the offsets `[lo, hi)` of the object at `base` to raw code: write that part of its
-    /// view back and drop its guard there.
-    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32);
+    /// view back and drop its guard there, for raw writes only when it is `lent`.
+    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, lent: bool);
     /// Load the part of the object at `base` overlapping the offsets `[lo, hi)` again.
     fn refresh(&mut self, bus: &mut Bus, base: u32, lo: u32, hi: u32);
     /// Guard the offsets `[lo, hi)` of the object at `base` again, but for the `open` ones
     /// (windows still open around this one).
-    fn close_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, open: &[(u32, u32)]);
+    fn close_window(&self, bus: &mut Bus, w: Window, write: bool, open: &[(u32, u32)]);
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -256,10 +259,14 @@ impl<S: Store> Table for Objects<S> {
         }
     }
 
-    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
+    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, lent: bool) {
         let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.get(&base) {
-            guard_window::<S>(bus, base, lo, hi, false);
+            guard_window::<S>(bus, base, lo, hi, false, false);
+            if lent {
+                guard_window::<S>(bus, base, lo, hi, true, false);
+            }
+            let _quiet = bus.guard.quiet();
             v.put_range(bus, base, lo, hi);
         }
     }
@@ -272,7 +279,8 @@ impl<S: Store> Table for Objects<S> {
         }
     }
 
-    fn close_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, open: &[(u32, u32)]) {
+    fn close_window(&self, bus: &mut Bus, w: Window, write: bool, open: &[(u32, u32)]) {
+        let Window { base, lo, hi, .. } = w;
         if !cfg!(feature = "guard") || !self.0.contains_key(&base) {
             return;
         }
@@ -286,7 +294,7 @@ impl<S: Store> Table for Objects<S> {
                 .collect();
         }
         for (l, h) in parts {
-            guard_window::<S>(bus, base, l, h, true);
+            guard_window::<S>(bus, base, l, h, write, true);
         }
     }
 
@@ -377,37 +385,62 @@ pub struct State {
     pub wakes: u64,
     /// The object windows open to raw code ([`Cpu::lend_at`], [`Cpu::peek_at`]), innermost last.
     windows: Vec<Window>,
-    /// For each open window, its bytes as the object already has them: what raw code changes
-    /// after that is what the object takes back, and nothing else (a typed change to the object
-    /// itself leaves RAM alone and is kept).
-    snaps: Vec<Vec<u8>>,
+    /// For each open window that is lent, its bytes as the object already has them, one window's
+    /// after the other's ([`Window::snap`]): what raw code changes after that is what the object
+    /// takes back, and nothing else (a typed change to the object itself leaves RAM alone and is
+    /// kept).
+    snaps: Vec<u8>,
 }
 
-/// The runs `[a, b)` where `before` and `after` differ.
-fn changed_runs(before: &[u8], after: &[u8]) -> Vec<(u32, u32)> {
-    let mut runs = Vec::new();
-    let mut i = 0;
-    while i < before.len() {
-        if before[i] == after[i] {
-            i += 1;
-            continue;
+/// The next run `[a, b)` at or after `from` where `before` and `after` differ. Nearly every window
+/// comes back as it was, so equal bytes are passed a quadword at a time.
+fn next_change(before: &[u8], after: &[u8], from: usize) -> Option<(usize, usize)> {
+    let mut a = from;
+    while let (Some(x), Some(y)) = (
+        before[a..].first_chunk::<16>(),
+        after[a..].first_chunk::<16>(),
+    ) {
+        if u128::from_ne_bytes(*x) != u128::from_ne_bytes(*y) {
+            break;
         }
-        let a = i;
-        while i < before.len() && before[i] != after[i] {
-            i += 1;
-        }
-        runs.push((a as u32, i as u32));
+        a += 16;
     }
-    runs
+    let same = |i: &usize| before[*i] == after[*i];
+    let a = (a..before.len()).find(|i| !same(i))?;
+    Some((a, (a..before.len()).find(same).unwrap_or(before.len())))
 }
 
 /// An open window: offsets `[lo, hi)` of the object of table `id` at `base`.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct Window {
     id: TypeId,
     base: u32,
     lo: u32,
     hi: u32,
+    /// Raw code may write here: the object takes the changes back.
+    lent: bool,
+    /// Where the bytes of a lent window start in [`State::snaps`].
+    snap: usize,
+}
+
+impl Window {
+    /// Its bytes in [`State::snaps`].
+    fn kept(&self) -> Range<usize> {
+        self.snap..self.snap + (self.hi - self.lo) as usize
+    }
+
+    /// Whether `other` is on the same object and shares bytes with this one.
+    fn overlaps(&self, other: &Window) -> bool {
+        (self.id, self.base) == (other.id, other.base) && self.lo < other.hi && other.lo < self.hi
+    }
+
+    /// Its bytes in the object's block.
+    fn bytes(self, bus: &Bus) -> Cow<'_, [u8]> {
+        let _hush = crate::census::Hush::new();
+        // Another live object may lie between the fields of this one.
+        let _quiet = bus.guard.quiet();
+        bus.bytes(self.base.wrapping_add(self.lo), self.kept().len())
+    }
 }
 
 impl Cpu {
@@ -529,26 +562,25 @@ impl Cpu {
     /// typed: typed accessors inside `f` (a typed callee) change the objects themselves, and keep
     /// their changes unless raw code inside `f` also wrote the same bytes.
     pub fn lend_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
-        let spans: Vec<(u32, u32)> = addrs.iter().map(|&a| (a, POINTER_WINDOW)).collect();
-        self.with_windows(&spans, true, f)
+        self.with_windows(addrs.iter().map(|&a| (a, POINTER_WINDOW)), true, f)
     }
 
     /// [`Cpu::lend_at`] for `len` bytes at `addr`: a bulk copy or clear into typed objects.
     pub fn lend_span<R>(&mut self, addr: u32, len: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
-        self.with_windows(&[(addr, len)], true, f)
+        self.with_windows([(addr, len)], true, f)
     }
 
     /// Run `f`, raw code that only reads guest bytes through pointers (ones a getter returned,
     /// or a holder kept), with [`POINTER_WINDOW`] bytes at each of `addrs` written back from the
-    /// typed objects holding them. `f` must not change those objects, raw or typed.
+    /// typed objects holding them. `f` must not change those objects, raw or typed: nothing looks
+    /// for a raw write here, so the object does not take it (the guard reports it).
     pub fn peek_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
-        let spans: Vec<(u32, u32)> = addrs.iter().map(|&a| (a, POINTER_WINDOW)).collect();
-        self.with_windows(&spans, false, f)
+        self.with_windows(addrs.iter().map(|&a| (a, POINTER_WINDOW)), false, f)
     }
 
     /// [`Cpu::peek_at`] for `len` bytes at `addr`: a bulk copy out of typed objects.
     pub fn peek_span<R>(&mut self, addr: u32, len: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
-        self.with_windows(&[(addr, len)], false, f)
+        self.with_windows([(addr, len)], false, f)
     }
 
     /// Run `f`, raw code that may read or write all of the typed objects holding `addrs` and
@@ -578,7 +610,7 @@ impl Cpu {
                     .iter()
                     .filter(|w| (w.id, w.base) == (id, base))
                 {
-                    t.open_window(&mut self.bus, base, w.lo, w.hi);
+                    t.open_window(&mut self.bus, base, w.lo, w.hi, w.lent);
                 }
             }
         }
@@ -586,152 +618,162 @@ impl Cpu {
         for i in 0..self.state.windows.len() {
             let w = self.state.windows[i];
             if held.contains(&(w.id, w.base)) {
-                self.state.snaps[i] = self.window_bytes(w);
+                self.keep(w);
             }
         }
         r
     }
 
     /// Open the parts of typed objects in `spans` (`(addr, len)`) to raw code while `f` runs;
-    /// `reload`: load them back after it. Windows nest: one opened inside another first takes
+    /// `lent`: load them back after it. Windows nest: one opened inside another first takes
     /// what raw code wrote in the outer one, and closing it guards only bytes no window still
     /// open covers.
     fn with_windows<R>(
         &mut self,
-        spans: &[(u32, u32)],
-        reload: bool,
+        spans: impl IntoIterator<Item = (u32, u32)>,
+        lent: bool,
         f: impl FnOnce(&mut Cpu) -> R,
     ) -> R {
-        let mut mine: Vec<Window> = Vec::new();
-        for &(addr, len) in spans {
-            for s in self.state.spans.overlapping(addr, len) {
-                // The window ends where the object's bytes do (a neighbour has its own).
-                let (id, base) = (s.id, s.base);
-                let lo = addr.max(base) - base;
-                let end = u64::from(addr) + u64::from(len) - u64::from(base);
-                let hi = end.min(u64::from(s.len)) as u32;
-                if lo < hi {
-                    mine.push(Window { id, base, lo, hi });
-                }
-            }
-        }
-        for &w in &mine {
-            // What raw code wrote in the windows open around this one goes to the object first.
-            self.take_raw_writes(w);
-            if let Some(t) = self.state.objects.get_mut(&w.id) {
-                t.open_window(&mut self.bus, w.base, w.lo, w.hi);
-            }
-            // The outer windows' bytes now hold the view written back here.
-            self.resnap(w);
-            let snap = self.window_bytes(w);
-            self.state.windows.push(w);
-            self.state.snaps.push(snap);
+        let around = self.state.windows.len();
+        for (addr, len) in spans {
+            self.open_windows(addr, len, lent);
         }
         let r = f(self);
-        for w in mine.into_iter().rev() {
-            let Some(k) = self.state.windows.iter().rposition(|&o| o == w) else {
-                continue;
-            };
-            self.state.windows.remove(k);
-            let snap = self.state.snaps.remove(k);
-            if reload {
-                let now = self.window_bytes(w);
-                if let Some(t) = self.state.objects.get_mut(&w.id) {
-                    for (a, b) in changed_runs(&snap, &now) {
-                        t.refresh(&mut self.bus, w.base, w.lo + a, w.lo + b);
-                    }
-                }
-                // What raw code wrote in the outer windows (inside this one or not) goes to the
-                // object now, and they take it as loaded.
-                self.take_raw_writes(w);
-            }
-            let open: Vec<(u32, u32)> = (self.state.windows.iter())
-                .filter(|o| (o.id, o.base) == (w.id, w.base))
-                .map(|o| (o.lo, o.hi))
-                .collect();
-            if let Some(t) = self.state.objects.get_mut(&w.id) {
-                t.close_window(&mut self.bus, w.base, w.lo, w.hi, &open);
-            }
-        }
+        self.close_windows(around);
         r
     }
 
-    /// Before a typed access to the object `(id, base)`: load what raw code changed in the
-    /// windows open on it, so the typed side sees raw writes made inside a lend.
-    fn sync_in(&mut self, id: TypeId, base: u32) {
-        if self.state.windows.is_empty() {
-            return;
-        }
-        for i in 0..self.state.windows.len() {
-            let w = self.state.windows[i];
-            if (w.id, w.base) != (id, base) {
-                continue;
+    /// Open the parts of typed objects in the `len` bytes at `addr`.
+    fn open_windows(&mut self, addr: u32, len: u32, lent: bool) {
+        let first = self.state.windows.len();
+        for s in self.state.spans.overlapping(addr, len) {
+            // The window ends where the object's bytes do (a neighbour has its own).
+            let lo = addr.max(s.base) - s.base;
+            let end = u64::from(addr) + u64::from(len) - u64::from(s.base);
+            let hi = end.min(u64::from(s.len)) as u32;
+            if lo < hi {
+                self.state.windows.push(Window {
+                    id: s.id,
+                    base: s.base,
+                    lo,
+                    hi,
+                    lent,
+                    snap: 0,
+                });
             }
-            let now = self.window_bytes(w);
-            if let Some(t) = self.state.objects.get_mut(&id) {
-                for (a, b) in changed_runs(&self.state.snaps[i], &now) {
-                    t.refresh(&mut self.bus, base, w.lo + a, w.lo + b);
+        }
+        for i in first..self.state.windows.len() {
+            let w = self.state.windows[i];
+            // What raw code wrote in the windows open around this one goes to the object first.
+            self.take_raw_writes(w, i);
+            if let Some(t) = self.state.objects.get_mut(&w.id) {
+                t.open_window(&mut self.bus, w.base, w.lo, w.hi, lent);
+            }
+            // The outer windows' bytes now hold the view written back here.
+            for k in 0..i {
+                let o = self.state.windows[k];
+                if o.overlaps(&w) {
+                    self.keep(o);
                 }
             }
-            self.state.snaps[i] = now;
+            if lent {
+                self.state.windows[i].snap = self.state.snaps.len();
+                self.state.snaps.extend_from_slice(&w.bytes(&self.bus));
+            }
+        }
+    }
+
+    /// Close the windows opened inside the first `around`, innermost first.
+    fn close_windows(&mut self, around: usize) {
+        while self.state.windows.len() > around {
+            let Some(w) = self.state.windows.pop() else {
+                return;
+            };
+            if w.lent {
+                self.take_changes(w);
+                self.state.snaps.truncate(w.snap);
+                // What raw code wrote in the outer windows (inside this one or not) goes to the
+                // object now, and they take it as loaded.
+                self.take_raw_writes(w, self.state.windows.len());
+            }
+            // For raw writes only lends stay open around it.
+            for write in [false, true]
+                .into_iter()
+                .filter(|_| cfg!(feature = "guard"))
+            {
+                let open: Vec<(u32, u32)> = (self.state.windows.iter())
+                    .filter(|o| (o.id, o.base) == (w.id, w.base) && (o.lent || !write))
+                    .map(|o| (o.lo, o.hi))
+                    .collect();
+                if let Some(t) = self.state.objects.get_mut(&w.id) {
+                    t.close_window(&mut self.bus, w, write, &open);
+                }
+            }
+        }
+    }
+
+    /// Before a typed access to the object `(id, base)`: load what raw code changed in the
+    /// windows lent on it, so the typed side sees raw writes made inside a lend.
+    fn sync_in(&mut self, id: TypeId, base: u32) {
+        for i in 0..self.state.windows.len() {
+            let w = self.state.windows[i];
+            if (w.id, w.base) == (id, base) {
+                self.take_changes(w);
+            }
         }
     }
 
     /// After a typed change to the object `(id, base)`: write it into the windows open on it, so
     /// raw code inside the lend reads it, and take those bytes as already loaded.
     fn sync_out(&mut self, id: TypeId, base: u32) {
-        if self.state.windows.is_empty() {
-            return;
-        }
         for i in 0..self.state.windows.len() {
             let w = self.state.windows[i];
             if (w.id, w.base) != (id, base) {
                 continue;
             }
             if let Some(t) = self.state.objects.get(&id) {
-                t.open_window(&mut self.bus, base, w.lo, w.hi);
+                t.open_window(&mut self.bus, base, w.lo, w.hi, w.lent);
             }
-            self.state.snaps[i] = self.window_bytes(w);
+            self.keep(w);
         }
     }
 
-    /// The bytes of window `w` in its object's block.
-    fn window_bytes(&self, w: Window) -> Vec<u8> {
-        let _hush = crate::census::Hush::new();
-        // Another live object may lie between the fields of this one.
-        let _quiet = self.bus.guard.quiet();
-        self.bus
-            .read_bytes(w.base.wrapping_add(w.lo), (w.hi - w.lo) as usize)
-    }
-
-    /// The open windows on the object of `w` that overlap it.
-    fn around(&self, w: Window) -> Vec<usize> {
-        (0..self.state.windows.len())
-            .filter(|&i| {
-                let o = self.state.windows[i];
-                (o.id, o.base) == (w.id, w.base) && o.lo < w.hi && w.lo < o.hi
-            })
-            .collect()
-    }
-
-    /// Load into the object of `w` what raw code changed in the open windows around it.
-    fn take_raw_writes(&mut self, w: Window) {
-        for i in self.around(w) {
+    /// Load into the object of `w` what raw code changed in the first `n` open windows, where
+    /// they overlap `w`.
+    fn take_raw_writes(&mut self, w: Window, n: usize) {
+        for i in 0..n {
             let o = self.state.windows[i];
-            let now = self.window_bytes(o);
-            if let Some(t) = self.state.objects.get_mut(&o.id) {
-                for (a, b) in changed_runs(&self.state.snaps[i], &now) {
-                    t.refresh(&mut self.bus, o.base, o.lo + a, o.lo + b);
-                }
+            if o.overlaps(&w) {
+                self.take_changes(o);
             }
-            self.state.snaps[i] = now;
         }
     }
 
-    /// The open windows around `w` take its object's bytes as they are now as already loaded.
-    fn resnap(&mut self, w: Window) {
-        for i in self.around(w) {
-            self.state.snaps[i] = self.window_bytes(self.state.windows[i]);
+    /// Load into its object what raw code changed in the lent window `w` since [`Cpu::keep`].
+    fn take_changes(&mut self, w: Window) {
+        if !w.lent {
+            return;
+        }
+        let mut from = 0;
+        loop {
+            let now = w.bytes(&self.bus);
+            let before = &mut self.state.snaps[w.kept()];
+            let Some((a, b)) = next_change(before, &now, from) else {
+                return;
+            };
+            before[a..b].copy_from_slice(&now[a..b]);
+            drop(now);
+            if let Some(t) = self.state.objects.get_mut(&w.id) {
+                t.refresh(&mut self.bus, w.base, w.lo + a as u32, w.lo + b as u32);
+            }
+            from = b;
+        }
+    }
+
+    /// The object of the lent window `w` has its bytes as they are now.
+    fn keep(&mut self, w: Window) {
+        if w.lent {
+            self.state.snaps[w.kept()].copy_from_slice(&w.bytes(&self.bus));
         }
     }
 
@@ -861,6 +903,7 @@ impl Cpu {
 #[cfg(test)]
 mod tests {
     use super::GuestObject;
+    use super::next_change;
     use crate::{Bus, Cpu};
 
     struct Word(u32);
@@ -1182,6 +1225,237 @@ mod tests {
             c.live_object::<Pair>(at).expect("back").0[1] = 5;
         });
         assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [3, 5]);
+    }
+
+    #[test]
+    fn changes_are_found_byte_by_byte() {
+        // The plain way: every byte on its own.
+        let slow = |x: &[u8], y: &[u8]| {
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            for i in (0..x.len()).filter(|&i| x[i] != y[i]) {
+                match runs.last_mut() {
+                    Some(r) if r.1 == i => r.1 += 1,
+                    _ => runs.push((i, i + 1)),
+                }
+            }
+            runs
+        };
+        let old = [7u8; 50];
+        for (from, to) in [(0, 0), (0, 1), (3, 18), (1, 34), (0, 48), (5, 50)] {
+            let n = to - from;
+            // Runs of `len` bytes at `a`, and one more byte at `b`: inside a quadword, across
+            // two, up to the end.
+            for (a, len, b) in (0..n).flat_map(|a| (0..20).map(move |l| (a, l, (a * 7 + l) % n))) {
+                let mut new = old;
+                let end = (from + a + len).min(to);
+                new[from + a..end].fill(8);
+                new[from + b] ^= 1;
+                let (x, y) = (&old[from..to], &new[from..to]);
+                let mut runs = Vec::new();
+                while let Some(r) = next_change(x, y, runs.last().map_or(0, |r: &(_, _)| r.1)) {
+                    runs.push(r);
+                }
+                assert_eq!(runs, slow(x, y), "{from}..{to}: {len} at {a}, one at {b}");
+            }
+            assert_eq!(next_change(&old[from..to], &old[from..to], 0), None);
+        }
+    }
+
+    crate::guest_struct! {
+        /// Bytes that start and end off a word, and more of them than fit a small buffer.
+        struct Bytes: 0x140 {
+            0x003 => pub b: [u8; 0x12f],
+        }
+        partial: true
+    }
+
+    /// Lends of single bytes and odd ranges give back what raw code changed there, and only that.
+    #[test]
+    fn lends_take_back_single_bytes() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        let b = at + 3;
+        c.object::<Bytes>(at).b = [1; 0x12f];
+        for (lo, len) in [(0, 1), (0x12e, 1), (5, 0x11), (0x1d, 0x23), (0, 0x12f)] {
+            for hit in [lo, lo + len / 2, lo + len - 1] {
+                c.object::<Bytes>(at).b = [1; 0x12f];
+                c.lend_span(b + lo, len, |c| {
+                    c.bus.write8(b + hit, 2);
+                    // A typed change that raw code does not see, next to the byte it wrote.
+                    let v = c.live_object::<Bytes>(at).expect("typed");
+                    v.b[hit as usize] = 3;
+                    v.b[(hit as usize + 1) % 0x12f] = 4;
+                });
+                let mut want = [1; 0x12f];
+                want[hit as usize] = 2;
+                want[(hit as usize + 1) % 0x12f] = 4;
+                assert!(
+                    c.read_object::<Bytes, _>(at, |v| v.b == want),
+                    "{lo}+{len}: {hit}"
+                );
+            }
+        }
+        assert!(c.state.windows.is_empty() && c.state.snaps.is_empty());
+    }
+
+    /// Two lends that share some bytes, and one of no bytes between them.
+    #[test]
+    fn overlapping_lends_keep_each_change() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        let b = at + 3;
+        c.object::<Bytes>(at).b = [1; 0x12f];
+        c.lend_span(b, 0x20, |c| {
+            c.bus.write8(b + 0x11, 2);
+            c.lend_span(b + 0x40, 0, |c| {
+                assert_eq!(c.state.windows.len(), 1, "no bytes, no window");
+                c.lend_span(b + 0x10, 0x100, |c| {
+                    // Written before the inner lend, changed by typed code inside it.
+                    c.with_view::<Bytes, _>(at, |v| {
+                        assert_eq!(v.b[0x11], 2);
+                        v.b[0x11] = 3;
+                    });
+                    assert_eq!(c.bus.read8(b + 0x11), 3);
+                    c.bus.write8(b + 0x12, 4);
+                    c.bus.write8(b + 0x10f, 5);
+                    // In the outer lend only: taken when this one closes, too.
+                    c.bus.write8(b + 1, 6);
+                });
+                let v = c.live_object::<Bytes>(at).expect("typed");
+                assert_eq!([1, 0x11, 0x12, 0x10f].map(|i| v.b[i]), [6, 3, 4, 5]);
+                v.b[0x12] = 7;
+            });
+            c.bus.write8(b + 2, 8);
+        });
+        c.read_object::<Bytes, _>(at, |v| {
+            assert_eq!([1, 2, 0x11, 0x12, 0x10f].map(|i| v.b[i]), [6, 8, 3, 7, 5])
+        });
+        assert!(c.state.windows.is_empty() && c.state.snaps.is_empty());
+    }
+
+    /// Raw code that puts the old value back: a change when typed code read the one between, else
+    /// none, and a typed change made meanwhile stays.
+    #[test]
+    fn a_value_put_back_is_a_change_once_it_was_read() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at).0 = [1, 2];
+        c.lend_span(at, 8, |c| {
+            c.bus.write32(at, 3);
+            assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [3, 2]);
+            c.bus.write32(at, 1);
+            c.bus.write32(at + 4, 4);
+            c.live_object::<Pair>(at).expect("typed").0[1] = 5;
+            c.bus.write32(at + 4, 2);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [1, 5]);
+    }
+
+    /// What a window has from the object is no raw write, however often the object changes.
+    #[test]
+    fn the_last_typed_change_stays() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        let set = |c: &mut Cpu, v| c.live_object::<Pair>(at).expect("typed").0[0] = v;
+        c.object::<Pair>(at).0 = [1, 2];
+        c.lend_span(at, 8, |c| {
+            c.with_view::<Pair, _>(at, |p| p.0[0] = 3);
+            set(c, 4);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [4, 2]);
+        c.lend_span(at, 8, |c| {
+            set(c, 5);
+            c.peek_span(at, 4, |c| assert_eq!(c.bus.read32(at), 5));
+            set(c, 6);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [6, 2]);
+    }
+
+    /// A window beside a lent one, in the same object or at the same offsets of another, leaves
+    /// that lend's raw writes for its own end.
+    #[test]
+    fn windows_side_by_side_are_apart() {
+        let mut c = Cpu::detached();
+        let (at, other) = (0x10_0000, 0x10_0010);
+        c.object::<Pair>(at).0 = [1, 2];
+        c.object::<Pair>(other).0 = [3, 4];
+        for (lent, beside) in [(at, at + 4), (at + 4, at), (at, other)] {
+            let word = (lent - at) as usize / 4;
+            let before = c.read_object::<Pair, _>(at, |p| p.0[word]);
+            c.lend_span(lent, 4, |c| {
+                c.bus.write32(lent, before + 10);
+                c.lend_span(beside, 4, |c| {
+                    let p = c.live_object::<Pair>(at).expect("typed");
+                    assert_eq!(p.0[word], before, "{lent:x}, {beside:x}");
+                });
+            });
+            assert_eq!(c.read_object::<Pair, _>(at, |p| p.0[word]), before + 10);
+        }
+    }
+
+    /// Raw code in a peek reads typed changes; what it writes goes nowhere, but into a lend
+    /// around it.
+    #[test]
+    fn peeks_take_nothing_back() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at).0 = [1, 2];
+        c.peek_span(at, 8, |c| {
+            assert!(c.state.snaps.is_empty(), "nothing kept");
+            c.with_view::<Pair, _>(at, |p| p.0[1] = 3);
+            assert_eq!(c.bus.read32(at + 4), 3);
+            if cfg!(not(feature = "guard")) {
+                c.bus.write32(at, 4);
+            }
+            assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [1, 3]);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [1, 3]);
+        c.lend_span(at, 8, |c| {
+            c.peek_span(at, 4, |c| {
+                c.lend_span(at + 4, 4, |c| c.bus.write32(at + 4, 5));
+                c.bus.write32(at, 6);
+            });
+            assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [6, 5]);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [6, 5]);
+    }
+
+    /// The guard reports raw writes that only a peek covers, also once a lend inside it is over.
+    #[cfg(feature = "guard")]
+    #[test]
+    fn raw_writes_in_a_peek_are_reported() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at);
+        c.object::<Long>(at + 0x10);
+        c.peek_span(at, 0x30, |c| {
+            let mut reported = |a| catch_unwind(AssertUnwindSafe(|| c.bus.write8(a, 1))).is_err();
+            assert!(reported(at) && reported(at + 7) && reported(at + 0x2f));
+            assert!(!reported(at + 0x14), "no field's");
+            c.lend_span(at, 4, |c| c.bus.write32(at, 1));
+            c.with_view::<Pair, _>(at, |p| p.0[1] = 2);
+            let bulk = AssertUnwindSafe(|| c.bus.write_bytes(at, &[3]));
+            assert!(catch_unwind(bulk).is_err());
+        });
+    }
+
+    /// Not when a lend covers them too, around the peek or inside it, or typed code writes.
+    #[test]
+    fn raw_writes_in_a_lend_and_a_peek_are_not_reported() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at);
+        c.lend_span(at, 4, |c| {
+            c.peek_span(at, 8, |c| {
+                c.bus.write32(at, 1);
+                c.with_view::<Pair, _>(at, |p| p.0[1] = 2);
+                c.lend_span(at + 4, 4, |c| c.bus.write32(at + 4, 3));
+                c.lend_whole(&[at], |c| c.bus.write32(at + 4, 4));
+            });
+            c.bus.write32(at, 5);
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [5, 4]);
     }
 
     /// Opening and closing the outer object reads over the inner one: not a raw access.

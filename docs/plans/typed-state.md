@@ -138,20 +138,26 @@ is made, so the call protocols and the boundary tests stay as they are:
   stream read or clear). A window of the object's bytes at each pointer (0x40, clipped to the
   object's extent) is written back and opened to raw code while `f` runs; the objects stay typed.
 - `c.peek_at(&[ptr, ...], f)` (`peek_span`): `f` only reads (a getter's answer, a kept position,
-  a box handed to the overlap gather). The window is written back; `f` must not change it.
+  a box handed to the overlap gather). The window is written back; `f` must not change it: a raw
+  write there reaches the object only through a lend that covers it too, and the guard reports it
+  when there is none.
 - `c.lend_object::<T, _>(addr, f)` (`lend_rider`) and `c.lend_whole`: the whole object is written
   back and out of its table while `f` runs (typed accessors inside see the block), then loaded
   again; for callees that use typed accessors on bytes they also write raw.
 
 Windows nest, and typed code runs inside them (a raw callee calling a typed one), so both sides
-stay coherent through a snapshot of each open window, the bytes as the object last had them:
+stay coherent through a snapshot of each lent window, the bytes as the object last had them:
 
-- a typed access (`read_object`, `with_view`, `object`) first loads the window bytes raw code
-  changed since the snapshot; `with_view` then writes the view back into the open windows, so
-  raw code later in the lend reads the typed change;
-- a window opened inside another first loads what raw code wrote in the outer one;
-- a window closing loads what raw code changed in it, and what it wrote into the windows around
-  it, inside its own bytes or not.
+- `read_object`, `with_view` and `object` first load what raw code changed in the lent windows of
+  that object since the snapshot (`live_object` does not); `with_view` then writes the view back
+  into all its open windows, so raw code later in them reads the typed change;
+- a window, lent or peeked, opening over bytes of a lent window of the same object first loads what
+  raw code changed anywhere in that outer one; one that shares no bytes with it loads nothing;
+- a lent window closing loads what raw code changed in it, then what it changed anywhere in the
+  outer lent windows of the same object that share bytes with it. A peek closing loads nothing.
+
+Every typed access to a lent object compares its windows, so lend the bytes the raw code touches
+rather than the whole object around a typed callee.
 
 Only bytes that differ from the snapshot are loaded, so a typed change is never reverted by a
 stale copy in RAM (the rider's `DynamicSprayFx::is_player`, set by a typed callee between two

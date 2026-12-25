@@ -15,11 +15,12 @@
 //! the objects flush their views; direct `bus.ram` slices elsewhere are not. Without the feature
 //! every hook is an empty inline function.
 
-/// The owned bytes of one bus, one bit per RAM byte.
+/// The owned bytes of one bus, one bit per RAM byte: for reads and for writes, since a peek opens
+/// an object to raw reads only.
 #[derive(Default)]
 pub struct Guard {
     #[cfg(feature = "guard")]
-    bits: Vec<u64>,
+    bits: [Vec<u64>; 2],
     /// Set while typed objects write their views back in bulk (a flush): not raw accesses.
     #[cfg(feature = "guard")]
     quiet: std::rc::Rc<std::cell::Cell<bool>>,
@@ -30,9 +31,10 @@ impl Guard {
     #[inline(always)]
     pub fn check(&self, o: usize, n: usize, write: bool) {
         #[cfg(feature = "guard")]
-        if !self.bits.is_empty() {
+        if !self.bits[usize::from(write)].is_empty() {
+            let bits = &self.bits[usize::from(write)];
             for b in o..o + n {
-                if b < crate::bus::RAM_SIZE && (self.bits[b >> 6] >> (b & 63)) & 1 != 0 {
+                if b < crate::bus::RAM_SIZE && (bits[b >> 6] >> (b & 63)) & 1 != 0 {
                     imp::hit(o, write);
                     return;
                 }
@@ -66,24 +68,32 @@ impl Guard {
     /// Own (`on`) or release the `len` bytes at guest address `addr`.
     #[inline(always)]
     pub fn own(&mut self, addr: u32, len: u32, on: bool) {
+        self.own_for(false, addr, len, on);
+        self.own_for(true, addr, len, on);
+    }
+
+    /// [`Guard::own`] for raw writes only, or for raw reads only.
+    #[inline(always)]
+    pub fn own_for(&mut self, write: bool, addr: u32, len: u32, on: bool) {
         #[cfg(feature = "guard")]
         {
-            if self.bits.is_empty() {
+            let bits = &mut self.bits[usize::from(write)];
+            if bits.is_empty() {
                 if !on {
                     return;
                 }
-                self.bits = vec![0; crate::bus::RAM_SIZE / 64];
+                *bits = vec![0; crate::bus::RAM_SIZE / 64];
             }
             for i in 0..len {
                 let b = (addr.wrapping_add(i) as usize) & (crate::bus::RAM_SIZE - 1);
                 if on {
-                    self.bits[b >> 6] |= 1 << (b & 63);
+                    bits[b >> 6] |= 1 << (b & 63);
                 } else {
-                    self.bits[b >> 6] &= !(1 << (b & 63));
+                    bits[b >> 6] &= !(1 << (b & 63));
                 }
             }
         }
-        let _ = (addr, len, on);
+        let _ = (write, addr, len, on);
     }
 }
 
