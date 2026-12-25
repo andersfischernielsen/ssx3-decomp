@@ -78,9 +78,9 @@ const SA_BUFFERS: u32 = 0x8;
 /// `SoundRequest`: bank and sample words.
 
 /// `BankMonitorInstance`: kind (2 = stream), handle, fading flag.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_KIND: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_FADING: u32 = 0x54;
 
 /// The sound-system object owned by a `StreamArray`: the reference at `+0x1d8` (vtable pointer

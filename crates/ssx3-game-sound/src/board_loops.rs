@@ -49,9 +49,9 @@ const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `BankMonitorInstance`: the volume and the rider the loop belongs to.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_VOLUME: u32 = 0x64;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_RIDER: u32 = 0x80;
 
 /// `Rider`: the object with the sound-index virtual (`cBeing`, left in guest RAM).

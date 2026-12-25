@@ -74,9 +74,9 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `CrowdAudio`: pitch-bend curve index (`+0x184`) and time left (`+0x188`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BEND_CURVE: u32 = 0x184;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BEND_TIME: u32 = 0x188;
 /// `gp + 0x608` points at the crowd sound table; entries are 0x54 bytes and the bend fields
 /// start 0x1c into an entry (`+0x48` fall, `+0x4c` rise, `+0x50` depth).
@@ -88,7 +88,7 @@ const BEND_RISE: u32 = 0x4c;
 const BEND_DEPTH: u32 = 0x50;
 
 /// `BankMonitorInstance`: sound handle at `+4`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const VOICE_HANDLE: u32 = 4;
 /// `Rider`: the audio object with the virtual methods (`+0x6c0`, `cBeing`, left in guest RAM).
 const RIDER_AUDIO: u32 = 0x6c0;
@@ -103,7 +103,7 @@ const AUDIO_CATEGORY_GAIN: u32 = 0x5730;
 const AUDIO_CATEGORY: u32 = 0x5738;
 const EDGE_LEVELS: u32 = 0x5990;
 const BANK_MONITOR_OFFSET: u32 = 0x1d8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INSTANCE_ID: u32 = 0x80;
 
 /// `.rodata` five-point curves (`AudioTable`: five times at +0, five values at +0x14).

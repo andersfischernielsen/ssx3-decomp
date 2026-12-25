@@ -72,18 +72,18 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `cWorldTriggerManager` (`0x344` bytes) fields used here.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_INSTANCES: u32 = 0x000;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_TRIGGER_INFO_FILE: u32 = 0x338;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_TRIGGER_TABLE: u32 = 0x33c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_NUM_TRIGGERS: u32 = 0x340;
 /// `tTriggerTypePointer` (`8` bytes): type and data pointer.
 const TTP_DATA: u32 = 0x4;
 /// `cWorldTriggerInstance` (`0x70` bytes): in-use word and audio trigger number.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_AUDIO_TRIGGER: u32 = 0xc;
 const WTI_SIZE: u32 = 0x70;
 const WTI_ARRAY_COOKIE_COUNT: u32 = 0x10;

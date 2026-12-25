@@ -75,7 +75,6 @@ impl PathFollower {
 
 /// Tests: a live follower at `addr` with the words the block holds now; the block then holds the
 /// inverse of each, so a reader of the block instead of the object sees four wrong words.
-#[cfg(feature = "ee-reference")]
 pub fn make_follower_live(c: &mut Cpu, addr: u32) {
     c.object::<PathFollower>(addr);
     for at in (addr..addr + PathFollower::SIZE).step_by(4) {

@@ -118,21 +118,21 @@ const QUEUE_RADII: u32 = 0x6c;
 /// queue at `+0x178`/`+0x17c`/`+0`, the bend curve/time (`+0x184`/`+0x188`), `+0xd8` passed to
 /// push-params, and the play results at `+0x174`/`+0x18c`.
 const INST_ACTIVE: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_HANDLE: u32 = 0xd4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_HANDLE_D8: u32 = 0xd8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_OUT_174: u32 = 0x174;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_FIELD_178: u32 = 0x178;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_FIELD_17C: u32 = 0x17c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_BEND_CURVE: u32 = 0x184;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_BEND_TIME: u32 = 0x188;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_OUT_18C: u32 = 0x18c;
 
 /// `CrowdAudio` destructor: the sound manager pointer is `*this`; its monitor reference is at

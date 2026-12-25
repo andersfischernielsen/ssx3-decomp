@@ -64,15 +64,15 @@ const WORLD_SOUND_ADD_INSTANCE_TO_GRID: u32 = 0x002b_7318;
 /// `cWorldTriggerInstance` (`0x70` bytes) fields used here: in-use flag, object ref, volume number,
 /// audio trigger, volume, positional flag, position, audio handle, touch flag, viewport, swap
 /// string, bank/patch references and last animation frame.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_OBJECT_REF: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_VOL_NUM: u32 = 0x08;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_AUDIO_TRIGGER: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_VIEWPORT: u32 = 0x3c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_SWAP_STRING: u32 = 0x40;
 const WTI_SIZE: u32 = 0x70;
 
@@ -80,17 +80,17 @@ const WTI_SIZE: u32 = 0x70;
 /// list, its count, last-object cache, monitor flag, trigger info file, trigger table pointer and
 /// trigger count.
 const WTM_HIT_OBJECTS: u32 = 0x004;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_NUM_HIT_OBJECTS: u32 = 0x324;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_LAST_HIT_CHECKED: u32 = 0x32c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_LAST_HIT_RESULT: u32 = 0x330;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_MONITOR_TRIGGERS: u32 = 0x334;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_TRIGGER_TABLE: u32 = 0x33c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_NUM_TRIGGERS: u32 = 0x340;
 const WTM_HIT_OBJECTS_MAX: i64 = 200;
 
@@ -118,9 +118,9 @@ const WORLD_SOUND_LIST_SIZE: u32 = 0x120;
 const WORLD_SOUND_TRIGGER_DATA: u32 = 0x004f_f120;
 const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 const AUDIO_TRIGGER_PA: u64 = 0x4d;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HAS_AFTER_COLLISION_STATE_OFFSET: u32 = 0x68;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AFTER_COLLISION_STATE_LAST: u32 = 0x6c;
 
 // --- Helpers. ----------------------------------------------------------------------------------

@@ -128,7 +128,7 @@ const BM_INSTANCE_SIZE: u32 = 0xc0;
 /// A `BankMonitor` instance: type (`+0`), handle (`+4`), active flag (`+8`), close state (`+0x58`),
 /// slot (`+0x60`), base volume (`+0x64`), position pointer (`+0x68`), copied position (`+0x70`),
 /// floats/words/params written by `AddInstance` (`+0x80`..`+0xa8`), close state (`+0x58`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_CLOSE_LOCKED: u32 = 0x58;
 const BMI_SOURCE_COPY: u32 = 0x70;
 /// "Out of BankMonitor instances" warning message (`bxLogPrintf` format string).

@@ -224,7 +224,7 @@ pub fn world_trigger_name_cmp(c: &mut ssx3_ee_rt::Cpu, inst: u32, other: u32) ->
 /// For fixtures: adopts the `T` at `addr` as its block holds it, then turns every byte it owns
 /// there around, so that a raw read of the block, or a raw write to it, gives another result.
 /// The generated side writes the object back ([`ssx3_ee_rt::Cpu::release_object`]) before it runs.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) fn adopt_stale<T: ssx3_ee_rt::GuestObject>(c: &mut ssx3_ee_rt::Cpu, addr: u32) {
     c.object::<T>(addr);
     for (at, len) in T::guard_ranges() {

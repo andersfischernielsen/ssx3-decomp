@@ -146,7 +146,7 @@ const UBER_GAME_MODE: u32 = 0x214;
 const CROWD_COUNT: u32 = 0x14;
 const CROWD_INSTANCES: u32 = 0x18;
 const CROWD_INSTANCE_SIZE: u32 = 0x190;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_REACTION: u32 = 0x18c;
 
 /// Wall-hit call: event sound table pointer, rider body, trigger manager and player clock.

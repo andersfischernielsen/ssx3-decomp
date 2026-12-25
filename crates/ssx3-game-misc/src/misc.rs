@@ -64,9 +64,9 @@ const LIT_DEFAULT_ELEVATION: u32 = 0x38b8;
 
 /// Camera fields: the viewport words (0, 8 and 0xc are read), the view rows (`+0x10` .. `+0x4c`:
 /// four rows of four floats, the last the translation) and the far distance.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_TRANSLATION: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_FAR: u32 = 0x58;
 
 const SUN_DISTANCE_OFFSET: FpuF32 = FpuF32(0x43fa_0000); // 500.0

@@ -57,17 +57,17 @@ const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 /// (`+0x40`); 40 instances of 0x70 bytes through the pointer at `self+0`.
 const TRIGGER_SIZE: u32 = 0x70;
 const TRIGGER_COUNT: u32 = 40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const TRIGGER_TOUCHED: u32 = 0x34;
 const TRIGGER_NAME: u32 = 0x40;
 
 /// `cWorldSound`'s nearby-emitter list for one listener: count (`+0`), the position it was built
 /// for (`+0x110`) and its refresh flag (`+0x11c`, 0 = always).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const NEAR_COUNT: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const NEAR_POS: u32 = 0x110;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const NEAR_REFRESH: u32 = 0x11c;
 /// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
 /// `+0x10`, reached through `module + 0x20`.

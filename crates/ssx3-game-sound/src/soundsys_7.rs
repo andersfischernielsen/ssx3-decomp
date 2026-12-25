@@ -66,24 +66,24 @@ const LIBC_STRSTR: u32 = 0x0041_ad80;
 /// `CrowdAudio` object fields.
 const CROWD_VOICES: u32 = 0x18;
 const CROWD_STOP_HANDLE_GP: u32 = 0x608;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_SOURCES: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_SOURCE_SIZE: u32 = 0xc;
 const CROWD_VOICE_SIZE: u32 = 0x190;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_SOURCES: u32 = 0xd4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_QUEUED: u32 = 0x170;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_HANDLE: u32 = 0x174;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_FIELD_178: u32 = 0x178;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_STATE: u32 = 0x180;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_VOLUME: u32 = 0x188;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_INSTANCE_FIELD_18C: u32 = 0x18c;
 const CROWD_SOUND_MANAGER_REF: u32 = 0x1d8;
 const CROWD_INSTANCE_COUNT: u32 = 0x18;

@@ -92,44 +92,44 @@ const MGR_INST: u32 = 0x1f4;
 const CROWD_LOOP_CALLBACK: u32 = 0x004a_3700;
 
 /// `cCrowdInstance` fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_VIEWPORT: u32 = 0x00;
 const V_CROWD_POS: u32 = 0x10;
 const V_SLOTS: u32 = 0x20;
 const V_SLOT_SIZE: u32 = 0xc;
 const V_SLOT_COUNT: u32 = 15;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_COUNT: u32 = 0xd4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_CROWD_BANK: u32 = 0xd8;
 const V_GROUPS: u32 = 0xe0;
 const V_GROUP_SIZE: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_GROUP_SAMPLE_ID: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_GROUP_HANDLE: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_GROUP_NUM_OBJECTS: u32 = 0x8;
 const V_GROUP_POS: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_GROUP_INDEX: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_MODE: u32 = 0x170;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_CHEER_HANDLE: u32 = 0x174;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_VOL_CONTROL: u32 = 0x17c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_CHEER_STATE: u32 = 0x180;
 #[cfg(test)]
 const V_CHEER_TIME_LEFT: u32 = 0x188;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_CURRENT_CHEER: u32 = 0x18c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SLOT_POS: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SLOT_LOUDNESS: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SLOT_GROUP: u32 = 0x8;
 
 // --- Helpers. ----------------------------------------------------------------------------------

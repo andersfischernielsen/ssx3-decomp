@@ -69,11 +69,11 @@ const GET_RIDER_RIVALRY: u32 = 0x002a_1820;
 // --- Guest state. ------------------------------------------------------------------------------
 
 /// `CrowdAudio` instance: 12-byte sources from `+0x20` (`+0` active, `+4` the value).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CROWD_SOURCE_ACTIVE: u32 = 0x20;
 
 /// `BankMonitorInstance`: the crowd-audio owner pointer read by the pitch-bend callback.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const VOICE_OWNER: u32 = 0x80;
 
 /// `SSXAudioSystem` fields: the monitor (`+0`), push bank/sample arrays (`+4`, `+8`), the sound

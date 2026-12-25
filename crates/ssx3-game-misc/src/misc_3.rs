@@ -95,13 +95,13 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 // --- LensFX_DrawSun (0x002f4a08). --------------------------------------------------------------
 
 /// LensFX fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FX_VISIBLE: u32 = 0x2c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FX_SUN_X: u32 = 0x1f0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FX_SUN_Y: u32 = 0x1f4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FX_INTENSITY: u32 = 0x204;
 
 /// WorldPainter sun getters and LensFX_DrawFlareSet.

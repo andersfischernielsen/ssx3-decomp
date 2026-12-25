@@ -72,13 +72,13 @@ const MON_PAUSED: u32 = 0x94;
 const BM_INSTANCES: u32 = 0x8ec;
 const BMI_SIZE: u32 = 0xc0;
 const BMI_COUNT: u32 = 64;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_MONITOR_TYPE: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_BANK_ID: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_OWNER: u32 = 0x80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_CALLBACK: u32 = 0xa8;
 
 /// `pathxSND_players[24]` and `pathxSND_banks[24]` (0x28-byte records).

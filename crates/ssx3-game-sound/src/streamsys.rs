@@ -160,15 +160,15 @@ const SA_COUNT: u32 = 0x4;
 const SA_BUFFERS: u32 = 0x8;
 
 /// `BankMonitorInstance` fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_KIND: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_HANDLE: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_PLAYING: u32 = 0x8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_FADING: u32 = 0x54;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BMI_RANGE: u32 = 0x8c;
 const BMI_DEFAULT_GAIN_BITS: u32 = 0xbf80_0000;
 const BMI_FADE_TICKS: u32 = 0x19;

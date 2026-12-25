@@ -85,21 +85,21 @@ const STREAM_M_QUEUED_TIMEOUT: u32 = 0x80;
 /// `cStreamSys` fields (`include/sound/streamsys.h`).
 const STREAM_ARRAY_INSTANCES: u32 = 0x08;
 /// `cBankMonitorInstance` fields (`include/sound/bankmonitor.h`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_TYPE: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_HANDLE: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_BANK: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_PATCH: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_FADING: u32 = 0x54;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_CLOSE_STATE_LOCKED: u32 = 0x58;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_VOL_CONTROL: u32 = 0x60;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MON_CLOSE_ON_END: u32 = 0x9c;
 /// `cSndPlayOpts` / `SNDPLAYOPTS` layout (`include/sound/bankmonitor.h`, `ealib/snd.h`).
 const PLAY_INST: u32 = 0x1c;

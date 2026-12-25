@@ -64,50 +64,50 @@ const COMPUTE_3D_PAN: u32 = 0x0028_5930;
 // --- `BankMonitorInstance` fields. -------------------------------------------------------------
 
 /// What plays the sound (one of the `KIND_` values); 0 is a free instance.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_KIND: u32 = 0x0;
 /// The voice, MIDI or stream request handle.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_HANDLE: u32 = 0x4;
 /// Nonzero while the sound plays, not faded out for being out of range.
 /// The `StreamBuffer` of a stream.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_STREAM: u32 = 0xc;
 /// Nonzero: the voice runs out; the instance is cleared once it is done.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_FADING: u32 = 0x54;
 /// The last distance to the listener (float), `DISTANCE_UNKNOWN` before the first.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_DISTANCE: u32 = 0x5c;
 /// The address of a further gain (float), or 0.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_GAIN_PTR: u32 = 0x60;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_VOLUME: u32 = 0x64;
 /// The address of the sound's position, or 0 for one that is not placed.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_POSITION: u32 = 0x68;
 /// The distance at which the sound is silent (float); 0 stands for `DEFAULT_RADIUS`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_RADIUS: u32 = 0x88;
 /// Gain applied to volumes (float); a negative gain leaves them as they are.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_GAIN: u32 = 0x90;
 /// Nonzero: the distance does not change the volume.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_FIXED_VOLUME: u32 = 0x94;
 /// The volume, out of `VOLUME_MAX`, that counts as full.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_VOLUME_SCALE: u32 = 0x98;
 /// Nonzero: free the instance once its sound has ended.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_CLOSE_ON_END: u32 = 0x9c;
 /// The pitch, volume and pan last sent (the volume is negative before the first one).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_LAST_PITCH: u32 = 0xb0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_LAST_VOLUME: u32 = 0xb4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INST_LAST_PAN: u32 = 0xb8;
 
 const KIND_FREE: u32 = 0;

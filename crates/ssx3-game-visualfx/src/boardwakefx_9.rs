@@ -79,13 +79,13 @@ const K_128: u32 = 0x4300_0000;
 
 /// `gp + 0x2a90`: the graphics manager (`D_004A5B80`).
 const GP_GFX: u32 = 0x2a90;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FLARE_ON: u32 = 0x2c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FLARE_USE_ALPHA: u32 = 0x2e;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FLARE_PARTICLE: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FLARE_ROTATION: u32 = 0x28;
 const PARTICLE_TYPE: u32 = 0x0c;
 const PARTICLE_VELOCITY: u32 = 0x10;

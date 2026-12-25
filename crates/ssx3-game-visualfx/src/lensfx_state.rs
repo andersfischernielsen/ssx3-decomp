@@ -123,7 +123,7 @@ ssx3_ee_rt::guest_struct! {
 
 /// Take the manager at `lens`, the first `elements` elements of each list and both flare sets into
 /// typed objects with other bytes in RAM ([`crate::difftest::adopt_stale`]).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) fn live_lens(c: &mut Cpu, lens: u32, elements: u32) {
     use crate::difftest::adopt_stale;
     adopt_stale::<LensFx>(c, lens);

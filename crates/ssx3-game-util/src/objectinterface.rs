@@ -60,11 +60,11 @@ const MAN_INSTANCES: u32 = 0x88;
 const MAN_OCCLUSION: u32 = 0x8c;
 /// The occlusion manager: the number of active curtains (`+0x10c`), the candidate mask (`+0x110`)
 /// and the curtain pointers (`+0x8`, 8 bytes apart).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OCC_COUNT: u32 = 0x10c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OCC_MASK: u32 = 0x110;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OCC_INSTANCES: u32 = 0x8;
 /// A curtain's own plane and its four side planes.
 const CURTAIN_PLANES: u32 = 0x50;

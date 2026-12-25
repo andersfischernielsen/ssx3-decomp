@@ -59,27 +59,27 @@ const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 // --- Guest layouts. ----------------------------------------------------------------------------
 
 /// `WorldTriggerInstance` fields read/written by `WorldTriggerInstance_Update`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_ID: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_KEY: u32 = 0x8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_INDEX: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_VOLUME: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_HAS_TARGET: u32 = 0x14;
 const WTI_TARGET: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_HANDLE: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_CROWD: u32 = 0x38;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_OWNER: u32 = 0x3c;
 const WTI_BANK_NAME: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_BANK: u32 = 0x60;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_SAMPLE: u32 = 0x64;
 
 const HANDLE_IDLE: i32 = -1;

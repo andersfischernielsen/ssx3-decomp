@@ -71,23 +71,23 @@ const OC325_TRIGGER_STRIDE: [u32; 4] = [0x1c, 0x30, 0x30, 0x18];
 
 /// `WorldTriggerManager`: trigger table pointer (`+0x33c`), 8-byte `{type, info}` entries, type
 /// 3 muted; last event (`+0x328`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_TRIGGERS: u32 = 0x33c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTM_LAST_EVENT: u32 = 0x328;
 const WTM_TYPE_MUTED: u32 = 3;
 
 /// `sWorldTrigger70` (world trigger instance): sound handle, crowd-source flag, active byte,
 /// sound words and fade value.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_HANDLE: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_CROWD: u32 = 0x38;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_ACTIVE: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_SND: u32 = 0x60;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WTI_FADE: u32 = 0x68;
 const WTI_NO_HANDLE: u32 = 0xffff_d8f1;
 
