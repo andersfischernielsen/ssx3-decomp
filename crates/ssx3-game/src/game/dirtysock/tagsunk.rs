@@ -552,9 +552,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- fixtures
 
-    /// The main heap's dlmalloc arena over 256 KiB of test RAM.
-    pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
-
     /// The back end's track index in the race setup (the game start stores P1 there).
     const TRACK_INDEX: u32 = 0x0053_5c08;
 
@@ -623,36 +620,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------------- login / voip
-
-    pub(crate) const ARENA: u32 = 0x0010_0000;
-
-    pub(crate) const ARENA_SIZE: u32 = 0x0010_0000;
-
-    /// Runs a generated function to completion as a setup step.
-    pub(crate) fn run_4(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(
-            c.pc,
-            crate::difftest::RA,
-            "setup call {addr:#x} did not return"
-        );
-        c.g[V0][0]
-    }
-
-    /// A fresh dlmalloc arena for the main heap.
-    pub(crate) fn heap_init_5(c: &mut Cpu) {
-        run_4(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
-        );
-    }
 
     // ------------------------------------------------------ net event clones
 

@@ -42,7 +42,10 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
 
-    pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
+    pub const UI_LIST_NODE_IS_SENTINEL: Callee = Callee {
+        addr: 0x0039_7718,
+        f: ee::s13::f_00397718,
+    };
 
     pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
         addr: 0x002c_a988,

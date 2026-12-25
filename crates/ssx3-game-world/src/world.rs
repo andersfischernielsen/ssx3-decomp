@@ -776,6 +776,8 @@ mod tests {
     const CFG: u32 = F + 0x100;
     const CFG_COUNT: u32 = CFG;
     const CFG_RESIDENT: u32 = CFG + 4;
+    /// Added to the section count (modulo 6) after each answer; 0 keeps the count.
+    const CFG_COUNT_STEP: u32 = CFG + 8;
 
     // World_ctor / World_dtor fixtures.
     const CT_THIS: u32 = F + 0x1000;
@@ -842,6 +844,7 @@ mod tests {
     fn answer(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -939,6 +942,10 @@ mod tests {
             ssx3_ee::s13::f_003a9800__generated
         );
         let count = c.bus.read32(CFG_COUNT);
+        let step = c.bus.read32(CFG_COUNT_STEP);
+        if step != 0 {
+            put32(c, CFG_COUNT, (count + step) % 6);
+        }
         answer(c, sx(count));
     }
 
@@ -1030,6 +1037,7 @@ mod tests {
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write64(RESULT, 0);
+        put32(c, CFG_COUNT_STEP, 0);
         arm(c);
         r
     }
@@ -1696,6 +1704,10 @@ mod tests {
     const LD_ALT: u32 = F + 0x1500;
     const LD_NEXT: u32 = CFG + 0x10;
     const LD_HEAP: u32 = F + 0x8000;
+    /// What the fakes were given: the cache's chunk, the script cache's and the painter's count.
+    const LD_CHUNK: u32 = F + 0x1600;
+    const LD_WSC_COUNT: u32 = F + 0x1608;
+    const LD_PAINTER_COUNT: u32 = F + 0x1610;
     const EMPTY_STRING: u32 = 0x0048_dcd4;
     const GP_EMPTY_STRING: u32 = 0xda0;
 
@@ -1757,18 +1769,22 @@ mod tests {
         answer(c, 0);
     }
 
+    /// Records its chunk argument (the boundary comparison stops at the last nonzero argument).
     fn fake_cache_load(c: &mut Cpu) {
         gated!(c, fake_cache_load, ssx3_ee::s13::f_003a7fc0__generated);
+        c.bus.write64(LD_CHUNK, c.g[A2][0]);
         answer(c, 0);
     }
 
     fn fake_wscript_alloc(c: &mut Cpu) {
         gated!(c, fake_wscript_alloc, ssx3_ee::s13::f_003ac800__generated);
+        c.bus.write64(LD_WSC_COUNT, c.g[A1][0]);
         answer(c, 0);
     }
 
     fn fake_painter_resize(c: &mut Cpu) {
         gated!(c, fake_painter_resize, ssx3_ee::s08::f_002bb1d0__generated);
+        c.bus.write64(LD_PAINTER_COUNT, c.g[A1][0]);
         answer(c, 0);
     }
 
@@ -1898,7 +1914,9 @@ mod tests {
     fn setup_load(c: &mut Cpu, seed: u32) {
         ssx3_ee_rt::funcs::register_functions(load_table());
         let mut r = prepare(c, seed, 0x003a_6ae0);
-        c.bus.write32(CFG_COUNT, seed % 6);
+        // The second count differs from the first; both are 0 in some seeds.
+        put32(c, CFG_COUNT, seed % 6);
+        put32(c, CFG_COUNT_STEP, 1 + seed / 6 % 5);
         put32(c, LD_NEXT, LD_HEAP);
         put_static_string(c, EMPTY_STRING, b"");
         put_static_string(c, LD_ALT, b"alt");
@@ -1939,32 +1957,9 @@ mod tests {
         a_world_load
     );
 
-    fn in_child(test: &str, env: &str) {
-        let name = format!(
-            "{}::{}",
-            module_path!().split_once("::").map_or("", |p| p.1),
-            test
-        );
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-            .env(env, "1")
-            .output()
-            .unwrap();
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            out.status.success() && text.contains("1 passed"),
-            "child run of {name}:\n{text}"
-        );
-    }
-
     #[test]
     fn world_load_boundary() {
-        const CHILD_ENV: &str = "SSX3_WORLD_WORLD_LOAD_CHILD";
-        if std::env::var_os(CHILD_ENV).is_some() {
+        fakes::in_child(module_path!(), "world_load_boundary", || {
             fakes::boundary_mapped(
                 old_world_load,
                 new_world_load,
@@ -1976,9 +1971,7 @@ mod tests {
                 load_map,
                 &[],
             );
-            return;
-        }
-        in_child("world_load_boundary", CHILD_ENV);
+        });
     }
 
     // --- World_SdbHasSections (0x3a6948). ------------------------------------------------------
@@ -2093,8 +2086,7 @@ mod tests {
 
     #[test]
     fn world_sdb_has_sections_boundary() {
-        const CHILD_ENV: &str = "SSX3_WORLD_SDB_CHILD";
-        if std::env::var_os(CHILD_ENV).is_some() {
+        fakes::in_child(module_path!(), "world_sdb_has_sections_boundary", || {
             fakes::boundary_mapped(
                 old_world_sdb_has_sections,
                 new_world_sdb_has_sections,
@@ -2106,8 +2098,26 @@ mod tests {
                 sdb_map,
                 &[],
             );
-            return;
-        }
-        in_child("world_sdb_has_sections_boundary", CHILD_ENV);
+        });
+    }
+
+    /// Each call unwinds, the ones inside the two string functions as well (which the typed
+    /// function runs itself).
+    #[test]
+    fn world_load_unwinds() {
+        fakes::in_child(module_path!(), "world_load_unwinds", || {
+            fakes::boundary_mapped_unwinding(
+                old_world_load,
+                new_world_load,
+                160,
+                10,
+                &|c, seed| {
+                    setup_load(c, seed);
+                    arm_load(c);
+                },
+                load_map,
+                &[],
+            );
+        });
     }
 }

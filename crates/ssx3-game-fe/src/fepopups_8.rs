@@ -5319,4 +5319,24 @@ mod tests {
         16,
         boundary
     );
+
+    fakes::child_callees! { no_callees: }
+
+    /// With the delete flag and without; `operator delete` unwinds.
+    #[test]
+    fn feui_input_dtor_unwinds() {
+        fakes::in_child(module_path!(), "feui_input_dtor_unwinds", || {
+            fakes::boundary_unwinding(
+                ssx3_ee::s04::f_001dd530__generated,
+                feui_input_dtor_a,
+                100,
+                &|c, seed| {
+                    let mut r = fakes::machine(c, seed, 0x1d_d530, 1);
+                    no_callees();
+                    c.g[A0][0] = (difftest::DATA + 0x4_0100) as u64;
+                    c.g[A1][0] = (r.next_u32() & !1 | (seed & 1)) as u64;
+                },
+            );
+        });
+    }
 }

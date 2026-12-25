@@ -9,7 +9,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_6;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -725,12 +724,6 @@ pub fn rider_model_find_bone(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// The world singleton at `gp_6-0x848`.
-#[inline(always)]
-pub(crate) fn world(c: &mut Cpu) -> u32 {
-    Addr(gp_6(c, -0x848)).lw(c) as u32
 }
 
 // ---------------------------------------------------------------------------

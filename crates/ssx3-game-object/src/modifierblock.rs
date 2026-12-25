@@ -2738,4 +2738,61 @@ mod tests {
             c.g[A1][0] = flags;
         });
     }
+
+    /// The cell of the world of [`sky_box_set_section_unwinds`].
+    const UNWIND_WORLD_CELL: u32 = DATA + 0x4_0400;
+
+    fakes::child_callees! {
+        section_callees:
+        (0x002d_1bd8, s09, OVERRIDE_002D1BD8, f_002d1bd8 => |c| {
+            let ra = c.g[RA][0] as u32;
+            fakes::fake_call(c, WORLD_GET_INSTANCE);
+            if c.pc == ra {
+                c.g[V0][0] = UNWIND_WORLD_CELL as u64;
+            }
+        }),
+        (0x0035_3d98, s11, OVERRIDE_00353D98, f_00353d98),
+    }
+
+    /// A section with no meshes, with no table entry, with a zero or another size word;
+    /// `World_GetInstance` unwinds.
+    #[test]
+    fn sky_box_set_section_unwinds() {
+        fakes::in_child(module_path!(), "sky_box_set_section_unwinds", || {
+            fakes::boundary_unwinding(old_set_section, new_set_section, 200, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x35_3cf0, 2);
+                section_callees();
+                const BASE: u32 = DATA + 0x4_0000;
+                let (sky, world, entries, table, sets) = (
+                    BASE + 0x100,
+                    BASE + 0x500,
+                    BASE + 0x600,
+                    BASE + 0x1000,
+                    BASE + 0x700,
+                );
+                c.g[A0][0] = sky as u64;
+                let section = [0xffff_ffffu32, 0xffff_fffb, 0, 1, 2, 3, 0x102][seed as usize % 7];
+                c.g[A1][0] = section as u64;
+                put32(c, UNWIND_WORLD_CELL, world);
+                put32(c, world + WORLD_TABLE, entries);
+                put32(c, entries + TABLE_ENTRIES, table);
+                put32(c, world + WORLD_SETS, sets);
+                for i in 0..4u32 {
+                    // Mesh counts: some zero or negative.
+                    let count = [3u16, 0, 0xfffe, 1][((seed + i) % 4) as usize];
+                    put16(c, table + ENTRY_SIZE * i + ENTRY_COUNT, count);
+                    let set = BASE + 0x800 + 0x20 * i;
+                    put32(c, sets + 4 * i, if (seed + i) % 5 == 1 { 0 } else { set });
+                    let words = BASE + 0xa00 + 0x10 * i;
+                    put32(c, set + MODEL_SET_REFS, words);
+                    let word = if (seed + i) % 3 == 0 {
+                        0xff
+                    } else {
+                        r.next_u32()
+                    };
+                    put32(c, words, word);
+                }
+            });
+        });
+    }
 }

@@ -1157,4 +1157,26 @@ mod tests {
             &[STACK - 0x2_0000..STACK - 0x1000],
         );
     }
+
+    /// Any of the calls of a frame unwinds, with the UI layer shown and hidden on every path (in
+    /// `setup` it is hidden on all that get that far). In half of the seeds slot 34 is a fake too,
+    /// not `LoadMatrix`.
+    #[test]
+    fn game_module_render_unwinds() {
+        fakes::boundary_mapped_unwinding(
+            old,
+            typed,
+            1016,
+            127,
+            &|c, seed| {
+                setup(c, seed);
+                put32(c, GAME_GP + GP_UI_HIDDEN, seed >> 7 & 1);
+                if seed >> 9 & 1 != 0 {
+                    put32(c, GFX_VT + V_SET_TRANSFORM + 4, fakes::FAKE);
+                }
+            },
+            map,
+            &[STACK - 0x2_0000..STACK - 0x1000],
+        );
+    }
 }

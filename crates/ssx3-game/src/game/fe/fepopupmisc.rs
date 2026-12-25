@@ -10,8 +10,6 @@ use crate::call::Callee;
 
 use crate::call::Frame;
 
-pub(crate) use crate::game::main::ssxappdtor::vtable_dtor;
-
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
@@ -104,6 +102,35 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Screen activation / shutdown hooks.
+
+/// `operator delete`.
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+
+/// The shared body of the tiny deleting destructors: republish the class's
+/// vtable pointer at `off` in `this`, then `operator delete(this)` when bit 0
+/// of the destructor flags (`a1`) is set. `ret` is the address the delete
+/// returns to (the instruction after its call).
+pub(crate) fn vtable_dtor(c: &mut Cpu, vtable: u32, off: u32, ret: u32) {
+    guest(c, |c| {
+        c.cycles += 7;
+        c.g[V0][0] = vtable as u64;
+        let frame = Frame::open(c, 0x10);
+        let this = r32(c, A0);
+        frame.save_ra(c, 0);
+        c.g[A1][0] &= 1;
+        let deleting = c.g[A1][0] != 0;
+        let v = c.g[V0][0];
+        c.sw(this.wrapping_add(off), v);
+        if deleting {
+            c.cycles += 2;
+            call_ptr(c, BUILTIN_DELETE, ret)?;
+        }
+        c.cycles += 3;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
 
 /// `UISoundBase` destructor (vtable at `+0`).
 pub fn ui_sound_base_dtor(c: &mut Cpu) {
@@ -364,13 +391,34 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::main::ssxappdtor::tests::dtor_case;
-
     use ssx3_ee as ee;
 
     // -------------------------------------------------------- message center
 
     // ------------------------------------------------------------- screens
+
+    /// The allocator mutex (`EA_Mutex` at 0x538b00); "held by this thread"
+    /// (id 0x42, which the first fake syscall also returns) so the real
+    /// `__builtin_delete` takes its fast path.
+    pub(crate) const MEM_MUTEX: u32 = 0x0053_8b00;
+
+    pub(crate) fn alloc_setup(c: &mut Cpu, r: &mut Rng) {
+        c.bus.write32(MEM_MUTEX + 4, 0x42);
+        c.bus.write32(fakes::LOG_RESULTS, 0x42);
+        c.bus.write32(MEM_MUTEX + 8, r.next_u32() % 4);
+    }
+
+    /// A deleting-destructor test: `this` is a scratch object, `a1` picks the
+    /// deleting / non-deleting branch, and the real `operator delete` runs
+    /// (fast path of the allocator mutex).
+    pub(crate) fn dtor_case(generated: GuestFn, hand: GuestFn, salt: u64) {
+        check(generated, hand, 40, &|c, seed| {
+            let mut r = machine(c, seed, salt, 1);
+            alloc_setup(c, &mut r);
+            c.g[A0][0] = fakes::ptr(&mut r) as u64;
+            c.g[A1][0] = (seed % 2) as u64;
+        });
+    }
 
     #[test]
     fn ui_sound_base_dtor_matches() {

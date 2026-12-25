@@ -1874,4 +1874,38 @@ mod tests {
         }
         in_child("game_module_load_world_boundary", CHILD_ENV);
     }
+
+    fakes::child_callees! { no_callees: }
+
+    /// The nine calls, two of them virtual; each one unwinds.
+    #[test]
+    fn game_module_enter_unwinds() {
+        fakes::in_child(module_path!(), "game_module_enter_unwinds", || {
+            fakes::boundary_unwinding(old_enter, new_enter, 100, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x23_0050, 9);
+                no_callees();
+                const BASE: u32 = DATA + 0x4_0000;
+                let (this, app, camera, vt) =
+                    (BASE + 0x100, BASE + 0x200, BASE + 0x300, BASE + 0x400);
+                c.g[A0][0] = this as u64;
+                for off in [0x10u32, 0x94] {
+                    put32(c, this + off, r.next_u32());
+                }
+                put32(c, GAME_GP - GP_APP, app);
+                put32(c, app + 0x8c, r.next_u32());
+                for off in [GP_SCRIPT_ENGINE, GP_RENDERER] {
+                    put32(c, GAME_GP - off, r.next_u32());
+                }
+                for off in [GP_WORLD_TRIGGER_MAN, GP_SSX_AUDIO] {
+                    put32(c, GAME_GP + off, r.next_u32());
+                }
+                put32(c, GAME_GP + GP_CAMERA, camera);
+                put32(c, camera + CAMERA_VTABLE, vt);
+                for (off, target) in [(0x88, fakes::FAKE), (0x20, fakes::FAKE + 0x10)] {
+                    put16(c, vt + off, (r.next_u32() & 0xfffc) as u16);
+                    put32(c, vt + off + 4, target);
+                }
+            });
+        });
+    }
 }

@@ -82,6 +82,41 @@ pub fn boundary_unwinding(
     assert!(unwinds > Some(0), "no fake call unwound");
 }
 
+/// [`boundary_mapped`] with unwinds, as in [`boundary_unwinding`]: in seed `n` the fake call
+/// `n % calls` unwinds (calls the map drops are not counted).
+pub fn boundary_mapped_unwinding(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    calls: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: MapFn,
+    skip: &[std::ops::Range<u32>],
+) {
+    let scheduled = |c: &mut Cpu, seed: u32| {
+        setup(c, seed);
+        c.bus.write32(LOG_UNWIND_AT, seed % calls);
+    };
+    UNWINDS.with(|u| u.set(Some(0)));
+    boundary_inner(old, typed, seeds, &scheduled, Some(map), skip, 0);
+    let unwinds = UNWINDS.with(|u| u.take());
+    assert!(unwinds > Some(0), "no fake call unwound");
+}
+
+/// For a fixture's own fakes, last: counts the call, and if [`boundary_mapped_unwinding`] scheduled
+/// it, sets the `pc` of an unwound call.
+pub fn may_unwind(c: &mut Cpu) {
+    let Some(unwinds) = UNWINDS.with(|u| u.get()) else {
+        return;
+    };
+    let n = c.bus.read32(LOG_COUNT);
+    c.bus.write32(LOG_COUNT, n + 1);
+    if n == c.bus.read32(LOG_UNWIND_AT) {
+        UNWINDS.with(|u| u.set(Some(unwinds + 1)));
+        c.pc = 0xdead_0000 | n << 4;
+    }
+}
+
 fn boundary_inner(
     old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
@@ -235,7 +270,7 @@ macro_rules! child_callees {
         fn $install() {
             use ssx3_ee_rt::funcs::{FnEntry, register_functions};
             static TABLE: std::sync::LazyLock<Vec<FnEntry>> = std::sync::LazyLock::new(|| {
-                let mut table = vec![
+                let mut table: Vec<FnEntry> = vec![
                     $(FnEntry { start: $addr, end: $addr + 4, f: ssx3_ee::$shard::$f },)*
                     $($(FnEntry { start: $real, end: $real + 4, f: ssx3_ee::$real_shard::$real_f },)*)?
                 ];

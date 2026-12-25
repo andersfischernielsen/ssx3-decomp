@@ -1,8 +1,6 @@
 //! `src/render/particle.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-
 use crate::call::call_ptr;
 use crate::call::guest;
 
@@ -111,12 +109,6 @@ pub(crate) mod addr {}
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -2960,10 +2952,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
 
     use ssx3_ee as ee;
-
-    pub(crate) fn f(x: f32) -> u32 {
-        x.to_bits()
-    }
 
     pub(crate) fn gp_at(off: i32) -> u32 {
         GAME_GP.wrapping_add(off as u32)

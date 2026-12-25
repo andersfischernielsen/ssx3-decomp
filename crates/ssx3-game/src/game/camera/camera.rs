@@ -2366,19 +2366,6 @@ pub(crate) mod tests {
 
     pub(crate) const STOP_OPCODE: u32 = 0x20;
 
-    /// `InputMap`: `+4` is the per-binding int array (indices into `+0x14`,
-    /// the operand array). Every operand word stops the VM at once.
-    pub(crate) fn input_map(c: &mut Cpu, map: u32) {
-        c.bus.write32(map + 0x4, map + 0x80);
-        c.bus.write32(map + 0x14, map + 0x100);
-        for i in 0..4 {
-            c.bus.write32(map + 0x80 + 4 * i, i); // operand offset in words
-            c.bus.write32(map + 0x100 + 4 * i, STOP_OPCODE);
-        }
-        c.bus
-            .write32(INPUT_VM_TABLE + 4 * STOP_OPCODE, INPUT_VM_STOP);
-    }
-
     // ---------------------------------------------------------- camera vtable
 
     // -----------------------------------------------------------------

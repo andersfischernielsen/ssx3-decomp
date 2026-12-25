@@ -17,10 +17,6 @@ pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::fe::fepopupmisc::lw_2;
 pub(crate) use crate::game::fe::fepopupmisc::p_2 as p_4;
 
-pub(crate) use crate::game::main::ssxappdtor::p;
-
-pub(crate) use crate::game::sound::icepick::worldtriggermanager::gp_2 as gp;
-
 use crate::guest::Addr;
 
 use ssx3_ee as ee;
@@ -31,6 +27,12 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
+
+/// `a + off` (32-bit address arithmetic).
+#[inline(always)]
+pub(crate) fn p(a: u32, off: u32) -> u32 {
+    a.wrapping_add(off)
+}
 
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
@@ -73,16 +75,6 @@ pub(crate) mod callee {
     };
 
     // `call_indirect` targets the generator left as table calls.
-
-    pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {
-        addr: 0x0023_1f80,
-        f: ee::s06::LoadIndicator_Advance,
-    };
-
-    pub const START_SCREEN_CTOR: Callee = Callee {
-        addr: 0x0023_2ae0,
-        f: ee::s06::StartScreen_ctor,
-    };
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
@@ -459,12 +451,6 @@ pub(crate) fn gp_16(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn p_6(a: u64, off: u32) -> u32 {
-    (a as u32).wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Network front-end state machines.
 
@@ -783,8 +769,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::scramble;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
-
     use crate::difftest::events::driven;
 
     use ssx3_ee as ee;
@@ -1001,8 +985,6 @@ pub(crate) mod tests {
     // ---------------------------------------------------------------- front end
 
     // ---------------------------------------------------------------- front end
-
-    pub(crate) const W_7: u32 = DATA + 0x5_0000;
 
     /// `check`, but a caller-saved difference fails too: scratch registers are
     /// visible to fake callees, so nothing may differ.

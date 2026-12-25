@@ -1,10 +1,7 @@
 //! `src/sound/icepick/worldtriggermanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -24,12 +21,6 @@ pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Helpers.
-
-/// A `gp_2`-relative global.
-#[inline(always)]
-pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // World triggers.

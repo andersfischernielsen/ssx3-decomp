@@ -346,8 +346,8 @@ mod tests {
     const GATE: u32 = DATA + 0x3600;
     const MAGIC: u32 = 0x5e24_0031;
 
-    /// Private fixture range: `DATA + 0x180_0000 .. DATA + 0x184_0000`.
-    const F: u32 = DATA + 0x180_0000;
+    /// Private fixture range: `DATA + 0x1_0000 .. DATA + 0x5_0000`.
+    const F: u32 = DATA + 0x1_0000;
     const SELF: u32 = F + 0x1000;
     const PATH: u32 = F + 0x2000;
 
@@ -416,32 +416,54 @@ mod tests {
     // large and -1; whole path lane with a high word. Every compileMap call (205) is compared
     // with its index and name; the `self` argument is unused.
 
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+        c.pc = 0x0022_6b60;
+        c.g[GP][0] = GAME_GP as u64;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        arm();
+        c.bus.write32(GATE, MAGIC);
+        let size = [0u32, 12, 0x1000, 0xffff_ffff][(seed % 4) as usize];
+        c.bus.write32(F + 0x10, size);
+        let data = if seed % 3 == 0 {
+            0
+        } else {
+            (F + 0x4000) as u64 | high_bits(&mut r, seed + 2)
+        };
+        c.bus.write64(F + 0x18, data);
+        assert_eq!(
+            (c.bus.read32(F + 0x10), c.bus.read64(F + 0x18)),
+            (size, data),
+            "the fixture lies outside RAM"
+        );
+        c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        c.g[A1][0] = high_bits(&mut r, seed + 1) | PATH as u64;
+    }
+
     #[test]
     fn input_map_load_from_file_boundary() {
         fakes::boundary_mapped(
             ssx3_ee::s05::f_00226b60__generated,
             a_input_map_load_from_file,
             40,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
-                c.pc = 0x0022_6b60;
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                arm();
-                c.bus.write32(GATE, MAGIC);
-                c.bus.write32(
-                    F + 0x10,
-                    [0u32, 12, 0x1000, 0xffff_ffff][(seed % 4) as usize],
-                );
-                let data = if seed % 3 == 0 {
-                    0
-                } else {
-                    (F + 0x4000) as u64 | high_bits(&mut r, seed + 2)
-                };
-                c.bus.write64(F + 0x18, data);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | PATH as u64;
-            },
+            &setup,
+            answers,
+            &[],
+        );
+    }
+
+    /// Each of the calls unwinds: preprocess, allocate, build, load, free (with data), the 205
+    /// compile calls and the purge: 211 with data, 210 without. Three rounds, so each does with and
+    /// without data.
+    #[test]
+    fn input_map_load_from_file_unwinds() {
+        let calls = 6 + BINDING_COUNT as u32;
+        fakes::boundary_mapped_unwinding(
+            ssx3_ee::s05::f_00226b60__generated,
+            a_input_map_load_from_file,
+            3 * calls,
+            calls,
+            &setup,
             answers,
             &[],
         );

@@ -154,19 +154,8 @@ pub fn world_load_2(c: &mut Cpu) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    use crate::difftest::DATA;
 
     // -------------------------------------------------------------- world
 
     // ------------------------------------------------------- world / triggers
-
-    /// Fixture objects live above the area the fakes' default results point
-    /// into (`DATA..DATA + 0x40000`).
-    pub(crate) const BASE_2: u32 = DATA + 0x4_0000;
-
-    pub(crate) fn w_2(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(addr, v);
-    }
 }
