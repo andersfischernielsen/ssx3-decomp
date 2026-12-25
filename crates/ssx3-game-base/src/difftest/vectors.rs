@@ -397,15 +397,16 @@ mod tests {
 
     #[test]
     fn digest_ignores_zero_words_and_skipped_ranges() {
+        // Above the game image, where only nonzero words count.
         let mut a = super::super::fresh();
         let mut b = super::super::fresh();
-        a.bus.write32(0x10_0000, 5);
-        b.bus.write32(0x10_0000, 5);
-        b.bus.write32(0x20_0000, 0);
-        b.bus.write32(0x30_0000, 9);
+        a.bus.write32(0x50_0000, 5);
+        b.bus.write32(0x50_0000, 5);
+        b.bus.write32(0x60_0000, 0);
+        b.bus.write32(0x70_0000, 9);
         let (mut da, mut db) = (Digest::default(), Digest::default());
         da.ram(&a, &[]);
-        db.ram(&b, &[0x30_0000..0x30_0004]);
+        db.ram(&b, &[0x70_0000..0x70_0004]);
         assert_eq!(da.value(), db.value());
         let mut dc = Digest::default();
         dc.ram(&b, &[]);
