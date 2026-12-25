@@ -104,8 +104,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
-    pub(crate) use crate::game::movie::movieplayer::tests::W;
-
     use ssx3_ee as ee;
 
     // -----------------------------------------------------------------------
@@ -186,6 +184,8 @@ pub(crate) mod tests {
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    pub(crate) const W: u32 = DATA + 0x1_4000;
 
     /// Gate word of this module's callee fakes (the machine's RAM, never
     /// `DATA+0x100000`).

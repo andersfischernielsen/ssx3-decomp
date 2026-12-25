@@ -17,7 +17,6 @@ pub mod main;
 pub mod md5;
 pub mod mem;
 pub mod misc;
-pub mod movie;
 pub mod native_audit_ai_early;
 pub mod native_audit_ai_rider;
 pub mod native_audit_animation;
@@ -44,7 +43,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(luno::overrides());
     v.extend(main::overrides());
     v.extend(mem::overrides());
-    v.extend(movie::overrides());
     v.extend(path::overrides());
     v.extend(sce::overrides());
     v.extend(scripter::overrides());

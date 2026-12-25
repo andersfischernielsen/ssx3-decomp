@@ -36,15 +36,22 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
+    use crate::call::Callee;
+    use ssx3_ee as ee;
+    pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::AUDIO_GET_INSTANCE;
-    pub(crate) use crate::game::movie::movieplayer::callee::AUDIO_RESET_BOOST_PITCH;
+    pub const AUDIO_RESET_BOOST_PITCH: u32 = 0x0029_ab08;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_CHAR_ATTRIB_FACTOR;
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_LIBRARY_GET_INSTANCE as BE_LIBRARY_GET_INSTANCE_2;
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_LIBRARY_GET_INTERFACE;
+    pub const BE_CHAR_ATTRIB_FACTOR: u32 = 0x0014_9690;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::SET_TIMED_EVENT;
+    pub const BE_LIBRARY_GET_INSTANCE_2: u32 = 0x0014_dc80;
+
+    pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
+
+    pub const SET_TIMED_EVENT: Callee = Callee {
+        addr: 0x0010_e028,
+        f: ee::s00::Rider_SetTimedEvent,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -958,8 +965,6 @@ pub(crate) mod tests {
     use crate::difftest::put_words;
     use crate::difftest::scramble;
 
-    pub(crate) use crate::game::movie::movieplayer::tests::STUB;
-
     use ssx3_ee as ee;
 
     #[test]
@@ -1140,6 +1145,10 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- rider
 
     use crate::difftest::events::driven;
+
+    /// A `jr ra` stub the tests use for vtable slots whose result does not
+    /// matter (`VfxVisualEffectsTest_Update`).
+    pub(crate) const STUB: u32 = 0x0038_f7f8;
 
     driven!(cad_generated_driven, ee::s00::f_00108fa8__generated);
 
