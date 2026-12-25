@@ -16,7 +16,6 @@ pub mod loopjobs;
 #[allow(unreachable_code, unused_assignments, unused_mut, unused_variables)]
 pub mod mainjob;
 pub mod memblockman;
-pub mod ps2main;
 pub mod seg_1ba100;
 
 /// Every replacement in this directory.
@@ -31,7 +30,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(cubicspline::OVERRIDES);
     v.extend_from_slice(execman::OVERRIDES);
     v.extend_from_slice(memblockman::OVERRIDES);
-    v.extend_from_slice(ps2main::OVERRIDES);
     v.extend_from_slice(seg_1ba100::OVERRIDES);
     v
 }

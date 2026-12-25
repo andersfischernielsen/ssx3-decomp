@@ -60,11 +60,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00397718,
     };
 
-    pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::f_002ca988,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -3845,10 +3840,6 @@ pub(crate) mod tests {
     use crate::difftest::RA as TEST_RA;
     use crate::difftest::SP;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::BE;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_2 as WORLD;
-
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
     use ssx3_ee as ee;
@@ -3862,12 +3853,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Script engine.
-
-    /// Scrambled registers, the game's `gp`, the fake call hooks (for calls
-    /// through pointer slots) and no forced unwind.
-    pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        machine(c, seed, salt, 0)
-    }
 
     /// Zero `words` words at `at`.
     pub(crate) fn clear(c: &mut Cpu, at: u32, words: u32) {
@@ -3884,18 +3869,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Script tables and objects.
-
-    /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
-    /// the disc) and the world (`gp - 0x848`, with no riders).
-    pub(crate) fn globals_4(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD);
-        let game = WORLD + 0x1000;
-        w(c, WORLD + 0x84, game);
-        let race = WORLD + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
 
     // ----------------------------------------------------------------- roster
 

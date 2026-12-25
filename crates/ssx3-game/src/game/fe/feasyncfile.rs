@@ -30,12 +30,6 @@ pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
-/// `a + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn p(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
@@ -779,12 +773,6 @@ pub(crate) mod tests {
     // Front-end.
 
     // ------------------------------------------------- rate: front-end timers
-
-    /// The zeroed BELibrary dummy.
-    pub(crate) const BE: u32 = DATA + 0x3_0000;
-
-    /// The dummy world.
-    pub(crate) const WORLD_2: u32 = DATA + 0x8_0000;
 
     // ---------------------------------------------------------------- front end
 

@@ -5045,26 +5045,48 @@ mod tests {
     fn enum_item_draw_boundary() {
         store_v0!(o, ssx3_ee::s09::f_002ccc38__generated);
         store_v0!(t, a_enum_item_draw);
-        run(o, t, 0x002c_cc38, SEEDS, &|c, r, _| {
-            world2(c, r, 1);
-            let it = item_of(r);
-            let own = r.next_u32();
-            put32(c, it + IT_F14, own);
-            let n = pick(r, &[0, 1, 2, 3, 4, 3]);
-            put32(c, it + IT_F18, n);
-            put32(c, it + IT_F1C, ETAB);
-            put32(c, it + IT_F20, BOOLP);
-            for i in 0..4 {
-                let text = r.next_u32();
-                put32(c, ETAB + 8 * i, text);
-                let key = pick(r, &[0, 1, 2, 3]);
-                put32(c, ETAB + 8 * i + 4, key);
-            }
-            let cur = pick(r, &[0, 1, 2, 3, 7]);
-            put32(c, BOOLP, cur);
-            let ctx = r.next_u32();
-            args(c, &[it, ctx]);
+        run(o, t, 0x002c_cc38, SEEDS, &|c, r, _| enum_item(c, r));
+    }
+
+    /// The same with an event due at the loop over the table, delivered there or, under the
+    /// generated body, unwinding and coming back at the loop's head.
+    #[test]
+    fn enum_item_draw_events() {
+        use crate::difftest::events::{driven, schedule, take_resumes};
+        driven!(generated, ssx3_ee::s09::f_002ccc38__generated);
+        store_v0!(o, generated);
+        store_v0!(t, a_enum_item_draw);
+        take_resumes();
+        run(o, t, 0x002c_cc38, SEEDS, &|c, r, seed| {
+            enum_item(c, r);
+            let gp = c.g[GP];
+            schedule(c, r, seed, 0x002c_cc38);
+            c.g[GP] = gp;
         });
+        let heads: Vec<u32> = take_resumes().into_keys().collect();
+        assert_eq!(heads, [0x002c_cc58], "resumed at");
+    }
+
+    /// The menu world with an item over a table of 0..4 entries.
+    fn enum_item(c: &mut Cpu, r: &mut Rng) {
+        world2(c, r, 1);
+        let it = item_of(r);
+        let own = r.next_u32();
+        put32(c, it + IT_F14, own);
+        let n = pick(r, &[0, 1, 2, 3, 4, 3]);
+        put32(c, it + IT_F18, n);
+        put32(c, it + IT_F1C, ETAB);
+        put32(c, it + IT_F20, BOOLP);
+        for i in 0..4 {
+            let text = r.next_u32();
+            put32(c, ETAB + 8 * i, text);
+            let key = pick(r, &[0, 1, 2, 3]);
+            put32(c, ETAB + 8 * i + 4, key);
+        }
+        let cur = pick(r, &[0, 1, 2, 3, 7]);
+        put32(c, BOOLP, cur);
+        let ctx = r.next_u32();
+        args(c, &[it, ctx]);
     }
 
     #[test]
