@@ -34,7 +34,7 @@ use crate::animmodel::{
     set_skel_matrix as set_skel_matrix_words, skel_bone,
 };
 use crate::guest::Addr;
-use crate::ps2f::{Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{Vec4, VuF32, add4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -134,35 +134,30 @@ impl Leftovers {
 /// then `MADD + 0*0`; diagonals `(1 - a) - 1*b` (SUBA, MSUB), off-diagonals `(0 + c) ± 1*e`
 /// (ADDA, MADD/MSUB).
 pub fn local_matrix(t: BoneTransform) -> LocalMatrix {
-    let (zero, one) = (VuF32::ZERO, VuF32::ONE);
-    let q = t.rot;
-    let (x2, y2, z2) = (q.x + q.x, q.y + q.y, q.z + q.z);
-    let (sx, sy, sz) = (x2 * q.x, y2 * q.y, z2 * q.z);
-    let (xw, yw, zw) = (x2 * q.w, y2 * q.w, z2 * q.w);
-    let yz = VuF32::madd(y2 * q.z, zero, zero);
-    let zx = VuF32::madd(z2 * q.x, zero, zero);
-    let xy = VuF32::madd(x2 * q.y, zero, zero);
+    let zero = VuF32::ZERO;
+    let Vec4 { x, y, z, w } = t.rot;
+    let q = [x, y, z, w];
+    let twice = add4(q, q);
+    let [sx, sy, sz, _] = mul4(twice, q);
+    let by_w = mul4(twice, [w; 4]);
+    let [x2, y2, z2, _] = twice;
+    // yz, zx, xy. The sum with zero turns -0 into +0.
+    let cross = add4(mul4([y2, z2, x2, zero], [z, x, y, zero]), [zero; 4]);
+    let diagonal = sub4(
+        sub4([VuF32::ONE; 4], [sy, sz, sx, zero]),
+        [sz, sx, sy, zero],
+    );
+    let plus = add4(cross, by_w);
+    let minus = sub4(cross, by_w);
     let row = |x, y, z| Vec4 { x, y, z, w: zero };
     LocalMatrix {
         rows: [
-            row(
-                VuF32::msub(one - sy, one, sz),
-                VuF32::madd(zero + xy, one, zw),
-                VuF32::msub(zero + zx, one, yw),
-            ),
-            row(
-                VuF32::msub(zero + xy, one, zw),
-                VuF32::msub(one - sz, one, sx),
-                VuF32::madd(zero + yz, one, xw),
-            ),
-            row(
-                VuF32::madd(zero + zx, one, yw),
-                VuF32::msub(zero + yz, one, xw),
-                VuF32::msub(one - sx, one, sy),
-            ),
+            row(diagonal[0], plus[2], minus[1]),
+            row(minus[2], diagonal[1], plus[0]),
+            row(plus[1], minus[0], diagonal[2]),
             t.pos,
         ],
-        acc: [zero + zx, zero + yz, zero + zx],
+        acc: [cross[1], cross[0], cross[1]],
     }
 }
 

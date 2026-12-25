@@ -49,6 +49,18 @@ impl VuF32 {
     }
 }
 
+/// `a + b` on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn add4(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::add4(a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
+/// `a - b` on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn sub4(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::sub4(a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
 /// `a * b` on four lanes. Needs the default FPU mode (see [`value`]).
 #[inline(always)]
 pub fn mul4(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
