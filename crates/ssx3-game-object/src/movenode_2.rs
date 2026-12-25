@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::block_of;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -79,7 +80,6 @@ const AVA_SPLINE_MODIFIER_VTABLE: u32 = 0x0048_f338;
 
 /// `ModObj` / `Particle` fields.
 const OBJ_VTABLE: u32 = 0x0c;
-const OBJ_BLOCK: u32 = 0x1c;
 const BLOCK_FIELD_10: u32 = 0x10;
 const OBJ_FIELD_5C: u32 = 0x5c;
 
@@ -668,7 +668,7 @@ pub fn particle_update(
         [this_full, a1_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
     let this = this_full as u32;
-    let block = c.lw(this.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, this);
     if block != 0 {
         let field = c.lw((block as u32).wrapping_add(BLOCK_FIELD_10));
         if field != 0 {
@@ -1324,11 +1324,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::mod_state::ModPart;
+
+    /// The typed words as the guest lays them out.
+    const OBJ_BLOCK: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_2`).
     const GATE: u32 = DATA + 0x2cd0;
@@ -2452,6 +2457,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, this);
         });
     }
 

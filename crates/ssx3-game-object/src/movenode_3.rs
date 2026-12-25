@@ -2,8 +2,9 @@
 //! `list-n22-object-movenode-3`): the move-node saves and modifier-block maintenance, the
 //! modifier/particle/rail/halo installer entry points and the multi-particle manager loops.
 //!
-//! The move node, modifier objects, modifier blocks, streams and vtables stay in guest RAM at
-//! their original addresses and layouts and are reached through named field offsets below. Calls
+//! The move node, modifier objects, streams and vtables stay in guest RAM at their original
+//! addresses and layouts and are reached through named field offsets below; the shared words of a
+//! `ModObj` and its modifier block are typed (`mod_state`). Calls
 //! into code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included) so the call logs match the generated twins'. Object
 //! v-table methods use the slot's signed halfword `this` adjustment and whole `v0`.
@@ -36,6 +37,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,7 +87,6 @@ const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
 /// Move-node / modifier layout.
 const MODOBJ_VTABLE: u32 = 0x0c;
 const MODOBJ_NODE: u32 = 0x18;
-const MODOBJ_BLOCK: u32 = 0x1c;
 const MODOBJ_FIELD_20: u32 = 0x20;
 const MODOBJ_FIELD_24: u32 = 0x24;
 const MODOBJ_FLAG_28: u32 = 0x28;
@@ -112,7 +113,6 @@ const MODEL_PART_COUNT: u32 = 0x04;
 /// Modifier block layout.
 #[cfg(all(test, feature = "ee-reference"))]
 const MODIFIER_BLOCK_IMPL: u32 = 0x00;
-const MODIFIER_BLOCK_UV_SCROLL: u32 = 0x04;
 const MODIFIER_BLOCK_PARTICLE_LIST: u32 = 0x10;
 
 /// Rail descriptor field.
@@ -213,6 +213,8 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let stream_lo = stream as u32;
     with_frame(c, 0x40, |c, frame| {
         call_full(c, WORLD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
+        // The stream copies the three words out of the object.
+        c.release_object(this_lo);
         for off in [MODOBJ_FIELD_20, MODOBJ_FIELD_24, MODOBJ_FLAG_28] {
             let vt_full = c.lw(stream_lo);
             let vt = vt_full as u32;
@@ -235,7 +237,7 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
         }
         let vt_full = c.lw(stream_lo);
         let vt = vt_full as u32;
-        let has = (c.lw(this_lo.wrapping_add(MODOBJ_BLOCK)) != 0) as u32;
+        let has = (block_of(c, this_lo) != 0) as u32;
         let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
         let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
         c.bus.write32(frame, has);
@@ -253,7 +255,7 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
                 0,
             ],
         )?;
-        let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+        let block = block_of(c, this_lo);
         if block != 0 {
             call_full(c, MODIFIER_BLOCK_SAVE, [block, stream, 0, 0, 0, 0, 0, 0])?;
         }
@@ -320,8 +322,12 @@ pub fn multi_particle_man_emit_all(c: &mut Cpu, slots: u64) -> R<()> {
 pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
     let this_lo = this as u32;
     with_frame(c, 0x70, |c, frame| {
-        let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
-        let impl_word = if block != 0 { c.lw(block as u32) } else { 0 };
+        let block = block_of(c, this_lo);
+        let impl_word = if block != 0 {
+            transform_of(c, block as u32)
+        } else {
+            0
+        };
         if impl_word == 0 {
             return Ok(());
         }
@@ -331,7 +337,7 @@ pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
         let old1 = c.bus.read128((old_ptr as u32).wrapping_add(0x10));
         c.bus.write128(frame.wrapping_add(0x20), old0);
         c.bus.write128(frame.wrapping_add(0x30), old1);
-        let block2 = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+        let block2 = block_of(c, this_lo);
         let node_lo = node as u32;
         let min = [
             c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN)),
@@ -447,7 +453,7 @@ pub fn mod_obj_create_modifier_block(c: &mut Cpu, this: u64) -> R<u64> {
         ],
     )?;
     let block = call_full(c, MODIFIER_BLOCK_CTOR, [alloc, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this_lo.wrapping_add(MODOBJ_BLOCK), block);
+    c.with_view(this_lo, |o: &mut ModPart| o.block = block as u32);
     Ok(block)
 }
 
@@ -458,14 +464,16 @@ pub fn mod_obj_create_modifier_block(c: &mut Cpu, this: u64) -> R<u64> {
 /// block's `+0x4`; returns the block pointer left in `v0`.
 pub fn mod_obj_set_uv_scroll_modifier(c: &mut Cpu, this: u64, value: u64) -> R<u64> {
     let this_lo = this as u32;
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+    let block = block_of(c, this_lo);
     if block != 0 {
         call_full(c, MODIFIER_BLOCK_FREE_UV, [block, 0, 0, 0, 0, 0, 0, 0])?;
     } else {
         call_full(c, MODOBJ_CREATE_BLOCK, [this, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
-    c.sw((block as u32).wrapping_add(MODIFIER_BLOCK_UV_SCROLL), value);
+    let block = block_of(c, this_lo);
+    c.with_view(block as u32, |b: &mut ModifierBlock| {
+        b.uv_scroll = value as u32
+    });
     Ok(block)
 }
 
@@ -566,7 +574,7 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
         )?;
 
         let self_vt = c.lw(self_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
-        c.sw(self_lo.wrapping_add(MODOBJ_FLAG_28), 1);
+        c.with_view(self_lo, |o: &mut ModPart| o.hidden = 1);
         let delta = c.lh(self_vt.wrapping_add(VT_NOTIFY)) as u32;
         let target = c.lw(self_vt.wrapping_add(VT_NOTIFY + 4)) as u32;
         call_full(
@@ -634,10 +642,10 @@ pub fn multi_particle_man_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
 /// modifier block when absent, then push `item` onto its particle-modifier list.
 pub fn mod_obj_link_particle_modifier(c: &mut Cpu, this: u64, item: u64) -> R<()> {
     let this_lo = this as u32;
-    if c.lw(this_lo.wrapping_add(MODOBJ_BLOCK)) == 0 {
+    if block_of(c, this_lo) == 0 {
         call_full(c, MODOBJ_CREATE_BLOCK, [this, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+    let block = block_of(c, this_lo);
     call_full(
         c,
         MODIFIER_LIST_PUSH_FRONT,
@@ -728,7 +736,7 @@ pub fn mod_obj_set_transform_modifier(c: &mut Cpu, this: u64, modifier: u64) -> 
         target,
         [sx(this_lo.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+    let block = block_of(c, this_lo);
     if block != 0 {
         call_full(
             c,
@@ -738,8 +746,10 @@ pub fn mod_obj_set_transform_modifier(c: &mut Cpu, this: u64, modifier: u64) -> 
     } else {
         call_full(c, MODOBJ_CREATE_BLOCK, [this, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
-    c.sw(block as u32, modifier);
+    let block = block_of(c, this_lo);
+    c.with_view(block as u32, |b: &mut ModifierBlock| {
+        b.transform = modifier as u32
+    });
     let vt = c.lw(this_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
     let delta = c.lh(vt.wrapping_add(VT_REFRESH)) as u32;
     let target = c.lw(vt.wrapping_add(VT_REFRESH + 4)) as u32;
@@ -850,11 +860,11 @@ pub fn modobj_add_dynamic_particle_modifier(
 /// its result; otherwise 0.
 pub fn mod_obj_v22(c: &mut Cpu, this: u64, p_inst: u64) -> R<u64> {
     let this_lo = this as u32;
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+    let block = block_of(c, this_lo);
     if block == 0 {
         return Ok(0);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(0);
     }
@@ -869,8 +879,8 @@ pub fn mod_obj_v22(c: &mut Cpu, this: u64, p_inst: u64) -> R<u64> {
     if answer != 2 {
         return Ok(0);
     }
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
-    let node = c.lw(block as u32);
+    let block = block_of(c, this_lo);
+    let node = transform_of(c, block as u32);
     call_full(c, MULTISPLINE_RELEASE, [node, p_inst, 0, 0, 0, 0, 0, 0])
 }
 
@@ -939,14 +949,14 @@ pub fn mod_obj_add_spline_modifier(c: &mut Cpu, this: u64, desc: u64) -> R<()> {
 pub fn mod_obj_take_particle_modifiers(c: &mut Cpu, this: u64, other: u64) -> R<()> {
     let self_lo = this as u32;
     let other_lo = other as u32;
-    if c.lw(other_lo.wrapping_add(MODOBJ_BLOCK)) == 0 {
+    if block_of(c, other_lo) == 0 {
         return Ok(());
     }
-    if c.lw(self_lo.wrapping_add(MODOBJ_BLOCK)) == 0 {
+    if block_of(c, self_lo) == 0 {
         call_full(c, MODOBJ_CREATE_BLOCK, [this, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let other_block = c.lw(other_lo.wrapping_add(MODOBJ_BLOCK));
-    let self_block = c.lw(self_lo.wrapping_add(MODOBJ_BLOCK));
+    let other_block = block_of(c, other_lo);
+    let self_block = block_of(c, self_lo);
     call_full(
         c,
         MODIFIER_BLOCK_TAKE_PARTICLE_LIST,
@@ -970,8 +980,12 @@ pub fn mod_obj_take_particle_modifiers(c: &mut Cpu, this: u64, other: u64) -> R<
 /// modifier block, take the node's bound box/radius and hand them to the modifier block.
 pub fn mod_obj_v48(c: &mut Cpu, this: u64) -> R<()> {
     let this_lo = this as u32;
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
-    let impl_word = if block != 0 { c.lw(block as u32) } else { 0 };
+    let block = block_of(c, this_lo);
+    let impl_word = if block != 0 {
+        transform_of(c, block as u32)
+    } else {
+        0
+    };
     if impl_word == 0 {
         return Ok(());
     }
@@ -982,13 +996,13 @@ pub fn mod_obj_v48(c: &mut Cpu, this: u64) -> R<()> {
             WORLD_OBJ_GET_BOUND_BOX,
             [this, sx(frame), radius_ptr, 0, 0, 0, 0, 0],
         )?;
-        let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+        let block = block_of(c, this_lo);
         call_full(
             c,
             MODIFIER_BLOCK_SET_BOUNDS,
             [block, sx(frame), 0, 0, 0, 0, 0, 0],
         )?;
-        let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+        let block = block_of(c, this_lo);
         c.f[12] = c.bus.read32(frame.wrapping_add(0x20));
         call_full(c, MODIFIER_BLOCK_SET_RADIUS, [block, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
@@ -1033,7 +1047,7 @@ pub fn position_modifier_ctor_2(c: &mut Cpu, this: u64, desc: u64) -> R<u64> {
 pub fn mod_obj_add_rail_modifier_2(c: &mut Cpu, this: u64, desc: u64) -> R<()> {
     let this_lo = this as u32;
     let desc_lo = desc as u32;
-    let block = c.lw(this_lo.wrapping_add(MODOBJ_BLOCK));
+    let block = block_of(c, this_lo);
     if block != 0 {
         let id = c.lw(desc_lo.wrapping_add(RAIL_DESC_ID));
         let present = call_full(c, MODIFIER_BLOCK_HAS_RAIL, [block, id, 0, 0, 0, 0, 0, 0])?;
@@ -1393,9 +1407,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP as FIXTURE_SP, fill};
+    use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The typed words as the guest lays them out.
+    const MODOBJ_BLOCK: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_3`).
     const GATE: u32 = DATA + 0x2ce0;
@@ -1482,6 +1500,7 @@ mod tests {
     const C_MUT_GETBOUNDS: u32 = 0x1c0;
     const C_MUT_SETBOUNDS: u32 = 0x1c8;
     const C_MUT_BBOX: u32 = 0x1d0;
+    const C_MUT_LAST_WRITE: u32 = 0x1d8;
 
     // Journal regions.
     const J_WORLD_SAVE: u32 = JOURNAL + 0x000;
@@ -1568,7 +1587,7 @@ mod tests {
         let addr = c.bus.read32(CFG + off);
         if addr != 0 {
             let val = c.bus.read32(CFG + off + 4);
-            c.bus.write32(addr, val);
+            store32(c, addr, val);
         }
     }
 
@@ -1665,7 +1684,7 @@ mod tests {
         journal_regs(c, J_CREATE, &[A0]);
         let ptr = c.bus.read32(CFG + C_CREATE_BLOCK);
         let self_lo = c.g[A0][0] as u32;
-        c.bus.write32(self_lo.wrapping_add(MODOBJ_BLOCK), ptr);
+        store32(c, self_lo.wrapping_add(MODOBJ_BLOCK), ptr);
         mutate(c, C_MUT_CREATE);
         let v = c.bus.read64(CFG + C_CREATE_RET);
         ret(c, v);
@@ -1895,6 +1914,12 @@ mod tests {
         c.bus.write32(CFG + C_W_IDX, idx.wrapping_add(1));
         journal_regs(c, J_WRITE_ARGS + idx.wrapping_mul(0x20), &[A0, A1, A2]);
         let src = c.g[A1][0] as u32;
+        if (SELF..SELF + ModPart::SIZE).contains(&src) {
+            assert!(
+                c.live_object::<ModPart>(SELF).is_none(),
+                "the words belong to the stream now"
+            );
+        }
         let n = c.g[A2][0] as u32;
         let cap = if n > 0x48 { 0x48 } else { n };
         let data_at = J_WRITE_DATA + idx.wrapping_mul(0x48);
@@ -1903,6 +1928,9 @@ mod tests {
             c.bus.write8(data_at.wrapping_add(i), b);
         }
         mutate(c, C_MUT_WRITE);
+        if idx == 3 {
+            mutate(c, C_MUT_LAST_WRITE);
+        }
         let v = c.bus.read64(CFG + C_WRITE_RET);
         ret(c, v);
     });
@@ -2015,7 +2043,8 @@ mod tests {
     // Branches: block absent and present; stream vtable reloaded for each write (some seeds make
     // the Write fake replace the stream vtable with VT2 after the first write); negative/positive
     // slot deltas; whole 64-bit this/stream lanes; four-byte words at +0x20/+0x24/+0x28 and the
-    // staged flag word journaled by the Write fake.
+    // staged flag word journaled by the Write fake; the fourth write changes the block on some
+    // seeds, which is read again after it.
 
     pair_void!(
         old_mod_obj_save,
@@ -2046,11 +2075,17 @@ mod tests {
                 put32(c, CFG + C_MUT_WRITE, STREAM);
                 put32(c, CFG + C_MUT_WRITE + 4, VT2);
             }
+            if seed / 2 % 4 != 0 {
+                put32(c, CFG + C_MUT_LAST_WRITE, SELF + MODOBJ_BLOCK);
+                let block = if seed / 2 % 4 == 1 { 0 } else { BLOCK2 };
+                put32(c, CFG + C_MUT_LAST_WRITE + 4, block);
+            }
             let hi = high_bits(&mut r, seed);
             c.g[A0][0] = hi | SELF as u64;
             c.g[A1][0] = hi ^ STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
         });
     }
 
@@ -2173,6 +2208,9 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -2289,6 +2327,7 @@ mod tests {
             put64(c, CFG + C_CTOR_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
         });
     }
 
@@ -2325,6 +2364,9 @@ mod tests {
             put64(c, CFG + C_CREATE_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -2446,6 +2488,7 @@ mod tests {
             c.g[A1][0] = src;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
         });
     }
 
@@ -2539,6 +2582,7 @@ mod tests {
                 let hi = high_bits(&mut r, seed);
                 c.g[A0][0] = hi | SELF as u64;
                 c.g[A1][0] = hi ^ OTHER as u64;
+                maybe_stale::<ModPart>(c, &mut r, SELF);
             },
         );
     }
@@ -2660,6 +2704,9 @@ mod tests {
                 let hi = high_bits(&mut r, seed);
                 c.g[A0][0] = hi | SELF as u64;
                 c.g[A1][0] = hi ^ full64(&mut r);
+                maybe_stale::<ModPart>(c, &mut r, SELF);
+                maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+                maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
             },
         );
     }
@@ -2818,6 +2865,9 @@ mod tests {
             c.g[A0][0] = hi | SELF as u64;
             c.g[A1][0] = hi ^ OTHER as u64;
             c.g[A2][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -2913,6 +2963,8 @@ mod tests {
                 let hi = high_bits(&mut r, seed);
                 c.g[A0][0] = hi | SELF as u64;
                 c.g[A1][0] = hi ^ OTHER as u64;
+                maybe_stale::<ModPart>(c, &mut r, SELF);
+                maybe_stale::<ModPart>(c, &mut r, OTHER);
             },
         );
     }
@@ -2965,6 +3017,9 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -3057,6 +3112,7 @@ mod tests {
             let hi = high_bits(&mut r, seed);
             c.g[A0][0] = hi | SELF as u64;
             c.g[A1][0] = hi ^ OTHER as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
         });
     }
 

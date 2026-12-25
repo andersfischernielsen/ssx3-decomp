@@ -23,6 +23,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::{block_of, transform_of};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -32,15 +33,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Layout. -------------------------------------------------------------------------------------
 
-/// `tModifierBlock::RootTransform`: the `cTransformModifier` the block's queries start at.
-const BLOCK_ROOT_TRANSFORM: u32 = 0x00;
 /// The v-table pointer of every object.
 const OBJECT_VTABLE: u32 = 0x00;
 /// The modifier v-table's `GetTransformBounds` entry (slot 12 of 8-byte entries): a signed
 /// halfword `this` adjustment, a padding halfword, the method.
 const VTABLE_GET_BOUND_BOX: u32 = 12 * 8;
-/// `cMoveNode::ModifierBlock`.
-const MOVE_NODE_MODIFIER_BLOCK: u32 = 0x1c;
 /// `cFloatingNode::Info` (`tFloatBoundBoxInfo*`), the bounds of a floating node without modifiers.
 const FLOATING_INFO: u32 = 0x78;
 /// `cFlexBridgeNode::BoundBox`.
@@ -84,7 +81,7 @@ struct Method {
 
 /// The bound-box method of the block's root transform; none if the block has no root transform.
 fn bound_box_method(c: &mut Cpu, block: u32) -> Option<Method> {
-    let root = c.lw(block.wrapping_add(BLOCK_ROOT_TRANSFORM)) as u32;
+    let root = transform_of(c, block) as u32;
     if root == 0 {
         return None;
     }
@@ -108,7 +105,7 @@ fn modifier_block_get_transform_bounds(c: &mut Cpu, block: u32) -> R<u64> {
 
 /// The modifier block of a move node, if it has one.
 fn move_node_modifier_block(c: &mut Cpu, this: u32) -> Option<u32> {
-    match c.lw(this.wrapping_add(MOVE_NODE_MODIFIER_BLOCK)) as u32 {
+    match block_of(c, this) as u32 {
         0 => None,
         block => Some(block),
     }
@@ -373,7 +370,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng, fill};
+    use crate::mod_state::{ModPart, ModifierBlock};
+
+    /// The typed words as the guest lays them out.
+    const BLOCK_ROOT_TRANSFORM: u32 = 0x00;
+    const MOVE_NODE_MODIFIER_BLOCK: u32 = 0x1c;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -465,6 +468,23 @@ mod tests {
         };
     }
 
+    /// The block's method. Gate off, its typed body on both sides, as in the game: the generated
+    /// one would read the memory of a live block. No other test of this crate hooks the slot.
+    fn fake_modifier_block(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return a_modifier_block_get_transform_bounds(c);
+        }
+        answer(c, 1);
+    }
+
+    fn hook_modifier_block() {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00352B88),
+            fake_modifier_block,
+            prev_cell(fake_modifier_block),
+        );
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident $tag:expr;)*) => {
             $(
@@ -486,7 +506,6 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_modifier_block s11 OVERRIDE_00352B88 f_00352b88__generated 1;
         fake_transform_modifier s12 OVERRIDE_00360B80 f_00360b80__generated 2;
         fake_position_modifier s12 OVERRIDE_00361910 f_00361910__generated 3;
         fake_magnet_modifier s12 OVERRIDE_00361A28 f_00361a28__generated 4;
@@ -558,6 +577,7 @@ mod tests {
         put32(c, root + OBJECT_VTABLE, VTABLE);
         let root_transform = if seed % 13 == 12 { 0 } else { root };
         put32(c, block + BLOCK_ROOT_TRANSFORM, root_transform);
+        maybe_stale::<ModifierBlock>(c, r, block);
         block
     }
 
@@ -640,6 +660,7 @@ mod tests {
         fakes::boundary(old, typed, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
+            hook_modifier_block();
             let object = OBJECTS + 0x100 * (seed % 16);
             fill(c, &mut r, object, 0x40);
             let block = if seed % 6 == 0 {
@@ -656,6 +677,7 @@ mod tests {
                 armed(c, seed);
             }
             c.g[A0][0] = junk(&mut r, object);
+            maybe_stale::<ModPart>(c, &mut r, object);
         });
     }
 

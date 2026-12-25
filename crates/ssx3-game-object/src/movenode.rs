@@ -2,9 +2,9 @@
 //! `list-n22-object-movenode-1`): the move-node modifier accessors, the modifier-block
 //! forwarders/queries, the allocation/construction helpers and the overlap-system update.
 //!
-//! The move node, its modifier block, the block's first node/implementation and the modifier
-//! objects stay in guest RAM at their real layout and are reached through the named offsets
-//! below. Calls into code that is still register-level stay `call_full` calls by address with
+//! The words the update and the drawing share and the modifier block are typed (`mod_state`). The
+//! rest of the move node, the block's first node/implementation and the modifier objects stay in
+//! guest RAM at their real layout and are reached through the named offsets below. Calls into code that is still register-level stay `call_full` calls by address with
 //! whole 64-bit argument lanes (same-unit calls included), so the call logs match the generated
 //! bodies'. Whole incoming argument lanes the old bodies forward unchanged are passed on; the
 //! v-table delta is sign-extended and added in the low 32 bits at every virtual call.
@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,9 +79,6 @@ const MOD_OBJ_RUN_SCRIPT_EVENT: u32 = 0x0034_fe00;
 
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
-/// `ModObj_Render` fields: the model (the instance), its alpha and the hidden flag.
-const OBJ_ALPHA: u32 = 0x24;
-const OBJ_HIDDEN: u32 = 0x28;
 
 /// `gp`-relative globals read by `ModObj_Render`: the layer-switch table pointer and the graphics
 /// manager (its camera vtable pointer is at `+0x10d8`).
@@ -108,17 +106,9 @@ const MODEL_PASS: u32 = 0x7e;
 const MODEL_BOX: u32 = 0x60;
 const MODEL_OCCLUDER: u32 = 0x50;
 const MODEL_EXTRA: u32 = 0x94;
-/// Modifier-block parts: the UV-scroll modifier (+4) and the extra part (+8).
-const BLOCK_UV_SCROLL: u32 = 0x04;
-const BLOCK_EXTRA: u32 = 0x08;
 /// `0x4ff1a0`: the identity matrix handed to the draw when the object has its own matrix.
 const IDENTITY_MATRIX: u64 = 0x004f_f1a0;
 const FLOAT_ONE: u32 = 0x3f80_0000;
-const OBJ_BLOCK: u32 = 0x1c;
-const OBJ_TIMER: u32 = 0x20;
-
-const BLOCK_TEX_FLIP: u32 = 0x08;
-const BLOCK_BOOST: u32 = 0x0c;
 const BLOCK_RAIL_LIST: u32 = 0x1c;
 const NODE_STATE: u32 = 0x34;
 const POSITION_CORNER: u32 = 0x30;
@@ -194,10 +184,10 @@ fn install_modifier_slot(
     this_full: u64,
     modifier_full: u64,
     free_addr: u32,
-    slot_off: u32,
+    set: fn(&mut ModifierBlock, u32),
 ) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block != 0 {
         call_full(c, free_addr, [block, 0, 0, 0, 0, 0, 0, 0])?;
     } else {
@@ -207,8 +197,8 @@ fn install_modifier_slot(
             [this_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
     }
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
-    c.sw((block as u32).wrapping_add(slot_off), modifier_full);
+    let block = block_of(c, self_lo);
+    c.with_view(block as u32, |b| set(b, modifier_full as u32));
     Ok(block)
 }
 
@@ -218,11 +208,11 @@ fn install_modifier_slot(
 /// node's v-table slot 8 answer returned whole.
 pub fn mod_obj_v14(c: &mut Cpu, this_full: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(1);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(1);
     }
@@ -252,7 +242,7 @@ pub fn mod_obj_set_tex_flip_modifier(c: &mut Cpu, this_full: u64, modifier_full:
         this_full,
         modifier_full,
         MODIFIER_BLOCK_FREE_TEX_FLIP,
-        BLOCK_TEX_FLIP,
+        |b, v| b.tex_flip = v,
     )
 }
 
@@ -264,7 +254,7 @@ pub fn mod_obj_set_boost_modifier(c: &mut Cpu, this_full: u64, modifier_full: u6
         this_full,
         modifier_full,
         MODIFIER_BLOCK_FREE_BOOST,
-        BLOCK_BOOST,
+        |b, v| b.boost = v,
     )
 }
 
@@ -272,14 +262,14 @@ pub fn mod_obj_set_boost_modifier(c: &mut Cpu, this_full: u64, modifier_full: u6
 /// modifier block when absent, then push `item` onto its rail list at `block+0x1c`.
 pub fn mod_obj_set_rail_modifier(c: &mut Cpu, this_full: u64, item_full: u64) -> R<()> {
     let self_lo = this_full as u32;
-    if c.lw(self_lo.wrapping_add(OBJ_BLOCK)) == 0 {
+    if block_of(c, self_lo) == 0 {
         call_full(
             c,
             MOD_OBJ_CREATE_MODIFIER_BLOCK,
             [this_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
     }
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     let list = sx((block as u32).wrapping_add(BLOCK_RAIL_LIST));
     call_full(
         c,
@@ -294,9 +284,9 @@ pub fn mod_obj_set_rail_modifier(c: &mut Cpu, this_full: u64, item_full: u64) ->
 /// `self+0x20` has expired, and restart it at half the global frame delta. Returns the final v0.
 pub fn mod_obj_v40(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block != 0 {
-        let obj = c.lw(block as u32);
+        let obj = transform_of(c, block as u32);
         if obj != 0 {
             let vt = c.lw(obj as u32) as u32;
             let (delta, func) = slot(c, vt, SLOT_V40_FIRST_DELTA);
@@ -314,8 +304,8 @@ pub fn mod_obj_v40(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R<
                     0,
                 ],
             )?;
-            let block2 = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
-            let obj2 = c.lw(block2 as u32);
+            let block2 = block_of(c, self_lo);
+            let obj2 = transform_of(c, block2 as u32);
             let vt2 = c.lw(obj2 as u32);
             let delta2 = c.lh((vt2 as u32).wrapping_add(SLOT_V40_SECOND_DELTA)) as u32;
             let a0_3 = sx((obj2 as u32).wrapping_add(delta2));
@@ -327,7 +317,7 @@ pub fn mod_obj_v40(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R<
             }
         }
     }
-    let timer = c.lw(self_lo.wrapping_add(OBJ_TIMER));
+    let timer = sx(c.read_object(self_lo, |o: &ModPart| o.countdown));
     if (timer as i64) > 0 {
         return Ok(timer);
     }
@@ -336,7 +326,7 @@ pub fn mod_obj_v40(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R<
     let word = c.lw((cfg as u32).wrapping_add(FRAME_DELTA)) as u32;
     let bias = word >> 31;
     let half = ((word.wrapping_add(bias)) as i32 >> 1) as u32;
-    wr32(c, self_lo.wrapping_add(OBJ_TIMER), half);
+    c.with_view(self_lo, |o: &mut ModPart| o.countdown = half);
     call_full(
         c,
         MOD_OBJ_RUN_SCRIPT_EVENT,
@@ -354,7 +344,7 @@ pub fn mod_obj_v41(c: &mut Cpu, this_full: u64, secs: FpuF32) {
     let result = product.to_i32() as u32;
     c.f[0] = product.0;
     c.f[1] = result;
-    wr32(c, (this_full as u32).wrapping_add(OBJ_TIMER), result);
+    c.with_view(this_full as u32, |o: &mut ModPart| o.countdown = result);
 }
 
 // --- Modifier allocation / construction helpers. -----------------------------------------------
@@ -563,11 +553,11 @@ fn corner_by_radius(c: &mut Cpu, pos_lo: u32, radius: Vec4, add: bool) -> Vec4 {
 /// the old bounds to the new ones, then notify the block implementation (slot 0xc0).
 pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(());
     }
-    let imp = c.lw(block as u32);
+    let imp = transform_of(c, block as u32);
     if imp == 0 {
         return Ok(());
     }
@@ -584,7 +574,7 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
         c.bus
             .write128(base.wrapping_add(BOX_OLD_OFF + 0x10), old_max);
 
-        let block_now = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+        let block_now = block_of(c, self_lo);
         call_full(
             c,
             MODIFIER_BLOCK_GET_TRANSFORM_RADIUS,
@@ -620,7 +610,7 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
             [sx(self_lo.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
         )?;
         let corner_max = corner_by_radius(c, pos2 as u32, radius, true);
-        let block_now = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+        let block_now = block_of(c, self_lo);
         c.bus
             .write128(base.wrapping_add(0x10), corner_max.to_bits());
         call_full(
@@ -660,11 +650,11 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
 /// a block/node.
 pub fn mod_obj_v39(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64, flags: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(0);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(0);
     }
@@ -690,7 +680,7 @@ pub fn mod_obj_v39(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64, flags
 /// `ModObj_v43`: forward `(a1, a2)` to the modifier block's slot-43 forwarder.
 pub fn mod_obj_v43(c: &mut Cpu, this_full: u64, a1: u64, a2: u64) -> R<()> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block != 0 {
         call_full(
             c,
@@ -705,7 +695,7 @@ pub fn mod_obj_v43(c: &mut Cpu, this_full: u64, a1: u64, a2: u64) -> R<()> {
 /// `a1` to the modifier block's slot-22 forwarder.
 pub fn mod_obj_v42(c: &mut Cpu, this_full: u64, a1: u64) -> R<()> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block != 0 {
         call_full(c, MODIFIER_BLOCK_FORWARD_V42, [block, a1, 0, 0, 0, 0, 0, 0])?;
     }
@@ -716,11 +706,11 @@ pub fn mod_obj_v42(c: &mut Cpu, this_full: u64, a1: u64) -> R<()> {
 /// exactly 2 (whole 64-bit comparison).
 pub fn mod_obj_v20(c: &mut Cpu, this_full: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(0);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(0);
     }
@@ -747,11 +737,11 @@ pub fn mod_obj_v20(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// 26 answers 2, add a reference through `MultiSplineModifier_AddRef(node, a1)`, else 0.
 pub fn mod_obj_v21(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(0);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(0);
     }
@@ -774,8 +764,8 @@ pub fn mod_obj_v21(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     if answer != 2 {
         return Ok(0);
     }
-    let block2 = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
-    let node2 = c.lw(block2 as u32);
+    let block2 = block_of(c, self_lo);
+    let node2 = transform_of(c, block2 as u32);
     call_full(
         c,
         MULTI_SPLINE_MODIFIER_ADD_REF,
@@ -787,11 +777,11 @@ pub fn mod_obj_v21(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
 /// return its state word at `node+0x34`, else 0.
 pub fn mod_obj_v23(c: &mut Cpu, this_full: u64) -> R<u64> {
     let self_lo = this_full as u32;
-    let block = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, self_lo);
     if block == 0 {
         return Ok(0);
     }
-    let node = c.lw(block as u32);
+    let node = transform_of(c, block as u32);
     if node == 0 {
         return Ok(0);
     }
@@ -814,17 +804,12 @@ pub fn mod_obj_v23(c: &mut Cpu, this_full: u64) -> R<u64> {
     if answer != 2 {
         return Ok(0);
     }
-    let block2 = c.lw(self_lo.wrapping_add(OBJ_BLOCK));
-    let node2 = c.lw(block2 as u32);
+    let block2 = block_of(c, self_lo);
+    let node2 = transform_of(c, block2 as u32);
     Ok(c.lw((node2 as u32).wrapping_add(NODE_STATE)))
 }
 
 // --- ModObj_Render (0x00356298). ---------------------------------------------------------------
-
-/// `block && *(block + off) != 0`.
-fn block_has(c: &mut Cpu, block: u64, off: u32) -> bool {
-    block != 0 && c.lw((block as u32).wrapping_add(off)) != 0
-}
 
 /// `void ModObj_Render(ModObj* self)` (0x356298). Draws the object unless its model's layer
 /// (`+0x7d`) or pass (`+0x7e`) is switched off, the model's flags (`+8`) lack bit 2, the object is
@@ -856,11 +841,11 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
 
     let mut flags: u32 = 0;
     let gfx = c.lw(gp.wrapping_add(GP_GFX_MAN)) as u32;
-    let block = c.lw(this.wrapping_add(OBJ_BLOCK));
+    let block = block_of(c, this);
     if block != 0 {
         call_full(c, MODIFIER_BLOCK_RENDER, [block, 0, 0, 0, 0, 0, 0, 0])?;
-        let block = c.lw(this.wrapping_add(OBJ_BLOCK));
-        let imp = c.lw(block as u32);
+        let block = block_of(c, this);
+        let imp = transform_of(c, block as u32);
         if imp != 0 {
             let vt = c.lw(imp as u32) as u32;
             let (delta, func) = slot(c, vt, SLOT_IMPL_KIND);
@@ -878,7 +863,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
     if c.lw(model.wrapping_add(MODEL_FLAGS)) & 4 == 0 {
         return Ok(());
     }
-    if c.lw(this.wrapping_add(OBJ_HIDDEN)) != 0 {
+    if c.read_object(this, |o: &ModPart| o.hidden) != 0 {
         return Ok(());
     }
 
@@ -971,25 +956,28 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
             (0, m)
         };
 
-        // The UV-scroll matrix of the modifier block (the lent buffer receives it).
-        let mut block = c.lw(this.wrapping_add(OBJ_BLOCK));
+        // The UV-scroll matrix of the modifier block (the lent buffer receives it). That call can
+        // change what was read before it.
+        let part = |o: &ModPart| (o.block, o.alpha.to_bits());
+        let (block, mut alpha) = c.read_object(this, part);
+        let (uv, mut flip) = match block {
+            0 => (0, 0),
+            block => c.read_object(block, |b: &ModifierBlock| (sx(b.uv_scroll), sx(b.tex_flip))),
+        };
         let mut uv_matrix = 0u64;
-        if block_has(c, block, BLOCK_UV_SCROLL) {
-            let uv = c.lw((block as u32).wrapping_add(BLOCK_UV_SCROLL));
-            if uv != 0 {
-                uv_matrix = call_full(c, UV_SCROLL_GET_MATRIX, [uv, sx(base), 0, 0, 0, 0, 0, 0])?;
-            }
-            block = c.lw(this.wrapping_add(OBJ_BLOCK));
+        if uv != 0 {
+            uv_matrix = call_full(c, UV_SCROLL_GET_MATRIX, [uv, sx(base), 0, 0, 0, 0, 0, 0])?;
             flags |= 2;
+            let block;
+            (block, alpha) = c.read_object(this, part);
+            flip = match block {
+                0 => 0,
+                block => tex_flip_of(c, block),
+            };
         }
-        // The block's extra part (+0x24 into it), else the model's `+0x94`.
-        let extra = if block_has(c, block, BLOCK_EXTRA) {
-            let part = c.lw((block as u32).wrapping_add(BLOCK_EXTRA));
-            if part != 0 {
-                sx((part as u32).wrapping_add(0x24))
-            } else {
-                0
-            }
+        // The texture flipper's material (+0x24 into it), else the model's `+0x94`.
+        let extra = if flip != 0 {
+            sx((flip as u32).wrapping_add(0x24))
         } else {
             let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
             c.lw(model.wrapping_add(MODEL_EXTRA))
@@ -997,7 +985,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
 
         // draw(gfx, model, extra, matrix, own matrix, uv matrix, flags; alpha in f12).
         let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
-        c.f[12] = rd32(c, this.wrapping_add(OBJ_ALPHA));
+        c.f[12] = alpha;
         let (dd, df) = slot(c, cam_vt, CAM_DRAW_SLOT);
         let model = c.lw(this.wrapping_add(OBJ_INSTANCE));
         call_full(
@@ -1239,9 +1227,18 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The typed words as the guest lays them out.
+    const OBJ_ALPHA: u32 = 0x24;
+    const OBJ_HIDDEN: u32 = 0x28;
+    const BLOCK_UV_SCROLL: u32 = 0x04;
+    const BLOCK_EXTRA: u32 = 0x08;
+    const OBJ_BLOCK: u32 = 0x1c;
+    const OBJ_TIMER: u32 = 0x20;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode`).
     const GATE: u32 = DATA + 0x2cc0;
@@ -1285,6 +1282,11 @@ mod tests {
     const CFG_R_MATRIX: u32 = 0x130;
     const CFG_R_OCC: u32 = 0x138;
     const CFG_R_UV: u32 = 0x140;
+    /// The block that the block's render, and the UV matrix call, leave in the object (0: its own).
+    const CFG_R_BLOCK_RENDER: u32 = 0x148;
+    const CFG_R_BLOCK_UV: u32 = 0x14c;
+    /// The alpha that the UV matrix call leaves in the object (0: its own).
+    const CFG_R_ALPHA_UV: u32 = 0x150;
 
     // Fixture objects (all 16-byte aligned).
     const SELF: u32 = F + 0x2000;
@@ -1334,6 +1336,7 @@ mod tests {
     const J_MISS_NOTIFY: u32 = 28;
     const J_GET_BOUNDS: u32 = 29;
     const J_GET_RADIUS: u32 = 30;
+    const J_DRAW: u32 = 31;
 
     // Synthetic miss targets (not game functions; all in the fixture data range).
     const T_RET_VALUE: u32 = F + 0x7000;
@@ -1530,7 +1533,7 @@ mod tests {
             let a0 = c.g[A0][0];
             journal(c, J_CREATE_BLOCK, 0, a0);
             let block = c.bus.read32(CFG + CFG_BLOCK);
-            c.bus.write32((a0 as u32).wrapping_add(OBJ_BLOCK), block);
+            store32(c, (a0 as u32).wrapping_add(OBJ_BLOCK), block);
             c.g[V0][0] = 0;
         };
         fake_free_tex s11 OVERRIDE_00353150 f_00353150__generated |c| {
@@ -1593,7 +1596,7 @@ mod tests {
             let addr = c.bus.read32(CFG + CFG_MUT_ADDR2);
             if addr != 0 {
                 let val = c.bus.read32(CFG + CFG_MUT_VAL2);
-                c.bus.write32(addr, val);
+                store32(c, addr, val);
             }
             c.g[V0][0] = c.bus.read64(CFG + CFG_CALLSLOT_RET);
         };
@@ -1633,17 +1636,23 @@ mod tests {
             let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
             if addr != 0 {
                 let val = c.bus.read32(CFG + CFG_MUT_VAL);
-                c.bus.write32(addr, val);
+                store32(c, addr, val);
             }
             c.g[V0][0] = 0;
         };
         fake_block_render s11 OVERRIDE_00352DD0 f_00352dd0__generated |c| {
+            swap_block(c, CFG_R_BLOCK_RENDER);
             c.g[V0][0] = 0;
         };
         fake_is_occluded s09 OVERRIDE_002D2058 f_002d2058__generated |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_R_OCC);
         };
         fake_uv_matrix s12 OVERRIDE_0035FC20 f_0035fc20__generated |c| {
+            swap_block(c, CFG_R_BLOCK_UV);
+            let alpha = c.bus.read32(CFG + CFG_R_ALPHA_UV);
+            if alpha != 0 {
+                store32(c, SELF + OBJ_ALPHA, alpha);
+            }
             c.g[V0][0] = c.bus.read64(CFG + CFG_R_UV);
         };
         fake_world_nash s09 OVERRIDE_002D1BE0 f_002d1be0__generated |c| {
@@ -1654,6 +1663,14 @@ mod tests {
             j_all(c, J_NASH_ARGS, [a0, a1, a2, a3]);
             c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
         };
+    }
+
+    /// The object gets the block that the config word holds, if any.
+    fn swap_block(c: &mut Cpu, cfg: u32) {
+        let block = c.bus.read32(CFG + cfg);
+        if block != 0 {
+            store32(c, SELF + OBJ_BLOCK, block);
+        }
     }
 
     fn j_all(c: &mut Cpu, slot: u32, vals: [u64; 4]) {
@@ -1674,7 +1691,7 @@ mod tests {
                 let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
                 if addr != 0 {
                     let val = c.bus.read32(CFG + CFG_MUT_VAL);
-                    c.bus.write32(addr, val);
+                    store32(c, addr, val);
                 }
                 c.g[V0][0] = c.bus.read64(CFG + CFG_RET);
             }
@@ -1698,7 +1715,7 @@ mod tests {
                 let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
                 if addr != 0 {
                     let val = c.bus.read32(CFG + CFG_MUT_VAL);
-                    c.bus.write32(addr, val);
+                    store32(c, addr, val);
                 }
                 c.g[V0][0] = 0;
             }
@@ -1751,7 +1768,12 @@ mod tests {
                     c.bus.write32(out.wrapping_add(4 * i), 0x5e1e_0000 + i);
                 }
             }
-            T_R_DRAW => {}
+            T_R_DRAW => {
+                for (i, r) in [A0, A1, A2, A3, T0, T1, T2].into_iter().enumerate() {
+                    let v = c.g[r][0];
+                    journal(c, J_DRAW, i as u32, v);
+                }
+            }
             _ => {}
         }
     }
@@ -1803,7 +1825,9 @@ mod tests {
     // slot-43 view matrix) or non-zero (slot 0x168 bounds, `+0x10` second argument); camera test
     // answer 0 / 1 (culled) / 2 / a noncanonical 64-bit lane (0x20 flag); occluded (box case);
     // own matrix slot (identity plus own pointer) or plain matrix; block with/without UV scroll
-    // (0x2) and with/without the extra part (+8, else the model's +0x94).
+    // (0x2) and with/without the extra part (+8, else the model's +0x94). The block's render and
+    // the UV matrix call each put another block with another part into the object on some seeds.
+    // The draw's arguments are journaled; the UV matrix is a scripted value, no address.
 
     pair_void!(
         old_render,
@@ -1823,7 +1847,7 @@ mod tests {
         const PART: u32 = F + 0xa700;
         const OBJ_VT: u32 = F + 0xa800;
         const IMP_VT: u32 = F + 0xa900;
-        fakes::boundary(old_render, new_render, 192, &|c, seed| {
+        fakes::boundary(old_render, new_render, 768, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6298);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -1859,7 +1883,13 @@ mod tests {
             };
             put32(c, MODEL + MODEL_FLAGS, flags);
             put32(c, SELF + OBJ_INSTANCE, MODEL);
-            put32(c, SELF + OBJ_HIDDEN, if seed % 11 == 0 { 3 } else { 0 });
+            let hidden = match seed % 11 {
+                0 => 1,
+                1 => 0x8000_0000,
+                2 => 3,
+                _ => 0,
+            };
+            put32(c, SELF + OBJ_HIDDEN, hidden);
             put32(c, SELF + OBJ_ALPHA, r.f32(1.0));
             put32(c, SELF + OBJ_VTABLE, OBJ_VT);
             // Modifier block: implementation (kind 7 or not), UV scroll, extra part.
@@ -1875,6 +1905,19 @@ mod tests {
                 BLOCK + BLOCK_EXTRA,
                 if (seed / 5) % 3 == 0 { PART } else { 0 },
             );
+            put32(c, BLOCK2, NODE);
+            put32(c, BLOCK2 + BLOCK_UV_SCROLL, UVOBJ + 0x40);
+            put32(c, BLOCK2 + BLOCK_EXTRA, PART + 0x40);
+            let after_render = if r.next_u32() % 3 == 0 { BLOCK2 } else { 0 };
+            put32(c, CFG + CFG_R_BLOCK_RENDER, after_render);
+            let after_uv = match r.next_u32() % 3 {
+                0 => 0,
+                _ if after_render != 0 => BLOCK,
+                _ => BLOCK2,
+            };
+            put32(c, CFG + CFG_R_BLOCK_UV, after_uv);
+            let faded = if r.next_u32() % 2 == 0 { 0 } else { r.f32(1.0) };
+            put32(c, CFG + CFG_R_ALPHA_UV, faded);
             put32(c, NODE, IMP_VT);
             put_slot(c, IMP_VT, SLOT_IMPL_KIND, delta_for(seed, &mut r), T_R_KIND);
             put64(
@@ -1980,6 +2023,9 @@ mod tests {
                 T_R_DRAW,
             );
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -2018,6 +2064,8 @@ mod tests {
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2044,6 +2092,8 @@ mod tests {
             put32(c, CFG + CFG_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 3) | POS as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2070,6 +2120,8 @@ mod tests {
             put32(c, CFG + CFG_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 3) | POS as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2095,6 +2147,8 @@ mod tests {
             put32(c, CFG + CFG_UNWIND, if seed % 9 == 0 { 1 } else { 0 });
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 3) | POS as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2185,6 +2239,10 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK3);
         });
     }
 
@@ -2225,6 +2283,7 @@ mod tests {
                     _ => r.next_u32(),
                 };
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                maybe_stale::<ModPart>(c, &mut r, SELF);
             },
             fakes::kernel_map,
             &[],
@@ -2520,6 +2579,8 @@ mod tests {
                 put32(c, CFG + CFG_MUT_VAL, imp_vt2);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2562,6 +2623,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
             c.g[T0][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2586,6 +2649,8 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2610,6 +2675,8 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2658,6 +2725,8 @@ mod tests {
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -2723,6 +2792,9 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 
@@ -2793,6 +2865,9 @@ mod tests {
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
         });
     }
 }

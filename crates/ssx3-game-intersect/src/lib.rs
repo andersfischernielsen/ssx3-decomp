@@ -18,6 +18,7 @@ pub mod aifwddiff;
 pub mod aifwddiff_2;
 pub mod aifwddiff_3;
 pub mod anim_object_state;
+pub mod mod_state;
 pub mod object_actions;
 pub mod object_base;
 pub mod object_bounds;

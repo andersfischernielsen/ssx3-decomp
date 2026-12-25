@@ -7,9 +7,10 @@
 use crate::abi::arg64;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
+use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, boost_of, transform_of};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (UPDATE_BLOCK, a_update_block, "ModifierBlock_Update"),
@@ -45,11 +46,7 @@ const UPDATE_UV_SCROLL: u32 = 0x0035_f7d0;
 const UPDATE_TEXTURE_FLIP: u32 = 0x0035_f410;
 const RUN_UPDATE_SCRIPT: u32 = 0x0034_fce0;
 
-/// Modifier block fields.
-const TRANSFORM: u32 = 0x00;
-const UV_SCROLL: u32 = 0x04;
-const TEXTURE_FLIP: u32 = 0x08;
-const BOOST: u32 = 0x0c;
+/// The two lists of a modifier block.
 const LIST_10: u32 = 0x10;
 const LIST_1C: u32 = 0x1c;
 
@@ -61,8 +58,6 @@ const OBJECT_TABLE: u32 = 0xc;
 /// Moving object fields.
 const OBJECT_FLAGS: u32 = 0x12;
 const TRANSFORM_CHANGED: u64 = 1;
-const OBJECT_BLOCK: u32 = 0x1c;
-const COUNTDOWN: u32 = 0x20;
 
 /// Moving object methods. The names of the first three are not known.
 const METHOD_78: u32 = 0x78;
@@ -80,29 +75,33 @@ const METHOD_198: u32 = 0x198;
 /// method returns 0 is over and gets freed.
 fn update_block(c: &mut Cpu, block: u64) -> Flow {
     let at = block as u32;
-    let transform = c.lw(at.wrapping_add(TRANSFORM));
+    // What a call can change is read again after it.
+    let others = |b: &ModifierBlock| (sx(b.uv_scroll), sx(b.tex_flip), sx(b.boost));
+    let owned = c.object::<ModifierBlock>(at);
+    let transform = sx(owned.transform);
+    let (mut scroll, mut flip, mut boost) = others(owned);
     // The compiled code leaves the pointer in `a1` for the calls below, null included.
     c.g[A1][0] = transform;
     if transform != 0 {
         let table = c.bus.read32(transform as u32);
         method(c, transform as u32, table, 0x10, Held::Table, &[transform])?;
+        (scroll, flip, boost) = c.read_object(at, others);
     }
-    let scroll = c.lw(at.wrapping_add(UV_SCROLL));
     if scroll != 0 {
         call(c, UPDATE_UV_SCROLL, &[scroll])?;
+        (_, flip, boost) = c.read_object(at, others);
     }
-    let flip = c.lw(at.wrapping_add(TEXTURE_FLIP));
     if flip != 0 {
         call(c, UPDATE_TEXTURE_FLIP, &[flip])?;
+        boost = boost_of(c, at);
     }
-    let boost = c.lw(at.wrapping_add(BOOST));
     if boost == 0 {
         return Ok(());
     }
     let table = c.bus.read32((boost as u32).wrapping_add(BOOST_TABLE));
     method(c, boost as u32, table, 0x10, Held::Table, &[boost])?;
     // Read again, without another null check.
-    let boost = c.lw(at.wrapping_add(BOOST));
+    let boost = boost_of(c, at);
     let table = c.bus.read32((boost as u32).wrapping_add(BOOST_TABLE));
     if method(c, boost as u32, table, 0x20, Held::Function, &[boost])? == 0 {
         call(c, FREE_BOOST, &[block])?;
@@ -131,7 +130,7 @@ fn call_list(c: &mut Cpu, first: u32, slot: u32, head: u32) -> Flow {
 }
 
 fn call_transform(c: &mut Cpu, block: u32, slot: u32) -> Flow {
-    let transform = c.lw(block.wrapping_add(TRANSFORM));
+    let transform = transform_of(c, block);
     if transform != 0 {
         let table = c.bus.read32(transform as u32);
         method(c, transform as u32, table, slot, Held::Table, &[transform])?;
@@ -152,12 +151,12 @@ fn render_block(c: &mut Cpu, block: u32) -> Flow {
 
 /// Update an object's modifiers and mark the object if they moved it.
 fn update_modifiers(c: &mut Cpu, object: u32) -> Flow {
-    let block = c.lw(object.wrapping_add(OBJECT_BLOCK));
+    let block = block_of(c, object);
     if block == 0 {
         return Ok(());
     }
     call(c, UPDATE_BLOCK, &[block])?;
-    let block = c.lw(object.wrapping_add(OBJECT_BLOCK));
+    let block = block_of(c, object);
     if call(c, HAS_TRANSFORM_CHANGED, &[block])? != 0 {
         let at = object.wrapping_add(OBJECT_FLAGS);
         let flags = c.lhu(at);
@@ -167,7 +166,7 @@ fn update_modifiers(c: &mut Cpu, object: u32) -> Flow {
 }
 
 fn post_update_modifiers(c: &mut Cpu, object: u32) -> Flow {
-    let block = c.lw(object.wrapping_add(OBJECT_BLOCK));
+    let block = block_of(c, object);
     if block != 0 {
         call(c, POST_UPDATE_BLOCK, &[block])?;
     }
@@ -195,9 +194,10 @@ fn object_method(
 /// The countdown at 0x20 drops by one on each call, whatever the update rate.
 fn update_object(c: &mut Cpu, whole: u64) -> Flow {
     let object = whole as u32;
-    let left = c.lw(object.wrapping_add(COUNTDOWN));
-    if left as i64 > 0 {
-        c.sw(object.wrapping_add(COUNTDOWN), left - 1);
+    // An update takes the object up, the first one and the next one after a save released it.
+    let part = c.object::<ModPart>(object);
+    if part.countdown as i32 > 0 {
+        part.countdown -= 1;
     }
     let kill = object_method(c, object, METHOD_A0, Held::Function, &[])? != 0
         && object_method(c, object, METHOD_B8, Held::Function, &[])? as i64 <= 0
@@ -211,11 +211,11 @@ fn update_object(c: &mut Cpu, whole: u64) -> Flow {
         return Ok(());
     }
     call(c, POST_UPDATE_MODIFIERS, &[whole])?;
-    let block = c.lw(object.wrapping_add(OBJECT_BLOCK));
+    let block = block_of(c, object);
     if block == 0 || call(c, IS_TRANSFORM_FINISHED, &[block])? == 0 {
         return Ok(());
     }
-    let block = c.lw(object.wrapping_add(OBJECT_BLOCK));
+    let block = block_of(c, object);
     call(c, CLEAR_TRANSFORM_FINISHED, &[block])?;
     object_method(c, object, KILL_RESTORABLE, Held::Table, &[1])?;
     Ok(())
@@ -271,9 +271,18 @@ fn a_spline_owner_call(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::FAKE;
+    use crate::difftest::maybe_stale;
     use crate::difftest::{Rng, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
+
+    /// The typed words as the guest lays them out.
+    const TRANSFORM: u32 = 0x00;
+    const UV_SCROLL: u32 = 0x04;
+    const TEXTURE_FLIP: u32 = 0x08;
+    const BOOST: u32 = 0x0c;
+    const OBJECT_BLOCK: u32 = 0x1c;
+    const COUNTDOWN: u32 = 0x20;
 
     const OBJECT: u32 = BASE + 0x1000;
     const BLOCK: u32 = BASE + 0x1100;
@@ -407,6 +416,7 @@ mod tests {
                 _ => store_in_call(c, 3, part(3) + BOOST_TABLE, table(7)),
             }
             c.g[A0][0] = BLOCK as u64 | (seed as u64) << 32;
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         });
     }
 
@@ -441,6 +451,7 @@ mod tests {
             5 => store_in_call(c, 1, BLOCK, 0),
             _ => (),
         }
+        maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
         c.g[A0][0] = BLOCK as u64;
     }
 
@@ -492,6 +503,7 @@ mod tests {
                 1 => store_in_call(c, 1, OBJECT + 0x10, 0x1234_5678),
                 _ => (),
             }
+            maybe_stale::<ModPart>(c, &mut r, OBJECT);
         });
     }
 
@@ -500,6 +512,7 @@ mod tests {
         compare(old_post_mods, new_post_mods, 60, (1, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, POST_UPDATE_MODIFIERS, 1);
             object_fixture(c, &mut r);
+            maybe_stale::<ModPart>(c, &mut r, OBJECT);
         });
     }
 
@@ -522,18 +535,34 @@ mod tests {
                 2 => store_in_call(c, call, OBJECT + OBJECT_BLOCK, 0),
                 _ => (),
             }
+            maybe_stale::<ModPart>(c, &mut r, OBJECT);
         });
     }
 
     /// Both kills free the object, and are the last thing an update does.
     #[test]
     fn mod_obj_update_ends_with_a_kill() {
+        /// The start of the memory the object lies in, when the allocator knows it.
+        const PARENT: u32 = OBJECT - 0x30;
         fn frees_the_object(c: &mut Cpu, target: u32) {
             quiet(c, target);
             if matches!((target & 0x3ff) >> 1, KILL | KILL_RESTORABLE) {
+                // The typed object goes with its block.
+                if c.block_len(OBJECT).is_some() {
+                    c.free_block(PARENT);
+                } else {
+                    c.release_object(OBJECT);
+                }
                 wipe(c, OBJECT, 0x100);
                 wipe(c, BLOCK, 0x80);
             }
+        }
+        fn frees_the_live_object(c: &mut Cpu, target: u32) {
+            assert!(
+                c.live_object::<ModPart>(OBJECT).is_some(),
+                "live until it is killed"
+            );
+            frees_the_object(c, target);
         }
         // Killed at once, or alive with a finished transform modifier.
         for (answers, kill, calls) in [
@@ -551,12 +580,22 @@ mod tests {
                 }
             };
             compare(old_object, new_object, 8, (0, 0), &[], &fixture);
-            let mut c = fresh();
-            fixture(&mut c, 0);
-            a_update_object(&mut c);
-            assert_eq!(calls_made(&mut c), calls);
-            let last = entered(&mut c, calls - 1).0;
-            assert_eq!(last, FAKE + 2 * kill);
+            for registered in [false, true] {
+                let mut c = fresh();
+                if registered {
+                    c.note_block(PARENT, 0x100);
+                }
+                fixture(&mut c, 0);
+                c.hooks.miss = frees_the_live_object;
+                a_update_object(&mut c);
+                assert_eq!(calls_made(&mut c), calls);
+                let last = entered(&mut c, calls - 1).0;
+                assert_eq!(last, FAKE + 2 * kill);
+                assert!(
+                    c.live_object::<ModPart>(OBJECT).is_none(),
+                    "not taken up again after its kill"
+                );
+            }
         }
     }
 
@@ -600,6 +639,31 @@ mod tests {
         });
     }
 
+    /// An update makes the object and its block typed, and does so again after a save released them.
+    #[test]
+    fn an_update_takes_the_object_and_its_block_up() {
+        let mut c = fresh();
+        setup(&mut c, 0, 0x0035_6198, 0);
+        put(&mut c, OBJECT + OBJECT_TABLE, table(0));
+        for at in [OBJECT + OBJECT_BLOCK, BLOCK + TRANSFORM, BLOCK + UV_SCROLL] {
+            put(&mut c, at, 0);
+        }
+        put(&mut c, BLOCK + TEXTURE_FLIP, 0);
+        put(&mut c, BLOCK + BOOST, 0);
+        for _ in 0..2 {
+            assert!(c.live_object::<ModPart>(OBJECT).is_none());
+            assert!(c.live_object::<ModifierBlock>(BLOCK).is_none());
+            c.g[A0][0] = OBJECT as u64;
+            a_update_object(&mut c);
+            c.g[A0][0] = BLOCK as u64;
+            a_update_block(&mut c);
+            assert!(c.live_object::<ModPart>(OBJECT).is_some());
+            assert!(c.live_object::<ModifierBlock>(BLOCK).is_some());
+            c.release_object(OBJECT);
+            c.release_object(BLOCK);
+        }
+    }
+
     /// The countdown counts calls, not time: one step a call at every update rate.
     #[test]
     fn mod_obj_countdown_steps_once_per_call() {
@@ -614,7 +678,8 @@ mod tests {
             for want in [2, 1, 0, 0] {
                 c.g[A0][0] = OBJECT as u64;
                 a_update_object(&mut c);
-                assert_eq!(c.bus.read32(OBJECT + COUNTDOWN), want, "{hz} Hz");
+                let left = c.read_object(OBJECT, |o: &ModPart| o.countdown);
+                assert_eq!(left, want, "{hz} Hz");
             }
         }
     }

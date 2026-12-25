@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
@@ -108,7 +109,6 @@ const PC_KINDS_GP: u32 = 0xbd8;
 const PC_TABLES_GP: u32 = 0x16c8;
 const PC_WORLD_GP: u32 = 0xce8;
 const PC_OBJECT_MODEL: u32 = 0x0c;
-const PC_MODEL_MODIFIERS: u32 = 0x1c;
 const PC_VT_HAS_PARTICLES: u32 = 0x80;
 const PC_BLOCK_WORDS: usize = 3;
 const PC_FRAME: u32 = 0x70;
@@ -475,7 +475,7 @@ pub fn wscript_fn_particle_control(
                     // The old body reloads the model after the virtual call.
                     let model_after = c.lw(obj.wrapping_add(PC_OBJECT_MODEL)) as u32;
                     if mode == 0 || mode == 1 {
-                        let mods_full = c.lw(model_after.wrapping_add(PC_MODEL_MODIFIERS));
+                        let mods_full = block_of(c, model_after);
                         if mods_full != 0 {
                             let call = if mode == 0 {
                                 MODIFIER_BLOCK_RESET_PARTICLES
@@ -1115,10 +1115,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::mod_state::ModPart;
+
+    /// The typed words as the guest lays them out.
+    const PC_MODEL_MODIFIERS: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_12`).
     const GATE: u32 = DATA + 0x49c0;
@@ -1989,6 +1994,7 @@ mod tests {
                     0
                 }) | params as u64;
                 c.g[A3][0] = r.next_u32() as u64;
+                maybe_stale::<ModPart>(c, &mut r, model);
             },
         );
     }

@@ -36,6 +36,7 @@
 
 use crate::abi::{arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::{boost_of, tex_flip_of, transform_of, uv_scroll_of};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -68,12 +69,7 @@ const DESTRUCT_AND_FREE: u64 = 3;
 /// halves are mixed.
 const KEEP_FLAGS: u32 = 0xffff_0300;
 const KILLED_FLAG: u32 = 0x2;
-/// The modifier block's words: the root transform, the UV scroller, the texture flipper, the
-/// physics modifier and the head of the effect list.
-const BLOCK_ROOT: u32 = 0x0;
-const BLOCK_UV: u32 = 0x4;
-const BLOCK_TEXFLIP: u32 = 0x8;
-const BLOCK_PHYSICS: u32 = 0xc;
+/// The head of the modifier block's effect list.
 const BLOCK_EFFECTS: u32 = 0x10;
 /// Where each kind of node keeps its v-table pointer (the physics modifier's first word is its
 /// `Active` base's) and the slot of `signal`.
@@ -179,19 +175,19 @@ pub fn world_obj_kill_restorable(c: &mut Cpu, this: u64, run_script: u64) -> R<(
 /// there (see the module doc). `id` is handed on whole. A callee that unwinds ends the event.
 pub fn modifier_block_handle_event(c: &mut Cpu, block: u64, id: u64, value: FpuF32) -> R<()> {
     let block = block as u32;
-    let root = rd32(c, at(block, BLOCK_ROOT));
+    let root = transform_of(c, block) as u32;
     if root != 0 {
         signal_virtual(c, root, ROOT_VTABLE_AT, ROOT_SIGNAL_SLOT, id, value)?;
     }
-    let uv = rd32(c, at(block, BLOCK_UV));
+    let uv = uv_scroll_of(c, block) as u32;
     if uv != 0 {
         signal_direct(c, UV_SCROLL_SIGNAL, uv, id, value)?;
     }
-    let tex_flip = rd32(c, at(block, BLOCK_TEXFLIP));
+    let tex_flip = tex_flip_of(c, block) as u32;
     if tex_flip != 0 {
         signal_direct(c, TEX_FLIP_SIGNAL, tex_flip, id, value)?;
     }
-    let physics = rd32(c, at(block, BLOCK_PHYSICS));
+    let physics = boost_of(c, block) as u32;
     if physics != 0 {
         signal_virtual(
             c,
@@ -268,6 +264,14 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{maybe_stale, store32};
+    use crate::mod_state::ModifierBlock;
+
+    /// The typed words as the guest lays them out.
+    const BLOCK_ROOT: u32 = 0x0;
+    const BLOCK_UV: u32 = 0x4;
+    const BLOCK_TEXFLIP: u32 = 0x8;
+    const BLOCK_PHYSICS: u32 = 0xc;
 
     const SEEDS: u32 = 300;
     // The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -449,9 +453,9 @@ mod tests {
     fn effect_mutate(c: &mut Cpu, n: u32) {
         let m = c.bus.read32(MUTATE);
         match (m >> (4 * (n % 8))) & 0xf {
-            0 => put32(c, BLOCK + BLOCK_UV, UV[1]),
-            1 => put32(c, BLOCK + BLOCK_TEXFLIP, TEX[1]),
-            2 => put32(c, BLOCK + BLOCK_PHYSICS, PHYS[1]),
+            0 => store32(c, BLOCK + BLOCK_UV, UV[1]),
+            1 => store32(c, BLOCK + BLOCK_TEXFLIP, TEX[1]),
+            2 => store32(c, BLOCK + BLOCK_PHYSICS, PHYS[1]),
             3 => put32(c, BLOCK + BLOCK_EFFECTS, ALT_LINKS[0]),
             4 => {
                 for link in LINKS {
@@ -728,6 +732,7 @@ mod tests {
                 };
                 args64(c, &[junk(r, BLOCK), id]);
                 c.f[12] = fpick(r);
+                maybe_stale::<ModifierBlock>(c, r, BLOCK);
             },
         );
     }

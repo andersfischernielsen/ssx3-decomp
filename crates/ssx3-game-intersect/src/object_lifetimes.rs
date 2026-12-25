@@ -39,6 +39,7 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::block_of;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -83,9 +84,7 @@ const NODE_FLAGS: u32 = 0x8;
 /// The flags the node keeps of its low half (`& 0xffff0300`) and the bit set last.
 const KEEP_FLAGS: u32 = 0xffff_0300;
 const KILLED_FLAG: u32 = 0x2;
-/// `ModObj`: the modifier block (null when there is none) and the delete flags its destructor
-/// takes (destruct and free).
-const MOD_BLOCK: u32 = 0x1c;
+/// The delete flags the modifier block's destructor takes (destruct and free).
 const DESTRUCT_AND_FREE: u64 = 3;
 /// `AnimObject`: the embedded `ModObj` base, the v-table word, the cache block, the item array
 /// and the buffer.
@@ -190,7 +189,7 @@ pub fn mod_obj_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let this32 = this as u32;
     wr32(c, at(this32, OBJ_VTABLE), MOD_OBJ_VTABLE);
     call64(c, MOD_OBJ_V49, [this, flags, 0, 0])?;
-    let block = rd32(c, at(this32, MOD_BLOCK));
+    let block = block_of(c, this32) as u32;
     if block != 0 {
         call64(c, MODIFIER_BLOCK_DTOR, [sx(block), DESTRUCT_AND_FREE, 0, 0])?;
     }
@@ -283,6 +282,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{maybe_stale, store32};
+    use crate::mod_state::ModPart;
+
+    /// The typed words as the guest lays them out.
+    const MOD_BLOCK: u32 = 0x1c;
 
     // The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x8300;
@@ -477,9 +481,9 @@ mod tests {
         let vtable = get32(c, at(THIS, OBJ_VTABLE));
         extra(c, n, 0, vtable);
         match get32(c, MUTATE) & 3 {
-            1 => put32(c, at(THIS, MOD_BLOCK), BLOCKS[1]),
-            2 => put32(c, at(THIS, MOD_BLOCK), 0),
-            3 => put32(c, at(THIS, MOD_BLOCK), 0xffff_fff0),
+            1 => store32(c, at(THIS, MOD_BLOCK), BLOCKS[1]),
+            2 => store32(c, at(THIS, MOD_BLOCK), 0),
+            3 => store32(c, at(THIS, MOD_BLOCK), 0xffff_fff0),
             _ => {}
         }
     }
@@ -768,6 +772,7 @@ mod tests {
                 let this = junk(r, THIS);
                 let flags = pick_flags(r);
                 args64(c, &[this, flags]);
+                maybe_stale::<ModPart>(c, r, THIS);
             },
         );
     }

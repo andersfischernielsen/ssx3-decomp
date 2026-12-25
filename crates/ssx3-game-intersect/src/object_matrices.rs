@@ -57,6 +57,7 @@
 
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::mod_state::{block_of, transform_of};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -112,10 +113,8 @@ const FLOATING_MATRICES: u32 = 0x74;
 /// The flag bit the matrix cache refreshes clear.
 const FLAG_STALE: u64 = 0x0001;
 
-/// `cMoveNode`: the instance (its matrix is the node's own at +0x10) and the modifier block whose
-/// first word is the modifier object.
+/// `cMoveNode`: the instance (its matrix is the node's own at +0x10).
 const NODE_INSTANCE: u32 = 0x18;
-const NODE_MODIFIER_BLOCK: u32 = 0x1c;
 const INST_MATRIX: u32 = 0x10;
 
 /// The transform modifiers: the dirty word and the matrix the getter answers.
@@ -390,8 +389,12 @@ fn clear_stale(c: &mut Cpu, at: u32) {
 /// instance).
 pub fn mod_obj_get_matrix(c: &mut Cpu, this: u64) -> R<u64> {
     let node = this as u32;
-    let block = rd32(c, node.wrapping_add(NODE_MODIFIER_BLOCK));
-    let object = if block == 0 { 0 } else { c.lw(block) };
+    let block = block_of(c, node) as u32;
+    let object = if block == 0 {
+        0
+    } else {
+        transform_of(c, block)
+    };
     if object == 0 {
         let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
         return Ok(sx(instance.wrapping_add(INST_MATRIX)));
@@ -900,7 +903,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
+    use crate::difftest::{maybe_stale, store32};
+    use crate::mod_state::{ModPart, ModifierBlock};
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// The typed words as the guest lays them out.
+    const NODE_MODIFIER_BLOCK: u32 = 0x1c;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -1145,7 +1153,7 @@ mod tests {
         let write = MUTATION + 0x10 * id;
         let (to, with) = (c.bus.read32(write), c.bus.read32(write + 4));
         if to != 0 {
-            c.bus.write32(to, with);
+            store32(c, to, with);
         }
         c.g[V0][0] = v;
         c.pc = if cnt == c.bus.read32(UNWIND_AT) {
@@ -1637,6 +1645,8 @@ mod tests {
             script(c, r, ID_ROOT);
             arm_random(c, r, &[ID_ROOT], &[]);
             args(c, r, NODE);
+            maybe_stale::<ModPart>(c, r, NODE);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
         });
     }
 

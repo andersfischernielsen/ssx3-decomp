@@ -29,6 +29,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::ModPart;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,11 +84,6 @@ const BUCKET_ALLOC_TAG: u32 = 0x004a_4020;
 const MOD_OBJ_VTABLE: u32 = 0x0049_1028;
 const OBJ_VTABLE: u32 = 0x0c;
 const MOD_FLAGS: u32 = 0x12;
-const MOD_FIELD_1C: u32 = 0x1c;
-const MOD_FIELD_20: u32 = 0x20;
-const MOD_SCALE: u32 = 0x24;
-const MOD_FIELD_28: u32 = 0x28;
-const ONE_F32_BITS: u32 = 0x3f80_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -388,11 +384,8 @@ pub fn mod_obj_ctor(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R
     call_full(c, WORLD_OBJ_CTOR, [this_full, a1, a2, a3, 0, 0, 0, 0])?;
     let flags = (c.lhu(me.wrapping_add(MOD_FLAGS)) as u32) | 1;
     c.sw(me.wrapping_add(OBJ_VTABLE), MOD_OBJ_VTABLE as u64);
-    c.sw(me.wrapping_add(MOD_SCALE), ONE_F32_BITS as u64);
     c.sh(me.wrapping_add(MOD_FLAGS), flags as u64);
-    c.sw(me.wrapping_add(MOD_FIELD_1C), 0);
-    c.sw(me.wrapping_add(MOD_FIELD_20), 0);
-    c.sw(me.wrapping_add(MOD_FIELD_28), 0);
+    c.with_view(me, ModPart::reset);
     Ok(this_full)
 }
 
@@ -692,10 +685,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The typed words as the guest lays them out.
+    const MOD_FIELD_1C: u32 = 0x1c;
+    const MOD_FIELD_20: u32 = 0x20;
+    const MOD_SCALE: u32 = 0x24;
+    const MOD_FIELD_28: u32 = 0x28;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `bucketman`).
     const GATE: u32 = DATA + 0x2b10;
@@ -1345,7 +1345,22 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
         });
+    }
+
+    /// An allocation that failed: the words land at address zero as before, and no object does.
+    #[test]
+    fn a_null_mod_obj_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0035_5280);
+        for at in [0x1c, 0x20, 0x28] {
+            put32(&mut c, at, 5);
+        }
+        mod_obj_ctor(&mut c, 0, 0, 0, 0).unwrap();
+        let words = [0x1c, 0x20, 0x24, 0x28].map(|at| c.bus.read32(at));
+        assert_eq!(words, [0, 0, 1.0f32.to_bits(), 0]);
+        assert!(c.live_object::<ModPart>(0).is_none());
     }
 
     // --- ProcessList_Init. --------------------------------------------------------------------

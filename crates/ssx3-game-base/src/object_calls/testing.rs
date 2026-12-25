@@ -2,7 +2,7 @@
 //! memory that changes during a call or an event.
 
 use crate::difftest::fakes::{self, FAKE};
-use crate::difftest::{DATA, Rng, fresh};
+use crate::difftest::{DATA, Rng, fresh, release_objects, store32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -58,7 +58,7 @@ fn stored(c: &mut Cpu, entry: u32) {
     let at = c.bus.read32(entry);
     let v = c.bus.read32(entry + 4);
     if at != 0 {
-        put(c, at, v);
+        store32(c, at, v);
     }
 }
 
@@ -271,6 +271,7 @@ pub fn compare_mapped(
     for seed in 0..seeds {
         let mut c = fresh();
         setup(&mut c, seed);
+        release_objects(&mut c);
         old(&mut c);
         if unwound(c.pc) {
             unwinds.insert((c.pc >> 16, c.pc >> 4 & 0xfff));

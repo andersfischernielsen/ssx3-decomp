@@ -2,8 +2,9 @@
 //! `list-n22-object-movenode-4`): the move-node render entry, the magnet collision initializer and
 //! the small modifier/particle-manager accessors and constructors.
 //!
-//! Move nodes, modifier blocks, streams and vtables stay in guest RAM at their real layouts and
-//! are reached through the named offsets below. Calls into code that is still register-level stay
+//! Move nodes, streams and vtables stay in guest RAM at their real layouts and are reached
+//! through the named offsets below; the shared words of a `ModObj` and its modifier block are
+//! typed (`mod_state`). Calls into code that is still register-level stay
 //! `call_full` calls by address with whole 64-bit argument lanes (same-unit calls included), so
 //! the call logs match the generated bodies'. The v-table delta is sign-extended and added in the
 //! low 32 bits at every virtual call.
@@ -35,6 +36,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,15 +53,10 @@ const WORLD_GET_AVALANCHE_MATRIX: u32 = 0x002d_1cf0;
 
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
-const OBJ_MODIFIERS: u32 = 0x1c;
-const OBJ_FADE: u32 = 0x24;
 const OBJ_VIS_GROUP: u32 = 0x7d;
 const OBJ_VIS_SLOT: u32 = 0x7e;
 const OBJ_LIGHT: u32 = 0x94;
 const OBJ_V41_SLOT: u32 = 0x148;
-
-const MOD_ROT_UV: u32 = 0x04;
-const MOD_LIGHT: u32 = 0x08;
 
 const WORLD_GP: u32 = 0x16c8;
 const GRMAN_GP: u32 = 0x2a90;
@@ -144,14 +141,6 @@ fn slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
     )
 }
 
-/// `ptr && *(ptr + field) != 0` (the old `move_node_has` helper).
-fn field_nonzero(c: &mut Cpu, ptr: u64, field: u32) -> bool {
-    if ptr == 0 {
-        return false;
-    }
-    c.lw((ptr as u32).wrapping_add(field)) != 0
-}
-
 fn publish_vf_quad(c: &mut Cpu, reg: usize, q: u128) {
     vu0_scratch::set_vf(
         c,
@@ -200,41 +189,35 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
         return Ok(());
     }
     with_frame(c, 0x90, |c, _frame| {
-        let mods = c.lw(this.wrapping_add(OBJ_MODIFIERS));
+        let mods = block_of(c, this);
         let grman = c.lw(gp.wrapping_add(GRMAN_GP));
         let mut flags = flags_full;
         let mut uv_matrix: u64 = 0;
         // Rotation modifier: its UV matrix on the stack.
-        if field_nonzero(c, mods, MOD_ROT_UV) {
-            if !field_nonzero(c, mods, MOD_ROT_UV) {
-                flags |= 2;
-            } else {
-                let rot = c.lw((mods as u32).wrapping_add(MOD_ROT_UV));
-                if rot != 0 {
-                    let m_ptr = c.g[SP][0];
-                    uv_matrix =
-                        crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, m_ptr);
-                }
-                flags |= 2;
-            }
+        let rot = match mods {
+            0 => 0,
+            mods => uv_scroll_of(c, mods as u32),
+        };
+        if rot != 0 {
+            let m_ptr = c.g[SP][0];
+            uv_matrix = crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, m_ptr);
+            flags |= 2;
         }
         // Light: the light modifier's (`+0x24` of it) or the object's own.
-        let mods = c.lw(this.wrapping_add(OBJ_MODIFIERS));
-        let has_light = field_nonzero(c, mods, MOD_LIGHT);
-        let light = if has_light && field_nonzero(c, mods, MOD_LIGHT) {
-            let light_ptr = c.lw((mods as u32).wrapping_add(MOD_LIGHT));
-            if light_ptr != 0 {
-                sx((light_ptr as u32).wrapping_add(0x24))
-            } else {
-                0
-            }
+        let mods = block_of(c, this);
+        let light_ptr = match mods {
+            0 => 0,
+            mods => tex_flip_of(c, mods as u32),
+        };
+        let light = if light_ptr != 0 {
+            sx((light_ptr as u32).wrapping_add(0x24))
         } else {
             let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
             c.lw((obj as u32).wrapping_add(OBJ_LIGHT))
         };
         let vt = c.lw((grman as u32).wrapping_add(GFX_CAMERA_VT));
         let (delta, func) = slot(c, vt as u32, GFX_DRAW_SLOT);
-        let fade = c.bus.read32(this.wrapping_add(OBJ_FADE));
+        let fade = c.read_object(this, |o: &ModPart| o.alpha.to_bits());
         let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
         let receiver = sx((grman as u32).wrapping_add(delta));
         c.f[12] = fade;
@@ -434,8 +417,9 @@ pub fn multi_particle_man_remove_instance(
 pub fn mod_obj_set_field24_from_arg(c: &mut Cpu, this_full: u64, src_full: u64) {
     let value = c.bus.read32((src_full as u32).wrapping_add(4));
     c.f[0] = value;
-    c.bus
-        .write32((this_full as u32).wrapping_add(OBJ_FADE), value);
+    c.with_view(this_full as u32, |o: &mut ModPart| {
+        o.alpha = f32::from_bits(value)
+    });
 }
 
 // --- ModObj_CallV41WithArg (0x00355888). -------------------------------------------------------
@@ -646,9 +630,16 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::mod_state::ModifierBlock;
+
+    /// The typed words as the guest lays them out.
+    const OBJ_MODIFIERS: u32 = 0x1c;
+    const MOD_ROT_UV: u32 = 0x04;
+    const MOD_LIGHT: u32 = 0x08;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_4`).
     const GATE: u32 = DATA + 0x2cf0;
@@ -795,7 +786,7 @@ mod tests {
         let addr = c.bus.read32(CFG + addr_off);
         if addr != 0 {
             let val = c.bus.read32(CFG + val_off);
-            c.bus.write32(addr, val);
+            store32(c, addr, val);
         }
     }
 
@@ -1162,6 +1153,8 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<ModPart>(c, &mut r, SELF);
+                maybe_stale::<ModifierBlock>(c, &mut r, MODS);
             },
             drop_uv_and_sincos,
             &[],
@@ -1359,11 +1352,12 @@ mod tests {
                 fill(c, &mut r, OTHER, 0x40 / 4);
                 let src = match seed % 3 {
                     0 => OTHER,
-                    1 => SELF + 0x20,
-                    _ => SELF + 0x24,
+                    1 => OTHER + 0x20,
+                    _ => OTHER + 0x24,
                 };
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
+                maybe_stale::<ModPart>(c, &mut r, SELF);
             },
             fakes::kernel_map,
             &[],

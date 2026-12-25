@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -113,10 +114,6 @@ const STREAM_WRITE_BYTES_SIZE: u64 = 0x50;
 /// `SyncProcess::id` field and the object's "get id" v-table slot.
 const SYNC_ID: u32 = 0x14;
 const OBJ_GET_ID_SLOT: u32 = 0x40;
-
-/// Modifier-block owned fields.
-const BLOCK_UV_SCROLL: u32 = 0x4;
-const BLOCK_TEX_FLIP: u32 = 0x8;
 
 /// V-table constants installed by the destructors (`+0xc` on object nodes, `+0` on spline
 /// modifiers).
@@ -542,10 +539,10 @@ pub fn sync_process_id_equals(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<b
 /// UV-scroll modifier (`+0x4`), delete it and clear the slot.
 pub fn modifier_block_free_uv_scroll(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let owned = c.lw(this.wrapping_add(BLOCK_UV_SCROLL));
+    let owned = uv_scroll_of(c, this);
     if owned != 0 {
         let _ = call_full(c, OPERATOR_DELETE, [owned, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(BLOCK_UV_SCROLL), 0);
+        c.with_view(this, |b: &mut ModifierBlock| b.uv_scroll = 0);
     }
     Ok(())
 }
@@ -556,10 +553,10 @@ pub fn modifier_block_free_uv_scroll(c: &mut Cpu, this_full: u64) -> R<()> {
 /// texture-flip modifier (`+0x8`), delete it and clear the slot.
 pub fn modifier_block_free_tex_flip(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let owned = c.lw(this.wrapping_add(BLOCK_TEX_FLIP));
+    let owned = tex_flip_of(c, this);
     if owned != 0 {
         let _ = call_full(c, OPERATOR_DELETE, [owned, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(BLOCK_TEX_FLIP), 0);
+        c.with_view(this, |b: &mut ModifierBlock| b.tex_flip = 0);
     }
     Ok(())
 }
@@ -1001,11 +998,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
+
+    /// The typed words as the guest lays them out.
+    const BLOCK_UV_SCROLL: u32 = 0x4;
+    const BLOCK_TEX_FLIP: u32 = 0x8;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_5`).
     const GATE: u32 = DATA + 0x2d70;
@@ -1026,6 +1028,7 @@ mod tests {
     const CFG_SYNC_RET: u32 = CFG + 0x50;
     const CFG_HAS_RET: u32 = CFG + 0x58;
     const CFG_BOUNDS: u32 = CFG + 0x60;
+    const CFG_DELETE_UNWINDS: u32 = CFG + 0x68;
 
     const DEFER_MAN: u32 = F + 0x1000;
     const DEFER_STREAM: u32 = F + 0x7_0000;
@@ -1229,7 +1232,11 @@ mod tests {
             );
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DELETE_RET);
-        c.pc = c.g[RA][0] as u32;
+        c.pc = if c.bus.read32(CFG + CFG_DELETE_UNWINDS) != 0 {
+            0xdead_0000
+        } else {
+            c.g[RA][0] as u32
+        };
     }
 
     fn fake_alloc(c: &mut Cpu) {
@@ -1800,7 +1807,8 @@ mod tests {
 
     // --- ModifierBlock_FreeUVScroll. -----------------------------------------------------------
     // Branches: field +0x4 null (skip, field stays 0, v0 untouched) and non-null (delete called
-    // with the sign-extended owned pointer, field cleared, v0 becomes the delete result).
+    // with the sign-extended owned pointer, field cleared, v0 becomes the delete result); a delete
+    // that unwinds leaves the field.
 
     #[test]
     fn modifier_block_free_uv_scroll_boundary() {
@@ -1815,15 +1823,18 @@ mod tests {
             };
             put32(c, this.wrapping_add(BLOCK_UV_SCROLL), owned);
             put64(c, CFG + CFG_DELETE_RET, full64(&mut r));
+            put32(c, CFG + CFG_DELETE_UNWINDS, (seed % 5 == 1) as u32);
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModifierBlock>(c, &mut r, this);
         });
     }
 
     // --- ModifierBlock_FreeTexFlip. ------------------------------------------------------------
-    // Branches: field +0x8 null (skip) and non-null (delete, clear, v0 from delete).
+    // Branches: field +0x8 null (skip) and non-null (delete, clear, v0 from delete); a delete that
+    // unwinds leaves the field.
 
     #[test]
     fn modifier_block_free_tex_flip_boundary() {
@@ -1838,10 +1849,12 @@ mod tests {
             };
             put32(c, this.wrapping_add(BLOCK_TEX_FLIP), owned);
             put64(c, CFG + CFG_DELETE_RET, full64(&mut r));
+            put32(c, CFG + CFG_DELETE_UNWINDS, (seed % 5 == 1) as u32);
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModifierBlock>(c, &mut r, this);
         });
     }
 

@@ -4,9 +4,9 @@
 //! `cMoveNode::hasIntersect` / `getInstAnimMats` / `getRootTransform1`,
 //! `cFloatingNode::hasAnimMats` and `cFlexBridgeNode::intersect`.
 //!
-//! The nodes, their modifier blocks and instances, the query volumes and the collision records
-//! stay in guest RAM where the register-level code still reads them, through the named offsets
-//! below. The modifier object a node holds (`block->RootTransform`), the node's own v-table and
+//! The nodes, their instances, the query volumes and the collision records stay in guest RAM
+//! where the register-level code still reads them, through the named offsets below; the modifier
+//! blocks are typed (`mod_state`). The modifier object a node holds (`block->RootTransform`), the node's own v-table and
 //! the query volume's v-table are called through their slots as the old bodies did: the slot's
 //! signed halfword `this` adjustment, the whole `v0` handed back. `getRootTransform1` and
 //! `getInstAnimMats` forward their `a1` unchanged to the first callee (slot 19 and slot 23 take
@@ -61,6 +61,7 @@
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::mod_state::{block_of, transform_of};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -81,13 +82,9 @@ const MESH_LEAF_TRIANGLES: u32 = 0x0032_c0f8;
 
 /// Every object starts with its v-table pointer.
 const OBJECT_VTABLE: u32 = 0x00;
-/// `cMoveNode`: the node's own v-table (at +0xc of the node), the object instance and the
-/// modifier block.
+/// `cMoveNode`: the node's own v-table (at +0xc of the node) and the object instance.
 const NODE_VTABLE: u32 = 0x0c;
 const NODE_INSTANCE: u32 = 0x18;
-const NODE_MODIFIER_BLOCK: u32 = 0x1c;
-/// `tModifierBlock::RootTransform`: the modifier object the node's queries start at.
-const BLOCK_ROOT_TRANSFORM: u32 = 0x00;
 
 /// The modifier v-table's entries (8 bytes each: a signed halfword `this` adjustment, a padding
 /// halfword, the method): slot 18 and 19 (the matrices), slot 20 (`hasIntersect`), slot 23
@@ -269,9 +266,9 @@ fn call_virtual(c: &mut Cpu, vtable: u64, off: u32, object: u64, a: &[u64]) -> R
 /// The modifier object of a move node (the root transform of its modifier block, a whole
 /// register), null without a block or without a root transform.
 fn modifier_object(c: &mut Cpu, node: u32) -> u64 {
-    match rd32(c, node.wrapping_add(NODE_MODIFIER_BLOCK)) {
+    match block_of(c, node) as u32 {
         0 => 0,
-        block => c.lw(block.wrapping_add(BLOCK_ROOT_TRANSFORM)),
+        block => transform_of(c, block),
     }
 }
 
@@ -557,6 +554,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, fresh};
+    use crate::difftest::{maybe_stale, store32};
+    use crate::mod_state::{ModPart, ModifierBlock};
+
+    /// The typed words as the guest lays them out.
+    const NODE_MODIFIER_BLOCK: u32 = 0x1c;
+    const BLOCK_ROOT_TRANSFORM: u32 = 0x00;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -807,7 +810,7 @@ mod tests {
         let write = MUTATION + 0x10 * id;
         let (to, with) = (c.bus.read32(write), c.bus.read32(write + 4));
         if to != 0 {
-            c.bus.write32(to, with);
+            store32(c, to, with);
         }
         let scratch = c.bus.read64(write + 8);
         if scratch != 0 {
@@ -985,6 +988,10 @@ mod tests {
         } else {
             c.bus.read32(block + BLOCK_ROOT_TRANSFORM)
         };
+        maybe_stale::<ModPart>(c, r, node);
+        if block != 0 {
+            maybe_stale::<ModifierBlock>(c, r, block);
+        }
         (node, object)
     }
 

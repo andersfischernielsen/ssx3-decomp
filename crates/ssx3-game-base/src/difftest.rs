@@ -528,6 +528,49 @@ pub fn fill(c: &mut Cpu, r: &mut Rng, addr: u32, words: u32) {
     }
 }
 
+/// For fixtures: adopt the `T` at `addr` as its block holds it, then invert every byte it owns
+/// there, so that a raw read of the block, or a raw write to it, gives another result. The
+/// generated side writes the object back ([`Cpu::release_object`]) before it runs. Fakes change
+/// the object's words with [`store32`].
+pub fn adopt_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32) {
+    c.object::<T>(addr);
+    for (at, len) in T::guard_ranges() {
+        for byte in backing(c, addr + at, len) {
+            *byte = !*byte;
+        }
+    }
+}
+
+/// [`adopt_stale`] half of the time.
+pub fn maybe_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, r: &mut Rng, addr: u32) {
+    if r.next_u32() % 2 == 0 {
+        adopt_stale::<T>(c, addr);
+    }
+}
+
+/// The RAM behind a live object, which a fixture makes wrong on purpose: not an access that the
+/// guard (feature `guard`) should report.
+fn backing(c: &mut Cpu, addr: u32, len: u32) -> &mut [u8] {
+    let at = addr as usize & (ssx3_ee_rt::bus::RAM_SIZE - 1);
+    &mut c.bus.ram[at..at + len as usize]
+}
+
+/// Write every typed object back and drop it: what the generated side of a test starts from.
+pub(crate) fn release_objects(c: &mut Cpu) {
+    c.flush_objects();
+    c.forget_objects(0, u32::MAX);
+}
+
+/// A fake's store to a word that may be typed: into the live object that owns it (the block then
+/// holds another word), else into the block.
+pub fn store32(c: &mut Cpu, at: u32, v: u32) {
+    c.lend_span(at, 4, |c| c.bus.write32(at, v));
+    backing(c, at, 4).copy_from_slice(&(!v).to_le_bytes());
+    let live = c.peek_span(at, 4, |c| c.bus.read32(at)) == v;
+    let block = if live { !v } else { v };
+    backing(c, at, 4).copy_from_slice(&block.to_le_bytes());
+}
+
 impl Rng {
     /// A float bit pattern biased toward edge cases: ±0, denormals,
     /// exponent 255 (PS2 has no inf/NaN), ±1, small integers and halves.
