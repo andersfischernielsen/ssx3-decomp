@@ -36,7 +36,9 @@ They were checked when the outcomes were recorded.
 
 ```sh
 # What CI runs (replay, every game crate, pending tests skipped): no generated code needed.
-# CI splits it into four matrix jobs (--shard 1/4 .. 4/4, crates balanced by source size).
+# CI splits it into four matrix jobs (--shard 1/4 .. 4/4): crates balanced by their build and
+# test time (tools/vectors-slow.tsv). Each shard runs all its tests in one pool, the long ones
+# first, and prints the slowest; every test's time is in the log folder's durations.tsv.
 python3 tools/vectors.py replay                     # or name crates: replay ssx3-game-camera
 
 # Record every game crate against the oracle (needs generated/ee and orig/SLUS_207.72), then
@@ -148,6 +150,22 @@ SSX3_VECTORS_TRACE=/tmp/rep.txt cargo test --profile game -p <crate> --lib -- <t
   the image, the digest leaves out words equal to the image and words that look like jump-table
   entries (`jump_table_like`: an address inside a function, not its start). Some fixtures write a
   table themselves. So replay, which has no overlay, gives the same digests.
+- **The same bits on every platform.** CI replays on Linux x86_64, while outcomes are recorded
+  on whatever machine has the oracle (often arm64 macOS). So a fixture must compute the same
+  inputs on both:
+  - No host libm: `f32::sin`, `atan`, `powf` and the rest differ in the last bit between macOS
+    and glibc, and even between Apple's x86 and arm64 builds. Use `difftest::Portable` (`x.psin()`,
+    `x.patan2(y)`, `x.ppowf(e)`, ...), which is the pure-Rust `libm` crate.
+  - No NaN from host arithmetic: which NaN an `f32` operation gives (sign and payload) depends on
+    the architecture and on the operand order the compiler picks. Where an edge float or random
+    bits can reach host arithmetic, store the result with `difftest::canon(v)`, not
+    `v.to_bits()`.
+  - No `f32::min`/`max` on zeros or NaNs: `min(-0.0, 0.0)` gives either zero. Use
+    `difftest::fmin`, or compare explicitly.
+  - `+ - * /` and `sqrt` on numbers are exact IEEE everywhere; the PS2 float types
+    (`FpuF32`, `VuF32`) are exact by construction.
+- **No files.** A fixture never reads `orig/` or `generated/`: a build without the oracle has
+  neither. What only the old side needs (jump tables) is skipped when `vectors::replay()`.
 - **Local settings stay out of the digest.** `SSX3_CYCLE_BUDGET` sets `next_event`; a deadline
   still at the budget is hashed as a marker.
 - **Library constants.** newlib's constant tables in the image (`dtoa`'s powers of ten and its
