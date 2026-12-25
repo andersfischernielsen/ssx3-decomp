@@ -4,8 +4,9 @@
 //! `cMoveNode::getMatrix`, the matrix-cache refreshes of the object classes (slot 51), the
 //! parent modifier's `updateTransform()` and the multi-spline modifier's node update.
 //!
-//! The objects, their v-tables, the matrix caches and the dirty flags stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Virtual methods are
+//! The objects, their v-tables and the matrix caches stay in guest RAM where the register-level
+//! code still reads them, through the named offsets below; the position, parent and magnet
+//! modifiers' words, dirty flags included, are typed (`transform_modifiers`). Virtual methods are
 //! called through their slots as the old bodies did: the slot's signed halfword `this`
 //! adjustment, the whole `v0` handed back where the body uses it. Reads that follow a call are
 //! fresh reads (a callee may change the object, its v-table or a v-table entry); the one
@@ -59,6 +60,9 @@ use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::object_call_helpers::PathFollower;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::mod_state::{block_of, transform_of};
+use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
+use crate::transform_modifiers::{MagnetModifier, ParentPart, PositionModifier};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -113,28 +117,20 @@ const FLOATING_MATRICES: u32 = 0x74;
 /// The flag bit the matrix cache refreshes clear.
 const FLAG_STALE: u64 = 0x0001;
 
-/// `cMoveNode`: the instance (its matrix is the node's own at +0x10) and the modifier block whose
-/// first word is the modifier object.
+/// `cMoveNode`: the instance (its matrix is the node's own at +0x10).
 const NODE_INSTANCE: u32 = 0x18;
-const NODE_MODIFIER_BLOCK: u32 = 0x1c;
 const INST_MATRIX: u32 = 0x10;
 
-/// The transform modifiers: the dirty word and the matrix the getter answers.
-const POSITION_DIRTY: u32 = 0x44;
+/// The transform modifiers: the matrix the getter answers, and the spline's dirty word.
 const POSITION_MATRIX: u32 = 0x50;
-const MAGNET_DIRTY: u32 = 0x50;
 const MAGNET_MATRIX: u32 = 0x60;
 const SPLINE_DIRTY: u32 = 0x58;
 const SPLINE_MATRIX: u32 = 0x60;
 
-/// `ParentModifier`: the offset vector, the dirty word, the matrix (rows at +0x50, the
-/// translation row at +0x80), the animation index and the holder whose +0xc is the parent object.
-const PARENT_OFFSET: u32 = 0x30;
-const PARENT_DIRTY: u32 = 0x44;
+/// `ParentModifier`: the matrix (rows at +0x50, the translation row at +0x80), and in the parent's
+/// instance the pointer to the parent object.
 const PARENT_MATRIX: u32 = 0x50;
 const PARENT_TRANSLATION: u32 = 0x80;
-const PARENT_INDEX: u32 = 0x90;
-const PARENT_HOLDER: u32 = 0xa0;
 const HOLDER_PARENT: u32 = 0x0c;
 /// The parent object's v-table pointer.
 const PARENT_OBJECT_VTABLE: u32 = 0x0c;
@@ -390,8 +386,12 @@ fn clear_stale(c: &mut Cpu, at: u32) {
 /// instance).
 pub fn mod_obj_get_matrix(c: &mut Cpu, this: u64) -> R<u64> {
     let node = this as u32;
-    let block = rd32(c, node.wrapping_add(NODE_MODIFIER_BLOCK));
-    let object = if block == 0 { 0 } else { c.lw(block) };
+    let block = block_of(c, node) as u32;
+    let object = if block == 0 {
+        0
+    } else {
+        transform_of(c, block)
+    };
     if object == 0 {
         let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
         return Ok(sx(instance.wrapping_add(INST_MATRIX)));
@@ -402,10 +402,10 @@ pub fn mod_obj_get_matrix(c: &mut Cpu, this: u64) -> R<u64> {
 
 // --- The transform modifiers' getters. ---------------------------------------------------------
 
-/// The modifier's `updateTransform()` (slot 3, `this` only) when the dirty word is set.
-fn update_transform_if_dirty(c: &mut Cpu, this: u64, dirty: u32) -> R<()> {
+/// The modifier's `updateTransform()` (slot 3, `this` only) when its matrix is out of date.
+fn update_transform_if(c: &mut Cpu, this: u64, dirty: bool) -> R<()> {
     let obj = this as u32;
-    if c.lw(obj.wrapping_add(dirty)) != 0 {
+    if dirty {
         let vtable = c.lw(obj.wrapping_add(OBJECT_VTABLE));
         call_virtual(c, vtable, VT_UPDATE_TRANSFORM, this, &[])?;
     }
@@ -416,21 +416,24 @@ fn update_transform_if_dirty(c: &mut Cpu, this: u64, dirty: u32) -> R<()> {
 /// date first (slot 3) when the dirty word at +0x44 is set. The answer is a pointer into the
 /// object.
 pub fn position_modifier_get_matrix(c: &mut Cpu, this: u64) -> R<u64> {
-    update_transform_if_dirty(c, this, POSITION_DIRTY)?;
+    let changed = c.read_object(this as u32, |m: &PositionModifier| m.changed);
+    update_transform_if(c, this, changed != 0)?;
     Ok(sx((this as u32).wrapping_add(POSITION_MATRIX)))
 }
 
 /// `Matrix* MagnetModifier::getRootTransform()` (0x361a60): the matrix at +0x60 (dirty word at
 /// +0x50).
 pub fn magnet_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
-    update_transform_if_dirty(c, this, MAGNET_DIRTY)?;
+    let changed = c.read_object(this as u32, |m: &MagnetModifier| m.changed);
+    update_transform_if(c, this, changed != 0)?;
     Ok(sx((this as u32).wrapping_add(MAGNET_MATRIX)))
 }
 
 /// `Matrix* SplineModifier::getRootTransform()` (0x361b90): the matrix at +0x60 (dirty word at
 /// +0x58).
 pub fn spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
-    update_transform_if_dirty(c, this, SPLINE_DIRTY)?;
+    let dirty = rd32(c, (this as u32).wrapping_add(SPLINE_DIRTY)) != 0;
+    update_transform_if(c, this, dirty)?;
     Ok(sx((this as u32).wrapping_add(SPLINE_MATRIX)))
 }
 
@@ -438,7 +441,8 @@ pub fn spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
 /// (the node object array at +0x44, read after the update; the object's pointer plus 0x10), the
 /// nodes brought up to date first (slot 3) when the dirty word at +0x30 is set.
 pub fn multi_spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
-    update_transform_if_dirty(c, this, MSM_DIRTY)?;
+    let dirty = rd32(c, (this as u32).wrapping_add(MSM_DIRTY)) != 0;
+    update_transform_if(c, this, dirty)?;
     let nodes = rd32(c, (this as u32).wrapping_add(MSM_NODES));
     let first = rd32(c, nodes);
     Ok(sx(first.wrapping_add(NODE_MATRIX)))
@@ -457,17 +461,18 @@ pub fn multi_spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64
 pub fn parent_modifier_update_transform(c: &mut Cpu, this: u64) -> R<()> {
     let obj = this as u32;
     let matrix_at = obj.wrapping_add(PARENT_MATRIX);
-    let holder = c.lw(obj.wrapping_add(PARENT_HOLDER));
-    let parent = c.lw((holder as u32).wrapping_add(HOLDER_PARENT));
+    let part = ParentPart::of(obj);
+    let holder = c.object::<ParentPart>(part).instance;
+    let parent = c.lw(holder.wrapping_add(HOLDER_PARENT));
     if parent == 0 {
-        wr32(c, obj.wrapping_add(PARENT_DIRTY), 0);
+        c.object::<PositionModifier>(obj).changed = 0;
         return Ok(());
     }
     let vtable = c.lw((parent as u32).wrapping_add(PARENT_OBJECT_VTABLE));
     // The first two rows the animation path copied (VF1 and VF2 keep them).
     let copied = if call_virtual(c, vtable, VT_HAS_ANIM_MATS, parent, &[])? != 0 {
         let vtable = c.lw((parent as u32).wrapping_add(PARENT_OBJECT_VTABLE));
-        let index = c.lw(obj.wrapping_add(PARENT_INDEX));
+        let index = c.read_object(part, |m: &ParentPart| sx(m.node));
         let source = call_virtual(c, vtable, VT_GET_MATRIX_AT, parent, &[index])?;
         let rows = rows_at(c, source as u32);
         for (i, row) in rows.into_iter().enumerate() {
@@ -475,18 +480,18 @@ pub fn parent_modifier_update_transform(c: &mut Cpu, this: u64) -> R<()> {
         }
         Some([rows[0], rows[1]])
     } else {
-        let holder = c.lw(obj.wrapping_add(PARENT_HOLDER));
-        let index = c.lw(obj.wrapping_add(PARENT_INDEX));
+        let (holder, index) = c.read_object(part, |m: &ParentPart| (sx(m.instance), sx(m.node)));
         call_regs(c, INSTANCE_GET_NODE_MATRIX, &[holder, index, sx(matrix_at)])?;
         None
     };
     let translation = rdq(c, obj.wrapping_add(PARENT_TRANSLATION));
-    let offset = rdq(c, obj.wrapping_add(PARENT_OFFSET));
+    let m = c.object::<PositionModifier>(obj);
+    m.changed = 0;
+    let offset = lanes(m.position);
     let rows = rows_at(c, matrix_at);
     let (acc, moved) = mat_mul_acc(rows, offset);
     let sum: V4 = std::array::from_fn(|l| translation[l] + moved[l]);
     wrq(c, obj.wrapping_add(PARENT_TRANSLATION), sum);
-    wr32(c, obj.wrapping_add(PARENT_DIRTY), 0);
 
     // Legacy VU0 state (no call follows the old body's first VU write): VF1, VF2 the copied
     // rows (animation path only), VF3 the translation, VF4 and VF12 the rotated offset, VF5 the
@@ -900,7 +905,16 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
     use crate::object_call_helpers::make_follower_live;
+    use crate::difftest::{maybe_stale, store32};
+    use crate::mod_state::{ModPart, ModifierBlock};
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// The typed words as the guest lays them out.
+    const NODE_MODIFIER_BLOCK: u32 = 0x1c;
+    const POSITION_DIRTY: u32 = 0x44;
+    const MAGNET_DIRTY: u32 = 0x50;
+    const PARENT_INDEX: u32 = 0x90;
+    const PARENT_HOLDER: u32 = 0xa0;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -1145,7 +1159,7 @@ mod tests {
         let write = MUTATION + 0x10 * id;
         let (to, with) = (c.bus.read32(write), c.bus.read32(write + 4));
         if to != 0 {
-            c.bus.write32(to, with);
+            store32(c, to, with);
         }
         c.g[V0][0] = v;
         c.pc = if cnt == c.bus.read32(UNWIND_AT) {
@@ -1637,6 +1651,8 @@ mod tests {
             script(c, r, ID_ROOT);
             arm_random(c, r, &[ID_ROOT], &[]);
             args(c, r, NODE);
+            maybe_stale::<ModPart>(c, r, NODE);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
         });
     }
 
@@ -1658,8 +1674,8 @@ mod tests {
     // parent object (none one time in six) with its v-table pointer at +0xc; the parent's two
     // v-tables: slot 26 one of the two real leaves, slot 29 the real implementer (always faked);
     // the matrix sources, and the scripted pointer answers of slot 29: a source matrix, one a
-    // quadword away, a misaligned one, the modifier's own matrix rows (overlapping the
-    // destination) or the offset vector, whole registers with a random upper half now and then.
+    // quadword away, a misaligned one or the modifier's own matrix (the destination), whole
+    // registers with a random upper half now and then.
     fn parent_scene(c: &mut Cpu, r: &mut Rng) {
         fill(c, r, OBJ, 0x40);
         for i in 0..0x24 {
@@ -1699,10 +1715,7 @@ mod tests {
                     MATS + 0x20,
                     MATS + 8,
                     OBJ + PARENT_MATRIX,
-                    OBJ + PARENT_MATRIX - 0x10,
-                    OBJ + PARENT_MATRIX + 0x10,
                     OBJ + PARENT_MATRIX + 8,
-                    OBJ + 0x30,
                 ],
             );
             let v = junk(r, at);
@@ -1753,6 +1766,8 @@ mod tests {
                 }
                 vu_fixture(c, r);
                 args(c, r, OBJ);
+                maybe_stale::<PositionModifier>(c, r, OBJ);
+                maybe_stale::<ParentPart>(c, r, ParentPart::of(OBJ));
             },
         );
         // What the old body wrote of VU0 (the test compares all of it, the typed side must
@@ -1827,7 +1842,8 @@ mod tests {
             old_position_get,
             typed_position_get,
             &|c, r, _| {
-                getter_fixture(c, r, POSITION_DIRTY);
+                let this = getter_fixture(c, r, POSITION_DIRTY);
+                maybe_stale::<PositionModifier>(c, r, this);
             },
         );
     }
@@ -1836,7 +1852,8 @@ mod tests {
     #[test]
     fn magnet_modifier_get_root_transform_boundary() {
         run(0x0036_1a60, old_magnet_get, typed_magnet_get, &|c, r, _| {
-            getter_fixture(c, r, MAGNET_DIRTY);
+            let this = getter_fixture(c, r, MAGNET_DIRTY);
+            maybe_stale::<MagnetModifier>(c, r, this);
         });
     }
 

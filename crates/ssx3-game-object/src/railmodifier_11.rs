@@ -37,6 +37,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{block_of, transform_of, uv_scroll_of};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,10 +72,6 @@ const REMOVE_DEAD_PARTICLES: u32 = 0x0035_3278;
 
 /// Object vtable word (`+0xc`).
 const VTABLE_FIELD: u32 = 0x0c;
-/// Modifier-chain pointer on `ModObj`/`cMoveNode` (`+0x1c`).
-const MOD_CHILD: u32 = 0x1c;
-/// Modifier's matrix/scroll pointer (`+0x4`).
-const MOD_MATRIX_PTR: u32 = 0x04;
 /// `cAnimFrame` vtable word (`+0x84`).
 const ANIM_VTABLE_FIELD: u32 = 0x84;
 /// Normal vector components on the intersect record.
@@ -509,11 +506,11 @@ pub fn dynamic_particle_modifier_v04(c: &mut Cpu, this_full: u64, flags_full: u6
 /// that object's vtable are non-zero, read slot `+0x80` (`delta`, then function pointer), call
 /// it with `this = obj + delta`, and return the callee's whole `v0`; otherwise return 0.
 pub fn mod_obj_call_transform_v16(c: &mut Cpu, this: u32) -> R<u64> {
-    let holder = c.lw(this.wrapping_add(MOD_CHILD));
+    let holder = block_of(c, this);
     if holder == 0 {
         return Ok(0);
     }
-    let obj = c.lw(holder as u32);
+    let obj = transform_of(c, holder as u32);
     if obj == 0 {
         return Ok(0);
     }
@@ -525,19 +522,14 @@ pub fn mod_obj_call_transform_v16(c: &mut Cpu, this: u32) -> R<u64> {
 // --- ModObj_GetUVScrollMatrix (0x360ed0). -----------------------------------------------------
 
 /// `float* ModObj_GetUVScrollMatrix(void* self, u64 matrix)` (0x360ed0): when `self->+0x1c` is
-/// set and its `+0x4` word is non-zero (tested with the old unsigned whole-register compare,
-/// then re-read), forward `(scroll_object, matrix)` to `UVScrollModifier_GetMatrix`; otherwise
+/// set and its `+0x4` word is non-zero, forward `(scroll_object, matrix)` to `UVScrollModifier_GetMatrix`; otherwise
 /// return 0.
 pub fn mod_obj_get_uv_scroll_matrix(c: &mut Cpu, this: u32, matrix_full: u64) -> R<u64> {
-    let holder = c.lw(this.wrapping_add(MOD_CHILD));
+    let holder = block_of(c, this);
     if holder == 0 {
         return Ok(0);
     }
-    let holder_addr = holder as u32;
-    if c.lw(holder_addr.wrapping_add(MOD_MATRIX_PTR)) == 0 {
-        return Ok(0);
-    }
-    let scroll = c.lw(holder_addr.wrapping_add(MOD_MATRIX_PTR));
+    let scroll = uv_scroll_of(c, holder as u32);
     if scroll == 0 {
         return Ok(0);
     }
@@ -553,7 +545,7 @@ pub fn mod_obj_get_uv_scroll_matrix(c: &mut Cpu, this: u32, matrix_full: u64) ->
 /// The shared shape of the `ModObj_Free*` helpers: when `self->+0x1c` is non-zero, call the
 /// child destructor with the sign-extended child pointer in `a0`.
 fn free_child(c: &mut Cpu, this: u32, destructor: u32) -> R<()> {
-    let child = c.lw(this.wrapping_add(MOD_CHILD));
+    let child = block_of(c, this);
     if child != 0 {
         call_full(c, destructor, [child, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -805,10 +797,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock};
+
+    /// The typed words as the guest lays them out.
+    const MOD_CHILD: u32 = 0x1c;
+    const MOD_MATRIX_PTR: u32 = 0x04;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_11`).
     const GATE: u32 = DATA + 0x2dd0;
@@ -1214,6 +1212,8 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, owner);
+            maybe_stale::<ModifierBlock>(c, &mut r, holder);
         });
     }
 
@@ -1249,6 +1249,8 @@ mod tests {
             c.g[A1][0] = matrix_full;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, owner);
+            maybe_stale::<ModifierBlock>(c, &mut r, holder);
         });
     }
 
@@ -1271,6 +1273,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, owner);
         });
     }
 

@@ -2,9 +2,9 @@
 //! `list-n22-object-modifierblock-1`): the world camera/getters, the modifier block's
 //! constructors/destructors and child forwarding, the sky box and the bridge spring setup.
 //!
-//! The modifier block, its modifier objects, the sky box, the bridge spring and the renderer's
-//! draw-state stack stay in guest RAM at their real layout and are reached through the named
-//! offsets below. Calls into code that is still register-level stay `call_full` calls by address
+//! The four modifier words of a modifier block are typed (`mod_state`). Its lists, the modifier
+//! objects, the sky box, the bridge spring and the renderer's draw-state stack stay in guest RAM
+//! at their real layout and are reached through the named offsets below. Calls into code that is still register-level stay `call_full` calls by address
 //! with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
 //! generated bodies'.
 //!
@@ -31,6 +31,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_intersect::mod_state::{
+    ModifierBlock, boost_of, tex_flip_of, transform_of, uv_scroll_of,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,11 +74,7 @@ const GP_RENDERER: u32 = 0x2a90;
 const GP_TORQUE_SCALE: u32 = 0x2a88; // gp - 0x2a88
 const VIEW_MATRIX: u32 = 0x004f_f1a0;
 
-// Modifier block fields.
-const MB_TRANSFORM: u32 = 0x00;
-const MB_UV_SCROLL: u32 = 0x04;
-const MB_TEX_FLIP: u32 = 0x08;
-const MB_PHYSICS: u32 = 0x0c;
+// The two lists of a modifier block.
 const MB_EFFECT_LIST: u32 = 0x10;
 const MB_EFFECT_VTABLE: u32 = 0x18;
 const MB_RAIL_LIST: u32 = 0x1c;
@@ -117,6 +116,8 @@ const SLOT_APPLY_FORCE: u32 = 0x158;
 const SLOT_V02: u32 = 0xb0;
 
 // Sky box fields.
+const SB_NEXT: u32 = 0x04;
+const SB_PREV: u32 = 0x08;
 const SB_VTABLE: u32 = 0x0c;
 const SB_SECTION: u32 = 0x10;
 const SB_INSTANCE: u32 = 0x14;
@@ -245,10 +246,7 @@ pub fn modifier_block_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     c.sw(b.wrapping_add(MB_EFFECT_LIST + LINK_PREV), 0);
     c.sw(b.wrapping_add(MB_RAIL_LIST), 0);
     c.sw(b.wrapping_add(MB_RAIL_LIST + LINK_PREV), 0);
-    c.sw(b, 0);
-    c.sw(b.wrapping_add(MB_UV_SCROLL), 0);
-    c.sw(b.wrapping_add(MB_TEX_FLIP), 0);
-    c.sw(b.wrapping_add(MB_PHYSICS), 0);
+    c.with_view(b, ModifierBlock::clear);
     this_full
 }
 
@@ -258,8 +256,8 @@ pub fn sky_box_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let s = this_full as u32;
     c.sw(s.wrapping_add(SB_SECTION), 0xffff_ffff);
     c.sw(s.wrapping_add(SB_VTABLE), SKY_BOX_VTABLE as u64);
-    c.sw(s.wrapping_add(MB_UV_SCROLL), 0);
-    c.sw(s.wrapping_add(MB_TEX_FLIP), 0);
+    c.sw(s.wrapping_add(SB_NEXT), 0);
+    c.sw(s.wrapping_add(SB_PREV), 0);
     c.sw(s.wrapping_add(SB_INSTANCE), 0);
     this_full
 }
@@ -278,7 +276,7 @@ pub fn flex_bridge_springs_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 /// else the node's slot 17 answer normalised to 0/1.
 pub fn modifier_block_has_transform_changed(c: &mut Cpu, this_full: u64) -> R<u64> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full == 0 {
         return Ok(0);
     }
@@ -294,7 +292,7 @@ pub fn modifier_block_has_transform_changed(c: &mut Cpu, this_full: u64) -> R<u6
 /// else the node's slot 6 answer returned whole.
 pub fn modifier_block_is_transform_finished(c: &mut Cpu, this_full: u64) -> R<u64> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full == 0 {
         return Ok(0);
     }
@@ -309,7 +307,7 @@ pub fn modifier_block_is_transform_finished(c: &mut Cpu, this_full: u64) -> R<u6
 /// result (f0), or 0.0f without a node.
 pub fn modifier_block_get_transform_radius(c: &mut Cpu, this_full: u64) -> R<FpuF32> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full == 0 {
         return Ok(FpuF32(0));
     }
@@ -325,7 +323,7 @@ pub fn modifier_block_get_transform_radius(c: &mut Cpu, this_full: u64) -> R<Fpu
 /// getParent (slot 25), then forward `(a1, a2)` to the parent object's applyForce (slot 43).
 pub fn modifier_block_forward_v43(c: &mut Cpu, this_full: u64, a1: u64, a2: u64) -> R<()> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     let obj_full = if node_full != 0 {
         let node = node_full as u32;
         let vt = rd32(c, node);
@@ -349,7 +347,7 @@ pub fn modifier_block_forward_v43(c: &mut Cpu, this_full: u64, a1: u64, a2: u64)
 /// node's slot 22 method.
 pub fn modifier_block_forward_v42(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<()> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full != 0 {
         let node = node_full as u32;
         let vt = rd32(c, node);
@@ -537,7 +535,7 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
     let stream = stream_full as u32;
     let mut h = ModifierBlockHeader::default();
 
-    let primary_full = c.lw(block.wrapping_add(MB_TRANSFORM));
+    let primary_full = transform_of(c, block);
     if primary_full != 0 {
         h.flags |= 1;
         let primary = primary_full as u32;
@@ -548,14 +546,14 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
         h.transform_type = answer as u32;
     }
 
-    if c.lw(block.wrapping_add(MB_UV_SCROLL)) != 0 {
+    if uv_scroll_of(c, block) != 0 {
         h.flags |= 2;
     }
-    if c.lw(block.wrapping_add(MB_TEX_FLIP)) != 0 {
+    if tex_flip_of(c, block) != 0 {
         h.flags |= 4;
     }
 
-    let physics_full = c.lw(block.wrapping_add(MB_PHYSICS));
+    let physics_full = boost_of(c, block);
     if physics_full != 0 {
         h.flags |= 8;
         let physics = physics_full as u32;
@@ -622,7 +620,7 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
         Ok(())
     })?;
 
-    let primary_full = c.lw(block.wrapping_add(MB_TRANSFORM));
+    let primary_full = transform_of(c, block);
     if primary_full != 0 {
         let primary = primary_full as u32;
         let vt = rd32(c, primary);
@@ -631,15 +629,15 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
         call_full(c, target, [a0, stream_full, primary_full, 0, 0, 0, 0, 0])?;
     }
 
-    let uv_full = c.lw(block.wrapping_add(MB_UV_SCROLL));
+    let uv_full = uv_scroll_of(c, block);
     if uv_full != 0 {
         call_full(c, UA_SAVE, [uv_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     }
-    let rail_full = c.lw(block.wrapping_add(MB_TEX_FLIP));
+    let rail_full = tex_flip_of(c, block);
     if rail_full != 0 {
         call_full(c, RAIL_SAVE, [rail_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     }
-    let physics_full = c.lw(block.wrapping_add(MB_PHYSICS));
+    let physics_full = boost_of(c, block);
     if physics_full != 0 {
         let physics = physics_full as u32;
         let vt = rd32(c, physics.wrapping_add(LINK_PREV));
@@ -880,7 +878,7 @@ pub fn modifier_block_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()
 /// the node's slot 15, leaving the float argument in `f12`.
 pub fn modifier_block_set_transform_radius(c: &mut Cpu, this_full: u64) -> R<()> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full != 0 {
         let node = node_full as u32;
         let vt = rd32(c, node);
@@ -895,7 +893,7 @@ pub fn modifier_block_set_transform_radius(c: &mut Cpu, this_full: u64) -> R<()>
 /// slot 7.
 pub fn modifier_block_clear_transform_finished(c: &mut Cpu, this_full: u64) -> R<()> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full != 0 {
         let node = node_full as u32;
         let vt = rd32(c, node);
@@ -973,7 +971,7 @@ pub fn sky_box_set_section(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
 /// slot 3.
 pub fn modifier_block_update_transform(c: &mut Cpu, this_full: u64) -> R<()> {
     let block = this_full as u32;
-    let node_full = c.lw(block);
+    let node_full = transform_of(c, block);
     if node_full != 0 {
         let node = node_full as u32;
         let vt = rd32(c, node);
@@ -1275,10 +1273,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The typed words as the guest lays them out.
+    const MB_TRANSFORM: u32 = 0x00;
+    const MB_UV_SCROLL: u32 = 0x04;
+    const MB_TEX_FLIP: u32 = 0x08;
+    const MB_PHYSICS: u32 = 0x0c;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `modifierblock`).
     const GATE: u32 = DATA + 0x2cb0;
@@ -1633,10 +1638,23 @@ mod tests {
                 let obj = DATA + 0x62000;
                 fill(c, &mut r, obj, 0x40 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
+                maybe_stale::<ModifierBlock>(c, &mut r, obj);
             },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// An allocation that failed: the words land at address zero as before, and no object does.
+    #[test]
+    fn a_null_modifier_block_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        for at in [0, 4, 8, 0xc] {
+            put32(&mut c, at, 5);
+        }
+        modifier_block_ctor(&mut c, 0);
+        assert_eq!([0, 4, 8, 0xc].map(|at| c.bus.read32(at)), [0; 4]);
+        assert!(c.live_object::<ModifierBlock>(0).is_none());
     }
 
     // --- ModifierBlock_GetTransformRadius. ----------------------------------------------------
@@ -1668,6 +1686,7 @@ mod tests {
                 put_slot(c, vt, SLOT_GET_RADIUS, delta_for(seed, &mut r), target);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -1705,6 +1724,7 @@ mod tests {
                 put_slot(c, vt, SLOT_IS_DIRTY, delta_for(seed, &mut r), target);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -1753,6 +1773,7 @@ mod tests {
                 put_slot(c, vt, SLOT_IS_COMPLETE, delta_for(seed, &mut r), target);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -1808,6 +1829,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -1847,6 +1869,7 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -2345,6 +2368,7 @@ mod tests {
             put32(c, CFG + CFG_UNWIND, (seed % 41 == 0) as u32);
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -2490,6 +2514,7 @@ mod tests {
             c.f[13] = r.edge_f32();
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -2582,6 +2607,7 @@ mod tests {
                 put_slot(c, vt, SLOT_CLEAR_COMPLETE, delta_for(seed, &mut r), target);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
         });
     }
 
@@ -2706,6 +2732,7 @@ mod tests {
                     put_slot(c, vt, SLOT_UPDATE_ROOT, delta_for(seed, &mut r), target);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+                maybe_stale::<ModifierBlock>(c, &mut r, block);
             },
         );
     }
