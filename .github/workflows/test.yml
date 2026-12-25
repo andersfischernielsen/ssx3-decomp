@@ -119,3 +119,19 @@ jobs:
       - name: Clippy
         run: cargo lint --locked
 
+  # The one check for branch protection: green only when every job above passed.
+  tests-passed:
+    name: Tests passed
+    if: always()
+    needs: [hand-written, game-tests, clippy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done
