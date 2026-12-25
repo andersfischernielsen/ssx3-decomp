@@ -39,6 +39,7 @@ pub mod object_process;
 pub mod object_signals;
 pub mod object_spline_segment;
 pub mod object_transform_access;
+pub mod overlap_gather;
 pub mod riderspheretree;
 pub mod riderspheretree_10;
 pub mod riderspheretree_11;
@@ -56,7 +57,6 @@ pub mod uv_scroll;
 pub mod transform_modifiers;
 pub mod worldsphtree;
 pub mod worldsphtree_10;
-pub mod worldsphtree_11;
 pub mod worldsphtree_12;
 pub mod worldsphtree_13;
 pub mod worldsphtree_14;
@@ -76,7 +76,6 @@ pub mod worldsphtree_3;
 pub mod worldsphtree_4;
 pub mod worldsphtree_5;
 pub mod worldsphtree_6;
-pub mod worldsphtree_7;
 pub mod worldsphtree_8;
 pub mod worldsphtree_9;
 
@@ -107,6 +106,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         object_signals::TYPED,
         object_spline_segment::TYPED,
         object_transform_access::TYPED,
+        overlap_gather::TYPED,
         riderspheretree::TYPED,
         riderspheretree_10::TYPED,
         riderspheretree_11::TYPED,
@@ -122,7 +122,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         sphere_tree::TYPED,
         worldsphtree::TYPED,
         worldsphtree_10::TYPED,
-        worldsphtree_11::TYPED,
         worldsphtree_12::TYPED,
         worldsphtree_13::TYPED,
         worldsphtree_14::TYPED,
@@ -142,7 +141,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         worldsphtree_4::TYPED,
         worldsphtree_5::TYPED,
         worldsphtree_6::TYPED,
-        worldsphtree_7::TYPED,
         worldsphtree_8::TYPED,
         worldsphtree_9::TYPED,
     ]

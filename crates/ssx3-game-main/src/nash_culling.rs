@@ -1,12 +1,12 @@
 //! Nash octree visibility and instance collection. The node walk preserves
-//! child order, inherited occlusion masks and the VU results seen by the next
+//! child order, inherited occlusion masks and the answer seen by the next
 //! collector. [`CullPass`] is what the walk, the collectors and the classifiers
 //! (`ssxapp`, `ssxapp_2`) share: the VU0 culling routines on values.
 //!
 //! Native code omits guest stack frames, GPR/FPU scratch, HI/LO from the
 //! logical-section multiply, cycle charges and the three loop event checks.
-//! No event can become due during the walk. The value-based tests omit VU0 MAC
-//! and status flags and the microprogram counter.
+//! No event can become due during the walk. Of VU0's registers only VI1
+//! is kept: it carries the last answer from pass to pass.
 
 use crate::abi::{arg, arg64, ret};
 use crate::guest::Addr;
@@ -15,19 +15,17 @@ use crate::ssxapp::NASH_INSTANCE_SPHERE;
 use crate::ssxapp_2::{
     NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE, SRC_INSTANCE_HEAD, section_active,
 };
-use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
-use ssx3_vu::vu::{fast, vu0lib};
+use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
+use ssx3_game_base::race::OcclusionMan;
+use ssx3_vu::vu::fast;
+use ssx3_vu::vu::vu0lib::{PlaneGroups, PlaneSet, box_outside, object_visibility_typed};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0022_a830, cull_node, "Nash_CullNode"),
     (0x0022_a5a0, collect_instances, "Nash_CollectInstances"),
 ];
 
-const CLIP: u32 = 18;
-const CMSAR0: u32 = 27;
-const XYZ: u8 = 0b1110;
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
-const PLANE_TEST: u32 = 0x948;
 const VOLUME_INSIDE: u16 = 0;
 const VOLUME_CROSSING: u16 = 2;
 
@@ -37,8 +35,7 @@ const MARGIN_LO: u32 = 0x0044_2130;
 const MARGIN_HI: u32 = 0x0044_2140;
 const RADIUS_INSIDE_GP: u32 = 0x51ec;
 const RADIUS_TESTED_GP: u32 = 0x51e8;
-const OCCLUDER_COUNT: u32 = 0x10c;
-const OCCLUDERS: u32 = 8;
+/// A curtain's own plane and its four side planes.
 const PLANES: u32 = 0x50;
 const VISIBLE_COUNT: u32 = 0x94;
 const PARTIAL_COUNT: u32 = 0x1098;
@@ -47,6 +44,11 @@ const LAST_LEVEL: u32 = 11;
 fn vector(c: &mut Cpu, addr: u32) -> Vector {
     let v = Addr(addr).read_vec4(c);
     [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
+/// The vectors from `addr` on.
+fn vectors<const N: usize>(c: &mut Cpu, addr: u32) -> [Vector; N] {
+    std::array::from_fn(|k| vector(c, addr.wrapping_add(16 * k as u32)))
 }
 
 #[derive(Clone, Copy)]
@@ -83,10 +85,29 @@ impl Cell {
     }
 }
 
+/// A curtain of the occlusion manager: its bit in the masks and its five planes.
+struct Occluder {
+    bit: u32,
+    planes: PlaneSet,
+}
+
+impl Occluder {
+    /// The active curtains of the manager at `man` whose bit is set in `mask`.
+    fn load(c: &mut Cpu, man: u32, mask: u32) -> Vec<Self> {
+        c.read_object::<OcclusionMan, _>(man, |man| man.active_in(mask))
+            .map(|(bit, curtain)| Self {
+                bit,
+                planes: PlaneSet::new(vectors(c, curtain.wrapping_add(PLANES))),
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy)]
-struct Context {
+struct Context<'a> {
     world: u32,
-    occlusion: u32,
+    /// What the walk may be hidden by. Nothing changes it during a walk.
+    occluders: &'a [Occluder],
     mask: u32,
     inside: bool,
 }
@@ -96,7 +117,9 @@ struct Context {
 const VU0_DATA: u32 = 0x1100_4000;
 const VIEW_MATRIX_QWORD: u32 = 64;
 const SECOND_MATRIX_QWORD: u32 = 68;
-/// Answers of the visibility test (VI1). An item outside the view (1) or
+/// VI1.
+const ANSWER: u32 = 1;
+/// Answers of the visibility test. An item outside the view (1) or
 /// hidden is not drawn; one that crosses the view is tested against the second
 /// matrix, and drawn clipped if it crosses that too.
 const INSIDE_VIEW: u16 = 0;
@@ -105,61 +128,43 @@ const INSIDE_SECOND: u16 = 3;
 const CROSSING_SECOND: u16 = 4;
 const ONE: u32 = 0x3f80_0000;
 
-/// VU0 during one pass over the visible set, on values. No guest code runs
-/// within a pass, so the registers go back to VU0 once, at its end.
+/// The culling tests during one pass over the visible set. No guest code runs
+/// within a pass, so what lies in VU0's data memory is read once.
 pub(crate) struct CullPass {
-    regs: vu0lib::CullRegs,
+    /// The last test's answer, of whichever kind (VI1). The game files an item
+    /// by it only when it comes to the next one, so it goes from pass to pass.
+    answer: u16,
     view: [Vector; 4],
     second: [Vector; 4],
-    tested_planes: bool,
+    groups: PlaneGroups,
 }
 
 impl CullPass {
     pub(crate) fn load(c: &mut Cpu) -> Self {
-        let matrix = |c: &mut Cpu, qword| {
-            std::array::from_fn(|i| vector(c, VU0_DATA + 16 * (qword + i as u32)))
-        };
-        let (view, second) = (matrix(c, VIEW_MATRIX_QWORD), matrix(c, SECOND_MATRIX_QWORD));
-        let v = c.vu0();
         Self {
-            regs: vu0lib::CullRegs {
-                vf: std::array::from_fn(|i| v.vf(i)),
-                vi: std::array::from_fn(|i| v.read_ctrl(i as u32) as u16),
-                acc: v.acc(),
-                clip: v.read_ctrl(CLIP),
-            },
-            view,
-            second,
-            tested_planes: false,
+            answer: c.vu0().read_ctrl(ANSWER) as u16,
+            view: vectors(c, VU0_DATA + 16 * VIEW_MATRIX_QWORD),
+            second: vectors(c, VU0_DATA + 16 * SECOND_MATRIX_QWORD),
+            groups: PlaneGroups::default(),
         }
     }
 
     pub(crate) fn publish(self, c: &mut Cpu) {
-        let v = c.vu0();
-        for (i, row) in self.regs.vf.into_iter().enumerate().skip(1) {
-            v.set_vf(i, row);
-        }
-        for (i, n) in self.regs.vi.into_iter().enumerate().skip(1) {
-            v.write_ctrl(i as u32, n as u32);
-        }
-        v.set_acc(self.regs.acc);
-        v.write_ctrl(CLIP, self.regs.clip);
-        if self.tested_planes {
-            v.write_ctrl(CMSAR0, PLANE_TEST >> 3);
-        }
+        c.vu0().write_ctrl(ANSWER, self.answer as u32);
     }
 
     /// Is the sphere at `sphere` hidden by one of the `occluders` (a mask)?
     pub(crate) fn hidden(&mut self, c: &mut Cpu, sphere: u32, occluders: u32) -> bool {
-        self.regs.vf[22] = vector(c, sphere);
-        self.regs.vi[14] = occluders as u16;
-        vu0lib::plane_groups_typed(&mut self.regs, |qword| plane_group(c, qword));
-        self.regs.vi[1] == HIDDEN
+        let sphere = vector(c, sphere);
+        let hidden = self
+            .groups
+            .hold(sphere, occluders as u16, |qword| plane_group(c, qword));
+        self.answer = if hidden { HIDDEN } else { INSIDE_VIEW };
+        hidden
     }
 
-    /// The answer of the last test, of whichever kind and pass.
     pub(crate) fn answer(&self) -> u16 {
-        self.regs.vi[1]
+        self.answer
     }
 
     /// Test an item: the box at `bounds` (six floats: min, max), the sphere at
@@ -167,70 +172,39 @@ impl CullPass {
     pub(crate) fn test_item(&mut self, c: &mut Cpu, bounds: u32, sphere: u32, occluders: u32) {
         let [x0, y0, z0, x1, y1, z1] =
             std::array::from_fn(|i| c.bus.read32(bounds.wrapping_add(4 * i as u32)));
-        self.regs.vf[20] = [x0, y0, z0, ONE];
-        self.regs.vf[21] = [x1, y1, z1, ONE];
-        self.regs.vf[22] = vector(c, sphere);
-        self.regs.vi[14] = occluders as u16;
-        vu0lib::object_visibility_typed(&mut self.regs, &self.view, &self.second, |qword| {
-            plane_group(c, qword)
+        let (lo, hi) = ([x0, y0, z0, ONE], [x1, y1, z1, ONE]);
+        let (occluders, groups) = (occluders as u16, &mut self.groups);
+        self.answer = object_visibility_typed(lo, hi, &self.view, &self.second, || {
+            occluders != 0 && {
+                let sphere = vector(c, sphere);
+                groups.hold(sphere, occluders, |qword| plane_group(c, qword))
+            }
         });
     }
 
     /// Clip eight corners against the view. A common outside plane rejects
     /// the cell. Otherwise only an empty union lets children skip this test.
     fn in_view(&mut self, c: &mut Cpu, world: u32, cell: Cell) -> Option<bool> {
-        let regs = &mut self.regs;
         let [x, y, z] = cell.xyz;
-        let position = fast::itof4::<0>(&[x, y, z, 0]);
         let size = [cell.size(); 4];
-        let origin = fast::mul4::<XYZ, true, true>(&position, &size).0;
-        let mut bound =
-            |addr| fast::madd4::<XYZ, true, true, true>(&origin, &vector(c, addr), &size).0;
-        let mut lo = bound(MARGIN_LO);
-        let mut hi = bound(MARGIN_HI);
-        let matrix = std::array::from_fn(|i| vector(c, world.wrapping_add(VIEW + 16 * i as u32)));
-        // The bounds are written with XYZ masks, so both W lanes survive.
-        lo[3] = regs.vf[15][3];
-        hi[3] = regs.vf[16][3];
-        let result = vu0lib::box_clip_typed(lo, hi, matrix, regs.vf[0], regs.clip);
-        regs.vf[10..=13].copy_from_slice(&matrix);
-        regs.vf[15] = lo;
-        regs.vf[16] = hi;
-        regs.vf[1..=8].copy_from_slice(&result.corners);
-        regs.vi[1..=5].copy_from_slice(&result.vi);
-        regs.acc = result.acc;
-        regs.clip = result.clip;
-        (result.vi[1] == 0).then_some(result.vi[0] == 0)
+        let origin = value::mul4(fast::itof4::<0>(&[x, y, z, 0]), size);
+        let mut bound = |addr| value::madd4(origin, vector(c, addr), size);
+        let (lo, hi) = (bound(MARGIN_LO), bound(MARGIN_HI));
+        let outside = box_outside(&vectors(c, world.wrapping_add(VIEW)), lo, hi);
+        self.answer = outside.any;
+        (outside.all == 0).then_some(outside.any == 0)
     }
 
     /// Reject a cell hidden by a volume. A volume clear of the sphere
     /// cannot hide a descendant, so remove its bit from the inherited mask.
-    fn remaining_mask(&mut self, c: &mut Cpu, ctx: Context, sphere: Vector) -> Option<u32> {
+    fn remaining_mask(&mut self, ctx: Context, sphere: Vector) -> Option<u32> {
         let mut mask = ctx.mask;
-        let count = c.bus.read32(ctx.occlusion.wrapping_add(OCCLUDER_COUNT)) as i32;
-        for i in 0..count {
-            let bit = 1u32.wrapping_shl(i as u32);
+        for Occluder { bit, planes } in ctx.occluders {
             if mask & bit == 0 {
                 continue;
             }
-            let entry = ctx
-                .occlusion
-                .wrapping_add(OCCLUDERS)
-                .wrapping_add((i as u32) << 3);
-            let volume = c.bus.read32(entry);
-            let planes =
-                std::array::from_fn(|k| vector(c, volume.wrapping_add(PLANES + 16 * k as u32)));
-            let regs = &mut self.regs;
-            let r = vu0lib::sphere_against_planes_typed(
-                planes, sphere, regs.vf[7], regs.acc, regs.vf[0],
-            );
-            self.tested_planes = true;
-            regs.vf[1..=5].copy_from_slice(&r.planes);
-            regs.vf[6] = sphere;
-            regs.vf[7] = r.vf7;
-            regs.vi[1..=3].copy_from_slice(&r.vi);
-            regs.acc = r.acc;
-            match r.vi[0] {
+            self.answer = planes.side(sphere);
+            match self.answer {
                 VOLUME_INSIDE => return None,
                 VOLUME_CROSSING => (),
                 _ => mask &= !bit, // Clear of this volume, including all descendants.
@@ -242,7 +216,7 @@ impl CullPass {
 
 /// The five planes of the occluder at `qword` in VU0's data memory.
 fn plane_group(c: &mut Cpu, qword: u32) -> [Vector; 5] {
-    std::array::from_fn(|k| vector(c, VU0_DATA + 16 * (qword + k as u32)))
+    vectors(c, VU0_DATA + 16 * qword)
 }
 
 /// One kind of item in the visible set: the item that waits for its answer, and
@@ -296,14 +270,14 @@ pub(crate) fn file_waiting(c: &mut Cpu, set: u32, lists: &ItemLists, answer: u16
     c.bus.write32(pending, next);
 }
 
-struct Children {
+struct Children<'a> {
     node: u32,
     cell: Cell,
-    context: Context,
+    context: Context<'a>,
     next: usize,
 }
 
-impl Children {
+impl Children<'_> {
     fn next_child(&mut self, c: &mut Cpu) -> Option<(u32, Cell)> {
         const ORDER: [u32; 8] = [0, 4, 6, 2, 3, 7, 5, 1];
         while let Some(&index) = ORDER.get(self.next) {
@@ -319,15 +293,15 @@ impl Children {
 
 /// The root context and cell may alias a list. Descendants use owned
 /// copies, just as each parent supplies a private context to its children.
-fn visit(
+fn visit<'a>(
     c: &mut Cpu,
     vu: &mut CullPass,
-    mut ctx: Context,
+    mut ctx: Context<'a>,
     node: u32,
     mut cell: Cell,
     gp: u32,
     root: Option<(u32, u32)>,
-) -> Option<Children> {
+) -> Option<Children<'a>> {
     let inside = ctx.inside || vu.in_view(c, ctx.world, cell)?;
     if ctx.mask != 0 {
         let scale = if ctx.inside {
@@ -336,7 +310,7 @@ fn visit(
             RADIUS_TESTED_GP
         };
         let radius = FpuF32(c.bus.read32(gp.wrapping_sub(scale)));
-        ctx.mask = vu.remaining_mask(c, ctx, cell.sphere(radius))?;
+        ctx.mask = vu.remaining_mask(ctx, cell.sphere(radius))?;
     }
     ctx.inside = inside;
     let count = if inside { VISIBLE_COUNT } else { PARTIAL_COUNT };
@@ -355,7 +329,6 @@ fn visit(
     let n = c.bus.read32(counter);
     c.bus.write32(counter, n.wrapping_add(1));
     if let Some((ptr, coords)) = root {
-        ctx.occlusion = c.bus.read32(ptr.wrapping_add(4));
         ctx.world = c.bus.read32(ptr);
         cell = Cell::load(c, coords);
     }
@@ -370,10 +343,13 @@ fn visit(
 /// Depth-first traversal, reading each sibling only after the preceding
 /// subtree has finished writing its lists.
 fn nash_cull_node(c: &mut Cpu, context: u32, node: u32, coords: u32, gp: u32) {
+    let occlusion_man = c.bus.read32(context.wrapping_add(4));
+    let mask = c.bus.read32(context.wrapping_add(8));
+    let occluders = Occluder::load(c, occlusion_man, mask);
     let ctx = Context {
         world: c.bus.read32(context),
-        occlusion: c.bus.read32(context.wrapping_add(4)),
-        mask: c.bus.read32(context.wrapping_add(8)),
+        occluders: &occluders,
+        mask,
         inside: c.bus.read32(context.wrapping_add(12)) != 0,
     };
     let cell = Cell::load(c, coords);
@@ -451,6 +427,8 @@ pub(crate) mod scene {
     /// The view reaches from -100 to 100 on each axis, the second volume from
     /// -200 to 200.
     const REACH: [f32; 2] = [100.0, 200.0];
+    /// The clip flags among the control registers.
+    const CLIP: u32 = 18;
 
     fn pick(r: &mut Rng, of: &[f32]) -> f32 {
         of[r.next_u32() as usize % of.len()]
@@ -472,7 +450,7 @@ pub(crate) mod scene {
             let v = std::array::from_fn(|_| r.next_u32());
             c.vu0().set_vf(i, v);
         }
-        for i in (1..16).chain([super::CLIP]) {
+        for i in (1..16).chain([CLIP]) {
             c.vu0().write_ctrl(i, r.next_u32());
         }
         for (k, reach) in REACH.into_iter().enumerate() {
@@ -513,25 +491,19 @@ pub(crate) mod scene {
         put_vec(c, sphere, [x, y, z, half.to_bits()]);
     }
 
-    /// Record the registers a pass leaves in VU0 at `at`, for the comparison.
+    /// Record the answer a pass leaves in VU0 at `at`, for the comparison.
     pub(crate) fn record(c: &mut Cpu, at: u32) {
-        for i in 0..32 {
-            let v = c.vu0().vf(i);
-            put_vec(c, at + 16 * i as u32, v);
-        }
-        let acc = c.vu0().acc();
-        put_vec(c, at + 512, acc);
-        for i in (1..16).chain([super::CLIP, super::CMSAR0]) {
-            let v = c.vu0().read_ctrl(i);
-            c.bus.write32(at + 528 + 4 * i, v);
-        }
+        let answer = c.vu0().read_ctrl(super::ANSWER);
+        c.bus.write32(at, answer);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, fill, put_vec, put_words, scramble};
+    use crate::difftest::{
+        DATA, GAME_GP, RA, Rng, fakes, fill, hold_live, put_vec, put_words, scramble,
+    };
     use ssx3_ee_rt::cpu::{
         reg::{A0, A1, A2},
         sx,
@@ -733,9 +705,12 @@ mod tests {
         }
     }
 
+    /// The seed of `tree` after its hand-made and random cases.
+    const FIVE_CURTAINS: u32 = 128 + 2 * 600;
+
     fn tree(c: &mut Cpu, seed: u32) {
         // Preserve both old random tree streams, including the 600 whole-tree cases.
-        if seed >= 128 {
+        if (128..FIVE_CURTAINS).contains(&seed) {
             let (salt, index) = if seed < 728 {
                 (0x6331, seed - 128)
             } else {
@@ -844,6 +819,17 @@ mod tests {
                 c.g[A2][0] = (WORLD + 0x94) as u64;
                 c.bus.write32(CTX + 12, 1);
             }
+            FIVE_CURTAINS => {
+                // Only the last of five curtains hides the cell; the others are clear of it.
+                put_words(c, CTX + 8, &[31, 0]);
+                c.bus.write32(OCC + 0x10c, 5);
+                for i in 0..5 {
+                    let curtain = DATA + 0x800 + 0x100 * i;
+                    c.bus.write32(OCC + 8 + 8 * i, curtain);
+                    let distance = if i == 4 { 32768. } else { -10000. };
+                    plane_set(c, curtain + 0x50, 0, distance);
+                }
+            }
             _ => {
                 // Nonuniform margins, signed coordinates, signed zero,
                 // denormals and exponent 255 in the transform.
@@ -872,7 +858,7 @@ mod tests {
     #[test]
     fn nash_cull_node_boundary() {
         // Run the real recursive twin. Only the calls internal to the
-        // walk disappear. All pairs, masks, counters and VU writes remain.
+        // walk disappear. The pairs, masks, counters and the answer remain.
         fakes::boundary_mapped(
             |c| {
                 ssx3_ee::s05::f_0022a830__generated(c);
@@ -882,8 +868,12 @@ mod tests {
                 cull_node(c);
                 journal(c)
             },
-            128 + 2 * 600,
-            &tree,
+            FIVE_CURTAINS + 1,
+            &|c, seed| {
+                tree(c, seed);
+                let man = c.bus.read32(c.g[A0][0] as u32 + 4);
+                hold_live::<OcclusionMan>(c, man);
+            },
             |_, row| {
                 if row[0] == 0x22a830 {
                     fakes::Map::Drop(0)

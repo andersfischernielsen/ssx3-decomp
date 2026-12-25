@@ -11,8 +11,8 @@
 //! Calls into code that is still register-level stay `gcall`/`gvcall`s by address (the
 //! allocator, the stats manager's constructor, the drawer's methods behind the vtables,
 //! `Avalanche_GetObjectMatrix`, and the static initialiser called by the global constructor
-//! stub), so the call logs match the old bodies'. The occlusion test keeps its VU0 macro code on
-//! the machine (`lqc2`, `vcallmsr`): the microprogram it runs is VU0 code, not a game function.
+//! stub), so the call logs match the old bodies'. The occlusion test asks `vu0lib` for the answer
+//! of the VU0 routine the game ran.
 //!
 //! Floats: the halo's rotation angle goes through [`FpuF32`] in the old operation order
 //! (`spin * k`, `-spin * k`, `c.eq.s` against zero) and reaches the drawer in `f12`; `f12` and
@@ -30,7 +30,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, OcclusionMan};
+use ssx3_vu::vu::vu0lib::PlaneSet;
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,15 +58,16 @@ const WORLD_INSTANCES_MAN: u32 = 0x84;
 const MAN_INSTANCES: u32 = 0x88;
 #[cfg(test)]
 const MAN_OCCLUSION: u32 = 0x8c;
-/// The occlusion manager: the instance count (`+0x10c`), the candidate mask (`+0x110`) and the
-/// instance pointers (`+0x8`, 8 bytes apart).
+/// The occlusion manager: the number of active curtains (`+0x10c`), the candidate mask (`+0x110`)
+/// and the curtain pointers (`+0x8`, 8 bytes apart).
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_COUNT: u32 = 0x10c;
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_MASK: u32 = 0x110;
+#[cfg(all(test, feature = "ee-reference"))]
 const OCC_INSTANCES: u32 = 0x8;
-/// An instance's six clip-test quadwords (`+0x50..+0x90`).
-const INST_CLIP: u32 = 0x50;
-/// The VU0 microprogram of the clip test, as VI27 wants it (byte address 0x828 >> 3).
-const OCC_MICROPROGRAM: u32 = 0x828 >> 3;
+/// A curtain's own plane and its four side planes.
+const CURTAIN_PLANES: u32 = 0x50;
 /// `gp + 0x910`: the stats manager singleton.
 const STATS_MAN_PTR: u32 = GP_ADDR + 0x910;
 /// The allocation size and tag of the stats manager (`"SSXStatsMan"`).
@@ -109,6 +111,11 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
+fn vector(c: &mut Cpu, at: u32) -> [u32; 4] {
+    let q = c.bus.read128(at);
+    std::array::from_fn(|l| (q >> (32 * l)) as u32)
+}
+
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the vectors a register-level callee
 /// reads); `sp` is put back.
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
@@ -145,36 +152,20 @@ pub fn world_get_avalanche_matrix(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
 }
 
 /// `int World_IsOccluded(sQ128* p)` (0x2d2058): over the occlusion manager
-/// (`*(world + 0x84) -> +0x8c`), for each instance whose bit is set in the candidate mask, run
-/// the VU0 clip-test microprogram on the instance's quadwords (`+0x50..+0x90`) and the point `p`;
-/// the microprogram reports "occluded" in `vi1 == 1`. Whether any instance occludes the point.
+/// (`*(world + 0x84) -> +0x8c`), is the sphere at `p` (centre, radius) inside the volume behind a
+/// curtain whose bit is set in the candidate mask? The planes of a volume are at `+0x50..+0x90`.
 pub fn world_is_occluded(c: &mut Cpu, p: u32) -> bool {
     let world = rd32(c, WORLD_PTR);
     let man = rd32(c, world + WORLD_INSTANCES_MAN);
     let occ = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
-    let count = rd32(c, occ + OCC_COUNT) as i32;
-    let mask = rd32(c, occ + OCC_MASK);
-    for i in 0..count.max(0) as u32 {
-        if mask & (1u32 << (i & 31)) == 0 {
-            continue;
-        }
-        let m = rd32(c, occ + OCC_INSTANCES + 8 * i);
-        for q in 0..5 {
-            c.lqc2(1 + q, m.wrapping_add(INST_CLIP + 0x10 * q as u32));
-        }
-        c.lqc2(6, p);
-        // VI27 (the microprogram address) comes from a GPR.
-        c.g[T0][0] = sx(OCC_MICROPROGRAM);
-        c.ctc2(8, 27);
-        c.vu0().vnop();
-        c.vu0().vnop();
-        c.vcallmsr();
-        c.cfc2(3, 1);
-        if c.g[V1][0] == 1 {
-            return true;
-        }
-    }
-    false
+    let mut curtains = c.read_object::<OcclusionMan, _>(occ, |man| man.active_in(man.mask));
+    curtains.any(|(_, curtain)| {
+        let planes = curtain.wrapping_add(CURTAIN_PLANES);
+        let volume = PlaneSet::new(std::array::from_fn(|k| {
+            vector(c, planes.wrapping_add(0x10 * k as u32))
+        }));
+        volume.holds(vector(c, p))
+    })
 }
 
 // --- The stats manager. ------------------------------------------------------------------------
@@ -933,7 +924,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store `v0`.
@@ -1069,28 +1060,19 @@ mod tests {
         });
     }
 
-    /// The occlusion test's microprogram (`vi1 = vi14`), run by the reference interpreter.
-    fn put_occlusion_microprogram(c: &mut Cpu) {
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .hw
-            .vu0
-            .fallback = Some(ssx3_ps2::vu::reference::run_program);
-        let at = 0x1100_0000 + 0x828;
-        c.bus.write32(at, 0x8000_7070); // IADD vi1, vi14, vi0
-        c.bus.write32(at + 4, 0x4000_02ff); // NOP, E
-    }
-
-    /// No instances, one to three; masks with no bit set, the first bit, other bits; `vi14` 0, 1
-    /// ("occluded") and 2 (the microprogram's answer, copied to `vi1`).
+    /// No curtains, one to three; masks with no bit set, the first bit, other bits. A volume holds
+    /// the sphere, or one of its planes cuts the sphere or leaves it behind; every eighth case has
+    /// random bits.
     #[test]
     fn world_is_occluded_boundary() {
         store_v0!(o, ssx3_ee::s09::f_002d2058__generated);
         store_v0!(t, a_world_is_occluded);
         run(o, t, 0x002d_2058, SEEDS, &|c, r, seed| {
-            put_occlusion_microprogram(c);
-            c.g[14][0] = (seed % 3) as u64;
-            c.ctc2(14, 14);
-            let (world, mgr, inst, pts) = (DATA, DATA + 0x100, DATA + 0x200, DATA + 0x3000);
+            ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                .hw
+                .vu0
+                .fallback = Some(ssx3_vu::vu::vu0lib::run);
+            let (world, mgr, inst, sphere) = (DATA, DATA + 0x100, DATA + 0x200, DATA + 0x3000);
             put32(c, WORLD_PTR, world);
             put32(c, world + WORLD_INSTANCES_MAN, mgr);
             put32(c, mgr + MAN_OCCLUSION, inst);
@@ -1102,23 +1084,33 @@ mod tests {
                 inst + OCC_MASK,
                 pick(r, &[0, 1, 2, 4, 6, x & 0xf, x | 1]),
             );
+            let random = seed % 8 == 7;
+            let centre: [f32; 3] = std::array::from_fn(|_| pick(r, &[0, 100, 200]) as f32 - 100.0);
+            let radius = 10.0;
             for i in 0..3u32 {
-                let m = DATA + 0x1000 + 0x100 * i;
-                put32(c, inst + OCC_INSTANCES + 8 * i, m);
-                for q in 0..5u32 {
-                    put_vec(
-                        c,
-                        m + INST_CLIP + 0x10 * q,
-                        [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                    );
+                let curtain = DATA + 0x1000 + 0x100 * i;
+                put32(c, inst + OCC_INSTANCES + 8 * i, curtain);
+                // Past the fifth plane: the volume holds the sphere.
+                let short = r.next_u32() % 10;
+                for k in 0..5u32 {
+                    let axis = r.next_u32() as usize % 3;
+                    let side = [-1.0, 1.0][r.next_u32() as usize % 2];
+                    let distance = if k == short {
+                        pick(r, &[0, 5, 15, 20]) as f32 - 10.0
+                    } else {
+                        radius + 1.0
+                    };
+                    let mut plane = [0.0, 0.0, 0.0, distance - side * centre[axis]];
+                    plane[axis] = side;
+                    let plane = plane.map(|x| if random { r.next_u32() } else { x.to_bits() });
+                    put_vec(c, curtain + CURTAIN_PLANES + 0x10 * k, plane);
                 }
             }
-            put_vec(
-                c,
-                pts,
-                [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-            );
-            args(c, &[pts]);
+            let [x, y, z] = centre;
+            let bits = [x, y, z, radius].map(|x| if random { r.next_u32() } else { x.to_bits() });
+            put_vec(c, sphere, bits);
+            hold_live::<OcclusionMan>(c, inst);
+            args(c, &[sphere]);
         });
     }
 
