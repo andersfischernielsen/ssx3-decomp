@@ -887,7 +887,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const WAKE_COUNT: u32 = 0x04;
     const WAKE_FIRST: u32 = 0x08;

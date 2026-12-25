@@ -64,7 +64,7 @@ fn find_leaf(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, put_words, scramble};

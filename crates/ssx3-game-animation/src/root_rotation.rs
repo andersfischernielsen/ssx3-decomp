@@ -70,7 +70,6 @@ fn a_rotate_roots(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{Map, fall_back, hook, prev_cell};

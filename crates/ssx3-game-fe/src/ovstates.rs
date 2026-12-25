@@ -37,9 +37,9 @@ const INTERFACE_VTABLE: u32 = 0x0c;
 const APP_INPUTS: u32 = 0xb0;
 const APP_LIBRARY: u32 = 0x78;
 // The pad's guest layout, for the fixtures (`ssx3_game_input::pad`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIST_ITEM_STRIDE: u32 = 0x1c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIST_ITEM_ACTIVE: u32 = 0x10;
 
 const TITLE_VTABLE: u32 = 0x0046_bab8;
@@ -527,14 +527,12 @@ macro_rules! result_adapter {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(title_init_a, title_init);
 result_adapter!(title_transition_in_a, title_transition_in);
 void_adapter!(title_update_a, title_update);
 void_adapter!(main_menu_update_a, main_menu_update);
 void_adapter!(main_menu_render_a, main_menu_on_render);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(main_menu_init_a, main_menu_init);
 
 fn title_widget_created_a(c: &mut Cpu) {
@@ -563,10 +561,8 @@ macro_rules! event_adapter {
 
 event_adapter!(title_widget_action_a, title_on_widget_action);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 event_adapter!(main_menu_widget_action_a, main_menu_on_widget_action);
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 event_adapter!(main_menu_child_event_a, main_menu_on_child_event);
 
 fn title_child_event_a(c: &mut Cpu) {
@@ -692,7 +688,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest;

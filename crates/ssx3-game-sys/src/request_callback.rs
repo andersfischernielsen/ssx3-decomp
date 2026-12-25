@@ -62,7 +62,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x003d_cf70, a_set_callback, "EAFile_SetRequestCallback")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, fakes, fill};

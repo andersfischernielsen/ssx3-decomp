@@ -29,7 +29,7 @@ fn tick_adapter(c: &mut Cpu) {
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(TICK, tick_adapter, "SSXApp_Tick")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, boundary_mapped, machine};

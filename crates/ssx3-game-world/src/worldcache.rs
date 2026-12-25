@@ -59,7 +59,7 @@ const CLOCK_FRAME: u32 = 0x1c;
 
 /// Table of world block-pool descriptors read by `WorldMemman_ctor` (`D_0044C1E0`).
 const MEMMAN_POOL_TABLE: u32 = 0x0044_c1e0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEMMAN_POOL_ENTRY: u32 = 0x0c;
 
 /// The 16-byte vector copied into both streamer views by `cWorldCache_StreamerReset`.
@@ -1174,7 +1174,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

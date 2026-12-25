@@ -18,7 +18,6 @@ fn a_muldi3(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_14d0, a_muldi3, "__muldi3")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

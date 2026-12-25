@@ -14,7 +14,7 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f, waits};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod buddy_fakes;
 pub mod buddyapi;
 pub mod buddyapi_2;
@@ -28,7 +28,7 @@ pub mod gamecomm;
 pub mod gamecomm_2;
 pub mod gamecomm_3;
 pub mod gamecomm_4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod lobby_fakes;
 pub mod lobbyapi;
 pub mod lobbyapi_2;
@@ -42,13 +42,13 @@ pub mod lobbyutil_3;
 pub mod lobbyutil_4;
 pub mod lobbyutil_5;
 pub mod lobbyutil_6;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod login_card;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod login_fakes;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod net_fakes;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod row_fakes;
 pub mod slogin;
 pub mod slogin_10;
@@ -157,3 +157,5 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     ]
     .concat()
 }
+
+ssx3_game_base::test_ports!();
