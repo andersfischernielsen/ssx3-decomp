@@ -144,7 +144,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_6b18, a_strncmp, "strncmp")
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

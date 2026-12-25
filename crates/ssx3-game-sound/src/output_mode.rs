@@ -95,7 +95,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "PS2SoundManager_SetOutputMode",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};

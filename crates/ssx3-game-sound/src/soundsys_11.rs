@@ -71,11 +71,11 @@ const AUDIO_POS_SUPPRESS: u32 = 0x62a8;
 const AUDIO_RACE_TYPE_CHECK: u32 = 0x0053_5c10;
 
 /// `GameModule.raceType` (`+0x214`, 4 is a race) and `SSXRaceMan`'s two racer counts.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_RACE_TYPE: u32 = 0x214;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_MAN_COUNT_A: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_MAN_COUNT_B: u32 = 0x80;
 
 /// `BankMonitor`: the push queue (`+0x1d8`), its inline 24-byte record template (`+0x1dc`), the
@@ -554,7 +554,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const RIDER_PENDING: u32 = 0x874;

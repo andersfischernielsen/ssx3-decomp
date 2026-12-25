@@ -1020,7 +1020,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_3170, a_rider_dtor_free, "Rider_dtorFree"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
     const R_RACE_ENTRY_COUNT: u32 = 0x59c;

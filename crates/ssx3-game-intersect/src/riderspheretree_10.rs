@@ -571,7 +571,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -929,10 +928,11 @@ mod tests {
             }
             let s = from(fpick(r, &[-0.5, 0.0, 0.25, 0.5, 0.99, 1.0, 1.5]));
             let noise = from(r.f32(0.5));
-            let b: [u32; 4] = std::array::from_fn(|i| (from(a[i]) + from(d[i])).to_bits());
+            let canon = crate::difftest::canon;
+            let b: [u32; 4] = std::array::from_fn(|i| canon(from(a[i]) + from(d[i])));
             let p: [u32; 4] = std::array::from_fn(|i| {
                 let n = if i < 3 { noise } else { 0.0 };
-                (from(a[i]) + from(d[i]) * s + n).to_bits()
+                canon(from(a[i]) + from(d[i]) * s + n)
             });
             let (a, b, p) = match r.next_u32() % 8 {
                 0 => (vec_of(r, &vals), vec_of(r, &vals), vec_of(r, &vals)),

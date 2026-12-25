@@ -191,12 +191,12 @@ const CAM_OWNER: u32 = 0x10;
 const W_GAME_MODE_MAN: u32 = 0xc0;
 const GMM_LAST_HEAT: u32 = 0x98;
 const W_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
 const VIEW_MAN_COUNT: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FOCUS: u32 = 0xa4;
 // The AI: the riders by AI index (`+0x28`, six), the slots (`+0x40`), the first slot (`+0x48`),
 // the other slot (`+0x5c`), the counts (`+0x78` riders, `+0x7c` slots, `+0x80` first, `+0x84`
@@ -204,17 +204,17 @@ const AI_FOCUS: u32 = 0xa4;
 // `+0x6c0`: slot 7 gives the AI index, slot 8 whether the rider is human.
 const AI_RIDERS: u32 = 0x28;
 const AI_SLOTS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FIRST: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_OTHER: u32 = 0x5c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_SLOT_COUNT: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FIRST_COUNT: u32 = 0x80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_OTHER_COUNT: u32 = 0x84;
 const SLOT_RIDER: u32 = 0x18;
 const RIDER_SUB: u32 = 0x6c0;
@@ -1023,7 +1023,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_9da8, a_v03, "ScriptEngine_v03"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

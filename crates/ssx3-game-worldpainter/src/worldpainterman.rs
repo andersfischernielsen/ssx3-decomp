@@ -108,7 +108,7 @@ const CORNER_W_ONE: u64 = 0x3f80_0000;
 /// `World` chain used by `cWorldPainterMan_DebugDraw`.
 const GP_WORLD: i32 = -0x848;
 const WORLD_PAINTER_MAN: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MAN_CURRENT_PAINTER: u32 = 0x10;
 const PAINTER_NODES: u32 = 0x08;
 
@@ -590,7 +590,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
