@@ -6734,6 +6734,7 @@ mod tests {
         options_hud_on_child_event_a,
         120,
         |c, seed, rng| {
+            difftest::put_c_str(c, STR_RESET_BUTTON, "111resetopts");
             c.g[A2][0] =
                 [0x15, 0x16, 0x16, 0x16, 0x17, 0, 0x1_0000_0016, u64::MAX][seed as usize % 8];
             let child = widget(seed / 3);
@@ -6764,6 +6765,9 @@ mod tests {
         options_hud_on_widget_action_a,
         160,
         |c, seed, rng| {
+            difftest::put_c_str(c, STR_BUTTON_1, "1");
+            difftest::put_c_str(c, STR_BUTTON_2, "2");
+            difftest::put_c_str(c, STR_BUTTON_3, "3");
             c.g[A2][0] = ACTIONS[seed as usize % 12];
             let button = widget(seed / 5);
             c.g[A1][0] = if seed % 7 == 0 { 0 } else { wide(button, seed) };
@@ -7366,7 +7370,9 @@ mod tests {
         160,
         |c, seed, rng| {
             bars_fixture(c, seed, rng);
-            let none = c.bus.read32(GAME_GP.wrapping_sub(0x1f20));
+            let none = u32::MAX;
+            c.bus
+                .write32(GAME_GP.wrapping_add_signed(GP_BOLT_NONE), none);
             c.g[A1][0] = [none as u64, 3, 0x1_0000_0000 | none as u64, u64::MAX][seed as usize % 4];
             c.bus.write32(ARENA, 0x1234);
         }
