@@ -71,7 +71,7 @@ const NEAR_POS: u32 = 0x110;
 const NEAR_REFRESH: u32 = 0x11c;
 /// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
 /// `+0x10`, reached through `module + 0x20`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SOUND_TREE: u32 = 0x20;
 const CELL_SIZE: u32 = 0x14;
 const CELL_SUBTREE: u32 = 0x10;
@@ -715,7 +715,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

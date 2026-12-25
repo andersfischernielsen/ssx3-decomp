@@ -1,0 +1,14 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+gcc::tests::eh_store_typeinfo_412d4c_boundary
+gcc::tests::eh_store_typeinfo_412dcc_boundary
+md5::tests::md5_hash_string64_boundary
+md5::tests::md5_hash_string_boundary
+misc::tests::lens_fx_update_sun_position_boundary
+misc_21::tests::ea_debug_message_boundary
+misc_21::tests::ea_fatal_error_boundary
+misc_22::tests::f_00412d08_boundary
+misc_22::tests::f_00412d88_boundary
+misc_3::tests::hud_draw_speedometer_boundary
+misc_5::slot32_expf_tests::tanf_boundary

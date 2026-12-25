@@ -62,7 +62,7 @@ const CHAR_RANK_TABLE: u32 = 0x0053_6708;
 const RANKING_TABLE: u32 = 0x0053_6730;
 
 /// `cGameModeMan` fields (`D_004A2C70`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_MODE: u32 = 0x00;
 const GM_HANDLER: u32 = 0x04;
 const GM_TYPE: u32 = 0x08;
@@ -559,7 +559,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

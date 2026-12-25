@@ -124,7 +124,7 @@ const INSTANCE_AUDIO_LINK: u32 = 0x8c;
 const INSTANCE_TRANSFORM: u32 = 0x40;
 
 /// `cWorldSound` cGame field holding the Nash root.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_NASH: u32 = 0x20;
 
 /// Tag strings passed to the memory allocators.
@@ -1038,7 +1038,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

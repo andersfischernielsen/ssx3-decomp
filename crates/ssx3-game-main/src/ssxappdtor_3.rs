@@ -84,29 +84,29 @@ const OVERLAY_SET_TITLE_A: u32 = 0x002c_2540;
 // --- GameModule, globals and loader offsets. --------------------------------------------------
 
 /// GameModule fields (`world.md`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_RACE_MAN: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_SCRIPT_MAN: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_PLAYBACK: u32 = 0x34;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_CROWD2D: u32 = 0x38;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_CROWD3D: u32 = 0x3c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_MULTIPARTICLE: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_WORLD_SOUND: u32 = 0x4c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_INPUT_SYNC: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_VIEWS: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_FRAME_TICKS: u32 = 0xac;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_CUR_STATE_ID: u32 = 0x214;
 
 /// `D_004A2A50` / `D_004A5988` / `D_004A28A4` gp-relative slots.
@@ -817,7 +817,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

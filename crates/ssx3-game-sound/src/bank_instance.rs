@@ -602,7 +602,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1027,6 +1026,12 @@ mod tests {
             &[],
         );
         let seen = OUTCOMES.with(|o| o.take());
+        // A replay has no old side: the exits were checked when the outcomes were recorded.
+        let exits = if crate::difftest::vectors::replay() {
+            &[][..]
+        } else {
+            exits
+        };
         for (calls, v0) in exits {
             assert!(
                 seen.iter()
@@ -1748,7 +1753,6 @@ mod tests {
 
 /// `BankMonitorInstance_Update3D`, on the harness for functions that get their records by value.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod update_3d_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng, fill};

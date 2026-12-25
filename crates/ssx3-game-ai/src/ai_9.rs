@@ -649,9 +649,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::difftest::Portable as _;
 
     // Rider offsets the fixtures write raw (the layout the old body reads).
     const R_STICK_X: u32 = 0x2a4;
@@ -751,7 +752,7 @@ mod tests {
     gated_fakes! {
         // The host arctangent of f12 (depends on the ratio the caller passed).
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
-            c.f[0] = f32::from_bits(c.f[12]).atan().to_bits();
+            c.f[0] = f32::from_bits(c.f[12]).patan().to_bits();
             0
         };
         fake_anim_id s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| c.bus.read32(ANS_ANIM_ID);

@@ -764,7 +764,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const AIR_98: u32 = 0x98;
     const AIR_A0: u32 = 0xa0;

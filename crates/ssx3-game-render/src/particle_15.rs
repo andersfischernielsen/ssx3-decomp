@@ -103,11 +103,11 @@ const REL_MAT_ENV: u32 = 0x08;
 const REL_MAT_ALPHA: u32 = 0x0a;
 const REL_MAT_COUNT: u32 = 0x0c;
 const REL_MAT_SUBS: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const REL_SUB_STRIDE: u32 = 0x08;
 const REL_SUB_ITEMS: u32 = 0x00;
 const REL_SUB_COUNT: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const REL_ITEM_STRIDE: u32 = 0x08;
 const REL_ITEM_A: u32 = 0x00;
 const REL_ITEM_B: u32 = 0x04;
@@ -118,7 +118,7 @@ const REL_BLEND_STRIDE: u32 = 0x0c;
 const REL_BLEND_COUNT: u32 = 0x00;
 const REL_BLEND_W: u32 = 0x04;
 const REL_BLEND_INDEX: u32 = 0x08;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const REL_LIST_STRIDE: u32 = 0x08;
 const REL_LIST_COUNT: u32 = 0x00;
 const REL_LIST_IDX: u32 = 0x04;
@@ -805,7 +805,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0037_1548, a_m_emitter_alloc_data, "mEmitter_AllocData"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

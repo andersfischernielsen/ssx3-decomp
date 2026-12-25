@@ -62,7 +62,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003b_39b8, a_shps_find, "SHPS_Fi
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

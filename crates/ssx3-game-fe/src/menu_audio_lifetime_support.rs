@@ -240,7 +240,6 @@ fn destroy_song_adapter(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn fade_out_song_adapter(c: &mut Cpu) {
     let return_address = c.g[RA][0];
     let song = abi::arg64(c, 0);
@@ -274,7 +273,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

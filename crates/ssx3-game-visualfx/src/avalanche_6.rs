@@ -1110,7 +1110,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::avalanche_3::{GP_PATCH_COLOUR_SCALE2, GP_UPDATE_TIME_STEP, T4VECT_ORIGIN};

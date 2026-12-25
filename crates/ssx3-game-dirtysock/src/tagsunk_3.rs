@@ -72,7 +72,7 @@ const C_SETUP_MAN_DTOR: u32 = 0x0026_4138;
 const BM_MI_PORT: u32 = 0x40;
 const BM_M_USER_NAME: u32 = 0x44;
 const BM_M_PASSWORD: u32 = 0x64;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BM_MESSAGES_VECTOR: u32 = 0xa8;
 const BM_MESSAGES_START: u32 = 0xac;
 const BM_MESSAGES_FINISH: u32 = 0xb0;
@@ -93,7 +93,7 @@ const CHALLENGER_NAME: u32 = 0x0;
 const CHALLENGER_VPTR: u32 = 0x3c;
 
 /// `cPrivateMessage`: the sender `cBXString` (its first word is the sender text) and the vptr.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MESSAGE_SENDER: u32 = 0x0;
 const MESSAGE_VPTR: u32 = 0xc;
 
@@ -1149,7 +1149,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
@@ -2752,7 +2752,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod product_tests {
     use super::*;
     use crate::buddy_fakes::*;

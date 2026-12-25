@@ -928,7 +928,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // registers, VU0 data memory, VIF0/VIF1 and DMA state) into RAM, so the boundary compare covers
 // it. The generated bodies' calls to the other functions of this file are dropped from the
 // compared calls (the typed side calls them directly).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};

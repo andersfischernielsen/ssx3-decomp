@@ -778,6 +778,15 @@ fn old_side(c: &mut Cpu) {
 fn typed_side(c: &mut Cpu) {
     let row = row();
     let (typed, script) = run(c, typed_entry(row.table, row.entry));
+    // The recorded outcome covers what this compares beyond the harness (the replay has no old
+    // side to compare with).
+    let o = &typed;
+    crate::difftest::vectors::note_debug(&(
+        &o.calls, &o.events, &o.records, o.pc, o.sp, o.ra, o.kept_v0, o.f0, o.v0,
+    ));
+    if crate::difftest::vectors::replay() {
+        return;
+    }
     let old = OLD.with(|o| o.take()).expect("the old side ran first");
     let at = format!("seed {}", (script.salt ^ u64::from(row.entry)) >> 8);
     assert_same_calls(&old.calls, &typed.calls, &at);
@@ -896,8 +905,10 @@ pub(crate) fn check(row: Row) {
     EXITS.with(|e| e.borrow_mut().clear());
     compare(Mode::default());
     let seen = EXITS.with(|e| e.take());
-    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit.
-    let all_seeds = crate::difftest::seed_count(row.seeds) == row.seeds;
+    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit, and a replay
+    // has no old side to see them (they were checked when the outcomes were recorded).
+    let all_seeds =
+        crate::difftest::seed_count(row.seeds) == row.seeds && !crate::difftest::vectors::replay();
     for (calls, v0) in row.exits.iter().filter(|_| all_seeds) {
         assert!(
             seen.iter()

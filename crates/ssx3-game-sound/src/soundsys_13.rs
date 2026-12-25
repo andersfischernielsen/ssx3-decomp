@@ -114,9 +114,9 @@ const VT_DIRECTION: u32 = 0x10;
 /// `SSXAudioSystem`: the last-say time (`+0x582c`) and the world clock object field it is
 /// compared with (`clock + 0xc` -> `+8`).
 const AUDIO_LAST_SAY: u32 = 0x582c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CLOCK_TIME_PTR: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CLOCK_TIME: u32 = 0x8;
 /// `RiderSay207D`: the minimum gap since the last say, in 60 Hz frames (10 s at any rate).
 const SAY_MIN_GAP_FRAMES60: u32 = 600;
@@ -808,7 +808,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const RIDER_PROGRESS: u32 = 0x470;

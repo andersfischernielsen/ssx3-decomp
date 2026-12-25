@@ -1264,7 +1264,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // deterministically (or from the fixture's script words) and leave the argument registers alone.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -38,6 +38,9 @@ ssx3-game-sound = { path = "../ssx3-game-sound" }
 ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }
 ssx3-ps2 = { path = "../ssx3-ps2" }
 ssx3-game-base = { path = "../ssx3-game-base", features = ["difftest"] }
+# The game's slot table for the tests (`difftest::set_ports`): every callee runs its port.
+ssx3-game = { path = "../ssx3-game" }
+ctor = "1.0.15"
 
 [lints]
 workspace = true

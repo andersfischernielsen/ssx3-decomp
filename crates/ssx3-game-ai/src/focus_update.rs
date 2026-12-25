@@ -542,7 +542,7 @@ fn a_focus_man_update(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(FOCUS_MAN_UPDATE, a_focus_man_update, "FocusMan_Update")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const SYSTEMS_OCTREE: u32 = 0x20;

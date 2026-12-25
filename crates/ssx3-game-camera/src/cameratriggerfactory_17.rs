@@ -51,7 +51,7 @@ use ssx3_game_sys::eafile::ea_file_load_file_get_size_value;
 type R<T> = Result<T, Unwound>;
 
 /// The word `GetTuning` clears in the tuning block (the fixtures read it).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const TUNING_CLEARED: u32 = 0x10;
 
 // --- DebugPrintf stubs (straight-line leaves). -------------------------------------------------
@@ -603,7 +603,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

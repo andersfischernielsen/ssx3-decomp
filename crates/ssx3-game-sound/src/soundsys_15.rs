@@ -73,7 +73,7 @@ const GRR_OBJECT: u32 = 0x6c0;
 const GRR_V07: u32 = 0x38;
 
 /// The AI object whose `+0x78` word is the rider-count / track mode (2 means no rivalry).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_TRACK_MODE: u32 = 0x78;
 
 /// `CrowdAudio`: the instance array pointer at `+0x18`, instances of 0x190 bytes.
@@ -627,7 +627,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const GRR_HUMAN: u32 = 0x874;

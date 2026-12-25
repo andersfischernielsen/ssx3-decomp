@@ -666,7 +666,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // with the guest callees hooked as gated fakes (unique gate word DATA+0x2140).
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

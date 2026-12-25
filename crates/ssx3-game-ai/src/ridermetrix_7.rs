@@ -401,7 +401,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_7290, a_dtor, "RiderMetrix_dtor"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

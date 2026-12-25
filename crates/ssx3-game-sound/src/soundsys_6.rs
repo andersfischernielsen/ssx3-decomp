@@ -59,7 +59,7 @@ const SYS_BANK_MANAGER: u32 = 0x0;
 const SYS_BANK: u32 = 0x4;
 const SYS_PATCH: u32 = 0x8;
 const SYS_VPTR: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SYS_MIDI_BANKS: u32 = 0x10;
 const GET_TRICK_POWER_LEVEL_SLOT: u32 = 2;
 
@@ -121,7 +121,7 @@ const V_CHEER_HANDLE: u32 = 0x174;
 const V_VOL_CONTROL: u32 = 0x17c;
 #[cfg(all(test, feature = "ee-reference"))]
 const V_CHEER_STATE: u32 = 0x180;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const V_CHEER_TIME_LEFT: u32 = 0x188;
 #[cfg(all(test, feature = "ee-reference"))]
 const V_CURRENT_CHEER: u32 = 0x18c;
@@ -706,7 +706,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

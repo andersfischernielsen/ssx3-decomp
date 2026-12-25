@@ -70,12 +70,12 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// `SSXApp`'s slot (`gp - 0x848`), `SSXApp->Game` and `Game->ViewMan`.
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 
 // `GameViewMan`: the `GameCamera*` array at +0x4; a `GameCamera`'s chase controller at +0xa8.
 const VIEW_CAMERAS: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAMERA_CHASE: u32 = 0xa8;
 /// `cRider::mViewIndex` (sign-extended by the old body's `lw`).
 const RIDER_VIEW_INDEX: u32 = 0x870;
@@ -381,7 +381,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
