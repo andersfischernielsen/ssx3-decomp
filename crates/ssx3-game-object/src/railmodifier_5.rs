@@ -34,8 +34,8 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
+use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];

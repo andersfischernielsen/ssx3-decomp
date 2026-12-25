@@ -842,11 +842,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::hold_live;
+    use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::{
         Rider, RiderMetrix,
         rider_handler::{GateControl, ResetControl},
     };
-    use ssx3_game_base::difftest::Portable as _;
     /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
     const P_BINDING: u32 = 0xdf0;
     const P_RUMBLE: u32 = 0xdfc;

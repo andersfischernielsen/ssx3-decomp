@@ -58,8 +58,8 @@
 
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
-use crate::object_call_helpers::PathFollower;
 use crate::mod_state::{block_of, transform_of};
+use crate::object_call_helpers::PathFollower;
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
 use crate::transform_modifiers::{MagnetModifier, ParentPart, PositionModifier};
 use ssx3_ee_rt::Cpu;
@@ -903,9 +903,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
-    use crate::object_call_helpers::make_follower_live;
     use crate::difftest::{maybe_stale, store32};
     use crate::mod_state::{ModPart, ModifierBlock};
+    use crate::object_call_helpers::make_follower_live;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// The typed words as the guest lays them out.

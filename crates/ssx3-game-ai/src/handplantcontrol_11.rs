@@ -338,8 +338,8 @@ mod tests {
     /// The heading vector: a row of the matrix.
     const R_HEADING: u32 = 0x1b0;
     use crate::difftest::{DATA, Rng, elf_image};
-    use ssx3_game_base::race::Rider;
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::race::Rider;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 

@@ -4351,8 +4351,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use ssx3_game_base::race::Rider;
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::race::Rider;
     // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
     const CA_POS: u32 = 0x20;
     const CA_VEL: u32 = 0x40;
