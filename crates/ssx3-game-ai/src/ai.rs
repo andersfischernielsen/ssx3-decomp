@@ -107,29 +107,29 @@ const AI_VTABLE: u32 = 0x0046_0000 - 0x7b78;
 const AI_VTABLE_WORD: u32 = 0xcc;
 // Fixture-only offsets: the lists, counts and managers the boundary fixtures fill as guest
 // bytes (the code reads them through the typed `Ai`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ROSTER: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ROSTER_COUNT: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_LIST2: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_LIST2_COUNT: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_COMPUTERS: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_COMPUTER_COUNT: u32 = 0x80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ACTORS: u32 = 0x5c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ACTOR_COUNT: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_MISSIONS: u32 = 0x70;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_MISSION_COUNT: u32 = 0x88;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FOCUS_MAN: u32 = 0xa4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_DANGER_MAN: u32 = 0xa8;
 
 /// A rider controller record (`AIController`): its rider (`+0x18`). The roster (`+0x28`) holds
@@ -902,7 +902,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

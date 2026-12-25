@@ -541,7 +541,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_4520, a_update_cost, "cFEStateUberTrick_UpdateCost"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

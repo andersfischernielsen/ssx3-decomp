@@ -872,7 +872,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const CAPAT_PLANNED: u32 = 0xe10;
     const HANDLER_AIR_STATE: u32 = 0x30;

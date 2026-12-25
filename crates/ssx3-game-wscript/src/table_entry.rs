@@ -64,7 +64,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "tWScriptCache_GetTableEntry",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, fakes, fill};

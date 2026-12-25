@@ -46,7 +46,6 @@ fn a_update_cache(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use ssx3_ee_rt::cpu::reg::*;

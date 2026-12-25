@@ -141,7 +141,7 @@ const R_IFACE: u32 = 0x6c0;
 const R_POSITION: u32 = 0x110;
 
 /// The offsets the boundary-test fixtures write raw.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod rider_off {
     pub const R_UBER_COUNT: u32 = 0x2f4;
     pub const R_FLAG_A: u32 = 0x320;
@@ -159,7 +159,7 @@ mod rider_off {
     pub const P_CATCH_UP: u32 = 0xdc;
     pub const P_HOLD_BACK: u32 = 0xe0;
 }
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 use rider_off::*;
 
 /// `RiderMetrix::totals`, the statistics block the replay is handed.
@@ -768,7 +768,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_eb30, a_rider_start_wipeout, "Rider_StartWipeout"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// `RiderMetrix`: the trick count, the chain and the score words.
     const M_TRICKS: u32 = 0x114;

@@ -541,7 +541,6 @@ fn a_apply_rail_align(c: &mut Cpu) {
     });
 }
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine};

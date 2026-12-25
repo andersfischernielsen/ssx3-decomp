@@ -46,7 +46,7 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
 /// `cDynamicSprayFX` fields used by the spray emitters.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const FX_OWNER: u32 = 0x00;
 const FX_POS: u32 = 0xa0;
 /// A surface row of the cache (`tSurfData`).
@@ -1071,7 +1071,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const FX_EMITTERS: u32 = 0x28;

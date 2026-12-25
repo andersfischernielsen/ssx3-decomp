@@ -15,6 +15,23 @@ pub mod abi;
 pub mod call;
 #[cfg(feature = "difftest")]
 pub mod difftest;
+
+/// Install the game's slot table (`ssx3_game::install`, `difftest::install_ports`) in this test
+/// binary before any test runs, so a test's own slot setup (stubs, gated fakes) always lands on
+/// top of it. Put it in the crate root, with `ssx3-game` and `ctor` as dev-dependencies. Defined
+/// outside `difftest` so the call compiles in builds without that feature (it expands to nothing
+/// outside tests).
+#[macro_export]
+macro_rules! test_ports {
+    () => {
+        #[cfg(test)]
+        #[ctor::ctor(unsafe)]
+        fn register_game_ports() {
+            $crate::difftest::set_ports(ssx3_game::install);
+            $crate::difftest::install_ports();
+        }
+    };
+}
 pub mod events;
 pub mod guest;
 pub mod mmi;

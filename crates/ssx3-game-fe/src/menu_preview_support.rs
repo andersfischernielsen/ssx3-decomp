@@ -5,7 +5,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub const TYPED: &[(u32, GuestFn, &str)] = &[];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::abi;
