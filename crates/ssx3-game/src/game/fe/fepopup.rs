@@ -1,9 +1,7 @@
 //! `src/fe/fepopup.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-
-use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
@@ -17,40 +15,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-    use super::Callee;
-    use super::ee;
-
-    pub const C0026D4D8: Callee = Callee {
-        addr: 0x0026d4d8,
-        f: ee::s07::RunList_Seek,
-    };
-
-    pub const C0026DB88: Callee = Callee {
-        addr: 0x0026db88,
-        f: ee::s07::Replay_RestoreSnapshot,
-    };
-
-    pub const C0026E448: Callee = Callee {
-        addr: 0x0026e448,
-        f: ee::s07::Replay_FindSnapshot,
-    };
-
-    pub const C0026F4A0: Callee = Callee {
-        addr: 0x0026f4a0,
-        f: ee::s07::Replay_SetState,
-    };
-
-    pub const C002702F8: Callee = Callee {
-        addr: 0x002702f8,
-        f: ee::s07::Replay_SeekToSnapshot,
-    };
-
-    pub const C002703F0: Callee = Callee {
-        addr: 0x002703f0,
-        f: ee::s07::Replay_StepFrame,
-    };
-}
+pub(crate) mod callee {}
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {}
@@ -117,24 +82,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Front-end popup background placement.
-
-/// `lw_9` (sign-extended to 64 bits).
-#[inline(always)]
-pub(crate) fn lw_9(c: &mut Cpu, a: u32) -> u64 {
-    c.lw(a)
-}
-
-/// `sw_4`.
-#[inline(always)]
-pub(crate) fn sw_4(c: &mut Cpu, a: u32, v: u64) {
-    c.sw(a, v);
-}
-
-/// `ld`.
-#[inline(always)]
-pub(crate) fn ld(c: &mut Cpu, a: u32) -> u64 {
-    c.ld(a)
-}
 
 // ---------------------------------------------------------------------------
 // Small helpers shared by the functions below (register-level, as the

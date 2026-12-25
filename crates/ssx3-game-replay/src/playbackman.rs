@@ -2349,6 +2349,72 @@ mod tests {
         });
     }
 
+    /// A playback manager in play, record or another mode (`sel % 6`), its stream (exhausted or
+    /// full, or not; 0 to 12 buttons) and an output pad.
+    fn read_input_frame_events_fixture(c: &mut Cpu, r: &mut Rng, sel: u32) {
+        let (this, stream, live, out) = (DATA, DATA + 0x100, DATA + 0x800, DATA + 0x1000);
+        let mode = [MODE_PLAY, MODE_RECORD, MODE_PLAY, MODE_RECORD, 0, 2][(sel % 6) as usize];
+        put32(c, this + PBM_MODE, mode);
+        put32(c, this + PBM_STREAM, stream);
+        put32(c, this + PBM_LIVE_PAD, live);
+        put32(c, this + PBM_OUT_PAD, out);
+        put32(c, PLAY_SCALE, 0x3b80_8081);
+        put32(c, RECORD_SCALE, 0x3b80_8081);
+        let n = r.next_u32() % 13;
+        let pos = r.next_u32() % 0x40;
+        put32(c, stream + STREAM_POS, pos);
+        let full = r.next_u32() % 6 == 0;
+        let len = if full {
+            pos
+        } else {
+            pos + 1 + n + r.next_u32() % 8
+        };
+        put32(c, stream + STREAM_LEN, len);
+        let capacity = if full { pos + 0x18 } else { pos + 0x40 };
+        put32(c, stream + STREAM_CAPACITY, capacity);
+        let bytes = stream + STREAM_BYTES + pos;
+        c.bus.write8(bytes, n as u8);
+        for k in 0..n {
+            c.bus.write8(bytes + 1 + k, r.next_u32() as u8);
+        }
+        put32(c, live, n);
+        for k in 0..n {
+            let v = match r.next_u32() % 4 {
+                0 => 0,
+                1 => 0x3f80_0000,
+                _ => r.f32(1.0) & 0x7fff_ffff,
+            };
+            put32(c, live + PAD_VALUE + PAD_CHANNEL_SIZE * k, v);
+        }
+        put32(c, out, r.next_u32() % (n + 1));
+        c.g[A0][0] = sx(this);
+        c.pc = 0x0026_ce50;
+    }
+
+    // `PlaybackMan_ReadInputFrame` with events at the generated body's back edges, delivered, or
+    // unwinding and re-entering at the loop heads (the typed function has no event checks).
+    #[test]
+    fn playback_man_read_input_frame_events() {
+        use crate::difftest::events::{driven, schedule, take_resumes};
+        driven!(generated, ssx3_ee::s07::f_0026ce50__generated);
+        take_resumes();
+        fakes::boundary(generated, a_read_input_frame, 96, &|c, seed| {
+            let mut r = Rng(0x26_ce50 ^ (seed as u64) << 20);
+            crate::difftest::scramble(c, &mut r);
+            c.g[GP][0] = GAME_GP as u64;
+            // Play and record only (the loops).
+            read_input_frame_events_fixture(c, &mut r, (seed / 3) % 4);
+            // The output pad already holds every button, so `InputPad_Update` skips its memset
+            // (whose own event checks would take the event outside this function's loops).
+            put32(c, DATA + 0x1000, 0x10);
+            schedule(c, &mut r, seed, 0x0026_ce50);
+            c.g[GP][0] = GAME_GP as u64;
+            c.next_event = c.cycles + 4 + (r.next_u32() % 40) as u64;
+        });
+        let heads: Vec<u32> = take_resumes().into_keys().collect();
+        assert_eq!(heads, [0x0026_cea0, 0x0026_cee0, 0x0026_cf48], "resumed at");
+    }
+
     // `PlaybackMan_PollFileLoad`: no handle (negative), not done, done with data and size, with
     // no data, with size <= 0.
     #[test]

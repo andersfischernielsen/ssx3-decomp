@@ -396,12 +396,6 @@ pub fn rider_turn_around_if_backward(c: &mut Cpu) {
 
 // --------------------------------------------------------- SNDMIDI_Service
 
-/// `sx(a + b)` on the low words (`addu`).
-#[inline(always)]
-pub(crate) fn add32(a: u64, b: u64) -> u64 {
-    sx((a as u32).wrapping_add(b as u32))
-}
-
 // ---------------------------------------------------------------------------
 // libpad.
 

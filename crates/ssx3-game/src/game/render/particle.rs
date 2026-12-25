@@ -113,12 +113,6 @@ pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
 }
 
-/// The address `reg + off`.
-#[inline(always)]
-pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
-    r32(c, reg).wrapping_add(off)
-}
-
 /// A `gp`-relative global.
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {

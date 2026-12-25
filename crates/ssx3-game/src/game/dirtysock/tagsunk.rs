@@ -43,16 +43,6 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_OnChildEvent,
     };
 
-    pub const REPLAY_RESTORE_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_db88,
-        f: ee::s07::Replay_RestoreSnapshot,
-    };
-
-    pub const REPLAY_FREE_SNAPSHOT: Callee = Callee {
-        addr: 0x0027_0238,
-        f: ee::s07::Replay_FreeSnapshot,
-    };
-
     // Called through the function table (`call_indirect` in the original).
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
@@ -228,18 +218,6 @@ pub fn buddy_man_map_presence_state(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn at_3(c: &Cpu, reg: usize, off: u32) -> u32 {
     r32(c, reg).wrapping_add(off)
-}
-
-/// The address `base + off`.
-#[inline(always)]
-pub(crate) fn p_2(base: u32, off: u32) -> u32 {
-    base.wrapping_add(off)
-}
-
-/// `sw reg, base + off`.
-#[inline(always)]
-pub(crate) fn sw(c: &mut Cpu, base: u32, off: u32, v: u64) {
-    c.sw(p_2(base, off), v)
 }
 
 // ---------------------------------------------------------------------------

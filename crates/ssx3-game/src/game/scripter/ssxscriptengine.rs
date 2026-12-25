@@ -49,11 +49,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002ca988,
     };
 
-    pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
-        addr: 0x0026_e9b0,
-        f: ee::s07::f_0026e9b0,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,

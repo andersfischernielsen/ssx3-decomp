@@ -832,18 +832,6 @@ pub(crate) fn rider_add_boost_finish(c: &mut Cpu, frame: &Frame) {
 // ---------------------------------------------------------------------------
 // Rider difficulty.
 
-/// `lh_2` (sign-extended).
-#[inline(always)]
-pub(crate) fn lh_2(c: &mut Cpu, a: u32) -> u64 {
-    c.lh(a)
-}
-
-/// `sd`.
-#[inline(always)]
-pub(crate) fn sd(c: &mut Cpu, a: u32, v: u64) {
-    c.sd(a, v);
-}
-
 // ---------------------------------------------------------------------------
 // Spin.
 

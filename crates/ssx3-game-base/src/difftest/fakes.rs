@@ -194,6 +194,66 @@ pub fn check_reaching(
     }
 }
 
+/// Run test `name` of `module` (`module_path!()`) in a child process, this test binary with that one
+/// test, where it runs `body`: for fixtures that replace the function table or fill override slots
+/// without a gate ([`child_callees!`]), both one per process. The child is known by the test's
+/// path in its environment and by its arguments: a marker some other process left there does not
+/// make `body` run beside other tests.
+pub fn in_child(module: &str, name: &str, body: fn()) {
+    const CHILD: &str = "SSX3_DIFFTEST_CHILD";
+    let path = format!("{}::{name}", module.split_once("::").map_or("", |p| p.1));
+    let args = child_args(&path);
+    if is_child(&path, std::env::var_os(CHILD), std::env::args().skip(1)) {
+        return body();
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(args)
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "child run of {path}:\n{text}"
+    );
+}
+
+/// `fn $install()`, for each machine of an [`in_child`] fixture: every callee is a fake that logs
+/// the call and returns or unwinds. The listed ones `(address, shard, slot, function)` get it in
+/// their override slot, or the function after `=>`; a function table of these (and of the `real`
+/// ones, which run) makes all others miss. So a direct call of the generated body and a typed
+/// call by address take the same way. Addresses ascending.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! child_callees {
+    ($install:ident: $(($addr:literal, $shard:ident, $slot:ident, $f:ident $(=> $fake:expr)?),)*
+     $(real: $(($real:literal, $real_shard:ident, $real_f:ident)),*)?) => {
+        fn $install() {
+            use ssx3_ee_rt::funcs::{FnEntry, register_functions};
+            static TABLE: std::sync::LazyLock<Vec<FnEntry>> = std::sync::LazyLock::new(|| {
+                let mut table = vec![
+                    $(FnEntry { start: $addr, end: $addr + 4, f: ssx3_ee::$shard::$f },)*
+                    $($(FnEntry { start: $real, end: $real + 4, f: ssx3_ee::$real_shard::$real_f },)*)?
+                ];
+                table.sort_by_key(|f| f.start);
+                table
+            });
+            // SAFETY: the child process runs this one test, on one thread.
+            $(unsafe {
+                ssx3_ee::$shard::$slot = $crate::child_callees!(@fake $addr $(, $fake)?);
+            })*
+            register_functions(&TABLE);
+        }
+    };
+    (@fake $addr:literal) => { |c| $crate::difftest::fakes::fake_call(c, $addr) };
+    (@fake $addr:literal, $fake:expr) => { $fake };
+}
+pub use crate::child_callees;
+
 /// The return address (`ra`) of every call logged on this machine.
 pub fn logged_returns(c: &mut Cpu) -> Vec<u32> {
     let n = c.bus.read32(LOG_COUNT);
@@ -812,9 +872,40 @@ pub fn prev_cell(fake: fn(&mut Cpu)) -> &'static std::sync::atomic::AtomicUsize 
         .or_insert_with(|| Box::leak(Box::new(AtomicUsize::new(0))))
 }
 
+/// The arguments [`in_child`] gives the test binary to run the test at `path` alone.
+fn child_args(path: &str) -> [&str; 4] {
+    [path, "--exact", "--test-threads=1", "--nocapture"]
+}
+
+/// Whether a process with this marker and these arguments is the child of the test at `path`.
+fn is_child(
+    path: &str,
+    marker: Option<std::ffi::OsString>,
+    args: impl Iterator<Item = String>,
+) -> bool {
+    marker.is_some_and(|m| m == path) && args.eq(child_args(path))
+}
+
 #[cfg(test)]
 mod machine_rt_tests {
     use super::*;
+
+    /// Only the process [`in_child`] started runs the body.
+    #[test]
+    fn a_child_is_known_by_its_marker_and_its_arguments() {
+        let child = |marker: Option<&str>, args: &[&str]| {
+            let args = args.iter().map(|a| a.to_string());
+            is_child("a::test", marker.map(Into::into), args)
+        };
+        let own = child_args("a::test");
+        assert!(child(Some("a::test"), &own));
+        for marker in [None, Some(""), Some("0"), Some("1"), Some("a::test_2")] {
+            assert!(!child(marker, &own), "{marker:?}");
+        }
+        for args in [&[][..], &["a::test"], &own[..2], &["--test-threads=4"]] {
+            assert!(!child(Some("a::test"), args), "{args:?}");
+        }
+    }
 
     /// `machine_rt` leaves the runtime a real allocating callee needs.
     #[test]

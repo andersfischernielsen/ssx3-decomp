@@ -2681,4 +2681,160 @@ mod tests {
             },
         );
     }
+
+    /// Calls that do not come back: a scheduled fake call unwinds, on both sides, and the function
+    /// stops there.
+    mod unwinding {
+        use super::*;
+        use crate::difftest::GAME_GP;
+
+        fakes::child_callees! {
+            install:
+            (0x0026_d4d8, s07, OVERRIDE_0026D4D8, f_0026d4d8),
+            (0x0026_ddc0, s07, OVERRIDE_0026DDC0, f_0026ddc0),
+            (0x0026_de58, s07, OVERRIDE_0026DE58, f_0026de58),
+            (0x0026_e340, s07, OVERRIDE_0026E340, f_0026e340),
+            (0x0026_e448, s07, OVERRIDE_0026E448, f_0026e448),
+            (0x0026_e9b0, s07, OVERRIDE_0026E9B0, f_0026e9b0),
+            // `ReplayStream_Read`: fills the buffer, each word another one.
+            (0x0026_ea20, s07, OVERRIDE_0026EA20, f_0026ea20 => |c| {
+                let (buffer, size) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+                assert!(size <= 0x20, "read of {size:#x} bytes");
+                for at in (0..size).step_by(4) {
+                    let word = c.bus.read32(READ_WORD);
+                    put32(c, READ_WORD, word.wrapping_mul(0x0101_0101).wrapping_add(at + 1));
+                    put32(c, buffer + at, word);
+                }
+                fakes::fake_call(c, 0x0026_ea20);
+            }),
+            (0x0026_ed88, s07, OVERRIDE_0026ED88, f_0026ed88),
+            (0x0026_ed90, s07, OVERRIDE_0026ED90, f_0026ed90),
+            (0x0026_ee68, s07, OVERRIDE_0026EE68, f_0026ee68),
+            (0x0026_ef30, s07, OVERRIDE_0026EF30, f_0026ef30),
+            (0x0026_f4a0, s07, OVERRIDE_0026F4A0, f_0026f4a0),
+            (0x0026_f7f8, s07, OVERRIDE_0026F7F8, f_0026f7f8),
+            (0x0027_0238, s07, OVERRIDE_00270238, f_00270238),
+            (0x0027_02f8, s07, OVERRIDE_002702F8, f_002702f8),
+            (0x0027_03f0, s07, OVERRIDE_002703F0, f_002703f0),
+            (0x0028_b180, s07, OVERRIDE_0028B180, f_0028b180),
+            (0x0028_f200, s07, OVERRIDE_0028F200, f_0028f200),
+            real: (0x0026_db88, s07, f_0026db88)
+        }
+
+        /// Scrambled registers and the logging fakes; one of the first `calls` may unwind.
+        fn machine(c: &mut Cpu, seed: u32, entry: u32, calls: u32) -> Rng {
+            let r = fakes::machine(c, seed, entry as u64, calls);
+            install();
+            c.pc = entry;
+            r
+        }
+
+        // The stream, the `u8**` cursor, the source tag, the stream's block and the packed bytes.
+        const STREAM: u32 = DATA + 0x20_8000;
+        const CURSOR: u32 = DATA + 0x20_8100;
+        const TAG: u32 = DATA + 0x20_8200;
+        const BLOCK: u32 = DATA + 0x20_9000;
+        const PACKED: u32 = DATA + 0x20_9800;
+
+        /// Both copies, the decoder and the rewind are fakes; each of the four unwinds.
+        #[test]
+        fn replay_stream_decompress_unwinds() {
+            fakes::in_child(module_path!(), "replay_stream_decompress_unwinds", || {
+                store_v0!(o, ssx3_ee::s07::f_0026eab8__generated);
+                store_v0!(t, a_decompress);
+                fakes::boundary_unwinding(o, t, 100, &|c, seed| {
+                    let mut r = machine(c, seed, 0x0026_eab8, 4);
+                    put32(c, STREAM + RS_BEGIN, BLOCK);
+                    put32(c, STREAM + RS_END, r.next_u32());
+                    put32(c, CURSOR, PACKED);
+                    put32(c, TAG, r.next_u32());
+                    put32(c, PACKED, 4 + seed % 8);
+                    for i in 0..16 {
+                        put32(c, PACKED + 4 + 4 * i, r.next_u32());
+                    }
+                    args(c, &[STREAM, CURSOR, TAG]);
+                });
+            });
+        }
+
+        // The world the restored snapshot is read into: the app's game, the game's vtable and
+        // sub-object, the stream; every virtual target is a fake.
+        const W_APP: u32 = DATA + 0x20_0100;
+        const W_GAME: u32 = DATA + 0x20_0200;
+        const W_GAME_VT: u32 = DATA + 0x20_0300;
+        const W_SUB: u32 = DATA + 0x20_0400;
+        const W_SUB_VT: u32 = DATA + 0x20_0500;
+        const SNAPSHOT: u32 = DATA + 0x20_0600;
+        const SNAPSHOT_VT: u32 = DATA + 0x20_0700;
+        const REPLAY: u32 = DATA + 0x20_7000;
+        /// The next word the fake stream read writes.
+        const READ_WORD: u32 = DATA + 0x20_0800;
+
+        /// A `{ i16 delta; fn }` vtable entry at `vt + off`.
+        fn slot(c: &mut Cpu, vt: u32, off: u32, delta: u16, target: u32) {
+            c.bus.write16(vt + off, delta);
+            put32(c, vt + off + 4, target);
+        }
+
+        /// With a resume snapshot it is restored (`Replay_RestoreSnapshot` itself, on fake
+        /// callees), freed and cleared; without one nothing is called.
+        #[test]
+        fn replay_restore_resume_snapshot_unwinds() {
+            fakes::in_child(
+                module_path!(),
+                "replay_restore_resume_snapshot_unwinds",
+                || {
+                    // Each call stops in turn, the free of the snapshot (the last) among them.
+                    fakes::boundary_mapped_unwinding(
+                        ssx3_ee::s07::f_0026f850__generated,
+                        a_restore_resume_snapshot,
+                        192,
+                        64,
+                        &|c, seed| {
+                            let mut r = machine(c, seed, 0x0026_f850, 0);
+                            put32(c, READ_WORD, r.next_u32());
+                            put32(c, GAME_GP - 0x848, W_APP);
+                            put32(c, W_APP + APP_GAME, W_GAME);
+                            put32(c, W_GAME, W_GAME_VT);
+                            put32(c, W_GAME + 0xc, W_SUB);
+                            put32(c, W_SUB + 0xcc, W_SUB_VT);
+                            put32(c, SNAPSHOT, SNAPSHOT_VT);
+                            slot(c, W_GAME_VT, 0x48, 0x20, fakes::FAKE + 0x50);
+                            slot(c, W_SUB_VT, 0x40, 0x30, fakes::FAKE + 0x40);
+                            slot(c, SNAPSHOT_VT, 0x10, 0x10, 0x0026_ea20);
+                            let held = if seed % 3 == 0 { 0 } else { SNAPSHOT };
+                            put32(c, REPLAY + R_SAVE_FRAME, held);
+                            args(c, &[REPLAY]);
+                        },
+                        |_, _| fakes::Map::Keep,
+                        &[],
+                    );
+                },
+            );
+        }
+
+        /// Already playing (14, 15) or not, a loaded snapshot or not, instant or full replay,
+        /// automatic or not.
+        #[test]
+        fn replay_begin_playback_unwinds() {
+            fakes::in_child(module_path!(), "replay_begin_playback_unwinds", || {
+                fakes::boundary_unwinding(
+                    ssx3_ee::s07::f_0026f8a0__generated,
+                    a_begin_playback,
+                    400,
+                    &|c, seed| {
+                        let mut r = machine(c, seed, 0x0026_f8a0, 8);
+                        let this = DATA + 0x1000;
+                        let state = [14u32, 15, 0, 7, 13, 16, 3][(seed % 7) as usize];
+                        put32(c, this + R_STATE, state);
+                        put32(c, this + R_LOADED, (seed / 7) % 2);
+                        c.g[A0][0] = sx(this);
+                        c.g[A1][0] = r.next_u32() as u64;
+                        c.g[A2][0] = ((seed / 14) % 2) as u64 * (1 + r.next_u32() as u64 % 5);
+                        c.g[A3][0] = ((seed / 28) % 2) as u64;
+                    },
+                );
+            });
+        }
+    }
 }

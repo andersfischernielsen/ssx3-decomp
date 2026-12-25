@@ -2,7 +2,6 @@
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-pub mod asyncsys;
 pub mod bankmanager;
 pub mod bankmonitor;
 pub mod icepick;
@@ -15,7 +14,6 @@ pub mod streamsys;
 pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     let mut v = Vec::new();
     v.extend(icepick::overrides());
-    v.extend_from_slice(asyncsys::OVERRIDES);
     v.extend_from_slice(bankmanager::OVERRIDES);
     v.extend_from_slice(bankmonitor::OVERRIDES);
     v.extend_from_slice(ps2soundman::OVERRIDES);

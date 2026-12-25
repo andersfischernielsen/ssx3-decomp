@@ -780,7 +780,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-    use crate::difftest::RA as TEST_RA;
     use crate::difftest::Rng;
     use crate::difftest::scramble;
 
@@ -829,19 +828,6 @@ pub(crate) mod tests {
     // ---------------------------------------------------------------- front end
 
     // ---------------------------------------------------------- front-end states
-
-    /// `DLHeap_InitArena(&MEM_HEAP, arena, 0x40000)`: the game heap over test
-    /// memory, for the paths that allocate.
-    pub(crate) fn heap_init_5(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[A0][0] = MEM_HEAP as u64;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x4_0000;
-        c.g[RA][0] = TEST_RA as u64;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        assert_eq!(c.pc, TEST_RA as u32, "DLHeap_InitArena did not return");
-    }
 
     // ------------------------------------------------------------------ front end
 
