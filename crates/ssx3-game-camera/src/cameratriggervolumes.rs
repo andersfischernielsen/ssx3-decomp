@@ -116,7 +116,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0016_c5a8, a_camera_trigger_dtor, "CameraTrigger_dtor"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

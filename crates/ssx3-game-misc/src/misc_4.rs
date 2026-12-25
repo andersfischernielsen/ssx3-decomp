@@ -125,7 +125,7 @@ const VT_VFX_RENDER: u32 = 0x18;
 /// `*(gp-0x848) + 0x84 -> +0x84 -> +0x10` (view count), painter indices at `gp+0xab8`.
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_PLAYERS: u32 = 0x84;
 const PLAYERS_VIEW_COUNT: u32 = 0x10;
 const GP_VIEW_PAINTER_INDEX: u32 = 0xab8;
@@ -900,7 +900,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const RIDER_BRAKE: u32 = 0x214;

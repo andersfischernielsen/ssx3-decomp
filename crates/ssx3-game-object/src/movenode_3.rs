@@ -111,7 +111,7 @@ const NODE_MODEL_80: u32 = 0x80;
 const MODEL_PART_COUNT: u32 = 0x04;
 
 /// Modifier block layout.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODIFIER_BLOCK_IMPL: u32 = 0x00;
 const MODIFIER_BLOCK_UV_SCROLL: u32 = 0x04;
 const MODIFIER_BLOCK_PARTICLE_LIST: u32 = 0x10;
@@ -1371,7 +1371,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

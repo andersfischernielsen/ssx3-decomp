@@ -105,7 +105,7 @@ const RENDERER_GET_VIEW: u32 = 0x118;
 const RENDER_STATE_BYTES: u32 = 0x14;
 const RENDER_STATE_TEMPLATE: u32 = 0x0050_1420;
 const VIEW_ORIGIN: u32 = 0x004f_f130;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RIDER_COLOUR: u32 = 0x80;
 const SNOW_RENDER_FRAME: u32 = 0xf0;
 const BOX_LOOP_HEAD_RENDER: u32 = 0x002e_6248;
@@ -837,7 +837,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

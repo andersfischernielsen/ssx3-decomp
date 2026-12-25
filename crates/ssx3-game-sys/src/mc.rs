@@ -806,7 +806,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // mailbox and records the arguments beyond a3 (t0..t3 and the stack argument) in RAM, so the RAM
 // comparison covers them. `strncpy` and `sceSifWriteBackDCache` run for real on both sides.
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};

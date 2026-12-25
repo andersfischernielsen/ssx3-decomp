@@ -605,7 +605,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const BWFX_COLUMNS: u32 = 0xb4;
     const BWFX_ROW_POINTERS: u32 = 0x10;
