@@ -968,7 +968,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_c_str, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -1857,6 +1857,12 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY);
                 // The old body dispatches on the state through a `.rodata` jump table.
                 elf_image(c);
+                for (name, text) in SKY_NAMES
+                    .into_iter()
+                    .zip(["ASKY", "BSKY", "CSKY", "DSKY", "ESKY"])
+                {
+                    put_c_str(c, name, text);
+                }
                 arm(c);
                 let count = (seed / 3) % 5;
                 put32(c, CFG + CFG_FREE_MASK, r.next_u32());
