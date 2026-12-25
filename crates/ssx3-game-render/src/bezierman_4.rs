@@ -340,7 +340,11 @@ fn run_uniform_list(
             let low16 = ret as u16;
             c.sh(entry.wrapping_add(0xc), low16 as u64);
             if (low16 as i16) >= 0 {
-                call_guest(c, BUILD_PATCH_PACKET, [sx(bm), sx(lod), 0, 0, 0, 0, 0, 0])?;
+                call_guest(
+                    c,
+                    BUILD_PATCH_PACKET,
+                    [sx(bm), sx(lod), sx(low16 as u32), 0, 0, 0, 0, 0],
+                )?;
             }
         }
         index = index.wrapping_add(1);
@@ -401,7 +405,11 @@ fn run_mixed_list(c: &mut Cpu, bm: u32, cache: u32, view_idx: u32, cursor_ptr: u
             let low16 = ret as u16;
             c.sh(entry.wrapping_add(0xc), low16 as u64);
             if (low16 as i16) >= 0 {
-                call_guest(c, BUILD_PATCH_PACKET, [sx(bm), sx(2), 0, 0, 0, 0, 0, 0])?;
+                call_guest(
+                    c,
+                    BUILD_PATCH_PACKET,
+                    [sx(bm), sx(2), sx(low16 as u32), 0, 0, 0, 0, 0],
+                )?;
             }
         }
         index = index.wrapping_add(1);
@@ -938,7 +946,7 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, GP, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv`, row `bezierman_4`).
@@ -957,6 +965,8 @@ mod tests {
     const CTRL_STEER: u32 = F + 0xe200;
     const CTRL_SERIAL: u32 = F + 0xe204;
     const BUCKET_ALT: u32 = F + 0xe210;
+    /// The cache slot (a2) of every `BuildPatchPacket` call, by call serial.
+    const BUILD_SLOTS: u32 = F + 0x2_0000;
 
     /// Deferred-manager fields sit at large offsets; this base puts its accessed words inside
     /// the private range (offsets `0x57490..0x69cc8` -> `F + 0x2b490..F + 0x3dcc8`).
@@ -973,7 +983,8 @@ mod tests {
         match target {
             CACHE_PATCH => {
                 let negative = (steer >> (serial % 32)) & 1 != 0;
-                c.g[V0][0] = sx(if negative { 0xffff_8000 } else { 0x0000_0003 });
+                // A slot of its own for each patch, so that a wrong one shows.
+                c.g[V0][0] = sx(if negative { 0xffff_8000 } else { serial });
             }
             DEFER_FIND1 => {
                 let missing = (steer >> ((serial + 7) % 32)) & 1 != 0;
@@ -994,6 +1005,19 @@ mod tests {
                 after_fake(c, $addr, serial);
             }
         };
+    }
+
+    fn fake_build_packet(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_build_packet),
+                ssx3_ee::s12::f_0038c788__generated,
+            );
+        }
+        let serial = bump_serial(c);
+        c.bus.write64(BUILD_SLOTS + 8 * serial, c.g[A2][0]);
+        fakes::fake_call(c, BUILD_PATCH_PACKET);
     }
 
     fn fake_sin_cos(c: &mut Cpu) {
@@ -1042,7 +1066,6 @@ mod tests {
     gated_fake!(fake_defer_find, DEFER_FIND, ssx3_ee::s13::OVERRIDE_00394ED0, ssx3_ee::s13::f_00394ed0__generated;);
     gated_fake!(fake_defer_find1, DEFER_FIND1, ssx3_ee::s13::OVERRIDE_00395000, ssx3_ee::s13::f_00395000__generated;);
     gated_fake!(fake_cache_patch, CACHE_PATCH, ssx3_ee::s12::OVERRIDE_003747A0, ssx3_ee::s12::f_003747a0__generated;);
-    gated_fake!(fake_build_packet, BUILD_PATCH_PACKET, ssx3_ee::s12::OVERRIDE_0038C788, ssx3_ee::s12::f_0038c788__generated;);
     gated_fake!(fake_emit_type1, EMIT_PATCH_TYPE1, ssx3_ee::s12::OVERRIDE_0038CA70, ssx3_ee::s12::f_0038ca70__generated;);
     gated_fake!(fake_emit_type2, EMIT_PATCH_TYPE2, ssx3_ee::s12::OVERRIDE_0038CE20, ssx3_ee::s12::f_0038ce20__generated;);
     gated_fake!(fake_compute_sort, COMPUTE_SORT_KEY, ssx3_ee::s12::OVERRIDE_00364240, ssx3_ee::s12::f_00364240__generated;);
