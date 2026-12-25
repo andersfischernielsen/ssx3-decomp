@@ -564,8 +564,9 @@ pub(crate) fn check_answers(suite: &'static Suite, row: Row) {
     EXITS.with(|e| e.borrow_mut().clear());
     compare(Mode::default());
     let seen = EXITS.take();
-    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit.
-    let all_seeds = difftest::seed_count(row.seeds) == row.seeds;
+    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit, and a replay
+    // has no old side to see them (they were checked when the outcomes were recorded).
+    let all_seeds = difftest::seed_count(row.seeds) == row.seeds && !difftest::vectors::replay();
     for (calls, v0) in row.exits.iter().filter(|_| all_seeds) {
         let taken = |(s, v): &(Vec<u32>, u64)| s == calls && v0.is_none_or(|want| want == *v);
         assert!(
