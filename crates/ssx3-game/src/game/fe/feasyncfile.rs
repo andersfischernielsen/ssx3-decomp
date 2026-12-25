@@ -292,12 +292,6 @@ child_event_switch!(
 // ---------------------------------------------------------------------------
 // Small register helpers.
 
-/// The address `reg + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn at_2(c: &Cpu, reg: usize, off: u32) -> u32 {
-    (c.g[reg][0] as u32).wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Front-end states.
 

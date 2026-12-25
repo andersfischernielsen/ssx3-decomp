@@ -1,10 +1,6 @@
 //! `src/main/gamestate.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-
-use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
@@ -41,12 +37,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gw(c: &Cpu, off: i32) -> u32 {
-    abi::r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Input sync.
