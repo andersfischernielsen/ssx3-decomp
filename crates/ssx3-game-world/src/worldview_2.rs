@@ -825,7 +825,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

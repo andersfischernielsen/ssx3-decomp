@@ -823,7 +823,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderRailslideState_Update",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const ST_ATTACHED: u32 = 0x14;
     const ST_LEAN: u32 = 0x10;

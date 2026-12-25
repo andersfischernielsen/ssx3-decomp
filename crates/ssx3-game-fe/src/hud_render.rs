@@ -1270,7 +1270,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 //   back (a font's base scale, the layer word, a FLAGS bit, the first screen's item count, the
 //   slide timer, a meter float), so only rereads at the old body's own points pass.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

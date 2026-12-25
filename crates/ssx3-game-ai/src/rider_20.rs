@@ -658,7 +658,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "Rider_ApplyScriptTrack",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const M_BONES: u32 = 0x2c;

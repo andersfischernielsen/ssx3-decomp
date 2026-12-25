@@ -27,7 +27,7 @@ use crate::soundsys_23::load_trigger_bank_core;
 use crate::worldtriggermanager::{trigger_to_patch_value, world_trigger_is_type5};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
@@ -455,7 +455,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

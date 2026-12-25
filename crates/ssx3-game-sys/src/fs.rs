@@ -1222,7 +1222,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // address against `REPLY`), and the kernel ids the old bodies stored (`0x455214..0x455220`,
 // `0x455248..0x455250`).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{

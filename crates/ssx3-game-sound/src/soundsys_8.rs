@@ -114,7 +114,7 @@ const RING_READ: u32 = 0x5988;
 const AUDIO_TICK: u32 = 0x260;
 const AUDIO_BANK_MONITOR: u32 = 0x1d8;
 const ENGINE_EVENTS: u32 = 0xacc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_MAN_STATE: u32 = 0x28;
 const RACE_PHASE_LOOPING: i64 = 22;
 const EVENT_A: u32 = 0x300;
@@ -820,7 +820,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

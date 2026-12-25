@@ -67,7 +67,7 @@ const RIDER_MODEL_RENDER_SHADOW: u32 = 0x0031_0948;
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
 /// The model's bone table (`+0x30`, 0x40 bytes a bone, the translation at `+0x30`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const M_BONES: u32 = 0x30;
 /// The shadow object: projection matrix (`+0x110`, four quadwords), the two corners (`+0x150`,
 /// `+0x160`) and the texture handle (`+0x170`).
@@ -655,7 +655,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_2898, a_rider_draw_shadow, "Rider_DrawShadow"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

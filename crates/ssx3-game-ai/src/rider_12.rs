@@ -838,7 +838,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).

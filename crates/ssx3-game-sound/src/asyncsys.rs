@@ -37,11 +37,11 @@ const AUDIO_APP_GP: i32 = -0x848;
 /// app's `+0x10` the listener/view count, the app's `+0x84` the player-camera array (padded by
 /// one word, entries at `+4`).
 const WORLD_AUDIO: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const APP_WORLD: u32 = 0x84;
 const APP_BE: u32 = 0x78;
 const APP_VIEW_COUNT: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const APP_VIEWS: u32 = 0x84;
 const VIEW_PAD: u32 = 0x4;
 
@@ -558,7 +558,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_aaf8, a_snd_load_queue_update, "SndLoadQueue_Update"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

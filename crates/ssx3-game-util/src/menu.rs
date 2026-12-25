@@ -1658,14 +1658,14 @@ const GP_WORLD: u32 = 0x848;
 /// `App + 0x84`: the pointer to the game module; its `+0xc` is the AI (`Ai.riders` hold the rider slots; a rider
 /// is at `slot + 0x6c0`).
 const GAME_MODULE_AT: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WD_RIDERS: u32 = GAME_MODULE_AT;
 /// `GameModule.ai`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WD_AI: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RD_LIST: u32 = WD_AI;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LS_SLOTS: u32 = 0x28;
 const RIDER_OFFSET: u32 = 0x6c0;
 
@@ -2178,7 +2178,7 @@ const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NEW_RACE_GET_TRACK_PEAK: u32 = 0x0014_4c98;
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WD_FLAG_MANAGER: u32 = 0x70;
 /// The font: the shadow offset (two floats) and the colour (four).
 const FONT_SHADOW: u32 = 0x28;
@@ -4051,7 +4051,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_d4a0, a_int8_item_ctor_3, "MenuSysInt8Item_ctor_3"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

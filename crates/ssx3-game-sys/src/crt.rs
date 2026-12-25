@@ -249,7 +249,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// Boundary tests against the generated twins. The result register is compared through a RAM word
 /// (`RES`), written by wrapper pairs for the functions that return something. Constructors and
 /// destructors are `FAKE` targets answered by the deterministic fakes.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};

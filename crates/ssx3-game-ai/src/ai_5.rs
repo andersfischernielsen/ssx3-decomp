@@ -1330,7 +1330,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderSpinSub_HandleInput",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

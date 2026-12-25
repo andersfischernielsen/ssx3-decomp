@@ -190,7 +190,7 @@ pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
 // --- RiderHandplantState_Setup. ----------------------------------------------------------------
 
 /// The pose's bone list (0x20-byte entries), and the spline hit's fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const HIT_POS: u32 = 0x0;
 const HIT_NORMAL: u32 = 0x10;
@@ -578,7 +578,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

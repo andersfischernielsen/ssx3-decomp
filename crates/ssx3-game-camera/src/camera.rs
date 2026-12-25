@@ -100,9 +100,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// camera object (`+0x84`).
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_WORLD: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 /// World up (`0x4ff160`), the side axis next to it (`0x4ff140`), the zero offset
 /// (`0x4ff120`), the manual camera's axis quad (`0x4ff130`).
@@ -113,29 +113,29 @@ const MANUAL_AXIS: u32 = 0x004f_f130;
 
 // The camera (`GameCamera`).
 const CAM_VTABLE: u32 = 0x90;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_CONTROLLER_A: u32 = 0xa4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_CONTROLLER_B: u32 = 0xa8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_CONTROLLER_C: u32 = 0xac;
 const CAM_DEFAULT3: u32 = GameCamera::ALGORITHM;
 /// The look-at point and the eye the collision avoidance moves are the embedded chase
 /// algorithm's (`cam_look_at`, `cam_eye`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_LOOK_AT: u32 = 0xe0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_EYE: u32 = 0x100;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_LIFT: u32 = 0x460;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_CONTACT_NORMAL: u32 = 0x470;
 const CAM_IGNORE: u32 = GameCamera::HINT;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_SAFE_EYE: u32 = 0x490;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_BLOCKED: u32 = 0x4a0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_SNAP: u32 = 0x4a4;
 /// The vtables the destructor installs.
 const CAM_VTABLE_DESTROYING: u32 = 0x0045_b888;
@@ -4346,7 +4346,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

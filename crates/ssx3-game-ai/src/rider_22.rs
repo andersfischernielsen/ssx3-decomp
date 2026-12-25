@@ -858,7 +858,7 @@ fn a_rider_load_step(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "Rider_LoadStep")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};

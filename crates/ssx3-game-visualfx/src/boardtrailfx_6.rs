@@ -509,7 +509,7 @@ fn a_transition_effect_ctor_random(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn a_pack_vertex(c: &mut Cpu) {
     let out = arg(c, 0);
     let col = arg(c, 1);
@@ -545,7 +545,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

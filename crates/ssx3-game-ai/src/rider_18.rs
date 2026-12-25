@@ -531,7 +531,7 @@ fn a_rider_launch_into_air(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_4298, a_rider_launch_into_air, "Rider_LaunchIntoAir")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

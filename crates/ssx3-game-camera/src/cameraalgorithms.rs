@@ -90,17 +90,17 @@ const GAME_GP: u32 = 0x004a_30f0;
 const SSX_APP: u32 = GAME_GP - 0x848;
 const APP_GAME: u32 = 0x84;
 /// The camera manager `{ int count; Camera* slot0; Camera* slot1 }` (`Game + 0x84`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CAMERA_MAN: u32 = 0x84;
 const CM_COUNT: u32 = 0x0;
 const CM_SLOT0: u32 = 0x4;
 const CM_SLOT1: u32 = 0x8;
 /// A camera: its controller word, and two words the reset clears and sets.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_CHASE: u32 = 0xa8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_FOLLOW_STATE: u32 = 0x460;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAM_COLLISION_FLAG: u32 = 0x4a4;
 /// The chase controller's method table word and its slot with the snap method.
 const CHASE_VTABLE: u32 = 0x14;
@@ -108,7 +108,7 @@ const CHASE_VT_SNAP: u32 = 0x20;
 /// The camera trigger manager (a global object).
 const TRIGGER_MAN: u32 = 0x004c_5830;
 /// `Game + 0x28`: pointer to the camera net's replay count.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_NET_COUNT: u32 = 0x28;
 
 // The chase controller (`ChaseCamController`).
@@ -470,7 +470,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

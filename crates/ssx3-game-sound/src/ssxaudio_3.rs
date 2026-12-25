@@ -824,7 +824,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // Tests: each function against its generated twin through `fakes::boundary_mapped`.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     const RLI_FIXED_FLAG: u32 = 0x874;

@@ -533,7 +533,6 @@ fn a_get_at(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};

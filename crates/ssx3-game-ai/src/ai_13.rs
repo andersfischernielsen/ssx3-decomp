@@ -817,7 +817,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The raw layouts of the typed parts the fixtures write.
     const OWNER_AI: u32 = 0x30;

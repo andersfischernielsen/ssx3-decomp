@@ -29,7 +29,6 @@ fn a_update(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0013_6958, a_update, "RiderStaticState_Update")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, fakes};

@@ -118,7 +118,7 @@ const GP_GR_MAN: u32 = 0x854;
 // The application, its game (`+0x84`) and the game's cut scene manager (`+0x64`, state `+0x10`:
 // 0 regular mode, 2 transition to regular mode).
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CUT_SCENE_MAN: u32 = 0x64;
 const CUT_SCENE_STATE: u32 = 0x10;
 const CUT_SCENE_REGULAR: u32 = 0;
@@ -587,7 +587,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_3be0, a_debug_printf, "ScriptMovie_DebugPrintf"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const BUILTIN_DELETE: u32 = 0x0031_7e50;
     use super::*;

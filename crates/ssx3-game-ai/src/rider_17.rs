@@ -717,7 +717,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_8388, a_rider_play_bump_anim, "Rider_PlayBumpAnim"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The handler's wipeout motion state (`+0x30`).
     const H_AIR_STATE: u32 = 0x30;

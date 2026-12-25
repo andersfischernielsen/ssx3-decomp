@@ -56,9 +56,9 @@ pub fn install_ports() {
     });
 }
 
-/// Register `ssx3_game::install` for this test binary (the crate's tests then run with the
-/// game's slot table, [`install_ports`]). Put it in the crate root, with `ssx3-game` and `ctor`
-/// as dev-dependencies.
+/// Install the game's slot table (`ssx3_game::install`, [`install_ports`]) in this test binary
+/// before any test runs, so a test's own slot setup (stubs, gated fakes) always lands on top of
+/// it. Put it in the crate root, with `ssx3-game` and `ctor` as dev-dependencies.
 #[macro_export]
 macro_rules! test_ports {
     () => {
@@ -66,6 +66,7 @@ macro_rules! test_ports {
         #[ctor::ctor(unsafe)]
         fn register_game_ports() {
             $crate::difftest::set_ports(ssx3_game::install);
+            $crate::difftest::install_ports();
         }
     };
 }

@@ -826,7 +826,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_8660, a_player_save_state, "Player_SaveState"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
     const PRED_SURFACE: u32 = 0x90;

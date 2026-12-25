@@ -434,7 +434,7 @@ mod native {
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::native::a_cps2_chunk_resolve_release;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

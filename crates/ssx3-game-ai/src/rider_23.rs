@@ -833,7 +833,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_d660, a_rider_place, "Rider_Place"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

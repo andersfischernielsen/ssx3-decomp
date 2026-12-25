@@ -1089,7 +1089,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderGroundState_Update",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const TABLE_SURFACES: u32 = 0x44;
