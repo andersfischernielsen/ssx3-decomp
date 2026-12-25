@@ -18,8 +18,8 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # Every game crate's tests with the differential tests included.defaults:
-  # Without the generated code they replay the outcomes recorded against it (crates/*/vectors.bin, docs/porting/oracle-vectors.md). 
+  # Every game crate's tests with the differential tests included.
+  # Without the generated code they replay the outcomes recorded against it (crates/*/vectors.bin, docs/porting/oracle-vectors.md).
   tests:
     name: Test shards (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
@@ -46,6 +46,42 @@ jobs:
       - name: Test
         run: python3 tools/vectors.py replay --shard ${{ matrix.shard }}/8 --timeout 600
 
+  crates:
+    name: Engine and runtime crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Production code never runs a generated body (the skeleton's bodies panic).
+      - name: No generated bodies in production code
+        run: python3 tools/prod_generated.py --check
+
+      - name: Python tools
+        run: python3 -m py_compile tools/*.py
+
+      - name: Standalone mutation tool
+        run: cargo check --locked --manifest-path tools/mutant-spans/Cargo.toml
+
+      - name: Build the binaries
+        run: cargo build --locked -p ssx3 --bins
+
+      - name: Unit tests
+        run: >
+          cargo test --locked
+          -p ssx3-engine -p ssx3 -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop
+          -p ssx3-core -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
+          -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -69,7 +105,7 @@ jobs:
   test:
     name: Test
     if: always()
-    needs: [tests, clippy]
+    needs: [tests, crates, clippy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
