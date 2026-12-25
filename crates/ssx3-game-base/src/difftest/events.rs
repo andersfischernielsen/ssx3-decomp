@@ -175,6 +175,7 @@ pub fn check_events(
         assert!(soft.is_empty(), "seed {seed} (soft): {:#?}", soft);
         let mut c = fresh();
         let mode = setup(&mut c, seed);
+        crate::difftest::fixture_in_ram(&c);
         let first = c.next_event;
         crate::difftest::run_generated(&mut c, generated);
         if mode != Events::Off {

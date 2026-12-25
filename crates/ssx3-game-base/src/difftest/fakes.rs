@@ -190,6 +190,7 @@ fn boundary_inner(
         let run = |f: fn(&mut Cpu), map: Option<MapFn>| {
             let mut c = super::fresh();
             setup(&mut c, seed);
+            super::fixture_in_ram(&c);
             c.hooks.kick = rec_kick;
             c.hooks.add_handler = rec_add_handler;
             c.hooks.remove_handler = rec_remove_handler;
@@ -277,6 +278,7 @@ pub fn check_reaching(
     for seed in 0..seeds {
         let mut c = super::fresh();
         setup(&mut c, seed);
+        super::fixture_in_ram(&c);
         super::run_generated(&mut c, generated);
         seen.extend(logged_returns(&mut c));
     }
