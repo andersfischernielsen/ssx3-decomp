@@ -154,9 +154,6 @@ fn boundary_inner(
         ranges.extend(skip.iter().cloned());
         let d = super::ram_diff_skipping(&a, &b, &ranges);
         assert!(d.is_empty(), "seed {seed}: {d:#?}");
-        if super::vectors::mode() == super::vectors::Mode::Record {
-            let _ = super::vectors::outcome(seed, &boundary_digest(&b, &log_b, sp, skip));
-        }
     }
     assert!(total_calls >= min_calls, "fake calls {total_calls}");
 }

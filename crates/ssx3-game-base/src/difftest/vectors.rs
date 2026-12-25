@@ -30,7 +30,11 @@ use super::fakes::mix;
 pub enum Mode {
     /// Oracle present: compare both sides (the default with `ee-reference`).
     Live,
-    /// Oracle present: compare, and write the typed side's digests (`SSX3_VECTORS=record`).
+    /// `SSX3_VECTORS=record`: run like a replay (the typed side alone, on the same image) and
+    /// write its digests. The outcomes are recorded exactly as a replay will see them: with the
+    /// old side beside it, state outside guest RAM (callees that are ports keep some across
+    /// seeds) would differ. `vectors.py record` runs each test live first, against the oracle,
+    /// and records it only if that passes.
     Record,
     /// No oracle (the skeleton build), or `SSX3_VECTORS=replay`: run the typed side only and
     /// check its digests against the recorded ones.
@@ -51,9 +55,10 @@ pub fn mode() -> Mode {
     })
 }
 
-/// No oracle runs in this process: the harness checks recorded digests instead.
+/// The typed side runs alone, without the oracle: the harness checks recorded digests (replay)
+/// or writes them (record), and skips what only the oracle can check.
 pub fn replay() -> bool {
-    mode() == Mode::Replay
+    matches!(mode(), Mode::Replay | Mode::Record)
 }
 
 /// A running 64-bit digest. With `SSX3_VECTORS_TRACE=<file>` it also keeps every item, and

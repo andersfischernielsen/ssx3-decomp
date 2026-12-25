@@ -412,11 +412,6 @@ pub fn compare_with(
         }
     }
     check_after(&a, &b, &mut hard);
-    if vectors::mode() == vectors::Mode::Record {
-        let mut d = vectors::Digest::default();
-        compare_digest(&mut d, &mut b, &calls_b);
-        let _ = vectors::outcome(0, &d);
-    }
     Report { hard, soft, lohi }
 }
 
@@ -924,12 +919,6 @@ pub fn compare_boundary(
         out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
     }
     out.extend(ram_diff(&a, &b, skip.clone()));
-    if out.is_empty() && vectors::mode() == vectors::Mode::Record {
-        let _ = vectors::outcome(
-            0,
-            &boundary_digest(&b, &calls_b, std::slice::from_ref(&skip)),
-        );
-    }
     out
 }
 
