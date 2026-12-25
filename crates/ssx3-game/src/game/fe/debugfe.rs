@@ -122,6 +122,7 @@ pub fn feui_input_direction_tail_75(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes;
 
@@ -322,12 +323,99 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
-    use crate::game::bx::bxstringctor::tests::alloc_base as alloc_base_bx;
-    use crate::game::bx::bxstringctor::tests::be_library as be_library_bx;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_machine_ctrl;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_CTRL;
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_MAGIC3;
+
+    pub(crate) const W_2: u32 = DATA + 0x5_0000;
+
+    pub(crate) const RM: u32 = DATA + 0x5_1000;
+
+    pub(crate) const RIDERS: u32 = DATA + 0x5_2000;
+
+    pub(crate) const BE_2: u32 = DATA + 0x5_3000;
+
+    pub(crate) const DB: u32 = DATA + 0x5_4000;
+
+    pub(crate) const VTS: u32 = DATA + 0x5_5000;
+
+    pub(crate) fn gp_at(off: i32) -> u32 {
+        GAME_GP.wrapping_add(off as u32)
+    }
+
+    /// A dummy world (`gp-0x848`), its player/bolt manager, the script DB and
+    /// the BELibrary singleton (`gp-0x1f04`).
+    pub(crate) fn base_3(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let r = machine(c, seed, salt, 0);
+        c.bus.write32(gp_at(-0x1f04), BE_2);
+        c.bus.write32(gp_at(-0x848), W_2);
+        c.bus.write32(W_2 + 0x7c, RM);
+        c.bus.write32(W_2 + 0x84, RM);
+        c.bus.write32(RM + 0x84, RIDERS);
+        c.bus.write32(RIDERS + 0x10, 0);
+        c.bus.write32(W_2 + 0x8c, DB);
+        c.bus.write32(DB + 4, VTS);
+        r
+    }
+
+    pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
+
+    pub(crate) fn run(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
+        for (i, a) in args.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
+        }
+        c.g[RA][0] = crate::difftest::RA as u64;
+        c.pc = addr;
+        f(c);
+        assert_eq!(
+            c.pc,
+            crate::difftest::RA,
+            "setup call {addr:#x} did not return"
+        );
+        c.g[V0][0]
+    }
+
+    /// [`base_3`] plus the size-class pool allocator and a dlmalloc arena.
+    pub(crate) fn alloc_base_bx(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let r = base_3(c, seed, salt);
+        c.bus.write32(GAME_GP + 0xdd8, 1);
+        const POOLS: [(u32, u32, u32); 7] = [
+            (0x2a70, 0x800, 8),
+            (0x2a60, 0x2000, 0x10),
+            (0x2a6c, 0x32000, 0x20),
+            (0x2a7c, 0x25800, 0x40),
+            (0x2a84, 0x25800, 0x80),
+            (0x2a78, 0x20000, 0x100),
+            (0x2a68, 0x20000, 0x200),
+        ];
+        let mut nodes = DATA + 0x24_000;
+        for (i, (slot_2, head, block)) in POOLS.into_iter().enumerate() {
+            let pool = DATA + 0x20_000 + 0x100 * i as u32;
+            let block_base = nodes;
+            for n in 0..16u32 {
+                let node = block_base + block * n;
+                c.bus.write32(node, if n == 15 { 0 } else { node + block });
+            }
+            c.bus.write32(pool + head, block_base);
+            c.bus.write32(GAME_GP + slot_2, pool);
+            nodes += block * 16;
+        }
+        run(
+            c,
+            0x0031_ff60,
+            ee::s10::DLHeap_InitArena,
+            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
+        );
+        r
+    }
+
+    /// The lazily built BELibrary singleton (`gp - 0x1f04`): a zeroed dummy so
+    /// the file/allocator paths fail fast instead of waiting on the disc.
+    pub(crate) fn be_library_bx(c: &mut Cpu) {
+        c.bus
+            .write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x30_0000);
+    }
 
     pub(crate) const FIX: u32 = DATA + 0x1010;
 

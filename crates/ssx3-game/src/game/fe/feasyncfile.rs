@@ -937,6 +937,8 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::sx;
     use std::collections::BTreeSet;
 
+    use crate::game::fe::debugfe::tests::{alloc_base_bx, be_library_bx};
+
     macro_rules! oc904_fakes {
         ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr, $post:expr)),* $(,)?) => {
             $(
@@ -2180,9 +2182,6 @@ pub(crate) mod tests {
     }
 
     oc926_fakes!();
-
-    use crate::game::bx::bxstringctor::tests::alloc_base as alloc_base_bx;
-    use crate::game::bx::bxstringctor::tests::be_library as be_library_bx;
 
     pub(crate) const FIX: u32 = DATA + 0x1010;
 
