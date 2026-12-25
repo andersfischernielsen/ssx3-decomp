@@ -8,17 +8,21 @@
       Without CRATE: every crate with a record directory. The record files are removed.
   vectors.py stats [CRATE...]
       Tests and outcomes per crate.
-  vectors.py replay [CRATE...] [--logs DIR] [--timeout SECONDS] [--update-pending]
+  vectors.py replay [CRATE...] [--shard K/N] [--logs DIR] [--timeout SECONDS] [--update-pending]
       Build every game crate's lib tests once (game profile, no oracle: replay mode) and run
       every test in its own process (tests share global state, such as the override slots, so
       a test's outcome must not depend on what runs beside it), in parallel, skipping the
       tests listed in crates/<crate>/vectors-pending.txt. Exits nonzero when a test fails. A
       test still running after --timeout seconds (default 600) is stopped and fails.
+      --shard K/N runs the K-th of N groups of crates (1-based), balanced by source size:
+      CI's matrix jobs.
       --update-pending writes each crate's failed tests into its vectors-pending.txt (to
       establish the list; CI never does this). This is what CI runs.
   vectors.py record [CRATE...] [--logs DIR] [--timeout SECONDS] [--update-pending]
-      The same against the oracle (each crate's `ee-reference` feature, SSX3_VECTORS=record,
-      SSX3_DIFF_STRICT=args): live comparisons, and the typed outcomes written for `pack`.
+      The same with the oracle (each crate's `ee-reference` feature): each test runs live
+      first (old against typed, SSX3_DIFF_STRICT=args), and if that passes again with
+      SSX3_VECTORS=record (the typed side alone, as a replay runs it), which writes its
+      outcomes for `pack`.
 
 vectors-pending.txt: the tests whose outcomes are not recorded yet because their fixture
 still needs data of the real executable (or does not end on the synthetic image). Replay
@@ -123,6 +127,20 @@ def game_crates() -> list:
     )
 
 
+def shard(crates: list, k: int, n: int) -> list:
+    """The k-th (1-based) of n groups of `crates`, balanced by source size (largest first, each
+    to the lightest group)."""
+    size = {c: sum(f.stat().st_size for f in (ROOT / "crates" / c / "src").rglob("*.rs"))
+            for c in crates}
+    groups = [[] for _ in range(n)]
+    load = [0] * n
+    for c in sorted(crates, key=lambda c: (-size[c], c)):
+        i = load.index(min(load))
+        groups[i].append(c)
+        load[i] += size[c]
+    return sorted(groups[k - 1])
+
+
 def pending_path(krate: str) -> Path:
     return ROOT / "crates" / krate / "vectors-pending.txt"
 
@@ -164,24 +182,31 @@ def build(crates: list, oracle: bool) -> dict:
     return exes
 
 
-def run_one(exe: str, name: str, cwd: Path, env: dict, timeout: int):
-    """One test in its own process (no other test shares its globals); (name, status, output)."""
-    try:
-        p = subprocess.run([exe, "--exact", name, "--test-threads=1"], cwd=cwd, env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace")
-        return name, f"stopped after {timeout} s", out
-    out = p.stdout.decode(errors="replace")
-    return name, "ok" if p.returncode == 0 else "FAILED", out
+def run_one(exe: str, name: str, cwd: Path, envs: list, timeout: int):
+    """One test in its own process (no other test shares its globals), once per environment in
+    `envs` while it passes; (name, status, output)."""
+    out = ""
+    for env in envs:
+        try:
+            p = subprocess.run([exe, "--exact", name, "--test-threads=1"], cwd=cwd, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            out = (e.stdout or b"").decode(errors="replace")
+            return name, f"stopped after {timeout} s", out
+        out = p.stdout.decode(errors="replace")
+        if p.returncode != 0:
+            return name, "FAILED", out
+    return name, "ok", out
 
 
 def run_binary(krate: str, exe: str, skips: list, log: Path, timeout: int, oracle: bool):
     """Run a crate's tests, each in its own process, in parallel; {failed test: output}."""
     cwd = ROOT / "crates" / krate
     env = dict(os.environ, CARGO_MANIFEST_DIR=str(cwd))
-    if oracle:
-        env.update(SSX3_VECTORS="record", SSX3_DIFF_STRICT="args")
+    env.pop("SSX3_VECTORS", None)
+    # Record: live against the oracle first, then (if that passes) the typed side alone,
+    # recording what a replay will check.
+    envs = [dict(env, SSX3_DIFF_STRICT="args"), dict(env, SSX3_VECTORS="record")] if oracle else [env]
     listed = subprocess.run([exe, "--list", "--format", "terse"], cwd=cwd, env=env,
                             stdout=subprocess.PIPE, text=True, check=True).stdout
     skip = set(skips)
@@ -189,7 +214,7 @@ def run_binary(krate: str, exe: str, skips: list, log: Path, timeout: int, oracl
     tests = [t for t in tests if t not in skip]
     failed = {}
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        jobs = [pool.submit(run_one, exe, t, cwd, env, timeout) for t in tests]
+        jobs = [pool.submit(run_one, exe, t, cwd, envs, timeout) for t in tests]
         for job in concurrent.futures.as_completed(jobs):
             name, status, out = job.result()
             if status != "ok":
@@ -232,7 +257,7 @@ def main() -> None:
     opts = {}
     it = iter(args[1:])
     for a in it:
-        if a in ("--logs", "--timeout"):
+        if a in ("--logs", "--timeout", "--shard"):
             opts[a] = next(it)
         elif a.startswith("--"):
             opts[a] = True
@@ -242,6 +267,10 @@ def main() -> None:
         pack(rest, "--fresh" in opts)
     elif args[0] in ("replay", "record"):
         oracle = args[0] == "record"
+        if "--shard" in opts:
+            k, n = map(int, opts["--shard"].split("/"))
+            rest = shard(rest or game_crates(), k, n)
+            print(f"shard {k}/{n}: {' '.join(rest)}", flush=True)
         logs = Path(opts.get("--logs", ROOT / "target" / f"vectors-{args[0]}-logs"))
         run(rest, logs, int(opts.get("--timeout", 600)), "--update-pending" in opts, oracle)
     else:
