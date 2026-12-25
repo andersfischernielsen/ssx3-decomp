@@ -469,9 +469,15 @@ fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::pro
         d.u64(b.lo[p]);
         d.u64(b.hi[p]);
     }
-    // The deadlines (`events::check_events` compares them).
+    // The deadlines (`events::check_events` compares them). A `next_event` still at the
+    // cycle budget `fresh` set is a marker: the budget is a local setting (`SSX3_CYCLE_BUDGET`).
     let m = ssx3_ps2::mr!(b);
-    for v in [b.next_event, m.sched.next_vblank, m.sched.next_vblank_end] {
+    let next_event = if b.next_event == cycle_budget() {
+        u64::MAX - 1
+    } else {
+        b.next_event
+    };
+    for v in [next_event, m.sched.next_vblank, m.sched.next_vblank_end] {
         d.u64(v);
     }
     d.u64(m.hw.next_timer_event().unwrap_or(u64::MAX));
