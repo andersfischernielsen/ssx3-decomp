@@ -875,7 +875,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The rider's fields the fixtures place by offset.
     const R_DIST_TO_FINISH: u32 = 0x4d8;

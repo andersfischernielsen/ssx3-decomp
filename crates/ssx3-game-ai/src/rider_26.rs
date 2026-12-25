@@ -205,7 +205,7 @@ fn a_rider_place_at_matrix(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0012_34d0, a_rider_place_at_matrix, "Rider_PlaceAtMatrix")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

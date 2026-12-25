@@ -92,11 +92,11 @@ const MDF_DTOR: u32 = 0x0031_4988;
 const R_POSITION: u32 = 0x110;
 const R_SCRIPT_OBJ: u32 = 0x6d0;
 /// The test fixtures write these raw.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_MODEL: u32 = 0x780;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_AI_INDEX: u32 = 0x86c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const R_SCRIPT_SOUND_IDS: u32 = 0xb08;
 
 /// The script event: its sound list head (`+0xc`).
@@ -580,7 +580,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

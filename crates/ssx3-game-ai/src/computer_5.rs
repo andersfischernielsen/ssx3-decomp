@@ -698,8 +698,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     /// The score object's points word.
     const SCORE_POINTS: u32 = 0x198;
     // The rider's guest layout the fixtures write (the code reads `race::rider::Rider`).
@@ -898,9 +899,9 @@ mod tests {
         let n = next_call(c, C_ATAN);
         let x = f32::from_bits(c.f[12]);
         let v = if n % 5 == 4 {
-            -(x.atan().abs() + 4.0)
+            -(x.patan().abs() + 4.0)
         } else {
-            x.atan()
+            x.patan()
         };
         answer_f(c, v.to_bits());
     }

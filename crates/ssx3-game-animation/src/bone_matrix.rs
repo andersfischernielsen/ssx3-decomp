@@ -280,7 +280,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0031_0120, build_bone_matrix, "RiderModel_BuildBoneMatrix")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

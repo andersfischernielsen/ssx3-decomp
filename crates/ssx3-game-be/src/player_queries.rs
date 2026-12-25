@@ -137,7 +137,7 @@ fn rival_level(c: &mut Cpu) {
     answer(c, |c| be_aggression_int_get_rival_level(c, rider, other));
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

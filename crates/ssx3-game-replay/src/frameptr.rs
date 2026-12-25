@@ -64,9 +64,9 @@ const RIDER_SET_INPUT_ENABLED: u32 = 0x0015_dfd8;
 /// manager at `+0x88` of the game.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_RIDERS: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_INSTANCES: u32 = 0x88;
 const RIDERS_COUNT: u32 = 0x0;
 const RIDERS_ARRAY: u32 = 0x4;
@@ -596,14 +596,14 @@ const AUDIO_ON_REPLAY_BEGIN: u32 = 0x0028_f200;
 /// `SSXApp +0xb0`: the input of each player (pointer array).
 const APP_INPUTS: u32 = 0xb0;
 /// `Game +0x48 -> +0x14`: the replay speed controller (else the one at `gp + 0x2968`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_SPEED_HOLDER: u32 = 0x48;
 const SPEED_HOLDER_CONTROLLER: u32 = 0x14;
 const SPEED_CONTROLLER_DEFAULT: u32 = 0x004a_5a58;
 /// `Game +0xc -> +0x7c`: the AI's number of players allocated.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PLAYERS_ALLOCATED: u32 = 0x7c;
 /// Vtable slots (`{ i16 delta; i16; u32 fn }`): the speed controller's set (`+0x10`), a frame's
 /// destructor (`+0x38`), a chase controller's `snapCurrent` (`+0x20`, its vtable at `+0x14`).
@@ -1479,7 +1479,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_f8a0, a_begin_playback, "Replay_BeginPlayback"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

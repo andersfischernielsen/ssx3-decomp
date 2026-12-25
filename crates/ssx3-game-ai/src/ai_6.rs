@@ -557,7 +557,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_91e0, a_ai_render, "AI_Render"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
 
     // The AI manager's guest layout the fixture writes (the code reads `race::Ai`).

@@ -39,11 +39,11 @@ const ENGINE_SOUND: u32 = 0x14;
 const STATE_STACK: u32 = 0x18;
 const APP_BACKEND: u32 = 0x78;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_ENGINE: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_STATE: u32 = 0x214;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_RESTART_BLOCKED: u32 = 0x224;
 const HUD_REPLAY: u32 = 0x64;
 const HUD_REQUEST: u32 = 0x68;
@@ -635,7 +635,7 @@ macro_rules! state_adapter {
     };
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn on_activate_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let previous = abi::arg64(c, 1);
@@ -658,9 +658,9 @@ state_adapter!(init_mode2_a, init_mode, 2);
 state_adapter!(init_mode3_a, init_mode, 3);
 state_adapter!(init_mode4_a, init_mode, 4);
 state_adapter!(init_mode5_a, init_mode, 5);
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 state_adapter!(resume_audio_a, resume_game_audio);
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 state_adapter!(shutdown_a, shutdown);
 
 fn init_mode6_a(c: &mut Cpu) {
@@ -684,7 +684,7 @@ fn play_icon_anim_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn init_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let globals = c.g[GP][0] as u32;
@@ -695,7 +695,7 @@ fn init_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn on_widget_action_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let widget = abi::arg64(c, 1);
@@ -751,7 +751,7 @@ fn transition_in_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn update_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let globals = c.g[GP][0] as u32;
@@ -810,7 +810,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

@@ -13,8 +13,10 @@ use crate::guest::Addr;
 use crate::ps2f::{FpuF32 as F, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -39,19 +41,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// ChaseCameraAlgorithm
-const LOOK_AT: u32 = 0x20;
-const TARGET_PTR: u32 = 0x30;
-const DESIRED_EYE: u32 = 0x40;
-const PREVIOUS_POSITION: u32 = 0xa0;
-const HANDPLANT_OFFSET: u32 = 0xb0;
-const RAIL_OFFSET: u32 = 0xc0;
-const LOW_SPEED_OFFSET: u32 = 0x1a0;
-const HANDPLANT_TIME: u32 = 0x1e0;
-const RAIL_WEIGHT: u32 = 0x214;
-const LOW_SPEED_WEIGHT: u32 = 0x248;
-const HANDPLANT_LIFT: u32 = 0x2b8;
-const LOW_SPEED_STATE: u32 = 0x300;
+/// A chase-algorithm vector field as VU lanes.
+fn vec(v: [u32; 4]) -> Vec4 {
+    Vec4 {
+        x: VuF32(v[0]),
+        y: VuF32(v[1]),
+        z: VuF32(v[2]),
+        w: VuF32(v[3]),
+    }
+}
+
+/// VU lanes as a chase-algorithm vector field.
+fn field(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
 
 // RiderCamState
 const POSITION: u32 = 0x10;
@@ -91,34 +94,37 @@ enum PlantPhase {
 /// Capture the look-to-eye displacement while planted, then release the
 /// constraint over the given duration. The timer pool already tracks Hz.
 fn handplant_eye(c: &mut Cpu, camera: Addr, planted: bool, duration: F) -> PlantPhase {
-    let timer = camera.off(HANDPLANT_TIME);
-    let saved = camera.off(HANDPLANT_OFFSET);
     if planted {
-        let look = camera.off(LOOK_AT).read_vec4(c);
-        let eye = camera.off(DESIRED_EYE).read_vec4(c);
+        let (look, eye) = read_chase(c, camera.0, |x| (vec(x.target_pos), vec(x.position)));
         let offset = sub(c, look, eye);
-        timer.write_fpu(c, F::ZERO);
-        saved.write_vec4(c, offset);
+        with_chase(c, camera.0, |x| {
+            x.seconds_since_handplant = F::ZERO.0;
+            x.last_handplant_look = field(offset);
+        });
         return PlantPhase::Planted;
     }
 
-    let elapsed = timer.read_fpu(c);
+    let elapsed = F(read_chase(c, camera.0, |x| x.seconds_since_handplant));
     if !abi::c_lt_s(c, elapsed, FIVE) {
         return PlantPhase::Released(elapsed);
     }
     let next = elapsed + gp_float(c, 0x6aa4);
     let active = abi::c_lt_s(c, next, duration);
-    timer.write_fpu(c, next);
+    with_chase(c, camera.0, |x| x.seconds_since_handplant = next.0);
     if !active {
         return PlantPhase::Released(next);
     }
     let weight = ease(c, next.div(duration));
-    let look = camera.off(LOOK_AT).read_vec4(c);
-    let offset = saved.read_vec4(c);
+    let (look, offset, eye) = read_chase(c, camera.0, |x| {
+        (
+            vec(x.target_pos),
+            vec(x.last_handplant_look),
+            vec(x.position),
+        )
+    });
     let held_eye = sub(c, look, offset);
-    let eye = camera.off(DESIRED_EYE).read_vec4(c);
     let result = blend(c, held_eye, eye, weight);
-    camera.off(DESIRED_EYE).write_vec4(c, result);
+    with_chase(c, camera.0, |x| x.position = field(result));
     PlantPhase::Blending(weight)
 }
 
@@ -130,17 +136,20 @@ fn handplant_lift(
     keep: F,
     decay: F,
 ) -> (F, F) {
-    let old = camera.off(HANDPLANT_LIFT).read_fpu(c);
+    let (old, z) = read_chase(c, camera.0, |x| {
+        (F(x.last_handplant_rise), F(x.position[2]))
+    });
     let lift = if planted {
         let k = per_tick_factor(c, keep);
         k * old + (F::ONE - k) * height
     } else {
         per_tick_factor(c, decay) * old
     };
-    let eye_z = camera.off(DESIRED_EYE + 8);
-    let raised = eye_z.read_fpu(c) + lift;
-    camera.off(HANDPLANT_LIFT).write_fpu(c, lift);
-    eye_z.write_fpu(c, raised);
+    let raised = z + lift;
+    with_chase(c, camera.0, |x| {
+        x.last_handplant_rise = lift.0;
+        x.position[2] = raised.0;
+    });
     (raised, lift)
 }
 
@@ -153,7 +162,7 @@ fn a_apply_handplant_hold(c: &mut Cpu) {
         let planted = rider.off(IS_HANDPLANT).read_u32(c) != 0;
         let phase = handplant_eye(c, camera, planted, duration);
         let position = rider.off(POSITION).read_vec4(c);
-        camera.off(PREVIOUS_POSITION).write_vec4(c, position);
+        with_chase(c, camera.0, |x| x.last_rider_pos = field(position));
         let flag = rider.off(IS_HANDPLANT).lw(c);
         let (raised, lift) = handplant_lift(c, camera, flag != 0, height, keep, decay);
 
@@ -221,13 +230,17 @@ fn rail_pullback(
     height: F,
     keep: F,
 ) -> Pullback {
-    let eye = camera.off(DESIRED_EYE).read_vec4(c);
-    let look = camera.off(LOOK_AT).read_vec4(c);
+    let (eye, look, old) = read_chase(c, camera.0, |x| {
+        (
+            vec(x.position),
+            vec(x.target_pos),
+            F(x.view_cam_last_factor),
+        )
+    });
     let displacement = sub(c, eye, look);
-    let old = camera.off(RAIL_WEIGHT).read_fpu(c);
     let k = per_tick_factor(c, keep);
     let weight = k * old + (F::ONE - k) * target;
-    camera.off(RAIL_WEIGHT).write_fpu(c, weight);
+    with_chase(c, camera.0, |x| x.view_cam_last_factor = weight.0);
 
     let direction = pullback_direction(c, displacement);
     let mut pull = scale(c, direction, weight * back);
@@ -245,7 +258,7 @@ fn rail_pullback(
     };
     let offset = add(c, pull, lateral);
     let moved = add(c, eye, offset);
-    camera.off(DESIRED_EYE).write_vec4(c, moved);
+    with_chase(c, camera.0, |x| x.position = field(moved));
     Pullback {
         offset,
         squares,
@@ -260,7 +273,7 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
     let camera = Addr(algorithm as u32);
     let [side, back, height, keep] = [0, 1, 2, 3].map(|i| abi::farg(c, i));
     with_frame(c, 0x90, |c| {
-        let target = camera.off(TARGET_PTR).lw(c);
+        let target = sx(read_chase(c, camera.0, |x| x.target));
         let table = Addr(target as u32).lw(c);
         let sliding = VSlot::read(c, table, 0xc0);
         abi::set_reg(c, A1, target);
@@ -293,25 +306,40 @@ const OFF: u32 = 3;
 /// Reversing a blend keeps the current weight. Only a fresh hold
 /// captures the displacement, and only leaving a full hold starts at one.
 fn transition(c: &mut Cpu, camera: Addr, previous: u32, want: bool) {
-    let state = camera.off(LOW_SPEED_STATE);
-    let weight = camera.off(LOW_SPEED_WEIGHT);
     match (previous, want) {
         (OFF, true) => {
-            state.write_u32(c, BLENDING_IN);
-            weight.write_fpu(c, F::ZERO);
-            let look = camera.off(LOOK_AT).read_vec4(c);
-            let eye = camera.off(DESIRED_EYE).read_vec4(c);
+            with_chase(c, camera.0, |x| {
+                x.slow_cam_state = BLENDING_IN as i32;
+                x.slow_cam_blend = F::ZERO.0;
+            });
+            let (look, eye) = read_chase(c, camera.0, |x| (vec(x.target_pos), vec(x.position)));
             let saved = sub(c, look, eye);
-            camera.off(LOW_SPEED_OFFSET).write_vec4(c, saved);
+            with_chase(c, camera.0, |x| x.slow_cam_enter_look = field(saved));
         }
-        (HELD, false) => {
-            state.write_u32(c, BLENDING_OUT);
-            weight.write_fpu(c, F::ONE);
-        }
-        (BLENDING_IN, false) => state.write_u32(c, BLENDING_OUT),
-        (BLENDING_OUT, true) => state.write_u32(c, BLENDING_IN),
+        (HELD, false) => with_chase(c, camera.0, |x| {
+            x.slow_cam_state = BLENDING_OUT as i32;
+            x.slow_cam_blend = F::ONE.0;
+        }),
+        (BLENDING_IN, false) => set_state(c, camera, BLENDING_OUT),
+        (BLENDING_OUT, true) => set_state(c, camera, BLENDING_IN),
         _ => {}
     }
+}
+
+fn set_state(c: &mut Cpu, camera: Addr, state: u32) {
+    with_chase(c, camera.0, |x| x.slow_cam_state = state as i32);
+}
+
+fn get_state(c: &mut Cpu, camera: Addr) -> u32 {
+    read_chase(c, camera.0, |x| x.slow_cam_state as u32)
+}
+
+fn get_blend(c: &mut Cpu, camera: Addr) -> F {
+    F(read_chase(c, camera.0, |x| x.slow_cam_blend))
+}
+
+fn set_blend(c: &mut Cpu, camera: Addr, weight: F) {
+    with_chase(c, camera.0, |x| x.slow_cam_blend = weight.0);
 }
 
 enum Hold {
@@ -322,27 +350,25 @@ enum Hold {
 
 /// Both ramp increments are already per tick in the literal pool.
 fn advance_hold(c: &mut Cpu, camera: Addr, want: bool, in_time: F, out_time: F) -> Hold {
-    let state = camera.off(LOW_SPEED_STATE);
-    let weight = camera.off(LOW_SPEED_WEIGHT);
-    let previous = state.read_u32(c);
+    let previous = get_state(c, camera);
     transition(c, camera, previous, want);
-    match state.read_u32(c) {
+    match get_state(c, camera) {
         BLENDING_IN => {
             let step = gp_float(c, 0x6928).div(in_time);
-            let next = (weight.read_fpu(c) + step).min(F::ONE);
-            weight.write_fpu(c, next);
+            let next = (get_blend(c, camera) + step).min(F::ONE);
+            set_blend(c, camera, next);
             if next.eq_s(F::ONE) {
-                state.write_u32(c, HELD);
+                set_state(c, camera, HELD);
             }
             Hold::Active(next)
         }
         BLENDING_OUT => {
             let step = gp_float(c, 0x6924).div(out_time);
-            let next = (weight.read_fpu(c) - step).max(F::ZERO);
-            weight.write_fpu(c, next);
+            let next = (get_blend(c, camera) - step).max(F::ZERO);
+            set_blend(c, camera, next);
             if next.eq_s(F::ZERO) {
                 abi::set_fcc(c, true);
-                state.write_u32(c, OFF);
+                set_state(c, camera, OFF);
                 Hold::Released {
                     step,
                     weight: next,
@@ -353,7 +379,7 @@ fn advance_hold(c: &mut Cpu, camera: Addr, want: bool, in_time: F, out_time: F) 
             }
         }
         OFF => Hold::Inactive,
-        _ => Hold::Active(weight.read_fpu(c)),
+        _ => Hold::Active(get_blend(c, camera)),
     }
 }
 
@@ -369,10 +395,14 @@ struct HeldView {
 /// new distance is the mean of the free and blended distances.
 fn held_view(c: &mut Cpu, camera: Addr, position: Vec4, progress: F) -> HeldView {
     let weight = ease(c, progress);
-    let look = camera.off(LOOK_AT).read_vec4(c);
-    let eye = camera.off(DESIRED_EYE).read_vec4(c);
+    let (look, eye, held) = read_chase(c, camera.0, |x| {
+        (
+            vec(x.target_pos),
+            vec(x.position),
+            vec(x.slow_cam_enter_look),
+        )
+    });
     let free = sub(c, look, eye);
-    let held = camera.off(LOW_SPEED_OFFSET).read_vec4(c);
     let mixed = blend(c, free, held, weight);
     let original = F(length(c, free).0);
     let magnitude = F(length(c, mixed).0);
@@ -380,9 +410,11 @@ fn held_view(c: &mut Cpu, camera: Addr, position: Vec4, progress: F) -> HeldView
     let correction = (original * HALF + half_length).div(magnitude);
     let displacement = scale(c, mixed, correction);
     let new_look = blend(c, look, position, weight);
-    camera.off(LOOK_AT).write_vec4(c, new_look);
     let new_eye = sub(c, new_look, displacement);
-    camera.off(DESIRED_EYE).write_vec4(c, new_eye);
+    with_chase(c, camera.0, |x| {
+        x.target_pos = field(new_look);
+        x.position = field(new_eye);
+    });
     HeldView {
         eye: new_eye,
         weight,
@@ -447,9 +479,8 @@ const ZERO_VECTOR: Addr = Addr(0x004f_f120);
 /// Align to the rider's velocity while preserving the look-at distance.
 /// A stationary rider still executes the final subtraction on VU0.
 fn rail_correction(c: &mut Cpu, camera: Addr, velocity: Option<Vec4>, height: F) -> (Vec4, F) {
-    let eye = camera.off(DESIRED_EYE).read_vec4(c);
+    let (eye, look) = read_chase(c, camera.0, |x| (vec(x.position), vec(x.target_pos)));
     let (desired, speed) = if let Some(direction) = velocity {
-        let look = camera.off(LOOK_AT).read_vec4(c);
         let delta = sub(c, look, eye);
         let distance = F(length(c, delta).0);
         let speed = F(length(c, direction).0);
@@ -466,15 +497,16 @@ fn rail_correction(c: &mut Cpu, camera: Addr, velocity: Option<Vec4>, height: F)
 
 fn rail_align(c: &mut Cpu, camera: Addr, correction: Vec4, keep: F) -> (Vec4, F) {
     let k = per_tick_factor(c, keep);
-    let old = camera.off(RAIL_OFFSET).read_vec4(c);
+    let (old, eye) = read_chase(c, camera.0, |x| (vec(x.last_rail_move), vec(x.position)));
     // Multiply by k directly. Recovering it as 1 - (1 - k) can round.
     let retained = scale(c, old, k);
     let applied = scale(c, correction, F::ONE - k);
     let offset = add(c, retained, applied);
-    camera.off(RAIL_OFFSET).write_vec4(c, offset);
-    let eye = camera.off(DESIRED_EYE).read_vec4(c);
     let moved = add(c, eye, offset);
-    camera.off(DESIRED_EYE).write_vec4(c, moved);
+    with_chase(c, camera.0, |x| {
+        x.last_rail_move = field(offset);
+        x.position = field(moved);
+    });
     (offset, F::ONE - k)
 }
 
@@ -509,7 +541,6 @@ fn a_apply_rail_align(c: &mut Cpu) {
     });
 }
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine};

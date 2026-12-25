@@ -11,6 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
+use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -25,17 +26,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "ChaseCameraAlgorithm_UpdateAirTransitions",
     ),
 ];
-
-// ChaseCameraAlgorithm
-const TARGET: u32 = 0x30;
-const AIR_SWING_TIME: u32 = 0x22c;
-const SINCE_HANDPLANT: u32 = 0x2c0;
-const TAKEOFF_COUNTDOWN: u32 = 0x2c4;
-const LAST_AIR_FRAME: u32 = 0x2cc;
-const IS_DROP: u32 = 0x2d0;
-const WAS_AIRBORNE: u32 = 0x2d4;
-const AIR_SWING_SET_UP: u32 = 0x2d8;
-const AIR_CURVE_ACTIVE: u32 = 0x2e0;
 
 // RiderCamState
 const VELOCITY: u32 = 0x20;
@@ -53,18 +43,20 @@ const ONE: FpuF32 = FpuF32::ONE;
 
 /// Count updates after release. Only the two limits and the linear fade
 /// step change with the tick rate. Both count comparisons are signed.
-fn handplant_fade(c: &mut Cpu, counter: Addr, planted: bool) -> FpuF32 {
+fn handplant_fade(c: &mut Cpu, algorithm: Addr, planted: bool) -> FpuF32 {
     abi::set_word(c, AT, ONE.0);
     if planted {
-        counter.write_u32(c, 0);
+        with_chase(c, algorithm.0, |a| a.frames_since_handplant = 0);
         return ONE;
     }
-    let previous = counter.lw(c);
+    let previous = read_chase(c, algorithm.0, |a| a.frames_since_handplant) as i64 as u64;
     let cap = tick::ticks_from_frames60(c, 820);
     if (previous as i64) < i64::from(cap) {
-        counter.write_u32(c, (previous as u32).wrapping_add(1));
+        with_chase(c, algorithm.0, |a| {
+            a.frames_since_handplant = (previous as u32).wrapping_add(1) as i32;
+        });
     }
-    let elapsed = counter.lw(c);
+    let elapsed = read_chase(c, algorithm.0, |a| a.frames_since_handplant) as i64 as u64;
     let hold_ticks = tick::ticks_from_frames60(c, 120);
     let holding = (elapsed as i64) < i64::from(hold_ticks);
     let fade = if holding {
@@ -94,7 +86,7 @@ fn a_update_handplant_fade(c: &mut Cpu) {
     let state = Addr(abi::arg(c, 1));
     let plant = state.off(IS_HANDPLANT).lw(c);
     abi::set_reg(c, V0, plant);
-    let fade = handplant_fade(c, camera.off(SINCE_HANDPLANT), plant != 0);
+    let fade = handplant_fade(c, camera, plant != 0);
     abi::set_fpr(c, 3, fade);
     state.off(HANDPLANT_FADE).write_fpu(c, fade);
     abi::ret(c);
@@ -147,7 +139,7 @@ fn taking_drop(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool
     if !abi::c_lt_s(c, steep, vertical) {
         return false;
     }
-    let target = camera.off(TARGET).lw(c);
+    let target = read_chase(c, camera.0, |a| a.target) as i32 as i64 as u64;
     let normal = previous_normal(c, target);
     let normal_z = FpuF32(normal.z.0);
     let limit = gp_float(c, 0x6aec);
@@ -158,18 +150,24 @@ fn taking_drop(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool
 
 fn takeoff(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> Flow {
     if taking_drop(c, camera, speed, velocity) {
-        camera.off(AIR_SWING_TIME).write_fpu(c, ZERO);
-        camera.off(IS_DROP).write_u32(c, 1);
+        with_chase(c, camera.0, |a| {
+            a.half_pipe_init_wait = ZERO.0;
+            a.doing_half_pipe_cam = 1;
+        });
     }
-    camera.off(WAS_AIRBORNE).write_u32(c, 1);
+    with_chase(c, camera.0, |a| a.airborne_last_frame = 1);
     abi::set_reg(c, V0, 1);
     call_ptr(c, FRAME_COUNTER, 0x0016_2b0c)?;
-    let last = camera.off(LAST_AIR_FRAME).lw(c);
-    let curve = camera.off(AIR_CURVE_ACTIVE).lw(c);
+    let (last, curve) = read_chase(c, camera.0, |a| {
+        (
+            a.last_air_frame as i64 as u64,
+            a.applying_air_func as i64 as u64,
+        )
+    });
     let grounded = abi::r32(c, V0).wrapping_sub(last as u32) as i32;
     let minimum = tick::ticks_from_frames60(c, 31);
     if curve == 0 && i64::from(grounded) >= i64::from(minimum) {
-        camera.off(TAKEOFF_COUNTDOWN).write_u32(c, 15);
+        with_chase(c, camera.0, |a| a.air_cam_setup_countdown = 15);
     }
     abi::set_reg(c, V1, last);
     abi::set_reg(c, A0, curve);
@@ -178,9 +176,8 @@ fn takeoff(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> Flow {
 
 fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
     let air = state.off(IS_AIR);
-    let was = camera.off(WAS_AIRBORNE);
     let airborne = air.read_u32(c) != 0;
-    let previous = was.lw(c);
+    let previous = read_chase(c, camera.0, |a| a.airborne_last_frame) as i64 as u64;
     let stamp = if airborne && previous != 0 {
         previous
     } else {
@@ -189,9 +186,11 @@ fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
             let velocity = state.off(VELOCITY).read_vec4(c);
             takeoff(c, camera, speed, velocity)?;
         } else if previous != 0 {
-            was.write_u32(c, 0);
-            camera.off(IS_DROP).write_u32(c, 0);
-            camera.off(AIR_SWING_SET_UP).write_u32(c, 0);
+            with_chase(c, camera.0, |a| {
+                a.airborne_last_frame = 0;
+                a.doing_half_pipe_cam = 0;
+                a.half_pipe_cam_initialized = 0;
+            });
         }
         // The first counter call can change the rider state.
         air.lw(c)
@@ -200,7 +199,7 @@ fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
     if stamp != 0 {
         call_ptr(c, FRAME_COUNTER, 0x0016_2b60)?;
         let frame = abi::r32(c, V0);
-        camera.off(LAST_AIR_FRAME).write_u32(c, frame);
+        with_chase(c, camera.0, |a| a.last_air_frame = frame as i32);
     }
     Ok(())
 }
@@ -212,7 +211,6 @@ fn a_update_air_transitions(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};

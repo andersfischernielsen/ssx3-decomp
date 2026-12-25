@@ -380,7 +380,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_37c8, a_movie_dtor, "ScriptMovie_dtor"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

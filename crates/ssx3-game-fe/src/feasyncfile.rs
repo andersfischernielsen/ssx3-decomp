@@ -3319,7 +3319,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 // from its call log (`map`) because the typed side hashes the owned text.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
