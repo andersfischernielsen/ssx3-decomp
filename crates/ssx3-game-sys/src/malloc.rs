@@ -1108,7 +1108,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_44a0, a_sbrk, "_sbrk"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{

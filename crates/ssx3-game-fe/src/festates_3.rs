@@ -5385,7 +5385,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 // the screen/state/app objects, the interfaces, the locale, the widgets, an async manager and a
 // scratch area); gate word 0x0148f000, magic 0x4e313703.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

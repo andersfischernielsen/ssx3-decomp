@@ -4069,7 +4069,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -6349,7 +6348,6 @@ mod tests {
 /// old side calls; their RAM effect stays in the whole-RAM diff (except the stack window and the
 /// printf chain's own statics).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod widget_created_tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -6564,7 +6562,6 @@ mod widget_created_tests {
 /// `StrHash` runs real code on both sides. The popup builder and `Show` are fakes; the localised
 /// string slot is a fake that answers a wide format chosen by the seed.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod checking_card_tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -6740,7 +6737,6 @@ mod checking_card_tests {
 /// Rust (`sprintf`, `UStr_Sprintf`, `StrHash`, `Utf8DecodeToUCS2`, `UI_AsciiToWide`, `strcmp`,
 /// `Font_FindLineBreakW`) run real code on the old side and are dropped from the comparison.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod f7c_tests {
     use super::*;
     use crate::difftest::{self, fakes};

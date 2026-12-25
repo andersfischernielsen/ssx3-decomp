@@ -27,7 +27,7 @@ fn a_trick_get_grab_name(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_6938, a_trick_get_grab_name, "Trick_GetGrabName")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

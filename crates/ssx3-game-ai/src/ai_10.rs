@@ -113,7 +113,7 @@ const RIDER_VELOCITY: u32 = 0x1e0;
 /// start tests for 1; the part is also the state passed to the state callees. Its angular
 /// velocity (`+0x30`) is what the animation speed reads as the owner's velocity.
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODEL_POSES: u32 = MODEL_BONES;
 /// The animation controller's scale (`+0x1c`); a sequence's speed (`+0x10`) and scale (`+0x90`).
 const ANIM_SCALE: u32 = 0x1c;
@@ -140,17 +140,17 @@ const SPIN_REVERSE_ANIM: u32 = 0x120;
 /// (`computers`, the old "mission" list) and the actor list (`actors`). An actor holds its rider
 /// (`+0x18`), the rider the replay object (`+0x77c`), whose vtable is at `+0xde8` (slot 2 is
 /// `Save`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PLAYERS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_MISSION: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ACTORS: u32 = 0x5c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_PLAYERS: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_MISSION: u32 = 0x80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_ACTORS: u32 = 0x84;
 const ACTOR_RIDER: u32 = 0x18;
 const REPLAY_VTABLE: u32 = 0xde8;
@@ -893,7 +893,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The raw layouts the fixtures write (the typed parts' own fields).
     const OWNER_STATE: u32 = 0x30;

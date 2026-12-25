@@ -243,7 +243,7 @@ mod rate_tests {
 ///
 /// The generated bodies set the MAC and status flags with every operation. The typed ones leave
 /// both as they were, like the other typed VU0 bodies: only the three context savers read them.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) mod vu0_controls {
     use crate::difftest::Rng;
     use ssx3_ee_rt::Cpu;
@@ -278,7 +278,7 @@ pub(crate) mod vu0_controls {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh, put_vec};

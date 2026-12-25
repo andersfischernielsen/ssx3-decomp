@@ -744,7 +744,6 @@ mod triangle_fixtures {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::triangle_fixtures::triangle;
     use super::*;

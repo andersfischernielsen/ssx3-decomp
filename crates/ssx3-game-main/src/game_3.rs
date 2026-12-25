@@ -105,29 +105,29 @@ const REQUEST_EVENT_LOAD_HEAD: u32 = 0x0022_cfe8;
 
 /// `SkyBox` fields and `GameModule` fields.
 const SKYBOX_SECTION: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_AI: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_SKY_BOX: u32 = 0x14;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_DEBUG_FONT: u32 = 0x24;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_UI: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_SECTION_MAN: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_VIEW_MAN: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_LOAD_INDICATOR: u32 = 0x94;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_MENU_SYS: u32 = 0xa4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_FRAME_TICKS: u32 = 0xac;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_CUR_STATE: u32 = 0x214;
 
 /// `AI` field zeroed by `SectionMan_OnEventTrigger`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_EVENT_TIMER_TICK: u32 = 0x0c;
 
 /// `cSSXApp` fields.
@@ -140,11 +140,11 @@ const VIEWMAN_COUNT: u32 = 0x10;
 const VIEWMAN_CUR: u32 = 0x14;
 const VIEWMAN_VIEW_OFF: u32 = 0x18;
 const VIEWMAN_VIEW_STRIDE: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAMERA_VIEW: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAMERA_NEAR: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAMERA_FAR: u32 = 0x08;
 const CAMERA_MATRIX: u32 = 0x40;
 
@@ -959,7 +959,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

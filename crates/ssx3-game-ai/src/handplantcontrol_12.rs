@@ -250,7 +250,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_24d0, a_finish_line, "RiderFinishLineSub_dtor"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

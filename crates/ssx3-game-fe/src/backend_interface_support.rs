@@ -340,7 +340,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = TYPED;
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};

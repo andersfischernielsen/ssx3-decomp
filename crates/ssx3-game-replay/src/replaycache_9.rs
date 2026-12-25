@@ -182,7 +182,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002753a8, a_ramp_started, "InSeq_RampTrackIsStarted"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The boundary oracle for functions that call nothing (no minimum call count).
     fn boundary_leaf(

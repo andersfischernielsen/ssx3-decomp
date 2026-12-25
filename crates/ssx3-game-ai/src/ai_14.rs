@@ -104,9 +104,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// the logical section, `ai` the AI manager).
 const G_WORLD: i32 = -0x848;
 const WORLD_SECTION: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SECTION_LOGICAL: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SECTION_AI: u32 = 0xc;
 /// The new-race interface (the bytes `+0x48` and `+0x4a` decide the path modes), the byte of
 /// the reset range flag and the path data global `AI_SetTrackPathsBuffer` purges and refills.
@@ -133,9 +133,9 @@ const LIT_STICK_SCALE: i32 = -0x7570;
 const RS_RIDER: u32 = 0x8;
 const RAIL_RIDER: u32 = 0x8;
 /// The AI manager's rider array (`+0x28`) and its count (`+0x78`) are the typed `Ai`'s roster.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_RIDERS: u32 = 0x78;
 
 /// The rider's reset position (`+0x490`, `path_pos`): its address is passed to `Rider_Place`.
@@ -645,7 +645,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

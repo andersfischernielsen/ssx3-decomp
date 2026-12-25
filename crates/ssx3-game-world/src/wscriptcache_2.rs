@@ -58,7 +58,7 @@ const MPEG2_ERROR: u32 = 0x003b_11e8;
 const LD_PTR: u32 = 0x0050_a088;
 
 /// `layer_data` fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LAYER_RDPTR: u32 = 0x00;
 const LAYER_BFR: u32 = 0x04;
 const LAYER_INCNT: u32 = 0x08;
@@ -1313,7 +1313,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
