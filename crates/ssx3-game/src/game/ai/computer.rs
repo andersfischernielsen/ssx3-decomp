@@ -9,14 +9,25 @@ use crate::call::Flow;
 use crate::call::Frame;
 
 pub(crate) use crate::game::ai::rider::p;
-pub(crate) use crate::game::visualfx::boardtrailfx::add32 as add32_2;
-pub(crate) use crate::game::visualfx::boardtrailfx::shl32_2;
 use crate::guest::Addr;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// 32-bit wrapping add of two register values.
+#[inline(always)]
+pub(crate) fn add32_2(a: u64, b: u64) -> u64 {
+    sx((a as u32).wrapping_add(b as u32))
+}
+
+/// `sll` on a register value (`sx` of the 32-bit result, as the generator
+/// writes it).
+#[inline(always)]
+pub(crate) fn shl32_2(v: u64, n: u32) -> u64 {
+    sx((v as u32) << n)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

@@ -16,13 +16,18 @@ pub(crate) use crate::game::fe::festateloadhint::lqsp;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_4;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::object::debouncenode::p;
-pub(crate) use crate::game::visualfx::renderstateman::gp;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// A `gp`-relative global.
+#[inline(always)]
+pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
+    r32(c, GP).wrapping_add(off as u32)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

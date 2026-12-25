@@ -7,8 +7,6 @@ use crate::call::call_ptr;
 use crate::call::Flow;
 use crate::call::Frame;
 
-pub(crate) use crate::game::visualfx::worldlightman::DELETE;
-
 use crate::guest::Addr;
 
 use ssx3_ee_rt::cpu::reg::*;
@@ -16,6 +14,9 @@ use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// `operator delete` (`__builtin_delete`, 0x317e50).
+pub(crate) const DELETE: u32 = 0x0031_7e50;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

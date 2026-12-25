@@ -36,7 +36,6 @@ pub mod scripter;
 pub mod seg;
 pub mod ui;
 pub mod util;
-pub mod visualfx;
 pub mod world;
 pub mod worldpainter;
 
@@ -64,7 +63,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(seg::overrides());
     v.extend(ui::overrides());
     v.extend(util::overrides());
-    v.extend(visualfx::overrides());
     v.extend(world::overrides());
     v.extend(worldpainter::overrides());
     v.extend_from_slice(hashvalue::OVERRIDES);
