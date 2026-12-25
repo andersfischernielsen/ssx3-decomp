@@ -248,7 +248,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // the fixture area; `AddTimer` journals its `t0`..`t3` lanes into RAM.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

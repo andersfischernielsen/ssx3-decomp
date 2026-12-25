@@ -454,7 +454,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const RIDER_LISTENER_VIEW: u32 = 0x870;

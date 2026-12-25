@@ -84,7 +84,7 @@ const PATH_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 /// whose `+0x6c` word goes to the mission rider's input).
 const G_GAME: i32 = -0x848;
 const APP_GAME_MODULE: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_PLAYBACK_MAN: u32 = 0x34;
 const MISSION_SETUP_WORD: u32 = 0x6c;
 /// The value of `gp` the game runs with.
@@ -98,15 +98,15 @@ const PATH_COUNT: u32 = 0x004d_33b0;
 /// the computer actors are the words from `+0x20`, indexed by the allocated actor count (they
 /// run on over the rider slots, as in the old body); the offsets below are the fixtures' places.
 const AI_CHAR_IDS: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FIRST_FREE: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ACTOR_COUNT: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_MISSION_COUNT: u32 = 0x88;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ACTORS_REQUIRED: u32 = 0x94;
 
 /// The word of the AI block at `+0x20 + 4 * n` (`n` the allocated actor count) as the typed
@@ -578,7 +578,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

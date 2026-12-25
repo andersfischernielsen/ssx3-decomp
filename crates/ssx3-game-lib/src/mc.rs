@@ -126,7 +126,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // `fakes::boundary_mapped`.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

@@ -33,7 +33,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x002b_2690, a_get_beat_ms, "SongInstance_GetBeatMs")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};

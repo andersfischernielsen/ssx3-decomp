@@ -868,7 +868,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// Raw offsets of the railslide and ground motion parts (the fixtures write raw).
     const RS_LEAVING: u32 = 0x20;

@@ -1270,12 +1270,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 //   back (a font's base scale, the layer word, a FLAGS bit, the first screen's item count, the
 //   slide timer, a meter float), so only rereads at the old body's own points pass.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::hold_live_at;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
+    use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
@@ -2124,7 +2124,7 @@ pub(crate) mod tests {
                 .write32(off, COLOURS[rng.next_u32() as usize % COLOURS.len()]);
         }
         for k in 0..512u32 {
-            let x = (k as f32 * std::f32::consts::TAU / 512.0).sin() * 0.999;
+            let x = (k as f32 * std::f32::consts::TAU / 512.0).psin() * 0.999;
             c.bus.write32(SINE + 4 * k, x.to_bits());
         }
         for k in 0..5 {

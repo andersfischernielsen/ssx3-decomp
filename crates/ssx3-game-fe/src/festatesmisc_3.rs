@@ -1712,7 +1712,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -2582,7 +2581,6 @@ mod tests {
 /// `UIText_SetAsciiString`, and `strlen` of a stack buffer). Everything else (list walk, widget
 /// lookups, dirty/style callbacks, allocation, line counting) stays compared.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod n35_pages {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

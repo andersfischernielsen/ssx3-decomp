@@ -88,9 +88,9 @@ const PING_TAG: u32 = 0x0048_1380;
 const APP_GAME_MODULE: u32 = 0x84;
 /// The application's BE library pointer (`app + 0x78`), whose interface 7 drives the handshake.
 const APP_BE_LIBRARY: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_UI_STATE: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_RACE_MANAGER: u32 = 0x224;
 
 /// The word read while opening the quit screen (`0x00440000 + 0x2900`) and the quit-screen table
@@ -1132,7 +1132,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

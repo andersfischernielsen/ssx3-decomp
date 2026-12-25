@@ -3553,7 +3553,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -5501,7 +5500,6 @@ mod tests {
 /// characters or more overflows the old frame), so the name there stays short; the old
 /// `OnBuddyActionEvent` flag is only read on paths where the roster callees stored it.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod chat_tests {
     use super::*;
     use crate::difftest::{self, fakes};

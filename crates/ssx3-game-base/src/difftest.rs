@@ -19,6 +19,7 @@
 
 pub mod events;
 pub mod fakes;
+pub mod vectors;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -33,8 +34,117 @@ pub const RA: u32 = 0x0012_3450;
 /// it; set it when a function reads gp-relative data).
 pub const GAME_GP: u32 = 0x004a_30f0;
 
+/// The game's slot table for this test process: `ssx3_game::install`, registered by each test
+/// binary before `main` (`ssx3_game_base::test_ports!`).
+static PORTS: std::sync::OnceLock<fn() -> usize> = std::sync::OnceLock::new();
+
+/// Register the installer of the game's slot table ([`install_ports`] runs it once).
+pub fn set_ports(install: fn() -> usize) {
+    let _ = PORTS.set(install);
+}
+
+/// Put every port in its override slot, once per process, as the game does at boot: a function
+/// under test, old or typed, reaches its callees' ports, never their generated bodies. Only the
+/// old body itself is generated code, so the typed side runs the same with or without the oracle
+/// (`vectors`). Called by [`fresh`] and by [`fakes::hook`] (a fake chains onto the port).
+pub fn install_ports() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        if let Some(install) = PORTS.get() {
+            install();
+        }
+    });
+}
+
+/// The bits of a host float a fixture computed, with every NaN as one pattern: which NaN an
+/// operation on NaNs gives (its sign and payload) differs between architectures, and a recorded
+/// outcome must replay anywhere. Use it in place of `to_bits` on host arithmetic that can meet
+/// a NaN (an edge float, random bits).
+pub fn canon(v: f32) -> u32 {
+    if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() }
+}
+
+/// `a.min(b)` with the same answer everywhere: `f32::min` may give either zero for `-0.0` and
+/// `0.0` (arm64 gives `-0.0`, as this does) and either input for a NaN (this gives the other).
+pub fn fmin(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b < a || (b == a && b.is_sign_negative()) {
+        b
+    } else {
+        a
+    }
+}
+
+/// Transcendental functions for fixtures (fakes of the game's `sinf`, `atanf`, ...) that give
+/// the same bits on every platform: the host's libm differs between macOS and glibc in the last
+/// place, and a recorded outcome must replay anywhere. Use these in test code, never
+/// `f32::sin` and friends (`psin` for `sin`, and so on).
+pub trait Portable: Copy {
+    fn psin(self) -> Self;
+    fn pcos(self) -> Self;
+    fn ptan(self) -> Self;
+    fn pasin(self) -> Self;
+    fn pacos(self) -> Self;
+    fn patan(self) -> Self;
+    fn patan2(self, x: Self) -> Self;
+    fn pexp(self) -> Self;
+    fn pln(self) -> Self;
+    fn ppowf(self, e: Self) -> Self;
+    fn phypot(self, b: Self) -> Self;
+    fn psin_cos(self) -> (Self, Self) {
+        (self.psin(), self.pcos())
+    }
+}
+
+macro_rules! portable {
+    ($t:ty, $sin:ident, $cos:ident, $tan:ident, $asin:ident, $acos:ident, $atan:ident,
+     $atan2:ident, $exp:ident, $ln:ident, $pow:ident, $hypot:ident) => {
+        impl Portable for $t {
+            fn psin(self) -> Self {
+                libm::$sin(self)
+            }
+            fn pcos(self) -> Self {
+                libm::$cos(self)
+            }
+            fn ptan(self) -> Self {
+                libm::$tan(self)
+            }
+            fn pasin(self) -> Self {
+                libm::$asin(self)
+            }
+            fn pacos(self) -> Self {
+                libm::$acos(self)
+            }
+            fn patan(self) -> Self {
+                libm::$atan(self)
+            }
+            fn patan2(self, x: Self) -> Self {
+                libm::$atan2(self, x)
+            }
+            fn pexp(self) -> Self {
+                libm::$exp(self)
+            }
+            fn pln(self) -> Self {
+                libm::$ln(self)
+            }
+            fn ppowf(self, e: Self) -> Self {
+                libm::$pow(self, e)
+            }
+            fn phypot(self, b: Self) -> Self {
+                libm::$hypot(self, b)
+            }
+        }
+    };
+}
+portable!(
+    f32, sinf, cosf, tanf, asinf, acosf, atanf, atan2f, expf, logf, powf, hypotf
+);
+portable!(
+    f64, sin, cos, tan, asin, acos, atan, atan2, exp, log, pow, hypot
+);
+
 /// A fresh CPU on a fresh machine, with `sp`/`ra` set and events off.
 pub fn fresh() -> Box<Cpu> {
+    install_ports();
     // Test machines never draw: no GS thread, no rasterizer worker pool.
     // (Thousands of machines per test run would otherwise each spawn
     // threads and oversubscribe the CPU.)
@@ -193,6 +303,9 @@ pub fn compare_with(
     setup: &dyn Fn(&mut Cpu),
     check_after: impl FnOnce(&Cpu, &Cpu, &mut Vec<String>),
 ) -> Report {
+    if vectors::replay() {
+        return replay_compare(hand, setup);
+    }
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
@@ -229,18 +342,8 @@ pub fn compare_with(
             )
         })
     };
-    // Registers some callees do not take, which callers may leave holding
-    // anything (slots: 1-4 a0-a3, 5 f12, 6 f13).
     for k in calls_a.iter_mut().chain(calls_b.iter_mut()) {
-        let unused: &[usize] = match k[0] {
-            0x0031b748 => &[3, 4, 5, 6], // Mat4_ToPosQuat(out *, mat *)
-            0x0031b7a8 => &[3, 4, 5, 6], // Quat_FromMatrix(out *, mat *)
-            0x0031be50 => &[3, 4, 6],    // Math_SinCos(sin *, cos *, angle)
-            _ => &[],
-        };
-        for &s in unused {
-            k[s] = 0;
-        }
+        clear_unused_args(k);
     }
     let same_callees =
         calls_a.len() == calls_b.len() && calls_a.iter().zip(&calls_b).all(|(x, y)| x[0] == y[0]);
@@ -383,10 +486,105 @@ pub fn compare_with(
     Report { hard, soft, lohi }
 }
 
+/// Registers some callees do not take, which callers may leave holding anything (slots: 1-4
+/// a0-a3, 5 f12, 6 f13).
+fn clear_unused_args(k: &mut ssx3_ee_rt::prof::trace::Call) {
+    let unused: &[usize] = match k[0] {
+        0x0031b748 => &[3, 4, 5, 6], // Mat4_ToPosQuat(out *, mat *)
+        0x0031b7a8 => &[3, 4, 5, 6], // Quat_FromMatrix(out *, mat *)
+        0x0031be50 => &[3, 4, 6],    // Math_SinCos(sin *, cos *, angle)
+        _ => &[],
+    };
+    for &s in unused {
+        k[s] = 0;
+    }
+}
+
+/// What [`compare_with`] compares, from the replacement's machine alone (`vectors`): the calls
+/// it made (its own entry left out), the registers compared hard, LO/HI, `fcr31`, `pc`, the
+/// cycles, RAM and the scratchpad.
+fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::prof::trace::Call]) {
+    d.u64(calls.len() as u64);
+    for k in calls {
+        for &v in k {
+            d.u64(v);
+        }
+    }
+    for r in [0, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31] {
+        d.u64(b.g[r][0]);
+        d.u64(b.g[r][1]);
+    }
+    for r in [0, 1, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31] {
+        d.u64(b.f[r] as u64);
+    }
+    for r in 0..32 {
+        for x in b.bus.plat.vf(r) {
+            d.u64(x as u64);
+        }
+    }
+    for x in b.bus.plat.acc() {
+        d.u64(x as u64);
+    }
+    for reg in (0..23u32).filter(|r| !(16..=18).contains(r)) {
+        d.u64(b.bus.plat.read_ctrl(reg) as u64);
+    }
+    for v in [b.fcr31 as u64, b.pc as u64, b.cycles] {
+        d.u64(v);
+    }
+    for p in 0..2 {
+        d.u64(b.lo[p]);
+        d.u64(b.hi[p]);
+    }
+    // The deadlines (`events::check_events` compares them). A `next_event` still at the
+    // cycle budget `fresh` set is a marker: the budget is a local setting (`SSX3_CYCLE_BUDGET`).
+    let m = ssx3_ps2::mr!(b);
+    let next_event = if b.next_event == cycle_budget() {
+        u64::MAX - 1
+    } else {
+        b.next_event
+    };
+    for v in [next_event, m.sched.next_vblank, m.sched.next_vblank_end] {
+        d.u64(v);
+    }
+    d.u64(m.hw.next_timer_event().unwrap_or(u64::MAX));
+    d.ram(b, &[]);
+    d.spr(b);
+}
+
+/// [`compare_with`] without the oracle: run the replacement and check its outcome against the
+/// recorded one (a difference is the one hard entry).
+fn replay_compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
+    let mut b = fresh();
+    setup(&mut b);
+    let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
+    ssx3_ee_rt::prof::trace::start();
+    hand(&mut b);
+    b.flush_objects();
+    let mut calls = ssx3_ee_rt::prof::trace::take();
+    if let Some(me) = calls.first().filter(|k| k[1..5] == args).map(|k| k[0]) {
+        calls.retain(|k| k[0] != me);
+    }
+    for k in calls.iter_mut() {
+        clear_unused_args(k);
+    }
+    let mut d = vectors::Digest::default();
+    compare_digest(&mut d, &mut b, &calls);
+    let hard = vectors::outcome(0, &d).err().into_iter().collect();
+    Report {
+        hard,
+        soft: Vec::new(),
+        lohi: Vec::new(),
+    }
+}
+
 /// How many of a test's `seeds` to run: all by default (coverage
 /// assertions in many tests need them; a seed costs ~4 ms).
 /// `SSX3_DIFF_SEEDS=N` caps at N for a quick smoke run.
 pub fn seed_count(seeds: u32) -> u32 {
+    if vectors::replay() {
+        // The recorded outcomes cover every seed.
+        return seeds;
+    }
     match ssx3_core::config::var("SSX3_DIFF_SEEDS").as_deref() {
         Some("all") => seeds,
         Some(v) => seeds.min(v.parse().unwrap_or(32)),
@@ -430,6 +628,10 @@ pub fn check_lohi(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(
 /// Require that the generated function takes every listed path (identified
 /// by its total cycle cost) for some seed, so the seeds really cover them.
 pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn Fn(&mut Cpu, u32)) {
+    if vectors::replay() {
+        // The oracle's paths were checked when the outcomes were recorded.
+        return;
+    }
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..seeds {
         let mut c = fresh();
@@ -602,28 +804,25 @@ pub fn load_words(c: &mut Cpu) {
     }
 }
 
-/// Copy the game's loaded image (the ELF's PT_LOAD segment from
-/// `orig/SLUS_207.72`: code, constants, initialised data) into RAM, for tests
-/// whose real callees read game data (libc state, tables, `.lit4`).
+/// The game's loaded image: the span of the executable's one load segment (its file bytes,
+/// from 0x100000; `bss` follows and stays zero).
+pub const IMAGE: (usize, usize) = (0x0010_0000, 0x003a_4bf4);
+
+/// Fill the game's loaded image with synthetic data, for tests whose real callees read game
+/// data (tables, `.lit4`, libc state). No byte of the executable is used, so the fixtures and
+/// their recorded outcomes (`vectors`) hold none: every word is a hash of its address. A fixture
+/// that needs a particular value there writes it itself after this call.
+///
+/// With the oracle (live and record runs) the old bodies' switch jump tables are laid over it
+/// from the local `orig/SLUS_207.72` ([`jump_tables`]): only the generated code reads them, and
+/// the recorded digests leave the image's own words out ([`image_word`]).
 pub fn elf_image(c: &mut Cpu) {
-    static IMAGE: std::sync::OnceLock<(u32, Vec<u8>)> = std::sync::OnceLock::new();
-    let (vaddr, bytes) = IMAGE.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-        let d = std::fs::read(path).expect("orig/SLUS_207.72");
-        let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-        let ph = u32_at(0x1c) as usize;
-        let (off, vaddr, size) = (
-            u32_at(ph + 4) as usize,
-            u32_at(ph + 8),
-            u32_at(ph + 16) as usize,
-        );
-        (vaddr, d[off..off + size].to_vec())
-    });
+    let (at, len) = IMAGE;
+    let bytes = image_bytes();
     // `fakes::test_allocator` changed some of the image's own data (the gp pool
     // table, the dlmalloc statics): reapply exactly those bytes, so
     // `machine_rt` and `elf_image` work in either order.
-    let at = *vaddr as usize;
-    c.bus.ram[at..at + bytes.len()].copy_from_slice(bytes);
+    c.bus.ram[at..at + len].copy_from_slice(bytes);
     if c.bus.read32(GAME_GP + 0xdd8) == 1 {
         RT_PATCH.with(|p| {
             for (a, b) in p.borrow().iter() {
@@ -631,6 +830,169 @@ pub fn elf_image(c: &mut Cpu) {
             }
         });
     }
+}
+
+/// The image [`elf_image`] writes in this process: synthetic words, with the oracle's jump
+/// tables over them when the oracle runs.
+fn image_bytes() -> &'static [u8] {
+    static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        let (at, len) = IMAGE;
+        let mut b: Vec<u8> = (0..len / 4 + 1)
+            .flat_map(|i| {
+                let a = (at + 4 * i) as u64;
+                ((fakes::mix(a ^ 0x5eed_0000_0000) >> 16) as u32).to_le_bytes()
+            })
+            .take(len)
+            .collect();
+        for (a, v) in library_constants() {
+            let o = a as usize - at;
+            b[o..o + v.len()].copy_from_slice(&v);
+        }
+        if !vectors::replay() {
+            for (a, w) in jump_tables() {
+                let o = a as usize - at;
+                b[o..o + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        b
+    })
+}
+
+/// newlib's constant tables inside the image, written from their definitions (the decimal
+/// literals and strings of newlib's source), not copied from the executable: `dtoa`'s powers of
+/// ten (`__mprec_tens`, `__mprec_bigtens`, `__mprec_tinytens`) and its special-value strings,
+/// and the tables of the float argument reduction (`e_rem_pio2f.c`, `kf_rem_pio2f.c`). With hash
+/// words there the conversion loops of `dtoa` and `printf` would not end, and
+/// `__kernel_rem_pio2f` would search for minutes.
+fn library_constants() -> Vec<(u32, Vec<u8>)> {
+    let doubles = |lits: &mut dyn Iterator<Item = String>| -> Vec<u8> {
+        lits.flat_map(|l| l.parse::<f64>().unwrap().to_le_bytes())
+            .collect()
+    };
+    let words = |ws: &[u32]| -> Vec<u8> { ws.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    // `two_over_pi[]`: 2/pi in 8-bit pieces (e_rem_pio2f.c).
+    #[rustfmt::skip]
+    let two_over_pi: [u32; 198] = [
+        0xA2, 0xF9, 0x83, 0x6E, 0x4E, 0x44, 0x15, 0x29, 0xFC,
+        0x27, 0x57, 0xD1, 0xF5, 0x34, 0xDD, 0xC0, 0xDB, 0x62,
+        0x95, 0x99, 0x3C, 0x43, 0x90, 0x41, 0xFE, 0x51, 0x63,
+        0xAB, 0xDE, 0xBB, 0xC5, 0x61, 0xB7, 0x24, 0x6E, 0x3A,
+        0x42, 0x4D, 0xD2, 0xE0, 0x06, 0x49, 0x2E, 0xEA, 0x09,
+        0xD1, 0x92, 0x1C, 0xFE, 0x1D, 0xEB, 0x1C, 0xB1, 0x29,
+        0xA7, 0x3E, 0xE8, 0x82, 0x35, 0xF5, 0x2E, 0xBB, 0x44,
+        0x84, 0xE9, 0x9C, 0x70, 0x26, 0xB4, 0x5F, 0x7E, 0x41,
+        0x39, 0x91, 0xD6, 0x39, 0x83, 0x53, 0x39, 0xF4, 0x9C,
+        0x84, 0x5F, 0x8B, 0xBD, 0xF9, 0x28, 0x3B, 0x1F, 0xF8,
+        0x97, 0xFF, 0xDE, 0x05, 0x98, 0x0F, 0xEF, 0x2F, 0x11,
+        0x8B, 0x5A, 0x0A, 0x6D, 0x1F, 0x6D, 0x36, 0x7E, 0xCF,
+        0x27, 0xCB, 0x09, 0xB7, 0x4F, 0x46, 0x3F, 0x66, 0x9E,
+        0x5F, 0xEA, 0x2D, 0x75, 0x27, 0xBA, 0xC7, 0xEB, 0xE5,
+        0xF1, 0x7B, 0x3D, 0x07, 0x39, 0xF7, 0x8A, 0x52, 0x92,
+        0xEA, 0x6B, 0xFB, 0x5F, 0xB1, 0x1F, 0x8D, 0x5D, 0x08,
+        0x56, 0x03, 0x30, 0x46, 0xFC, 0x7B, 0x6B, 0xAB, 0xF0,
+        0xCF, 0xBC, 0x20, 0x9A, 0xF4, 0x36, 0x1D, 0xA9, 0xE3,
+        0x91, 0x61, 0x5E, 0xE6, 0x1B, 0x08, 0x65, 0x99, 0x85,
+        0x5F, 0x14, 0xA0, 0x68, 0x40, 0x8D, 0xFF, 0xD8, 0x80,
+        0x4D, 0x73, 0x27, 0x31, 0x06, 0x06, 0x15, 0x56, 0xCA,
+        0x73, 0xA8, 0xC9, 0x60, 0xE2, 0x7B, 0xC0, 0x8C, 0x6B,
+    ];
+    // `npio2_hw[]`: the high 24 bits of n * pi/2 for n = 1..32 (e_rem_pio2f.c).
+    #[rustfmt::skip]
+    let npio2_hw: [u32; 32] = [
+        0x3fc90f00, 0x40490f00, 0x4096cb00, 0x40c90f00, 0x40fb5300, 0x4116cb00,
+        0x412fed00, 0x41490f00, 0x41623100, 0x417b5300, 0x418a3a00, 0x4196cb00,
+        0x41a35c00, 0x41afed00, 0x41bc7e00, 0x41c90f00, 0x41d5a000, 0x41e23100,
+        0x41eec200, 0x41fb5300, 0x4203f200, 0x420a3a00, 0x42108300, 0x4216cb00,
+        0x421d1400, 0x42235c00, 0x4229a500, 0x422fed00, 0x42363600, 0x423c7e00,
+        0x4242c700, 0x42490f00,
+    ];
+    // `init_jk[] = {4, 7, 9}` (and the zero word after it) and `PIo2[]`, pi/2 in 8-bit pieces
+    // (kf_rem_pio2f.c).
+    #[rustfmt::skip]
+    let pio2: [u32; 11] = [
+        0x3fc90000, 0x39f00000, 0x37da0000, 0x33a20000, 0x2e840000, 0x2b500000,
+        0x27c20000, 0x22d00000, 0x1fc40000, 0x1bc60000, 0x17440000,
+    ];
+    let big = [16, 32, 64, 128, 256];
+    vec![
+        (0x0049_9228, words(&two_over_pi)),
+        (0x0049_9540, words(&npio2_hw)),
+        (0x0049_95e8, words(&[4, 7, 9, 0])),
+        (0x0049_95f8, words(&pio2)),
+        (0x0049_a8f8, doubles(&mut (0..25).map(|i| format!("1e{i}")))),
+        (
+            0x0049_a9c0,
+            doubles(&mut big.iter().map(|e| format!("1e{e}"))),
+        ),
+        (
+            0x0049_a9e8,
+            doubles(&mut big.iter().map(|e| format!("1e-{e}"))),
+        ),
+        (0x0049_aaa0, b"Infinity\0".to_vec()),
+        (0x0049_aab0, b"NaN\0".to_vec()),
+        (0x0049_aab8, b"0\0".to_vec()),
+    ]
+}
+
+/// The word at `addr` of the image [`elf_image`] writes, if `addr` is inside it.
+pub fn image_word(addr: u32) -> Option<u32> {
+    let (at, len) = IMAGE;
+    let o = (addr as usize).checked_sub(at).filter(|o| o + 4 <= len)?;
+    Some(u32::from_le_bytes(
+        image_bytes()[o..o + 4].try_into().unwrap(),
+    ))
+}
+
+/// The switch jump tables of the old bodies, read from the local `orig/SLUS_207.72` (the
+/// oracle runs need it; it is never in the repository): every aligned word of the load segment
+/// that holds an address inside a function but not its start. The typed code never reads them.
+fn jump_tables() -> Vec<(u32, u32)> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
+    let d = std::fs::read(path).unwrap_or_else(|e| {
+        panic!("{path}: {e} (the oracle's tests need the executable for its jump tables)")
+    });
+    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let ph = u32_at(0x1c) as usize;
+    let (off, vaddr, size) = (
+        u32_at(ph + 4) as usize,
+        u32_at(ph + 8),
+        u32_at(ph + 16) as usize,
+    );
+    assert_eq!(
+        (vaddr as usize, size),
+        IMAGE,
+        "the executable's load segment moved"
+    );
+    (0..size / 4)
+        .filter_map(|i| {
+            let w = u32_at(off + 4 * i);
+            jump_table_like(w).then_some((vaddr + 4 * i as u32, w))
+        })
+        .collect()
+}
+
+/// A word that could be a switch jump-table entry: an aligned address inside a function but
+/// not its start. The digest leaves such words in the image out: the oracle runs lay the real
+/// tables over the image and some fixtures write them themselves, so only words like these can
+/// differ between a record run and a replay without the typed side doing anything.
+pub fn jump_table_like(w: u32) -> bool {
+    struct Code {
+        starts: std::collections::HashSet<u32>,
+        spans: Vec<(u32, u32)>,
+    }
+    static CODE: std::sync::OnceLock<Code> = std::sync::OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        let table = &ssx3_ee::FUNCTIONS;
+        let mut spans: Vec<(u32, u32)> = table.iter().map(|f| (f.start, f.end)).collect();
+        spans.sort_unstable();
+        Code {
+            starts: table.iter().map(|f| f.start).collect(),
+            spans,
+        }
+    });
+    let i = code.spans.partition_point(|s| s.0 <= w);
+    w & 3 == 0 && i > 0 && w < code.spans[i - 1].1 && !code.starts.contains(&w)
 }
 
 thread_local! {
@@ -642,12 +1004,7 @@ thread_local! {
 
 /// The span `elf_image` writes: (start address, length).
 pub fn image_span() -> (usize, usize) {
-    // Read the segment header the same way `elf_image` does.
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-    let d = std::fs::read(path).expect("orig/SLUS_207.72");
-    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-    let ph = u32_at(0x1c) as usize;
-    (u32_at(ph + 8) as usize, u32_at(ph + 16) as usize)
+    IMAGE
 }
 
 /// Write a quadword of four float bit patterns.
@@ -683,6 +1040,24 @@ pub fn compare_boundary(
     setup: &dyn Fn(&mut Cpu),
     skip: std::ops::Range<u32>,
 ) -> Vec<String> {
+    if vectors::replay() {
+        let mut b = fresh();
+        setup(&mut b);
+        let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
+        ssx3_ee_rt::prof::trace::start_boundary();
+        typed(&mut b);
+        b.flush_objects();
+        let mut calls = ssx3_ee_rt::prof::trace::take_boundary();
+        if let Some(me) = calls
+            .first()
+            .filter(|k| k.args[1..5] == args)
+            .map(|k| k.args[0])
+        {
+            calls.retain(|k| k.args[0] != me);
+        }
+        let d = boundary_digest(&b, &calls, std::slice::from_ref(&skip));
+        return vectors::outcome(0, &d).err().into_iter().collect();
+    }
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
@@ -719,8 +1094,28 @@ pub fn compare_boundary(
     if a.g[2][0] != b.g[2][0] {
         out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
     }
-    out.extend(ram_diff(&a, &b, skip));
+    out.extend(ram_diff(&a, &b, skip.clone()));
     out
+}
+
+/// What [`compare_boundary`] compares, from the typed machine alone: the calls, `v0` and RAM
+/// outside `skip`.
+fn boundary_digest(
+    b: &Cpu,
+    calls: &[BoundaryCall],
+    skip: &[std::ops::Range<u32>],
+) -> vectors::Digest {
+    let mut d = vectors::Digest::default();
+    d.u64(calls.len() as u64);
+    for k in calls {
+        d.u64(k.args[0]);
+        for &v in &k.args[1..] {
+            d.u64(v);
+        }
+    }
+    d.u64(b.g[2][0]);
+    d.ram(b, skip);
+    d
 }
 
 /// The words of RAM that differ between two machines (pages written in either), except those in

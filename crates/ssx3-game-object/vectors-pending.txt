@@ -1,0 +1,33 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+flexbridgenode_2::tests::flexbridge_update_verts_boundary
+modifier_passes::tests::mod_obj_post_update_modifiers_boundary
+modifier_passes::tests::mod_obj_update_boundary
+modifier_passes::tests::mod_obj_update_ends_with_a_kill
+modifier_passes::tests::mod_obj_update_modifiers_boundary
+modifier_passes::tests::mod_obj_update_with_real_methods
+modifier_passes::tests::modifier_block_post_update_boundary
+modifier_passes::tests::modifier_block_render_boundary
+modifier_passes::tests::modifier_block_update_boundary
+modifier_passes::tests::spline_owner_call_boundary
+process_passes::tests::process_list_merge_pending_boundary
+process_passes::tests::process_list_next_boundary
+process_passes::tests::process_list_pending_first_boundary
+process_passes::tests::process_list_post_update_boundary
+process_passes::tests::process_list_render_boundary
+process_passes::tests::process_list_update_boundary
+process_passes::tests::update_reads_nothing_from_a_freed_process
+spline3d::tests::spline_modifier_load_path_boundary
+spring::tests::game_process_ctor_boundary
+vram_heap::tests::alloc_boundary
+vram_heap::tests::evict_cheapest_block_boundary
+vram_heap::tests::find_free_block_boundary
+vram_heap::tests::free_block_boundary
+vram_heap::tests::link_block_boundary
+vram_heap::tests::long_sequence_matches
+vram_heap::tests::pop_spare_node_boundary
+vram_heap::tests::remove_node_boundary
+vram_heap::tests::split_and_merge_in_the_scratchpad
+vram_heap::tests::split_block_boundary
+vram_heap::tests::unlink_size_list_boundary

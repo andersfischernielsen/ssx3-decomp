@@ -601,11 +601,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_df18, a_rider_reset_motion, "Rider_ResetMotion"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
 
     // Rider offsets the fixtures write raw (the layout the old body reads).
     const R_ANIM: u32 = 0x784;
@@ -728,7 +729,7 @@ mod tests {
         // Math_Atan: the arc tangent of f12 in f0.
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             let f12 = f32::from_bits(c.f[12]);
-            c.f[0] = f12.atan().to_bits();
+            c.f[0] = f12.patan().to_bits();
             0
         }
         // Rand_NextGame: the fixture's roll for the first call, another for the later ones.

@@ -1835,7 +1835,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_06b0, a_lfe_decimate, "SNDENC_LfeDecimate"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

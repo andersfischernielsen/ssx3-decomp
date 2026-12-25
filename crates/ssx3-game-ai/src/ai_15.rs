@@ -112,7 +112,7 @@ const MODULE_OWNER: u32 = 0x78;
 const MODULE_WORLD: u32 = 0x84;
 const MODULE_INPUTS: u32 = 0xb0;
 const MODULE_INPUT_MAPS: u32 = 0xb8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_INPUT_SYNC: u32 = 0x7c;
 const DEVICE_TABLE: u32 = 0x2eec;
 const INPUT_MAP: u32 = 0x4;
@@ -135,9 +135,9 @@ const RACE_RIDER_COUNT: u32 = 0x0053_5c04;
 /// The AI manager (`cAI`) is the typed `Ai` (ready flag, rider slots, human player objects,
 /// computer actors, next slot, first free computer slot, human and computer counts, focus man and
 /// danger man); the constructor still sets its vtable words as raw guest words.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FIRST_FREE: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_COMPUTER_COUNT: u32 = 0x80;
 const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xb0, 0x0045_85a0),
@@ -729,7 +729,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
