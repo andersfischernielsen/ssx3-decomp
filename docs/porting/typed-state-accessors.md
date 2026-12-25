@@ -83,3 +83,14 @@ it:
 
 Field accesses on the object's own address are converted to the accessors as above, never
 wrapped.
+
+## Embedded objects and object lifetimes
+
+- An object embedded in another (a `skip` range of the outer struct, like the chase algorithm at
+  `GameCamera+0xc0`) owns those bytes: an offset on the outer struct that lands in the embedded
+  one is the embedded object's field (`cam + 0xe0` is the chase algorithm's `target_pos`), read
+  and written through its accessors at `outer + offset of the embedded object`.
+- An object constructed in a stack frame (a C++ local) dies with the frame. The class's
+  destructor releases it (`c.release_object(this)`), and every subclass destructor runs that one;
+  otherwise the stale object outlives the frame and the code that reuses the stack sees its bytes
+  as typed.
