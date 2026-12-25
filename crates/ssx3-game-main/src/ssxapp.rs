@@ -1233,15 +1233,20 @@ mod tests {
         r
     }
 
-    fn snapshot_vu(c: &mut Cpu, dst: u32) {
-        let (data, vf, vi) = {
-            let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-            (m.hw.vu0.data.clone(), m.hw.vu0.vf, m.hw.vu0.vi)
-        };
+    /// Copy VU0's data memory to `dst`.
+    fn snapshot_vu_data(c: &mut Cpu, dst: u32) {
+        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
+        let data = m.hw.vu0.data.clone();
         for (i, w) in data.chunks_exact(4).take(0x400).enumerate() {
             let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
             c.bus.write32(dst + 4 * i as u32, v);
         }
+    }
+
+    fn snapshot_vu(c: &mut Cpu, dst: u32) {
+        snapshot_vu_data(c, dst);
+        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
+        let (vf, vi) = (m.hw.vu0.vf, m.hw.vu0.vi);
         let vf_base = dst + 0x1000;
         for (i, r) in vf.iter().enumerate() {
             for (k, w) in r.iter().enumerate() {
@@ -2036,16 +2041,17 @@ mod tests {
         scene::put_item(c, r, bounds, sphere);
     }
 
+    /// The answer, and VU0's data, which holds the matrices and planes of the next pass.
     fn snapshot_class(c: &mut Cpu) {
-        snapshot_vu(c, VU_SNAP_CLASS);
-        scene::record(c, VU_SNAP_CLASS + 0x1300);
+        snapshot_vu_data(c, VU_SNAP_CLASS);
+        scene::record(c, VU_SNAP_CLASS + 0x1000);
     }
 
     // --- Nash_ClassifyInstance. ---------------------------------------------------------------
     // Branches: null node (VI1 >=5 and handles 0/1/2/3/4), type mismatch, slot byte 0xff,
     // slot word !=6, handle word !=3, valid classify with old head null/nonzero for list A and
     // list B and no-op handles, items on every side of both volumes and of the occluders.
-    // Wrappers snapshot VU0's registers and data into fixture RAM.
+    // Wrappers snapshot the answer and VU0's data into fixture RAM.
 
     fn old_classify_instance(c: &mut Cpu) {
         ssx3_ee::s05::f_00229fc8__generated(c);
@@ -2224,7 +2230,7 @@ mod tests {
     // --- Nash_ClassifyPatch. ------------------------------------------------------------------
     // Branches: null node (VI1 >=5 and 0..4), negative handle, slot word !=6, handle word !=3,
     // valid classify with old head null/nonzero for list A/B and no-op handles, items as for the
-    // instances. Wrappers snapshot VU0 state.
+    // instances. Wrappers snapshot the answer and VU0's data.
 
     fn old_classify_patch(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a128__generated(c);

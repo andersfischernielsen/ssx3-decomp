@@ -230,7 +230,7 @@ fn vu_clip(s: V4, w: u32) -> u32 {
     flags
 }
 
-/// `box_clip_typed` (the VU0 0x570 routine): returns corners VF1-8, ACC, VI1-5 and the new CLIP.
+/// The VU0 0x570 routine: returns corners VF1-8, ACC, VI1-5 and the new CLIP.
 fn box_clip(lo: V4, hi: V4, m: [V4; 4], vf0: V4, clip: u32) -> ([V4; 8], V4, [u32; 5], u32) {
     let [mx, my, mz, mt] = m;
     let mut acc = [VuF32::ZERO; 4];

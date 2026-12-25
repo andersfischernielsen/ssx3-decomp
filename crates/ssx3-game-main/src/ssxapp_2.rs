@@ -1031,7 +1031,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::nash_culling::{self, scene};
     use crate::ssx3_ee;
     use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
@@ -1329,7 +1329,19 @@ mod tests {
 
     /// VU0's registers and the two matrices in its data memory.
     fn record_matrices(c: &mut Cpu) {
-        scene::record(c, RESULT + 0x10);
+        const CLIP: u32 = 18;
+        const CMSAR0: u32 = 27;
+        let registers = RESULT + 0x10;
+        for i in 0..32 {
+            let v = c.vu0().vf(i);
+            put_vec(c, registers + 16 * i as u32, v);
+        }
+        let acc = c.vu0().acc();
+        put_vec(c, registers + 512, acc);
+        for i in (1..16).chain([CLIP, CMSAR0]) {
+            let v = c.vu0().read_ctrl(i);
+            c.bus.write32(registers + 528 + 4 * i, v);
+        }
         for i in 0..8 {
             let row = c.bus.read128(0x1100_4400 + 16 * i);
             c.bus.write128(RESULT + 0x400 + 16 * i, row);
