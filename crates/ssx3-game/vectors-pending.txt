@@ -3,8 +3,7 @@
 # Fix the fixture, record the test, then delete its line.
 career_guard::tests::a_plugin_event_keeps_its_placement_out_of_the_career
 career_guard::tests::a_plugin_event_keeps_its_race_result_out_of_the_career
-game::ai::ai::tests::ai_create_players_matches
-game::ai::ai::tests::ai_create_players_typed_matches
+game::ai::aijobs::tests::ai_create_players_typed_matches
 game::ai::control::handplantcontrol::tests::rider_air_state_last_turn_follows_the_rate
 game::bx::cubicspline::tests::mallopt_table_holds_the_case_labels
 game::bx::cubicspline::tests::mem_validate_block_matches
