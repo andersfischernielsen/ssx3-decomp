@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,7 +78,6 @@ const EM_DTOR_SLOT: u32 = 0x20;
 
 /// `DynamicEmitter`/`Rider` fields used by the rider queries.
 const RIDER_INTERFACE: u32 = 0x6c0;
-const RIDER_GROUND_NORMAL: u32 = 0x370;
 const UPDATE_ENTRY: u32 = 0x002f_1a08;
 const MODEL_SCALE: u32 = 0x140;
 
@@ -583,9 +583,10 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let target = c.lw(vt.wrapping_add(0x14)) as u32;
         let this_arg = interface.wrapping_add(delta);
         let pointer = call_full(c, target, [sx(this_arg), sx(interface), 0, 0, 0, 0, 0, 0])?;
-        vel = Vec4::from_bits(c.bus.read128(pointer as u32));
+        let at = pointer as u32;
+        vel = c.peek_at(&[at], |c| Vec4::from_bits(c.bus.read128(at)));
         let rider_now = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
-        nrm = Vec4::from_bits(c.bus.read128(rider_now.wrapping_add(RIDER_GROUND_NORMAL)));
+        nrm = Vec4::from_f32s(read_rider(c, rider_now, |r| r.ground_normal));
     }
 
     let sq = Vec4 {
@@ -907,6 +908,7 @@ mod tests {
     const BONES: u32 = FIX + 0x3000;
     const RIDER: u32 = FIX + 0x4000;
     const RIDER_VT: u32 = FIX + 0x4200;
+    const RIDER_GROUND_NORMAL: u32 = 0x370;
     const VEL_QUAD: u32 = FIX + 0x4300;
     const EM_BASE: u32 = FIX + 0x5000;
     const DESC_BASE: u32 = FIX + 0x8000;

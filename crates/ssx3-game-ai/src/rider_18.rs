@@ -1,10 +1,9 @@
 //! `src/ai/control/handplantcontrol.cpp` (`cRider_applyJumpPop`, no C++ body), native (cluster
 //! n7, list `list-n7-ai-rider-18`): `Rider_LaunchIntoAir`.
 //!
-//! The rider stays in guest RAM at its layout, through the named offsets below (the velocity,
-//! position, ground vectors and the launch outputs are read and written there; the replay, the
-//! world script, the metrix and the boost meter are still register-level and are called by
-//! address). Every intermediate (the pre-launch velocity, the impulse, the cosines and sines,
+//! The rider is the typed `Rider` (`read_rider` / `with_rider`: the velocity, position, ground
+//! vectors and the launch outputs; the replay, the world script, the metrix and the boost meter
+//! are still register-level and are called by address). Every intermediate (the pre-launch velocity, the impulse, the cosines and sines,
 //! the steering blend, the temporary vectors) is a Rust value; the old frame of 0x130 bytes held
 //! only those, no buffer is handed to a callee.
 //!
@@ -27,11 +26,12 @@
 
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,48 +59,16 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider: its position, the ground up vector, the velocity (`mVelocity`), the ground
-/// direction (its z at +8 the slope cosine), heading and side vectors, and the flattened heading
-/// written out.
-const R_POS: u32 = 0x110;
-const R_UP: u32 = 0x1c0;
-const R_VEL: u32 = 0x1e0;
-const R_VEL_Z: u32 = 0x1e8;
-const R_DIR: u32 = 0x370;
-const R_DIR_Y: u32 = 0x374;
-const R_DIR_Z: u32 = 0x378;
-const R_HEADING: u32 = 0x380;
-const R_HEADING_Z: u32 = 0x388;
-const R_SIDE: u32 = 0x3a0;
-const R_SIDE_Z: u32 = 0x3a8;
-const R_FLAT_HEADING: u32 = 0x3c0;
-/// The speed cap, the flags halfword (0x20: no take-off slowdown), and the stances compared for
-/// the trick metrix.
-const R_MAX_SPEED: u32 = 0x2e4;
-const R_FLAGS: u32 = 0x2d4;
-const R_STANCE_A: u32 = 0x320;
-const R_STANCE_B: u32 = 0x324;
-/// The sub state (11..13 skip the take-off damping).
-const R_SUB_STATE: u32 = 0x434;
-/// The forward air speed out and the launched-with-a-push flag out.
-const R_AIR_FORWARD: u32 = 0x5a4;
-const R_PUSHED: u32 = 0x5a8;
-/// The owner (take-off frame at +0x10, jump flag at +0x14), the rider's metrix and its id.
-const R_OWNER: u32 = 0x77c;
-const R_METRIX: u32 = 0x790;
-const R_RIDER_ID: u32 = 0x86c;
-const OWNER_FRAME: u32 = 0x10;
-const OWNER_JUMP_FLAG: u32 = 0x14;
+/// Flag bit of the rider's `surface_flags` that keeps the take-off speed.
+const FLAG_KEEP_SPEED: u32 = 0x20;
 /// The metrix record handed to the replay.
 const METRIX_RECORD: u32 = 0xfc;
 
 /// The rail main state (the push goes along the board's up vector).
 const MAIN_STATE_RAIL: u32 = 4;
-/// Sub states 11..13 skip the take-off damping.
+/// Ground materials (the old "sub state") 11..13 skip the take-off damping.
 const SUB_STATE_NO_DAMP_FIRST: u32 = 11;
 const SUB_STATE_NO_DAMP_COUNT: u32 = 3;
-/// Flag bit of `R_FLAGS` that keeps the take-off speed.
-const FLAG_KEEP_SPEED: u32 = 0x20;
 
 /// `gp - 0x848`: the application; `+0x84` the game, `+0x28` of that the replay.
 const GP_APP: u32 = 0x848;
@@ -146,10 +114,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
@@ -182,12 +146,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -249,40 +207,38 @@ fn ground_push(
     cos_lo: FpuF32,
     cos_hi: FpuF32,
 ) -> R<bool> {
-    let dir_z = rdf(c, r.wrapping_add(R_DIR_Z));
+    let (dir, side) = read_rider(c, r, |x| (lanes(x.ground_normal), lanes(x.ground_forward)));
+    let dir_z = fp(dir[2]);
     let span = cos_hi - cos_lo;
     let bias = lit(c, LIT_SIDE_BIAS);
     c.f[0] = bias.0;
-    let side = rdq(c, r.wrapping_add(R_SIDE));
     let side_scaled = vscale(side, vu(bias));
     let rel = dir_z - cos_lo;
     let inv = FpuF32::ONE.div(span);
-    let dir = rdq(c, r.wrapping_add(R_DIR));
     let sum = vadd(dir, side_scaled);
     let zero = FpuF32::ZERO;
     let n = vnormalize(sum);
     let t = rel * inv;
-    let side_z = rdf(c, r.wrapping_add(R_SIDE_Z));
+    let side_z = fp(side[2]);
     c.f[0] = side_z.0;
     let mut steer = false;
     if !side_z.lt(zero) && !t.lt(zero) {
-        let vz = rdf(c, r.wrapping_add(R_VEL_Z));
+        let vz = FpuF32::from_f32(read_rider(c, r, |x| x.velocity[2]));
         c.f[0] = vz.0;
         steer = !vz.lt(zero);
     }
     if !steer {
         // velocity += dir * impulse.
         let push = vscale(n, vu(impulse));
-        let vel = rdq(c, r.wrapping_add(R_VEL));
-        wrq(c, r.wrapping_add(R_VEL), vadd(vel, push));
+        with_rider(c, r, |x| x.velocity = floats(vadd(lanes(x.velocity), push)));
         return Ok(false);
     }
 
     // The steered push. `f12` is zero (`f22`) for the first sine.
     c.f[12] = zero.0;
-    let dir_y = rdf(c, r.wrapping_add(R_DIR_Y));
+    let dir_y = fp(dir[1]);
     c.f[0] = dir_y.0;
-    let dir_x = rdf(c, r.wrapping_add(R_DIR));
+    let dir_x = fp(dir[0]);
     // The ground direction flattened: x, y, 0, 0.
     let flat = vnormalize([vu(dir_x), vu(dir_y), VuF32::ZERO, VuF32::ZERO]);
     // side - flat * (side . flat), normalised.
@@ -290,7 +246,7 @@ fn ground_push(
     c.f[0] = side_dot.0;
     let side_n = vnormalize(vsub(side, vscale(flat, side_dot)));
     // velocity - flat * (velocity . flat), normalised.
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let vel_dot = vdot(vel, flat);
     c.f[0] = vel_dot.0;
     let vel_n = vnormalize(vsub(vel, vscale(flat, vel_dot)));
@@ -318,13 +274,13 @@ fn ground_push(
     let b = vscale(side_n, vu(blend));
     let nd = vnormalize(vadd(a, b));
     // velocity = v * (1 - blend) + vdir * blend * speed + nd * impulse * 0.5.
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let keep = vscale(vel, vu(inv_blend));
     let steered = vscale(vel_n, vu(blend_speed));
     let sum = vadd(keep, steered);
     let g = vscale(nd, vu(impulse));
     let h = vscale(g, vu(HALF));
-    wrq(c, r.wrapping_add(R_VEL), vadd(sum, h));
+    with_rider(c, r, |x| x.velocity = floats(vadd(sum, h)));
     Ok(true)
 }
 
@@ -332,7 +288,7 @@ fn ground_push(
 /// points against the old velocity's (`old . dv < 0`), take `dv * k` back off, `k` ramping 0..1
 /// as the old speed goes from half to 70% of the maximum.
 fn undo_backward(c: &mut Cpu, r: u32, old_vel: V4, speed: FpuF32) {
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let dv = vsub(vel, old_vel);
     let old_xy = [old_vel[0], old_vel[1], VuF32::ZERO, old_vel[3]];
     let dv_xy = [dv[0], dv[1], VuF32::ZERO, dv[3]];
@@ -341,7 +297,7 @@ fn undo_backward(c: &mut Cpu, r: u32, old_vel: V4, speed: FpuF32) {
     if !d.lt(zero) {
         return;
     }
-    let max = rdf(c, r.wrapping_add(R_MAX_SPEED));
+    let max = FpuF32::from_f32(read_rider(c, r, |x| x.terminal_velocity));
     let ramp_end = lit(c, LIT_RAMP_END);
     let a = max * HALF;
     let b = max * ramp_end;
@@ -355,8 +311,7 @@ fn undo_backward(c: &mut Cpu, r: u32, old_vel: V4, speed: FpuF32) {
         rel.div(span)
     };
     let back = vscale(dv_xy, vu(k));
-    let vel = rdq(c, r.wrapping_add(R_VEL));
-    wrq(c, r.wrapping_add(R_VEL), vsub(vel, back));
+    with_rider(c, r, |x| x.velocity = floats(vsub(lanes(x.velocity), back)));
 }
 
 /// The ground heading flattened (z = 0) and normalised (or the X axis when x and y are 0) goes
@@ -364,8 +319,8 @@ fn undo_backward(c: &mut Cpu, r: u32, old_vel: V4, speed: FpuF32) {
 /// along it, the position moves 4 units along it, and unless the keep-speed flag is set the
 /// velocity is scaled by ~0.8.
 fn flat_ground(c: &mut Cpu, r: u32) {
-    let hv = rdq(c, r.wrapping_add(R_HEADING));
-    let hz = rdf(c, r.wrapping_add(R_HEADING_Z));
+    let hv = lanes(read_rider(c, r, |x| x.last_ground_normal));
+    let hz = fp(hv[2]);
     let v = [hv[0], hv[1], VuF32::ZERO, hv[3]];
     let zero = FpuF32::ZERO;
     let nonzero = zero.lt(fp(v[0]).abs()) || zero.lt(fp(v[1]).abs());
@@ -377,7 +332,7 @@ fn flat_ground(c: &mut Cpu, r: u32) {
         rdq(c, T4VECT_XAXIS)
     };
     let limit = lit(c, LIT_FLAT_LIMIT);
-    wrq(c, r.wrapping_add(R_FLAT_HEADING), v);
+    with_rider(c, r, |x| x.half_pipe_normal = floats(v));
     if !hz.lt(limit) {
         return;
     }
@@ -386,21 +341,23 @@ fn flat_ground(c: &mut Cpu, r: u32) {
         return;
     }
     // velocity -= v * (velocity . v / v . v); position += v * 4.
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let along = fp(vdot(vel, v));
     let norm = fp(vdot(v, v));
     let k = along.div(norm);
-    wrq(c, r.wrapping_add(R_VEL), vsub(vel, vscale(v, vu(k))));
     let step = vscale(v, vu(FOUR));
-    let pos = rdq(c, r.wrapping_add(R_POS));
-    wrq(c, r.wrapping_add(R_POS), vadd(pos, step));
-    let flags = c.lh(r.wrapping_add(R_FLAGS)) as u32;
+    let flags = with_rider(c, r, |x| {
+        x.velocity = floats(vsub(vel, vscale(v, vu(k))));
+        x.position = floats(vadd(lanes(x.position), step));
+        x.surface_flags as u32
+    });
     if flags & FLAG_KEEP_SPEED != 0 {
         return;
     }
     let slow = lit(c, LIT_FLAT_SLOW);
-    let vel = rdq(c, r.wrapping_add(R_VEL));
-    wrq(c, r.wrapping_add(R_VEL), vscale(vel, vu(slow)));
+    with_rider(c, r, |x| {
+        x.velocity = floats(vscale(lanes(x.velocity), vu(slow)))
+    });
 }
 
 /// `void Rider_LaunchIntoAir(Rider *r, float push /* f12 */)` (0x114298): the jump impulse at
@@ -416,12 +373,12 @@ fn flat_ground(c: &mut Cpu, r: u32) {
 pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let negative = push.lt(FpuF32::ZERO);
     // The velocity before the push, and its length.
-    let old_vel = rdq(c, r.wrapping_add(R_VEL));
+    let old_vel = lanes(read_rider(c, r, |x| x.velocity));
     let speed = vlength(old_vel);
 
     let impulse = if negative {
-        let owner = rd32(c, r.wrapping_add(R_OWNER));
-        wr32(c, owner.wrapping_add(OWNER_JUMP_FLAG), u32::MAX);
+        let owner = read_rider(c, r, |x| x.rider_handler);
+        with_ground_motion(c, owner, |g| g.ai_tick_on_lose_focus = -1);
         lit(c, LIT_DROP_PUSH)
     } else {
         // push^2 * (speed < 972 ? speed * k + 361 : 708), clamped to 361..708.
@@ -453,10 +410,11 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let mut steered = false;
     if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_RAIL {
         // On a rail: velocity += up * impulse.
-        let up = rdq(c, r.wrapping_add(R_UP));
+        let up = lanes(read_rider(c, r, |x| x.matrix[2]));
         let push_v = vscale(up, vu(impulse));
-        let vel = rdq(c, r.wrapping_add(R_VEL));
-        wrq(c, r.wrapping_add(R_VEL), vadd(vel, push_v));
+        with_rider(c, r, |x| {
+            x.velocity = floats(vadd(lanes(x.velocity), push_v))
+        });
     } else {
         steered = ground_push(c, r, impulse, speed, cos_lo, cos_hi)?;
     }
@@ -464,9 +422,8 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     // Tell the replay, the world script, the metrix and the boost meter.
     let app_slot = gp(c).wrapping_sub(GP_APP);
     let app = rd32(c, app_slot);
-    let metrix = rd32(c, r.wrapping_add(R_METRIX));
+    let (metrix, rider_id) = read_rider(c, r, |x| (x.metrix, x.ai_index as u32));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let rider_id = rd32(c, r.wrapping_add(R_RIDER_ID));
     let record = metrix.wrapping_add(METRIX_RECORD);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ON_RIDER_LAUNCH, [replay, rider_id, record])?;
@@ -474,9 +431,8 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let wscript_slot = gp(c).wrapping_add(GP_WSCRIPT);
     let wscript = rd32(c, wscript_slot);
     gcall(c, POST_JUMP_EVENT, [wscript, rider_id, record])?;
-    let stance_b = rd32(c, r.wrapping_add(R_STANCE_B));
-    let stance_a = rd32(c, r.wrapping_add(R_STANCE_A));
-    let metrix = rd32(c, r.wrapping_add(R_METRIX));
+    let (stance_b, stance_a, metrix) =
+        read_rider(c, r, |x| (x.is_goofy_stance, x.is_riding_fakie, x.metrix));
     let stance_changed = (stance_a ^ stance_b) != 0;
     gcall(
         c,
@@ -489,7 +445,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
 
     // On a steep lip the backward part of the change is undone with speed.
     let margin = lit(c, LIT_MARGIN);
-    let dir_z = rdf(c, r.wrapping_add(R_DIR_Z));
+    let dir_z = FpuF32::from_f32(read_rider(c, r, |x| x.ground_normal[2]));
     let limit = cos_hi + margin;
     if limit.lt(dir_z) {
         undo_backward(c, r, old_vel, speed);
@@ -498,23 +454,25 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     flat_ground(c, r);
 
     // Cap the speed at the maximum.
-    let max = rdf(c, r.wrapping_add(R_MAX_SPEED));
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let (max, vel) = read_rider(c, r, |x| {
+        (FpuF32::from_f32(x.terminal_velocity), lanes(x.velocity))
+    });
     let len = vlength(vel);
     if max.lt(len) {
         let k = max.div(len);
-        wrq(c, r.wrapping_add(R_VEL), vscale(vel, vu(k)));
+        with_rider(c, r, |x| x.velocity = floats(vscale(vel, vu(k))));
     }
 
     // A real push outside sub states 11..13: the take-off damping, 0.694 for the first 0.539 s
     // after the owner's take-off frame, then ramping to 1.
     if FpuF32::ZERO.le(push) {
-        let sub = rd32(c, r.wrapping_add(R_SUB_STATE)).wrapping_sub(SUB_STATE_NO_DAMP_FIRST);
+        let sub =
+            (read_rider(c, r, |x| x.ground_material) as u32).wrapping_sub(SUB_STATE_NO_DAMP_FIRST);
         if sub >= SUB_STATE_NO_DAMP_COUNT {
             let now = gcall(c, AI_GET_FRAME_COUNTER, [r, 1, steered as u32])?;
-            let owner = rd32(c, r.wrapping_add(R_OWNER));
+            let owner = read_rider(c, r, |x| x.rider_handler);
             let per_frame = lit(c, LIT_FRAME_STEP);
-            let start = rd32(c, owner.wrapping_add(OWNER_FRAME));
+            let start = read_ground_motion(c, owner, |g| g.ai_tick_on_gain_focus) as u32;
             let early = lit(c, LIT_DAMP_TIME);
             let frames = FpuF32::from_i32(now.wrapping_sub(start) as i32);
             let t = frames * per_frame;
@@ -530,14 +488,15 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
             } else {
                 lit(c, LIT_DAMP_EARLY)
             };
-            let vel = rdq(c, r.wrapping_add(R_VEL));
-            wrq(c, r.wrapping_add(R_VEL), vscale(vel, vu(damp)));
+            with_rider(c, r, |x| {
+                x.velocity = floats(vscale(lanes(x.velocity), vu(damp)))
+            });
         }
     }
 
     // Forward air speed: (velocity . dir) * |(axis x velocity)^ x dir|.
     let axis = rdq(c, T4VECT_ZAXIS);
-    let vel = rdq(c, r.wrapping_add(R_VEL));
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
     let cross = vcross(axis, vel);
     let cross_len = vlength(cross);
     let forward = if !FpuF32::ZERO.lt(cross_len) {
@@ -545,15 +504,17 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     } else {
         let inv = FpuF32::ONE.div(cross_len);
         let unit = vscale(cross, vu(inv));
-        let dir = rdq(c, r.wrapping_add(R_DIR));
+        let dir = lanes(read_rider(c, r, |x| x.ground_normal));
         let across = vcross(unit, dir);
         let along = fp(vdot(vel, dir));
         let across_len = vlength(across);
         along * across_len
     };
-    wr32(c, r.wrapping_add(R_AIR_FORWARD), forward.0);
     let pushed = FpuF32::ZERO.lt(push);
-    wr32(c, r.wrapping_add(R_PUSHED), pushed as u32);
+    with_rider(c, r, |x| {
+        x.vertical_jump = forward.to_f32();
+        x.did_pop = pushed as i32;
+    });
     Ok(())
 }
 
@@ -573,9 +534,29 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The owner (`rider_handler`): take-off frame at +0x10, jump flag at +0x14.
+    const OWNER_FRAME: u32 = 0x10;
+    const OWNER_JUMP_FLAG: u32 = 0x14;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
     use ssx3_ee_rt::cpu::sx;
+
+    // The rider's old raw offsets, for the fixture.
+    const R_POS: u32 = 0x110;
+    const R_UP: u32 = 0x1c0;
+    const R_VEL: u32 = 0x1e0;
+    const R_DIR: u32 = 0x370;
+    const R_HEADING: u32 = 0x380;
+    const R_SIDE: u32 = 0x3a0;
+    const R_MAX_SPEED: u32 = 0x2e4;
+    const R_FLAGS: u32 = 0x2d4;
+    const R_STANCE_A: u32 = 0x320;
+    const R_STANCE_B: u32 = 0x324;
+    const R_SUB_STATE: u32 = 0x434;
+    const R_OWNER: u32 = 0x77c;
+    const R_METRIX: u32 = 0x790;
+    const R_RIDER_ID: u32 = 0x86c;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6470;

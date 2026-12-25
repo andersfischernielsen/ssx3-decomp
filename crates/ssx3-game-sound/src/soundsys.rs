@@ -27,7 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -591,7 +591,7 @@ fn a_ssx_audio_system_stop_ambience_loop(c: &mut Cpu) {
 pub fn ssx_audio_get_surface_sound_type(c: &mut Cpu, sys: u32, rider: u64) -> R<u64> {
     let state = call_full(c, RIDER_GET_MAIN_STATE, [rider, 0, 0, 0, 0, 0, 0, 0])?;
     let id = if state != 4 {
-        rd32(c, (rider as u32).wrapping_add(0x438))
+        read_rider(c, rider as u32, |r| r.surface_type) as u32
     } else {
         rd32(c, sys.wrapping_add(RAIL_TYPE))
     };
@@ -726,10 +726,10 @@ fn a_ssx_audio_system_restart_all_board_loops(c: &mut Cpu) {
 pub fn ssx_audio_system_start_rider_board_loops(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     let surface = gcall(c, SSX_AUDIO_SYSTEM_GET_SURFACE_SOUND_TYPE, [this, rider])?;
-    wr32(c, rider.wrapping_add(0x764), state);
-    wr32(c, rider.wrapping_add(0x760), state);
-    wr32(c, rider.wrapping_add(0x768), surface);
-    wr32(c, rider.wrapping_add(0x76c), surface);
+    with_rider(c, rider, |r| {
+        r.last_motion_type = [state as i32; 2];
+        r.last_snow_type = [surface as i32; 2];
+    });
     gcall(c, SSX_AUDIO_SYSTEM_START_BOARD_BASE_LOOP, [this, rider])?;
     gcall(
         c,

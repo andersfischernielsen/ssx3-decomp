@@ -10,6 +10,7 @@
 //! size (`0x130` bytes for the pulse wrapper, `0x140` for the speed-boost streamer) only on the
 //! `inCharge == 0` path; the frame address is published into the owner's `+0x6e8`/`+0x6c0`
 //! hook fields, so the scratch frame stays live across the later calls.
+//! The rider handler's `cSpeedBoostFX` stream buffer field goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Floats are only copied as exact bit patterns here (no arithmetic): `SnowFall_ctor` loads its
 //! three gp-relative box parameters and passes them with its fixed constants in `f12..f15` to
@@ -29,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::with_speed_boost_fx;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -87,7 +89,6 @@ const SPEED_TABLES: RiderTables = RiderTables {
     table_a: SPEED_TABLE_A,
     table_b: SPEED_TABLE_B,
 };
-const SPEED_STREAM_BUF: u32 = 0x3ac;
 const SPEED_POINT_POOL_SIZE: u32 = 0x280;
 /// The `"cSpeedBoostStreamerFX"` name string passed to `operator_new_named`.
 const SPEED_NAME: u32 = 0x0048_7b08;
@@ -572,7 +573,7 @@ pub fn c_speed_boost_streamer_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_ful
     let body = (|| -> R<()> {
         install_rider_tables(c, this, zero, &SPEED_TABLES, base);
         let buffer = gcall(c, OPERATOR_NEW_NAMED, [SPEED_POINT_POOL_SIZE, SPEED_NAME])?;
-        c.bus.write32(this.wrapping_add(SPEED_STREAM_BUF), buffer);
+        with_speed_boost_fx(c, this, |s| s.stream_buf = buffer);
         let _ = call_full(c, SPEED_BOOST_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })();

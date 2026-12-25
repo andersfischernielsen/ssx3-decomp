@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -294,6 +294,11 @@ fn put_string(c: &mut Cpu, address: u32, text: &[u8]) {
 /// `RiderMetrix_IsHUDMessageActive(metrix, message)`.
 fn message_active(c: &mut Cpu, metrix: u64, message: u64) -> R<bool> {
     Ok(call(c, IS_HUD_MESSAGE_ACTIVE, &[metrix, message])? != 0)
+}
+
+/// The rider's `RaceRanking`, as the sign-extended word `lw` gave.
+fn rider_ranking(c: &mut Cpu, rider: u32) -> u64 {
+    read_rider(c, rider, |x| x.race_ranking) as i64 as u64
 }
 
 /// The rider's racer slot: virtual slot `0x38`/`0x3c` of the being at `rider + 0x6c0`.
@@ -679,8 +684,8 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     let world = gpw(c, WORLD);
     let entry = ai_read(c, world, |a| a.players[0]);
     let rider = w(c, entry + 0x18);
-    let metrix = w(c, rider + 0x790);
-    let mut score = wi(c, metrix + 0x198);
+    let metrix = read_rider(c, rider, |x| x.metrix);
+    let mut score = read_metrix(c, metrix, |x| x.totals.total_points);
     if frame.score_attack {
         let slot = rider_slot(c, rider)?;
         let bonus = call(c, GAME_MODE_HANDLER, &[sx(frame.game_mode), slot, 0])?;
@@ -1017,7 +1022,7 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     if *element_set {
         return;
     }
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1036,7 +1041,7 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     if *element_set {
         return;
     }
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1054,11 +1059,6 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
             c.sw(this + hud::FADE_VALUE, value);
         }
     }
-}
-
-/// `base + field` as a guest address.
-fn at(base: u64, field: u32) -> u32 {
-    (base as u32).wrapping_add(field)
 }
 
 /// One HUD player entry: the rider's message flags and states, the shown-rider, position, message,
@@ -1091,8 +1091,14 @@ fn hud_player(
 
     // Outside BE mode 4 a rider whose `+0x470` is not negative takes the state 1 or 2 (by
     // `+0x480`) and the plain flags: nothing else of this entry runs.
-    if frame.be_mode != 4 && FpuF32::ZERO.le(fl(c, rider + 0x470)) {
-        let state = if c.lw(rider + 0x480) != 0 { 2 } else { 1 };
+    if frame.be_mode != 4
+        && FpuF32::ZERO.le(FpuF32::from_f32(read_rider(c, rider, |x| x.finish_time)))
+    {
+        let state = if read_rider(c, rider, |x| x.did_not_finish) != 0 {
+            2
+        } else {
+            1
+        };
         c.sw(p + player::STATE, state);
         c.sw(p + player::FLAGS, 0xffef_ffff);
         return Ok(());
@@ -1111,7 +1117,7 @@ fn hud_player(
 
     // The rider's HUD messages.
     let mask = w(c, this + hud::MASK);
-    let metrix = c.lw(rider + 0x790);
+    let metrix = read_rider(c, rider, |x| x.metrix) as i32 as i64 as u64;
     if mask & 0x10_0000 != 0 {
         let mut shown = false;
         if mask & 4 != 0
@@ -1176,7 +1182,7 @@ fn rider_fades(c: &mut Cpu, this: u32, p: u32, rider: u32) {
         }
         return;
     }
-    let current = c.lw(rider + 0xec);
+    let current = rider_ranking(c, rider);
     let shown = c.lw(p + player::SHOWN_RIDER);
     if (shown as i64) >= 0 {
         let fade = fl(c, p + player::FADE_RIDER);
@@ -1189,12 +1195,12 @@ fn rider_fades(c: &mut Cpu, this: u32, p: u32, rider: u32) {
             fade_up(c, p + player::FADE_RIDER, fade, step);
         }
         let shown = c.lw(p + player::SHOWN_RIDER);
-        let current = c.lw(rider + 0xec);
+        let current = rider_ranking(c, rider);
         if shown != current {
             c.sw(p + player::FADE_RIDER, 0);
         }
     }
-    let current = c.lw(rider + 0xec);
+    let current = rider_ranking(c, rider);
     c.sw(p + player::SHOWN_RIDER, current);
     if current != 0 {
         fw(c, p + player::FADE_POSITION, minus_one);
@@ -1217,7 +1223,7 @@ fn rider_fades(c: &mut Cpu, this: u32, p: u32, rider: u32) {
 /// its kind picks the player's colour, and a ratio of exactly 1.0 swaps the icon text while any
 /// other ratio steps the message fade `+0x64`.
 fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1287,7 +1293,7 @@ fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
 
 /// The trick fade `+0x68` from the rider's second message object (`+0x618`).
 fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1313,7 +1319,7 @@ fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
 /// The wide-message fade `+0x70` and kind `+0x6c` from the rider's third message object
 /// (`+0x9c`).
 fn wide_fade(c: &mut Cpu, p: u32, metrix: u64) {
-    let objects = c.lw(at(metrix, 0x1b0));
+    let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
@@ -1355,8 +1361,8 @@ fn score_fade(c: &mut Cpu, this: u32, frame: Frame, p: u32, rider: u32) {
         return;
     }
     let fade = fl(c, fade_at);
-    let metrix = w(c, rider + 0x790);
-    let score = wi(c, metrix + 0x198);
+    let metrix = read_rider(c, rider, |x| x.metrix);
+    let score = read_metrix(c, metrix, |x| x.totals.total_points);
     let target = wi(c, frame.game_mode + 0x7c);
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x5708);

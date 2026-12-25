@@ -4,7 +4,7 @@
 //! `RiderMetrix_ResetTrick`. The old bodies are in `ai.rs`, `rider_states.rs`, `dispatch.rs`,
 //! `misc.rs` and `rider_logic.rs`; the generated twins are the oracle of the tests.
 //!
-//! The riders, the AI manager, the metrix and the stick values stay in guest RAM where
+//! The riders are read through the typed rider and the metrix through its typed struct; the AI manager and the stick values stay in guest RAM where
 //! register-level code still reads them, through named offsets. Calls into code that is still
 //! register-level (the animation controller, the collision object, `EA_MemSet`, the aggression
 //! queries, `Math_Atan` and `Math_SinCos`) stay `gcall` by address; `Math_SinCos` gets a scratch
@@ -22,12 +22,12 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, Rider, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,20 +65,6 @@ const AI_RIDERS: u32 = 0x28;
 const AI_RIDER_COUNT: u32 = 0x78;
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_RIVALS_ENABLED: u32 = 0x80;
-/// The rider's rival record: sworn-rival flag, rival index, level towards the last rider.
-const RIVAL_FLAG: u32 = 0xf0;
-const RIVAL_INDEX: u32 = 0xf8;
-const RIVAL_LEVEL_OF: u32 = 0xfc;
-
-/// Rider fields: the animation controller and its flag, the position vectors `Rider_Translate`
-/// moves, the collision object, the orientation quaternion, the forward and up vectors.
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_ANIM_FLAG: u32 = 0xb1c;
-const RIDER_TRANSLATED: [u32; 4] = [0x110, 0x9d0, 0x400, 0x410];
-const RIDER_COLLISION: u32 = 0xaa0;
-const RIDER_ORIENTATION: u32 = 0x120;
-const RIDER_FORWARD: u32 = 0x1b0;
-const RIDER_UP: u32 = 0x1c0;
 /// The wall contact's normal.
 const CONTACT_NORMAL: u32 = 0x10;
 
@@ -101,16 +87,8 @@ const WALL_PI_SUB: u32 = 0x7ee0;
 const WALL_LIMIT: u32 = 0x7edc;
 const WALL_STEP: u32 = 0x7ed8;
 
-/// The `cRiderMetrix` fields `RiderMetrix_ResetTrick` clears: the multiplier (1.0), the timers
-/// that mean "unused" (-1.0), the trick ids (three words, `EA_MemSet` to 0) and everything else
-/// (0).
-const METRIX_MULTIPLIER: u32 = 0x18;
-const METRIX_UNUSED_TIMERS: [u32; 6] = [0x24, 0x2c, 0x30, 0x40, 0x6c, 0x78];
+/// The trick ids of the `cRiderMetrix` (`cur_trick_grab_list`): three words, `EA_MemSet` to 0.
 const METRIX_TRICK_IDS: u32 = 0x60;
-const METRIX_ZEROED: [u32; 29] = [
-    0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x1c, 0x20, 0x28, 0x34, 0x38, 0x3c, 0x44, 0x48, 0x4c, 0x50,
-    0x54, 0x58, 0x5c, 0x70, 0x74, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x98,
-];
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -142,12 +120,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 fn vadd(a: V4, b: V4) -> V4 {
@@ -260,9 +232,9 @@ pub fn ai_update_rivals(c: &mut Cpu, ai: u32) -> R<()> {
     let mut i: i32 = 0;
     loop {
         let rider = rider_slot(c, ai, i as u32 as usize)?;
-        wr32(c, rider.wrapping_add(RIVAL_FLAG), 0);
+        with_rider(c, rider, |r| r.pissed_off = 0);
         let rider = rider_slot(c, ai, i as u32 as usize)?;
-        wr32(c, rider.wrapping_add(RIVAL_INDEX), u32::MAX);
+        with_rider(c, rider, |r| r.pissed_ai_index = -1);
         count = read_count(c);
         if count > 0 {
             let mut j: i32 = 0;
@@ -273,12 +245,12 @@ pub fn ai_update_rivals(c: &mut Cpu, ai: u32) -> R<()> {
                         gcall_wide(c, RIVAL_LEVEL, [instance, sx(i as u32), sx(j as u32), 0])?;
                     let mut rider = rider_slot(c, ai, i as u32 as usize)?;
                     if level == 4 {
-                        wr32(c, rider.wrapping_add(RIVAL_FLAG), 1);
+                        with_rider(c, rider, |r| r.pissed_off = 1);
                         rider = rider_slot(c, ai, i as u32 as usize)?;
-                        wr32(c, rider.wrapping_add(RIVAL_INDEX), j as u32);
+                        with_rider(c, rider, |r| r.pissed_ai_index = j);
                         rider = rider_slot(c, ai, i as u32 as usize)?;
                     }
-                    wr32(c, rider.wrapping_add(RIVAL_LEVEL_OF), level as u32);
+                    with_rider(c, rider, |r| r.pissed_off_type = level as u32 as i32);
                 }
                 count = read_count(c);
                 j = j.wrapping_add(1);
@@ -299,34 +271,33 @@ pub fn ai_update_rivals(c: &mut Cpu, ai: u32) -> R<()> {
 /// controller by `dt` and dispatch its end-of-animation events.
 pub fn rider_tick_animation(c: &mut Cpu, rider: u32, dt: FpuF32) -> R<()> {
     c.f[12] = dt.0;
-    let flag = rd32(c, rider.wrapping_add(RIDER_ANIM_FLAG));
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let (flag, anim) = read_rider(c, rider, |r| (r.update_min_anim_only as u32, r.rider_anim));
     gcall(c, ANIM_CONTROLLER_UPDATE, [anim, flag])?;
-    let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_CONTROLLER_DISPATCH_END_EVENTS, [anim])?;
     Ok(())
 }
 
-/// Add the vector at `delta` to the one at `at` (the delta is read again every time).
-fn shift(c: &mut Cpu, at: u32, delta: u32) {
-    let v = rdq(c, at);
+/// Add `*(Vec4*)delta` to a rider vector (the delta is read again every time).
+fn shift(c: &mut Cpu, rider: u32, delta: u32, field: impl FnOnce(&mut Rider) -> &mut [f32; 4]) {
     let d = rdq(c, delta);
-    wrq(c, at, vadd(v, d));
+    with_rider(c, rider, |r| {
+        let v = field(r);
+        *v = floats(vadd(lanes(*v), d));
+    });
 }
 
 /// `void Rider_Translate(Rider* rider, Vec4* delta)` (0x106538): add `*delta` to the position
 /// (`+0x110`) and the model position (`+0x9d0`), move the collision sphere tree by it, then add
 /// it to the bounds (`+0x400`, `+0x410`).
 pub fn rider_translate(c: &mut Cpu, rider: u32, delta: u32) -> R<()> {
-    let [position, model, ..] = RIDER_TRANSLATED;
-    shift(c, rider.wrapping_add(position), delta);
-    shift(c, rider.wrapping_add(model), delta);
-    let collision = rd32(c, rider.wrapping_add(RIDER_COLLISION));
+    shift(c, rider, delta, |r| &mut r.position);
+    shift(c, rider, delta, |r| &mut r.model_offset);
+    let collision = read_rider(c, rider, |r| r.sphere_tree);
     // The old body leaves the delta in `a1` (the `jal` at 0x106570).
     gcall(c, COLLISION_MOVED, [collision, delta])?;
-    for bound in &RIDER_TRANSLATED[2..] {
-        shift(c, rider.wrapping_add(*bound), delta);
-    }
+    shift(c, rider, delta, |r| &mut r.bounds_min);
+    shift(c, rider, delta, |r| &mut r.bounds_max);
     Ok(())
 }
 
@@ -334,14 +305,46 @@ pub fn rider_translate(c: &mut Cpu, rider: u32, delta: u32) -> R<()> {
 /// counters and flags 0, the multiplier 1.0, the timers that mean "unused" -1.0 and the three
 /// trick ids.
 pub fn rider_metrix_reset_trick(c: &mut Cpu, m: u32) -> R<()> {
-    for off in METRIX_ZEROED {
-        wr32(c, m.wrapping_add(off), 0);
-    }
-    for off in METRIX_UNUSED_TIMERS {
-        wrf(c, m.wrapping_add(off), -FpuF32::ONE);
-    }
-    wrf(c, m.wrapping_add(METRIX_MULTIPLIER), FpuF32::ONE);
-    gcall(c, EA_MEM_SET, [m.wrapping_add(METRIX_TRICK_IDS), 0, 12])?;
+    with_metrix(c, m, |x| {
+        x.init_trick_is_fakie = 0;
+        x.init_trick_is_pipe = 0;
+        x.init_trick_is_late_spin = 0;
+        x.init_trick_railslide_mode = 0;
+        x.init_trick_press_mode = 0;
+        x.cur_trick_power = 0.0;
+        x.cur_trick_point_mult = 1.0;
+        x.cur_trick_style_power = 0.0;
+        x.cur_trick_railslide_mode = 0;
+        x.cur_trick_railslide_dist = -1.0;
+        x.cur_trick_press_mode = 0;
+        x.cur_trick_press_sec = -1.0;
+        x.cur_trick_air_sec = -1.0;
+        x.cur_trick_spin_ang = 0.0;
+        x.cur_trick_flip_ang = 0.0;
+        x.cur_grab_power_per_tick = 0.0;
+        x.cur_grab_hold_sec = -1.0;
+        x.cur_trick_total_grab_hold_sec = 0.0;
+        x.cur_trick_max_grab_hold_sec = 0.0;
+        x.cur_trick_num_grabs = 0;
+        x.cur_trick_num_tweaks = 0;
+        x.cur_trick_num_ubers = 0;
+        x.cur_trick_num_super_ubers = 0;
+        x.cur_trick_is_uber = 0;
+        x.cur_trick_uber_grind_hold_sec = -1.0;
+        x.cur_trick_uber_grind = 0;
+        x.cur_trick_num_uber_grinds = 0;
+        x.cur_trick_handplant_hold_sec = -1.0;
+        x.cur_trick_handplant = 0;
+        x.cur_trick_num_handplants = 0;
+        x.cur_trick_bonus_points = 0;
+        x.cur_trick_big_air_bonus_level = 0;
+        x.cur_trick_long_grab_bonus_level = 0;
+        x.cur_trick_long_press_bonus_level = 0;
+        x.cur_trick_long_plant_bonus_level = 0;
+        x.cur_trick_long_rail_bonus_level = 0;
+    });
+    let ids = m.wrapping_add(METRIX_TRICK_IDS);
+    c.lend_span(ids, 12, |c| gcall(c, EA_MEM_SET, [ids, 0, 12]))?;
     Ok(())
 }
 
@@ -359,6 +362,19 @@ fn snap_to_zero(c: &mut Cpu, p: u32, eps: FpuF32, le: bool) {
 /// its length (clamped to [-1, 1] per axis); components within `eps` count as zero, and results
 /// below the snap threshold become zero.
 pub fn input_quantize_stick_direction(
+    c: &mut Cpu,
+    step: FpuF32,
+    eps: FpuF32,
+    y_ptr: u32,
+    x_ptr: u32,
+) -> R<()> {
+    // The two components are usually the rider's own stick channels (`slewed[15]`, `[16]`).
+    c.lend_at(&[y_ptr, x_ptr], |c| {
+        quantize_stick_direction(c, step, eps, y_ptr, x_ptr)
+    })
+}
+
+fn quantize_stick_direction(
     c: &mut Cpu,
     step: FpuF32,
     eps: FpuF32,
@@ -429,11 +445,11 @@ pub fn input_quantize_stick_direction(
 /// rider's orientation is rotated by `-d` about up (a quaternion from `Math_SinCos(-d / 2)`,
 /// multiplied on the left).
 pub fn rider_deflect_along_wall(c: &mut Cpu, rider: u32, contact: u32) -> R<()> {
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = lanes(read_rider(c, rider, |r| r.matrix[2]));
     let normal = rdq(c, contact.wrapping_add(CONTACT_NORMAL));
     let n = vnormalize(cross(up, normal));
     let t = cross(up, n);
-    let forward = rdq(c, rider.wrapping_add(RIDER_FORWARD));
+    let forward = lanes(read_rider(c, rider, |r| r.matrix[1]));
     let x = FpuF32(vdot(forward, t).0);
     let y = FpuF32(vdot(forward, n).0);
 
@@ -481,7 +497,7 @@ pub fn rider_deflect_along_wall(c: &mut Cpu, rider: u32, contact: u32) -> R<()> 
 
     // Rotate the orientation by -turn about up.
     let half_turn = -turn * FpuF32(0x3f00_0000);
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = lanes(read_rider(c, rider, |r| r.matrix[2]));
     let (sin, cos) = framed(c, 0xc0, |c, buf| {
         c.f[12] = half_turn.0;
         gcall(
@@ -500,12 +516,9 @@ pub fn rider_deflect_along_wall(c: &mut Cpu, rider: u32, contact: u32) -> R<()> 
         VuF32((sin * FpuF32(up[2].0)).0),
         VuF32(cos.0),
     ];
-    let orientation = rdq(c, rider.wrapping_add(RIDER_ORIENTATION));
-    wrq(
-        c,
-        rider.wrapping_add(RIDER_ORIENTATION),
-        qmul(orientation, q),
-    );
+    with_rider(c, rider, |r| {
+        r.rotation = floats(qmul(lanes(r.rotation), q))
+    });
     Ok(())
 }
 
@@ -607,6 +620,11 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
 
     const SEEDS: u32 = 200;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_TRANSLATED: [u32; 4] = [0x110, 0x9d0, 0x400, 0x410];
+    const RIDER_ORIENTATION: u32 = 0x120;
+    const RIDER_FORWARD: u32 = 0x1b0;
+    const RIDER_UP: u32 = 0x1c0;
     /// The gate word of the fakes: they answer only while it holds the magic.
     const GATE: u32 = DATA + 0x6c4;
     const MAGIC: u32 = 0x4e38_4501;

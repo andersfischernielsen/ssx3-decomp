@@ -7,8 +7,9 @@
 //! contact object's force handler, the velocity squeeze, the roll towards the ground, the
 //! carve / boost channels and the wobble, then the world matrix.
 //!
-//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level (the
+//! The rider's fields go through the typed `Rider` (`read_rider` / `with_rider`); the ground state,
+//! the surface entries and the other objects stay in guest RAM at their layout, through the named
+//! offsets below. Calls into code that is still register-level (the
 //! wind force, the four acceleration helpers, the ground probe, the BE library, `Math_SinCos` /
 //! `Math_Asin` / `Math_Atan` / `Math_Cos`, the animation controller, `Rider_RotateAroundAxis`,
 //! the world matrix) are `gcall`s by address, so the call logs match the old body's.
@@ -41,12 +42,14 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
+use ssx3_game_base::race::surf_prop::SurfData;
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -103,7 +106,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// table in `surf_prop_cache` (`+0x44`).
 const GP_GAME: u32 = 0x848;
 const GAME_TABLE_OWNER: u32 = 0x84;
-/// Size of a surface entry.
+/// Size of a surface entry (the `surf` pointer handed to the register-level force callees).
 const SURFACE_SIZE: u32 = 0xb0;
 /// The four-point curves (`gp - off` holds a pointer to eight floats: x, y per point).
 const CURVE_LEAN_A: u32 = 0x1fa8;
@@ -165,70 +168,25 @@ const LIT_WOBBLE_FLOOR: u32 = 0x6fb8;
 const LIT_WOBBLE_RATE: u32 = 0x6fb4;
 const LIT_TWO_PI: u32 = 0x6fb0;
 
-/// The ground state: the phase of the wobble, the two ground speeds, the "ground lost" flag, the
-/// rider.
-const GS_PHASE: u32 = 0x0;
-const GS_SPEED_A: u32 = 0x4;
-const GS_SPEED_B: u32 = 0x8;
-const GS_LOST: u32 = 0xc;
+/// The ground state's rider pointer (the virtual base; its named fields are `GroundMotion`).
 const GS_RIDER: u32 = 0x18;
 
-/// The rider fields this function touches. The smoothed channels start at `0x1f0` (12 bytes
-/// each: current, rate, target).
-const R_POS: u32 = 0x110;
-const R_FRONT: u32 = 0x1b0;
-const R_UP_ROW: u32 = 0x1c0;
-const R_VEL: u32 = 0x1e0;
-const R_CHANNELS: u32 = 0x1f0;
-const R_SPIN: u32 = 0x2dc;
-const R_MAX_SPEED: u32 = 0x2e4;
-const R_TIME_SCALE: u32 = 0x300;
-const R_AIRBORNE: u32 = 0x308;
-const R_WOBBLE: u32 = 0x31c;
-const R_FLIPPED: u32 = 0x320;
-const R_NORMAL: u32 = 0x370;
-const R_NORMAL_Z: u32 = 0x378;
-const R_POS_AXIS: u32 = 0x390;
-const R_SIDE_AXIS: u32 = 0x3a0;
-const R_FRONT_AXIS: u32 = 0x3b0;
-const R_BASE_VELOCITY: u32 = 0x3d0;
+/// The rider's side-force word (`+0x3f8`), which the reference does not name.
 const R_SIDE_FORCE: u32 = 0x3f8;
-const R_SURFACE: u32 = 0x438;
-const R_GAP: u32 = 0x454;
-const R_MODEL: u32 = 0x780;
-const R_ANIM: u32 = 0x784;
-const R_CHARACTER: u32 = 0x86c;
-const R_ATTRIB_CONTEXT: u32 = 0xb34;
+/// The rider's ground normal (`+0x370`), whose address goes to `Rider_RotateAroundAxis`.
+const R_NORMAL: u32 = 0x370;
 
 /// The model's scale (`k`).
 const MODEL_SCALE: u32 = 0x140;
 
-/// A channel's address offset.
-fn channel(i: u32) -> u32 {
-    R_CHANNELS + 12 * i
-}
-const CH_RATE: u32 = 4;
-const CH_TARGET: u32 = 8;
-/// The channels used here: the lean (0), the carve (2), the spin share (3), the grip (4), the
-/// boost (17) and the suspension (18).
-const CH_LEAN: u32 = 0;
-const CH_CARVE: u32 = 2;
-const CH_SPIN_SHARE: u32 = 3;
-const CH_GRIP: u32 = 4;
-const CH_BOOST: u32 = 17;
-const CH_SUSPENSION: u32 = 18;
-
-/// The surface entry's fields.
-const S_GRAVITY: u32 = 0x00;
-const S_LEAN_SCALE: u32 = 0x0c;
-const S_MAX_GAP: u32 = 0x10;
-const S_SPEED_A: u32 = 0x14;
-const S_SPEED_B: u32 = 0x18;
-const S_GRIP_SPAN: u32 = 0x28;
-const S_GRIP_BASE: u32 = 0x2c;
-const S_STEER_SCALE: u32 = 0x30;
-const S_STEER_SPEED: u32 = 0x34;
-const S_ROLL_SCALE: u32 = 0x38;
+/// The smoothed channels used here: the lean (0), the carve (2), the spin share (3), the grip
+/// (4), the boost (17) and the suspension (18).
+const CH_LEAN: usize = 0;
+const CH_CARVE: usize = 2;
+const CH_SPIN_SHARE: usize = 3;
+const CH_GRIP: usize = 4;
+const CH_BOOST: usize = 17;
+const CH_SUSPENSION: usize = 18;
 
 /// The hit record: the contact object at `+0x50` (its owner at `+0xc`, whose vtable at `+0xc`
 /// has the force method in slot 43).
@@ -483,64 +441,71 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let rider = rd32(c, gs + GS_RIDER);
     gcall(c, APPLY_WIND, [rider])?;
     let rider = rd32(c, gs + GS_RIDER);
-    let speed = fp(vlength(rdq(c, rider + R_VEL)));
-    let max = rdf(c, rider + R_MAX_SPEED);
+    let speed = fp(vlength(lanes(read_rider(c, rider, |x| x.velocity))));
+    let max = FpuF32::from_f32(read_rider(c, rider, |x| x.terminal_velocity));
     if max.lt(speed) {
         let ratio = max.div(speed);
-        let vel = rdq(c, rider + R_VEL);
-        wrq(c, rider + R_VEL, vscale(vel, vu(ratio)));
+        let vel = lanes(read_rider(c, rider, |x| x.velocity));
+        with_rider(c, rider, |x| x.velocity = floats(vscale(vel, vu(ratio))));
     }
 
     // --- The two ground speeds follow the surface's reference speeds. ---
-    let idx = rd32(c, rider + R_SURFACE);
+    let idx = read_rider(c, rider, |x| x.surface_type as u32);
     let game = rd32(c, GP_BASE - GP_GAME);
     let owner = rd32(c, game + GAME_TABLE_OWNER);
     let table = c.read_object::<GameModule, _>(owner, |g| g.surf_prop_cache);
     let surf = table.wrapping_add(idx.wrapping_mul(SURFACE_SIZE));
-    let timescale = rdf(c, rider + R_TIME_SCALE);
+    // The surface row is configuration: nothing in this update changes it.
+    let row: SurfData = read_surf_prop(c, table, |t| t.surf_data[idx as usize]);
+    let timescale = FpuF32::from_f32(read_rider(c, rider, |x| x.time_scale));
     let step = lit(c, LIT_STEP);
     let dt = timescale * step;
-    let model = rd32(c, rider + R_MODEL);
+    let model = read_rider(c, rider, |x| x.anim_model);
     let k = rdf(c, model + MODEL_SCALE);
     let hundred = fc(100.0);
     let slew = dt * hundred;
-    let target = k * rdf(c, surf + S_SPEED_A);
-    let cur = rdf(c, gs + GS_SPEED_A);
-    wrf(c, gs + GS_SPEED_A, approach(cur, target, slew));
+    let target = k * FpuF32::from_f32(row.powder_depth1_g);
+    let cur = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth1_g));
+    let next = approach(cur, target, slew).to_f32();
+    with_ground_motion(c, gs, |m| m.powder_depth1_g = next);
     let slew = dt * hundred;
-    let target = k * rdf(c, surf + S_SPEED_B);
-    let cur = rdf(c, gs + GS_SPEED_B);
-    wrf(c, gs + GS_SPEED_B, approach(cur, target, slew));
+    let target = k * FpuF32::from_f32(row.powder_depth3_g);
+    let cur = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth3_g));
+    let next = approach(cur, target, slew).to_f32();
+    with_ground_motion(c, gs, |m| m.powder_depth3_g = next);
 
     // --- The velocity relative to the ground in the ground axes, the four forces. ---
     c.f[14] = dt.0;
     let rider = rd32(c, gs + GS_RIDER);
-    let mut v = vsub(rdq(c, rider + R_VEL), rdq(c, rider + R_BASE_VELOCITY));
-    let v_up = fp(vdot(v, rdq(c, rider + R_NORMAL)));
-    let v_side = fp(vdot(v, rdq(c, rider + R_SIDE_AXIS)));
-    let lean_channel = rdf(c, rider + channel(CH_LEAN));
-    let gap = rdf(c, rider + R_GAP);
+    let mut v = vsub(
+        lanes(read_rider(c, rider, |x| x.velocity)),
+        lanes(read_rider(c, rider, |x| x.ground_velocity)),
+    );
+    let v_up = fp(vdot(v, lanes(read_rider(c, rider, |x| x.ground_normal))));
+    let v_side = fp(vdot(v, lanes(read_rider(c, rider, |x| x.ground_forward))));
+    let lean_channel = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_LEAN].cur));
+    let gap = FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset));
     c.f[12] = gap.0;
-    let v_fwd = fp(vdot(v, rdq(c, rider + R_FRONT_AXIS)));
+    let v_fwd = fp(vdot(v, lanes(read_rider(c, rider, |x| x.ground_side))));
     c.f[13] = v_up.0;
     let lean = -lean_channel;
 
-    gcall(c, NORMAL_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, NORMAL_FORCE, [gs, surf]))?;
     let mut n = FpuF32(c.f[0]);
-    gcall(c, LATERAL_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, LATERAL_FORCE, [gs, surf]))?;
     let lateral = FpuF32(c.f[0]);
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
     c.f[13] = n.div(gravity).0;
-    gcall(c, SIDE_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, SIDE_FORCE, [gs, surf]))?;
     let side = FpuF32(c.f[0]);
     c.f[12] = v_fwd.0;
     c.f[13] = v_side.0;
     c.f[14] = lean.0;
-    gcall(c, DRAG_FORCE, [gs, surf])?;
+    c.lend_at(&[gs], |c| gcall(c, DRAG_FORCE, [gs, surf]))?;
     let drag = FpuF32(c.f[0]);
     let rider = rd32(c, gs + GS_RIDER);
-    if rdf(c, rider + R_NORMAL_Z).lt(zero) && n.lt(zero) {
+    if FpuF32::from_f32(read_rider(c, rider, |x| x.ground_normal[2])).lt(zero) && n.lt(zero) {
         n = zero;
     }
     wrf(c, rider + R_SIDE_FORCE, side);
@@ -556,99 +521,120 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let instance = gcall(c, BE_INSTANCE, [])?;
     let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
     let rider = rd32(c, gs + GS_RIDER);
-    let character = rd32(c, rider + R_CHARACTER);
-    let context = rd32(c, rider + R_ATTRIB_CONTEXT);
+    let character = read_rider(c, rider, |x| x.ai_index as u32);
+    let context = read_rider(c, rider, |x| x.stats_index as u32);
     gcall(c, ATTRIB3_FACTOR, [interface, character, context])?;
     let factor = FpuF32(c.f[0]);
     let span = curve_b - curve_a;
     let blended = curve_a + (factor * span + span);
     let degrees = lit(c, LIT_DEGREES);
-    let lean_angle = ((rdf(c, surf + S_LEAN_SCALE) * blended) * degrees) * lean;
+    let lean_angle = ((FpuF32::from_f32(row.max_lean_angle) * blended) * degrees) * lean;
     c.f[12] = lean_angle.0;
     gcall(c, SIN_COS, [sp + SP_SIN, sp + SP_COS])?;
 
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     let side_and_lateral = side + lateral;
     let rider = rd32(c, gs + GS_RIDER);
     let cos = FpuF32(rd32(c, sp + SP_COS));
     let two_gravity = gravity + gravity;
-    let up_part = vscale(rdq(c, rider + R_NORMAL), vu(cos));
+    let up_part = vscale(lanes(read_rider(c, rider, |x| x.ground_normal)), vu(cos));
     let sin = FpuF32(rd32(c, sp + SP_SIN));
     let tilt = n.min(two_gravity).div(cos);
-    let front_part = vscale(rdq(c, rider + R_FRONT_AXIS), vu(sin));
+    let front_part = vscale(lanes(read_rider(c, rider, |x| x.ground_side)), vu(sin));
     let tilted = vadd(up_part, front_part);
     n = n - tilt;
-    let gravity = rdf(c, surf + S_GRAVITY);
+    let gravity = FpuF32::from_f32(row.gravity);
     let grav = [VuF32::ZERO, VuF32::ZERO, vu(-gravity), VuF32::ZERO];
 
     // --- The accumulated force. ---
-    let normal = rdq(c, rider + R_NORMAL);
+    let normal = lanes(read_rider(c, rider, |x| x.ground_normal));
     let mut force = vadd(vscale(normal, vu(n)), vscale(tilted, vu(tilt)));
     force = vadd(
         force,
-        vscale(rdq(c, rider + R_SIDE_AXIS), vu(side_and_lateral)),
+        vscale(
+            lanes(read_rider(c, rider, |x| x.ground_forward)),
+            vu(side_and_lateral),
+        ),
     );
-    force = vadd(force, vscale(rdq(c, rider + R_FRONT_AXIS), vu(drag)));
+    force = vadd(
+        force,
+        vscale(lanes(read_rider(c, rider, |x| x.ground_side)), vu(drag)),
+    );
     force = vadd(force, grav);
     let rider = rd32(c, gs + GS_RIDER);
-    if rd32(c, rider + R_AIRBORNE) == 0 {
-        let pull = vscale(rdq(c, rider + R_NORMAL), vu(fc(-1000.0)));
+    if read_rider(c, rider, |x| x.allow_natural_air as u32) == 0 {
+        let pull = vscale(
+            lanes(read_rider(c, rider, |x| x.ground_normal)),
+            vu(fc(-1000.0)),
+        );
         force = vadd(force, pull);
     }
 
     // --- Penetration: out of the ground along the normal, the downward speed removed. ---
     let rider = rd32(c, gs + GS_RIDER);
-    let speed_b = rdf(c, gs + GS_SPEED_B);
-    let gap = rdf(c, rider + R_GAP);
+    let speed_b = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.powder_depth3_g));
+    let gap = FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset));
     let floor = lit(c, LIT_PENETRATION_FLOOR);
     let penetration = (speed_b + gap).max(floor);
     if penetration.lt(zero) {
-        let out = vscale(rdq(c, rider + R_NORMAL), vu(penetration));
-        let pos = rdq(c, rider + R_POS);
-        wrq(c, rider + R_POS, vsub(pos, out));
-        let gap = rdf(c, rider + R_GAP);
-        wrf(c, rider + R_GAP, gap - penetration);
+        let out = vscale(
+            lanes(read_rider(c, rider, |x| x.ground_normal)),
+            vu(penetration),
+        );
+        let pos = lanes(read_rider(c, rider, |x| x.position));
+        with_rider(c, rider, |x| x.position = floats(vsub(pos, out)));
+        let gap = FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset));
+        with_rider(c, rider, |x| x.snow_offset = (gap - penetration).to_f32());
         if v_up.lt(zero) {
-            let down = vscale(rdq(c, rider + R_NORMAL), vu(v_up));
+            let down = vscale(lanes(read_rider(c, rider, |x| x.ground_normal)), vu(v_up));
             v = vsub(v, down);
-            let base = rdq(c, rider + R_BASE_VELOCITY);
-            wrq(c, rider + R_VEL, vadd(v, base));
+            let base = lanes(read_rider(c, rider, |x| x.ground_velocity));
+            with_rider(c, rider, |x| x.velocity = floats(vadd(v, base)));
         }
-        let force_up = fp(vdot(force, rdq(c, rider + R_NORMAL)));
+        let force_up = fp(vdot(
+            force,
+            lanes(read_rider(c, rider, |x| x.ground_normal)),
+        ));
         if force_up.lt(zero) {
-            let remove = vscale(rdq(c, rider + R_NORMAL), vu(force_up));
+            let remove = vscale(
+                lanes(read_rider(c, rider, |x| x.ground_normal)),
+                vu(force_up),
+            );
             force = vsub(force, remove);
         }
     }
     // On the ground (not airborne) a gap at or above zero is removed.
-    if rd32(c, rider + R_AIRBORNE) == 0 {
-        let gap = rdf(c, rider + R_GAP);
+    if read_rider(c, rider, |x| x.allow_natural_air as u32) == 0 {
+        let gap = FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset));
         if zero.le(gap) {
-            let out = vscale(rdq(c, rider + R_NORMAL), vu(gap));
-            let pos = rdq(c, rider + R_POS);
-            wrq(c, rider + R_POS, vsub(pos, out));
-            wrf(c, rider + R_GAP, zero);
+            let out = vscale(lanes(read_rider(c, rider, |x| x.ground_normal)), vu(gap));
+            let pos = lanes(read_rider(c, rider, |x| x.position));
+            with_rider(c, rider, |x| x.position = floats(vsub(pos, out)));
+            with_rider(c, rider, |x| x.snow_offset = 0.0);
         }
     }
 
     // --- Slow and nearly flat: the velocity decays and the force is the settled one. ---
     let rider = rd32(c, gs + GS_RIDER);
     let speed_squared = fp(vdot(v, v));
-    let height_before = fp(vdot(rdq(c, rider + R_POS), rdq(c, rider + R_POS_AXIS)));
-    let share = rdf(c, rider + channel(CH_SPIN_SHARE)).abs();
+    let height_before = fp(vdot(
+        lanes(read_rider(c, rider, |x| x.position)),
+        lanes(read_rider(c, rider, |x| x.damp_ground_normal)),
+    ));
+    let share = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_SPIN_SHARE].cur)).abs();
     if fc(0.5).lt(share) {
         let limit = lit(c, LIT_SLOW_SPEED_SQUARED);
         if speed_squared.lt(limit) {
             let flat = lit(c, LIT_FLAT_NORMAL);
-            let normal_z = FpuF32(rdq(c, rider + R_NORMAL)[2].0);
+            let normal_z = FpuF32(lanes(read_rider(c, rider, |x| x.ground_normal))[2].0);
             if flat.lt(normal_z) {
                 let mut scale = lit(c, LIT_SLOW_SCALE);
                 if speed_squared.lt(fc(2.0)) {
                     scale = zero;
                 }
                 v = vscale(v, vu(scale));
-                let base = rdq(c, rider + R_BASE_VELOCITY);
-                wrq(c, rider + R_VEL, vadd(base, v));
+                let base = lanes(read_rider(c, rider, |x| x.ground_velocity));
+                with_rider(c, rider, |x| x.velocity = floats(vadd(base, v)));
                 force = rdq(c, FORCE_SETTLED);
             }
         }
@@ -657,18 +643,21 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     // --- The step: position by the velocity, velocity by the force, the suspension channel. ---
     let accel = vsub(grav, force);
     let rider = rd32(c, gs + GS_RIDER);
-    let moved = vscale(rdq(c, rider + R_VEL), vu(dt));
-    let pos = rdq(c, rider + R_POS);
-    wrq(c, rider + R_POS, vadd(pos, moved));
+    let moved = vscale(lanes(read_rider(c, rider, |x| x.velocity)), vu(dt));
+    let pos = lanes(read_rider(c, rider, |x| x.position));
+    with_rider(c, rider, |x| x.position = floats(vadd(pos, moved)));
     let kicked = vscale(force, vu(dt));
-    let vel = rdq(c, rider + R_VEL);
-    wrq(c, rider + R_VEL, vadd(vel, kicked));
-    let vel = rdq(c, rider + R_VEL);
-    let base = rdq(c, rider + R_BASE_VELOCITY);
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
+    with_rider(c, rider, |x| x.velocity = floats(vadd(vel, kicked)));
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
+    let base = lanes(read_rider(c, rider, |x| x.ground_velocity));
     v = vsub(vel, base);
-    let height_after = fp(vdot(rdq(c, rider + R_POS), rdq(c, rider + R_POS_AXIS)));
-    let suspension = rdf(c, rider + channel(CH_SUSPENSION));
-    let grip_channel = rdf(c, rider + channel(CH_GRIP));
+    let height_after = fp(vdot(
+        lanes(read_rider(c, rider, |x| x.position)),
+        lanes(read_rider(c, rider, |x| x.damp_ground_normal)),
+    ));
+    let suspension = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_SUSPENSION].cur));
+    let grip_channel = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_GRIP].cur));
     let ten = fc(10.0);
     let high = grip_channel * ten;
     let low = (one - grip_channel) * fc(-20.0);
@@ -678,21 +667,21 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     // The animation says whether the suspension is flattened.
     let flat_anim = {
         let r = rd32(c, gs + GS_RIDER);
-        let a = rd32(c, r + R_ANIM);
+        let a = read_rider(c, r, |x| x.rider_anim);
         let mut flat = gcall(c, ANIM_ENTRY, [a, 2])? == 10;
         if !flat {
             let r = rd32(c, gs + GS_RIDER);
-            let a = rd32(c, r + R_ANIM);
+            let a = read_rider(c, r, |x| x.rider_anim);
             flat = gcall(c, ANIM_ENTRY, [a, 2])? == 4;
         }
         if !flat {
             let r = rd32(c, gs + GS_RIDER);
-            let a = rd32(c, r + R_ANIM);
+            let a = read_rider(c, r, |x| x.rider_anim);
             flat = gcall(c, ANIM_ENTRY, [a, 2])? == 5;
         }
         if !flat {
             let r = rd32(c, gs + GS_RIDER);
-            let a = rd32(c, r + R_ANIM);
+            let a = read_rider(c, r, |x| x.rider_anim);
             flat = gcall(c, ANIM_ID, [a, 2])? == 0x16;
         }
         flat
@@ -701,8 +690,10 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         susp = zero;
     }
     let rider = rd32(c, gs + GS_RIDER);
-    wrf(c, rider + channel(CH_SUSPENSION) + CH_TARGET, susp * k);
-    wrf(c, rider + channel(CH_SUSPENSION) + CH_RATE, dt * hundred);
+    with_rider(c, rider, |x| {
+        x.slewed[CH_SUSPENSION].target = (susp * k).to_f32();
+        x.slewed[CH_SUSPENSION].rate = (dt * hundred).to_f32();
+    });
 
     // --- The grip-limited steering. ---
     let mut steer = zero;
@@ -717,14 +708,17 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         } else {
             let r = rd32(c, gs + GS_RIDER);
             let limit = lit(c, LIT_SUB_STATE_NORMAL);
-            limit.lt(rdf(c, r + R_NORMAL_Z))
+            limit.lt(FpuF32::from_f32(read_rider(c, r, |x| x.ground_normal[2])))
         }
     };
     let epsilon = lit(c, LIT_SPEED_EPSILON);
     if steering && epsilon.lt(spd) {
         let rider = rd32(c, gs + GS_RIDER);
-        let cn = vdivide(vcross(v, rdq(c, rider + R_SIDE_AXIS)), spd);
-        let dot = fp(vdot(cn, rdq(c, rider + R_NORMAL)));
+        let cn = vdivide(
+            vcross(v, lanes(read_rider(c, rider, |x| x.ground_forward))),
+            spd,
+        );
+        let dot = fp(vdot(cn, lanes(read_rider(c, rider, |x| x.ground_normal))));
         let minus_one = fc(-1.0);
         let clamped = if minus_one.le(dot) {
             dot.min(one)
@@ -740,13 +734,13 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         let bank_a = curve(c, p, x);
         let lean_squared = lean * lean;
         let rider = rd32(c, gs + GS_RIDER);
-        let grip_now = rdf(c, rider + channel(CH_GRIP));
+        let grip_now = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_GRIP].cur));
         let weighted = (one - lean_squared) * lit(c, LIT_BANK_WEIGHT);
         let grip_scaled = grip_now * lit(c, LIT_BANK_GRIP);
         let bank_degrees = bank_a * lit(c, LIT_BANK_DEGREES);
         let x = spd * lit(c, LIT_SPEED_SCALE_D);
         let divisor = grip_scaled + one;
-        let steer_scale = rdf(c, surf + S_STEER_SCALE);
+        let steer_scale = FpuF32::from_f32(row.turn_kick_flare);
         let mut st = steer_scale * weighted;
         st = st + lit(c, LIT_BANK_OFFSET);
         st = st * lean;
@@ -757,15 +751,19 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         st = st * bank_b;
         a = a + st;
         let rider = rd32(c, gs + GS_RIDER);
-        if fp(vdot(v, rdq(c, rider + R_SIDE_AXIS))).lt(zero) {
+        if fp(vdot(v, lanes(read_rider(c, rider, |x| x.ground_forward)))).lt(zero) {
             a = -a;
         }
 
         // The share of the heading error turned per tick, and the direction of the board.
         let rider = rd32(c, gs + GS_RIDER);
-        let cr = vcross(rdq(c, rider + R_NORMAL), rdq(c, GRIP_REFERENCE));
+        let cr = vcross(
+            lanes(read_rider(c, rider, |x| x.ground_normal)),
+            rdq(c, GRIP_REFERENCE),
+        );
         let cr_length = fp(vlength(cr));
-        let mut g = rdf(c, surf + S_STEER_SPEED) * (spd * lit(c, LIT_GRIP_SPEED_SCALE));
+        let mut g =
+            FpuF32::from_f32(row.turn_head_adjust_rate) * (spd * lit(c, LIT_GRIP_SPEED_SCALE));
         g = g * spd;
         g = g * dt;
         let hz = tick::rate(c);
@@ -775,16 +773,17 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         g = g.min(one);
         let direction = if lit(c, LIT_DIRECTION_EPSILON).lt(cr_length) {
             let unit = vdivide(cr, cr_length);
-            vcross(rdq(c, rider + R_NORMAL), unit)
+            vcross(lanes(read_rider(c, rider, |x| x.ground_normal)), unit)
         } else {
-            rdq(c, rider + R_FRONT)
+            lanes(read_rider(c, rider, |x| x.matrix[1]))
         };
         let along = fp(vdot(v, direction));
         let grip_speed = lit(c, LIT_GRIP_SPEED);
         let across = along.abs().div(spd);
         let speed_share = spd.div(grip_speed);
-        let two_span = rdf(c, surf + S_GRIP_SPAN) + rdf(c, surf + S_GRIP_SPAN);
-        let grip_base = rdf(c, surf + S_GRIP_BASE);
+        let two_span = FpuF32::from_f32(row.slope_factor_head_mult)
+            + FpuF32::from_f32(row.slope_factor_head_mult);
+        let grip_base = FpuF32::from_f32(row.back_turn_head_mult);
         let turning_back = a.le(zero);
         let bonus = ((speed_share.min(one) * (fc(0.5) - across)) * two_span).max(zero);
         let grip = (grip_base + bonus).min(one);
@@ -807,7 +806,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             g = FpuF32::from_f32(yaw_align_gain(hz, g.to_f32()));
         }
         let rider = rd32(c, gs + GS_RIDER);
-        if !rdf(c, rider + R_SPIN).eq_s(zero) {
+        if !FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate)).eq_s(zero) {
             g = zero;
         }
         let rate = lit(c, LIT_STEER_RATE);
@@ -823,20 +822,26 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
 
     // --- Spin-out: the board turns towards the velocity until it is within the snap angle. ---
     let rider = rd32(c, gs + GS_RIDER);
-    if !rdf(c, rider + R_SPIN).eq_s(zero) {
-        let normal = rdq(c, rider + R_NORMAL);
+    if !FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate)).eq_s(zero) {
+        let normal = lanes(read_rider(c, rider, |x| x.ground_normal));
         let up = fp(vdot(v, normal));
         let max_spin = lit(c, LIT_MAX_SPIN);
-        let across = vsub(v, vscale(rdq(c, rider + R_NORMAL), vu(up)));
-        let side_dot = fp(vdot(across, rdq(c, rider + R_SIDE_AXIS)));
-        let front_dot = fp(vdot(across, rdq(c, rider + R_FRONT_AXIS)));
-        let (x, y) = if rd32(c, rider + R_FLIPPED) == 0 {
+        let across = vsub(
+            v,
+            vscale(lanes(read_rider(c, rider, |x| x.ground_normal)), vu(up)),
+        );
+        let side_dot = fp(vdot(
+            across,
+            lanes(read_rider(c, rider, |x| x.ground_forward)),
+        ));
+        let front_dot = fp(vdot(across, lanes(read_rider(c, rider, |x| x.ground_side))));
+        let (x, y) = if read_rider(c, rider, |x| x.is_riding_fakie as u32) == 0 {
             (side_dot, front_dot)
         } else {
             (-side_dot, -front_dot)
         };
         let mut angle = atan2(c, y, x)?;
-        let spin = rdf(c, rider + R_SPIN);
+        let spin = FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate));
         if !zero.lt(angle * spin) {
             angle = -angle;
         } else {
@@ -848,7 +853,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             }
             angle = mirrored - whole * lit(c, LIT_TWO_PI_WRAP);
         }
-        let spin = rdf(c, rider + R_SPIN);
+        let spin = FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate));
         if lit(c, LIT_PI_SPIN).lt(spin.abs()) {
             angle = if angle.lt(zero) {
                 angle + lit(c, LIT_PI_SPIN_NEG)
@@ -857,7 +862,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             };
             // The spin slows by the maximum spin per tick.
             let decay = max_spin * dt;
-            let spin = rdf(c, rider + R_SPIN);
+            let spin = FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate));
             let slowed = if decay.lt(spin) {
                 spin - decay
             } else if spin.lt(-decay) {
@@ -865,12 +870,12 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             } else {
                 zero
             };
-            wrf(c, rider + R_SPIN, slowed);
+            with_rider(c, rider, |x| x.spin_rate = slowed.to_f32());
         }
         // The angle stays in `f12`.
         c.f[12] = angle.0;
         if angle.abs().lt(lit(c, LIT_SNAP_ANGLE)) {
-            wr32(c, rider + R_SPIN, 0);
+            with_rider(c, rider, |x| x.spin_rate = 0.0);
         } else {
             let gain = max_spin.div(lit(c, LIT_SPIN_GAIN));
             let wanted = angle * gain;
@@ -894,7 +899,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     // --- The forward speed turns the board further (per 1/60 s, not per tick). ---
     let rider = rd32(c, gs + GS_RIDER);
     let forward = if zero.lt(spd) {
-        let front = rdq(c, rider + R_FRONT);
+        let front = lanes(read_rider(c, rider, |x| x.matrix[1]));
         fp(vdot(v, front)).div(spd)
     } else {
         zero
@@ -903,7 +908,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let x = spd * lit(c, LIT_STEER_SPEED_SCALE);
     let p = rd32(c, GP_BASE - CURVE_STEER);
     let steer_curve = curve(c, p, x);
-    let lean_now = rdf(c, rider + channel(CH_LEAN));
+    let lean_now = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_LEAN].cur));
     let mut turn = (forward * lean_now) * steer_curve;
     turn = rate_step_60(c, turn);
     steer = steer - turn;
@@ -913,11 +918,13 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     }
 
     // --- The ground probe and the contact object's force method. ---
-    let found = gcall(c, PROBE_GROUND, [gs, hit, sp + SP_DISTANCE])? != 0;
+    let found = c.lend_at(&[gs], |c| {
+        gcall(c, PROBE_GROUND, [gs, hit, sp + SP_DISTANCE])
+    })? != 0;
     let mut lost = false;
     if !found {
         let rider = rd32(c, gs + GS_RIDER);
-        lost = rd32(c, rider + R_AIRBORNE) == 0;
+        lost = read_rider(c, rider, |x| x.allow_natural_air as u32) == 0;
     } else {
         let object = rd32(c, hit + H_OBJECT);
         if object != 0 {
@@ -931,9 +938,9 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
 
     // --- On most surfaces the velocity loses part of its normal component. ---
     let rider = rd32(c, gs + GS_RIDER);
-    let surface = rd32(c, rider + R_SURFACE);
+    let surface = read_rider(c, rider, |x| x.surface_type as u32);
     if !(surface.wrapping_sub(2) < 2 || surface == 13) {
-        let normal = rdq(c, rider + R_NORMAL);
+        let normal = lanes(read_rider(c, rider, |x| x.ground_normal));
         let d = fp(vdot(v, normal));
         let length = fp(vlength(v));
         let mut squeeze = lit(c, LIT_SQUEEZE);
@@ -954,16 +961,16 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         if !now.eq_s(zero) {
             v = vscale(v, vu(length.div(now)));
         }
-        let base = rdq(c, rider + R_BASE_VELOCITY);
-        wrq(c, rider + R_VEL, vadd(base, v));
+        let base = lanes(read_rider(c, rider, |x| x.ground_velocity));
+        with_rider(c, rider, |x| x.velocity = floats(vadd(base, v)));
     }
 
     // --- Ground lost (or too high): flag it and stop here. ---
-    let max_gap = rdf(c, surf + S_MAX_GAP);
+    let max_gap = FpuF32::from_f32(row.air_height);
     let rider = rd32(c, gs + GS_RIDER);
-    if !found || max_gap.lt(rdf(c, rider + R_GAP)) {
-        if rd32(c, rider + R_AIRBORNE) != 0 || lost {
-            wr32(c, gs + GS_LOST, 1);
+    if !found || max_gap.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.snow_offset))) {
+        if read_rider(c, rider, |x| x.allow_natural_air as u32) != 0 || lost {
+            with_ground_motion(c, gs, |m| m.force_natural_air = 1);
         }
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
         return Ok(());
@@ -972,12 +979,12 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     // --- Close to the ground: the board rolls to lie along it. ---
     let distance = rdf(c, sp + SP_DISTANCE);
     if distance.lt(fc(5.0)) {
-        let normal = rdq(c, rider + R_NORMAL);
+        let normal = lanes(read_rider(c, rider, |x| x.ground_normal));
         let half = FpuF32(normal[2].0) * fc(0.5);
         let lift = [VuF32::ZERO, VuF32::ZERO, vu(half), VuF32::ZERO];
-        let target = vnormalize(vadd(rdq(c, rider + R_NORMAL), lift));
+        let target = vnormalize(vadd(lanes(read_rider(c, rider, |x| x.ground_normal)), lift));
         let rider = rd32(c, gs + GS_RIDER);
-        let up_row = rdq(c, rider + R_UP_ROW);
+        let up_row = lanes(read_rider(c, rider, |x| x.matrix[2]));
         let axis = vcross(target, up_row);
         let length = fp(vlength(axis));
         if lit(c, LIT_ROLL_EPSILON).lt(length) {
@@ -986,7 +993,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
             c.f[12] = length.min(one).0;
             gcall(c, MATH_ASIN, [])?;
             let angle = FpuF32(c.f[0]);
-            let roll = ((-angle) * lit(c, LIT_ROLL_STEP)) * rdf(c, surf + S_ROLL_SCALE);
+            let roll = ((-angle) * lit(c, LIT_ROLL_STEP)) * FpuF32::from_f32(row.turn_adjust_rate);
             c.f[12] = roll.0;
             let rider = rd32(c, gs + GS_RIDER);
             gcall(c, ROTATE_AROUND_AXIS, [rider, sp + SP_AXIS])?;
@@ -995,15 +1002,15 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
 
     // --- The carve and boost channels follow the animation and the surface. ---
     let rider = rd32(c, gs + GS_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let layer1 = gcall(c, ANIM_ENTRY, [anim, 2])?;
     let rider = rd32(c, gs + GS_RIDER);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let layer2 = gcall(c, ANIM_ID, [anim, 2])?;
     let rider = rd32(c, gs + GS_RIDER);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
     let rider = rd32(c, gs + GS_RIDER);
-    let surface = rd32(c, rider + R_SURFACE);
+    let surface = read_rider(c, rider, |x| x.surface_type as u32);
     let carve = sub != 1 && surface.wrapping_sub(2) < 2;
     let boost = !carve && layer1 != 10 && layer1 != 5 && layer2 != 0x16 && layer2 != 2;
     let three_dt = dt * fc(3.0);
@@ -1012,46 +1019,46 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         let p = rd32(c, GP_BASE - CURVE_CARVE);
         let target = curve(c, p, x);
         let rider = rd32(c, gs + GS_RIDER);
-        let cur = rdf(c, rider + channel(CH_CARVE));
-        wrf(c, rider + channel(CH_CARVE) + CH_TARGET, target);
-        wrf(
-            c,
-            rider + channel(CH_CARVE) + CH_RATE,
-            (cur - target).abs() * three_dt,
-        );
+        let cur = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_CARVE].cur));
+        with_rider(c, rider, |x| {
+            x.slewed[CH_CARVE].target = target.to_f32();
+            x.slewed[CH_CARVE].rate = ((cur - target).abs() * three_dt).to_f32();
+        });
     } else {
         let rider = rd32(c, gs + GS_RIDER);
-        wr32(c, rider + channel(CH_CARVE) + CH_TARGET, 0);
-        wrf(c, rider + channel(CH_CARVE) + CH_RATE, three_dt);
+        with_rider(c, rider, |x| {
+            x.slewed[CH_CARVE].target = 0.0;
+            x.slewed[CH_CARVE].rate = three_dt.to_f32();
+        });
     }
     let rider = rd32(c, gs + GS_RIDER);
-    if boost {
-        wrf(c, rider + channel(CH_BOOST) + CH_TARGET, one);
-    } else {
-        wr32(c, rider + channel(CH_BOOST) + CH_TARGET, 0);
-    }
-    wrf(c, rider + channel(CH_BOOST) + CH_RATE, three_dt);
+    with_rider(c, rider, |x| {
+        x.slewed[CH_BOOST].target = if boost { 1.0 } else { 0.0 };
+        x.slewed[CH_BOOST].rate = three_dt.to_f32();
+    });
 
     // --- The wobble: a phase advanced by the speed and the lean, wrapped at a turn. ---
     let rider = rd32(c, gs + GS_RIDER);
     let speed_now = fp(vlength(v));
     let scaled = speed_now * lit(c, LIT_WOBBLE_SPEED_SCALE);
-    let share = rdf(c, rider + channel(CH_SPIN_SHARE)).abs();
+    let share = FpuF32::from_f32(read_rider(c, rider, |x| x.slewed[CH_SPIN_SHARE].cur)).abs();
     let wobble = (lean.abs() + share) + lit(c, LIT_WOBBLE_FLOOR);
     let capped = if one.lt(scaled) { one } else { scaled };
     let amplitude = capped * wobble;
-    let phase = rdf(c, gs + GS_PHASE);
+    let phase = FpuF32::from_f32(read_ground_motion(c, gs, |m| m.chatter_time));
     let mut phase = phase + amplitude * lit(c, LIT_WOBBLE_RATE);
     let turn = lit(c, LIT_TWO_PI);
     if turn.le(phase) {
         phase = phase - turn;
     }
-    wrf(c, gs + GS_PHASE, phase);
+    with_ground_motion(c, gs, |m| m.chatter_time = phase.to_f32());
     c.f[12] = phase.0;
     gcall(c, MATH_COS, [])?;
     let cosine = FpuF32(c.f[0]);
     let rider = rd32(c, gs + GS_RIDER);
-    wrf(c, rider + R_WOBBLE, amplitude * (cosine * fc(7.5)));
+    with_rider(c, rider, |x| {
+        x.chatter_mag = (amplitude * (cosine * fc(7.5))).to_f32()
+    });
 
     let rider = rd32(c, gs + GS_RIDER);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
@@ -1086,7 +1093,43 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const TABLE_SURFACES: u32 = 0x44;
+    // The surface row's fields (`SurfData`: gravity, air_height).
+    const S_GRAVITY: u32 = 0x00;
+    const S_MAX_GAP: u32 = 0x10;
     use super::*;
+
+    // The ground part's words the fixtures write raw.
+    const GS_PHASE: u32 = 0x0;
+    const GS_SPEED_A: u32 = 0x4;
+    const GS_SPEED_B: u32 = 0x8;
+    const GS_LOST: u32 = 0xc;
+
+    // The rider's field offsets the fixtures write (the old body reads the raw bytes).
+    const R_POS: u32 = 0x110;
+    const R_FRONT: u32 = 0x1b0;
+    const R_UP_ROW: u32 = 0x1c0;
+    const R_VEL: u32 = 0x1e0;
+    const R_CHANNELS: u32 = 0x1f0;
+    const R_SPIN: u32 = 0x2dc;
+    const R_MAX_SPEED: u32 = 0x2e4;
+    const R_TIME_SCALE: u32 = 0x300;
+    const R_AIRBORNE: u32 = 0x308;
+    const R_FLIPPED: u32 = 0x320;
+    const R_POS_AXIS: u32 = 0x390;
+    const R_SIDE_AXIS: u32 = 0x3a0;
+    const R_FRONT_AXIS: u32 = 0x3b0;
+    const R_BASE_VELOCITY: u32 = 0x3d0;
+    const R_SURFACE: u32 = 0x438;
+    const R_GAP: u32 = 0x454;
+    const R_MODEL: u32 = 0x780;
+    const R_ANIM: u32 = 0x784;
+    const R_CHARACTER: u32 = 0x86c;
+    const R_ATTRIB_CONTEXT: u32 = 0xb34;
+
+    /// A channel's address offset.
+    fn channel(i: u32) -> u32 {
+        R_CHANNELS + 12 * i
+    }
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;

@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::{
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,7 +86,6 @@ const SUB_SLOTS: u32 = 0x40;
 /// `Rider` fields used here: the human/local flags and the source holder address referenced by
 /// index `0x110`.
 const RIDER_SOURCE: u32 = 0x110;
-const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -196,7 +196,7 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
+    let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
         local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
@@ -246,7 +246,7 @@ pub fn ssx_audio_system_on_trick_landed(
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
+    let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
         local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
@@ -281,7 +281,7 @@ pub fn ssx_audio_system_on_trick_landed(
 /// volume table and clamps the record's volume byte, sets the rider's source (`rider+0x110`) and
 /// listener index, and plays it (`Audio_PlayPushedSound`).
 pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
+    let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
         local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
@@ -417,6 +417,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const RIDER_HUMAN: u32 = 0x874;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};

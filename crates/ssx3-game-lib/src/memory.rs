@@ -64,6 +64,8 @@ pub fn memcpy(c: &mut Cpu, dst: u64, src: u32, n: u64) -> u64 {
     if let (Some(to), Some(from)) = (ram_window(d, total), ram_window(src, total)) {
         let len = total as usize;
         if to <= from || to >= from + len {
+            c.bus.guard.bulk(from, len, false);
+            c.bus.guard.bulk(to, len, true);
             c.bus.ram.copy_within(from..from + len, to);
             for page in (to >> 12)..=((to + len - 1) >> 12) {
                 c.bus.mark(page << 12);

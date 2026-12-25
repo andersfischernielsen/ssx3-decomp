@@ -30,13 +30,13 @@
 
 use crate::abi::{arg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -132,42 +132,39 @@ const ORIGIN_SCALE: u32 = 0x004f_f160;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider (`cRider`) fields these handlers touch.
+/// The rider (`cRider`) fields these handlers touch raw: the parameter pointer of the computer
+/// rider (`+0x18`, the rider the AI steers), the interface (`+0x6c0`, a vtable whose address is
+/// handed on) and the position (`+0x110`, handed to `Rider_UpdateBoardLean`). The other fields go
+/// through the typed `Rider`.
 const R_PARAMS: u32 = 0x18;
-const R_BOOST_PENDING: u32 = 0x2ec;
-const R_UBER_TIMER: u32 = 0x2f0;
-const R_UBER_COUNT: u32 = 0x2f4;
-const R_FLAG_A: u32 = 0x320;
-const R_FLAG_B: u32 = 0x324;
-const R_STATE: u32 = 0x328;
 const R_IFACE: u32 = 0x6c0;
-const R_SPRAY: u32 = 0x77c;
-const R_MODEL: u32 = 0x780;
-const R_ANIM_CTL: u32 = 0x784;
-const R_METRIX: u32 = 0x790;
-const R_TARGET: u32 = 0x86c;
-const R_POSE_INDEX: u32 = 0x89c;
 const R_POSITION: u32 = 0x110;
-const R_ROTATION: u32 = 0x120;
-const R_AXIS: u32 = 0x1c0;
-/// The words `Rider_StartWipeout` clears (in this order).
-const R_CLEARED: [u32; 10] = [
-    0x1f8, 0x1f0, 0x1f4, 0x210, 0x208, 0x20c, 0x258, 0x250, 0x254, 0x330,
-];
-const R_SPEED_SOURCE: u32 = 0x1f8;
 
-/// `RiderMetrix`: the trick count, the chain and the score words.
-const M_TRICKS: u32 = 0x114;
-const M_CHAIN: u32 = 0x134;
-const M_SCORE: u32 = 0x198;
+/// The offsets the boundary-test fixtures write raw.
+#[cfg(all(test, feature = "ee-reference"))]
+mod rider_off {
+    pub const R_UBER_COUNT: u32 = 0x2f4;
+    pub const R_FLAG_A: u32 = 0x320;
+    pub const R_FLAG_B: u32 = 0x324;
+    pub const R_STATE: u32 = 0x328;
+    pub const R_SPRAY: u32 = 0x77c;
+    pub const R_MODEL: u32 = 0x780;
+    pub const R_ANIM_CTL: u32 = 0x784;
+    pub const R_METRIX: u32 = 0x790;
+    pub const R_POSE_INDEX: u32 = 0x89c;
+    pub const R_ROTATION: u32 = 0x120;
+    pub const R_AXIS: u32 = 0x1c0;
+    pub const P_MODE: u32 = 0xe4;
+    pub const P_DIST: u32 = 0x4d0;
+    pub const P_CATCH_UP: u32 = 0xdc;
+    pub const P_HOLD_BACK: u32 = 0xe0;
+}
+#[cfg(all(test, feature = "ee-reference"))]
+use rider_off::*;
+
+/// `RiderMetrix::totals`, the statistics block the replay is handed.
 const M_LAND_BLOCK: u32 = 0xfc;
-
-/// The rider's parameter block (`rider + 0x18`): the mode, the distance to the finish, the
-/// catch-up and hold-back distances.
-const P_MODE: u32 = 0xe4;
-const P_DIST: u32 = 0x4d0;
-const P_CATCH_UP: u32 = 0xdc;
-const P_HOLD_BACK: u32 = 0xe0;
+const M_LAND_BLOCK_SIZE: u32 = 0xac;
 
 /// The impact record (`Rider_StartWipeout`'s fifth argument): the speed, and the spray words.
 const HIT_SPEED: u32 = 0x30;
@@ -343,48 +340,58 @@ pub fn rider_bank_trick_boost(
     info: u32,
     amount: FpuF32,
 ) -> R<()> {
-    let differs = (rd32(c, rider + R_FLAG_A) ^ rd32(c, rider + R_FLAG_B)) != 0;
-    let metrix = rd32(c, rider + R_METRIX);
-    let tricks_before = rd32(c, metrix + M_TRICKS) as i32;
-    let chain_before = rd32(c, metrix + M_CHAIN) as i32;
-    let score_before = rd32(c, metrix + M_SCORE);
+    let (fakie, goofy, metrix) = read_rider(c, rider, |r| {
+        (r.is_riding_fakie, r.is_goofy_stance, r.metrix)
+    });
+    let differs = (fakie ^ goofy) != 0;
+    let (tricks_before, chain_before, score_before) = read_metrix(c, metrix, |x| {
+        (
+            x.totals.num_uber_tricks,
+            x.totals.num_combo_chain_links,
+            x.totals.total_points as u32,
+        )
+    });
     c.g[T0][0] = sx(a3);
     gcall(c, LAND_TRICK, [metrix, differs as u32, a1, a2])?;
     let boost = FpuF32(c.f[0]);
 
     let manager = rd32(c, AI_MANAGER_PTR);
-    let metrix = rd32(c, rider + R_METRIX);
+    let (metrix, target) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
     let holder = rd32(c, manager + AIM_HOLDER);
-    let tricks_after = rd32(c, metrix + M_TRICKS) as i32;
+    let (tricks_after, chain_after, score_after) = read_metrix(c, metrix, |x| {
+        (
+            x.totals.num_uber_tricks,
+            x.totals.num_combo_chain_links,
+            x.totals.total_points as u32,
+        )
+    });
     let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
-    let target = rd32(c, rider + R_TARGET);
-    let chain_after = rd32(c, metrix + M_CHAIN) as i32;
-    let score_after = rd32(c, metrix + M_SCORE);
-    gcall(
-        c,
-        REPLAY_ON_RIDER_LAND,
-        [replay, target, metrix.wrapping_add(M_LAND_BLOCK)],
-    )?;
+    let block = metrix.wrapping_add(M_LAND_BLOCK);
+    c.peek_span(block, M_LAND_BLOCK_SIZE, |c| {
+        gcall(c, REPLAY_ON_RIDER_LAND, [replay, target, block])
+    })?;
 
     // The ten-trick chain: the count grows by the new tricks, up to ten; full starts the timer.
     let more_tricks = tricks_before < tricks_after;
     if more_tricks {
-        let count = rd32(c, rider + R_UBER_COUNT) as i32;
+        let count = read_rider(c, rider, |r| r.uber_level);
         if count < 10 {
             let added = tricks_after.wrapping_sub(tricks_before);
             let room = 10i32.wrapping_sub(count);
             let take = if added < room { added } else { room };
             let count = count.wrapping_add(take);
-            wr32(c, rider + R_UBER_COUNT, count as u32);
-            if count == 10 {
-                wr32(c, rider + R_UBER_TIMER, FpuF32::from_f32(60.0).0);
-            }
+            with_rider(c, rider, |r| {
+                r.uber_level = count;
+                if count == 10 {
+                    r.uber_timer = 60.0;
+                }
+            });
         }
     }
 
     // The spray at the impact, then the timed event while attacking.
     c.f[12] = amount.0;
-    let spray = rd32(c, rider + R_SPRAY);
+    let spray = read_rider(c, rider, |r| r.rider_handler);
     let word = rd32(c, info + HIT_SPRAY_WORD);
     gcall(
         c,
@@ -402,7 +409,7 @@ pub fn rider_bank_trick_boost(
         } else {
             let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
             let iface = gcall(c, BE_GET_INTERFACE, [be, 3])?;
-            let target = rd32(c, rider + R_TARGET);
+            let target = read_rider(c, rider, |r| r.ai_index) as u32;
             let above = gcall(
                 c,
                 IS_TRICK_SCORE_ABOVE,
@@ -419,7 +426,7 @@ pub fn rider_bank_trick_boost(
     c.f[12] = boost.0;
     gcall(c, ADD_BOOST, [rider, 1])?;
     if FpuF32::ZERO.lt(boost) {
-        wr32(c, rider + R_BOOST_PENDING, 0);
+        with_rider(c, rider, |r| r.power_up_trick_timer = 0.0);
     }
     c.f[12] = (amount * FpuF32::from_f32(0.5)).0;
     gvcall(c, rider, R_IFACE, SLOT_SPEED, &[])?;
@@ -442,19 +449,19 @@ pub fn rider_bank_trick_boost(
 pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<FpuF32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let human = gcall(c, GET_HUMAN_RIDER, [this])?;
+    let human = c.peek_at(&[this], |c| gcall(c, GET_HUMAN_RIDER, [this]))?;
     let one = FpuF32::ONE;
     if human == 0 {
         return Ok(one);
     }
     let params = rd32(c, this + R_PARAMS);
-    if rd32(c, params + P_MODE) == 0 {
+    if read_rider(c, params, |r| r.glue_strength_level) == 0 {
         return Ok(one);
     }
     if c.lb(GAME_MODE) as u8 == 2 {
         return Ok(one);
     }
-    let own = rdf(c, params + P_DIST);
+    let own = FpuF32::from_f32(read_rider(c, params, |r| r.dist_to_finish));
     let min = lit(c, 0x7cc4);
     if own.lt(min) {
         return Ok(one);
@@ -464,20 +471,20 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
     gcall(c, GET_DIST_TO_FINISH, [human])?;
     let human_dist = FpuF32(c.f[0]);
     let params = rd32(c, this + R_PARAMS);
-    let own = rdf(c, params + P_DIST);
-    let catch_up = rdf(c, params + P_CATCH_UP);
+    let (own, catch_up) = read_rider(c, params, |r| (r.dist_to_finish, r.rubber_band_behind));
+    let (own, catch_up) = (FpuF32::from_f32(own), FpuF32::from_f32(catch_up));
     let d = human_dist - own;
     if d.lt(catch_up) {
-        let mode = rd32(c, params + P_MODE);
+        let mode = read_rider(c, params, |r| r.glue_strength_level) as u32;
         if mode.wrapping_sub(2) < 2 {
             let gain = lit(c, 0x7cc0);
             return Ok(((d - catch_up).div(catch_up) + one) * gain);
         }
     }
     let params = rd32(c, this + R_PARAMS);
-    let hold_back = rdf(c, params + P_HOLD_BACK);
+    let hold_back = FpuF32::from_f32(read_rider(c, params, |r| r.rubber_band_ahead));
     if hold_back.lt(d) {
-        let mode = rd32(c, params + P_MODE);
+        let mode = read_rider(c, params, |r| r.glue_strength_level) as u32;
         if mode == 1 || mode == 3 {
             let gain = lit(c, 0x7cbc);
             let x = (d - hold_back).div(hold_back) + one;
@@ -494,17 +501,17 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
 /// spin quad becomes `(sin * g0, sin * g1, sin * g2, cos)` from the three floats at
 /// `D_004FF160` (`Math_SinCos` of `-0.0`, writing the pair at `frame + out`).
 fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32, out: u32) -> R<()> {
-    let axis = c.bus.read128(rider + R_AXIS);
-    c.bus.write128(s + F_AXIS, axis);
+    let axis = lanes(read_rider(c, rider, |r| r.matrix[2]));
+    wrq(c, s + F_AXIS, axis);
     let angle = lit(c, angle_off);
     c.f[12] = angle.0;
     gcall(c, ROTATE_AROUND_AXIS, [rider, s + F_AXIS])?;
-    let ctl = rd32(c, rider + R_ANIM_CTL);
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ROTATE_ROOTS, [ctl])?;
     c.f[12] = 0;
     let origin = c.bus.read128(ORIGIN);
-    let ctl = rd32(c, rider + R_ANIM_CTL);
+    let ctl = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = FpuF32::ZERO.0 ^ 0x8000_0000;
     c.bus.write128(ctl + CTL_ORIGIN, origin);
     gcall(c, SIN_COS, [s + out, s + out + 4])?;
@@ -544,7 +551,7 @@ pub fn rider_start_wipeout(
         let speed = rdf(c, hit + HIT_SPEED);
         c.f[12] = (speed * FpuF32::from_f32(5.0)).0;
         gvcall(c, rider, R_IFACE, SLOT_SPEED, &[])?;
-        let metrix = rd32(c, rider + R_METRIX);
+        let metrix = read_rider(c, rider, |r| r.metrix);
         gcall(c, METRIX_ON_WIPEOUT, [metrix, kind])?;
         let boost = FpuF32(c.f[0]);
         c.f[12] = boost.0;
@@ -560,7 +567,7 @@ pub fn rider_start_wipeout(
         gcall(c, PLAY_CROWD_REACTION, [audio, rider])?;
 
         // The spray at the impact, and the fallen sub-state.
-        let spray = rd32(c, rider + R_SPRAY);
+        let spray = read_rider(c, rider, |r| r.rider_handler);
         c.f[12] = rdf(c, hit + HIT_SPEED).0;
         gcall(
             c,
@@ -570,14 +577,14 @@ pub fn rider_start_wipeout(
         gcall(c, SET_SUB_STATE, [rider, 0xd])?;
 
         // Sub-states 3 and 4 spin the animation roots.
-        match rd32(c, rider + R_STATE) {
+        match read_rider(c, rider, |r| r.railslide_mode) {
             3 => wipeout_spin(c, rider, s, 0x7cb8, F_SIN_COS_3)?,
             4 => wipeout_spin(c, rider, s, 0x7cb4, F_SIN_COS_4)?,
             _ => {}
         }
 
         // The rider's motion is cleared and its pose resampled.
-        wr32(c, rider + R_STATE, 0);
+        with_rider(c, rider, |r| r.railslide_mode = 0);
         let minus_one = FpuF32(0xbf80_0000);
         gcall(c, EMPTY_STANCE_HOOK, [rider])?;
         gcall(
@@ -586,19 +593,24 @@ pub fn rider_start_wipeout(
             [rider, rider.wrapping_add(R_POSITION)],
         )?;
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
-        for off in R_CLEARED {
-            wr32(c, rider + off, 0);
-        }
-        c.f[12] = rdf(c, rider + R_SPEED_SOURCE).0;
-        let ctl = rd32(c, rider + R_ANIM_CTL);
+        let speed_source = with_rider(c, rider, |r| {
+            for k in [0, 2, 8] {
+                r.slewed[k].cur = 0.0;
+                r.slewed[k].rate = 0.0;
+                r.slewed[k].target = 0.0;
+            }
+            r.press_mode = 0;
+            r.slewed[0].target
+        });
+        c.f[12] = speed_source.to_bits();
+        let ctl = read_rider(c, rider, |r| r.rider_anim);
         let word_gp = rd32(c, POSE_WORD_PTR);
         gcall(c, SAMPLE_ANIM_POSE, [s + F_POSE, ctl, anim, word_gp])?;
-        let model = rd32(c, rider + R_MODEL);
+        let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, SAMPLE_PART_TRANSFORM, [s + F_PART, model, s + F_POSE, 0])?;
 
         // The model's quads for the rider's pose index.
-        let model = rd32(c, rider + R_MODEL);
-        let index = rd32(c, rider + R_POSE_INDEX);
+        let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
         let (Some(p), Some(quat_b)) = (
             local_pose_entry(c, model, MODEL_ARRAY_A, index),
             local_pose_entry(c, model, MODEL_ARRAY_B, index),
@@ -649,14 +661,17 @@ pub fn rider_start_wipeout(
         let rel_g = vsub(pos_e, origin);
         let rotated_h = vrotate(quat_b, rel_g);
         let pos_i = vadd(rotated_h, scaled);
-        let own_rot = rdq(c, rider + R_ROTATION);
+        let (own_rot, own_pos) = read_rider(c, rider, |r| (r.rotation, r.position));
+        let (own_rot, own_pos) = (lanes(own_rot), lanes(own_pos));
         let new_rot = vqmul(own_rot, quat_f);
         let rel_j = vsub(pos_i, origin);
         let rotated_m = vrotate(own_rot, rel_j);
-        let own_pos = rdq(c, rider + R_POSITION);
         let new_pos = vadd(rotated_m, own_pos);
-        wrq(c, rider + R_POSITION, new_pos);
-        wrq(c, rider + R_ROTATION, new_rot);
+        let (new_pos, new_rot) = (floats(new_pos), floats(new_rot));
+        with_rider(c, rider, |r| {
+            r.position = new_pos;
+            r.rotation = new_rot;
+        });
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
 
         // The inverse of the fallen model's transform goes to the animation roots.
@@ -675,9 +690,9 @@ pub fn rider_start_wipeout(
         wrq(c, s + F_TRANSFORM + 0x20, pos_u);
         wrq(c, s + F_TRANSFORM + 0x30, quat_conj);
         wrq(c, s + F_TRANSFORM + 0x40, pos_u);
-        let ctl = rd32(c, rider + R_ANIM_CTL);
+        let ctl = read_rider(c, rider, |r| r.rider_anim);
         gcall(c, TRANSFORM_ROOTS, [ctl, s + F_TRANSFORM])?;
-        let ctl = rd32(c, rider + R_ANIM_CTL);
+        let ctl = read_rider(c, rider, |r| r.rider_anim);
         c.f[12] = minus_one.0;
         gcall(c, PLAY_ANIM, [ctl, anim, 0])?;
         gcall(c, SET_SUB_STATE, [rider, 8])?;
@@ -755,6 +770,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// `RiderMetrix`: the trick count, the chain and the score words.
+    const M_TRICKS: u32 = 0x114;
+    const M_CHAIN: u32 = 0x134;
+    const M_SCORE: u32 = 0x198;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const HOLDER_REPLAY: u32 = 0x28;
     use super::*;

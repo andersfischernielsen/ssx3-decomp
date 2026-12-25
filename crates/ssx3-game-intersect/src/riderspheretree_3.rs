@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_sphere_tree;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -106,11 +107,10 @@ const SEG_DIR_REST: u32 = 0x90;
 const SEG_RADIUS: u32 = 0xa0;
 
 /// `CollHull`: the tree (`+0x60`, and a copy at `+0x64`) and the embedded rider sphere tree
-/// (`+0x70`); the tree's bound the diameter reads (`+0x20`).
+/// (`+0x70`).
 const HULL_TREE: u32 = 0x60;
 const HULL_TREE_COPY: u32 = 0x64;
 const HULL_RIDER_TREE: u32 = 0x70;
-const TREE_BOUND: u32 = 0x20;
 
 /// A hit record of the box clip (128 bytes): the point (`+0x00`), normal (`+0x10`), two boxes
 /// (`+0x20`, `+0x30`), the time (`+0x40`), the kind (`+0x44`, 2) and the words around them.
@@ -658,7 +658,7 @@ fn coll_hull_get_diameter(c: &mut Cpu, this: u32) -> FpuF32 {
         return FpuF32(0xbf80_0000);
     }
     let tree = rd32(c, this.wrapping_add(HULL_TREE));
-    let x = rdf(c, tree.wrapping_add(TREE_BOUND));
+    let x = FpuF32(read_sphere_tree(c, tree, |t| t.bound_rad.to_bits()));
     x + x
 }
 
@@ -893,6 +893,8 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
 
     const SEEDS: u32 = 300;
+    /// The tree's bound radius (the fixture writes the word the old body reads).
+    const TREE_BOUND: u32 = 0x20;
     /// This list's gate word (the real bodies run when it is off) and magic.
     const GATE: u32 = DATA + 0x8090;
     const MAGIC: u32 = 0x5e0a_0009;

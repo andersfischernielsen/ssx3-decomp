@@ -1,7 +1,8 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-2`): `Rider_TryStartRailslide`.
 //!
-//! The rider object and the records the register-level code still reads stay in guest RAM at
-//! their layout, through the named offsets below. State only this function uses (the board axes,
+//! The rider's fields go through the typed `Rider` (`read_rider`/`with_rider`); the rail record,
+//! the owner objects and the animation controller stay in guest RAM at their layout, through the
+//! named offsets below. State only this function uses (the board axes,
 //! the angle to the rail, the clamped speed, the previous stance) is Rust values. Callees that are
 //! still register-level are `gcall`s by address, with every argument register the old body left
 //! set for them (`t0` through `c.g[T0]`, which `gcall` does not touch); the floats they read
@@ -21,12 +22,13 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,26 +72,6 @@ const COMPUTE_ENTRY_ANGLE: u32 = 0x0013_adc0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The rider's velocity (`mVelocity`, a Vec4).
-const R_VELOCITY: u32 = 0x1e0;
-/// The rider's rotation axis quadword the board turn starts from.
-const R_TURN_AXIS: u32 = 0x1c0;
-/// Rail kind, direction flag, stance and side of the rail slide (`r + 0x320..0x330`).
-const R_RAIL_KIND: u32 = 0x320;
-const R_RAIL_DIR_FLAG: u32 = 0x324;
-const R_RAIL_STANCE: u32 = 0x328;
-const R_RAIL_SIDE: u32 = 0x330;
-/// The ground material the rider stands on.
-const R_GROUND_MATERIAL: u32 = 0x438;
-/// The rider's state object (`+0x77c`), animation controller (`+0x784`), skeleton object
-/// (`+0x780`) and the trick record the landing call reads (`+0x790`).
-const R_STATE: u32 = 0x77c;
-const R_ANIM: u32 = 0x784;
-const R_SKELETON: u32 = 0x780;
-const R_TRICK: u32 = 0x790;
-/// The index of the board bone; the skeleton's bone array is at `+0x2c`, 32 bytes a bone, the
-/// orientation quaternion at `+0x10`.
-const R_BONE_INDEX: u32 = 0x8a0;
 #[cfg(all(test, feature = "ee-reference"))]
 const SKEL_BONES: u32 = 0x2c;
 #[cfg(all(test, feature = "ee-reference"))]
@@ -171,10 +153,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// The sign-extended halfword at `a`, as a 32-bit value (a `this` adjustment).
@@ -363,10 +341,9 @@ fn railslide(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 /// clamped (the result), the vertical part damped; the owner of the rail told with the velocity
 /// change.
 fn rail_velocity(c: &mut Cpu, r: u32, buf: u32) -> R<FpuF32> {
-    let vel_at = r.wrapping_add(R_VELOCITY);
     let dir_at = buf + RR_DIR;
     let mut dir = rdq(c, dir_at);
-    let vel = rdq(c, vel_at);
+    let vel = lanes(read_rider(c, r, |x| x.velocity));
 
     // The direction faces the velocity; `along` is the speed along it, at least the minimum.
     let mut along = fp(vdot(vel, dir));
@@ -382,11 +359,10 @@ fn rail_velocity(c: &mut Cpu, r: u32, buf: u32) -> R<FpuF32> {
     let speed = if length.le(along) { length } else { along };
 
     // The velocity becomes the rail direction times the clamped speed, its vertical part damped.
-    wrq(c, vel_at, vscale(dir, vu(speed)));
+    let mut now = vscale(dir, vu(speed));
     let damp = lit(c, LIT_VERTICAL);
-    let z = rdf(c, vel_at + 8) * damp;
-    wrf(c, vel_at + 8, z);
-    let now = rdq(c, vel_at);
+    now[2] = vu(fp(now[2]) * damp);
+    with_rider(c, r, |x| x.velocity = floats(now));
     let change = vsub(now, vel);
 
     // The rail's owner is told the opposite change (`owner->slot(rail, -change)`).
@@ -411,8 +387,7 @@ fn rail_velocity(c: &mut Cpu, r: u32, buf: u32) -> R<FpuF32> {
 
 /// The board's angle to the rail and the stance (`r+0x328`); answers the previous stance.
 fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
-    let skeleton = rd32(c, r.wrapping_add(R_SKELETON));
-    let index = rd32(c, r.wrapping_add(R_BONE_INDEX));
+    let (skeleton, index) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
 
     // The board's x and z axes against the rail direction.
     let q = bone_quat(c, skeleton, index);
@@ -444,16 +419,16 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     } else {
         lit(c, LIT_ALONG_NEG)
     };
-    let previous = rd32(c, r.wrapping_add(R_RAIL_STANCE));
+    let previous = read_rider(c, r, |x| x.railslide_mode as u32);
 
     // The stance, from the sub-state, the kind, the side and the angle.
     let stance = if gcall(c, GET_SUB_STATE, [r])? == 1 {
-        if rd32(c, r.wrapping_add(R_RAIL_KIND)) == 0 {
+        if read_rider(c, r, |x| x.is_riding_fakie) == 0 {
             1
         } else {
             2
         }
-    } else if rd32(c, r.wrapping_add(R_RAIL_SIDE)) != 0 {
+    } else if read_rider(c, r, |x| x.press_mode) != 0 {
         if lit(c, LIT_SIDE_LIMIT).lt(angle.abs()) {
             2
         } else {
@@ -477,7 +452,7 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
             3
         }
     };
-    wr32(c, r.wrapping_add(R_RAIL_STANCE), stance);
+    with_rider(c, r, |x| x.railslide_mode = stance as i32);
     Ok(previous)
 }
 
@@ -486,19 +461,22 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<()> {
     // The ground material from the rail contact; land a trick, or the bank boost.
     let material = rd32(c, buf + RR_MATERIAL);
-    wr32(c, r.wrapping_add(R_GROUND_MATERIAL), material);
+    with_rider(c, r, |x| x.surface_type = material as i32);
     if gcall(c, GET_MAIN_STATE, [r])? == STATE_TRICKING {
-        let stance = rd32(c, r.wrapping_add(R_RAIL_STANCE));
-        let side = rd32(c, r.wrapping_add(R_RAIL_SIDE));
+        let (stance, side) = read_rider(c, r, |x| (x.railslide_mode as u32, x.press_mode as u32));
         c.f[12] = speed.0;
         c.g[T0][0] = sx(buf);
         gcall(c, BANK_TRICK_BOOST, [r, 0, stance, side])?;
     } else {
-        let kind = rd32(c, r.wrapping_add(R_RAIL_KIND));
-        let trick = rd32(c, r.wrapping_add(R_TRICK));
-        let dir_flag = rd32(c, r.wrapping_add(R_RAIL_DIR_FLAG));
-        let stance = rd32(c, r.wrapping_add(R_RAIL_STANCE));
-        let side = rd32(c, r.wrapping_add(R_RAIL_SIDE));
+        let (kind, trick, dir_flag, stance, side) = read_rider(c, r, |x| {
+            (
+                x.is_riding_fakie as u32,
+                x.metrix,
+                x.is_goofy_stance as u32,
+                x.railslide_mode as u32,
+                x.press_mode as u32,
+            )
+        });
         c.g[T0][0] = sx(side);
         gcall(
             c,
@@ -536,9 +514,9 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
         };
         gcall(c, SET_SUB_STATE, [r, SUB_ENTER])?;
         gcall(c, ALIGN_STANCE_TO_RAIL, [r])?;
-        let side = rd32(c, r.wrapping_add(R_RAIL_SIDE));
+        let side = read_rider(c, r, |x| x.press_mode as u32);
         if side == 0 {
-            let state = rd32(c, r.wrapping_add(R_STATE));
+            let state = read_rider(c, r, |x| x.rider_handler);
             gcall(
                 c,
                 PLAY_ENTER_ANIM,
@@ -546,7 +524,7 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             )?;
             gcall(c, SET_SUB_STATE, [r, SUB_CENTRED])?;
         } else {
-            let anim = rd32(c, r.wrapping_add(R_ANIM));
+            let anim = read_rider(c, r, |x| x.rider_anim);
             let id = if side == 1 {
                 ANIM_SIDE_LEFT
             } else {
@@ -557,12 +535,12 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             gcall(c, SET_SUB_STATE, [r, SUB_SIDE])?;
         }
     } else {
-        let stance = rd32(c, r.wrapping_add(R_RAIL_STANCE));
+        let stance = read_rider(c, r, |x| x.railslide_mode as u32);
         turn_board(c, r, buf, previous, stance)?;
     }
 
     // RiderRailslideState_ComputeEntryAngle(r->state + 0xb0, &rail_dir)
-    let state = rd32(c, r.wrapping_add(R_STATE));
+    let state = read_rider(c, r, |x| x.rider_handler);
     gcall(
         c,
         COMPUTE_ENTRY_ANGLE,
@@ -591,16 +569,16 @@ fn turn_board(c: &mut Cpu, r: u32, buf: u32, previous: u32, stance: u32) -> R<()
 /// Turn the rider and the animation roots by `angle`, and write the animation's rotation
 /// quaternion (the up axis times the sine, the cosine) with the sine and cosine at `buf + out`.
 fn turn(c: &mut Cpu, r: u32, buf: u32, angle: FpuF32, out: u32) -> R<()> {
-    let axis = rdq(c, r.wrapping_add(R_TURN_AXIS));
+    let axis = lanes(read_rider(c, r, |x| x.matrix[2]));
     wrq(c, buf + FR_TURN_AXIS, axis);
     c.f[12] = angle.0;
     gcall(c, ROTATE_AROUND_AXIS, [r, buf + FR_TURN_AXIS])?;
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
     // The old body negates a zero here: the sine and cosine are asked for -0.0.
     c.f[12] = (-FpuF32::ZERO).0;
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     let anim_axis = rdq(c, RODATA_ANIM_AXIS);
     wrq(c, anim.wrapping_add(ANIM_TURN_AXIS), anim_axis);
     gcall(c, MATH_SIN_COS, [buf + out, buf + out + 4])?;
@@ -636,6 +614,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The rider's velocity (`mVelocity`, a Vec4).
+    const R_VELOCITY: u32 = 0x1e0;
+    /// The rider's rotation axis quadword the board turn starts from.
+    const R_TURN_AXIS: u32 = 0x1c0;
+    /// Rail kind, direction flag, stance and side of the rail slide (`r + 0x320..0x330`).
+    const R_RAIL_KIND: u32 = 0x320;
+    const R_RAIL_DIR_FLAG: u32 = 0x324;
+    const R_RAIL_STANCE: u32 = 0x328;
+    const R_RAIL_SIDE: u32 = 0x330;
+    /// The ground material the rider stands on.
+    const R_GROUND_MATERIAL: u32 = 0x438;
+    /// The rider's state object (`+0x77c`), animation controller (`+0x784`), skeleton object
+    /// (`+0x780`) and the trick record the landing call reads (`+0x790`).
+    const R_STATE: u32 = 0x77c;
+    const R_ANIM: u32 = 0x784;
+    const R_SKELETON: u32 = 0x780;
+    const R_TRICK: u32 = 0x790;
+    /// The index of the board bone; the skeleton's bone array is at `+0x2c`, 32 bytes a bone, the
+    /// orientation quaternion at `+0x10`.
+    const R_BONE_INDEX: u32 = 0x8a0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 

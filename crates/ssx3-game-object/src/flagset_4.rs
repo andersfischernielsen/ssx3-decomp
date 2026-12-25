@@ -8,12 +8,15 @@
 //! still register-level stay `call_full` calls by address with whole 64-bit argument lanes
 //! (same-unit calls included), so the call logs match the generated bodies'.
 //!
-//! `cFlagManager_GroupBuildMesh` (0x0034_b228) is typed here: the manager's virtual `GetQuad` call
+//! The flag groups are typed state ([`crate::flagstate`]); `cFlagManager_GroupBuildMesh`
+//! (0x0034_b228) is typed here: the manager's virtual `GetQuad` call
 //! (slot 97 at `vt+0x308`/`0x30c`) is lent the `0x900`-byte frame as `a3 = frame+0x60`
 //! (positions), `t0 = frame` (texture coordinates) and `t1 = frame+0x20` (colours) and the body
 //! reads the `0x90` bytes of arrays back from the frame (the accepted `with_stack` bridge; the
 //! callee is register-level and not in this file). The bilinear rest positions go to the heap
-//! `self->verts`; the `50 x 8`-byte uv array (`frame+0x90`) and the `50 x 16`-byte colour array
+//! array `self->verts`, a typed array whose length the allocator's record of the block gives (a
+//! result nothing tracks is stored into the block, as the old body did); the `50 x 8`-byte uv
+//! array (`frame+0x90`) and the `50 x 16`-byte colour array
 //! (`frame+0x220`) are filled by typed code, `cFlagManager_GroupComputeVerts` (called by address;
 //! its owned core is in `flagset_3`) writes the `50 x 12`-byte animated vertices into the frame
 //! at `+0x600`, and the three are lent to the mesh's virtual vertex-fill call (slot 6 at
@@ -35,6 +38,7 @@ use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::flagset::with_stack;
+use crate::flagstate::{FlagGroup, FlagVerts};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -98,20 +102,6 @@ const FENCE_CTOR_BUCKET: u64 = 1;
 const BX_RAND: u32 = 0x0031_77f0;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const FLAG_MANAGER_GROUP_COMPUTE_VERTS: u32 = 0x0034_bca0;
-
-/// `cFlagGroup` fields used by `cFlagManager_GroupBuildMesh`: wind amounts, mesh, grid size and
-/// spans, vertex array, phases and texture scroll.
-const GROUP_WIND_X: u32 = 0x1c;
-const GROUP_WIND_Y: u32 = 0x20;
-const GROUP_MESH: u32 = 0x60;
-const GROUP_COLS: u32 = 0x64;
-const GROUP_ROWS: u32 = 0x68;
-const GROUP_COL_SPAN: u32 = 0x6c;
-const GROUP_ROW_SPAN: u32 = 0x70;
-const GROUP_VERTS: u32 = 0x74;
-const GROUP_PHASES: u32 = 0x78;
-const GROUP_SCROLL_V: u32 = 0x88;
-const GROUP_SCROLL_U: u32 = 0x8c;
 
 /// The render context (`gp + 0x2a90`) and its virtual table (`+0x10d8`): slot 76 (`CreateMesh`)
 /// at `+0x260`, slot 97 (`GetQuad`) at `+0x308`; the mesh's vertex-fill slot 6 at `vt + 0x30`.
@@ -565,14 +555,18 @@ fn bilinear(corners: [FpuF32; 4], fc: FpuF32, fr: FpuF32, wc: FpuF32, wr: FpuF32
 /// back-edge delivery of the phase and grid loops.
 pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: u64) -> R<()> {
     let group = group_full as u32;
-    for i in 0..4u32 {
+    let mut phases = [0u32; 4];
+    for phase in phases.iter_mut() {
         let raw = call_full(c, BX_RAND, [0; 8])?;
         let random = FpuF32((raw as u32 & 0x7f_ffff) | 0x3f80_0000);
-        let at = group.wrapping_add(GROUP_PHASES + 4 * i);
-        wr32(c, at, (random - FpuF32::ONE).0);
+        *phase = (random - FpuF32::ONE).0;
     }
-    wr32(c, group.wrapping_add(GROUP_SCROLL_V), 0);
-    wr32(c, group.wrapping_add(GROUP_SCROLL_U), 0);
+    {
+        let g = c.object::<FlagGroup>(group);
+        g.phases = phases;
+        g.tex_v = 0;
+        g.tex_u = 0;
+    }
 
     let gp = c.g[GP][0] as u32;
     let mgr = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
@@ -598,21 +592,24 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
 
         // 8x2 in a calm wind, else 8x5.
         let calm = gp_float(c, GP_CALM_WIND);
-        let wind_x = FpuF32(rd32(c, group.wrapping_add(GROUP_WIND_X)));
-        let rows: u32 =
-            if wind_x.lt(calm) && FpuF32(rd32(c, group.wrapping_add(GROUP_WIND_Y))).lt(calm) {
-                2
-            } else {
-                5
-            };
-        wr32(c, group.wrapping_add(GROUP_COLS), GRID_COLS);
-        wr32(c, group.wrapping_add(GROUP_ROWS), rows);
-        let cols = rd32(c, group.wrapping_add(GROUP_COLS)) as i32;
-        let rows = rd32(c, group.wrapping_add(GROUP_ROWS)) as i32;
+        let amps = c.read_object::<FlagGroup, _>(group, |g| g.amps);
+        let wind_x = FpuF32(amps[2]);
+        let rows: u32 = if wind_x.lt(calm) && FpuF32(amps[3]).lt(calm) {
+            2
+        } else {
+            5
+        };
+        let cols = GRID_COLS as i32;
+        let rows = rows as i32;
         let col_scale = FpuF32::from_i32(cols.wrapping_sub(1));
         let row_scale = FpuF32::from_i32(rows.wrapping_sub(1));
-        wr32(c, group.wrapping_add(GROUP_COL_SPAN), col_scale.0);
-        wr32(c, group.wrapping_add(GROUP_ROW_SPAN), row_scale.0);
+        {
+            let g = c.object::<FlagGroup>(group);
+            g.cols = cols;
+            g.rows = rows;
+            g.col_span = col_scale.0;
+            g.row_span = row_scale.0;
+        }
 
         // mesh = ctx->CreateMesh(cols, rows, 0x60000000); none means done.
         let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
@@ -632,14 +629,13 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
                 0,
             ],
         )?;
-        wr32(c, group.wrapping_add(GROUP_MESH), mesh as u32);
+        c.object::<FlagGroup>(group).mesh = mesh as u32;
         if mesh == 0 {
             return Ok(());
         }
 
         // verts = new("Flag_Verts", 0x20000000) V3[cols * rows].
-        let cols = rd32(c, group.wrapping_add(GROUP_COLS)) as i32;
-        let rows = rd32(c, group.wrapping_add(GROUP_ROWS)) as i32;
+        let (cols, rows) = c.read_object::<FlagGroup, _>(group, |g| (g.cols, g.rows));
         let count = cols.wrapping_mul(rows);
         let size = count.wrapping_mul(VERTEX_BYTES as i32);
         let verts = call_full(
@@ -647,29 +643,25 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             OPERATOR_NEW_NAMED,
             [sx(size as u32), VERTS_NAME, VERTS_POOL_FLAGS, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, group.wrapping_add(GROUP_VERTS), verts as u32);
+        c.object::<FlagGroup>(group).verts = verts as u32;
+        let verts_base = verts as u32;
 
-        // The bilinear fill over the grid.
+        // The bilinear fill over the grid, collected as the group's typed rest vertices.
         let at = |off: u32| frame.wrapping_add(off);
         let mut last = (FpuF32::ZERO, FpuF32::ZERO);
         let mut index: u32 = 0;
+        let mut rest = vec![[0u32; 3]; (cols.max(0) * rows.max(0)) as usize];
         for row in 0..rows.max(0) {
             for col in 0..cols.max(0) {
                 let fc = FpuF32::from_i32(col).div(col_scale);
                 let fr = FpuF32::from_i32(row).div(row_scale);
                 let wc = FpuF32::ONE - fc;
                 let wr = FpuF32::ONE - fr;
-                let verts_at =
-                    rd32(c, group.wrapping_add(GROUP_VERTS)).wrapping_add(VERTEX_BYTES * index);
                 for k in 0..3u32 {
                     let corners = std::array::from_fn(|j| {
                         FpuF32(rd32(c, at(BUILD_POS + 12 * j as u32 + 4 * k)))
                     });
-                    wr32(
-                        c,
-                        verts_at.wrapping_add(4 * k),
-                        bilinear(corners, fc, fr, wc, wr).0,
-                    );
+                    rest[index as usize][k as usize] = bilinear(corners, fc, fr, wc, wr).0;
                     if k == 2 {
                         last = (wr, corners[1] * fc);
                     }
@@ -701,6 +693,18 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
         // The old grid loop's last vertex left `1 - fr` in f12 and `pos1.z * fc` in f13.
         c.f[12] = last.0.0;
         c.f[13] = last.1.0;
+        // The allocator's record of the block gives the typed rest array its length. A result
+        // nothing tracks (no allocator handed it out) gets the old stores into the block.
+        if let Some(a) = c.array::<FlagVerts>(verts_base) {
+            a.0 = rest;
+        } else {
+            for (i, v) in rest.iter().enumerate() {
+                let at = verts_base.wrapping_add(VERTEX_BYTES * i as u32);
+                wr32(c, at, v[0]);
+                wr32(c, at.wrapping_add(4), v[1]);
+                wr32(c, at.wrapping_add(8), v[2]);
+            }
+        }
 
         // Animate the vertices once into the frame, then hand them to the mesh.
         call_full(
@@ -708,7 +712,7 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             FLAG_MANAGER_GROUP_COMPUTE_VERTS,
             [group_full, sx(at(BUILD_VERTS)), 0, 0, 0, 0, 0, 0],
         )?;
-        let mesh = rd32(c, group.wrapping_add(GROUP_MESH));
+        let mesh = c.read_object::<FlagGroup, _>(group, |g| g.mesh);
         let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
         let delta = c.lh(mesh_vt.wrapping_add(MESH_FILL_SLOT)) as u32;
         let fill = rd32(c, mesh_vt.wrapping_add(MESH_FILL_SLOT + 4));
@@ -815,6 +819,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::flagset_3::group_compute_verts;
+    use crate::flagstate::{FlagGroup, FlagManager, FlagVerts};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -822,6 +828,11 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset_4`).
     const GATE: u32 = DATA + 0x2bc0;
     const MAGIC: u32 = 0x5e22_000d;
+
+    /// Group fields the fixtures write.
+    const GROUP_WIND_X: u32 = 0x1c;
+    const GROUP_WIND_Y: u32 = 0x20;
+    const GROUP_ROWS: u32 = 0x68;
 
     // This module's fixture range: DATA + 0x80000 .. 0x81000.
     const RESULT: u32 = DATA + 0x80000;
@@ -1266,10 +1277,19 @@ mod tests {
     const G_CFG_RAND_N: u32 = G_CFG;
     const G_CFG_NEW_RET: u32 = G_CFG + 0x08;
     const G_CFG_MESH: u32 = G_CFG + 0x10;
+    /// The flag manager `World_GetFlagManager` answers for the rest-grid fixtures, and the
+    /// switch that leaves the fake allocation unnoted.
+    const G_CFG_WIND_MANAGER: u32 = G_CFG + 0x18;
+    const G_CFG_NEW_UNTRACKED: u32 = G_CFG + 0x20;
     const G_JOURNAL: u32 = DATA + 0x81900;
     const G_GROUP: u32 = DATA + 0x81000;
     const G_ITEM: u32 = DATA + 0x81400;
     const G_CTX: u32 = DATA + 0x82000;
+    /// An untracked rest grid, the flag manager and the animated vertices of the rest-grid
+    /// fixtures.
+    const G_PLAIN: u32 = DATA + 0x82800;
+    const G_MANAGER: u32 = DATA + 0x83000;
+    const G_OUT: u32 = DATA + 0x87800;
     const G_CVT: u32 = DATA + 0x84000;
     const G_MESH: u32 = DATA + 0x84400;
     const G_MVT: u32 = DATA + 0x84500;
@@ -1306,7 +1326,17 @@ mod tests {
     gated2!(fake_new_named s10 f_00317e30__generated |c| {
         journal2(c, 0, [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let v = c.bus.read64(G_CFG_NEW_RET);
+        // As the allocator does: a block it hands out is noted, so a typed array in it
+        // learns its length from the allocation (not when `G_CFG_NEW_UNTRACKED` is set).
+        if v != 0 && c.bus.read32(G_CFG_NEW_UNTRACKED) == 0 {
+            c.note_block(v as u32, c.g[A0][0] as u32);
+        }
         c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    gated2!(fake_world_wind s09 f_002d1cb0__generated |c| {
+        c.g[V0][0] = c.bus.read64(G_CFG_WIND_MANAGER);
         c.pc = c.g[RA][0] as u32;
     });
 
@@ -1349,6 +1379,11 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
                 fake_rand,
                 prev_cell(fake_rand),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
+                fake_world_wind,
+                prev_cell(fake_world_wind),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
@@ -1452,6 +1487,248 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+        );
+    }
+
+    /// A machine with the mesh builder's fakes armed, a context whose `GetQuad` and
+    /// `CreateMesh` are fakes, a mesh to create and `G_HEAP` for the vertex array.
+    fn build_fixture() -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_b228);
+        arm2(&mut c);
+        put32(&mut c, GAME_GP + GP_RENDER_CTX, G_CTX);
+        put32(&mut c, G_CTX + CTX_VTABLE, G_CVT);
+        put16(&mut c, G_CVT + CTX_SLOT_GET_QUAD, 0);
+        put32(&mut c, G_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE);
+        put16(&mut c, G_CVT + CTX_SLOT_CREATE_MESH, 0);
+        put32(&mut c, G_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_FN);
+        put32(&mut c, G_MESH + MESH_VTABLE, G_MVT);
+        put16(&mut c, G_MVT + MESH_FILL_SLOT, 0);
+        put32(&mut c, G_MVT + MESH_FILL_SLOT + 4, FILL_FN);
+        c.bus.write64(G_CFG_MESH, sx(G_MESH));
+        c.bus.write64(G_CFG_NEW_RET, sx(G_HEAP));
+        put32(&mut c, GAME_GP - GP_CALM_WIND, 0.01f32.to_bits());
+        // The frame `GetQuad` fills: positions, texture coordinates and colours.
+        let frame = (c.g[SP][0] as u32).wrapping_sub(BUILD_FRAME);
+        for i in 0..0x90 / 4 {
+            put32(&mut c, frame + 4 * i, (3.0 + i as f32).to_bits());
+        }
+        c
+    }
+
+    /// Run the typed `GroupBuildMesh` on `G_GROUP`: the calls of an earlier build leave other
+    /// arguments in the registers.
+    fn build_again(c: &mut Cpu) {
+        c.g[A0][0] = G_GROUP as u64;
+        c.g[A1][0] = G_ITEM as u64;
+        new_group_build_mesh(c);
+    }
+
+    /// `GroupBuildMesh` builds from a live group whose block holds other bytes: the calm
+    /// live amplitudes give an 8x2 grid, where the block's windy ones would give 8x5.
+    #[test]
+    fn group_build_mesh_reads_the_live_group() {
+        let mut c = build_fixture();
+        {
+            let g = c.object::<FlagGroup>(G_GROUP);
+            g.amps = [0, 0, 0, 0];
+        }
+        put32(&mut c, G_GROUP + GROUP_WIND_X, 0.5f32.to_bits());
+        put32(&mut c, G_GROUP + GROUP_WIND_Y, 0.5f32.to_bits());
+        build_again(&mut c);
+        assert_eq!(
+            c.read_object::<FlagGroup, _>(G_GROUP, |g| (g.cols, g.rows, g.mesh, g.verts)),
+            (8, 2, G_MESH, G_HEAP)
+        );
+        // The rest grid is the typed array, its length from the allocation.
+        assert_eq!(
+            c.live_array::<FlagVerts>(G_HEAP).map(|a| a.0.len()),
+            Some(16)
+        );
+        assert_eq!(c.bus.read64(G_JOURNAL), 192, "8x2 vertices were allocated");
+        c.flush_objects();
+        assert_eq!(c.bus.read32(G_GROUP + GROUP_ROWS), 2);
+    }
+
+    /// `GroupBuildMesh` leaves the rest grid to the allocator: the typed array exists because
+    /// the allocation was noted, with the allocation's length (16 vertices for the calm 8x2
+    /// grid, 40 for the windy 8x5 one), and a freed address starts a new array. An allocation
+    /// nothing tracks gets the old stores into the block.
+    #[test]
+    fn group_build_mesh_leaves_the_rest_grid_to_the_allocator() {
+        let mut c = build_fixture();
+        c.object::<FlagGroup>(G_GROUP).amps = [0; 4];
+        build_again(&mut c);
+        let calm = c.live_array::<FlagVerts>(G_HEAP).unwrap().0.clone();
+        assert_eq!(calm.len(), 16);
+        assert_eq!(c.block_len(G_HEAP), Some(192));
+        c.free_block(G_HEAP);
+        assert!(
+            c.live_array::<FlagVerts>(G_HEAP).is_none(),
+            "the free ends the array"
+        );
+
+        c.object::<FlagGroup>(G_GROUP).amps = [0.5f32.to_bits(); 4];
+        build_again(&mut c);
+        let windy = c.live_array::<FlagVerts>(G_HEAP).unwrap().0.clone();
+        assert_eq!(windy.len(), 40);
+        assert_eq!(c.block_len(G_HEAP), Some(480));
+        assert_ne!(
+            &windy[..16],
+            &calm[..],
+            "the reused address holds the 8x5 grid"
+        );
+
+        // Untracked: no typed array; the grid goes into the block as before.
+        c.free_block(G_HEAP);
+        put32(&mut c, G_CFG_NEW_UNTRACKED, 1);
+        c.object::<FlagGroup>(G_GROUP).amps = [0; 4];
+        build_again(&mut c);
+        assert!(c.live_array::<FlagVerts>(G_HEAP).is_none());
+        let stored: Vec<u8> = calm
+            .iter()
+            .flat_map(|v| v.iter().flat_map(|w| w.to_le_bytes()))
+            .collect();
+        assert_eq!(c.bus.read_bytes(G_HEAP, stored.len()), stored);
+    }
+
+    /// A machine for the rest-grid fixtures: the wave table and the `.lit4` constants
+    /// `GroupComputeVerts` reads, and a live flag manager whose gust strength is `wind`
+    /// while its block says 0.
+    fn rest_grid_machine(wind: u32) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_b228);
+        arm2(&mut c);
+        for i in 0..0x200u32 {
+            let v = (i as f32 * 0.0123).sin();
+            c.bus.write32(0x0050_4fb8 + 4 * i, v.to_bits());
+        }
+        let f = |x: f32| x.to_bits();
+        for (off, v) in [
+            (0x2afcu32, f(-6.2832)),
+            (0x2af8, f(6.2832)),
+            (0x2af4, f(81.4873)),
+            (0x2af0, f(0.01)),
+            (0x2aec, f(6.2832)),
+            (0x2ae8, f(81.4873)),
+        ] {
+            put32(&mut c, GAME_GP.wrapping_sub(off), v);
+        }
+        c.object::<FlagManager>(G_MANAGER).wind = wind;
+        put32(&mut c, G_MANAGER + 0x10, 0);
+        c.bus.write64(G_CFG_WIND_MANAGER, sx(G_MANAGER) as u64);
+        c
+    }
+
+    /// The typed group `GroupComputeVerts` animates: a pinned, not mirrored 8-column cloth
+    /// with `rows` rows whose rest vertices are at `verts`.
+    fn cloth_group(c: &mut Cpu, rows: i32, verts: u32) {
+        let f = |x: f32| x.to_bits();
+        let g = c.object::<FlagGroup>(G_GROUP);
+        g.pinned = 1;
+        g.amps = [f(0.2), f(0.15), f(0.05), f(0.04)];
+        g.freq = [f(1.5), f(2.5)];
+        g.ripple_freq = [f(3.0), f(4.0)];
+        g.shape_calm = [f(0.1), f(0.2), f(0.3)];
+        g.shape_wind = [f(-0.1), f(-0.2), f(0.4)];
+        g.wind_blend = f(0.5);
+        g.cols = 8;
+        g.rows = rows;
+        g.col_span = f(7.0);
+        g.row_span = f((rows - 1) as f32);
+        g.verts = verts;
+        g.phases = [f(0.1), f(0.2), f(0.3), f(0.4)];
+    }
+
+    /// A rest grid of `8 * rows` vertices; every vertex depends on the grid's `rows` and `tag`.
+    fn rest_grid(rows: u32, tag: u32) -> Vec<[u32; 3]> {
+        let f = |x: f32| x.to_bits();
+        (0..rows)
+            .flat_map(|row| {
+                (0..8u32).map(move |col| {
+                    [
+                        f(col as f32 + 0.5 * rows as f32),
+                        f(row as f32 - 0.25 * tag as f32),
+                        f(10.0 * tag as f32 + rows as f32 + 0.125 * col as f32 * row as f32),
+                    ]
+                })
+            })
+            .collect()
+    }
+
+    fn write_grid(c: &mut Cpu, at: u32, grid: &[[u32; 3]]) {
+        for (i, v) in grid.iter().enumerate() {
+            for k in 0..3 {
+                c.bus.write32(at + 12 * i as u32 + 4 * k, v[k as usize]);
+            }
+        }
+    }
+
+    /// What `GroupComputeVerts` writes for a cloth whose rest grid sits in an untracked block.
+    fn animated_vertices(rows: u32, grid: &[[u32; 3]], wind: u32) -> Vec<u8> {
+        let mut c = rest_grid_machine(wind);
+        write_grid(&mut c, G_PLAIN, grid);
+        cloth_group(&mut c, rows as i32, G_PLAIN);
+        for i in 0..8 * 5 * 3 {
+            c.bus.write32(G_OUT + 4 * i, 0xdead_beef);
+        }
+        group_compute_verts(&mut c, G_GROUP, G_OUT).unwrap();
+        c.bus.read_bytes(G_OUT, 12 * 8 * rows as usize)
+    }
+
+    /// The rest grid `GroupComputeVerts` animates is the typed array where one is live, not
+    /// the block under it (an 8x2 grid over an 8x5 one, and the other way round), and the gust
+    /// strength is the live manager's; a freed address starts a new array when it is reused.
+    #[test]
+    fn compute_verts_reads_the_live_rest_grid() {
+        let (calm, windy) = (rest_grid(2, 1), rest_grid(5, 2));
+        let gust = 0.75f32.to_bits();
+        let expected = [
+            animated_vertices(2, &calm, gust),
+            animated_vertices(5, &windy, gust),
+        ];
+        // The other grid under the same cloth, or the other gust strength, gives other vertices.
+        assert_ne!(animated_vertices(2, &windy[..16], gust), expected[0]);
+        assert_ne!(
+            animated_vertices(5, &calm, gust)[..12 * 8],
+            expected[1][..12 * 8]
+        );
+        assert_ne!(animated_vertices(2, &calm, 0), expected[0]);
+
+        for (rows, mine, other, want) in [
+            (2u32, &calm, &windy, &expected[0]),
+            (5, &windy, &calm, &expected[1]),
+        ] {
+            let mut c = rest_grid_machine(gust);
+            c.note_block(G_HEAP, 12 * 8 * rows);
+            write_grid(&mut c, G_HEAP, other);
+            c.array::<FlagVerts>(G_HEAP).unwrap().0 = mine.clone();
+            cloth_group(&mut c, rows as i32, G_HEAP);
+            group_compute_verts(&mut c, G_GROUP, G_OUT).unwrap();
+            assert_eq!(c.bus.read_bytes(G_OUT, want.len()), *want);
+            // The free writes the array back and ends it: the block holds the typed grid.
+            c.free_block(G_HEAP);
+            assert!(c.live_array::<FlagVerts>(G_HEAP).is_none());
+            let typed: Vec<u8> = mine
+                .iter()
+                .flat_map(|v| v.iter().flat_map(|w| w.to_le_bytes()))
+                .collect();
+            assert_eq!(c.bus.read_bytes(G_HEAP, typed.len()), typed);
+        }
+
+        // The allocator hands the freed address out again, for the other grid.
+        let mut c = rest_grid_machine(gust);
+        c.note_block(G_HEAP, 12 * 8 * 2);
+        c.array::<FlagVerts>(G_HEAP).unwrap().0 = calm.clone();
+        c.free_block(G_HEAP);
+        c.note_block(G_HEAP, 12 * 8 * 5);
+        write_grid(&mut c, G_HEAP, &windy);
+        cloth_group(&mut c, 5, G_HEAP);
+        group_compute_verts(&mut c, G_GROUP, G_OUT).unwrap();
+        assert_eq!(c.bus.read_bytes(G_OUT, expected[1].len()), expected[1]);
+        assert!(
+            c.live_array::<FlagVerts>(G_HEAP).is_none(),
+            "the reader took the block without adopting it"
         );
     }
 }

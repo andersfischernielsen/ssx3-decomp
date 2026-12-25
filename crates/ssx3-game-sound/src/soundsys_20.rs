@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,16 +78,9 @@ const SYS_SPEECH: u32 = 0x5560;
 const SYS_POINTS_LAST: u32 = 0x5fa8;
 const SYS_POINTS_HANDLE: u32 = 0x5fac;
 
-/// `Rider` / `cBeing` fields: finish time, position, embedded controller object + its vtable
-/// slots (position and is-computer), human/local flags and the glide audio factors.
-const RIDER_FINISH_TIME: u32 = 0x470;
+/// `Rider` / `cBeing`: the embedded controller object (`0x6c0`, not a named field) + its vtable
+/// slots (position and is-computer).
 const RIDER_OBJECT: u32 = 0x6c0;
-const RIDER_AUDIO_EDGING: u32 = 0x754;
-const RIDER_AUDIO_BRAKING: u32 = 0x750;
-const RIDER_AUDIO_PRESSURE: u32 = 0x758;
-const RIDER_AUDIO_SPEED: u32 = 0x75c;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 const VT_GET_POSITION: u32 = 0x28;
 const VT_IS_COMPUTER: u32 = 0x48;
 
@@ -241,11 +235,11 @@ pub fn ssx_audio_system_speech_rider_collision(
     {
         return Ok(());
     }
-    let finish_a = FpuF32(c.lw(atk.wrapping_add(RIDER_FINISH_TIME)) as u32);
+    let finish_a = FpuF32::from_f32(read_rider(c, atk, |x| x.finish_time));
     if FpuF32::ZERO.le(finish_a) {
         return Ok(());
     }
-    let finish_b = FpuF32(c.lw(vic.wrapping_add(RIDER_FINISH_TIME)) as u32);
+    let finish_b = FpuF32::from_f32(read_rider(c, vic, |x| x.finish_time));
     if FpuF32::ZERO.le(finish_b) {
         return Ok(());
     }
@@ -258,7 +252,7 @@ pub fn ssx_audio_system_speech_rider_collision(
     let chk_a = if comp_a != 0 {
         true
     } else {
-        c.lw(atk.wrapping_add(RIDER_LOCAL)) == 0
+        read_rider(c, atk, |x| x.is_local) == 0
     };
 
     // chkB: victim is computer or not local; the vtable pointer is re-read after chkA.
@@ -269,7 +263,7 @@ pub fn ssx_audio_system_speech_rider_collision(
     let chk_b = if comp_b != 0 {
         true
     } else {
-        c.lw(vic.wrapping_add(RIDER_LOCAL)) == 0
+        read_rider(c, vic, |x| x.is_local) == 0
     };
 
     let focus = call_words(c, FIND_RIDER, &[this64, u64::MAX, victim, arg_a3])?;
@@ -417,10 +411,14 @@ pub(crate) fn surface_loop_group2(
     with_stack(c, SURFACE_LOOP_FRAME, |c, frame| {
         let gp = c.g[GP][0] as u32;
         let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(GP_SURFACE_THRESHOLD)));
-        let braking = FpuF32(rd32(c, rider.wrapping_add(RIDER_AUDIO_BRAKING)));
-        let edging = FpuF32(rd32(c, rider.wrapping_add(RIDER_AUDIO_EDGING)));
-        let speed = FpuF32(rd32(c, rider.wrapping_add(RIDER_AUDIO_SPEED)));
-        let pressure = FpuF32(rd32(c, rider.wrapping_add(RIDER_AUDIO_PRESSURE)));
+        let (braking, edging, speed, pressure) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.audio_braking),
+                FpuF32::from_f32(x.audio_edging),
+                FpuF32::from_f32(x.audio_speed),
+                FpuF32::from_f32(x.audio_pressure),
+            )
+        });
         let factor = FpuF32::ONE - (edging + braking);
         let slow = speed.lt(threshold);
         let mut level = pressure * factor;
@@ -483,13 +481,8 @@ pub fn ssx_audio_system_play_trick_points_tick(
     if call_words(c, IS_REPLAY_PLAYING, &[this64, rider64, points64])? != 0 {
         return Ok(());
     }
-    let human = c.lw(rider.wrapping_add(RIDER_HUMAN));
-    let mut shown = 0u32;
-    if human != 0 {
-        let local = c.lw(rider.wrapping_add(RIDER_LOCAL));
-        shown = (0u64 < local) as u32;
-    }
-    if shown == 0 {
+    // The old test is `0 < local` on the sign-extended 64-bit load (nonzero).
+    if !read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0) {
         return Ok(());
     }
     let rem = ((points64 as u32 as i32) % 0x64) as u32;
@@ -699,6 +692,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_AUDIO_EDGING: u32 = 0x754;
+    const RIDER_AUDIO_BRAKING: u32 = 0x750;
+    const RIDER_AUDIO_PRESSURE: u32 = 0x758;
+    const RIDER_AUDIO_SPEED: u32 = 0x75c;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

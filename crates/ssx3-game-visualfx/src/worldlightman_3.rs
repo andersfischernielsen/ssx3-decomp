@@ -43,6 +43,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    read_cheat_fx, read_punch_fx, with_cheat_fx, with_punch_fx,
+};
 use ssx3_game_object::instancenode::instance_node_matrix_value;
 
 type R<T> = Result<T, Unwound>;
@@ -64,20 +68,10 @@ const CLEAR_CHEAT_EVENTS: u32 = 0x002f_6b28;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-// AttackFX fields.
+// AttackFX (`cPunchFX`): the owner pointer (the part's virtual-base pointer, raw); the other
+// fields are typed through `PunchFx`.
 const AFX_OWNER: u32 = 0x00;
-const AFX_POS: u32 = 0x10;
-const AFX_COL: u32 = 0x50;
-const AFX_SIZE: u32 = 0x90;
-const AFX_ACTIVE: u32 = 0xa0;
 
-// Rider fields read by the attack FX.
-const RIDER_STRENGTH: u32 = 0x350;
-const RIDER_FLIP: u32 = 0x320;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_BONE_A: u32 = 0x8b0;
-const RIDER_BONE_B: u32 = 0x8b8;
 const UPDATE_ATTACK_ENTRY: u32 = 0x002f_1150;
 
 /// Anim states of the punches and the anim-table type that marks the track-1 sequence flags.
@@ -101,11 +95,7 @@ const LCG_ADD: u32 = 0x00e9_507c;
 const LCG_MASK: u32 = 0x007f_ffff;
 const FLOAT_ONE_BITS: u32 = 0x3f80_0000;
 
-/// Cheat matcher fields: state, step, count, flags byte; the 9-step code and unlock word.
-const CHEAT_STATE: u32 = 0x04;
-const CHEAT_STEP: u32 = 0x05;
-const CHEAT_COUNT: u32 = 0x06;
-const CHEAT_FLAGS: u32 = 0x07;
+/// The 9-step cheat code and the unlock word (`tCheatState` is typed through `CheatFx`).
 const CHEAT_CODE: u32 = 0x0044_5e30;
 const CHEAT_STEPS: u64 = 9;
 const GP_CHEAT_UNLOCK: u32 = 0xad0;
@@ -189,18 +179,8 @@ fn sw32(c: &mut Cpu, a: u32, v: u32) {
 }
 
 #[inline]
-fn sb8(c: &mut Cpu, a: u32, v: u8) {
-    c.sb(a, v as u64);
-}
-
-#[inline]
 fn lb_signed(c: &mut Cpu, a: u32) -> i64 {
     c.lb(a) as i64
-}
-
-#[inline]
-fn lbu(c: &mut Cpu, a: u32) -> u8 {
-    c.lbu(a) as u8
 }
 
 /// One LCG draw: the new seed bit pattern from the previous seed's product.
@@ -228,32 +208,32 @@ fn lcg_prod(seed: u32) -> u32 {
 /// `±3s` per axis, a size, and colour `{1, c, c, c}` with `c = (0.9 s) * rand`.
 pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     let owner0 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let strength = FpuF32(lw_u32(c, owner0.wrapping_add(RIDER_STRENGTH)));
+    let strength = FpuF32(read_rider(c, owner0, |r| r.punch_strength.to_bits()));
     let active = FpuF32::ZERO.lt(strength);
-    sw32(c, this.wrapping_add(AFX_ACTIVE), active as u32);
+    with_punch_fx(c, this, |p| p.active = active as i32);
     if !active {
         return Ok(());
     }
 
     // Track 0 and track 1 anim states, then the type-0xd track-1 sequence flags.
-    let anim0 = lw_u32(c, owner0.wrapping_add(RIDER_ANIM));
+    let anim0 = read_rider(c, owner0, |r| r.rider_anim);
     let track0 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim0), 0, 0, 0, 0, 0, 0, 0])?;
     let owner1 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim1 = lw_u32(c, owner1.wrapping_add(RIDER_ANIM));
+    let anim1 = read_rider(c, owner1, |r| r.rider_anim);
     let track1 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim1), 1, 0, 0, 0, 0, 0, 0])?;
     let owner2 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim2 = lw_u32(c, owner2.wrapping_add(RIDER_ANIM));
+    let anim2 = read_rider(c, owner2, |r| r.rider_anim);
     let seq_type = call_full(c, ANIM_GET_LAYER_ENTRY, [sx(anim2), 1, 0, 0, 0, 0, 0, 0])?;
     let mut flagged = false;
     if seq_type == SEQ_TYPE_PUNCH {
         let owner3 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let anim3 = lw_u32(c, owner3.wrapping_add(RIDER_ANIM));
+        let anim3 = read_rider(c, owner3, |r| r.rider_anim);
         let seq1 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim3), 1, 0, 0, 0, 0, 0, 0])?;
         let flags1 = sx((seq1 as u32).wrapping_add(0xb0));
         let bit1 = call_full(c, FLAGS64_TEST, [flags1, 1, 0, 0, 0, 0, 0, 0])?;
         if bit1 == 0 {
             let owner4 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-            let anim4 = lw_u32(c, owner4.wrapping_add(RIDER_ANIM));
+            let anim4 = read_rider(c, owner4, |r| r.rider_anim);
             let seq0 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim4), 1, 0, 0, 0, 0, 0, 0])?;
             let flags0 = sx((seq0 as u32).wrapping_add(0xb0));
             let bit0 = call_full(c, FLAGS64_TEST, [flags0, 0, 0, 0, 0, 0, 0, 0])?;
@@ -265,27 +245,19 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     let punch_b = track0 == PUNCH_B || (track1 == PUNCH_B1 && flagged);
     let bone = if punch_a {
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let flip = lw_u32(c, owner.wrapping_add(RIDER_FLIP));
-        let bone_off = if flip == 0 {
-            RIDER_BONE_B
-        } else {
-            RIDER_BONE_A
-        };
-        Some(lw_u32(c, owner.wrapping_add(bone_off)))
+        let flip = read_rider(c, owner, |r| r.is_riding_fakie);
+        let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
+        Some((if flip == 0 { right } else { left }) as u32)
     } else if punch_b {
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let flip = lw_u32(c, owner.wrapping_add(RIDER_FLIP));
-        let bone_off = if flip == 0 {
-            RIDER_BONE_A
-        } else {
-            RIDER_BONE_B
-        };
-        Some(lw_u32(c, owner.wrapping_add(bone_off)))
+        let flip = read_rider(c, owner, |r| r.is_riding_fakie);
+        let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
+        Some((if flip == 0 { left } else { right }) as u32)
     } else {
-        sw32(c, this.wrapping_add(AFX_ACTIVE), 0);
+        with_punch_fx(c, this, |p| p.active = 0);
         None
     };
-    if lw_u32(c, this.wrapping_add(AFX_ACTIVE)) == 0 {
+    if read_punch_fx(c, this, |p| p.active) == 0 {
         return Ok(());
     }
     let bone = match bone {
@@ -296,7 +268,7 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     // The spark base: bone translation plus m * (8, 0, 0, 0), with m row 3 replaced by
     // D_004FF120. The multiply keeps the VU0 mula/madda/madda/madd order per lane.
     let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let model = lw_u32(c, owner.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, owner, |r| r.anim_model);
     let matrix = match skel_matrix(c, model, MODEL_SKEL, bone) {
         Some(m) => m,
         None => {
@@ -346,7 +318,7 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
         let seed0 = lw_u32(c, gp.wrapping_add(GP_RAND_SEED));
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let prod0 = lcg_prod(seed0);
-        let strength = FpuF32(lw_u32(c, owner.wrapping_add(RIDER_STRENGTH)));
+        let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         let spread = strength * three;
         let lo = -spread;
         let hi = (strength * fifteen + fifteen) - fifteen;
@@ -371,11 +343,8 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
             base[2] + VuF32(oz.0),
             base[3] + VuF32::ZERO,
         ];
-        let a3 = this.wrapping_add(0x10 * i);
-        let pos_at = a3.wrapping_add(AFX_POS);
-        for k in 0..4u32 {
-            sw32(c, pos_at.wrapping_add(4 * k), pos[k as usize].0);
-        }
+        let pos_bits = pos.map(|v| f32::from_bits(v.0));
+        with_punch_fx(c, this, |p| p.sprite_pos[i as usize] = pos_bits);
 
         let seed3b = lw_u32(c, gp.wrapping_add(GP_RAND_SEED));
         let prod3 = lcg_prod(seed3b);
@@ -385,19 +354,18 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
         let rand4 = FpuF32(seed4) - one;
         let seed5 = lcg_bits(prod4);
         let size = (hi * rand4) + fifteen;
-        sw32(c, this.wrapping_add(AFX_SIZE + 4 * i), size.0);
+        with_punch_fx(c, this, |p| {
+            p.sprite_size[i as usize] = f32::from_bits(size.0)
+        });
 
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let strength = FpuF32(lw_u32(c, owner.wrapping_add(RIDER_STRENGTH)));
+        let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         sw32(c, gp.wrapping_add(GP_RAND_SEED), seed5);
         let scaled = strength * colour_scale;
         let rc = FpuF32(seed5) - one;
         let tint = scaled * rc;
-        let col_at = a3.wrapping_add(AFX_COL);
-        sw32(c, col_at, one.0);
-        sw32(c, col_at.wrapping_add(4), tint.0);
-        sw32(c, col_at.wrapping_add(8), tint.0);
-        sw32(c, col_at.wrapping_add(12), tint.0);
+        let colour = [one.0, tint.0, tint.0, tint.0].map(f32::from_bits);
+        with_punch_fx(c, this, |p| p.sprite_colour[i as usize] = colour);
     }
     Ok(())
 }
@@ -413,45 +381,49 @@ pub fn rider_base_match_cheat_code(c: &mut Cpu, this: u64) -> R<()> {
     let events = call_full(c, GET_CHEAT_EVENTS, [this, 0, 0, 0, 0, 0, 0, 0])?;
     let _ = call_full(c, CLEAR_CHEAT_EVENTS, [this, 0, 0, 0, 0, 0, 0, 0])?;
     let lo = this as u32;
-    let flags_at = lo.wrapping_add(CHEAT_FLAGS);
-    let flags = lbu(c, flags_at);
+    let flags = read_cheat_fx(c, lo, |x| x.m_cheat_state.m_misc);
     if events == 0 {
-        sb8(c, flags_at, flags & 0xfe);
+        with_cheat_fx(c, lo, |x| x.m_cheat_state.m_misc = flags & 0xfe);
         return Ok(());
     }
     if flags & 1 != 0 {
         return Ok(());
     }
     let flags_on = flags | 1;
-    sb8(c, flags_at, flags_on);
-    let state = lb_signed(c, lo.wrapping_add(CHEAT_STATE));
+    with_cheat_fx(c, lo, |x| x.m_cheat_state.m_misc = flags_on);
+    let (state, step, count) = read_cheat_fx(c, lo, |x| {
+        let s = &x.m_cheat_state;
+        (s.m_state, s.m_index, s.m_count)
+    });
     if state == 0 {
         if events & 0x10 != 0 {
-            let count = lbu(c, lo.wrapping_add(CHEAT_COUNT));
-            sb8(c, lo.wrapping_add(CHEAT_COUNT), count.wrapping_add(1));
+            with_cheat_fx(c, lo, |x| {
+                x.m_cheat_state.m_count = (count as u8).wrapping_add(1) as i8;
+            });
             return Ok(());
         }
         if events & 0x20 == 0 {
             return Ok(());
         }
-        let step = lb_signed(c, lo.wrapping_add(CHEAT_STEP));
-        let code_at = (step as u32).wrapping_add(CHEAT_CODE);
-        let count = lb_signed(c, lo.wrapping_add(CHEAT_COUNT));
+        let code_at = (step as i8 as i32 as u32).wrapping_add(CHEAT_CODE);
         let code = lb_signed(c, code_at);
-        let step_u = lbu(c, lo.wrapping_add(CHEAT_STEP));
-        if count != code {
-            sb8(c, lo.wrapping_add(CHEAT_STATE), 0xff);
+        if count as i64 != code {
+            with_cheat_fx(c, lo, |x| x.m_cheat_state.m_state = -1);
             return Ok(());
         }
-        let next = step_u.wrapping_add(1);
-        sb8(c, lo.wrapping_add(CHEAT_COUNT), 0);
-        sb8(c, lo.wrapping_add(CHEAT_STEP), next);
+        let next = step.wrapping_add(1);
+        with_cheat_fx(c, lo, |x| {
+            x.m_cheat_state.m_count = 0;
+            x.m_cheat_state.m_index = next;
+        });
         if next as u64 != CHEAT_STEPS {
             return Ok(());
         }
-        sb8(c, lo.wrapping_add(CHEAT_STEP), 0);
-        sb8(c, lo.wrapping_add(CHEAT_STATE), 1);
-        sb8(c, lo.wrapping_add(CHEAT_COUNT), 0);
+        with_cheat_fx(c, lo, |x| {
+            x.m_cheat_state.m_index = 0;
+            x.m_cheat_state.m_state = 1;
+            x.m_cheat_state.m_count = 0;
+        });
         return Ok(());
     }
     if state > 0 {
@@ -461,16 +433,18 @@ pub fn rider_base_match_cheat_code(c: &mut Cpu, this: u64) -> R<()> {
                 sw32(c, gp.wrapping_add(GP_CHEAT_UNLOCK), 8);
             } else if events & 0x40 != 0 {
                 let toggled = flags_on ^ 2;
-                sb8(c, flags_at, toggled);
+                with_cheat_fx(c, lo, |x| x.m_cheat_state.m_misc = toggled);
             }
         }
         return Ok(());
     }
     if state == -1 && events & 0x40 != 0 {
-        sb8(c, flags_at, 0);
-        sb8(c, lo.wrapping_add(CHEAT_STATE), 0);
-        sb8(c, lo.wrapping_add(CHEAT_COUNT), 0);
-        sb8(c, lo.wrapping_add(CHEAT_STEP), 0);
+        with_cheat_fx(c, lo, |x| {
+            x.m_cheat_state.m_misc = 0;
+            x.m_cheat_state.m_state = 0;
+            x.m_cheat_state.m_count = 0;
+            x.m_cheat_state.m_index = 0;
+        });
     }
     Ok(())
 }
@@ -486,8 +460,12 @@ pub fn rider_base_save_cheat_code(c: &mut Cpu, this: u64, stream: u64) -> R<()> 
     let delta = c.lh(vt.wrapping_add(STREAM_WRITE_SLOT)) as u32;
     let write = lw_u32(c, vt.wrapping_add(STREAM_WRITE_SLOT + 4));
     let receiver = sx(stream_lo.wrapping_add(delta));
-    let buffer = sx((this as u32).wrapping_add(4));
-    let _ = call_full(c, write, [receiver, buffer, 4, stream, 0, 0, 0, 0])?;
+    let buffer_lo = (this as u32).wrapping_add(4);
+    let buffer = sx(buffer_lo);
+    // The writer reads the four cheat-state bytes at `buffer`.
+    let _ = c.peek_at(&[buffer_lo], |c| {
+        call_full(c, write, [receiver, buffer, 4, stream, 0, 0, 0, 0])
+    })?;
     Ok(())
 }
 
@@ -881,6 +859,12 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
+    /// Cheat matcher fields (the fixtures write them raw): state, step, count, flags byte.
+    const CHEAT_STATE: u32 = 0x04;
+    const CHEAT_STEP: u32 = 0x05;
+    const CHEAT_COUNT: u32 = 0x06;
+    const CHEAT_FLAGS: u32 = 0x07;
+
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_3`).
     const GATE: u32 = DATA + 0x3f50;
@@ -893,6 +877,12 @@ mod tests {
     // Attack-FX fixture layout (inside F).
     const ATTACK_FX: u32 = F + 0x100;
     const ATTACK_RIDER: u32 = F + 0x1000;
+    const RIDER_STRENGTH: u32 = 0x350;
+    const RIDER_FLIP: u32 = 0x320;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_BONE_A: u32 = 0x8b0;
+    const RIDER_BONE_B: u32 = 0x8b8;
     const ATTACK_MODEL: u32 = F + 0x2000;
     const ATTACK_BONES: u32 = F + 0x2100;
     const ATTACK_CTRL: u32 = F + 0x2200;

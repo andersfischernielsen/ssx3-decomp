@@ -4,8 +4,9 @@
 //! `Rider_GetControlInput`, `Rider_UpdateFX`, `Rider_ApplyDefaultIrradiance`, `Rider_RenderFX` and
 //! `Rider_DrawScreenOverlay`.
 //!
-//! The rider, the player and the graphics manager stay in guest RAM at their layout, through the
-//! named offsets below. Locals are Rust values. Buffers a register-level callee fills or reads
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); the player,
+//! the graphics manager and the rider's vtable/script-object words (`+0x6c0..0x6e8`) stay in guest
+//! RAM at their layout, through the named offsets below. Locals are Rust values. Buffers a register-level callee fills or reads
 //! (`ScriptAnim_GetEvents`' info record, `Irradiance_BuildSH`'s coefficients) live in a scratch
 //! frame below `sp` of the size the old frame gave them (below its lowest register save).
 //! `Player_ctor` keeps its quirk: a player built as a base (`in_charge == 0`) stores pointers to
@@ -30,7 +31,8 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
+use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,36 +111,13 @@ const BUILD_SH: u32 = 0x0038_9c38;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
-/// The rider: its script-object base, the item record handle, the handler (`mRiderHandler`), the
-/// anim model, the sub-objects the destructor deletes, the script fields and the load state.
+/// The rider's words the typed `Rider` does not name: vtables, the script-object base and the
+/// item record handle (`+0x6d8`).
 const R_SCRIPT_OBJ: u32 = 0x6d0;
 const R_ITEM_HANDLE: u32 = 0x6d8;
 const R_VTBL_6C0: u32 = 0x6c0;
 const R_VTBL_6E8: u32 = 0x6e8;
 const R_SCRIPT_BASE: u32 = 0x6dc;
-const R_HANDLER: u32 = 0x77c;
-const R_ANIM_MODEL: u32 = 0x780;
-const R_OBJ_784: u32 = 0x784;
-const R_OBJ_788: u32 = 0x788;
-const R_FOCUS_BOX: u32 = 0x78c;
-const R_METRIX: u32 = 0x790;
-const R_AI_INDEX: u32 = 0x86c;
-const R_FLAG_874: u32 = 0x874;
-const R_LOAD_STATE: u32 = 0x880;
-const R_OBJ_88C: u32 = 0x88c;
-const R_OBJ_890: u32 = 0x890;
-const R_BUF_860: u32 = 0x860;
-const R_BUF_864: u32 = 0x864;
-const R_BUF_868: u32 = 0x868;
-const R_OBJ_AA0: u32 = 0xaa0;
-const R_FX_AA8: u32 = 0xaa8;
-const R_BUF_ABC: u32 = 0xabc;
-const R_BUF_AC0: u32 = 0xac0;
-const R_SOUND_ACTIVE: u32 = 0xac8;
-const R_SCRIPT_CLEAR: [u32; 4] = [0xafc, 0xb04, 0xac4, 0xad0];
-const R_SCRIPT_ON: u32 = 0xb00;
-/// Four sound ids (`-1` = none).
-const R_SOUND_IDS: u32 = 0xb08;
 /// The loaded state of `Rider_LoadStep`.
 const RIDER_LOADED: u32 = 7;
 
@@ -147,15 +126,12 @@ const RIDER_LOADED: u32 = 7;
 const P_RIDER: u32 = 0x18;
 const P_RIDER_BASE: u32 = 0xe10;
 const P_VTBL: u32 = 0xde8;
-const P_REPLAY: u32 = 0xdf8;
 /// Every field of the player that points at its virtual base (set in program order).
 const P_BASE_PTRS: [u32; 31] = [
     0xd20, 0xc70, 0xb40, 0xb00, 0xaf0, 0xad0, 0x9c0, 0x610, 0x520, 0x470, 0x3b0, 0x3a0, 0x398,
     0x384, 0x364, 0x358, 0x340, 0x2b8, 0x2a4, 0x288, 0x224, 0x200, 0x1f0, 0x1e4, 0x1c0, 0x1b0,
     0x100, 0xa0, 0x70, 0x24, 0x18,
 ];
-/// Words the constructor clears.
-const P_CLEAR: [u32; 3] = [0xdf4, 0xdfc, 0xe00];
 /// The vtables the constructors store, and the two the in-place copies are taken from.
 const VT_PLAYER: u32 = 0x0045_8338;
 const VT_RIDER_458360: u32 = 0x0045_8360;
@@ -260,14 +236,17 @@ fn gm_call(c: &mut Cpu, slot: u32, args: &[u32]) -> R<u32> {
 pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, SCRIPT_OBJ_STOP, [rider.wrapping_add(R_SCRIPT_OBJ)])?;
     gcall(c, RIDER_RESET, [rider])?;
-    if rd32(c, rider.wrapping_add(R_SOUND_ACTIVE)) != 0 {
+    if read_rider(c, rider, |x| x.has_triggered_speech_events) != 0 {
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         gcall(c, AUDIO_BEGIN_RIDER_SCRIPT, [audio])?;
     }
-    for off in R_SCRIPT_CLEAR {
-        wr32(c, rider.wrapping_add(off), 0);
-    }
-    wr32(c, rider.wrapping_add(R_SCRIPT_ON), 1);
+    with_rider(c, rider, |x| {
+        x.nis_show_board_visual_fx = 0;
+        x.last_speed = 0.0;
+        x.is_in_nis = 0;
+        x.hidden_nis = 0;
+        x.on_ground_nis = 1;
+    });
     let channels = [
         (ANIM_SET_CHANNEL_A, 5),
         (ANIM_SET_CHANNEL_A, 6),
@@ -278,7 +257,7 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         (ANIM_SET_CHANNEL_B, 7),
     ];
     for (f, id) in channels {
-        let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
+        let model = read_rider(c, rider, |x| x.anim_model);
         gcall(c, f, [model, id, 0])?;
     }
     let handle = rd32(c, rider.wrapping_add(R_ITEM_HANDLE));
@@ -287,7 +266,7 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         let be = gcall(c, BE_GET_INSTANCE, [])?;
         let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
         let table = gcall(c, BE_GET_TABLE, [])?;
-        let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+        let ai = read_rider(c, rider, |x| x.ai_index) as u32;
         let db = gcall(c, IFACE_GET_DB, [iface, ai])?;
         let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
         let mut left = gcall(c, TABLE_GET_COUNT, [table, character])? as i32;
@@ -308,7 +287,7 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
                     };
                     if c.lhu(item.wrapping_add(2)) & 0x10 != 0 {
                         for on in 0..4 {
-                            let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
+                            let model = read_rider(c, rider, |x| x.anim_model);
                             gcall(c, ANIM_SET_CHANNEL_B, [model, id as u32, on])?;
                         }
                     }
@@ -322,19 +301,17 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         }
     }
     // Stop the four script sounds (the f12 the audio call reads is 0.0, as `mtc1 zero, f12`).
-    let mut at = rider.wrapping_add(R_SOUND_IDS);
-    for _ in 0..4 {
-        let sound = rd32(c, at);
-        if (sound as i32) >= 0 {
+    for slot in 0..4 {
+        let sound = read_rider(c, rider, |x| x.sound_handles[slot]);
+        if sound >= 0 {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
             let v1 = rd32(c, audio.wrapping_add(0x118));
             let bank = rd32(c, v1).wrapping_add(0x1d8);
-            let id = rd32(c, at);
+            let id = read_rider(c, rider, |x| x.sound_handles[slot]) as u32;
             c.f[12] = 0;
             gcall(c, BANK_STOP_SOUND, [bank, id, 1])?;
         }
-        wr32(c, at, u32::MAX);
-        at = at.wrapping_add(4);
+        with_rider(c, rider, |x| x.sound_handles[slot] = -1);
     }
     Ok(())
 }
@@ -383,7 +360,7 @@ pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: 
                     let v = gcall(c, SOUND_LOOKUP, [table, byte, word8])?;
                     gcall(c, AUDIO_PLAY_SOUND_ARG, [audio, ev, rider, v])?;
                 }
-                wr32(c, rider.wrapping_add(R_SOUND_ACTIVE), 1);
+                with_rider(c, rider, |x| x.has_triggered_speech_events = 1);
             }
             i = i.wrapping_add(1);
             let count = rd32(c, info.wrapping_add(0x10)) as i32;
@@ -407,7 +384,9 @@ fn a_rider_on_script_sound_event(c: &mut Cpu) {
 pub fn rider_create_rider_metrix(c: &mut Cpu, rider: u32) -> R<()> {
     let mem = gcall(c, MEM_ALLOC_NAMED, [0x1cc, 0x0045_7970, 0, 0])?;
     let metrix = gcall(c, METRIX_CTOR, [mem])?;
-    wr32(c, rider.wrapping_add(R_METRIX), metrix);
+    with_rider(c, rider, |x| x.metrix = metrix);
+    // The metrix is a typed object from here on.
+    c.object::<RiderMetrix>(metrix);
     gcall(c, METRIX_INIT_HUD_FX, [metrix, rider])?;
     Ok(())
 }
@@ -444,6 +423,8 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
         gcall(c, RIDER_CTOR, [rider])?;
     }
     gcall(c, RIDER_BASE_CTOR, [this, 0])?;
+    // The player's own fields after the handler are a typed object from here on.
+    c.object::<PlayerFields>(this.wrapping_add(OWN_FIELDS));
     let rider = rd32(c, this.wrapping_add(P_RIDER));
     wr32(c, rider.wrapping_add(R_VTBL_6E8), VT_RIDER_458360);
     wr32(c, rider.wrapping_add(R_SCRIPT_OBJ), VT_RIDER_459B90);
@@ -467,17 +448,22 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
             }
         }
         wr32(c, this.wrapping_add(P_VTBL), VT_PLAYER);
-        for off in P_CLEAR {
-            wr32(c, this.wrapping_add(off), 0);
-        }
+        // The pad and the two vibration levels are cleared.
+        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+            p.pad = 0;
+            p.vibration_bump = 0.0;
+            p.vibration_rumble = 0.0;
+        });
         let rider = rd32(c, this.wrapping_add(P_RIDER));
-        wr32(c, rider.wrapping_add(R_FLAG_874), 1);
+        with_rider(c, rider, |x| x.is_human = 1);
         let g = gp(c);
         let game = rd32(c, g.wrapping_sub(GP_GAME));
         let a = rd32(c, game.wrapping_add(0x84));
         let settings = c.read_object::<GameModule, _>(a, |g| g.replay);
         let replay = gcall(c, INPUT_CREATE, [settings])?;
-        wr32(c, this.wrapping_add(P_REPLAY), replay);
+        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+            p.replay_cache = replay
+        });
         Ok(this)
     })
 }
@@ -502,27 +488,27 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
     gcall(c, AUDIO_KILL_RIDER_TIMERS, [audio, rider])?;
     gcall(c, SCRIPT_BASE_DTOR, [script])?;
-    let obj = rd32(c, rider.wrapping_add(R_OBJ_784));
+    let obj = read_rider(c, rider, |x| x.rider_anim);
     if obj != 0 {
         gvcall(c, obj, 0x58, 1, &[3])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
+    let obj = read_rider(c, rider, |x| x.anim_model);
     if obj != 0 {
         gcall(c, HANDLER_DELETE, [obj, 3])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_OBJ_AA0));
+    let obj = read_rider(c, rider, |x| x.sphere_tree);
     if obj != 0 {
         gcall(c, OVERLAY_DELETE, [obj, 3])?;
     }
-    for off in [R_BUF_AC0, R_BUF_ABC] {
-        let p = rd32(c, rider.wrapping_add(off));
+    let (first, second) = read_rider(c, rider, |x| (x.track_path_hint, x.ai_path_hint));
+    for p in [first, second] {
         gcall(c, MEM_FREE, [p])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_OBJ_788));
+    let obj = read_rider(c, rider, |x| x.air_predictor);
     if obj != 0 {
         gcall(c, DTOR_FREE, [obj, 3])?;
     }
-    let focus = rd32(c, rider.wrapping_add(R_FOCUS_BOX));
+    let focus = read_rider(c, rider, |x| x.focus_box);
     if focus != 0 {
         let g = gp(c);
         let game = rd32(c, g.wrapping_sub(GP_GAME));
@@ -531,25 +517,27 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
         let man = c.read_object::<Ai, _>(b, |ai| ai.focus_man);
         gcall(c, FOCUS_REMOVE_BOX, [man, focus])?;
     }
-    let p = rd32(c, rider.wrapping_add(R_FOCUS_BOX));
+    let p = read_rider(c, rider, |x| x.focus_box);
     gcall(c, MEM_FREE, [p])?;
-    let obj = rd32(c, rider.wrapping_add(R_METRIX));
+    let obj = read_rider(c, rider, |x| x.metrix);
     if obj != 0 {
         gcall(c, METRIX_DTOR, [obj, 3])?;
     }
-    for off in [R_BUF_860, R_BUF_868, R_BUF_864] {
-        let p = rd32(c, rider.wrapping_add(off));
+    for field in 0..3 {
+        let p = read_rider(c, rider, |x| {
+            [x.overlap_list, x.wall_hint, x.line_hint][field]
+        });
         gcall(c, MEM_FREE, [p])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_OBJ_890));
+    let obj = read_rider(c, rider, |x| x.bolt_on_fx);
     if obj != 0 {
         gvcall(c, obj, 0xc4, 1, &[3])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_OBJ_88C));
+    let obj = read_rider(c, rider, |x| x.attached_emitter_fx);
     if obj != 0 {
         gvcall(c, obj, 0xa4, 1, &[3])?;
     }
-    let obj = rd32(c, rider.wrapping_add(R_FX_AA8));
+    let obj = read_rider(c, rider, |x| x.shadow);
     if obj != 0 {
         gcall(c, FX_DELETE, [obj, 3])?;
     }
@@ -581,12 +569,12 @@ pub fn rider_load(c: &mut Cpu, rider: u32, immediate: u32) -> R<()> {
         gcall(c, LOAD_STEP, [rider])?;
         return Ok(());
     }
-    if rd32(c, rider.wrapping_add(R_LOAD_STATE)) != RIDER_LOADED {
+    if read_rider(c, rider, |x| x.load_step) as u32 != RIDER_LOADED {
         let mut rounds = 0u32;
         loop {
             gcall(c, LOAD_STEP, [rider])?;
             gcall(c, YIELD_TICKS, [1])?;
-            if rd32(c, rider.wrapping_add(R_LOAD_STATE)) == RIDER_LOADED {
+            if read_rider(c, rider, |x| x.load_step) as u32 == RIDER_LOADED {
                 break;
             }
             rounds += 1;
@@ -609,7 +597,7 @@ fn a_rider_load(c: &mut Cpu) {
 
 /// `const char* Rider_GetSubStateName(Rider* r)` (0x11fef8): the handler's sub-state name.
 pub fn rider_get_sub_state_name(c: &mut Cpu, rider: u32) -> R<u32> {
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+    let handler = read_rider(c, rider, |x| x.rider_handler);
     gcall(c, BASE_GET_SUB_STATE_NAME, [handler])
 }
 
@@ -622,7 +610,7 @@ fn a_rider_get_sub_state_name(c: &mut Cpu) {
 /// `void Rider_GetControlInput(Rider* r, Input* input)` (0x11ff18): the handler's virtual method
 /// at vtable `+0xde8`, entry 1, with the input record.
 pub fn rider_get_control_input(c: &mut Cpu, rider: u32, input: u32) -> R<()> {
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+    let handler = read_rider(c, rider, |x| x.rider_handler);
     gvcall(c, handler, 0xde8, 1, &[input])?;
     Ok(())
 }
@@ -635,7 +623,7 @@ fn a_rider_get_control_input(c: &mut Cpu) {
 
 /// `void Rider_UpdateFX(Rider* r)` (0x120eb8): the handler's `RiderBase_UpdateFX`.
 pub fn rider_update_fx(c: &mut Cpu, rider: u32) -> R<()> {
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+    let handler = read_rider(c, rider, |x| x.rider_handler);
     gcall(c, BASE_UPDATE_FX, [handler])?;
     Ok(())
 }
@@ -648,7 +636,7 @@ fn a_rider_update_fx(c: &mut Cpu) {
 
 /// `void Rider_RenderFX(Rider* r)` (0x122618): the handler's `RiderBase_RenderFX`.
 pub fn rider_render_fx(c: &mut Cpu, rider: u32) -> R<()> {
-    let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+    let handler = read_rider(c, rider, |x| x.rider_handler);
     gcall(c, BASE_RENDER_FX, [handler])?;
     Ok(())
 }
@@ -809,6 +797,32 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const R_SOUND_IDS: u32 = 0xb08;
+
+    const R_SOUND_ACTIVE: u32 = 0xac8;
+
+    const R_FX_AA8: u32 = 0xaa8;
+
+    const R_OBJ_AA0: u32 = 0xaa0;
+
+    const R_OBJ_890: u32 = 0x890;
+
+    const R_OBJ_88C: u32 = 0x88c;
+
+    const R_LOAD_STATE: u32 = 0x880;
+
+    const R_METRIX: u32 = 0x790;
+
+    const R_FOCUS_BOX: u32 = 0x78c;
+
+    const R_OBJ_788: u32 = 0x788;
+
+    const R_OBJ_784: u32 = 0x784;
+
+    const R_ANIM_MODEL: u32 = 0x780;
+
+    const R_HANDLER: u32 = 0x77c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TSP, elf_image};
 

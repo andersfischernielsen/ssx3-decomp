@@ -2,7 +2,8 @@
 # native_runs.py OUTDIR [GATE_OUT]: the nine events, the eight scenarios and (with GATE_OUT, the
 # RAM dump to write) the replay gate, headless, one at a time, each under tools/tlimit.py.
 # Prints "<name> rc <rc> <halted line>" per run and whether the gate dump equals
-# target/gate/base/ds1.bin. Needs a built target/game/ssx3-headless; logs go to OUTDIR.
+# target/gate/base/ds1.bin. Needs a built target/game/ssx3-headless (SSX3_HEADLESS: another
+# binary, e.g. a guard build); logs go to OUTDIR.
 # Exits nonzero when any run failed: a nonzero exit code, a timeout, or no "halted: None" line
 # (a halt, a panic, a crash or stalled game updates), or a missing gate dump or one of another
 # size than the baseline. Every run uses a copy of the memory card.
@@ -38,7 +39,7 @@ def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     os.chdir(os.path.dirname(script_dir))
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-    headless = './target/game/ssx3-headless'
+    headless = os.environ.get('SSX3_HEADLESS', './target/game/ssx3-headless')
     failed = []
 
     def card_copy(name, card):

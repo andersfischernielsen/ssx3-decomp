@@ -13,6 +13,11 @@ use ssx3_ee_rt::{
     },
     funcs::GuestFn,
 };
+use ssx3_game_base::race::rider_handler::{
+    BOARD_PRESS_CONTROL, CHEAT_FX, RIDER_HANDLER_STATE, WIPEOUT_MOTION, read_spin_control,
+    read_wipeout_motion, with_rider_handler_state,
+};
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -82,21 +87,26 @@ const SUB_BOARD_PRESS: u64 = 1;
 const SUB_PREWIND: u64 = 2;
 const SUB_NATURAL_AIR: u64 = 4;
 
-// Rider fields.
+// Rider fields the tests place by offset.
+#[cfg(test)]
 const TIME_SCALE: u32 = 0x300;
 /// 1.0 once the jump button was up, 0.0 while a new press may start a jump.
+#[cfg(all(test, feature = "ee-reference"))]
 const JUMP_REARM: u32 = 0x360;
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER: u32 = 0x77c;
 
-// Fields of the rider's owner.
+// Fields of the rider's owner the tests place by offset.
 /// The first word of the wipeout state: 0 on the ground, else in the air.
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER_WIPEOUT_AIRBORNE: u32 = 0x30;
-const OWNER_BOARD_PRESS: u32 = 0x1d0;
-const OWNER_CHEAT_DETECTOR: u32 = 0xd20;
+#[cfg(all(test, feature = "ee-reference"))]
 const OWNER_MAIN_STATE: u32 = 0xde0;
-
-const HANDPLANT_RIDER: u32 = 0xa0;
+#[cfg(all(test, feature = "ee-reference"))]
 const SPIN_ANGLE: u32 = 0x50;
+
+/// The handplant part's pointer to its rider (a virtual-base pointer, not a named field).
+const HANDPLANT_RIDER: u32 = 0xa0;
 
 // Constants below gp.
 const TIME_SCALE_STEP_GP: u32 = 0x795c;
@@ -115,9 +125,11 @@ fn set_main_state(c: &mut Cpu, owner: u64, state: u64) -> R<u64> {
     let at = owner as u32;
     in_frame(c, 0x30, |c| {
         call(c, EXIT_MAIN_STATE, &[(A0, owner), (A1, state)])?;
-        let field = at.wrapping_add(OWNER_MAIN_STATE);
-        let old = c.lw(field);
-        c.sw(field, state);
+        let old = with_rider_handler_state(c, at.wrapping_add(RIDER_HANDLER_STATE), |s| {
+            let old = sx(s.motion_state as u32);
+            s.motion_state = state as i32;
+            old
+        });
         call(c, ENTER_MAIN_STATE, &[(A0, owner), (A1, old)])
     })
 }
@@ -134,22 +146,26 @@ fn try_enter_prewind(c: &mut Cpu, rider: u64, jump: u64, cheat: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x40, |c| {
         if cheat != 0 {
-            let owner = c.lw(at.wrapping_add(OWNER)) as u32;
-            let detector = sx(owner.wrapping_add(OWNER_CHEAT_DETECTOR));
-            call(c, RECORD_CHEAT_CODE_INPUT, &[(A0, detector), (A1, 1)])?;
+            let owner = read_rider(c, at, |r| r.rider_handler);
+            let cheat_fx = owner.wrapping_add(CHEAT_FX);
+            let detector = sx(cheat_fx);
+            c.lend_at(&[cheat_fx], |c| {
+                call(c, RECORD_CHEAT_CODE_INPUT, &[(A0, detector), (A1, 1)])
+            })?;
         }
-        let rearm = at.wrapping_add(JUMP_REARM);
-        let fresh = FpuF32(c.bus.read32(rearm)).eq_s(FpuF32::ZERO) && jump != 0;
+        let rearm = FpuF32::from_f32(read_rider(c, at, |r| r.jump_held_sec));
+        let fresh = rearm.eq_s(FpuF32::ZERO) && jump != 0;
         if !fresh && cheat == 0 {
-            c.bus.write32(rearm, FpuF32::ONE.0);
+            with_rider(c, at, |r| r.jump_held_sec = FpuF32::ONE.to_f32());
             return Ok(0);
         }
         let sub_state = call(c, GET_SUB_STATE, &[(A0, rider)])?;
         c.g[V1][0] = SUB_BOARD_PRESS;
         if sub_state == SUB_BOARD_PRESS {
-            let owner = c.lw(at.wrapping_add(OWNER)) as u32;
-            let press = sx(owner.wrapping_add(OWNER_BOARD_PRESS));
-            call(c, BOARD_PRESS_CANCEL, &[(A0, press)])?;
+            let owner = read_rider(c, at, |r| r.rider_handler);
+            let press_at = owner.wrapping_add(BOARD_PRESS_CONTROL);
+            let press = sx(press_at);
+            c.lend_at(&[press_at], |c| call(c, BOARD_PRESS_CANCEL, &[(A0, press)]))?;
         }
         call(c, SET_SUB_STATE, &[(A0, rider), (A1, SUB_PREWIND)])?;
         Ok(1)
@@ -177,8 +193,7 @@ fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 fn set_anim_time_scale(c: &mut Cpu, gp: u32, rider: u32, target: FpuF32) -> FpuF32 {
     let step = FpuF32(c.bus.read32(gp.wrapping_sub(TIME_SCALE_STEP_GP)));
     let step = rate_step_60(c, step);
-    let field = rider.wrapping_add(TIME_SCALE);
-    let current = FpuF32(c.bus.read32(field));
+    let current = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
     let scale = if (target + step).lt(current) {
         current - step
     } else if current.lt(target - step) {
@@ -186,7 +201,7 @@ fn set_anim_time_scale(c: &mut Cpu, gp: u32, rider: u32, target: FpuF32) -> FpuF
     } else {
         target
     };
-    c.bus.write32(field, scale.0);
+    with_rider(c, rider, |r| r.time_scale = scale.to_f32());
     scale
 }
 
@@ -206,8 +221,10 @@ fn is_on_ground(c: &mut Cpu, rider: u64) -> R<u64> {
         if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_WIPEOUT {
             return Ok(0);
         }
-        let owner = c.lw((rider as u32).wrapping_add(OWNER)) as u32;
-        let airborne = c.lw(owner.wrapping_add(OWNER_WIPEOUT_AIRBORNE)) != 0;
+        let owner = read_rider(c, rider as u32, |r| r.rider_handler);
+        let airborne = read_wipeout_motion(c, owner.wrapping_add(WIPEOUT_MOTION), |m| {
+            m.wipeout_motion_state
+        }) != 0;
         Ok(!airborne as u64)
     })
 }
@@ -240,14 +257,11 @@ fn rider_cruise_sub_check_airborne(c: &mut Cpu) {
 /// whether it is centred. The flag is stored before the angle is read again.
 fn get_hud_angle(c: &mut Cpu, gp: u32, sub: u32, centred_out: u32) -> (bool, FpuF32) {
     let mark = FpuF32(c.bus.read32(gp.wrapping_sub(STICK_CENTRED_GP)));
-    let angle = sub.wrapping_add(SPIN_ANGLE);
-    let centred = FpuF32(c.bus.read32(angle)).eq_s(mark);
+    let angle =
+        |c: &mut Cpu| read_spin_control(c, sub, |s| FpuF32::from_f32(s.flip_spin_input_ang));
+    let centred = angle(c).eq_s(mark);
     c.bus.write32(centred_out, centred as u32);
-    let shown = if centred {
-        FpuF32::ZERO
-    } else {
-        FpuF32(c.bus.read32(angle))
-    };
+    let shown = if centred { FpuF32::ZERO } else { angle(c) };
     (centred, shown)
 }
 
@@ -263,7 +277,7 @@ fn rider_spin_sub_get_hud_angle(c: &mut Cpu) {
 fn wipeout_step(c: &mut Cpu, state: u64, root_pose: u32, ground: u32, air: u32) -> R<u64> {
     in_frame(c, 0x20, |c| {
         call(c, root_pose, &[(A0, state)])?;
-        let airborne = c.lw(state as u32);
+        let airborne = sx(read_wipeout_motion(c, state as u32, |m| m.wipeout_motion_state) as u32);
         let part = if airborne != 0 { air } else { ground };
         call(c, part, &[(A0, state), (V0, airborne)])
     })

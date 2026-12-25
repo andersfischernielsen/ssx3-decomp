@@ -33,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::read_trick_boost_fx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,10 +45,10 @@ const BXRAND: u32 = 0x0031_77f0;
 
 // --- Rider power-up trail layout. --------------------------------------------------------------
 
+#[cfg(all(test, feature = "ee-reference"))]
 const TRAIL_COUNT: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const TRAIL_FIRST: u32 = 0x10;
-const TRAIL_HEAD_A: u32 = 0xe0;
-const TRAIL_HEAD_B: u32 = 0xf0;
 const TRAIL_SECTION_POINTS: u32 = 0x20;
 const TRAIL_SECTION_STRIDE: u32 = 0x40;
 
@@ -178,7 +179,7 @@ fn trail_body_vertex(
     frame: u32,
     counts: &mut [u32; TRAIL_STRIP_COUNT],
     strip: usize,
-    src: u32,
+    point: u128,
     one: bool,
     vcoord: FpuF32,
 ) {
@@ -192,7 +193,7 @@ fn trail_body_vertex(
     wr32(c, v.wrapping_add(TRAIL_VERTEX_RGBA + 8), BODY_RGBA[2]);
     wr32(c, v.wrapping_add(TRAIL_VERTEX_RGBA + 12), BODY_RGBA[3]);
     wr32(c, v.wrapping_add(TRAIL_VERTEX_LEVEL), F32_ONE);
-    let q = rdq(c, src);
+    let q = point;
     wr32(c, v.wrapping_add(TRAIL_VERTEX_V), vcoord.0);
     wrq(c, v.wrapping_add(TRAIL_VERTEX_POINT), q);
     wr32(
@@ -215,6 +216,31 @@ fn trail_head_vertex(c: &mut Cpu, v: u32, point: u128) {
     wr32(c, v.wrapping_add(TRAIL_VERTEX_ONE), F32_HALF);
 }
 
+/// The section count (`lw`: sign-extended to the register).
+fn trail_count(c: &mut Cpu, this: u32) -> u64 {
+    read_trick_boost_fx(c, this, |x| x.num_active_blur_buffers) as i64 as u64
+}
+
+/// A quad of floats as the 128 bits `lq` reads.
+fn quad_bits(q: [f32; 4]) -> u128 {
+    q.iter()
+        .enumerate()
+        .fold(0, |acc, (i, f)| acc | (u128::from(f.to_bits()) << (32 * i)))
+}
+
+/// Point `k` of ring slot `slot`; a slot outside the three-slot buffer (a negative remainder)
+/// reads the raw bytes past the part, as the old body did.
+fn section_point(c: &mut Cpu, this: u32, slot: u32, k: u32) -> u128 {
+    if slot < 3 {
+        read_trick_boost_fx(c, this, |x| {
+            quad_bits(x.position_buffer[slot as usize][k as usize])
+        })
+    } else {
+        let section = this.wrapping_add(slot.wrapping_mul(TRAIL_SECTION_STRIDE));
+        rdq(c, section.wrapping_add(TRAIL_SECTION_POINTS + k * 0x10))
+    }
+}
+
 // --- RiderBase_RenderPowerUpTrail (0x002eb198). -----------------------------------------------
 
 /// `void RiderBase_RenderPowerUpTrail(RiderBase* self)` (0x002eb198): with at least two trail
@@ -223,7 +249,7 @@ fn trail_head_vertex(c: &mut Cpu, v: u32, point: u128) {
 /// `(first + i) % 3` with `v = 1 - i/(n-1)`) into the stack frame, draw all four strips through
 /// the graphics manager's slot `0x238`, and pop the state.
 pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
-    let count = c.lw(this.wrapping_add(TRAIL_COUNT));
+    let count = trail_count(c, this);
     if (count as i64) < 2 {
         return Ok(());
     }
@@ -256,8 +282,12 @@ pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
 
         let mut counts = [0u32; TRAIL_STRIP_COUNT];
         // Head vertices: strip 1 gets HEAD_B, strip 3 gets HEAD_A.
-        let head_a = rdq(c, this.wrapping_add(TRAIL_HEAD_A));
-        let head_b = rdq(c, this.wrapping_add(TRAIL_HEAD_B));
+        let (head_a, head_b) = read_trick_boost_fx(c, this, |x| {
+            (
+                quad_bits(x.connect_vert_left),
+                quad_bits(x.connect_vert_right),
+            )
+        });
         let v1 = frame.wrapping_add(TRAIL_STRIP_SIZE);
         counts[1] = 1;
         trail_head_vertex(c, v1, head_b);
@@ -269,9 +299,9 @@ pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
         let mut i: u32 = 0;
         if (n as i64) > 0 {
             loop {
-                let first = rd32(c, this.wrapping_add(TRAIL_FIRST));
+                let first = read_trick_boost_fx(c, this, |x| x.current_blur_buffer) as u32;
                 let slot = ((first.wrapping_add(i) as i32) % 3) as u32;
-                let section = this.wrapping_add(slot.wrapping_mul(TRAIL_SECTION_STRIDE));
+                let point = |c: &mut Cpu, k: u32| section_point(c, this, slot, k);
                 let i_f = FpuF32::from_i32(i as i32);
                 let denom = FpuF32::from_i32((n as u32).wrapping_sub(1) as i32);
                 let vcoord = FpuF32::ONE - i_f.div(denom);
@@ -286,21 +316,28 @@ pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
                 wr32(c, v.wrapping_add(TRAIL_VERTEX_RGBA + 12), BODY_RGBA[3]);
                 wr32(c, v.wrapping_add(TRAIL_VERTEX_LEVEL), F32_ONE);
                 wr32(c, v.wrapping_add(TRAIL_VERTEX_V), vcoord.0);
-                let q0 = rdq(c, section.wrapping_add(TRAIL_SECTION_POINTS));
+                let q0 = point(c, 0);
                 wrq(c, v.wrapping_add(TRAIL_VERTEX_POINT), q0);
                 wr32(c, v.wrapping_add(TRAIL_VERTEX_ONE), 0);
 
-                let p = |k: u32| section.wrapping_add(TRAIL_SECTION_POINTS + k * 0x10);
-                trail_body_vertex(c, frame, &mut counts, 0, p(1), true, vcoord);
-                trail_body_vertex(c, frame, &mut counts, 1, p(1), true, vcoord);
-                trail_body_vertex(c, frame, &mut counts, 1, p(2), false, vcoord);
-                trail_body_vertex(c, frame, &mut counts, 2, p(2), false, vcoord);
-                trail_body_vertex(c, frame, &mut counts, 2, p(3), true, vcoord);
-                trail_body_vertex(c, frame, &mut counts, 3, p(3), true, vcoord);
-                let next_n = c.lw(this.wrapping_add(TRAIL_COUNT));
+                let p = point(c, 1);
+
+                trail_body_vertex(c, frame, &mut counts, 0, p, true, vcoord);
+                let p = point(c, 1);
+                trail_body_vertex(c, frame, &mut counts, 1, p, true, vcoord);
+                let p = point(c, 2);
+                trail_body_vertex(c, frame, &mut counts, 1, p, false, vcoord);
+                let p = point(c, 2);
+                trail_body_vertex(c, frame, &mut counts, 2, p, false, vcoord);
+                let p = point(c, 3);
+                trail_body_vertex(c, frame, &mut counts, 2, p, true, vcoord);
+                let p = point(c, 3);
+                trail_body_vertex(c, frame, &mut counts, 3, p, true, vcoord);
+                let next_n = trail_count(c, this);
                 let next_i = i.wrapping_add(1);
                 let cont = (sx(next_i) as i64) < (next_n as i64);
-                trail_body_vertex(c, frame, &mut counts, 3, p(0), false, vcoord);
+                let p = point(c, 0);
+                trail_body_vertex(c, frame, &mut counts, 3, p, false, vcoord);
                 i = next_i;
                 n = next_n;
                 if !cont {

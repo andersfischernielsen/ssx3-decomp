@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -103,8 +103,6 @@ const APP_GAME: u32 = 0x84;
 /// `+0x870`; local flag at `+0x87c`.
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_BEING: u32 = 0x6c0;
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_IS_LOCAL: u32 = 0x87c;
 
 /// `cViewMan` player cameras: `ViewMan + 4 + viewIndex*4`.
 const VIEW_PLAYER_CAMERA: u32 = 0x04;
@@ -358,7 +356,7 @@ fn shake_by_distance(
             (rt_full as u32).wrapping_add(0x30)
         };
         let trans = rdq(c, trans_addr);
-        let pos = rdq(c, pos_full as u32);
+        let pos = c.peek_at(&[pos_full as u32], |c| rdq(c, pos_full as u32));
         let delta_v = [
             pos[0] - trans[0],
             pos[1] - trans[1],
@@ -373,8 +371,7 @@ fn shake_by_distance(
         let ai2 = game_ai(c, game);
         let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
         let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
-        let local = c.lw(core2.wrapping_add(RIDER_IS_LOCAL)) != 0;
-        let view = c.lw(core2.wrapping_add(RIDER_VIEW_INDEX)) as u32;
+        let (local, view) = read_rider(c, core2, |x| (x.is_local != 0, x.view_index as u32));
         if local {
             let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
             let voff = view.wrapping_shl(2);
@@ -428,8 +425,7 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
             let ai2 = game_ai(c, game);
             let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
             let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
-            let local = c.lw(core2.wrapping_add(RIDER_IS_LOCAL)) != 0;
-            let view = c.lw(core2.wrapping_add(RIDER_VIEW_INDEX)) as u32;
+            let (local, view) = read_rider(c, core2, |x| (x.is_local != 0, x.view_index as u32));
             if !local {
                 return Ok(());
             }
@@ -870,6 +866,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_IS_LOCAL: u32 = 0x87c;
     use super::*;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).

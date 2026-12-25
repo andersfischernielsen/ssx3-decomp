@@ -15,6 +15,8 @@ use ssx3_ee_rt::{
     },
     funcs::GuestFn,
 };
+use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_railslide_control};
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -29,33 +31,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0013_c5a0, exit_railslide, "RiderRailslideState_Exit"),
 ];
 
-// The rider.
-const POSITION: u32 = 0x110;
-const VELOCITY: u32 = 0x1e0;
-const PRESS_KIND: u32 = 0x330;
-const JUMP_REARM: u32 = 0x360;
-const RAIL_TAKE_OFF: u32 = 0x5ac;
-
-// Its eased parameters: the current value, the most it may move per tick
-// and the value it moves to.
-const EASED: u32 = 0x1f0;
-const EASED_SIZE: u32 = 12;
-const EASED_STEP: u32 = 4;
-const EASED_TARGET: u32 = 8;
-const BODY_LEAN: u32 = 1;
-const RAIL_POSE: u32 = 9;
-const PRESS_AMOUNT: u32 = 10;
-const PRESS_PIVOT: u32 = 11;
-
-fn eased(rider: Addr, parameter: u32) -> Addr {
-    rider.off(EASED + EASED_SIZE * parameter)
-}
+// The rider's eased parameters (its `slewed` channels): the current value, the most it may
+// move per tick and the value it moves to.
+const BODY_LEAN: usize = 1;
+const RAIL_POSE: usize = 9;
+const PRESS_AMOUNT: usize = 10;
+const PRESS_PIVOT: usize = 11;
 
 /// Let a parameter move to `target` by at most `step` per tick.
-fn ease_to(c: &mut Cpu, rider: Addr, parameter: u32, step: FpuF32, target: FpuF32) {
-    let parameter = eased(rider, parameter);
-    parameter.off(EASED_STEP).write_fpu(c, step);
-    parameter.off(EASED_TARGET).write_fpu(c, target);
+fn ease_to(c: &mut Cpu, rider: Addr, parameter: usize, step: FpuF32, target: FpuF32) {
+    with_rider(c, rider.0, |r| {
+        r.slewed[parameter].rate = step.to_f32();
+        r.slewed[parameter].target = target.to_f32();
+    });
 }
 
 /// The step of a parameter that moves two units per second. The game's
@@ -77,7 +65,7 @@ fn board_press_exit(c: &mut Cpu, state: u32, gp: u32) -> u32 {
     let rider_pointer = Addr(state.wrapping_add(RIDER));
     let pressing = Addr(rider_pointer.read_u32(c));
     let pivot_step = Addr(gp.wrapping_sub(PIVOT_STEP_GP)).read_fpu(c);
-    pressing.off(PRESS_KIND).write_u32(c, 0);
+    with_rider(c, pressing.0, |r| r.press_mode = 0);
     let amount_step = two_per_second(c, gp.wrapping_sub(AMOUNT_STEP_GP));
     let pivoting = Addr(rider_pointer.read_u32(c));
     ease_to(c, pivoting, PRESS_PIVOT, pivot_step, FpuF32::ZERO);
@@ -96,16 +84,15 @@ fn exit_board_press(c: &mut Cpu) {
 /// jump button and let the body lean return to zero. Returns the rider
 /// whose lean was reset.
 fn railslide_sub_enter(c: &mut Cpu, state: u32, gp: u32) -> u32 {
-    const SECOND_WORD: u32 = 4;
     const RIDER: u32 = 8;
     const LEAN_STEP_GP: u32 = 0x75ac;
     let state = Addr(state);
     let sliding = Addr(state.off(RIDER).read_u32(c));
-    state.write_u32(c, 0);
-    sliding.off(JUMP_REARM).write_u32(c, 0);
+    with_railslide_control(c, state.0, |s| s.r_spin_angle = 0.0);
+    with_rider(c, sliding.0, |r| r.jump_held_sec = 0.0);
     let step = Addr(gp.wrapping_sub(LEAN_STEP_GP)).read_fpu(c);
     let leaning = Addr(state.off(RIDER).read_u32(c));
-    state.off(SECOND_WORD).write_u32(c, u32::MAX);
+    with_railslide_control(c, state.0, |s| s.prev_grind_held = -1);
     ease_to(c, leaning, BODY_LEAN, step, FpuF32::ZERO);
     leaning.0
 }
@@ -133,14 +120,12 @@ struct Glide {
 /// Give the rider the velocity that takes it to the handplant spot in the
 /// state's duration. A zero duration divides to the largest VU0 number.
 fn handplant_enter(c: &mut Cpu, state: u32) -> Glide {
-    const SPOT: u32 = 0x30;
-    const DURATION: u32 = 0x84;
     const RIDER: u32 = 0xa0;
     let state = Addr(state);
     let rider = Addr(state.off(RIDER).read_u32(c));
-    let spot = state.off(SPOT).read_vec4(c);
-    let position = rider.off(POSITION).read_vec4(c);
-    let duration = state.off(DURATION).read_f32(c);
+    let spot = Vec4::from_f32s(read_handplant_motion(c, state.0, |s| s.spline_pos));
+    let position = Vec4::from_f32s(read_rider(c, rider.0, |r| r.position));
+    let duration = VuF32::from_f32(read_handplant_motion(c, state.0, |s| s.enter_sec));
     let offset = Vec4 {
         x: spot.x - position.x,
         y: spot.y - position.y,
@@ -154,7 +139,7 @@ fn handplant_enter(c: &mut Cpu, state: u32) -> Glide {
         z: offset.z * rate,
         w: offset.w * rate,
     };
-    rider.off(VELOCITY).write_vec4(c, velocity);
+    with_rider(c, rider.0, |r| r.velocity = velocity.to_f32s());
     Glide {
         offset,
         duration,
@@ -186,12 +171,14 @@ fn railslide_exit(c: &mut Cpu, state: u32, gp: u32) -> u32 {
     let rider_pointer = Addr(state.wrapping_add(RIDER));
     let holding = Addr(rider_pointer.read_u32(c));
     ease_to(c, holding, RAIL_POSE, FpuF32::ZERO, POSE_START);
-    eased(holding, RAIL_POSE).write_fpu(c, POSE_START);
+    with_rider(c, holding.0, |r| {
+        r.slewed[RAIL_POSE].cur = POSE_START.to_f32()
+    });
     let easing = Addr(rider_pointer.read_u32(c));
     let step = two_per_second(c, gp.wrapping_sub(POSE_STEP_GP));
     ease_to(c, easing, RAIL_POSE, step, FpuF32::ONE);
     let last = Addr(rider_pointer.read_u32(c));
-    last.off(RAIL_TAKE_OFF).write_u32(c, 0);
+    with_rider(c, last.0, |r| r.riding_flex_rail = 0);
     last.0
 }
 
@@ -545,7 +532,7 @@ mod tests {
     ];
 
     // Every duration with the rider apart from the state, with its velocity
-    // or position over the state's own fields, with unaligned objects and
+    // or position over the state's own fields, with an unaligned state and
     // with edge-case vectors.
     #[test]
     fn handplant_enter_boundary() {
@@ -553,13 +540,14 @@ mod tests {
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = start(c, seed, 0x13_8b48);
             let shape = seed % SHAPES;
-            let state = if shape == 5 { STATE + 8 } else { STATE };
+            // The state is the handplant part at `handler + 0x110` of a 16-byte aligned block:
+            // a typed field has no `lq` rounding to reproduce on an unaligned one.
+            let state = STATE;
             let rider = match shape {
                 1 => STATE + 0x80 - 0x1e0,
                 2 => STATE + 0x30 - 0x1e0,
                 3 => STATE + 0xa0 - 0x1e0,
                 4 => STATE + 0x30 - 0x110,
-                5 => RIDER + 4,
                 _ => RIDER,
             };
             fill(c, &mut r, rider, RIDER_WORDS);

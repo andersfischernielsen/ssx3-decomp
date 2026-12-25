@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_anger_fx, with_anger_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,9 +64,9 @@ const GP_COLOUR_SCALE: u32 = 0x948;
 /// `mEmitter` owned point list at `+0x204`.
 const EMITTER_OWNED_DATA: u32 = 0x204;
 
-/// `cAngerFX` fields: `+0` owner pointer, `+4` allocated buffer.
+/// `cAngerFX` fields: `+0` owner pointer (the part's virtual-base pointer, raw); the `+4` buffer is
+/// `AngerFx::slots`.
 const ANGER_OWNER_PTR: u32 = 0x00;
-const ANGER_BUFFER_PTR: u32 = 0x04;
 const ANGER_BUFFER_SIZE: u32 = 0x58;
 const ANGER_BUFFER_TAG: u32 = 0x0048_7518;
 
@@ -320,7 +321,10 @@ pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
         if in_charge != 0 {
             let rider = sx(this.wrapping_add(ANGER_RIDER_OFFSET)) as u64;
             c.sw(this.wrapping_add(ANGER_OWNER_PTR), rider);
-            call_full(c, RIDER_CTOR, [rider, in_charge, 0, 0, 0, 0, 0, 0])?;
+            // The base constructor writes the object at `self + 0x10`.
+            c.lend_at(&[this.wrapping_add(ANGER_RIDER_OFFSET)], |c| {
+                call_full(c, RIDER_CTOR, [rider, in_charge, 0, 0, 0, 0, 0, 0])
+            })?;
         }
         store_static_vtables(c, this);
         if in_charge == 0 {
@@ -340,8 +344,11 @@ pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
                 0,
             ],
         )?;
-        c.sw(this.wrapping_add(ANGER_BUFFER_PTR), buffer);
-        call_full(c, C_ANGER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        with_anger_fx(c, this, |a| a.slots = buffer as u32);
+        // The reset reads and writes the part's buffer word.
+        c.lend_at(&[this], |c| {
+            call_full(c, C_ANGER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])
+        })?;
         Ok(this_full)
     })
 }
@@ -359,7 +366,7 @@ pub fn anger_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
         if flags_full == 0 {
             install_stack_vtables(c, frame, this);
         }
-        let buffer = c.lw(this.wrapping_add(ANGER_BUFFER_PTR));
+        let buffer = sx(read_anger_fx(c, this, |a| a.slots));
         if buffer != 0 {
             call_full(c, C_MEMMAN_FREE, [buffer, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -487,6 +494,8 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `angerfx`).
     const GATE: u32 = DATA + 0x3c90;
     const MAGIC: u32 = 0x5e27_0001;
+    /// `AngerFx::slots` (the fixtures write it raw).
+    const ANGER_BUFFER_PTR: u32 = 0x04;
 
     /// Private fixture range: `DATA + 0x174_0000 .. DATA + 0x178_0000`.
     const FIX: u32 = DATA + 0x174_0000;

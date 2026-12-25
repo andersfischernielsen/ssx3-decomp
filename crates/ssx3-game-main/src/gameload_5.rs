@@ -33,7 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, SurfPropCache};
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
@@ -820,6 +820,8 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     let surf_props = alloc(c, 0xd10, TAG_SURF_PROPS)?;
     c.object::<GameModule>(this).surf_prop_cache = surf_props;
     let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
+    // The surface settings are a typed object from here on.
+    c.object::<SurfPropCache>(surf_props);
     gcall(c, SURF_PROP_CACHE_INIT_DEFAULTS, [surf_props])?;
     let world_sound = alloc(c, 0x250, TAG_WORLD_SOUND)?;
     let world_sound = gcall(c, WORLD_SOUND_CTOR, [world_sound, 0])?;

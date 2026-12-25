@@ -5,8 +5,8 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::with_cheat_fx;
 
-const PRESSED: u32 = 7;
 const BOOST: u64 = 0x10;
 const JUMP: u64 = 0x20;
 const THIRD_BUTTON: u64 = 0x40;
@@ -21,9 +21,11 @@ fn record(c: &mut Cpu, detector: Addr, event: i64) -> u64 {
         _ if event < 2 => return 1,
         _ => return 2,
     };
-    let pressed = detector.off(PRESSED).lbu(c) | button;
-    detector.off(PRESSED).sb(c, pressed);
-    pressed
+    with_cheat_fx(c, detector.0, |x| {
+        let pressed = u64::from(x.m_cheat_state.m_misc) | button;
+        x.m_cheat_state.m_misc = pressed as u8;
+        pressed
+    })
 }
 
 fn a_record(c: &mut Cpu) {

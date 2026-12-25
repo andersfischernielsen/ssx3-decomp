@@ -2,8 +2,10 @@
 //! `list-n7-ai-handplantcontrol-8`): the air state's `CollideWalls`, the railslide state's
 //! `ComputeRailFrame`, `ComputeEntryAngle` and `CollideWalls`, and the ground state's constructor.
 //!
-//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level (the
+//! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`); the
+//! railslide and ground states' own fields go through the typed handler parts (`RailslideMotion`,
+//! `GroundMotion`), and the rider pointers and vtable links (virtual-base pointers) stay in guest
+//! RAM at their offsets. Calls into code that is still register-level (the
 //! sub-state query, the controller's "is human" method, the collision hull constructor and
 //! destructor, the overlap query, the rider's translate / world matrix / impact handlers, the
 //! sine/cosine and arctangent helpers, the `cRider` base constructor) are `gcall`s by address, so
@@ -41,11 +43,15 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_railslide_motion, with_ground_motion, with_railslide_motion,
+};
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,40 +117,19 @@ const UP_CONST: u32 = 0x004f_f160;
 
 /// The air state: the rider pointer (`+4`).
 const AS_RIDER: u32 = 0x4;
-/// The railslide state: the rail angle (`+0x10`), the stored entry angle (`+0x1c`), the rail
-/// position (`+0x30`), the off-rail time (`+0x40`) and the rider (`+0x50`).
-const RS_ANGLE: u32 = 0x10;
-const RS_ENTRY_ANGLE: u32 = 0x1c;
-const RS_RAIL_POS: u32 = 0x30;
-const RS_OFF_RAIL_TIME: u32 = 0x40;
+/// The railslide state is the typed `RailslideMotion` part (`rail_lean_angle`,
+/// `crooked_slide_angle`, `prev_pos`, `stuck_sec`); its rider (`+0x50`) is a virtual-base pointer.
 const RS_RIDER: u32 = 0x50;
-/// The ground state: the rider link (`+0x18`), the two focus words (`+0x10`, `+0x14`) and the
-/// embedded `cRider` (`+0x20`).
-const GS_FOCUS_LOSE: u32 = 0x10;
-const GS_FOCUS_GAIN: u32 = 0x14;
+/// The ground state is the typed `GroundMotion` part (the two focus words); its rider link
+/// (`+0x18`) and the embedded `cRider` (`+0x20`) stay raw.
 const GS_RIDER_LINK: u32 = 0x18;
 const GS_RIDER_AT: u32 = 0x20;
 
-/// The rider fields these functions touch.
-const R_POS: u32 = 0x110;
-/// The hull centre (air state), the facing row `ComputeEntryAngle` and the railslide state read
-/// (the rail direction), the rider's up row.
-const R_CENTRE: u32 = 0x180;
-const R_FACING: u32 = 0x1b0;
-const R_UP_ROW: u32 = 0x1c0;
-const R_VEL: u32 = 0x1e0;
-/// The forward direction (railslide `CollideWalls`).
-const R_FORWARD: u32 = 0x370;
-/// A word the ground state's constructor clears.
-const R_CLEARED: u32 = 0x31c;
-/// The controller (vtable pointer, slot `+0x40`: delta, `+0x44`: "is human"), the overlap list,
-/// its hint and the hull record.
+/// The controller (vtable pointer, slot `+0x40`: delta, `+0x44`: "is human"): the rider's vtable
+/// word, not a named field.
 const R_CONTROLLER: u32 = 0x6c0;
 const CTL_METHOD_DELTA: u32 = 0x40;
 const CTL_METHOD_FN: u32 = 0x44;
-const R_LIST: u32 = 0x860;
-const R_HINT: u32 = 0x868;
-const R_WALLS: u32 = 0xaa0;
 /// The `cRider` vtable links the constructor sets: the script object (`+0x6e8`), the script
 /// rider (`+0x6d0`) and the rider itself (`+0x6c0`, the controller word above).
 const R_SCRIPT_VT: u32 = 0x6e8;
@@ -224,6 +209,11 @@ fn fp(v: VuF32) -> FpuF32 {
 /// An FPU value as a VU lane (`mfc1` / `qmtc2`).
 fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
+}
+
+/// A vector field of the rider as VU lanes.
+fn rider_v(c: &mut Cpu, rider: u32, f: impl FnOnce(&Rider) -> [f32; 4]) -> V4 {
+    lanes(read_rider(c, rider, f))
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
@@ -361,13 +351,13 @@ fn air_hit(c: &mut Cpu, this: u32, normal_out: u32, buf: u32) -> R<u32> {
     // CollHull(hull, rider->walls, !rider->controller->IsHuman()), centre and sweep flag.
     let rider = rd32(c, this + AS_RIDER);
     let human = controller_is_human(c, rider)?;
-    let walls = rd32(c, rider.wrapping_add(R_WALLS));
+    let walls = read_rider(c, rider, |x| x.sphere_tree);
     gcall(c, COLL_HULL_CTOR, [hull, walls, human ^ 1])?;
     let rider = rd32(c, this + AS_RIDER);
     wr32(c, hull + HULL_FLAG, 1);
-    copy_q(c, rider.wrapping_add(R_CENTRE), hull + HULL_DIR);
-    let hint = rd32(c, rider.wrapping_add(R_HINT));
-    let list = rd32(c, rider.wrapping_add(R_LIST));
+    let centre = rider_v(c, rider, |x| x.rider_root[2]);
+    wrq(c, hull + HULL_DIR, centre);
+    let (hint, list) = read_rider(c, rider, |x| (x.wall_hint, x.overlap_list));
     gcall(c, FIND_CLOSEST_CONTACT, [list, hull, buf, hint])?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(zero) {
@@ -387,7 +377,7 @@ fn air_hit(c: &mut Cpu, this: u32, normal_out: u32, buf: u32) -> R<u32> {
     let rider = rd32(c, this + AS_RIDER);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let inward = vscale(normal, VuF32(0xbf80_0000));
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
+    let vel = rider_v(c, rider, |x| x.velocity);
     let into = fp(vdot(inward, vel));
     if into.lt(zero) {
         destroy_hull(c, hull)?;
@@ -407,8 +397,8 @@ fn air_hit(c: &mut Cpu, this: u32, normal_out: u32, buf: u32) -> R<u32> {
     let total = into + push;
     let impulse = vscale(normal, vu(total));
     let rider = rd32(c, this + AS_RIDER);
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
-    wrq(c, rider.wrapping_add(R_VEL), vadd(vel, impulse));
+    let vel = rider_v(c, rider, |x| x.velocity);
+    with_rider(c, rider, |x| x.velocity = floats(vadd(vel, impulse)));
     let rider = rd32(c, this + AS_RIDER);
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
 
@@ -460,11 +450,10 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     // CollHull(hull, rider->walls, !rider->controller->IsHuman()); depth = FindClosestContact
     let rider = rd32(c, this + RS_RIDER);
     let human = controller_is_human(c, rider)?;
-    let walls = rd32(c, rider.wrapping_add(R_WALLS));
+    let walls = read_rider(c, rider, |x| x.sphere_tree);
     gcall(c, COLL_HULL_CTOR, [hull, walls, human ^ 1])?;
     let rider = rd32(c, this + RS_RIDER);
-    let hint = rd32(c, rider.wrapping_add(R_HINT));
-    let list = rd32(c, rider.wrapping_add(R_LIST));
+    let (hint, list) = read_rider(c, rider, |x| (x.wall_hint, x.overlap_list));
     gcall(c, FIND_CLOSEST_CONTACT, [list, hull, buf, hint])?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(zero) {
@@ -474,7 +463,7 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     // dot = forward . normal; head-on: give up.
     let rider = rd32(c, this + RS_RIDER);
     let head_on = lit(c, LIT_RS_HEAD_ON);
-    let forward = rdq(c, rider.wrapping_add(R_FORWARD));
+    let forward = rider_v(c, rider, |x| x.ground_normal);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let dot = fp(vdot(forward, normal));
     if dot.lt(head_on) {
@@ -499,40 +488,37 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 
     // Back to the rail: how far did the push move the rider?
     let rider = rd32(c, this + RS_RIDER);
-    let off = vsub(
-        rdq(c, this + RS_RAIL_POS),
-        rdq(c, rider.wrapping_add(R_POS)),
-    );
+    let pos = rider_v(c, rider, |x| x.position);
+    let rail_pos = lanes(read_railslide_motion(c, this, |r| r.prev_pos));
+    let off = vsub(rail_pos, pos);
     let dist = fp(VuF32::sqrt(vdot(off, off)));
     let two = FpuF32(0x4000_0000);
     let far = two.lt(dist);
-    copy_q(c, rider.wrapping_add(R_POS), this + RS_RAIL_POS);
+    with_railslide_motion(c, this, |r| r.prev_pos = floats(pos));
     if far {
-        wrf(c, this + RS_OFF_RAIL_TIME, zero);
+        with_railslide_motion(c, this, |r| r.stuck_sec = zero.to_f32());
     } else {
         let step = lit(c, LIT_RS_TIME_STEP);
-        let timer = rdf(c, this + RS_OFF_RAIL_TIME) + step;
+        let timer = FpuF32::from_f32(read_railslide_motion(c, this, |r| r.stuck_sec)) + step;
         let limit = FpuF32(0x3f00_0000);
         let expired = limit.lt(timer);
-        wrf(c, this + RS_OFF_RAIL_TIME, timer);
+        with_railslide_motion(c, this, |r| r.stuck_sec = timer.to_f32());
         if expired {
             // Turn the velocity along the rail direction.
-            let rail_dir = rdq(c, rider.wrapping_add(R_FACING));
+            let rail_dir = rider_v(c, rider, |x| x.matrix[1]);
             let along_min = lit(c, LIT_RS_ALONG_MIN);
             let normal = rdq(c, buf + F_HIT_NORMAL);
             let along = fp(vdot(rail_dir, normal));
             let along_scale = lit(c, LIT_RS_ALONG_SCALE);
             if along.lt(along_min) {
-                wrq(
-                    c,
-                    rider.wrapping_add(R_VEL),
-                    vscale(rail_dir, vu(along_scale)),
-                );
+                let vel = floats(vscale(rail_dir, vu(along_scale)));
+                with_rider(c, rider, |x| x.velocity = vel);
             } else {
                 let scaled = vscale(normal, vu(along));
                 let flat = vnormalize(vsub(rail_dir, scaled));
                 let rider = rd32(c, this + RS_RIDER);
-                wrq(c, rider.wrapping_add(R_VEL), vscale(flat, vu(along_scale)));
+                let vel = floats(vscale(flat, vu(along_scale)));
+                with_rider(c, rider, |x| x.velocity = vel);
             }
         }
     }
@@ -541,7 +527,7 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let inward = vscale(normal, VuF32(0xbf80_0000));
     let rider = rd32(c, this + RS_RIDER);
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
+    let vel = rider_v(c, rider, |x| x.velocity);
     let into = fp(vdot(inward, vel));
     if into.lt(zero) {
         return destroy_hull(c, hull);
@@ -558,8 +544,8 @@ fn rs_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let total = into + push;
     let impulse = vscale(normal, vu(total));
     let rider = rd32(c, this + RS_RIDER);
-    let vel = rdq(c, rider.wrapping_add(R_VEL));
-    wrq(c, rider.wrapping_add(R_VEL), vadd(vel, impulse));
+    let vel = rider_v(c, rider, |x| x.velocity);
+    with_rider(c, rider, |x| x.velocity = floats(vadd(vel, impulse)));
 
     // Rider_HandleImpact(rider, { pos, dir, normal, push }, material)
     let pos = rdq(c, buf + F_HIT);
@@ -598,7 +584,7 @@ pub fn rider_railslide_state_compute_rail_frame(
 
 fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
     // SinCos(angle, &sin, &cos)
-    c.f[12] = rd32(c, this + RS_ANGLE);
+    c.f[12] = read_railslide_motion(c, this, |r| r.rail_lean_angle).to_bits();
     gcall(c, SINCOS, [buf + RF_SIN, buf + RF_COS])?;
     let nz = rdf(c, n + 8);
     let threshold = lit(c, LIT_STEEP);
@@ -609,7 +595,7 @@ fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
         let scaled = vscale(normal, vu(nz));
         let up = rdq(c, UP_CONST);
         let dir = vnormalize(vsub(up, scaled));
-        let rider_up = rdq(c, rider.wrapping_add(R_UP_ROW));
+        let rider_up = rider_v(c, rider, |x| x.matrix[2]);
         let along = fp(vdot(dir, rider_up));
         if along.lt(FpuF32::ZERO) {
             Ok(vscale(dir, VuF32(0xbf80_0000)))
@@ -618,7 +604,7 @@ fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
         }
     } else {
         // Steep: b * cos - a * sin.
-        let rider_up = rdq(c, rider.wrapping_add(R_UP_ROW));
+        let rider_up = rider_v(c, rider, |x| x.matrix[2]);
         let a = vnormalize(vcross(rider_up, normal));
         let b = vcross(normal, a);
         let cos = rdf(c, buf + RF_COS);
@@ -640,12 +626,12 @@ pub fn rider_railslide_state_compute_entry_angle(c: &mut Cpu, this: u32, n: u32)
 
 fn entry_angle(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n])?;
+    c.peek_at(&[this], |c| gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n]))?;
     let frame = rdq(c, buf);
     let normal = rdq(c, n);
     let side = vcross(frame, normal);
     let rider = rd32(c, this + RS_RIDER);
-    let facing = rdq(c, rider.wrapping_add(R_FACING));
+    let facing = rider_v(c, rider, |x| x.matrix[1]);
     let numerator = fp(vdot(facing, side));
     let denominator = fp(vdot(facing, normal));
     let angle = if denominator.eq_s(zero) {
@@ -681,7 +667,7 @@ fn entry_angle(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<()> {
     } else {
         lower
     };
-    wrf(c, this + RS_ENTRY_ANGLE, clamped);
+    with_railslide_motion(c, this, |r| r.crooked_slide_angle = clamped.to_f32());
     Ok(())
 }
 
@@ -727,10 +713,12 @@ pub fn rider_ground_state_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32>
             c.sh(copy.wrapping_add(VT_DELTA), delta as u64);
             wr32(c, rider.wrapping_add(R_CONTROLLER), copy);
         }
-        wr32(c, this + GS_FOCUS_GAIN, 0);
-        wr32(c, this + GS_FOCUS_LOSE, 0);
+        with_ground_motion(c, this, |g| {
+            g.ai_tick_on_lose_focus = 0;
+            g.ai_tick_on_gain_focus = 0;
+        });
         let rider = rd32(c, this + GS_RIDER_LINK);
-        wr32(c, rider.wrapping_add(R_CLEARED), 0);
+        with_rider(c, rider, |x| x.chatter_mag = 0.0);
         Ok(this)
     })
 }
@@ -814,6 +802,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The raw layouts of the typed parts the fixtures write.
+    const RS_ANGLE: u32 = 0x10;
+    const RS_ENTRY_ANGLE: u32 = 0x1c;
+    const RS_RAIL_POS: u32 = 0x30;
+    const RS_OFF_RAIL_TIME: u32 = 0x40;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
@@ -824,6 +817,18 @@ mod tests {
     /// its fixture data in `DATA+0x10000..0x40000`.
     const GATE: u32 = DATA + 0x63d0;
     const MAGIC: u32 = 0x5e07_003d;
+    /// The rider's raw offsets the fixtures write.
+    const R_POS: u32 = 0x110;
+    const R_CENTRE: u32 = 0x180;
+    const R_FACING: u32 = 0x1b0;
+    const R_UP_ROW: u32 = 0x1c0;
+    const R_VEL: u32 = 0x1e0;
+    const R_FORWARD: u32 = 0x370;
+    const R_CLEARED: u32 = 0x31c;
+    const R_LIST: u32 = 0x860;
+    const R_HINT: u32 = 0x868;
+    const R_WALLS: u32 = 0xaa0;
+
     /// The test machine's stack pointer at entry.
     const STACK: u32 = crate::difftest::SP;
 

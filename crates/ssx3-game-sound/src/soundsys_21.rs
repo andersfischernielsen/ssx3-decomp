@@ -4,7 +4,7 @@
 //! `SSXAudioSystem_StartBoardBaseLoop`, `SSXAudioSystem_CalcSurfaceLoopRemoteGroup2`,
 //! `SSXAudioSystem_CalcEdgeLoopGroup2` and `SSXAudioSystem_ClearRiderAirFlags`.
 //!
-//! The bank manager/monitor, its play-option queue, the rider and audio-system fields stay
+//! The bank manager/monitor, its play-option queue and the audio-system fields stay
 //! in guest RAM at their game addresses and layout because register-level code still reads
 //! them; fields are accessed through named offsets below. Guest calls (same-unit calls
 //! included) stay `gcall`/`call_ptr` by address so the call logs match the old bodies; the
@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,24 +96,11 @@ const REQ_SAMPLE: u32 = 0x20;
 const REQ_VOLUME: u32 = 0x24;
 const REQ_PITCH: u32 = 0x28;
 
-/// `Rider` fields: sound position pointer, primary vptr, audio floats, air predictor,
-/// listener view, is-human and is-local flags.
+/// `Rider` offsets left raw: the sound position (its address is stored, never read here) and the
+/// `cBeing` primary vptr (`0x6c0`, not a named field).
 const RIDER_SOUND_POS: u32 = 0x110;
 const RIDER_CONTROLLER: u32 = 0x6c0;
-const RIDER_F_750: u32 = 0x750;
-const RIDER_F_754: u32 = 0x754;
-const RIDER_F_758: u32 = 0x758;
-const RIDER_F_75C: u32 = 0x75c;
-const RIDER_AIR: u32 = 0x788;
-const RIDER_VIEW: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 const CONTROLLER_AI_INDEX_SLOT: u32 = 0x38;
-
-/// The air predictor fields used by the trick-power query.
-const AIR_98: u32 = 0x98;
-const AIR_A0: u32 = 0xa0;
-const AIR_STATE: u32 = 0xac;
 
 /// `SSXAudioSystem` fields: trick power per listener slot, edge-loop levels and the six
 /// rider air flags cleared by `ClearRiderAirFlags`.
@@ -391,8 +379,8 @@ pub fn ssx_audio_system_v02(c: &mut Cpu, this64: u64, index64: u64) -> R<u32> {
         return Ok(3);
     }
     let rider = rider64 as u32;
-    let air = rd32(c, rider.wrapping_add(RIDER_AIR));
-    let air_state = c.lw(air.wrapping_add(AIR_STATE));
+    let air = read_rider(c, rider, |x| x.air_predictor);
+    let air_state = read_air_predictor(c, air, |a| sx(a.sim_state as u32));
     let power_at = this
         .wrapping_add(index.wrapping_shl(2))
         .wrapping_add(SYS_TRICK_POWER);
@@ -401,8 +389,12 @@ pub fn ssx_audio_system_v02(c: &mut Cpu, this64: u64, index64: u64) -> R<u32> {
     if !active {
         return Ok(3);
     }
-    let air_time = Addr(air.wrapping_add(AIR_98)).read_fpu(c);
-    let air_height = Addr(air.wrapping_add(AIR_A0)).read_fpu(c);
+    let (air_time, air_height) = read_air_predictor(c, air, |a| {
+        (
+            FpuF32::from_f32(a.total_air_time),
+            FpuF32::from_f32(a.cur_air_time),
+        )
+    });
     let left = air_time - air_height;
     if !left.le(F_3_0) {
         return Ok(3);
@@ -430,13 +422,7 @@ pub fn ssx_audio_system_v02(c: &mut Cpu, this64: u64, index64: u64) -> R<u32> {
 pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64: u64) -> R<()> {
     let this = this64 as u32;
     let rider = rider64 as u32;
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local_ok = if human == 0 {
-        false
-    } else {
-        // The old test is `0 < lw(rider+0x87c)` on the sign-extended load (nonzero).
-        c.lw(rider.wrapping_add(RIDER_LOCAL)) != 0
-    };
+    let local_ok = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
     if !local_ok {
         return Ok(());
     }
@@ -547,7 +533,7 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
         let table_flag = rd32(c, mon_flag.wrapping_add(MON_TABLE_258));
         wr32(c, table_flag.wrapping_add(count_flag.wrapping_shl(2)), 1);
         let root_view = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-        let view = rd32(c, rider.wrapping_add(RIDER_VIEW));
+        let view = read_rider(c, rider, |x| x.view_index) as u32;
         let mon_view = rd32(c, root_view);
         let count_view = rd32(c, mon_view.wrapping_add(MON_COUNT));
         let table_view = rd32(c, mon_view.wrapping_add(MON_TABLE_25C));
@@ -602,9 +588,13 @@ pub(crate) fn edge_loop_group2(
 ) -> R<()> {
     with_stack(c, EDGE_LOOP_FRAME, |c, frame| {
         let base = rider.wrapping_add(RIDER_CONTROLLER);
-        let speed = Addr(rider.wrapping_add(RIDER_F_758)).read_fpu(c);
-        let f754 = Addr(rider.wrapping_add(RIDER_F_754)).read_fpu(c);
-        let f750 = Addr(rider.wrapping_add(RIDER_F_750)).read_fpu(c);
+        let (speed, f754, f750) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.audio_pressure),
+                FpuF32::from_f32(x.audio_edging),
+                FpuF32::from_f32(x.audio_braking),
+            )
+        });
         let vt = rd32(c, base);
         let delta = c.lh(vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT)) as u32;
         let target = rd32(c, vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT + 4));
@@ -651,7 +641,7 @@ pub(crate) fn edge_loop_group2(
         let speed_threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_SPEED_GP)));
         let scaled = curve * F_4096;
         out.set_pitch(c, scaled.to_i32() as u32);
-        let speed_low = Addr(rider.wrapping_add(RIDER_F_75C)).read_fpu(c);
+        let speed_low = read_rider(c, rider, |x| FpuF32::from_f32(x.audio_speed));
         if speed_low.lt(speed_threshold) {
             let vol_bits = out.volume(c);
             let vol_f = FpuF32::from_i32(vol_bits as i32);
@@ -776,7 +766,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const AIR_98: u32 = 0x98;
+    const AIR_A0: u32 = 0xa0;
+    const AIR_STATE: u32 = 0xac;
     use super::*;
+
+    const RIDER_F_750: u32 = 0x750;
+    const RIDER_F_754: u32 = 0x754;
+    const RIDER_F_758: u32 = 0x758;
+    const RIDER_F_75C: u32 = 0x75c;
+    const RIDER_AIR: u32 = 0x788;
+    const RIDER_VIEW: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

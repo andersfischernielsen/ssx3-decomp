@@ -4,7 +4,7 @@
 //! render wrapper from `src/visualfx/boardwakefx.cpp`.
 //!
 //! Guest objects, the board-wake colour table (`0x004f_a398`, `0xf0`-byte records), the spray
-//! rider/emitter/bone layouts, the lens-FX layout and the renderer tables stay in guest RAM at
+//! emitter/bone layouts, the lens-FX layout and the renderer tables stay in guest RAM at
 //! their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay whole-64-bit `call_full` calls by address (same-unit calls
 //! included), so the call logs match the generated bodies'. `LensFX_DrawFlareSet` fills its
@@ -17,6 +17,7 @@
 //! [`FpuF32`] in the old operation order wherever a comparison or guest value is produced; the
 //! `LensFX_DrawFlareSet` flat-width host adjustment (`ssx3_core::view::flat_width`, a no-op at
 //! 4:3/headless) scales the first size word exactly as the old body did.
+//! The rider handler's `cBoardWakeFX` and `cDynamicSprayFX` parts goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -35,12 +36,16 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,20 +65,9 @@ const WORLD_PAINTER_SUN_FLARE_INTENSITY: u32 = 0x002e_e268;
 
 /// `cBoardWakeFX` fields.
 const WAKE_OWNER: u32 = 0x00;
-const WAKE_COUNT: u32 = 0x04;
-const WAKE_HEAD: u32 = 0x08;
-const WAKE_RING: u32 = 0x10;
-const WAKE_TRAILS: u32 = 0x14;
-const WAKE_PHASE: u32 = 0x38;
-const WAKE_FRAME: u32 = 0x40;
-const WAKE_COLOUR: u32 = 0xa0;
-const WAKE_CAP: u32 = 0xb8;
 const WAKE_RING_STRIDE: u32 = 0x30;
-const WAKE_COLOUR_CHANNELS: [(u32, u32); 3] = [
-    (WAKE_COLOUR + 0x04, 0x10),
-    (WAKE_COLOUR + 0x08, 0x14),
-    (WAKE_COLOUR + 0x0c, 0x18),
-];
+/// (ground colour lane, ring entry offset) per colour channel.
+const WAKE_COLOUR_CHANNELS: [(usize, u32); 3] = [(1, 0x10), (2, 0x14), (3, 0x18)];
 const WAKE_OWNER_COLOUR_SOURCE: u32 = 0x6c0;
 const WAKE_SLOT_COLOUR_INDEX: u32 = 0x38;
 /// `gp - 0x3bdc`: the board-wake phase step.
@@ -85,18 +79,7 @@ const WAKE_LOOP_HEAD: u32 = 0x002d_e2c0;
 
 /// `cDynamicSprayFX` fields used by the emitter-9 update.
 const SPRAY_OBJ: u32 = 0x00;
-const SPRAY_LEVEL: u32 = 0x04;
-const SPRAY_EMITTERS: u32 = 0x28;
-const SPRAY_CURVE: u32 = 0x2c;
-const SPRAY_RING_INDEX: u32 = 0x78;
-const SPRAY_BONES: u32 = 0x7c;
-const SPRAY_COLOUR: u32 = 0x90;
-const SPRAY_SPEED: u32 = 0xb8;
-const SPRAY_MODE: u32 = 0xd4;
 const SPRAY_SLOT_9: u32 = 0x1290;
-const RIDER_ANIM_MODEL: u32 = 0x780;
-const RIDER_IDLE_BONE: u32 = 0x89c;
-const RIDER_VELOCITY: u32 = 0x1e0;
 const SPRAY_RING_WRAP: i64 = 30;
 /// `gp - 0x3a4c`: the spray speed limit.
 const GP_SPRAY_SPEED_LIMIT: u32 = 0x3a4c;
@@ -154,16 +137,6 @@ const FLARE_LOOP_HEAD: u32 = 0x002f_47b0;
 
 /// `cDynamicSprayFX_QueueBurst` fields.
 const QUEUE_RIDER: u32 = 0x00;
-const QUEUE_STRENGTH: u32 = 0xe0;
-const QUEUE_POS: u32 = 0xf0;
-const QUEUE_DIR: u32 = 0x100;
-const QUEUE_PARAM_A: u32 = 0x110;
-const QUEUE_PARAM_B: u32 = 0x114;
-const QUEUE_SHORT_RANGE: u32 = 0x124;
-const QUEUE_RIDER_CARVE_A: u32 = 0xac4;
-const QUEUE_RIDER_CARVE_BLOCK: u32 = 0xad0;
-const QUEUE_RIDER_CARVE_B: u32 = 0xafc;
-const QUEUE_RIDER_CARVE_C: u32 = 0xb00;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -201,14 +174,6 @@ fn load_u64_unaligned(c: &mut Cpu, a: u32) -> u64 {
         v |= (c.bus.read8(a.wrapping_add(i)) as u64) << (8 * i);
     }
     v
-}
-
-/// A 64-bit unaligned store (`sdl`/`sdr` pair semantics).
-#[inline]
-fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    for i in 0..8u32 {
-        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
-    }
 }
 
 /// A 16-byte unaligned copy (two `ldl`/`ldr` pairs, loads before stores).
@@ -290,29 +255,23 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let step = rd_f32(c, gp_at(gp, GP_WAKE_PHASE_STEP));
     let four = FpuF32(0x4080_0000);
-    let mut phase = rd_f32(c, fx.wrapping_add(WAKE_PHASE)) + step;
+    let mut phase = FpuF32::from_f32(read_board_wake_fx(c, fx, |w| w.wake_randomness_seed)) + step;
     let wrap = four.le(phase);
-    wr_f32(c, fx.wrapping_add(WAKE_PHASE), phase);
+    with_board_wake_fx(c, fx, |w| w.wake_randomness_seed = phase.to_f32());
     if wrap {
         phase = phase - four;
-        wr_f32(c, fx.wrapping_add(WAKE_PHASE), phase);
+        with_board_wake_fx(c, fx, |w| w.wake_randomness_seed = phase.to_f32());
     }
 
-    let count = c.lw(fx.wrapping_add(WAKE_COUNT));
-    let cap = c.lw(fx.wrapping_add(WAKE_CAP));
-    if (count as i64) < (cap as i64) {
-        c.sw(
-            fx.wrapping_add(WAKE_COUNT),
-            sx((count as u32).wrapping_add(1)),
-        );
+    let (count, cap) = read_board_wake_fx(c, fx, |w| (w.num_wake_lines, w.wake_max_num_lines));
+    if count < cap {
+        with_board_wake_fx(c, fx, |w| w.num_wake_lines = count.wrapping_add(1));
     }
 
-    let cap = c.lw(fx.wrapping_add(WAKE_CAP));
-    let head = c.lw(fx.wrapping_add(WAKE_HEAD));
+    let (cap, head) = read_board_wake_fx(c, fx, |w| (w.wake_max_num_lines, w.current_wake_line));
     let n = (head as u32).wrapping_add(cap as u32).wrapping_sub(1);
     let (_, new_head) = crate::abi::div(c, n, cap as u32);
-    let new_head_sx = sx(new_head);
-    c.sw(fx.wrapping_add(WAKE_HEAD), new_head_sx);
+    with_board_wake_fx(c, fx, |w| w.current_wake_line = new_head as i32);
 
     let owner = c.lw(fx.wrapping_add(WAKE_OWNER));
     let source = (owner as u32).wrapping_add(WAKE_OWNER_COLOUR_SOURCE);
@@ -341,21 +300,17 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
             zero
         };
     }
-    let col_lo = (lanes[0].0 as u64) | ((lanes[1].0 as u64) << 32);
-    let col_hi = (lanes[2].0 as u64) | ((lanes[3].0 as u64) << 32);
-    store_u64_unaligned(c, fx.wrapping_add(WAKE_COLOUR), col_lo);
-    store_u64_unaligned(c, fx.wrapping_add(WAKE_COLOUR + 8), col_hi);
+    with_board_wake_fx(c, fx, |w| w.ground_colour = lanes.map(FpuF32::to_f32));
 
-    let head = c.lw(fx.wrapping_add(WAKE_HEAD)) as u32;
-    let ring = c.lw(fx.wrapping_add(WAKE_RING)) as u32;
+    let (head, ring, frame_i) = read_board_wake_fx(c, fx, |w| {
+        (w.current_wake_line as u32, w.wake_verts[0], w.wake_length)
+    });
     let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
-    let frame_i = c.lw(fx.wrapping_add(WAKE_FRAME)) as i32;
     let half = FpuF32(0x3f00_0000);
     let pos0 = FpuF32::from_i32(frame_i) * half;
     wr_f32(c, e, pos0);
 
-    let head = c.lw(fx.wrapping_add(WAKE_HEAD)) as u32;
-    let ring = c.lw(fx.wrapping_add(WAKE_RING)) as u32;
+    let (head, ring) = read_board_wake_fx(c, fx, |w| (w.current_wake_line as u32, w.wake_verts[0]));
     let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
     let pos = rd_f32(c, e);
     let sixty_fourth = FpuF32(0x3c80_0000);
@@ -367,33 +322,45 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
     wr_f32(c, e, pos - fold);
 
     let one_two_eight = FpuF32(0x4300_0000);
-    for (src_off, dst_off) in WAKE_COLOUR_CHANNELS {
-        let head = c.lw(fx.wrapping_add(WAKE_HEAD)) as u32;
-        let chan = rd_f32(c, fx.wrapping_add(src_off));
-        let ring = c.lw(fx.wrapping_add(WAKE_RING)) as u32;
+    for (lane, dst_off) in WAKE_COLOUR_CHANNELS {
+        let (head, chan, ring) = read_board_wake_fx(c, fx, |w| {
+            (
+                w.current_wake_line as u32,
+                FpuF32::from_f32(w.ground_colour[lane]),
+                w.wake_verts[0],
+            )
+        });
         let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
         let v = (chan * one_two_eight).to_i32() as u32;
         c.sw(e.wrapping_add(dst_off), v as u64);
     }
 
-    let mut trail_at = fx.wrapping_add(WAKE_TRAILS);
+    let mut trail_idx: usize = 1;
     let mut remaining: u32 = 3;
     loop {
         {
-            let head = c.lw(fx.wrapping_add(WAKE_HEAD)) as u32;
-            let ring = c.lw(fx.wrapping_add(WAKE_RING)) as u32;
+            let (head, ring, trail) = read_board_wake_fx(c, fx, |w| {
+                (
+                    w.current_wake_line as u32,
+                    w.wake_verts[0],
+                    w.wake_verts[trail_idx],
+                )
+            });
             let off = head.wrapping_mul(WAKE_RING_STRIDE);
-            let trail = c.lw(trail_at) as u32;
             let w = c.lw(ring.wrapping_add(off));
             c.sw(trail.wrapping_add(off), w);
         }
         for field in [0x10u32, 0x14, 0x18] {
-            let head = c.lw(fx.wrapping_add(WAKE_HEAD)) as u32;
-            let ring = c.lw(fx.wrapping_add(WAKE_RING)) as u32;
+            let (head, ring, trail) = read_board_wake_fx(c, fx, |w| {
+                (
+                    w.current_wake_line as u32,
+                    w.wake_verts[0],
+                    w.wake_verts[trail_idx],
+                )
+            });
             let off = head.wrapping_mul(WAKE_RING_STRIDE);
-            let trail = c.lw(trail_at) as u32;
             if field == 0x18 {
-                trail_at = trail_at.wrapping_add(4);
+                trail_idx += 1;
             }
             let src = ring.wrapping_add(off);
             let w = c.lw(src.wrapping_add(field));
@@ -409,10 +376,10 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
         }
     }
 
-    let frame = c.lw(fx.wrapping_add(WAKE_FRAME));
-    let next = sx((frame as u32).wrapping_add(1));
-    c.sw(fx.wrapping_add(WAKE_FRAME), next);
-    Ok(next)
+    let frame = read_board_wake_fx(c, fx, |w| w.wake_length);
+    let next = frame.wrapping_add(1);
+    with_board_wake_fx(c, fx, |w| w.wake_length = next);
+    Ok(sx(next as u32))
 }
 
 // --- cDynamicSprayFX_UpdateEmitter9 (0x2e2260). ------------------------------------------------
@@ -426,14 +393,14 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
 pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
     let fx = fx_full as u32;
     let gp = c.g[GP][0] as u32;
-    let level = rd_f32(c, fx.wrapping_add(SPRAY_LEVEL));
-    let p28 = c.lw(fx.wrapping_add(SPRAY_EMITTERS));
-    let em = sx((p28 as u32).wrapping_add(SPRAY_SLOT_9));
+    let (level, p28) =
+        read_dynamic_spray_fx(c, fx, |s| (FpuF32::from_f32(s.shed_amount), s.emitters));
+    let em = sx(p28.wrapping_add(SPRAY_SLOT_9));
     let has_level = FpuF32::ZERO.lt(level);
     let mut spawn = false;
     if has_level {
         let limit = rd_f32(c, gp_at(gp, GP_SPRAY_SPEED_LIMIT));
-        let speed = rd_f32(c, fx.wrapping_add(SPRAY_SPEED));
+        let speed = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.speed));
         spawn = limit.lt(speed);
     }
 
@@ -447,15 +414,14 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         };
 
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_SPAWN));
-        let col_base = fx.wrapping_add(SPRAY_COLOUR);
-        let col_quad = c.bus.read128(col_base);
-        let ring = c.lw(fx.wrapping_add(SPRAY_RING_INDEX)) as u32;
-        let bones = c.lw(fx.wrapping_add(SPRAY_BONES)) as u32;
+        let (colour, ring, bones, curve) = read_dynamic_spray_fx(c, fx, |s| {
+            (s.colour, s.shed_bone as u32, s.bone_indicies, s.spray_data)
+        });
+        let col_quad = Vec4::from_f32s(colour).to_bits();
         let bone = c.lw(bones.wrapping_add(ring.wrapping_shl(2))) as u32;
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
-        let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
+        let (model, velocity) = read_rider(c, obj, |x| (x.anim_model, x.velocity));
         let pos_quad = bone_position(c, model, bone);
-        let curve = c.lw(fx.wrapping_add(SPRAY_CURVE)) as u32;
         let scale = rd_f32(c, curve.wrapping_add(0x900));
         let sign_ext = if scale.0 & 0x8000_0000 != 0 {
             0xffff_ffff
@@ -463,7 +429,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
             0
         };
         let vf3 = [scale.0, sign_ext, 0, 0];
-        let vel_src = obj.wrapping_add(RIDER_VELOCITY);
+        let vel_bits = velocity.map(f32::to_bits);
         let res = with_stack(c, 0x30, |c, base| -> R<u64> {
             let col_ptr = base;
             let pos_ptr = base.wrapping_add(0x10);
@@ -472,7 +438,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
             c.bus.write32(col_ptr.wrapping_add(0x0c), alpha.0);
             c.bus.write128(pos_ptr, pos_quad);
             c.vu0().set_vf(3, vf3);
-            c.lqc2(4, vel_src);
+            c.vu0().set_vf(4, vel_bits);
             c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
             let vel = c.vu0().vf(5);
             for (k, word) in vel.into_iter().enumerate() {
@@ -486,24 +452,23 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
             )
         })?;
         let _ = res;
-        let old_ring = c.lw(fx.wrapping_add(SPRAY_RING_INDEX));
-        let next_ring = sx((old_ring as u32).wrapping_add(1));
+        let old_ring = read_dynamic_spray_fx(c, fx, |s| s.shed_bone);
+        let next_ring = old_ring.wrapping_add(1);
         let in_range = (next_ring as i64) < SPRAY_RING_WRAP;
-        c.sw(fx.wrapping_add(SPRAY_RING_INDEX), next_ring);
+        with_dynamic_spray_fx(c, fx, |s| s.shed_bone = next_ring);
         if !in_range {
-            c.sw(fx.wrapping_add(SPRAY_RING_INDEX), 0);
+            with_dynamic_spray_fx(c, fx, |s| s.shed_bone = 0);
         }
-        let mode = c.lw(fx.wrapping_add(SPRAY_MODE));
+        let mode = read_dynamic_spray_fx(c, fx, |s| s.motion_state);
         if mode != 2 {
-            let cur = rd_f32(c, fx.wrapping_add(SPRAY_LEVEL));
+            let cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.shed_amount));
             let faded = (cur - dt).max(FpuF32::ZERO);
-            wr_f32(c, fx.wrapping_add(SPRAY_LEVEL), faded);
+            with_dynamic_spray_fx(c, fx, |s| s.shed_amount = faded.to_f32());
         }
         Ok(2)
     } else {
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
-        let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
-        let bone_index = c.lw(obj.wrapping_add(RIDER_IDLE_BONE)) as u32;
+        let (model, bone_index) = read_rider(c, obj, |x| (x.anim_model, x.bone_hips as u32));
         let pos_quad = bone_position(c, model, bone_index);
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_IDLE));
         with_stack(c, 0x10, |c, base| -> R<u64> {
@@ -836,8 +801,9 @@ pub fn dynamic_spray_queue_burst(
     let speed_abs = speed.abs();
     c.f[1] = speed_abs.0;
 
-    c.lqc2(3, this.wrapping_add(QUEUE_POS));
-    c.lqc2(4, pos);
+    let burst_pos = read_dynamic_spray_fx(c, this, |s| s.burst_pos);
+    c.vu0().set_vf(3, burst_pos.map(f32::to_bits));
+    c.peek_at(&[pos], |c| c.lqc2(4, pos));
     c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
     let diff = c.vu0().vf(5);
     c.vu0().set_vf(3, diff);
@@ -851,9 +817,11 @@ pub fn dynamic_spray_queue_burst(
     let distance = FpuF32(c.vu0().read_ctrl(22)).abs();
     c.f[2] = distance.0;
 
-    let strength = rd_f32(c, this.wrapping_add(QUEUE_STRENGTH));
+    let (strength, short_range) = read_dynamic_spray_fx(c, this, |s| {
+        (FpuF32::from_f32(s.burst_strength), s.is_player)
+    });
     c.f[0] = strength.0;
-    let range = if c.lw(this.wrapping_add(QUEUE_SHORT_RANGE)) != 0 {
+    let range = if short_range != 0 {
         FpuF32(0x42c8_0000)
     } else {
         FpuF32(0x4334_0000)
@@ -866,17 +834,15 @@ pub fn dynamic_spray_queue_burst(
     let mut queue = range.lt(distance);
     if !queue {
         let rider = c.lw(this.wrapping_add(QUEUE_RIDER)) as u32;
-        let a = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_A));
-        if a != 0 {
-            let block = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_BLOCK));
-            if block == 0 {
-                let b = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_B));
-                if b != 0 {
-                    let cc = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_C));
-                    queue = cc != 0;
-                }
-            }
-        }
+        let (in_nis, hidden_nis, show_board_fx, on_ground_nis) = read_rider(c, rider, |x| {
+            (
+                x.is_in_nis,
+                x.hidden_nis,
+                x.nis_show_board_visual_fx,
+                x.on_ground_nis,
+            )
+        });
+        queue = in_nis != 0 && hidden_nis == 0 && show_board_fx != 0 && on_ground_nis != 0;
     }
     if !queue {
         return;
@@ -889,13 +855,15 @@ pub fn dynamic_spray_queue_burst(
         c.f[0] = doubled.0;
         doubled
     };
-    wr_f32(c, this.wrapping_add(QUEUE_STRENGTH), new_strength);
-    let pos_quad = c.bus.read128(pos);
-    c.bus.write128(this.wrapping_add(QUEUE_POS), pos_quad);
-    let dir_quad = c.bus.read128(dir);
-    c.sw(this.wrapping_add(QUEUE_PARAM_B), t0_full);
-    c.bus.write128(this.wrapping_add(QUEUE_DIR), dir_quad);
-    c.sw(this.wrapping_add(QUEUE_PARAM_A), a3_full);
+    let pos_quad = c.peek_at(&[pos], |c| c.bus.read128(pos));
+    let dir_quad = c.peek_at(&[dir], |c| c.bus.read128(dir));
+    with_dynamic_spray_fx(c, this, |s| {
+        s.burst_strength = new_strength.to_f32();
+        s.burst_pos = Vec4::from_bits(pos_quad).to_f32s();
+        s.mb_burst_is_slowdown = t0_full as i32;
+        s.burst_dir = Vec4::from_bits(dir_quad).to_f32s();
+        s.burst_surface = a3_full as i32;
+    });
 }
 
 // --- LensFX_Render (0x2e30d0). -----------------------------------------------------------------
@@ -1018,6 +986,32 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const WAKE_COUNT: u32 = 0x04;
+    const WAKE_HEAD: u32 = 0x08;
+    const WAKE_RING: u32 = 0x10;
+    const WAKE_TRAILS: u32 = 0x14;
+    const WAKE_PHASE: u32 = 0x38;
+    const WAKE_FRAME: u32 = 0x40;
+    const WAKE_CAP: u32 = 0xb8;
+    const SPRAY_LEVEL: u32 = 0x04;
+    const SPRAY_EMITTERS: u32 = 0x28;
+    const SPRAY_CURVE: u32 = 0x2c;
+    const SPRAY_RING_INDEX: u32 = 0x78;
+    const SPRAY_BONES: u32 = 0x7c;
+    const SPRAY_COLOUR: u32 = 0x90;
+    const SPRAY_SPEED: u32 = 0xb8;
+    const SPRAY_MODE: u32 = 0xd4;
+    const QUEUE_STRENGTH: u32 = 0xe0;
+    const QUEUE_POS: u32 = 0xf0;
+    const QUEUE_SHORT_RANGE: u32 = 0x124;
+
+    const RIDER_ANIM_MODEL: u32 = 0x780;
+    const RIDER_IDLE_BONE: u32 = 0x89c;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const QUEUE_RIDER_CARVE_A: u32 = 0xac4;
+    const QUEUE_RIDER_CARVE_BLOCK: u32 = 0xad0;
+    const QUEUE_RIDER_CARVE_B: u32 = 0xafc;
+    const QUEUE_RIDER_CARVE_C: u32 = 0xb00;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

@@ -1,9 +1,8 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-1`): `Rider_PlaceAtStart`
 //! (`cRider_putAtDropOffBC`) and `Rider_HandleWallRailContact` (`cRider_checkRailBodyCollisions`).
 //!
-//! The rider object and the records the register-level code still reads stay in guest RAM at
-//! their layout, through the named offsets below (the C++ field names where the reference has
-//! them). State only these functions use (the rail axis, the push-out vectors, the distances) is
+//! The rider's fields go through the typed `Rider`; the records the register-level code still
+//! reads stay in guest RAM at their layout, through the named offsets below. State only these functions use (the rail axis, the push-out vectors, the distances) is
 //! Rust values. Callees that are still register-level are `gcall`s by address, with every
 //! argument register the old body left set for them; the floats they read (`f12`) are set where
 //! the old body set them. The buffers they fill or read (the contact record, the rail record, the
@@ -24,12 +23,13 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, expose_skel_bone, skel_bone};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,20 +63,9 @@ const HANDLE_IMPACT: u32 = 0x0010_5d98;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// `Rider.mAIIndex`: the start marker id of this rider.
-const R_START_ID: u32 = 0x86c;
-/// The rider's velocity (`mVelocity`, a Vec4).
-const R_VELOCITY: u32 = 0x1e0;
-/// The ground up vector (`mUp`, a Vec4).
-const R_UP: u32 = 0x370;
-/// The rider's skeleton object (`+0x780`); its `+0x2c` is the bone array (32 bytes a bone: the
-/// position quadword, then the orientation quaternion at `+0x10`).
-const R_SKELETON: u32 = 0x780;
+/// The bone array of the rider's skeleton object (`anim_model`) at `+0x2c`; 32 bytes a bone: the
+/// position quadword, then the orientation quaternion at `+0x10`.
 const SKEL_BONES: u32 = 0x2c;
-/// The index of the board bone the rail test starts from.
-const R_RAIL_BONE: u32 = 0x89c;
-/// The rider's overlap list.
-const R_OVERLAP_LIST: u32 = 0x860;
 /// A bone's orientation quaternion (x, y, z, w) at `+0x10..+0x1c`.
 #[cfg(all(test, feature = "ee-reference"))]
 const BONE_QUAT: u32 = 0x10;
@@ -191,6 +180,15 @@ fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
 }
 
+/// The rider's velocity as VU lanes.
+fn rider_velocity(c: &mut Cpu, r: u32) -> V4 {
+    read_rider(c, r, |x| lanes(x.velocity))
+}
+
+fn set_rider_velocity(c: &mut Cpu, r: u32, v: V4) {
+    with_rider(c, r, |x| x.velocity = floats(v));
+}
+
 /// A quadword (`lq`/`lqc2`: the low four address bits are ignored).
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
     let q = c.bus.read128(a);
@@ -299,7 +297,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// (`Rider_GetStartPoseAngle`) and place the rider with type 0x11f and the 2999.94 snap radius.
 /// The marker is not checked for null (as before: a null marker reads the words at 8..0x1c).
 pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
-    let id = rd32(c, this.wrapping_add(R_START_ID));
+    let id = read_rider(c, this, |x| x.ai_index as u32);
     let marker = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
     let dir = [
         VuF32(rd32(c, marker.wrapping_add(MARKER_DIR))),
@@ -384,8 +382,8 @@ fn bone_pos(rec: &BoneRecord) -> V4 {
 /// Everything after the grinding check.
 fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let contact = buf + FR_CONTACT;
-    let skeleton = rd32(c, r.wrapping_add(R_SKELETON));
-    let index = rd32(c, r.wrapping_add(R_RAIL_BONE));
+    let skeleton = read_rider(c, r, |x| x.anim_model);
+    let index = read_rider(c, r, |x| x.bone_hips as u32);
     let bones = rd32(c, skeleton.wrapping_add(SKEL_BONES));
     let bone = bones.wrapping_add(index << 5);
     let rec = bone_rec(c, skeleton, index);
@@ -412,7 +410,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let axis: V4 = [vu(x), vu(y), vu(z), VuF32::ZERO];
 
     // OverlapList_FindNearestRail(list, bone, &contact, 1), reach 300 in f12.
-    let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
+    let list = read_rider(c, r, |x| x.overlap_list);
     c.f[12] = RAIL_REACH_BITS;
     // The callee reads the bone through a pointer: expose it; the skeleton stays typed.
     expose_skel_bone(c, skeleton, index);
@@ -421,10 +419,9 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
         return Ok(0);
     }
 
-    let vel_at = r.wrapping_add(R_VELOCITY);
     let bone_at = bone_pos(&bone_rec(c, skeleton, index));
     let pos = rdq(c, contact + CONTACT_POS);
-    let vel = rdq(c, vel_at);
+    let vel = rider_velocity(c, r);
 
     // A moving rider must not be moving away from the contact.
     let speed = fp(vlength(vel));
@@ -482,7 +479,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     // speed against the wall, and (below) the push-out direction.
     let pos = rdq(c, contact + CONTACT_POS);
     let normal = rdq(c, contact + CONTACT_NORMAL);
-    let vel_now = rdq(c, vel_at);
+    let vel_now = rider_velocity(c, r);
     let bone_at = bone_pos(&bone_rec(c, skeleton, index));
     let impact = buf + FR_IMPACT;
     wrq(c, impact + IMPACT_POS, pos);
@@ -499,7 +496,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let along_normal = vscale(normal, vdot(to_bone, normal));
     let mut push = vsub(to_bone, along_normal);
     if gcall(c, IS_ON_GROUND, [r])? != 0 {
-        let up = rdq(c, r.wrapping_add(R_UP));
+        let up = read_rider(c, r, |x| lanes(x.ground_normal));
         let along_up = vscale(up, vdot(push, up));
         push = vsub(push, along_up);
     }
@@ -523,15 +520,15 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 
     // The velocity loses its relative part into the wall (plus a margin); the owner is told the
     // per-frame change scaled by the world's rate word.
-    let old_vel = rdq(c, vel_at);
+    let old_vel = rider_velocity(c, r);
     let surface_vel = rdq(c, contact + CONTACT_VEL);
     let relative = vsub(surface_vel, old_vel);
     let margin = lit(c, LIT_PUSH_SPEED);
     let into = fp(vdot(push, relative)).max(FpuF32::ZERO) + margin;
     let kick = vscale(push, vu(into));
-    let current = rdq(c, vel_at);
-    wrq(c, vel_at, vadd(current, kick));
-    let new_vel = rdq(c, vel_at);
+    let current = rider_velocity(c, r);
+    set_rider_velocity(c, r, vadd(current, kick));
+    let new_vel = rider_velocity(c, r);
     let change = vsub(old_vel, new_vel);
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
@@ -575,6 +572,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const R_START_ID: u32 = 0x86c;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_UP: u32 = 0x370;
+    const R_SKELETON: u32 = 0x780;
+    const R_RAIL_BONE: u32 = 0x89c;
+    const R_OVERLAP_LIST: u32 = 0x860;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
 

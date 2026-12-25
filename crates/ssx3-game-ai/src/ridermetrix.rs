@@ -6,9 +6,10 @@
 //! (0x117708), `GetTrickPoints` (0x117900), `GetRoundedTrickPoints` (0x117948), `FindHUDSlot`
 //! (0x117a58) and `Update` (0x117c28).
 //!
-//! The struct offsets (`RM_*` for `cRiderMetrix`, `R_*` for the rider fields it reads, `HUDFX_*`
-//! for the 0x9c-byte `cHUDFX` slots), the `.lit4` offsets (`LIT_*`, relative to `gp`), the
-//! addresses of the guest functions called and the little helpers (`rd32`, `wrf`, `lit`, `rdq`,
+//! The struct fields come from the typed `RiderMetrix` and `Rider`; `RM_*` are only the bytes raw
+//! callees reach through pointers. The `HUDFX_*` offsets (the 0x9c-byte `cHUDFX` slots), the
+//! `.lit4` offsets (`LIT_*`, relative to `gp`), the addresses of the guest functions called and
+//! the little helpers (`rd32`, `wrf`, `lit`,
 //! `vlength`, `rate_step_60`, `smoothing_60`) are `pub` so that later lists of this unit copy them.
 //!
 //! Floats: the FPU arithmetic goes through [`FpuF32`] in the old operation order (it reaches
@@ -29,10 +30,11 @@
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{RiderMetrix, read_metrix, read_rider, with_metrix};
 use ssx3_game_base::tick;
 
 pub type R<T> = Result<T, Unwound>;
@@ -42,67 +44,20 @@ pub const NO_ARGS: [u32; 0] = [];
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 pub const GP_BASE: u32 = 0x004a_30f0;
 
-// --- `cRiderMetrix` (size 0x1cc; `include/ai/ridermetrix.h`). ---------------------------------
+// --- `cRiderMetrix` (size 0x1cc; `include/ai/ridermetrix.h`): the bytes the typed `RiderMetrix`
+// does not reach, which raw callees write in bulk. ---
 
-/// `CurTrickPower` (float): the running trick score.
-pub const RM_CUR_TRICK_POWER: u32 = 0x14;
-/// `CurTrickStylePower` (float).
-pub const RM_CUR_TRICK_STYLE_POWER: u32 = 0x1c;
-/// `CurTrickRailslideDist` (float, negative when no rail slide runs).
-pub const RM_CUR_RAILSLIDE_DIST: u32 = 0x24;
-/// `CurTrickPressSec` (float, negative when no press runs).
-pub const RM_CUR_PRESS_SEC: u32 = 0x2c;
-/// `CurTrickAirSec` (float, negative when not in the air).
-pub const RM_CUR_AIR_SEC: u32 = 0x30;
-/// `CurGrabPowerPerTick` (float): power added per tick while a grab is held.
-pub const RM_CUR_GRAB_POWER_PER_TICK: u32 = 0x3c;
-/// `CurGrabHoldSec` (float, negative when no grab is held).
-pub const RM_CUR_GRAB_HOLD_SEC: u32 = 0x40;
-/// `CurTrickUberGrindHoldSec` (float).
-pub const RM_CUR_UBER_GRIND_HOLD_SEC: u32 = 0x6c;
-/// `CurTrickHandplantHoldSec` (float).
-pub const RM_CUR_HANDPLANT_HOLD_SEC: u32 = 0x78;
-/// `CurTrickBonusPoints` (int).
-pub const RM_CUR_TRICK_BONUS_POINTS: u32 = 0x84;
-/// `CurTrickBigAirBonusLevel` (int; the index `CheckScoreMilestone` advances).
-pub const RM_CUR_BIG_AIR_BONUS_LEVEL: u32 = 0x88;
-/// `CurTrickLongGrabBonusLevel`.
-pub const RM_CUR_LONG_GRAB_BONUS_LEVEL: u32 = 0x8c;
-/// `CurTrickLongPressBonusLevel`.
-pub const RM_CUR_LONG_PRESS_BONUS_LEVEL: u32 = 0x90;
-/// `CurTrickLongPlantBonusLevel`.
-pub const RM_CUR_LONG_PLANT_BONUS_LEVEL: u32 = 0x94;
-/// `CurTrickLongRailBonusLevel`.
-pub const RM_CUR_LONG_RAIL_BONUS_LEVEL: u32 = 0x98;
-/// `NumCombos`, `ComboPoints`.
-pub const RM_NUM_COMBOS: u32 = 0x9c;
-pub const RM_COMBO_POINTS: u32 = 0xa0;
-/// `ComboResetDelay` (float seconds, -1.0 when the combo clock is off).
-pub const RM_COMBO_RESET_DELAY: u32 = 0xa4;
-/// `TrickHistory` (10 entries of 8 bytes) and its cursor.
+/// `TrickHistory` (10 entries of 8 bytes).
 pub const RM_TRICK_HISTORY: u32 = 0xa8;
-pub const RM_TRICK_HISTORY_PTR: u32 = 0xf8;
-/// `Totals.MaxSpeedCPS`, `Totals.MaxAvgSpeedCPS`, `Totals.SumSpeedCPS`, `Totals.SumTick`
-/// (floats; `Totals` starts at 0xfc).
-pub const RM_TOTAL_MAX_SPEED: u32 = 0x15c;
-pub const RM_TOTAL_MAX_AVG_SPEED: u32 = 0x160;
-pub const RM_TOTAL_SUM_SPEED: u32 = 0x164;
-pub const RM_TOTAL_SUM_TICK: u32 = 0x168;
-/// The running points total (`Totals`, reset to `mPointsTotalInitial`).
-pub const RM_POINTS_TOTAL: u32 = 0x198;
-/// `CurAvgSpeedCPS` (float).
-pub const RM_CUR_AVG_SPEED: u32 = 0x1a8;
-/// `Rider` (the owning `cRider*`).
-pub const RM_RIDER: u32 = 0x1ac;
-/// `HUDfx` (array of `cHUDFX`, 0 without a view) and `NumHUDfx`.
-pub const RM_HUDFX: u32 = 0x1b0;
-pub const RM_NUM_HUDFX: u32 = 0x1b4;
-/// `ActiveFXListCache` (8 bytes) and `IsActiveFXListCacheInvalid`.
+/// `ActiveFXListCache` (8 bytes).
 pub const RM_ACTIVE_FX_CACHE: u32 = 0x1b8;
-pub const RM_ACTIVE_FX_CACHE_STALE: u32 = 0x1c0;
-/// `mPointsMultiplier` (float) and `mPointsTotalInitial` (int).
-pub const RM_POINTS_MULTIPLIER: u32 = 0x1c4;
-pub const RM_POINTS_TOTAL_INITIAL: u32 = 0x1c8;
+/// The bonus-level indices `CheckScoreMilestone` advances through a pointer (big air, long
+/// grab, press, plant, rail).
+pub const RM_CUR_BIG_AIR_BONUS_LEVEL: u32 = 0x88;
+pub const RM_CUR_LONG_GRAB_BONUS_LEVEL: u32 = 0x8c;
+pub const RM_CUR_LONG_PRESS_BONUS_LEVEL: u32 = 0x90;
+pub const RM_CUR_LONG_PLANT_BONUS_LEVEL: u32 = 0x94;
+pub const RM_CUR_LONG_RAIL_BONUS_LEVEL: u32 = 0x98;
 
 // --- `cHUDFX` slots (size 0x9c). --------------------------------------------------------------
 
@@ -114,15 +69,6 @@ pub const HUDFX_CUR_DECAY: u32 = 8;
 /// A type below 34 is its own slot index; a type of 34 and up takes a slot from the dynamic
 /// ones, which start at index 35.
 pub const HUDFX_FIRST_DYNAMIC: i32 = 35;
-
-// --- The rider fields `Update` reads. ---------------------------------------------------------
-
-/// The quadword whose z lane (word 2) is `Rider->mMatrix.row[2].z`.
-pub const R_MATRIX_ROW2: u32 = 0x1c0;
-/// `mVelocity` (a quadword).
-pub const R_VELOCITY: u32 = 0x1e0;
-/// `mTimeScale` (float).
-pub const R_TIME_SCALE: u32 = 0x300;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
 
@@ -209,6 +155,16 @@ pub fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
 }
 
+/// A float field of the metrics object at `m`, as the FPU value.
+fn mf(c: &mut Cpu, m: u32, f: impl FnOnce(&RiderMetrix) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_metrix(c, m, f))
+}
+
+/// Store `v` in the float field `sel` picks of the metrics object at `m`.
+fn set_mf(c: &mut Cpu, m: u32, sel: fn(&mut RiderMetrix) -> &mut f32, v: FpuF32) {
+    with_metrix(c, m, |x| *sel(x) = v.to_f32());
+}
+
 /// Four VU lanes (x, y, z, w).
 pub type V4 = [VuF32; 4];
 
@@ -275,19 +231,20 @@ pub fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// bank free (`ID = 0x34`); nothing without a bank or with no slots. The bank pointer and the
 /// count are read again each round, as the old body did.
 pub fn clear_hud_messages(c: &mut Cpu, m: u32) {
-    if rd32(c, m + RM_HUDFX) == 0 {
+    let (bank, n) = read_metrix(c, m, |x| (x.hu_dfx, x.num_hu_dfx));
+    if bank == 0 {
         return;
     }
-    if (rd32(c, m + RM_NUM_HUDFX) as i32) <= 0 {
+    if n <= 0 {
         return;
     }
     let mut i: i32 = 0;
     let mut off: u32 = 0;
     loop {
-        let bank = rd32(c, m + RM_HUDFX);
+        let bank = read_metrix(c, m, |x| x.hu_dfx);
         i = i.wrapping_add(1);
         wr32(c, bank.wrapping_add(off), HUDFX_FREE);
-        let n = rd32(c, m + RM_NUM_HUDFX) as i32;
+        let n = read_metrix(c, m, |x| x.num_hu_dfx);
         off = off.wrapping_add(HUDFX_SIZE);
         if i >= n {
             break;
@@ -316,11 +273,11 @@ fn a_load_state(c: &mut Cpu) {
 /// `void RiderMetrix_SetBaseScore(RiderMetrix* m, int base)` (0x117520): the total follows the
 /// change of the initial points.
 pub fn set_base_score(c: &mut Cpu, m: u32, base: u32) {
-    let old = rd32(c, m + RM_POINTS_TOTAL_INITIAL);
-    let total = rd32(c, m + RM_POINTS_TOTAL);
-    let delta = base.wrapping_sub(old);
-    wr32(c, m + RM_POINTS_TOTAL_INITIAL, base);
-    wr32(c, m + RM_POINTS_TOTAL, total.wrapping_add(delta));
+    with_metrix(c, m, |x| {
+        let delta = (base as i32).wrapping_sub(x.points_total_initial);
+        x.points_total_initial = base as i32;
+        x.totals.total_points = x.totals.total_points.wrapping_add(delta);
+    });
 }
 
 fn a_set_base_score(c: &mut Cpu) {
@@ -334,14 +291,20 @@ fn a_set_base_score(c: &mut Cpu) {
 pub fn reset(c: &mut Cpu, m: u32) -> R<()> {
     gcall(c, RESET_STATS, [m])?;
     gcall(c, CLEAR_HUD_MESSAGES, [m])?;
-    gcall(c, EA_MEMSET, [m + RM_TRICK_HISTORY, 0, 0x50])?;
-    wr32(c, m + RM_TRICK_HISTORY_PTR, 0);
+    c.lend_span(m + RM_TRICK_HISTORY, 0x50, |c| {
+        gcall(c, EA_MEMSET, [m + RM_TRICK_HISTORY, 0, 0x50])
+    })?;
+    with_metrix(c, m, |x| x.trick_history_ptr = 0);
     gcall(c, RESET_TRICK, [m])?;
     gcall(c, RESET_COMBO, [m])?;
-    wr32(c, m + RM_CUR_AVG_SPEED, 0);
-    wrf(c, m + RM_COMBO_RESET_DELAY, FpuF32(0xbf80_0000));
-    gcall(c, EA_MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])?;
-    wr32(c, m + RM_ACTIVE_FX_CACHE_STALE, 1);
+    with_metrix(c, m, |x| {
+        x.cur_avg_speed_cps = 0.0;
+        x.combo_reset_delay = FpuF32(0xbf80_0000).to_f32();
+    });
+    c.lend_span(m + RM_ACTIVE_FX_CACHE, 8, |c| {
+        gcall(c, EA_MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])
+    })?;
+    with_metrix(c, m, |x| x.is_active_fx_list_cache_invalid = 1);
     Ok(())
 }
 
@@ -353,7 +316,7 @@ fn a_reset(c: &mut Cpu) {
 
 /// `void RiderMetrix_ClearPeakA4(RiderMetrix* m)` (0x1176f8): the combo clock at +0xa4 off (-1.0).
 pub fn clear_peak_a4(c: &mut Cpu, m: u32) {
-    wrf(c, m + RM_COMBO_RESET_DELAY, FpuF32(0xbf80_0000));
+    with_metrix(c, m, |x| x.combo_reset_delay = FpuF32(0xbf80_0000).to_f32());
 }
 
 fn a_clear_peak_a4(c: &mut Cpu) {
@@ -364,8 +327,8 @@ fn a_clear_peak_a4(c: &mut Cpu) {
 /// `void RiderMetrix_UpdatePeakA4(RiderMetrix* m, float seconds)` (0x117708): the combo clock
 /// at +0xa4 becomes the larger of itself and `seconds` (`f12`).
 pub fn update_peak_a4(c: &mut Cpu, m: u32, seconds: FpuF32) {
-    let cur = rdf(c, m + RM_COMBO_RESET_DELAY);
-    wrf(c, m + RM_COMBO_RESET_DELAY, cur.max(seconds));
+    let cur = mf(c, m, |x| x.combo_reset_delay);
+    set_mf(c, m, |x| &mut x.combo_reset_delay, cur.max(seconds));
 }
 
 fn a_update_peak_a4(c: &mut Cpu) {
@@ -376,7 +339,7 @@ fn a_update_peak_a4(c: &mut Cpu) {
 
 /// `float RiderMetrix_GetTrickPoints(RiderMetrix* m)` (0x117900): `CurTrickPower`.
 pub fn get_trick_points(c: &mut Cpu, m: u32) -> FpuF32 {
-    rdf(c, m + RM_CUR_TRICK_POWER)
+    mf(c, m, |x| x.cur_trick_power)
 }
 
 fn a_get_trick_points(c: &mut Cpu) {
@@ -389,8 +352,12 @@ fn a_get_trick_points(c: &mut Cpu) {
 /// power * k + 5.0)` (the multiplier at +0x1c4, the power at +0x14, `k` from `.lit4`) with the
 /// remainder of a signed division by 10 taken off.
 pub fn get_rounded_trick_points(c: &mut Cpu, m: u32) -> i32 {
-    let power = rdf(c, m + RM_CUR_TRICK_POWER);
-    let multiplier = rdf(c, m + RM_POINTS_MULTIPLIER);
+    let (power, multiplier) = read_metrix(c, m, |x| {
+        (
+            FpuF32::from_f32(x.cur_trick_power),
+            FpuF32::from_f32(x.points_multiplier),
+        )
+    });
     let k = lit(c, LIT_ROUND_FACTOR);
     let biased = multiplier * power * k + FpuF32(0x40a0_0000);
     let v = biased.to_i32();
@@ -410,11 +377,11 @@ pub fn find_hud_slot(c: &mut Cpu, m: u32, ty: i32) -> i32 {
     if ty < 34 {
         return ty;
     }
-    let count = rd32(c, m + RM_NUM_HUDFX) as i32;
+    let count = read_metrix(c, m, |x| x.num_hu_dfx);
     let mut best = FpuF32::ONE;
     let mut found: i32 = -1;
     if HUDFX_FIRST_DYNAMIC < count {
-        let bank = rd32(c, m + RM_HUDFX);
+        let bank = read_metrix(c, m, |x| x.hu_dfx);
         let mut slot = bank.wrapping_add(HUDFX_FIRST_DYNAMIC as u32 * HUDFX_SIZE);
         let mut i = HUDFX_FIRST_DYNAMIC;
         loop {
@@ -444,8 +411,9 @@ fn a_find_hud_slot(c: &mut Cpu) {
 
 /// `m->CurTrickBonusPoints += bonus` (the value `CheckScoreMilestone` returned).
 fn add_bonus(c: &mut Cpu, m: u32, bonus: u32) {
-    let v = rd32(c, m + RM_CUR_TRICK_BONUS_POINTS);
-    wr32(c, m + RM_CUR_TRICK_BONUS_POINTS, v.wrapping_add(bonus));
+    with_metrix(c, m, |x| {
+        x.cur_trick_bonus_points = x.cur_trick_bonus_points.wrapping_add(bonus as i32);
+    });
 }
 
 /// A running timer at `m + timer` (its value `t` read, non-negative): `t += dt`, power `+= dt *
@@ -455,7 +423,7 @@ fn add_bonus(c: &mut Cpu, m: u32, bonus: u32) {
 fn timed_milestone(
     c: &mut Cpu,
     m: u32,
-    timer: u32,
+    timer: fn(&mut RiderMetrix) -> &mut f32,
     t: FpuF32,
     dt: FpuF32,
     rate_off: u32,
@@ -465,10 +433,12 @@ fn timed_milestone(
 ) -> R<()> {
     let rate = lit(c, rate_off);
     let t = t + dt;
-    let power = rdf(c, m + RM_CUR_TRICK_POWER);
     let inc = dt * rate;
-    wrf(c, m + timer, t);
-    wrf(c, m + RM_CUR_TRICK_POWER, power + inc);
+    with_metrix(c, m, |x| {
+        let power = FpuF32::from_f32(x.cur_trick_power);
+        *timer(x) = t.to_f32();
+        x.cur_trick_power = (power + inc).to_f32();
+    });
     c.f[12] = t.0;
     let bonus = gcall(c, CHECK_SCORE_MILESTONE, [m, m + slot, table, kind])?;
     add_bonus(c, m, bonus);
@@ -485,11 +455,11 @@ fn timed_milestone(
 /// cache cleared; the power goes to the audio system.
 pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     let dt_scale = lit(c, LIT_DT_SCALE);
-    let rider = rd32(c, m + RM_RIDER);
-    let bank = rdf(c, m + RM_COMBO_RESET_DELAY);
-    let velocity = rdq(c, rider.wrapping_add(R_VELOCITY));
+    let (rider, bank) = read_metrix(c, m, |x| (x.rider, FpuF32::from_f32(x.combo_reset_delay)));
+    let (velocity, frame_dt) = read_rider(c, rider, |r| {
+        (lanes(r.velocity), FpuF32::from_f32(r.time_scale))
+    });
     let speed = vlength(velocity);
-    let frame_dt = rdf(c, rider.wrapping_add(R_TIME_SCALE));
     let zero = FpuF32::ZERO;
     let dt = frame_dt * dt_scale;
 
@@ -497,11 +467,11 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     if zero.le(bank) {
         let main = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
         if main == 0 {
-            let r = rd32(c, m + RM_RIDER);
+            let r = read_metrix(c, m, |x| x.rider);
             let sub = gcall(c, RIDER_GET_SUB_STATE, [r])?;
             if sub != 1 {
-                let left = rdf(c, m + RM_COMBO_RESET_DELAY) - dt;
-                wrf(c, m + RM_COMBO_RESET_DELAY, left);
+                let left = mf(c, m, |x| x.combo_reset_delay) - dt;
+                set_mf(c, m, |x| &mut x.combo_reset_delay, left);
                 if left.le(zero) {
                     gcall(c, BANK_COMBO, [m])?;
                 }
@@ -510,10 +480,10 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Air time.
-    let air = rdf(c, m + RM_CUR_AIR_SEC);
+    let air = mf(c, m, |x| x.cur_trick_air_sec);
     if zero.le(air) {
         let air = air + dt;
-        wrf(c, m + RM_CUR_AIR_SEC, air);
+        set_mf(c, m, |x| &mut x.cur_trick_air_sec, air);
         c.f[12] = air.0;
         let bonus = gcall(
             c,
@@ -529,14 +499,20 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Grab hold: the power per tick (an amount per tick, converted for the game rate).
-    let t = rdf(c, m + RM_CUR_GRAB_HOLD_SEC);
+    let t = mf(c, m, |x| x.cur_grab_hold_sec);
     if zero.le(t) {
-        let power = rdf(c, m + RM_CUR_TRICK_POWER);
+        let (power, per_tick) = read_metrix(c, m, |x| {
+            (
+                FpuF32::from_f32(x.cur_trick_power),
+                FpuF32::from_f32(x.cur_grab_power_per_tick),
+            )
+        });
         let t = t + dt;
-        let per_tick = rdf(c, m + RM_CUR_GRAB_POWER_PER_TICK);
         let per_tick = rate_step_60(c, per_tick);
-        wrf(c, m + RM_CUR_GRAB_HOLD_SEC, t);
-        wrf(c, m + RM_CUR_TRICK_POWER, power + per_tick);
+        with_metrix(c, m, |x| {
+            x.cur_grab_hold_sec = t.to_f32();
+            x.cur_trick_power = (power + per_tick).to_f32();
+        });
         c.f[12] = t.0;
         let bonus = gcall(
             c,
@@ -553,27 +529,27 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
 
     // Rail slide: distance (speed * dt), power per unit of distance, style power while the
     // rider's matrix row 2 points down.
-    let t = rdf(c, m + RM_CUR_RAILSLIDE_DIST);
+    let t = mf(c, m, |x| x.cur_trick_railslide_dist);
     if zero.le(t) {
         let step = speed * dt;
         let rate = lit(c, LIT_RAIL_POWER);
-        let power = rdf(c, m + RM_CUR_TRICK_POWER);
-        let rider = rd32(c, m + RM_RIDER);
+        let (power, rider) = read_metrix(c, m, |x| (FpuF32::from_f32(x.cur_trick_power), x.rider));
         let inc = step * rate;
         let t = t + step;
         let power = power + inc;
-        wrf(c, m + RM_CUR_RAILSLIDE_DIST, t);
-        wrf(c, m + RM_CUR_TRICK_POWER, power);
-        // The z lane of the quadword at rider + 0x1c0.
-        let row = rider.wrapping_add(R_MATRIX_ROW2) & !15;
-        let up_z = rdf(c, row + 8);
+        with_metrix(c, m, |x| {
+            x.cur_trick_railslide_dist = t.to_f32();
+            x.cur_trick_power = power.to_f32();
+        });
+        // The z lane of the matrix's row 2.
+        let up_z = FpuF32::from_f32(read_rider(c, rider, |r| r.matrix[2][2]));
         if up_z.lt(zero) {
             let style_rate = lit(c, LIT_RAIL_STYLE_POWER);
-            let style = rdf(c, m + RM_CUR_TRICK_STYLE_POWER);
+            let style = mf(c, m, |x| x.cur_trick_style_power);
             let style_inc = step * style_rate;
-            wrf(c, m + RM_CUR_TRICK_STYLE_POWER, style + style_inc);
+            set_mf(c, m, |x| &mut x.cur_trick_style_power, style + style_inc);
         }
-        let dist = rdf(c, m + RM_CUR_RAILSLIDE_DIST);
+        let dist = mf(c, m, |x| x.cur_trick_railslide_dist);
         c.f[12] = dist.0;
         let bonus = gcall(
             c,
@@ -589,12 +565,12 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Press.
-    let t = rdf(c, m + RM_CUR_PRESS_SEC);
+    let t = mf(c, m, |x| x.cur_trick_press_sec);
     if zero.le(t) {
         timed_milestone(
             c,
             m,
-            RM_CUR_PRESS_SEC,
+            |x| &mut x.cur_trick_press_sec,
             t,
             dt,
             LIT_PRESS_POWER,
@@ -605,23 +581,25 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Uber grind: time and power only.
-    let t = rdf(c, m + RM_CUR_UBER_GRIND_HOLD_SEC);
+    let t = mf(c, m, |x| x.cur_trick_uber_grind_hold_sec);
     if zero.le(t) {
         let rate = lit(c, LIT_UBER_GRIND_POWER);
         let t = t + dt;
-        let power = rdf(c, m + RM_CUR_TRICK_POWER);
+        let power = mf(c, m, |x| x.cur_trick_power);
         let inc = dt * rate;
-        wrf(c, m + RM_CUR_UBER_GRIND_HOLD_SEC, t);
-        wrf(c, m + RM_CUR_TRICK_POWER, power + inc);
+        with_metrix(c, m, |x| {
+            x.cur_trick_uber_grind_hold_sec = t.to_f32();
+            x.cur_trick_power = (power + inc).to_f32();
+        });
     }
 
     // Handplant.
-    let t = rdf(c, m + RM_CUR_HANDPLANT_HOLD_SEC);
+    let t = mf(c, m, |x| x.cur_trick_handplant_hold_sec);
     if zero.le(t) {
         timed_milestone(
             c,
             m,
-            RM_CUR_HANDPLANT_HOLD_SEC,
+            |x| &mut x.cur_trick_handplant_hold_sec,
             t,
             dt,
             LIT_PLANT_POWER,
@@ -633,7 +611,7 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
 
     // The smoothed speed (`avg = avg * 0.9 + speed * 0.1` per tick: a smoothing filter, so at
     // another rate both shares follow from `a' = smoothing_60(a)`) and the totals.
-    let avg = rdf(c, m + RM_CUR_AVG_SPEED);
+    let avg = mf(c, m, |x| x.cur_avg_speed_cps);
     let keep = lit(c, LIT_SPEED_KEEP);
     let new = lit(c, LIT_SPEED_NEW);
     let (keep, new) = if tick::rate(c) == 60 {
@@ -643,35 +621,35 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
         (FpuF32::ONE - a, a)
     };
     let avg = avg * keep;
-    let sum = rdf(c, m + RM_TOTAL_SUM_SPEED);
-    let add = speed * new;
-    let ticks = rdf(c, m + RM_TOTAL_SUM_TICK);
-    let sum = sum + speed;
-    let max_avg = rdf(c, m + RM_TOTAL_MAX_AVG_SPEED);
-    let avg = avg + add;
-    let ticks = ticks + FpuF32::ONE;
-    wrf(c, m + RM_TOTAL_SUM_SPEED, sum);
-    wrf(c, m + RM_CUR_AVG_SPEED, avg);
-    wrf(c, m + RM_TOTAL_SUM_TICK, ticks);
-    if max_avg.lt(avg) {
-        wrf(c, m + RM_TOTAL_MAX_AVG_SPEED, avg);
-    }
-    let max_speed = rdf(c, m + RM_TOTAL_MAX_SPEED);
-    if max_speed.lt(speed) {
-        wrf(c, m + RM_TOTAL_MAX_SPEED, speed);
-    }
+    with_metrix(c, m, |x| {
+        let add = speed * new;
+        let sum = FpuF32::from_f32(x.totals.sum_speed_cps) + speed;
+        let max_avg = FpuF32::from_f32(x.totals.max_avg_speed_cps);
+        let avg = avg + add;
+        let ticks = FpuF32::from_f32(x.totals.sum_tick) + FpuF32::ONE;
+        x.totals.sum_speed_cps = sum.to_f32();
+        x.cur_avg_speed_cps = avg.to_f32();
+        x.totals.sum_tick = ticks.to_f32();
+        if max_avg.lt(avg) {
+            x.totals.max_avg_speed_cps = avg.to_f32();
+        }
+        if FpuF32::from_f32(x.totals.max_speed_cps).lt(speed) {
+            x.totals.max_speed_cps = speed.to_f32();
+        }
+    });
 
     // The HUD: the trick HUD, then every message slot (the bank and the count are read each
     // round).
     gcall(c, UPDATE_TRICK_HUD, [m])?;
-    if rd32(c, m + RM_HUDFX) != 0 && (rd32(c, m + RM_NUM_HUDFX) as i32) > 0 {
+    let (hud, hud_n) = read_metrix(c, m, |x| (x.hu_dfx, x.num_hu_dfx));
+    if hud != 0 && hud_n > 0 {
         let mut i: i32 = 0;
         let mut off: u32 = 0;
         loop {
-            let bank = rd32(c, m + RM_HUDFX);
+            let bank = read_metrix(c, m, |x| x.hu_dfx);
             i = i.wrapping_add(1);
             gcall(c, HUDFX_UPDATE, [bank.wrapping_add(off)])?;
-            let n = rd32(c, m + RM_NUM_HUDFX) as i32;
+            let n = read_metrix(c, m, |x| x.num_hu_dfx);
             off = off.wrapping_add(HUDFX_SIZE);
             if i >= n {
                 break;
@@ -680,11 +658,13 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // The effect cache is stale; the power goes to the audio system.
-    gcall(c, MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])?;
-    wr32(c, m + RM_ACTIVE_FX_CACHE_STALE, 1);
+    c.lend_span(m + RM_ACTIVE_FX_CACHE, 8, |c| {
+        gcall(c, MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])
+    })?;
+    with_metrix(c, m, |x| x.is_active_fx_list_cache_invalid = 1);
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    c.f[12] = rd32(c, m + RM_CUR_TRICK_POWER);
-    let rider = rd32(c, m + RM_RIDER);
+    let (power, rider) = read_metrix(c, m, |x| (x.cur_trick_power.to_bits(), x.rider));
+    c.f[12] = power;
     gcall(c, AUDIO_SET_PLAYER_TRICK_SCORE, [audio, rider])?;
     Ok(())
 }
@@ -724,6 +704,28 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// `cRiderMetrix` offsets the fixtures write raw.
+    const RM_CUR_TRICK_POWER: u32 = 0x14;
+    const RM_CUR_RAILSLIDE_DIST: u32 = 0x24;
+    const RM_CUR_PRESS_SEC: u32 = 0x2c;
+    const RM_CUR_AIR_SEC: u32 = 0x30;
+    const RM_CUR_GRAB_POWER_PER_TICK: u32 = 0x3c;
+    const RM_CUR_GRAB_HOLD_SEC: u32 = 0x40;
+    const RM_CUR_UBER_GRIND_HOLD_SEC: u32 = 0x6c;
+    const RM_CUR_HANDPLANT_HOLD_SEC: u32 = 0x78;
+    const RM_COMBO_RESET_DELAY: u32 = 0xa4;
+    const RM_CUR_AVG_SPEED: u32 = 0x1a8;
+    const RM_RIDER: u32 = 0x1ac;
+    const RM_HUDFX: u32 = 0x1b0;
+    const RM_NUM_HUDFX: u32 = 0x1b4;
+    const RM_POINTS_MULTIPLIER: u32 = 0x1c4;
+    const RM_POINTS_TOTAL_INITIAL: u32 = 0x1c8;
+
+    /// Rider offsets the fixtures write raw.
+    const R_MATRIX_ROW2: u32 = 0x1c0;
+    const R_VELOCITY: u32 = 0x1e0;
+    const R_TIME_SCALE: u32 = 0x300;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;

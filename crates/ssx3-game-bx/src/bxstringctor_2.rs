@@ -376,6 +376,13 @@ pub fn path_find_marker_boundary(
     path_full: u64,
     dist_ptr: u32,
 ) -> R<u64> {
+    // The distance and the output are usually a rider's own path fields.
+    c.lend_at(&[dist_ptr, out_full as u32], |c| {
+        find_marker_boundary(c, out_full, path_full, dist_ptr)
+    })
+}
+
+fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u32) -> R<u64> {
     let path = path_full as u32;
     let fifty = FpuF32(0x4248_0000);
     let t_in = rdf(c, dist_ptr);
@@ -539,6 +546,21 @@ pub fn path_get_closest_point(
     dist_ptr: u32,
     flat_full: u64,
 ) -> FpuF32 {
+    // The point and the outputs are usually a rider's own fields (`position`, `path_pos`,
+    // `path_dist_xy`).
+    c.lend_at(&[point, out, dist_ptr], |c| {
+        closest_point(c, path, point, out, dist_ptr, flat_full)
+    })
+}
+
+fn closest_point(
+    c: &mut Cpu,
+    path: u32,
+    point: u32,
+    out: u32,
+    dist_ptr: u32,
+    flat_full: u64,
+) -> FpuF32 {
     let start_x = rdf(c, path.wrapping_add(PATH_START_X));
     let start_y = rdf(c, path.wrapping_add(PATH_START_Y));
     let start_z = rdf(c, path.wrapping_add(PATH_START_Z));
@@ -637,6 +659,21 @@ pub fn path_get_closest_point(
 /// writes the candidate to `out` and the current segment start, Param and NodeID to `cursor`;
 /// stops early when a cached search hits an unclamped projection or passes the window.
 pub fn path_get_closest_point_from(
+    c: &mut Cpu,
+    path: u32,
+    point: u32,
+    out: u32,
+    dist_ptr: u32,
+    cursor: u32,
+    flat_full: u64,
+) -> FpuF32 {
+    // As in `path_get_closest_point`; the cursor can be a rider field too.
+    c.lend_at(&[point, out, dist_ptr, cursor], |c| {
+        closest_point_from(c, path, point, out, dist_ptr, cursor, flat_full)
+    })
+}
+
+fn closest_point_from(
     c: &mut Cpu,
     path: u32,
     point: u32,
@@ -803,6 +840,13 @@ pub fn path_get_dir_at_distance(c: &mut Cpu, out_full: u64, path: u32, t: FpuF32
 /// returning the largest of the three axis distances in `f0` (and leaving the last `p.z` in
 /// `f1`).
 pub fn path_bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
+    // The point is usually a rider's own position.
+    c.peek_at(&[box_full as u32, p_full as u32], |c| {
+        bounds_distance(c, box_full, p_full)
+    })
+}
+
+fn bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
     let box_addr = box_full as u32;
     let p = p_full as u32;
     let mut f3 = FpuF32::ZERO;

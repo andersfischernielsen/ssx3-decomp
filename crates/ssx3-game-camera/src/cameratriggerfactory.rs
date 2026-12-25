@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{ChaseAlgorithm, with_chase};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -82,29 +83,12 @@ const ALGO_FIELD_70: u32 = 0x70;
 const ALGO_FIELD_74: u32 = 0x74;
 const ALGO_FIELD_78: u32 = 0x78;
 const ALGO_FIELD_80: u32 = 0x80;
-const ALGO_ZERO_90: u32 = 0x90;
-const ALGO_ZERO_C0: u32 = 0xc0;
-const ALGO_ZERO_D0: u32 = 0xd0;
-const ALGO_ZERO_E0: u32 = 0xe0;
-const ALGO_FIELD_1D0: u32 = 0x1d0;
-const ALGO_FIELD_1D4: u32 = 0x1d4;
-const ALGO_FIELD_1D8: u32 = 0x1d8;
-const ALGO_FIELD_1DC: u32 = 0x1dc;
-const ALGO_FIELD_1E0: u32 = 0x1e0;
-const ALGO_FIELD_1E4: u32 = 0x1e4;
-const ALGO_FIELD_2C0: u32 = 0x2c0;
-const ALGO_FIELD_2D0: u32 = 0x2d0;
-const ALGO_FIELD_2D8: u32 = 0x2d8;
 const ALGO_SPLINE_304: u32 = 0x304;
 const ALGO_SPLINE_310: u32 = 0x310;
 const ALGO_SPLINE_31C: u32 = 0x31c;
 const ALGO_SPLINE_328: u32 = 0x328;
 const ALGO_SPLINE_334: u32 = 0x334;
 const ALGO_HEADING_RING: u32 = 0x340;
-const ALGO_HEADING_380: u32 = 0x380;
-const ALGO_HEADING_384: u32 = 0x384;
-const ALGO_HEADING_388: u32 = 0x388;
-const ALGO_FOV: u32 = 0x0;
 
 /// Vtables (addresses in the image, written as raw words).
 const CHASE_ALGORITHM_VTABLE: u32 = 0x0045_bbc0;
@@ -288,15 +272,21 @@ pub fn chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     ] {
         gcall(c, VEC3_CTOR, [this.wrapping_add(off)])?;
     }
+    // Every chase algorithm (the camera's own, the controller's subclasses, the front end's
+    // stack-local ones) is a typed object from here on, until its destructor.
+    c.object::<ChaseAlgorithm>(this);
     // The old body leaves `a0` at `this + 0x334` from the last vector call; the getters ignore
     // it, but passing it keeps the call journal identical.
     let stale = this.wrapping_add(ALGO_SPLINE_334);
     gcall(c, HEADING_P, [stale])?;
-    wrf(c, this + ALGO_HEADING_380, FpuF32(c.f[0]));
+    let p = c.f[0];
+    with_chase(c, this, |a| a.pid_proportion = p);
     gcall(c, HEADING_I, [stale])?;
-    wrf(c, this + ALGO_HEADING_384, FpuF32(c.f[0]));
+    let i = c.f[0];
+    with_chase(c, this, |a| a.pid_error_history = i);
     gcall(c, HEADING_D, [stale])?;
-    wrf(c, this + ALGO_HEADING_388, FpuF32(c.f[0]));
+    let d = c.f[0];
+    with_chase(c, this, |a| a.pid_derivative = d);
     c.f[12] = 0;
     gcall(
         c,
@@ -304,35 +294,35 @@ pub fn chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         [this.wrapping_add(ALGO_HEADING_RING)],
     )?;
 
-    let axis = rdq(c, DEFAULT_AXIS);
-    wrq(c, this + ALGO_AXIS, axis);
-    wr32(c, this + ALGO_FIELD_54, 0);
-    wr32(c, this + ALGO_TAG, 0x54);
-    wr32(c, this + ALGO_FIELD_50, 0);
-    wr32(c, this + ALGO_FIELD_58, 0);
-
-    let zero = rdq(c, ZERO_VEC);
-    let z = rdf(c, this + ALGO_FIELD_54); // the zero word just stored (0.0)
-    wrf(c, this + ALGO_FIELD_1D0, FpuF32(0x4348_0000)); // 200.0
-    wrf(c, this + ALGO_FIELD_1DC, FpuF32::ONE); // 1.0
-    wrf(c, this + ALGO_FIELD_1E0, FpuF32(0x4120_0000)); // 10.0
-    wrq(c, this + ALGO_ZERO_90, zero);
-    wr32(c, this + ALGO_FIELD_2C0, 0x1388);
-    wr32(c, this + ALGO_FIELD_1D4, 0);
-    wrf(c, this + ALGO_FIELD_1D8, z);
-    wrf(c, this + ALGO_FIELD_1E4, z);
-    wr32(c, this + ALGO_FIELD_2D0, 0);
-    wr32(c, this + ALGO_FIELD_2D8, 0);
-    wrq(c, this + ALGO_ZERO_C0, zero);
-    wrq(c, this + ALGO_ZERO_D0, zero);
-    wrq(c, this + ALGO_ZERO_E0, zero);
-    let fov = rdf(c, GP_BASE.wrapping_sub(0x6b08));
-    wrf(c, this + ALGO_FOV, fov);
-    let heading_380 = rdf(c, GP_BASE.wrapping_sub(0x6b00));
-    wrf(c, this + ALGO_HEADING_380, heading_380);
-    wrf(c, this + ALGO_HEADING_384, z);
-    let heading_388 = rdf(c, GP_BASE.wrapping_sub(0x6b04));
-    wrf(c, this + ALGO_HEADING_388, heading_388);
+    let axis = rdq(c, DEFAULT_AXIS).map(|v| v.0);
+    let zero = rdq(c, ZERO_VEC).map(|v| v.0);
+    let fov = rd32(c, GP_BASE.wrapping_sub(0x6b08));
+    let heading_380 = rd32(c, GP_BASE.wrapping_sub(0x6b00));
+    let heading_388 = rd32(c, GP_BASE.wrapping_sub(0x6b04));
+    with_chase(c, this, |a| {
+        a.position = axis;
+        a.pitch = 0;
+        a.algorithm_type = 0x54;
+        a.heading = 0;
+        a.roll = 0;
+        a.last_dist = 0x4348_0000; // 200.0
+        a.last_view_scalar = FpuF32::ONE.0; // 1.0
+        a.seconds_since_handplant = 0x4120_0000; // 10.0
+        a.last_vel_lookahead = zero;
+        a.frames_since_handplant = 0x1388;
+        a.last_drop = 0;
+        a.last_pitch = 0; // the zero word just stored at +0x54
+        a.last_height = 0;
+        a.doing_half_pipe_cam = 0;
+        a.half_pipe_cam_initialized = 0;
+        a.last_rail_move = zero;
+        a.last_half_pipe_move = zero;
+        a.last_half_pipe_dist_correction = zero;
+        a.fov = fov;
+        a.pid_proportion = heading_380;
+        a.pid_error_history = 0;
+        a.pid_derivative = heading_388;
+    });
     Ok(this)
 }
 
@@ -507,7 +497,7 @@ pub fn camera_sphere_trigger_contains_point(c: &mut Cpu, trigger: u32, point: u3
         let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
         m[3] = vmat_row(&m, translate);
 
-        let pt = rdq(c, point);
+        let pt = c.peek_at(&[point], |c| rdq(c, point));
         let q = vmat_row(&m, pt);
         let fx = FpuF32(q[0].0);
         let fy = FpuF32(q[1].0);

@@ -3,8 +3,8 @@
 //! and `ComputeDrag`, `Rider_InitData`, `Rider_IsComputer`, `Rider_IsControlMode3` and the
 //! `Flags64` helpers (`MoveToSecond`, `Test`, `TestSecond`).
 //!
-//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level (the
+//! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`); the
+//! ground state's own words go through `GroundMotion`. Calls into code that is still register-level (the
 //! frame counter, the back-end library, `Math_Atan`, the animation controller, the interface
 //! object's `LoadState` slot) are `gcall`s by address with the argument registers the old bodies
 //! leave set (the old bodies pass `a0`..`a2` through from the previous call; the typed side passes
@@ -28,11 +28,13 @@
 
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -94,54 +96,15 @@ const LIT_DRAG_CLIMB: u32 = 0x707c;
 const LIT_DRAG_STANCE: u32 = 0x7078;
 const LIT_DRAG_STEEP: u32 = 0x7074;
 
-/// The ground state: the second friction word (`+8`, the surface size in `ComputeDrag`), the
-/// last air time stamp (`+0x14`), the rider (`+0x18`).
-const GS_FRICTION_B: u32 = 0x8;
-const GS_BEFORE: u32 = 0x14;
+/// The ground state's rider (`+0x18`, the virtual-base pointer: no named field).
 const GS_RIDER: u32 = 0x18;
 
-/// The rider fields (the C++ names are not known for most).
+/// The control mode word (`+0x70`): the pointer is not shown to be a rider, so it stays raw.
 const R_CONTROL_MODE: u32 = 0x70;
-const R_BRAKE: u32 = 0x214;
-const R_GRIP: u32 = 0x220;
-const R_HEADING: u32 = 0x1b0;
-const R_VEL: u32 = 0x1e0;
-const R_CLIMB_A: u32 = 0x1e8;
-const R_SPEED_Z: u32 = 0x1f0;
-const R_EXIT_SLEW_A: u32 = 0x2c0;
-const R_EXIT_SLEW_A2: u32 = 0x2c4;
-const R_EXIT_SLEW_B: u32 = 0x20c;
-const R_EXIT_SLEW_B2: u32 = 0x210;
-const R_EXIT_SLEW_C: u32 = 0x2cc;
-const R_EXIT_SLEW_C2: u32 = 0x2d0;
-const R_CONTACT_FLAGS: u32 = 0x2d4;
-const R_BOOST_A: u32 = 0x2e8;
-const R_LEAN: u32 = 0x2fc;
-const R_STANCE_A: u32 = 0x320;
-const R_STANCE_B: u32 = 0x324;
-const R_VERT_SPEED: u32 = 0x378;
-const R_STEEP: u32 = 0x3a8;
-const R_CLIMB_B: u32 = 0x3d8;
-/// The ground material in `ComputeBoostAccel` (`+0x434`) and in `ComputeDrag` (`+0x438`).
-const R_BOOST_MATERIAL: u32 = 0x434;
-const R_DRAG_MATERIAL: u32 = 0x438;
-const R_DEPTH: u32 = 0x454;
-const R_FINISH: u32 = 0x470;
-const R_FALL_LINE: u32 = 0x4cc;
-const R_ANIM: u32 = 0x784;
-const R_AI_ID: u32 = 0x86c;
-const R_IS_AI: u32 = 0x874;
-const R_CHAR_SLOT: u32 = 0xb34;
-/// `Rider_InitData`: the cleared state words (`+0x1f0..=+0x2d0`), the sentinel and the history.
-const R_INIT_FIRST: u32 = 0x1f0;
-const R_INIT_LAST: u32 = 0x2d0;
-const R_INIT_SENTINEL: u32 = 0x430;
-const R_INIT_HISTORY: u32 = 0x5b8;
-const R_INIT_HISTORY_WORDS: u32 = 64;
 /// The tuning block `ComputeBoostAccel` reads: the acceleration (`+0x20`) and the boost (`+0x24`).
 const P_ACCEL: u32 = 0x20;
 const P_BOOST: u32 = 0x24;
-/// The drag config's four curve points: `{x, y}` pairs from `+0x90`.
+/// The drag config's four curve points: `{x, y}` pairs from `+0x90` (`SurfData::slip_friction`).
 const D_X: [u32; 4] = [0x90, 0x98, 0xa0, 0xa8];
 const D_Y: [u32; 4] = [0x94, 0x9c, 0xa4, 0xac];
 
@@ -151,16 +114,8 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -173,15 +128,9 @@ fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> [VuF32; 4] {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
+/// A float field of the rider.
+fn rider_f(c: &mut Cpu, rider: u32, f: impl FnOnce(&Rider) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, f))
 }
 
 /// The four-lane dot product the old code builds in `vf4.x`: `vmul`, then `adda.x` (lane x plus
@@ -201,7 +150,7 @@ fn lerp(y0: FpuF32, y1: FpuF32, dx: FpuF32, span: FpuF32) -> FpuF32 {
 // --- RiderGroundState_Exit. --------------------------------------------------------------------
 
 /// `void RiderGroundState_Exit(RiderGroundState* this)` (0x13f410): reset three of the rider's
-/// slews (`+0x2c0`, `+0x20c`, `+0x2cc`, each followed by a zeroed word) and stamp the take-off
+/// slews (channels 17, 2 and 18: the rate, then a zeroed target) and stamp the take-off
 /// time (`+0x14`) from the AI frame counter. The first exit (stamp still `-1`) stores
 /// `now - 500` frames ("left the ground long ago", read by `Enter`); the 500 is converted to
 /// ticks at the current rate (exact at 60). The counter is called with `a0 = -1` as the old body
@@ -209,23 +158,22 @@ fn lerp(y0: FpuF32, y1: FpuF32, dx: FpuF32, span: FpuF32) -> FpuF32 {
 pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
     let a = lit(c, LIT_EXIT_A);
     let b = lit(c, LIT_EXIT_B);
+    // Slewed channels 17, 2 and 18: the rate cache set, the target cleared.
     let rider = rd32(c, this + GS_RIDER);
-    wrf(c, rider + R_EXIT_SLEW_A, a);
-    wr32(c, rider + R_EXIT_SLEW_A2, 0);
-    let rider = rd32(c, this + GS_RIDER);
-    wrf(c, rider + R_EXIT_SLEW_B, a);
-    wr32(c, rider + R_EXIT_SLEW_B2, 0);
-    let rider = rd32(c, this + GS_RIDER);
-    wrf(c, rider + R_EXIT_SLEW_C, b);
-    wr32(c, rider + R_EXIT_SLEW_C2, 0);
-    let stamp = rd32(c, this + GS_BEFORE);
+    with_rider(c, rider, |x| {
+        for (i, rate) in [(17, a), (2, a), (18, b)] {
+            x.slewed[i].rate = rate.to_f32();
+            x.slewed[i].target = 0.0;
+        }
+    });
+    let stamp = read_ground_motion(c, this, |g| g.ai_tick_on_lose_focus) as u32;
     let now = gcall(c, AI_GET_FRAME_COUNTER, [u32::MAX])?;
     let v = if stamp == u32::MAX {
         now.wrapping_sub(tick::ticks_from_frames60(c, 500))
     } else {
         now
     };
-    wr32(c, this + GS_BEFORE, v);
+    with_ground_motion(c, this, |g| g.ai_tick_on_lose_focus = v as i32);
     Ok(())
 }
 
@@ -234,25 +182,26 @@ pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
 /// `void RiderGroundState_LoadState(State* this, Iface* iface)` (0x13f880): slot 2 of the
 /// interface object: `iface->v02(this, 0x18, iface)`.
 pub fn rider_ground_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 0x18, iface])?;
+    // The slot fills the state's first 0x18 bytes through `this`.
+    c.lend_at(&[this], |c| gvcall(c, iface, 0, 2, &[this, 0x18, iface]))?;
     Ok(())
 }
 
 // --- Rider_InitData. ---------------------------------------------------------------------------
 
-/// `Rider* Rider_InitData(Rider* rider)` (0x140738): clear the rider's control / trick state
-/// words at `+0x1f0..=+0x2d0`, set the `-1` sentinel at `+0x430` and fill the 64-word input
-/// history at `+0x5b8` with `-1`. Returns the rider.
+/// `Rider* Rider_InitData(Rider* rider)` (0x140738): clear the rider's 19 slewed channels
+/// (`+0x1f0..=+0x2d0`), set the ground polygon id (`+0x430`) to `-1` and fill the 64 visited ids
+/// (`+0x5b8`) with `-1`. Returns the rider.
 pub fn rider_init_data(c: &mut Cpu, rider: u32) -> u32 {
-    let mut off = R_INIT_FIRST;
-    while off <= R_INIT_LAST {
-        wr32(c, rider.wrapping_add(off), 0);
-        off += 4;
-    }
-    wr32(c, rider.wrapping_add(R_INIT_SENTINEL), u32::MAX);
-    for i in 0..R_INIT_HISTORY_WORDS {
-        wr32(c, rider.wrapping_add(R_INIT_HISTORY + 4 * i), u32::MAX);
-    }
+    with_rider(c, rider, |x| {
+        for ch in x.slewed.iter_mut() {
+            ch.cur = 0.0;
+            ch.rate = 0.0;
+            ch.target = 0.0;
+        }
+        x.ground_poly_id = u32::MAX;
+        x.visited_ids = [u32::MAX; 64];
+    });
     rider
 }
 
@@ -260,7 +209,7 @@ pub fn rider_init_data(c: &mut Cpu, rider: u32) -> u32 {
 
 /// `int Rider_IsComputer(Rider* rider)` (0x140bc8): `rider->+0x874 ^ 1`.
 pub fn rider_is_computer(c: &mut Cpu, rider: u32) -> u32 {
-    rd32(c, rider.wrapping_add(R_IS_AI)) ^ 1
+    read_rider(c, rider, |x| x.is_human) as u32 ^ 1
 }
 
 /// `bool Rider_IsControlMode3(Rider* rider)` (0x1448a8): the control mode word at `+0x70` is 3.
@@ -313,7 +262,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
     let mut rider = rd32(c, this + GS_RIDER);
-    let material = rd32(c, rider + R_BOOST_MATERIAL) as i32;
+    let material = read_rider(c, rider, |x| x.ground_material);
     let high = material >= 17;
     let f26 = if high {
         lit(c, LIT_BOOST_HIGH_MATERIAL)
@@ -322,11 +271,11 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     };
 
     // Not riding (brake word set) or finished: 0.
-    let brake = rdf(c, rider + R_BRAKE);
+    let brake = rider_f(c, rider, |x| x.slewed[3].cur);
     if !brake.eq_s(zero) {
         return Ok(zero);
     }
-    let finish = rdf(c, rider + R_FINISH);
+    let finish = rider_f(c, rider, |x| x.finish_time);
     if zero.le(finish) {
         return Ok(zero);
     }
@@ -334,11 +283,11 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     // The slope factor.
     let mut f12 = FpuF32(c.f[12]);
     let mut f24 = zero;
-    if c.lh(rider + R_CONTACT_FLAGS) as u32 & 0x10 != 0 {
+    if read_rider(c, rider, |x| x.surface_flags) & 0x10 != 0 {
         f24 = one;
     } else {
         let fade = lit(c, LIT_BOOST_FADE);
-        let q = rdq(c, rider + R_HEADING);
+        let q = lanes(read_rider(c, rider, |x| x.matrix[1]));
         let (hx, hy) = (fp(q[0]), fp(q[1]));
         if !hx.eq_s(zero) {
             f12 = hy.div(hx);
@@ -360,7 +309,7 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
             f12 = lit(c, LIT_BOOST_ANGLE_NEG_HALF);
         }
         rider = rd32(c, this + GS_RIDER);
-        let fall = rdf(c, rider + R_FALL_LINE);
+        let fall = rider_f(c, rider, |x| x.path_heading);
         let scale = lit(c, LIT_BOOST_TURN_SCALE);
         f12 = f12 - fall;
         let t = f12 * scale + FpuF32::from_f32(0.5);
@@ -380,17 +329,17 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     let f25 = if f24.le(zero) && high { zero } else { one };
 
     // The speed term.
-    let boost_a = rdf(c, rider + R_BOOST_A);
-    let lean = rdf(c, rider + R_LEAN);
+    let (boost_a, lean) = read_rider(c, rider, |x| (x.power_up_boost_timer, x.boost_strength));
+    let (boost_a, lean) = (FpuF32::from_f32(boost_a), FpuF32::from_f32(lean));
     let mut f2 = lean * lit(c, LIT_BOOST_LEAN_SCALE);
     if zero.lt(boost_a) {
         f2 = (f24 * FpuF32::from_f32(5.5)).max(f2);
     }
     let mut f22 = zero;
     if zero.lt(f2) {
-        let bound = lit(c, LIT_BOOST_SPEED_BOUND) - rdf(c, rider + R_SPEED_Z).abs();
+        let bound = lit(c, LIT_BOOST_SPEED_BOUND) - rider_f(c, rider, |x| x.slewed[0].cur).abs();
         if zero.lt(bound) {
-            let steep = rdf(c, rider + R_STEEP);
+            let steep = rider_f(c, rider, |x| x.ground_forward[2]);
             let scaled = f2 * bound;
             let sel = if zero.le(steep) {
                 steep * lit(c, LIT_BOOST_STEEP_A) + lit(c, LIT_BOOST_STEEP_B)
@@ -400,26 +349,25 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
             f22 = zero + scaled * sel;
         }
     }
-    let accel = rdf(c, p + P_ACCEL);
+    let accel = c.peek_at(&[p + P_ACCEL], |c| rdf(c, p + P_ACCEL));
 
     // The speed against the cap.
-    let vel = rdq(c, rider + R_VEL);
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
     let len = fp(VuF32::sqrt(vdot(vel, vel)));
     let cap_scale = lit(c, LIT_BOOST_CAP_SCALE);
     let cap = lit(c, LIT_BOOST_CAP);
     let room = accel * f26 * cap_scale - len;
     let mut f20 = if room.lt(cap) { room } else { cap };
 
-    let mut boost = rdf(c, p + P_BOOST);
+    let mut boost = c.peek_at(&[p + P_BOOST], |c| rdf(c, p + P_BOOST));
     if zero.lt(f20) {
         let be = gcall(c, BE_INSTANCE, [this, p])?;
         let iface = gcall(c, BE_INTERFACE, [be, 3])?;
         rider = rd32(c, this + GS_RIDER);
-        let id = rd32(c, rider + R_AI_ID);
-        let slot = rd32(c, rider + R_CHAR_SLOT);
+        let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
         gcall(c, ATTRIB1_FACTOR, [iface, id, slot])?;
         rider = rd32(c, this + GS_RIDER);
-        let anim = rd32(c, rider + R_ANIM);
+        let anim = read_rider(c, rider, |x| x.rider_anim);
         // `a2` still holds the slot word; the answer is compared as a 64-bit value.
         c.g[A0][0] = sx(anim);
         c.g[A1][0] = 2;
@@ -432,15 +380,15 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
             lit(c, LIT_BOOST_POSE)
         };
         rider = rd32(c, this + GS_RIDER);
-        let m = rd32(c, rider + R_BOOST_MATERIAL);
+        let m = read_rider(c, rider, |x| x.ground_material) as u32;
         if m.wrapping_sub(0xb) < 3 {
-            f20 = f20 * rdf(c, rider + R_VERT_SPEED).abs();
+            f20 = f20 * rider_f(c, rider, |x| x.ground_normal[2]).abs();
         }
         let bonus = f24.max(pose * lit(c, LIT_BOOST_POSE_SCALE));
         f22 = f22 + bonus * f20;
-        boost = rdf(c, p + P_BOOST);
+        boost = c.peek_at(&[p + P_BOOST], |c| rdf(c, p + P_BOOST));
     }
-    let grip = rdf(c, rider + R_GRIP) * lit(c, LIT_BOOST_GRIP_SCALE);
+    let grip = rider_f(c, rider, |x| x.slewed[4].cur) * lit(c, LIT_BOOST_GRIP_SCALE);
     Ok(f25 * (boost * f22 * f26 + grip))
 }
 
@@ -494,20 +442,20 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
     let rider = rd32(c, this + GS_RIDER);
-    let spd = rdf(c, rider + R_BRAKE).abs();
+    let spd = rider_f(c, rider, |x| x.slewed[3].cur).abs();
 
     // Attribute 0 (unused answer).
     let be = gcall(c, BE_INSTANCE, [this, cfg])?;
     let iface = gcall(c, BE_INTERFACE, [be, 3])?;
     let rider = rd32(c, this + GS_RIDER);
-    let (id, slot) = (rd32(c, rider + R_AI_ID), rd32(c, rider + R_CHAR_SLOT));
+    let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB0_FACTOR, [iface, id, slot])?;
 
     // Attribute 1: k1.
     let be = gcall(c, BE_INSTANCE, [iface, id, slot])?;
     let iface2 = gcall(c, BE_INTERFACE, [be, 3, slot])?;
     let rider = rd32(c, this + GS_RIDER);
-    let (id2, slot2) = (rd32(c, rider + R_AI_ID), rd32(c, rider + R_CHAR_SLOT));
+    let (id2, slot2) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB1_FACTOR, [iface2, id2, slot2])?;
     let f0 = FpuF32(c.f[0]);
     let k1 = one.div(f0 * lit(c, LIT_DRAG_K1) + one);
@@ -516,14 +464,15 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let be = gcall(c, BE_INSTANCE, [iface2, id2, slot2])?;
     let iface3 = gcall(c, BE_INTERFACE, [be, 3, slot2])?;
     let rider = rd32(c, this + GS_RIDER);
-    let (id3, slot3) = (rd32(c, rider + R_AI_ID), rd32(c, rider + R_CHAR_SLOT));
+    let (id3, slot3) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB3_FACTOR, [iface3, id3, slot3])?;
     let f0 = FpuF32(c.f[0]);
     let k2 = f0 * lit(c, LIT_DRAG_K2) + one;
 
     // The curve.
     let x = a.abs() * lit(c, LIT_DRAG_CURVE_SCALE);
-    let curve = drag_curve(c, cfg, x);
+    // The config is a surface row inside the rider's cache: its slip curve is read as bytes.
+    let curve = c.peek_span(cfg + D_X[0], 0x20, |c| drag_curve(c, cfg, x));
 
     // The blend towards k1.
     let q = a.abs().div(lit(c, LIT_DRAG_MAX));
@@ -534,7 +483,7 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
 
     // The ramp.
     let lo = lit(c, LIT_DRAG_RAMP_LO);
-    let v = rdf(c, rider + R_VERT_SPEED);
+    let v = rider_f(c, rider, |x| x.ground_normal[2]);
     let ramp = if lo.le(v) {
         let hi = lit(c, LIT_DRAG_RAMP_HI);
         if v.le(hi) { (v - lo).div(lo) } else { one }
@@ -544,32 +493,36 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let lift_term = ramp * (spd * lit(c, LIT_DRAG_LIFT)) * spd * k2;
     let turn_drag = ramp * (spd * lit(c, LIT_DRAG_TURN));
 
-    let material = rd32(c, rider + R_DRAG_MATERIAL);
+    let material = read_rider(c, rider, |x| x.surface_type) as u32;
     let mut f8 = one;
     if material.wrapping_sub(2) < 2 || material == 13 {
-        let depth = rdf(c, rider + R_DEPTH);
-        let size = rdf(c, this + GS_FRICTION_B);
+        let depth = rider_f(c, rider, |x| x.snow_offset);
+        let size = FpuF32::from_f32(read_ground_motion(c, this, |g| g.powder_depth3_g));
         f8 = FpuF32::from_f32(0.5) - depth.div(size);
     }
-    let climb = rdf(c, rider + R_CLIMB_A) - rdf(c, rider + R_CLIMB_B);
+    let (climb_a, climb_b, fakie, goofy, lean) = read_rider(c, rider, |x| {
+        (
+            FpuF32::from_f32(x.velocity[2]),
+            FpuF32::from_f32(x.ground_velocity[2]),
+            x.is_riding_fakie,
+            x.is_goofy_stance,
+            FpuF32::from_f32(x.boost_strength),
+        )
+    });
+    let climb = climb_a - climb_b;
     let climb_factor = if zero.lt(climb) {
         lit(c, LIT_DRAG_CLIMB)
     } else {
         one
     };
-    let stance = if rd32(c, rider + R_STANCE_A) != rd32(c, rider + R_STANCE_B)
-        && rdf(c, rider + R_LEAN).eq_s(zero)
-    {
+    let stance = if fakie != goofy && lean.eq_s(zero) {
         lit(c, LIT_DRAG_STANCE)
     } else {
         one
     };
     let mut f5 = one;
-    if zero.lt(a) {
-        let climb = rdf(c, rider + R_CLIMB_A) - rdf(c, rider + R_CLIMB_B);
-        if zero.lt(climb) && rd32(c, rider + R_DRAG_MATERIAL) == 13 {
-            f5 = lit(c, LIT_DRAG_STEEP);
-        }
+    if zero.lt(a) && zero.lt(climb) && material == 13 {
+        f5 = lit(c, LIT_DRAG_STEEP);
     }
     let r = -a * f8;
     let r = r * (curve + lift_term);
@@ -703,6 +656,41 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
+
+    /// The ground state's second friction word (`+8`) and last air time stamp (`+0x14`).
+    const GS_FRICTION_B: u32 = 0x8;
+    const GS_BEFORE: u32 = 0x14;
+
+    /// The rider's raw offsets the fixtures write (the old bodies read them as words).
+    const R_BRAKE: u32 = 0x214;
+    const R_GRIP: u32 = 0x220;
+    const R_HEADING: u32 = 0x1b0;
+    const R_VEL: u32 = 0x1e0;
+    const R_CLIMB_A: u32 = 0x1e8;
+    const R_SPEED_Z: u32 = 0x1f0;
+    const R_EXIT_SLEW_A: u32 = 0x2c0;
+    const R_EXIT_SLEW_A2: u32 = 0x2c4;
+    const R_EXIT_SLEW_B: u32 = 0x20c;
+    const R_EXIT_SLEW_B2: u32 = 0x210;
+    const R_EXIT_SLEW_C: u32 = 0x2cc;
+    const R_EXIT_SLEW_C2: u32 = 0x2d0;
+    const R_CONTACT_FLAGS: u32 = 0x2d4;
+    const R_BOOST_A: u32 = 0x2e8;
+    const R_LEAN: u32 = 0x2fc;
+    const R_STANCE_A: u32 = 0x320;
+    const R_STANCE_B: u32 = 0x324;
+    const R_VERT_SPEED: u32 = 0x378;
+    const R_STEEP: u32 = 0x3a8;
+    const R_CLIMB_B: u32 = 0x3d8;
+    const R_BOOST_MATERIAL: u32 = 0x434;
+    const R_DRAG_MATERIAL: u32 = 0x438;
+    const R_DEPTH: u32 = 0x454;
+    const R_FINISH: u32 = 0x470;
+    const R_FALL_LINE: u32 = 0x4cc;
+    const R_ANIM: u32 = 0x784;
+    const R_AI_ID: u32 = 0x86c;
+    const R_IS_AI: u32 = 0x874;
+    const R_CHAR_SLOT: u32 = 0xb34;
 
     /// This module's gate word and magic (other modules of the crate hook the same slots), and
     /// its fixture data in `DATA+0x10000..0x40000`.

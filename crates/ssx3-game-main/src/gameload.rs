@@ -35,7 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,8 +146,6 @@ const GAME_MODE_HISTORY: u32 = 0x0053_66d0;
 
 /// Race manager / player-rider fields.
 const RIDER_PLAYER_DATA: u32 = 0x18;
-const RIDER_BOOST_METER: u32 = 0x2f8;
-const PLAYER_DATA_ACTIVE: u32 = 0x87c;
 const APP_PLAYER_OBJECTS: u32 = 0xb0;
 
 /// `Replay` fields read by the pause request (`+0x28` object).
@@ -334,7 +332,7 @@ pub fn game_module_quick_restart(c: &mut Cpu, this_full: u64) -> R<()> {
             let race_ptr = module_ai(c, this);
             let rider = ai_rider_entry(c, race_ptr, RiderTable::Riders, idx as u32);
             idx = idx.wrapping_add(1);
-            c.sw(rider.wrapping_add(RIDER_BOOST_METER), 0);
+            with_rider(c, rider, |x| x.boost_power_bar = 0.0);
             let race_ptr = module_ai(c, this);
             let count_now = i64::from(c.read_object::<Ai, _>(race_ptr, |a| a.riders_allocated));
             let more = (idx as i64) < count_now;
@@ -366,7 +364,7 @@ pub fn game_module_invalidate_focus(c: &mut Cpu, this: u32) {
     if race_man != 0 {
         let focus = ai_focus_man(c, race_man);
         if focus != 0 {
-            c.sw(focus.wrapping_add(0xd0), u64::MAX);
+            with_focus_man(c, focus, |f| f.last_update_tick = -1);
         }
     }
 }
@@ -600,7 +598,7 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                 let race_ptr = module_ai(c, this);
                 let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
                 let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                let active = c.lw((player as u32).wrapping_add(PLAYER_DATA_ACTIVE)) != 0;
+                let active = read_rider(c, player as u32, |x| x.is_local) != 0;
                 if active {
                     let p_full = call_full(
                         c,
@@ -650,7 +648,7 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                     let race_ptr = module_ai(c, this);
                     let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
                     let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                    let active = c.lw((player as u32).wrapping_add(PLAYER_DATA_ACTIVE)) != 0;
+                    let active = read_rider(c, player as u32, |x| x.is_local) != 0;
                     if active {
                         let p_full = call_full(
                             c,
@@ -1122,9 +1120,12 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload`).
     const GATE: u32 = DATA + 0x3430;
     const MAGIC: u32 = 0x5e24_0014;
+    const RIDER_BOOST_METER: u32 = 0x2f8;
 
     /// This module's private fixture range: `DATA + 0xbc_0000 .. DATA + 0xc0_0000`.
     const FIX: u32 = DATA + 0xbc_0000;
+    /// `Rider.is_local` (`+0x87c`), the fixture's "player is active" word.
+    const PLAYER_DATA_ACTIVE: u32 = 0x87c;
     const RESULT: u32 = FIX + 0x3ff00;
     const CFG: u32 = FIX + 0x3e000;
 

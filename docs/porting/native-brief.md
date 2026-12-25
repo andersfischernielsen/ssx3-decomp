@@ -703,6 +703,13 @@ kernel services the function no longer uses, and anything uncertain.
   base method that adopted them as a 0x4b0-byte `GameCamera` wrote stale module words back at
   every release and broke the heap. Methods of a base class work on a base-sized view
   (`camera_base`, `Cpu::with_view`), changing the derived object only when one is typed there.
+- **Typed parts sit at their real alignment (#305).** A fixture that puts a typed part (the
+  rider handler's `HandplantMotion` at `handler + 0x110`) at an unaligned address to reach an
+  `lq` rounding branch cannot be reproduced: a typed field has no rounding. Place the part where
+  the game does (a 16-byte aligned block plus its offset) and drop the shape.
+- **Typed fields keep their type in every setter.** A selector that once wrote `0` with an
+  integer store into an `f32` field writes `0.0` now (`setf(.., ZERO)`, not `seti(.., 0)`): same
+  bits, and the field stays the type the struct declares.
 - **The census sees only the paths its runs take.** Sweep the struct's named offsets statically
   too (every `rd32(x + OFF)` whose base is the struct), and rerun the census after each wave: a
   directly called Rust callee's raw reads count as its caller's.

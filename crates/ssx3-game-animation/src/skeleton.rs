@@ -1,19 +1,22 @@
 //! Rider skeleton transforms (cAnimModel) and animation sequence list operations.
-//! Transforms stay in their guest arrays. The quaternion and position intermediates
-//! are values, with VU arithmetic in the original order for ACC, MAC and status.
+//! Transforms stay in their guest arrays. The quaternion and position math runs on
+//! values, with VU arithmetic in the original order. `RiderModel_ApplyPose` leaves the last
+//! bone's vectors and ACC in VU0. Only its last addition updates the flags: the sticky status
+//! bits from before the call stay, those the operations before it would set are not raised.
 
 use crate::abi;
 use crate::animmodel::{
-    BonePose, MODEL_SKEL, MODEL_SKEL_SCALED, set_skel_bone, set_skel_matrix, skel_bone, skel_matrix,
+    MODEL_LOCAL_POS, MODEL_LOCAL_ROT, MODEL_SKEL, MODEL_SKEL_SCALED, local_pose_entry,
+    set_skel_bone, set_skel_matrix, skel_bone, skel_matrix,
 };
 use crate::bone_matrix::BoneTransform;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, msub4, mul4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
+use ssx3_ee_rt::vu0::{Src, Vu0};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_0200, a_apply_pose, "RiderModel_ApplyPose"),
@@ -30,8 +33,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 const SEGMENT_COUNT: u32 = 8;
 const SEGMENTS: u32 = 0xc;
 const BONE_COUNT: u32 = 0x10;
-const TRANSLATIONS: u32 = 0x24;
-const ROTATIONS: u32 = 0x28;
 const BONES: u32 = 0x2c;
 const SCALE: u32 = 0x140;
 
@@ -109,54 +110,104 @@ fn add(vu: &mut dyn Vu0, lhs: Vec4, rhs: Vec4) -> Vec4 {
     vector(vu, 5)
 }
 
-/// Parent times local. No normalization. ACC.w retains the partial dot
-/// product and the cross product writes only vf6.xyz.
-fn compose_rotation(vu: &mut dyn Vu0, parent: Vec4, local: Vec4) -> Vec4 {
-    load(vu, 4, parent);
-    load(vu, 5, local);
-    vu.mul(0b1111, 7, 4, Src::Vec(5));
-    vu.opmula(4, 5);
-    vu.opmsub(6, 5, 4);
-    vu.mula(0b1110, 4, Src::Bc(5, W));
-    vu.madda(0b1110, 5, Src::Bc(4, W));
-    vu.suba(0b0001, 7, Src::Bc(7, X));
-    vu.msuba(0b0001, 0, Src::Bc(7, Y));
-    vu.msub(0b0001, 8, 0, Src::Bc(7, Z));
-    vu.madd(0b1110, 8, 6, Src::Bc(0, W));
-    vector(vu, 8)
+type Lanes = [VuF32; 4];
+const ONES: Lanes = [VuF32::ONE; 4];
+
+fn lanes(v: Vec4) -> Lanes {
+    [v.x, v.y, v.z, v.w]
+}
+
+fn with_w([x, y, z, _]: Lanes, w: VuF32) -> Vec4 {
+    Vec4 { x, y, z, w }
+}
+
+/// The cross product in x, y and z; w is of no use.
+fn cross(a: Lanes, b: Lanes) -> Lanes {
+    let yzx = |[x, y, z, w]: Lanes| [y, z, x, w];
+    let zxy = |[x, y, z, w]: Lanes| [z, x, y, w];
+    msub4(mul4(yzx(a), zxy(b)), yzx(b), zxy(a))
+}
+
+/// What posing a bone leaves in VU0 besides its results.
+struct PoseLeftovers {
+    displacement: Vec4,
+    parent: Vec4,
+    /// `q × d` and `q × (q × d)`, the latter with the rotations' product of w.
+    cross: Lanes,
+    cross_twice: Vec4,
+    acc: Vec4,
+}
+
+impl PoseLeftovers {
+    /// VF6.w is not written. The addition of the position comes last, and sets
+    /// VF3 to VF5 and the flags.
+    fn publish(&self, vu: &mut dyn Vu0) {
+        let w = vector(vu, 6).w;
+        load(vu, 6, with_w(self.cross, w));
+        load(vu, 7, self.cross_twice);
+        load(vu, 8, self.displacement);
+        vu.set_acc(lanes(self.acc).map(|x| x.0));
+        add(vu, self.displacement, self.parent);
+    }
+}
+
+struct Rotation {
+    value: Vec4,
+    product_w: VuF32,
+    /// The partial dot product, left in ACC.w.
+    acc_w: VuF32,
+}
+
+/// Parent times local. No normalization.
+fn compose_rotation(parent: Vec4, local: Vec4) -> Rotation {
+    let (p, l) = (lanes(parent), lanes(local));
+    let [x, y, z, w] = mul4(p, l);
+    let acc = madd4(mul4(p, [l[3]; 4]), l, [p[3]; 4]);
+    let acc_w = VuF32::msub(w - x, VuF32::ONE, y);
+    Rotation {
+        value: with_w(
+            madd4(acc, cross(p, l), ONES),
+            VuF32::msub(acc_w, VuF32::ONE, z),
+        ),
+        product_w: w,
+        acc_w,
+    }
+}
+
+struct Displacement {
+    value: Vec4,
+    cross: Lanes,
+    cross_twice: Lanes,
+    acc: Lanes,
 }
 
 /// Rotate the displacement d by q. Add w*(q × d) twice, then
 /// q × (q × d) twice, rounding at each step.
-fn rotate_offset(vu: &mut dyn Vu0, scaled: Vec4, origin: Vec4, q: Vec4) -> Vec4 {
-    load(vu, 3, scaled);
-    load(vu, 4, origin);
-    vu.sub(0b1111, 5, 3, Src::Vec(4));
-    load(vu, 4, q);
-    vu.sub(0b0001, 8, 8, Src::Vec(8));
-    vu.opmula(4, 5);
-    vu.opmsub(6, 5, 4);
-    vu.opmula(4, 6);
-    vu.opmsub(7, 6, 4);
-    vu.mula(0b1110, 5, Src::Bc(0, W));
-    vu.madda(0b1110, 6, Src::Bc(4, W));
-    vu.madda(0b1110, 6, Src::Bc(4, W));
-    vu.madda(0b1110, 7, Src::Bc(0, W));
-    vu.madd(0b1110, 8, 7, Src::Bc(0, W));
-    vector(vu, 8)
+fn rotate_offset(scaled: Vec4, origin: Vec4, q: Vec4) -> Displacement {
+    let (s, o, q) = (lanes(scaled), lanes(origin), lanes(q));
+    let d = std::array::from_fn(|i| s[i] - o[i]);
+    let once = cross(q, d);
+    let twice = cross(q, once);
+    let w = [q[3]; 4];
+    let acc = madd4(madd4(mul4(d, ONES), once, w), once, w);
+    let acc = madd4(acc, twice, ONES);
+    Displacement {
+        value: with_w(madd4(acc, twice, ONES), VuF32::ZERO),
+        cross: once,
+        cross_twice: twice,
+        acc,
+    }
 }
 
 const APPLY_POSE: u32 = 0x0031_0200;
 const TRANSLATE: u32 = 0x0031_0530;
 
-/// Bone `bone`'s entry of the model's local pose array at `field` (`localPos` / `localRot`).
-/// The bone stores can land on the array's own block, so the array is read as it is when the
-/// bone is posed. A pointer in no live block, or a bone past the block, halts.
+/// Bone `bone`'s entry of the model's local pose array at `field` (`MODEL_LOCAL_POS` or
+/// `MODEL_LOCAL_ROT`); a missing array or a bone past it halts.
 fn pose_entry(c: &mut Cpu, model: Addr, field: u32, bone: u32) -> [u32; 4] {
-    let array = base(c, model, field).0;
-    match c.read_array::<BonePose, _>(array, |t| t.get(bone).copied()) {
-        Some(Some(entry)) => entry,
-        _ => {
+    match local_pose_entry(c, model.0, field, bone) {
+        Some(entry) => entry,
+        None => {
             (c.hooks.fatal)(
                 c,
                 APPLY_POSE,
@@ -165,6 +216,34 @@ fn pose_entry(c: &mut Cpu, model: Addr, field: u32, bone: u32) -> [u32; 4] {
             [0; 4]
         }
     }
+}
+
+/// A bone's rotation and position: its own transform (`local`, `scaled`) in its
+/// parent's (`q`, `parent`).
+fn pose(
+    q: Vec4,
+    local: Vec4,
+    scaled: Vec4,
+    origin: Vec4,
+    parent: Vec4,
+) -> (Vec4, Vec4, PoseLeftovers) {
+    let rotation = compose_rotation(q, local);
+    let offset = rotate_offset(scaled, origin, q);
+    let displacement = offset.value;
+    let pos = Vec4 {
+        x: displacement.x + parent.x,
+        y: displacement.y + parent.y,
+        z: displacement.z + parent.z,
+        w: displacement.w + parent.w,
+    };
+    let leftovers = PoseLeftovers {
+        displacement,
+        parent,
+        cross: offset.cross,
+        cross_twice: with_w(offset.cross_twice, rotation.product_w),
+        acc: with_w(offset.acc, rotation.acc_w),
+    };
+    (rotation.value, pos, leftovers)
 }
 
 /// The parent of a posed bone: a root transform in guest memory, or a bone of the model's own
@@ -200,19 +279,24 @@ fn vec4_of(w: [u32; 4]) -> Vec4 {
     }
 }
 
-fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Parent) -> BoneTransform {
-    let translation = pose_entry(c, model, TRANSLATIONS, bone);
+fn pose_bone(
+    c: &mut Cpu,
+    model: Addr,
+    bone: u32,
+    parent: Parent,
+) -> (BoneTransform, PoseLeftovers) {
+    let translation = pose_entry(c, model, MODEL_LOCAL_POS, bone);
     let scale = model.off(SCALE);
-    let [sx, sy, sz, sw] = [0, 4, 8, 12].map(|offset| scale.off(offset).read_fpu(c));
-    let [tx, ty, tz, tw] = translation.map(FpuF32);
-    let [x, y, z, w] = [tx * sx, ty * sy, tz * sz, tw * sw];
+    let [sx, sy, sz] = [0, 4, 8].map(|offset| scale.off(offset).read_fpu(c));
+    let [tx, ty, tz, _] = translation.map(FpuF32);
+    // The original scales w too, and nothing uses it.
     let scaled = Vec4 {
-        x: VuF32(x.0),
-        y: VuF32(y.0),
-        z: VuF32(z.0),
-        w: VuF32(w.0),
+        x: VuF32((tx * sx).0),
+        y: VuF32((ty * sy).0),
+        z: VuF32((tz * sz).0),
+        w: VuF32::ZERO,
     };
-    let [lx, ly, lz, lw] = pose_entry(c, model, ROTATIONS, bone).map(VuF32);
+    let [lx, ly, lz, lw] = pose_entry(c, model, MODEL_LOCAL_ROT, bone).map(VuF32);
     let local = Vec4 {
         x: lx,
         y: ly,
@@ -234,17 +318,15 @@ fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Parent) -> BoneTransfo
             )
         }
     };
-    let rot = compose_rotation(c.vu0(), q, local);
     let origin = ORIGIN.read_vec4(c);
-    let displacement = rotate_offset(c.vu0(), scaled, origin, q);
-    let pos = add(c.vu0(), displacement, parent_pos);
+    let (rot, pos, leftovers) = pose(q, local, scaled, origin, parent_pos);
     let rec = [
         pos.x.0, pos.y.0, pos.z.0, pos.w.0, rot.x.0, rot.y.0, rot.z.0, rot.w.0,
     ];
     if !set_skel_bone(c, model.0, skel_index(bone), rec) {
         (c.hooks.fatal)(c, APPLY_POSE, MSG);
     }
-    BoneTransform { pos, rot }
+    (BoneTransform { pos, rot }, leftovers)
 }
 
 /// Compose local bone transforms with their parents, consuming one root per negative parent.
@@ -260,6 +342,10 @@ fn apply_pose(c: &mut Cpu, model: Addr, mut roots: Addr) -> (Walk, Option<BoneTr
             Parent::Bone(parent_index as u32)
         };
         last = Some(pose_bone(c, model, bone, parent));
+    });
+    let last = last.map(|(pose, leftovers)| {
+        leftovers.publish(c.vu0());
+        pose
     });
     (walk, last)
 }
@@ -293,7 +379,7 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
         let index = skel_index(bone);
         let mut rec = skel_record(c, TRANSLATE, MSG, model, bone);
         let old = vec4_of([rec[0], rec[1], rec[2], rec[3]]);
-        let shift = delta.read_vec4(c);
+        let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
         let sum = add(c.vu0(), old, shift);
         rec[..4].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
         if !set_skel_bone(c, model.0, index, rec) {
@@ -307,7 +393,7 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
                 continue;
             };
             let old = vec4_of([m[12], m[13], m[14], m[15]]);
-            let shift = delta.read_vec4(c);
+            let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
             let sum = add(c.vu0(), old, shift);
             m[12..].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
             if !set_skel_matrix(c, model.0, field, mindex, m) {
@@ -453,6 +539,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
+    use ssx3_ee_rt::vu0::{W, X, Y, Z};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -585,6 +672,79 @@ mod tests {
         }
     }
 
+    /// The original's operations for one bone: the rotation, the displacement and
+    /// the position.
+    fn pose_on_vu0(vu: &mut dyn Vu0, [q, local, scaled, origin, parent]: [Vec4; 5]) -> [Vec4; 3] {
+        load(vu, 4, q);
+        load(vu, 5, local);
+        vu.mul(0b1111, 7, 4, Src::Vec(5));
+        vu.opmula(4, 5);
+        vu.opmsub(6, 5, 4);
+        vu.mula(0b1110, 4, Src::Bc(5, W));
+        vu.madda(0b1110, 5, Src::Bc(4, W));
+        vu.suba(0b0001, 7, Src::Bc(7, X));
+        vu.msuba(0b0001, 0, Src::Bc(7, Y));
+        vu.msub(0b0001, 8, 0, Src::Bc(7, Z));
+        vu.madd(0b1110, 8, 6, Src::Bc(0, W));
+        let rotation = vector(vu, 8);
+        load(vu, 3, scaled);
+        load(vu, 4, origin);
+        vu.sub(0b1111, 5, 3, Src::Vec(4));
+        load(vu, 4, q);
+        vu.sub(0b0001, 8, 8, Src::Vec(8));
+        vu.opmula(4, 5);
+        vu.opmsub(6, 5, 4);
+        vu.opmula(4, 6);
+        vu.opmsub(7, 6, 4);
+        vu.mula(0b1110, 5, Src::Bc(0, W));
+        vu.madda(0b1110, 6, Src::Bc(4, W));
+        vu.madda(0b1110, 6, Src::Bc(4, W));
+        vu.madda(0b1110, 7, Src::Bc(0, W));
+        vu.madd(0b1110, 8, 7, Src::Bc(0, W));
+        let displacement = vector(vu, 8);
+        [rotation, displacement, add(vu, displacement, parent)]
+    }
+
+    /// A sticky status bit that no operation here raises.
+    const STICKY_INVALID: u32 = 0x400;
+
+    /// The results, VF1-31, ACC and MAC of one bone, and a sticky status bit from
+    /// before it that stays.
+    #[test]
+    fn posed_bones_match_vu0() {
+        let mut c = crate::difftest::fresh();
+        let mut r = Rng(0x706f_7365);
+        for n in 0..20_000 {
+            let inputs: [Vec4; 5] = std::array::from_fn(|_| {
+                vec4_of(std::array::from_fn(|_| match n % 4 {
+                    0 => r.edge_f32(),
+                    1 => r.next_u32(),
+                    _ => r.f32(3.0),
+                }))
+            });
+            let [q, local, scaled, origin, parent] = inputs;
+            let old = std::array::from_fn(|_| r.next_u32());
+            let registers = |c: &mut Cpu, pose: &dyn Fn(&mut dyn Vu0) -> [Vec4; 3]| {
+                for reg in 1..32 {
+                    c.vu0().set_vf(reg, old);
+                }
+                c.vu0().set_acc(old);
+                c.vu0().write_ctrl(16, STICKY_INVALID);
+                let results = pose(c.vu0());
+                assert_ne!(c.vu0().read_ctrl(16) & STICKY_INVALID, 0);
+                let vf: Vec<_> = (0..32).map(|reg| c.vu0().vf(reg)).collect();
+                (results, vf, c.vu0().acc(), c.vu0().read_ctrl(17))
+            };
+            let want = registers(&mut c, &|vu| pose_on_vu0(vu, inputs));
+            let got = registers(&mut c, &|vu| {
+                let (rotation, pos, leftovers) = pose(q, local, scaled, origin, parent);
+                leftovers.publish(vu);
+                [rotation, leftovers.displacement, pos]
+            });
+            assert_eq!(got, want, "case {n}: {inputs:x?}");
+        }
+    }
+
     // Nonpositive segment/bone counts, multiple roots, parent zero, trailing
     // empty segments and stores over the next bone's input or segment fields.
     #[test]
@@ -592,10 +752,19 @@ mod tests {
         fn old(c: &mut Cpu) {
             s10::f_00310200__generated(c);
             journal(c);
+            drop_sticky(c);
         }
         fn typed(c: &mut Cpu) {
+            c.hooks.fatal = |_, at, what| panic!("{at:#x}: {what}");
             a_apply_pose(c);
             journal(c);
+            drop_sticky(c);
+        }
+        /// The sticky status bits collect every operation's.
+        fn drop_sticky(c: &mut Cpu) {
+            let at = OUT + 0x290 + 4 * 16;
+            let status = c.bus.read32(at);
+            c.bus.write32(at, status & 0x3f);
         }
         fakes::boundary_mapped(
             old,

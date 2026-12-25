@@ -1,10 +1,11 @@
 //! `FocusMan_Update` (0x101b60), native (`docs/plans/single-loop.md`, cluster n10): the rescan of
 //! the focus set of the AI manager (`self + 0xa4` of `cAI_update`), as typed Rust over typed state.
 //!
-//! The manager (`FocusMan`, 0x8e0 bytes) holds up to six boxes (`+0x10 + 0x20 i`: a pointer to the
-//! box's position quad; `+0x20 + 0x20 i`: the position at the last rescan), the rescan stamp
-//! (`+0xd0`, the AI frame counter of the last rescan; negative forces one), the phase (`+0xd4`)
-//! and the focus set (`+0xd8` count, `+0xdc` up to 512 object pointers). One update:
+//! The manager (`FocusMan`, 0x8e0 bytes, typed: `race::FocusMan`) holds up to six boxes (`boxes[i]`:
+//! `box_` a pointer to the box's position quad, `last_update_pos` the position at the last
+//! rescan), the rescan stamp (`last_update_tick`, the AI frame counter of the last rescan;
+//! negative forces one), the phase (`is_even`) and the focus set (`num_focus_instances` count,
+//! `focus_instances` up to 512 object pointers). One update:
 //!
 //! 1. Each box becomes `position -/+ extent` (the quad at `0x4a61e0`), and counts as moved when
 //!    its distance (VU0 length of all four lanes) from the last rescan is at least 2000.0.
@@ -25,7 +26,7 @@
 //!
 //! Native: the boxes' min/max, the collected list and the entered/left lists are Rust values (the
 //! old body kept them in a 0x15c0-byte stack frame and copied the set with `EA_MemCopy`), and so
-//! is the sort. The manager, the world chain, the octree levels, the objects' flags and keys, the
+//! is the sort. The manager is read and written through its typed accessors. The world chain, the octree levels, the objects' flags and keys, the
 //! script manager slot and the margins stay live guest memory at their addresses (the
 //! register-level readers of the manager remain), read again where the original read them again
 //! (the callbacks can rewrite any of it): the octree is read once per walk, a level's node at its
@@ -63,7 +64,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_focus_man, with_focus_man};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -89,16 +90,6 @@ const LEVELS: u32 = 8;
 const LEVEL_SIZE: u32 = 0x14;
 const LEVEL_NODE: u32 = 0x10;
 
-/// The manager: the box count, then per box (0x20 bytes) the position pointer at `+0x10` and the
-/// last rescan's position at `+0x20`.
-const BOX_COUNT: u32 = 0x0;
-const BOX_STRIDE: u32 = 0x20;
-const BOX_POS: u32 = 0x10;
-const BOX_LAST: u32 = 0x20;
-const RESCAN_STAMP: u32 = 0xd0;
-const PHASE: u32 = 0xd4;
-const OBJ_COUNT: u32 = 0xd8;
-const OBJS: u32 = 0xdc;
 const MAX_BOXES: usize = 6;
 const MAX_OBJS: usize = 512;
 
@@ -175,6 +166,21 @@ fn at(base: u32, off: u32) -> u32 {
     base.wrapping_add(off)
 }
 
+/// `FocusMan::num_boxes`.
+fn num_boxes(c: &mut Cpu, this: u32) -> i32 {
+    read_focus_man(c, this, |x| x.num_boxes)
+}
+
+/// `FocusMan::last_update_tick`, as the word the old code read.
+fn rescan_stamp(c: &mut Cpu, this: u32) -> u32 {
+    read_focus_man(c, this, |x| x.last_update_tick as u32)
+}
+
+/// `FocusMan::is_even` (the phase), as the word the old code read.
+fn phase_word(c: &mut Cpu, this: u32) -> u32 {
+    read_focus_man(c, this, |x| x.is_even as u32)
+}
+
 type V4 = [VuF32; 4];
 
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
@@ -185,6 +191,19 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
+}
+
+/// A box's position quad, through the box's own pointer (which may lie in a typed object).
+fn rdq_at(c: &mut Cpu, a: u32) -> V4 {
+    c.peek_span(a, 16, |c| rdq(c, a))
+}
+
+fn lanes_to_f32(q: V4) -> [f32; 4] {
+    q.map(|l| f32::from_bits(l.0))
+}
+
+fn f32_to_lanes(q: [f32; 4]) -> V4 {
+    q.map(|f| VuF32(f.to_bits()))
 }
 
 /// Stop the machine with a diagnostic; the caller returns the unwind.
@@ -214,7 +233,7 @@ pub fn focus_man_update(c: &mut Cpu, env: &Env, this: u32) -> R<()> {
         return Ok(());
     }
     // The count is read again: the frame counter call could have rewritten it.
-    let n = rd32(c, at(this, BOX_COUNT)) as i32;
+    let n = num_boxes(c, this);
     if n == 0 {
         return update_focus_set(c, env, this, &[]);
     }
@@ -243,7 +262,7 @@ fn box_extents(c: &mut Cpu, env: &Env, this: u32) -> R<Scan> {
         boxes: [NO_BOX; MAX_BOXES],
         moved: false,
     };
-    let n = rd32(c, at(this, BOX_COUNT)) as i32;
+    let n = num_boxes(c, this);
     if n <= 0 {
         return Ok(scan);
     }
@@ -252,10 +271,10 @@ fn box_extents(c: &mut Cpu, env: &Env, this: u32) -> R<Scan> {
     }
     let extent = rdq(c, env.extent);
     for i in 0..n as usize {
-        let slot = at(this, BOX_STRIDE * i as u32);
-        let pos_at = rd32(c, at(slot, BOX_POS));
-        let pos = rdq(c, pos_at);
-        let last = rdq(c, at(slot, BOX_LAST));
+        let (pos_at, last) =
+            read_focus_man(c, this, |x| (x.boxes[i].box_, x.boxes[i].last_update_pos));
+        let pos = rdq_at(c, pos_at);
+        let last = f32_to_lanes(last);
         scan.boxes[i] = NativeFocusBox {
             min: [0, 1, 2, 3].map(|k| (pos[k] - extent[k]).0),
             max: [0, 1, 2, 3].map(|k| (pos[k] + extent[k]).0),
@@ -279,12 +298,12 @@ fn rescan_due(c: &mut Cpu, this: u32, moved: bool) -> R<bool> {
     if moved {
         return Ok(true);
     }
-    let stamp = rd32(c, at(this, RESCAN_STAMP));
+    let stamp = rescan_stamp(c, this);
     if (stamp as i32) < 0 {
         return Ok(true);
     }
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    let stamp = rd32(c, at(this, RESCAN_STAMP));
+    let stamp = rescan_stamp(c, this);
     let age = now.wrapping_sub(stamp) as i32 as i64;
     let interval = tick::ticks_from_frames60(c, RESCAN_FRAMES) as i64;
     Ok(age >= interval)
@@ -407,22 +426,21 @@ fn overlaps(margin: FpuF32, level: i32, cell: [i32; 3], bx: &NativeFocusBox) -> 
 /// set, and report the departures, then the arrivals, to the script manager (each sorted).
 fn update_focus_set(c: &mut Cpu, env: &Env, this: u32, list: &[u32]) -> R<()> {
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    let boxes = rd32(c, at(this, BOX_COUNT)) as i32;
-    wr32(c, at(this, RESCAN_STAMP), now);
+    let boxes = num_boxes(c, this);
+    with_focus_man(c, this, |x| x.last_update_tick = now as i32);
     if boxes > 0 {
         if boxes as usize > MAX_BOXES {
             return Err(too_many_boxes(c, boxes));
         }
-        for i in 0..boxes as u32 {
-            let slot = at(this, BOX_STRIDE * i);
-            let pos = rd32(c, at(slot, BOX_POS));
-            let q = c.bus.read128(pos);
-            c.bus.write128(at(slot, BOX_LAST), q);
+        for i in 0..boxes as usize {
+            let pos = read_focus_man(c, this, |x| x.boxes[i].box_);
+            let q = lanes_to_f32(rdq_at(c, pos));
+            with_focus_man(c, this, |x| x.boxes[i].last_update_pos = q);
         }
     }
 
-    let phase = rd32(c, at(this, PHASE)) ^ 1;
-    wr32(c, at(this, PHASE), phase);
+    let flipped = phase_word(c, this) ^ 1;
+    with_focus_man(c, this, |x| x.is_even = flipped as i32);
     // The collected objects not yet in focus have entered; every one gets this phase's mark.
     let mut entered = Vec::new();
     for &obj in list {
@@ -432,7 +450,7 @@ fn update_focus_set(c: &mut Cpu, env: &Env, this: u32, list: &[u32]) -> R<()> {
             entered.push(obj);
             wr32(c, flags_at, flags | IN_FOCUS);
         }
-        let phase = rd32(c, at(this, PHASE));
+        let phase = phase_word(c, this);
         let flags = rd32(c, flags_at);
         let flags = if phase != 0 {
             flags & !PHASE_MARK
@@ -448,8 +466,9 @@ fn update_focus_set(c: &mut Cpu, env: &Env, this: u32, list: &[u32]) -> R<()> {
     let mut count = set_count(c, this)?;
     let mut i = 0i32;
     while i < count {
-        let obj = rd32(c, at(this, OBJS + 4 * i as u32));
-        let phase = rd32(c, at(this, PHASE));
+        // `set_count` bounded `count` by the capacity, so `i` is inside the array.
+        let obj = read_focus_man(c, this, |x| x.focus_instances[i as usize]);
+        let phase = phase_word(c, this);
         let flags_at = at(obj, OBJ_FLAGS);
         let flags = rd32(c, flags_at);
         let mark = (((flags as i32) >> 9) ^ 1) & 1;
@@ -462,18 +481,19 @@ fn update_focus_set(c: &mut Cpu, env: &Env, this: u32, list: &[u32]) -> R<()> {
         count = set_count(c, this)?;
     }
 
-    wr32(c, at(this, OBJ_COUNT), list.len() as u32);
-    for (i, &obj) in list.iter().enumerate() {
-        wr32(c, at(this, OBJS + 4 * i as u32), obj);
-    }
+    // The collected list was bounded by the capacity (`Walk::check`).
+    with_focus_man(c, this, |x| {
+        x.num_focus_instances = list.len() as i32;
+        x.focus_instances[..list.len()].copy_from_slice(list);
+    });
 
     notify(c, env, &left, FOCUS_LEAVE)?;
     notify(c, env, &entered, FOCUS_ENTER)
 }
 
-/// The focus set's count, which the manager's capacity bounds (the set is at `this + 0xdc`).
+/// The focus set's count, which the manager's capacity bounds.
 fn set_count(c: &mut Cpu, this: u32) -> R<i32> {
-    let count = rd32(c, at(this, OBJ_COUNT)) as i32;
+    let count = read_focus_man(c, this, |x| x.num_focus_instances);
     if count > MAX_OBJS as i32 {
         let msg = format!("FocusMan_Update: focus set of {count} objects, at most {MAX_OBJS}");
         return Err(halt(c, &msg));
@@ -526,6 +546,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const SYSTEMS_OCTREE: u32 = 0x20;
+    /// The manager's guest layout the fixtures write (the code reads `race::FocusMan`).
+    const BOX_COUNT: u32 = 0x0;
+    const BOX_STRIDE: u32 = 0x20;
+    const BOX_POS: u32 = 0x10;
+    const BOX_LAST: u32 = 0x20;
+    const RESCAN_STAMP: u32 = 0xd0;
+    const PHASE: u32 = 0xd4;
+    const OBJ_COUNT: u32 = 0xd8;
+    const OBJS: u32 = 0xdc;
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as TEST_RA, Rng, SP as STACK_TOP, fresh};

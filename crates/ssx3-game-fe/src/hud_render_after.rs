@@ -32,6 +32,7 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::race::read_rider;
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
@@ -76,13 +77,6 @@ mod meter {
     pub const RIDER: u32 = 0x44;
     pub const COLOUR: u32 = 0x54;
     pub const GLOW: u32 = 0x64;
-}
-
-/// Player fields.
-mod player {
-    pub const A: u32 = 0x320;
-    pub const B: u32 = 0x324;
-    pub const GATE: u32 = 0x87c;
 }
 
 /// Font fields.
@@ -563,9 +557,10 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
 fn speed_boost_sprite(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let sprite = elem(r, ELEM_SPEED_BOOST);
     let mut colour = hud_elements::elem_colour_value(c, sprite as u32);
-    let a = rd(c, r.player, player::A);
-    let b = rd(c, r.player, player::B);
-    if a == b {
+    let (fakie, goofy) = read_rider(c, r.player as u32, |x| {
+        (x.is_riding_fakie, x.is_goofy_stance)
+    });
+    if fakie == goofy {
         colour[0] = colour[0] * gp_float(c, -0x55b0);
     }
     let texture = rd(c, r.this, hud::TEX_SPEED_BOOST);
@@ -579,7 +574,7 @@ fn progress_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let instance = call(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     call(c, BE_LIBRARY_GET_INTERFACE, &[instance, 7])?;
     let gate = c.lw(0x0053_4b30);
-    let show = if gate == 0 || rd(c, r.player, player::GATE) == 0 {
+    let show = if gate == 0 || read_rider(c, r.player as u32, |x| x.is_local) == 0 {
         true
     } else {
         (r.flags as u32 >> 6) & 1 != 0

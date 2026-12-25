@@ -26,7 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, ai_table_word};
+use ssx3_game_base::race::{Ai, ai_table_word, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,11 +88,6 @@ const PUSH_HANDLES: u32 = 0x1fc;
 const PUSH_RECORD_SIZE: u32 = 0x18;
 const PUSH_TABLE_GAIN: u32 = 0x3c;
 const PUSH_GAIN_PTR: u32 = 0x214;
-
-/// `Rider`: `isHuman` (`+0x874`) and `isLocal` (`+0x87c`), and the view/voice index (`+0x870`).
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
-const RIDER_VOICE: u32 = 0x870;
 
 /// `SSXAudioSystem` attached object-loop slots: 30 slots of 0x30 bytes at `+0x5a00`, active word
 /// at `+0`, handle at `+0x24`.
@@ -270,8 +265,8 @@ pub fn stop_all_object_loops(c: &mut Cpu, this: u32) -> R<()> {
 /// pointer and arm the 250 ms boost timer with the 64-bit echo period and `t1 = 0x72`,
 /// `t2 = 0x7f`.
 pub fn play_hit_boost_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN)) != 0;
-    let local = human && rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+    let (human, local) = read_rider(c, rider, |x| (x.is_human != 0, x.is_local != 0));
+    let local = human && local;
     if local {
         let root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
         let monitor = rd32(c, root).wrapping_add(MONITOR_OFFSET);
@@ -293,8 +288,8 @@ pub fn play_rail_change_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     if gcall(c, IS_REPLAY_PLAYING, [this])? != 0 {
         return Ok(());
     }
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN)) != 0;
-    let local = human && rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+    let (human, local) = read_rider(c, rider, |x| (x.is_human != 0, x.is_local != 0));
+    let local = human && local;
     if local {
         push_and_play(c, this, 0, 0x6c, 9)?;
     }
@@ -304,8 +299,8 @@ pub fn play_rail_change_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// `void SSXAudioSystem_OnBonusTrick(SSXAudioSystem* self, Rider* rider)` (0x29b7e0): for a
 /// human local rider, play arcade speech line 8.
 pub fn on_bonus_trick(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN)) != 0;
-    let local = human && rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+    let (human, local) = read_rider(c, rider, |x| (x.is_human != 0, x.is_local != 0));
+    let local = human && local;
     if local {
         gcall(c, ARCADE_SAY, [this, rider, 8])?;
     }
@@ -374,7 +369,7 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
 /// `void SSXAudioSystem_ResetWipeoutSfx(SSXAudioSystem* self, void* rider)` (0x29e578):
 /// clear the per-voice wipeout flag at `self + 4 * *(rider + 0x870) + 0x6080`.
 pub fn reset_wipeout_sfx(c: &mut Cpu, this: u32, rider: u32) {
-    let voice = rd32(c, rider.wrapping_add(RIDER_VOICE));
+    let voice = read_rider(c, rider, |x| x.view_index as u32);
     let at = this
         .wrapping_add(voice.wrapping_shl(2))
         .wrapping_add(0x6080);
@@ -796,6 +791,9 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     const RACE_COUNT: u32 = 0x78;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
+    const RIDER_VOICE: u32 = 0x870;
 
     const GATE: u32 = DATA + 0x22f0;
     const MAGIC: u32 = 0x5e20_0020;

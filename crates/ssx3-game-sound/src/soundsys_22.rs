@@ -26,6 +26,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,7 +81,6 @@ const OBJ_LOOPS_COUNT: u32 = 0x1d;
 const OBJ_LOOPS_STEP: u32 = 0x30;
 
 /// `Rider`: is-human (`+0x874`), is-local (`+0x87c`) and sound-source position (`+0x110`).
-const RIDER_BUMP_ACTIVE: u32 = 0x874;
 const RIDER_BUMP_COUNT: u32 = 0x87c;
 const RIDER_SOURCE: u32 = 0x110;
 
@@ -528,7 +528,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     rider_a: u32,
     rider_b: u32,
 ) -> R<()> {
-    let active_a = c.lw(rider_a.wrapping_add(RIDER_BUMP_ACTIVE)) != 0;
+    let active_a = read_rider(c, rider_a, |x| x.is_human) != 0;
     let mut a_ok = false;
     if active_a {
         let count = c.lw(rider_a.wrapping_add(RIDER_BUMP_COUNT));
@@ -537,7 +537,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let play = if a_ok {
         true
     } else {
-        let active_b = c.lw(rider_b.wrapping_add(RIDER_BUMP_ACTIVE)) != 0;
+        let active_b = read_rider(c, rider_b, |x| x.is_human) != 0;
         let mut b_ok = false;
         if active_b {
             let count = c.lw(rider_b.wrapping_add(RIDER_BUMP_COUNT));
@@ -786,6 +786,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const RIDER_BUMP_ACTIVE: u32 = 0x874;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};

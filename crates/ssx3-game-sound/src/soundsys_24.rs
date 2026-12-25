@@ -34,7 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -331,12 +331,8 @@ pub fn ssx_audio_system_play_multiplier_sfx(
 ) -> R<()> {
     if rider != 0 {
         let rider32 = rider as u32;
-        let human = rd32(c, rider32.wrapping_add(0x874));
-        let local = if human == 0 {
-            false
-        } else {
-            rd32(c, rider32.wrapping_add(0x87c)) != 0
-        };
+        let (human, local) = read_rider(c, rider32, |x| (x.is_human, x.is_local));
+        let local = human != 0 && local != 0;
         if !local {
             return Ok(());
         }

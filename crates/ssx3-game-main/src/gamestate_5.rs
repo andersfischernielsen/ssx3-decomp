@@ -36,7 +36,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,11 +140,10 @@ const GAME_MODULE_SECTION_MAN: u32 = 0x78;
 #[cfg(all(test, feature = "ee-reference"))]
 const GAME_MODULE_LOAD_INDICATOR: u32 = 0x94;
 
-/// `AI+0x40` = players[0]; `Player+0x18` = rider; `Rider+0x2f8` boost meter.
+/// `AI+0x40` = players[0]; `Player+0x18` = rider.
 #[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYERS: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
-const RIDER_BOOST: u32 = 0x2f8;
 
 /// The embedded `GameState` object fields (the state id/arg at `+0`/`+4` are not touched by
 /// this unit).
@@ -326,7 +325,7 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
     let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
-    c.sw((rider as u32).wrapping_add(RIDER_BOOST), 0);
+    with_rider(c, rider as u32, |x| x.boost_power_bar = 0.0);
 
     c.sw(self_lo.wrapping_add(GS_LOCATION), 0x17);
     c.sw(self_lo.wrapping_add(GS_STATE), 0);

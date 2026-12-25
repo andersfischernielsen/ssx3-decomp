@@ -3,8 +3,8 @@
 //! animation choice, wall and camera updates), the handplant state's `LoadState` forwarder and
 //! the air state's empty `Exit`.
 //!
-//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below; later writers of this unit copy them. Calls into
+//! The rider's fields go through the typed `race::Rider` (`read_rider` / `with_rider`); the other
+//! guest state stays in guest RAM at its address and layout, through the named offsets below. Calls into
 //! code that is still register-level (the rider state accessors, the animation controller, the
 //! collision queries, `RiderAirState_CastBoardRay`/`CollideWalls`/`PlayLandAnim*` ...) are
 //! `gcall`s by address, so the call logs match the old body's. The rider pointer is re-read from
@@ -32,12 +32,13 @@
 
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::surf_prop::SurfData;
+use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,43 +121,10 @@ const LIT_HARD_LANDING: u32 = 0x71a8;
 /// The air state: the rider pointer (`+4`).
 const STATE_RIDER: u32 = 0x4;
 
-/// The rider fields this unit touches (the C++ names are not known for most).
+/// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
+/// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
 const R_POS: u32 = 0x110;
 const R_VEL: u32 = 0x1e0;
-/// The board axes: side, forward, up (quads).
-const R_SIDE_AXIS: u32 = 0x1a0;
-const R_FWD_AXIS: u32 = 0x1b0;
-const R_UP_AXIS: u32 = 0x1c0;
-/// Non-zero while the rider is in a trick / grab.
-const R_TRICK: u32 = 0x330;
-/// The contact normal (quad) and its copy; the third lane is read on its own.
-const R_NORMAL: u32 = 0x370;
-const R_NORMAL_Z: u32 = 0x378;
-const R_NORMAL_COPY: u32 = 0x380;
-/// The board's up and side axes rebuilt from the contact normal.
-const R_BOARD_UP: u32 = 0x3a0;
-const R_BOARD_SIDE: u32 = 0x3b0;
-/// The hit's velocity (quad).
-const R_HIT_VEL: u32 = 0x3d0;
-/// The hit surface's id, the material index, the height above the contact point, the contact
-/// point (quad).
-const R_SURFACE_ID: u32 = 0x430;
-const R_MATERIAL: u32 = 0x438;
-const R_CONTACT_HEIGHT: u32 = 0x454;
-const R_CONTACT_POS: u32 = 0x460;
-/// The impact speed (`-vn`).
-const R_IMPACT: u32 = 0x770;
-/// The animation controller and the air predictor.
-const R_ANIM: u32 = 0x784;
-const R_PREDICTOR: u32 = 0x788;
-/// The two `BECharInt` attribute indices.
-const R_ATTRIB_A: u32 = 0x86c;
-const R_ATTRIB_B: u32 = 0xb34;
-/// The wall record (`+0x28` is the tag word), the two blend words the surface fills.
-const R_WALLS: u32 = 0xaa0;
-const R_BLEND_A: u32 = 0xaac;
-const R_BLEND_B: u32 = 0xab0;
-const WALLS_TAG: u32 = 0x28;
 
 /// The hit record `CastBoardRay` fills (at `sp`): the contact point, the surface normal, the
 /// surface velocity (quads), the material index, the hit object, the surface and two floats.
@@ -314,6 +282,11 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
+/// The rider's velocity as VU lanes.
+fn rider_vel(c: &mut Cpu, rider: u32) -> V4 {
+    lanes(read_rider(c, rider, |r| r.velocity))
+}
+
 /// `rider = state->rider`.
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
     rd32(c, this.wrapping_add(STATE_RIDER))
@@ -338,7 +311,7 @@ fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
         // `vn = (rider.vel - hit.vel) . hit.normal`: negative while the rider moves onto the
         // surface.
         let rider = rider_of(c, this);
-        let rel = vsub(rdq(c, rider + R_VEL), rdq(c, hit + H_VEL));
+        let rel = vsub(rider_vel(c, rider), rdq(c, hit + H_VEL));
         let vn = fp(vdot(rel, rdq(c, hit + H_NORMAL)));
         if vn.lt(FpuF32::ZERO) && !board_contact(c, this, sp, vn)? {
             return Ok(());
@@ -347,19 +320,37 @@ fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     update_walls_and_camera(c, this, sp)
 }
 
+/// A word of the surface row `index` in the cache at `table` (`f` picks it from the typed row;
+/// `off` is its offset for a row past the table's 19, which is not part of the struct).
+fn surf_bits(
+    c: &mut Cpu,
+    table: u32,
+    index: u32,
+    off: u32,
+    f: impl FnOnce(&SurfData) -> u32,
+) -> u32 {
+    match read_surf_prop(c, table, |t| t.surf_data.get(index as usize).map(f)) {
+        Some(v) => v,
+        None => rd32(
+            c,
+            table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE)) + off,
+        ),
+    }
+}
+
 /// The contact itself (0x139d7c..0x13a720). `Ok(false)`: the surface resets the rider (the
 /// function ends there, without the wall and camera update).
 fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let hit = sp;
     let rider = rider_of(c, this);
-    let speed = fp(vlength(rdq(c, rider + R_VEL)));
+    let speed = fp(vlength(rider_vel(c, rider)));
     if gcall(c, GET_SUB_STATE, [rider])? == 5 {
         gcall(c, SET_SUB_STATE, [rider, 0xd])?;
     }
 
     // The predictor sees the position and velocity.
     let rider = rider_of(c, this);
-    let predictor = rd32(c, rider + R_PREDICTOR);
+    let predictor = read_rider(c, rider, |r| r.air_predictor);
     gcall(c, AIR_PREDICTOR, [predictor, rider + R_POS, rider + R_VEL])?;
 
     // The material of the hit: a resetting material or surface sends the rider back.
@@ -367,9 +358,11 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let world = rd32(c, game + GAME_WORLD);
     let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let material = rd32(c, hit + H_MATERIAL);
-    let entry = materials.wrapping_add(material.wrapping_mul(MATERIAL_SIZE));
     let surface = rd32(c, hit + H_SURFACE);
-    let resets = if rd32(c, entry + M_RESETS) != 0 {
+    let resets = if surf_bits(c, materials, material, M_RESETS, |d| {
+        d.is_reset_surface as u32
+    }) != 0
+    {
         true
     } else if surface == 0 {
         false
@@ -384,9 +377,12 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
 
     // Push the rider out of the surface when it penetrates.
     let rider = rider_of(c, this);
-    let to_hit = vsub(rdq(c, hit + H_POS), rdq(c, rider + R_POS));
+    let position = lanes(read_rider(c, rider, |r| r.position));
+    let to_hit = vsub(rdq(c, hit + H_POS), position);
     let depth = fp(vdot(to_hit, rdq(c, hit + H_NORMAL)));
-    let offset = rdf(c, entry + M_OFFSET);
+    let offset = FpuF32(surf_bits(c, materials, material, M_OFFSET, |d| {
+        d.powder_depth3_g.to_bits()
+    }));
     let penetration = depth - offset;
     if FpuF32::ZERO.lt(penetration) {
         let push = vscale(rdq(c, hit + H_NORMAL), vu(penetration));
@@ -398,46 +394,58 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     // surface record.
     let impact = -vn;
     let rider = rider_of(c, this);
-    copy_q(c, hit + H_NORMAL, rider + R_NORMAL);
+    let normal = rdq(c, hit + H_NORMAL);
+    with_rider(c, rider, |r| r.ground_normal = floats(normal));
     let rider = rider_of(c, this);
-    copy_q(c, hit + H_VEL, rider + R_HIT_VEL);
+    let ground_vel = rdq(c, hit + H_VEL);
+    with_rider(c, rider, |r| r.ground_velocity = floats(ground_vel));
     let rider = rider_of(c, this);
-    wrf(c, rider + R_IMPACT, impact);
+    with_rider(c, rider, |r| r.last_land_speed = impact.to_f32());
     let rider = rider_of(c, this);
-    copy_q(c, rider + R_NORMAL, rider + R_NORMAL_COPY);
+    with_rider(c, rider, |r| r.last_ground_normal = r.ground_normal);
     let surface = rd32(c, hit + H_SURFACE);
     if surface == 0 {
         let rider = rider_of(c, this);
-        wr32(c, rider + R_SURFACE_ID, 0xffff_ffff);
+        with_rider(c, rider, |r| r.ground_poly_id = 0xffff_ffff);
     } else {
         let id = rd32(c, surface + S_ID);
         let rider = rider_of(c, this);
-        wr32(c, rider + R_SURFACE_ID, id);
+        with_rider(c, rider, |r| r.ground_poly_id = id);
         let blend = rdf(c, hit + H_F6C);
         let rider = rider_of(c, this);
-        wrf(c, rider + R_BLEND_A, blend);
+        with_rider(c, rider, |r| r.patch_uv[0] = blend.to_f32());
         let blend = rdf(c, hit + H_F70);
         let rider = rider_of(c, this);
-        wrf(c, rider + R_BLEND_B, blend);
+        with_rider(c, rider, |r| r.patch_uv[1] = blend.to_f32());
     }
 
     // Bounce the velocity off the surface: `vel += normal * impact * bounce`, then limit the
     // speed into the surface.
     let rider = rider_of(c, this);
-    let bounce = rdf(c, entry + M_BOUNCE);
-    let along = vscale(rdq(c, rider + R_NORMAL), vu(impact));
+    let bounce = FpuF32(surf_bits(c, materials, material, M_BOUNCE, |d| {
+        d.landing_hardness.to_bits()
+    }));
+    let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
+    let along = vscale(normal, vu(impact));
     let along = vscale(along, vu(bounce));
     let rider = rider_of(c, this);
-    let sum = vadd(rdq(c, rider + R_VEL), along);
-    wrq(c, rider + R_VEL, sum);
+    let vel = with_rider(c, rider, |r| {
+        let sum = vadd(lanes(r.velocity), along);
+        r.velocity = floats(sum);
+        sum
+    });
     let rider = rider_of(c, this);
-    let into = -fp(vdot(rdq(c, rider + R_VEL), rdq(c, rider + R_NORMAL)));
-    let limit = rdf(c, entry + M_LIMIT);
+    let into = -fp(vdot(vel, lanes(read_rider(c, rider, |r| r.ground_normal))));
+    let limit = FpuF32(surf_bits(c, materials, material, M_LIMIT, |d| {
+        d.max_landing_penetration_vel.to_bits()
+    }));
     if limit.lt(into) {
-        let extra = vscale(rdq(c, rider + R_NORMAL), vu(into - limit));
+        let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
+        let extra = vscale(normal, vu(into - limit));
         let rider = rider_of(c, this);
-        let sum = vadd(rdq(c, rider + R_VEL), extra);
-        wrq(c, rider + R_VEL, sum);
+        with_rider(c, rider, |r| {
+            r.velocity = floats(vadd(lanes(r.velocity), extra))
+        });
     }
 
     // The hit object's handler gets the impulse (`-along * scale`).
@@ -463,24 +471,25 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     // The board frame from the contact: up from the forward axis, side from the cross, and the
     // contact record.
     let rider = rider_of(c, this);
-    let fwd = rdq(c, rider + R_FWD_AXIS);
-    let facing = fp(vdot(fwd, rdq(c, rider + R_NORMAL)));
-    let flat = vscale(rdq(c, rider + R_NORMAL), vu(facing));
+    let (fwd, normal) = read_rider(c, rider, |r| (lanes(r.matrix[1]), lanes(r.ground_normal)));
+    let facing = fp(vdot(fwd, normal));
+    let flat = vscale(normal, vu(facing));
     let board_up = vnormalize(vsub(fwd, flat));
-    wrq(c, rider + R_BOARD_UP, board_up);
+    with_rider(c, rider, |r| r.ground_forward = floats(board_up));
     let rider = rider_of(c, this);
-    let side = vcross(rdq(c, rider + R_NORMAL), rdq(c, rider + R_BOARD_UP));
-    wrq(c, rider + R_BOARD_SIDE, side);
+    let side = vcross(normal, board_up);
+    with_rider(c, rider, |r| r.ground_side = floats(side));
     let rider = rider_of(c, this);
     let material = rd32(c, hit + H_MATERIAL);
-    wr32(c, rider + R_MATERIAL, material);
+    with_rider(c, rider, |r| r.surface_type = material as i32);
     let rider = rider_of(c, this);
-    copy_q(c, hit + H_POS, rider + R_CONTACT_POS);
+    let contact = rdq(c, hit + H_POS);
+    with_rider(c, rider, |r| r.ground_contact_point = floats(contact));
     let rider = rider_of(c, this);
-    let above = vsub(rdq(c, rider + R_POS), rdq(c, hit + H_POS));
-    let rider = rider_of(c, this);
-    let height = fp(vdot(above, rdq(c, rider + R_NORMAL)));
-    wrf(c, rider + R_CONTACT_HEIGHT, height);
+    let (position, normal) = read_rider(c, rider, |r| (lanes(r.position), lanes(r.ground_normal)));
+    let above = vsub(position, rdq(c, hit + H_POS));
+    let height = fp(vdot(above, normal));
+    with_rider(c, rider, |r| r.snow_offset = height.to_f32());
 
     let anim = pick_air_anim(c, this)?;
     if anim != ANIM_NONE {
@@ -494,14 +503,14 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
 /// `AnimController_GetLayerAnimEntry(rider.anim, 2)`.
 fn anim_layer(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rider_of(c, this);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_LAYER, [anim, 2])
 }
 
 /// `Flags64_Test(AnimController_GetLayerSequence(rider.anim, 2) + 0xb0, bit)`.
 fn layer_flag(c: &mut Cpu, this: u32, bit: u32) -> R<u32> {
     let rider = rider_of(c, this);
-    let anim = rd32(c, rider + R_ANIM);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
     let sequence = gcall(c, ANIM_LAYER_SEQUENCE, [anim, 2])?;
     gcall(c, FLAGS64_TEST, [sequence.wrapping_add(0xb0), bit])
 }
@@ -532,7 +541,8 @@ fn pick_air_anim(c: &mut Cpu, this: u32) -> R<u32> {
     }
     // A board whose up axis points away from the contact normal is flipped as well.
     let rider = rider_of(c, this);
-    let up_dot = fp(vdot(rdq(c, rider + R_UP_AXIS), rdq(c, rider + R_NORMAL)));
+    let (up_axis, normal) = read_rider(c, rider, |r| (lanes(r.matrix[2]), lanes(r.ground_normal)));
+    let up_dot = fp(vdot(up_axis, normal));
     if up_dot.lt(FpuF32::ZERO) {
         flip = true;
     }
@@ -540,17 +550,17 @@ fn pick_air_anim(c: &mut Cpu, this: u32) -> R<u32> {
         return flipped_anim(c, this);
     }
     let rider = rider_of(c, this);
-    if rd32(c, rider + R_TRICK) != 0 {
+    if read_rider(c, rider, |r| r.press_mode) != 0 {
         return Ok(ANIM_NONE);
     }
     // Upright and not in a trick: lean animations when the board is clearly tilted along its
     // up axis, scaled by the character's attribute.
-    let up = fp(vdot(rdq(c, rider + R_UP_AXIS), rdq(c, rider + R_BOARD_UP)));
+    let board_up = read_rider(c, rider, |r| lanes(r.ground_forward));
+    let up = fp(vdot(up_axis, board_up));
     let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
     let interface = gcall(c, BE_INTERFACE, [be, 3])?;
     let rider = rider_of(c, this);
-    let b = rd32(c, rider + R_ATTRIB_B);
-    let a = rd32(c, rider + R_ATTRIB_A);
+    let (a, b) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, ATTRIB6_FACTOR, [interface, a, b])?;
     let factor = FpuF32(c.f[0]);
     let scale = lit(c, LIT_ATTRIB_SCALE);
@@ -571,10 +581,17 @@ fn pick_air_anim(c: &mut Cpu, this: u32) -> R<u32> {
 /// one.
 fn flipped_anim(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rider_of(c, this);
-    let normal = rdq(c, rider + R_NORMAL);
-    let a = fp(vdot(rdq(c, rider + R_SIDE_AXIS), normal));
-    let b = fp(vdot(rdq(c, rider + R_FWD_AXIS), normal));
-    let cc = fp(vdot(rdq(c, rider + R_UP_AXIS), normal));
+    let (side, fwd, up, normal) = read_rider(c, rider, |r| {
+        (
+            lanes(r.matrix[0]),
+            lanes(r.matrix[1]),
+            lanes(r.matrix[2]),
+            lanes(r.ground_normal),
+        )
+    });
+    let a = fp(vdot(side, normal));
+    let b = fp(vdot(fwd, normal));
+    let cc = fp(vdot(up, normal));
     let (abs_a, abs_b, abs_c) = (a.abs(), b.abs(), cc.abs());
     if abs_a.lt(abs_b) && abs_c.lt(abs_b) {
         return Ok(if b.lt(FpuF32::ZERO) { 0x162 } else { 0x163 });
@@ -585,7 +602,7 @@ fn flipped_anim(c: &mut Cpu, this: u32) -> R<u32> {
         }
         let fast = lit(c, LIT_FAST_SPEED);
         let rider = rider_of(c, this);
-        let speed = fp(vlength(rdq(c, rider + R_VEL)));
+        let speed = fp(vlength(rider_vel(c, rider)));
         let draw = gcall(c, RAND_NEXT_GAME, NO_ARGS)?;
         let draw = if fast.lt(speed) { draw & 3 } else { draw & 1 };
         return Ok(match draw {
@@ -602,14 +619,14 @@ fn flipped_anim(c: &mut Cpu, this: u32) -> R<u32> {
 fn start_wipeout(c: &mut Cpu, this: u32, sp: u32, anim: u32, vn: FpuF32) -> R<()> {
     let hit = sp;
     let rider = rider_of(c, this);
-    let dir = vnormalize(rdq(c, rider + R_VEL));
+    let dir = vnormalize(rider_vel(c, rider));
     copy_q(c, hit + H_POS, sp + INFO);
     wrq(c, sp + INFO + 0x10, dir);
     copy_q(c, hit + H_NORMAL, sp + INFO + 0x20);
     wrf(c, sp + INFO + 0x30, vn.abs());
     wrq(c, sp + INFO + 0x40, dir);
     let rider = rider_of(c, this);
-    let contact = rd32(c, rider + R_MATERIAL);
+    let contact = read_rider(c, rider, |r| r.surface_type) as u32;
     c.g[T0][0] = sx(sp + INFO);
     gcall(c, START_WIPEOUT, [rider, anim, 0, contact])?;
     Ok(())
@@ -621,8 +638,10 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
     let hit = sp;
     let rider = rider_of(c, this);
     let flat = lit(c, LIT_FLAT);
-    let tilted = rdf(c, rider + R_NORMAL_Z).lt(flat);
-    let trick = rd32(c, rider + R_TRICK);
+    let (normal_z, trick) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.ground_normal[2]), r.press_mode as u32)
+    });
+    let tilted = normal_z.lt(flat);
     c.f[12] = speed.0;
     c.g[T0][0] = sx(hit);
     gcall(c, BANK_TRICK_BOOST, [rider, tilted as u32, 0, trick])?;
@@ -641,11 +660,11 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
             }
         } else {
             let rider = rider_of(c, this);
-            if rd32(c, rider + R_TRICK) != 0 {
+            if read_rider(c, rider, |r| r.press_mode) != 0 {
                 if gcall(c, GET_SUB_STATE, [rider])? != 1 {
                     let rider = rider_of(c, this);
-                    let trick = rd32(c, rider + R_TRICK);
-                    let controller = rd32(c, rider + R_ANIM);
+                    let (trick, controller) =
+                        read_rider(c, rider, |r| (r.press_mode as u32, r.rider_anim));
                     c.f[12] = fc(-1.0).0;
                     let anim = if trick == 1 { 0x1a } else { 0x22 };
                     gcall(c, PLAY_ANIM, [controller, anim, 0])?;
@@ -673,8 +692,9 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
     // dot and the normalise have no other effect and are not computed). The multiply stays: it
     // flushes denormal lanes the way the VU does.
     let rider = rider_of(c, this);
-    let vel = vscale(rdq(c, rider + R_VEL), VuF32::ONE);
-    wrq(c, rider + R_VEL, vel);
+    with_rider(c, rider, |r| {
+        r.velocity = floats(vscale(lanes(r.velocity), VuF32::ONE))
+    });
     let wscript = rd32(c, GP_BASE.wrapping_add(GP_WSCRIPT));
     gcall(c, WSCRIPT_POST_AIR_EVENT, [wscript])?;
     Ok(())
@@ -689,12 +709,12 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
     let rider = rider_of(c, this);
     let tag = rd32(c, GP_BASE.wrapping_sub(GP_WALL_TAG));
-    let walls = rd32(c, rider + R_WALLS);
-    wr32(c, walls + WALLS_TAG, tag);
+    let walls = read_rider(c, rider, |r| r.sphere_tree);
+    with_sphere_tree(c, walls, |x| x.sph_mask = tag);
     let pushed = gcall(c, COLLIDE_WALLS, [this, push, tag])?;
     let rider = rider_of(c, this);
-    let walls = rd32(c, rider + R_WALLS);
-    wr32(c, walls + WALLS_TAG, 0xffff_ffff);
+    let walls = read_rider(c, rider, |r| r.sphere_tree);
+    with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     let rider = rider_of(c, this);
     let out = if pushed != 0 { push } else { 0 };
     gcall(c, HANDLE_WALL_COLLISION, [rider, out])?;
@@ -763,6 +783,29 @@ mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
+    // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).
+    const R_SIDE_AXIS: u32 = 0x1a0;
+    const R_FWD_AXIS: u32 = 0x1b0;
+    const R_UP_AXIS: u32 = 0x1c0;
+    const R_TRICK: u32 = 0x330;
+    const R_NORMAL: u32 = 0x370;
+    const R_NORMAL_Z: u32 = 0x378;
+    const R_NORMAL_COPY: u32 = 0x380;
+    const R_BOARD_UP: u32 = 0x3a0;
+    const R_BOARD_SIDE: u32 = 0x3b0;
+    const R_HIT_VEL: u32 = 0x3d0;
+    const R_SURFACE_ID: u32 = 0x430;
+    const R_MATERIAL: u32 = 0x438;
+    const R_CONTACT_HEIGHT: u32 = 0x454;
+    const R_CONTACT_POS: u32 = 0x460;
+    const R_IMPACT: u32 = 0x770;
+    const R_ANIM: u32 = 0x784;
+    const R_PREDICTOR: u32 = 0x788;
+    const R_ATTRIB_A: u32 = 0x86c;
+    const R_ATTRIB_B: u32 = 0xb34;
+    const R_WALLS: u32 = 0xaa0;
+    const R_BLEND_A: u32 = 0xaac;
+    const R_BLEND_B: u32 = 0xab0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
     use std::cell::RefCell;

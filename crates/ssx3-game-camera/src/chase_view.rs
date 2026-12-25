@@ -12,15 +12,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
-use ssx3_game_base::race::GameCamera;
+use ssx3_game_base::race::{GameCamera, read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
 pub(crate) const WORLD_UP: Addr = Addr(0x004f_f160);
 pub(crate) const CHECK_DISTANCE: u32 = 0x0016_8150;
 const FORWARD: u32 = 0x1b0;
-const TARGET_PTR: u32 = 0x30;
-const LOOK: u32 = 0x20;
-const EYE: u32 = 0x40;
 const ASIN: u32 = 0x0031_c128;
 const ATAN: u32 = 0x0031_c228;
 const ZERO: FpuF32 = FpuF32::ZERO;
@@ -152,8 +149,8 @@ fn a_reset_default_chase(c: &mut Cpu) {
 /// quadword in a 32-byte bone record. The target getters read by value
 /// share table 0x45b7a8 with zero receiver adjustments.
 fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
-    let pose = Addr(rider.off(0x780).read_u32(c));
-    let index = rider.off(0x89c).read_u32(c);
+    let (model, index) = read_rider(c, rider.0, |r| (r.anim_model, r.bone_hips as u32));
+    let pose = Addr(model);
     let bones = pose.off(0x2c).lw(c);
     let hip = Addr(bones as u32).off(index << 5);
     abi::set_reg(c, A1, bones);
@@ -163,9 +160,19 @@ fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
     hip.read_vec4(c)
 }
 
+fn vec4_of(lanes: [u32; 4]) -> Vec4 {
+    let [x, y, z, w] = lanes.map(VuF32);
+    Vec4 { x, y, z, w }
+}
+
+fn lanes_of(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
 fn view_direction(c: &mut Cpu, algorithm: Addr) -> Vec4 {
-    let look = algorithm.off(LOOK).read_vec4(c);
-    let eye = algorithm.off(EYE).read_vec4(c);
+    let (look, eye) = read_chase(c, algorithm.0, |a| {
+        (vec4_of(a.target_pos), vec4_of(a.position))
+    });
     let direction = sub(c, look, eye);
     abi::set_gpr128(c, V0, direction.to_bits());
     direction
@@ -184,7 +191,7 @@ fn check_distance(c: &mut Cpu, algorithm: Addr) {
             return;
         }
     }
-    let target = algorithm.off(TARGET_PTR).read_u32(c);
+    let target = read_chase(c, algorithm.0, |a| a.target);
     let forward = target_quad(c, target, FORWARD);
     let rider = Addr(Addr(target).off(4).read_u32(c));
     let position = hips(c, rider);
@@ -194,9 +201,11 @@ fn check_distance(c: &mut Cpu, algorithm: Addr) {
     abi::set_word(c, AT, 50f32.to_bits());
     let lift = scale(c, up, FpuF32(50f32.to_bits()));
     let eye = add(c, base, lift);
-    algorithm.off(0x2f0).write_u32(c, 1);
-    algorithm.off(EYE).write_vec4(c, eye);
-    algorithm.off(LOOK).write_vec4(c, position);
+    with_chase(c, algorithm.0, |a| {
+        a.do_snap = 1;
+        a.position = lanes_of(eye);
+        a.target_pos = lanes_of(position);
+    });
     abi::set_word(c, A0, 1);
     abi::set_gpr128(c, V0, position.to_bits());
     abi::set_gpr128(c, V1, eye.to_bits());
@@ -212,8 +221,7 @@ fn a_check_distance(c: &mut Cpu) {
 
 fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, drop: FpuF32) {
     let horizontal = scale(c, forward, reach);
-    let heading = algorithm.off(0x80);
-    heading.write_vec4(c, horizontal);
+    with_chase(c, algorithm.0, |a| a.last_cam_dir = lanes_of(horizontal));
     let up = WORLD_UP.read_vec4(c);
     let vertical = scale(c, up, drop);
     let direction = sub(c, horizontal, vertical);
@@ -230,12 +238,12 @@ fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, d
     c.vu0().waitq();
     c.vu0().mul(0b1111, 5, 4, Src::Q);
     let unit = vector(c, 5);
-    heading.write_vec4(c, unit);
+    with_chase(c, algorithm.0, |a| a.last_cam_dir = lanes_of(unit));
 }
 
 fn a_init_from_rider(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0));
-    let target = algorithm.off(TARGET_PTR).lw(c);
+    let target = read_chase(c, algorithm.0, |a| a.target) as i32 as i64 as u64;
     let rider = Addr(target as u32).off(4).lw(c);
     let forward = target_quad(c, target as u32, FORWARD);
     let reach = FpuF32(c.f[12]);
@@ -307,14 +315,15 @@ fn compute_angles(c: &mut Cpu, algorithm: Addr) -> Flow {
     call_ptr(c, ATAN, 0x0016_66b0)?;
     c.f[3] = 0;
     c.f[0] = (-FpuF32(c.f[0])).0;
-    algorithm.off(0x54).write_u32(c, c.f[0]);
+    let pitch_bits = c.f[0];
+    with_chase(c, algorithm.0, |a| a.pitch = pitch_bits);
     let yaw = if abi::c_lt_s(c, ZERO, span) {
         heading(c, flat)?;
         c.f[0]
     } else {
         0
     };
-    algorithm.off(0x50).write_u32(c, yaw);
+    with_chase(c, algorithm.0, |a| a.heading = yaw);
     Ok(())
 }
 
@@ -473,6 +482,10 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
+
+    const TARGET_PTR: u32 = 0x30;
+    const LOOK: u32 = 0x20;
+    const EYE: u32 = 0x40;
 
     const PRESET: u32 = 0x450;
     const STRENGTH: u32 = 0x454;

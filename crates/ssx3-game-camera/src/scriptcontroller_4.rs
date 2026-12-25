@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -137,10 +137,7 @@ const HDR_WORLD_RELATIVE: u32 = 0x1e;
 const HDR_SUBJECT_SUBJECT: u32 = 0x22;
 
 /// The subject rider fields.
-const RIDER_FRONT: u32 = 0x1b0;
-const RIDER_UP: u32 = 0x1c0;
 const RIDER_CAMERA_OBJ: u32 = 0x6c0;
-const RIDER_MODEL: u32 = 0x780;
 const MODEL_ROT: u32 = 0x140;
 
 /// `.lit4` offsets (`gp - off`) used by the algorithmic update: degree/radian factors, the two
@@ -215,6 +212,11 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 /// A VU result as an FPU value (the bits move through `cfc2` / `mtc1`) and back.
 fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
+}
+
+/// A typed rider quad as the register-level lane type.
+fn quad(v: [f32; 4]) -> V4 {
+    v.map(VuF32::from_f32)
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
@@ -420,7 +422,7 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         let pitch = r5c * deg;
         (yaw, pitch, k)
     } else {
-        let front = rdq(c, rider.wrapping_add(RIDER_FRONT));
+        let front = quad(read_rider(c, rider, |x| x.matrix[1]));
         let vx = FpuF32(front[0].0);
         let vy = FpuF32(front[1].0);
         let vz = FpuF32(front[2].0);
@@ -462,7 +464,7 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     };
 
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, rider, |x| x.anim_model);
     let scale = rdq(c, model.wrapping_add(MODEL_ROT));
     let rot_z = rdf(c, script.wrapping_add(SCRIPT_ROT_Z));
     let rot_y = rdf(c, script.wrapping_add(SCRIPT_ROT_Y));
@@ -470,12 +472,12 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let yaw = yaw + rot_y;
     let rp = gvcall(c, rider.wrapping_add(RIDER_CAMERA_OBJ), 0, 5, &NO_ARGS)?;
 
-    let front = rdq(c, rider.wrapping_add(RIDER_FRONT));
+    let front = quad(read_rider(c, rider, |x| x.matrix[1]));
     let scalar_front = rdf(c, this.wrapping_add(SC_OX)) * FpuF32(scale[1].0);
     let front_scaled = vscale(front, vu(scalar_front));
-    let rp_quad = rdq(c, rp);
+    let rp_quad = c.peek_at(&[rp], |c| rdq(c, rp));
     let sum = vadd(rp_quad, front_scaled);
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = quad(read_rider(c, rider, |x| x.matrix[2]));
     let scalar_up = rdf(c, this.wrapping_add(SC_OY)) * FpuF32(scale[0].0);
     let up_scaled = vscale(up, vu(scalar_up));
     let target_total = vadd(sum, up_scaled);
@@ -620,7 +622,7 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     wrf(c, this.wrapping_add(SC_X8), far);
     gcall(c, CAMERA_SUBJECT_FRAME, [cam, this.wrapping_add(SC_OX)])?;
 
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, rider, |x| x.anim_model);
     let scale = rdq(c, model.wrapping_add(MODEL_ROT));
     let r64 = rdf(c, this.wrapping_add(SC_R64));
     let deg = lit(c, GP_SUBJECT_DEG);
@@ -648,14 +650,14 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     wrq(c, this.wrapping_add(SC_TARGET), target_t);
 
     let rp = gvcall(c, rider.wrapping_add(RIDER_CAMERA_OBJ), 0, 5, &NO_ARGS)?;
-    let front = rdq(c, rider.wrapping_add(RIDER_FRONT));
+    let front = quad(read_rider(c, rider, |x| x.matrix[1]));
     let scalar_front = rdf(c, this.wrapping_add(SC_DIST)) * FpuF32(scale[1].0);
     let front_scaled = vscale(front, vu(scalar_front));
-    let rp_quad = rdq(c, rp);
+    let rp_quad = c.peek_at(&[rp], |c| rdq(c, rp));
     let sum = vadd(rp_quad, front_scaled);
     let r5c = rdf(c, this.wrapping_add(SC_R5C));
     let scalar_up = r5c * FpuF32(scale[0].0);
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = quad(read_rider(c, rider, |x| x.matrix[2]));
     let up_scaled = vscale(up, vu(scalar_up));
     let pos = vadd(sum, up_scaled);
     wrq(c, this.wrapping_add(SC_POS), pos);
@@ -798,6 +800,9 @@ mod tests {
     const VT: u32 = FIX + 0x0700;
     const MODEL_A: u32 = FIX + 0x0800;
     const MODEL_B: u32 = FIX + 0x0a00;
+    const RIDER_FRONT: u32 = 0x1b0;
+    const RIDER_UP: u32 = 0x1c0;
+    const RIDER_MODEL: u32 = 0x780;
     const RIDER_A: u32 = FIX + 0x1000;
     const RIDER_B: u32 = FIX + 0x2000;
     const APP: u32 = FIX + 0x3000;

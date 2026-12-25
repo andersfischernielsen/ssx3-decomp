@@ -19,6 +19,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,13 +67,6 @@ const AIR_HIGH: u32 = 0x624c;
 const AMBIENCE_GAIN: u32 = 0x5830;
 /// Music gain (copy of the channel gain).
 const MUSIC_GAIN: u32 = 0x60a0;
-/// The rider's air predictor (`rider + 0x788`): state, speeds, heights.
-const RIDER_AIR: u32 = 0x788;
-const AIR_STATE: u32 = 0xac;
-const AIR_TAKEOFF_SPEED: u32 = 0x98;
-const AIR_PEAK: u32 = 0x9c;
-const AIR_HEIGHT: u32 = 0xa0;
-
 // --- Guest functions still called by address. --------------------------------------------------
 
 /// `BELibrary_GetInstance()` (`0x14dc80`).
@@ -424,15 +418,15 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     let motion = gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
     let mut speed = FpuF32::ZERO;
     if motion == 1 {
-        let air = rd32(c, rider.wrapping_add(RIDER_AIR));
-        let air_state = rd32(c, air.wrapping_add(AIR_STATE));
+        let air = read_rider(c, rider, |x| x.air_predictor);
+        let air_state = read_air_predictor(c, air, |a| a.sim_state as u32);
         let jumping = air_state == 1 || air_state == 3;
         let in_air = rd32(c, GP_IN_AIR);
         if jumping {
             if in_air == 1 {
                 speed = rdf(c, sys.wrapping_add(AIR_SPEED));
             } else {
-                speed = rdf(c, air.wrapping_add(AIR_TAKEOFF_SPEED));
+                speed = read_air_predictor(c, air, |a| FpuF32::from_f32(a.total_air_time));
                 wr32(c, sys.wrapping_add(AIR_LOW), 0);
                 wrf(c, sys.wrapping_add(AIR_SPEED), speed);
             }
@@ -476,9 +470,9 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         }
 
         // In a jump: duck the music by the height ratio.
-        let air = rd32(c, rider.wrapping_add(RIDER_AIR));
+        let air = read_rider(c, rider, |x| x.air_predictor);
         let low_seen = rdf(c, sys.wrapping_add(AIR_LOW));
-        let height = rdf(c, air.wrapping_add(AIR_HEIGHT));
+        let height = read_air_predictor(c, air, |a| FpuF32::from_f32(a.cur_air_time));
         let lower = height.lt(low_seen);
         wr32(c, GP_IN_AIR, 1);
         let low = if lower { low_seen } else { height };
@@ -488,9 +482,13 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         if was_in_air != 0 {
             high = rdf(c, sys.wrapping_add(AIR_HIGH));
         } else {
-            let air = rd32(c, rider.wrapping_add(RIDER_AIR));
-            let h = rdf(c, air.wrapping_add(AIR_HEIGHT));
-            let peak = rdf(c, air.wrapping_add(AIR_PEAK));
+            let air = read_rider(c, rider, |x| x.air_predictor);
+            let (h, peak) = read_air_predictor(c, air, |a| {
+                (
+                    FpuF32::from_f32(a.cur_air_time),
+                    FpuF32::from_f32(a.apex_time),
+                )
+            });
             let half = FpuF32(0x3f00_0000);
             let mut h_high = (peak - h) * half;
             if h_high.lt(half) {
@@ -753,6 +751,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const AIR_STATE: u32 = 0xac;
+    const AIR_TAKEOFF_SPEED: u32 = 0x98;
+    const AIR_PEAK: u32 = 0x9c;
+    const AIR_HEIGHT: u32 = 0xa0;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
@@ -786,6 +788,7 @@ mod tests {
     const BE_LIBRARY: u32 = DATA + 0x10220;
     const TRACK_REC: u32 = DATA + 0x10300;
     const SYS: u32 = DATA + 0x11000;
+    const RIDER_AIR: u32 = 0x788; // `Rider::air_predictor`, written raw
     const RIDER: u32 = DATA + 0x18000;
     const AIR: u32 = DATA + 0x19000;
     const VT: u32 = DATA + 0x1a000;

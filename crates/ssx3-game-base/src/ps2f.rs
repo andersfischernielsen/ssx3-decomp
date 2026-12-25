@@ -61,6 +61,12 @@ pub fn madd4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
     value::madd4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
 }
 
+/// [`VuF32::msub`] on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn msub4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::msub4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
 impl std::ops::Add for VuF32 {
     type Output = VuF32;
     #[inline]
@@ -233,6 +239,26 @@ impl Vec4 {
             | (self.z.0 as u128) << 64
             | (self.w.0 as u128) << 96
     }
+
+    /// The lanes of a typed-state vector field.
+    pub fn from_f32s(v: [f32; 4]) -> Vec4 {
+        let [x, y, z, w] = lanes(v);
+        Vec4 { x, y, z, w }
+    }
+    /// The lanes as a typed-state vector field.
+    pub fn to_f32s(self) -> [f32; 4] {
+        floats([self.x, self.y, self.z, self.w])
+    }
+}
+
+/// A typed-state vector field (`[f32; 4]`) as VU lanes, bit for bit.
+pub fn lanes(v: [f32; 4]) -> [VuF32; 4] {
+    v.map(VuF32::from_f32)
+}
+
+/// VU lanes as a typed-state vector field, bit for bit.
+pub fn floats(v: [VuF32; 4]) -> [f32; 4] {
+    v.map(VuF32::to_f32)
 }
 
 #[cfg(test)]

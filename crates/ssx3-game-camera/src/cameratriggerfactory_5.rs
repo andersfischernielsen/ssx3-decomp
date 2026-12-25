@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_chase, with_chase};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -72,11 +72,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 const WORLD_UP: u32 = 0x004f_f160;
 
 // The chase algorithm (and the post-race / superpipe derived objects).
-const ALGO_TAG: u32 = 0xc;
 const ALGO_VTABLE: u32 = 0x10;
-const ALGO_TARGET: u32 = 0x20;
-const ALGO_RIG: u32 = 0x30;
-const ALGO_EYE: u32 = 0x40;
 const ALGO_DIRECTION: u32 = 0x390;
 const ALGO_DIRECTION_B: u32 = 0x3a0;
 const ALGO_ORBIT_COUNTER: u32 = 0x3a0;
@@ -245,7 +241,7 @@ fn raw_call3(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64) -> R<u64> {
 /// Whether the camera target's rider (virtual method 7 of the object at `+0x6c0` of the
 /// target's owner) is `id`, compared as the whole 64-bit value.
 fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
-    let target = rd32(c, this.wrapping_add(ALGO_RIG));
+    let target = read_chase(c, this, |a| a.target);
     let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
     gvcall(
         c,
@@ -274,7 +270,7 @@ fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
 /// `+0x390` and `+0x3a0`. Returns `this`.
 pub fn superpipe_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<u32> {
     gcall(c, CHASE_CAMERA_ALGORITHM_CTOR, [this])?;
-    wr32(c, this.wrapping_add(ALGO_TAG), SUPERPIPE_TAG);
+    with_chase(c, this, |a| a.algorithm_type = SUPERPIPE_TAG as i32);
     wr32(c, this.wrapping_add(ALGO_VTABLE), SUPERPIPE_VTABLE);
     let qa = rdq(c, a);
     wrq(c, this.wrapping_add(ALGO_DIRECTION), qa);
@@ -318,11 +314,11 @@ pub fn superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, 
             return Ok(());
         }
         gcall(c, SUPERPIPE_COMPUTE_DESIRED_EYE, [buf, this])?;
-        let eye = rdq(c, buf);
-        wrq(c, this.wrapping_add(ALGO_EYE), eye);
+        let eye = rdq(c, buf).map(|l| l.0);
+        with_chase(c, this, |a| a.position = eye);
         gcall(c, SUPERPIPE_COMPUTE_LOOK_AT, [buf, this])?;
-        let look_at = rdq(c, buf);
-        wrq(c, this.wrapping_add(ALGO_TARGET), look_at);
+        let look_at = rdq(c, buf).map(|l| l.0);
+        with_chase(c, this, |a| a.target_pos = look_at);
         algorithm_reset_for_rider(c, this, id)?;
         c.f[12] = lit(c, LIT_RESET_BACK).0;
         c.f[13] = 0x4396_0000;
@@ -412,7 +408,7 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     let v = quat_rotate(&q, dir);
 
     // The target's position (rig method slot 1) and look_at = pos - 3 * up.
-    let rig = rd32(c, this.wrapping_add(ALGO_RIG));
+    let rig = read_chase(c, this, |a| a.target);
     let vt = rd32(c, rig);
     let delta = c.lh(vt.wrapping_add(SLOT_POSITION * 8)) as u32;
     let get_pos = rd32(c, vt.wrapping_add(SLOT_POSITION * 8 + 4));
@@ -426,7 +422,7 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     let neg3 = VuF32(0xc040_0000);
     let raised = [up2[0] * neg3, up2[1] * neg3, up2[2] * neg3, up2[3] * neg3];
     let look_at = vadd(pos, raised);
-    wrq(c, this.wrapping_add(ALGO_TARGET), look_at);
+    with_chase(c, this, |a| a.target_pos = look_at.map(|l| l.0));
 
     // Wider eye offsets with two or more players.
     let app = rd32(c, SSX_APP);
@@ -463,7 +459,7 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
         up3[3] * VuF32(h27.0),
     ];
     let eye = vadd(diff, raised_h);
-    wrq(c, this.wrapping_add(ALGO_EYE), eye);
+    with_chase(c, this, |a| a.position = eye.map(|l| l.0));
     Ok((eye[0].0 as u64) | ((eye[1].0 as u64) << 32))
 }
 
@@ -868,6 +864,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const ALGO_TARGET: u32 = 0x20;
+    const ALGO_RIG: u32 = 0x30;
+    const ALGO_EYE: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
 

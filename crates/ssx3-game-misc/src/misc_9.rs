@@ -1,8 +1,9 @@
 //! `misc_9` (misc), native (cluster n32, list `list-n32-misc-misc-9`):
 //! `Rider_BounceOffWall`.
 //!
-//! The rider, collision object, wall hit, surface table, handler and interface stay in guest RAM
-//! at their real layouts, reached through the named offsets below. Calls into code that is
+//! The rider is the typed `Rider` (`read_rider`/`with_rider`); the collision object, wall hit,
+//! surface table, handler and interface stay in guest RAM at their real layouts, reached through
+//! the named offsets below. Calls into code that is
 //! still register-level stay `gcall`s by address, and the rider's virtual methods are called by
 //! the slot's `{ i16 delta; i32 fn }` entry with `this = object + delta`; the old body's stack
 //! frame is a lowered scratch frame of the same size (`0xb0`) so `Rider_Translate` sees the same
@@ -21,11 +22,13 @@
 
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
+use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -78,20 +81,8 @@ const GP_LAUNCH_SPEED_ADD: u32 = 0x7f14; // 555.55554
 const GP_LAUNCH_SPEED_MIN: u32 = 0x7f10; // 27.777779
 const GP_BAIL_BLEND: u32 = 0x7f0c; // 0.2
 
-/// `Rider` fields.
-const RIDER_FACING: u32 = 0x180;
-const RIDER_VEL: u32 = 0x1e0;
-const RIDER_AIR_PRIME_ARG: u32 = 0x2e4;
-const RIDER_STANCE: u32 = 0x320;
-const RIDER_NATURAL_STANCE: u32 = 0x324;
-const RIDER_IMPACT_ACCUM: u32 = 0x3f4;
-const RIDER_SURFACE_TYPE: u32 = 0x438;
+/// The rider's interface subobject (vtable pointer first), reached through calls.
 const RIDER_IFACE: u32 = 0x6c0;
-const RIDER_HANDLER: u32 = 0x77c;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_AIR_PREDICTOR: u32 = 0x788;
-const RIDER_METRIX: u32 = 0x790;
-const HANDLER_MODE: u32 = 0x30;
 
 /// `WallHit` fields.
 const HIT_NORMAL: u32 = 0x10;
@@ -144,10 +135,6 @@ const NEG_ONE: u32 = 0xbf80_0000; // -1.0
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -217,13 +204,14 @@ fn with_frame<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     r
 }
 
+fn rider_velocity(c: &mut Cpu, rider: u32) -> V4 {
+    read_rider(c, rider, |r| lanes(r.velocity))
+}
+
 /// `n . (hit.vel - rider.vel)` through the VU subtract and dot product.
 fn closing_speed(c: &mut Cpu, rider: u32, hit: u32) -> FpuF32 {
     let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
-    let diff = vsub(
-        rdq(c, hit.wrapping_add(HIT_VEL)),
-        rdq(c, rider.wrapping_add(RIDER_VEL)),
-    );
+    let diff = vsub(rdq(c, hit.wrapping_add(HIT_VEL)), rider_velocity(c, rider));
     FpuF32(vdot(normal, diff).0)
 }
 
@@ -255,10 +243,7 @@ fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 /// already playing early, then prime the air predictor with the interface's position/velocity.
 fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32) -> R<()> {
     let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
-    let diff = vsub(
-        rdq(c, rider.wrapping_add(RIDER_VEL)),
-        rdq(c, hit.wrapping_add(HIT_VEL)),
-    );
+    let diff = vsub(rider_velocity(c, rider), rdq(c, hit.wrapping_add(HIT_VEL)));
     let out = bounce - vn;
     let min_out = gp_f(c, GP_LAUNCH_MIN_OUT);
     let w = vadd(diff, vscale(normal, vn));
@@ -275,32 +260,32 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     let new_vel = vadd(vscale(w, scale), vscale(normal, out_max));
     c.f[12] = vn.0;
     let vt = rd32(c, rider.wrapping_add(RIDER_IFACE));
-    wrq(c, rider.wrapping_add(RIDER_VEL), new_vel);
+    with_rider(c, rider, |r| r.velocity = floats(new_vel));
     vcall(c, rider, vt, IFACE_VIBRATION_BUMP)?;
 
-    let anim_id = rd32(c, rider.wrapping_add(RIDER_ANIM));
+    let anim_id = read_rider(c, rider, |r| r.rider_anim);
     let anim_state = gcall(c, ANIM_STATE, [anim_id, ANIM_LAYER])?;
     let restart = if anim_state != BAIL_ANIM {
         true
     } else {
-        let anim_id = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim_id = read_rider(c, rider, |r| r.rider_anim);
         gcall(c, ANIM_BLEND, [anim_id, ANIM_LAYER])?;
         let blend = FpuF32(c.f[0]);
         let limit = gp_f(c, GP_BAIL_BLEND);
         limit.lt(blend)
     };
     if restart {
-        wr32(c, rider.wrapping_add(RIDER_SURFACE_TYPE), 0);
+        with_rider(c, rider, |r| r.surface_type = 0);
         c.f[12] = along_speed.0;
         gcall(c, BANK_TRICK_BOOST, [rider, 0, 0, 0, hit])?;
-        let natural = rd32(c, rider.wrapping_add(RIDER_NATURAL_STANCE));
-        let stance = rd32(c, rider.wrapping_add(RIDER_STANCE));
-        let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
+        let (natural, stance, metrix) = read_rider(c, rider, |r| {
+            (r.is_goofy_stance as u32, r.is_riding_fakie as u32, r.metrix)
+        });
         let switched = ((stance ^ natural) != 0) as u32;
         gcall(c, INTERRUPT_TRICK, [metrix, switched, 0])?;
         gcall(c, SET_SUB_STATE, [rider, SUB_STATE_BAIL])?;
         gcall(c, SET_SUB_STATE, [rider, SUB_STATE_5])?;
-        let anim_id = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim_id = read_rider(c, rider, |r| r.rider_anim);
         c.f[12] = NEG_ONE;
         gcall(c, ANIM_PLAY, [anim_id, BAIL_ANIM, PLAY_LAYER])?;
     }
@@ -310,8 +295,9 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     let pos = vcall(c, iface, vt, IFACE_GET_POSITION)?;
     let vt = rd32(c, rider.wrapping_add(RIDER_IFACE));
     let vel = vcall(c, iface, vt, IFACE_GET_VELOCITY)?;
-    let prime = rdf(c, rider.wrapping_add(RIDER_AIR_PRIME_ARG));
-    let predictor = rd32(c, rider.wrapping_add(RIDER_AIR_PREDICTOR));
+    let (prime, predictor) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.terminal_velocity), r.air_predictor)
+    });
     c.f[12] = prime.0;
     gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, vel])?;
     Ok(())
@@ -405,7 +391,7 @@ pub fn rider_bounce_off_wall(
 
         let facing = FpuF32(
             vdot(
-                rdq(c, rider.wrapping_add(RIDER_FACING)),
+                read_rider(c, rider, |r| lanes(r.rider_root[2])),
                 rdq(c, hit.wrapping_add(HIT_NORMAL)),
             )
             .0,
@@ -418,18 +404,20 @@ pub fn rider_bounce_off_wall(
             if state2 != MAIN_STATE_AIR {
                 false
             } else {
-                let handler = rd32(c, rider.wrapping_add(RIDER_HANDLER));
-                rd32(c, handler.wrapping_add(HANDLER_MODE)) == 1
+                let handler = read_rider(c, rider, |r| r.rider_handler);
+                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                    m.wipeout_motion_state
+                }) == 1
             }
         };
         if slow_hit_state {
             let limit = gp_f(c, GP_SLOW_SPEED);
-            let speed = FpuF32(vlength(rdq(c, rider.wrapping_add(RIDER_VEL))).0);
+            let speed = FpuF32(vlength(rider_velocity(c, rider)).0);
             if speed.lt(limit) {
                 let nz = rdf(c, hit.wrapping_add(HIT_NORMAL_Z));
                 let floor = gp_f(c, GP_MIN_NORMAL_Z);
                 let steep = floor.le(nz);
-                let old = rdf(c, rider.wrapping_add(RIDER_IMPACT_ACCUM));
+                let old = FpuF32::from_f32(read_rider(c, rider, |r| r.impact_accum2));
                 let weight = FpuF32(TWO_AND_HALF) - facing;
                 let add = if steep { weight * nz } else { weight * floor };
                 let add = if tick::rate(c) != 60 {
@@ -437,11 +425,11 @@ pub fn rider_bounce_off_wall(
                 } else {
                     add
                 };
-                wr32(c, rider.wrapping_add(RIDER_IMPACT_ACCUM), (old + add).0);
+                with_rider(c, rider, |r| r.impact_accum2 = (old + add).to_f32());
             }
         }
 
-        let anim_id = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim_id = read_rider(c, rider, |r| r.rider_anim);
         let anim = gcall(c, ANIM_CURRENT, [anim_id, ANIM_LAYER])?;
         let launch_state = gcall(c, GET_MAIN_STATE, [rider])?;
         let launch = if launch_state == MAIN_STATE_RIDING {
@@ -462,11 +450,8 @@ pub fn rider_bounce_off_wall(
             launch_off_wall(c, rider, hit, bounce, vn)?;
         } else {
             let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
-            let vel = vadd(
-                rdq(c, rider.wrapping_add(RIDER_VEL)),
-                vscale(normal, bounce),
-            );
-            wrq(c, rider.wrapping_add(RIDER_VEL), vel);
+            let vel = vadd(rider_velocity(c, rider), vscale(normal, bounce));
+            with_rider(c, rider, |r| r.velocity = floats(vel));
             let material = rd32(c, hit.wrapping_add(HIT_MATERIAL));
             gcall(c, HANDLE_IMPACT, [rider, info, material])?;
         }
@@ -498,6 +483,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// Rider offsets the fixtures write raw (the layout the old body reads).
+    const RIDER_FACING: u32 = 0x180;
+    const RIDER_VEL: u32 = 0x1e0;
+    const RIDER_AIR_PRIME_ARG: u32 = 0x2e4;
+    const RIDER_STANCE: u32 = 0x320;
+    const RIDER_NATURAL_STANCE: u32 = 0x324;
+    const RIDER_IMPACT_ACCUM: u32 = 0x3f4;
+    const RIDER_SURFACE_TYPE: u32 = 0x438;
+    const RIDER_HANDLER: u32 = 0x77c;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_AIR_PREDICTOR: u32 = 0x788;
+    const RIDER_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, put_vec, put_words};
     use crate::ssx3_ee;
@@ -841,7 +839,7 @@ mod tests {
             put32(c, FIX_RIDER + RIDER_SURFACE_TYPE, r.next_u32() | 1);
             put32(c, FIX_RIDER + RIDER_IFACE, FIX_IFACE_VT);
             put32(c, FIX_RIDER + RIDER_HANDLER, FIX_HANDLER);
-            put32(c, FIX_HANDLER + HANDLER_MODE, handler_mode);
+            put32(c, FIX_HANDLER + WIPEOUT_MOTION, handler_mode);
             put32(c, FIX_RIDER + RIDER_ANIM, FIX_ANIM + 0x20 * (var % 4));
             put32(c, FIX_RIDER + RIDER_AIR_PREDICTOR, FIX_PRED);
             put32(c, FIX_RIDER + RIDER_METRIX, FIX_METRIX);

@@ -8,6 +8,9 @@
 //! masks of an animation (`+0xb0`), and the sequence's tracks (animation id `+0x4`, time `+0x8`,
 //! length `+0x10`, speed of track 1 `+0x2c`).
 //!
+//! The rider itself (`Rider`) is read through its typed fields (`read_rider`); only the
+//! handler's speed scale (`rider_handler + 0x2a0`) and the board's flags stay raw.
+//!
 //! Calls into code that is still register-level (and into the sibling bodies of this unit that
 //! other writers or the table still own) are `gcall`s by address, so the call logs match the
 //! old bodies'. Every argument register the old body leaves set for a callee is passed: the
@@ -41,6 +44,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{GATE_CONTROL, read_gate_control};
+use ssx3_game_base::race::{Rider, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -125,25 +130,11 @@ const RA_ID: u32 = 0x54;
 const RA_RIDER: u32 = 0x60;
 /// The board / actor (`Actor*`).
 const RA_ACTOR: u32 = 0x64;
-/// `rider + 0x780` and `actor + 0x8`: the words `SetRider` / `SetActor` copy.
-const RIDER_ID: u32 = 0x780;
+/// `actor + 0x8`: the word `SetActor` copies (`SetRider` copies `Rider::anim_model`).
 const ACTOR_ID: u32 = 0x8;
 
-// The rider (`Rider`) fields the per-type updates read.
-const RIDER_FLIP: u32 = 0x320;
-const RIDER_BLEND_1FC: u32 = 0x1fc;
-const RIDER_BLEND_214: u32 = 0x214;
-const RIDER_BLEND_238: u32 = 0x238;
-const RIDER_BLEND_244: u32 = 0x244;
-const RIDER_BLEND_274: u32 = 0x274;
-const RIDER_SPEED_A: u32 = 0x2b0;
-const RIDER_SPEED_B: u32 = 0x2a4;
-/// The event filter flags of a rider and of a board.
-const RIDER_EVENT_FLAGS: u32 = 0x364;
+/// The event filter flags of a board (the rider's are `Rider::anim_filter`).
 const BOARD_EVENT_FLAGS: u32 = 0xcd8;
-/// The rider's sound state: a pending-sounds word and a count.
-const RIDER_SOUND_PENDING: u32 = 0x874;
-const RIDER_SOUND_COUNT: u32 = 0x87c;
 
 // An animation sequence (`AnimSequence`).
 /// The first word: the sequence's kind / animation table id.
@@ -231,12 +222,17 @@ fn bank_id(c: &mut Cpu, bank: u32, key: u32) -> u32 {
 
 // --- The per-type blends. ----------------------------------------------------------------------
 
-/// The blend value of the per-type updates: `rider->field`, negated when `rider->flip` is
-/// non-zero (`negate_if_flipped`) or, the other way round, when it is zero.
-fn blend_value(c: &mut Cpu, this: u32, field: u32, negate_if_flipped: bool) -> FpuF32 {
+/// The blend value of the per-type updates: the rider's `field`, negated when it is riding
+/// fakie (`negate_if_flipped`) or, the other way round, when it is not.
+fn blend_value(
+    c: &mut Cpu,
+    this: u32,
+    field: fn(&Rider) -> f32,
+    negate_if_flipped: bool,
+) -> FpuF32 {
     let rider = rd32(c, this + RA_RIDER);
-    let flipped = rd32(c, rider + RIDER_FLIP) != 0;
-    let raw = rdf(c, rider + field);
+    let (flipped, raw) = read_rider(c, rider, |r| (r.is_riding_fakie != 0, field(r)));
+    let raw = FpuF32::from_f32(raw);
     if flipped == negate_if_flipped {
         -raw
     } else {
@@ -274,10 +270,10 @@ fn call_blend4(
 }
 
 /// `void RiderAnim_UpdateSeqType03(RiderAnim *self, void *list, int *seq)` (0x104110): the
-/// blend value from `rider->0x1fc`, the keys for sequence kinds 7 and 0xa (else the third set),
+/// blend value from `rider->slewed[1].cur`, the keys for sequence kinds 7 and 0xa (else the third set),
 /// then `RiderAnim_BlendSeq2`.
 pub fn update_seq_type03(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
-    let blend = blend_value(c, this, RIDER_BLEND_1FC, true);
+    let blend = blend_value(c, this, |r| r.slewed[1].cur, true);
     let keys = match rd32(c, seq + SEQ_ID) {
         0x7 => [0x11, 0xf, 0x10],
         0xa => [0x1a, 0x17, 0x19],
@@ -289,7 +285,7 @@ pub fn update_seq_type03(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 /// `void RiderAnim_UpdateSeqType04(RiderAnim *self, void *list, int *seq)` (0x104178): the keys
 /// for sequence kinds 6, 8, 0xe and 0xf (else the fifth set), then `RiderAnim_BlendSeq4`.
 pub fn update_seq_type04(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
-    let blend = blend_value(c, this, RIDER_BLEND_1FC, true);
+    let blend = blend_value(c, this, |r| r.slewed[1].cur, true);
     let keys = match rd32(c, seq + SEQ_ID) {
         0x6 => [0xe, 0xd, 0xa, 0xb, 0xc],
         0x8 => [0x16, 0x15, 0x12, 0x13, 0x14],
@@ -301,10 +297,10 @@ pub fn update_seq_type04(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 }
 
 /// `void RiderAnim_UpdateSeqType05(RiderAnim *self, void *list, int *seq)` (0x104238): the blend
-/// value from `rider->0x238`, the keys for sequence kinds 0x12 and 0x13 (else the third set),
+/// value from `rider->slewed[6].cur`, the keys for sequence kinds 0x12 and 0x13 (else the third set),
 /// then `RiderAnim_BlendSeq2`.
 pub fn update_seq_type05(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
-    let blend = blend_value(c, this, RIDER_BLEND_238, true);
+    let blend = blend_value(c, this, |r| r.slewed[6].cur, true);
     let keys = match rd32(c, seq + SEQ_ID) {
         0x12 => [0x41, 0x3f, 0x40],
         0x13 => [0x44, 0x42, 0x43],
@@ -314,15 +310,15 @@ pub fn update_seq_type05(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 }
 
 /// `void RiderAnim_UpdateSeqType06(RiderAnim *self, void *list, int *seq)` (0x1042a8): the blend
-/// value from `rider->0x214`, negated when `rider->0x320` is zero, then `RiderAnim_BlendSeq2`
+/// value from `rider->slewed[3].cur`, negated when `rider->is_riding_fakie` is zero, then `RiderAnim_BlendSeq2`
 /// with the keys 0x24, 0x21, 0x22.
 pub fn update_seq_type06(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
-    let blend = blend_value(c, this, RIDER_BLEND_214, false);
+    let blend = blend_value(c, this, |r| r.slewed[3].cur, false);
     call_blend2(c, this, list, seq, [0x24, 0x21, 0x22], blend)
 }
 
 /// `void RiderAnim_UpdateSeqType0A(RiderAnim *self, void *list, int *seq)` (0x1042e0): the keys
-/// for sequence kinds 0xda, 0xe2 and 0xea (else the fourth set), `f13` from `rider->0x238`, then
+/// for sequence kinds 0xda, 0xe2 and 0xea (else the fourth set), `f13` from `rider->slewed[6].cur`, then
 /// `RiderAnim_ScrubSeq(self, list, seq, a3, t0)`.
 pub fn update_seq_type0a(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
     let (a3, t0) = match rd32(c, seq + SEQ_ID) {
@@ -332,7 +328,7 @@ pub fn update_seq_type0a(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
         _ => (0x185, 0x186),
     };
     let rider = rd32(c, this + RA_RIDER);
-    let blend = rdf(c, rider + RIDER_BLEND_238);
+    let blend = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[6].cur));
     set_fpr(c, 13, blend);
     set_t(c, &[t0]);
     gcall(c, SCRUB_SEQ, [this, list, seq, a3])
@@ -346,12 +342,12 @@ pub fn update_seq_type0c(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 }
 
 /// `void RiderAnim_UpdateSeqType09(RiderAnim *self, void *list, int *seq)` (0x104660): `f13`
-/// from `rider->0x244`, the keys for sequence kind 0x2d (else the second pair), then
+/// from `rider->slewed[7].cur`, the keys for sequence kind 0x2d (else the second pair), then
 /// `RiderAnim_ScrubSeq(self, list, seq, a3, t0)`.
 pub fn update_seq_type09(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
     let kind = rd32(c, seq + SEQ_ID);
     let rider = rd32(c, this + RA_RIDER);
-    let blend = rdf(c, rider + RIDER_BLEND_244);
+    let blend = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[7].cur));
     set_fpr(c, 13, blend);
     let (t0, a3) = if kind == 0x2d {
         (0x160, 0x161)
@@ -363,13 +359,13 @@ pub fn update_seq_type09(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 }
 
 /// `void RiderAnim_UpdateSeqType0F(RiderAnim *self, void *list, int *seq)` (0x1046b0): `f13 =
-/// min(2x - 1, 1)` clamped from below at -1 for `x = rider->0x274` (the compare latches FCC),
+/// min(2x - 1, 1)` clamped from below at -1 for `x = rider->slewed[11].cur` (the compare latches FCC),
 /// the keys for sequence kind 0x1c (else the second set), then `RiderAnim_BlendSeq2`.
 pub fn update_seq_type0f(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> {
     let one = FpuF32::ONE;
     let neg_one = FpuF32(0xbf80_0000);
     let rider = rd32(c, this + RA_RIDER);
-    let x = rdf(c, rider + RIDER_BLEND_274);
+    let x = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[11].cur));
     let doubled = x + x - one;
     let le = neg_one.le(doubled);
     set_fcc(c, le);
@@ -385,12 +381,12 @@ pub fn update_seq_type0f(c: &mut Cpu, this: u32, list: u32, seq: u32) -> R<u32> 
 // --- Accessors. --------------------------------------------------------------------------------
 
 /// `void RiderAnim_SetRider(RiderAnim *self, Rider *rider)` (0x104d38): clear `self->actor`
-/// (`+0x64`), set `self->rider` (`+0x60`), copy `rider->0x780` to `self->0x54`. Returns the
+/// (`+0x64`), set `self->rider` (`+0x60`), copy `rider->anim_model` to `self->0x54`. Returns the
 /// copied word (what the old body leaves in `v0`).
 pub fn set_rider(c: &mut Cpu, this: u32, rider: u32) -> u32 {
     wr32(c, this + RA_ACTOR, 0);
     wr32(c, this + RA_RIDER, rider);
-    let id = rd32(c, rider + RIDER_ID);
+    let id = read_rider(c, rider, |r| r.anim_model);
     wr32(c, this + RA_ID, id);
     id
 }
@@ -408,7 +404,7 @@ pub fn set_actor(c: &mut Cpu, this: u32, actor: u32) -> u32 {
 
 /// `int RiderAnim_v04(RiderAnim *self, int event)` (0x104cf8): the animation for `event` from
 /// the global event map (`gp + 0xd0c`) with the filter flags of the board (`self->actor` ->
-/// `+0xcd8`) if there is one, else of the rider (`self->rider` -> `+0x364`), else 0. Returns
+/// `+0xcd8`) if there is one, else of the rider (`self->rider` -> `anim_filter`), else 0. Returns
 /// what `AIAnimEventMap_PickAnim(map, event, flags)` returns (`a3` is passed through).
 pub fn v04(c: &mut Cpu, this: u32, event: u32, a3_stale: u32) -> R<u32> {
     let board = rd32(c, this + RA_ACTOR);
@@ -417,7 +413,7 @@ pub fn v04(c: &mut Cpu, this: u32, event: u32, a3_stale: u32) -> R<u32> {
     } else {
         let rider = rd32(c, this + RA_RIDER);
         if rider != 0 {
-            rd32(c, rider + RIDER_EVENT_FLAGS)
+            read_rider(c, rider, |r| r.anim_filter)
         } else {
             0
         }
@@ -468,7 +464,7 @@ pub fn seq_type01_update(c: &mut Cpu, list: u32, seq: u32, dt: FpuF32, a3_stale:
 }
 
 /// `int RiderAnim_UpdateSeqType07(RiderAnim *self, SeqList *list, AnimSequence *seq, float dt)`
-/// (0x104358): a scrubbed sequence. Track 0's time is `max(|rider->0x2b0|, |rider->0x2a4|) *
+/// (0x104358): a scrubbed sequence. Track 0's time is `max(|rider->slewed[16].cur|, |rider->slewed[15].cur|) *
 /// seq->length` (the compare latches FCC); then the weight fade advances by `dt * (1/60)` and,
 /// when it finished, the sequence leaves the list. Returns whether it was removed.
 pub fn update_seq_type07(
@@ -480,8 +476,9 @@ pub fn update_seq_type07(
     a3_stale: u32,
 ) -> R<u32> {
     let rider = rd32(c, this + RA_RIDER);
-    let a = rdf(c, rider + RIDER_SPEED_A).abs();
-    let b = rdf(c, rider + RIDER_SPEED_B).abs();
+    let (a, b) = read_rider(c, rider, |r| (r.slewed[16].cur, r.slewed[15].cur));
+    let a = FpuF32::from_f32(a).abs();
+    let b = FpuF32::from_f32(b).abs();
     let a_lt_b = a.lt(b);
     set_fcc(c, a_lt_b);
     let m = if a_lt_b { b } else { a };
@@ -658,7 +655,7 @@ pub fn blend_seq4(
 /// (0x1036a0): look the sequence's animation type up in the animation table (`AnimTable_GetEntry`
 /// of the sequence's first word) and run the matching per-type update (types 0..15, through the
 /// identity table [`SEQ_TYPES`]; `f12` is `dt` again for the call); when it returned zero and
-/// the sequence's owner (`anim->rider`) has sounds pending (`+0x874` non-zero and `+0x87c` a
+/// the sequence's owner (`anim->rider`) has sounds pending (`is_human` non-zero and `is_local` a
 /// non-zero count), fire the sequence's sound events. Returns what the old body leaves in
 /// `v0`.
 pub fn update_sequence(
@@ -683,9 +680,10 @@ pub fn update_sequence(
         let owner = rd32(c, anim + RA_RIDER);
         let mut fire = false;
         if owner != 0 {
-            v0 = rd32(c, owner + RIDER_SOUND_PENDING);
+            // The pending-sounds word and the count (`is_human` and `is_local` in the reference).
+            v0 = read_rider(c, owner, |r| r.is_human as u32);
             if v0 != 0 {
-                v0 = rd32(c, owner + RIDER_SOUND_COUNT);
+                v0 = read_rider(c, owner, |r| r.is_local as u32);
                 fire = v0 != 0;
             }
         }
@@ -794,18 +792,9 @@ const RA_SEQ_LIST_COUNT: u32 = 6;
 const STREAM_WRITE_SLOT: u32 = 1;
 const STREAM_READ_SLOT: u32 = 2;
 
-// The rider fields the later per-type updates read.
-/// The two lean values of type 0B (the larger magnitude drives the blend).
-const RIDER_LEAN_A: u32 = 0x28c;
-const RIDER_LEAN_B: u32 = 0x298;
-/// Type 08: the rider's data pointer and its speed scale.
-const RIDER_DATA: u32 = 0x77c;
-const DATA_SCALE: u32 = 0x2a0;
-/// Type 0E / 0D: the values that position track 0.
-const RIDER_VALUE_0E: u32 = 0x268;
-const RIDER_VALUE_0D: u32 = 0x280;
-/// Sequence-end type 09: the rider's mode word (1 picks animation 0x1c, else 0x24).
-const RIDER_MODE: u32 = 0x330;
+/// Type 08: the speed scale in the rider's handler (`GateControl::gate_anticipate`).
+#[cfg(all(test, feature = "ee-reference"))]
+const DATA_SCALE: u32 = GATE_CONTROL + 0x10;
 
 /// More `.lit4` 1/60 entries (ticks to seconds), subtracted from `gp`.
 const TICK_SCRUB: u32 = 0x7f70;
@@ -1053,11 +1042,11 @@ pub fn seq_end_type08(c: &mut Cpu, anim: u32, list: u32, seq: u32, _a3: u32) -> 
     replace_with(c, anim, list, seq, 0x13)
 }
 
-/// `RiderAnim_SeqEndType09` (0x104bd8): animation 0x1c when the rider's mode (`+0x330`) is 1,
+/// `RiderAnim_SeqEndType09` (0x104bd8): animation 0x1c when the rider's `press_mode` is 1,
 /// else 0x24.
 pub fn seq_end_type09(c: &mut Cpu, anim: u32, list: u32, seq: u32, _a3: u32) -> R<u32> {
     let rider = rd32(c, anim + RA_RIDER);
-    let id = if rd32(c, rider + RIDER_MODE) == 1 {
+    let id = if read_rider(c, rider, |r| r.press_mode) == 1 {
         0x1c
     } else {
         0x24
@@ -1130,8 +1119,9 @@ pub fn update_seq_type0b(
 
     // m = max(|a|, |b|), clamped to [0, 1].
     let actor = rd32(c, this + RA_RIDER);
-    let a = rdf(c, actor + RIDER_LEAN_A).abs();
-    let b = rdf(c, actor + RIDER_LEAN_B).abs();
+    let (a, b) = read_rider(c, actor, |r| (r.slewed[13].cur, r.slewed[14].cur));
+    let a = FpuF32::from_f32(a).abs();
+    let b = FpuF32::from_f32(b).abs();
     let m = if c_lt_s(c, a, b) { b } else { a };
     let in_range = FpuF32::ZERO.le(m);
     set_fcc(c, in_range);
@@ -1160,7 +1150,7 @@ pub fn update_seq_type0b(
 }
 
 /// `int RiderAnim_UpdateSeqType08(RiderAnim *self, AnimSeqList *list, AnimSequence *seq, float
-/// dt)` (0x1045d8): track 0's time is `seq->0x10 * rider->data->scale` (`rider + 0x77c`, `+
+/// dt)` (0x1045d8): track 0's time is `seq->0x10 * rider->data->scale` (`rider_handler`, `+
 /// 0x2a0`); then the fade (returns 1 when the sequence left `list`, else 0).
 pub fn update_seq_type08(
     c: &mut Cpu,
@@ -1172,8 +1162,10 @@ pub fn update_seq_type08(
 ) -> R<u32> {
     let rider = rd32(c, this + RA_RIDER);
     let speed = rdf(c, seq + SEQ_LENGTH0);
-    let data = rd32(c, rider + RIDER_DATA);
-    let scale = rdf(c, data + DATA_SCALE);
+    let data = read_rider(c, rider, |r| r.rider_handler);
+    let scale = FpuF32::from_f32(read_gate_control(c, data + GATE_CONTROL, |g| {
+        g.gate_anticipate
+    }));
     set_f12(c, speed * scale);
     gcall(c, SET_TRACK_TIME, [seq, 0, seq, a3])?;
     let k = tick(c, TICK_TYPE08);
@@ -1194,7 +1186,7 @@ pub fn update_seq_type0e(
 ) -> R<u32> {
     let state = rd32(c, seq + SEQ_ID);
     let rider = rd32(c, this + RA_RIDER);
-    let value = rdf(c, rider + RIDER_VALUE_0E);
+    let value = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[10].cur));
     let t = if state == 0x19 || state == 0x21 {
         let inv = FpuF32::ONE - value;
         let in_range = FpuF32::ZERO.le(inv);
@@ -1228,7 +1220,7 @@ pub fn update_seq_type0d(
 ) -> R<u32> {
     let state = rd32(c, seq + SEQ_ID);
     let rider = rd32(c, this + RA_RIDER);
-    let mag = rdf(c, rider + RIDER_VALUE_0D).abs();
+    let mag = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[12].cur)).abs();
     let t = if state == 0x25 || state == 0x26 {
         FpuF32::ONE - mag
     } else {
@@ -1564,6 +1556,26 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_words};
+
+    /// The rider offsets the fixtures write raw.
+    const RIDER_FLIP: u32 = 0x320;
+    const RIDER_BLEND_1FC: u32 = 0x1fc;
+    const RIDER_BLEND_214: u32 = 0x214;
+    const RIDER_BLEND_238: u32 = 0x238;
+    const RIDER_BLEND_244: u32 = 0x244;
+    const RIDER_BLEND_274: u32 = 0x274;
+    const RIDER_SPEED_A: u32 = 0x2b0;
+    const RIDER_SPEED_B: u32 = 0x2a4;
+    const RIDER_EVENT_FLAGS: u32 = 0x364;
+    const RIDER_SOUND_PENDING: u32 = 0x874;
+    const RIDER_SOUND_COUNT: u32 = 0x87c;
+    const RIDER_ID: u32 = 0x780;
+    const RIDER_LEAN_A: u32 = 0x28c;
+    const RIDER_LEAN_B: u32 = 0x298;
+    const RIDER_DATA: u32 = 0x77c;
+    const RIDER_VALUE_0E: u32 = 0x268;
+    const RIDER_VALUE_0D: u32 = 0x280;
+    const RIDER_MODE: u32 = 0x330;
 
     const SEEDS: u32 = 300;
     const SALT: u64 = 0x7a1d_0000;

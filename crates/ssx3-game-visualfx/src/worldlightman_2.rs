@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{read_cheat_fx, with_cheat_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -361,29 +362,32 @@ pub fn rider_base_load_cheat_code(c: &mut Cpu, this: u32, stream_full: u64) -> R
     let delta = c.lh(vt.wrapping_add(STREAM_SLOT_READ)) as u32;
     let target = c.lw(vt.wrapping_add(STREAM_SLOT_READ + 4)) as u32;
     let stream_this = sx(stream.wrapping_add(delta));
-    let dst = sx(this.wrapping_add(CHEAT_OFFSET));
-    call_full(
-        c,
-        target,
-        [stream_this, dst, CHEAT_LEN, stream_full, 0, 0, 0, 0],
-    )?;
+    let dst_lo = this.wrapping_add(CHEAT_OFFSET);
+    let dst = sx(dst_lo);
+    // The stream's reader writes the four cheat-state bytes at `dst`.
+    c.lend_at(&[dst_lo], |c| {
+        call_full(
+            c,
+            target,
+            [stream_this, dst, CHEAT_LEN, stream_full, 0, 0, 0, 0],
+        )
+    })?;
     Ok(())
 }
 
 /// `void RiderBase_ClearCheatCodeEvents(Rider* rider)` (0x002f6b28): clear the low
 /// cheat-event bits of the byte at `+7`, leaving the masked value in `v0`.
 pub fn rider_base_clear_cheat_code_events(c: &mut Cpu, this: u32) -> u32 {
-    let addr = this.wrapping_add(7);
-    let byte = c.bus.read8(addr) as u32;
+    let byte = read_cheat_fx(c, this, |x| x.m_cheat_state.m_misc) as u32;
     let masked = byte & 0x8f;
-    c.bus.write8(addr, masked as u8);
+    with_cheat_fx(c, this, |x| x.m_cheat_state.m_misc = masked as u8);
     masked
 }
 
 /// `int RiderBase_GetCheatCodeEvents(Rider* rider)` (0x002f6b38): the high cheat-event bits of
 /// the byte at `+7`.
 pub fn rider_base_get_cheat_code_events(c: &mut Cpu, this: u32) -> u32 {
-    let byte = c.bus.read8(this.wrapping_add(7)) as u32;
+    let byte = read_cheat_fx(c, this, |x| x.m_cheat_state.m_misc) as u32;
     byte & 0x70
 }
 

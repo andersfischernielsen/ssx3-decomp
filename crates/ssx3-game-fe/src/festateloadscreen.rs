@@ -9,7 +9,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -171,7 +171,6 @@ mod screen {
 
 mod ai {
     pub const VTABLE: u32 = super::Ai::VTABLE;
-    pub const RIDER_ORDER: u32 = 0xec;
     #[cfg(all(test, feature = "ee-reference"))]
     pub const RIDERS: u32 = 0x28;
     #[cfg(all(test, feature = "ee-reference"))]
@@ -308,10 +307,8 @@ pub fn ai_set_rider_order_mode(c: &mut Cpu, this: u64, mode: u64) {
         return;
     }
     for (index, &rider) in riders.iter().enumerate().take(count as usize) {
-        c.sw(
-            field(sx(rider), ai::RIDER_ORDER),
-            if mode != 0 { index as u64 } else { 0 },
-        );
+        let order = if mode != 0 { index as i32 } else { 0 };
+        with_rider(c, rider, |x| x.race_ranking = order);
     }
     // The old loop walked `riders[index]` unbounded; past the table is a state the game
     // never reaches.

@@ -31,7 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,13 +55,8 @@ const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `Rider`: audio subobject (`+0x6c0`), progress (`+0x470`), view slot (`+0x870`), human/local
-/// flags (`+0x874`/`+0x87c`).
+/// `Rider`: the audio subobject stays in guest RAM (`+0x6c0`, the `cBeing` vtable).
 const RIDER_AUDIO: u32 = 0x6c0;
-const RIDER_PROGRESS: u32 = 0x470;
-const RIDER_VIEW: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// The race's rider table (`race::Ai::riders`), for the index arithmetic of the old body.
 const RACE_RIDERS: u32 = 0x28;
@@ -255,13 +250,10 @@ fn push_voice_entry(c: &mut Cpu, sys: u32, monitor: u32, sound: u32) -> R<u32> {
     Ok(table38)
 }
 
-/// The rider gate shared by the two wipeout triggers: `rider->+0x874` and `rider->+0x87c` must
-/// both be nonzero.
+/// The rider gate shared by the two wipeout triggers: `is_human` and `is_local` must both be
+/// nonzero.
 fn rider_ready(c: &mut Cpu, rider: u32) -> bool {
-    if c.lw(rider.wrapping_add(RIDER_HUMAN)) == 0 {
-        return false;
-    }
-    c.lw(rider.wrapping_add(RIDER_LOCAL)) != 0
+    read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0)
 }
 
 // --- SSXAudioSystem_AvalancheUpdateStub. -------------------------------------------------------
@@ -324,7 +316,7 @@ pub fn ssx_audio_system_play_wipeout_impact_sfx(
     if !rider_ready(c, rider_lo) {
         return Ok(());
     }
-    let view = rd32(c, rider_lo.wrapping_add(RIDER_VIEW));
+    let view = read_rider(c, rider_lo, |x| x.view_index as u32);
     let monitor = rd32(c, sys_lo.wrapping_add(AUDIO_MONITOR));
     let last_base = sys_lo.wrapping_add(AUDIO_LAST_TABLE);
     let last_at = last_base.wrapping_add(view.wrapping_shl(2));
@@ -375,7 +367,7 @@ pub fn ssx_audio_system_play_wipeout_slide_sfx(c: &mut Cpu, sys: u64, rider: u64
     if !rider_ready(c, rider_lo) {
         return Ok(());
     }
-    let view = rd32(c, rider_lo.wrapping_add(RIDER_VIEW));
+    let view = read_rider(c, rider_lo, |x| x.view_index as u32);
     let last_base = sys_lo.wrapping_add(AUDIO_LAST_TABLE);
     let last_at = last_base.wrapping_add(view.wrapping_shl(2));
     let last = FpuF32(c.bus.read32(last_at));
@@ -460,7 +452,7 @@ pub fn ssx_audio_system_rider_say2082(c: &mut Cpu, sys: u64, rider: u64, alt: u6
     if replay != 0 {
         return Ok(());
     }
-    let progress = FpuF32(rd32(c, rider_lo.wrapping_add(RIDER_PROGRESS)));
+    let progress = FpuF32(read_rider(c, rider_lo, |x| x.finish_time.to_bits()));
     if FpuF32::ZERO.le(progress) {
         return Ok(());
     }
@@ -473,7 +465,7 @@ pub fn ssx_audio_system_rider_say2082(c: &mut Cpu, sys: u64, rider: u64, alt: u6
     let need_follow = if check != 0 {
         true
     } else {
-        rd32(c, rider_lo.wrapping_add(RIDER_LOCAL)) == 0
+        read_rider(c, rider_lo, |x| x.is_local) == 0
     };
     if need_follow {
         let found = call_full(c, FIND_RIDER, &[sys, u64::MAX, alt])?;
@@ -597,6 +589,11 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_32`).
+    const RIDER_VIEW: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
+    const RIDER_PROGRESS: u32 = 0x470;
+
     const GATE: u32 = DATA + 0x24d0;
     const MAGIC: u32 = 0x5e20_003e;
 

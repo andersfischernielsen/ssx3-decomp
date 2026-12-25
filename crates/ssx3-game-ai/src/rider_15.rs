@@ -22,6 +22,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,10 +45,8 @@ const REPLAY_CACHE_UPDATE: u32 = 0x0026_d178;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
-/// The player's rider (`Rider_GetSubState`'s argument), input binding and replay cache.
+/// The player's rider (`Rider_GetSubState`'s argument; a virtual-base pointer, raw).
 const P_RIDER: u32 = 0x18;
-const P_BINDING: u32 = 0xdf0;
-const P_REPLAY: u32 = 0xdf8;
 
 /// Stick values are scaled to `0..=63` by this factor before the mask (`li at, 31.0`).
 const STICK_SCALE: FpuF32 = FpuF32(0x41f8_0000);
@@ -74,13 +73,13 @@ fn put_field(c: &mut Cpu, at: u32, bits: u32, shift: u32, v: u32) {
 
 /// `InputBinding_EvalBool(player->binding, id)`.
 fn eval_bool(c: &mut Cpu, player: u32, id: u32) -> R<u32> {
-    let binding = rd32(c, player.wrapping_add(P_BINDING));
+    let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
     gcall(c, EVAL_BOOL, [binding, id])
 }
 
 /// `InputBinding_EvalFloat(player->binding, id)`: the stick value (the callee's `f0`).
 fn eval_float(c: &mut Cpu, player: u32, id: u32) -> R<FpuF32> {
-    let binding = rd32(c, player.wrapping_add(P_BINDING));
+    let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
     gcall(c, EVAL_FLOAT, [binding, id])?;
     Ok(FpuF32(c.f[0]))
 }
@@ -242,7 +241,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
         _ => {}
     }
     // Let the replay cache record or play back the input.
-    let replay = rd32(c, player.wrapping_add(P_REPLAY));
+    let replay = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.replay_cache);
     if replay != 0 {
         gcall(c, REPLAY_CACHE_UPDATE, [replay, input])?;
     }
@@ -268,6 +267,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const P_BINDING: u32 = 0xdf0;
+    const P_REPLAY: u32 = 0xdf8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image};
     use ssx3_ee_rt::cpu::sx;

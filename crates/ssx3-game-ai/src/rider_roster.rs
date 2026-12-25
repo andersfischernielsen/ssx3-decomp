@@ -6,7 +6,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_98c8, frame_counter, "AI_GetFrameCounter"),
@@ -21,8 +21,6 @@ const APP_GP: u32 = 0x848;
 const APP_GAME_MODULE: u32 = 0x84;
 
 const PLAYER_RIDER: u32 = 0x18;
-/// Negative until the rider crosses the line.
-const RIDER_FINISH_TIME: u32 = 0x470;
 
 fn ai_get_frame_counter(c: &mut Cpu, gp: u32) -> u64 {
     let app = c.lw(gp.wrapping_sub(APP_GP)) as u32;
@@ -72,7 +70,8 @@ fn ai_all_players_finished(c: &mut Cpu, ai: u32) -> bool {
             return false;
         };
         let rider = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
-        let time = FpuF32(c.bus.read32(rider.wrapping_add(RIDER_FINISH_TIME)));
+        // Negative until the rider crosses the line.
+        let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32::ZERO.le(time) {
             return false;
         }

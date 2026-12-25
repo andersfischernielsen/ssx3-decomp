@@ -7,7 +7,8 @@
 
 use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::exec::Ctx;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 #[cfg(test)]
 thread_local! {
@@ -26,7 +27,7 @@ pub(crate) async fn rider_load(cx: &mut Ctx, rider: u32, immediate: bool) -> Flo
         gcall(cx.cpu(), 0x0011_c298, [rider])?;
         return Ok(());
     }
-    while cx.cpu().lw(rider + 0x880) as u32 != 7 {
+    while read_rider(cx.cpu(), rider, |r| r.load_step) != 7 {
         gcall(cx.cpu(), 0x0011_c298, [rider])?;
         cx.sleep(1).await;
     }
@@ -105,9 +106,10 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         let rider = if obj == 0 { 0 } else { c.lw(obj + 0x18) as u32 };
         let slot = ai_slot(c, i as usize, 6)?;
         c.object::<Ai>(this).riders[slot] = rider;
-        c.sw(rider + 0x86c, id as u64);
-        let slot_rider = rider;
-        c.sw(slot_rider + 0x870, id as u64);
+        with_rider(c, rider, |r| {
+            r.ai_index = id as i32;
+            r.view_index = id as i32;
+        });
         let t = gcall(c, 0x0014_7618, [iface, id])?;
         let gp = c.g[28][0] as u32;
         let app = c.lw(gp.wrapping_sub(0x848)) as u32;
@@ -122,24 +124,30 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         };
         if !net {
             c.sw(input + 4, map as u64);
-            c.sw(obj + 0xdf0, input as u64);
-            c.sw(obj + 0xdf4, device as u64);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = input;
+                p.pad = device;
+            });
             let r = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
-            c.sw(r + 0x870, id as u64);
+            with_rider(c, r, |r| r.view_index = id as i32);
         } else if !remote_pad {
             c.sw(input + 4, map as u64);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7140, [sync, input])?; // InputSync_AddLocalPad
-            c.sw(obj + 0xdf0, v as u64);
-            c.sw(obj + 0xdf4, device as u64);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = v as u32;
+                p.pad = device;
+            });
         } else {
-            c.sw(rider + 0x87c, 0);
+            with_rider(c, rider, |r| r.is_local = 0);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7280, [sync, map])?; // InputSync_AddRemotePad
-            c.sw(obj + 0xdf0, v as u64);
-            c.sw(obj + 0xdf4, 0);
+            with_player_fields(c, obj + OWN_FIELDS, |p| {
+                p.input = v as u32;
+                p.pad = 0;
+            });
         }
         let rider = c.lw(obj + 0x18) as u32;
         gcall(c, 0x0011_bb40, [rider])?; // Rider_CreateFocusBox
@@ -147,7 +155,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         gcall(c, 0x0011_bb98, [rider])?; // Rider_CreateRiderMetrix
         gcall(c, 0x0012_b498, [this, obj, i])?; // AI_ApplyPlayerRiderSettings
         let rider = c.lw(obj + 0x18) as u32;
-        c.sw(rider + 0x2f8, 0);
+        with_rider(c, rider, |r| r.boost_power_bar = 0.0);
         let slot_rider = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
         #[cfg(test)]
         if RIDER_LOAD_AS_CALL.with(|f| f.get()) {
@@ -172,9 +180,9 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         let (first, second): (i32, i32) = if host { (0, -2) } else { (-2, 0) };
         let [o0, o1] = c.read_object::<Ai, _>(this, |a| a.players);
         let r0 = c.lw(o0 + 0x18) as u32;
-        c.sw(r0 + 0x870, first as u32 as u64);
+        with_rider(c, r0, |r| r.view_index = first);
         let r1 = c.lw(o1 + 0x18) as u32;
-        c.sw(r1 + 0x870, second as u32 as u64);
+        with_rider(c, r1, |r| r.view_index = second);
     }
     gvcall(c, rm, 0xc, 1, &[])?;
     let a = c.object::<Ai>(this);

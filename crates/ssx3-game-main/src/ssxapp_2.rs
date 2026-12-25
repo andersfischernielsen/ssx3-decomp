@@ -8,14 +8,11 @@
 //! below. Calls into code that is still register-level stay `call_full` calls by address with
 //! whole 64-bit argument lanes (same-unit calls included, so the call logs match the generated
 //! bodies'). Count arguments and the instance-bind part/bone arguments keep their whole 64-bit
-//! signed comparisons; pointers and counts read with `lw` are sign-extended. The VU0 visibility
-//! microprograms (0xdb8/0xef0) stay hardware calls: `Nash_ClassifyEffect` loads VF20/21/22 and
-//! VI14 and runs 0xdb8 (its VI1 result is consumed by the following classify/flush call, so the
-//! hardware state stays live), `Nash_CollectPatches`/`Nash_CollectEffects` run 0xef0 on the
-//! sphere at `+0x140`/`+0x50`.
+//! signed comparisons; pointers and counts read with `lw` are sign-extended. The collect and
+//! classify passes do the work of the VU0 visibility microprograms (0xef0/0xdb8) on values, one
+//! `CullPass` per pass; an item's answer files it when the next one is classified.
 //!
-//! Floats: no arithmetic is performed. `Nash_ClassifyEffect` copies raw node/box words into VF20
-//! and VF21 (the `1.0f` w lanes are the constant `0x3f80_0000`); `CrowdMan2d_RenderSprites` writes
+//! Floats: no arithmetic is performed here. `CrowdMan2d_RenderSprites` writes
 //! the sprite argument vectors as raw words (`1.0f` and `100.0f`). The old FPU scratch registers
 //! (`f0..f6`, `f12`/`f13` untouched) are not reproduced.
 //!
@@ -41,7 +38,8 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
-use crate::ps2f::{Vec4, VuF32, vu0_scratch};
+use crate::nash_culling::{CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting};
+use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -54,9 +52,6 @@ type R<T> = Result<T, Unwound>;
 const WORLD_TRIGGER_MANAGER_DTOR: u32 = 0x002b_5988;
 const WORLD_GET_INSTANCE: u32 = 0x002d_1bd8;
 const CROWD_MAN2D_CLEAR_SLOT: u32 = 0x0022_9b90;
-const NASH_CLASSIFY_EFFECT: u32 = 0x0022_a270;
-const NASH_CLASSIFY_INSTANCE: u32 = 0x0022_9fc8;
-const NASH_CLASSIFY_PATCH: u32 = 0x0022_a128;
 const OCCLUSION_MAN_BUILD_VISIBLE: u32 = 0x0024_25c0;
 const VU0_UPLOAD_MATRIX_PAIR: u32 = 0x0022_9f30;
 const NASH_EMPTY_HOOK: u32 = 0x0022_9f80;
@@ -143,21 +138,14 @@ const CROWD_SLOT_COUNT: u32 = 64;
 const CROWD_SAVE_OFFSET: u32 = 0x08;
 const CROWD_SAVE_SIZE: u64 = 0x200;
 
-/// `Nash_ClassifyEffect` / `Nash_CollectEffects` / `Nash_ClassifyEffects` lists and pending node.
-const NASH_LAST: u32 = 0x7ab8;
-const NASH_LIST_A_COUNT: u32 = 0x78b4;
-const NASH_LIST_A: u32 = 0x78b8;
-const NASH_LIST_B_COUNT: u32 = 0x7abc;
-const NASH_LIST_B: u32 = 0x7ac0;
-const NASH_EMITTER_COUNT: u32 = 0x78b4;
-const NASH_EMITTERS: u32 = 0x78b8;
+/// The lists the collectors append to: a count, then the items.
+const NASH_EMITTER_COUNT: u32 = EMITTER_LISTS.whole;
+const NASH_EMITTERS: u32 = NASH_EMITTER_COUNT + 4;
 const NASH_LIGHT_COUNT: u32 = 0x7bc0;
 const NASH_LIGHTS: u32 = 0x7bc4;
 pub(crate) const NASH_SECTION_HOLDER: u32 = 0x90;
-const NASH_PATCH_COUNT: u32 = 0x50a8;
-const NASH_PATCHES: u32 = 0x50ac;
-const NASH_INSTANCE_FLUSH: u32 = 0x50a4;
-const NASH_PATCH_FLUSH: u32 = 0x78b0;
+const NASH_PATCH_COUNT: u32 = PATCH_LISTS.whole;
+const NASH_PATCHES: u32 = NASH_PATCH_COUNT + 4;
 /// A visible/node pair: source pointer at +0, clip/frustum word at +4, `8` bytes apart.
 pub(crate) const PAIR_NODE: u32 = 0x00;
 pub(crate) const PAIR_CLIP: u32 = 0x04;
@@ -172,16 +160,16 @@ const FX_SPHERE: u32 = 0x50;
 const KIND_EMITTER: u64 = 7;
 const KIND_LIGHT: u64 = 8;
 /// A patch: next at +0, sphere at +0x140, section byte at +0x155, logical section at +0x156.
-const PATCH_SPHERE: u32 = 0x140;
-const PATCH_SECTION: u32 = 0x155;
-const PATCH_LOGICAL: u32 = 0x156;
+pub(crate) const PATCH_SPHERE: u32 = 0x140;
+pub(crate) const PATCH_SECTION: u32 = 0x155;
+pub(crate) const PATCH_LOGICAL: u32 = 0x156;
 /// Section tables: holder -> tables; section entry (`8` bytes) state at +0x24, logical entry
 /// (`0x18` bytes) state at +0x3f0.
-const SECTION_STATE: u32 = 0x24;
-const LOGICAL_STATE: u32 = 0x3f0;
+pub(crate) const SECTION_STATE: u32 = 0x24;
+pub(crate) const LOGICAL_STATE: u32 = 0x3f0;
 const SECTION_ACTIVE: u32 = 6;
 const LOGICAL_ACTIVE: u32 = 3;
-const LOGICAL_STRIDE: u32 = 0x18;
+pub(crate) const LOGICAL_STRIDE: u32 = 0x18;
 
 /// An item (8 bytes): model at +0, argument at +4; the model's node list head is at +0x28.
 const ITEM_MODEL: u32 = 0x00;
@@ -242,14 +230,13 @@ pub(crate) fn section_active(
     c.bus.read32(logical_entry.wrapping_add(LOGICAL_STATE)) == LOGICAL_ACTIVE
 }
 
-#[inline]
-pub(crate) fn write_vi(c: &mut Cpu, id: u32, v: u32) {
-    c.bus.plat.write_ctrl(id, v);
-}
-
-#[inline]
-pub(crate) fn read_vi(c: &mut Cpu, id: u32) -> u32 {
-    c.bus.plat.read_ctrl(id)
+/// Are the sections of `patch` loaded? A patch without a logical section is never drawn.
+pub(crate) fn active_patch(c: &mut Cpu, set: u32, patch: u32) -> bool {
+    let holder = c.bus.read32(set.wrapping_add(NASH_SECTION_HOLDER));
+    let tables = c.bus.read32(holder);
+    let logical = c.lh(patch.wrapping_add(PATCH_LOGICAL)) as i32;
+    let section = c.lbu(patch.wrapping_add(PATCH_SECTION)) as u32;
+    logical >= 0 && section_active(c, tables, section, |_| logical)
 }
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp` (`sp` restored on completion).
@@ -266,68 +253,27 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- Nash_ClassifyEffect (0x0022a270). ---------------------------------------------------------
 
-/// `void Nash_ClassifyEffect(Nash* self, Node* node, u32 frustum)` (0x22a270): capture VI1 (the
-/// previous node's box-test answer), when `node` is non-null load the node's box and sphere into
-/// VF20..VF22 and run microprogram 0xdb8 with VI14 = `frustum` (the result is read by the next
-/// call or the null flush), then classify the pending `self+0x7ab8` node: VI1 0/3 appends it to
-/// list A (`+0x78b4`/`+0x78b8`), 4 appends it to list B (`+0x7abc`/`+0x7ac0`), 1/2/other append
-/// nothing; finally `self+0x7ab8` becomes `node`.
-pub fn nash_classify_effect(c: &mut Cpu, this: u32, node: u64, frustum: u32) {
-    let r = read_vi(c, 1);
+/// `void Nash_ClassifyEffect(Nash* self, Node* node, u32 occluders)` (0x22a270): test the box and
+/// sphere of `node`, an emitter, and file the emitter before it by its answer. A null node only
+/// files the last one.
+pub(crate) fn nash_classify_effect(
+    c: &mut Cpu,
+    pass: &mut CullPass,
+    this: u32,
+    node: u64,
+    occluders: u32,
+) {
+    let answer = pass.answer();
+    let item = node as u32;
     if node != 0 {
-        let n = node as u32;
-        let lo = Vec4 {
-            x: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN))),
-            y: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 4))),
-            z: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 8))),
-            w: VuF32(ONE_F32_BITS),
-        };
-        let hi = Vec4 {
-            x: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x0c))),
-            y: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x10))),
-            z: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x14))),
-            w: VuF32(ONE_F32_BITS),
-        };
-        vu0_scratch::set_vf(c, 20, 0b1111, lo);
-        vu0_scratch::set_vf(c, 21, 0b1111, hi);
-        c.lqc2(22, n.wrapping_add(NODE_SPHERE));
-        write_vi(c, 14, frustum);
-        c.vcallms(0x0db8);
+        pass.test_item(
+            c,
+            item.wrapping_add(NODE_BOX_MIN),
+            item.wrapping_add(NODE_SPHERE),
+            occluders,
+        );
     }
-    if r < 5 {
-        match r {
-            0 | 3 => {
-                let last = c.lw(this.wrapping_add(NASH_LAST));
-                if last != 0 {
-                    let count = c.lw(this.wrapping_add(NASH_LIST_A_COUNT));
-                    let slot = this
-                        .wrapping_add(NASH_LIST_A)
-                        .wrapping_add((count as u32).wrapping_shl(2));
-                    c.sw(slot, last);
-                    c.sw(
-                        this.wrapping_add(NASH_LIST_A_COUNT),
-                        sx((count as u32).wrapping_add(1)),
-                    );
-                }
-            }
-            4 => {
-                let last = c.lw(this.wrapping_add(NASH_LAST));
-                if last != 0 {
-                    let count = c.lw(this.wrapping_add(NASH_LIST_B_COUNT));
-                    let slot = this
-                        .wrapping_add(NASH_LIST_B)
-                        .wrapping_add((count as u32).wrapping_shl(2));
-                    c.sw(slot, last);
-                    c.sw(
-                        this.wrapping_add(NASH_LIST_B_COUNT),
-                        sx((count as u32).wrapping_add(1)),
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    c.sw(this.wrapping_add(NASH_LAST), node);
+    file_waiting(c, this, &EMITTER_LISTS, answer, item);
 }
 
 // --- WorldTriggerManager_DestroyInstance (0x002b4b48). -----------------------------------------
@@ -350,7 +296,7 @@ pub fn world_trigger_manager_destroy_instance(c: &mut Cpu) -> R<()> {
 /// `void Vu0_UploadMatrixPair(const Mat4* a, const Mat4* b)` (0x229f30): store both 4x4 matrices
 /// to VU0 data memory from qword 0x40 (`vi1 = 0x40`, eight `vsqi`). Leaves `v0 = 0x40`.
 pub fn vu0_upload_matrix_pair(c: &mut Cpu, first: u32, second: u32) -> u64 {
-    write_vi(c, 1, 0x40);
+    c.vu0().write_ctrl(1, 0x40);
     for matrix in [first, second] {
         for k in 0..4u32 {
             c.lqc2(1 + k as usize, matrix.wrapping_add(0x10 * k));
@@ -366,7 +312,7 @@ pub fn vu0_upload_matrix_pair(c: &mut Cpu, first: u32, second: u32) -> u64 {
 
 /// `void Nash_CollectPatches(Nash* this, NodePair* nodes, u64 count)` (0x22a698): walk the
 /// node pairs, append each patch whose section/logical-section states are active (6 and 3) and
-/// which is not culled (clipped pair word non-zero and VI1 from microprogram 0xef0 == 2).
+/// which is not hidden by one of the node's occluders.
 pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     if (count as i64) <= 0 {
         return;
@@ -374,6 +320,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     let mut remaining = count;
     let mut pair = nodes;
     let patches_base = this.wrapping_add(NASH_PATCHES);
+    let mut pass = CullPass::load(c);
     loop {
         let node = c.lw(pair.wrapping_add(PAIR_NODE)) as u32;
         remaining = sx((remaining as u32).wrapping_sub(1));
@@ -381,27 +328,10 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
         let next_pair = pair.wrapping_add(PAIR_SIZE);
         if patch != 0 {
             loop {
-                let holder = c.lw(this.wrapping_add(NASH_SECTION_HOLDER)) as u32;
-                let tables = c.lw(holder) as u32;
-                let logical = c.lh((patch as u32).wrapping_add(PATCH_LOGICAL)) as i64;
-                let clipped = c.lw(pair.wrapping_add(PAIR_CLIP));
-                let active = if logical >= 0 {
-                    let section = c.lbu((patch as u32).wrapping_add(PATCH_SECTION)) as u32;
-                    section_active(c, tables, section, |_| logical as i32)
-                } else {
-                    false
-                };
-                if active {
-                    let culled = if clipped != 0 {
-                        let sphere = (patch as u32).wrapping_add(PATCH_SPHERE);
-                        c.lqc2(22, sphere);
-                        write_vi(c, 14, clipped as u32);
-                        c.vcallms(0x0ef0);
-                        read_vi(c, 1) == 2
-                    } else {
-                        false
-                    };
-                    if !culled {
+                let occluders = c.lw(pair.wrapping_add(PAIR_CLIP)) as u32;
+                if active_patch(c, this, patch as u32) {
+                    let sphere = (patch as u32).wrapping_add(PATCH_SPHERE);
+                    if occluders == 0 || !pass.hidden(c, sphere, occluders) {
                         let n = c.lw(this.wrapping_add(NASH_PATCH_COUNT));
                         let slot = patches_base.wrapping_add((n as u32).wrapping_shl(2));
                         c.sw(slot, patch);
@@ -422,6 +352,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
             break;
         }
     }
+    pass.publish(c);
 }
 
 // --- CrowdMan2d_RenderSprites (0x229ba8). ------------------------------------------------------
@@ -523,8 +454,9 @@ pub fn crowd_man_2d_render_sprites(c: &mut Cpu, this: u32) -> R<()> {
 /// `void Nash_ClassifyEffects(Nash* self, Item* items, u64 n)` (0x22a4a8): for each item walk the
 /// model's node list (`model+0x28`): type-7 nodes go to `Nash_ClassifyEffect(self, node,
 /// item->arg)`, type-8 nodes are appended to the light/node list (`+0x7bc0`/`+0x7bc4`). Then, if
-/// the pending node at `self+0x7ab8` is set, flush with `Nash_ClassifyEffect(self, 0, 0)`.
-pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) -> R<()> {
+/// the last emitter still waits, file it.
+pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) {
+    let mut pass = CullPass::load(c);
     let mut remaining = count;
     let mut item_ptr = items;
     if (remaining as i64) > 0 {
@@ -539,8 +471,7 @@ pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) -> 
                     let kind = c.lw((node as u32).wrapping_add(NODE_TYPE));
                     if kind == KIND_EMITTER {
                         let a = c.lw(item.wrapping_add(ITEM_ARG));
-                        let _ =
-                            call_full(c, NASH_CLASSIFY_EFFECT, [sx(this), node, a, 0, 0, 0, 0, 0])?;
+                        nash_classify_effect(c, &mut pass, this, node, a as u32);
                     } else if kind == KIND_LIGHT {
                         let n = c.lw(this.wrapping_add(NASH_LIGHT_COUNT));
                         let slot = this
@@ -564,17 +495,17 @@ pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) -> 
             }
         }
     }
-    if c.lw(this.wrapping_add(NASH_LAST)) != 0 {
-        let _ = call_full(c, NASH_CLASSIFY_EFFECT, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    if c.lw(this.wrapping_add(EMITTER_LISTS.pending)) != 0 {
+        nash_classify_effect(c, &mut pass, this, 0, 0);
     }
-    Ok(())
+    pass.publish(c);
 }
 
 // --- Nash_CollectEffects (0x0022a770). ---------------------------------------------------------
 
 /// `void Nash_CollectEffects(Nash* this, NodePair* nodes, u64 count)` (0x22a770): walk the
 /// visible node pairs' effect lists (`node+0x28`): type-7 emitters are appended to
-/// `+0x78b4`/`+0x78b8` unless clipped and culled by microprogram 0xef0 (`VI1 == 2`); type-8
+/// `+0x78b4`/`+0x78b8` unless one of the node's occluders hides them; type-8
 /// lights are always appended to `+0x7bc0`/`+0x7bc4`; other kinds are skipped.
 pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     if (count as i64) <= 0 {
@@ -582,6 +513,7 @@ pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     }
     let mut remaining = count;
     let mut pair = nodes;
+    let mut pass = CullPass::load(c);
     loop {
         let node = c.lw(pair) as u32;
         remaining = sx((remaining as u32).wrapping_sub(1));
@@ -591,14 +523,9 @@ pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
             loop {
                 let kind = c.lw((fx as u32).wrapping_add(FX_KIND));
                 let append_emitter = if kind == KIND_EMITTER {
-                    let clipped = c.lw(pair.wrapping_add(PAIR_CLIP));
-                    !(clipped != 0 && {
-                        let sphere = (fx as u32).wrapping_add(FX_SPHERE);
-                        c.lqc2(22, sphere);
-                        write_vi(c, 14, clipped as u32);
-                        c.vcallms(0x0ef0);
-                        read_vi(c, 1) == 2
-                    })
+                    let occluders = c.lw(pair.wrapping_add(PAIR_CLIP)) as u32;
+                    let sphere = (fx as u32).wrapping_add(FX_SPHERE);
+                    occluders == 0 || !pass.hidden(c, sphere, occluders)
                 } else {
                     false
                 };
@@ -634,14 +561,16 @@ pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
             break;
         }
     }
+    pass.publish(c);
 }
 
 // --- Nash_ClassifyInstances (0x0022a368). ------------------------------------------------------
 
 /// `void Nash_ClassifyInstances(Nash* self, List* lists, u64 count)` (0x22a368): for each list
 /// call `Nash_ClassifyInstance(self, node, list->frustum)` for every node of `list->src+0x20`,
-/// then flush with `(self, 0, 0)` when `self+0x50a4` is set.
-pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) -> R<()> {
+/// then file the last one when it still waits.
+pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
+    let mut pass = CullPass::load(c);
     let mut remaining = count;
     let mut list_ptr = lists;
     if (remaining as i64) > 0 {
@@ -652,18 +581,14 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) -
             let mut node = c.lw(src.wrapping_add(SRC_INSTANCE_HEAD));
             let next_list = list.wrapping_add(LIST_SIZE);
             if node != 0 {
-                let mut frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 loop {
-                    let _ = call_full(
-                        c,
-                        NASH_CLASSIFY_INSTANCE,
-                        [sx(this), node, frustum, 0, 0, 0, 0, 0],
-                    )?;
+                    nash_classify_instance(c, &mut pass, this, node, occluders);
                     node = c.lw(node as u32);
                     if node == 0 {
                         break;
                     }
-                    frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                    occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 }
             }
             list_ptr = next_list;
@@ -672,18 +597,19 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) -
             }
         }
     }
-    if c.lw(this.wrapping_add(NASH_INSTANCE_FLUSH)) != 0 {
-        let _ = call_full(c, NASH_CLASSIFY_INSTANCE, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    if c.lw(this.wrapping_add(INSTANCE_LISTS.pending)) != 0 {
+        nash_classify_instance(c, &mut pass, this, 0, 0);
     }
-    Ok(())
+    pass.publish(c);
 }
 
 // --- Nash_ClassifyPatches (0x0022a408). --------------------------------------------------------
 
 /// `void Nash_ClassifyPatches(Nash* self, List* lists, u64 count)` (0x22a408): for each list call
-/// `Nash_ClassifyPatch(self, node, list->frustum)` for every node of `list->src+0x24`, then flush
-/// with `(self, 0, 0)` when `self+0x78b0` is set.
-pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) -> R<()> {
+/// `Nash_ClassifyPatch(self, node, list->frustum)` for every node of `list->src+0x24`, then file
+/// the last one when it still waits.
+pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
+    let mut pass = CullPass::load(c);
     let mut remaining = count;
     let mut list_ptr = lists;
     if (remaining as i64) > 0 {
@@ -694,18 +620,14 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) -> 
             let mut node = c.lw(src.wrapping_add(SRC_PATCH_HEAD));
             let next_list = list.wrapping_add(LIST_SIZE);
             if node != 0 {
-                let mut frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 loop {
-                    let _ = call_full(
-                        c,
-                        NASH_CLASSIFY_PATCH,
-                        [sx(this), node, frustum, 0, 0, 0, 0, 0],
-                    )?;
+                    nash_classify_patch(c, &mut pass, this, node, occluders);
                     node = c.lw(node as u32);
                     if node == 0 {
                         break;
                     }
-                    frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                    occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 }
             }
             list_ptr = next_list;
@@ -714,10 +636,10 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) -> 
             }
         }
     }
-    if c.lw(this.wrapping_add(NASH_PATCH_FLUSH)) != 0 {
-        let _ = call_full(c, NASH_CLASSIFY_PATCH, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    if c.lw(this.wrapping_add(PATCH_LISTS.pending)) != 0 {
+        nash_classify_patch(c, &mut pass, this, 0, 0);
     }
-    Ok(())
+    pass.publish(c);
 }
 
 // --- CrowdMan2d_Remove (0x002297d8). -----------------------------------------------------------
@@ -983,7 +905,9 @@ fn a_nash_gather_visible(c: &mut Cpu) {
 
 fn a_nash_classify_effect(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    nash_classify_effect(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    let mut pass = CullPass::load(c);
+    nash_classify_effect(c, &mut pass, arg(c, 0), arg64(c, 1), arg(c, 2));
+    pass.publish(c);
     c.g[RA][0] = ra;
     c.pc = ra as u32;
 }
@@ -1017,8 +941,9 @@ fn a_crowd_man_2d_render_sprites(c: &mut Cpu) {
 
 fn a_nash_classify_effects(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = nash_classify_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    nash_classify_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 fn a_nash_collect_effects(c: &mut Cpu) {
@@ -1030,14 +955,16 @@ fn a_nash_collect_effects(c: &mut Cpu) {
 
 fn a_nash_classify_instances(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = nash_classify_instances(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    nash_classify_instances(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 fn a_nash_classify_patches(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = nash_classify_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    nash_classify_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 fn a_crowd_man2d_remove(c: &mut Cpu) {
@@ -1105,8 +1032,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::nash_culling::{self, scene};
     use crate::ssx3_ee;
+    use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, row `ssxapp_2`).
@@ -1185,27 +1114,6 @@ mod tests {
         OVERRIDE_002B5988,
         f_002b5988__generated
     );
-    gated_fake!(
-        fake_classify_effect,
-        0x0022_a270,
-        s05,
-        OVERRIDE_0022A270,
-        f_0022a270__generated
-    );
-    gated_fake!(
-        fake_classify_instance,
-        0x0022_9fc8,
-        s05,
-        OVERRIDE_00229FC8,
-        f_00229fc8__generated
-    );
-    gated_fake!(
-        fake_classify_patch,
-        0x0022_a128,
-        s05,
-        OVERRIDE_0022A128,
-        f_0022a128__generated
-    );
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1230,21 +1138,6 @@ mod tests {
                 prev_cell(fake_world_trigger_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A270),
-                fake_classify_effect,
-                prev_cell(fake_classify_effect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229FC8),
-                fake_classify_instance,
-                prev_cell(fake_classify_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A128),
-                fake_classify_patch,
-                prev_cell(fake_classify_patch),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
                 fake_world_get_instance,
                 prev_cell(fake_world_get_instance),
@@ -1266,16 +1159,67 @@ mod tests {
         r
     }
 
-    /// Install a tiny VU0 microprogram at `addr` (`IADD vi1, vi14, vi0; NOP, E`) run by the
-    /// reference interpreter, so VI14 selects the VI1 answer of a program entry.
-    fn put_vu_program(c: &mut Cpu, addr: u32) {
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .hw
-            .vu0
-            .fallback = Some(ssx3_ps2::vu::reference::run_program);
-        let at = 0x1100_0000 + addr;
-        c.bus.write32(at, 0x8000_7070); // IADD vi1, vi14, vi0
-        c.bus.write32(at + 4, 0x4000_02ff); // NOP, E
+    /// The jump tables of the three classifiers.
+    fn put_classify_tables(c: &mut Cpu) {
+        for (table, whole, clipped, neither) in [
+            (0x0047_b340, 0x0022_a0d0, 0x0022_a0f8, 0x0022_a11c),
+            (0x0047_b360, 0x0022_a214, 0x0022_a23c, 0x0022_a260),
+            (0x0047_b380, 0x0022_a30c, 0x0022_a334, 0x0022_a358),
+        ] {
+            for (i, w) in [whole, neither, neither, whole, clipped]
+                .into_iter()
+                .enumerate()
+            {
+                put32(c, table + 4 * i as u32, w);
+            }
+        }
+    }
+
+    /// The loops call the classifiers directly.
+    fn classify_calls(c: &mut Cpu, row: &[u64; 7]) -> fakes::Map {
+        match row[0] {
+            0x0022_9fc8 | 0x0022_a128 | 0x0022_a270 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, row),
+        }
+    }
+
+    /// Section tables with most sections loaded.
+    fn put_sections(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, TABLES, 0x500 / 4);
+        put32(c, SELF + NASH_SECTION_HOLDER, HOLDER);
+        put32(c, HOLDER, TABLES);
+        for i in 0..4u32 {
+            for (at, active) in [
+                (i * 8 + SECTION_STATE, SECTION_ACTIVE),
+                (i * LOGICAL_STRIDE + LOGICAL_STATE, LOGICAL_ACTIVE),
+            ] {
+                let state = if r.next_u32() % 4 == 0 {
+                    r.next_u32() % 8
+                } else {
+                    active
+                };
+                put32(c, TABLES + at, state);
+            }
+        }
+    }
+
+    /// A loop's count: compared as signed 64 bits, then counted down in the low word.
+    fn loop_count(seed: u32) -> u64 {
+        match seed % 7 {
+            n @ 0..=3 => n as u64,
+            4 => 0x0000_0001_0000_0002,
+            5 => 0xffff_ffff_0000_0001,
+            _ => u64::MAX,
+        }
+    }
+
+    /// The occluder word of a node: none, one or several.
+    fn occluders(r: &mut Rng) -> u32 {
+        match r.next_u32() % 4 {
+            0 | 1 => 0,
+            2 => 1 << (r.next_u32() % 16),
+            _ => r.next_u32(),
+        }
     }
 
     // --- Nash_ClassifyEffect. -----------------------------------------------------------------
@@ -1287,10 +1231,12 @@ mod tests {
 
     fn old_classify_effect(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a270__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_classify_effect(c: &mut Cpu) {
         a_nash_classify_effect(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
@@ -1298,36 +1244,18 @@ mod tests {
         fakes::boundary_mapped(
             old_classify_effect,
             new_classify_effect,
-            96,
+            480,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_CLASSIFY_EFFECT);
-                put_vu_program(c, 0x0db8);
-                for (i, w) in [
-                    0x0022_a30c,
-                    0x0022_a358,
-                    0x0022_a358,
-                    0x0022_a30c,
-                    0x0022_a334,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    put32(c, 0x0047_b380 + 4 * i as u32, w);
-                }
+                put_classify_tables(c);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
                 fill(c, &mut r, NODE, 0x100 / 4);
-                put32(c, SELF + NASH_LIST_A_COUNT, seed % 4);
-                put32(c, SELF + NASH_LIST_B_COUNT, (seed / 4) % 4);
+                put32(c, SELF + EMITTER_LISTS.whole, seed % 4);
+                put32(c, SELF + EMITTER_LISTS.clipped, (seed / 4) % 4);
                 let last = if seed % 3 == 0 { 0 } else { NODE + 0x200 };
-                put32(c, SELF + NASH_LAST, last);
-                put_vec(
-                    c,
-                    NODE + NODE_SPHERE,
-                    [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                );
-                for k in 0..6u32 {
-                    put32(c, NODE + NODE_BOX_MIN + 4 * k, r.edge_f32());
-                }
+                put32(c, SELF + EMITTER_LISTS.pending, last);
+                scene::put_item(c, &mut r, NODE + NODE_BOX_MIN, NODE + NODE_SPHERE);
                 let vi1 = match seed % 8 {
                     0 => 0,
                     1 => 1,
@@ -1350,7 +1278,7 @@ mod tests {
                 } else {
                     0
                 };
-                let frustum = r.next_u32();
+                let frustum = occluders(&mut r);
                 let frustum_hi = if seed % 4 == 0 {
                     0x5555_0000_0000_0000
                 } else {
@@ -1400,14 +1328,25 @@ mod tests {
     // Branches: straight line; both matrices loaded (VF1..4 each) and eight `sqi` stores;
     // v0 = 0x40 stored to RESULT; pointer high halves ignored.
 
+    /// VU0's registers and the two matrices in its data memory.
+    fn record_matrices(c: &mut Cpu) {
+        scene::record(c, RESULT + 0x10);
+        for i in 0..8 {
+            let row = c.bus.read128(0x1100_4400 + 16 * i);
+            c.bus.write128(RESULT + 0x400 + 16 * i, row);
+        }
+    }
+
     fn old_upload_matrix_pair(c: &mut Cpu) {
         ssx3_ee::s05::f_00229f30__generated(c);
         put64(c, RESULT, c.g[V0][0]);
+        record_matrices(c);
     }
 
     fn new_upload_matrix_pair(c: &mut Cpu) {
         a_vu0_upload_matrix_pair(c);
         put64(c, RESULT, c.g[V0][0]);
+        record_matrices(c);
     }
 
     #[test]
@@ -1446,15 +1385,17 @@ mod tests {
     // Branches: count <= 0 (whole signed 64-bit: zero, -1, negative high word with low 1) and
     // positive (small 1..4 and high-word positive 0x1_0000_0000); node with no patch list and
     // with chains; patch filter: logical section negative, section state != 6, logical state
-    // != 3, active; clipped word 0 (no sphere test), non-zero with VI1 2 (culled) and VI1 1/3
+    // != 3, active; clipped word 0 (no sphere test), non-zero with a hidden and a visible sphere
     // (appended); count wrap/append order. Not reached: event back edges.
 
     fn old_collect_patches(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a698__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_collect_patches(c: &mut Cpu) {
         a_nash_collect_patches(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
@@ -1465,43 +1406,20 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_COLLECT_PATCHES);
-                put_vu_program(c, 0x0ef0);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
-                fill(c, &mut r, TABLES, 0x500 / 4);
-                put32(c, SELF + NASH_SECTION_HOLDER, HOLDER);
-                put32(c, HOLDER, TABLES);
-                for s in 0..4u32 {
-                    let state = if (s + seed) % 2 == 0 {
-                        6
-                    } else {
-                        r.next_u32() % 8
-                    };
-                    put32(c, TABLES + s * 8 + SECTION_STATE, state);
-                }
-                for l in 0..4u32 {
-                    let state = if (l ^ seed) & 1 == 0 {
-                        3
-                    } else {
-                        r.next_u32() % 8
-                    };
-                    put32(c, TABLES + l * 0x18 + LOGICAL_STATE, state);
-                }
+                put_sections(c, &mut r);
                 put32(c, SELF + NASH_PATCH_COUNT, seed % 4);
 
-                let count = match seed % 7 {
+                let count = match seed % 8 {
                     0 => 0u64,
                     1 => 1,
                     2 => 2,
                     3 => 3,
                     4 => 4,
                     5 => 0x0000_0001_0000_0000,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_0000_0001
-                        } else {
-                            (seed % 4 + 1) as u64
-                        }
-                    }
+                    6 => 0xffff_ffff_0000_0001,
+                    _ => u64::MAX,
                 };
                 let pairs = F + 0x20000;
                 let nodes_base = F + 0x21000;
@@ -1509,13 +1427,7 @@ mod tests {
                 for i in 0..4u32 {
                     let node = nodes_base + i * 0x200;
                     put32(c, pairs + i * PAIR_SIZE + PAIR_NODE, node);
-                    let clip = match (seed + i) % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => 3,
-                        _ => 0x0001_0002,
-                    };
+                    let clip = occluders(&mut r);
                     put32(c, pairs + i * PAIR_SIZE + PAIR_CLIP, clip);
                     let chain = match (seed + i) % 4 {
                         0 => 0,
@@ -1534,11 +1446,7 @@ mod tests {
                             put32(c, prev, cur);
                         }
                         prev = cur;
-                        put_vec(
-                            c,
-                            cur + PATCH_SPHERE,
-                            [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                        );
+                        scene::put_item(c, &mut r, cur + NASH_PATCH_BOX, cur + PATCH_SPHERE);
                         let logical = match r.next_u32() % 4 {
                             0 => 0xffffu16, // -1
                             1 => 0,
@@ -1651,43 +1559,41 @@ mod tests {
 
     fn old_classify_effects(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a4a8__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_classify_effects(c: &mut Cpu) {
         a_nash_classify_effects(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
     fn nash_classify_effects_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_classify_effects,
             new_classify_effects,
-            96,
+            480,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_CLASSIFY_EFFECTS);
+                put_classify_tables(c);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
+                put32(c, SELF + EMITTER_LISTS.whole, seed % 5);
+                put32(c, SELF + EMITTER_LISTS.clipped, seed % 7);
                 put32(c, SELF + NASH_LIGHT_COUNT, seed % 4);
-                put32(c, SELF + NASH_LAST, if seed % 3 == 0 { NODE } else { 0 });
-                let count = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0002,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_0000_0001
-                        } else {
-                            (seed % 3 + 1) as u64
-                        }
-                    }
-                };
+                put32(
+                    c,
+                    SELF + EMITTER_LISTS.pending,
+                    if seed % 3 == 0 { NODE } else { 0 },
+                );
+                let count = loop_count(seed);
                 let mut node_addr = NODES;
                 for i in 0..4u32 {
                     let item = ITEMS + i * ITEM_SIZE;
                     let model = MODELS + i * 0x40;
                     put32(c, item + ITEM_MODEL, model);
-                    put32(c, item + ITEM_ARG, r.next_u32());
+                    let clip = occluders(&mut r);
+                    put32(c, item + ITEM_ARG, clip);
                     let chain = match (seed + i) % 4 {
                         0 => 0,
                         1 => 1,
@@ -1702,7 +1608,7 @@ mod tests {
                     let mut prev = 0u32;
                     for j in 0..chain {
                         let node = node_addr;
-                        node_addr += 0x40;
+                        node_addr += 0x80;
                         put32(c, node, 0);
                         if prev != 0 {
                             put32(c, prev, node);
@@ -1715,6 +1621,7 @@ mod tests {
                             _ => 7,
                         };
                         put32(c, node + NODE_TYPE, kind);
+                        scene::put_item(c, &mut r, node + NODE_BOX_MIN, node + NODE_SPHERE);
                     }
                 }
                 c.g[A0][0] = if seed % 3 == 0 {
@@ -1730,21 +1637,25 @@ mod tests {
                 c.g[A2][0] = count;
                 c.g[A3][0] = r.next_u32() as u64;
             },
+            classify_calls,
+            &[],
         );
     }
 
     // --- Nash_CollectEffects. -----------------------------------------------------------------
     // Branches: count <= 0 (whole signed) and positive (small and high-word variants); node with
-    // no effects and effect chains; kind 7 emitter appended when clip 0, skipped when clipped and
-    // VI1 == 2, appended when clipped and VI1 != 2; kind 8 light always appended; other kinds
+    // no effects and effect chains; kind 7 emitter appended when clip 0, skipped when hidden by
+    // an occluder, appended when not; kind 8 light always appended; other kinds
     // skipped; counts/array appends. Not reached: event back edges.
 
     fn old_collect_effects(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a770__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_collect_effects(c: &mut Cpu) {
         a_nash_collect_effects(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
@@ -1755,37 +1666,18 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_COLLECT_EFFECTS);
-                put_vu_program(c, 0x0ef0);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
                 put32(c, SELF + NASH_EMITTER_COUNT, seed % 3);
                 put32(c, SELF + NASH_LIGHT_COUNT, (seed / 3) % 3);
-                let count = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0002,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_0000_0001
-                        } else {
-                            (seed % 3 + 1) as u64
-                        }
-                    }
-                };
+                let count = loop_count(seed);
                 let pairs = F + 0x20000;
                 let nodes_base = F + 0x21000;
                 let mut fx_addr = FX;
                 for i in 0..4u32 {
                     let node = nodes_base + i * 0x200;
                     put32(c, pairs + i * PAIR_SIZE + PAIR_NODE, node);
-                    let clip = match (seed + i) % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => 3,
-                        _ => 0x0001_0002,
-                    };
+                    let clip = occluders(&mut r);
                     put32(c, pairs + i * PAIR_SIZE + PAIR_CLIP, clip);
                     let chain = match (seed + i) % 4 {
                         0 => 0,
@@ -1803,11 +1695,7 @@ mod tests {
                             put32(c, prev, fx);
                         }
                         prev = fx;
-                        put_vec(
-                            c,
-                            fx + FX_SPHERE,
-                            [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                        );
+                        scene::put_item(c, &mut r, fx + NODE_BOX_MIN, fx + FX_SPHERE);
                         let kind = match (seed + j + i * 2) % 4 {
                             0 => 7,
                             1 => 8,
@@ -1838,46 +1726,41 @@ mod tests {
 
     fn old_classify_instances(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a368__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_classify_instances(c: &mut Cpu) {
         a_nash_classify_instances(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
     fn nash_classify_instances_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_classify_instances,
             new_classify_instances,
-            96,
+            480,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_CLASSIFY_INSTANCES);
+                put_classify_tables(c);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
+                put_sections(c, &mut r);
+                put32(c, SELF + INSTANCE_LISTS.whole, seed % 5);
+                put32(c, SELF + INSTANCE_LISTS.clipped, seed % 7);
                 put32(
                     c,
-                    SELF + NASH_INSTANCE_FLUSH,
+                    SELF + INSTANCE_LISTS.pending,
                     if seed % 3 == 0 { NODE } else { 0 },
                 );
-                let count = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0002,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_0000_0001
-                        } else {
-                            (seed % 3 + 1) as u64
-                        }
-                    }
-                };
+                let count = loop_count(seed);
                 let mut node_addr = F + 0x22000;
                 for i in 0..4u32 {
                     let list = LISTS + i * LIST_SIZE;
                     let src = SOURCES + i * 0x40;
                     put32(c, list + LIST_SRC, src);
-                    put32(c, list + LIST_FRUSTUM, r.next_u32());
+                    let clip = occluders(&mut r);
+                    put32(c, list + LIST_FRUSTUM, clip);
                     let chain = match (seed + i) % 4 {
                         0 => 0,
                         1 => 1,
@@ -1892,12 +1775,30 @@ mod tests {
                     let mut prev = 0u32;
                     for _ in 0..chain {
                         let node = node_addr;
-                        node_addr += 0x40;
+                        node_addr += 0x180;
                         put32(c, node, 0);
                         if prev != 0 {
                             put32(c, prev, node);
                         }
                         prev = node;
+                        put32(
+                            c,
+                            node + nash_culling::KIND,
+                            if r.next_u32() % 8 == 0 { 2 } else { 3 },
+                        );
+                        let section = if r.next_u32() % 8 == 0 {
+                            0xff
+                        } else {
+                            r.next_u32() % 4
+                        };
+                        put8(c, node + nash_culling::SECTION, section as u8);
+                        put16(c, node + nash_culling::LOGICAL, (r.next_u32() % 4) as u16);
+                        scene::put_item(
+                            c,
+                            &mut r,
+                            node + NASH_INSTANCE_BOX,
+                            node + NASH_INSTANCE_SPHERE,
+                        );
                     }
                 }
                 c.g[A0][0] = if seed % 3 == 0 {
@@ -1908,6 +1809,8 @@ mod tests {
                 c.g[A1][0] = LISTS as u64;
                 c.g[A2][0] = count;
             },
+            classify_calls,
+            &[],
         );
     }
 
@@ -1918,46 +1821,41 @@ mod tests {
 
     fn old_classify_patches(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a408__generated(c);
+        scene::record(c, RESULT);
     }
 
     fn new_classify_patches(c: &mut Cpu) {
         a_nash_classify_patches(c);
+        scene::record(c, RESULT);
     }
 
     #[test]
     fn nash_classify_patches_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_classify_patches,
             new_classify_patches,
-            96,
+            480,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_CLASSIFY_PATCHES);
+                put_classify_tables(c);
+                scene::install(c, &mut r);
                 fill(c, &mut r, SELF, 0x8000 / 4);
+                put_sections(c, &mut r);
+                put32(c, SELF + PATCH_LISTS.whole, seed % 5);
+                put32(c, SELF + PATCH_LISTS.clipped, seed % 7);
                 put32(
                     c,
-                    SELF + NASH_PATCH_FLUSH,
+                    SELF + PATCH_LISTS.pending,
                     if seed % 3 == 0 { NODE } else { 0 },
                 );
-                let count = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0002,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_0000_0001
-                        } else {
-                            (seed % 3 + 1) as u64
-                        }
-                    }
-                };
+                let count = loop_count(seed);
                 let mut node_addr = F + 0x22000;
                 for i in 0..4u32 {
                     let list = LISTS + i * LIST_SIZE;
                     let src = SOURCES + i * 0x40;
                     put32(c, list + LIST_SRC, src);
-                    put32(c, list + LIST_FRUSTUM, r.next_u32());
+                    let clip = occluders(&mut r);
+                    put32(c, list + LIST_FRUSTUM, clip);
                     let chain = match (seed + i) % 4 {
                         0 => 0,
                         1 => 1,
@@ -1972,12 +1870,16 @@ mod tests {
                     let mut prev = 0u32;
                     for _ in 0..chain {
                         let node = node_addr;
-                        node_addr += 0x40;
+                        node_addr += 0x180;
                         put32(c, node, 0);
                         if prev != 0 {
                             put32(c, prev, node);
                         }
                         prev = node;
+                        let logical = (r.next_u32() % 5) as u16;
+                        put16(c, node + PATCH_LOGICAL, logical.wrapping_sub(1));
+                        put8(c, node + PATCH_SECTION, (r.next_u32() % 4) as u8);
+                        scene::put_item(c, &mut r, node + NASH_PATCH_BOX, node + PATCH_SPHERE);
                     }
                 }
                 c.g[A0][0] = if seed % 3 == 0 {
@@ -1988,7 +1890,48 @@ mod tests {
                 c.g[A1][0] = LISTS as u64;
                 c.g[A2][0] = count;
             },
+            classify_calls,
+            &[],
         );
+    }
+
+    /// Every item goes on the list its own answer selects, though the answer is
+    /// read when the next one is classified; the last one is filed at the end.
+    #[test]
+    fn classified_items_are_filed_by_their_own_answers() {
+        let mut c = crate::difftest::fresh();
+        let mut r = prepare(&mut c, 1, ENTRY_CLASSIFY_EFFECTS);
+        let c = &mut c;
+        scene::install(c, &mut r);
+        // What a pass before this one left. No item waits, so it files nothing.
+        c.vu0().write_ctrl(1, 4);
+        put32(c, ITEMS + ITEM_MODEL, MODELS);
+        put32(c, MODELS + MODEL_NODE_HEAD, NODES);
+        // Centres and half sizes: a box inside the view, one across both
+        // volumes, one outside and one across the view alone.
+        let boxes = [(0.0, 50.0), (0.0, 300.0), (500.0, 50.0), (0.0, 150.0)];
+        for (i, (centre, half)) in boxes.into_iter().enumerate() {
+            let node = NODES + 0x80 * i as u32;
+            put32(c, node, if i == 3 { 0 } else { node + 0x80 });
+            put32(c, node + NODE_TYPE, KIND_EMITTER as u32);
+            for k in 0..3 {
+                put32(c, node + NODE_BOX_MIN + 4 * k, f32::to_bits(centre - half));
+                put32(
+                    c,
+                    node + NODE_BOX_MIN + 12 + 4 * k,
+                    f32::to_bits(centre + half),
+                );
+            }
+        }
+        nash_classify_effects(c, SELF, ITEMS, 1);
+        let words =
+            |c: &mut Cpu, at, n| (0..n).map(|i| c.bus.read32(at + 4 * i)).collect::<Vec<_>>();
+        assert_eq!(
+            words(c, SELF + EMITTER_LISTS.whole, 3),
+            [2, NODES, NODES + 0x180]
+        );
+        assert_eq!(words(c, SELF + EMITTER_LISTS.clipped, 2), [1, NODES + 0x80]);
+        assert_eq!(c.bus.read32(SELF + EMITTER_LISTS.pending), 0);
     }
 
     // --- CrowdMan2d_Remove. -------------------------------------------------------------------

@@ -1,0 +1,27 @@
+{
+  "header": "include/util/surfprop.h",
+  "records": [
+    {
+      "cpp": "tSurfData",
+      "rust": "SurfData",
+      "size": "0xb0"
+    }
+  ],
+  "structs": [
+    {
+      "rust": "SurfPropCache",
+      "size": "0xd10",
+      "doc": [
+        "`cSurfPropCache` (0xd10 bytes): the rider's surface settings, one row per surface type (`Rider::surf_prop_cache`)."
+      ],
+      "parts": [
+        {
+          "cpp": "cSurfPropCache"
+        }
+      ]
+    }
+  ],
+  "also": [
+    "include/ai/rider.h"
+  ]
+}

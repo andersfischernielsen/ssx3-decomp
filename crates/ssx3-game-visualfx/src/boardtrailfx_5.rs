@@ -13,6 +13,7 @@
 //! memory or comparisons have the PS2 results; the old `per_tick_turn_cos` rate conversion is
 //! kept (exact at 60 Hz). The old constructors' table copies and the rectangle frame are written
 //! into a `with_stack` buffer the size of the old frame and lent to the one callee that reads it.
+//! The rider handler's `cBoardTrailFX` part goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery timing at loop back edges (native
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), guest saved
@@ -28,6 +29,8 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,21 +66,8 @@ const POWER_VBASE_OFF: u32 = 0x110;
 
 /// `cBoardTrailFX` fields.
 const BT_OWNER: u32 = 0x00;
-const BT_LAST_POS: u32 = 0xb0;
-const BT_MODE: u32 = 0x94;
-const BT_COOLDOWN: u32 = 0xe0;
-const BT_STRIP_C: u32 = 0x0c;
-const BT_STRIP_0: u32 = 0x10;
-const BT_STRIP_1: u32 = 0x14;
-const BT_IDS: u32 = 0x2c;
-const BT_F28: u32 = 0x28;
 const ID_COUNT: u32 = 48;
 
-/// Rider fields used by the emit check and the trail constructors.
-const RIDER_POS: u32 = 0x460;
-const RIDER_GROUNDED: u32 = 0xac4;
-const RIDER_GRINDING: u32 = 0xad0;
-const RIDER_RAIL: u32 = 0xafc;
 const GP_TURN_THRESHOLD: i32 = -0x39d0;
 
 /// `cBoardTrailFX_RenderBatch` render context and trail ring fields.
@@ -87,8 +77,6 @@ const PT_RS_TOP: u32 = 0xe84;
 const PT_VTABLE: u32 = 0x10d8;
 const RS_SIZE: u32 = 0x14;
 const TRAIL_POINTS: u32 = 0x10;
-const TRAIL_HEAD: u32 = 0x8c;
-const TRAIL_LEN: u32 = 0x90;
 const TRAIL_RING: i32 = 0x36;
 const RC_VT_DRAW_TRAILS: u32 = 0x2c8;
 const MAX_STRIPS: i64 = 16;
@@ -173,26 +161,19 @@ fn per_tick_turn_cos(k: f32, hz: u32) -> f32 {
 /// turn cosine with the `.lit4` threshold at `gp-0x39d0`; emit and record the rider position on a
 /// far enough distance, mode 1 (which arms a two-60Hz-tick cooldown), or a sharper turn.
 pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
-    let cooldown = c.lw(fx.wrapping_add(BT_COOLDOWN)) as i64;
+    let cooldown = read_board_trail_fx(c, fx, |t| t.delay_sampling) as i64;
     if cooldown > 0 {
-        c.sw(
-            fx.wrapping_add(BT_COOLDOWN),
-            sx((cooldown as u32).wrapping_sub(1)),
-        );
+        with_board_trail_fx(c, fx, |t| {
+            t.delay_sampling = (cooldown as i32).wrapping_sub(1)
+        });
         return 0;
     }
     let rider = c.lw(fx.wrapping_add(BT_OWNER)) as u32;
+    let rider_pos = read_rider(c, rider, |r| r.ground_contact_point);
+    let last_pos = read_board_trail_fx(c, fx, |t| t.last_cen).map(f32::to_bits);
     let mut diff = [0u32; 4];
-    for i in 0..4u32 {
-        let a = VuF32(
-            c.bus
-                .read32(rider.wrapping_add(RIDER_POS).wrapping_add(4 * i)),
-        );
-        let b = VuF32(
-            c.bus
-                .read32(fx.wrapping_add(BT_LAST_POS).wrapping_add(4 * i)),
-        );
-        diff[i as usize] = (a - b).0;
+    for i in 0..4 {
+        diff[i] = (VuF32(rider_pos[i].to_bits()) - VuF32(last_pos[i])).0;
     }
     let mut sq = [0u32; 4];
     for (i, &d) in diff.iter().enumerate() {
@@ -205,15 +186,10 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
     let len = VuF32::sqrt(VuF32(len_sq));
     c.f[0] = len.0;
 
-    let grounded = c.lw(rider.wrapping_add(RIDER_GROUNDED));
-    let mut on_rail = false;
-    if grounded != 0 {
-        let grinding = c.lw(rider.wrapping_add(RIDER_GRINDING));
-        if grinding == 0 {
-            let rail = c.lw(rider.wrapping_add(RIDER_RAIL));
-            on_rail = rail != 0;
-        }
-    }
+    let (in_nis, hidden_nis, show_board_fx) = read_rider(c, rider, |r| {
+        (r.is_in_nis, r.hidden_nis, r.nis_show_board_visual_fx)
+    });
+    let on_rail = in_nis != 0 && hidden_nis == 0 && show_board_fx != 0;
     let threshold = if on_rail {
         FpuF32(0x41f0_0000)
     } else {
@@ -221,10 +197,10 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
     };
     c.f[1] = threshold.0;
 
-    let mode = c.lw(fx.wrapping_add(BT_MODE));
+    let mode = read_board_trail_fx(c, fx, |t| t.state);
     if mode == 1 {
         let wait = ssx3_game_base::tick::ticks_from_frames60(c, 2);
-        c.sw(fx.wrapping_add(BT_COOLDOWN), wait as u64);
+        with_board_trail_fx(c, fx, |t| t.delay_sampling = wait as i32);
     } else {
         let far = threshold.le(FpuF32(len.0));
         if !far {
@@ -240,9 +216,17 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
             }
         }
     }
-    let pos = c.bus.read128(rider.wrapping_add(RIDER_POS));
-    c.bus.write128(fx.wrapping_add(BT_LAST_POS), pos);
+    let pos = read_rider(c, rider, |r| r.ground_contact_point);
+    with_board_trail_fx(c, fx, |t| t.last_cen = pos);
     1
+}
+
+/// Run `f` with the typed `cBoardTrailFX` parts at `trails` written back for raw readers.
+fn peek_trails<T>(c: &mut Cpu, trails: &[u32], f: impl FnOnce(&mut Cpu) -> T) -> T {
+    match trails.split_first() {
+        None => f(c),
+        Some((&t, rest)) => c.peek_span(t, 0xf0, |c| peek_trails(c, rest, f)),
+    }
 }
 
 // --- cBoardTrailFX_RenderBatch (0x2ea538). -----------------------------------------------------
@@ -267,15 +251,16 @@ pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> 
 
         let div = c.lw((c.g[GP][0] as u32).wrapping_add(GP_TRAIL_TEX_DIV)) as i32;
         let mut count: i64 = 0;
+        let mut used: Vec<u32> = Vec::new();
         let mut cursor = buffer;
         let mut at = trails;
         let mut remaining = n;
         if (remaining as i64) > 0 {
             loop {
                 let trail = c.lw(at) as u32;
-                let len = c.lw(trail.wrapping_add(TRAIL_LEN)) as i32;
+                let len = read_board_trail_fx(c, trail, |t| t.buf_len);
                 if (len as i64) >= 2 {
-                    let head = c.lw(trail.wrapping_add(TRAIL_HEAD)) as u32;
+                    let head = read_board_trail_fx(c, trail, |t| t.buf_head) as u32;
                     let v0 = (len as u32).wrapping_sub(0x39);
                     let over = (len as u32).wrapping_sub(0x32) as i32;
                     let mut cnt = (len as u32).wrapping_sub(2) as i32;
@@ -293,6 +278,7 @@ pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> 
                         if room {
                             c.bus.write32(cursor.wrapping_add(4), st as u32);
                             c.bus.write32(cursor, pts);
+                            used.push(trail);
                             count += 1;
                             c.bus.write32(cursor.wrapping_add(8), cnt as u32);
                             c.bus.write32(cursor.wrapping_add(0x10), scale.0);
@@ -317,12 +303,15 @@ pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> 
         let delta = c.lh(vt.wrapping_add(RC_VT_DRAW_TRAILS)) as u32;
         let draw = c.lw(vt.wrapping_add(RC_VT_DRAW_TRAILS + 4)) as u32;
         let sp = c.g[SP][0];
-        let _ = call4(
-            c,
-            draw,
-            0x002e_a650,
-            [sx(ctx.wrapping_add(delta)), sp, sx(count as u32), sx(ctx)],
-        )?;
+        // The renderer reads the trails' point rings through the strips.
+        let _ = peek_trails(c, &used, |c| {
+            call4(
+                c,
+                draw,
+                0x002e_a650,
+                [sx(ctx.wrapping_add(delta)), sp, sx(count as u32), sx(ctx)],
+            )
+        })?;
 
         let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
         let popped = (c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32).wrapping_sub(RS_SIZE);
@@ -585,14 +574,13 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
             c.sw(vbase.wrapping_add(0x6c0), dst2 as u64);
             copy_table_frame_patch(c, BOARD_TABLE_2, dst2, delta);
         }
-        c.sw(this.wrapping_add(BT_F28), 0);
-        let mut ids = this.wrapping_add(BT_IDS).wrapping_add(2 * (ID_COUNT - 1));
+        with_board_trail_fx(c, this, |t| t.cur_slice_cap = 0);
         let mut left = ID_COUNT as i32 - 1;
         loop {
-            c.bus.write16(ids, 0xffff);
+            let id = left as usize;
+            with_board_trail_fx(c, this, |t| t.slice_caps[id] = -1);
             left -= 1;
             let more = left >= 0;
-            ids = ids.wrapping_sub(2);
             if !more {
                 break;
             }
@@ -617,17 +605,17 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
                 deliver_event_here(c, 0x002e_8370);
             }
         }
-        c.sw(this.wrapping_add(BT_STRIP_0), alloc);
-        let mut at = this.wrapping_add(BT_STRIP_1);
+        with_board_trail_fx(c, this, |t| t.buf_verts[0] = alloc as u32);
+        let mut slot = 1usize;
         let mut idx = 4i32;
         let mut offset = BOARD_STRIP_STRIDE;
         loop {
-            let base = c.lw(this.wrapping_add(BT_STRIP_0)) as u32;
+            let base = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
             idx -= 1;
-            c.sw(at, base.wrapping_add(offset) as u64);
+            with_board_trail_fx(c, this, |t| t.buf_verts[slot] = base.wrapping_add(offset));
             offset = offset.wrapping_add(BOARD_STRIP_STRIDE);
             let more = idx >= 0;
-            at = at.wrapping_add(4);
+            slot += 1;
             if !more {
                 break;
             }
@@ -635,8 +623,8 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
                 deliver_event_here(c, 0x002e_8398);
             }
         }
-        let strip0 = c.lw(this.wrapping_add(BT_STRIP_0)) as u32;
-        c.sw(this.wrapping_add(BT_STRIP_C), 0);
+        let strip0 = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
+        with_board_trail_fx(c, this, |t| t.buf_id = 0);
         let _ = call4(
             c,
             EA_MEMSET,
@@ -726,9 +714,9 @@ pub fn c_board_trail_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<
             c.sw(vbase.wrapping_add(0x6c0), dst2 as u64);
             copy_table_frame_patch(c, BOARD_TABLE_2, dst2, delta);
         }
-        let strip0 = c.lw(this.wrapping_add(BT_STRIP_0));
+        let strip0 = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
         if strip0 != 0 {
-            let _ = call4(c, EA_MEM_FREE, 0x002e_8520, [strip0, 0, 0, 0])?;
+            let _ = call4(c, EA_MEM_FREE, 0x002e_8520, [sx(strip0), 0, 0, 0])?;
         }
         if flags_full & 2 != 0 {
             let _ = call4(c, RIDER_DTOR, 0x002e_8538, [sx(vbase), 0, 0, 0])?;
@@ -856,6 +844,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const BT_LAST_POS: u32 = 0xb0;
+    const BT_MODE: u32 = 0x94;
+    const BT_COOLDOWN: u32 = 0xe0;
+    const BT_STRIP_0: u32 = 0x10;
+    const TRAIL_HEAD: u32 = 0x8c;
+    const TRAIL_LEN: u32 = 0x90;
+
+    const RIDER_POS: u32 = 0x460;
+    const RIDER_GROUNDED: u32 = 0xac4;
+    const RIDER_GRINDING: u32 = 0xad0;
+    const RIDER_RAIL: u32 = 0xafc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

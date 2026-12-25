@@ -217,6 +217,12 @@ pub fn path_query_events(
     lo: FpuF32,
     hi: FpuF32,
 ) -> u32 {
+    // `out` is usually the rider's own `path_events_cur`: up to `max` records of 0x10 bytes.
+    let len = (max_full as i32).max(0) as u32 * 0x10;
+    c.lend_span(out, len, |c| query_events(c, list, out, max_full, lo, hi))
+}
+
+fn query_events(c: &mut Cpu, list: u32, out: u32, max_full: u64, lo: FpuF32, hi: FpuF32) -> u32 {
     let mut out_cur = out;
     query_events_with(c, list, max_full, lo, hi, |c, item| {
         copy16(c, item, out_cur);

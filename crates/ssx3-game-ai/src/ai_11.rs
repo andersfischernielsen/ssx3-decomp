@@ -6,8 +6,10 @@
 //! `Enter` (the heading of the horizontal velocity), `RiderPrewindSub_Enter` and the wipeout
 //! sub-state's `Enter` and `Exit`.
 //!
-//! The sub-states, the rider, its animation controller and the pose arrays stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything
+//! The sub-states are the rider handler's typed parts (`SpinControl`, `NaturalAirControl`,
+//! `WipeoutControl`); only their virtual-base rider pointers stay raw (named offsets below). The
+//! animation controller and the pose arrays stay in guest RAM where the register-level code still
+//! reads them; the rider's own fields go through the typed `Rider` (`read_rider` / `with_rider`). Everything
 //! the old bodies call (the animation controller, the audio system, the replay objects, the
 //! rider helpers, the BE library, the stream objects) is still register-level: `gcall`/`gvcall`
 //! by address, so the call logs match the old bodies'.
@@ -32,12 +34,16 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_MOTION, read_spin_control, with_natural_air_control, with_spin_control,
+    with_wipeout_control,
+};
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -82,29 +88,13 @@ const MATH_ATAN: u32 = 0x0031_c228;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider: velocity x (`+0x1f0`) and z (`+0x220`), the wipeout state's two words (`+0x2e8`,
-/// `+0x2ec`), the spin words (`+0x290`..`+0x2e0`), `+0x318`, the vtable (`+0x6c0`), the replay
-/// object (`+0x77c`), the model (`+0x780`), the animation controller (`+0x784`), the metrix
-/// (`+0x790`), a word the replay call takes (`+0x86c`), the tracked node indices (`+0x89c`, `+0x8a4`) and the pose offset vector (`+0x9d0`).
-const RIDER_VEL_X: u32 = 0x1f0;
-const RIDER_VEL_Z: u32 = 0x220;
-const RIDER_WIPEOUT_E8: u32 = 0x2e8;
-const RIDER_WIPEOUT_EC: u32 = 0x2ec;
-const RIDER_F318: u32 = 0x318;
+/// The rider's own fields go through `read_rider` / `with_rider`. Left raw: the vtable
+/// (`+0x6c0`, the `cBeing` base, read through `VSlot`).
 const RIDER_VTABLE: u32 = 0x6c0;
-const RIDER_REPLAY: u32 = 0x77c;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_REPLAY_ARG: u32 = 0x86c;
-const RIDER_NODE1: u32 = 0x89c;
-const RIDER_NODE2: u32 = 0x8a4;
-const RIDER_POSE_OFFSET: u32 = 0x9d0;
 /// The rider's vtable slot 0x40 (called with `this = rider + 0x6c0 + delta`), the replay
 /// object's wipeout state (`+0x30`), the root-override velocity vector (`rider + 0x1e0`) and the
 /// angular velocity constant it is called with.
 const RIDER_SLOT_WIPEOUT_EXIT: u32 = 0x40;
-const REPLAY_WIPEOUT_STATE: u32 = 0x30;
 const RIDER_VELOCITY: u32 = 0x1e0;
 const ANGVEL_CONST: u32 = 0x004f_f120;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
@@ -118,29 +108,21 @@ const LAYER_CRUISE: u32 = 1;
 const LAYER_WIPEOUT: u32 = 2;
 const ENTRY_CRUISE: [u64; 2] = [3, 0xd];
 const ENTRY_ROOT_OVERRIDE: u64 = 0x16;
-/// The cruise sub-state: the rider (`+0`). The natural-air sub-state: the rider (`+0x14`), its
-/// speed (`+0x4`), the heading (`+0x0`), the flags (`+0x8`, `+0xc`), `+0x10`.
+/// The cruise sub-state's rider (`+0`) and the natural-air sub-state's (`+0x14`): virtual-base
+/// pointers, not named fields.
 const CRUISE_RIDER: u32 = 0x0;
 const NAIR_RIDER: u32 = 0x14;
-/// The wipeout sub-state: the mode word (`+0`), the recorded poses (`+0x10` position and `+0x20`
-/// rotation of node 1, `+0x30`, `+0x40` of node 2), the first-update flag (`+0x54`), the tumble
-/// timer (`+0x70`) and the rider (`+0x80`); the state the callees take is `+0x30`.
-const WIPEOUT_MODE: u32 = 0x0;
-const WIPEOUT_REC_POS1: u32 = 0x10;
-const WIPEOUT_REC_ROT1: u32 = 0x20;
-const WIPEOUT_REC_POS2: u32 = 0x30;
-const WIPEOUT_REC_ROT2: u32 = 0x40;
-const WIPEOUT_STARTED: u32 = 0x54;
-const WIPEOUT_TIMER: u32 = 0x70;
+/// The wipeout part's pointer to its rider (a virtual-base pointer, not a named field), and the
+/// recorded board pose the root pose override takes by pointer (`board_prev_pose`).
 const WIPEOUT_RIDER: u32 = 0x80;
 const WIPEOUT_STATE: u32 = 0x30;
+/// The size of the spin control part (what a callee may reach through `this`).
+const SPIN_CONTROL_LEN: u32 = 0x60;
 /// The spin sub-state: the rider (`+0x58`).
 const SPIN_RIDER: u32 = 0x58;
-/// The prewind sub-state's rider (`+0`), its slew words (`+0x200` rate, `+0x204` target) and the
-/// animation argument the directional animation gets.
+/// The prewind sub-state's rider (`+0`) and the animation argument the directional animation
+/// gets.
 const PREWIND_RIDER: u32 = 0x0;
-const RIDER_SLEW1_RATE: u32 = 0x200;
-const RIDER_SLEW1_TARGET: u32 = 0x204;
 const PREWIND_ANIM_ARG: u32 = 0x0043_d788;
 /// The globals: the app at `gp - 0x848` (its `+0x84` holds the game module, whose `replay` is the
 /// replay call's first argument) and the word at `gp + 0xce8` (the event).
@@ -190,6 +172,15 @@ fn wr(c: &mut Cpu, base: u32, off: u32, v: u32) {
     c.sw(base.wrapping_add(off), v as u64);
 }
 
+fn fl(x: f32) -> FpuF32 {
+    FpuF32::from_f32(x)
+}
+
+/// The rider's animation controller.
+fn rider_anim(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |x| x.rider_anim)
+}
+
 fn rdf(c: &mut Cpu, base: u32, off: u32) -> FpuF32 {
     FpuF32(rd(c, base, off))
 }
@@ -210,33 +201,9 @@ fn gcall64(c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
-}
-
-/// A quadword store (`sq` / `sqc2`).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
-
 /// `a + b`, lane by lane (`vadd`).
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
-}
-
-/// Copy a quadword (`lq` then `sq`).
-fn put_words(c: &mut Cpu, to: u32, w: &[u32]) {
-    let q = (w[0] as u128) | (w[1] as u128) << 32 | (w[2] as u128) << 64 | (w[3] as u128) << 96;
-    c.bus.write128(to, q);
 }
 
 // --- The SaveState writers. --------------------------------------------------------------------
@@ -244,7 +211,9 @@ fn put_words(c: &mut Cpu, to: u32, w: &[u32]) {
 /// `void Rider*Sub_SaveState(Sub* self, StateStream* s)`: `s->Write(self, size)`, the slot-1 call
 /// with the stream also riding in `a3`. Answers the callee's `v0`.
 fn sub_save_state(c: &mut Cpu, this: u32, stream: u32, size: u32) -> R<u32> {
-    gvcall(c, stream, 0, STREAM_WRITE_SLOT, &[this, size, stream])
+    c.peek_span(this, size, |c| {
+        gvcall(c, stream, 0, STREAM_WRITE_SLOT, &[this, size, stream])
+    })
 }
 
 /// `RiderFinishLineSub_SaveState` (0x12c9c0): 4 bytes.
@@ -302,7 +271,7 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let mut hit = false;
     for want in ENTRY_CRUISE {
         let rider = rd(c, this, rider_at);
-        let anim = rd(c, rider, RIDER_ANIM);
+        let anim = rider_anim(c, rider);
         if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER_CRUISE])? == want {
             hit = true;
             break;
@@ -314,10 +283,10 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let rider = rd(c, this, rider_at);
     let blend = lit(c, blend);
     c.f[12] = blend.0;
-    let anim = rd(c, rider, RIDER_ANIM);
+    let anim = rider_anim(c, rider);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim, 0])?;
     let rider = rd(c, this, rider_at);
-    let anim = rd(c, rider, RIDER_ANIM);
+    let anim = rider_anim(c, rider);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_CRUISE])?;
     wrf(c, seq, SEQ_SCALE, FpuF32::ONE);
     Ok(())
@@ -350,16 +319,15 @@ pub fn rider_natural_air_sub_exit(c: &mut Cpu, this: u32, next: u32) -> R<()> {
 /// tilt constant into the rider's `+0x2a8` / `+0x2b4` with `+0x2ac` / `+0x2b8` cleared.
 pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd(c, this, NAIR_RIDER);
-    let z = rdf(c, rider, RIDER_VEL_Z);
-    let x = rdf(c, rider, RIDER_VEL_X);
+    let (z, x) = read_rider(c, rider, |r| (fl(r.slewed[4].cur), fl(r.slewed[0].cur)));
     let ax = x.abs();
     let speed = if ax.lt(z) { z } else { ax };
-    wrf(c, this, 4, speed);
+    with_natural_air_control(c, this, |n| n.limit_mag = speed.to_f32());
     let zero = FpuF32::ZERO;
     let heading = if !x.eq_s(zero) {
         let ratio = z.div(x);
         c.f[12] = ratio.0;
-        gcall(c, MATH_ATAN, [this])?;
+        c.peek_at(&[this], |c| gcall(c, MATH_ATAN, [this]))?;
         let atan = FpuF32(c.f[0]);
         if !x.lt(zero) {
             atan
@@ -378,16 +346,19 @@ pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         lit(c, LIT_NAIR_NEG_HALF_PI)
     };
     let tilt = lit(c, LIT_NAIR_TILT);
-    wr(c, this, 0x10, 0xffff_ffff);
-    wrf(c, this, 0, heading);
-    wr(c, this, 0xc, 1);
-    wr(c, this, 8, 1);
+    with_natural_air_control(c, this, |n| {
+        n.init_grab_held = -1;
+        n.limit_ang = heading.to_f32();
+        n.is_grab_held = 1;
+        n.is_punch_held = 1;
+    });
     let rider = rd(c, this, NAIR_RIDER);
-    wrf(c, rider, 0x2a8, tilt);
-    wr(c, rider, 0x2ac, 0);
-    let rider = rd(c, this, NAIR_RIDER);
-    wrf(c, rider, 0x2b4, tilt);
-    wr(c, rider, 0x2b8, 0);
+    with_rider(c, rider, |r| {
+        r.slewed[15].rate = tilt.to_f32();
+        r.slewed[15].target = 0.0;
+        r.slewed[16].rate = tilt.to_f32();
+        r.slewed[16].target = 0.0;
+    });
     Ok(())
 }
 
@@ -398,8 +369,10 @@ pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 pub fn rider_prewind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd(c, this, PREWIND_RIDER);
     let rate = lit(c, LIT_PREWIND_RATE);
-    wrf(c, rider, RIDER_SLEW1_RATE, rate);
-    wr(c, rider, RIDER_SLEW1_TARGET, 0);
+    with_rider(c, rider, |r| {
+        r.slewed[1].rate = rate.to_f32();
+        r.slewed[1].target = 0.0;
+    });
     gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, PREWIND_ANIM_ARG])?;
     Ok(())
 }
@@ -424,21 +397,25 @@ fn axis_sign(v: FpuF32, pos: FpuF32, neg: FpuF32) -> FpuF32 {
 /// amounts `+0x28`/`+0x2c` (which are cleared).
 pub fn rider_spin_sub_set_spin_direction(c: &mut Cpu, this: u32, a: FpuF32, b: FpuF32) {
     let (pos, neg) = (lit(c, LIT_DIR_B_POS), lit(c, LIT_DIR_B_NEG));
-    wrf(c, this, 0x14, axis_sign(b, pos, neg));
+    let des_spin = axis_sign(b, pos, neg);
     let (pos, neg) = (lit(c, LIT_DIR_A_POS), lit(c, LIT_DIR_A_NEG));
-    wrf(c, this, 0x10, axis_sign(a, pos, neg));
-    let pend_a = rdf(c, this, 0x28);
-    let pend_b = rdf(c, this, 0x2c);
-    let f1 = rdf(c, this, 0x1c);
-    let f2 = rdf(c, this, 0x18);
-    let f3 = rdf(c, this, 0x20);
-    let f0 = rdf(c, this, 0x24);
-    wr(c, this, 0x2c, 0);
-    wrf(c, this, 0x1c, f1 + pend_a);
-    wrf(c, this, 0x18, f2 + pend_b);
-    wrf(c, this, 0x20, f3 + pend_a);
-    wrf(c, this, 0x24, f0 + pend_b);
-    wr(c, this, 0x28, 0);
+    let des_flip = axis_sign(a, pos, neg);
+    with_spin_control(c, this, |s| {
+        s.des_spin = des_spin.to_f32();
+        s.des_flip = des_flip.to_f32();
+        let pend_a = fl(s.air_adj_spin);
+        let pend_b = fl(s.air_adj_flip);
+        let f1 = fl(s.cur_spin);
+        let f2 = fl(s.cur_flip);
+        let f3 = fl(s.trick_spin);
+        let f0 = fl(s.trick_flip);
+        s.air_adj_flip = 0.0;
+        s.cur_spin = (f1 + pend_a).to_f32();
+        s.cur_flip = (f2 + pend_b).to_f32();
+        s.trick_spin = (f3 + pend_a).to_f32();
+        s.trick_flip = (f0 + pend_b).to_f32();
+        s.air_adj_spin = 0.0;
+    });
 }
 
 // --- RiderSpinSub_Enter. -----------------------------------------------------------------------
@@ -451,82 +428,97 @@ pub fn rider_spin_sub_set_spin_direction(c: &mut Cpu, this: u32, a: FpuF32, b: F
 /// `(attrib * k4 + 1) * max(scales) * k5`; the state goes to mode 1.
 pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let min = lit(c, LIT_SPIN_MIN);
-    wr(c, this, 0x8, 0xffff_ffff);
     let rider = rd(c, this, SPIN_RIDER);
-    for off in [
-        0x4, 0x18, 0x1c, 0x10, 0x14, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34,
-    ] {
-        wr(c, this, off, 0);
-    }
-    wrf(c, this, 0x38, min);
-    wrf(c, this, 0x3c, min);
-    wr(c, this, 0x40, 0);
-    wr(c, this, 0x44, 0);
-    wr(c, rider, 0x2dc, 0);
+    with_spin_control(c, this, |s| {
+        s.current_grab = -1;
+        s.grab_state = 0;
+        s.cur_flip = 0.0;
+        s.cur_spin = 0.0;
+        s.des_flip = 0.0;
+        s.des_spin = 0.0;
+        s.trick_spin = 0.0;
+        s.trick_flip = 0.0;
+        s.air_adj_spin = 0.0;
+        s.air_adj_flip = 0.0;
+        s.total_spin_ang = 0.0;
+        s.total_flip_ang = 0.0;
+        s.max_spin_ang_vel = min.to_f32();
+        s.max_flip_ang_vel = min.to_f32();
+        s.flip_axis_weight = 0.0;
+        s.is_partial_late_spin = 0;
+    });
+    with_rider(c, rider, |r| r.spin_rate = 0.0);
     let init = lit(c, LIT_SPIN_INIT);
     let rider = rd(c, this, SPIN_RIDER);
-    wr(c, rider, 0x2e0, 0);
-    wr(c, this, 0x48, 0);
-    wrf(c, this, 0x50, init);
+    with_rider(c, rider, |r| r.flip_rate = 0.0);
+    with_spin_control(c, this, |s| {
+        s.des_spin_input_sec = 0.0;
+        s.flip_spin_input_ang = init.to_f32();
+    });
     let rider = rd(c, this, SPIN_RIDER);
-    wr(c, this, 0x4c, 0);
-    wr(c, this, 0x54, 0);
-    let zero = rdf(c, this, 0x48);
-    let a = rdf(c, rider, 0x2a4);
+    with_spin_control(c, this, |s| {
+        s.des_flip_input_sec = 0.0;
+        s.null_flip_spin_input_sec = 0.0;
+    });
+    let zero = fl(read_spin_control(c, this, |s| s.des_spin_input_sec));
+    let a = fl(read_rider(c, rider, |r| r.slewed[15].cur));
     if a.eq_s(zero) {
-        let b = rdf(c, rider, 0x2b0);
+        let b = fl(read_rider(c, rider, |r| r.slewed[16].cur));
         if b.eq_s(zero) {
-            wr(c, this, 0x0, 0);
-            wr(c, this, 0xc, 3);
+            with_spin_control(c, this, |s| {
+                s.air_adj_state = 0;
+                s.spin_state = 3;
+            });
             return Ok(());
         }
     }
-    wr(c, this, 0xc, 0);
+    with_spin_control(c, this, |s| s.spin_state = 0);
     // The larger of the two axes' magnitudes (by the compare).
-    let b = rdf(c, rider, 0x2b0);
+    let b = fl(read_rider(c, rider, |r| r.slewed[16].cur));
     let (aa, ab) = (a.abs(), b.abs());
     let big = if ab.lt(aa) { aa } else { ab };
     if !a.eq_s(zero) {
         let k = lit(c, LIT_SPIN_K1);
         let v = (big * k).max(min);
-        wrf(c, this, 0x38, v);
-        wrf(c, rider, 0x2dc, v);
+        with_spin_control(c, this, |s| s.max_spin_ang_vel = v.to_f32());
+        with_rider(c, rider, |r| r.spin_rate = v.to_f32());
     }
     let rider = rd(c, this, SPIN_RIDER);
-    let b = rdf(c, rider, 0x2b0);
+    let b = fl(read_rider(c, rider, |r| r.slewed[16].cur));
     if !b.eq_s(zero) {
         let k2 = lit(c, LIT_SPIN_K2);
         let k3 = lit(c, LIT_SPIN_K3);
         let v = (big * k2).max(min) * k3;
-        wrf(c, this, 0x3c, v);
-        wrf(c, rider, 0x2e0, v);
+        with_spin_control(c, this, |s| s.max_flip_ang_vel = v.to_f32());
+        with_rider(c, rider, |r| r.flip_rate = v.to_f32());
     }
-    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
+        gcall(c, SPIN_GET_SPIN_FACTOR, [this])
+    })?;
     let factor = c.f[0];
-    wr(c, this, 0x40, factor);
+    with_spin_control(c, this, |s| s.flip_axis_weight = f32::from_bits(factor));
     let rider = rd(c, this, SPIN_RIDER);
-    let axis_a = rd(c, rider, 0x2a4);
-    let axis_b = rd(c, rider, 0x2b0);
-    c.f[13] = axis_a;
-    c.f[12] = axis_b;
-    gcall(c, SPIN_SET_SPIN_DIRECTION, [this])?;
+    let (axis_a, axis_b) = read_rider(c, rider, |r| (fl(r.slewed[15].cur), fl(r.slewed[16].cur)));
+    c.f[13] = axis_a.0;
+    c.f[12] = axis_b.0;
+    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
+        gcall(c, SPIN_SET_SPIN_DIRECTION, [this])
+    })?;
     let lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 3])?;
     let rider = rd(c, this, SPIN_RIDER);
-    let p1 = rd(c, rider, 0x86c);
-    let p2 = rd(c, rider, 0xb34);
+    let (p1, p2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, BECHARINT_GET_ATTRIB4_FACTOR, [iface, p1, p2])?;
     let attrib = FpuF32(c.f[0]);
     let k4 = lit(c, LIT_SPIN_K4);
     let rider = rd(c, this, SPIN_RIDER);
-    let scale_b = rdf(c, rider, 0x2e0);
-    let scale_a = rdf(c, rider, 0x2dc);
+    let (scale_b, scale_a) = read_rider(c, rider, |r| (fl(r.flip_rate), fl(r.spin_rate)));
     let k5 = lit(c, LIT_SPIN_K5);
     let s = (attrib * k4 + FpuF32::ONE) * scale_b.max(scale_a) * k5;
-    let anim = rd(c, rider, RIDER_ANIM);
+    let anim = rider_anim(c, rider);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_WIPEOUT])?;
     wrf(c, seq, SEQ_SCALE, s);
-    wr(c, this, 0x0, 1);
+    with_spin_control(c, this, |s| s.air_adj_state = 1);
     Ok(())
 }
 
@@ -541,34 +533,32 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     let fade = lit(c, LIT_EXIT_FADE);
     c.f[12] = fade.0;
     let rider = rd(c, this, SPIN_RIDER);
-    let anim = rd(c, rider, RIDER_ANIM);
+    let anim = rider_anim(c, rider);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim, 1])?;
     let rider = rd(c, this, SPIN_RIDER);
-    let init = lit(c, LIT_EXIT_INIT);
-    for off in [0x2a8, 0x2ac, 0x2a4] {
-        wr(c, rider, off, 0);
-    }
-    let rider = rd(c, this, SPIN_RIDER);
-    for off in [0x2b4, 0x2b8, 0x2b0] {
-        wr(c, rider, off, 0);
-    }
-    let rider = rd(c, this, SPIN_RIDER);
-    wrf(c, rider, 0x290, init);
-    wr(c, rider, 0x294, 0);
-    let rider = rd(c, this, SPIN_RIDER);
-    wrf(c, rider, 0x29c, init);
-    wr(c, rider, 0x2a0, 0);
+    let init = lit(c, LIT_EXIT_INIT).to_f32();
+    with_rider(c, rider, |r| {
+        for i in [15, 16] {
+            r.slewed[i].cur = 0.0;
+            r.slewed[i].rate = 0.0;
+            r.slewed[i].target = 0.0;
+        }
+        r.slewed[13].rate = init;
+        r.slewed[13].target = 0.0;
+        r.slewed[14].rate = init;
+        r.slewed[14].target = 0.0;
+    });
+    // The pose rotation takes the rider's matrix block (`+0x110`) by pointer (and lends it).
     let matrix = rd(c, this, SPIN_RIDER).wrapping_add(0x110);
-    gcall(c, SPIN_APPLY_POSE_ROTATION, [this, matrix])?;
+    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
+        gcall(c, SPIN_APPLY_POSE_ROTATION, [this, matrix])
+    })?;
     let rider = rd(c, this, SPIN_RIDER);
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
     let rider = rd(c, this, SPIN_RIDER);
     let decay = lit(c, LIT_EXIT_DECAY);
     let hi = lit(c, LIT_EXIT_HI);
-    let scale = rdf(c, rider, 0x2dc) * decay;
-    wrf(c, rider, 0x2dc, scale);
-    let rider = rd(c, this, SPIN_RIDER);
-    let x = rdf(c, rider, 0x2dc);
+    let x = fl(read_rider(c, rider, |r| r.spin_rate)) * decay;
     let stepped = if hi.lt(x) {
         lit(c, LIT_EXIT_HI_VALUE)
     } else if lit(c, LIT_EXIT_MID).lt(x) {
@@ -578,16 +568,12 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         FpuF32::ZERO
     };
-    wrf(c, rider, 0x2dc, stepped);
-    let rider = rd(c, this, SPIN_RIDER);
-    wr(c, rider, 0x2e0, 0);
-    let limit = rdf(c, this, 0x1c);
-    let value = rdf(c, this, 0x14);
-    if value.lt(limit) {
-        let rider = rd(c, this, SPIN_RIDER);
-        let v = rdf(c, rider, 0x2dc);
-        wrf(c, rider, 0x2dc, -v);
-    }
+    let (limit, value) = read_spin_control(c, this, |s| (fl(s.cur_spin), fl(s.des_spin)));
+    let scale = if value.lt(limit) { -stepped } else { stepped };
+    with_rider(c, rider, |r| {
+        r.spin_rate = scale.to_f32();
+        r.flip_rate = 0.0;
+    });
     Ok(())
 }
 
@@ -602,21 +588,22 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
 pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let state = this.wrapping_add(WIPEOUT_STATE);
     let rider = rd(c, this, WIPEOUT_RIDER);
-    wr(c, rider, RIDER_WIPEOUT_EC, 0);
-    let rider = rd(c, this, WIPEOUT_RIDER);
-    wr(c, rider, RIDER_WIPEOUT_E8, 0);
-    wr(c, this, WIPEOUT_STARTED, 0);
-    wr(c, this, WIPEOUT_TIMER, 0);
+    with_rider(c, rider, |r| {
+        r.power_up_trick_timer = 0.0;
+        r.power_up_boost_timer = 0.0;
+    });
+    with_wipeout_control(c, this, |w| {
+        w.is_new_impact = 0;
+        w.recover_percent = 0.0;
+    });
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     let rider = rd(c, this, WIPEOUT_RIDER);
     gcall(c, AUDIO_RESET_WIPEOUT_SFX, [audio, rider])?;
     let rider = rd(c, this, WIPEOUT_RIDER);
-    for (node, pos, rot) in [
-        (RIDER_NODE1, WIPEOUT_REC_POS1, WIPEOUT_REC_ROT1),
-        (RIDER_NODE2, WIPEOUT_REC_POS2, WIPEOUT_REC_ROT2),
-    ] {
-        let model = rd(c, rider, RIDER_MODEL);
-        let index = rd(c, rider, node);
+    let (model, node1, node2) = read_rider(c, rider, |r| {
+        (r.anim_model, r.bone_hips as u32, r.bone_board_child as u32)
+    });
+    for (n, index) in [(0, node1), (1, node2)] {
         let Some(pose) = skel_bone(c, model, index) else {
             (c.hooks.fatal)(
                 c,
@@ -625,43 +612,56 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
             );
             return Ok(());
         };
-        put_words(c, this.wrapping_add(pos), &pose[0..4]);
-        put_words(c, this.wrapping_add(rot), &pose[4..8]);
+        let words = |w: &[u32]| [w[0], w[1], w[2], w[3]].map(f32::from_bits);
+        with_wipeout_control(c, this, |w| {
+            let poses = if n == 0 {
+                &mut w.rider_prev_pose
+            } else {
+                &mut w.board_prev_pose
+            };
+            poses[0] = words(&pose[0..4]);
+            poses[1] = words(&pose[4..8]);
+        });
     }
     // The offset vector moves both recorded positions (VU0 `vadd`).
-    for pos in [WIPEOUT_REC_POS1, WIPEOUT_REC_POS2] {
+    for n in 0..2 {
         let rider = rd(c, this, WIPEOUT_RIDER);
-        let p = rdq(c, this.wrapping_add(pos));
-        let off = rdq(c, rider.wrapping_add(RIDER_POSE_OFFSET));
-        wrq(c, this.wrapping_add(pos), vadd(p, off));
+        let off = lanes(read_rider(c, rider, |r| r.model_offset));
+        with_wipeout_control(c, this, |w| {
+            let poses = if n == 0 {
+                &mut w.rider_prev_pose
+            } else {
+                &mut w.board_prev_pose
+            };
+            poses[0] = floats(vadd(lanes(poses[0]), off));
+        });
     }
-    wr(c, this, WIPEOUT_MODE, 0);
+    with_wipeout_control(c, this, |w| w.rider_state = 0);
     let rider = rd(c, this, WIPEOUT_RIDER);
-    let anim = rd(c, rider, RIDER_ANIM);
+    let anim = rider_anim(c, rider);
     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER_WIPEOUT])?;
     if entry == ENTRY_ROOT_OVERRIDE {
         let rider = rd(c, this, WIPEOUT_RIDER);
-        let replay = rd(c, rider, RIDER_REPLAY);
-        gcall(
-            c,
-            WIPEOUT_STATE_ROOT_OVERRIDE,
-            [
-                replay.wrapping_add(REPLAY_WIPEOUT_STATE),
-                rider.wrapping_add(RIDER_VELOCITY),
-                ANGVEL_CONST,
-                state,
-            ],
-        )?;
+        let replay = read_rider(c, rider, |r| r.rider_handler);
+        let motion = replay.wrapping_add(WIPEOUT_MOTION);
+        let velocity = rider.wrapping_add(RIDER_VELOCITY);
+        c.lend_at(&[motion, velocity, state], |c| {
+            gcall(
+                c,
+                WIPEOUT_STATE_ROOT_OVERRIDE,
+                [motion, velocity, ANGVEL_CONST, state],
+            )
+        })?;
         let rider = rd(c, this, WIPEOUT_RIDER);
-        wr(c, rider, RIDER_F318, 0);
+        with_rider(c, rider, |r| r.leg_ik = 0.0);
     }
     let gp = c.g[GP][0] as u32;
     let global = rd(c, gp.wrapping_sub(GP_REPLAY_GLOBAL), 0);
     let rider = rd(c, this, WIPEOUT_RIDER);
     let block = rd(c, global, GLOBAL_REPLAY_BLOCK);
-    let metrix = rd(c, rider, RIDER_METRIX).wrapping_add(0xfc);
+    let (metrix, replay_arg) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
+    let metrix = metrix.wrapping_add(0xfc);
     let replay = c.read_object::<GameModule, _>(block, |g| g.replay);
-    let replay_arg = rd(c, rider, RIDER_REPLAY_ARG);
     gcall(
         c,
         REPLAY_ON_RIDER_WIPEOUT,
@@ -904,6 +904,17 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The rider's fields the fixtures write raw.
+    const RIDER_VEL_X: u32 = 0x1f0;
+    const RIDER_VEL_Z: u32 = 0x220;
+    const RIDER_REPLAY: u32 = 0x77c;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_METRIX: u32 = 0x790;
+    const RIDER_NODE1: u32 = 0x89c;
+    const RIDER_NODE2: u32 = 0x8a4;
+    const RIDER_POSE_OFFSET: u32 = 0x9d0;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.

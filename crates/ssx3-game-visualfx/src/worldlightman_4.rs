@@ -539,7 +539,9 @@ pub fn rider_base_reset_cheat_code() {}
 /// `void RiderBase_ClearCheatCode(RiderBase* self)` (0x2f64f0): `memset(self + 4, 0, 4)`.
 pub fn rider_base_clear_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
     let dst = sx(this.wrapping_add(CHEAT_CODE_OFFSET)) as u64;
-    call_full(c, MEMSET, [dst, 0, CHEAT_CODE_BYTES as u64, 0, 0, 0, 0, 0])?;
+    c.lend_at(&[this], |c| {
+        call_full(c, MEMSET, [dst, 0, CHEAT_CODE_BYTES as u64, 0, 0, 0, 0, 0])
+    })?;
     Ok(())
 }
 

@@ -1,10 +1,10 @@
 //! `src/camera/trigger/cameratriggerman.cpp`, native (cluster n32, list
 //! `list-n32-camera-cameratriggerman-2`): `CameraTriggerMan_UpdateForRider` (0x0016d320).
 //!
-//! The rider's cam object and the trigger manager stay in guest RAM where the register-level
-//! code still reads them, through named offsets. When the cam is active (`+0x874` nonzero and
-//! `+0x87c` nonzero), the manager's trigger list for the rider's slot (`+0x870`) has its flags
-//! cleared. The rider pose's two virtual getters produce the rider box (two quadwords copied to
+//! The rider (the cam object) is read through the typed rider; the trigger manager stays in
+//! guest RAM where the register-level code still reads it, through named offsets. When the cam
+//! is active (`is_human` and `is_local` nonzero), the manager's trigger list for the rider's
+//! slot (`view_index`) has its flags cleared. The rider pose's two virtual getters produce the rider box (two quadwords copied to
 //! the original frame layout at `+0x10` and `+0x20`). Each of the eight spatial-root cells whose
 //! node pointer is non-null is classified (`SpatialKey_ClassifyAABB`) against the box: 0 walks
 //! the node's trigger list (asking each camera trigger's volume `containsPoint` with the rider
@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,9 +74,6 @@ const SSX_APP: u32 = GAME_GP - 0x848;
 const APP_GAME: u32 = 0x84;
 
 // The cam/rider object `A1`.
-const CAM_INDEX: u32 = 0x870;
-const CAM_ACTIVE: u32 = 0x874;
-const CAM_ACTIVE_FLAG: u32 = 0x87c;
 /// The cam's rider object pointer; its vtable is at `cam + 0x6c0` and its position slot 5 at
 /// `+0x28`/`+0x2c`.
 const CAM_POSE: u32 = 0x6c0;
@@ -154,12 +151,11 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 /// `void CameraTriggerMan_UpdateForRider(CameraTriggerMan* this, Cam* cam)` (0x0016d320).
 fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
-    let active = rd32(c, cam.wrapping_add(CAM_ACTIVE)) != 0
-        && rd32(c, cam.wrapping_add(CAM_ACTIVE_FLAG)) != 0;
-    if !active {
+    let (idx, is_human, is_local) = read_rider(c, cam, |r| (r.view_index, r.is_human, r.is_local));
+    if is_human == 0 || is_local == 0 {
         return Ok(());
     }
-    let idx = rd32(c, cam.wrapping_add(CAM_INDEX));
+    let idx = idx as u32;
     let list_addr = this
         .wrapping_add(idx.wrapping_mul(MAN_LIST_STRIDE))
         .wrapping_add(MAN_LIST);
@@ -185,9 +181,11 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         let delta = c.lh(pose.wrapping_add(POSE_SLOT_DELTA)) as u32;
         let pose_fn = rd32(c, pose.wrapping_add(POSE_SLOT_FN));
         let pmax = gcall(c, pose_fn, [pose_field.wrapping_add(delta)])?;
-        let min_quad = c.bus.read128(pmin);
+        // The getters answer pointers into the rider.
+        let (min_quad, max_quad) = c.peek_at(&[pmin, pmax], |c| {
+            (c.bus.read128(pmin), c.bus.read128(pmax))
+        });
         c.bus.write128(box_, min_quad);
-        let max_quad = c.bus.read128(pmax);
         c.bus.write128(box_.wrapping_add(QUAD_BYTES), max_quad);
 
         for k in 0..CELL_COUNT {
@@ -326,6 +324,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const CAM_INDEX: u32 = 0x870;
+    const CAM_ACTIVE: u32 = 0x874;
+    const CAM_ACTIVE_FLAG: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};

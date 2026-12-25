@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-9`): the board-wake trail builder and the lens-flare quad
 //! draw.
 //!
-//! The wake object, rider, trail elements, ring segments and the default point table stay in
+//! The wake object, trail elements, ring segments and the default point table stay in
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code
 //! that is still register-level go through `gcall` / `call_full` by address with whole 64-bit
 //! argument lanes, so the call logs match the generated bodies'. `cBoardWakeFX_BuildTrail`
@@ -12,6 +12,7 @@
 //! fills its colour/position/size/UV buffers in a one-call `with_stack` bridge lent to the
 //! renderer's `DrawRotatedSprites` slot (0x003781a0). Floats use [`FpuF32`] in the old
 //! operation order wherever a comparison or a guest value is produced.
+//! The rider handler's `cBoardWakeFX` and `cDynamicSprayFX` parts goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter8`
 //! (0x002e1f70). The scatter offset is an owned value
@@ -29,11 +30,15 @@ use crate::abi::{arg, arg64, ret};
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -47,18 +52,7 @@ const DRAW_ROTATED_SPRITES: u32 = 0x0037_81a0;
 // --- Board-wake layout and constants. ----------------------------------------------------------
 
 const WAKE_RIDER: u32 = 0x00;
-const WAKE_HEAD: u32 = 0x08;
-const WAKE_ELEMS: u32 = 0x0c;
 const WAKE_RINGS: u32 = 0x10;
-const WAKE_PHASE: u32 = 0x38;
-const WAKE_SPREAD: u32 = 0x60;
-const WAKE_CURVE: u32 = 0x70;
-const WAKE_BACK: u32 = 0x80;
-const WAKE_WIDTH: u32 = 0x90;
-const WAKE_ALPHA: u32 = 0x94;
-const WAKE_POINTS: u32 = 0xb4;
-const RIDER_VEL: u32 = 0x1e0;
-const RIDER_UP: u32 = 0x370;
 const ELEM_SIZE: u32 = 0x70;
 const ELEM_DIR: u32 = 0x50;
 const ELEM_WIDTH: u32 = 0x60;
@@ -160,8 +154,8 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// The old `add/mul/adda/madda/madd/sqrt/waitq` length sequence; returns the Q length and
 /// leaves VF3/VF4/VF6/ACC/Q as the old code did.
-fn vu_length(c: &mut Cpu, src: u32) -> FpuF32 {
-    c.lqc2(3, src);
+fn vu_length(c: &mut Cpu, src: V4) -> FpuF32 {
+    c.vu0().set_vf(3, src.map(|lane| lane.0));
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
     c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
     c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
@@ -194,6 +188,15 @@ fn read_slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
 
 // --- cBoardWakeFX_BuildTrail (0x002ddd30). -----------------------------------------------------
 
+/// Ring pointer `i` of the wake (`wake_verts[i]`); past the declared array the raw word.
+fn wake_ring(c: &mut Cpu, wake: u32, i: usize) -> u32 {
+    if i < 5 {
+        read_board_wake_fx(c, wake, |w| w.wake_verts[i])
+    } else {
+        c.lw(wake.wrapping_add(WAKE_RINGS).wrapping_add(4 * i as u32)) as u32
+    }
+}
+
 /// `void cBoardWakeFX_BuildTrail(cBoardWakeFX* wake, const Vec4* pos, float width)`
 /// (0x002ddd30): fill the head trail element. The trail width is modulated by the 1D fractal
 /// noise of `wake+0x38`; the direction is the reversed wake back vector scaled by the rider's
@@ -204,15 +207,15 @@ fn read_slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
 pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32) -> R<()> {
     let gp = c.g[GP][0] as u32;
 
-    let phase = FpuF32(c.bus.read32(wake.wrapping_add(WAKE_PHASE)));
+    let phase = FpuF32::from_f32(read_board_wake_fx(c, wake, |w| w.wake_randomness_seed));
     c.f[12] = phase.0;
     let _ = gcall(c, NOISE_FRACTAL_1D, [3])?;
     let noise = FpuF32(c.f[0]);
 
-    let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
-    let elems = c.lw(wake.wrapping_add(WAKE_ELEMS)) as u32;
+    let head = read_board_wake_fx(c, wake, |w| w.current_wake_line as u32);
+    let elems = read_board_wake_fx(c, wake, |w| w.wake_lines);
     let elem = elems.wrapping_add(head.wrapping_mul(ELEM_SIZE));
-    let width_factor = FpuF32(c.bus.read32(wake.wrapping_add(WAKE_WIDTH)));
+    let width_factor = FpuF32::from_f32(read_board_wake_fx(c, wake, |w| w.wake_params.speed));
     let dir_scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_DIR_SCALE)));
     let dir_scale_v = VuF32(dir_scale.0);
     c.bus.write32(elem.wrapping_add(ELEM_CLEAR), 0);
@@ -222,18 +225,18 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
 
     // dir = (-back * |vel| - (-vel)) * dir_scale.
     let neg_one = VuF32(K_NEG_ONE);
-    let back = rdq(c, wake.wrapping_add(WAKE_BACK));
+    let back = lanes(read_board_wake_fx(c, wake, |w| w.wake_params.forward));
     let neg_back = vscale(back, neg_one);
     let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
-    let length = vu_length(c, rider.wrapping_add(RIDER_VEL));
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
+    let length = vu_length(c, vel);
     let neg_back_len = vscale(neg_back, VuF32(length.0));
-    let vel = rdq(c, rider.wrapping_add(RIDER_VEL));
     let neg_vel = vscale(vel, neg_one);
     let dir = vscale(vsub(neg_back_len, neg_vel), dir_scale_v);
     wrq(c, elem.wrapping_add(ELEM_DIR), dir);
 
     // The trail points.
-    let mut n = c.lw(wake.wrapping_add(WAKE_POINTS));
+    let mut n = sx(read_board_wake_fx(c, wake, |w| w.wake_line_segs as u32));
     if (n as i64) > 0 {
         let last_scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_LAST_T_SCALE)));
         let mut i_low: u32 = 0;
@@ -248,16 +251,16 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
             if i_low == last_word {
                 t = t * last_scale;
             }
-            let curve = rdq(c, wake.wrapping_add(WAKE_CURVE));
+            let curve = lanes(read_board_wake_fx(c, wake, |w| w.wake_params.side));
             let curve_a = vscale(curve, VuF32(a.0));
             i_low = i_low.wrapping_add(1);
             let curve_075 = vscale(curve_a, VuF32(K_POINT_75));
-            let spread = rdq(c, wake.wrapping_add(WAKE_SPREAD));
+            let spread = lanes(read_board_wake_fx(c, wake, |w| w.wake_params.up));
             let spread_t = vscale(spread, VuF32(t.0));
             let sum = vadd(curve_075, spread_t);
             let point_vec = vscale(sum, VuF32(w.0));
             wrq(c, point, point_vec);
-            let n_now = c.lw(wake.wrapping_add(WAKE_POINTS));
+            let n_now = sx(read_board_wake_fx(c, wake, |w| w.wake_line_segs as u32));
             let more = (sx(i_low) as i64) < (n_now as i64);
             point = point.wrapping_add(0x10);
             n = n_now;
@@ -271,53 +274,53 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
     }
 
     // Ring 0's head segment: pos - 5 up, alpha * 128.
-    let rings0 = c.lw(wake.wrapping_add(WAKE_RINGS)) as u32;
-    let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
+    let rings0 = read_board_wake_fx(c, wake, |w| w.wake_verts[0]);
+    let head = read_board_wake_fx(c, wake, |w| w.current_wake_line as u32);
     let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
     let seg = rings0.wrapping_add(head.wrapping_mul(SEG_SIZE));
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = lanes(read_rider(c, rider, |x| x.ground_normal));
     let up5 = vscale(up, VuF32(K_FIVE));
     let pos_vec = rdq(c, pos);
     let seg_pos = vsub(pos_vec, up5);
     wrq(c, seg.wrapping_add(SEG_POS), seg_pos);
 
-    let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
-    let alpha = FpuF32(c.bus.read32(wake.wrapping_add(WAKE_ALPHA)));
+    let head = read_board_wake_fx(c, wake, |w| w.current_wake_line as u32);
+    let alpha = FpuF32::from_f32(read_board_wake_fx(c, wake, |w| w.wake_params.alpha));
     let head_prod = head.wrapping_mul(SEG_SIZE);
-    let rings0 = c.lw(wake.wrapping_add(WAKE_RINGS)) as u32;
+    let rings0 = read_board_wake_fx(c, wake, |w| w.wake_verts[0]);
     let alpha_scaled = alpha * FpuF32(K_128);
     let seg = rings0.wrapping_add(head_prod);
     let alpha_i = alpha_scaled.to_i32() as u32;
     c.bus.write32(seg.wrapping_add(SEG_ALPHA), alpha_i);
 
     // Copy it into the head slot of rings 1..n.
-    let n_ring = c.lw(wake.wrapping_add(WAKE_POINTS));
+    let n_ring = sx(read_board_wake_fx(c, wake, |w| w.wake_line_segs as u32));
     let mut a3: u32 = 1;
     if (sx(a3) as i64) < (n_ring as i64) {
-        let mut ring_slot = wake.wrapping_add(WAKE_RINGS + 4);
+        let mut ring_idx: usize = 1;
         loop {
-            let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
+            let head = read_board_wake_fx(c, wake, |w| w.current_wake_line as u32);
             a3 = a3.wrapping_add(1);
-            let rings0 = c.lw(wake.wrapping_add(WAKE_RINGS)) as u32;
+            let rings0 = read_board_wake_fx(c, wake, |w| w.wake_verts[0]);
             let prod = head.wrapping_mul(SEG_SIZE);
-            let dst_ring = c.lw(ring_slot) as u32;
+            let dst_ring = wake_ring(c, wake, ring_idx);
             let src_seg = rings0.wrapping_add(prod);
             let src_pos = c.bus.read128(src_seg.wrapping_add(SEG_POS));
             let dst_seg = dst_ring.wrapping_add(prod);
             c.bus.write128(dst_seg.wrapping_add(SEG_POS), src_pos);
 
-            let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
-            let rings0 = c.lw(wake.wrapping_add(WAKE_RINGS)) as u32;
+            let head = read_board_wake_fx(c, wake, |w| w.current_wake_line as u32);
+            let rings0 = read_board_wake_fx(c, wake, |w| w.wake_verts[0]);
             let prod = head.wrapping_mul(SEG_SIZE);
-            let dst_ring = c.lw(ring_slot) as u32;
+            let dst_ring = wake_ring(c, wake, ring_idx);
             let src_seg = rings0.wrapping_add(prod);
             let alpha_word = c.bus.read32(src_seg.wrapping_add(SEG_ALPHA));
             let dst_seg = dst_ring.wrapping_add(prod);
             c.bus.write32(dst_seg.wrapping_add(SEG_ALPHA), alpha_word);
 
-            let n_now = c.lw(wake.wrapping_add(WAKE_POINTS));
+            let n_now = sx(read_board_wake_fx(c, wake, |w| w.wake_line_segs as u32));
             let more = (sx(a3) as i64) < (n_now as i64);
-            ring_slot = ring_slot.wrapping_add(4);
+            ring_idx += 1;
             if !more {
                 break;
             }
@@ -337,15 +340,9 @@ const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 
 /// `cDynamicSprayFX` fields the powder-trail update uses.
 const E8_OBJ: u32 = 0x00;
-const E8_LEVEL: u32 = 0x10;
-const E8_EMITTERS: u32 = 0x28;
-const E8_CURVES: u32 = 0x2c;
-const E8_DIR: u32 = 0x30;
-const E8_COLOUR: u32 = 0x90;
 const E8_POS: u32 = 0xa0;
-const E8_ACTIVE: u32 = 0xb0;
-const E8_SPEED: u32 = 0xbc;
-const E8_CFG: u32 = 0xd0;
+/// A surface row of the cache (`tSurfData`).
+const SURF_ROW: u32 = 0xb0;
 /// The emitter slot this update drives (`8 * 0x210`).
 const E8_SLOT: u32 = 0x1080;
 /// `cfg+0x5c`: the level's target.
@@ -386,24 +383,31 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// speed); the position, the colour (alpha in w) and the velocity are lent to the one spawn call
 /// in a scratch frame. Otherwise slot 8 is only kept alive at the position.
 pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
+    // The emitter's settings are the rider's surface row it keeps (`fx + 0xd0`), inside the
+    // typed surface cache: it only reads them.
+    let cfg = read_dynamic_spray_fx(c, fx, |s| s.mp_surf_data);
+    c.peek_span(cfg, SURF_ROW, |c| update_emitter8(c, fx))
+}
+
+fn update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
     let gp = c.g[GP][0] as u32;
-    let emitters = c.bus.read32(fx.wrapping_add(E8_EMITTERS));
-    let active = c.bus.read32(fx.wrapping_add(E8_ACTIVE));
+    let emitters = read_dynamic_spray_fx(c, fx, |s| s.emitters);
+    let active = read_dynamic_spray_fx(c, fx, |s| s.mb_spray_on as u32);
     let slot = sx(emitters.wrapping_add(E8_SLOT));
 
     // Fade the level toward the target (driven) or away from it.
     let mut target = None;
     if active != 0 {
-        let cfg = c.bus.read32(fx.wrapping_add(E8_CFG));
+        let cfg = read_dynamic_spray_fx(c, fx, |s| s.mp_surf_data);
         let threshold = rdf(c, gp.wrapping_sub(0x3a6c));
         let t = rdf(c, cfg.wrapping_add(E8_CFG_TARGET));
         if !t.lt(threshold) {
             target = Some(t);
         }
     }
-    let level = rdf(c, fx.wrapping_add(E8_LEVEL));
+    let level = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.powder_level));
     let faded = if let Some(t) = target {
         let step = rdf(c, gp.wrapping_sub(0x3a64));
         (level + step).min(t)
@@ -411,31 +415,31 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
         let fall = rdf(c, gp.wrapping_sub(0x3a68));
         (level - fall).max(zero)
     };
-    c.bus.write32(fx.wrapping_add(E8_LEVEL), faded.0);
+    with_dynamic_spray_fx(c, fx, |s| s.powder_level = faded.to_f32());
 
     // Cut the level when falling fast (undriven) or too slow.
     let mut cut = false;
     if active == 0 {
         let velocity = e8_rider_velocity(c, fx)?;
-        let z = rdf(c, velocity.wrapping_add(E8_VEL_Z));
+        let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
         let limit = rdf(c, gp.wrapping_sub(0x3a60));
         if z.lt(limit) {
-            c.bus.write32(fx.wrapping_add(E8_LEVEL), 0);
+            with_dynamic_spray_fx(c, fx, |s| s.powder_level = 0.0);
             cut = true;
         }
     }
     if !cut {
         let limit = rdf(c, gp.wrapping_sub(0x3a5c));
-        let speed = rdf(c, fx.wrapping_add(E8_SPEED));
+        let speed = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
         if speed.lt(limit) {
-            c.bus.write32(fx.wrapping_add(E8_LEVEL), 0);
+            with_dynamic_spray_fx(c, fx, |s| s.powder_level = 0.0);
         }
     }
-    let pos = rdq(c, fx.wrapping_add(E8_POS));
+    let pos = lanes(read_dynamic_spray_fx(c, fx, |s| s.board_pos));
 
     // Spawn only while fading out with a level left.
     let spawn_level = if target.is_none() {
-        let level = rdf(c, fx.wrapping_add(E8_LEVEL));
+        let level = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.powder_level));
         zero.lt(level).then_some(level)
     } else {
         None
@@ -443,11 +447,15 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
     let Some(level) = spawn_level else {
         let dt = rdf(c, gp.wrapping_sub(0x3a50));
         c.f[12] = dt.0;
-        call_full(
-            c,
-            DYNAMIC_EMITTER_SPAWN_AT,
-            [slot, sx(fx.wrapping_add(E8_POS)), 0, 0, 0, 0, 0, 0],
-        )?;
+        // The spawn reads the position through the pointer.
+        let pos_at = fx.wrapping_add(E8_POS);
+        c.peek_at(&[pos_at], |c| {
+            call_full(
+                c,
+                DYNAMIC_EMITTER_SPAWN_AT,
+                [slot, sx(pos_at), 0, 0, 0, 0, 0, 0],
+            )
+        })?;
         return Ok(());
     };
 
@@ -456,28 +464,33 @@ pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
         let raw = level * FpuF32(0x3fa0_0000);
         let mut alpha = if zero.le(raw) { raw.min(one) } else { zero };
         let velocity = e8_rider_velocity(c, fx)?;
-        if rdf(c, velocity.wrapping_add(E8_VEL_Z)).lt(zero) {
+        let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
+        if z.lt(zero) {
             let velocity = e8_rider_velocity(c, fx)?;
             let k = rdf(c, gp.wrapping_sub(0x3a58));
-            let ramp = (rdf(c, velocity.wrapping_add(E8_VEL_Z)) + k).div(k);
+            let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
+            let ramp = (z + k).div(k);
             let ramp = if zero.le(ramp) { ramp.min(one) } else { zero };
             alpha = alpha * ramp;
         }
-        let mut colour = rdq(c, fx.wrapping_add(E8_COLOUR));
+        let mut colour = lanes(read_dynamic_spray_fx(c, fx, |s| s.colour));
         colour[3] = VuF32(alpha.0);
 
         // velocity = trail * curve[0x818] + dir * curve[0x81c] + (dir * curve[0x820]) * speed.
         let trail = e8_rider_velocity(c, fx)?;
-        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
         let w_vel = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_VEL)));
-        let along = vscale(rdq(c, trail), w_vel);
-        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let along = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), w_vel);
+        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
         let w_dir = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR)));
-        let sum = vadd(along, vscale(rdq(c, fx.wrapping_add(E8_DIR)), w_dir));
-        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let sum = vadd(
+            along,
+            vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_dir),
+        );
+        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
         let w_fast = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR_SPEED)));
-        let dir_fast = vscale(rdq(c, fx.wrapping_add(E8_DIR)), w_fast);
-        let speed = VuF32(c.bus.read32(fx.wrapping_add(E8_SPEED)));
+        let dir_fast = vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_fast);
+        let speed = VuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
         let vel = vadd(sum, vscale(dir_fast, speed));
 
         let pos = scatter_emit_position_value(c, fx, pos).pos;
@@ -698,6 +711,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const WAKE_HEAD: u32 = 0x08;
+    const WAKE_ELEMS: u32 = 0x0c;
+    const WAKE_PHASE: u32 = 0x38;
+    const WAKE_SPREAD: u32 = 0x60;
+    const WAKE_CURVE: u32 = 0x70;
+    const WAKE_BACK: u32 = 0x80;
+    const WAKE_WIDTH: u32 = 0x90;
+    const WAKE_ALPHA: u32 = 0x94;
+    const WAKE_POINTS: u32 = 0xb4;
+
+    const RIDER_VEL: u32 = 0x1e0;
+    const RIDER_UP: u32 = 0x370;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

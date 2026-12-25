@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -59,11 +60,9 @@ const ACTIVE_ADD: u32 = 0x0016_c718;
 
 // --- Guest object layouts. ---------------------------------------------------------------------
 
-/// An algorithm's kind word and method table.
-const ALGORITHM_KIND: u32 = 0xc;
+/// An algorithm's method table.
 const ALGORITHM_VTABLE: u32 = 0x10;
-/// The algorithm's target pointer, its owner pointer and the rider object inside the owner.
-const ALGORITHM_TARGET: u32 = 0x30;
+/// The target's owner pointer and the rider object inside the owner.
 const TARGET_OWNER: u32 = 0x4;
 const RIDER_OBJECT: u32 = 0x6c0;
 /// The rider's `getCurrentAlgorithm` virtual slot (7) and the algorithm's notify slot (5).
@@ -264,7 +263,7 @@ pub fn camera_trigger_man_collect_octree_node_triggers(c: &mut Cpu, node: u32, c
 /// at `+0x10`; returns `this`.
 fn chase_algorithm_ctor(c: &mut Cpu, this: u32, tag: u32, vtable: u32) -> R<u32> {
     gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
-    wr32(c, this.wrapping_add(ALGORITHM_KIND), tag);
+    with_chase(c, this, |a| a.algorithm_type = tag as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
     Ok(this)
 }
@@ -289,7 +288,7 @@ pub fn default_4_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 pub fn direction_ne_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
     gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
     let angle = FpuF32::from_i32(n as i32) * gp_float(c, -0x5f4c);
-    wr32(c, this.wrapping_add(ALGORITHM_KIND), n.wrapping_add(0x12));
+    with_chase(c, this, |a| a.algorithm_type = n.wrapping_add(0x12) as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), 0x0045_cb28);
     wr32(c, this.wrapping_add(0x390), angle.0);
     Ok(this)
@@ -398,7 +397,7 @@ pub fn spoke_chase_camera_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
 /// Whether the camera's rider (virtual method 7 of the object at `owner + 0x6c0` of the
 /// target's owner) is `id`; the old bodies compare the whole 64-bit `v0` with the 64-bit id.
 fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
-    let target = rd32(c, this.wrapping_add(ALGORITHM_TARGET));
+    let target = read_chase(c, this, |a| a.target);
     let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
     gvcall(
         c,
@@ -469,8 +468,6 @@ const SPOKE_OFFSET_VECTOR: u32 = 0x004f_f160;
 /// `Update` square-root its blend weight.
 const MOTION_STATE_SPECIAL: u64 = 5;
 /// The spoke algorithm's fields: the focus point, the eye position and the last eye direction.
-const SPOKE_FOCUS: u32 = 0x20;
-const SPOKE_EYE: u32 = 0x40;
 const SPOKE_EYE_DIRECTION: u32 = 0x390;
 /// The rider camera target's slots (vtable byte offsets): `position(out)`, `velocity(out)`,
 /// `defaultDirection(out)`, and the pointer-returning `direction()`.
@@ -499,6 +496,15 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
+}
+
+/// A chase algorithm's vector field (bits) as lanes, and back.
+fn lanes_of(a: [u32; 4]) -> V4 {
+    a.map(VuF32)
+}
+
+fn bits_of(v: V4) -> [u32; 4] {
+    v.map(|l| l.0)
 }
 
 fn wrq(c: &mut Cpu, a: u32, v: V4) {
@@ -538,7 +544,7 @@ fn vlength(a: V4) -> VuF32 {
 /// The function and adjusted `this` of the target's vtable slot (`lh vt+slot`, `lw vt+slot+4`),
 /// reloading the target from `this + 0x30` as the old bodies do before each call.
 fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
-    let obj = rd32(c, me.wrapping_add(ALGORITHM_TARGET));
+    let obj = read_chase(c, me, |a| a.target);
     let vt = rd32(c, obj);
     let delta = lh_delta(c, vt.wrapping_add(slot));
     let f = rd32(c, vt.wrapping_add(slot + 4));
@@ -562,7 +568,7 @@ fn lit(c: &mut Cpu, off: i32) -> VuF32 {
 
 /// The followed rider's motion state (the whole 64-bit `v0`).
 fn rider_motion_state(c: &mut Cpu, this: u32) -> R<u64> {
-    let target = rd32(c, this.wrapping_add(ALGORITHM_TARGET));
+    let target = read_chase(c, this, |a| a.target);
     let rider = rd32(c, target.wrapping_add(TARGET_OWNER));
     gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
     Ok(c.g[V0][0])
@@ -572,7 +578,7 @@ fn rider_motion_state(c: &mut Cpu, this: u32) -> R<u64> {
 /// (slot 5, a pointer to its vec4) times `gp - 0x5e0c` plus the target's position (slot 1)
 /// times `gp - 0x5e08`.
 pub fn spoke_chase_camera_algorithm_get_focus_point_value(c: &mut Cpu, this: u32) -> R<V4> {
-    let target = rd32(c, this.wrapping_add(ALGORITHM_TARGET));
+    let target = read_chase(c, this, |a| a.target);
     let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
     let p = gvcall(
         c,
@@ -581,7 +587,7 @@ pub fn spoke_chase_camera_algorithm_get_focus_point_value(c: &mut Cpu, this: u32
         SLOT_RIDER_POSITION,
         &NO_ARGS,
     )?;
-    let rider_position = rdq(c, p);
+    let rider_position = c.peek_at(&[p], |c| rdq(c, p));
     let a = vscale(rider_position, lit(c, -0x5e0c));
     let position = target_out_vec(c, this, TARGET_SLOT_POSITION)?;
     let b = vscale(position, lit(c, -0x5e08));
@@ -611,7 +617,7 @@ pub fn spoke_chase_camera_algorithm_compute_desired_eye_value(
     let mut dir = if motion == MOTION_STATE_SPECIAL {
         let (f, target) = target_slot(c, this, TARGET_SLOT_DIRECTION);
         let p = gcall(c, f, [target])?;
-        rdq(c, p)
+        c.peek_at(&[p], |c| rdq(c, p))
     } else {
         input
     };
@@ -647,7 +653,7 @@ pub fn spoke_chase_camera_algorithm_compute_desired_eye(
     this: u32,
     input: u32,
 ) -> R<u32> {
-    let input = rdq(c, input);
+    let input = c.peek_at(&[input], |c| rdq(c, input));
     let v = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, input)?;
     wrq(c, out, v);
     Ok(out)
@@ -689,10 +695,9 @@ pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
 
         let rate = gp_float(c, -0x5dd4);
-        wr32(c, this, rate.0);
+        with_chase(c, this, |a| a.fov = rate.0);
 
-        let focus = rdq(c, this.wrapping_add(SPOKE_FOCUS));
-        let eye = rdq(c, this.wrapping_add(SPOKE_EYE));
+        let (focus, eye) = read_chase(c, this, |a| (lanes_of(a.target_pos), lanes_of(a.position)));
         let distance = FpuF32(vlength(vsub(focus, eye)).0);
         let start = FpuF32(BLEND_START);
         let weight = if !start.le(distance) {
@@ -712,18 +717,15 @@ pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
             keep = FpuF32::from_f32(keep.to_f32().powf(60.0 / hz as f32));
         }
 
-        let held = vscale(rdq(c, this.wrapping_add(SPOKE_EYE)), VuF32(keep.0));
+        let held = vscale(read_chase(c, this, |a| lanes_of(a.position)), VuF32(keep.0));
         let velocity = rdq(c, info.wrapping_add(CAM_INFO_VELOCITY));
         let desired = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
         let take = FpuF32::ONE - keep;
-        wrq(
-            c,
-            this.wrapping_add(SPOKE_EYE),
-            vadd(held, vscale(desired, VuF32(take.0))),
-        );
+        let eye = bits_of(vadd(held, vscale(desired, VuF32(take.0))));
+        with_chase(c, this, |a| a.position = eye);
 
         let focus = spoke_focus_target(c, this)?;
-        wrq(c, this.wrapping_add(SPOKE_FOCUS), focus);
+        with_chase(c, this, |a| a.target_pos = bits_of(focus));
         Ok(())
     })
 }
@@ -740,9 +742,9 @@ pub fn spoke_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: 
     wrq(c, this.wrapping_add(SPOKE_EYE_DIRECTION), rest);
     let velocity = target_out_vec(c, this, TARGET_SLOT_VELOCITY)?;
     let eye = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
-    wrq(c, this.wrapping_add(SPOKE_EYE), eye);
+    with_chase(c, this, |a| a.position = bits_of(eye));
     let focus = spoke_focus_target(c, this)?;
-    wrq(c, this.wrapping_add(SPOKE_FOCUS), focus);
+    with_chase(c, this, |a| a.target_pos = bits_of(focus));
     algorithm_reset_for_rider(c, this, id)?;
     let f12 = gp_float(c, -0x5dc4);
     c.f[12] = f12.0;
@@ -1087,6 +1089,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const ALGORITHM_TARGET: u32 = 0x30;
+    const SPOKE_FOCUS: u32 = 0x20;
+    const SPOKE_EYE: u32 = 0x40;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 

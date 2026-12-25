@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -955,7 +956,8 @@ const NODE_ENTRY_FREE: u32 = u32::MAX;
 /// The world state of `PlaybackMan_ctor`'s level: its pad table (`+0x40`, then `+0xdf0`).
 #[cfg(all(test, feature = "ee-reference"))]
 const LEVEL_PADS: u32 = 0x40;
-const PADS_TABLE: u32 = 0xdf0;
+#[cfg(all(test, feature = "ee-reference"))]
+const PADS_TABLE: u32 = OWN_FIELDS;
 /// The game's vtable slot of the object save (`+0x40`) and the playback world's (`+0xcc`, slot
 /// at `+0x38`); the playback world's riders (`+0xa4`).
 const VT_GAME_SAVE: u32 = 8;
@@ -1327,7 +1329,7 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     wr32(c, this.wrapping_add(PBM_ENTRIES), 0);
     wr32(c, this.wrapping_add(PBM_MODE), 0);
     let pads = c.read_object::<Ai, _>(level, |a| a.players[0]);
-    let table = rd32(c, pads.wrapping_add(PADS_TABLE));
+    let table = read_player_fields(c, pads.wrapping_add(OWN_FIELDS), |p| p.input);
     let live = rd32(c, table);
     let second = rd32(c, table.wrapping_add(4));
     wr32(c, this.wrapping_add(PBM_LIVE_PAD), live);

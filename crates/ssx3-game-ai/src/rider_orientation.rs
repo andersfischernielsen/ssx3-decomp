@@ -12,9 +12,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
+use ssx3_game_base::race::{read_rider, with_rider};
 
-const POSITION: u32 = 0x110;
-const ROTATION: u32 = 0x120;
 const WORLD_MATRIX: u32 = 0x1a0;
 
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
@@ -99,18 +98,16 @@ fn basis(vu: &mut dyn Vu0, q: Vec4, position: Vec4) -> [Vec4; 3] {
 /// Normalize the rider's orientation in place and rebuild the world matrix, including
 /// all four components of its translation row.
 fn rider_build_world_matrix(c: &mut Cpu, rider: Addr) -> Addr {
-    let rotation = rider.off(ROTATION);
-    let matrix = rider.off(WORLD_MATRIX);
-    let q = rotation.read_vec4(c);
+    let (q, position) = read_rider(c, rider.0, |r| {
+        (Vec4::from_f32s(r.rotation), Vec4::from_f32s(r.position))
+    });
     let unit = normalize(c.vu0(), q);
-    rotation.write_vec4(c, unit);
-    let position = rider.off(POSITION).read_vec4(c);
     let [x, y, z] = basis(c.vu0(), unit, position);
-    matrix.off(0x30).write_vec4(c, position);
-    matrix.write_vec4(c, x);
-    matrix.off(0x10).write_vec4(c, y);
-    matrix.off(0x20).write_vec4(c, z);
-    matrix
+    with_rider(c, rider.0, |r| {
+        r.rotation = unit.to_f32s();
+        r.matrix = [x, y, z, position].map(Vec4::to_f32s);
+    });
+    rider.off(WORLD_MATRIX)
 }
 
 /// Guest adapter for Rider_BuildWorldMatrix. Only the low 64 bits of v0 change.
@@ -179,15 +176,19 @@ fn rider_rotate_around_axis(c: &mut Cpu, rider: Addr, axis: Addr, angle: FpuF32)
     abi::set_word(c, SP, sp.wrapping_sub(ROTATE_FRAME));
     let (sin, cos) = sin_cos(c, half_angle);
 
-    let z = axis.off(8).read_fpu(c);
-    let x = axis.read_fpu(c);
-    let y = axis.off(4).read_fpu(c);
+    // The axis is often the rider's own (`ground_normal`).
+    let (z, x, y) = c.peek_at(&[axis.0], |c| {
+        (
+            axis.off(8).read_fpu(c),
+            axis.read_fpu(c),
+            axis.off(4).read_fpu(c),
+        )
+    });
     let (dz, dx, dy) = (sin * z, sin * x, sin * y);
     let delta = vector([dx.0, dy.0, dz.0, cos.0]);
-    let rotation = rider.off(ROTATION);
-    let current = rotation.read_vec4(c);
+    let current = Vec4::from_f32s(read_rider(c, rider.0, |r| r.rotation));
     let product = quat_mul(c.vu0(), delta, current);
-    rotation.write_vec4(c, product);
+    with_rider(c, rider.0, |r| r.rotation = product.to_f32s());
 
     abi::set_gpr128(c, V0, product.to_bits());
     gcall(c, BUILD_WORLD_MATRIX, [rider.0])?;

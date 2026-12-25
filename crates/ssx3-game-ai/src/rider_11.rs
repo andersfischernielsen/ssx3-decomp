@@ -3,8 +3,9 @@
 //! `Rider_RenderModel`, `Rider_GetStartMarkerPos`, `Rider_IsSpinningFast` and
 //! `Rider_UpdateDangerState`.
 //!
-//! The rider, the world and the draw context stay in guest RAM at their layout (register-level
-//! code still reads them), through the named offsets below. Everything else (the slewed
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); the
+//! world and the draw context stay in guest RAM at their layout (register-level code still
+//! reads them), through the named offsets below. Everything else (the slewed
 //! values, the heading arithmetic, the level-of-detail ratio, the visibility flags, the
 //! frustum walk) is Rust values. Callees that are still register-level are `gcall`/`gvcall`s
 //! by address with exactly the argument registers the old body set (the unset ones are
@@ -33,12 +34,12 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,56 +79,27 @@ const RETURN_ZERO: u32 = 0x0011_a0c0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The 19 slewed values (`{ value, rate, target }`, 12 bytes each) from `+0x1f0`.
-const R_SLEW_FIRST: u32 = 0x1f0;
-const SLEW_STRIDE: u32 = 0xc;
-const SLEW_COUNT: u32 = 19;
-const SLEW_RATE: u32 = 0x4;
-const SLEW_TARGET: u32 = 0x8;
-/// The ground up vector (`mUp`, x y z words).
-const R_UP: u32 = 0x370;
-/// The rider's heading (radians) and its danger level.
-const R_HEADING: u32 = 0x5b4;
-const R_DANGER: u32 = 0x5b0;
-/// The rider base object (its vtable pointer is its first word) and the slot that answers the
-/// rider's position vector (`+0x28`).
+/// The rider base object (its vtable pointer is its first word; not a named field of the typed
+/// rider) and the slot that answers the rider's position vector (`+0x28`).
 const R_BASE: u32 = 0x6c0;
 const BASE_SLOT_POSITION: u32 = 0x28 / 8;
-/// The rider's start marker id and the object told of a danger change.
-const R_START_ID: u32 = 0x86c;
-const R_DANGER_LISTENER: u32 = 0x790;
-/// The rider's skeleton model (`+0x780`), its model handler (`+0x77c`, whose box words are at
-/// `+0x80`/`+0x90` and whose render state at `+0xd30`) and the level of detail (`+0x898`).
-const R_SKELETON: u32 = 0x780;
-const R_MODEL: u32 = 0x77c;
-const R_LOD: u32 = 0x898;
-/// The model record's two flag words (`+0xd30 + 0xa0`, `+0xa4`) the render reads, and the
-/// rider's animation phase (`+0x2f4`, below 11 while the board is not in a trick).
+/// The model handler's render state (`+0xd30`) and its two flag words (`+0xa0`, `+0xa4`) the
+/// render reads, and the animation phase (`uber_level`) from which the board is in a trick.
 const MODEL_STATE: u32 = 0xd30;
 const MODEL_FLAG_A: u32 = 0xa0;
 const MODEL_FLAG_B: u32 = 0xa4;
-const R_PHASE: u32 = 0x2f4;
 const PHASE_TRICK: i32 = 11;
 /// The model handler's boxes the second visibility test uses.
 const MODEL_BOX0: u32 = 0x80;
 const MODEL_BOX1: u32 = 0x90;
-/// The render flags: the on-screen flag (`+0xb18`) and the shadow flag (`+0xb1c`).
-const R_ON_SCREEN: u32 = 0xb18;
-const R_SHADOW: u32 = 0xb1c;
-/// The rider's render flag, kind (7 while drawn) and visibility-block word.
-const R_RENDER_FLAG: u32 = 0x884;
-const R_RENDER_KIND: u32 = 0x880;
-const R_VIS_BLOCK: u32 = 0xad0;
-const RENDER_KIND_DRAWN: u32 = 7;
-/// The rider handler's flag word (`+0x150`), the rider's two boxes (`+0x400` min, `+0x410` max)
-/// and the bounding sphere (`+0x420`).
-const R_HANDLER: u32 = 0x150;
+/// The rider's kind (`load_step`: 7 while drawn).
+const RENDER_KIND_DRAWN: i32 = 7;
+/// The rider's two boxes (`+0x400` min, `+0x410` max; the box test reads them through their
+/// addresses) and its world position (`+0x110`) and render matrix record (`+0x7c0`), which are
+/// passed to the draw setter and the render-state setter.
 const R_BOX_MIN: u32 = 0x400;
 const R_BOX_MAX: u32 = 0x410;
-const R_SPHERE: u32 = 0x420;
-/// The rider's world position (`+0x110`), passed to the draw setter.
 const R_POS: u32 = 0x110;
-/// The rider's render matrix record (`+0x7c0`), passed to the render-state setter.
 const R_RENDER_MATRIX: u32 = 0x7c0;
 
 /// The world drawer (`gp - 0x854`): its method table is behind `+0x10d8`, its packet cursor
@@ -211,10 +183,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -311,13 +279,16 @@ fn slew(x: FpuF32, rate: FpuF32, target: FpuF32) -> FpuF32 {
 /// toward its target by at most its rate.
 pub fn rider_update_slewed_params(c: &mut Cpu, r: u32) -> R<()> {
     gcall(c, UPDATE_SPEED_ANIMS, [r])?;
-    for i in 0..SLEW_COUNT {
-        let slot = r.wrapping_add(R_SLEW_FIRST + SLEW_STRIDE * i);
-        let x = rdf(c, slot);
-        let rate = rdf(c, slot.wrapping_add(SLEW_RATE));
-        let target = rdf(c, slot.wrapping_add(SLEW_TARGET));
-        wrf(c, slot, slew(x, rate, target));
-    }
+    with_rider(c, r, |x| {
+        for ch in x.slewed.iter_mut() {
+            let (cur, rate, target) = (
+                FpuF32::from_f32(ch.cur),
+                FpuF32::from_f32(ch.rate),
+                FpuF32::from_f32(ch.target),
+            );
+            ch.cur = slew(cur, rate, target).to_f32();
+        }
+    });
     Ok(())
 }
 
@@ -340,9 +311,7 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, [r])?;
     gcall(c, AUDIO_UPDATE_RIDER_WORLD_PAINT, [audio, r])?;
     if gcall64(c, IS_ON_GROUND, [r])? != 0 {
-        let x = rdf(c, r.wrapping_add(R_UP));
-        let y = rdf(c, r.wrapping_add(R_UP + 4));
-        let z = rdf(c, r.wrapping_add(R_UP + 8));
+        let [x, y, z, _] = read_rider(c, r, |x| x.ground_normal).map(FpuF32::from_f32);
         let len = (x * x + y * y).sqrt();
         let zero = FpuF32::ZERO;
         let target = if !z.eq_s(zero) {
@@ -366,7 +335,7 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
         } else {
             lit(c, LIT_HEADING_NEG)
         };
-        let old = rdf(c, r.wrapping_add(R_HEADING));
+        let old = FpuF32::from_f32(read_rider(c, r, |x| x.smoothed_heading));
         let mut d = target - old;
         let high = lit(c, LIT_WRAP_HIGH);
         if high.lt(d) {
@@ -378,7 +347,8 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
             }
         }
         let smooth = lit(c, LIT_HEADING_SMOOTH);
-        wrf(c, r.wrapping_add(R_HEADING), old + d * smooth);
+        let heading = (old + d * smooth).to_f32();
+        with_rider(c, r, |x| x.smoothed_heading = heading);
         c.f[12] = d.0;
     }
     gcall(c, UPDATE_DANGER_STATE, [r])?;
@@ -424,20 +394,20 @@ pub fn rider_compute_lod(c: &mut Cpu, r: u32) -> R<()> {
     let base = r.wrapping_add(R_BASE);
     let v = gvcall(c, base, 0, BASE_SLOT_POSITION, &[base])?;
     let rows = std::array::from_fn(|k| rdq(c, m.wrapping_add(0x10 * k as u32)));
-    let z = depth(&rows, rdq(c, v));
+    let z = depth(&rows, c.peek_at(&[v], |c| rdq(c, v)));
 
     let d = drawer(c);
     let angle = gvcall_f0(c, d, DRAWER_VT, VT_VIEW_ANGLE, &[d])?;
     let (sin, cos) = legacy_sincos(c, angle)?;
     let scaled = z * sin.div(cos) * lit(c, LIT_LOD_SCALE);
-    let lod = if scaled.lt(LOD_NEAR) {
+    let lod: i32 = if scaled.lt(LOD_NEAR) {
         0
     } else if scaled.lt(LOD_FAR) {
         1
     } else {
         2
     };
-    wr32(c, r.wrapping_add(R_LOD), lod);
+    with_rider(c, r, |x| x.lod = lod);
     Ok(())
 }
 
@@ -458,6 +428,11 @@ fn a_rider_compute_lod(c: &mut Cpu) {
 /// the test's `this` before the builder runs, the test's function pointer after it (the
 /// builder may rewrite its slot).
 fn drawer_box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
+    // The box is the rider's own bounds or its model's.
+    c.peek_at(&[min, max], |c| box_on_screen(c, min, max))
+}
+
+fn box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
     framed(c, BOX_RECORD, |c, record| {
         let d = drawer(c);
         let vt = rd32(c, d.wrapping_add(DRAWER_VT));
@@ -505,7 +480,7 @@ fn hidden_by_occluder(c: &mut Cpu, r: u32) -> bool {
     let list = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
     let count = rd32(c, list.wrapping_add(OCC_COUNT)) as i32;
     let mask = rd32(c, list.wrapping_add(OCC_MASK));
-    let sphere = rdq(c, r.wrapping_add(R_SPHERE));
+    let sphere = lanes(read_rider(c, r, |x| x.bound_sphere));
     (0..count)
         .filter(|&i| mask & (1u32 << (i & 31)) != 0)
         .any(|i| {
@@ -525,12 +500,12 @@ fn hidden_by_occluder(c: &mut Cpu, r: u32) -> bool {
 /// it is skipped.)
 fn rider_on_screen(c: &mut Cpu, r: u32) -> R<bool> {
     let mut on = drawer_box_on_screen(c, r.wrapping_add(R_BOX_MIN), r.wrapping_add(R_BOX_MAX))?;
-    if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
+    if read_rider(c, r, |x| x.use_root_pose_override) != 0 {
         if !on {
-            let h = rd32(c, r.wrapping_add(R_MODEL));
+            let h = read_rider(c, r, |x| x.rider_handler);
             on = drawer_box_on_screen(c, h.wrapping_add(MODEL_BOX0), h.wrapping_add(MODEL_BOX1))?;
         }
-        if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
+        if read_rider(c, r, |x| x.use_root_pose_override) != 0 {
             return Ok(on);
         }
     }
@@ -542,11 +517,11 @@ fn rider_on_screen(c: &mut Cpu, r: u32) -> R<bool> {
 /// `+0x880` other than 7, or the visibility-block word `+0xad0` set) is off screen; otherwise
 /// the flag is [`rider_on_screen`].
 pub fn rider_update_visibility(c: &mut Cpu, r: u32) -> R<u32> {
-    let drawn = rd32(c, r.wrapping_add(R_RENDER_FLAG)) != 0
-        && rd32(c, r.wrapping_add(R_RENDER_KIND)) == RENDER_KIND_DRAWN
-        && rd32(c, r.wrapping_add(R_VIS_BLOCK)) == 0;
+    let drawn = read_rider(c, r, |x| {
+        x.render_flag != 0 && x.load_step == RENDER_KIND_DRAWN && x.hidden_nis == 0
+    });
     let on = drawn && rider_on_screen(c, r)?;
-    wr32(c, r.wrapping_add(R_ON_SCREEN), on as u32);
+    with_rider(c, r, |x| x.is_on_screen = on as i32);
     Ok(on as u32)
 }
 
@@ -567,8 +542,8 @@ fn a_rider_update_visibility(c: &mut Cpu) {
 /// world's shadow manager is on (`+0x14`) and the flag is off, it is set when the rider is off
 /// screen or at level of detail 2, else cleared.
 pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
-    if rd32(c, r.wrapping_add(R_ON_SCREEN)) != 0 {
-        let m = rd32(c, r.wrapping_add(R_MODEL));
+    if read_rider(c, r, |x| x.is_on_screen) != 0 {
+        let (m, phase) = read_rider(c, r, |x| (x.rider_handler, x.uber_level));
         let state = if m == 0 {
             0
         } else {
@@ -576,7 +551,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
         };
         let flag_a = rd32(c, state.wrapping_add(MODEL_FLAG_A));
         let flag_b = rd32(c, state.wrapping_add(MODEL_FLAG_B));
-        let in_trick = (rd32(c, r.wrapping_add(R_PHASE)) as i32) >= PHASE_TRICK;
+        let in_trick = phase >= PHASE_TRICK;
         let switch_a = (flag_a != 0 || in_trick) as u32;
         let switch_b = (flag_b != 0 || in_trick) as u32;
 
@@ -605,8 +580,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
             FpuF32::ZERO,
             &[r.wrapping_add(R_POS), d],
         )?;
-        let model = rd32(c, r.wrapping_add(R_SKELETON));
-        let lod = rd32(c, r.wrapping_add(R_LOD));
+        let (model, lod) = read_rider(c, r, |x| (x.anim_model, x.lod as u32));
         gcall(c, RIDER_MODEL_RENDER, [model, lod, switch_b, switch_a])?;
         let d = drawer(c);
         gvcall_f12(
@@ -623,10 +597,10 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
     let shadow_man = c.read_object::<GameModule, _>(man, |g| g.view_man);
     let shadows_on = rd32(c, shadow_man.wrapping_add(SHADOW_MAN_FLAG)) != 0;
-    if !shadows_on || rd32(c, r.wrapping_add(R_SHADOW)) != 0 {
-        let shadow =
-            rd32(c, r.wrapping_add(R_ON_SCREEN)) == 0 || rd32(c, r.wrapping_add(R_LOD)) == 2;
-        wr32(c, r.wrapping_add(R_SHADOW), shadow as u32);
+    if !shadows_on || read_rider(c, r, |x| x.update_min_anim_only) != 0 {
+        with_rider(c, r, |x| {
+            x.update_min_anim_only = (x.is_on_screen == 0 || x.lod == 2) as i32;
+        });
     }
     Ok(())
 }
@@ -644,7 +618,7 @@ fn a_rider_render_model(c: &mut Cpu) {
 /// `w = 1`; `out`. The words move in the old order (so an `out` overlapping the marker
 /// behaves the same).
 pub fn rider_get_start_marker_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32> {
-    let id = rd32(c, r.wrapping_add(R_START_ID));
+    let id = read_rider(c, r, |x| x.ai_index) as u32;
     let m = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
     let x = rd32(c, m.wrapping_add(MARKER_POS));
     wr32(c, out, x);
@@ -667,7 +641,7 @@ fn a_rider_get_start_marker_pos(c: &mut Cpu) {
 /// `int Rider_IsSpinningFast(Rider* r)` (0x122c98): whether the heading (`+0x5b4`) is outside
 /// `-0.925 < x < 0.925`: at least the limit, or below its negation.
 pub fn rider_is_spinning_fast(c: &mut Cpu, r: u32) -> bool {
-    let x = rdf(c, r.wrapping_add(R_HEADING));
+    let x = FpuF32::from_f32(read_rider(c, r, |x| x.smoothed_heading));
     let limit = lit(c, LIT_SPIN_LIMIT);
     limit.le(x) || x.lt(-limit)
 }
@@ -687,21 +661,20 @@ fn a_rider_is_spinning_fast(c: &mut Cpu) {
 pub fn rider_update_danger_state(c: &mut Cpu, r: u32) -> R<()> {
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
-    let id = rd32(c, r.wrapping_add(R_START_ID));
+    let id = read_rider(c, r, |x| x.ai_index) as u32;
     let obj = c.read_object::<GameModule, _>(man, |g| g.ai);
-    let before = rd32(c, r.wrapping_add(R_DANGER));
+    let before = read_rider(c, r, |x| x.danger_level);
     let danger_man = c.read_object::<Ai, _>(obj, |a| a.danger_man);
     let danger = gcall64(c, GET_RIDER_DANGER, [danger_man, id])?;
-    wr32(c, r.wrapping_add(R_DANGER), danger as u32);
+    with_rider(c, r, |x| x.danger_level = danger as u32 as i32);
     if danger == 0
         && gcall64(c, IS_ON_GROUND_WRAPPER, [r])? != 0
         && gcall64(c, IS_SPINNING_FAST, [r])? != 0
     {
-        wr32(c, r.wrapping_add(R_DANGER), 1);
+        with_rider(c, r, |x| x.danger_level = 1);
     }
-    let now = rd32(c, r.wrapping_add(R_DANGER));
+    let (now, listener) = read_rider(c, r, |x| (x.danger_level, x.metrix));
     if before != now {
-        let listener = rd32(c, r.wrapping_add(R_DANGER_LISTENER));
         gcall(c, RETURN_ZERO, [listener])?;
     }
     Ok(())
@@ -797,6 +770,29 @@ mod tests {
     const FX_SPIN: u32 = DATA + 0x28408;
     const FX_DANGER: u32 = DATA + 0x2840c;
     const FX_MARKER: u32 = DATA + 0x28410;
+
+    // The rider's fields the fixtures write raw.
+    const SLEW_COUNT: u32 = 19;
+    const R_SLEW_FIRST: u32 = 0x1f0;
+    const SLEW_STRIDE: u32 = 0xc;
+    const SLEW_RATE: u32 = 0x4;
+    const SLEW_TARGET: u32 = 0x8;
+    const R_UP: u32 = 0x370;
+    const R_HEADING: u32 = 0x5b4;
+    const R_DANGER: u32 = 0x5b0;
+    const R_START_ID: u32 = 0x86c;
+    const R_DANGER_LISTENER: u32 = 0x790;
+    const R_SKELETON: u32 = 0x780;
+    const R_MODEL: u32 = 0x77c;
+    const R_LOD: u32 = 0x898;
+    const R_PHASE: u32 = 0x2f4;
+    const R_ON_SCREEN: u32 = 0xb18;
+    const R_SHADOW: u32 = 0xb1c;
+    const R_RENDER_FLAG: u32 = 0x884;
+    const R_RENDER_KIND: u32 = 0x880;
+    const R_VIS_BLOCK: u32 = 0xad0;
+    const R_HANDLER: u32 = 0x150;
+    const R_SPHERE: u32 = 0x420;
 
     fn reg32(c: &Cpu, r: usize) -> u32 {
         c.g[r][0] as u32
@@ -1361,7 +1357,11 @@ mod tests {
                     .write32(RIDER + R_RENDER_FLAG, if early == 0 { 0 } else { 1 });
                 c.bus.write32(
                     RIDER + R_RENDER_KIND,
-                    if early == 1 { 3 } else { RENDER_KIND_DRAWN },
+                    if early == 1 {
+                        3
+                    } else {
+                        RENDER_KIND_DRAWN as u32
+                    },
                 );
                 c.bus
                     .write32(RIDER + R_VIS_BLOCK, if early == 2 { 5 } else { 0 });

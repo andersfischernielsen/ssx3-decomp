@@ -2,8 +2,9 @@
 //! (0x115358), `Rider_GetGateChargeAngle` (0x115ab0), `Player_ResetRumble` (0x1278c0) and
 //! `Player_SetRumbleLevel` (0x1278e0).
 //!
-//! The rider, its animation controller and the player record stay in guest RAM at their layout
-//! (other areas still read them), through the named offsets below. The scratch the old body kept
+//! The rider's named fields go through the typed `Rider`; its animation controller and the
+//! player record stay in guest RAM at their layout (other areas still read them), through the
+//! named offsets below. The scratch the old body kept
 //! in its frame (the axis handed to `Rider_RotateAroundAxis`, the sine and cosine of the lean)
 //! lives in a scratch frame of the old frame's size (`0xd0`, below `sp`) because register-level
 //! callees read through pointers to it.
@@ -20,11 +21,13 @@
 
 use crate::abi::{arg, farg, ret, set_fret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,24 +55,12 @@ const BE_GET_KNEE_OFFSET: u32 = 0x0014_efa8;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// `cRider` fields of the rail alignment: the flag (`+0x320`), the mode (`+0x328`), the up vector
-/// (`+0x120`), the board axis (`+0x1c0`) and the animation controller (`+0x784`).
-const R_FLAG: u32 = 0x320;
-const R_MODE: u32 = 0x328;
-const R_UP: u32 = 0x120;
-const R_AXIS: u32 = 0x1c0;
-const R_ANIM: u32 = 0x784;
-/// The rider's index into the start gate's table (`+0x86c`).
-const R_GATE_INDEX: u32 = 0x86c;
 /// The animation controller's two quadwords the lean writes (an axis, a rotation quaternion).
 const ANIM_TURN_AXIS: u32 = 0x30;
 const ANIM_TURN_QUAT: u32 = 0x40;
 /// `.data`: the animation's rotation axis (a quadword) and the up vector (x, y, z).
 const DATA_ANIM_AXIS: u32 = 0x004f_f130;
 const DATA_UP: u32 = 0x004f_f160;
-/// The player record's rumble words.
-const P_RUMBLE_A: u32 = 0xdfc;
-const P_RUMBLE_LEVEL: u32 = 0xe00;
 
 /// The mode 4 lean (`.lit4` `gp - off`: the rider's turn angle and the sine's angle, the sin/cos
 /// slot in the frame) and the mirrored one of the other modes.
@@ -175,11 +166,11 @@ fn qmul(a: V4, b: V4) -> V4 {
 /// The new up vector: `(axis, w cleared) (x) up`, written to the rider, then the world matrix and
 /// the stance are rebuilt.
 fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
-    let axis = rdq(c, r.wrapping_add(R_AXIS));
-    let a = [axis[0], axis[1], axis[2], VuF32::ZERO];
-    let up = rdq(c, r.wrapping_add(R_UP));
-    let new_up = qmul(a, up);
-    wrq(c, r.wrapping_add(R_UP), new_up);
+    with_rider(c, r, |x| {
+        let axis = lanes(x.matrix[2]);
+        let a = [axis[0], axis[1], axis[2], VuF32::ZERO];
+        x.rotation = floats(qmul(a, lanes(x.rotation)));
+    });
     gcall(c, BUILD_WORLD_MATRIX, [r])?;
     gcall(c, TOGGLE_STANCE, [r])?;
     Ok(())
@@ -189,15 +180,15 @@ fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
 /// animation's axis quad, take the sine and cosine of the second angle and write the rotation
 /// quaternion (the up vector times the sine, the cosine).
 fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
-    let axis = rdq(c, r.wrapping_add(R_AXIS));
+    let axis = lanes(read_rider(c, r, |x| x.matrix[2]));
     wrq(c, buf + F_AXIS, axis);
     let angle = lit(c, l.axis_angle);
     c.f[12] = angle.0;
     gcall(c, ROTATE_AROUND_AXIS, [r, buf + F_AXIS])?;
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
-    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let anim = read_rider(c, r, |x| x.rider_anim);
     let sin_angle = lit(c, l.sin_angle);
     c.f[12] = sin_angle.0;
     let anim_axis = rdq(c, DATA_ANIM_AXIS);
@@ -226,8 +217,9 @@ fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
 /// pair). Every path ends in `Rider_EmptyStanceHook`.
 pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
     framed(c, FRAME, |c, buf| {
-        let mode = rd32(c, r.wrapping_add(R_MODE));
-        let flag = rd32(c, r.wrapping_add(R_FLAG));
+        let (mode, flag) = read_rider(c, r, |x| {
+            (x.railslide_mode as u32, x.is_riding_fakie as u32)
+        });
         match mode {
             2 => {
                 if flag == 0 {
@@ -243,7 +235,7 @@ pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
                 if flag != 0 {
                     rebuild(c, r)?;
                 }
-                let mode = rd32(c, r.wrapping_add(R_MODE));
+                let mode = read_rider(c, r, |x| x.railslide_mode as u32);
                 if mode == 4 {
                     lean(c, r, buf, &LEAN_4)?;
                 } else {
@@ -271,7 +263,7 @@ fn a_rider_align_stance_to_rail(c: &mut Cpu) {
 pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
     let be = gcall(c, BE_GET_INSTANCE, [r])?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
-    let index = rd32(c, r.wrapping_add(R_GATE_INDEX));
+    let index = read_rider(c, r, |x| x.ai_index as u32);
     gcall(c, BE_GET_KNEE_OFFSET, [iface, index])?;
     let offset = FpuF32(c.f[0]);
     Ok(offset * GATE_SCALE + GATE_BASE)
@@ -290,13 +282,17 @@ fn a_rider_get_gate_charge_angle(c: &mut Cpu) {
 
 /// `void Player_ResetRumble(Player* p)` (0x1278c0): clear the rumble words.
 pub fn player_reset_rumble(c: &mut Cpu, p: u32) {
-    c.sw(p.wrapping_add(P_RUMBLE_A), 0);
-    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), 0);
+    with_player_fields(c, p.wrapping_add(OWN_FIELDS), |f| {
+        f.vibration_bump = 0.0;
+        f.vibration_rumble = 0.0;
+    });
 }
 
 /// `void Player_SetRumbleLevel(Player* p, float level)` (0x1278e0).
 pub fn player_set_rumble_level(c: &mut Cpu, p: u32, level: FpuF32) {
-    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), level.0 as u64);
+    with_player_fields(c, p.wrapping_add(OWN_FIELDS), |f| {
+        f.vibration_rumble = level.to_f32()
+    });
 }
 
 fn a_player_reset_rumble(c: &mut Cpu) {
@@ -332,7 +328,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    /// The player record's rumble words.
+    const P_RUMBLE_A: u32 = 0xdfc;
+    const P_RUMBLE_LEVEL: u32 = 0xe00;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+
+    // The rider's fields the fixtures fill: the stance flag, the rail mode, the rotation (the up
+    // vector), the board axis (a matrix row), the animation controller and the gate index.
+    const R_FLAG: u32 = 0x320;
+    const R_MODE: u32 = 0x328;
+    const R_UP: u32 = 0x120;
+    const R_AXIS: u32 = 0x1c0;
+    const R_ANIM: u32 = 0x784;
+    const R_GATE_INDEX: u32 = 0x86c;
+
     use crate::difftest::{DATA, GAME_GP, elf_image};
 
     /// The gate word of this module's fakes and its magic.

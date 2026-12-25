@@ -51,6 +51,8 @@ pub struct Bus {
     /// Accesses to unmodelled addresses, for diagnostics.
     pub unmapped: u64,
     pub last_unmapped: u32,
+    /// The bytes live typed objects own ([`crate::guard`], feature `guard`).
+    pub guard: crate::guard::Guard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +107,7 @@ impl Bus {
             plat,
             unmapped: 0,
             last_unmapped: 0,
+            guard: Default::default(),
         }
     }
 
@@ -129,6 +132,7 @@ impl Bus {
         match target(addr) {
             Target::Ram(o) => {
                 crate::census::read(o, 1);
+                self.guard.check(o, 1, false);
                 self.ram[o]
             }
             Target::Spr(o) => self.spr[o],
@@ -144,6 +148,7 @@ impl Bus {
         match target(addr & !1) {
             Target::Ram(o) => {
                 crate::census::read(o, 2);
+                self.guard.check(o, 2, false);
                 rd!(self.ram, o, u16, 2)
             }
             Target::Spr(o) => rd!(self.spr, o, u16, 2),
@@ -159,6 +164,7 @@ impl Bus {
         match target(addr & !3) {
             Target::Ram(o) => {
                 crate::census::read(o, 4);
+                self.guard.check(o, 4, false);
                 rd!(self.ram, o, u32, 4)
             }
             Target::Spr(o) => rd!(self.spr, o, u32, 4),
@@ -174,6 +180,7 @@ impl Bus {
         match target(addr & !7) {
             Target::Ram(o) => {
                 crate::census::read(o, 8);
+                self.guard.check(o, 8, false);
                 rd!(self.ram, o, u64, 8)
             }
             Target::Spr(o) => rd!(self.spr, o, u64, 8),
@@ -189,6 +196,7 @@ impl Bus {
         match target(addr & !15) {
             Target::Ram(o) => {
                 crate::census::read(o, 16);
+                self.guard.check(o, 16, false);
                 rd!(self.ram, o, u128, 16)
             }
             Target::Spr(o) => rd!(self.spr, o, u128, 16),
@@ -216,6 +224,7 @@ impl Bus {
     pub fn write8(&mut self, addr: u32, v: u8) {
         match target(addr) {
             Target::Ram(o) => {
+                self.guard.check(o, 1, true);
                 self.mark(o);
                 self.ram[o] = v;
             }
@@ -228,6 +237,7 @@ impl Bus {
     pub fn write16(&mut self, addr: u32, v: u16) {
         match target(addr & !1) {
             Target::Ram(o) => {
+                self.guard.check(o, 2, true);
                 self.mark(o);
                 self.ram[o..o + 2].copy_from_slice(&v.to_le_bytes());
             }
@@ -240,6 +250,7 @@ impl Bus {
     pub fn write32(&mut self, addr: u32, v: u32) {
         match target(addr & !3) {
             Target::Ram(o) => {
+                self.guard.check(o, 4, true);
                 self.mark(o);
                 self.ram[o..o + 4].copy_from_slice(&v.to_le_bytes());
             }
@@ -252,6 +263,7 @@ impl Bus {
     pub fn write64(&mut self, addr: u32, v: u64) {
         match target(addr & !7) {
             Target::Ram(o) => {
+                self.guard.check(o, 8, true);
                 self.mark(o);
                 self.ram[o..o + 8].copy_from_slice(&v.to_le_bytes());
             }
@@ -264,6 +276,7 @@ impl Bus {
     pub fn write128(&mut self, addr: u32, v: u128) {
         match target(addr & !15) {
             Target::Ram(o) => {
+                self.guard.check(o, 16, true);
                 self.mark(o);
                 self.ram[o..o + 16].copy_from_slice(&v.to_le_bytes());
             }
@@ -279,6 +292,7 @@ impl Bus {
             let a = addr.wrapping_add(i as u32);
             match target(a) {
                 Target::Ram(o) => {
+                    self.guard.bulk(o, 1, true);
                     self.mark(o);
                     self.ram[o] = *b;
                 }
@@ -292,7 +306,10 @@ impl Bus {
     pub fn read_bytes(&self, addr: u32, len: usize) -> Vec<u8> {
         (0..len)
             .map(|i| match target(addr.wrapping_add(i as u32)) {
-                Target::Ram(o) => self.ram[o],
+                Target::Ram(o) => {
+                    self.guard.bulk(o, 1, false);
+                    self.ram[o]
+                }
                 Target::Spr(o) => self.spr[o],
                 _ => 0,
             })

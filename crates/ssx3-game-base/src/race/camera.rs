@@ -79,6 +79,9 @@ macro_rules! copy_base {
     };
 }
 
+/// The bytes of `CameraBase` at the start of every camera.
+const BASE_LEN: u32 = 0xa0;
+
 /// Change the `CameraBase` part of the camera at `addr`: the typed `GameCamera`'s fields when
 /// one lives there, else the 0xa0 base bytes in guest RAM, written back at once. The base
 /// methods run on front-end cameras too, which are no `GameCamera`: they never adopt one.
@@ -90,7 +93,10 @@ pub fn camera_base<R>(
     if c.live_object::<GameCamera>(addr).is_none() {
         return c.with_view::<CameraBase, _>(addr, f);
     }
-    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    // The bytes the camera owns are written back for the load (and taken from it right after).
+    let mut base = c.peek_span(addr, BASE_LEN, |c| {
+        <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr)
+    });
     let cam = c.live_object::<GameCamera>(addr).expect("checked above");
     copy_base!(cam => base);
     let r = f(&mut base);
@@ -107,7 +113,10 @@ pub fn read_camera_base<R>(
     if c.live_object::<GameCamera>(addr).is_none() {
         return c.read_object::<CameraBase, _>(addr, f);
     }
-    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    // The bytes the camera owns are written back for the load (and taken from it right after).
+    let mut base = c.peek_span(addr, BASE_LEN, |c| {
+        <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr)
+    });
     let cam = c.live_object::<GameCamera>(addr).expect("checked above");
     copy_base!(cam => base);
     f(&base)
@@ -224,6 +233,77 @@ ssx3_ee_rt::guest_struct! {
     skip [(0x10, 0x4), (0x304, 0x3c)]
 }
 
+/// Read the chase algorithm at `addr` (a `cLookAtChaseAlgorithm` or a subclass: the one in the
+/// camera at `GameCamera::ALGORITHM`, or one the camera controller allocated).
+#[inline]
+pub fn read_chase<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&ChaseAlgorithm) -> R,
+) -> R {
+    c.read_object::<ChaseAlgorithm, R>(addr, f)
+}
+
+/// Change the chase algorithm at `addr`.
+#[inline]
+pub fn with_chase<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&mut ChaseAlgorithm) -> R,
+) -> R {
+    c.with_view::<ChaseAlgorithm, R>(addr, f)
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// `cCameraAlgorithm`, the first fields of every camera algorithm: the chase algorithms and
+    /// the 0x40-byte basic, manual, editor and script ones.
+    pub struct AlgorithmBase: 0x10 {
+        0x000 => pub fov: u32,
+        0x004 => pub near: u32,
+        0x008 => pub far: u32,
+        0x00c => pub algorithm_type: i32,
+    }
+}
+
+/// Change the `cCameraAlgorithm` part of the algorithm at `addr`: the typed `ChaseAlgorithm`'s
+/// fields when one lives there, else the 0x10 base bytes in guest RAM, written back at once. The
+/// base methods run on algorithms of every class: they never adopt one.
+pub fn algorithm_base<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&mut AlgorithmBase) -> R,
+) -> R {
+    let Some(chase) = c.live_object::<ChaseAlgorithm>(addr) else {
+        return c.with_view::<AlgorithmBase, _>(addr, f);
+    };
+    let mut base = AlgorithmBase {
+        fov: chase.fov,
+        near: chase.near,
+        far: chase.far,
+        algorithm_type: chase.algorithm_type,
+        // Every byte is named: this copy is never stored.
+        raw: Box::new([0; 0x10]),
+    };
+    let r = f(&mut base);
+    let chase = c
+        .live_object::<ChaseAlgorithm>(addr)
+        .expect("checked above");
+    chase.fov = base.fov;
+    chase.near = base.near;
+    chase.far = base.far;
+    chase.algorithm_type = base.algorithm_type;
+    r
+}
+
+/// Read the `cCameraAlgorithm` part of the algorithm at `addr` (see [`algorithm_base`]).
+pub fn read_algorithm_base<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&AlgorithmBase) -> R,
+) -> R {
+    algorithm_base(c, addr, |b| f(b))
+}
+
 impl ChaseAlgorithm {
     /// The five embedded cubic splines (air target, air position, full-air target, full-air
     /// position, half-pipe angle), 12 bytes each.
@@ -237,6 +317,7 @@ mod tests {
         super::GameCamera::check_layout();
         super::ChaseAlgorithm::check_layout();
         super::CameraBase::check_layout();
+        super::AlgorithmBase::check_layout();
         assert_eq!(super::GameCamera::SIZE, 0x4b0);
         assert_eq!(super::ChaseAlgorithm::SIZE, 0x390);
     }

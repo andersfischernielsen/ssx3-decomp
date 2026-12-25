@@ -3,7 +3,8 @@
 //! `RefPack_Unpack`, `PATH_RemapNode`, `log` and the three computer-rider trick rolls, in list
 //! order.
 //!
-//! Guest state stays in guest RAM at its real layout, reached through the named offsets below.
+//! Guest state stays in guest RAM at its real layout, reached through the named offsets below
+//! (the rider's fields through the typed `Rider`).
 //! Calls into code that is still register-level stay `call_full`/`gcall` calls by address with
 //! whole 64-bit argument lanes, so the call logs match the old bodies' (same-unit calls
 //! included). The two script functions fold the old `MEM_copy` of their static defaults into
@@ -35,6 +36,8 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
@@ -625,11 +628,13 @@ pub fn libm_log(c: &mut Cpu, x: u64) -> R<u64> {
 
 /// `Rand_NextGame` (0x0031_7810).
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
-/// Computer actor offsets: the rider pointer, the rider's ability flags (bit 0: uber tricks),
-/// the trick chance float.
+/// Computer actor offsets: the rider pointer, the trick chance float. (The rider's ability flags,
+/// bit 0 = uber tricks, are `Rider::uber_flags`.)
 const CAR_RIDER: u32 = 0x18;
-const CAR_RIDER_ABILITY_FLAGS: u32 = 0xb2c;
-const CAR_TRICK_SKILL: u32 = 0xdfc;
+/// The computer's trick chance (`mTrickDifficulty`, its own field).
+fn trick_difficulty(c: &mut Cpu, me: u32) -> f32 {
+    read_computer_fields(c, me.wrapping_add(OWN_FIELDS), |f| f.trick_difficulty)
+}
 /// Float percentages and the forbidden uber track.
 const CAR_HUNDRED: u32 = 0x42c8_0000;
 const CAR_SEVENTY: u32 = 0x428c_0000;
@@ -658,7 +663,7 @@ fn roll_to_float(v: u32) -> FpuF32 {
 pub fn computer_actor_rider_roll_skip_tricks(c: &mut Cpu, me_full: u64) -> R<u64> {
     let me = me_full as u32;
     let rand = call_full(c, RAND_NEXT_GAME, [0, 0, 0, 0, 0, 0, 0, 0])? as u32;
-    let chance = FpuF32(c.bus.read32(me.wrapping_add(CAR_TRICK_SKILL)));
+    let chance = FpuF32::from_f32(trick_difficulty(c, me));
     let roll = rand % 100;
     let threshold = chance * FpuF32(CAR_HUNDRED);
     let rolled = roll_to_float(roll);
@@ -675,7 +680,7 @@ pub fn computer_actor_rider_roll_skip_tricks(c: &mut Cpu, me_full: u64) -> R<u64
 pub fn computer_actor_rider_roll_uber_trick(c: &mut Cpu, me_full: u64) -> R<u64> {
     let me = me_full as u32;
     let rider = c.lw(me.wrapping_add(CAR_RIDER)) as u32;
-    let flags = c.lw(rider.wrapping_add(CAR_RIDER_ABILITY_FLAGS)) as u32;
+    let flags = read_rider(c, rider, |x| x.uber_flags) as u32;
     if flags & 1 == 0 {
         return Ok(0);
     }
@@ -686,7 +691,7 @@ pub fn computer_actor_rider_roll_uber_trick(c: &mut Cpu, me_full: u64) -> R<u64>
         return Ok(0);
     }
     let rand = call_full(c, RAND_NEXT_GAME, [0, 0, 0, 0, 0, 0, 0, 0])? as u32;
-    let chance = FpuF32(c.bus.read32(me.wrapping_add(CAR_TRICK_SKILL)));
+    let chance = FpuF32::from_f32(trick_difficulty(c, me));
     let roll = rand % 100;
     let threshold = chance * FpuF32(CAR_HUNDRED);
     let rolled = roll_to_float(roll);
@@ -701,7 +706,7 @@ pub fn computer_actor_rider_roll_uber_trick(c: &mut Cpu, me_full: u64) -> R<u64>
 pub fn computer_actor_rider_roll_fitted_trick(c: &mut Cpu, me_full: u64) -> R<u64> {
     let me = me_full as u32;
     let rand = call_full(c, RAND_NEXT_GAME, [0, 0, 0, 0, 0, 0, 0, 0])? as u32;
-    let chance = FpuF32(c.bus.read32(me.wrapping_add(CAR_TRICK_SKILL)));
+    let chance = FpuF32::from_f32(trick_difficulty(c, me));
     let roll = rand % 100;
     let threshold = chance * FpuF32(CAR_SEVENTY) + FpuF32(CAR_THIRTY);
     let rolled = roll_to_float(roll);
@@ -916,6 +921,10 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_11`).
+    /// The rider's `uber_flags` offset (the fixtures write it raw).
+    const CAR_RIDER_ABILITY_FLAGS: u32 = 0xb2c;
+    /// `mTrickDifficulty`, written raw by the fixtures.
+    const CAR_TRICK_SKILL: u32 = 0xdfc;
     const GATE: u32 = DATA + 0x49b0;
     const MAGIC: u32 = 0x5e32_002c;
 

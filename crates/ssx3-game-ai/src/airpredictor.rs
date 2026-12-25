@@ -1,13 +1,11 @@
 //! `src/ai/airpredictor.cpp`, native (`docs/plans/single-loop.md`, cluster n7, list
 //! `list-n7-ai-airpredictor-1`): the rider's jump simulator (`cAirPredictor`, 0xb0 bytes).
 //!
-//! The predictor stays in guest RAM where the register-level AI, camera and sound code still
-//! reads it, through named offsets (the C++ field names): the guessed landing (`+0x00` position,
-//! `+0x10` velocity, `+0x20` normal, `+0x30` patch id, `+0x34` patch u/v, `+0x90` surface,
-//! `+0x94` surface flags), the apex (`+0x40`, `+0x9c`), the simulated flight (`+0x50`, `+0x60`),
-//! the per-tick flight (`+0x70`, `+0x80`), the clocks (`+0x98` total, `+0xa0` current, `+0xa4`
-//! previous tick) and `+0xa8` the terminal velocity, `+0xac` the sim state (0 simulating, 1
-//! landed, 2 checking objects, 3 gave up).
+//! The predictor is `ssx3_game_base::race::AirPredictor` (fields read and changed through
+//! `read_air_predictor` / `with_air_predictor`); register-level readers (camera, sound, the
+//! replay frame's methods) see its bytes through the pointer windows (`peek_span`/`lend_span`
+//! around the replay frame methods, `lend_at` around `Step`'s vectors). Sim state: 0
+//! simulating, 1 landed, 2 checking objects, 3 gave up.
 //!
 //! Calls into code that is still register-level (`AirPredictor_Reset`, `_SetLaunchState`,
 //! `_Simulate`, `_Step` themselves, the world-line constructor, the terrain and static-object
@@ -35,12 +33,12 @@
 
 use crate::abi::{arg, farg, ret, set_fret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_air_predictor, with_air_predictor};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -67,33 +65,19 @@ const STATIC_OBJECT_INTERSECT: u32 = 0x0033_78c0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `AirPredictor` fields.
-const AP_LAND_POSITION: u32 = 0x00;
-const AP_LAND_VELOCITY: u32 = 0x10;
-const AP_LAND_NORMAL: u32 = 0x20;
-const AP_LAND_PATCH_RID: u32 = 0x30;
-const AP_LAND_PATCH_U: u32 = 0x34;
-const AP_LAND_PATCH_V: u32 = 0x38;
-const AP_APEX_POS: u32 = 0x40;
+/// The predictor's fields are `ssx3_game_base::race::AirPredictor`. These offsets are the
+/// pointers handed to register-level callees (`Step`'s vectors) and the size of the replay
+/// frame's copy.
 const AP_SIM_POS: u32 = 0x50;
-const AP_SIM_POS_Z: u32 = 0x58;
 const AP_SIM_VEL: u32 = 0x60;
 const AP_TICK_POS: u32 = 0x70;
 const AP_TICK_VEL: u32 = 0x80;
-const AP_LAND_SURFACE: u32 = 0x90;
-const AP_SURFACE_FLAGS: u32 = 0x94;
-const AP_TOTAL_AIR_TIME: u32 = 0x98;
-const AP_APEX_TIME: u32 = 0x9c;
-const AP_CUR_AIR_TIME: u32 = 0xa0;
-const AP_PREV_TICK_TIME: u32 = 0xa4;
-const AP_TERMINAL_VEL: u32 = 0xa8;
-const AP_SIM_STATE: u32 = 0xac;
 const AP_SIZE: u32 = 0xb0;
 
-const SS_SIM: u32 = 0;
-const SS_SIM_DONE: u32 = 1;
-const SS_SIM_CHECK_OBJECTS: u32 = 2;
-const SS_SIM_CHECK_OBJECTS_DONE: u32 = 3;
+const SS_SIM: i32 = 0;
+const SS_SIM_DONE: i32 = 1;
+const SS_SIM_CHECK_OBJECTS: i32 = 2;
+const SS_SIM_CHECK_OBJECTS_DONE: i32 = 3;
 
 /// The static vectors (`t4vect_Zero`, `_Origin`, `_XAxis`, `_ZAxis`) and the zero 2-vector.
 const T4VECT_ZERO: u32 = 0x004f_f120;
@@ -103,7 +87,7 @@ const T4VECT_ZAXIS: u32 = 0x004f_f160;
 const T2VECT_ZERO: u32 = 0x004a_5960;
 
 /// The surface the predictor reports when it gives up.
-const SURFACE_GAVE_UP: u32 = 13;
+const SURFACE_GAVE_UP: i32 = 13;
 
 /// `.lit4` constants, gp-relative (subtracted from `gp`).
 const GP_STEP_STEP: u32 = 0x7c50; // seconds per step (1/60)
@@ -202,12 +186,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     c.bus.write128(a, q);
 }
 
-/// `lq` then `sq`: copy a quadword.
-fn copy_q(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
-}
-
 /// `vadd.xyzw` / `vsub.xyzw`.
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
@@ -267,56 +245,65 @@ fn call_step(c: &mut Cpu, ap: u32, pos: u32, vel: u32, out_pos: u32, out_vel: u3
 /// patch (`-1`), the guessed landing normal the Z axis, its velocity zero and its patch
 /// coordinates zero.
 pub fn air_predictor_reset(c: &mut Cpu, ap: u32) {
-    wr32(c, ap.wrapping_add(AP_SIM_STATE), 0);
-    wr32(c, ap.wrapping_add(AP_CUR_AIR_TIME), 0);
-    wr32(c, ap.wrapping_add(AP_TOTAL_AIR_TIME), 0);
-    wr32(c, ap.wrapping_add(AP_APEX_TIME), 0);
-    wr32(c, ap.wrapping_add(AP_PREV_TICK_TIME), 0);
-    copy_q(c, T4VECT_ZAXIS, ap.wrapping_add(AP_LAND_NORMAL));
-    copy_q(c, T4VECT_ZERO, ap.wrapping_add(AP_LAND_VELOCITY));
-    wr32(c, ap.wrapping_add(AP_LAND_SURFACE), u32::MAX);
-    wr32(c, ap.wrapping_add(AP_LAND_PATCH_RID), u32::MAX);
+    let z_axis = floats(rdq(c, T4VECT_ZAXIS));
+    let zero = floats(rdq(c, T4VECT_ZERO));
     // `t2vect_Zero`: the old body copied the doubleword with `ldl/ldr` and `sdl/sdr`.
-    let u = rd32(c, T2VECT_ZERO);
-    let v = rd32(c, T2VECT_ZERO.wrapping_add(4));
-    wr32(c, ap.wrapping_add(AP_LAND_PATCH_U), u);
-    wr32(c, ap.wrapping_add(AP_LAND_PATCH_V), v);
+    let u = f32::from_bits(rd32(c, T2VECT_ZERO));
+    let v = f32::from_bits(rd32(c, T2VECT_ZERO.wrapping_add(4)));
+    with_air_predictor(c, ap, |x| {
+        x.sim_state = 0;
+        x.cur_air_time = 0.0;
+        x.total_air_time = 0.0;
+        x.apex_time = 0.0;
+        x.prev_tick_time = 0.0;
+        x.guess_land_normal = z_axis;
+        x.guess_land_velocity = zero;
+        x.guess_land_surface = -1;
+        x.guess_land_patch_rid = u32::MAX;
+        x.guess_land_patch_uv = [u, v];
+    });
 }
 
 /// `void AirPredictor_Prime(AirPredictor *ap, LaunchState *state, Vec4 *pos, float terminal)`
 /// (0x1135b8): reset the predictor, store the terminal velocity and start the launch.
 pub fn air_predictor_prime(c: &mut Cpu, ap: u32, state: u32, pos: u32, terminal: FpuF32) -> R<()> {
     gcall(c, AIR_PREDICTOR_RESET, [ap])?;
-    wrf(c, ap.wrapping_add(AP_TERMINAL_VEL), terminal);
+    with_air_predictor(c, ap, |x| x.terminal_vel = terminal.to_f32());
     gcall(c, SET_LAUNCH_STATE, [ap, state, pos])?;
     Ok(())
 }
 
 /// `void AirPredictor_ClearAirTime(AirPredictor *p)` (0x113998): the total air time back to 0.
 pub fn air_predictor_clear_air_time(c: &mut Cpu, p: u32) {
-    wr32(c, p.wrapping_add(AP_TOTAL_AIR_TIME), 0);
+    with_air_predictor(c, p, |x| x.total_air_time = 0.0);
 }
 
 /// A replay frame's method `{ i16 delta; i16; fn }` at `off` of the table at `frame + 0`,
 /// called with `(frame + delta, ap, 0xb0)`; the frame goes in `a3` too, as the old body left it.
-fn replay_call(c: &mut Cpu, ap: u32, frame: u32, off: u32) -> R<()> {
+/// The method reads the predictor's bytes (`writes` false) or fills them.
+fn replay_call(c: &mut Cpu, ap: u32, frame: u32, off: u32, writes: bool) -> R<()> {
     let vt = rd32(c, frame);
     let delta = c.lh(vt.wrapping_add(off)) as u32;
     let f = rd32(c, vt.wrapping_add(off + 4));
-    gcall(c, f, [frame.wrapping_add(delta), ap, AP_SIZE, frame])?;
+    let args = [frame.wrapping_add(delta), ap, AP_SIZE, frame];
+    if writes {
+        c.lend_span(ap, AP_SIZE, |c| gcall(c, f, args))?;
+    } else {
+        c.peek_span(ap, AP_SIZE, |c| gcall(c, f, args))?;
+    }
     Ok(())
 }
 
 /// `void AirPredictor_SaveState(AirPredictor *ap, ReplayFrame *out)` (0x113aa0): the frame's
 /// write method (slot `+8`) takes the 0xb0 bytes of the predictor.
 pub fn air_predictor_save_state(c: &mut Cpu, ap: u32, out: u32) -> R<()> {
-    replay_call(c, ap, out, 0x8)
+    replay_call(c, ap, out, 0x8, false)
 }
 
 /// `void AirPredictor_LoadState(AirPredictor *ap, ReplayFrame *in)` (0x113ad8): the frame's
 /// read method (slot `+0x10`) fills the 0xb0 bytes of the predictor.
 pub fn air_predictor_load_state(c: &mut Cpu, ap: u32, from: u32) -> R<()> {
-    replay_call(c, ap, from, 0x10)
+    replay_call(c, ap, from, 0x10, true)
 }
 
 // --- Step. -------------------------------------------------------------------------------------
@@ -334,33 +321,81 @@ pub fn air_predictor_step(
     out_pos: u32,
     out_vel: u32,
 ) -> FpuF32 {
+    let max = FpuF32::from_f32(read_air_predictor(c, ap, |x| x.terminal_vel));
+    // In place on the predictor's own vectors (the simulation, the 1/60 s ticks): typed.
+    let sim = (ap.wrapping_add(AP_SIM_POS), ap.wrapping_add(AP_SIM_VEL));
+    let tick = (ap.wrapping_add(AP_TICK_POS), ap.wrapping_add(AP_TICK_VEL));
+    if (pos, vel) == (out_pos, out_vel) && ((pos, vel) == sim || (pos, vel) == tick) {
+        let own_sim = (pos, vel) == sim;
+        let (p, v) = read_air_predictor(c, ap, |x| {
+            if own_sim {
+                (lanes(x.cur_sim_pos), lanes(x.cur_sim_vel))
+            } else {
+                (lanes(x.prev_tick_pos), lanes(x.prev_tick_vel))
+            }
+        });
+        let (p, v, speed) = step_values(c, p, v, max);
+        with_air_predictor(c, ap, |x| {
+            let (xp, xv) = if own_sim {
+                (&mut x.cur_sim_pos, &mut x.cur_sim_vel)
+            } else {
+                (&mut x.prev_tick_pos, &mut x.prev_tick_vel)
+            };
+            *xp = floats(p);
+            *xv = floats(v);
+        });
+        return speed;
+    }
+    // Other vectors (the rider's fields, a caller's buffer) may alias: the old order of reads
+    // and writes.
+    c.lend_at(&[pos, vel, out_pos, out_vel], |c| {
+        let step = lit(c, GP_STEP_STEP);
+        let moved = vscale(rdq(c, vel), vu(step));
+        let next_pos = vadd(rdq(c, pos), moved);
+        wrq(c, out_pos, next_pos);
+        let drag = lit(c, GP_STEP_DRAG);
+        let mut gravity = lit(c, GP_STEP_GRAVITY_FALLING);
+        let vx = rdf(c, vel);
+        let vz = rdf(c, vel.wrapping_add(8));
+        let vy = rdf(c, vel.wrapping_add(4));
+        let dx = vx * drag;
+        let dy = vy * drag;
+        if FpuF32::ZERO.lt(vz) {
+            gravity = lit(c, GP_STEP_GRAVITY_RISING);
+        }
+        let next_vel = vadd(rdq(c, vel), [vu(dx), vu(dy), vu(gravity), VuF32::ZERO]);
+        wrq(c, out_vel, next_vel);
+        // |out_vel| (xyzw) through the VU's square root.
+        let v = rdq(c, out_vel);
+        let speed = fp(VuF32::sqrt(vdot(v, v)));
+        if max.lt(speed) {
+            let k = max.div(speed);
+            let scaled = vscale(rdq(c, out_vel), vu(k));
+            wrq(c, out_vel, scaled);
+            return max;
+        }
+        speed
+    })
+}
+
+/// `AirPredictor_Step` on values, for distinct input and output vectors: the next position,
+/// the next velocity (capped at `max`) and the speed.
+fn step_values(c: &mut Cpu, pos: V4, vel: V4, max: FpuF32) -> (V4, V4, FpuF32) {
     let step = lit(c, GP_STEP_STEP);
-    let moved = vscale(rdq(c, vel), vu(step));
-    let next_pos = vadd(rdq(c, pos), moved);
-    wrq(c, out_pos, next_pos);
+    let next_pos = vadd(pos, vscale(vel, vu(step)));
     let drag = lit(c, GP_STEP_DRAG);
-    let mut gravity = lit(c, GP_STEP_GRAVITY_FALLING);
-    let vx = rdf(c, vel);
-    let vz = rdf(c, vel.wrapping_add(8));
-    let vy = rdf(c, vel.wrapping_add(4));
-    let dx = vx * drag;
-    let dy = vy * drag;
-    if FpuF32::ZERO.lt(vz) {
-        gravity = lit(c, GP_STEP_GRAVITY_RISING);
-    }
-    let next_vel = vadd(rdq(c, vel), [vu(dx), vu(dy), vu(gravity), VuF32::ZERO]);
-    wrq(c, out_vel, next_vel);
-    // |out_vel| (xyzw) through the VU's square root.
-    let v = rdq(c, out_vel);
-    let speed = fp(VuF32::sqrt(vdot(v, v)));
-    let max = rdf(c, ap.wrapping_add(AP_TERMINAL_VEL));
+    let gravity = if FpuF32::ZERO.lt(fp(vel[2])) {
+        lit(c, GP_STEP_GRAVITY_RISING)
+    } else {
+        lit(c, GP_STEP_GRAVITY_FALLING)
+    };
+    let (dx, dy) = (fp(vel[0]) * drag, fp(vel[1]) * drag);
+    let next_vel = vadd(vel, [vu(dx), vu(dy), vu(gravity), VuF32::ZERO]);
+    let speed = fp(VuF32::sqrt(vdot(next_vel, next_vel)));
     if max.lt(speed) {
-        let k = max.div(speed);
-        let scaled = vscale(rdq(c, out_vel), vu(k));
-        wrq(c, out_vel, scaled);
-        return max;
+        return (next_pos, vscale(next_vel, vu(max.div(speed))), max);
     }
-    speed
+    (next_pos, next_vel, speed)
 }
 
 // --- Simulate. ---------------------------------------------------------------------------------
@@ -386,35 +421,37 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     let start_p = buf.wrapping_add(SIM_START);
 
     let distance = lit(c, GP_SIM_DISTANCE);
-    let prev_pos = rdq(c, pos_p);
-    let prev_vel = rdq(c, vel_p);
+    let (prev_pos, prev_vel, max_speed) = read_air_predictor(c, ap, |x| {
+        (lanes(x.cur_sim_pos), lanes(x.cur_sim_vel), x.terminal_vel)
+    });
     // The old unit velocity.
-    let v = rdq(c, vel_p);
+    let v = prev_vel;
     let unit_prev = vscale(v, VuF32::rsqrt(VuF32::ONE, vdot(v, v)));
     let quantum = lit(c, GP_SIM_QUANTUM);
-    let max_speed = rdf(c, ap.wrapping_add(AP_TERMINAL_VEL));
+    let max_speed = FpuF32::from_f32(max_speed);
     let max_steps = distance.div(max_speed);
     let heading = lit(c, GP_SIM_HEADING);
     let mut sub_steps = FpuF32::ZERO;
 
     loop {
-        let prev_z = rdf(c, ap.wrapping_add(AP_SIM_POS_Z));
-        let total = rdf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME)) + quantum;
+        let prev_z = with_air_predictor(c, ap, |x| {
+            x.total_air_time = (FpuF32::from_f32(x.total_air_time) + quantum).to_f32();
+            FpuF32::from_f32(x.cur_sim_pos[2])
+        });
         sub_steps = sub_steps + FpuF32::ONE;
-        wrf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME), total);
         let speed = call_step(c, ap, pos_p, vel_p, pos_p, vel_p)?;
-        let z = rdf(c, ap.wrapping_add(AP_SIM_POS_Z));
-        if prev_z.le(z) {
-            // Still rising: the apex.
-            let t = rdf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME));
-            wrf(c, ap.wrapping_add(AP_APEX_TIME), t);
-            copy_q(c, pos_p, ap.wrapping_add(AP_APEX_POS));
-        }
+        let new_vel = with_air_predictor(c, ap, |x| {
+            if prev_z.le(FpuF32::from_f32(x.cur_sim_pos[2])) {
+                // Still rising: the apex.
+                x.apex_time = x.total_air_time;
+                x.guess_apex_pos = x.cur_sim_pos;
+            }
+            lanes(x.cur_sim_vel)
+        });
         if max_steps.lt(sub_steps) {
             break;
         }
         let limit = speed * heading;
-        let new_vel = rdq(c, vel_p);
         let along = fp(vdot(unit_prev, new_vel));
         if along.lt(limit) {
             break;
@@ -422,7 +459,7 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     }
 
     // The segment travelled, longer by 2% at each end.
-    let seg_end = rdq(c, pos_p);
+    let seg_end = read_air_predictor(c, ap, |x| lanes(x.cur_sim_pos));
     let ray = vsub(seg_end, prev_pos);
     let extension = lit(c, GP_SIM_EXTENSION);
     let ray = vscale(ray, vu(extension));
@@ -432,7 +469,7 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     gcall(c, WORLD_LINE_CTOR, [line, end_p, start_p, 1])?;
 
     // The sweep: the terrain while simulating, the static objects otherwise.
-    let state = rd32(c, ap.wrapping_add(AP_SIM_STATE));
+    let state = read_air_predictor(c, ap, |x| x.sim_state);
     let app = rd32(c, gp(c).wrapping_sub(GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
@@ -454,52 +491,58 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     // A landing: the hit point, the air time rewound by the unused part of the last step, the
     // velocity blended between the old and the new by the hit parameter.
     let backtrack = lit(c, GP_SIM_BACKTRACK);
-    let total = rdf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME));
     let rewind = sub_steps * (param * backtrack);
-    copy_q(
-        c,
-        hit.wrapping_add(HIT_POSITION),
-        ap.wrapping_add(AP_LAND_POSITION),
-    );
+    let hit_position = floats(rdq(c, hit.wrapping_add(HIT_POSITION)));
     let rest = FpuF32::ONE - param;
-    wrf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME), total - rewind);
     let from_old = vscale(prev_vel, vu(param));
-    let from_new = vscale(rdq(c, vel_p), vu(rest));
-    wrq(
-        c,
-        ap.wrapping_add(AP_LAND_VELOCITY),
-        vadd(from_old, from_new),
+    let from_new = vscale(
+        read_air_predictor(c, ap, |x| lanes(x.cur_sim_vel)),
+        vu(rest),
     );
-    if state == SS_SIM_CHECK_OBJECTS {
-        wr32(c, ap.wrapping_add(AP_SIM_STATE), SS_SIM_CHECK_OBJECTS_DONE);
-        copy_q(c, T4VECT_ZAXIS, ap.wrapping_add(AP_LAND_NORMAL));
-        wr32(c, ap.wrapping_add(AP_LAND_SURFACE), SURFACE_GAVE_UP);
+    let land_velocity = floats(vadd(from_old, from_new));
+    let (land_normal, land_surface) = if state == SS_SIM_CHECK_OBJECTS {
+        (floats(rdq(c, T4VECT_ZAXIS)), SURFACE_GAVE_UP)
     } else {
-        wr32(c, ap.wrapping_add(AP_SIM_STATE), SS_SIM_DONE);
-        copy_q(
-            c,
-            hit.wrapping_add(HIT_NORMAL),
-            ap.wrapping_add(AP_LAND_NORMAL),
-        );
-        let surface = rd32(c, hit.wrapping_add(HIT_SURFACE));
-        wr32(c, ap.wrapping_add(AP_LAND_SURFACE), surface);
-    }
+        (
+            floats(rdq(c, hit.wrapping_add(HIT_NORMAL))),
+            rd32(c, hit.wrapping_add(HIT_SURFACE)) as i32,
+        )
+    };
+    let new_state = if state == SS_SIM_CHECK_OBJECTS {
+        SS_SIM_CHECK_OBJECTS_DONE
+    } else {
+        SS_SIM_DONE
+    };
     // The patch: only a hit on one in state 1 records it.
     let patch = rd32(c, hit.wrapping_add(HIT_PATCH));
-    let landed = patch != 0 && rd32(c, ap.wrapping_add(AP_SIM_STATE)) == SS_SIM_DONE;
-    if landed {
-        let u = rdf(c, hit.wrapping_add(HIT_U));
-        let flags = c.lhu(patch.wrapping_add(PATCH_FLAGS));
-        c.sh(ap.wrapping_add(AP_SURFACE_FLAGS), flags);
-        let v = rdf(c, hit.wrapping_add(HIT_V));
+    let landed = if patch != 0 && new_state == SS_SIM_DONE {
+        let u = f32::from_bits(rd32(c, hit.wrapping_add(HIT_U)));
+        let flags = c.lhu(patch.wrapping_add(PATCH_FLAGS)) as u16 as i16;
+        let v = f32::from_bits(rd32(c, hit.wrapping_add(HIT_V)));
         let rid = rd32(c, patch.wrapping_add(PATCH_RID));
-        wrf(c, ap.wrapping_add(AP_LAND_PATCH_V), v);
-        wr32(c, ap.wrapping_add(AP_LAND_PATCH_RID), rid);
-        wrf(c, ap.wrapping_add(AP_LAND_PATCH_U), u);
+        Some((u, v, flags, rid))
     } else {
-        c.sh(ap.wrapping_add(AP_SURFACE_FLAGS), 0xffff);
-        wr32(c, ap.wrapping_add(AP_LAND_PATCH_RID), u32::MAX);
-    }
+        None
+    };
+    with_air_predictor(c, ap, |x| {
+        x.guess_land_position = hit_position;
+        x.total_air_time = (FpuF32::from_f32(x.total_air_time) - rewind).to_f32();
+        x.guess_land_velocity = land_velocity;
+        x.sim_state = new_state;
+        x.guess_land_normal = land_normal;
+        x.guess_land_surface = land_surface;
+        match landed {
+            Some((u, v, flags, rid)) => {
+                x.surface_flags = flags;
+                x.guess_land_patch_uv = [u, v];
+                x.guess_land_patch_rid = rid;
+            }
+            None => {
+                x.surface_flags = -1;
+                x.guess_land_patch_rid = u32::MAX;
+            }
+        }
+    });
     Ok(())
 }
 
@@ -512,11 +555,13 @@ fn blend(c: &mut Cpu, ap: u32, pos: u32, vel: u32, buf: u32, k: FpuF32) {
     let rest = FpuF32::ONE - k;
     let next_pos = rdq(c, buf.wrapping_add(UPDATE_NEXT_POS));
     let a = vscale(next_pos, vu(k));
-    let b = vscale(rdq(c, ap.wrapping_add(AP_TICK_POS)), vu(rest));
+    let (tick_pos, tick_vel) =
+        read_air_predictor(c, ap, |x| (lanes(x.prev_tick_pos), lanes(x.prev_tick_vel)));
+    let b = vscale(tick_pos, vu(rest));
     wrq(c, pos, vadd(a, b));
     let next_vel = rdq(c, buf.wrapping_add(UPDATE_NEXT_VEL));
     let a = vscale(next_vel, vu(k));
-    let b = vscale(rdq(c, ap.wrapping_add(AP_TICK_VEL)), vu(rest));
+    let b = vscale(tick_vel, vu(rest));
     wrq(c, vel, vadd(a, b));
     wrf(c, pos.wrapping_add(0xc), FpuF32::ONE);
 }
@@ -530,46 +575,56 @@ fn blend(c: &mut Cpu, ap: u32, pos: u32, vel: u32, buf: u32, k: FpuF32) {
 /// 1/60 s steps (`+0xa4` counting the time done), and a remainder over 0.01 s is blended
 /// between the last step and the next. The clock (`+0xa0`) advances by `dt`.
 pub fn air_predictor_update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32) -> R<()> {
-    framed(c, UPDATE_FRAME, |c, buf| update(c, ap, pos, vel, dt, buf))?;
-    if tick::rate(c) != 60 {
-        update_off_60(c, ap, pos, vel);
-    }
-    Ok(())
+    // `pos` and `vel` are usually the rider's own fields.
+    c.lend_at(&[pos, vel], |c| {
+        framed(c, UPDATE_FRAME, |c, buf| update(c, ap, pos, vel, dt, buf))?;
+        if tick::rate(c) != 60 {
+            update_off_60(c, ap, pos, vel);
+        }
+        Ok(())
+    })
 }
 
 fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<()> {
-    let total = rdf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME));
+    let total = FpuF32::from_f32(read_air_predictor(c, ap, |x| x.total_air_time));
     if FpuF32(GIVE_UP_TIME).lt(total) {
-        if rd32(c, ap.wrapping_add(AP_SIM_STATE)) != SS_SIM_CHECK_OBJECTS {
+        if read_air_predictor(c, ap, |x| x.sim_state) != SS_SIM_CHECK_OBJECTS {
             gcall(c, SET_LAUNCH_STATE, [ap, pos, vel])?;
-            wr32(c, ap.wrapping_add(AP_SIM_STATE), SS_SIM_CHECK_OBJECTS);
+            with_air_predictor(c, ap, |x| x.sim_state = SS_SIM_CHECK_OBJECTS);
         } else {
-            wr32(c, ap.wrapping_add(AP_SIM_STATE), SS_SIM_CHECK_OBJECTS_DONE);
-            copy_q(c, T4VECT_ORIGIN, ap.wrapping_add(AP_LAND_POSITION));
-            copy_q(c, T4VECT_XAXIS, ap.wrapping_add(AP_LAND_VELOCITY));
-            copy_q(c, T4VECT_ZAXIS, ap.wrapping_add(AP_LAND_NORMAL));
-            wr32(c, ap.wrapping_add(AP_LAND_SURFACE), SURFACE_GAVE_UP);
+            let origin = floats(rdq(c, T4VECT_ORIGIN));
+            let x_axis = floats(rdq(c, T4VECT_XAXIS));
+            let z_axis = floats(rdq(c, T4VECT_ZAXIS));
+            with_air_predictor(c, ap, |x| {
+                x.sim_state = SS_SIM_CHECK_OBJECTS_DONE;
+                x.guess_land_position = origin;
+                x.guess_land_velocity = x_axis;
+                x.guess_land_normal = z_axis;
+                x.guess_land_surface = SURFACE_GAVE_UP;
+            });
         }
     } else {
-        let mut state = rd32(c, ap.wrapping_add(AP_SIM_STATE));
+        let (mut state, cur) =
+            read_air_predictor(c, ap, |x| (x.sim_state, FpuF32::from_f32(x.cur_air_time)));
         if state == SS_SIM_DONE {
-            let cur = rdf(c, ap.wrapping_add(AP_CUR_AIR_TIME));
             let margin = lit(c, GP_UPDATE_RELAUNCH);
             if (total - cur).lt(margin) {
                 gcall(c, SET_LAUNCH_STATE, [ap, pos, vel])?;
             }
-            state = rd32(c, ap.wrapping_add(AP_SIM_STATE));
+            state = read_air_predictor(c, ap, |x| x.sim_state);
         }
         if state == SS_SIM || state == SS_SIM_CHECK_OBJECTS {
             // One run, then more while the state is unchanged and the sim is behind the clock.
             loop {
                 gcall(c, AIR_PREDICTOR_SIMULATE, [ap])?;
-                if rd32(c, ap.wrapping_add(AP_SIM_STATE)) != state {
-                    break;
-                }
-                let cur = rdf(c, ap.wrapping_add(AP_CUR_AIR_TIME));
-                let total = rdf(c, ap.wrapping_add(AP_TOTAL_AIR_TIME));
-                if !total.lt(cur + dt) {
+                let (now, cur, total) = read_air_predictor(c, ap, |x| {
+                    (
+                        x.sim_state,
+                        FpuF32::from_f32(x.cur_air_time),
+                        FpuF32::from_f32(x.total_air_time),
+                    )
+                });
+                if now != state || !total.lt(cur + dt) {
                     break;
                 }
             }
@@ -577,8 +632,12 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<(
     }
 
     // The flight in fixed steps.
-    let cur = rdf(c, ap.wrapping_add(AP_CUR_AIR_TIME));
-    let prev = rdf(c, ap.wrapping_add(AP_PREV_TICK_TIME));
+    let (cur, prev) = read_air_predictor(c, ap, |x| {
+        (
+            FpuF32::from_f32(x.cur_air_time),
+            FpuF32::from_f32(x.prev_tick_time),
+        )
+    });
     let step = lit(c, GP_UPDATE_STEP);
     let mut since = (cur - prev) + dt;
     let tick_pos = ap.wrapping_add(AP_TICK_POS);
@@ -587,8 +646,9 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<(
         loop {
             since = since - step;
             call_step(c, ap, tick_pos, tick_vel, tick_pos, tick_vel)?;
-            let done = rdf(c, ap.wrapping_add(AP_PREV_TICK_TIME)) + step;
-            wrf(c, ap.wrapping_add(AP_PREV_TICK_TIME), done);
+            with_air_predictor(c, ap, |x| {
+                x.prev_tick_time = (FpuF32::from_f32(x.prev_tick_time) + step).to_f32();
+            });
             if !step.le(since) {
                 break;
             }
@@ -602,11 +662,14 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<(
         let scale = lit(c, GP_UPDATE_BLEND_SCALE);
         blend(c, ap, pos, vel, buf, since * scale);
     } else {
-        copy_q(c, tick_pos, pos);
-        copy_q(c, tick_vel, vel);
+        let (tp, tv) =
+            read_air_predictor(c, ap, |x| (lanes(x.prev_tick_pos), lanes(x.prev_tick_vel)));
+        wrq(c, pos, tp);
+        wrq(c, vel, tv);
     }
-    let cur = rdf(c, ap.wrapping_add(AP_CUR_AIR_TIME));
-    wrf(c, ap.wrapping_add(AP_CUR_AIR_TIME), cur + dt);
+    with_air_predictor(c, ap, |x| {
+        x.cur_air_time = (FpuF32::from_f32(x.cur_air_time) + dt).to_f32();
+    });
     Ok(())
 }
 
@@ -615,8 +678,9 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<(
 /// state moves every tick. (After `update` the clock has advanced by `dt`: what is left over is
 /// the clock minus the time done.)
 fn update_off_60(c: &mut Cpu, ap: u32, pos: u32, vel: u32) {
-    let left =
-        rdf(c, ap.wrapping_add(AP_CUR_AIR_TIME)) - rdf(c, ap.wrapping_add(AP_PREV_TICK_TIME));
+    let left = read_air_predictor(c, ap, |x| {
+        FpuF32::from_f32(x.cur_air_time) - FpuF32::from_f32(x.prev_tick_time)
+    });
     let min = lit(c, GP_UPDATE_BLEND_MIN);
     if !(FpuF32::ZERO.lt(left) && left.le(min)) {
         return;
@@ -730,6 +794,12 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 300;
+    /// Predictor offsets the fixtures write raw.
+    const AP_TOTAL_AIR_TIME: u32 = 0x98;
+    const AP_CUR_AIR_TIME: u32 = 0xa0;
+    const AP_PREV_TICK_TIME: u32 = 0xa4;
+    const AP_TERMINAL_VEL: u32 = 0xa8;
+    const AP_SIM_STATE: u32 = 0xac;
     /// The gate word of this unit's fakes, its magic, where the wrappers store `f0`, and the fake
     /// `Simulate`'s state-change threshold (bits of a float).
     const GATE: u32 = DATA + 0x6070;

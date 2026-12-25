@@ -749,7 +749,8 @@ pub fn bank_monitor_add_instance(
         let fade = kind_word(c, this, BM_TABLE_FADE);
         if fade != 0 {
             let source = rd32(c, inst.wrapping_add(BMI_SOURCE));
-            let quad = c.bus.read128(source);
+            // The source is a position the caller keeps, often a rider's own.
+            let quad = c.peek_at(&[source], |c| c.bus.read128(source));
             wr32(
                 c,
                 inst.wrapping_add(BMI_SOURCE),
