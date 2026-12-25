@@ -35,45 +35,10 @@ pub(crate) mod oc698_callee {
     use super::Callee;
     use super::ee;
 
-    /// `sceSifInitCmd` (`0x00425d38`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_INIT_CMD: Callee = Callee {
-        addr: 0x00425d38,
-        f: ee::s15::f_00425d38,
-    };
-
-    /// `sceSifAddCmdHandler` (`0x00426020`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_ADD_CMD_HANDLER: Callee = Callee {
-        addr: 0x00426020,
-        f: ee::s15::f_00426020,
-    };
-
-    /// `sceSifGetReg` (`0x004241b0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_GET_REG: Callee = Callee {
-        addr: 0x004241b0,
-        f: ee::s15::f_004241b0,
-    };
-
     /// `sceSifSendCmd` (`0x004261b0`).
     pub(crate) const OC698_SCE_SIF_SEND_CMD: Callee = Callee {
         addr: 0x004261b0,
         f: ee::s15::f_004261b0,
-    };
-
-    /// `sceSifGetSreg` (`0x00425cf0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_GET_SREG: Callee = Callee {
-        addr: 0x00425cf0,
-        f: ee::s15::f_00425cf0,
-    };
-
-    /// `sceSifSetReg` (`0x004241a0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_SET_REG: Callee = Callee {
-        addr: 0x004241a0,
-        f: ee::s15::f_004241a0,
     };
 
     /// `sceSifRpc_FreePacket` (`0x00426678`).

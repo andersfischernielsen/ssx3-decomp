@@ -1,16 +1,8 @@
 //! `src/fe/debugfe.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-
-use crate::call::Frame;
-use crate::call::call_ptr;
-use crate::call::guest;
-
-use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::funcs::call_indirect;
 
@@ -69,30 +61,6 @@ pub(crate) mod table {}
 // Lobby.
 
 // --------------------------------------------------- FEUIInput_PollUsbKeyboard
-
-/// `void FEUIInput_dtor(FEUIInput *self, int flags)` (0x1dd530): resets the
-/// vtable (0x46dba8) at `+8`; with `flags & 1` deletes `self`
-/// (`__builtin_delete`, 0x317e50).
-pub fn fe_ui_input_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = 0x47_0000;
-        frame.save_ra(c, 0);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(0x2458));
-        c.g[A1][0] &= 1;
-        let keep = c.g[A1][0] == 0;
-        Addr(r32(c, A0).wrapping_add(8)).sw(c, c.g[V0][0]);
-        if !keep {
-            c.cycles += 2;
-            call_ptr(c, 0x0031_7e50, 0x001d_d554)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// Shared tail of the three `FEUIInput_IsDirection` labels (0x17fe34,
 /// 0x17fe3c, 0x17fe44): each sets `a1` to its direction code and jumps to

@@ -2291,7 +2291,8 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0039_4ed0);
-                let pass = r.next_u32();
+                // Pass 0 on the first seed (an empty chain), random ones after.
+                let pass = if seed == 0 { 0 } else { r.next_u32() };
                 let slot = STATE_HEADS + (pass & 0xff) * 4;
                 let state = STATE + 4 * (seed % 2);
                 for i in 0..5u32 {
@@ -2369,7 +2370,8 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0039_5000);
-                let pass = r.next_u32();
+                // Pass 0 on seed 8 (a hit at the head), random ones on the others.
+                let pass = if seed == 8 { 0 } else { r.next_u32() };
                 let slot = BUCKETS + (pass & 0xff) * 4;
                 let words = [r.next_u32(), r.next_u32(), r.next_u32()];
                 let canonical = seed % 5 != 0;

@@ -833,11 +833,72 @@ pub(crate) mod tests {
 
     use crate::difftest::RA as TEST_RA;
 
-    use crate::game::lib::libc::tests::DST;
-    use crate::game::lib::libc::tests::REENT_3;
-    use crate::game::lib::libc::tests::dbl;
-    use crate::game::lib::libc::tests::dbl_2;
-    use crate::game::lib::libc::tests::heap_init;
+    /// Scratch `dst` / `src` buffers for the string tests.
+    pub(crate) const DST: u32 = DATA;
+
+    /// `struct _reent` handed to the stdio functions.
+    pub(crate) const REENT_3: u32 = DATA + 0x800;
+
+    /// A double's bits, biased toward short decimals and edge magnitudes.
+    /// Random cases are masked to finite values: NaN/Inf drive the shared
+    /// `_dtoa_r` Bignum path, which needs boot-initialized reent state and
+    /// spins on a scratch reent (both sides loop identically, so those are
+    /// out of differential scope).
+    pub(crate) fn dbl(seed: u32, r: &mut Rng) -> u64 {
+        let fixed: [f64; 10] = [
+            0.0,
+            1.5,
+            -1.5,
+            123.456,
+            -123.456,
+            std::f64::consts::PI,
+            10.0,
+            0.1,
+            1e10,
+            -2.5e-3,
+        ];
+        if seed % 4 == 3 {
+            // Random sign + mantissa, exponent forced normal ±(1.x).
+            ((((r.next_u32() as u64) << 32) | r.next_u32() as u64) & 0x800f_ffff_ffff_ffff)
+                | 0x3ff0_0000_0000_0000
+        } else {
+            fixed[seed as usize % fixed.len()].to_bits()
+        }
+    }
+
+    /// A finite test double as bits (no NaN/Inf: those spin `_dtoa_r`).
+    pub(crate) fn dbl_2(seed: u32, r: &mut Rng) -> u64 {
+        const FIXED: [f64; 8] = [0.0, 1.5, -2.25, 123.456, -0.5, 3.14, 100.0, 0.001];
+        if seed % 4 == 3 {
+            // Random finite magnitude, `ndigits`-friendly.
+            let neg = r.next_u32() & 1 == 0;
+            let v = (r.next_u32() % 100000) as f64 / 1000.0 + 0.001;
+            (if neg { -v } else { v }).to_bits()
+        } else {
+            FIXED[seed as usize % FIXED.len()].to_bits()
+        }
+    }
+
+    /// Loads the game image and wires the global reent to scratch.
+    pub(crate) fn wire_reent(c: &mut Cpu, r: &mut Rng) {
+        crate::difftest::elf_image(c);
+        crate::difftest::scramble(c, r);
+        for i in 0..16 {
+            c.bus.write32(REENT_3 + i * 4, 0);
+        }
+        c.bus.write32(0x0045_4944, REENT_3);
+    }
+
+    /// Boot-equivalent heap for the malloc family: the `_sbrk` start
+    /// pointer plus the kernel `EndOfHeap` ceiling on a main thread.
+    /// Without it every allocation returns NULL (and the test would pass
+    /// vacuously). Call before setting up `A0`/regs.
+    pub(crate) fn heap_init(c: &mut Cpu, r: &mut Rng) {
+        wire_reent(c, r);
+        c.bus.write32(0x0045_516c, 0x0090_0000);
+        ssx3_ps2::kernel::start_main_thread(c, 0x0041_88c0, 0, 0);
+        ssx3_ps2::platform::machine_of(&mut c.bus.plat).kernel.heap = 0x00a0_0000;
+    }
 
     /// Shared fixture of the four jump-table fragments: `t0` points at a
     /// struct whose word at +0x7c is the destination buffer, `a3` the

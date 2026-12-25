@@ -4568,6 +4568,150 @@ mod tests {
         );
     }
 
+    /// (value, mode, ndigits) for `dtoa_r_cases`, by the arms they reach.
+    const DTOA_CASES: [(f64, u64, u64); 93] = [
+        // Infinity, NaN, zero.
+        (f64::INFINITY, 0, 0),
+        (f64::NAN, 3, 2),
+        (0.0, 0, 0),
+        (0.0, 3, 5),
+        // Shortest digits (modes 0, 1): the Bignum loop with mlo/mhi.
+        (0.1, 0, 0),
+        (0.12, 0, 0),
+        (123.456, 0, 0),
+        (0.3333333333333333, 0, 0),
+        (0.6666666666666666, 1, 0),
+        (3.141592653589793, 0, 0),
+        (2.718281828459045, 1, 0),
+        (1e22, 0, 0),
+        (1e23, 0, 0),
+        (0.3, 0, 0),
+        (0.5, 2, 100),
+        (1.7976931348623157e308, 2, 30),
+        (7.0e-10, 0, 0),
+        (6.02214076e23, 0, 0),
+        (1.602176634e-19, 1, 0),
+        (33.3, 0, 0),
+        (0.007, 0, 0),
+        (1e-5, 0, 0),
+        (5e-5, 1, 0),
+        (98765.4321, 1, 0),
+        (1.5e300, 0, 0),
+        (1.2345678901234567e-300, 0, 0),
+        (123456789012345680.0, 0, 0),
+        // Denormals (x in one word, x over a word; the denormal-aware
+        // `__cmpdf2` fake lets them past the zero test) and the extremes.
+        (5e-324, 0, 0),
+        (1e-323, 0, 0),
+        (2.2250738585072009e-308, 0, 0),
+        (4.35e-310, 1, 0),
+        (1.7976931348623157e308, 0, 0),
+        // Powers of two (spec_case); integers above Int_max.
+        (0.5, 0, 0),
+        (2.2250738585072014e-308, 1, 0),
+        (1.152921504606847e18, 0, 0),
+        (9007199254740992.0, 0, 0),
+        (9.5, 0, 0),
+        // Modes outside 0..9, and a mode with junk in the high word.
+        (123.456, u64::MAX, 0),
+        (123.456, 10, 3),
+        (0.1, 0x7fff_ffff, 0),
+        (123.456, 0xffff_ffff_0000_0003, 2),
+        // The quick path: ilim digits, Steele & White, scaling, failures.
+        (123.456, 2, 5),
+        (123.456, 3, 2),
+        (123.456, 4, 5),
+        (123.456, 5, 3),
+        (1.996, 2, 3),
+        (9.9996, 2, 4),
+        (1.5, 2, 4),
+        (1.2345, 4, 5),
+        (0.999999, 4, 3),
+        (2.5, 2, 1),
+        (3.5, 2, 1),
+        (0.25, 4, 1),
+        (1e300, 2, 5),
+        (1e35, 2, 3),
+        (1e-35, 2, 3),
+        (1.234e-5, 2, 4),
+        (0.09999999999999999, 3, 1),
+        (0.09999999999999999, 2, 3),
+        (0.6, 3, 0),
+        (0.4, 3, 0),
+        (0.5, 3, 0),
+        (0.5000000000000001, 3, 0),
+        (0.001, 3, 0),
+        // Small integers.
+        (1.0, 0, 0),
+        (123.0, 7, (-3i64) as u64),
+        (623.0, 7, (-3i64) as u64),
+        (123.0, 7, (-4i64) as u64),
+        (123.0, 7, (-1i64) as u64),
+        (135.0, 6, 2),
+        (999.0, 6, 2),
+        // Bignum digits for modes 2..5.
+        (0.1996, 6, 3),
+        (0.5, 6, 4),
+        (1.234e-10, 8, 5),
+        (123.456, 9, (-5i64) as u64),
+        // Boundaries no earlier row hits: the result_k loop at i == 24
+        // and i == 20 + j, the quick path at ilim == 15.
+        (0.1, 2, 24),
+        (0.1, 2, 15),
+        (0.1, 2, 28),
+        // The quick path with k estimated as -1, d < 1 and ilim == 0.
+        (0.09999999999999999, 3, 0),
+        // The shortest/fast-fail ties: r == eps, 1 - r == eps, r == 0.5 + eps.
+        (1.4999999999999978, 4, 1),
+        (1.5000000000000022, 4, 1),
+        (1.5000000000000022, 2, 1),
+        // The small-int tie with an even last digit.
+        (125.0, 6, 2),
+        // The fives step with m5 == 0 (b5 == ilim - 1, no runaway).
+        (0.0123, 8, 3),
+        (123.456, 9, (-3i64) as u64),
+        // The normalise shift with i == 4, b2 == 0, s2 == 0, m2 == 0.
+        (0.003, 0, 0),
+        (1e53, 6, 3),
+        (16.000000059604645, 6, 3),
+        // The shortest loop with j == 0, and the low arm with j1 == 0.
+        (18014398509481992.0, 0, 0),
+        (18014398509481992.0, 1, 0),
+        (9007199254740994.0, 0, 0),
+        // The `lshift` tie-break (even, then odd).
+        (1125899906842624.25, 0, 0),
+        (1125899906842624.75, 0, 0),
+    ];
+
+    /// [`DTOA_CASES`], each with both signs, with and without an old result (then without an end
+    /// pointer).
+    #[test]
+    fn dtoa_r_cases() {
+        run(
+            o_dtoa_r,
+            t_dtoa_r,
+            0x0042_2780,
+            4 * DTOA_CASES.len() as u32,
+            &|c, r, seed| {
+                let (value, mode, nd) = DTOA_CASES[(seed / 4) as usize];
+                let old = seed / 2 % 2 == 1;
+                dtoa_call(
+                    c,
+                    r,
+                    value.to_bits(),
+                    seed % 2 == 1,
+                    mode as i32,
+                    nd as i32,
+                    old,
+                    !old,
+                );
+                // The whole registers: two rows have a mode with junk in the high word.
+                c.g[A2][0] = mode;
+                c.g[A3][0] = nd;
+            },
+        );
+    }
+
     /// `_dtoa_r`'s outputs are what the callers read: checked against the plain Rust formatting
     /// of the same value (shortest digits, mode 0), so the typed body is right and not merely
     /// equal to the twin.

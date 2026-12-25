@@ -30,7 +30,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(camera::overrides());
     v.extend(fe::overrides());
     v.extend(lib::overrides());
-    v.extend(main::overrides());
     v.extend(seg::overrides());
     v.extend(ui::overrides());
     v.extend_from_slice(hashvalue::OVERRIDES);

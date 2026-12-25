@@ -16,59 +16,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
     "UIObject_AnimLoopTail",
 )];
 
-// ---------------------------------------------------------------------------
-// Callees (addresses the generated body reaches through the function table).
-
-pub(crate) mod callee {}
-
-/// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {}
-
-// ---------------------------------------------------------------------------
-// Field offsets.
-
-// ---------------------------------------------------------------------------
-// UI widget flags.
-
-// ---------------------------------------------------------------------------
-// UI vec3 accessors and colour.
-
-// ---------------------------------------------------------------------------
-// UI construction / teardown.
-
-// ---------------------------------------------------------------------------
-// UI groups / menus.
-
-// ---------------------------------------------------------------------------
-// UIVector_Render (0x3a39f8)
-
-// ---------------------------------------------------------------------------
-// UIVector_SetAnimParam (0x3a36d0)
-
-// ---------------------------------------------------------------------------
-// UIIcon_dtor
-
-/// Vtables the constructors store at +8 (or +0x48 for the list links), as
-/// `0x490000 + the immediate` in the generated bodies.
-#[allow(dead_code)]
-pub(crate) const CT_VT_LISTBOX: u32 = 0x0049_4798;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_STATE: u32 = 0x0049_46c8;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCREEN: u32 = 0x0049_4670;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_TEXT: u32 = 0x0049_4588;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCROLL: u32 = 0x0049_44c8;
-
-/// The vtable a screen's child lists point at (`+0x48`, `+0xb4` list).
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCREEN_LIST: u32 = 0x0049_49e8;
-
 /// `UIObject_AnimLoopTail` (0x003a0274): the shared loop tail of the `setChannelDataKCP`
 /// style loops: `t0 += 1`, `a2 += 4`, again from 0x3a0168 while `t0 < count`, else return.
 pub fn ui_object_anim_loop_tail(c: &mut Cpu) {
