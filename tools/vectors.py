@@ -49,9 +49,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # Tests that run long (seconds, then "crate test"): started first, so they do not end a run on
 # their own. Refresh from a run's `durations.tsv`.
 SLOW = ROOT / "tools" / "vectors-slow.tsv"
-# For --shard: what one crate's test binary costs to build and link on a CI runner, and the
-# runner's cores (GitHub's public ubuntu-latest).
-CRATE_BUILD_SECONDS = 30
+# For --shard: what building a crate's test binary costs on a CI runner per MB of its source
+# (fitted to CI runs: about 0.36 s per thousand lines), and the runner's cores (GitHub's public
+# ubuntu-latest).
+BUILD_SECONDS_PER_MB = 10
 RUNNER_CORES = 4
 MAGIC = b"SSX3VEC1"
 
@@ -137,15 +138,21 @@ def game_crates() -> list:
     )
 
 
+def source_mb(krate: str) -> float:
+    return sum(f.stat().st_size for f in (ROOT / "crates" / krate / "src").rglob("*.rs")) / 1e6
+
+
 def shard(crates: list, k: int, n: int) -> list:
     """The k-th (1-based) of n groups of `crates`, balanced by an estimate of each crate's cost
-    on a CI runner (largest first, each to the cheapest group): building and linking its test
-    binary (`CRATE_BUILD_SECONDS`) and its tests over the runner's cores (the `crate *` totals of
-    `SLOW`; a crate without one counts as the median)."""
+    on a CI runner (largest first, each to the cheapest group): building its test binary (its
+    source size, `BUILD_SECONDS_PER_MB`) and its tests over the runner's cores (the `crate *`
+    totals of `SLOW`; a crate without one counts as the median)."""
     totals = {name[:-2]: secs for name, secs in read_slow().items() if name.endswith(" *")}
     known = sorted(totals.get(c, 0) for c in crates if c in totals) or [0]
     median = known[len(known) // 2]
-    cost = {c: CRATE_BUILD_SECONDS + totals.get(c, median) / RUNNER_CORES for c in crates}
+    cost = {
+        c: source_mb(c) * BUILD_SECONDS_PER_MB + totals.get(c, median) / RUNNER_CORES for c in crates
+    }
     groups = [[] for _ in range(n)]
     load = [0.0] * n
     for c in sorted(crates, key=lambda c: (-cost[c], c)):
