@@ -5559,6 +5559,8 @@ mod chat_tests {
     const ANSWERS: u32 = BASE + 0x4400;
     const SEEN_NAME: u32 = BASE + 0x4a00;
     const COLOURS: u32 = BASE + 0x4b00;
+    /// The room names the small-data words point at.
+    const ROOM_NAMES: u32 = BASE + 0x5800;
     const HEAP: u32 = BASE + 0x6000;
     const SPRINTF: u32 = 0x0041_7828;
     const BUDDY_API_FIND: u32 = 0x003f_14d8;
@@ -6363,6 +6365,13 @@ mod chat_tests {
         for i in 0..0x20u32 {
             let value = rng.next_u32();
             put(c, BUDDY + 4 * i, value);
+        }
+        // The four known room names, read through small-data words that point at the
+        // executable's strings: the fixture writes its own.
+        for k in 0..4u32 {
+            let name = ROOM_NAMES + 0x10 * k;
+            put_ascii(c, name, &format!("room{k}"));
+            put(c, gp.wrapping_sub(0x1690 - 4 * k), name);
         }
         // The kick sources: the four known room names with an extension, others, and the empty
         // name.

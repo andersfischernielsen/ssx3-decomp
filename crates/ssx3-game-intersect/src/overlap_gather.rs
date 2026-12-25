@@ -289,8 +289,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aifwddiff::GP_CLASSIFY_MARGIN;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill, hold_live, seed_count};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live, seed_count};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -452,6 +453,8 @@ mod tests {
         let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
         c.pc = GATHER_ALL;
         elf_image(c);
+        // The cells' margin, a small-data word of the executable: the fixture's edges assume it.
+        c.bus.write32(GAME_GP - GP_CLASSIFY_MARGIN, MARGIN.0);
         let slot = std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00360A10);
         hook(slot, fake_has_box, prev_cell(fake_has_box));
         c.bus.write32(GATE, MAGIC);

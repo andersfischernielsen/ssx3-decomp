@@ -124,7 +124,7 @@ const TABLE_WORDS: u32 = 11;
 
 /// Floats at negative offsets from `gp`: the margin of the classification, the size factor of
 /// a key and its margin.
-const GP_CLASSIFY_MARGIN: u32 = 0x2dfc;
+pub(crate) const GP_CLASSIFY_MARGIN: u32 = 0x2dfc;
 const GP_KEY_SCALE: u32 = 0x2df8;
 const GP_KEY_MARGIN: u32 = 0x2df4;
 /// The lowest level of a key.

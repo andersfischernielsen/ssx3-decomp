@@ -4233,6 +4233,7 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3504_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        difftest::c_library(c);
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

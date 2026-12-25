@@ -7574,6 +7574,8 @@ mod tests {
         const NAME: u32 = EXTRA + 0x100;
         /// A second 0x200-byte table of `{delta, _, VIRT}` slots.
         const TABLE2: u32 = EXTRA + 0x800;
+        /// The names the peak tables point at (17 of 0x20 bytes).
+        const PEAK_TEXT: u32 = EXTRA + 0x1000;
 
         const MODE_PATHS: u32 = 1;
         const MODE_TOGGLE: u32 = 2;
@@ -7730,9 +7732,25 @@ mod tests {
             read_cstr(c, pointer)
         }
 
+        /// The peaks' object name tables point at the executable's strings, which the synthetic
+        /// image does not hold: point them at names of the fixture's own.
+        fn peak_tables(c: &mut Cpu) {
+            let mut text = PEAK_TEXT;
+            for (peak, (&table, &count)) in PEAK_TABLES.iter().zip(&PEAK_LENGTHS).enumerate() {
+                for i in 0..count {
+                    for (at, byte) in (text..).zip(format!("peak{peak}obj{i}").bytes().chain([0])) {
+                        c.bus.write8(at, byte);
+                    }
+                    c.bus.write32(table + 4 * i, text);
+                    text += 0x20;
+                }
+            }
+        }
+
         fn setup_paths(c: &mut Cpu, seed: u32, entry: u32) {
             let mut rng = world(c, seed, entry);
             args(c, seed, &mut rng);
+            peak_tables(c);
             let block = seed / 16;
             let slot = (seed % 16) as usize;
             let mut pointer = NAME;

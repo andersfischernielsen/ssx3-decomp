@@ -78,11 +78,12 @@ pub(crate) fn game_data(c: &mut Cpu) {
         image.bus.ram[RANGE].to_vec()
     });
     c.bus.ram[RANGE].copy_from_slice(data);
-    // The first use of the C library's files sets them up, which the game has done by then.
-    const LIBRARY_STATE: u32 = 0x0045_4944;
+    // The library's state, and its files set up (the first use of the C library's files does
+    // that, which the game has done by then).
+    difftest::c_library(c);
+    const REENT: u32 = 0x0045_4658;
     const FILES_SET_UP: u32 = 0x38;
-    let state = c.bus.read32(LIBRARY_STATE);
-    c.bus.write32(state + FILES_SET_UP, 1);
+    c.bus.write32(REENT + FILES_SET_UP, 1);
 }
 
 /// The next loads get `files`, each into its buffer. Behind a file is no NUL yet. What closes one
