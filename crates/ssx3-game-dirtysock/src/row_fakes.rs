@@ -468,6 +468,13 @@ fn old_side(c: &mut Cpu) {
 fn typed_side(c: &mut Cpu) {
     let row = row();
     let (typed, script) = run(c, typed(&row));
+    // The recorded outcome covers what this compares beyond the harness (the replay has no old
+    // side to compare with).
+    let o = &typed;
+    difftest::vectors::note_debug(&(&o.calls, &o.events, o.v0, o.f0, o.pc, o.sp, o.ra));
+    if difftest::vectors::replay() {
+        return;
+    }
     let old = OLD.take().expect("the old side ran first");
     let at = format!("seed {}", (script.salt ^ u64::from(row.entry)) >> 8);
     assert_same(&old.calls, &typed.calls, &format!("{at}: call"));

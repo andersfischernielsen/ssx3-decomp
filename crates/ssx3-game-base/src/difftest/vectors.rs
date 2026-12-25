@@ -160,6 +160,8 @@ impl Digest {
 }
 
 thread_local! {
+    /// Values the typed side folded into this seed's outcome ([`note`]).
+    static NOTES: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     /// This test's digests, in harness order: the ones produced (record) or checked so far.
     static TEST: RefCell<TestVectors> = RefCell::new(TestVectors::default());
 }
@@ -248,12 +250,37 @@ fn test_name() -> Option<String> {
 
 /// One seed's outcome from the typed side. Record: kept for the test's vectors. Replay:
 /// checked against the recorded digest at this position; `Err` says how it differs. Live: no-op.
+/// Fold `v` into the outcome of the current seed: for a test whose typed side compares more
+/// than its harness does (a script of fake calls, the result registers). Call it from the typed
+/// side only, in every mode, before the harness takes the seed's outcome.
+pub fn note(v: u64) {
+    NOTES.with(|n| n.borrow_mut().push(v));
+}
+
+/// [`note`] of a value's `Debug` form (FNV-1a over it).
+pub fn note_debug(x: &impl std::fmt::Debug) {
+    let h = format!("{x:x?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    });
+    note(h);
+}
+
 pub fn outcome(seed: u32, d: &Digest) -> Result<(), String> {
+    let notes = NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()));
     let m = mode();
     if m == Mode::Live {
         return Ok(());
     }
-    let v = d.value();
+    let v = if notes.is_empty() {
+        d.value()
+    } else {
+        let mut e = Digest::default();
+        e.u64(d.value() as u64);
+        for n in notes {
+            e.u64(n);
+        }
+        e.value()
+    };
     TEST.with(|t| {
         let mut t = t.borrow_mut();
         if t.name.is_none() {
