@@ -817,8 +817,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     // The raw layouts of the typed parts the fixtures write.
     const OWNER_AI: u32 = 0x30;
     const GATE_MODE: u32 = 0x0;
@@ -980,7 +981,7 @@ mod tests {
         };
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             let f12 = f32::from_bits(c.f[12]);
-            c.f[0] = f12.atan().to_bits();
+            c.f[0] = f12.patan().to_bits();
             0
         };
         fake_audio_instance s07 OVERRIDE_0028B180 f_0028b180__generated scripted;

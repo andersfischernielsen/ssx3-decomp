@@ -180,7 +180,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // `fakes::boundary_mapped`; the leaves make no calls and the fixtures read the result from RAM.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

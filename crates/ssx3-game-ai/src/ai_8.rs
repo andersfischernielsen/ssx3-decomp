@@ -103,15 +103,15 @@ const RACE_MODE: u32 = 0x0053_5c12;
 /// waiting for the session), the race ticks, the countdown after the first finisher (-1: done)
 /// and the player list with its count. An entry points at its rider at `+0x18`; the rider holds
 /// its finish time (`+0x470`, negative: not finished) and the forced-finish flag (`+0x480`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_STATE: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_TIMER: u32 = 0x8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_COUNTDOWN: u32 = 0x18;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x7c;
 const ACTOR_RIDER: u32 = 0x18;
 /// The last tick at which a first finisher starts a countdown, the hard time limit, the longest
@@ -762,7 +762,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

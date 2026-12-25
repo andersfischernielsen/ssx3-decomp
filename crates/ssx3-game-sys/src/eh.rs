@@ -2227,7 +2227,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // `eh_alloc`'s `malloc` returning 0 (the allocator has no override slot to fake), and
 // `throw_helper`'s `pc == saved_pc` test right after the unwind copy (it cannot be true there).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{

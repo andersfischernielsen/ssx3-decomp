@@ -52,6 +52,10 @@ pub fn covered(
 ) {
     STATS.with(|s| s.set((0, 0)));
     check(generated, hand, seeds, setup);
+    if super::vectors::replay() {
+        // The oracle's reach was checked when the outcomes were recorded.
+        return;
+    }
     let (calls, unwinds) = STATS.with(|s| s.get());
     assert!(
         calls >= seeds / 4 && unwinds > 0,
@@ -123,6 +127,12 @@ fn boundary_inner(
             }
             (c, log, sp)
         };
+        if super::vectors::replay() {
+            let (b, log_b, sp) = run(typed, map);
+            total_calls += log_b.len();
+            super::vectors::check_outcome(seed, &boundary_digest(&b, &log_b, sp, skip));
+            continue;
+        }
         let (a, log_a, sp) = run(old, map);
         // The typed side's register-level callees make kernel calls too: the same map.
         let (b, log_b, _) = run(typed, map);
@@ -168,6 +178,27 @@ fn boundary_inner(
     assert!(total_calls >= min_calls, "fake calls {total_calls}");
 }
 
+/// What [`boundary`] compares, from the typed machine alone (`vectors`): the calls and their
+/// arguments (pointers into the stack window as one token) and RAM outside the stack window
+/// below `sp` and `skip`.
+fn boundary_digest(
+    b: &Cpu,
+    log: &[BoundaryCall],
+    sp: u32,
+    skip: &[std::ops::Range<u32>],
+) -> super::vectors::Digest {
+    let mut d = super::vectors::Digest::default();
+    d.u64(log.len() as u64);
+    let stack = sp.wrapping_sub(0x4000)..sp;
+    for k in log {
+        d.call(k, &stack);
+    }
+    let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
+    ranges.extend(skip.iter().cloned());
+    d.ram(b, &ranges);
+    d
+}
+
 /// `check`, and also require that for each address in `rets` some seed's
 /// generated run made a logged call (a fake or a syscall) returning there:
 /// the arm making that call really ran.
@@ -179,6 +210,9 @@ pub fn check_reaching(
     setup: &dyn Fn(&mut Cpu, u32),
 ) {
     check(generated, hand, seeds, setup);
+    if super::vectors::replay() {
+        return;
+    }
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..seeds {
         let mut c = super::fresh();
@@ -757,6 +791,8 @@ pub fn vtable(c: &mut Cpu, r: &mut Rng, slots: &[u32]) -> u32 {
 /// order and ends at the generated body. Never put the old body back on drop
 /// either (a fake chained on top meanwhile would be lost or loop).
 pub fn hook(slot: *mut fn(&mut Cpu), fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
+    // The port is in the slot before a fake chains onto it.
+    super::install_ports();
     use std::collections::HashSet;
     use std::sync::Mutex;
     static HOOKED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);

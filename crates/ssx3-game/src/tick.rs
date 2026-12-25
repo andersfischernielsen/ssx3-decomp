@@ -31,6 +31,7 @@ pub fn assert_slew_follows_the_rate(param: u32, run: &dyn Fn(u32) -> Box<Cpu>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::difftest::Portable as _;
 
     #[test]
     fn countdowns_take_60hz_frames() {
@@ -75,7 +76,7 @@ mod tests {
             );
             // A decay: q ticks keep as much as one at 60.
             let k = f(&v, 0x0049_b7d8);
-            assert!((k.powf(q) - 0.956).abs() < 1e-6, "{hz}: {k}");
+            assert!((k.ppowf(q) - 0.956).abs() < 1e-6, "{hz}: {k}");
             // A taken share: q ticks at the rescaled share take as much of
             // the gap as one tick at 60 (0.015 of it).
             let share = f(&v, 0x0049_b88c);
@@ -107,7 +108,7 @@ mod tests {
         assert_eq!(c.bus.read32(0x0049_b4fc), 0x1234_5678);
         assert_eq!(
             c.bus.read32(0x0049_b7d8),
-            (0.956f64.powf(0.25) as f32).to_bits()
+            (0.956f64.ppowf(0.25) as f32).to_bits()
         );
         patch_per_tick(&mut c, 60);
         assert_eq!(c.bus.read32(0x0049_b7d8), 0x3f74_bc6a);
