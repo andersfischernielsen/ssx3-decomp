@@ -115,7 +115,7 @@ const CURSOR_LAST: u32 = 0x14;
 
 /// The `RiderBase` sub-state word, its dynamic spray effect, and the replay stream's write method
 /// (virtual slot 1).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RB_SUB_STATE: u32 = 0xde4;
 /// The size of the dynamic spray part (`+0xb40..+0xc70`), what the burst may reach through `fx`.
 const DYNAMIC_SPRAY_LEN: u32 = 0x130;
@@ -127,13 +127,13 @@ const AI_RIDER: u32 = 0x18;
 const AI_STATE_SIZE: u32 = 0x150;
 /// The AI's fields the tests place by offset: the path class, the skip flag, the pick counters
 /// (15 words each).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PATH_CLASS: u32 = 0xe00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_SKIP_PICK: u32 = 0xe20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_UBER_COUNTS: u32 = 0xeb8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FITTED_COUNTS: u32 = 0xef4;
 const TRICK_KINDS: i32 = 15;
 const COUNT_LIMIT: i32 = 10000;
@@ -925,7 +925,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_2a50, a_rider_select_ai_path, "Rider_SelectAIPath"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const R_VELOCITY: u32 = 0x1e0;

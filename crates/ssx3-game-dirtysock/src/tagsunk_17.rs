@@ -728,7 +728,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1281,7 +1280,7 @@ mod tests {
 
 /// The fixture of the lobby requests. The calls that stay are recorded with their registers and the
 /// text they are given. The producers that the typed side owns run for real on the old side.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) mod lobby_fixture {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};

@@ -33,9 +33,9 @@ const WIDGET_DATA: u32 = 0x18;
 const WIDGET_NAME: u32 = 0x38;
 const ENGINE_STACK: u32 = 0x18;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CUT_SCENE: u32 = 0x64;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_OVERLAY: u32 = 0x200;
 const OVERLAY_DONE: u32 = 8;
 const SCRIPT_QUEUE: u32 = 0x1c4;
@@ -1169,7 +1169,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
@@ -2445,7 +2444,6 @@ mod tests {
 /// setter and the text chain's internal callees); everything else (screens, interfaces, the
 /// stat getters, the localisation lookup, list walks, widget callbacks) stays compared.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod n37_top_times {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

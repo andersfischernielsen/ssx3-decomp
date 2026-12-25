@@ -62,7 +62,7 @@ const GP_DEFAULT_FOG_DENSITY: u32 = 0x1248;
 /// `cPS2GraphicsMan` fields used here.
 const GM_SWAY_DATA: u32 = 0xa4;
 const GM_FOG_BASE: u32 = 0x6c64;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_FOG_STRIDE: u32 = 0x20;
 
 /// Depth-fog record fields.
@@ -705,7 +705,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

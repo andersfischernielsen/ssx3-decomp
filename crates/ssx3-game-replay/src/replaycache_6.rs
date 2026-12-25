@@ -1021,7 +1021,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_18a8, a_debug_printf_stub, "Replay_DebugPrintfStub"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

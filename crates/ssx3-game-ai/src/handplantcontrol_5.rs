@@ -1089,8 +1089,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderGroundState_Update",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const TABLE_SURFACES: u32 = 0x44;
     // The surface row's fields (`SurfData`: gravity, air_height).
@@ -1301,7 +1302,7 @@ mod tests {
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             // Sine and cosine of the angle, written through the pointers.
             let x = f32::from_bits(c.f[12]);
-            let (s, k) = (x.sin(), x.cos());
+            let (s, k) = (x.psin(), x.pcos());
             let (ps, pk) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             c.bus.write32(ps, s.to_bits());
             c.bus.write32(pk, k.to_bits());
@@ -1326,17 +1327,17 @@ mod tests {
         fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
             let x = f32::from_bits(c.f[12]);
             record(0x0031_c128, 0);
-            answer_f(c, x.clamp(-1.0, 1.0).asin().to_bits())
+            answer_f(c, x.clamp(-1.0, 1.0).pasin().to_bits())
         };
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             let x = f32::from_bits(c.f[12]);
             record(0x0031_c228, 0);
-            answer_f(c, x.atan().to_bits())
+            answer_f(c, x.patan().to_bits())
         };
         fake_cos s10 OVERRIDE_0031C040 f_0031c040__generated |c| {
             let x = f32::from_bits(c.f[12]);
             record(0x0031_c040, 0);
-            answer_f(c, x.cos().to_bits())
+            answer_f(c, x.pcos().to_bits())
         };
         fake_rotate s00 OVERRIDE_0011DFE0 f_0011dfe0__generated |c| {
             // Record the angle and the axis; two calls per update at most.

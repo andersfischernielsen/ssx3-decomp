@@ -152,7 +152,7 @@ fn get_anim_table_entry(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, fakes, fill, fresh, require_paths};

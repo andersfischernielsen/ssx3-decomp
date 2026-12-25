@@ -246,7 +246,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0031_6a48, a_block_man_init, "Bl
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

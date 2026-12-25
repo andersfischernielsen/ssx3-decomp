@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,11 +64,6 @@ const ZERO_DIRECTION: u32 = 0x004f_f140;
 const LOOK_AHEAD_VECTOR: u32 = 0x004f_f160;
 
 // Superpipe / post-race chase camera object.
-/// The rider camera target (`RiderCameraTarget*`); its virtual slots are the real boundary.
-const TARGET: u32 = 0x30;
-const ALGORITHM_FIELD_C: u32 = 0xc;
-const LOOK_AT: u32 = 0x20;
-const EYE: u32 = 0x40;
 const ANCHOR_BACK: u32 = 0x3a0;
 /// The camera's anchor point (`+0x390`), its back point (`+0x3a0`); the post-race constructor
 /// keeps its start direction in the anchor's quad.
@@ -172,7 +168,7 @@ fn target_slot_vec(c: &mut Cpu, obj: u32, slot: u32) -> R<V4> {
 
 /// The camera's rider target position (slot `+0x8` of `*(this + 0x30)`).
 fn target_position(c: &mut Cpu, this: u32) -> R<V4> {
-    let obj = rd32(c, this.wrapping_add(TARGET));
+    let obj = read_chase(c, this, |a| a.target);
     target_slot_vec(c, obj, SLOT_POSITION)
 }
 
@@ -261,22 +257,24 @@ pub fn superpipe_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         }
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         let field = lit(c, LIT_ALGORITHM_FIELD_0);
-        wr32(c, this, field.0);
+        with_chase(c, this, |a| a.fov = field.0);
         let eye = superpipe_chase_camera_algorithm_compute_desired_eye_value(c, this)?;
-        wrq(c, this.wrapping_add(EYE), eye);
+        with_chase(c, this, |a| a.position = eye.map(|v| v.0));
         let look_at = superpipe_chase_camera_algorithm_compute_look_at_value(c, this)?;
-        wrq(c, this.wrapping_add(LOOK_AT), look_at);
+        with_chase(c, this, |a| a.target_pos = look_at.map(|v| v.0));
 
-        let look_at = rdq(c, this.wrapping_add(LOOK_AT));
-        let eye = rdq(c, this.wrapping_add(EYE));
+        let (look_at, eye) = read_chase(c, this, |a| {
+            (a.target_pos.map(VuF32), a.position.map(VuF32))
+        });
         let d = vsub(look_at, eye);
         let len = vlength(d);
         let max = FpuF32(MAX_LOOK_DISTANCE);
         // Under `1.0f` nothing is stored (the old body only forms a scratch vector).
         if !len.lt(FpuF32::ONE) && max.lt(len) {
             let d = vscale(d, VuF32(max.div(len).0));
-            let look_at = rdq(c, this.wrapping_add(LOOK_AT));
-            wrq(c, this.wrapping_add(EYE), vsub(look_at, d));
+            let look_at = read_chase(c, this, |a| a.target_pos.map(VuF32));
+            let eye = vsub(look_at, d);
+            with_chase(c, this, |a| a.position = eye.map(|v| v.0));
         }
         Ok(())
     })
@@ -289,7 +287,7 @@ pub fn superpipe_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// (times `1 / length`), or the zero direction `D_004FF140` when it is `0.01f` or shorter.
 pub fn post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     gcall(c, CHASE_CAMERA_ALGORITHM_CTOR, [this])?;
-    wr32(c, this.wrapping_add(ALGORITHM_FIELD_C), POST_RACE_KIND);
+    with_chase(c, this, |a| a.algorithm_type = POST_RACE_KIND as i32);
     wr32(
         c,
         this.wrapping_add(ALGORITHM_VTABLE),
@@ -405,7 +403,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -445,6 +443,8 @@ mod tests {
     // The camera's rider target and its fixtures.
     const CAM: u32 = FIX + 0x1400;
     const TARGET_OBJ: u32 = FIX + 0x2000;
+    /// `cCameraAlgorithm`'s target pointer.
+    const TARGET: u32 = 0x30;
     const TARGET_VT: u32 = FIX + 0x2100;
     const RIDER_OBJ: u32 = FIX + 0x2200;
     const RIDER_VT: u32 = FIX + 0x2300;

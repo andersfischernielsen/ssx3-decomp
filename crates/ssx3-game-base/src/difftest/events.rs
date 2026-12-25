@@ -173,6 +173,10 @@ pub fn check_events(
             .filter(|m| !m.starts_with("vu0 ctrl 1"))
             .collect();
         assert!(soft.is_empty(), "seed {seed} (soft): {:#?}", soft);
+        if super::vectors::replay() {
+            // The oracle's events were checked when the outcomes were recorded.
+            continue;
+        }
         let mut c = fresh();
         let mode = setup(&mut c, seed);
         let first = c.next_event;
@@ -186,7 +190,7 @@ pub fn check_events(
         }
     }
     assert!(
-        evented * 4 >= event_seeds,
+        super::vectors::replay() || evented * 4 >= event_seeds,
         "only {evented} of {event_seeds} event seeds reached an event"
     );
     let resumes = RESUMES.with(|r| std::mem::take(&mut *r.borrow_mut()));

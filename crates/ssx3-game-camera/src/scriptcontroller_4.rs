@@ -84,9 +84,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const GP_SSX_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_RACE: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
 
 /// The script camera controller (`ScriptCamController`) and the script camera object's chain.
@@ -775,7 +775,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
