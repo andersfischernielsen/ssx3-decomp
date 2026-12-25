@@ -905,7 +905,7 @@ mod tests {
     const R_ANIM: u32 = 0x784;
     const R_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill, put_vec};
+    use crate::difftest::{DATA, Rng, elf_image, fill, put_floats, put_vec};
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1106,6 +1106,40 @@ mod tests {
             0x0013_08d8,
             &|c, r, _seed| {
                 rider_fixture(c, r);
+                let lits = [
+                    (LIT_STICK_SCALE, 1.0 / 31.0),
+                    (LIT_DEAD_ZONE, 0.1),
+                    (LIT_SETTLE_LOW, 0.2),
+                    (LIT_SETTLE_HIGH, 0.8),
+                    (LIT_SETTLE_MIN, 0.1),
+                    (LIT_ATAN_NEG_HALF, -std::f32::consts::FRAC_PI_2),
+                    (LIT_ATAN_POS_HALF, std::f32::consts::FRAC_PI_2),
+                    (LIT_ATAN_PLUS_PI, std::f32::consts::PI),
+                    (LIT_ATAN_MINUS_PI, std::f32::consts::PI),
+                    (LIT_PI, std::f32::consts::PI),
+                    (LIT_INV_TWO_PI, 1.0 / std::f32::consts::TAU),
+                    (LIT_TWO_PI, std::f32::consts::TAU),
+                    (LIT_TURN_LIMIT, 0.47),
+                    (LIT_LEAN_HARD_NEG, -0.85),
+                    (LIT_LEAN_HARD_POS, 0.85),
+                    (LIT_LEAN_SOFT_NEG, -0.15),
+                    (LIT_LEAN_SOFT_POS, 0.15),
+                    (LIT_TICK, 1.0 / 60.0),
+                    (LIT_WRAP_A_TWO_PI, std::f32::consts::TAU),
+                    (LIT_WRAP_A_INV, 1.0 / std::f32::consts::TAU),
+                    (LIT_WRAP_C_TWO_PI, std::f32::consts::TAU),
+                    (LIT_WRAP_C_INV, 1.0 / std::f32::consts::TAU),
+                    (LIT_WRAP_B_TWO_PI, std::f32::consts::TAU),
+                    (LIT_WRAP_B_INV, 1.0 / std::f32::consts::TAU),
+                    (LIT_INV_PI, std::f32::consts::FRAC_1_PI),
+                    (LIT_PRESS_LOW, 0.15),
+                    (LIT_PRESS_HIGH, 0.85),
+                    (LIT_PRESS_SPEED, 1.0 / 60.0),
+                ];
+                put_floats(
+                    c,
+                    &lits.map(|(off, v)| (GP_BASE.wrapping_add_signed(off), v)),
+                );
                 put32(c, SELF + BP_RIDER, RIDER);
                 let id = pick(r, &[0, 0, 0, 0, 1, 7]);
                 put32(c, SELF + BP_ID, id);

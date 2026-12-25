@@ -605,7 +605,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use ssx3_game_base::difftest::Portable as _;
 
     // Rider offsets the fixtures write raw (the layout the old body reads).
@@ -938,6 +938,23 @@ mod tests {
     fn rider_update_idle_look_anim_boundary() {
         run(old_idle, new_idle, 0x115d48, 1500, &|c, r, seed| {
             c.pc = 0x0011_5d48;
+            put_floats(
+                c,
+                &[
+                    (GAME_GP - LIT_IDLE_STEP, 1.0 / 60.0),
+                    (GAME_GP - LIT_HEADING_NEG, -std::f32::consts::FRAC_PI_2),
+                    (GAME_GP - LIT_HEADING_POS, std::f32::consts::FRAC_PI_2),
+                    (GAME_GP - LIT_TURN_ADD, std::f32::consts::PI),
+                    (GAME_GP - LIT_TURN_SUB, std::f32::consts::PI),
+                    (GAME_GP - LIT_LOOK_NEAR, 60.0f32.to_radians()),
+                    (GAME_GP - LIT_LOOK_BEHIND, 135.0f32.to_radians()),
+                    (GAME_GP - LIT_INV_TURN, 1.0 / std::f32::consts::TAU),
+                    (GAME_GP - LIT_TURN, std::f32::consts::TAU),
+                    (GAME_GP - LIT_GLANCE_LIMIT, 120.0f32.to_radians()),
+                    (GAME_GP - LIT_GLANCE_INV_TURN, 1.0 / std::f32::consts::TAU),
+                    (GAME_GP - LIT_GLANCE_TURN, std::f32::consts::TAU),
+                ],
+            );
             let clock = match seed % 8 {
                 0 => 0.0f32,
                 1 => 0.5,

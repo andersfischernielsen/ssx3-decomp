@@ -783,7 +783,7 @@ mod tests {
     const AIR: u32 = 0x788;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x6420;
@@ -1208,6 +1208,14 @@ mod tests {
             &|c, seed| {
                 c.pc = 0x0012_10b0;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x1210b0);
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - LIT_IMPULSE_DECAY, 0.98),
+                        (GAME_GP - LIT_ACCUM_DECAY, 0.956),
+                        (GAME_GP - LIT_ACCUM2_DECAY, 0.9783),
+                    ],
+                );
                 c.bus.write32(RIDER + R_PAD, OWNER);
                 c.bus.write32(RIDER + AIR, AIRP);
                 let o = r.next_u32() % 2;

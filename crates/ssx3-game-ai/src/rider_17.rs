@@ -749,7 +749,7 @@ mod tests {
     const R_OVERLAPS: u32 = 0x860;
     const R_RECORD_INDEX: u32 = 0x86c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6460;
@@ -1090,6 +1090,16 @@ mod tests {
             &|c, seed| {
                 c.pc = 0x0010_7578;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x107578);
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - LIT_MIN_HEIGHT, -555.56),
+                        (GAME_GP - LIT_MOVING, 27.78),
+                        (GAME_GP - LIT_RAIL_Z, 0.9),
+                        (GAME_GP - LIT_SPEED_FLOOR, 1000.0),
+                        (GAME_GP - LIT_FACTOR_NUMERATOR, 1388.89),
+                    ],
+                );
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x1000);
                 c.g[A0][0] = sx(ME);
@@ -1172,6 +1182,19 @@ mod tests {
             &|c, seed| {
                 c.pc = 0x0010_7e70;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x107e70);
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - LIT_CLAMP, 555.56),
+                        (GAME_GP - LIT_BUMP_MIN, 40.0),
+                        // The same as the threshold (a bump) or above it (a wipeout).
+                        (
+                            GAME_GP - LIT_FORCED,
+                            if seed % 4 == 0 { 650.0 } else { 599.97 },
+                        ),
+                        (GAME_GP - LIT_WIPEOUT_MIN, 599.97),
+                    ],
+                );
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, OTHER, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x100);
@@ -1222,7 +1245,7 @@ mod tests {
                     [0, 1, 2, 3, 9, 11][(r.next_u32() % 6) as usize]
                 };
                 put32(c, FX_SUB, first);
-                let second = if seed % 6 == 0 {
+                let second = if seed % 6 == 1 {
                     9
                 } else {
                     [0, 1, 2, 5][(r.next_u32() % 4) as usize]
@@ -1284,6 +1307,19 @@ mod tests {
             &|c, seed| {
                 c.pc = 0x0010_8388;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x108388);
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - LIT_FRONT, std::f32::consts::FRAC_1_SQRT_2),
+                        (GAME_GP - LIT_BACK, -std::f32::consts::FRAC_1_SQRT_2),
+                        (GAME_GP - LIT_HARD_SPEED, 1111.11),
+                        (GAME_GP - LIT_HARD_VEL, 1388.89),
+                        (GAME_GP - LIT_TWO_PI, std::f32::consts::TAU),
+                        (GAME_GP - LIT_STEP_NEG, -std::f32::consts::PI),
+                        (GAME_GP - LIT_STEP_POS, std::f32::consts::PI),
+                        (GAME_GP - LIT_STEP_ZERO, std::f32::consts::PI),
+                    ],
+                );
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x1000);
                 fill_floats(c, &mut r, INFO, 0x100);

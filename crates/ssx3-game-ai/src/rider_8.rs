@@ -755,7 +755,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
 
     /// The rider offsets the fixtures write raw.
     const R_MODEL: u32 = 0x780;
@@ -987,6 +987,13 @@ mod tests {
             0x0011_f3d8,
             900,
             &|c, r, seed| {
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - LIT_QUARTER_TURN, std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - LIT_SWING_EPS, 1e-5),
+                    ],
+                );
                 let range = [2.0f32, 20.0, 80.0, 400.0][(seed % 4) as usize];
                 model_fixture(c, r, seed, range);
                 let idx = match seed / 4 % 5 {
