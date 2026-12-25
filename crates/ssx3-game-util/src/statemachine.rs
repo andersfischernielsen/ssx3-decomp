@@ -527,7 +527,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_4030, a_config_dtor, "cPS2ConsoleConfig_BaseDtor"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

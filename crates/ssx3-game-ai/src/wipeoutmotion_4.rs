@@ -296,7 +296,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderWipeoutState_PostUpdateGround",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -4217,7 +4217,6 @@ const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
 const EA_FILE_CD_SHUTDOWN: u32 = 0x003e_44b0;
 const EA_FILE_CD_MOUNT_DISC: u32 = 0x003e_3d78;
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
 const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
 const EA_FILE_EMPTY_STUB: u32 = 0x0031_7fc0;
@@ -4987,7 +4986,6 @@ fn adapt_platform_get_size(c: &mut Cpu) {
 // Tests: the boundary oracle against the generated bodies (`--features ee-reference`).
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};

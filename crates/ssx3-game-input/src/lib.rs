@@ -20,6 +20,8 @@ pub mod pad;
 pub mod pad_queue;
 pub mod ssxapp;
 
+ssx3_game_base::test_ports!();
+
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [

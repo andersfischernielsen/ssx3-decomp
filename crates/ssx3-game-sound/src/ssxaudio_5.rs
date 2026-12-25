@@ -572,7 +572,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

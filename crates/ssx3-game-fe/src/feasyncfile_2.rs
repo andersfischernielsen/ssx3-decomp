@@ -163,7 +163,6 @@ macro_rules! adapter_leaf_ret {
 /// `old`/`new` boundary entry points that leave the body's `v0` in `harness::RESULT` (the
 /// oracle compares RAM, not registers): `result_pair!(old, new, generated_fn, adapter)`.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 macro_rules! result_pair {
     ($old:ident, $new:ident, $generated:path, $adapter:path) => {
         fn $old(c: &mut Cpu) {
@@ -201,7 +200,7 @@ const NET_FE_STATE_ON_CHILD_EVENT: u32 = 0x001a_97b8;
 const NET_FE_STATE_SHOW_DISCONNECTED_POPUP: u32 = 0x001a_9930;
 const NET_FE_STATE_SHOW_POPUP: u32 = 0x001a_9bc0;
 const NET_FE_STATE_GET_POPUP: u32 = 0x001a_9c50;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const NET_FE_STATE_SHOW_NET_ERROR_POPUP: u32 = 0x001a_9cc0;
 const NET_FE_STATE_SETUP_BUDDY_ACTION_POPUP: u32 = 0x001a_b478;
 const C_FE_STATE_CHALLENGE_POPUP_CTOR: u32 = 0x001a_ddd0;
@@ -260,15 +259,15 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const _BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const C_BX_STRING_CTOR_COPY: u32 = 0x0031_7fe8;
 const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const C_BX_STRING_FIND_CHAR: u32 = 0x0031_8c18;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const C_BX_STRING_SET_AT: u32 = 0x0031_8e68;
 const UI_ENGINE_CREATE_SCREEN: u32 = 0x0039_7cc0;
 const UI_LIST_BOX_ADD_ITEM_STR_ID: u32 = 0x0039_a568;
@@ -3878,7 +3877,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 /// Authored adapters under test (not installed).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x001a8500, net_fe_state_base_ctor_a, "NetFEState_ctor"),
     (0x001a8768, net_fe_state_init_a, "NetFEState_Init"),
@@ -4211,7 +4209,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 /// then applies the fixture's forced answers (`answer`), side effects (`effect`) and unwind
 /// (`UNWIND_AT`). Virtual methods are `vslot` entries pointing at fake addresses.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 pub mod harness {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -4581,7 +4578,6 @@ pub mod harness {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t0 {
     use super::harness::*;
     use super::*;
@@ -4814,7 +4810,6 @@ mod t0 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t1 {
     use super::harness::*;
     use super::*;
@@ -6058,7 +6053,6 @@ mod t1 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t2 {
     use super::harness::*;
     use super::*;
@@ -7033,7 +7027,6 @@ mod t2 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t3 {
     use super::harness::*;
     use super::*;
@@ -7430,7 +7423,6 @@ mod t3 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t4 {
     use super::harness::*;
     use super::*;
@@ -8153,7 +8145,6 @@ mod t4 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t5 {
     use super::harness::*;
     use super::*;
@@ -8779,7 +8770,6 @@ mod t5 {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod t6 {
     use super::harness::*;
     use super::*;

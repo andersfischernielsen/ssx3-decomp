@@ -108,7 +108,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_7400, a_is_active, "RiderMetrix_IsHUDMessageActive")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, fakes, fill};

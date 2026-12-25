@@ -130,21 +130,21 @@ const G_STOP_SPEED: i32 = 0x1b9c;
 /// words (`podium_actors`), the roster of riders (`riders`) and the list of controllers
 /// (`players`).
 const AI_STATE_RACE_END: i32 = 5;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_STATE: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ROSTER: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_ROSTER_COUNT: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_CONTROLLERS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_CONTROLLER_COUNT: u32 = 0x7c;
 /// A rider controller record: its rider (`+0x18`).
 const CTRL_RIDER: u32 = 0x18;
 
 /// The rider fields the boundary tests write raw (the body reads them through `Rider`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod rider_off {
     pub const SELECTOR: u32 = 0x100;
     pub const POSE_VECTOR: u32 = 0x1b0;
@@ -159,7 +159,7 @@ mod rider_off {
     pub const FINISHED: u32 = 0x87c;
     pub const HANDICAP: u32 = 0xb30;
 }
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 use rider_off::{
     ANIM as RIDER_ANIM, BRAKE as RIDER_BRAKE, FINISH_TIME as RIDER_FINISH_TIME,
     FINISHED as RIDER_FINISHED, HANDICAP as RIDER_HANDICAP, LEAN_COMPONENT as RIDER_LEAN_COMPONENT,
@@ -172,16 +172,16 @@ const ANIM_TIME_SCALE: u32 = 0x1c;
 
 /// The rider gate sub-state: the state (`+0`), a scale (`+0xc`), the launch charge (`+0x10`)
 /// and the rider (`+0x14`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GATE_STATE: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GATE_SCALE: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GATE_CHARGE: u32 = 0x10;
 const GATE_RIDER: u32 = 0x14;
 const FINISH_RIDER: u32 = 0x04;
 /// The wipeout sub-state: the recovery meter (`+0x70`) and the rider (`+0x80`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WIPEOUT_METER: u32 = 0x70;
 const WIPEOUT_RIDER: u32 = 0x80;
 
@@ -189,14 +189,14 @@ const WIPEOUT_RIDER: u32 = 0x80;
 /// `state` is the race state, 5 while racing; `event_timer_tick` the frame counter) and its
 /// `replay` the replay (`ForceFinishRiders` reads it through the same `+0x84` link).
 const GAME_WORLD: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_RACE: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_STATE: u32 = 0x00;
 const RACE_STATE_RACING: i32 = 5;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_FRAMES: u32 = 0x0c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -1007,7 +1007,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

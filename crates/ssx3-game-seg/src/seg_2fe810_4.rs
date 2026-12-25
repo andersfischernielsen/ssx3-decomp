@@ -38,7 +38,7 @@ const LIBMPEG_ERROR: u32 = 0x0040_34a8;
 const LIBMPEG_SET_PICTURE_SIZE: u32 = 0x0040_3600;
 const LIBMPEG_SETUP_FRAME_BUFFERS: u32 = 0x0040_39f0;
 const LIBMPEG_LOAD_IQ_MATRIX: u32 = 0x0040_3ad0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIBMPEG_FORM_PREDICTIONS: u32 = 0x0040_4050;
 const LIBMPEG_SET_IPU_MPEG1_BIT: u32 = 0x0040_5b48;
 const LIBMPEG_IPU_COMMAND: u32 = 0x0040_6df0;
@@ -665,7 +665,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -80,12 +80,12 @@ fn own(ai: u32) -> u32 {
 /// The AI actor (`ComputerActorRider`): the rider object it drives.
 const AI_RIDER: u32 = 0x18;
 /// The path direction (negative: the course runs the other way).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_DIR: u32 = 0xe70;
 /// Frames the rider has been stuck / heading the wrong way.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_STUCK_TIME: u32 = 0xe74;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_WRONG_TIME: u32 = 0xe78;
 
 /// The rider object (`ai->+0x18`): the motion object inside it (`cBeing` part, left in guest RAM:
@@ -95,9 +95,9 @@ const SLOT_AI_INDEX: u32 = 7;
 /// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the rider count at `+0x78`
 /// of the array.
 const AIM_HOLDER: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HOLDER_ARRAY: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const ARRAY_COUNT: u32 = 0x78;
 
 /// The control word with its steering field (6 bits at 12..17) cleared.
@@ -859,7 +859,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_e028, a_rider_set_timed_event, "Rider_SetTimedEvent"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

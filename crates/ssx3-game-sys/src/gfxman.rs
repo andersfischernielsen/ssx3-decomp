@@ -61,7 +61,7 @@ mod gm {
     pub const INTC_HANDLER: u32 = 0x5ac0;
     pub const DMAC_HANDLER: u32 = 0x5ac4;
     /// The kick semaphore (then the queue mutex, then the kick thread): no longer written.
-    #[cfg(all(test, feature = "ee-reference"))]
+    #[cfg(test)]
     pub const KICK_SEMA: u32 = 0x5ac8;
 }
 
@@ -642,7 +642,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // syscalls go through `fakes::kernel_map` (thread and semaphore calls dropped, the kick
 // semaphore turned into the kick hook), and the typed side's hooks record the same entries.
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, hook};

@@ -505,7 +505,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_a168, a_announce_trick, "RiderMetrix_AnnounceTrick"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const R_LEVEL: u32 = 0x2f4;
     use super::*;

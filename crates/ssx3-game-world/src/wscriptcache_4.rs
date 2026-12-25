@@ -58,9 +58,9 @@ const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 
 /// `cWScriptCache` is `crate::wscriptcache::WScriptCache` (typed state); its guest layout is
 /// only written by the fixtures.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WSC_CACHE_ENTRIES: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WSC_CACHE_COUNT: u32 = 0x08;
 /// `tWScriptCacheEntry` fields and array cookie.
 const WSC_ENTRY_STATE: u32 = 0x00;
@@ -704,7 +704,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
