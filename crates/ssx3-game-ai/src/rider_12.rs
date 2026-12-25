@@ -838,7 +838,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::hold_live;
@@ -846,6 +846,7 @@ mod tests {
         Rider, RiderMetrix,
         rider_handler::{GateControl, ResetControl},
     };
+    use ssx3_game_base::difftest::Portable as _;
     /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
     const P_BINDING: u32 = 0xdf0;
     const P_RUMBLE: u32 = 0xdfc;
@@ -1687,7 +1688,7 @@ mod tests {
             );
             // The sine table (512 entries a turn, `cos` 0x80 on): angle 0 is X = 1, Y = 0.
             for i in 0..0x280u32 {
-                let s = (i as f64 * std::f64::consts::TAU / 512.0).sin() as f32;
+                let s = (i as f64 * std::f64::consts::TAU / 512.0).psin() as f32;
                 c.bus.write32(WIND_TABLE + 4 * i, s.to_bits());
             }
             assert_eq!(c.bus.read32(WIND_TABLE + 4 * 0x80), 1.0f32.to_bits());

@@ -1020,7 +1020,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x002c_8e48, a_huff_analysis, "HUF
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

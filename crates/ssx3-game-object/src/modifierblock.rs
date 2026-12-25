@@ -60,7 +60,7 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 const GP_SSX_APP: u32 = 0x848; // gp - 0x848
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
 const VIEW_MAN_CURRENT_VIEW: u32 = 0x14;
 const VIEW_MAN_CAMERAS: u32 = 0x04;
@@ -1271,7 +1271,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

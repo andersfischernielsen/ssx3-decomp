@@ -793,7 +793,7 @@ const STREAM_WRITE_SLOT: u32 = 1;
 const STREAM_READ_SLOT: u32 = 2;
 
 /// Type 08: the speed scale in the rider's handler (`GateControl::gate_anticipate`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DATA_SCALE: u32 = GATE_CONTROL + 0x10;
 
 /// More `.lit4` 1/60 entries (ticks to seconds), subtracted from `gp`.
@@ -1551,7 +1551,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_4de0, a_load_state, "RiderAnim_LoadState"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -703,7 +703,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_7c28, a_update, "RiderMetrix_Update"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::hold_live;

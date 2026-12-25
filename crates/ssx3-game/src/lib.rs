@@ -228,6 +228,14 @@ pub fn install() -> usize {
     n
 }
 
+/// The tests run with the game's slot table (`difftest::install_ports`).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn register_game_ports() {
+    ssx3_game_base::difftest::set_ports(install);
+    ssx3_game_base::difftest::install_ports();
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

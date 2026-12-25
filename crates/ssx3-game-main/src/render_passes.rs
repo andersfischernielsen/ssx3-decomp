@@ -213,7 +213,6 @@ fn a_render_process_lists(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, fall_back, hook, prev_cell};

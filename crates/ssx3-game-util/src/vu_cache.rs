@@ -665,7 +665,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "ee-reference")]
     mod boundary {
         use super::*;
         use crate::difftest::fakes;

@@ -218,7 +218,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_53f8, shutdown_a, "DirtyRpc_Shutdown"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
