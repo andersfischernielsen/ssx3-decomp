@@ -32,7 +32,7 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
-use crate::snowstate::SnowFall;
+use crate::snowstate::{SnowBox, SnowFall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -615,7 +615,7 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
         let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
         for (i, &current) in boxes.iter().enumerate() {
             if current != 0 {
-                let view_idx = c.lw(current) as u32;
+                let view_idx = c.read_object::<SnowBox, _>(current, |b| b.view);
                 let rec = sx(base.wrapping_add(view_idx.wrapping_shl(6))) as u64;
                 call_full(c, SNOW_BOX_UPDATE, [sx(current), rec, 0, 0, 0, 0, 0, 0])?;
             }
@@ -745,7 +745,7 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
         for (i, &current) in boxes.iter().enumerate() {
             if current != 0 {
-                let owner = c.lw(current);
+                let owner = sx(c.read_object::<SnowBox, _>(current, |b| b.view));
                 if owner == k_full {
                     call_full(
                         c,
@@ -865,6 +865,9 @@ mod tests {
 
     /// `SnowFall::boxes`.
     const SNOW_FALL_BOXES: u32 = 0x10;
+
+    /// The boxes of a fixture lie this far apart.
+    const BOX_SIZE: u32 = SnowBox::SIZE;
 
     const CFG: u32 = F + 0x0000;
     const JOURNAL: u32 = F + 0x0100;
@@ -1217,8 +1220,16 @@ mod tests {
     // zero/non-zero f12/f13 at the splash call from incoming or override c1. Unwind
     // propagation is not exercised.
 
+    /// Write a fixture's manager and boxes back, for the generated body.
+    fn release_snow(c: &mut Cpu, manager: u32, boxes: u32) {
+        c.release_object(manager);
+        for i in 0..12 {
+            c.release_object(boxes + BOX_SIZE * i);
+        }
+    }
+
     fn old_update(c: &mut Cpu) {
-        c.release_object(SELF);
+        release_snow(c, SELF, BOX0);
         ssx3_ee::s09::f_002e5da0__generated(c);
     }
     fn new_update(c: &mut Cpu) {
@@ -1249,7 +1260,7 @@ mod tests {
                 let box_addr = if r.next_u32() % 3 == 0 {
                     0
                 } else {
-                    BOX0 + 0x80 * i
+                    BOX0 + BOX_SIZE * i
                 };
                 put32(c, SELF + SNOW_FALL_BOXES + 4 * i, box_addr);
                 if box_addr != 0 {
@@ -1259,6 +1270,7 @@ mod tests {
                         0
                     };
                     put32(c, box_addr, view_idx);
+                    adopt_stale::<SnowBox>(c, box_addr);
                 }
             }
             adopt_stale::<SnowFall>(c, SELF);
@@ -1279,7 +1291,7 @@ mod tests {
     // negative vtable deltas; view-matrix virtual call through FAKE; wrap/render journalled.
 
     fn old_render(c: &mut Cpu) {
-        c.release_object(RENDER_SELF);
+        release_snow(c, RENDER_SELF, RENDER_BOX0);
         ssx3_ee::s09::f_002e6008__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(F + 0x80, v);
@@ -1336,12 +1348,13 @@ mod tests {
                 let box_addr = if r.next_u32() % 3 == 0 {
                     0
                 } else {
-                    RENDER_BOX0 + 0x40 * i
+                    RENDER_BOX0 + BOX_SIZE * i
                 };
                 put32(c, RENDER_SELF + SNOW_FALL_BOXES + 4 * i, box_addr);
                 if box_addr != 0 {
                     let owner = if r.next_u32() % 3 == 0 { k ^ 1 } else { k };
                     put32(c, box_addr, owner);
+                    adopt_stale::<SnowBox>(c, box_addr);
                 }
             }
             adopt_stale::<SnowFall>(c, RENDER_SELF);

@@ -29,7 +29,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{self, FpuF32, Vec4, VuF32, vu0_scratch};
-use crate::snowstate::SnowFall;
+use crate::snowstate::{SnowBox, SnowFall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -49,25 +49,6 @@ const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 const BOOST_UPDATE_POINTS: u32 = 0x002e_6c08;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
-
-/// `SnowBox` fields used by the wrap.
-const SB_SIZE: u32 = 0x0c;
-const SB_POS: u32 = 0x20;
-
-/// `SnowBox` cell fields used by the renderer.
-const CELL_KIND: u32 = 0x04;
-const CELL_ACTIVE: u32 = 0x08;
-const CELL_SIZE: u32 = 0x0c;
-const CELL_HEIGHT: u32 = 0x14;
-const CELL_EXTRA: u32 = 0x18;
-const CELL_POS: u32 = 0x20;
-const CELL_MAT: u32 = 0x50;
-const CELL_ID: u32 = 0x98;
-const CELL_I9C: u32 = 0x9c;
-const CELL_IA0: u32 = 0xa0;
-const CELL_COL_R: u32 = 0xa4;
-const CELL_COL_G: u32 = 0xa8;
-const CELL_COL_B: u32 = 0xac;
 
 /// The three cell-centre offset vectors read by `SnowBox_Render`.
 const CELL_OFFSET_X: u32 = 0x004f_f140;
@@ -251,22 +232,29 @@ fn bone_vec(c: &mut Cpu, model: u32, index: u32) -> [VuF32; 4] {
 /// `box->pos -= *d`, then wrap each component into `(-size/2, size/2) by the
 /// fractional part of the division (and store `w = 1`).
 pub fn snow_box_wrap_offset(c: &mut Cpu, this: u32, d: u32) {
-    let old_pos = load_q(c, this.wrapping_add(SB_POS));
+    let (pos_words, size_bits) = {
+        let b = c.object::<SnowBox>(this);
+        (b.pos, b.size)
+    };
+    let old_pos = [
+        VuF32(pos_words[0]),
+        VuF32(pos_words[1]),
+        VuF32(pos_words[2]),
+        VuF32(pos_words[3]),
+    ];
     let delta = load_q(c, d);
     let mut sub = [VuF32::ZERO; 4];
     for l in 0..4 {
         sub[l] = old_pos[l] - delta[l];
     }
-    store_q(c, this.wrapping_add(SB_POS), sub);
 
-    let pos = load_q(c, this.wrapping_add(SB_POS));
-    let size = ldf(c, this.wrapping_add(SB_SIZE));
+    let size = FpuF32(size_bits);
     let half = size * FpuF32(0x3f00_0000);
-    let x = wrap_coord(FpuF32(pos[0].0), half, size);
-    let y = wrap_coord(FpuF32(pos[1].0), half, size);
-    let z = wrap_coord(FpuF32(pos[2].0), half, size);
+    let x = wrap_coord(FpuF32(sub[0].0), half, size);
+    let y = wrap_coord(FpuF32(sub[1].0), half, size);
+    let z = wrap_coord(FpuF32(sub[2].0), half, size);
     let out = [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(0x3f80_0000)];
-    store_q(c, this.wrapping_add(SB_POS), out);
+    c.object::<SnowBox>(this).pos = [out[0].0, out[1].0, out[2].0, out[3].0];
 
     vu0_scratch::set_vf(c, 3, 0xf, vec4(old_pos));
     vu0_scratch::set_vf(c, 4, 0xf, vec4(delta));
@@ -289,7 +277,21 @@ pub fn snow_box_render(
     y: FpuF32,
     z: FpuF32,
 ) -> R<u64> {
-    let active = c.bus.read32(cell.wrapping_add(CELL_ACTIVE));
+    // The box's fields, taken once (the cell is the snow box).
+    let (active, kind, size_bits, height, extra, cpos_words, matrix, seeds, colours) = c
+        .read_object::<SnowBox, _>(cell, |b| {
+            (
+                b.flake_count as u32,
+                b.mode,
+                b.size,
+                b.param,
+                b.colour_x,
+                b.pos,
+                b.matrix,
+                b.seeds,
+                b.colour_yzw,
+            )
+        });
     if active == 0 {
         return Ok(0u64);
     }
@@ -300,10 +302,11 @@ pub fn snow_box_render(
         for i in 0..4u32 {
             m_rows[i as usize] = load_q(c, mat.wrapping_add(0x10 * i));
         }
-        let mat_base = cell.wrapping_add(CELL_MAT);
         let mut cell_rows = [[VuF32::ZERO; 4]; 4];
-        for i in 0..4u32 {
-            cell_rows[i as usize] = load_q(c, mat_base.wrapping_add(0x10 * i));
+        for i in 0..4 {
+            for lane in 0..4 {
+                cell_rows[i][lane] = VuF32(matrix[4 * i + lane]);
+            }
         }
         let mut out = [[VuF32::ZERO; 4]; 4];
         for i in 0..4 {
@@ -320,32 +323,33 @@ pub fn snow_box_render(
         }
 
         // info.pos = cell->pos / cell->size (VU division broadcast to all lanes).
-        let size = ldf(c, cell.wrapping_add(CELL_SIZE));
+        let size = FpuF32(size_bits);
         let q = VuF32::div(VuF32::ONE, VuF32(size.0));
-        let cpos = load_q(c, cell.wrapping_add(CELL_POS));
+        let cpos = [
+            VuF32(cpos_words[0]),
+            VuF32(cpos_words[1]),
+            VuF32(cpos_words[2]),
+            VuF32(cpos_words[3]),
+        ];
         let mut pos = [VuF32::ZERO; 4];
         for l in 0..4 {
             pos[l] = cpos[l] * q;
         }
 
         // Colours scaled by 128, and the bounds/extra fields.
-        let r = FpuF32(c.bus.read32(cell.wrapping_add(CELL_COL_R))) * FpuF32(0x4300_0000);
-        let g = FpuF32(c.bus.read32(cell.wrapping_add(CELL_COL_G))) * FpuF32(0x4300_0000);
-        let b = FpuF32(c.bus.read32(cell.wrapping_add(CELL_COL_B))) * FpuF32(0x4300_0000);
-        let a = FpuF32(c.bus.read32(cell.wrapping_add(CELL_EXTRA))) * FpuF32(0x4300_0000);
-        let height = c.bus.read32(cell.wrapping_add(CELL_HEIGHT));
+        let r = FpuF32(colours[0]) * FpuF32(0x4300_0000);
+        let g = FpuF32(colours[1]) * FpuF32(0x4300_0000);
+        let b = FpuF32(colours[2]) * FpuF32(0x4300_0000);
+        let a = FpuF32(extra) * FpuF32(0x4300_0000);
         store_q(
             c,
             info.wrapping_add(INFO_COL),
             [VuF32(r.0), VuF32(g.0), VuF32(b.0), VuF32(a.0)],
         );
         c.bus.write32(info.wrapping_add(INFO_ACTIVE), active);
-        let cell_id = c.bus.read32(cell.wrapping_add(CELL_ID));
-        c.bus.write32(info.wrapping_add(INFO_ID), cell_id);
-        let cell_i9c = c.bus.read32(cell.wrapping_add(CELL_I9C));
-        c.bus.write32(info.wrapping_add(INFO_I9C), cell_i9c);
-        let cell_ia0 = c.bus.read32(cell.wrapping_add(CELL_IA0));
-        c.bus.write32(info.wrapping_add(INFO_IA0), cell_ia0);
+        c.bus.write32(info.wrapping_add(INFO_ID), seeds[0]);
+        c.bus.write32(info.wrapping_add(INFO_I9C), seeds[1]);
+        c.bus.write32(info.wrapping_add(INFO_IA0), seeds[2]);
         c.bus.write32(info.wrapping_add(INFO_LO), x.0);
         c.bus.write32(info.wrapping_add(INFO_LO + 4), y.0);
         c.bus.write32(info.wrapping_add(INFO_LO + 8), z.0);
@@ -444,7 +448,6 @@ pub fn snow_box_render(
         vu0_scratch::set_acc(c, 0xf, vec4(acc));
         vu0_scratch::set_q(c, q);
 
-        let kind = c.bus.read32(cell.wrapping_add(CELL_KIND));
         let slot = if kind == 0 {
             SLOT_CELL_DRAW
         } else if kind == 1 {
@@ -855,6 +858,17 @@ mod tests {
     /// `SnowFall::boxes`.
     const SNOW_FALL_BOXES: u32 = 0x10;
     const SNOW_FALL_BOX_COUNT: u32 = 12;
+    // `SnowBox` fields.
+    const SB_SIZE: u32 = 0x0c;
+    const SB_POS: u32 = 0x20;
+    const CELL_KIND: u32 = 0x04;
+    const CELL_ACTIVE: u32 = 0x08;
+    const CELL_HEIGHT: u32 = 0x14;
+    const CELL_EXTRA: u32 = 0x18;
+    const CELL_MAT: u32 = 0x50;
+    const CELL_COL_R: u32 = 0xa4;
+    const CELL_COL_G: u32 = 0xa8;
+    const CELL_COL_B: u32 = 0xac;
 
     const BOOST_FADE: u32 = 0x04;
     const BOOST_ALPHA: u32 = 0x08;
@@ -1026,6 +1040,7 @@ mod tests {
     // --- SnowBox_WrapOffset. -------------------------------------------------------------------
 
     fn old_wrap(c: &mut Cpu) {
+        c.release_object(THIS);
         ssx3_ee::s09::f_002e5430__generated(c);
     }
     fn new_wrap(c: &mut Cpu) {
@@ -1075,6 +1090,7 @@ mod tests {
                         c.bus.write32(D_VEC + 4 * i, r.edge_f32());
                     }
                 }
+                adopt_stale::<SnowBox>(c, THIS);
                 c.g[A0][0] = hi_this(THIS, seed);
                 c.g[A1][0] = hi_this(D_VEC, seed + 1);
                 c.g[A2][0] = r.next_u32() as u64;
@@ -1086,7 +1102,19 @@ mod tests {
 
     // --- SnowBox_Render. -----------------------------------------------------------------------
 
+    /// The draw slots: keep the cell info they are given, which lies in the stack frame the
+    /// comparison leaves out.
+    fn draw_cell(c: &mut Cpu, target: u32) {
+        let info = c.g[A1][0] as u32;
+        for at in (0..INFO_MAT + 0x40).step_by(4) {
+            let word = c.bus.read32(info.wrapping_add(at));
+            c.bus.write32(JOURNAL + at, word);
+        }
+        fakes::fake_call(c, target);
+    }
+
     fn old_render(c: &mut Cpu) {
+        c.release_object(CELL);
         ssx3_ee::s09::f_002e55d8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1106,6 +1134,7 @@ mod tests {
     fn snow_box_render_boundary() {
         fakes::boundary(old_render, new_render, 48, &|c, seed| {
             let mut r = base(c, seed, ENTRY_RENDER);
+            c.hooks.miss = draw_cell;
             fill(c, &mut r, CELL, 0xc0 / 4);
             fill(c, &mut r, MAT, 0x40 / 4);
             fill(c, &mut r, VT, 0x2c0 / 4);
@@ -1171,12 +1200,12 @@ mod tests {
                     1 => 3.0f32,
                     _ => -2.0f32,
                 };
-                c.bus.write32(CELL + CELL_POS, target(code % 3).to_bits());
+                c.bus.write32(CELL + SB_POS, target(code % 3).to_bits());
                 c.bus
-                    .write32(CELL + CELL_POS + 4, target((code / 3) % 3).to_bits());
+                    .write32(CELL + SB_POS + 4, target((code / 3) % 3).to_bits());
                 c.bus
-                    .write32(CELL + CELL_POS + 8, target((code / 9) % 3).to_bits());
-                c.bus.write32(CELL + CELL_POS + 12, (0.5f32).to_bits());
+                    .write32(CELL + SB_POS + 8, target((code / 9) % 3).to_bits());
+                c.bus.write32(CELL + SB_POS + 12, (0.5f32).to_bits());
                 (
                     1.0f32.to_bits(),
                     0.0f32.to_bits(),
@@ -1185,11 +1214,12 @@ mod tests {
                 )
             } else {
                 for i in 0..4u32 {
-                    c.bus.write32(CELL + CELL_POS + 4 * i, r.edge_f32());
+                    c.bus.write32(CELL + SB_POS + 4 * i, r.edge_f32());
                 }
                 (r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32())
             };
-            c.bus.write32(CELL + CELL_SIZE, size_bits);
+            c.bus.write32(CELL + SB_SIZE, size_bits);
+            adopt_stale::<SnowBox>(c, CELL);
             c.f[12] = x_bits;
             c.f[13] = y_bits;
             c.f[14] = z_bits;
