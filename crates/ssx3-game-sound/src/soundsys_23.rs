@@ -56,7 +56,7 @@ const SSX_AUDIO_RESET_MUSIC_FADE_IN: u32 = 0x0028_f108;
 const STRCMP: u32 = 0x0041_65a8;
 const SND_BANK_UNLOAD: u32 = 0x0028_bce8;
 const STRCPY: u32 = 0x0041_66f4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SPRINTF: u32 = 0x0041_7828;
 const SND_BANK_LOAD_ASYNC: u32 = 0x0028_bd10;
 
@@ -562,7 +562,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

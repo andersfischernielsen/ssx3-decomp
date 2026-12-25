@@ -36,7 +36,7 @@ fn a_world_instance(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, require_paths};

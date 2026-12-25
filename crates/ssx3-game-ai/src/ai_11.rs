@@ -98,7 +98,7 @@ const RIDER_SLOT_WIPEOUT_EXIT: u32 = 0x40;
 const RIDER_VELOCITY: u32 = 0x1e0;
 const ANGVEL_CONST: u32 = 0x004f_f120;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODEL_POSES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 /// An animation sequence's scale (`+0x90`).
 const SEQ_SCALE: u32 = 0x90;
@@ -898,7 +898,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

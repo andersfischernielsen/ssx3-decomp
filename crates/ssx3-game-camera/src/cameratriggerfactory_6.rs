@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,14 +72,7 @@ const ZERO_DIRECTION: u32 = 0x004f_f120;
 const ACTION_BOUNDED_CONST: u32 = 0x004f_f0d8;
 
 // Chase camera algorithm object (`ChaseCameraAlgorithm`).
-const RIG: u32 = 0x30;
 const TARGET_RIDER: u32 = 0x4;
-const POSITION: u32 = 0x40;
-const SMOOTHED_VEL: u32 = 0x100;
-const LAST_VELOCITY: u32 = 0x1b0;
-const MIRROR_BOOST: u32 = 0x2f4;
-const MIRROR_VISUAL_BOOST: u32 = 0x2f8;
-const MIRROR_HANDPLANT: u32 = 0x2fc;
 
 /// The target's vtable slots (byte offsets).
 const SLOT_POSITION: u32 = 0x8;
@@ -192,6 +186,15 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 }
 
 /// `sqrt(dot(a, a))` through the VU's `sqrt` (Q).
+/// A chase algorithm's vector field (bits) as lanes, and back.
+fn lanes_of(a: [u32; 4]) -> V4 {
+    a.map(VuF32)
+}
+
+fn bits_of(v: V4) -> [u32; 4] {
+    v.map(|l| l.0)
+}
+
 fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
 }
@@ -209,7 +212,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// The function and adjusted `this` of the target object's vtable slot (`lh vt+slot`, `lw
 /// vt+slot+4`), reloading the target from `self + 0x30` as the old body does before each call.
 fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
-    let obj = rd32(c, me.wrapping_add(RIG));
+    let obj = read_chase(c, me, |a| a.target);
     let vt = rd32(c, obj);
     let delta = c.lh(vt.wrapping_add(slot)) as u32;
     let f = rd32(c, vt.wrapping_add(slot + 4));
@@ -250,7 +253,7 @@ pub fn chase_camera_algorithm_gather_rider_state(
     framed(c, 0x110, |c, buf| {
         // Target velocity into the frame's first quad, and the rider's motion state.
         target_out_call(c, me, SLOT_VELOCITY, buf)?;
-        let obj = rd32(c, me.wrapping_add(RIG));
+        let obj = read_chase(c, me, |a| a.target);
         let rider = rd32(c, obj.wrapping_add(TARGET_RIDER));
         gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
         let mode = c.g[V0][0];
@@ -259,11 +262,11 @@ pub fn chase_camera_algorithm_gather_rider_state(
         let threshold = lit(c, 0x6afc);
         let mut v = rdq(c, buf);
         if FpuF32(vlength(v).0).lt(threshold) {
-            v = rdq(c, me.wrapping_add(LAST_VELOCITY));
+            v = read_chase(c, me, |a| lanes_of(a.last_original_vel));
             wrq(c, buf, v);
         }
         let horizontal = [v[0], v[1], VuF32::ZERO, v[3]];
-        wrq(c, me.wrapping_add(LAST_VELOCITY), v);
+        with_chase(c, me, |a| a.last_original_vel = bits_of(v));
         let dz = vsub(v, horizontal);
 
         // Direction: the normalised velocity, or the zero-direction constant when it is zero.
@@ -300,7 +303,7 @@ pub fn chase_camera_algorithm_gather_rider_state(
         if mode == 1 {
             let threshold2 = lit(c, 0x6af8);
             if FpuF32(vlength(w).0).lt(threshold2) {
-                w = rdq(c, me.wrapping_add(SMOOTHED_VEL));
+                w = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
             }
         }
 
@@ -311,12 +314,12 @@ pub fn chase_camera_algorithm_gather_rider_state(
         c.f[15] = t1.0;
 
         // heading = heading * r + horizontal * (1 - r); position = heading + vertical rest.
-        let old_heading = rdq(c, me.wrapping_add(SMOOTHED_VEL));
+        let old_heading = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
         let heading = vadd(
             vscale(old_heading, VuF32(r.0)),
             vscale(w, VuF32((FpuF32::ONE - r).0)),
         );
-        wrq(c, me.wrapping_add(SMOOTHED_VEL), heading);
+        with_chase(c, me, |a| a.last_horizontal_vel = bits_of(heading));
         let p = vadd(heading, dz);
 
         // Mode flags in the old store order.
@@ -336,7 +339,7 @@ pub fn chase_camera_algorithm_gather_rider_state(
 
         // The target position (slot 1) and the frame, then speed and visual boost.
         target_out_call(c, me, SLOT_POSITION, buf.wrapping_add(0x80))?;
-        let saved = rdq(c, me.wrapping_add(POSITION));
+        let saved = read_chase(c, me, |a| lanes_of(a.position));
         let tpos = rdq(c, buf.wrapping_add(0x80));
         let boost_read = rdf(c, out.wrapping_add(INFO_BOOST));
         wrq(c, out.wrapping_add(INFO_SAVED_POS), saved);
@@ -354,11 +357,11 @@ pub fn chase_camera_algorithm_gather_rider_state(
         // Mirror the three values into the algorithm, in the old read/write order.
         let boost_out = rdf(c, out.wrapping_add(INFO_BOOST));
         wrf(c, out.wrapping_add(INFO_VISUAL_BOOST), visual);
-        wrf(c, me.wrapping_add(MIRROR_BOOST), boost_out);
+        with_chase(c, me, |a| a.setup_boost = boost_out.0);
         let visual_out = rdf(c, out.wrapping_add(INFO_VISUAL_BOOST));
-        wrf(c, me.wrapping_add(MIRROR_VISUAL_BOOST), visual_out);
+        with_chase(c, me, |a| a.setup_visual_boost = visual_out.0);
         let flag = rd32(c, out.wrapping_add(INFO_HANDPLANT));
-        wr32(c, me.wrapping_add(MIRROR_HANDPLANT), flag);
+        with_chase(c, me, |a| a.setup_target_handplanting = flag as i32);
         Ok(flag)
     })
 }
@@ -692,9 +695,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    const RIG: u32 = 0x30;
+    const POSITION: u32 = 0x40;
+    const SMOOTHED_VEL: u32 = 0x100;
+    const LAST_VELOCITY: u32 = 0x1b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
 

@@ -309,7 +309,6 @@ fn a_upload(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, SP as STACK, fakes, fill, fresh};

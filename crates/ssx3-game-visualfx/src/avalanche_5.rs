@@ -76,9 +76,9 @@ const INSTANCE_NEXT: u32 = 0x2e4;
 /// Danger-manager chain read through `gp - 0x848`.
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const VIEW_MAN_DANGER: u32 = 0xa8;
 const DANGER_AVALANCHES: u32 = 0x708;
 
@@ -722,7 +722,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

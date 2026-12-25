@@ -112,7 +112,6 @@ fn a_show_number_delayed(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};

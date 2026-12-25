@@ -55,10 +55,10 @@ const NO_SLOT: u32 = u32::MAX;
 /// The world's section script-cache table.
 const WORLD_SCRIPTS: u32 = 0x4;
 /// The table's array of section caches (`WScriptCache::entries`; fixtures only).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SCRIPTS_CACHES: u32 = 0x4;
 /// The size of a section cache (fixtures only).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CACHE_SIZE: u32 = 0xc;
 
 // --- Helpers. --------------------------------------------------------------------------------
@@ -138,7 +138,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

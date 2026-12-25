@@ -1067,7 +1067,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_cf68, a_led_callback, "libusbkb_SetLEDModeCallback"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, hook};
