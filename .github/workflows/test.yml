@@ -81,19 +81,41 @@ jobs:
       - name: No generated bodies in production code
         run: python3 tools/prod_generated.py --check
 
-      # The two rider tick-rate tests need a real EE build.
-      - name: Game port coverage, menu layout and tick rate
-        run: >
-          cargo test --locked -p ssx3-game --lib --
-          every_function_has_a_port menu_layout::tests tick::tests
-          --skip tick::tests::natural_air_charge_decay_follows_the_rate
-          --skip tick::tests::prewind_carve_return_follows_the_rate
-
       - name: Build the binaries
         run: cargo build --locked -p ssx3 --bins
 
       - name: Engine and frontend unit tests
         run: cargo test --locked -p ssx3-engine -p ssx3 --lib
+
+  # Every game crate's tests, the differential tests included: without the generated code
+  # they replay the outcomes recorded against it (crates/*/vectors.bin,
+  # docs/porting/oracle-vectors.md). The game profile: the suite runs optimized code.
+  # Four jobs, each with a quarter of the crates (by source size, `vectors.py --shard`).
+  game-tests:
+    name: Game tests ${{ matrix.shard }}/4 (recorded outcomes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System libraries (ALSA, udev)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: game-tests-${{ matrix.shard }}
+
+      # Every test in its own process, skipping crates/<crate>/vectors-pending.txt.
+      - name: Test
+        run: python3 tools/vectors.py replay --shard ${{ matrix.shard }}/4 --timeout 600
 
   # Clippy over every hand-written crate (`cargo lint`); RUSTFLAGS makes its warnings errors.
   # The lint policy is `[workspace.lints.clippy]` in Cargo.toml.
