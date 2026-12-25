@@ -50,7 +50,6 @@ fn a_update_fade(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, fakes, fresh};

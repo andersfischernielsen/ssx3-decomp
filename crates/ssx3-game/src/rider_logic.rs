@@ -1144,6 +1144,7 @@ mod tests {
     use crate::difftest::{GAME_GP, RA, Rng, check, elf_image, fresh, put_words};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::*;
+    use ssx3_game_base::difftest::Portable as _;
 
     const SEEDS: u32 = 300;
 
@@ -1483,8 +1484,8 @@ mod tests {
         assert_eq!(steps(60, 0.05, 0.0, 0.0, 0.0).0, FLOOR, "crouch floor");
         for hz in [120u32, 240] {
             let frac = 60.0f32 / hz as f32;
-            let a = 1.0f32 - (1.0f32 - f32::from_bits(A)).powf(frac);
-            let k = 1.0f32 - (1.0f32 - f32::from_bits(K)).powf(frac);
+            let a = 1.0f32 - (1.0f32 - f32::from_bits(A)).ppowf(frac);
+            let k = 1.0f32 - (1.0f32 - f32::from_bits(K)).ppowf(frac);
             let crouch = f32::from_bits(steps(hz, 1.0, 0.0, 0.0, 0.0).0);
             assert!(
                 (crouch - a).abs() < 1e-7,

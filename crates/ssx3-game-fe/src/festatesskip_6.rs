@@ -400,13 +400,13 @@ const USTR_FROM_ESCAPED_ASCII: u32 = 0x003d_ca40;
 const USTR_SPRINTF_WIDE: u32 = 0x003d_c9f8;
 const HUD_SET_ICON_TEXT: u32 = 0x001e_94e0;
 const HUD_SET_ICON_TEXT_W: u32 = 0x001e_9540;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HUD_GET_ELEM_POS: u32 = 0x001e_91f8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HUD_GET_ELEM_SIZE: u32 = 0x001e_9220;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HUD_GET_ELEM_SCALE: u32 = 0x001e_9290;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HUD_ALIGN_ELEM_POS: u32 = 0x001f_10f8;
 
 /// `gp - 0x854` (the renderer object whose `+0x10d8` table has the two metric getters).
@@ -993,7 +993,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 // targets answered by the `miss` hook. Fixture range 0x01940000..0x0194f000, gate word
 // 0x0194f000, magic 0x4e313906.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

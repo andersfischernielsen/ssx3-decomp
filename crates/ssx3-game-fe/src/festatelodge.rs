@@ -638,7 +638,6 @@ macro_rules! state_adapter {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 state_adapter!(lodge_init_a, lodge_init);
 state_adapter!(detail_init_a, rider_detail_init);
 state_adapter!(detail_render_a, rider_detail_on_render);
@@ -700,7 +699,6 @@ fn detail_child_a(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn detail_created_a(c: &mut Cpu) {
     let object = abi::arg64(c, 1);
     let ra = c.g[RA][0];
@@ -805,7 +803,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

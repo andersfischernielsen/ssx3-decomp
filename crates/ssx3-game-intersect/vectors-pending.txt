@@ -1,0 +1,36 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+anim_object_state::tests::anim_object_base_save_boundary
+anim_object_state::tests::anim_object_save_boundary
+anim_object_state::tests::anim_object_step_boundary
+anim_object_state::tests::step_ends_with_the_kill
+anim_object_state::tests::unused_word_does_not_reach_a_loaded_object
+object_effect_stream::tests::particle_modifier_base_ctor_2_real_stream_vtables
+object_matrices::tests::multi_spline_modifier_update_nodes_boundary
+object_matrices::tests::parent_modifier_update_transform_boundary
+object_matrix_product::tests::intersect_info_mul_matrix_boundary
+object_spline_segment::tests::spline_modifier_eval_segment_boundary
+riderspheretree_10::tests::sphere_tree_sort_child_order_boundary
+riderspheretree_11::tests::coll_segment_refine_triangle_hit_aliased_paths
+riderspheretree_11::tests::coll_segment_refine_triangle_hit_paths
+riderspheretree_2::tests::ai_fwd_diff_cache_collide_entry_alias_boundary
+riderspheretree_2::tests::ai_fwd_diff_cache_collide_entry_boundary
+riderspheretree_3::tests::coll_segment_collide_triangle_boundary
+riderspheretree_3::tests::shell_sort_desc_key_val_boundary
+riderspheretree_4::tests::coll_sphere_hits_triangle_edges_boundary
+riderspheretree_4::tests::coll_sphere_plane_distance_boundary
+worldsphtree_15::tests::margin_matches_the_image
+worldsphtree_18::tests::nash_find_nearest_rail_alias_boundary
+worldsphtree_18::tests::nash_find_nearest_rail_boundary
+worldsphtree_18::tests::nash_find_nearest_rail_callbacks_boundary
+worldsphtree_18::tests::nash_find_nearest_rail_mixed_boundary
+worldsphtree_18::tests::nash_find_nearest_rail_unwind_boundary
+worldsphtree_18::tests::nash_find_nearest_rail_wide_boundary
+worldsphtree_19::tests::cell_gather_objects_recursive_boundary
+worldsphtree_20::tests::cell_find_rail_recursive_margins_are_point_two
+worldsphtree_22::tests::collision_static_init_boundary
+worldsphtree_22::tests::collision_static_init_old_body_writes_the_tables
+worldsphtree_4::tests::margin_matches_the_image
+worldsphtree_6::tests::boost_modifier_v02_real_child_tail
+worldsphtree_6::tests::boost_update_real_child_tail

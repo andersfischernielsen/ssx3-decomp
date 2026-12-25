@@ -4254,7 +4254,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 // fixture object or zero (never a wild pointer), so a field chain the old body follows stays
 // inside RAM; the fields a function really depends on are placed by its own setup.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

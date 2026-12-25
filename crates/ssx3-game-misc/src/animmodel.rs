@@ -42,9 +42,9 @@ type V4 = [VuF32; 4];
 const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 /// `EA_MemSet` (`0x003e_6448`) and `EA_MemCopy` (`0x003e_6574`), folded natively; the boundary
 /// fixture maps their old call records out.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEM_FILL: u32 = 0x003e_6448;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data and layouts. --------------------------------------------------------------------
@@ -82,17 +82,17 @@ const BI_FLAGS: u32 = 0x14;
 const BI_ALT_SLOT: u32 = 0x16;
 const BI_SWIZZLE: u32 = 0x18;
 #[cfg(test)]
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BI_POS: u32 = 0x20;
 #[cfg(test)]
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BI_ROT: u32 = 0x30;
 const BI_SCALE: u32 = 0x40;
 
 /// An animation layer (`sAnimLayer`, 0x50 bytes).
 const L_SIZE: u32 = 0x50;
 #[cfg(test)]
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const L_ID: u32 = 0x00;
 const L_PRIORITY: u32 = 0x08;
 const L_WEIGHT: u32 = 0x0c;
@@ -1112,7 +1112,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 )];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

@@ -45,9 +45,9 @@ const BXRAND: u32 = 0x0031_77f0;
 
 // --- Rider power-up trail layout. --------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const TRAIL_COUNT: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const TRAIL_FIRST: u32 = 0x10;
 const TRAIL_SECTION_POINTS: u32 = 0x20;
 const TRAIL_SECTION_STRIDE: u32 = 0x40;
@@ -626,7 +626,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -153,7 +153,7 @@ const NET_OPT_LATENCY: u32 = 0x10;
 const NEW_RACE: u32 = 0x0053_5bc8;
 const RACE_PLAYER_COUNT: u32 = 0x34;
 const RACE_MODE: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_GAME_PATH: u32 = 0x49;
 const RACE_SUB_MODE: u32 = 0x4a;
 
@@ -683,7 +683,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_ebc8, a_game_module_load, "
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::abi;

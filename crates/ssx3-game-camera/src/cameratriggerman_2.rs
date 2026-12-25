@@ -321,7 +321,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "CameraTriggerMan_UpdateForRider",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const CAM_INDEX: u32 = 0x870;

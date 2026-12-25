@@ -307,7 +307,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0039_7a68, a_visit_all, "UIList_v03"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};

@@ -69,7 +69,7 @@ const EMPTY_HOOK_D: u32 = 0x0038_dc68;
 
 /// `LightMan`: v-table at `+0`, instance table at `+4`, size `0x14`.
 const LIGHT_MAN_VTABLE: u32 = 0x0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIGHT_MAN_INSTANCES: u32 = 0x4;
 const LIGHT_MAN_SIZE: u32 = 0x14;
 const LIGHT_MAN_ALLOC_NAME: u32 = 0x0049_2ee0;
@@ -1064,7 +1064,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

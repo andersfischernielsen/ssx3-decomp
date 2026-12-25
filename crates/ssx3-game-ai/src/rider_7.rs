@@ -62,7 +62,7 @@ const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 /// bones (`+0x2c`, 32 bytes a bone: position, then rotation at `+0x10`) and scale (`+0x140`).
 const M_BONE_OFFSETS: u32 = 0x24;
 const M_BONE_ROTATIONS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const M_BONES: u32 = 0x2c;
 const M_SCALE: u32 = 0x140;
 /// The leg descriptors (`+0x8e0`, `+0x910`), handed to `Rider_SolveLegIK` by address.
@@ -613,7 +613,7 @@ fn a_rider_update_skeleton(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0011_eb98, a_rider_update_skeleton, "Rider_UpdateSkeleton")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -80,6 +80,8 @@ ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }
 # A real machine (VU0 included) for the differential tests in src/difftest.rs.
 ssx3-ps2 = { path = "../ssx3-ps2" }
 ssx3-game-base = { path = "../ssx3-game-base", features = ["difftest"] }
+# Registers the slot table for the tests (`difftest::set_ports`).
+ctor = "1.0.15"
 
 [lints]
 workspace = true

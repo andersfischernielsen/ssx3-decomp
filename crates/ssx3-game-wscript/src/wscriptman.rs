@@ -132,7 +132,7 @@ const CLASS_SCRIPT1: u32 = 1;
 const CLASS_KILL: u32 = 4;
 const NO_SCRIPT: u64 = u64::MAX;
 const CACHE_TABLE: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const TABLE_RECORDS: u32 = 0x4;
 const RECORD_SIZE: u32 = 12;
 const RECORD_TYPE_SCRIPTED: u32 = 3;
@@ -155,9 +155,9 @@ const HANDLES_BY_LOW: u32 = 0x8;
 const HANDLE_ENTRY_TABLE: u32 = 0x1c;
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_PLAYERS: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PLAYER_OBJECT: u32 = 0x28;
 /// The sub-object of the player's object whose vtable answers the target and the slot of the
 /// query.
@@ -563,9 +563,9 @@ const REQUEST_CANCEL: u32 = 3;
 /// "No mission" in the manager's mission words.
 const NO_MISSION: u32 = u32::MAX;
 // The game object's members the requests reset.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_PLAYBACK: u32 = 0x34;
 // Flags of the manager's pending-rider config.
 const WM_PENDING_FLAG: u32 = 0x34;
@@ -1038,7 +1038,7 @@ const OBJ_RIDER_DELTA: u32 = 0x6c0;
 /// Where the old body looked for the finished word of a null object (`0 + 0x480`).
 const RIDER_FINISHED_ADDR: u32 = 0x480;
 /// The game's event mode (`+0x214`) in which the finished rider still posts.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_EVENT_MODE: u32 = 0x214;
 const EVENT_MODE_RIDER: u32 = 4;
 /// The lookup class of a trigger's function.
@@ -1577,7 +1577,7 @@ const GAME_PATH_BYTE: u32 = 0x0053_5c11;
 const MISSION_MODE_BYTE: u32 = 0x0053_5c10;
 const MISSION_MODE: u32 = 4;
 /// The players block word that is 1 while a race runs.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PLAYERS_RACE_STATE: u32 = 0x7c;
 /// The object's active node (`+0xc`); its vtable (`+0xc`) slot 1 is the destructor.
 const OBJ_ACTIVE_NODE: u32 = 0xc;
@@ -4385,7 +4385,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     // seed 47 (target/gate/native/open.tsv).
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

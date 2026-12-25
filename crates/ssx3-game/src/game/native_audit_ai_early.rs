@@ -74,20 +74,20 @@ const SUB_STATE_RESET: u32 = 9;
 const MAIN_STATE_RESET: u32 = 3;
 
 // The owner (`RiderBase`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OWNER_SUB_STATE: u32 = 0xde4;
 /// The reset kind `Rider_CheckResetPath` records (0: the player pressed reset).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OWNER_AUTO_RESET: u32 = 0x350;
 
 // The AI manager (`AI`): the race state and its object, the previous ones.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_STATE: u32 = 0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PREV_STATE: u32 = 4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_STATE_OBJ: u32 = 0x98;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PREV_STATE_OBJ: u32 = 0x9c;
 /// Race-state object virtuals (`{ delta, fn }` slots at `+8 * slot` of the vtable at `+0`):
 /// `(ai, object)` each.
@@ -99,7 +99,7 @@ const STATE_SLOT_UPDATE: u32 = 3;
 /// `gp - 0x848`: the game object whose `+0x84` object holds the replay at `+0x28`.
 const GP_GAME: u32 = 0x848;
 const GAME_REPLAY_HOLDER: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const HOLDER_REPLAY: u32 = 0x28;
 
 // The HUD messages (`RiderMetrix`): an array of 0x9c-byte entries whose first word is the
@@ -112,20 +112,20 @@ const HUD_REMOVED: u32 = 0x34;
 const CAR_RIDER: u32 = 0x18;
 /// The control block: the desired speed, then the spin and flip analog values at `+0x48` /
 /// `+0x4c`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_DESIRED_SPEED: u32 = 0xdf0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_SPIN: u32 = 0xdf0 + 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_FLIP: u32 = 0xdf0 + 0x4c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_SPEED: u32 = 0xdf8;
 /// The scripted pipe jump: the flag, its start and end points.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_TO_PIPE: u32 = 0xe1c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_JUMP_START: u32 = 0xe50;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CAR_JUMP_END: u32 = 0xe60;
 
 /// `.lit4` constants (`gp - off`): the fast speed and the crouch while cruising; the margin
@@ -535,7 +535,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
 

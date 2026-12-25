@@ -615,7 +615,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // faked through their override slots and the miss hook.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
