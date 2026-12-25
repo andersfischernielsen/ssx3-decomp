@@ -434,7 +434,7 @@ pub fn vsnprintf_entry(c: &mut Cpu, dest: u32, n: u32, fmt: u32, ap: u32) -> u32
 /// skip are never touched: the printf float path converts with `vfprintf_FloatToStr` (soft-float
 /// `fmod`/`floor`/`*10`), not with `_dtoa_r`; if a case ever reaches them the RAM diff names the
 /// word.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, Rng, elf_image, fakes, ram_diff_skipping};

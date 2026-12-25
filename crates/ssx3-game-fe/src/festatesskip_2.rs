@@ -2073,7 +2073,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
 // the layer word, the glow rectangle, the scale vector, the glow frame), so only reads at the old
 // body's own points pass. After every run `v0` and `vf3..vf5` are stored for the RAM compare.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

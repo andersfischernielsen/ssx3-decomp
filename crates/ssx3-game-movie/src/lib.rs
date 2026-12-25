@@ -20,3 +20,5 @@ pub mod movieplayer;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [movieplayer::TYPED].concat()
 }
+
+ssx3_game_base::test_ports!();

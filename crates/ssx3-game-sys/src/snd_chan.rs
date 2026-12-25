@@ -983,7 +983,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_5368, a_set_config46, "SND_SetConfig46"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

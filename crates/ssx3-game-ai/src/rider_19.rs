@@ -364,7 +364,7 @@ fn a_rider_probe_ground(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0012_42b0, a_rider_probe_ground, "Rider_ProbeGround")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).

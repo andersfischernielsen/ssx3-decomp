@@ -57,27 +57,27 @@ const VERTEX_B: u32 = 0x18;
 const S_RIDER: u32 = 0x00;
 /// The size of the `cBoardTrailFX` part, lent to the register-level callees.
 const TRAIL_LEN: u32 = 0xf0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_W1: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_W2: u32 = 0x08;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_FLIP: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_STRIP0: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_HEAD: u32 = 0x8c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_COUNT: u32 = 0x90;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_STATE: u32 = 0x94;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_FADE: u32 = 0x9c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_LIFT: u32 = 0xa0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_LAST_DIR: u32 = 0xc0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const S_SIDE: u32 = 0xd0;
 
 /// The rider's `AI-index` getter subobject (its vtable is not a named field).
@@ -953,7 +953,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

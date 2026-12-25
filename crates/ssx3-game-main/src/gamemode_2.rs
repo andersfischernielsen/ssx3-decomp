@@ -91,12 +91,12 @@ const MEDALS: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets (`sApp::game` -> `sGame::race`).
 const WORLD_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_RACE: u32 = 0x0c;
 /// Race fields: race clock (ticks) and the rider pointer array.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_CLOCK: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
 /// The rider's primary v-table at `+0x6c0` and its `IsComputer` slot (`+0x48`).
 const RIDER_VTABLE: u32 = 0x6c0;
@@ -842,7 +842,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

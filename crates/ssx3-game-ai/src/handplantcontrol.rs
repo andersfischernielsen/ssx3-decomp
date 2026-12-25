@@ -778,7 +778,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0013_9a18, a_rider_air_state_exit, "RiderAirState_Exit"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_MATERIALS: u32 = 0x44;

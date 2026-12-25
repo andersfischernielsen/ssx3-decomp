@@ -53,7 +53,6 @@ fn a_show_hud_number(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
 

@@ -1306,7 +1306,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // override slots (one shared gated fake per address). Fixture range 0x01900000..0x0190f000,
 // gate word 0x0190f000, magic 0x4e313905.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 #[allow(
     dead_code,
     unused_imports,

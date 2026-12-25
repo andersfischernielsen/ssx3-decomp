@@ -541,7 +541,6 @@ pub fn panel_burst(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
 // every colour step of item 6, the score's flags, ordinal and name rows, the goal and the
 // opponent's lead, and the panel burst's counts and progress slices.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::hud_render::tests::{ArmSetup, arm_boundary};
