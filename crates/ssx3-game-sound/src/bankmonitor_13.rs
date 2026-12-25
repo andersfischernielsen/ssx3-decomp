@@ -961,7 +961,7 @@ mod tests {
     const INSTANCES: u32 = DATA + 0x32000;
     const PLAT_PLAYER: u32 = DATA + 0x12000;
     const PLAT_PLAYER2: u32 = DATA + 0x12200;
-    const PLAT_REQUESTS: u32 = DATA + 0x12400;
+    const PLAT_REQUESTS_AT: u32 = DATA + 0x12400;
     const ALLOC_TARGET: u32 = 0x002a_d998;
 
     const TRACK_NAMES: &[u8] = b"abXZ09_.-\\/: ~";
@@ -2035,7 +2035,7 @@ mod tests {
                 }
                 fill(c, r, PLAT_PLAYER, 0x80 / 4);
                 fill(c, r, PLAT_PLAYER2, 0x80 / 4);
-                fill(c, r, PLAT_REQUESTS, 8 * 3);
+                fill(c, r, PLAT_REQUESTS_AT, 8 * 3);
                 let count: i8 = match seed % 7 {
                     0 => -2,
                     1 => -1,
@@ -2047,10 +2047,10 @@ mod tests {
                 };
                 put8(c, PLAT_PLAYER + PLAT_REQUEST_COUNT, count as u8);
                 put8(c, PLAT_PLAYER2 + PLAT_REQUEST_COUNT, 1);
-                put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS);
-                put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS + 0x60);
+                put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS_AT);
+                put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS_AT + 0x60);
                 for k in 0..6u32 {
-                    let at = PLAT_REQUESTS + 12 * k;
+                    let at = PLAT_REQUESTS_AT + 12 * k;
                     let h = 0x100 + 7 * k;
                     put32(c, at + REQUEST_HANDLE, h);
                     put32(c, at + REQUEST_POSITION, r.next_u32());
@@ -2082,7 +2082,7 @@ mod tests {
                         put32(c, REFRESH_VAL1, PLAT_PLAYER2);
                     } else if seed % 4 == 1 {
                         put32(c, REFRESH_MUTATE, 1);
-                        put32(c, REFRESH_AT1, PLAT_REQUESTS + 12 + REQUEST_HANDLE);
+                        put32(c, REFRESH_AT1, PLAT_REQUESTS_AT + 12 + REQUEST_HANDLE);
                         put32(c, REFRESH_VAL1, 0x100);
                     }
                     if seed % 9 == 0 {

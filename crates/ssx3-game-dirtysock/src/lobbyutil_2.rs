@@ -903,7 +903,7 @@ mod tests {
     const CFG_GROW_HEAD: u32 = 0x04;
 
     const HASH_TABLE: u32 = DATA + 0x20000;
-    const HASH_BUCKETS: u32 = DATA + 0x20100;
+    const HASH_BUCKETS_AT: u32 = DATA + 0x20100;
     const HASH_FIRST: u32 = DATA + 0x20200;
     const HASH_SECOND: u32 = DATA + 0x20210;
     const HASH_FREE: u32 = DATA + 0x20220;
@@ -1048,7 +1048,7 @@ mod tests {
             160,
             &|c, r, seed| {
                 fill(c, r, HASH_TABLE, 0x20 / 4);
-                fill(c, r, HASH_BUCKETS, 8);
+                fill(c, r, HASH_BUCKETS_AT, 8);
                 fill(c, r, HASH_FIRST, 0x30 / 4);
                 fill(c, r, HASH_SECOND, 4);
                 put32(c, HASH_FREE, 0);
@@ -1058,7 +1058,7 @@ mod tests {
                 let grow_ok = if seed % 8 == 7 { 0 } else { 1 };
                 put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2 + (seed % 5));
                 put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
-                put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS);
+                put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS_AT);
                 put32(c, HASH_TABLE + HASH_FREE_HEAD, free_head);
                 put32(c, CFG + CFG_GROW_OK, grow_ok);
                 put32(c, CFG + CFG_GROW_HEAD, HASH_FREE);
@@ -1078,7 +1078,7 @@ mod tests {
                     sx(key_lo)
                 };
                 let rem = test_rem(key, bucket_count);
-                let bucket = HASH_BUCKETS.wrapping_add(rem.wrapping_mul(4));
+                let bucket = HASH_BUCKETS_AT.wrapping_add(rem.wrapping_mul(4));
                 put32(c, bucket, if seed % 5 == 0 { HASH_SECOND } else { 0 });
                 c.g[A0][0] = sx(HASH_TABLE);
                 c.g[A1][0] = key;
@@ -1094,12 +1094,12 @@ mod tests {
 
     fn hash_lookup_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, HASH_TABLE, 0x20 / 4);
-        fill(c, r, HASH_BUCKETS, 8);
+        fill(c, r, HASH_BUCKETS_AT, 8);
         fill(c, r, HASH_FIRST, 0x30 / 4);
         let bucket_count = [2u32, 3, 4, 8][((seed / 4) % 4) as usize];
         put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2);
         put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
-        put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS);
+        put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS_AT);
         put32(c, HASH_TABLE + HASH_FREE_HEAD, HASH_FREE);
         let needle = match seed % 8 {
             0 => 0i32,
@@ -1118,7 +1118,7 @@ mod tests {
             sx(key_lo)
         };
         let rem = test_rem(key, bucket_count);
-        let bucket = HASH_BUCKETS.wrapping_add(rem.wrapping_mul(4));
+        let bucket = HASH_BUCKETS_AT.wrapping_add(rem.wrapping_mul(4));
         let variant = (seed / 8) % 4;
         put32(c, HASH_FIRST + HASH_ENTRY_VALUE, r.next_u32() | 1);
         put32(c, HASH_SECOND + HASH_ENTRY_VALUE, r.next_u32() | 1);

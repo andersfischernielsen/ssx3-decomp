@@ -916,8 +916,8 @@ mod tests {
         fake_operator_new s10 OVERRIDE_00317E30 f_00317e30__generated |c| {
             journal_regs(c, J_NEW, &[A0, A1, A2, A3]);
             log_to(c, OPERATOR_NEW_NAMED);
-            let lo = c.bus.read32(CFG + C_NEW);
-            let hi = c.bus.read32(CFG + C_NEW_HI);
+            let lo = c.bus.read32(C_NEW);
+            let hi = c.bus.read32(C_NEW_HI);
             c.g[V0][0] = ((hi as u64) << 32) | lo as u64;
         };
         fake_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| {
@@ -934,7 +934,7 @@ mod tests {
         fake_has_anim s01 OVERRIDE_001406C0 f_001406c0__generated |c| {
             journal_regs(c, J_HAS, &[A0]);
             log_to(c, VT_HAS_ANIM);
-            c.g[V0][0] = match c.bus.read32(CFG + C_HAS) {
+            c.g[V0][0] = match c.bus.read32(C_HAS) {
                 0 => 0,
                 1 => 1,
                 2 => 0x0000_0001_0000_0000,
@@ -944,15 +944,15 @@ mod tests {
         fake_get_anim s01 OVERRIDE_001406B0 f_001406b0__generated |c| {
             journal_regs(c, J_GET, &[A0]);
             log_to(c, VT_GET_ANIM);
-            let lo = c.bus.read32(CFG + C_ANIM);
-            let hi = c.bus.read32(CFG + C_ANIM_HI);
+            let lo = c.bus.read32(C_ANIM);
+            let hi = c.bus.read32(C_ANIM_HI);
             c.g[V0][0] = ((hi as u64) << 32) | lo as u64;
         };
         fake_root s01 OVERRIDE_001406D0 f_001406d0__generated |c| {
             journal_regs(c, J_ROOT, &[A0]);
             log_to(c, VT_ROOT);
-            let lo = c.bus.read32(CFG + C_ROOT);
-            let hi = c.bus.read32(CFG + C_ROOT_HI);
+            let lo = c.bus.read32(C_ROOT);
+            let hi = c.bus.read32(C_ROOT_HI);
             c.g[V0][0] = ((hi as u64) << 32) | lo as u64;
         };
         fake_delete s01 OVERRIDE_00140680 f_00140680__generated |c| {
@@ -1520,32 +1520,32 @@ mod tests {
             6 => 0,
             _ => r.f32(100.0),
         };
-        put32(c, CFG + C_TIME, time_bits);
-        put32(c, CFG + C_HAS, has_mode);
+        put32(c, C_TIME, time_bits);
+        put32(c, C_HAS, has_mode);
         let anim = (ANIM_SRC as u64)
             | if seed % 4 == 0 {
                 0x0000_0001_0000_0000
             } else {
                 0
             };
-        put32(c, CFG + C_ANIM, anim as u32);
-        put32(c, CFG + C_ANIM_HI, (anim >> 32) as u32);
+        put32(c, C_ANIM, anim as u32);
+        put32(c, C_ANIM_HI, (anim >> 32) as u32);
         let root = (ROOT_MAT as u64)
             | if seed % 5 == 0 {
                 0xdead_beef_0000_0000
             } else {
                 0
             };
-        put32(c, CFG + C_ROOT, root as u32);
-        put32(c, CFG + C_ROOT_HI, (root >> 32) as u32);
+        put32(c, C_ROOT, root as u32);
+        put32(c, C_ROOT_HI, (root >> 32) as u32);
         let newp = (MATS_BUF as u64)
             | if seed % 6 == 0 {
                 0x1111_0000_0000_0000
             } else {
                 0
             };
-        put32(c, CFG + C_NEW, newp as u32);
-        put32(c, CFG + C_NEW_HI, (newp >> 32) as u32);
+        put32(c, C_NEW, newp as u32);
+        put32(c, C_NEW_HI, (newp >> 32) as u32);
 
         // Vtable slots: delete (1), root (24), hasAnimMats (26), getAnimMats (27).
         for (off, target) in [

@@ -1943,7 +1943,7 @@ mod tests {
         0x0025_738c,
         0x0025_7398,
         0x0025_75dc,
-        0x0025_75f0,
+        0x0025_73a8,
         0x0025_75f8,
     ];
     const STATE_TABLE_CLIENT: [u32; 16] = [

@@ -408,6 +408,11 @@ mod tests {
                 fakes::Map::AsWith(*r, c.bus.read64(F + 0x18))
             }
             MEM_ALLOC => fakes::Map::AsWith(*r, (F + 0x3000) as u64),
+            INPUT_MAP_LOAD_MAP_FILE => {
+                // The size, in compared memory: a trailing zero argument is not compared.
+                c.bus.write64(F + 0x20, r[3]);
+                fakes::Map::Keep
+            }
             _ => fakes::Map::Keep,
         }
     }
@@ -440,16 +445,26 @@ mod tests {
         c.g[A1][0] = high_bits(&mut r, seed + 1) | PATH as u64;
     }
 
+    /// Run `f` and put its result into compared memory when it came back.
+    fn keep_result(c: &mut Cpu, f: GuestFn) {
+        let ra = c.g[RA][0] as u32;
+        f(c);
+        if c.pc == ra {
+            c.bus.write64(F + 0x28, c.g[V0][0]);
+        }
+    }
+
+    fn old_load(c: &mut Cpu) {
+        keep_result(c, ssx3_ee::s05::f_00226b60__generated);
+    }
+
+    fn typed_load(c: &mut Cpu) {
+        keep_result(c, a_input_map_load_from_file);
+    }
+
     #[test]
     fn input_map_load_from_file_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s05::f_00226b60__generated,
-            a_input_map_load_from_file,
-            40,
-            &setup,
-            answers,
-            &[],
-        );
+        fakes::boundary_mapped(old_load, typed_load, 40, &setup, answers, &[]);
     }
 
     /// Each of the calls unwinds: preprocess, allocate, build, load, free (with data), the 205
@@ -459,8 +474,8 @@ mod tests {
     fn input_map_load_from_file_unwinds() {
         let calls = 6 + BINDING_COUNT as u32;
         fakes::boundary_mapped_unwinding(
-            ssx3_ee::s05::f_00226b60__generated,
-            a_input_map_load_from_file,
+            old_load,
+            typed_load,
             3 * calls,
             calls,
             &setup,

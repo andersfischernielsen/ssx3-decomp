@@ -1251,10 +1251,10 @@ mod tests {
                     1
                 };
                 put32(c, table + index * BANK_RECORD_SIZE, state);
-                put32(c, CFG + F_HANDLE, r.next_u32());
+                put32(c, F_HANDLE, r.next_u32());
                 put32(
                     c,
-                    CFG + F_INUSE,
+                    F_INUSE,
                     match mode {
                         1 | 2 => 1,
                         3 => pick(r, &[0, 2, 0xffff_ffff]),
@@ -1284,7 +1284,7 @@ mod tests {
             fill(c, r, music, 0x420 / 4);
             put32(c, music + MP_ACTIVE, if seed % 3 == 0 { 0 } else { 1 });
             put32(c, music + MP_SONG, if seed % 3 == 1 { 0 } else { song });
-            put32(c, CFG + F_SED, r.next_u32());
+            put32(c, F_SED, r.next_u32());
             c.g[A0][0] = sx(music);
         });
     }
@@ -1424,12 +1424,8 @@ mod tests {
             80,
             &|c, r, seed| {
                 let track = FIX + 0x1000;
-                put32(c, CFG + F_FIND_TRACK, if seed % 3 == 0 { 0 } else { track });
-                put32(
-                    c,
-                    CFG + F_GET_STATUS,
-                    pick(r, &[0, 1, 2, 5, 7, 0xffff_ffff]),
-                );
+                put32(c, F_FIND_TRACK, if seed % 3 == 0 { 0 } else { track });
+                put32(c, F_GET_STATUS, pick(r, &[0, 1, 2, 5, 7, 0xffff_ffff]));
                 let id: u64 = if seed % 4 == 0 {
                     (r.next_u32() as u64) << 32 | (r.next_u32() | 1) as u64
                 } else {
@@ -1469,7 +1465,7 @@ mod tests {
                     if mode == 1 { r.next_u32() | 1 } else { 0 },
                 );
                 put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, CFG + F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
                 let masks = [
                     0x0000_0000_1100_0000u64,
                     0x0000_0000_9100_0000,
@@ -1499,12 +1495,12 @@ mod tests {
                     set_map(c, i, loaded, flags);
                     put32(
                         c,
-                        CFG + F_SEL_MAPS + 4 * i,
+                        F_SEL_MAPS + 4 * i,
                         if (seed / 3 + i) % 2 == 0 { 1 } else { 0 },
                     );
-                    put32(c, CFG + F_SEL_MAP_PTR + 4 * i, 0);
+                    put32(c, F_SEL_MAP_PTR + 4 * i, 0);
                 }
-                put32(c, CFG + F_EV_COPY, FIX + 0x5000 + 4 * (r.next_u32() & 0xf));
+                put32(c, F_EV_COPY, FIX + 0x5000 + 4 * (r.next_u32() & 0xf));
                 c.g[A0][0] = mask;
                 c.g[A1][0] = val;
             },
@@ -1600,7 +1596,7 @@ mod tests {
                     if mode == 1 { r.next_u32() | 1 } else { 0 },
                 );
                 put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, CFG + F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
                 let low =
                     [0x0f00_0000u32, 0x0100_0000, 0x0500_0000, 0x0200_0000][(seed % 4) as usize];
                 let mask: u64 = ((r.next_u32() as u64) << 32) | low as u64;
@@ -1621,12 +1617,12 @@ mod tests {
                         1 => set_map(c, i, true, 0),
                         2 => {
                             set_map(c, i, true, group);
-                            put32(c, CFG + F_SEL_MAPS + 4 * i, 0);
+                            put32(c, F_SEL_MAPS + 4 * i, 0);
                         }
                         3 => {
                             set_map(c, i, true, group);
-                            put32(c, CFG + F_SEL_MAPS + 4 * i, 1);
-                            put32(c, CFG + F_SEL_MAP_PTR + 4 * i, selected_map);
+                            put32(c, F_SEL_MAPS + 4 * i, 1);
+                            put32(c, F_SEL_MAP_PTR + 4 * i, selected_map);
                         }
                         _ => set_map(c, i, true, 0xffff_ffff),
                     }
@@ -1667,7 +1663,7 @@ mod tests {
                 ];
                 let mask = masks[(seed / 6) as usize % masks.len()];
                 let filtered = mask & 0xffff_ffff_ff00_0000;
-                put32(c, CFG + F_TIME, r.next_u32());
+                put32(c, F_TIME, r.next_u32());
                 let no_match = seed % 11 == 0;
                 // Map 0 always matches and appends (unless no_match).
                 for i in 0..4u32 {
@@ -1907,8 +1903,8 @@ mod tests {
                 if mode == 1 { r.next_u32() | 1 } else { 0 },
             );
             put32(c, PATH_SELECTED_MAP, r.next_u32());
-            put32(c, CFG + F_SEL_NEG, if mode == 2 { 0 } else { 1 });
-            put32(c, CFG + F_FIND_TRACK, if mode == 3 { 0 } else { track });
+            put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+            put32(c, F_FIND_TRACK, if mode == 3 { 0 } else { track });
             c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
             c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
             c.g[A2][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
@@ -1945,14 +1941,14 @@ mod tests {
                     if mode == 1 { r.next_u32() | 1 } else { 0 },
                 );
                 put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, CFG + F_SEL_NEG, if mode == 2 { 0 } else { 1 });
-                put32(c, CFG + F_FIND_TRACK, if mode == 3 { 0 } else { track });
+                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+                put32(c, F_FIND_TRACK, if mode == 3 { 0 } else { track });
                 let rb = if seed % 5 == 0 {
                     r.next_u32()
                 } else {
                     pick(r, &[0, 1, 2, 0xffff_ffff])
                 };
-                put32(c, CFG + F_REMOVE_BANK, rb);
+                put32(c, F_REMOVE_BANK, rb);
                 c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
                 c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
             },
@@ -1976,7 +1972,7 @@ mod tests {
                 if mode == 1 { r.next_u32() | 1 } else { 0 },
             );
             put32(c, PATH_SELECTED_MAP, r.next_u32());
-            put32(c, CFG + F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+            put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
             let mask = match seed % 3 {
                 0 => 0x0f00_0000u32,
                 1 => 0x0100_0000,

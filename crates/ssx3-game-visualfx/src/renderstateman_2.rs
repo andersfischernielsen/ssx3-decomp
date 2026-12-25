@@ -1023,7 +1023,7 @@ mod tests {
                 ssx3_ee::s09::f_002ef0e8__generated,
             );
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_WEATHER_PTR);
+        c.g[V0][0] = c.bus.read64(CFG_WEATHER_PTR);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1033,8 +1033,8 @@ mod tests {
                 if c.bus.read32(GATE) != MAGIC {
                     return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
                 }
-                let n = c.bus.read32(CFG + CFG_COUNTER);
-                c.bus.write32(CFG + CFG_COUNTER, n.wrapping_add(1));
+                let n = c.bus.read32(CFG_COUNTER);
+                c.bus.write32(CFG_COUNTER, n.wrapping_add(1));
                 let h = fakes::mix(($addr as u64) ^ ((n as u64) << 32) ^ MAGIC as u64);
                 c.f[0] = (h as u32) ^ 0x3f80_0000;
                 c.g[V0][0] = h;
@@ -1074,7 +1074,7 @@ mod tests {
                 ssx3_ee::s09::f_002f7be0__generated,
             );
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ISNULL);
+        c.g[V0][0] = c.bus.read64(CFG_ISNULL);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1086,7 +1086,7 @@ mod tests {
                 ssx3_ee::s10::f_00317d70__generated,
             );
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC);
+        c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1398,18 +1398,18 @@ mod tests {
             0 => wr32(c, ST, 1),
             1 => {
                 wr32(c, ST, 0);
-                c.bus.write64(CFG + CFG_ISNULL, 0);
+                c.bus.write64(CFG_ISNULL, 0);
             }
             2 => {
                 wr32(c, ST, 0);
-                c.bus.write64(CFG + CFG_ISNULL, 1);
+                c.bus.write64(CFG_ISNULL, 1);
             }
             _ => {
                 wr32(c, ST, r.next_u32() | 2);
-                c.bus.write64(CFG + CFG_ISNULL, 0x1_0000_0000u64);
+                c.bus.write64(CFG_ISNULL, 0x1_0000_0000u64);
             }
         }
-        wr32(c, CFG + CFG_COUNTER, r.next_u32());
+        wr32(c, CFG_COUNTER, r.next_u32());
         let idx_low = [0u32, 1, 2, 3, 0xffff_ffff][((seed / 16) % 5) as usize];
         let high = match seed % 4 {
             0 => 0u64,
@@ -1483,7 +1483,7 @@ mod tests {
         fakes::boundary(old_ai_create, new_ai_create, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f0390);
             let alloc = high_bits(&mut r, seed) | ALLOC as u64;
-            c.bus.write64(CFG + CFG_ALLOC, alloc);
+            c.bus.write64(CFG_ALLOC, alloc);
             fill(c, &mut r, ALLOC, 0x100 / 4);
         });
     }
@@ -1508,7 +1508,7 @@ mod tests {
             fill(c, &mut r, SELF, 0x10 / 4);
             fill(c, &mut r, OBJECT, 0x20 / 4);
             let alloc = high_bits(&mut r, seed / 2) | OBJECT as u64;
-            c.bus.write64(CFG + CFG_ALLOC, alloc);
+            c.bus.write64(CFG_ALLOC, alloc);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
         });
     }
@@ -1575,7 +1575,7 @@ mod tests {
         fakes::boundary(old_vfx_create, new_vfx_create, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f0510);
             let alloc = high_bits(&mut r, seed) | ALLOC as u64;
-            c.bus.write64(CFG + CFG_ALLOC, alloc);
+            c.bus.write64(CFG_ALLOC, alloc);
             fill(c, &mut r, ALLOC, 0x100 / 4);
         });
     }
@@ -1616,10 +1616,8 @@ mod tests {
             _ => r.next_u32(),
         };
         wr32(c, VALUE, word);
-        c.bus.write64(
-            CFG + CFG_WEATHER_PTR,
-            high_bits(&mut r, seed / 2) | VALUE as u64,
-        );
+        c.bus
+            .write64(CFG_WEATHER_PTR, high_bits(&mut r, seed / 2) | VALUE as u64);
     }
 
     pair_f0!(

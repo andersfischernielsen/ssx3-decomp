@@ -858,7 +858,7 @@ mod tests {
     const REF: u32 = F + 0x3000;
     const PMV: u32 = F + 0x4000;
     const MVFS: u32 = F + 0x4100;
-    const REF_DATA: u32 = F + 0x5000;
+    const REF_DATA_AT: u32 = F + 0x5000;
     const DMV: u32 = F + 0x6000;
 
     const ENTRY_FORM: u32 = 0x0040_4050;
@@ -1026,7 +1026,7 @@ mod tests {
             &|c: &mut Cpu, seed: u32| {
                 let mut r = prepare(c, seed, ENTRY_SETUP);
                 fill(c, &mut r, DEC, 0x400);
-                fill(c, &mut r, REF_DATA, 0x100);
+                fill(c, &mut r, REF_DATA_AT, 0x100);
                 for i in 0..8u32 {
                     c.bus.write32(FA_TABLE + 4 * i, r.next_u32());
                     c.bus.write32(FB_TABLE + 4 * i, r.next_u32());

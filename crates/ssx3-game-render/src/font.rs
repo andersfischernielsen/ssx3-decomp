@@ -1793,22 +1793,22 @@ mod tests {
     // scheduled (60 Hz boundary).
 
     const GLYPH_TABLE: u32 = OBJ;
-    const GLYPH_LIST: u32 = OBJ + 0x1000;
-    const GLYPH_FALLBACK: u32 = OBJ + 0x2000;
+    const GLYPH_LIST_AT: u32 = OBJ + 0x1000;
+    const GLYPH_FALLBACK_AT: u32 = OBJ + 0x2000;
 
     fn setup_glyphs(c: &mut Cpu, r: &mut Rng, seed: u32, wide: bool) -> u64 {
         const CODES: [u16; 12] = [0x20, 0x21, 0x22, 40, 45, 50, 55, 60, 70, 80, 90, 100];
         put32(c, GLYPH_TABLE + GLYPH_COUNT, 12);
-        put32(c, GLYPH_TABLE + GLYPH_LIST, GLYPH_LIST);
-        put32(c, GLYPH_TABLE + GLYPH_FALLBACK, GLYPH_FALLBACK);
+        put32(c, GLYPH_TABLE + GLYPH_LIST, GLYPH_LIST_AT);
+        put32(c, GLYPH_TABLE + GLYPH_FALLBACK, GLYPH_FALLBACK_AT);
         put32(c, GLYPH_TABLE + GLYPH_FIRST, 0x20);
         put32(c, GLYPH_TABLE + GLYPH_LAST, 0x22);
         for (i, code) in CODES.iter().enumerate() {
-            let at = GLYPH_LIST + GLYPH_STRIDE * i as u32;
+            let at = GLYPH_LIST_AT + GLYPH_STRIDE * i as u32;
             c.bus.write16(at, *code);
             c.bus.write8(at + GLYPH_WIDTH, r.next_u32() as u8);
         }
-        fill(c, r, GLYPH_FALLBACK, 4);
+        fill(c, r, GLYPH_FALLBACK_AT, 4);
         let idx = 3 + ((seed / 8) as usize % 9);
         let ch: u32 = match seed % 8 {
             0 => 0,
