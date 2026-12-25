@@ -2258,6 +2258,10 @@ mod tests {
                 c.next_event = c.cycles + [0, 20, 40, 60][(seed / 3 % 4) as usize];
             }
         });
+        // The old side's resumes: a replay runs the typed side alone.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let heads: Vec<u32> = take_resumes().into_keys().collect();
         assert!(
             heads.starts_with(&[0x0027_8750, 0x0027_8778]),

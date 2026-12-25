@@ -5063,6 +5063,10 @@ mod tests {
             schedule(c, r, seed, 0x002c_cc38);
             c.g[GP] = gp;
         });
+        // The old side's resumes: a replay runs the typed side alone.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let heads: Vec<u32> = take_resumes().into_keys().collect();
         assert_eq!(heads, [0x002c_cc58], "resumed at");
     }

@@ -148,8 +148,9 @@ pub fn boundary_mapped_every_stop(
     UNWINDS.with(|u| u.set(Some(0)));
     boundary_inner(old, typed, calls + 1, &scheduled, Some(map), skip, 0);
     let unwinds = UNWINDS.with(|u| u.take());
-    // Once in the old body and once in the typed one.
-    let all = 2 * super::seed_count(calls + 1).min(calls);
+    // Once in the old body and once in the typed one (a replay runs the typed one alone).
+    let sides = if super::vectors::replay() { 1 } else { 2 };
+    let all = sides * super::seed_count(calls + 1).min(calls);
     assert_eq!(unwinds, Some(all), "stops that happened");
 }
 

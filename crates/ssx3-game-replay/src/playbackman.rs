@@ -2411,6 +2411,10 @@ mod tests {
             c.g[GP][0] = GAME_GP as u64;
             c.next_event = c.cycles + 4 + (r.next_u32() % 40) as u64;
         });
+        // The old side's resumes: a replay runs the typed side alone.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let heads: Vec<u32> = take_resumes().into_keys().collect();
         assert_eq!(heads, [0x0026_cea0, 0x0026_cee0, 0x0026_cf48], "resumed at");
     }

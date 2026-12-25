@@ -1794,6 +1794,10 @@ mod tests {
         };
         let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
         fakes::boundary_mapped(generated, a_ds_secstotime, 104, &setup, all, &[]);
+        // The old side's resumes: a replay runs the typed side alone.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let heads: Vec<u32> = take_resumes().into_keys().collect();
         assert_eq!(heads, [0x003e_af30, 0x003e_b058], "resumed at");
     }

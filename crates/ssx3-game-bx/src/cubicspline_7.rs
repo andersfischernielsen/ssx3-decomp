@@ -1905,6 +1905,11 @@ mod tests {
 
     #[test]
     fn mallopt_table_holds_the_case_labels() {
+        // The real table is laid over the image only with the oracle (live runs): a replay's
+        // image holds hash words there.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut c = fresh();
         elf_image(&mut c);
         let table = [0, 1, 2, 3, 4, 5].map(|i| c.bus.read32(MALLOPT_TABLE + 4 * i));

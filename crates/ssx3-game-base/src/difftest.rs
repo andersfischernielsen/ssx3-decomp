@@ -567,6 +567,7 @@ fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::pro
 fn replay_compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
     let mut b = fresh();
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     hand(&mut b);
@@ -640,7 +641,13 @@ pub fn check_lohi(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(
 /// by its total cycle cost) for some seed, so the seeds really cover them.
 pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn Fn(&mut Cpu, u32)) {
     if vectors::replay() {
-        // The oracle's paths were checked when the outcomes were recorded.
+        // The oracle's paths were checked when the outcomes were recorded; the fixtures still
+        // have to lie in RAM.
+        for seed in 0..seeds {
+            let mut c = fresh();
+            setup(&mut c, seed);
+            fixture_in_ram(&c);
+        }
         return;
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -887,6 +894,37 @@ pub fn elf_image(c: &mut Cpu) {
     }
 }
 
+/// The C library's state as newlib initialises it, which the synthetic image does not hold: the
+/// reent pointer (`_impure_ptr`), the reent's locale name ("C"), `MB_CUR_MAX` and the built-in C
+/// locale's `lconv` (`_localeconv_r`: "." and empty strings), at the executable's addresses. For
+/// fixtures whose code reads them (printf's locale, the stdio entry points), after
+/// [`elf_image`].
+pub fn c_library(c: &mut Cpu) {
+    const IMPURE_PTR: u32 = 0x0045_4944;
+    const REENT: u32 = 0x0045_4658;
+    const REENT_LOCALE: u32 = 0x34;
+    const LOCALE_NAME: u32 = 0x0049_9d88;
+    const MB_CUR_MAX: u32 = 0x0045_5140;
+    const LCONV: u32 = 0x0049_a790;
+    const EMPTY: u32 = 0x0049_a7c0;
+    const POINT: u32 = 0x0049_a7c8;
+    let text = |c: &mut Cpu, at: u32, bytes: &[u8]| {
+        for (a, &b) in (at..).zip(bytes) {
+            c.bus.write8(a, b);
+        }
+    };
+    c.bus.write32(IMPURE_PTR, REENT);
+    c.bus.write32(REENT + REENT_LOCALE, LOCALE_NAME);
+    text(c, LOCALE_NAME, b"C\0");
+    c.bus.write32(MB_CUR_MAX, 1);
+    text(c, EMPTY, b"\0");
+    text(c, POINT, b".\0");
+    c.bus.write32(LCONV, POINT);
+    for field in (4..0x28).step_by(4) {
+        c.bus.write32(LCONV + field, EMPTY);
+    }
+}
+
 /// The image [`elf_image`] writes in this process: synthetic words, with the oracle's jump
 /// tables over them when the oracle runs.
 fn image_bytes() -> &'static [u8] {
@@ -1098,6 +1136,7 @@ pub fn compare_boundary(
     if vectors::replay() {
         let mut b = fresh();
         setup(&mut b);
+        fixture_in_ram(&b);
         let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
         ssx3_ee_rt::prof::trace::start_boundary();
         typed(&mut b);
@@ -1319,16 +1358,21 @@ mod fixture_tests {
         }
     }
 
+    /// The typed side's fixture: the second of a live run, the only one of a replay.
+    fn typed_fixture() -> u32 {
+        if vectors::replay() { 1 } else { 2 }
+    }
+
     #[test]
     #[should_panic(expected = "the fixture touches 0x2083000")]
     fn compare_checks_the_second_fixture() {
-        compare(back, back, &misses_on(2));
+        compare(back, back, &misses_on(typed_fixture()));
     }
 
     #[test]
     #[should_panic(expected = "the fixture touches 0x2083000")]
     fn compare_boundary_checks_the_second_fixture() {
-        compare_boundary(back, back, &misses_on(2), 0..0);
+        compare_boundary(back, back, &misses_on(typed_fixture()), 0..0);
     }
 
     /// `require_paths` runs every seed, also those the comparison leaves out.
@@ -1419,10 +1463,20 @@ mod tests {
     }
 
     /// The same raw body on the typed side reads the inverted bytes, even though it is the very
-    /// function the oracle runs.
+    /// function the oracle runs. A replay has no old side to compare with: there the raw read
+    /// itself is checked.
     #[test]
-    #[should_panic(expected = "seed 0")]
     fn a_raw_access_on_the_typed_side_fails() {
-        compare(raw);
+        if vectors::replay() {
+            let mut c = fresh();
+            rider(&mut c);
+            hold_live::<Rider>(&mut c, RIDER);
+            let held = read_rider(&mut c, RIDER, |r| r.penalty_ticks);
+            assert_ne!(c.bus.read32(RIDER + PENALTY), held as u32);
+            return;
+        }
+        let caught = std::panic::catch_unwind(|| compare(raw)).unwrap_err();
+        let msg = caught.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(msg.contains("seed 0"), "{msg}");
     }
 }

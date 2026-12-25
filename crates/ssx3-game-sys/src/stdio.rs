@@ -5558,6 +5558,11 @@ mod tests {
     /// read that table on both sides).
     #[test]
     fn vfprintf_r_arms_match_the_table() {
+        // The real table is laid over the image only with the oracle (live runs): a replay's
+        // image holds hash words there.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut c = crate::difftest::fresh();
         elf_image(&mut c);
         let named: &[(&[u8], u32)] = &[
