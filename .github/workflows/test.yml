@@ -90,7 +90,7 @@ jobs:
   # Every game crate's tests, the differential tests included: without the generated code
   # they replay the outcomes recorded against it (crates/*/vectors.bin,
   # docs/porting/oracle-vectors.md). The game profile: the suite runs optimized code.
-  # Four jobs, each with a quarter of the crates (by source size, `vectors.py --shard`).
+  # Four jobs, each with a quarter of the crates (balanced by build and test time, `vectors.py --shard`).
   game-tests:
     name: Game tests ${{ matrix.shard }}/4 (recorded outcomes)
     runs-on: ubuntu-latest
@@ -112,6 +112,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: game-tests-${{ matrix.shard }}
+          # The build is what is worth keeping, also when a test fails.
+          cache-on-failure: true
 
       # Every test in its own process, skipping crates/<crate>/vectors-pending.txt.
       - name: Test
