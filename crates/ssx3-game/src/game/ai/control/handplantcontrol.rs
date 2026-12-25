@@ -233,8 +233,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------
     // Ground probe.
 
-    pub(crate) const SEEDS_2: u32 = 200;
-
     /// `RiderAirState_Update`'s last-partial-tick turn through the real
     /// `Rider_UpdateOrientation` (0x121aa0), which turns by `min(angle * gain,
     /// cap) * step`: the whole remaining turn at 60/120/240 when the cap does

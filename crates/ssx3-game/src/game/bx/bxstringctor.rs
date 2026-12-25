@@ -93,9 +93,11 @@ pub(crate) mod tests {
     use crate::difftest::RA as SENTINEL;
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::render::particle::tests::gp_at;
-
     use ssx3_ee as ee;
+
+    pub(crate) fn gp_at(off: i32) -> u32 {
+        GAME_GP.wrapping_add(off as u32)
+    }
 
     // Path_QueryEvents -----------------------------------------------------
 

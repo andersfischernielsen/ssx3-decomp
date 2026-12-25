@@ -918,6 +918,7 @@ mod tests {
         } else {
             c.pc = c.g[RA][0] as u32;
         }
+        fakes::may_unwind(c);
     }
 
     fn fake_set_tex_function(c: &mut Cpu) {
@@ -941,6 +942,7 @@ mod tests {
         } else {
             c.pc = c.g[RA][0] as u32;
         }
+        fakes::may_unwind(c);
     }
 
     fn install_fakes() {
@@ -1281,6 +1283,135 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v99_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 240, &setup);
+        fakes::boundary(old_entry, new_entry, 960, &setup);
+    }
+    /// A second set of models: up to three chunks and three levels of detail with weights on both
+    /// sides of the thresholds, matrices of edge values, everything not set here zero.
+    fn chunks_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x1460, 0);
+        c.pc = ENTRY;
+        c.bus.write32(GATE, MAGIC);
+        for at in [CTRL_UPD_UNWIND, CTRL_SET_UNWIND] {
+            c.bus.write32(at, u32::MAX);
+        }
+        let gp = GAME_GP;
+        c.bus.write32(gp + GP_DRAW_ACTIVE, (seed % 13 == 0) as u32);
+        c.bus.write32(gp + GP_TEST_SELECT, seed & 1);
+        for off in [GP_LOD_THRESHOLD0, GP_LOD_THRESHOLD1, GP_LOD_THRESHOLD2] {
+            c.bus.write32(gp - off, 0x3c23_d70a);
+        }
+        c.bus.write32(SELF + GM_TOP, TOP);
+        c.bus.write32(SELF + GM_VTABLE, VOBJ);
+        c.bus
+            .write16(VOBJ + VTABLE_SLOT_DRAW, (r.next_u32() & 0xfc) as u16);
+        c.bus.write32(VOBJ + VTABLE_SLOT_DRAW + 4, fakes::FAKE);
+        c.bus.write32(SELF + GM_TEX_READY, (seed >> 1) & 1);
+        c.bus.write32(SELF + GM_BONES, BONES);
+        c.bus.write32(SELF + GM_BUF_ADDR, PACKETS);
+        c.bus.write32(SELF + GM_RING, LIVE_RING);
+        fill(c, &mut r, SELF + 0x10b0, 4);
+        for i in 0..0x30 {
+            let v = r.edge_f32();
+            c.bus.write32(SELF + 0x58a0 + 4 * i, v);
+        }
+        for i in 0..0x60 {
+            let v = r.edge_f32();
+            c.bus.write32(BONES + 4 * i, v);
+        }
+        fill(c, &mut r, TOP, 8);
+        let count = [2600, 0, 1, 2, 3][((seed >> 2) % 5) as usize];
+        c.bus.write32(LIVE_RING + RING_COUNT, count);
+        c.bus.write32(LIVE_RING + RING_KEY, r.next_u32());
+        c.bus.write32(LIVE_RING + RING_SCISSOR, r.next_u32());
+
+        let base = F + 0x200;
+        let (chunks, lods) = ((seed / 5) % 4, 1 + (seed / 3) % 3);
+        c.bus.write32(MDL + MDL_CHUNK_OFS, CHUNKS - base);
+        c.bus.write32(MDL + MDL_LISTS, LISTS);
+        c.bus.write32(MDL + MDL_LOD_W, LOD_W);
+        c.bus.write16(MDL + MDL_NUM_CHUNKS, chunks as u16);
+        c.bus.write16(MDL + MDL_NUM_LODS, lods as u16);
+        let weights = [0.0f32, -1.0, 0.5, 0.005, 2.0];
+        for j in 0..3 {
+            let w = weights[(r.next_u32() as usize + (seed / 7) as usize * (j + 1)) % 5];
+            c.bus.write32(LOD_W + 4 * j as u32, w.to_bits());
+        }
+        if (seed / 7) % 3 == 0 {
+            c.bus.write32(LOD_W, 0.5f32.to_bits());
+        }
+        for k in 0..10u32 {
+            let list = LISTS + LIST_STRIDE * k;
+            c.bus.write32(list + LIST_COUNT, r.next_u32() % 4);
+            c.bus.write32(list + LIST_INDEX, INDICES + 16 * k);
+            for i in 0..4 {
+                c.bus.write32(INDICES + 16 * k + 4 * i, r.next_u32() % 4);
+            }
+        }
+        let flags = [0x8001u32, 1, 0x100, 0x8100, 0, 0x8000, 0x101];
+        for i in 0..4u32 {
+            let ch = CHUNKS + CHUNK_STRIDE * i;
+            c.bus
+                .write32(ch + CHUNK_FLAGS, flags[((seed / 11 + 3 * i) % 7) as usize]);
+            c.bus.write32(ch + CHUNK_TEX, r.next_u32());
+            c.bus.write16(ch + CHUNK_TEX_SLOT, r.next_u32() as u16 & 3);
+            c.bus.write8(ch + CHUNK_ALPHA, r.next_u32() as u8);
+            c.bus.write32(ch + CHUNK_NUM_SUBS, 1 + (seed / 2 + i) % 3);
+            let subs = SUBS + 0x40 * i;
+            c.bus.write32(ch + CHUNK_SUBS, subs);
+            for s in 0..3u32 {
+                let refs = REFS + (i * 3 + s) * 0x80;
+                c.bus.write32(subs + SUB_STRIDE * s + SUB_REFS, refs);
+                c.bus.write32(
+                    subs + SUB_STRIDE * s + SUB_COUNT,
+                    1 + (seed / 5 + i + s) % 4,
+                );
+                for q in 0..8u32 {
+                    c.bus.write32(refs + 8 * q, r.next_u32());
+                    c.bus
+                        .write32(refs + 8 * q + 4, LOD_DATA + 0x80 * (r.next_u32() % 30));
+                }
+            }
+        }
+        for q in 0..(0x2000 / 32) {
+            c.bus.write16(LOD_DATA + 32 * q, 1);
+        }
+        c.g[A0][0] = sx(SELF);
+        c.g[A1][0] = sx(MDL);
+        c.g[A2][0] = sx(base);
+        c.g[A3][0] = ((seed / 3) % 2) as u64;
+    }
+
+    /// The second set of models, each call of them in turn not coming back, and events due in the
+    /// loops, delivered there or coming back at the loop's head (the typed function has no event
+    /// checks).
+    #[test]
+    fn ps2_graphics_man_v99_chunks() {
+        use crate::difftest::events::{drive, schedule};
+        fn driven(c: &mut Cpu) {
+            drive(c, ssx3_ee::s12::f_0037a610__generated);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        install_fakes();
+        fakes::boundary(old_entry, new_entry, 240, &chunks_setup);
+        fakes::boundary_mapped_unwinding(
+            old_entry,
+            new_entry,
+            2400,
+            12,
+            &chunks_setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+        fakes::boundary(driven, new_entry, 480, &|c, seed| {
+            chunks_setup(c, seed);
+            let mut r = Rng(0x37_a610 ^ (seed as u64) << 20);
+            let args = [c.g[A2], c.g[A3]];
+            schedule(c, &mut r, seed, ENTRY);
+            [c.g[A2], c.g[A3]] = args;
+            c.g[GP][0] = sx(GAME_GP);
+            if seed % 3 != 0 {
+                c.next_event = c.cycles + r.next_u32() as u64 % 3000;
+            }
+        });
     }
 }

@@ -82,8 +82,24 @@ pub fn boundary_unwinding(
     assert!(unwinds > Some(0), "no fake call unwound");
 }
 
+/// Which fakes the scheduled unwind applies to.
+#[derive(Clone, Copy, PartialEq)]
+enum Stops {
+    Both,
+    Standard,
+    Own,
+}
+
+thread_local! {
+    static STOPS: std::cell::Cell<Stops> = const { std::cell::Cell::new(Stops::Both) };
+    /// Calls of [`may_unwind`] so far.
+    static OWN_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// [`boundary_mapped`] with unwinds, as in [`boundary_unwinding`]: in seed `n` the fake call
-/// `n % calls` unwinds (calls the map drops are not counted).
+/// `n % calls` unwinds (calls the map drops are not counted). A fixture's own fakes
+/// ([`may_unwind`]) count apart from the standard ones: a second pass stops them alone, so that
+/// neither kind's low numbers hide the other's calls.
 pub fn boundary_mapped_unwinding(
     old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
@@ -98,9 +114,51 @@ pub fn boundary_mapped_unwinding(
         c.bus.write32(LOG_UNWIND_AT, seed % calls);
     };
     UNWINDS.with(|u| u.set(Some(0)));
-    boundary_inner(old, typed, seeds, &scheduled, Some(map), skip, 0);
+    OWN_CALLS.with(|n| n.set(0));
+    for stops in [Stops::Standard, Stops::Own] {
+        if stops == Stops::Standard || OWN_CALLS.with(|n| n.get()) > 0 {
+            STOPS.with(|s| s.set(stops));
+            boundary_inner(old, typed, seeds, &scheduled, Some(map), skip, 0);
+        }
+    }
+    STOPS.with(|s| s.set(Stops::Both));
     let unwinds = UNWINDS.with(|u| u.take());
     assert!(unwinds > Some(0), "no fake call unwound");
+}
+
+/// [`boundary_mapped`] over one path of exactly `calls` standard fake calls (the setup, given the
+/// seeds `0..=calls`, takes it every time): in seed `n` the call `n` unwinds. Each of them must
+/// have, and the last seed, whose call does not exist, must not.
+pub fn boundary_mapped_every_stop(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    calls: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: MapFn,
+    skip: &[std::ops::Range<u32>],
+) {
+    let scheduled = |c: &mut Cpu, seed: u32| {
+        setup(c, seed);
+        c.bus.write32(LOG_UNWIND_AT, seed);
+    };
+    UNWINDS.with(|u| u.set(Some(0)));
+    boundary_inner(old, typed, calls + 1, &scheduled, Some(map), skip, 0);
+    let unwinds = UNWINDS.with(|u| u.take());
+    // Once in the old body and once in the typed one.
+    let all = 2 * super::seed_count(calls + 1).min(calls);
+    assert_eq!(unwinds, Some(all), "stops that happened");
+}
+
+/// The call a test kit stops at for its seeds from 240 on: every other block of 61 seeds stops at
+/// each of the first 61 calls in turn, the rest at none. For kits whose own schedule stops only
+/// among the first few calls, which leaves the ends of the long functions out. (61 is prime: the
+/// fixtures pick their cases by the seed's small divisors.)
+pub fn late_stop(seed: u32) -> u32 {
+    if (seed / 61).is_multiple_of(2) {
+        u32::MAX
+    } else {
+        seed % 61
+    }
 }
 
 /// For a fixture's own fakes, last: counts the call, and if [`boundary_mapped_unwinding`] scheduled
@@ -111,7 +169,8 @@ pub fn may_unwind(c: &mut Cpu) {
     };
     let n = c.bus.read32(LOG_COUNT);
     c.bus.write32(LOG_COUNT, n + 1);
-    if n == c.bus.read32(LOG_UNWIND_AT) {
+    OWN_CALLS.with(|n| n.set(n.get() + 1));
+    if STOPS.with(|s| s.get()) != Stops::Standard && n == c.bus.read32(LOG_UNWIND_AT) {
         UNWINDS.with(|u| u.set(Some(unwinds + 1)));
         c.pc = 0xdead_0000 | n << 4;
     }
@@ -397,6 +456,7 @@ fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
         c.g[V1][0] = mix(h);
         c.pc = ret;
         if let Some(unwinds) = UNWINDS.with(|u| u.get())
+            && STOPS.with(|s| s.get()) != Stops::Own
             && n == u64::from(c.bus.read32(LOG_UNWIND_AT))
         {
             UNWINDS.with(|u| u.set(Some(unwinds + 1)));

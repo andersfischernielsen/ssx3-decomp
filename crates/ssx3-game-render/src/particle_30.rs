@@ -1091,10 +1091,12 @@ mod tests {
                 let w = c.bus.read32(points + 0x10);
                 c.bus.write32(points + 0x10, w ^ 0xa5a5_a5a5);
                 let bits = c.bus.read32(CTRL_LS_CLIP_BITS);
-                c.g[V0][0] = if (bits >> ((calls - 1) % 16)) & 1 == 1 {
-                    0xdead_beef_0000_0001
-                } else {
-                    0xdead_beef_0000_0000
+                // Clipped away is a whole zero; one in the low word alone is not.
+                let at = (calls - 1) % 16;
+                c.g[V0][0] = match (bits >> at & 1, bits >> (at + 16) & 1) {
+                    (1, _) => 0xdead_beef_0000_0001,
+                    (_, 1) => 0xdead_beef_0000_0000,
+                    _ => 0,
                 };
             }
             _ => {}
@@ -1105,6 +1107,7 @@ mod tests {
         } else {
             c.pc = c.g[RA][0] as u32;
         }
+        fakes::may_unwind(c);
     }
 
     macro_rules! ls_fakes {
@@ -1145,7 +1148,7 @@ mod tests {
     fn ps2_graphics_man_v73_boundary() {
         install_fakes();
         install_ls_fakes();
-        fakes::boundary(old_v73, new_v73, 192, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, ENTRY_V73);
             let valid = (seed / 2) % 2 == 1;
             let n: i32 = match seed % 8 {
@@ -1213,6 +1216,17 @@ mod tests {
             c.g[A1][0] = full64(&mut r) & 0xffff_ffff_0000_0000 | (n as u32) as u64;
             c.g[A2][0] = high_bits(&mut r, seed + 2, LS_VTXS + 0x30 * (seed % 2));
             c.g[A3][0] = full64(&mut r);
-        });
+        };
+        fakes::boundary(old_v73, new_v73, 192, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_v73,
+            new_v73,
+            512,
+            32,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 }

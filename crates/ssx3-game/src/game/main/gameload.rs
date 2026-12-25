@@ -17,14 +17,18 @@ use crate::events::back_edge_unwinds;
 
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw;
 
-pub(crate) use crate::game::render::lightman::gp_2 as gp;
-
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// `gp + off` (a gp-relative global) as a guest address.
+#[inline(always)]
+pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off as u32)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

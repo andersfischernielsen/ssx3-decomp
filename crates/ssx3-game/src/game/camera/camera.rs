@@ -14,7 +14,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::BackHeight;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::chase_reset_for_rider;
 pub(crate) use crate::game::fe::feasyncfile::sw_7 as sw_2;
 pub(crate) use crate::game::fe::ovstatepause::p;
-pub(crate) use crate::game::render::lightman::gp_2 as gp;
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -28,6 +27,12 @@ use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 use ssx3_ee_rt::vu0::Z;
+
+/// `gp + off` (a gp-relative global) as a guest address.
+#[inline(always)]
+pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off as u32)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

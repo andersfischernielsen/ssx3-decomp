@@ -168,7 +168,6 @@ pub fn mem_validate_block(c: &mut Cpu) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
 
     use ssx3_ee as ee;
 
@@ -188,10 +187,6 @@ pub(crate) mod tests {
     driven!(upl_gen, ee::s06::f_00254c48__generated);
 
     use crate::difftest::events::driven;
-
-    pub(crate) fn gated(c: &mut Cpu, gate: u32, magic: u32) -> bool {
-        c.bus.read32(gate) == magic
-    }
 
     driven!(recv_generated, ee::s06::f_00256730__generated);
 }

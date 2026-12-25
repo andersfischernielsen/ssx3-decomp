@@ -75,8 +75,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::render::particle::tests::gp_at;
-
     use ssx3_ee as ee;
 
     // ----------------------------------------------------------------- HUD
@@ -219,6 +217,10 @@ pub(crate) mod tests {
 
     use crate::difftest::elf_image;
     use crate::difftest::run_generated;
+
+    pub(crate) fn gp_at(off: i32) -> u32 {
+        GAME_GP.wrapping_add(off as u32)
+    }
 
     /// Control words of the `cOVStateHUD1P_Init` fixture (per machine): the
     /// gate for the callee fakes, and the "return -1" flags of the two

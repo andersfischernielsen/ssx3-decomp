@@ -6,10 +6,7 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-
-pub(crate) use crate::game::render::lightman::Oc49Mem;
-pub(crate) use crate::game::render::lightman::addu;
-pub(crate) use crate::game::render::lightman::off;
+use crate::guest::Addr;
 
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -18,6 +15,41 @@ use ssx3_ee_rt::vu0::Src;
 
 use ssx3_ee_rt::Cpu;
 
+/// Loads and stores as methods: a method's receiver borrow is two-phased, so
+/// an argument may read `c.g` as the original's address arithmetic does.
+pub(crate) trait Oc49Mem {
+    fn ldw(&mut self, a: u32) -> u64;
+    fn ldh(&mut self, a: u32) -> u64;
+    fn stw(&mut self, a: u32, v: u64);
+}
+
+impl Oc49Mem for Cpu {
+    #[inline(always)]
+    fn ldw(&mut self, a: u32) -> u64 {
+        Addr(a).lw(self)
+    }
+    #[inline(always)]
+    fn ldh(&mut self, a: u32) -> u64 {
+        Addr(a).lh(self)
+    }
+    #[inline(always)]
+    fn stw(&mut self, a: u32, v: u64) {
+        Addr(a).sw(self, v);
+    }
+}
+
+/// `addu`: 32-bit add, sign-extended into the 64-bit register.
+#[inline(always)]
+pub(crate) fn addu(a: u64, b: u64) -> u64 {
+    sx((a as u32).wrapping_add(b as u32))
+}
+
+/// `a + off`, 32-bit wrap.
+#[inline(always)]
+pub(crate) fn off(a: u32, o: u32) -> u32 {
+    a.wrapping_add(o)
+}
+
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
@@ -25,10 +57,17 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Intra-shard callees the generator called directly (its `jal` aliases).
 
 pub(crate) mod callee {
+    use crate::call::Callee;
+    use ssx3_ee as ee;
+    pub const SPATIAL_HASH_UPDATE: Callee = Callee {
+        addr: 0x0032_91e0,
+        f: ee::s10::SpatialHash_Update,
+    };
 
-    pub(crate) use crate::game::render::lightman::callee::SPATIAL_HASH_UPDATE;
-
-    pub(crate) use crate::game::render::lightman::callee::WORLD_GET_NASH;
+    pub const WORLD_GET_NASH: Callee = Callee {
+        addr: 0x002d_1be0,
+        f: ee::s09::World_GetNash,
+    };
 }
 
 /// `MultiSplineModifier` fields: the element array (`+0x3c`, stride 0x60) and

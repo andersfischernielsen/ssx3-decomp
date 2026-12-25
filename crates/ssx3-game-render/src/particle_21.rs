@@ -558,6 +558,7 @@ mod tests {
             );
         }
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn install_fakes() {
@@ -748,8 +749,19 @@ mod tests {
         fn new_entry(c: &mut Cpu) {
             a_draw_glyphs(c);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             setup(c, seed);
-        });
+        };
+        fakes::boundary(old_entry, new_entry, 64, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_entry,
+            new_entry,
+            16,
+            1,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 }

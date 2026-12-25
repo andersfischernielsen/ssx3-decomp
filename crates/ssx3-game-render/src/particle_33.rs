@@ -869,5 +869,15 @@ mod tests {
             c.bus.write64(RESULT, v);
         }
         fakes::boundary(old_entry, new_entry, 120, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_entry,
+            new_entry,
+            976,
+            61,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 }
