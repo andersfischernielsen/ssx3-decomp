@@ -5614,9 +5614,53 @@ mod tests {
         }
     }
 
+    thread_local! {
+        /// Set while the old side runs: the manager's own callees run their generated bodies.
+        static RAW_MANAGER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The old body [`raw_old`] runs.
+        static OLD_BODY: std::cell::Cell<Option<GuestFn>> = const { std::cell::Cell::new(None) };
+    }
+
+    macro_rules! raw_manager_callees {
+        ($(($fake:ident, $slot:ident, $generated:ident)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if RAW_MANAGER.with(|r| r.get()) {
+                        return ssx3_ee::s03::$generated(c);
+                    }
+                    fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::s03::$generated);
+                }
+            )*
+
+            fn install_raw_manager_callees() {
+                $(fakes::hook(addr_of_mut!(ssx3_ee::s03::$slot), $fake, fakes::prev_cell($fake));)*
+            }
+        };
+    }
+
+    // The old body's GetState/SetState/LoadSlot calls go through their override slots, where the
+    // typed ports would adopt the entry while the generated caller keeps writing its bytes raw
+    // (and the typed entry, flushed last, would undo those writes). On the old side they run
+    // their generated bodies on the fixture RAM instead.
+    raw_manager_callees!(
+        (raw_get_state, OVERRIDE_001A39C0, f_001a39c0__generated),
+        (raw_set_state, OVERRIDE_001A39D8, f_001a39d8__generated),
+        (raw_load_slot, OVERRIDE_001A3CD8, f_001a3cd8__generated),
+    );
+
+    /// The old body of [`boundary_async`], with the manager's own callees raw.
+    fn raw_old(c: &mut Cpu) {
+        let old = OLD_BODY.with(|o| o.get()).expect("an old body to run");
+        RAW_MANAGER.with(|r| r.set(true));
+        old(c);
+        RAW_MANAGER.with(|r| r.set(false));
+    }
+
     fn boundary_async(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+        install_raw_manager_callees();
+        OLD_BODY.with(|o| o.set(Some(old)));
         fakes::boundary_mapped(
-            old,
+            raw_old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
