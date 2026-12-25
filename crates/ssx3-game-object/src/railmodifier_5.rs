@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -108,7 +109,6 @@ const ALLOC_TAG: u32 = 0x0048_ea60;
 /// Stream v-table slots (byte offset into the table).
 const STREAM_WRITE_BYTES_SLOT: u32 = 0x8;
 const STREAM_WRITE_PTR_SLOT: u32 = 0x28;
-const STREAM_WRITE_BYTES_SIZE: u64 = 0x50;
 
 /// `SyncProcess::id` field and the object's "get id" v-table slot.
 const SYNC_ID: u32 = 0x14;
@@ -506,8 +506,10 @@ pub fn vram_heap_nodes_from_scratchpad(c: &mut Cpu, this_full: u64) -> R<()> {
 // --- UVScrollModifier_Save (0x0035fd98). -------------------------------------------------------
 
 /// `void UVScrollModifier_Save(UVScrollModifier* self, Stream* out)` (0x35fd98): call the
-/// stream's `write(data, size)` slot (`+0x8`/`+0xc`) with the modifier and `0x50` bytes.
+/// stream's `write(data, size)` slot (`+0x8`/`+0xc`) with the modifier and `0x50` bytes, which the
+/// stream copies out of the block: the scroller is released first.
 pub fn uv_scroll_modifier_save(c: &mut Cpu, self_full: u64, out_full: u64) -> R<()> {
+    c.release_object(self_full as u32);
     let out = out_full as u32;
     let vt = c.lw(out) as u32;
     let (delta, target) = vtable_slot(c, vt, STREAM_WRITE_BYTES_SLOT);
@@ -515,7 +517,16 @@ pub fn uv_scroll_modifier_save(c: &mut Cpu, self_full: u64, out_full: u64) -> R<
     let _ = call_full(
         c,
         target,
-        [this_arg, self_full, STREAM_WRITE_BYTES_SIZE, 0, 0, 0, 0, 0],
+        [
+            this_arg,
+            self_full,
+            UvScrollModifier::SIZE as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
     )?;
     Ok(())
 }
@@ -1441,6 +1452,7 @@ mod tests {
     }
 
     fn old_uv_save(c: &mut Cpu) {
+        c.release_object(c.g[A0][0] as u32);
         ssx3_ee::s12::f_0035fd98__generated(c);
         record_v0(c);
     }
@@ -1733,6 +1745,18 @@ mod tests {
     // Straight-line: stream slot +0x8/+0xc with signed deltas; args `(out + delta, whole self
     // lane, 0x50)`; synthetic miss target.
 
+    /// The stream of `UVScrollModifier_Save`: it copies `a2` bytes out of `a1`.
+    fn miss_stream_copies(c: &mut Cpu, target: u32) {
+        let (from, len) = (c.g[A1][0] as u32, c.g[A2][0] as usize);
+        assert!(
+            c.live_object::<UvScrollModifier>(from).is_none(),
+            "the block belongs to the stream now"
+        );
+        let bytes = c.bus.read_bytes(from, len);
+        c.bus.write_bytes(F + 0x1_b800, &bytes);
+        fakes::fake_call(c, target);
+    }
+
     #[test]
     fn uv_scroll_modifier_save_boundary() {
         fakes::boundary(old_uv_save, new_uv_save, 80, &|c, seed| {
@@ -1741,6 +1765,11 @@ mod tests {
             let out = F + 0x1_a000;
             let vt = F + 0x1_b000;
             fill(c, &mut r, this, 0x50 / 4);
+            if r.next_u32() % 2 == 0 {
+                c.object::<UvScrollModifier>(this);
+                fill(c, &mut r, this, UvScrollModifier::SIZE / 4);
+            }
+            c.hooks.miss = miss_stream_copies;
             fill(c, &mut r, out, 0x10 / 4);
             fill(c, &mut r, vt, 0x20 / 4);
             put32(c, out, vt);

@@ -14,8 +14,7 @@
 //!
 //! Floats: `DeferMan_InternMatrixRecord` compares record key words on [`FpuF32`] (the PS2
 //! `c.eq.s` total order); `UVScrollModifier_GetMatrix` runs every scalar `mul.s`/`add.s`/`sub.s`
-//! on [`FpuF32`] in the old operation order, re-reading the modifier's axis fields between the
-//! matrix stores as the original does (so an aliasing `m` matches), and folds `Math_SinCos` into
+//! on [`FpuF32`] in the old operation order and folds `Math_SinCos` into
 //! the same pure PS2 sin/cos core as `crates/ssx3-game-object/src/floatingnode.rs` (the crate does
 //! not depend on `ssx3-game-util`). The identity matrix at `0x004ff1a0` is still read from guest
 //! RAM; the other functions do no float arithmetic.
@@ -37,6 +36,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -106,13 +106,7 @@ const TEX_MAN_HEAP_LARGE: u32 = 0x4350;
 const TEX_MAN_HEAP_OWNER: u32 = 0x08;
 const TEX_MAN_FREE_LIST_ENTRIES: u32 = 499;
 
-/// `UVScrollModifier` fields and the identity matrix copied for a zero angle.
-const UV_ANGLE: u32 = 0x10;
-const UV_AXIS_X: u32 = 0x20;
-const UV_AXIS_Y: u32 = 0x24;
-const UV_AXIS_Z: u32 = 0x28;
-const UV_TRANS_U: u32 = 0x30;
-const UV_TRANS_V: u32 = 0x34;
+/// The identity matrix `UVScrollModifier_GetMatrix` copies for a zero angle.
 const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
 
 /// The pure `Math_SinCos` core constants (the same as `ssx3_game_util::math_sincos`).
@@ -131,11 +125,6 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-#[inline]
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
 }
 
 #[inline]
@@ -537,13 +526,14 @@ pub fn tex_man_init_table(c: &mut Cpu, this_full: u64) -> R<()> {
 
 /// `float* UVScrollModifier_GetMatrix(UVScrollModifier* self, float m[4][4])` (0x35fc20):
 /// with a zero angle copy the identity matrix at `0x004ff1a0` into `m`; otherwise build the
-/// Rodrigues rotation `t*a*a^T + c*I + s*[a]x` from the modifier's axis (re-reading the axis
-/// fields between matrix stores, as the original does) and the sine/cosine of its angle; then
-/// write the UV translation into the last row and return the whole incoming `m` pointer.
+/// Rodrigues rotation `t*a*a^T + c*I + s*[a]x` from the modifier's axis and the sine/cosine of
+/// its angle; then write the UV translation into the last row and return the whole incoming `m`
+/// pointer (a buffer of the caller's, which must not overlap the modifier or the identity).
 pub fn uv_scroll_modifier_get_matrix(c: &mut Cpu, this: u32, m_full: u64) -> u64 {
     let m = m_full as u32;
     let zero = FpuF32::ZERO;
-    let angle = rdf(c, this.wrapping_add(UV_ANGLE));
+    let (angle, [ax, ay, az, _], u, v) =
+        c.read_object(this, |s: &UvScrollModifier| (s.angle, s.axis, s.u, s.v));
     if angle.eq_s(zero) {
         let mut q = [0u128; 4];
         for (i, v) in q.iter_mut().enumerate() {
@@ -555,49 +545,20 @@ pub fn uv_scroll_modifier_get_matrix(c: &mut Cpu, this: u32, m_full: u64) -> u64
     } else {
         let (sin, cos) = sin_cos(angle);
         let one = FpuF32::ONE;
-        let ax = rdf(c, this.wrapping_add(UV_AXIS_X));
-        let ay = rdf(c, this.wrapping_add(UV_AXIS_Y));
-        let az = rdf(c, this.wrapping_add(UV_AXIS_Z));
         let t = one - cos;
-        let tx = t * ax;
-        let sy = sin * ay;
-        let sz = sin * az;
-        let m00 = tx * ax + cos;
-        let sx_ = sin * ax;
-        let ty = t * ay;
-        let tz = t * az;
-        wrf(c, m, m00);
-        let m10 = tx * rdf(c, this.wrapping_add(UV_AXIS_Y)) + sz;
-        wrf(c, m.wrapping_add(0x10), m10);
-        let az1 = rdf(c, this.wrapping_add(UV_AXIS_Z));
-        wrf(c, m.wrapping_add(0x30), zero);
-        let m20 = tx * az1 - sy;
-        wrf(c, m.wrapping_add(0x20), m20);
-        let m01 = ty * rdf(c, this.wrapping_add(UV_AXIS_X)) - sz;
-        wrf(c, m.wrapping_add(0x04), m01);
-        let m11 = ty * rdf(c, this.wrapping_add(UV_AXIS_Y)) + cos;
-        wrf(c, m.wrapping_add(0x14), m11);
-        let az2 = rdf(c, this.wrapping_add(UV_AXIS_Z));
-        wrf(c, m.wrapping_add(0x34), zero);
-        let m21 = ty * az2 + sx_;
-        wrf(c, m.wrapping_add(0x24), m21);
-        let m02 = tz * rdf(c, this.wrapping_add(UV_AXIS_X)) + sy;
-        wrf(c, m.wrapping_add(0x08), m02);
-        let m12 = tz * rdf(c, this.wrapping_add(UV_AXIS_Y)) - sx_;
-        wrf(c, m.wrapping_add(0x18), m12);
-        let az3 = rdf(c, this.wrapping_add(UV_AXIS_Z));
-        wrf(c, m.wrapping_add(0x2c), zero);
-        let tz_az = tz * az3;
-        wrf(c, m.wrapping_add(0x3c), one);
-        wrf(c, m.wrapping_add(0x38), zero);
-        wrf(c, m.wrapping_add(0x0c), zero);
-        let m22 = tz_az + cos;
-        wrf(c, m.wrapping_add(0x1c), zero);
-        wrf(c, m.wrapping_add(0x28), m22);
+        let (tx, ty, tz) = (t * ax, t * ay, t * az);
+        let (sx_, sy, sz) = (sin * ax, sin * ay, sin * az);
+        let rows = [
+            [tx * ax + cos, ty * ax - sz, tz * ax + sy, zero],
+            [tx * ay + sz, ty * ay + cos, tz * ay - sx_, zero],
+            [tx * az - sy, ty * az + sx_, tz * az + cos, zero],
+            [zero, zero, zero, one],
+        ];
+        for (i, w) in rows.iter().flatten().enumerate() {
+            wrf(c, m.wrapping_add(4 * i as u32), *w);
+        }
     }
-    let u = rdf(c, this.wrapping_add(UV_TRANS_U));
     wrf(c, m.wrapping_add(0x30), u);
-    let v = rdf(c, this.wrapping_add(UV_TRANS_V));
     wrf(c, m.wrapping_add(0x34), v);
     m_full
 }
@@ -1235,12 +1196,12 @@ mod tests {
     // --- UVScrollModifier_GetMatrix. ---------------------------------------------------------
     // Branches: angle zero and -0 (identity quadword copy from 0x4ff1a0); nonzero angles through
     // the folded Math_SinCos core (the old Math_SinCos call is dropped from the call log) with
-    // edge-case axis, translation and matrix values; the original's axis re-reads between the
-    // stores; `m` overlapping the modifier (axis/first words/self) and whole-pointer return
-    // including high garbage. The old generated Math_SinCos reads its `.lit4` constants from
+    // edge-case axis, translation and matrix values; a live modifier whose block holds other
+    // words; whole-pointer return including high garbage. The old generated Math_SinCos reads its `.lit4` constants from
     // GP-relative RAM, written here to the real values.
 
     fn old_get_matrix(c: &mut Cpu) {
+        c.release_object(UV_SELF);
         ssx3_ee::s12::f_0035fc20__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1304,8 +1265,8 @@ mod tests {
                     3 => r.f32(1.0),
                     _ => r.edge_f32(),
                 };
-                put32(c, UV_SELF + UV_ANGLE, angle);
-                for off in [UV_AXIS_X, UV_AXIS_Y, UV_AXIS_Z, UV_TRANS_U, UV_TRANS_V] {
+                put32(c, UV_SELF + 0x10, angle);
+                for off in [0x20, 0x24, 0x28, 0x30, 0x34] {
                     let v = if seed % 3 == 0 {
                         r.edge_f32()
                     } else {
@@ -1313,15 +1274,13 @@ mod tests {
                     };
                     put32(c, UV_SELF + off, v);
                 }
+                if r.next_u32() % 2 == 0 {
+                    c.object::<UvScrollModifier>(UV_SELF);
+                    fill(c, &mut r, UV_SELF, UvScrollModifier::SIZE / 4);
+                }
                 fill(c, &mut r, UV_MATRIX, 0x40 / 4);
-                let m = match seed % 7 {
-                    0 => UV_SELF + UV_ANGLE,
-                    1 => UV_SELF + UV_TRANS_U,
-                    2 => UV_SELF,
-                    _ => UV_MATRIX,
-                };
                 c.g[A0][0] = high_bits(&mut r, seed) | UV_SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | m as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | UV_MATRIX as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },

@@ -9,7 +9,7 @@
 //! level bodies read no other argument register (`a2`, `a3`, `t0`..`t3`, `f14`, `f15`), and
 //! the typed caller passes zeros there.
 //!
-//! The objects keep their guest layout (the register-level readers of the same words remain),
+//! The UV scroller is a typed object ([`UvScrollModifier`]); the other two keep their guest layout,
 //! through the named offsets below. Nothing of the old frames, saved registers, cycle charges or
 //! the FCC latch is kept: the bodies are typed functions over the guest words, and a callee that
 //! unwinds ends them.
@@ -39,6 +39,7 @@
 use crate::abi::{arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use crate::uv_scroll::UvScrollModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -75,13 +76,8 @@ const TEX_SIGNAL_NEXT_TEXTURE: u64 = 302;
 /// The textures `SetTexture` can pick are the indices `0..TEX_PICK_LIMIT`.
 const TEX_PICK_LIMIT: FpuF32 = FpuF32(0x4110_0000);
 
-/// The UV scroller's words (floats): `TimeOn`, `TimeOff`, `UV` (two) and `UVScroll` (two).
-const UV_TIME_ON: u32 = 0x8;
-const UV_TIME_OFF: u32 = 0xc;
-const UV_U: u32 = 0x30;
-const UV_V: u32 = 0x34;
-const UV_SCROLL_U: u32 = 0x38;
-const UV_SCROLL_V: u32 = 0x3c;
+/// The word of the UV scroller a signal stores into.
+type UvWord = fn(&mut UvScrollModifier) -> &mut FpuF32;
 
 /// One group of the UV scroller's signals: the first id of the pair (the group is picked by
 /// the id's low word), the range the value must lie in (both ends included), and the word the
@@ -91,8 +87,8 @@ struct UvGroup {
     min: FpuF32,
     max: FpuF32,
     pivot: u64,
-    at_pivot: u32,
-    elsewhere: u32,
+    at_pivot: UvWord,
+    elsewhere: UvWord,
 }
 
 /// The groups: the scroll offsets (201 stores the U word, 200 the V word), the on and off times
@@ -103,24 +99,24 @@ const UV_GROUPS: [UvGroup; 3] = [
         min: FpuF32(0xbf80_0000),
         max: FpuF32(0x3f80_0000),
         pivot: 201,
-        at_pivot: UV_SCROLL_U,
-        elsewhere: UV_SCROLL_V,
+        at_pivot: |m| &mut m.scroll_u,
+        elsewhere: |m| &mut m.scroll_v,
     },
     UvGroup {
         first: 202,
         min: FpuF32(0),
         max: FpuF32(0x4270_0000),
         pivot: 202,
-        at_pivot: UV_TIME_ON,
-        elsewhere: UV_TIME_OFF,
+        at_pivot: |m| &mut m.time_on,
+        elsewhere: |m| &mut m.time_off,
     },
     UvGroup {
         first: 204,
         min: FpuF32(0xc080_0000),
         max: FpuF32(0x4080_0000),
         pivot: 204,
-        at_pivot: UV_U,
-        elsewhere: UV_V,
+        at_pivot: |m| &mut m.u,
+        elsewhere: |m| &mut m.v,
     },
 ];
 
@@ -250,7 +246,7 @@ pub fn uv_scroll_modifier_set_param(c: &mut Cpu, this: u32, id: u64, value: FpuF
                 } else {
                     g.elsewhere
                 };
-                wr_float(c, at(this, word), value);
+                *word(c.object(this)) = value;
             }
             return;
         }
@@ -850,12 +846,21 @@ mod tests {
 
     // --- UVScrollModifier_SetParam. --------------------------------------------------------------
 
-    wrapped!(old_uv, ssx3_ee::s12::f_0035fb30__generated);
+    fn old_uv_released(c: &mut Cpu) {
+        c.release_object(UV);
+        ssx3_ee::s12::f_0035fb30__generated(c);
+    }
+    wrapped!(old_uv, old_uv_released);
     wrapped!(typed_uv, a_uv_scroll_set_param);
 
-    // The scroller: random words (every word a value can land in).
+    // The scroller: random words (every word a value can land in); half of the time a live
+    // object whose block then holds other words.
     fn uv_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, UV, 0x20);
+        if r.next_u32() % 2 == 0 {
+            c.object::<UvScrollModifier>(UV);
+            fill(c, r, UV, UvScrollModifier::SIZE / 4);
+        }
         let (id, value) = case(seed, &UV_IDS);
         args64(c, &[junk(r, UV), id]);
         c.f[12] = value;

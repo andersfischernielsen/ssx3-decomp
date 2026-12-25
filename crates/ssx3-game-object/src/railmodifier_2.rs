@@ -3,7 +3,8 @@
 //! object-node helpers, the rail-modifier destructors and list-node destructors, the float and
 //! spring rail mesh getters, the transform-bounds setters and the anim-object query helpers.
 //!
-//! Modifier, anim, stream and descriptor records stay in guest RAM at their original layouts and
+//! The UV scroller is a typed object ([`UvScrollModifier`]). The other modifier, anim, stream and
+//! descriptor records stay in guest RAM at their original layouts and
 //! are reached through the named offsets below. Calls into code that is still register-level
 //! (same-unit callees included) stay `call_full` calls by address with whole 64-bit argument
 //! lanes, so the call logs match the generated bodies'. The shared deleting-destructor and
@@ -26,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,19 +63,7 @@ const TEX_FLIP_V02_SLOT: u32 = 0x10;
 const TEX_FLIP_V03_SLOT: u32 = 0x18;
 const TEX_FLIP_FLAGS: u64 = 0x18;
 
-/// `UVScrollModifier` fields.
-const UV_MODE: u32 = 0x00;
-const UV_TIME: u32 = 0x04;
-const UV_CYCLE: u32 = 0x08;
-const UV_DELAY: u32 = 0x0c;
-const UV_PHASE: u32 = 0x10;
-const UV_PHASE_STEP: u32 = 0x14;
-const UV_AXIS_QUAD: u32 = 0x20;
-const UV_U: u32 = 0x30;
-const UV_V: u32 = 0x34;
-const UV_DU: u32 = 0x38;
-const UV_DV: u32 = 0x3c;
-const UV_RUNNING: u32 = 0x40;
+/// The fields of a `UVScrollModifier` descriptor, and the stream call that loads one.
 const UV_DESC_MODE: u32 = 0x04;
 const UV_DESC_U: u32 = 0x08;
 const UV_DESC_V: u32 = 0x0c;
@@ -86,7 +76,6 @@ const UV_DESC_AXIS: u32 = 0x24;
 const UV_DESC_AXIS_Y: u32 = 0x28;
 const UV_DESC_AXIS_Z: u32 = 0x2c;
 const UV_STREAM_CTOR_SLOT: u32 = 0x10;
-const UV_STREAM_CTOR_LEN: u64 = 0x50;
 
 /// Stream virtual slots (`{ i16 delta; i16; u32 fn }`).
 const STREAM_SAVE_SLOT: u32 = 0x08;
@@ -209,6 +198,14 @@ fn reset_vtable_and_delete(
 fn copy_quad(c: &mut Cpu, dst: u32, src: u32) {
     let q = c.bus.read128(src);
     c.bus.write128(dst, q);
+}
+
+/// The clock rate the app manager holds.
+#[inline]
+fn uv_clock_rate(c: &mut Cpu) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    let clock = rd32(c, gp.wrapping_add(GP_APPMAN_PTR));
+    FpuF32::from_i32(c.bus.read32(clock.wrapping_add(APPMAN_RATE)) as i32)
 }
 
 /// The 60-Hz-normalised UV velocity step (`60 / rate`, exactly 1 at 60 Hz).
@@ -385,38 +382,33 @@ pub fn tex_flip_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
 /// initialise the modifier from its descriptor (speed step `d+0x20 * (1 / rate)`, axis quadword
 /// `(d+0x24, d+0x28, d+0x2c, 0)`, running = 1) and return the whole incoming `self`.
 pub fn uv_scroll_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> u64 {
-    let this = this_full as u32;
     let desc = desc_full as u32;
-    let gp = c.g[GP][0] as u32;
-    let clock = rd32(c, gp.wrapping_add(GP_APPMAN_PTR));
-    wr32(c, this.wrapping_add(UV_RUNNING), 1);
+    let step = FpuF32::ONE.div(uv_clock_rate(c));
     let mode = rd32(c, desc.wrapping_add(UV_DESC_MODE));
-    wr32(c, this.wrapping_add(UV_MODE), mode);
-    let u = rd_fpu(c, desc.wrapping_add(UV_DESC_U));
-    wr_fpu(c, this.wrapping_add(UV_U), u);
-    let v = rd_fpu(c, desc.wrapping_add(UV_DESC_V));
-    wr_fpu(c, this.wrapping_add(UV_V), v);
-    let cycle = rd_fpu(c, desc.wrapping_add(UV_DESC_CYCLE));
-    wr_fpu(c, this.wrapping_add(UV_CYCLE), cycle);
-    let delay = rd_fpu(c, desc.wrapping_add(UV_DESC_DELAY));
-    wr32(c, this.wrapping_add(UV_TIME), 0);
-    wr_fpu(c, this.wrapping_add(UV_DELAY), delay);
-    wr32(c, this.wrapping_add(UV_PHASE), 0);
-    let rate_bits = c.bus.read32(clock.wrapping_add(APPMAN_RATE));
-    let rate = FpuF32::from_i32(rate_bits as i32);
-    let phase_step_in = rd_fpu(c, desc.wrapping_add(UV_DESC_PHASE_STEP));
-    let inv = FpuF32::ONE.div(rate);
-    let phase_step = phase_step_in * inv;
-    wr_fpu(c, this.wrapping_add(UV_PHASE_STEP), phase_step);
-    let axis_x = rd_fpu(c, desc.wrapping_add(UV_DESC_AXIS));
-    let axis_y = rd_fpu(c, desc.wrapping_add(UV_DESC_AXIS_Y));
-    let axis_z = rd_fpu(c, desc.wrapping_add(UV_DESC_AXIS_Z));
-    let quad = (axis_x.0 as u128) | ((axis_y.0 as u128) << 32) | ((axis_z.0 as u128) << 64);
-    c.bus.write128(this.wrapping_add(UV_AXIS_QUAD), quad);
-    let du = rd_fpu(c, desc.wrapping_add(UV_DESC_DU));
-    wr_fpu(c, this.wrapping_add(UV_DU), du);
-    let dv = rd_fpu(c, desc.wrapping_add(UV_DESC_DV));
-    wr_fpu(c, this.wrapping_add(UV_DV), dv);
+    let word = |c: &mut Cpu, off: u32| rd_fpu(c, desc.wrapping_add(off));
+    let (u, v) = (word(c, UV_DESC_U), word(c, UV_DESC_V));
+    let (scroll_u, scroll_v) = (word(c, UV_DESC_DU), word(c, UV_DESC_DV));
+    let (time_on, time_off) = (word(c, UV_DESC_CYCLE), word(c, UV_DESC_DELAY));
+    let angle_step = word(c, UV_DESC_PHASE_STEP) * step;
+    let axis = [
+        word(c, UV_DESC_AXIS),
+        word(c, UV_DESC_AXIS_Y),
+        word(c, UV_DESC_AXIS_Z),
+        FpuF32::ZERO,
+    ];
+
+    c.with_view(this_full as u32, |m: &mut UvScrollModifier| {
+        m.mode = mode;
+        m.time = FpuF32::ZERO;
+        m.time_on = time_on;
+        m.time_off = time_off;
+        m.angle = FpuF32::ZERO;
+        m.angle_step = angle_step;
+        m.axis = axis;
+        (m.u, m.v) = (u, v);
+        (m.scroll_u, m.scroll_v) = (scroll_u, scroll_v);
+        m.running = 1;
+    });
     this_full
 }
 
@@ -424,8 +416,9 @@ pub fn uv_scroll_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> u
 
 /// `UVScrollModifier* UVScrollModifier_ctor_2(UVScrollModifier* self, Stream* s)` (0x35f788):
 /// call stream slot 2 (`vt+0x10`, `(receiver, self, 0x50)`) with the whole incoming `self` lane
-/// and return that whole lane.
+/// and return that whole lane. The stream writes the block, so no object may live there.
 pub fn uv_scroll_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
+    c.release_object(this_full as u32);
     let stream = stream_full as u32;
     let vt = rd32(c, stream);
     let (delta, target) = vtable_slot(c, vt, UV_STREAM_CTOR_SLOT);
@@ -435,7 +428,7 @@ pub fn uv_scroll_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) 
         [
             sx(stream.wrapping_add(delta)),
             this_full,
-            UV_STREAM_CTOR_LEN,
+            UvScrollModifier::SIZE as u64,
             0,
             0,
             0,
@@ -453,129 +446,89 @@ pub fn uv_scroll_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) 
 /// the cycle after `CYCLE` (reversing the velocity in modes 2 and 6), move the UV offset (mode 6
 /// along the triangular speed ramp area) and wrap it into `[-1, 1]`.
 pub fn uv_scroll_modifier_update(c: &mut Cpu, this_full: u64) {
+    let gp = c.g[GP][0] as u32;
+    let step = FpuF32::ONE.div(uv_clock_rate(c));
+    let wrap = rd_fpu(c, gp.wrapping_sub(GP_UV_WRAP_BACK));
+    let scale = uv_velocity_scale(c);
+    uv_scroll_advance(c.object(this_full as u32), step, wrap, scale);
+}
+
+/// The body of `UVScrollModifier_Update`: one tick of `step` seconds; `wrap` is the bound of the
+/// angle step, `scale` the 60 Hz factor of the scroll.
+fn uv_scroll_advance(m: &mut UvScrollModifier, step: FpuF32, wrap: FpuF32, scale: FpuF32) {
     const ZERO: FpuF32 = FpuF32::ZERO;
     const ONE: FpuF32 = FpuF32::ONE;
-    const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
     const HALF: FpuF32 = FpuF32(0x3f00_0000);
-    let this = this_full as u32;
-    let gp = c.g[GP][0] as u32;
 
-    let cycle = rd_fpu(c, this.wrapping_add(UV_CYCLE));
-    if !ZERO.lt(cycle) {
-        let delay = rd_fpu(c, this.wrapping_add(UV_DELAY));
-        if !ZERO.lt(delay) {
-            return;
-        }
+    if !ZERO.lt(m.time_on) && !ZERO.lt(m.time_off) {
+        return;
     }
+    m.time = m.time + step;
 
-    let clock = rd32(c, gp.wrapping_add(GP_APPMAN_PTR));
-    let rate_bits = c.bus.read32(clock.wrapping_add(APPMAN_RATE));
-    let rate = FpuF32::from_i32(rate_bits as i32);
-    let old_time = rd_fpu(c, this.wrapping_add(UV_TIME));
-    let running_word = c.lw(this.wrapping_add(UV_RUNNING));
-    let time_step = ONE.div(rate);
-    let time = old_time + time_step;
-    wr_fpu(c, this.wrapping_add(UV_TIME), time);
-
-    if running_word == 0 {
-        let delay = rd_fpu(c, this.wrapping_add(UV_DELAY));
-        if delay.le(time) {
-            let start = ZERO.lt(cycle);
-            wr_fpu(c, this.wrapping_add(UV_TIME), ZERO);
-            if start {
-                wr32(c, this.wrapping_add(UV_RUNNING), 1);
+    if m.running == 0 {
+        if m.time_off.le(m.time) {
+            m.time = ZERO;
+            if ZERO.lt(m.time_on) {
+                m.running = 1;
             }
         }
         return;
     }
 
-    let phase_step = rd_fpu(c, this.wrapping_add(UV_PHASE_STEP));
-    if !phase_step.eq_s(ZERO) {
-        let step = phase_step;
-        let phase = rd_fpu(c, this.wrapping_add(UV_PHASE)) + step;
-        let wrap = rd_fpu(c, gp.wrapping_sub(GP_UV_WRAP_BACK));
-        let over = wrap.le(step);
-        wr_fpu(c, this.wrapping_add(UV_PHASE), phase);
-        let wrapped = if over {
-            Some(step - wrap)
-        } else if step.le(wrap) {
-            Some(step + wrap)
-        } else {
-            None
-        };
-        if let Some(w) = wrapped {
-            wr_fpu(c, this.wrapping_add(UV_PHASE_STEP), w);
+    let turn = m.angle_step;
+    if !turn.eq_s(ZERO) {
+        m.angle = m.angle + turn;
+        if wrap.le(turn) {
+            m.angle_step = turn - wrap;
+        } else if turn.le(wrap) {
+            m.angle_step = turn + wrap;
         }
     }
 
-    let time_now = rd_fpu(c, this.wrapping_add(UV_TIME));
-    let cycle_now = rd_fpu(c, this.wrapping_add(UV_CYCLE));
-    if cycle_now.le(time_now) {
-        wr32(c, this.wrapping_add(UV_TIME), 0);
-        let delay = rd_fpu(c, this.wrapping_add(UV_DELAY));
-        let time_zero = rd_fpu(c, this.wrapping_add(UV_TIME));
-        if time_zero.lt(delay) {
-            wr32(c, this.wrapping_add(UV_RUNNING), 0);
+    if m.time_on.le(m.time) {
+        m.time = ZERO;
+        if ZERO.lt(m.time_off) {
+            m.running = 0;
         }
-        let mode = c.lw(this.wrapping_add(UV_MODE));
-        if mode == 2 || mode == 6 {
-            let du = rd_fpu(c, this.wrapping_add(UV_DU));
-            let dv = rd_fpu(c, this.wrapping_add(UV_DV));
-            let neg_du = -du;
-            let neg_dv = -dv;
-            wr_fpu(c, this.wrapping_add(UV_DU), neg_du);
-            wr_fpu(c, this.wrapping_add(UV_DV), neg_dv);
+        if m.mode == 2 || m.mode == 6 {
+            m.scroll_u = -m.scroll_u;
+            m.scroll_v = -m.scroll_v;
         }
     }
-
-    if c.lw(this.wrapping_add(UV_RUNNING)) == 0 {
+    if m.running == 0 {
         return;
     }
-    let mode = c.lw(this.wrapping_add(UV_MODE));
-    if mode != 6 {
-        let scale = uv_velocity_scale(c);
-        let u = rd_fpu(c, this.wrapping_add(UV_U)) + rd_fpu(c, this.wrapping_add(UV_DU)) * scale;
-        let v = rd_fpu(c, this.wrapping_add(UV_V)) + rd_fpu(c, this.wrapping_add(UV_DV)) * scale;
-        wr_fpu(c, this.wrapping_add(UV_U), u);
-        wr_fpu(c, this.wrapping_add(UV_V), v);
-    } else {
-        let du = rd_fpu(c, this.wrapping_add(UV_DU));
-        let negative = du.lt(ZERO);
-        let cycle = rd_fpu(c, this.wrapping_add(UV_CYCLE));
-        let t = if negative {
-            rd_fpu(c, this.wrapping_add(UV_TIME))
-        } else {
-            cycle - rd_fpu(c, this.wrapping_add(UV_TIME))
-        };
-        let first_half = t.lt(cycle * HALF);
-        let dv = rd_fpu(c, this.wrapping_add(UV_DV));
-        let rate = ONE.div(cycle);
-        let (du_t, dv_t) = if first_half {
-            (du * t, dv * t)
-        } else {
-            let rest = cycle - t;
-            (du * rest, dv * rest)
-        };
-        let scale = uv_velocity_scale(c);
-        let step_u = du_t * rate * scale;
-        let step_v = dv_t * rate * scale;
-        let v = rd_fpu(c, this.wrapping_add(UV_V)) + step_v;
-        let u = rd_fpu(c, this.wrapping_add(UV_U)) + step_u;
-        wr_fpu(c, this.wrapping_add(UV_V), v);
-        wr_fpu(c, this.wrapping_add(UV_U), u);
-    }
 
-    let u_now = rd_fpu(c, this.wrapping_add(UV_U));
-    if ONE.lt(u_now) {
-        wr_fpu(c, this.wrapping_add(UV_U), u_now - ONE);
-    } else if u_now.lt(MINUS_ONE) {
-        wr_fpu(c, this.wrapping_add(UV_U), u_now + ONE);
+    if m.mode != 6 {
+        m.u = m.u + m.scroll_u * scale;
+        m.v = m.v + m.scroll_v * scale;
+    } else {
+        let t = if m.scroll_u.lt(ZERO) {
+            m.time
+        } else {
+            m.time_on - m.time
+        };
+        let rate = ONE.div(m.time_on);
+        let ramp = if t.lt(m.time_on * HALF) {
+            t
+        } else {
+            m.time_on - t
+        };
+        m.u = m.u + m.scroll_u * ramp * rate * scale;
+        m.v = m.v + m.scroll_v * ramp * rate * scale;
     }
-    let v_now = rd_fpu(c, this.wrapping_add(UV_V));
-    if ONE.lt(v_now) {
-        wr_fpu(c, this.wrapping_add(UV_V), v_now - ONE);
-    } else if v_now.lt(MINUS_ONE) {
-        wr_fpu(c, this.wrapping_add(UV_V), v_now + ONE);
+    m.u = uv_wrap(m.u);
+    m.v = uv_wrap(m.v);
+}
+
+/// An offset outside `[-1, 1]` moved by one towards it (once: a signal can set up to 4).
+fn uv_wrap(x: FpuF32) -> FpuF32 {
+    if FpuF32::ONE.lt(x) {
+        x - FpuF32::ONE
+    } else if x.lt(-FpuF32::ONE) {
+        x + FpuF32::ONE
+    } else {
+        x
     }
 }
 
@@ -1751,6 +1704,36 @@ mod tests {
         });
     }
 
+    // --- The UV scroller as a live object. -----------------------------------------------------
+
+    /// Half of the time a live scroller at `at` (with the words it holds now), whose block then
+    /// holds other words.
+    fn uv_maybe_live(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 0 {
+            c.object::<UvScrollModifier>(at);
+            fill(c, r, at, UvScrollModifier::SIZE / 4);
+        }
+    }
+
+    /// The old bodies work on the block: they get the live scroller's words.
+    fn uv_released(c: &mut Cpu, body: GuestFn) {
+        c.release_object(c.g[A0][0] as u32);
+        body(c);
+    }
+
+    /// The stream of `UVScrollModifier_ctor_2`: it writes `a2` bytes to `a1`.
+    fn miss_stream_fills(c: &mut Cpu, target: u32) {
+        let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        assert!(
+            c.live_object::<UvScrollModifier>(to).is_none(),
+            "the block belongs to the stream now"
+        );
+        for off in (0..len).step_by(4) {
+            put32(c, to.wrapping_add(off), 0x5eed_0000 + off);
+        }
+        fakes::fake_call(c, target);
+    }
+
     // --- UVScrollModifier_ctor (0x35f6e8). ----------------------------------------------------
     // Leaf (no guest calls). Branches: none; rate values 30/60/120/240, random descriptor words
     // and edge floats, high halves on both pointer lanes.
@@ -1758,7 +1741,7 @@ mod tests {
     pair_u64!(
         old_uv_ctor,
         new_uv_ctor,
-        ssx3_ee::s12::f_0035f6e8__generated,
+        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f6e8__generated),
         a_uv_scroll_modifier_ctor
     );
 
@@ -1779,7 +1762,7 @@ mod tests {
                 put32(
                     c,
                     CLOCK.wrapping_add(APPMAN_RATE),
-                    [30u32, 60, 120, 24][(seed / 2) as usize % 4],
+                    [30u32, 60, 120, 240][(seed / 2) as usize % 4],
                 );
                 put32(c, desc.wrapping_add(UV_DESC_MODE), r.next_u32());
                 for off in [
@@ -1801,6 +1784,7 @@ mod tests {
                     };
                     put32(c, desc.wrapping_add(off), v);
                 }
+                uv_maybe_live(c, &mut r, this);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1818,7 +1802,7 @@ mod tests {
     pair_u64!(
         old_uv_ctor_2,
         new_uv_ctor_2,
-        ssx3_ee::s12::f_0035f788__generated,
+        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f788__generated),
         a_uv_scroll_modifier_ctor_2
     );
 
@@ -1841,6 +1825,8 @@ mod tests {
                 delta_for(seed, &mut r),
                 fakes::FAKE,
             );
+            uv_maybe_live(c, &mut r, this);
+            c.hooks.miss = miss_stream_fills;
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
             c.g[A2][0] = full64(&mut r);
@@ -1858,7 +1844,7 @@ mod tests {
     pair_void!(
         old_uv_update,
         new_uv_update,
-        ssx3_ee::s12::f_0035f7d0__generated,
+        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f7d0__generated),
         a_uv_scroll_modifier_update
     );
 
@@ -1880,21 +1866,21 @@ mod tests {
                 let delay = pick(&mut r, &[0.0f32, 0.5, -1.0, 3.0, 0.01], (seed / 3) as usize);
                 let time = pick(&mut r, &[0.0f32, 0.2, 0.6, 1.0, 1.5], (seed / 5) as usize)
                     * cycle.abs().max(0.5);
-                put32(c, m, [0u32, 2, 6, 6, 1, 3][(seed / 11) as usize % 6]);
-                put32(c, m.wrapping_add(UV_CYCLE), f(cycle));
-                put32(c, m.wrapping_add(UV_TIME), f(time));
-                put32(c, m.wrapping_add(UV_DELAY), f(delay));
-                put32(c, m.wrapping_add(UV_PHASE), r.edge_f32());
+                put32(c, m, [0u32, 2, 6, 6, 1, 3, 5][(seed / 11) as usize % 7]);
+                put32(c, m + 0x08, f(cycle));
+                put32(c, m + 0x04, f(time));
+                put32(c, m + 0x0c, f(delay));
+                put32(c, m + 0x10, r.edge_f32());
                 let phase_step = match (seed / 7) % 4 {
                     0 => 0.0,
                     1 => 0.5,
                     2 => 1.0,
                     _ => 2.0,
                 };
-                put32(c, m.wrapping_add(UV_PHASE_STEP), f(phase_step));
+                put32(c, m + 0x14, f(phase_step));
                 put32(
                     c,
-                    m.wrapping_add(UV_U),
+                    m + 0x30,
                     f(pick(
                         &mut r,
                         &[0.0f32, 0.5, 1.5, -1.5, -1.0, 1.0],
@@ -1903,7 +1889,7 @@ mod tests {
                 );
                 put32(
                     c,
-                    m.wrapping_add(UV_V),
+                    m + 0x34,
                     f(pick(
                         &mut r,
                         &[0.0f32, 0.5, 1.5, -1.5, -1.0, 1.0],
@@ -1912,7 +1898,7 @@ mod tests {
                 );
                 put32(
                     c,
-                    m.wrapping_add(UV_DU),
+                    m + 0x38,
                     f(pick(
                         &mut r,
                         &[0.0f32, 0.3, -0.3, 2.5, -2.5, 1.0],
@@ -1921,7 +1907,7 @@ mod tests {
                 );
                 put32(
                     c,
-                    m.wrapping_add(UV_DV),
+                    m + 0x3c,
                     f(pick(
                         &mut r,
                         &[0.0f32, 0.3, -0.3, 2.5, -2.5, 1.0],
@@ -1930,13 +1916,14 @@ mod tests {
                 );
                 put32(
                     c,
-                    m.wrapping_add(UV_RUNNING),
+                    m + 0x40,
                     if (seed / 29) % 3 == 0 {
                         0
                     } else {
                         1 + (seed % 3)
                     },
                 );
+                uv_maybe_live(c, &mut r, m);
                 c.g[A0][0] = high_bits(&mut r, seed) | m as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -1945,6 +1932,57 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The game's own case, which the generated body cannot check (it knows 60 Hz only): a live
+    /// scroller of mode 5 at 120 ticks a second, in the middle of its cycle, both speeds set, over
+    /// a block that holds other words. A tick is 1/120 s and moves the offset half as far.
+    #[test]
+    fn uv_scroll_modifier_update_at_120_hz() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0035_f7d0);
+        ssx3_game_base::tick::set_for_test(&mut c, 120);
+        put32(
+            &mut c,
+            GAME_GP.wrapping_sub(GP_UV_WRAP_BACK),
+            1.0f32.to_bits(),
+        );
+        let at = F + 0x1000;
+        let word = FpuF32::from_f32;
+        let m = c.object::<UvScrollModifier>(at);
+        (m.mode, m.running) = (5, 1);
+        (m.time, m.time_on, m.time_off) = (word(0.25), word(10.0), FpuF32::ZERO);
+        (m.angle, m.angle_step) = (FpuF32::ZERO, FpuF32::ZERO);
+        (m.u, m.v) = (word(0.125), word(-0.25));
+        (m.scroll_u, m.scroll_v) = (word(0.5), word(-0.125));
+        for off in (0..UvScrollModifier::SIZE).step_by(4) {
+            put32(&mut c, at + off, 0x5eed_0000 | off);
+        }
+        c.g[A0][0] = at as u64;
+        a_uv_scroll_modifier_update(&mut c);
+        let step = FpuF32::ONE.div(word(120.0));
+        let m = c.live_object::<UvScrollModifier>(at).expect("still live");
+        assert_eq!(m.time, word(0.25) + step);
+        assert_eq!((m.u, m.v), (word(0.375), word(-0.3125)));
+        assert_eq!((m.scroll_u, m.scroll_v), (word(0.5), word(-0.125)));
+        assert_eq!((m.mode, m.running), (5, 1));
+        assert_eq!(
+            c.bus.read32(at + 0x30),
+            0x5eed_0030,
+            "the block is not written"
+        );
+    }
+
+    /// An allocation that failed (the game goes on with a null modifier): the words land where the
+    /// old body put them, and no object is made there.
+    #[test]
+    fn a_null_uv_scroller_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0035_f6e8);
+        ssx3_game_base::tick::set_for_test(&mut c, 60);
+        uv_scroll_modifier_ctor(&mut c, 0, (F + 0x2000) as u64);
+        assert!(c.live_object::<UvScrollModifier>(0).is_none());
+        assert_eq!(c.bus.read32(0x40), 1);
     }
 
     fn pick(r: &mut Rng, vals: &[f32], n: usize) -> f32 {

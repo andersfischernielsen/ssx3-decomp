@@ -3,6 +3,7 @@
 //! Uses the same functions as the VU/FPU models (`ssx3_ee_rt::float`).
 
 use ssx3_ee_rt::float::{self, value};
+use ssx3_ee_rt::guest_struct::GuestField;
 
 /// A VU0/VU1 FMAC float (macro-mode COP2 arithmetic). Operators and the
 /// `madd`/`msub` helpers round exactly like the corresponding VU instruction,
@@ -94,6 +95,17 @@ impl std::ops::Mul for VuF32 {
 /// the PS2 total order ([`FpuF32::key`]). Matches `ssx3_ee_rt::fpu`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct FpuF32(pub u32);
+
+/// A guest struct's float field, bit for bit.
+impl GuestField for FpuF32 {
+    const SIZE: usize = 4;
+    fn from_le(b: &[u8]) -> Self {
+        FpuF32(<u32 as GuestField>::from_le(b))
+    }
+    fn to_le(&self, out: &mut [u8]) {
+        GuestField::to_le(&self.0, out);
+    }
+}
 
 impl FpuF32 {
     pub const ZERO: FpuF32 = FpuF32(0);
