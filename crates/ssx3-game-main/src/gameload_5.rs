@@ -33,7 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, SurfPropCache};
+use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
@@ -170,7 +170,6 @@ const NETWORK_OPT_F4: u32 = 0x04;
 const NETWORK_OPT_CHAN: u32 = 0x08;
 const NETWORK_OPT_MY_STATS: u32 = 0x330;
 const NETWORK_OPT_OPP_STATS: u32 = 0x3dc;
-const RIDER_METRIX: u32 = 0x790;
 const METRIX_STATS: u32 = 0xfc;
 const METRIX_STATS_END: u32 = 0x19c;
 
@@ -518,33 +517,37 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         let game = lw(c, app.wrapping_add(APP_GAME));
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(mine_offset / 4) as usize]);
-        let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
+        let metrix = read_rider(c, rider, |r| r.metrix);
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
         let mut dst = NETWORK_OPT.wrapping_add(NETWORK_OPT_MY_STATS);
-        if (src | dst) & 7 == 0 {
-            copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fba4);
-        } else {
-            copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fb48);
-        }
-        copy_tail12(c, src, dst);
+        c.peek_span(metrix, RiderMetrix::SIZE, |c| {
+            if (src | dst) & 7 == 0 {
+                copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fba4);
+            } else {
+                copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fb48);
+            }
+            copy_tail12(c, src, dst);
+        });
 
         // Opponent stats: the other rider's block at NETWORK_OPT + 0x3dc.
         let app = lw(c, gp_minus(c, GP_APP));
         let game = lw(c, app.wrapping_add(APP_GAME));
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(side_offset / 4) as usize]);
-        let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
+        let metrix = read_rider(c, rider, |r| r.metrix);
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
         let mut dst = NETWORK_OPT.wrapping_add(NETWORK_OPT_OPP_STATS);
         // The destination word is not 8-byte aligned, so the old aligned arm is unreachable.
-        if (src | dst) & 7 == 0 {
-            copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fc70);
-        } else {
-            copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fc1c);
-        }
-        copy_tail12(c, src, dst);
+        c.peek_span(metrix, RiderMetrix::SIZE, |c| {
+            if (src | dst) & 7 == 0 {
+                copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fc70);
+            } else {
+                copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fc1c);
+            }
+            copy_tail12(c, src, dst);
+        });
 
         // Interface vtable slot 1 (delta at +8, function at +0xc).
         let vt = lw(c, iface.wrapping_add(0x0c));
@@ -967,11 +970,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
+    use ssx3_game_base::race::{Rider, RiderMetrix};
     use std::ptr::addr_of_mut;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_METRIX: u32 = 0x790;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_5`).
     const GATE: u32 = DATA + 0x34c0;
@@ -1230,10 +1238,10 @@ mod tests {
     const U_IFACE_VT: u32 = F + 0x2100;
     const U_GAME: u32 = F + 0x2200;
     const U_AI: u32 = F + 0x2300;
-    const U_RIDER0: u32 = F + 0x2400;
-    const U_RIDER1: u32 = F + 0x2c00;
-    const U_METRIX0: u32 = F + 0x3400;
-    const U_METRIX1: u32 = F + 0x3604;
+    const U_RIDER0: u32 = F + 0x9000;
+    const U_RIDER1: u32 = F + 0xa000;
+    const U_METRIX0: u32 = F + 0xb000;
+    const U_METRIX1: u32 = F + 0xb204;
 
     const U_SKY: u32 = F + 0x4000;
     const U_FOG: u32 = F + 0x4100;
@@ -1379,6 +1387,10 @@ mod tests {
         put32(c, U_AI + AI_RIDERS + 4, U_RIDER1);
         put32(c, U_RIDER0 + RIDER_METRIX, U_METRIX0);
         put32(c, U_RIDER1 + RIDER_METRIX, U_METRIX1);
+        for (rider, metrix) in [(U_RIDER0, U_METRIX0), (U_RIDER1, U_METRIX1)] {
+            hold_live::<Rider>(c, rider);
+            hold_live::<RiderMetrix>(c, metrix);
+        }
 
         // Network mode: inactive, active with f4 clear, and active with chan 0/1/negative.
         let (active, f4, chan) = match seed % 6 {

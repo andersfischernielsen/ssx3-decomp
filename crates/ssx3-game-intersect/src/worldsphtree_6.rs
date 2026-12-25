@@ -425,9 +425,11 @@ pub fn boost_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `BoostModifier_v08`: `applyDrag`).
 fn scale_velocity(c: &mut Cpu, this: u32, obj: u64, factor_at: u32) -> R<()> {
     framed(c, 0x60, |c, buf| {
-        let velocity = vcall(c, obj as u32, 0, BEING_GET_VELOCITY, [0; 3])?;
+        let velocity = vcall(c, obj as u32, 0, BEING_GET_VELOCITY, [0; 3])? as u32;
         let gain = rdf(c, at(this, factor_at)) + FpuF32::ONE;
-        let scaled = scale(rdq(c, velocity as u32), VuF32(gain.0));
+        // The velocity lies in the rider; `lqc2` drops the pointer's low four bits.
+        let velocity = c.peek_at(&[velocity & !0xf], |c| rdq(c, velocity));
+        let scaled = scale(velocity, VuF32(gain.0));
         call64(c, WORLD_GET_SECONDS_PER_TICK, [0; 4])?;
         let per_tick = VuF32(c.f[0]);
         wrq(c, buf, scale(scaled, per_tick));
@@ -1002,7 +1004,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, elf_image, fill, hold_live, put_vec};
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1569,6 +1571,8 @@ mod tests {
             let pointer = junk(r, QUADS + 0x10 * k + lane);
             put64(c, SCRIPT + 8 * k, pointer);
         }
+        hold_live::<LiveQuads>(c, QUADS);
+        hold_live::<LiveQuads>(c, QUADS + LiveQuads::SIZE);
         let factor = fpick(r, &[-1.0, 0.0, 1.0, -0.5, 0.25]);
         put32(c, THIS + factor_at, factor);
         let k = r.next_u32() % 4;

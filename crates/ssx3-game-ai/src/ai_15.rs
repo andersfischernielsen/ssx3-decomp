@@ -30,6 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -149,11 +150,8 @@ const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xc8, 0x0045_84d8),
 ];
 
-/// A player object (and a computer actor): the rider (`+0x18`); a player's input (`+0xdf0`) and
-/// pad (`+0xdf4`).
+/// A player object (and a computer actor): the rider (`+0x18`).
 const PLAYER_RIDER: u32 = 0x18;
-const PLAYER_INPUT: u32 = 0xdf0;
-const PLAYER_PAD: u32 = 0xdf4;
 
 /// A wipeout sub-state: the rider (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
@@ -269,6 +267,14 @@ pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
     })
 }
 
+/// Give the player at `player` its input and its pad.
+fn set_input(c: &mut Cpu, player: u32, input: u32, pad: u32) {
+    with_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| {
+        p.input = input;
+        p.pad = pad;
+    });
+}
+
 /// `void AI_CreatePlayers(AI *ai)` (0x1298e0): create the human riders of the race setup: for
 /// each, its pad, a `Player` (0x1950 bytes) and its rider in the AI's slots (index and
 /// controller set), the input from the module (a local pad, a remote pad, or the plain input
@@ -326,8 +332,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                     let sink = gcall(c, INPUT_SYNC_ADD_LOCAL_PAD, [sync, input])?;
                     let devices = gp_word(c, G_DEVICES);
                     let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
-                    wr32(c, player.wrapping_add(PLAYER_INPUT), sink);
-                    wr32(c, player.wrapping_add(PLAYER_PAD), pad);
+                    set_input(c, player, sink, pad);
                 } else {
                     let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
                     with_rider(c, rider, |x| x.is_local = 0);
@@ -341,8 +346,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                     let world = rd32(c, module.wrapping_add(MODULE_WORLD));
                     let sync = c.read_object::<GameModule, _>(world, |g| g.input_sync);
                     let sink = gcall(c, INPUT_SYNC_ADD_REMOTE_PAD, [sync, map])?;
-                    wr32(c, player.wrapping_add(PLAYER_INPUT), sink);
-                    wr32(c, player.wrapping_add(PLAYER_PAD), 0);
+                    set_input(c, player, sink, 0);
                 }
             } else {
                 // The plain input: its map, the input itself and the pad.
@@ -359,8 +363,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                 wr32(c, input.wrapping_add(INPUT_MAP), map);
                 let input = rd32(c, inputs);
                 let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
-                wr32(c, player.wrapping_add(PLAYER_INPUT), input);
-                wr32(c, player.wrapping_add(PLAYER_PAD), pad);
+                set_input(c, player, input, pad);
                 let rider = list_get(c, ai, RiderList::Roster, i);
                 with_rider(c, rider, |x| x.view_index = i as i32);
             }
@@ -736,8 +739,9 @@ mod tests {
 
     const RIDER_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::rider_owner::PlayerFields;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1098,6 +1102,9 @@ mod tests {
         a_ai_create_players,
         |c, r| {
             world(c, r);
+            for k in 0..2 {
+                hold_live::<PlayerFields>(c, PLAYERS + PLAYER_STRIDE * k + OWN_FIELDS);
+            }
             args(c, &[AI]);
         }
     );

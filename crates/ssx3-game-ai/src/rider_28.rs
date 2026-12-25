@@ -41,7 +41,11 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::metrix::RiderStats;
+use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
+use ssx3_game_base::race::{
+    Ai, GameCamera, GameModule, RiderMetrix, read_metrix, read_rider, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -132,15 +136,10 @@ const INDEX_OBJ_VTABLE: u32 = 0;
 const INDEX_SLOT: u32 = 7;
 /// The camera controller's vtable slot 3 (`{delta at +0x18, fn at +0x1c}`): snap to the rider.
 const CONTROLLER_SLOT: u32 = 3;
-/// The FX object at `rider + 0x77c`: a state word (`+0x30`) and the spin sub-control (`+0x230`).
-const FX_STATE_WORD: u32 = 0x30;
+/// The spin sub-control of the FX object at `rider + 0x77c`.
 const FX_SPIN_CONTROL: u32 = 0x230;
-/// The metrix: the totals block (`+0xfc`) and the words the query table returns.
+/// The metrix: the totals block (`+0xfc`).
 const METRIX_TOTALS: u32 = 0xfc;
-const METRIX_Q8: u32 = 0x198;
-const METRIX_Q15: u32 = 0x138;
-const METRIX_Q16: u32 = 0x13c;
-const METRIX_Q17: u32 = 0x19c;
 /// The animation sequence's event flags.
 const SEQ_EVENT_FLAGS: u32 = 0xb0;
 /// The id at `+0x78` of the instance record `cRider_isIntersecting` is given (not a rider).
@@ -354,11 +353,11 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
         &[],
     )?;
     let metrix = read_rider(c, r, |x| x.metrix);
-    gcall(
-        c,
-        MODE_MAN_RACE_FINISH,
-        [mode_man, index, metrix.wrapping_add(METRIX_TOTALS)],
-    )?;
+    // The score records copy and compare the totals through the pointer, a doubleword at a time.
+    let stats = metrix.wrapping_add(METRIX_TOTALS);
+    c.peek_span(metrix, RiderMetrix::SIZE, |c| {
+        gcall(c, MODE_MAN_RACE_FINISH, [mode_man, index, stats])
+    })?;
 
     let view = read_rider(c, r, |x| x.view_index) as u32;
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
@@ -403,9 +402,9 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         let fx = read_rider(c, r, |x| x.rider_handler);
         Ok((gcall64(c, f, [fx.wrapping_add(FX_SPIN_CONTROL)])? != 0) as u32)
     };
-    let metrix_word = |c: &mut Cpu, off: u32| {
-        let m = read_rider(c, r, |x| x.metrix);
-        rd32(c, m.wrapping_add(off))
+    let total = |c: &mut Cpu, f: fn(&RiderStats) -> i32| {
+        let metrix = read_rider(c, r, |x| x.metrix);
+        read_metrix(c, metrix, |m| f(&m.totals)) as u32
     };
     match query {
         0 => Ok((main(c)? == 2) as u32),
@@ -418,14 +417,15 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
                 return Ok(0);
             }
             let fx = read_rider(c, r, |x| x.rider_handler);
-            Ok((rd32(c, fx.wrapping_add(FX_STATE_WORD)) == 1) as u32)
+            let motion = fx.wrapping_add(WIPEOUT_MOTION);
+            Ok((read_wipeout_motion(c, motion, |x| x.wipeout_motion_state) == 1) as u32)
         }
         3 => Ok((main(c)? == 0) as u32),
         4 => Ok((main(c)? == 4) as u32),
         5 => spin_held(c, SPIN_IS_GRAB_HELD),
         6 => spin_held(c, SPIN_IS_TWEAK_HELD),
         7 => spin_held(c, SPIN_IS_UBER_HELD),
-        8 => Ok(metrix_word(c, METRIX_Q8)),
+        8 => Ok(total(c, |t| t.total_points)),
         9 => Ok((read_rider(c, r, |x| x.press_mode) == 1) as u32),
         10 => Ok((read_rider(c, r, |x| x.press_mode) == 2) as u32),
         11 => {
@@ -433,9 +433,9 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
             Ok(!v.eq_s(FpuF32::ZERO) as u32)
         }
         12..=14 => Ok(0),
-        15 => Ok(metrix_word(c, METRIX_Q15)),
-        16 => Ok(metrix_word(c, METRIX_Q16)),
-        17 => Ok(metrix_word(c, METRIX_Q17)),
+        15 => Ok(total(c, |t| t.num_perfect_landing_bonus)),
+        16 => Ok(total(c, |t| t.num_last_second_landing_bonus)),
+        17 => Ok(total(c, |t| t.total_style_points)),
         _ => {
             // 18: animation category 13 with the sequence's event 0 set and event 1 clear.
             let anim = read_rider(c, r, |x| x.rider_anim);
@@ -690,6 +690,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::rider_handler::WipeoutMotion;
+    use ssx3_game_base::race::{Rider, with_metrix};
 
     const R_POS: u32 = 0x110;
     const R_FRONT: u32 = 0x1b0;
@@ -712,6 +715,15 @@ mod tests {
     const R_VISITED: u32 = 0x5b8;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+
+    // The offsets of typed fields, to fill the block.
+    const FX_STATE_WORD: u32 = 0x30;
+    /// The totals queries 8, 15, 16 and 17 answer.
+    const METRIX_Q8: u32 = 0x198;
+    const METRIX_Q15: u32 = 0x138;
+    const METRIX_Q16: u32 = 0x13c;
+    const METRIX_Q17: u32 = 0x19c;
+    const METRIX_TOTALS_SIZE: u32 = 0xac;
 
     const ENTRY_CONTROLLER: u32 = 0xa0;
     const ENTRY_BASE: u32 = 0xa8;
@@ -798,7 +810,7 @@ mod tests {
     /// callee's outputs and results need. What a callee reads through a pointer is recorded into
     /// RAM so the comparison sees it.
     fn fake_one(c: &mut Cpu, target: u32) {
-        let (a1, a2) = (reg32(c, A1), reg32(c, A2));
+        let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
         let ra = reg32(c, RA);
         if target == RIDER_PLACE || target == WORLD_LINE_CTOR {
             let mut w = vec![target];
@@ -809,9 +821,22 @@ mod tests {
             }
             rec_words(c, &w);
         }
+        if target == MODE_MAN_RACE_FINISH {
+            let totals: Vec<u32> = (0..METRIX_TOTALS_SIZE)
+                .step_by(4)
+                .map(|off| c.bus.read32(a2.wrapping_add(off)))
+                .collect();
+            rec_words(c, &totals);
+        }
         fakes::fake(c, target, ra);
         if c.pc != ra {
             return;
+        }
+        if target == METRIX_FINISH_RACE {
+            // The race's points are banked: the totals the records copy are the new ones.
+            with_metrix(c, a0, |m| {
+                m.totals.total_points = m.totals.total_points.wrapping_add(1000);
+            });
         }
         let word = |c: &mut Cpu, at: u32| sx(c.bus.read32(at));
         match target {
@@ -1120,6 +1145,9 @@ mod tests {
                 c.bus.write16(VT_INDEX + INDEX_SLOT * 8, delta);
                 let idx = r.next_u32();
                 c.bus.write32(FX_INDEX, idx);
+                crate::difftest::fill(c, &mut r, METRIX, RiderMetrix::SIZE / 4);
+                hold_live::<Rider>(c, RIDER);
+                hold_live::<RiderMetrix>(c, METRIX);
                 c.g[A0][0] = sx(RIDER);
                 c.f[12] = r.next_u32();
                 c.f[13] = r.next_u32();
@@ -1217,6 +1245,9 @@ mod tests {
                     let w = r.next_u32();
                     c.bus.write32(METRIX + off, w);
                 }
+                hold_live::<Rider>(c, RIDER);
+                hold_live::<RiderMetrix>(c, METRIX);
+                hold_live::<WipeoutMotion>(c, FX_OBJ + WIPEOUT_MOTION);
                 c.g[A0][0] = sx(RIDER);
                 c.g[A1][0] = sx(query);
                 c.f[12] = r.next_u32();

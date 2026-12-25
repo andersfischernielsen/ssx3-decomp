@@ -33,8 +33,11 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    GATE_CONTROL, RESET_CONTROL, with_gate_control, with_reset_control,
+};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -75,14 +78,8 @@ const WEATHER20: u32 = 0x002e_e570;
 /// The rider's position and velocity quads, whose addresses go to `AirPredictor_Prime`.
 const R_POSITION: u32 = 0x110;
 const R_VELOCITY: u32 = 0x1e0;
-/// The state object's records (`rider_handler`): `+0x350` is set to 1 and `+0x290` cleared on a
-/// reset.
-const STATE_RESET_FLAG: u32 = 0x350;
-const STATE_CLEAR: u32 = 0x290;
 /// The base object (`cScriptObjRider`, which the typed rider leaves in guest RAM).
 const R_BASE: u32 = 0x6c0;
-/// The metrix (`metrix`): `+0x198` is the number of rows.
-const METRIX_COUNT: u32 = 0x198;
 
 /// Base object vtable slots (`{i16 delta; i16; fn}` at `slot * 8`): `+0x20` adds an impulse,
 /// `+0x38` answers the AI index, `+0x40` answers whether the race is on.
@@ -275,7 +272,7 @@ fn a_rider_estimate_finish_time(c: &mut Cpu) {
 /// times rows per remaining distance (at least 1).
 pub fn rider_estimate_final_score(c: &mut Cpu, r: u32) -> R<u32> {
     let metrix = read_rider(c, r, |x| x.metrix);
-    let rows = rd32(c, metrix.wrapping_add(METRIX_COUNT));
+    let rows = read_metrix(c, metrix, |m| m.totals.total_points) as u32;
     let n = rows.wrapping_add(1);
     gcall(c, GET_START_DIST, [r])?;
     let start = FpuF32(c.f[0]);
@@ -301,14 +298,17 @@ fn a_rider_estimate_final_score(c: &mut Cpu) {
 
 // --- Rider_ForceReset (0x1235f8). ----------------------------------------------------------------
 
-/// `void Rider_ForceReset(Rider* r)`: flag the state object, sub-state 9, main state 3, clear.
+/// `void Rider_ForceReset(Rider* r)`: flag the reset control, sub-state 9, main state 3, clear
+/// the gate state.
 pub fn rider_force_reset(c: &mut Cpu, r: u32) -> R<()> {
-    let st = read_rider(c, r, |x| x.rider_handler);
-    wr32(c, st.wrapping_add(STATE_RESET_FLAG), 1);
+    let handler = read_rider(c, r, |x| x.rider_handler);
+    with_reset_control(c, handler.wrapping_add(RESET_CONTROL), |x| {
+        x.is_auto_reset = 1
+    });
     gcall(c, SET_SUB_STATE, [r, 9])?;
     gcall(c, SET_MAIN_STATE, [r, 3])?;
-    let st = read_rider(c, r, |x| x.rider_handler);
-    wr32(c, st.wrapping_add(STATE_CLEAR), 0);
+    let handler = read_rider(c, r, |x| x.rider_handler);
+    with_gate_control(c, handler.wrapping_add(GATE_CONTROL), |x| x.gate_state = 0);
     Ok(())
 }
 
@@ -841,12 +841,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::{
+        Rider, RiderMetrix,
+        rider_handler::{GateControl, ResetControl},
+    };
     use ssx3_game_base::difftest::Portable as _;
     /// The player's input binding (`+0xdf0`) and rumble level (`+0xdfc`).
     const P_BINDING: u32 = 0xdf0;
     const P_RUMBLE: u32 = 0xdfc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_words};
+
+    // The offsets of typed fields, to fill the block.
+    const METRIX_COUNT: u32 = 0x198;
 
     /// This module's gate word and magic.
     const GATE: u32 = DATA + 0x6410;
@@ -1377,6 +1385,10 @@ mod tests {
             c.bus.write32(RIDER + 0x4d8, dist);
             c.bus.write32(RIDER + R_DIST_ESTIMATE, est);
             c.g[A0][0] = sx(RIDER);
+            hold_live::<Rider>(c, RIDER);
+            hold_live::<RiderMetrix>(c, METRIX);
+            // The start distance's getter runs at register level here and reads the block.
+            c.bus.write32(RIDER + 0x4d8, dist);
         });
     }
 
@@ -1391,6 +1403,9 @@ mod tests {
                 let w = r.next_u32();
                 c.bus.write32(STATE + 4 * i, w);
             }
+            hold_live::<Rider>(c, RIDER);
+            hold_live::<ResetControl>(c, STATE + RESET_CONTROL);
+            hold_live::<GateControl>(c, STATE + GATE_CONTROL);
             c.g[A0][0] = sx(RIDER);
         });
     }

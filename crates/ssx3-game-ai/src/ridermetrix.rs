@@ -260,7 +260,9 @@ fn a_clear_hud_messages(c: &mut Cpu) {
 /// `void RiderMetrix_LoadState(RiderMetrix* m, Object* obj)` (0x1174e8): the method in slot 2 of
 /// `obj`'s vtable, called as `slot(obj + delta, m, 0x1ac)` with `obj` still in `a3`.
 pub fn load_state(c: &mut Cpu, m: u32, obj: u32) -> R<()> {
-    gvcall(c, obj, 0, LOAD_STATE_SLOT, &[m, LOAD_STATE_FIELD, obj])?;
+    c.lend_span(m, LOAD_STATE_FIELD, |c| {
+        gvcall(c, obj, 0, LOAD_STATE_SLOT, &[m, LOAD_STATE_FIELD, obj])
+    })?;
     Ok(())
 }
 
@@ -704,6 +706,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::RiderMetrix;
 
     /// `cRiderMetrix` offsets the fixtures write raw.
     const RM_CUR_TRICK_POWER: u32 = 0x14;
@@ -751,6 +755,9 @@ mod tests {
     const RIDER: u32 = DATA + 0x15000;
     /// Where a fake that unwinds leaves `pc` (not the return address).
     const UNWOUND_PC: u32 = 0x0010_0100;
+    /// The fake that stands for a snapshot's load method, and the address it is hooked at.
+    const LOAD_METHOD: u32 = 14;
+    const LOAD_METHOD_AT: u32 = 0x0011_d660;
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 
@@ -762,6 +769,9 @@ mod tests {
     /// A fake's answer: the call may unwind (the call number is `UNWIND`), else `v0` is word
     /// `n % 8` of the fake's scripted answers, `n` being how often it has been called.
     fn fake_body(c: &mut Cpu, i: u32) {
+        if i == LOAD_METHOD {
+            crate::difftest::load_words(c);
+        }
         let total = c.bus.read32(TOTAL);
         c.bus.write32(TOTAL, total + 1);
         if c.bus.read32(UNWIND) == total {
@@ -810,6 +820,7 @@ mod tests {
         fake_reset_trick s00 OVERRIDE_00117838 f_00117838__generated 11;
         fake_reset_combo s00 OVERRIDE_001175F8 f_001175f8__generated 12;
         fake_ea_memset s14 OVERRIDE_003E6448 f_003e6448__generated 13;
+        fake_load s00 OVERRIDE_0011D660 f_0011d660__generated LOAD_METHOD;
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
@@ -916,8 +927,9 @@ mod tests {
                 metrix(c, r);
                 let delta = (r.next_u32() as i16 as i32 & !3) as u32;
                 c.bus.write16(VT + 0x10, delta as u16);
-                c.bus.write32(VT + 0x14, fakes::FAKE + 0x10);
+                c.bus.write32(VT + 0x14, LOAD_METHOD_AT);
                 c.bus.write32(OBJ, VT);
+                hold_live::<RiderMetrix>(c, M);
                 c.g[A1][0] = sx(OBJ);
             },
         );

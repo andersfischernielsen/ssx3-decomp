@@ -80,8 +80,7 @@ const OBJ_LOOPS_START: u32 = 0x5f70;
 const OBJ_LOOPS_COUNT: u32 = 0x1d;
 const OBJ_LOOPS_STEP: u32 = 0x30;
 
-/// `Rider`: is-human (`+0x874`), is-local (`+0x87c`) and sound-source position (`+0x110`).
-const RIDER_BUMP_COUNT: u32 = 0x87c;
+/// `Rider`: the sound-source position.
 const RIDER_SOURCE: u32 = 0x110;
 
 /// `SSXAudioSystem`: bank monitor (`+0`), push bank/sample tables (`+4`, `+8`) and the
@@ -531,7 +530,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let active_a = read_rider(c, rider_a, |x| x.is_human) != 0;
     let mut a_ok = false;
     if active_a {
-        let count = c.lw(rider_a.wrapping_add(RIDER_BUMP_COUNT));
+        let count = read_rider(c, rider_a, |x| x.is_local) as u64;
         a_ok = 0u64 < count;
     }
     let play = if a_ok {
@@ -540,7 +539,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         let active_b = read_rider(c, rider_b, |x| x.is_human) != 0;
         let mut b_ok = false;
         if active_b {
-            let count = c.lw(rider_b.wrapping_add(RIDER_BUMP_COUNT));
+            let count = read_rider(c, rider_b, |x| x.is_local) as u64;
             b_ok = 0u64 < count;
         }
         b_ok
@@ -789,10 +788,15 @@ mod tests {
     const RIDER_BUMP_ACTIVE: u32 = 0x874;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_BUMP_COUNT: u32 = 0x87c;
 
     const GATE: u32 = DATA + 0x2430;
     const MAGIC: u32 = 0x5e20_0034;
@@ -1263,6 +1267,7 @@ mod tests {
         };
         c.bus.write32(rider + RIDER_BUMP_ACTIVE, active);
         c.bus.write32(rider + RIDER_BUMP_COUNT, count);
+        hold_live::<Rider>(c, rider);
     }
 
     fn setup_rider_bump(c: &mut Cpu, seed: u32) {

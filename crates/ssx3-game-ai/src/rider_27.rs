@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,11 +64,9 @@ const MEMBER_DTORS: [(u32, u32); 11] = [
 /// The world pointer (`gp - 0x848`); its `+0x84` is the stage, whose `+0x28` is the replay.
 const GP_WORLD: u32 = 0x848;
 const WORLD_STAGE: u32 = 0x84;
-/// The player: the virtual base pointer (`+0x18`), its vtable word (`+0xde8`) and the replay
-/// cache (`+0xdf8`).
+/// The player: the virtual base pointer (`+0x18`) and its vtable word (`+0xde8`).
 const P_VBASE: u32 = 0x18;
 const P_VTABLE: u32 = 0xde8;
-const P_REPLAY_CACHE: u32 = 0xdf8;
 /// The three words of the virtual base the destructor rewires.
 const VB_VPTR_A: u32 = 0x6e8;
 const VB_THUNK: u32 = 0x6d0;
@@ -257,7 +256,7 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
-        let cache = rd32(c, this.wrapping_add(P_REPLAY_CACHE));
+        let cache = read_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| p.replay_cache);
         gcall(c, REPLAY_REMOVE_CACHE, [replay, cache])?;
 
         // Stage 1, then the member destructors.
@@ -324,7 +323,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0012_5eb8, a_player_dtor, "Playe
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
+    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image, hold_live};
+    use ssx3_game_base::race::rider_owner::PlayerFields;
 
     const STAGE_REPLAY: u32 = 0x28;
 
@@ -472,6 +472,7 @@ mod tests {
                     }
                 }
                 let flags = [0u32, 1, 2, 3, 0x10, 0, 3, 2][(seed % 8) as usize];
+                hold_live::<PlayerFields>(c, this + OWN_FIELDS);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(flags);
             },

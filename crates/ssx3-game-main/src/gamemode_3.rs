@@ -24,7 +24,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,10 +79,8 @@ const STANDINGS: u32 = 0x0053_6640;
 const SORT_ORDER: u32 = 0x0053_6708;
 const SORT_TIME: u32 = 0x0053_6730;
 
-/// The world -> game -> race -> rider -> metrix chain offsets.
+/// The world -> game chain offset.
 const WORLD_GAME: u32 = 0x84;
-const RIDER_METRIX: u32 = 0x790;
-const METRIX_SCORE: u32 = 0x198;
 
 /// The point-handler self offsets (`GMHandler7_v06`): the event count and signed offset.
 const PH_COUNT: u32 = 8;
@@ -204,8 +202,8 @@ pub fn gm_handler7_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let race = c.read_object::<GameModule, _>(game, |g| g.ai);
         let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-        let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
-        let score = rd32(c, metrix.wrapping_add(METRIX_SCORE));
+        let metrix = read_rider(c, rider, |r| r.metrix);
+        let score = read_metrix(c, metrix, |m| m.totals.total_points) as u32;
         if d != 0 {
             let diff = score.wrapping_sub(d);
             call_full(c, FUNC_1195D8, [sx(metrix), sx(diff), 0, 0, 0, 0, 0, 0])?;
@@ -723,10 +721,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, RiderMetrix};
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_METRIX: u32 = 0x790;
+    const METRIX_SCORE: u32 = 0x198;
 
     const RACE_RIDER0: u32 = 0x28;
 
@@ -747,7 +751,7 @@ mod tests {
     const GAME: u32 = F + 0x5100;
     const RACE: u32 = F + 0x5200;
     const RIDER: u32 = F + 0x6000;
-    const METRIX: u32 = F + 0x6790;
+    const METRIX: u32 = F + 0x7000;
     const ARR: u32 = F + 0x8000;
 
     /// Fixture-controlled callee results (64-bit unless noted).
@@ -1058,6 +1062,8 @@ mod tests {
                 put32(c, RACE + RACE_RIDER0, RIDER);
                 put32(c, RIDER + RIDER_METRIX, METRIX);
                 put32(c, METRIX + METRIX_SCORE, r.next_u32());
+                hold_live::<Rider>(c, RIDER);
+                hold_live::<RiderMetrix>(c, METRIX);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
             },
             answer_map,

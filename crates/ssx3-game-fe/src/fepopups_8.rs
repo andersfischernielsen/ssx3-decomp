@@ -25,7 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
@@ -1884,7 +1884,7 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
     let module = rd(c, application, app::MODULE);
     let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
     let object = sx(ai_table_word(c, ai, rider as u32));
-    let limit = if rd(c, object, 0x480) == 0 {
+    let limit = if read_rider(c, object as u32, |r| r.did_not_finish) == 0 {
         FpuF32::from_f32(3.0)
     } else {
         FpuF32::from_f32(1.0)
@@ -2142,7 +2142,7 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let game_mode = c.lb(GAME_SETTINGS + settings::GAME_MODE);
     let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
     let object = sx(ai_table_word(c, ai, rider as u32));
-    let hide_data = if game_mode == 2 || rd(c, object, 0x480) != 0 {
+    let hide_data = if game_mode == 2 || read_rider(c, object as u32, |r| r.did_not_finish) != 0 {
         true
     } else {
         let class = c.lb(GAME_SETTINGS + settings::EVENT_CLASS);
@@ -3168,8 +3168,10 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::race::Rider;
     use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x013c_0000..0x0140_0000, gate 0x013c_f000).
@@ -3209,7 +3211,7 @@ mod tests {
     const BACKEND: u32 = BASE + 0x1_3000;
     const MODULE: u32 = BASE + 0x1_4000;
     const RIDERS: u32 = BASE + 0x1_4400;
-    const RIDER_OBJECTS: u32 = BASE + 0x1_5000;
+    const RIDER_OBJECTS: u32 = BASE + 0x4_0000;
     const OVERLAYS: u32 = BASE + 0x1_7000;
     const STATS: u32 = BASE + 0x1_7400;
     const COMM: u32 = BASE + 0x1_7800;
@@ -3894,11 +3896,12 @@ mod tests {
         c.bus.write32(MODULE + 0x28, word(r));
         c.bus.write32(MODULE + 0x48, OVERLAYS);
         for rider in 0..4u32 {
-            let object = RIDER_OBJECTS + 0x600 * rider;
+            let object = RIDER_OBJECTS + 0xc00 * rider;
             // The rider object pointers sit at `riders + 0x28 + 4 * rider`.
             c.bus.write32(RIDERS + 0x28 + 4 * rider, object);
             c.bus
                 .write32(object + 0x480, if (seed >> rider) & 1 != 0 { 1 } else { 0 });
+            hold_live::<Rider>(c, object);
             c.bus.write32(0x0053_6730 + 4 * rider, (seed + rider) % 9);
         }
         c.bus.write32(gp.wrapping_sub(0x238), COMM);

@@ -24,7 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2320,7 +2320,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     let player_object = ai_rider(c, slots, player_offset);
     let mode_49 = c.lb(SETTINGS_TABLE + 0x49);
     let finish_labels = mode_49 == 2
-        || rd(c, player_object, 0x480) != 0
+        || read_rider(c, player_object as u32, |r| r.did_not_finish) != 0
         || matches!(c.lb(SETTINGS_TABLE + 0x4a), 6..=8);
     if finish_labels {
         call(c, UI_SET_TEXT, &[this, sx(NAME_OV_FINAL_A)])?;
@@ -2341,13 +2341,13 @@ value_adapter!(
 
 /// The per-frame step of the finish timer (`gp - 0x578c`).
 const GP_OV_TIMER_STEP: i32 = -0x578c;
-/// Seconds the finish overlay stays up when the player's record is set / empty.
+/// Seconds the finish overlay stays up when the player did not finish / finished.
 const OV_HOLD_RECORD: FpuF32 = FpuF32(0x3f80_0000);
 const OV_HOLD_DEFAULT: FpuF32 = FpuF32(0x4040_0000);
 
 /// `OVScreenFinishOv_Update(this, a1, a2, a3)` (0x1e8098): the base overlay update, then, while
 /// the overlay is active, advance its timer and, once it reaches the hold time (1 s when the
-/// player's record at `+0x480` is set, else 3 s), close the HUD and release the game's overlay
+/// player did not finish, else 3 s), close the HUD and release the game's overlay
 /// object. Returns what the old body left in `v0`.
 pub fn ov_finish_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let slot = call(c, GET_PLAYER_SLOT, &[this, a1, a2, a3])?;
@@ -2357,8 +2357,7 @@ pub fn ov_finish_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<
     let records = rd(c, game, 0x84);
     let slots = module_ai(c, records);
     let player_object = ai_rider(c, slots, (player as u32) << 2);
-    let record = rd(c, player_object, 0x480);
-    let hold = if record != 0 {
+    let hold = if read_rider(c, player_object as u32, |r| r.did_not_finish) != 0 {
         OV_HOLD_RECORD
     } else {
         OV_HOLD_DEFAULT
@@ -2942,8 +2941,10 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live_at;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::race::Rider;
     use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x0138_0000..0x013c_0000, gate 0x0138_f000).
@@ -3510,6 +3511,7 @@ mod tests {
             PLAYER_OBJ + 0x480,
             if (seed >> 2) & 1 == 0 { 0 } else { word(r) | 1 },
         );
+        hold_live_at::<Rider>(c, PLAYER_OBJ, &[0x480]);
         for k in 0..4u32 {
             let record = RECORD_POOL + 0x100 * k;
             c.bus
@@ -3617,7 +3619,7 @@ mod tests {
             (THIS, 0x2000u32),
             (OBJ, 0x1000),
             (UIENG, 0x100),
-            (PLAYER_OBJ, 0x800),
+            (PLAYER_OBJ, Rider::SIZE),
         ] {
             for offset in (0..size).step_by(4) {
                 c.bus.write32(base + offset, word(&mut r));

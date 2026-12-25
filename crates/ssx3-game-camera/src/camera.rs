@@ -1798,7 +1798,7 @@ pub fn chase_cam_controller_set_default_algorithm(c: &mut Cpu, this: u32, algori
     wr32(c, this + CC_DEFAULT, algorithm);
     let object = rd32(c, this + CC_TARGET);
     let owner = rd32(c, object + 4);
-    let index = rd32(c, owner + 0x870);
+    let index = read_rider(c, owner, |r| r.view_index) as u32;
     wr32(c, GP_ALGORITHMS.wrapping_add(index << 2), algorithm);
     if rd32(c, this + CC_FLAGS) & 7 == 0 {
         gcall(c, SET_ALGORITHM_IMMEDIATE, [this, algorithm, 0])?;
@@ -4350,6 +4350,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::Rider;
     use ssx3_game_base::difftest::Portable as _;
     // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
     const CA_POS: u32 = 0x20;
@@ -5552,9 +5554,11 @@ mod tests {
                 fill(c, r, P_THIS, 0x50 / 4);
                 algorithm_table(c, r);
                 put32(c, P_THIS + CC_TARGET, P_TGT);
-                put32(c, P_TGT + 4, P_OWN);
+                let rider = DATA + 0x2_0000;
+                put32(c, P_TGT + 4, rider);
                 let index = pick(r, &[0, 1, 2, 3]);
-                put32(c, P_OWN + 0x870, index);
+                put32(c, rider + 0x870, index);
+                hold_live::<Rider>(c, rider);
                 let flags = pick_rnd(r, &[0, 0, 1, 2, 4, 8, 0x10]);
                 put32(c, P_THIS + CC_FLAGS, flags);
                 let algorithm = r.next_u32();
