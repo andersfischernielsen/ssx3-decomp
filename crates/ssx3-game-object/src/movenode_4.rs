@@ -31,6 +31,7 @@
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle_state::{MultiParticleMan, slot_index};
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -389,6 +390,9 @@ pub fn mod_obj_add_multi_spline_modifier(c: &mut Cpu, this_full: u64, desc_full:
 
 // --- MultiParticleMan_AddInstance / RemoveInstance (0x00357ae8 / 0x00357b10). ------------------
 
+const MULTI_PARTICLE_MAN_ADD_INSTANCE: u32 = 0x0035_7ae8;
+const MULTI_PARTICLE_MAN_REMOVE_INSTANCE: u32 = 0x0035_7b10;
+
 /// `void MultiParticleMan_AddInstance(self, idx, arg)` (0x00357ae8): forward to
 /// `MultiParticle_AddInstance(self->particles[idx], arg)`.
 pub fn multi_particle_man_add_instance(
@@ -397,13 +401,12 @@ pub fn multi_particle_man_add_instance(
     index_full: u64,
     arg_full: u64,
 ) -> R<()> {
-    let scaled = sx((index_full as u32).wrapping_shl(2));
-    let addr = sx((this_full as u32).wrapping_add(scaled as u32));
-    let slot = c.lw(addr as u32);
+    let index = slot_index(c, MULTI_PARTICLE_MAN_ADD_INSTANCE, index_full as u32)?;
+    let slot = c.read_object::<MultiParticleMan, _>(this_full as u32, |m| m.slots[index]);
     call_full(
         c,
         MULTI_PARTICLE_ADD_INSTANCE,
-        [slot, arg_full, 0, 0, 0, 0, 0, 0],
+        [sx(slot), arg_full, 0, 0, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -416,13 +419,12 @@ pub fn multi_particle_man_remove_instance(
     index_full: u64,
     key_full: u64,
 ) -> R<()> {
-    let scaled = sx((index_full as u32).wrapping_shl(2));
-    let addr = sx((this_full as u32).wrapping_add(scaled as u32));
-    let slot = c.lw(addr as u32);
+    let index = slot_index(c, MULTI_PARTICLE_MAN_REMOVE_INSTANCE, index_full as u32)?;
+    let slot = c.read_object::<MultiParticleMan, _>(this_full as u32, |m| m.slots[index]);
     call_full(
         c,
         MULTI_PARTICLE_REMOVE_INSTANCE,
-        [slot, key_full, 0, 0, 0, 0, 0, 0],
+        [sx(slot), key_full, 0, 0, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -645,7 +647,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1257,14 +1259,30 @@ mod tests {
     }
 
     // --- MultiParticleMan_AddInstance (0x00357ae8). ------------------------------------------
-    // Branches: index scaled by 4 (low word signed shift, including -1, 0x80000000 and high-bit
-    // junk that is discarded); loaded slot word sign-extended into a0; whole arg lane forwarded;
-    // virtual target unwind.
+    // Branches: slots 0..3, also from ids whose top two bits the scaling by 4 drops, under varied
+    // high lanes; loaded slot word sign-extended into a0; whole arg lane forwarded; virtual target
+    // unwind. Ids past the slots halt (below). The manager is live and its block stale.
+
+    const SLOT_IDS: [u64; 10] = [
+        0,
+        1,
+        2,
+        3,
+        0x0000_0001_0000_0001,
+        0xffff_ffff_0000_0002,
+        0x8000_0000,
+        0x4000_0001,
+        0xffff_ffff_c000_0002,
+        0x8000_0003,
+    ];
 
     pair_void!(
         old_mp_add_instance,
         new_mp_add_instance,
-        ssx3_ee::s11::f_00357ae8__generated,
+        |c: &mut Cpu| {
+            c.release_object(MP_SLOTS);
+            ssx3_ee::s11::f_00357ae8__generated(c)
+        },
         a_multi_particle_man_add_instance
     );
 
@@ -1272,23 +1290,14 @@ mod tests {
     fn multi_particle_man_add_instance_boundary() {
         fakes::boundary(old_mp_add_instance, new_mp_add_instance, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357ae8);
-            let idx_cases: [u64; 8] = [
-                0,
-                1,
-                2,
-                3,
-                0x0000_0001_0000_0001,
-                0xffff_ffff_ffff_ffff,
-                0x8000_0000,
-                0x4000_0001,
-            ];
             fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
+            adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
             put64(c, CFG + CFG_MP_ADD_RET, full64(&mut r));
             if seed % 9 == 8 {
                 put32(c, CFG + CFG_UNWIND, UNWIND_MP_ADD);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
-            c.g[A1][0] = idx_cases[(seed as usize) % idx_cases.len()];
+            c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
@@ -1301,7 +1310,10 @@ mod tests {
     pair_void!(
         old_mp_remove_instance,
         new_mp_remove_instance,
-        ssx3_ee::s11::f_00357b10__generated,
+        |c: &mut Cpu| {
+            c.release_object(MP_SLOTS);
+            ssx3_ee::s11::f_00357b10__generated(c)
+        },
         a_multi_particle_man_remove_instance
     );
 
@@ -1313,27 +1325,46 @@ mod tests {
             64,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x00357b10);
-                let idx_cases: [u64; 8] = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    0x0000_0001_0000_0001,
-                    0xffff_ffff_ffff_ffff,
-                    0x8000_0000,
-                    0x4000_0001,
-                ];
                 fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
+                adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
                 put64(c, CFG + CFG_MP_REMOVE_RET, full64(&mut r));
                 if seed % 9 == 8 {
                     put32(c, CFG + CFG_UNWIND, UNWIND_MP_REMOVE);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
-                c.g[A1][0] = idx_cases[(seed as usize) % idx_cases.len()];
+                c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    /// Adding to or removing from a slot the manager does not have halts before any call.
+    #[test]
+    fn multi_particle_man_instance_ids_past_the_slots_halt() {
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        for id in [4u64, 0x3fff_ffff, 0x4000_0004, 0xffff_ffff_ffff_ffff] {
+            for (function, body) in [
+                (
+                    0x0035_7ae8,
+                    multi_particle_man_add_instance as fn(&mut Cpu, u64, u64, u64) -> R<()>,
+                ),
+                (0x0035_7b10, multi_particle_man_remove_instance),
+            ] {
+                let mut c = crate::difftest::fresh();
+                prepare(&mut c, 0, function);
+                c.hooks.fatal = halting;
+                assert!(body(&mut c, MP_SLOTS as u64, id, 0).is_err(), "id {id:#x}");
+                let (pc, msg) = HALT.with(|h| h.borrow_mut().take()).expect("halted");
+                assert_eq!(pc, function);
+                assert!(msg.contains(&format!("{:#x}", id as u32)), "{msg}");
+            }
+        }
     }
 
     // --- ModObj_SetField24FromArg (0x00355878). ----------------------------------------------
