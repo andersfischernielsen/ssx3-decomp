@@ -21,7 +21,7 @@ jobs:
   # Every game crate's tests with the differential tests included.defaults:
   # Without the generated code they replay the outcomes recorded against it (crates/*/vectors.bin, docs/porting/oracle-vectors.md). 
   tests:
-    name: Game tests ${{ matrix.shard }}/8
+    name: Test shards (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: System libraries (ALSA, udev)
+      - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
       - uses: dtolnay/rust-toolchain@master
