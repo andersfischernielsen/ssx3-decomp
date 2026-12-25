@@ -111,8 +111,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: game-tests-${{ matrix.shard }}
-          # The build is what is worth keeping, also when a test fails.
+          # One cache for the four shards: it holds the third-party dependencies (the workspace's
+          # crates are not cached), which are the same in each. Worth keeping when a test fails.
+          shared-key: game-tests
           cache-on-failure: true
 
       # Every test in its own process, skipping crates/<crate>/vectors-pending.txt.
