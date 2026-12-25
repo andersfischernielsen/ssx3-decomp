@@ -35,6 +35,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::{bump_cell_counter, rail_node_box, rail_ref_part, remove_from_cell};
+use crate::multiparticle_state::MultiParticle;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -109,10 +110,6 @@ const DESC_SCALE: u32 = 0x24;
 const DESC_END: u32 = 0x28;
 
 // `MultiParticle` fields used by `CreateEmitter`.
-const MP_COUNT: u32 = 0x00;
-const MP_TEMPLATE: u32 = 0x08;
-const MP_REFS: u32 = 0x0c;
-const MP_SYS: u32 = 0x10;
 const MP_EMITTER_SIZE: u32 = 0x190;
 const MP_REFS_TAG: u32 = 0x004a_4030;
 const MP_EMITTER_TAG: u32 = 0x004a_4038;
@@ -325,7 +322,7 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
 /// register the emitter. Returns the last call's whole `v0`.
 pub fn multi_particle_create_emitter(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let count = c.lw(this.wrapping_add(MP_COUNT));
+    let count = sx(c.read_object::<MultiParticle, _>(this, |p| p.capacity));
     let refs_full = call_full(
         c,
         OPERATOR_NEW_NAMED,
@@ -357,7 +354,7 @@ pub fn multi_particle_create_emitter(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
     }
 
-    c.sw(this.wrapping_add(MP_REFS), refs_full);
+    c.object::<MultiParticle>(this).items = refs_full as u32;
     let block_full = call_full(
         c,
         MEM_MAN_ALLOC,
@@ -373,34 +370,33 @@ pub fn multi_particle_create_emitter(c: &mut Cpu, this_full: u64) -> R<u64> {
         ],
     )?;
     let sys_full = call_full(c, EMITTER_CREATE, [block_full, 0, 0, 0, 0, 0, 0, 0])?;
-    let count_now = c.lw(this.wrapping_add(MP_COUNT));
-    c.sw(this.wrapping_add(MP_SYS), sys_full);
-    if (count_now as i64) > 0 {
+    // The table pointer and capacity, taken once: the clearing loop writes
+    // only the pointed table, never these fields. The guest compares this count signed.
+    let (count_now, refs) =
+        c.read_object::<MultiParticle, _>(this, |p| (p.capacity as i32, p.items));
+    c.object::<MultiParticle>(this).desc = sys_full as u32;
+    if count_now > 0 {
         let mut a0: u64 = 0;
-        let mut refs = c.lw(this.wrapping_add(MP_REFS));
         loop {
             let off = (a0 as u32) << 2;
             a0 = sx((a0 as u32).wrapping_add(1));
-            let addr = sx(off.wrapping_add(refs as u32));
+            let addr = sx(off.wrapping_add(refs));
             c.sw(addr as u32, u64::MAX);
-            let count_loop = c.lw(this.wrapping_add(MP_COUNT));
-            let more = (a0 as i64) < (count_loop as i64);
+            let more = (a0 as i64) < (count_now as i64);
             if !more {
                 break;
             }
-            refs = c.lw(this.wrapping_add(MP_REFS));
             if event_due(c) {
                 deliver_event_here(c, 0x0035_80d0);
             }
         }
     }
 
-    let a2 = c.lw(this.wrapping_add(MP_TEMPLATE));
-    let a0 = c.lw(this.wrapping_add(MP_SYS));
+    let (a0, a2) = c.read_object::<MultiParticle, _>(this, |p| (p.desc, p.data));
     call_full(
         c,
         EMITTER_SET_TEMPLATE,
-        [a0, MP_TEMPLATE_SOURCE as u64, a2, 0, 0, 0, 0, 0],
+        [sx(a0), MP_TEMPLATE_SOURCE as u64, sx(a2), 0, 0, 0, 0, 0],
     )
 }
 
@@ -891,7 +887,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -923,6 +919,13 @@ mod tests {
     const CFG_MUT_VAL: u32 = 0x44;
     const CFG_ENABLE_RET: u32 = 0x48;
     const CFG_DISABLE_RET: u32 = 0x50;
+    /// The capacity `Emitter_Create` leaves in the particle, when the flag is set.
+    const CFG_CAPACITY_SET: u32 = 0x58;
+    const CFG_CAPACITY: u32 = 0x5c;
+
+    // `MultiParticle` fields.
+    const MP_CAPACITY: u32 = 0x00;
+    const MP_TEMPLATE: u32 = 0x08;
 
     // Fixture objects: DATA + 0x18_1000 .. 0x19_3200.
     const SPL_SELF: u32 = FIX + 0x1000;
@@ -1044,6 +1047,10 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_emitter_create s12 OVERRIDE_00370018 f_00370018__generated |c| {
+            if c.bus.read32(CFG + CFG_CAPACITY_SET) != 0 {
+                let capacity = c.bus.read32(CFG + CFG_CAPACITY);
+                c.with_view::<MultiParticle, _>(MP_SELF, |p| p.capacity = capacity);
+            }
             c.g[V0][0] = c.bus.read64(CFG + CFG_SYS_RET);
             c.pc = c.g[RA][0] as u32;
         };
@@ -1296,12 +1303,16 @@ mod tests {
     // fill loop of count words, second clear loop after the emitter is created); whole 64-bit
     // allocation/emitter results with non-zero upper words forwarded and truncated only where
     // the old body stores a 32-bit word; final template call gets sign-extended sys and template
-    // words and its whole result is returned.
+    // words and its whole result is returned. Emitter_Create may leave another capacity: none, a
+    // larger one, and two with the high bit set, which the second loop takes for negative.
 
     pair!(
         old_multi_particle_create_emitter,
         new_multi_particle_create_emitter,
-        ssx3_ee::s11::f_00358020__generated,
+        |c: &mut Cpu| {
+            c.release_object(MP_SELF);
+            ssx3_ee::s11::f_00358020__generated(c)
+        },
         a_multi_particle_create_emitter
     );
 
@@ -1328,8 +1339,12 @@ mod tests {
                     6 => 2,
                     _ => r.next_u32() % 5,
                 };
-                put32(c, MP_SELF + MP_COUNT, count);
+                put32(c, MP_SELF + MP_CAPACITY, count);
                 put32(c, MP_SELF + MP_TEMPLATE, r.next_u32());
+                adopt_stale::<MultiParticle>(c, MP_SELF);
+                let after = [count, 0, 6, 0x8000_0000, 0xffff_ffff][(seed / 8 % 5) as usize];
+                put32(c, CFG + CFG_CAPACITY_SET, (after != count) as u32);
+                put32(c, CFG + CFG_CAPACITY, after);
                 put64(
                     c,
                     CFG + CFG_ALLOC_RET,

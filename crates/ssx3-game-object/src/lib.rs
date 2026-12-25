@@ -52,6 +52,7 @@ pub mod movenode_3;
 pub mod movenode_4;
 pub mod multiparticle;
 pub mod multiparticle_2;
+mod multiparticle_state;
 pub mod objnode;
 pub mod process_passes;
 pub mod railmodifier;

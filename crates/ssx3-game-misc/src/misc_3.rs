@@ -55,6 +55,7 @@ use ssx3_game_fe::hud_elements::{
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+use ssx3_game_visualfx::lensfx_state::FlareSet;
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,9 +95,13 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 // --- LensFX_DrawSun (0x002f4a08). --------------------------------------------------------------
 
 /// LensFX fields.
+#[cfg(all(test, feature = "ee-reference"))]
 const FX_VISIBLE: u32 = 0x2c;
+#[cfg(all(test, feature = "ee-reference"))]
 const FX_SUN_X: u32 = 0x1f0;
+#[cfg(all(test, feature = "ee-reference"))]
 const FX_SUN_Y: u32 = 0x1f4;
+#[cfg(all(test, feature = "ee-reference"))]
 const FX_INTENSITY: u32 = 0x204;
 
 /// WorldPainter sun getters and LensFX_DrawFlareSet.
@@ -147,14 +152,14 @@ fn sun_getter(c: &mut Cpu, target: u32, view: u32) -> R<FpuF32> {
 /// 1.0 into 320.0, and when the alpha is positive push the render state, set the view/matrices,
 /// draw the sun sprite and its flare set, then pop the state.
 pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()> {
-    if c.lhu(fx.wrapping_add(FX_VISIBLE)) != 0 {
+    if c.read_object::<FlareSet, _>(fx, |s| s.flags[0]) != 0 {
         let view = if second_view == 0 { 6 } else { 7 };
         let red = sun_getter(c, SUN_RED, view)?;
         let green = sun_getter(c, SUN_GREEN, view)?;
         let blue = sun_getter(c, SUN_BLUE, view)?;
 
         let sun_intensity = sun_getter(c, SUN_INTENSITY, view)?;
-        let fx_intensity = FpuF32(rd32(c, fx.wrapping_add(FX_INTENSITY)));
+        let fx_intensity = FpuF32(c.read_object::<FlareSet, _>(fx, |s| s.intensity));
         let combined = fx_intensity * sun_intensity;
         let alpha = FpuF32::ONE * combined;
 
@@ -259,8 +264,9 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
 
             let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
             let delta = c.lh(vt.wrapping_add(SLOT_DRAW_SPRITE)) as u32;
-            let sun_x = FpuF32(rd32(c, fx.wrapping_add(FX_SUN_X)));
-            let sun_y = FpuF32(rd32(c, fx.wrapping_add(FX_SUN_Y)));
+            let sun = c.read_object::<FlareSet, _>(fx, |s| s.sun);
+            let sun_x = FpuF32(sun[0]);
+            let sun_y = FpuF32(sun[1]);
             wr32(c, buf.wrapping_add(0x10), sun_x.0);
             wr32(c, buf.wrapping_add(0x14), sun_y.0);
             wr32(c, buf.wrapping_add(0x18), FpuF32::ZERO.0);
@@ -836,7 +842,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 
@@ -887,7 +893,7 @@ mod tests {
     const RVT: u32 = F + 0x4000;
     const REND_STATE: u32 = F + 0x5000;
     const FX: u32 = F + 0x6000;
-    const VP: u32 = F + 0x6100;
+    const VP: u32 = F + 0x6400;
 
     const PUSH_VIEW_ADDR: u32 = 0x0037_65b8;
     const POP_VIEW_ADDR: u32 = 0x0037_6768;
@@ -1134,6 +1140,17 @@ mod tests {
     #[test]
     fn lens_fx_draw_sun_boundary() {
         fakes::boundary(old_lens, new_lens, 160, &|c, seed| {
+            lens_setup(c, seed);
+        });
+    }
+
+    #[test]
+    fn lens_fx_draw_sun_live() {
+        let live = |c: &mut Cpu| {
+            adopt_stale::<FlareSet>(c, FX);
+            new_lens(c);
+        };
+        fakes::boundary(old_lens, live, 160, &|c, seed| {
             lens_setup(c, seed);
         });
     }

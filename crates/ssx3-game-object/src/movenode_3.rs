@@ -32,6 +32,7 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle_state::{MANAGER_SLOTS, MultiParticleMan};
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -266,22 +267,14 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
 /// `void MultiParticleMan_Update(MultiParticle** slots)` (0x357bf8): update each of the four
 /// multi-particle systems that is present.
 pub fn multi_particle_man_update(c: &mut Cpu, slots: u64) -> R<()> {
-    let mut slot_addr = slots as u32;
-    let mut current = c.lw(slot_addr);
-    let mut remaining: i32 = 3;
-    loop {
-        remaining = remaining.wrapping_sub(1);
-        slot_addr = slot_addr.wrapping_add(4);
+    // The slots, taken once: the updates cannot refill them.
+    let list = c.read_object::<MultiParticleMan, _>(slots as u32, |m| m.slots);
+    for (i, &current) in list.iter().enumerate() {
         if current != 0 {
-            call_full(c, MULTIPARTICLE_UPDATE, [current, 0, 0, 0, 0, 0, 0, 0])?;
+            call_full(c, MULTIPARTICLE_UPDATE, [sx(current), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        if remaining >= 0 {
-            current = c.lw(slot_addr);
-            if event_due(c) {
-                deliver_event_here(c, UPDATE_LOOP_HEAD);
-            }
-        } else {
-            break;
+        if i + 1 < list.len() && event_due(c) {
+            deliver_event_here(c, UPDATE_LOOP_HEAD);
         }
     }
     Ok(())
@@ -290,22 +283,14 @@ pub fn multi_particle_man_update(c: &mut Cpu, slots: u64) -> R<()> {
 /// `void MultiParticleMan_EmitAll(MultiParticle** slots)` (0x357c50): emit every one of the
 /// manager's four multi-particle effects that is set.
 pub fn multi_particle_man_emit_all(c: &mut Cpu, slots: u64) -> R<()> {
-    let mut slot_addr = slots as u32;
-    let mut current = c.lw(slot_addr);
-    let mut remaining: i32 = 3;
-    loop {
-        remaining = remaining.wrapping_sub(1);
-        slot_addr = slot_addr.wrapping_add(4);
+    // The slots, taken once: the emits cannot refill them.
+    let list = c.read_object::<MultiParticleMan, _>(slots as u32, |m| m.slots);
+    for (i, &current) in list.iter().enumerate() {
         if current != 0 {
-            call_full(c, MULTIPARTICLE_EMIT, [current, 0, 0, 0, 0, 0, 0, 0])?;
+            call_full(c, MULTIPARTICLE_EMIT, [sx(current), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        if remaining >= 0 {
-            current = c.lw(slot_addr);
-            if event_due(c) {
-                deliver_event_here(c, EMIT_LOOP_HEAD);
-            }
-        } else {
-            break;
+        if i + 1 < list.len() && event_due(c) {
+            deliver_event_here(c, EMIT_LOOP_HEAD);
         }
     }
     Ok(())
@@ -586,15 +571,13 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
 pub fn multi_particle_man_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let stream_lo = stream as u32;
     with_frame(c, 0x50, |c, frame| {
-        let mut slot_addr = this as u32;
-        let mut remaining: i32 = 3;
-        loop {
+        // A slot is read again after its present word is written, as the old body did.
+        for i in 0..MANAGER_SLOTS {
+            let loaded = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
             let vt_full = c.lw(stream_lo);
             let vt = vt_full as u32;
-            let loaded = c.lw(slot_addr);
             let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
-            remaining = remaining.wrapping_sub(1);
-            let present = (0u64 < loaded) as u32;
+            let present = (0u32 < loaded) as u32;
             let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
             c.bus.write32(frame, present);
             call_full(
@@ -613,14 +596,14 @@ pub fn multi_particle_man_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
             )?;
             let flag = c.lw(frame);
             if flag != 0 {
-                let particle = c.lw(slot_addr);
-                call_full(c, MULTIPARTICLE_SAVE, [particle, stream, 0, 0, 0, 0, 0, 0])?;
+                let particle = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
+                call_full(
+                    c,
+                    MULTIPARTICLE_SAVE,
+                    [sx(particle), stream, 0, 0, 0, 0, 0, 0],
+                )?;
             }
-            slot_addr = slot_addr.wrapping_add(4);
-            if remaining < 0 {
-                break;
-            }
-            if event_due(c) {
+            if i + 1 < MANAGER_SLOTS && event_due(c) {
                 deliver_event_here(c, SAVE_LOOP_HEAD);
             }
         }
@@ -1392,7 +1375,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP as FIXTURE_SP, fill};
+    use crate::difftest::{DATA, Rng, SP as FIXTURE_SP, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1568,7 +1551,12 @@ mod tests {
         let addr = c.bus.read32(CFG + off);
         if addr != 0 {
             let val = c.bus.read32(CFG + off + 4);
-            c.bus.write32(addr, val);
+            // A slot of a live manager changes there alone: its block stays stale.
+            let slot = (addr.wrapping_sub(MGR) / 4) as usize;
+            match c.live_object::<MultiParticleMan>(MGR) {
+                Some(manager) if slot < MANAGER_SLOTS => manager.slots[slot] = val,
+                _ => c.bus.write32(addr, val),
+            }
         }
     }
 
@@ -2061,7 +2049,10 @@ mod tests {
     pair_void!(
         old_mpm_update,
         new_mpm_update,
-        ssx3_ee::s11::f_00357bf8__generated,
+        |c: &mut Cpu| {
+            c.release_object(MGR);
+            ssx3_ee::s11::f_00357bf8__generated(c)
+        },
         a_multi_particle_man_update
     );
 
@@ -2078,6 +2069,7 @@ mod tests {
                 };
                 put32(c, MGR + 4 * i, v);
             }
+            adopt_stale::<MultiParticleMan>(c, MGR);
             put64(c, CFG + C_MPU_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | MGR as u64;
         });
@@ -2089,7 +2081,10 @@ mod tests {
     pair_void!(
         old_mpm_emit,
         new_mpm_emit,
-        ssx3_ee::s11::f_00357c50__generated,
+        |c: &mut Cpu| {
+            c.release_object(MGR);
+            ssx3_ee::s11::f_00357c50__generated(c)
+        },
         a_multi_particle_man_emit_all
     );
 
@@ -2105,6 +2100,7 @@ mod tests {
                 };
                 put32(c, MGR + 4 * i, v);
             }
+            adopt_stale::<MultiParticleMan>(c, MGR);
             put64(c, CFG + C_MPE_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | MGR as u64;
         });
@@ -2457,7 +2453,10 @@ mod tests {
     pair_void!(
         old_mpm_save,
         new_mpm_save,
-        ssx3_ee::s11::f_00357ca8__generated,
+        |c: &mut Cpu| {
+            c.release_object(MGR);
+            ssx3_ee::s11::f_00357ca8__generated(c)
+        },
         a_multi_particle_man_save
     );
 
@@ -2476,6 +2475,7 @@ mod tests {
                     },
                 );
             }
+            adopt_stale::<MultiParticleMan>(c, MGR);
             put32(c, STREAM, VT);
             set_vt_slot(c, VT, VT_WRITE, 0, 0x0034_fd90);
             set_vt_slot(c, VT2, VT_WRITE, -8, 0x0034_fd90);

@@ -29,6 +29,7 @@
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle_state::{MANAGER_SLOTS, MultiParticle, MultiParticleMan, slot_index};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -47,6 +48,7 @@ const MOD_OBJ_UPDATE: u32 = 0x0035_6198;
 const MULTI_PARTICLE_DTOR: u32 = 0x0035_7fa0;
 const MULTI_PARTICLE_CTOR: u32 = 0x0035_7dd8;
 const MULTI_PARTICLE_CTOR_2: u32 = 0x0035_7e80;
+const MULTI_PARTICLE_MAN_CREATE_SLOT: u32 = 0x0035_7a78;
 const MULTI_PARTICLE_MAN_CLEAR: u32 = 0x0035_7b38;
 const MULTI_PARTICLE_REMOVE_SECTION_INSTANCES: u32 = 0x0035_8140;
 const MULTI_PARTICLE_CREATE_EMITTER: u32 = 0x0035_8020;
@@ -110,11 +112,7 @@ const AVA_FIELD_30: u32 = 0x30;
 const AVA_WRITE_SRC: u32 = 0x10;
 
 /// `MultiParticle` / `sMultiPart_7DD8` fields.
-const MP_OWNER: u32 = 0x00;
 const MP_COUNT: u32 = 0x04;
-const MP_DATA: u32 = 0x08;
-const MP_ITEMS: u32 = 0x0c;
-const MP_DESC: u32 = 0x10;
 const MP_AB: u32 = 0x20;
 const MP_POS: u32 = 0x40;
 const MP_DATA_SIZE: u32 = 0xd8;
@@ -139,7 +137,6 @@ const OBJ_DONE_SLOT: u32 = 0x08;
 const RIDER_CHECK_SLOT: u32 = 0x40;
 
 /// Old loop back-edge heads for event delivery.
-const MP_MAN_CTOR_LOOP: u32 = 0x0035_79d8;
 const MP_MAN_DTOR_LOOP: u32 = 0x0035_7a28;
 const MP_MAN_CLEAR_LOOP: u32 = 0x0035_7b50;
 const MP_MAN_LOAD_LOOP: u32 = 0x0035_7d58;
@@ -691,20 +688,7 @@ pub fn multi_particle_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_add(GP_MULTI_PARTICLE_MAN), this_full);
-    let mut addr = this.wrapping_add(0x0c);
-    let mut count: i32 = 3;
-    loop {
-        c.sw(addr, 0);
-        count = count.wrapping_sub(1);
-        let more = count >= 0;
-        addr = addr.wrapping_sub(4);
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, MP_MAN_CTOR_LOOP);
-        }
-    }
+    c.object::<MultiParticleMan>(this).slots.fill(0);
     this_full
 }
 
@@ -712,20 +696,13 @@ pub fn multi_particle_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 /// (flags 3), clear the singleton pointer, and free the object when `flags & 1`.
 pub fn multi_particle_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    let mut addr = this;
-    let mut count: i32 = 3;
-    loop {
-        let slot = c.lw(addr);
+    // The slots, taken once: the particle destructors cannot refill them.
+    let slots = c.read_object::<MultiParticleMan, _>(this, |m| m.slots);
+    for (i, &slot) in slots.iter().enumerate() {
         if slot != 0 {
-            call_full(c, MULTI_PARTICLE_DTOR, [slot, 3, 0, 0, 0, 0, 0, 0])?;
+            call_full(c, MULTI_PARTICLE_DTOR, [sx(slot), 3, 0, 0, 0, 0, 0, 0])?;
         }
-        count = count.wrapping_sub(1);
-        let more = count >= 0;
-        addr = addr.wrapping_add(4);
-        if !more {
-            break;
-        }
-        if event_due(c) {
+        if i + 1 < slots.len() && event_due(c) {
             deliver_event_here(c, MP_MAN_DTOR_LOOP);
         }
     }
@@ -749,9 +726,8 @@ pub fn multi_particle_man_create_slot(
     a3_full: u64,
 ) -> R<u64> {
     let this = this_full as u32;
-    let offset = sx((i_full as u32) << 2);
-    let slot_addr = sx(this.wrapping_add(offset as u32)) as u32;
-    let mut v0 = c.lw(slot_addr);
+    let index = slot_index(c, MULTI_PARTICLE_MAN_CREATE_SLOT, i_full as u32)?;
+    let mut v0 = sx(c.read_object::<MultiParticleMan, _>(this, |m| m.slots[index]));
     if v0 == 0 {
         let alloc = call_full(
             c,
@@ -772,7 +748,7 @@ pub fn multi_particle_man_create_slot(
             MULTI_PARTICLE_CTOR,
             [alloc, a2_full, a3_full, 0, 0, 0, 0, 0],
         )?;
-        c.sw(slot_addr, created);
+        c.object::<MultiParticleMan>(this).slots[index] = created as u32;
         v0 = created;
     }
     Ok(v0)
@@ -781,21 +757,16 @@ pub fn multi_particle_man_create_slot(
 /// `void MultiParticleMan_Clear(MultiParticle** list)` (0x357b38): destroy and clear the four
 /// particle slots at `list[0..3]`.
 pub fn multi_particle_man_clear(c: &mut Cpu, list_full: u64) -> R<()> {
-    let mut addr = list_full as u32;
-    let mut count: i32 = 3;
-    loop {
-        let slot = c.lw(addr);
+    // Nothing here constructs the manager, so it is not adopted. Each slot is cleared as soon as
+    // its particle is destroyed: a later destructor that unwinds leaves no freed pointer behind.
+    let list = list_full as u32;
+    for i in 0..MANAGER_SLOTS {
+        let slot = c.read_object::<MultiParticleMan, _>(list, |m| m.slots[i]);
         if slot != 0 {
-            call_full(c, MULTI_PARTICLE_DTOR, [slot, 3, 0, 0, 0, 0, 0, 0])?;
+            call_full(c, MULTI_PARTICLE_DTOR, [sx(slot), 3, 0, 0, 0, 0, 0, 0])?;
         }
-        c.sw(addr, 0);
-        count = count.wrapping_sub(1);
-        let again = count >= 0;
-        addr = addr.wrapping_add(4);
-        if !again {
-            break;
-        }
-        if event_due(c) {
+        c.with_view::<MultiParticleMan, _>(list, |m| m.slots[i] = 0);
+        if i + 1 < MANAGER_SLOTS && event_due(c) {
             deliver_event_here(c, MP_MAN_CLEAR_LOOP);
         }
     }
@@ -817,15 +788,14 @@ pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) ->
     let stack = c.g[SP][0];
     let has_at = (stack as u32).wrapping_sub(0x10);
     c.g[SP][0] = sx(has_at);
+    let this = this_full as u32;
     let r = (|| -> R<()> {
-        let mut addr = this_full as u32;
-        let mut count: i32 = 3;
-        loop {
+        for index in 0..MANAGER_SLOTS {
             let vt = c.lw(stream);
             vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[sx(has_at), 4])?;
             let has = c.lw(has_at);
             if has == 0 {
-                c.sw(addr, 0);
+                c.object::<MultiParticleMan>(this).slots[index] = 0;
             } else {
                 let alloc = call_full(
                     c,
@@ -846,15 +816,9 @@ pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) ->
                     MULTI_PARTICLE_CTOR_2,
                     [alloc, stream_full, 0, 0, 0, 0, 0, 0],
                 )?;
-                c.sw(addr, created);
+                c.object::<MultiParticleMan>(this).slots[index] = created as u32;
             }
-            count = count.wrapping_sub(1);
-            let more = count >= 0;
-            addr = addr.wrapping_add(4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
+            if index + 1 < MANAGER_SLOTS && event_due(c) {
                 deliver_event_here(c, MP_MAN_LOAD_LOOP);
             }
         }
@@ -869,41 +833,41 @@ pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) ->
 /// `void MultiParticleMan_OnSectionUnload(self, arg)` (0x357b90): call
 /// `MultiParticle_RemoveSectionInstances(slot, arg)` for each of the four non-null slots.
 pub fn multi_particle_man_on_section_unload(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<()> {
-    let mut addr = this_full as u32;
-    let mut v0 = c.lw(addr);
-    let mut count: i32 = 3;
-    loop {
-        if v0 != 0 {
+    let this = this_full as u32;
+    let slots = c.read_object::<MultiParticleMan, _>(this, |m| m.slots);
+    for (i, &slot) in slots.iter().enumerate() {
+        if slot != 0 {
             call_full(
                 c,
                 MULTI_PARTICLE_REMOVE_SECTION_INSTANCES,
-                [v0, arg_full, 0, 0, 0, 0, 0, 0],
+                [sx(slot), arg_full, 0, 0, 0, 0, 0, 0],
             )?;
         }
-        addr = addr.wrapping_add(4);
-        count = count.wrapping_sub(1);
-        if count >= 0 {
-            v0 = c.lw(addr);
-            if event_due(c) {
-                deliver_event_here(c, MP_MAN_UNLOAD_LOOP);
-            }
-            continue;
+        if i + 1 < slots.len() && event_due(c) {
+            deliver_event_here(c, MP_MAN_UNLOAD_LOOP);
         }
-        break;
     }
     Ok(())
 }
 
 // --- MultiParticle_ctor / MultiParticle_ctor_2 / MultiParticle_dtor (0x357dd8 / 0x357e80 / 0x357fa0). ---
 
-/// `sMultiPart* MultiParticle_ctor(mem, src, owner)` (0x357dd8): store the owner at `+0`, clear
+/// `sMultiPart* MultiParticle_ctor(mem, src, capacity)` (0x357dd8): store the capacity at `+0`, clear
 /// `+4`, allocate the 0xd8-byte data block at `+8` and copy `src` into it, create the emitter,
 /// then copy the descriptor's two quads (`+0x160`, `+0x170`) and its three position floats
 /// (`+0xc0..+0xc8`) plus a zero word to `+0x20`, `+0x30`, `+0x40`; return whole `mem`.
-pub fn multi_particle_ctor(c: &mut Cpu, this_full: u64, src_full: u64, owner_full: u64) -> R<u64> {
+pub fn multi_particle_ctor(
+    c: &mut Cpu,
+    this_full: u64,
+    src_full: u64,
+    capacity_full: u64,
+) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(MP_OWNER), owner_full);
-    c.sw(this.wrapping_add(MP_COUNT), 0);
+    {
+        let p = c.object::<MultiParticle>(this);
+        p.capacity = capacity_full as u32;
+        p.count = 0;
+    }
     let alloc = call_full(
         c,
         MEM_MAN_ALLOC,
@@ -918,7 +882,7 @@ pub fn multi_particle_ctor(c: &mut Cpu, this_full: u64, src_full: u64, owner_ful
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(MP_DATA), alloc);
+    c.object::<MultiParticle>(this).data = alloc as u32;
     call_full(
         c,
         MEM_COPY_3E6574,
@@ -929,19 +893,28 @@ pub fn multi_particle_ctor(c: &mut Cpu, this_full: u64, src_full: u64, owner_ful
         MULTI_PARTICLE_CREATE_EMITTER,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let desc = c.lw(this.wrapping_add(MP_DESC));
-    let desc_lo = desc as u32;
-    let q1 = rdq(c, desc_lo.wrapping_add(0x160));
-    wrq(c, this.wrapping_add(MP_AB), q1);
-    let q2 = rdq(c, desc_lo.wrapping_add(0x170));
-    wrq(c, this.wrapping_add(MP_AB + 0x10), q2);
-    let f2 = c.bus.read32(desc_lo.wrapping_add(0xc8));
-    let f0 = c.bus.read32(desc_lo.wrapping_add(0xc0));
-    let f1 = c.bus.read32(desc_lo.wrapping_add(0xc4));
-    c.sw(this.wrapping_add(MP_POS), f0 as u64);
-    c.sw(this.wrapping_add(MP_POS + 4), f1 as u64);
-    c.sw(this.wrapping_add(MP_POS + 8), f2 as u64);
-    c.sw(this.wrapping_add(MP_POS + 0xc), 0);
+    let desc = c.read_object::<MultiParticle, _>(this, |p| p.desc);
+    let q1 = rdq(c, desc.wrapping_add(0x160));
+    let q2 = rdq(c, desc.wrapping_add(0x170));
+    let f2 = c.bus.read32(desc.wrapping_add(0xc8));
+    let f0 = c.bus.read32(desc.wrapping_add(0xc0));
+    let f1 = c.bus.read32(desc.wrapping_add(0xc4));
+    {
+        let p = c.object::<MultiParticle>(this);
+        p.box_min = [
+            q1 as u32,
+            (q1 >> 32) as u32,
+            (q1 >> 64) as u32,
+            (q1 >> 96) as u32,
+        ];
+        p.box_max = [
+            q2 as u32,
+            (q2 >> 32) as u32,
+            (q2 >> 64) as u32,
+            (q2 >> 96) as u32,
+        ];
+        p.center = [f0, f1, f2, 0];
+    }
     Ok(this_full)
 }
 
@@ -954,6 +927,9 @@ pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R
     let this = this_full as u32;
     let stream = stream_full as u32;
 
+    // The stream writes this block's bytes: drop any typed copy first so the
+    // reads land in RAM, then adopt what was read.
+    c.release_object(this);
     let vt = c.lw(stream);
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[this_full, 4])?;
     let vt = c.lw(stream);
@@ -974,7 +950,7 @@ pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(MP_DATA), alloc);
+    c.object::<MultiParticle>(this).data = alloc as u32;
 
     let vt = c.lw(stream);
     vcall_slot(
@@ -989,9 +965,15 @@ pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R
         MULTI_PARTICLE_CREATE_EMITTER,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let desc = c.lw(this.wrapping_add(MP_DESC));
-    call_full(c, DESC_READ_370AF8, [desc, stream_full, 0, 0, 0, 0, 0, 0])?;
+    let desc = c.read_object::<MultiParticle, _>(this, |p| p.desc);
+    call_full(
+        c,
+        DESC_READ_370AF8,
+        [sx(desc), stream_full, 0, 0, 0, 0, 0, 0],
+    )?;
 
+    // The position and box reads write this block's bytes too.
+    c.release_object(this);
     let vt = c.lw(stream);
     let pos_dst = sx(this.wrapping_add(MP_POS)) as u64;
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[pos_dst, 0x10])?;
@@ -999,12 +981,11 @@ pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R
     let ab_dst = sx(this.wrapping_add(MP_AB)) as u64;
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[ab_dst, 0x20])?;
 
-    let count = c.lw(this.wrapping_add(MP_COUNT));
+    let (count, items) = c.read_object::<MultiParticle, _>(this, |p| (p.count, p.items));
     let size = sx((count as u32) << 2);
-    if (count as i64) > 0 {
+    if count > 0 {
         let vt = c.lw(stream);
-        let data = c.lw(this.wrapping_add(MP_ITEMS));
-        vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[data, size as u64])?;
+        vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[sx(items), size as u64])?;
     }
     Ok(this_full)
 }
@@ -1014,13 +995,13 @@ pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R
 /// with `(owner, 3)`, and free the object itself when `flags & 1`.
 pub fn multi_particle_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    let data = c.lw(this.wrapping_add(MP_DATA));
-    call_full(c, BUILTIN_DELETE, [data, 0, 0, 0, 0, 0, 0, 0])?;
-    let buf = c.lw(this.wrapping_add(MP_ITEMS));
+    // The owned pointers, taken once: the frees cannot change them.
+    let (data, buf, owner) = c.read_object::<MultiParticle, _>(this, |p| (p.data, p.items, p.desc));
+    call_full(c, BUILTIN_DELETE, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
     if buf != 0 {
-        call_full(c, MEM_FREE, [buf, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, MEM_FREE, [sx(buf), 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let owner = c.lw(this.wrapping_add(MP_DESC));
+    let owner = sx(owner);
     if owner != 0 {
         let vt = c.lw((owner as u32).wrapping_add(MP_DTOR_OWNER_VTABLE));
         vcall_slot(c, owner as u32, vt, OBJ_DONE_SLOT, &[3])?;
@@ -1324,7 +1305,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1338,6 +1319,11 @@ mod tests {
     const FIX: u32 = DATA + 0x1e_0000;
     const RESULT: u32 = FIX;
     const CFG: u32 = FIX + 0x100;
+
+    // `MultiParticle` fields.
+    const MP_DATA: u32 = 0x08;
+    const MP_ITEMS: u32 = 0x0c;
+    const MP_DESC: u32 = 0x10;
 
     const CFG_ALLOC_RET: u32 = 0x00;
     const CFG_CTOR_RET: u32 = 0x08;
@@ -1353,8 +1339,28 @@ mod tests {
     const CFG_MUT_VAL: u32 = 0x44;
     const CFG_HAS_MASK: u32 = 0x48;
     const CFG_HAS_N: u32 = 0x4c;
+    /// The manager whose slots the particle destructor journals (0: none), its calls so far, and
+    /// the call at which it unwinds (from 1; 0: never).
+    const CFG_DTOR_MAN: u32 = 0x50;
+    const CFG_DTOR_N: u32 = 0x54;
+    const CFG_DTOR_UNWIND: u32 = 0x58;
+    /// The table and emitter `CreateEmitter` gives its particle (0: it leaves the particle alone).
+    const CFG_EMITTER_ITEMS: u32 = 0x5c;
+    const CFG_EMITTER_DESC: u32 = 0x60;
+    /// Where the stream's next payload lies.
+    const CFG_PAYLOAD: u32 = 0x64;
+    /// Four slots for each destructor call.
+    const DTOR_JOURNAL: u32 = FIX + 0x200;
+    /// What `CreateEmitter` finds in the particle.
+    const EMITTER_JOURNAL: u32 = FIX + 0x240;
+    /// The manager of the fixtures.
+    const MANAGER: u32 = FIX + 0x1000;
+    /// The particle of the fixtures.
+    const PARTICLE: u32 = FIX + 0x1000;
     /// The stream's slot-2 `Read(&has, 4)`: writes the scripted `has` word through `a1`.
     const READ_FN: u32 = FAKE + 0x20;
+    /// The stream's slot-2 `Read(dst, len)`: copies the next `len` payload bytes to `dst`.
+    const READ_PAYLOAD_FN: u32 = FAKE + 0x40;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1402,7 +1408,7 @@ mod tests {
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         put64(c, RESULT, 0);
-        for i in 0..(0x60 / 4) {
+        for i in 0..(0x80 / 4) {
             put32(c, CFG + 4 * i, 0);
         }
         c.hooks.miss = miss_cfg;
@@ -1412,7 +1418,18 @@ mod tests {
 
     fn miss_cfg(c: &mut Cpu, target: u32) {
         let a1 = c.g[A1][0] as u32;
+        let len = c.g[A2][0] as u32;
         fakes::fake_call(c, target);
+        if target == READ_PAYLOAD_FN {
+            if (PARTICLE..PARTICLE + MultiParticle::SIZE).contains(&a1) {
+                let live = c.live_object::<MultiParticle>(PARTICLE).is_some();
+                assert!(!live, "the stream writes the bytes of a live particle");
+            }
+            let at = c.bus.read32(CFG + CFG_PAYLOAD);
+            let bytes = c.bus.read_bytes(at, len as usize);
+            c.bus.write_bytes(a1, &bytes);
+            c.bus.write32(CFG + CFG_PAYLOAD, at + len);
+        }
         if target == READ_FN {
             let n = c.bus.read32(CFG + CFG_HAS_N);
             let mask = c.bus.read32(CFG + CFG_HAS_MASK);
@@ -1511,8 +1528,19 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_multi_particle_dtor s11 OVERRIDE_00357FA0 f_00357fa0__generated |c| {
+            let manager = c.bus.read32(CFG + CFG_DTOR_MAN);
+            let call = c.bus.read32(CFG + CFG_DTOR_N) + 1;
+            if manager != 0 {
+                c.bus.write32(CFG + CFG_DTOR_N, call);
+                let slots = c.read_object::<MultiParticleMan, _>(manager, |m| m.slots);
+                crate::difftest::put_words(c, DTOR_JOURNAL + 0x10 * (call - 1), &slots);
+            }
             c.g[V0][0] = 0;
-            c.pc = c.g[RA][0] as u32;
+            c.pc = if call == c.bus.read32(CFG + CFG_DTOR_UNWIND) {
+                0xdead_0000
+            } else {
+                c.g[RA][0] as u32
+            };
         };
         fake_multi_particle_ctor s11 OVERRIDE_00357DD8 f_00357dd8__generated |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_CTOR_RET);
@@ -1543,6 +1571,17 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_create_emitter s11 OVERRIDE_00358020 f_00358020__generated |c| {
+            let this = c.g[A0][0] as u32;
+            let items = c.bus.read32(CFG + CFG_EMITTER_ITEMS);
+            let desc = c.bus.read32(CFG + CFG_EMITTER_DESC);
+            if items != 0 {
+                // A live particle changes alone, else its block does.
+                let seen = c.with_view::<MultiParticle, _>(this, |p| {
+                    (p.items, p.desc) = (items, desc);
+                    [p.capacity, p.count as u32, p.data]
+                });
+                crate::difftest::put_words(c, EMITTER_JOURNAL, &seen);
+            }
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -2462,7 +2501,10 @@ mod tests {
     pair_u64!(
         old_multi_particle_man_ctor,
         new_multi_particle_man_ctor,
-        ssx3_ee::s11::f_003579c8__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_003579c8__generated(c)
+        },
         a_multi_particle_man_ctor
     );
 
@@ -2476,6 +2518,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x003579c8);
                 let this = FIX + 0x1000;
                 fill(c, &mut r, this, 0x40 / 4);
+                adopt_stale::<MultiParticleMan>(c, this);
                 put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
@@ -2494,7 +2537,10 @@ mod tests {
     pair_void!(
         old_multi_particle_man_dtor,
         new_multi_particle_man_dtor,
-        ssx3_ee::s11::f_00357a00__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_00357a00__generated(c)
+        },
         a_multi_particle_man_dtor
     );
 
@@ -2516,6 +2562,7 @@ mod tests {
                     };
                     put32(c, this + 4 * i, slot);
                 }
+                adopt_stale::<MultiParticleMan>(c, this);
                 put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
                 let flags = match seed % 4 {
                     0 => 0u64,
@@ -2538,7 +2585,10 @@ mod tests {
     pair_u64!(
         old_multi_particle_man_create_slot,
         new_multi_particle_man_create_slot,
-        ssx3_ee::s11::f_00357a78__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_00357a78__generated(c)
+        },
         a_multi_particle_man_create_slot
     );
 
@@ -2557,6 +2607,7 @@ mod tests {
                 let i = seed % 4;
                 let occupied = seed % 2 == 0;
                 put32(c, this + 4 * i, if occupied { 0x8000_2000u32 } else { 0 });
+                adopt_stale::<MultiParticleMan>(c, this);
                 put64(
                     c,
                     CFG + CFG_ALLOC_RET,
@@ -2568,20 +2619,48 @@ mod tests {
                     ptr_hi(new_ptr, high_bits(&mut r, seed / 2)),
                 );
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
-                c.g[A1][0] = (i as u64) | high_bits(&mut r, seed / 2);
+                // The scaling by 4 drops the id's top two bits.
+                let id = i | ((seed / 4) % 4) << 30;
+                c.g[A1][0] = (id as u64) | high_bits(&mut r, seed / 2);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
         );
     }
 
+    /// A slot the manager does not have halts before any call.
+    #[test]
+    fn multi_particle_man_create_slot_past_the_slots_halts() {
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        for id in [4u64, 0x3fff_ffff, 0x4000_0004, 0xffff_ffff_ffff_ffff] {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, 0x0035_7a78);
+            c.hooks.fatal = halting;
+            let r = multi_particle_man_create_slot(&mut c, MANAGER as u64, id, 0, 0);
+            assert!(r.is_err(), "id {id:#x}");
+            let (pc, msg) = HALT.with(|h| h.borrow_mut().take()).expect("halted");
+            assert_eq!(pc, 0x0035_7a78);
+            assert!(msg.contains(&format!("{:#x}", id as u32)), "{msg}");
+        }
+    }
+
     // --- MultiParticleMan_Clear (0x357b38). ---------------------------------------------------
-    // Branches: each of the four slots null/non-null; all slots cleared to 0 after dtor calls.
+    // Branches: each of the four slots null/non-null; the destructor journals the four slots, so
+    // each is cleared before the next call; no unwind, or one in the first or second destructor;
+    // a live manager over a stale block, and none.
 
     pair_void!(
         old_multi_particle_man_clear,
         new_multi_particle_man_clear,
-        ssx3_ee::s11::f_00357b38__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_00357b38__generated(c)
+        },
         a_multi_particle_man_clear
     );
 
@@ -2590,7 +2669,7 @@ mod tests {
         fakes::boundary(
             old_multi_particle_man_clear,
             new_multi_particle_man_clear,
-            48,
+            96,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x00357b38);
                 let list = FIX + 0x1000;
@@ -2602,6 +2681,11 @@ mod tests {
                         0
                     };
                     put32(c, list + 4 * i, slot);
+                }
+                put32(c, CFG + CFG_DTOR_MAN, list);
+                put32(c, CFG + CFG_DTOR_UNWIND, (seed / 16) % 3);
+                if seed < 48 {
+                    adopt_stale::<MultiParticleMan>(c, list);
                 }
                 c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
@@ -2619,7 +2703,10 @@ mod tests {
     pair_void!(
         old_multi_particle_man_load,
         new_multi_particle_man_load,
-        ssx3_ee::s11::f_00357d28__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_00357d28__generated(c)
+        },
         a_multi_particle_man_load
     );
 
@@ -2635,6 +2722,7 @@ mod tests {
                 let stream = FIX + 0x6000;
                 let vt = FIX + 0x6100;
                 fill(c, &mut r, this, 0x20 / 4);
+                adopt_stale::<MultiParticleMan>(c, this);
                 fill(c, &mut r, stream, 0x40 / 4);
                 fill(c, &mut r, vt, 0x40 / 4);
                 put32(c, stream, vt);
@@ -2664,7 +2752,10 @@ mod tests {
     pair_void!(
         old_multi_particle_man_on_section_unload,
         new_multi_particle_man_on_section_unload,
-        ssx3_ee::s11::f_00357b90__generated,
+        |c: &mut Cpu| {
+            c.release_object(MANAGER);
+            ssx3_ee::s11::f_00357b90__generated(c)
+        },
         a_multi_particle_man_on_section_unload
     );
 
@@ -2686,6 +2777,7 @@ mod tests {
                     };
                     put32(c, list + 4 * i, slot);
                 }
+                adopt_stale::<MultiParticleMan>(c, list);
                 c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -2702,7 +2794,10 @@ mod tests {
     pair_u64!(
         old_multi_particle_ctor,
         new_multi_particle_ctor,
-        ssx3_ee::s11::f_00357dd8__generated,
+        |c: &mut Cpu| {
+            c.release_object(PARTICLE);
+            ssx3_ee::s11::f_00357dd8__generated(c)
+        },
         a_multi_particle_ctor
     );
 
@@ -2721,6 +2816,7 @@ mod tests {
                 fill(c, &mut r, src, MP_DATA_SIZE / 4);
                 fill(c, &mut r, desc, 0x180 / 4);
                 put32(c, this + MP_DESC, desc);
+                adopt_stale::<MultiParticle>(c, this);
                 put64(
                     c,
                     CFG + CFG_ALLOC_RET,
@@ -2736,14 +2832,47 @@ mod tests {
 
     // --- MultiParticle_ctor_2 (0x357e80). -----------------------------------------------------
     // Branches: count at +4 <= 0 (skip trailing read) vs > 0 (trailing read of count*4 bytes);
-    // stream vtable re-read before each of the six reads (vt1 -> vt2 -> vt3 mutations).
+    // stream vtable re-read before each of the six reads (vt1 -> vt2 -> vt3 mutations). Every
+    // fixture loads twice, each time over a live particle with other values, and the emitter gives
+    // each load a table and an emitter of its own.
 
-    pair_u64!(
-        old_multi_particle_ctor_2,
-        new_multi_particle_ctor_2,
-        ssx3_ee::s11::f_00357e80__generated,
-        a_multi_particle_ctor_2
-    );
+    /// Load the two payloads into the particle one after the other.
+    fn load_twice(c: &mut Cpu, load: fn(&mut Cpu)) {
+        let args = [A0, A1, A2, A3].map(|r| c.g[r][0]);
+        for round in 0..2 {
+            for (r, v) in [A0, A1, A2, A3].into_iter().zip(args) {
+                c.g[r][0] = v;
+            }
+            put32(c, CFG + CFG_EMITTER_ITEMS, LOAD_ITEMS + 0x100 * round);
+            put32(c, CFG + CFG_EMITTER_DESC, LOAD_DESC + 0x100 * round);
+            adopt_stale::<MultiParticle>(c, PARTICLE);
+            load(c);
+            let v = c.g[V0][0];
+            put64(c, RESULT + 8 * round, v);
+            // What this load left, before the next one overwrites it.
+            let loaded = c.read_object::<MultiParticle, _>(PARTICLE, |p| {
+                let head = [p.capacity, p.count as u32, p.data, p.items, p.desc];
+                [&head[..], &p.box_min, &p.box_max, &p.center].concat()
+            });
+            crate::difftest::put_words(c, LOADED + 0x80 * round, &loaded);
+        }
+    }
+
+    const LOAD_ITEMS: u32 = FIX + 0x4000;
+    const LOAD_DESC: u32 = FIX + 0x5000;
+    const LOADED: u32 = FIX + 0x300;
+    const PAYLOAD: u32 = FIX + 0x7000;
+
+    fn old_multi_particle_ctor_2(c: &mut Cpu) {
+        load_twice(c, |c| {
+            c.release_object(PARTICLE);
+            ssx3_ee::s11::f_00357e80__generated(c);
+        });
+    }
+
+    fn new_multi_particle_ctor_2(c: &mut Cpu) {
+        load_twice(c, a_multi_particle_ctor_2);
+    }
 
     #[test]
     fn multi_particle_ctor_2_boundary() {
@@ -2770,23 +2899,26 @@ mod tests {
                         vt,
                         STREAM_READ_SLOT,
                         delta_i16(seed + i as u32, &mut r),
-                        FAKE,
+                        READ_PAYLOAD_FN,
                     );
                 }
-                let count = match seed % 5 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0,
-                    2 => 1,
-                    3 => 3,
-                    _ => r.next_u32() | 0x8000_0000,
-                };
-                put32(c, this + MP_COUNT, count);
-                put32(
-                    c,
-                    this + MP_ITEMS,
-                    0x8000_4000u32.wrapping_add((seed % 4) * 0x40),
-                );
-                put32(c, this + MP_DESC, FIX + 0x5000);
+                let mut at = PAYLOAD;
+                put32(c, CFG + CFG_PAYLOAD, at);
+                for load in 0..2 {
+                    let count = match (seed + 2 * load) % 5 {
+                        0 => 0xffff_ffffu32,
+                        1 => 0,
+                        2 => 1,
+                        3 => 3,
+                        _ => r.next_u32() | 0x8000_0000,
+                    };
+                    let items = if (count as i32) > 0 { count } else { 0 };
+                    // Capacity, count, template, centre, bounds and items.
+                    let words = 2 + (MP_DATA_SIZE + 0x10 + 0x20) / 4 + items;
+                    fill(c, &mut r, at, words);
+                    put32(c, at + MP_COUNT, count);
+                    at += 4 * words;
+                }
                 put64(
                     c,
                     CFG + CFG_ALLOC_RET,
@@ -2820,7 +2952,10 @@ mod tests {
     pair_void!(
         old_multi_particle_dtor,
         new_multi_particle_dtor,
-        ssx3_ee::s11::f_00357fa0__generated,
+        |c: &mut Cpu| {
+            c.release_object(PARTICLE);
+            ssx3_ee::s11::f_00357fa0__generated(c)
+        },
         a_multi_particle_dtor
     );
 
@@ -2845,6 +2980,7 @@ mod tests {
                     if seed % 2 == 0 { 0 } else { 0x8000_2200u32 },
                 );
                 put32(c, this + MP_DESC, if seed % 3 == 0 { 0 } else { owner });
+                adopt_stale::<MultiParticle>(c, this);
                 put32(c, owner + MP_DTOR_OWNER_VTABLE, vt);
                 set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
                 let flags = match seed % 4 {

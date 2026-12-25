@@ -2474,6 +2474,7 @@ dependencies = [
  "ssx3-game-seg",
  "ssx3-game-sys",
  "ssx3-game-util",
+ "ssx3-game-visualfx",
  "ssx3-ps2",
 ]
 
