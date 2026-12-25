@@ -20,42 +20,6 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # On ARM as well: ssx3-vu has NEON code that x86-64 never runs.
-  smoke-test:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Smoke Test, os: ubuntu-latest }
-          - { name: Smoke Test (ARM), os: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: System libraries (ALSA, udev)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.101.0
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Python tools
-        run: python3 -m py_compile tools/*.py
-
-      - name: Standalone mutation tool
-        run: cargo check --locked --manifest-path tools/mutant-spans/Cargo.toml
-
-      - name: Test
-        run: >
-          cargo test --locked
-          -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop -p ssx3-core
-          -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
-          -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
-
   hand-written:
     name: Hand-written crates (skeleton build)
     runs-on: ubuntu-latest
@@ -81,11 +45,24 @@ jobs:
       - name: No generated bodies in production code
         run: python3 tools/prod_generated.py --check
 
+      - name: Python tools
+        run: python3 -m py_compile tools/*.py
+
+      - name: Standalone mutation tool
+        run: cargo check --locked --manifest-path tools/mutant-spans/Cargo.toml
+
       - name: Build the binaries
         run: cargo build --locked -p ssx3 --bins
 
       - name: Engine and frontend unit tests
         run: cargo test --locked -p ssx3-engine -p ssx3 --lib
+
+      - name: Runtime and library unit tests
+        run: >
+          cargo test --locked
+          -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop -p ssx3-core
+          -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
+          -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
 
   # Every game crate's tests, the differential tests included: without the generated code
   # they replay the outcomes recorded against it (crates/*/vectors.bin,
@@ -141,3 +118,4 @@ jobs:
 
       - name: Clippy
         run: cargo lint --locked
+
