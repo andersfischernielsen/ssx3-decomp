@@ -971,9 +971,9 @@ mod tests {
 
     /// Count one fake call and unwind when it is the configured index.
     fn check_unwind(c: &mut Cpu) -> bool {
-        let n = c.bus.read32(CFG + CFG_CALLS);
-        c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
-        if n == c.bus.read32(CFG + CFG_UNWIND) {
+        let n = c.bus.read32(CFG_CALLS);
+        c.bus.write32(CFG_CALLS, n.wrapping_add(1));
+        if n == c.bus.read32(CFG_UNWIND) {
             c.pc = 0xdead_0000 | (n << 4);
             true
         } else {
@@ -996,7 +996,7 @@ mod tests {
         }
         journal_reg(c, 0x00, A0);
         journal_reg(c, 0x08, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ANSWER_A);
+        c.g[V0][0] = c.bus.read64(CFG_ANSWER_A);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1013,7 +1013,7 @@ mod tests {
         }
         journal_reg(c, 0x10, A0);
         journal_reg(c, 0x18, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ANSWER_A);
+        c.g[V0][0] = c.bus.read64(CFG_ANSWER_A);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1030,7 +1030,7 @@ mod tests {
         }
         journal_reg(c, 0x20, A0);
         journal_reg(c, 0x28, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ANSWER_A);
+        c.g[V0][0] = c.bus.read64(CFG_ANSWER_A);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1046,7 +1046,7 @@ mod tests {
             return;
         }
         journal_reg(c, 0x30, A0);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ANSWER_A);
+        c.g[V0][0] = c.bus.read64(CFG_ANSWER_A);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1063,7 +1063,7 @@ mod tests {
         }
         journal_reg(c, 0x50, A0);
         journal_reg(c, 0x58, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_BOLTS);
+        c.g[V0][0] = c.bus.read64(CFG_BOLTS);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1080,7 +1080,7 @@ mod tests {
         }
         journal_reg(c, 0x40, A0);
         journal_reg(c, 0x48, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_COUNT);
+        c.g[V0][0] = c.bus.read64(CFG_COUNT);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1099,7 +1099,7 @@ mod tests {
         journal_reg(c, 0x68, A1);
         journal_reg(c, 0x70, A2);
         journal_reg(c, 0x78, A3);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_NEW_PTR);
+        c.g[V0][0] = c.bus.read64(CFG_NEW_PTR);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1114,7 +1114,7 @@ mod tests {
         if check_unwind(c) {
             return;
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_DB);
+        c.g[V0][0] = c.bus.read64(CFG_DB);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1165,7 +1165,7 @@ mod tests {
         journal_reg(c, 0x80, A0);
         journal_reg(c, 0x88, A1);
         journal_reg(c, 0x90, A2);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_APPLY_RET);
+        c.g[V0][0] = c.bus.read64(CFG_APPLY_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1182,7 +1182,7 @@ mod tests {
         }
         journal_reg(c, 0x98, A0);
         journal_reg(c, 0xa0, A1);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_COST);
+        c.g[V0][0] = c.bus.read64(CFG_COST);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1197,7 +1197,7 @@ mod tests {
         if check_unwind(c) {
             return;
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_OBJ);
+        c.g[V0][0] = c.bus.read64(CFG_OBJ);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1212,7 +1212,7 @@ mod tests {
         if check_unwind(c) {
             return;
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_BE);
+        c.g[V0][0] = c.bus.read64(CFG_BE);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
             return;
         }
         journal_reg(c, 0xb0, A0);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_IFACE);
+        c.g[V0][0] = c.bus.read64(CFG_IFACE);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1246,7 +1246,7 @@ mod tests {
         journal_reg(c, 0xb8, A0);
         journal_reg(c, 0xc0, A1);
         journal_reg(c, 0xc8, A2);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_SCORE);
+        c.g[V0][0] = c.bus.read64(CFG_SCORE);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1342,7 +1342,7 @@ mod tests {
         for i in 0..0x100 / 4 {
             put32(c, CFG + 4 * i, 0);
         }
-        put32(c, CFG + CFG_UNWIND, u32::MAX);
+        put32(c, CFG_UNWIND, u32::MAX);
         for i in 0..0x100 / 4 {
             put32(c, JOURNAL + 4 * i, 0);
         }
@@ -1431,7 +1431,7 @@ mod tests {
                     6 => (1u64 << 32, u32::MAX),
                     _ => ((seed % 3) as u64, u32::MAX),
                 };
-                put32(c, CFG + CFG_UNWIND, unwind);
+                put32(c, CFG_UNWIND, unwind);
                 c.g[A0][0] = high_bits(&mut r, seed) | PROFILE as u64;
                 c.g[A1][0] = kind_full;
                 c.g[A2][0] = reload;
@@ -1489,21 +1489,17 @@ mod tests {
                 PROFILE + PROFILE_LOOKUP,
                 if lookup_zero { 0 } else { LOOKUP },
             );
-            put64(c, CFG + CFG_BOLTS, high_bits(&mut r, seed) | BOLTS as u64);
-            put64(c, CFG + CFG_COUNT, count_full);
-            put64(
-                c,
-                CFG + CFG_NEW_PTR,
-                high_bits(&mut r, seed / 2) | LOOKUP as u64,
-            );
-            put64(c, CFG + CFG_ANSWER_A, 0x0000_0000_1234_5678);
+            put64(c, CFG_BOLTS, high_bits(&mut r, seed) | BOLTS as u64);
+            put64(c, CFG_COUNT, count_full);
+            put64(c, CFG_NEW_PTR, high_bits(&mut r, seed / 2) | LOOKUP as u64);
+            put64(c, CFG_ANSWER_A, 0x0000_0000_1234_5678);
             let calls = if lookup_zero { 4 } else { 3 };
             let unwind = if seed % 11 == 10 {
                 (seed / 11 + 2) % calls
             } else {
                 u32::MAX
             };
-            put32(c, CFG + CFG_UNWIND, unwind);
+            put32(c, CFG_UNWIND, unwind);
             c.g[A0][0] = high_bits(&mut r, seed / 2) | PROFILE as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 3) | (seed % 4) as u64;
             c.g[A2][0] = full64(&mut r);
@@ -1585,8 +1581,8 @@ mod tests {
     }
 
     fn jump_hook(c: &mut Cpu, pc: u32, start: u32, end: u32) {
-        let n = c.bus.read32(CFG + CFG_JUMP_COUNT);
-        c.bus.write32(CFG + CFG_JUMP_COUNT, n.wrapping_add(1));
+        let n = c.bus.read32(CFG_JUMP_COUNT);
+        c.bus.write32(CFG_JUMP_COUNT, n.wrapping_add(1));
         let at = JOURNAL + 0xd0 + 12 * n;
         c.bus.write32(at, pc);
         c.bus.write32(at + 4, start);
@@ -1709,9 +1705,9 @@ mod tests {
                 }
             };
             put32(c, rec + ECON_MONEY, money);
-            put64(c, CFG + CFG_COST, cost);
-            put64(c, CFG + CFG_OBJ, high_bits(&mut r, seed / 2) | OBJ as u64);
-            put64(c, CFG + CFG_ANSWER_A, 0x0000_0000_0000_00a5);
+            put64(c, CFG_COST, cost);
+            put64(c, CFG_OBJ, high_bits(&mut r, seed / 2) | OBJ as u64);
+            put64(c, CFG_ANSWER_A, 0x0000_0000_0000_00a5);
             put32(c, OBJ + CHAR_IFACE_VTABLE, VT);
             let delta = match (seed / 4) % 5 {
                 0 => 0i32,
@@ -1733,7 +1729,7 @@ mod tests {
                 put32(c, BE_ATTR_JUMP_TABLE + 4 * slot, 0x0015_0f00);
             }
             let unwind = if force_unwind { unwind_want } else { u32::MAX };
-            put32(c, CFG + CFG_UNWIND, unwind);
+            put32(c, CFG_UNWIND, unwind);
             c.g[A0][0] = high_bits(&mut r, seed / 5) | (F + 0x32000) as u64;
             c.g[A1][0] = human_full;
             c.g[A2][0] = ch as u64;
@@ -1841,15 +1837,15 @@ mod tests {
             } else {
                 u32::MAX
             };
-            put64(c, CFG + CFG_BE, high_bits(&mut r, seed / 2) | 0x004a_6ca8);
+            put64(c, CFG_BE, high_bits(&mut r, seed / 2) | 0x004a_6ca8);
             put64(
                 c,
-                CFG + CFG_IFACE,
+                CFG_IFACE,
                 high_bits(&mut r, seed / 3) | (F + 0x30000) as u64,
             );
-            put64(c, CFG + CFG_SCORE, full64(&mut r));
-            put64(c, CFG + CFG_ANSWER_A, 0x55aa);
-            put32(c, CFG + CFG_UNWIND, unwind);
+            put64(c, CFG_SCORE, full64(&mut r));
+            put64(c, CFG_ANSWER_A, 0x55aa);
+            put32(c, CFG_UNWIND, unwind);
             c.g[A0][0] = high_bits(&mut r, seed / 5) | (F + 0x31000) as u64;
             c.g[A1][0] = medal;
             c.g[A2][0] = key;
@@ -1948,7 +1944,7 @@ mod tests {
                         c.bus.write16(e + 2, 9);
                     }
                 }
-                put64(c, CFG + CFG_DB, DBX as u64 | high_bits(&mut r, seed / 2));
+                put64(c, CFG_DB, DBX as u64 | high_bits(&mut r, seed / 2));
                 let find = [u64::MAX, 0, 1, 3][(seed % 4) as usize];
                 put64(c, CFG_FIND_INDEX, find);
                 put64(
@@ -1958,7 +1954,7 @@ mod tests {
                 );
                 put32(
                     c,
-                    CFG + CFG_UNWIND,
+                    CFG_UNWIND,
                     if seed % 9 == 8 {
                         (seed / 9) % 4
                     } else {
@@ -2098,16 +2094,12 @@ mod tests {
                 } else {
                     u32::MAX
                 };
-                put64(c, CFG + CFG_DB, high_bits(&mut r, seed / 2) | DB as u64);
-                put64(c, CFG + CFG_COUNT, count_full);
-                put64(
-                    c,
-                    CFG + CFG_BOLTS,
-                    high_bits(&mut r, seed / 3) | BOLTS as u64,
-                );
-                put64(c, CFG + CFG_APPLY_RET, apply_ret);
-                put64(c, CFG + CFG_ANSWER_A, 0x1234);
-                put32(c, CFG + CFG_UNWIND, unwind);
+                put64(c, CFG_DB, high_bits(&mut r, seed / 2) | DB as u64);
+                put64(c, CFG_COUNT, count_full);
+                put64(c, CFG_BOLTS, high_bits(&mut r, seed / 3) | BOLTS as u64);
+                put64(c, CFG_APPLY_RET, apply_ret);
+                put64(c, CFG_ANSWER_A, 0x1234);
+                put32(c, CFG_UNWIND, unwind);
                 c.g[A0][0] = high_bits(&mut r, seed / 5) | PROFILE as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 7) | CHANGED as u64;
                 c.g[A2][0] = full64(&mut r);

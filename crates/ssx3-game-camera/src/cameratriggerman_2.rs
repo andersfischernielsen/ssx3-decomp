@@ -377,7 +377,7 @@ mod tests {
     const ENTRY2: u32 = FIX + 0x2720;
     const FOUND: u32 = FIX + 0x2800;
     const NODE_EMPTY: u32 = FIX + 0x2900;
-    const NODE_LIST: u32 = FIX + 0x2a00;
+    const NODE_FULL: u32 = FIX + 0x2a00;
     const CHILD_DUMMY: u32 = FIX + 0x2b00;
     const ACT_POP_A: u32 = FIX + 0x2c00;
     const ACT_PUSH: u32 = FIX + 0x2c10;
@@ -678,13 +678,13 @@ mod tests {
         // list and a sparse child pattern including the eighth child.
         for i in 0..8u32 {
             put32(c, NODE_EMPTY + 4 * i, CHILD_DUMMY);
-            put32(c, NODE_LIST + 4 * i, 0);
+            put32(c, NODE_FULL + 4 * i, 0);
         }
         for i in [0u32, 2, 7] {
-            put32(c, NODE_LIST + 4 * i, CHILD_DUMMY);
+            put32(c, NODE_FULL + 4 * i, CHILD_DUMMY);
         }
         put32(c, NODE_EMPTY + NODE_LIST, 0);
-        put32(c, NODE_LIST + NODE_LIST, ENTRY0);
+        put32(c, NODE_FULL + NODE_LIST, ENTRY0);
 
         // The eight spatial cells: absent, empty-list node or list node.
         let node_bits: u32 = match (seed / 2) % 4 {
@@ -706,7 +706,7 @@ mod tests {
             } else if (list_bits >> k) & 1 == 0 {
                 NODE_EMPTY
             } else {
-                NODE_LIST
+                NODE_FULL
             };
             put32(c, desc + CELL_NODE, node);
         }

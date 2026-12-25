@@ -1124,8 +1124,8 @@ mod tests {
         c.bus.write64(a, v);
     }
 
-    fn cfg64(c: &mut Cpu, off: u32) -> u64 {
-        c.bus.read64(CFG + off)
+    fn cfg64(c: &mut Cpu, at: u32) -> u64 {
+        c.bus.read64(at)
     }
 
     fn full64(r: &mut Rng) -> u64 {
