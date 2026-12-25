@@ -610,8 +610,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;

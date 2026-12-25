@@ -59,7 +59,6 @@
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::object_call_helpers::PathFollower;
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::mod_state::{block_of, transform_of};
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
 use crate::transform_modifiers::{MagnetModifier, ParentPart, PositionModifier};
