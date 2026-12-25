@@ -3664,6 +3664,8 @@ mod tests {
     const COUNTER: u32 = DATA + 0x7c44;
     const ANSWER: u32 = DATA + 0x7c48;
     const RES: u32 = DATA + 0x7c4c;
+    /// The metrix `App_Something` is given (the comparison of the calls drops trailing arguments).
+    const METRIX_ARG: u32 = DATA + 0x7c50;
     /// The id getter: a callee with no generated code, answered from the word at `a0 + 0x10`.
     const GETTER: u32 = 0x0000_4840;
 
@@ -3753,6 +3755,9 @@ mod tests {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
         let h = fakes::mix(((n as u64) << 32) ^ addr as u64 ^ (c.g[A0][0] as u32 as u64));
+        if addr == APP_SOMETHING {
+            put32(c, METRIX_ARG, c.g[A0][0] as u32);
+        }
         if addr == REPLAY_END_PLAYBACK {
             // The caller has to read the metrix after the playback.
             with_rider(c, OBJECTS, |r| r.metrix = r.metrix.wrapping_add(0x40));

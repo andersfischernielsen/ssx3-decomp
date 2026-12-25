@@ -27,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,13 +59,6 @@ const RING_ARRAY: u32 = 0x5980;
 const RING_HEAD: u32 = 0x5984;
 const RING_TAIL: u32 = 0x5988;
 const AUDIO_MONITOR_OFFSET: u32 = 0x1d8;
-
-/// `cRider`: the finish-time float (`+0x470`), the uber level (`+0x2f4`), the human flag
-/// (`+0x874`) and the local flag (`+0x87c`).
-const RIDER_FINISH_TIME: u32 = 0x470;
-const RIDER_UBER_LEVEL: u32 = 0x2f4;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// `cPauseState_Flags`, addressed relative to `gp`.
 const GP_RACE_FLAGS: u32 = 0x6a0;
@@ -327,13 +320,13 @@ pub fn ssxaudio_on_boost_meter_message(c: &mut Cpu, this: u32, obj: u32) -> R<()
     if call_ret(c, IS_REPLAY_PLAYING, &[sx(this)])? != 0 {
         return Ok(());
     }
-    if rd32(c, obj.wrapping_add(RIDER_HUMAN)) == 0 {
+    if read_rider(c, obj, |r| r.is_human) == 0 {
         return Ok(());
     }
-    if rd32(c, obj.wrapping_add(RIDER_LOCAL)) == 0 {
+    if read_rider(c, obj, |r| r.is_local) == 0 {
         return Ok(());
     }
-    let finish = FpuF32(Addr(obj.wrapping_add(RIDER_FINISH_TIME)).read_u32(c));
+    let finish = FpuF32(read_rider(c, obj, |r| r.finish_time.to_bits()));
     if FpuF32::ZERO.le(finish) {
         return Ok(());
     }
@@ -347,7 +340,7 @@ pub fn ssxaudio_on_boost_meter_message(c: &mut Cpu, this: u32, obj: u32) -> R<()
         BANK_MONITOR_ADD_TIMER,
         [monitor, 0x190, key1, gain, 0, 0x6b, 0x7f, 0],
     )?;
-    let level = rd32(c, obj.wrapping_add(RIDER_UBER_LEVEL));
+    let level = read_rider(c, obj, |r| r.uber_level) as u32;
     if level == 10 {
         let _ = call_ret(c, ARCADE_SAY, &[sx(this), sx(obj), 0x10])?;
     } else if (sx(level) as i64) < 5 {
@@ -389,13 +382,13 @@ pub fn ssx_audio_system_play_meter_full_sound(c: &mut Cpu, this: u32, obj: u32) 
     if call_ret(c, IS_REPLAY_PLAYING, &[sx(this)])? != 0 {
         return Ok(());
     }
-    if rd32(c, obj.wrapping_add(RIDER_HUMAN)) == 0 {
+    if read_rider(c, obj, |r| r.is_human) == 0 {
         return Ok(());
     }
-    if rd32(c, obj.wrapping_add(RIDER_LOCAL)) == 0 {
+    if read_rider(c, obj, |r| r.is_local) == 0 {
         return Ok(());
     }
-    let finish = FpuF32(Addr(obj.wrapping_add(RIDER_FINISH_TIME)).read_u32(c));
+    let finish = FpuF32(read_rider(c, obj, |r| r.finish_time.to_bits()));
     let mut play = 1u32;
     if FpuF32::ZERO.le(finish) {
         play = 0;
@@ -566,10 +559,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, with_rider};
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_UBER_LEVEL: u32 = 0x2f4;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
 
     // `GameModule`: the replay pointer and the current game-flow state.
     const MODULE_REPLAY: u32 = 0x28;
@@ -589,6 +590,9 @@ mod tests {
     const CFG_KILL_MUTATE: u32 = 0x2c;
     const CFG_REF_AFTER: u32 = 0x30;
     const CFG_ADD_CALLS: u32 = 0x34;
+    /// Whether adding a timer changes the rider's level, and to what.
+    const CFG_TIMER_MUTATE: u32 = 0x38;
+    const CFG_LEVEL_AFTER: u32 = 0x3c;
     const CFG_ADD_LOG: u32 = 0x40;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -651,6 +655,10 @@ mod tests {
                 for i in 0..8u32 {
                     c.bus.write64(base + 8 * i, c.g[A0 + i as usize][0]);
                 }
+            }
+            if c.bus.read32(CFG + CFG_TIMER_MUTATE) != 0 {
+                let level = c.bus.read32(CFG + CFG_LEVEL_AFTER);
+                with_rider(c, OBJ2, |r| r.uber_level = level as i32);
             }
             answer(c, 0)
         };
@@ -895,6 +903,12 @@ mod tests {
             _ => r.next_u32() % 12,
         };
         put32(c, OBJ2.wrapping_add(RIDER_UBER_LEVEL), level);
+        put32(c, CFG + CFG_TIMER_MUTATE, r.next_u32() % 2);
+        put32(
+            c,
+            CFG + CFG_LEVEL_AFTER,
+            [10, 4, 7][(r.next_u32() % 3) as usize],
+        );
         put32(
             c,
             SELF2.wrapping_add(AUDIO_TURBO_REF),
@@ -927,14 +941,15 @@ mod tests {
         put64(c, TIMER_KEY_TURBO_USE, key2);
         c.g[A0][0] = sx(SELF2);
         c.g[A1][0] = sx(OBJ2);
+        hold_live::<Rider>(c, OBJ2);
     }
 
     // Branches: replay nonzero (low/high/noncanonical) early return; human zero; local zero
     // (negative local words count as nonzero); finish >= 0 (positive, zero, -0.0, denormal, NaN
     // bit patterns) vs negative; uber level 10 / 5..9 / below 5 (negative included); the two
-    // timer AddTimer calls with whole 64-bit keys and all eight lanes journalled; the root
-    // pointer re-read after ArcadeSay (mutating fake) and the turbo-ref re-read after
-    // KillTimersByCallback (mutating fake).
+    // timer AddTimer calls with whole 64-bit keys and all eight lanes journalled; the
+    // level read after the first AddTimer, the root pointer re-read after ArcadeSay and the
+    // turbo-ref re-read after KillTimersByCallback (mutating fakes).
     #[test]
     fn ssx_audio_system_on_boost_meter_message_boundary() {
         fakes::boundary(
@@ -1130,6 +1145,7 @@ mod tests {
         }
         c.g[A0][0] = sx(SELF3);
         c.g[A1][0] = sx(OBJ3);
+        hold_live::<Rider>(c, OBJ3);
     }
 
     // Branches: replay nonzero (low/high/noncanonical) return; human/local zero and negative

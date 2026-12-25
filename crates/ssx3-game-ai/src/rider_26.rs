@@ -23,7 +23,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::race::rider_handler::{GATE_CONTROL, with_gate_control};
+use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,15 +63,6 @@ const LIST_FIRST: u32 = 4;
 /// (`{i16 delta; i16; u32 fn}` at `+0x20`) is called.
 const BASE_VTABLE: u32 = 0x14;
 const BASE_SLOT: u32 = 0x20 / 8;
-/// The rider: replay key (`+0x86c`), index (`+0x870`), metrix (`+0x790`), the FX object
-/// (`+0x77c`) and the emitter (`+0x88c`).
-const R_REPLAY_KEY: u32 = 0x86c;
-const R_INDEX: u32 = 0x870;
-const R_METRIX: u32 = 0x790;
-const R_FX: u32 = 0x77c;
-const R_EMITTER: u32 = 0x88c;
-/// The FX object's state word (`+0x290`), set to 2.
-const FX_STATE: u32 = 0x290;
 /// The constant vector (`.data`, `0x500000 - 0xec0`) multiplied by the matrix rows.
 const CONST_VECTOR: u32 = 0x004f_f140;
 /// The matrix's translation row.
@@ -141,7 +133,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
     framed(c, FRAME, |c, buf| {
         let st = stage(c);
-        let key = rd32(c, r.wrapping_add(R_REPLAY_KEY));
+        let key = read_rider(c, r, |x| x.ai_index) as u32;
         let replay = c.read_object::<GameModule, _>(st, |g| g.replay);
         gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
 
@@ -164,23 +156,23 @@ pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         }
         wrq(c, buf + F_DIR, dir);
 
-        let metrix = rd32(c, r.wrapping_add(R_METRIX));
+        let metrix = read_rider(c, r, |x| x.metrix);
         gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
         gcall(c, RIDER_SET_MAIN_STATE, [r, MAIN_STATE])?;
         gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_PLACE])?;
         c.f[12] = 0;
         gcall(c, RIDER_PLACE, [r, buf + F_POS, buf + F_DIR, PLACE_MODE])?;
 
-        let fx = rd32(c, r.wrapping_add(R_FX));
-        c.sw(fx.wrapping_add(FX_STATE), 2);
+        let fx = read_rider(c, r, |x| x.rider_handler);
+        with_gate_control(c, fx.wrapping_add(GATE_CONTROL), |g| g.gate_state = 2);
         gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_DONE])?;
         gcall(c, RIDER_STOP_TRANSITION, [r])?;
-        let fx = rd32(c, r.wrapping_add(R_FX));
+        let fx = read_rider(c, r, |x| x.rider_handler);
         gcall(c, RIDER_BASE_RESET_FX, [fx])?;
-        let emitter = rd32(c, r.wrapping_add(R_EMITTER));
+        let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
         gcall(c, EMITTER_FX_RESET, [emitter])?;
 
-        let index = rd32(c, r.wrapping_add(R_INDEX));
+        let index = read_rider(c, r, |x| x.view_index) as u32;
         if index < 2 {
             let st = stage(c);
             let list = c.read_object::<GameModule, _>(st, |g| g.view_man);
@@ -209,7 +201,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
+    use ssx3_game_base::race::{Rider, rider_handler::GateControl, with_rider};
+
+    // The offsets of typed fields, to fill the block.
+    const R_REPLAY_KEY: u32 = 0x86c;
+    const R_INDEX: u32 = 0x870;
+    const R_METRIX: u32 = 0x790;
+    const R_FX: u32 = 0x77c;
+    const R_EMITTER: u32 = 0x88c;
+    const FX_STATE: u32 = 0x290;
 
     const ENTRY_BASE: u32 = 0xa8;
 
@@ -239,6 +241,9 @@ mod tests {
     /// What the fakes record their calls to.
     const REC: u32 = DATA + 0x3_8000;
     const REC_NEXT: u32 = DATA + 0x3_7ff0;
+    /// The handler `Rider_StopTransition` leaves the rider with (0: the one it has).
+    const FX_AFTER_STOP: u32 = DATA + 0x3_7ff4;
+    const FX_B: u32 = DATA + 0x1_4800;
     /// The function the base's slot 4 points at (faked, to record its arguments).
     const VMETH: u32 = 0x0011_fee8;
 
@@ -317,6 +322,10 @@ mod tests {
         fake_stop s00 OVERRIDE_00125038 f_00125038__generated |c| {
             let (a0, f12) = (reg32(c, A0), c.f[12]);
             rec_words(c, &[6, a0, f12]);
+            let after = c.bus.read32(FX_AFTER_STOP);
+            if after != 0 {
+                with_rider(c, a0, |x| x.rider_handler = after);
+            }
             0
         }
         fake_reset_fx s00 OVERRIDE_00111890 f_00111890__generated |c| {
@@ -354,8 +363,9 @@ mod tests {
     /// entry's base, with a vtable delta of 0 or 0x10), 2, 5 and negative (no virtual call);
     /// the matrix rows and the constant vector are random floats, one seed in seven with huge
     /// values (the products overflow and clamp), one in eleven and one in thirteen with special
-    /// constant vectors (zeros; a unit x); the replay key, the FX object and the other
-    /// pointers are fixed objects; `f12` holds a stale value at entry (it must reach the first
+    /// constant vectors (zeros; a unit x); the stop call leaves the FX object or, every other
+    /// seed, puts another in its place (the reset after it gets that one); the replay key and
+    /// the other pointers are fixed objects; `f12` holds a stale value at entry (it must reach the first
     /// calls unchanged and be 0.0 from `Rider_Place` on). Not reachable: none (the callees are
     /// faked; a callee unwinding is covered by the machine's unwind index).
     #[test]
@@ -398,9 +408,13 @@ mod tests {
                 c.bus.write32(RIDER + R_REPLAY_KEY, key);
                 c.bus.write32(RIDER + R_METRIX, METRIX);
                 c.bus.write32(RIDER + R_FX, FX);
+                c.bus
+                    .write32(FX_AFTER_STOP, if seed % 2 == 0 { FX_B } else { 0 });
                 c.bus.write32(RIDER + R_EMITTER, EMITTER);
                 let stale = r.next_u32();
                 c.bus.write32(FX + FX_STATE, stale);
+                hold_live::<Rider>(c, RIDER);
+                hold_live::<GateControl>(c, FX + GATE_CONTROL);
                 // The matrix and the constant vector.
                 let range = if seed % 7 == 0 { 1.0e30 } else { 10.0 };
                 for i in 0..16 {

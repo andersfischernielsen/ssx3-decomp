@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ui_boundaries::str_hash;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::Arg;
 
@@ -581,9 +581,8 @@ fn time_left(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let (minutes, rest) = (seconds / 60, seconds % 60);
     let mut text = get_string(c, KEY_TIME_LEFT)?;
     for rider in riders.into_iter().take(2) {
-        let rider = sx(rider);
-        let running = ZERO.le(rdf(c, rider, 0x470));
-        if running && rd(c, rider, 0x87c) != 0 {
+        let (time, local) = read_rider(c, rider, |r| (r.finish_time.to_bits(), r.is_local));
+        if ZERO.le(FpuF32(time)) && local != 0 {
             text = get_string(c, KEY_WAIT_PLAYER)?;
             break;
         }

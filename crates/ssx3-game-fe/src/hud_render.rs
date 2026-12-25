@@ -1273,8 +1273,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(feature = "ee-reference")]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::hold_live_at;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
+    use ssx3_game_base::race::Rider;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -2329,6 +2331,7 @@ pub(crate) mod tests {
                 .write32(player + 0x470, sel(seed, 47 + k as u32, &FLOATS));
             c.bus
                 .write32(player + 0x87c, sel(seed, 49 + k as u32, &[0u32, 1]));
+            hold_live_at::<Rider>(c, player, &[0x470, 0x87c]);
             let screen = SCREENS[k];
             fill_tame(c, screen, 0x400, rng);
             c.bus.write32(

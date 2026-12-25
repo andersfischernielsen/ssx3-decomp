@@ -521,7 +521,7 @@ pub fn wscript_fn_add_position_modifier(
                     let pthis = sx(being_obj.wrapping_add(pdelta));
                     let pos_ptr_full = call_full(c, ptarget, [pthis, 0, 0, 0, 0, 0, 0, 0])?;
                     let pos_ptr = pos_ptr_full as u32;
-                    let pos = rdq(c, pos_ptr);
+                    let pos = c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr));
 
                     let app2 = rd32(c, gp.wrapping_sub(GP_APP));
                     let game2 = rd32(c, app2.wrapping_add(APP_GAME));
@@ -539,12 +539,9 @@ pub fn wscript_fn_add_position_modifier(
                     let xthis = sx(being_obj2.wrapping_add(xdelta));
                     let xform_ptr_full = call_full(c, xtarget, [xthis, 0, 0, 0, 0, 0, 0, 0])?;
                     let xform_ptr = xform_ptr_full as u32;
-                    let rows = [
-                        rdq(c, xform_ptr),
-                        rdq(c, xform_ptr.wrapping_add(0x10)),
-                        rdq(c, xform_ptr.wrapping_add(0x20)),
-                        rdq(c, xform_ptr.wrapping_add(0x30)),
-                    ];
+                    let rows: [[VuF32; 4]; 4] = c.peek_at(&[xform_ptr], |c| {
+                        std::array::from_fn(|k| rdq(c, xform_ptr.wrapping_add(0x10 * k as u32)))
+                    });
                     let off = [
                         VuF32(rd32(c, buf.wrapping_add(8))),
                         VuF32(rd32(c, buf.wrapping_add(0x0c))),
@@ -657,10 +654,11 @@ mod tests {
     use super::*;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_MODULE_AI: u32 = 0x0c;
     const AI_RIDERS: u32 = 0x28;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -1450,6 +1448,8 @@ mod tests {
                 };
                 c.bus.write64(CTRL_QUERY, query);
                 // Rider chain and being v-table query/transform slots.
+                put32(c, APP.wrapping_add(APP_GAME), GAME);
+                put32(c, GAME.wrapping_add(GAME_MODULE_AI), AI);
                 for i in 0..4u32 {
                     put32(c, AI.wrapping_add(AI_RIDERS).wrapping_add(4 * i), RIDER);
                 }
@@ -1504,6 +1504,15 @@ mod tests {
                         put32(c, rec.wrapping_add(0x0c), kind);
                     }
                 }
+                // Ordinary lanes, so that no term swallows another.
+                for i in 0..4 {
+                    put32(c, POS + 4 * i, r.f32(1000.0));
+                }
+                for i in 0..16 {
+                    put32(c, XFORM + 4 * i, r.f32(1.0));
+                }
+                hold_live::<LiveQuads>(c, POS);
+                hold_live::<LiveQuads>(c, XFORM);
                 let out_full = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;

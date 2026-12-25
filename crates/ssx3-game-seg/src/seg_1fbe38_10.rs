@@ -28,7 +28,8 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,12 +89,10 @@ const PROCESS_RUNNING_TASK: u32 = 0x08;
 const PROCESS_TASKS: u32 = 0x14;
 
 /// The rider's `cBeing` subobject at `+0x6c0`: vtable at `+0`, slot 2 `getVelocity` delta at
-/// `+0x10` and method at `+0x14`; the rider handler at `+0x77c`, its spline id at `+0xd4`.
+/// `+0x10` and method at `+0x14`.
 const RIDER_SPEED_CORE: u32 = 0x6c0;
 const SPEED_SLOT_DELTA: u32 = 0x10;
 const SPEED_SLOT_FN: u32 = 0x14;
-const RIDER_HANDLER: u32 = 0x77c;
-const HANDLER_SPLINE_ID: u32 = 0xd4;
 
 /// A luno result slot: type at `+8`, value at `+0`.
 const LUNO_TYPE: u32 = 0x08;
@@ -554,12 +553,18 @@ fn rider_velocity_pointer(c: &mut Cpu) -> R<u32> {
     Ok(v0 as u32)
 }
 
+/// The length of the vector `rider_velocity_pointer` returned, which lies in the live rider;
+/// `lqc2` drops the pointer's low four bits.
+fn velocity_len(c: &mut Cpu, vel: u32) -> VuF32 {
+    vec_len(c.peek_at(&[vel & !0xf], |c| rdq(c, vel)))
+}
+
 /// `Result* WScriptFn_GetRiderSpeedScaled(Result* self)` (0x3032c0, `RiderDistanceFunc`): the
 /// rider's velocity length times `SSXApp->TimerPeriod` (read after the velocity call), stored as
 /// a float in `self` (type 2) and returned through `LunoVMRegister_AsFloat(self)`.
 pub fn wscript_fn_get_rider_speed_scaled(c: &mut Cpu, self_full: u64) -> R<u64> {
     let vel = rider_velocity_pointer(c)?;
-    let len = vec_len(rdq(c, vel));
+    let len = velocity_len(c, vel);
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let timer = rd32(c, app.wrapping_add(APP_TIMER_PERIOD));
@@ -576,7 +581,7 @@ pub fn wscript_fn_get_rider_speed_scaled(c: &mut Cpu, self_full: u64) -> R<u64> 
 /// `LunoVMRegister_AsFloat(self)`.
 pub fn wscript_fn_get_rider_speed(c: &mut Cpu, self_full: u64) -> R<u64> {
     let vel = rider_velocity_pointer(c)?;
-    let len = vec_len(rdq(c, vel));
+    let len = velocity_len(c, vel);
     let self_word = self_full as u32;
     c.sw(self_word.wrapping_add(LUNO_TYPE), 2);
     let ptr = call_full(c, LUNO_REGISTER_AS_FLOAT, [self_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
@@ -652,8 +657,8 @@ pub fn wscript_fn_get_rider_state_info(c: &mut Cpu, self_full: u64) -> R<u64> {
     let spline_id = if res == 0 {
         0xffff_ffffu32
     } else {
-        let handler = rd32(c, rider.wrapping_add(RIDER_HANDLER));
-        rd32(c, handler.wrapping_add(HANDLER_SPLINE_ID))
+        let handler = read_rider(c, rider, |r| r.rider_handler);
+        read_railslide_motion(c, handler.wrapping_add(RAILSLIDE_MOTION), |m| m.spline_id)
     };
     let self_word = self_full as u32;
     c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
@@ -836,6 +841,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::{
+        Rider,
+        rider_handler::{RAILSLIDE_MOTION, RailslideMotion},
+    };
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;
@@ -846,6 +856,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_HANDLER: u32 = 0x77c;
+    const HANDLER_SPLINE_ID: u32 = 0xd4;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_10`).
     const GATE: u32 = DATA + 0x4510;
@@ -994,6 +1008,10 @@ mod tests {
         fill(c, r, HANDLER, 0x100 / 4);
         let spline = r.next_u32();
         put32(c, HANDLER + HANDLER_SPLINE_ID, spline);
+        hold_live::<RailslideMotion>(c, HANDLER + RAILSLIDE_MOTION);
+        for rider in [RIDER, RIDER_HI, RIDER_ZERO] {
+            hold_live::<Rider>(c, rider);
+        }
     }
 
     fn seed_speed(c: &mut Cpu, r: &mut Rng, seed: u32) {

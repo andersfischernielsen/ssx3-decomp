@@ -41,8 +41,11 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
-use ssx3_game_base::race::{Ai, GameCamera, GameModule, RiderMetrix, read_rider, with_rider};
+use ssx3_game_base::race::{
+    Ai, GameCamera, GameModule, RiderMetrix, read_metrix, read_rider, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -135,12 +138,8 @@ const INDEX_SLOT: u32 = 7;
 const CONTROLLER_SLOT: u32 = 3;
 /// The spin sub-control of the FX object at `rider + 0x77c`.
 const FX_SPIN_CONTROL: u32 = 0x230;
-/// The metrix: the totals block (`+0xfc`) and the words the query table returns.
+/// The metrix: the totals block (`+0xfc`).
 const METRIX_TOTALS: u32 = 0xfc;
-const METRIX_Q8: u32 = 0x198;
-const METRIX_Q15: u32 = 0x138;
-const METRIX_Q16: u32 = 0x13c;
-const METRIX_Q17: u32 = 0x19c;
 /// The animation sequence's event flags.
 const SEQ_EVENT_FLAGS: u32 = 0xb0;
 /// The id at `+0x78` of the instance record `cRider_isIntersecting` is given (not a rider).
@@ -403,9 +402,9 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         let fx = read_rider(c, r, |x| x.rider_handler);
         Ok((gcall64(c, f, [fx.wrapping_add(FX_SPIN_CONTROL)])? != 0) as u32)
     };
-    let metrix_word = |c: &mut Cpu, off: u32| {
-        let word = read_rider(c, r, |x| x.metrix).wrapping_add(off);
-        c.peek_at(&[word], |c| rd32(c, word))
+    let total = |c: &mut Cpu, f: fn(&RiderStats) -> i32| {
+        let metrix = read_rider(c, r, |x| x.metrix);
+        read_metrix(c, metrix, |m| f(&m.totals)) as u32
     };
     match query {
         0 => Ok((main(c)? == 2) as u32),
@@ -426,7 +425,7 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
         5 => spin_held(c, SPIN_IS_GRAB_HELD),
         6 => spin_held(c, SPIN_IS_TWEAK_HELD),
         7 => spin_held(c, SPIN_IS_UBER_HELD),
-        8 => Ok(metrix_word(c, METRIX_Q8)),
+        8 => Ok(total(c, |t| t.total_points)),
         9 => Ok((read_rider(c, r, |x| x.press_mode) == 1) as u32),
         10 => Ok((read_rider(c, r, |x| x.press_mode) == 2) as u32),
         11 => {
@@ -434,9 +433,9 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
             Ok(!v.eq_s(FpuF32::ZERO) as u32)
         }
         12..=14 => Ok(0),
-        15 => Ok(metrix_word(c, METRIX_Q15)),
-        16 => Ok(metrix_word(c, METRIX_Q16)),
-        17 => Ok(metrix_word(c, METRIX_Q17)),
+        15 => Ok(total(c, |t| t.num_perfect_landing_bonus)),
+        16 => Ok(total(c, |t| t.num_last_second_landing_bonus)),
+        17 => Ok(total(c, |t| t.total_style_points)),
         _ => {
             // 18: animation category 13 with the sequence's event 0 set and event 1 clear.
             let anim = read_rider(c, r, |x| x.rider_anim);
@@ -719,6 +718,11 @@ mod tests {
 
     // The offsets of typed fields, to fill the block.
     const FX_STATE_WORD: u32 = 0x30;
+    /// The totals queries 8, 15, 16 and 17 answer.
+    const METRIX_Q8: u32 = 0x198;
+    const METRIX_Q15: u32 = 0x138;
+    const METRIX_Q16: u32 = 0x13c;
+    const METRIX_Q17: u32 = 0x19c;
     const METRIX_TOTALS_SIZE: u32 = 0xac;
 
     const ENTRY_CONTROLLER: u32 = 0xa0;

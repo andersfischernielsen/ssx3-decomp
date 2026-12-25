@@ -470,7 +470,7 @@ pub fn wscript_get_rider_height_above_object(
                 let func = c.lw((vtable as u32).wrapping_add(VT_GET_POSITION_FN)) as u32;
                 let this_adj = sx((this as u32).wrapping_add(delta));
                 let pos = call_full(c, func, [this_adj, 0, 0, 0, 0, 0, 0, 0])? as u32;
-                let rider_z = c.bus.read32(pos.wrapping_add(POSITION_Z));
+                let rider_z = c.peek_at(&[pos], |c| c.bus.read32(pos.wrapping_add(POSITION_Z)));
                 let quad = c.bus.read128(instance.wrapping_add(INSTANCE_POSITION));
                 let obj_z = (quad >> 64) as u32;
                 (FpuF32(rider_z) - FpuF32(obj_z)).0
@@ -641,10 +641,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_12`).
     const GATE: u32 = DATA + 0x4530;
@@ -1131,6 +1133,8 @@ mod tests {
             fill_random(c, &mut r, POS, 0x40);
             let rz = r.edge_f32();
             put32(c, POS.wrapping_add(POSITION_Z), rz);
+            // The position is a row of the matrix (`+0x1d0`) of a live rider.
+            hold_live::<Rider>(c, POS - 0x1d0);
             let pos_hi = if (seed / 7) % 2 == 0 {
                 0x0000_beef_0000_0000u64
             } else {

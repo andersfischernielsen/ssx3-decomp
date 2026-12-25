@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -139,8 +140,7 @@ fn first_free(c: &mut Cpu, ai: u32) -> u32 {
 const PLAYER_RIDER: u32 = 0x18;
 /// The mission rider player object (`0x1950` bytes): the rider base lives at `+0xe10`; the
 /// object holds the virtual-base pointer to it at 31 places (gcc 2.9x), the first of which is
-/// the player's rider pointer (`+0x18`); then the input (`+0xdf0`), the pad (`+0xdf4`) and the
-/// word `+0xde8`.
+/// the player's rider pointer (`+0x18`); then the word `+0xde8`.
 const MISSION_SIZE: u32 = 0x1950;
 const MISSION_RIDER_AT: u32 = 0xe10;
 const MISSION_BASE_LINKS: [u32; 31] = [
@@ -149,8 +149,6 @@ const MISSION_BASE_LINKS: [u32; 31] = [
     0x100, 0xa0, 0x70, 0x24, 0x18,
 ];
 const MISSION_WORD_DE8: u32 = 0xde8;
-const MISSION_INPUT: u32 = 0xdf0;
-const MISSION_PAD: u32 = 0xdf4;
 /// The vtable words and the model pointer the mission rider's base gets: the rider base's
 /// `+0x6e8`, `+0x6d0`, `+0x6c0` words, the word `+0xde8` of the object and the model (`+0x780`).
 const VT_6E8: u32 = 0x0045_8240;
@@ -160,11 +158,6 @@ const WORD_DE8: u32 = 0x0045_8338;
 const RB_VT_6E8: u32 = 0x6e8;
 const RB_VT_6D0: u32 = 0x6d0;
 const RB_VT_6C0: u32 = 0x6c0;
-const RIDER_MODEL: u32 = 0x780;
-/// The rider: the index and the controller (`+0x86c`, `+0x870`), the facing quadword (`+0x1b0`)
-/// and the penalty time (`+0x47c`).
-const RIDER_INDEX: u32 = 0x86c;
-const RIDER_CONTROLLER: u32 = 0x870;
 
 /// The names the allocations are tagged with.
 const NAME_MISSION: u32 = 0x0045_7f20;
@@ -288,12 +281,14 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     wr32(c, rider.wrapping_add(RB_VT_6C0), VT_6C0);
     wr32(c, mem.wrapping_add(MISSION_WORD_DE8), WORD_DE8);
     let input = rd32(c, setup.wrapping_add(MISSION_SETUP_WORD));
-    wr32(c, mem.wrapping_add(MISSION_PAD), 0);
-    wr32(c, mem.wrapping_add(MISSION_INPUT), input);
+    with_player_fields(c, mem.wrapping_add(OWN_FIELDS), |p| {
+        p.input = input;
+        p.pad = 0;
+    });
     // From here on every callee sees the colour scale in f12 and f13.
     c.f[12] = HALF_BITS;
     c.f[13] = HALF_BITS;
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, rider, |r| r.anim_model);
     gcall(c, RIDER_MODEL_SET_COLOR_SCALE, [model])?;
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let chars = gcall(c, BE_GET_INTERFACE, [be, 3])?;
@@ -304,9 +299,9 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
         rd32(c, mem.wrapping_add(PLAYER_RIDER))
     };
     list_set(c, ai, RiderList::Roster, index, rider);
-    wr32(c, rider.wrapping_add(RIDER_INDEX), index);
+    with_rider(c, rider, |r| r.ai_index = index as i32);
     let rider = list_get(c, ai, RiderList::Roster, index);
-    wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0);
+    with_rider(c, rider, |r| r.view_index = 0);
     // The rider's creation and load (register-level) look at the slot table in guest RAM.
     c.release_object(ai);
     let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
@@ -355,7 +350,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
                 rd32(c, actor.wrapping_add(PLAYER_RIDER))
             };
             list_set(c, ai, RiderList::Roster, slot, rider);
-            wr32(c, rider.wrapping_add(RIDER_INDEX), idx);
+            with_rider(c, rider, |r| r.ai_index = idx as i32);
             left -= 1;
             // The interface calls (register-level) may look at the slot table in guest RAM.
             c.release_object(ai);
@@ -365,7 +360,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
             gvcall(c, iface, 0xc, 1, &[])?;
             let rider = list_get(c, ai, RiderList::Roster, slot);
             slot = slot.wrapping_add(1);
-            wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0xffff_ffff);
+            with_rider(c, rider, |r| r.view_index = -1);
             let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
             idx = idx.wrapping_add(1);
@@ -590,6 +585,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::race::rider_owner::PlayerFields;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -853,11 +849,9 @@ mod tests {
             let rider = RIDERS + RIDER_STRIDE * j;
             fill(c, r, rider, 0x520);
             put32(c, AI + AI_RIDERS + 4 * j, rider);
+            hold_live::<Rider>(c, rider);
         }
         put32(c, PATH_COUNT, (seed / 4) % 4);
-        for j in 0..3 {
-            hold_live::<Rider>(c, RIDERS + RIDER_STRIDE * j);
-        }
         AI
     }
 
@@ -891,6 +885,7 @@ mod tests {
             for k in 0..8 {
                 let a = ALLOCS + ALLOC_STRIDE * k;
                 fill(c, r, a, 0x1950);
+                put32(c, a + PLAYER_RIDER, RIDERS);
             }
             put32(c, GAME_GP.wrapping_sub(0x848), MODULE);
             fill(c, r, MODULE, 0x100);
@@ -898,6 +893,13 @@ mod tests {
             fill(c, r, WORLD, 0x80);
             put32(c, WORLD + GAME_PLAYBACK_MAN, SETUP);
             fill(c, r, SETUP, 0x100);
+            fill(c, r, RIDERS, 0x520);
+            // The rider the links lead to lies in the allocated player.
+            for k in 0..8 {
+                let player = ALLOCS + ALLOC_STRIDE * k;
+                hold_live::<PlayerFields>(c, player + OWN_FIELDS);
+                hold_live::<Rider>(c, player + MISSION_RIDER_AT);
+            }
             args(c, &[AI]);
         }
     );
@@ -931,6 +933,9 @@ mod tests {
                 let rider = RIDERS + RIDER_STRIDE * (k % 3);
                 fill(c, r, rider, 0x520);
                 put32(c, a + PLAYER_RIDER, rider);
+            }
+            for k in 0..3 {
+                hold_live::<Rider>(c, RIDERS + RIDER_STRIDE * k);
             }
             fill(c, r, IFACE, 0x20);
             fill(c, r, VT_IFACE, 0x20);

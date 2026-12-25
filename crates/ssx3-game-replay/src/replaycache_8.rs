@@ -839,6 +839,9 @@ mod tests {
     const RES: u32 = DATA + 0x7e08;
     const ANS_RIDER: u32 = DATA + 0x7e10;
     const ANS_SNAP: u32 = DATA + 0x7e14;
+    /// The replay part the two hooks of a rider event are given (the comparison of the calls
+    /// drops trailing arguments).
+    const PART_ARG: u32 = DATA + 0x7e18;
 
     // The fixture data lives in `DATA + 0x70000 ..`.
     /// The object under test (an instance, a replay, an entity or a track).
@@ -961,6 +964,8 @@ mod tests {
         match addr {
             REPLAY_FIND_RIDER_INDEX => v0 = c.bus.read32(ANS_RIDER),
             REPLAY_FIND_SNAPSHOT => v0 = c.bus.read32(ANS_SNAP),
+            REPLAY_EMPTY_RIDER_HOOK => put32(c, PART_ARG, c.g[A1][0] as u32),
+            REPLAY_BEGIN_HIGHLIGHT => put32(c, PART_ARG, c.g[A2][0] as u32),
             INSEQ_INSTANCE_START => {
                 let state = ((h as u32) >> 8) % 4;
                 c.bus.write32(a0.wrapping_add(IS_STATE), state);

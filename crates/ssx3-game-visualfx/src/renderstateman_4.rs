@@ -244,7 +244,8 @@ fn debug_draw_leaf(c: &mut Cpu, out_full: u64, vec0_full: u64, vec1_full: u64) -
         .wrapping_add(slot.delta as u32));
     let pos_ptr = call_full(c, slot.func as u32, [this, 0, 0, 0, 0, 0, 0, 0])?;
 
-    let quad = c.bus.read128(pos_ptr as u32);
+    let pos_ptr = pos_ptr as u32;
+    let quad = c.peek_at(&[pos_ptr], |c| c.bus.read128(pos_ptr));
     let qz = (quad >> 64) as u32;
     let vec0 = vec0_full as u32;
     let vec1 = vec1_full as u32;
@@ -508,7 +509,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 
@@ -771,6 +772,10 @@ mod tests {
             c.bus.write32(VEC1 + 4 * k, b);
         }
         fill(c, &mut r, Q_PTR, 4);
+        // The children of an inner node run at register level here and read the position raw.
+        if !inner {
+            hold_live::<LiveQuads>(c, Q_PTR);
+        }
 
         c.bus.write32(GAME_GP.wrapping_sub(GP_APP_SUB), APP);
         c.bus.write32(APP + APP_GAME, GAME);

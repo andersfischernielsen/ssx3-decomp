@@ -1133,9 +1133,14 @@ mod tests {
             fill(c, &mut r, rider, 0x40 / 4);
             fill(c, &mut r, metrix, 0x1b0 / 4);
             put32(c, rider + RIDER_METRIX, metrix);
-            put32(c, rider + RIDER_DID_NOT_FINISH, dnf);
+            // The other riders finished if this one did not, and the other way round.
+            put32(
+                c,
+                rider + RIDER_DID_NOT_FINISH,
+                if k == idx { dnf } else { 1 - dnf },
+            );
             put32(c, rider + RIDER_FLAG_100, 0x7777_7777);
-            // The other riders' points lead to another rank.
+            // Their points lead to another rank.
             let others = if st_time == 3000 { 500 } else { 3000 };
             put32(
                 c,

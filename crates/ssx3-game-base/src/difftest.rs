@@ -553,6 +553,14 @@ pub fn put_words(c: &mut Cpu, addr: u32, words: &[u32]) {
     }
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// Eight quads of a typed object: what a pointer that a faked getter returns leads to
+    /// (a rider's position, its velocity, its matrix). For [`hold_live`].
+    pub struct LiveQuads: 0x80 {
+        0x00 => pub quads: [u32; 32],
+    }
+}
+
 /// Keep the object at `addr` typed, as it is in a race, and invert the bytes it owns: code that
 /// reads the block instead of the object then sees wrong ones, and what it writes there is lost.
 /// Call it last in a fixture. [`fakes::boundary`] writes the objects back before the

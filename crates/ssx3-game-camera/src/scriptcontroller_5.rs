@@ -25,7 +25,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -90,7 +90,6 @@ const HEADER_WORLD_RELATIVE: u32 = 0x1e;
 const RIDER_FRONT: u32 = 0x1b0;
 const RIDER_UP: u32 = 0x1c0;
 const RIDER_CAMERA_OBJ: u32 = 0x6c0;
-const RIDER_MODEL: u32 = 0x780;
 const MODEL_ROT: u32 = 0x140;
 
 /// Globals relative to `gp`: the script engine (`0x4a28a4`) and the `SSXApp` chain to the first
@@ -346,20 +345,23 @@ pub fn algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, this: u32) ->
         let race = c.read_object::<GameModule, _>(game, |g| g.ai);
         c.read_object::<Ai, _>(race, |a| a.riders[0])
     };
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, rider, |r| r.anim_model);
     let rot = rdq(c, model.wrapping_add(MODEL_ROT));
     let obj = rider.wrapping_add(RIDER_CAMERA_OBJ);
     let rp = gvcall(c, obj, 0, 5, &NO_ARGS)?;
 
-    let front = rdq(c, rider.wrapping_add(RIDER_FRONT));
+    // Rows of the rider's matrix, and its position.
+    let front_at = rider.wrapping_add(RIDER_FRONT);
+    let up_at = rider.wrapping_add(RIDER_UP);
+    let (front, up, rp_quad) = c.peek_at(&[front_at, up_at, rp], |c| {
+        (rdq(c, front_at), rdq(c, up_at), rdq(c, rp))
+    });
     let ox = rdf(c, this.wrapping_add(SELF_OX));
     let rot_y = FpuF32(rot[1].0);
     let scaled_front = vscale(front, vu(ox * rot_y));
-    let rp_quad = rdq(c, rp);
     let sum = vadd(rp_quad, scaled_front);
     let oy = rdf(c, this.wrapping_add(SELF_OY));
     let rot_x = FpuF32(rot[0].0);
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
     let scaled_up = vscale(up, vu(oy * rot_x));
     let pos = vadd(sum, scaled_up);
     wrq(c, this.wrapping_add(SELF_POS), pos);
@@ -373,7 +375,7 @@ pub fn algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, this: u32) ->
         let pit = r5c * deg;
         (yaw, pit, k)
     } else {
-        let v = rdq(c, rider.wrapping_add(RIDER_FRONT));
+        let v = front;
         let vx = FpuF32(v[0].0);
         let vy = FpuF32(v[1].0);
         let vz = FpuF32(v[2].0);
@@ -508,8 +510,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_MODEL: u32 = 0x780;
 
     const RACE_RIDERS: u32 = 0x28;
 
@@ -760,6 +767,7 @@ mod tests {
             );
             put32(c, rider.wrapping_add(RIDER_CAMERA_OBJ), VT);
             put32(c, rider.wrapping_add(RIDER_MODEL), model);
+            hold_live::<Rider>(c, rider);
             put_vec(
                 c,
                 model.wrapping_add(MODEL_ROT),
@@ -780,7 +788,8 @@ mod tests {
         };
         c.bus.write64(ANS_RIDER64, rider_ret);
         let v0 = match seed % 4 {
-            0 => 0xdead_beef_1234_5678,
+            // The position row of the live rider's matrix.
+            0 => 0xdead_beef_0000_0000 | (RIDER_A + 0x1d0) as u64,
             1 => 0x8000_0000_0000_0040,
             2 => 0x0000_0001_0000_0000,
             _ => r.next_u32() as u64 | ((r.next_u32() as u64) << 32),

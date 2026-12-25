@@ -83,10 +83,8 @@ const SUB_80: u32 = 0x80;
 const SUB_84: u32 = 0x84;
 const SUB_SLOTS: u32 = 0x40;
 
-/// `Rider` fields used here: the human/local flags and the source holder address referenced by
-/// index `0x110`.
+/// `Rider`: the source holder address referenced by index `0x110`.
 const RIDER_SOURCE: u32 = 0x110;
-const RIDER_LOCAL: u32 = 0x87c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -199,7 +197,7 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
     let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
-        local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+        local = read_rider(c, rider, |x| x.is_local) != 0;
     }
     if !local {
         return Ok(());
@@ -249,7 +247,7 @@ pub fn ssx_audio_system_on_trick_landed(
     let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
-        local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+        local = read_rider(c, rider, |x| x.is_local) != 0;
     }
     if !local {
         return Ok(());
@@ -284,7 +282,7 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
     let human = read_rider(c, rider, |x| x.is_human) as u32;
     let mut local = false;
     if human != 0 {
-        local = rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0;
+        local = read_rider(c, rider, |x| x.is_local) != 0;
     }
     if !local {
         return Ok(());
@@ -420,9 +418,14 @@ mod tests {
     const RIDER_HUMAN: u32 = 0x874;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_LOCAL: u32 = 0x87c;
 
     const GATE: u32 = DATA + 0x24a0;
     const MAGIC: u32 = 0x5e20_003b;
@@ -621,6 +624,7 @@ mod tests {
                 put32(c, SELF + SELF_TRICK_METER_HANDLE, previous);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -684,6 +688,7 @@ mod tests {
                 put64(c, CFG + CFG_REPLAY, replay);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = sx(run);
                 c.g[A3][0] = ubers;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -738,6 +743,7 @@ mod tests {
                 put32(c, RIDER + RIDER_LOCAL, local);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

@@ -61,8 +61,7 @@ const FX_DISABLE_SNOW_TRAIL_SPRAY: u32 = 0xa0;
 const FX_VTABLE: u32 = 0xa4;
 const FX_VTABLE_VALUE: u32 = 0x0048_81d0;
 
-/// `AttachedEmitterFX_Render`: rider/info visibility fields and levels.
-const RIDER_VISIBLE: u32 = 0xb18;
+/// `AttachedEmitterFX_Render`: info visibility fields and levels.
 const INFO_LEVEL: u32 = 0xc2c;
 const INFO_VISIBLE: u32 = 0xcc8;
 const RENDER_LEVEL_NO_INFO: u64 = 7;
@@ -661,7 +660,7 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
             let rider = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
             let mut visible = false;
             if rider != 0 {
-                visible = c.lw(rider.wrapping_add(RIDER_VISIBLE)) != 0;
+                visible = read_rider(c, rider, |r| r.is_on_screen) != 0;
             }
             if !visible && info != 0 {
                 visible = c.lw(info.wrapping_add(INFO_VISIBLE)) != 0;
@@ -888,8 +887,13 @@ mod tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
     use crate::ssx3_ee;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_VISIBLE: u32 = 0xb18;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `attachedemitterfx`).
@@ -1572,12 +1576,13 @@ mod tests {
                 put32(c, slot, if used { FIX + 0x5000 + 0x100 * i } else { 0 });
             }
             let rider_obj = FIX + 0x8000;
-            let info_obj = FIX + 0x8100;
+            let info_obj = FIX + 0x9000;
             let has_rider = seed % 3 != 0;
             let has_info = (seed / 3) % 3 != 0;
             put32(c, THIS + FX_RIDER, if has_rider { rider_obj } else { 0 });
             put32(c, THIS + FX_INFO, if has_info { info_obj } else { 0 });
             put32(c, rider_obj + RIDER_VISIBLE, (seed % 2 != 0) as u32);
+            hold_live::<Rider>(c, rider_obj);
             put32(c, info_obj + INFO_VISIBLE, ((seed / 2) % 2 != 0) as u32);
             let level = match seed % 4 {
                 0 => 0xffff_fffeu32,

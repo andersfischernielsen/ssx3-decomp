@@ -33,8 +33,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
-    read_spin_control, read_uber_grind_control, with_uber_grind_control,
+    RAILSLIDE_CONTROL, RAILSLIDE_MOTION, read_railslide_motion, read_spin_control,
+    read_uber_grind_control, with_uber_grind_control,
 };
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -106,30 +108,16 @@ const REC_HOLD: u32 = 0x10;
 const REC_LEAN: u32 = 0x14;
 const REC_INTERRUPT: u32 = 0x18;
 const REC_RELEASE: u32 = 0x1c;
-/// The rider fields: the pose (`+0x238`), step (`+0x23c`) and target (`+0x240`), the state
-/// record (`+0x77c`, whose `+0xc8` is the rail's pose target), the animation model (`+0x784`),
-/// the metrics (`+0x790`), the stance (`+0x328`), the uber-grind level (`+0x2f4`) and timer
-/// (`+0x2f0`).
-const RIDER_POSE: u32 = 0x238;
-const RIDER_POSE_STEP: u32 = 0x23c;
-const RIDER_POSE_TARGET: u32 = 0x240;
-const RIDER_STATE_RECORD: u32 = 0x77c;
-const RIDER_MODEL: u32 = 0x784;
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_STANCE: u32 = 0x328;
-const RIDER_UBER_LEVEL: u32 = 0x2f4;
-const RIDER_UBER_TIMER: u32 = 0x2f0;
-const RECORD_RAIL_POSE_TARGET: u32 = 0xc8;
-/// The railslide sub-state inside the state record.
-const RECORD_RAILSLIDE_SUB: u32 = 0x2b0;
+/// The rider's slewed channel of the pose.
+const POSE_CHANNEL: usize = 6;
 /// The animation sequence's speed (`+0x90`) and its completion flags (`+0xb0`).
 const SEQ_SPEED: u32 = 0x90;
 const SEQ_FLAGS: u32 = 0xb0;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const MINUS_ONE: u32 = 0xbf80_0000;
-/// 60.0, the uber-grind timer when the level reaches 10.
-const SIXTY: u32 = 0x4270_0000;
+/// The uber-grind timer when the level reaches 10.
+const UBER_FULL_TIME: f32 = 60.0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -141,10 +129,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
 /// A float of the `.lit4` pool at `gp + off`.
 fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(rd32(c, GP_BASE.wrapping_add(off as u32)))
@@ -152,7 +136,16 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 
 /// The animation model of the rider at `rider`.
 fn model_of(c: &mut Cpu, rider: u32) -> u32 {
-    rd32(c, rider + RIDER_MODEL)
+    read_rider(c, rider, |r| r.rider_anim)
+}
+
+/// Aim the rider's pose at `target`, moving by `step` a tick.
+fn aim_pose(c: &mut Cpu, rider: u32, target: FpuF32, step: FpuF32) {
+    with_rider(c, rider, |r| {
+        let pose = &mut r.slewed[POSE_CHANNEL];
+        pose.target = target.to_f32();
+        pose.rate = step.to_f32();
+    });
 }
 
 /// The uber-grind control's phase.
@@ -296,8 +289,7 @@ fn layer_finished(c: &mut Cpu, this: u32) -> R<bool> {
 fn uber_enter(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let step = lit(c, LIT_ENTER_STEP);
-    wr32(c, rider + RIDER_POSE_TARGET, 0);
-    wr32(c, rider + RIDER_POSE_STEP, step.0);
+    aim_pose(c, rider, FpuF32::ZERO, step);
     if layer_finished(c, this)? {
         let anim = rd32(c, rec + REC_HOLD);
         start_phase(c, this, anim, 1)?;
@@ -337,22 +329,20 @@ fn uber_pose(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
     if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 4 {
         let rider = rd32(c, this + UBER_RIDER);
         let step = lit(c, LIT_RAIL_STEP);
-        let record = rd32(c, rider + RIDER_STATE_RECORD);
-        let target = rd32(c, record + RECORD_RAIL_POSE_TARGET);
-        wr32(c, rider + RIDER_POSE_STEP, step.0);
-        wr32(c, rider + RIDER_POSE_TARGET, target);
+        let handler = read_rider(c, rider, |r| r.rider_handler);
+        let target = read_railslide_motion(c, handler + RAILSLIDE_MOTION, |m| m.rail_off_center);
+        aim_pose(c, rider, FpuF32::from_f32(target), step);
     } else {
         let rider = rd32(c, this + UBER_RIDER);
         let step = lit(c, LIT_GROUND_STEP);
-        wr32(c, rider + RIDER_POSE_TARGET, 0);
-        wr32(c, rider + RIDER_POSE_STEP, step.0);
+        aim_pose(c, rider, FpuF32::ZERO, step);
     }
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [model, 2])?;
     let threshold = lit(c, LIT_LEAN_THRESHOLD);
     let rider = rd32(c, this + UBER_RIDER);
-    let pose = rdf(c, rider + RIDER_POSE).abs();
+    let pose = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[POSE_CHANNEL].cur)).abs();
     let anim = if pose.lt(threshold) {
         rd32(c, rec + REC_HOLD)
     } else {
@@ -370,8 +360,7 @@ fn uber_pose(c: &mut Cpu, this: u32, rec: u32) -> R<()> {
 fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let step = lit(c, LIT_EXIT_STEP);
-    wr32(c, rider + RIDER_POSE_TARGET, 0);
-    wr32(c, rider + RIDER_POSE_STEP, step.0);
+    aim_pose(c, rider, FpuF32::ZERO, step);
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
     let entry = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])?;
@@ -386,11 +375,11 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 4 {
         let rider = rd32(c, this + UBER_RIDER);
-        let record = rd32(c, rider + RIDER_STATE_RECORD);
+        let handler = read_rider(c, rider, |r| r.rider_handler);
         gcall(
             c,
             RAILSLIDE_PLAY_ENTER_ANIM,
-            [record + RECORD_RAILSLIDE_SUB, 0],
+            [handler + RAILSLIDE_CONTROL, 0],
         )?;
         let rider = rd32(c, this + UBER_RIDER);
         gcall(c, RIDER_SET_SUB_STATE, [rider, 7])?;
@@ -407,21 +396,20 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
         )?;
     }
     let rider = rd32(c, this + UBER_RIDER);
-    let stance = rd32(c, rider + RIDER_STANCE);
-    let metrix = rd32(c, rider + RIDER_METRIX);
+    let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
     gcall(c, METRIX_CHAIN_UBER_GRIND, [metrix, stance])?;
     let rider = rd32(c, this + UBER_RIDER);
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = rd32(c, this + UBER_RIDER);
-    let level = rd32(c, rider + RIDER_UBER_LEVEL);
-    if (level as i32) < 10 {
-        wr32(c, rider + RIDER_UBER_LEVEL, level.wrapping_add(1));
-        let rider = rd32(c, this + UBER_RIDER);
-        if rd32(c, rider + RIDER_UBER_LEVEL) == 10 {
-            wr32(c, rider + RIDER_UBER_TIMER, SIXTY);
+    with_rider(c, rider, |r| {
+        if r.uber_level < 10 {
+            r.uber_level += 1;
+            if r.uber_level == 10 {
+                r.uber_timer = UBER_FULL_TIME;
+            }
         }
-    }
+    });
     Ok(())
 }
 
@@ -590,8 +578,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, rider_handler::RailslideMotion, with_rider};
 
     // The control fields the fixtures write raw.
     const SPIN_PHASE: u32 = 0x4;
@@ -599,6 +589,14 @@ mod tests {
     const HUD_Y: u32 = 0x1c;
     const UBER_PHASE: u32 = 0x0;
     const UBER_KIND: u32 = 0x4;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_POSE: u32 = 0x238;
+    const RIDER_UBER_LEVEL: u32 = 0x2f4;
+    const RIDER_STATE_RECORD: u32 = 0x77c;
+    const RIDER_MODEL: u32 = 0x784;
+    const RIDER_METRIX: u32 = 0x790;
+    const RECORD_RAIL_POSE_TARGET: u32 = 0xc8;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -612,6 +610,8 @@ mod tests {
     const ANSWER_ID: u32 = DATA + 0x628c;
     const ANSWER_ENTRY: u32 = DATA + 0x6290;
     const SCRIPT: u32 = DATA + 0x62a0;
+    /// The pose the animation id query leaves the rider with; the one before goes here.
+    const OTHER_POSE: u32 = DATA + 0x6294;
     /// Fixture data: the sub-state object, the rider, the animation model, the state record,
     /// the metrics, the sequence, the interface and its vtable, the input word and the output.
     const SELF: u32 = DATA + 0x10000;
@@ -693,7 +693,15 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_anim_id s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| c.bus.read32(ANSWER_ID);
+        fake_anim_id s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| {
+            // Swap the pose: a value read before this call is not the one after it.
+            let other = f32::from_bits(c.bus.read32(OTHER_POSE));
+            let before = with_rider(c, RIDER, |r| {
+                std::mem::replace(&mut r.slewed[POSE_CHANNEL].cur, other)
+            });
+            put32(c, OTHER_POSE, before.to_bits());
+            c.bus.read32(ANSWER_ID)
+        };
         fake_anim_entry s10 OVERRIDE_00311AE8 f_00311ae8__generated |c| c.bus.read32(ANSWER_ENTRY);
         fake_sequence s10 OVERRIDE_00311B20 f_00311b20__generated |_| SEQ;
         fake_finished s10 OVERRIDE_00312AE8 f_00312ae8__generated |c| scripted(c) % 2;
@@ -962,6 +970,7 @@ mod tests {
             RIDER + RIDER_POSE,
             fpick(r, &[0.0, 0.05, -0.05, 0.5, -0.5, 1.0]),
         );
+        put32(c, OTHER_POSE, fpick(r, &[0.0, 0.05, -0.05, 0.5, -0.5, 1.0]));
         put32(c, RECORD + RECORD_RAIL_POSE_TARGET, r.edge_f32());
         for (off, vals) in [
             (LIT_AXIS_SCALE, &[0.032258064f32, 1.0, -0.5][..]),
@@ -973,14 +982,16 @@ mod tests {
         ] {
             put32(c, GAME_GP.wrapping_add(off as u32), fpick(r, vals));
         }
+        hold_live::<Rider>(c, RIDER);
+        hold_live::<RailslideMotion>(c, RECORD + RAILSLIDE_MOTION);
         args(c, &[SELF, INPUT]);
     }
 
     // Branches: the reset path (return); a new railslide in phase 1 (interrupt animation) or
     // another phase; the boost and steering calls; enter (phase 0: finished or not, falling into
     // the hold); hold (the kind changed, or the main state gone: release; the interrupt
-    // animation finished or not; the pose on a railslide or not, hold or lean by the pose size,
-    // animation changed or not); exit (entry 0x15 unfinished with the flag set or not; railslide
+    // animation finished or not; the pose on a railslide or not, hold or lean by the pose size
+    // after the animation query, which moves it, animation changed or not); exit (entry 0x15 unfinished with the flag set or not; railslide
     // or the ordinary sub-state, airborne or not; the level below 10, reaching 10 or not).
     #[test]
     fn rider_uber_grind_sub_handle_input_boundary() {
