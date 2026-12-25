@@ -1614,6 +1614,7 @@ mod tests {
         c.bus.write32(L_NEXT, p.wrapping_add(0x80));
         c.g[V0][0] = p as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_free(c: &mut Cpu) {
@@ -1622,6 +1623,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
@@ -1641,6 +1643,7 @@ mod tests {
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_strlen(c: &mut Cpu) {
@@ -1658,6 +1661,7 @@ mod tests {
         }
         c.g[V0][0] = n as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// `func_00144BC0(iface)`: the race record.
@@ -1671,6 +1675,7 @@ mod tests {
         }
         c.g[V0][0] = L_REC as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// `func_0022D278(sectionMan, id)`: not loaded for the first `L_LIMIT` queries.
@@ -1686,6 +1691,7 @@ mod tests {
         c.bus.write32(L_CNT, n.wrapping_add(1));
         c.g[V0][0] = (n >= c.bus.read32(L_LIMIT)) as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm_load(c: &mut Cpu) {
@@ -1848,9 +1854,8 @@ mod tests {
     /// Branches: both location-name offsets, empty and non-empty names, `gp + 0xda0` as the
     /// shared empty string and as a static string (`ctor_cstr` of an empty name answers it,
     /// `dtor` frees its block, `assign` copies), 0..2 rounds of the section wait (the update,
-    /// world update and yield calls, the first pass skipping them). Not reached: callee unwinds
-    /// (the deterministic boundary fake never unwinds), an empty `OpPlus` sum (the literals are
-    /// never empty), the wait bound.
+    /// world update and yield calls, the first pass skipping them). Not reached: an empty `OpPlus`
+    /// sum (the literals are never empty), the wait bound.
     #[test]
     fn game_module_load_world_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_LOAD_CHILD";
@@ -1859,6 +1864,16 @@ mod tests {
                 old_load,
                 new_load,
                 36,
+                &|c, seed| setup_load(c, seed),
+                load_map,
+                &[],
+            );
+            // And with each call in turn not coming back, those inside the strings too.
+            fakes::boundary_mapped_unwinding(
+                old_load,
+                new_load,
+                1164,
+                97,
                 &|c, seed| setup_load(c, seed),
                 load_map,
                 &[],

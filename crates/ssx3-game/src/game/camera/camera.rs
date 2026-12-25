@@ -2389,16 +2389,6 @@ pub(crate) mod tests {
 
     // --------------------------------------------------------------- input VM
 
-    /// The input VM's opcode dispatch table and the interpreter's `stop`
-    /// opcode handler. The handler is a label inside the interpreter itself,
-    /// so the dispatcher continues there instead of tail-calling a separate
-    /// function: one operand word ends the run.
-    pub(crate) const INPUT_VM_TABLE: u32 = 0x0048_e330;
-
-    pub(crate) const INPUT_VM_STOP: u32 = 0x0032_5ef8;
-
-    pub(crate) const STOP_OPCODE: u32 = 0x20;
-
     // ---------------------------------------------------------- camera vtable
 
     // -----------------------------------------------------------------
