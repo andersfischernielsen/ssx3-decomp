@@ -1003,6 +1003,7 @@ mod tests {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
                     $body
+                    fakes::may_unwind($c);
                 }
             )*
 
@@ -1475,59 +1476,70 @@ mod tests {
     #[test]
     fn multi_spline_modifier_v24_boundary() {
         const ENTRY: u32 = 0x0035_a918;
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
+            fill(c, &mut r, INSTS, 0x20 / 4);
+            for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
+                fill(c, &mut r, a, 0x80 / 4);
+                put32(c, INSTS + 4 * n as u32, a);
+            }
+            let delta = match seed % 4 {
+                0 => 0i16,
+                1 => -4,
+                2 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta as u16);
+            c.bus.write32(VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
+            let dirty = if seed % 3 == 0 {
+                0
+            } else if seed % 7 == 0 {
+                r.next_u32() | 1
+            } else {
+                1
+            };
+            put32(c, SELF + MS_VTABLE, VT);
+            put32(c, SELF + MS_DIRTY, dirty);
+            let count = match (seed / 3) % 6 {
+                0 => -1i32,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => 4,
+            };
+            put32(c, SELF + MS_COUNT, count as u32);
+            put32(c, SELF + MS_RADIUS, r.edge_f32());
+            put32(c, SELF + MS_DATA, BOXES);
+            put32(c, SELF + MS_INSTS, INSTS);
+            put64(
+                c,
+                CFG + CFG_NASH_RET,
+                high_bits(&mut r, seed) | (DATA + 0x4a000) as u64,
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
         fakes::boundary(
             old_multi_spline_modifier_v24,
             new_multi_spline_modifier_v24,
             64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
-                fill(c, &mut r, INSTS, 0x20 / 4);
-                for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
-                    fill(c, &mut r, a, 0x80 / 4);
-                    put32(c, INSTS + 4 * n as u32, a);
-                }
-                let delta = match seed % 4 {
-                    0 => 0i16,
-                    1 => -4,
-                    2 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta as u16);
-                c.bus.write32(VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
-                let dirty = if seed % 3 == 0 {
-                    0
-                } else if seed % 7 == 0 {
-                    r.next_u32() | 1
-                } else {
-                    1
-                };
-                put32(c, SELF + MS_VTABLE, VT);
-                put32(c, SELF + MS_DIRTY, dirty);
-                let count = match (seed / 3) % 6 {
-                    0 => -1i32,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => 4,
-                };
-                put32(c, SELF + MS_COUNT, count as u32);
-                put32(c, SELF + MS_RADIUS, r.edge_f32());
-                put32(c, SELF + MS_DATA, BOXES);
-                put32(c, SELF + MS_INSTS, INSTS);
-                put64(
-                    c,
-                    CFG + CFG_NASH_RET,
-                    high_bits(&mut r, seed) | (DATA + 0x4a000) as u64,
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            &setup,
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_multi_spline_modifier_v24,
+            new_multi_spline_modifier_v24,
+            192,
+            8,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 

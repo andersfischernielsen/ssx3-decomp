@@ -15,13 +15,18 @@ use crate::events::event_due;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_4;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
-pub(crate) use crate::game::object::debouncenode::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// `a + off`.
+#[inline(always)]
+pub(crate) fn p(a: u32, off: u32) -> u32 {
+    a.wrapping_add(off)
+}
 
 /// A `gp`-relative global.
 #[inline(always)]

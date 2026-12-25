@@ -32,11 +32,6 @@ pub(crate) mod pad {}
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    pub(crate) fn put_f32(c: &mut Cpu, a: u32, bits: u32) {
-        c.bus.write32(a, bits);
-    }
 
     // ------------------------------------------------------------------ input map
 

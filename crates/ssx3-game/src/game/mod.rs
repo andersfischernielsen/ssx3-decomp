@@ -29,7 +29,6 @@ pub mod native_audit_extra_1;
 pub mod native_audit_extra_3;
 pub mod native_audit_extra_4;
 pub mod native_audit_fx;
-pub mod object;
 pub mod path;
 pub mod sce;
 pub mod scripter;
@@ -56,7 +55,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(main::overrides());
     v.extend(mem::overrides());
     v.extend(movie::overrides());
-    v.extend(object::overrides());
     v.extend(path::overrides());
     v.extend(sce::overrides());
     v.extend(scripter::overrides());
