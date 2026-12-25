@@ -1329,7 +1329,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_5c70, a_tfsc, "__tfSc"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};

@@ -101,30 +101,30 @@ const LOAD_SCREEN_TEX0: u32 = 0x10;
 const LOAD_SCREEN_TEX1: u32 = 0x14;
 
 /// `GameModule` fields used by these routines.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_LIST: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_SCRIPT: u32 = 0x30;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_PLAYBACK: u32 = 0x34;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_UI: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_WORLD: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_SECTIONS: u32 = 0x78;
 const MODULE_SECTIONS_READY: u32 = 0x1d0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_VIEW_MAN: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_PAUSED: u32 = 0x9c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_FLUSH: u32 = 0xa0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_FA4: u32 = 0xa4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_NODE_BYTE: u32 = 0x228;
 const WORLD_INNER_FLAG: u32 = 0x3d4;
 const PLAYBACK_PAUSED: u32 = 0x70;
@@ -134,7 +134,7 @@ const APP_POLL_FLAG: u32 = 0x08;
 const APP_MAN_TIMER: u32 = 0x38;
 
 /// `GameModule::ResetAllRiders` list layout.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIST_COUNT: u32 = 0x78;
 const ENTRY_RIDER: u32 = 0x6c0;
 const RIDER_DELTA: u32 = 0x98;
@@ -1078,7 +1078,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

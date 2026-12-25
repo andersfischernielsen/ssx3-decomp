@@ -404,7 +404,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, STATE, apply_boundary, apply_machine};

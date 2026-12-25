@@ -3287,7 +3287,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 // `miss` hook. Fixture ranges: 0x010c0000..0x010cf000 (control words, a state object, sixteen
 // objects, a vtable, two net-globals blocks); gate word 0x010cf000, magic 0x4e313504.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

@@ -1326,7 +1326,7 @@ mod halt_tests {
 /// entries of the kernel stub wrappers the old bodies call directly (`CreateSema`, `SignalSema`,
 /// ...); the typed side never makes them, so the mapped run must drop traced entries whose
 /// target `stub_name` knows.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, boundary_mapped, kernel_map, machine, mix, stub_name};

@@ -100,7 +100,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_4b58, a_self_binding, "RiderScriptObj_GetBinding"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The boundary oracle for functions that call nothing (no minimum call count).
     fn boundary_leaf(

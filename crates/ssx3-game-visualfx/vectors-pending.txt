@@ -1,0 +1,23 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+avalanche_4::tests::avalanche_bake_node_history_reaches_every_call
+avalanche_4::tests::avalanche_bake_node_history_reaches_the_colour_path
+avalanche_6::tests::proximity_matches_pointer
+boardwakefx_12::tests::lens_fx_add_sources_boundary
+hud_messages::tests::set_text_boundary
+hud_messages::tests::show_boundary
+hud_messages::tests::show_number_delayed_boundary
+view_colours::tests::world_painter_get_camera08_boundary
+view_colours::tests::world_painter_get_fog08_boundary
+view_colours::tests::world_painter_get_fog10_boundary
+view_colours::tests::world_painter_get_light_glow28_boundary
+view_colours::tests::world_painter_get_sky_box08_boundary
+view_colours::tests::world_painter_get_sun_texture_boundary
+view_colours::tests::world_painter_get_weather68_boundary
+view_colours::tests::world_painter_get_weather70_boundary
+view_colours::tests::world_painter_get_weather78_boundary
+worldlightman_10::tests::attached_emitter_type_data_static_init2_boundary
+worldlightman_5::tests::attached_emitter_type_data_init_part1_boundary
+worldlightman_6::tests::attached_emitter_type_data_init_part2_boundary
+worldlightman_9::tests::attached_emitter_type_data_static_init1_boundary

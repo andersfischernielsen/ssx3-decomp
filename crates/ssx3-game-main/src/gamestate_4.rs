@@ -117,7 +117,7 @@ const PAD_OBJECT: u32 = 0x14;
 const UPDATE_FRAME: u32 = 0x160;
 const SAMPLE_SIZE: u32 = 0x64;
 const COMPRESSED_SIZE: u32 = 0x1c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BUTTON_STRIDE: u32 = 0x1c;
 const NORMAL_BUTTONS: u32 = 0x18;
 const SAMPLE_BUFFER: u32 = 0x00;
@@ -881,7 +881,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const GAME_F78: u32 = 0x78;
     const GAME_F94: u32 = 0x94;

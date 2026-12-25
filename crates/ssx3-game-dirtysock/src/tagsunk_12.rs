@@ -299,7 +299,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -517,7 +517,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod reply_tests {
     use super::*;
     use crate::ssx3_ee::s06;

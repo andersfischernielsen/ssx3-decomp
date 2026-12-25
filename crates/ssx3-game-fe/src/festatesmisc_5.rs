@@ -2052,7 +2052,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -3145,7 +3144,6 @@ mod tests {
 
 /// Boundary test of `cOVStateHUD1P_DrawProgressMeter` (its own fixture range, gate word and magic).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod meter_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};

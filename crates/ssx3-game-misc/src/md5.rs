@@ -270,7 +270,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::{
         a_md5_hash_string, a_md5_hash_string_discard, a_md5_hash_string64,

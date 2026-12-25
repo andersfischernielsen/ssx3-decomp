@@ -1236,7 +1236,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(ENTRY, a_strtod_r, "_strtod_r")];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::elf_image;

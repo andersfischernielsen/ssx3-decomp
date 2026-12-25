@@ -864,7 +864,7 @@ flow_adapter!(
 
 const SET_WRAPPED_TEXT: u32 = 0x001c_97e0;
 const SET_WIDGET_ALIGN: u32 = 0x001c_8930;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GET_DESC_LINE_WRAP_SIZE: u32 = 0x001c_93b0;
 const RESIZE_TEXT_WIDGETS: u32 = 0x001c_70f0;
 const SET_OPTION_INDEX: u32 = 0x0039_b960;
@@ -1033,11 +1033,11 @@ value_adapter!(
 const LAYOUT_TEXT_ENTRY: u32 = 0x001c_6d30;
 const CFG_GET_OPTION: u32 = 0x001c_5800;
 const SET_TEXT_FROM_DESC: u32 = 0x001c_8050;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GET_WIDGET_SIZE: u32 = 0x001c_8628;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_DESC: u32 = 0x001c_8320;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const ACCUMULATE_SIZE: u32 = 0x001c_9b68;
 
 /// `cFEPopupConfirm_LayoutOptions(this, info)` (0x1c7388): lay out the option widgets for the
@@ -1420,12 +1420,12 @@ const NEW_ARRAY: u32 = 0x0031_7e30;
 const FREE_BLOCK: u32 = 0x0031_7e98;
 const WIDE_TO_ASCII: u32 = 0x002c_2580;
 const BX_STRING_CTOR4: u32 = 0x0031_84e8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SPRINTF: u32 = 0x0041_7828;
 const GET_FONT: u32 = 0x003a_04f0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_ASCII: u32 = 0x0039_1fb0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_WIDE: u32 = 0x0039_21f0;
 const TEXT_GET_ASCII: u32 = 0x003a_0c00;
 const TEXT_GET_WIDE: u32 = 0x003a_0c28;
@@ -2011,13 +2011,13 @@ pub fn popup_confirm_set_widget_align_a(c: &mut Cpu) {
 
 const GET_TEXT_BOX_SIZE: u32 = 0x001c_9210;
 const GET_TEXT_BOX_SIZE_W: u32 = 0x001c_9038;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GET_MESSAGE_LINE_WRAP_SIZE: u32 = 0x001c_9648;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GET_MESSAGE_LINE_WRAP_SIZE_W: u32 = 0x001c_94b0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_LINE: u32 = 0x001c_84a8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MEASURE_LINE_W: u32 = 0x001c_8568;
 const STR_LENGTH: u32 = 0x0041_6810;
 const STR_COPY: u32 = 0x0041_66f4;
@@ -3986,7 +3986,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 // ---- n16 candidates and tests (generated) ----
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
