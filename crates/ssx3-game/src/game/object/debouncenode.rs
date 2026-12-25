@@ -221,7 +221,39 @@ pub(crate) mod tests {
 
     // --------------------------------------------------------------- crowd/pads
 
-    pub(crate) use crate::game::lib::gcc::tests::crowd_man3d_save_setup;
+    use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::fakes::FAKE;
+    use crate::difftest::fakes::machine;
+
+    pub(crate) const CROWD: u32 = DATA;
+
+    pub(crate) const CROWD_STREAM: u32 = DATA + 0x1000;
+
+    pub(crate) const CROWD_STREAM_VT: u32 = DATA + 0x1100;
+
+    /// Five crowd groups, used (random id) or unused (-1), and a stream
+    /// whose Write (+0xc) is a fake.
+    pub(crate) fn crowd_man3d_save_setup(c: &mut Cpu, seed: u32, calls: u32) -> Rng {
+        let mut r = machine(c, seed, 0x0034_41a8, calls);
+        c.pc = 0x0034_41a8;
+        for g in 0..5 {
+            let id = if (seed >> g) & 1 == 0 || seed % 5 == 0 {
+                0xffff_ffff
+            } else {
+                r.next_u32() % 64
+            };
+            c.bus
+                .write32(CROWD + g * CROWD_GROUP_SIZE + CROWD_GROUP_ID, id);
+        }
+        c.bus.write32(CROWD_STREAM, CROWD_STREAM_VT);
+        c.bus
+            .write16(CROWD_STREAM_VT + 0x8, (r.next_u32() % 0x40) as u16 & !3);
+        c.bus.write32(CROWD_STREAM_VT + 0xc, FAKE);
+        c.g[A0][0] = sx(CROWD);
+        c.g[A1][0] = sx(CROWD_STREAM);
+        r
+    }
 
     /// `CrowdMan3d_SaveState`: used and unused groups (the real GroupSave
     /// writes through the same fake stream); fakes unwind at random calls.

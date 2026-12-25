@@ -9,8 +9,7 @@ use crate::call::guest;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::lib::gcc::frame_ld;
-pub(crate) use crate::game::lib::gcc::frame_sd;
+use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -19,6 +18,19 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
+
+// ---------------------------------------------------------------------------
+// Frame helpers (the generator emits a mix of `sd`/`ld` and `sq`/`lq`).
+
+#[inline]
+pub(crate) fn frame_sd(c: &mut Cpu, f: Frame, off: u32, v: u64) {
+    Addr(f.at(c, off)).sd(c, v);
+}
+
+#[inline]
+pub(crate) fn frame_ld(c: &mut Cpu, f: Frame, off: u32) -> u64 {
+    Addr(f.at(c, off)).ld(c)
+}
 
 // ---------------------------------------------------------------------------
 // Callees (address, readable alias in the generated shard).
@@ -35,10 +47,16 @@ pub(crate) mod callee {
     };
 
     #[cfg(test)]
-    pub(crate) use crate::game::lib::gcc::FLOATDIDF;
+    pub(crate) const FLOATDIDF: Callee = Callee {
+        addr: 0x0041_1438,
+        f: ssx3_ee::s15::f_00411438,
+    };
 
     #[cfg(test)]
-    pub(crate) use crate::game::lib::gcc::IEEE_LOG_DIVDF3 as DIVDF3;
+    pub(crate) const DIVDF3: Callee = Callee {
+        addr: 0x0041_2280,
+        f: ee::s15::__divdf3,
+    };
 
     pub(crate) use crate::game::misc::callee::CMPDF2;
     pub(crate) use crate::game::misc::callee::DTOA_R;

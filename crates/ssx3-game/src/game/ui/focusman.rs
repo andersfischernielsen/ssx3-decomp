@@ -152,7 +152,48 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::covered;
 
-    pub(crate) use crate::game::lib::gcc::tests::focus_man_setup;
+    use crate::difftest::DATA;
+    use crate::difftest::Rng;
+    use crate::difftest::fakes::FAKE;
+    use crate::difftest::fakes::machine;
+
+    pub(crate) const FOCUS: u32 = DATA;
+
+    pub(crate) const FOCUS_STREAM: u32 = DATA + 0x400;
+
+    pub(crate) const FOCUS_STREAM_VT: u32 = DATA + 0x500;
+
+    /// A FocusMan with 0..4 entries (sometimes a negative count) and 0..4
+    /// values, and a stream whose Write (+0xc) and WriteInt (+0x2c) are fakes.
+    pub(crate) fn focus_man_setup(c: &mut Cpu, seed: u32, calls: u32) -> Rng {
+        let mut r = machine(c, seed, 0x0010_3480, calls);
+        c.pc = 0x0010_3480;
+        let count = match seed % 5 {
+            0 => 0,
+            1 => 0xffff_fffe,
+            _ => 1 + r.next_u32() % 4,
+        };
+        let values = match seed % 7 {
+            0 => 0,
+            1 => 0x8000_0000,
+            _ => 1 + r.next_u32() % 4,
+        };
+        c.bus.write32(FOCUS + FOCUS_COUNT, count);
+        c.bus.write32(FOCUS + FOCUS_VALUE_COUNT, values);
+        for i in 0..4 {
+            c.bus.write32(FOCUS + FOCUS_VALUES + 4 * i, r.next_u32());
+        }
+        c.bus.write32(FOCUS_STREAM, FOCUS_STREAM_VT);
+        c.bus
+            .write16(FOCUS_STREAM_VT + 0x8, (r.next_u32() % 0x40) as u16 & !3);
+        c.bus.write32(FOCUS_STREAM_VT + 0xc, FAKE);
+        c.bus
+            .write16(FOCUS_STREAM_VT + 0x28, (r.next_u32() % 0x40) as u16 & !3);
+        c.bus.write32(FOCUS_STREAM_VT + 0x2c, FAKE + 0x10);
+        c.g[A0][0] = sx(FOCUS);
+        c.g[A1][0] = sx(FOCUS_STREAM);
+        r
+    }
 
     /// `FocusMan_SaveState`: empty, negative and 1..4 counts for both lists;
     /// fakes unwind at random calls.

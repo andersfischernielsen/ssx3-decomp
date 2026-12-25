@@ -115,9 +115,17 @@ fn ea_timer_tick(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
 /// (`isceSifSetDChain`) and call the handler registered for its command id (bit 31: the system
 /// table, else the user table) as `handler(packet, data)`.
 fn sif_cmd_intr(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
-    use crate::game::lib::sif::sif_cmd::{
-        DATA, PKT_CID, RECV, SYS_COUNT, SYS_TABLE, USR_COUNT, USR_TABLE,
-    };
+    const DATA: u32 = 0x0052_bcd8;
+    /// Pointer to the receive buffer (first byte: packet size).
+    const RECV: u32 = 0x0;
+    /// System command handlers (`{func, data}` pairs) and their count.
+    const SYS_TABLE: u32 = 0xc;
+    const SYS_COUNT: u32 = 0x10;
+    /// User command handlers and their count.
+    const USR_TABLE: u32 = 0x14;
+    const USR_COUNT: u32 = 0x18;
+    /// Packet header: the command id (bit 31: system command).
+    const PKT_CID: u32 = 0x8;
     let recv = c.lw(DATA + RECV) as u32;
     let size = c.lbu(recv) as u32;
     if size == 0 {
