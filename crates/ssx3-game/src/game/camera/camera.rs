@@ -12,9 +12,6 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::BackHeight;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::chase_reset_for_rider;
-pub(crate) use crate::game::fe::feasyncfile::sw_7 as sw_2;
-pub(crate) use crate::game::fe::ovstatepause::p;
-pub(crate) use crate::game::render::lightman::gp_2 as gp;
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -28,6 +25,24 @@ use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 use ssx3_ee_rt::vu0::Z;
+
+/// `self->field = v` for a word field.
+#[inline(always)]
+pub(crate) fn sw_2(c: &mut Cpu, base: u64, off: u32, v: u64) {
+    Addr((base as u32).wrapping_add(off)).sw(c, v);
+}
+
+/// `a + off`.
+#[inline(always)]
+pub(crate) fn p(a: u32, off: u32) -> u32 {
+    a.wrapping_add(off)
+}
+
+/// `gp + off` (a gp-relative global) as a guest address.
+#[inline(always)]
+pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off as u32)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -2348,36 +2363,31 @@ pub(crate) mod tests {
 
     use crate::difftest::RA as SENTINEL;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::check_all_2 as check_all;
-
     use ssx3_ee as ee;
 
     use ssx3_ee_rt::funcs::GuestFn;
 
-    // --------------------------------------------------------------- input VM
-
-    /// The input VM's opcode dispatch table and the interpreter's `stop`
-    /// opcode handler. The handler is a label inside the interpreter itself,
-    /// so the dispatcher continues there instead of tail-calling a separate
-    /// function: one operand word ends the run.
-    pub(crate) const INPUT_VM_TABLE: u32 = 0x0048_e330;
-
-    pub(crate) const INPUT_VM_STOP: u32 = 0x0032_5ef8;
-
-    pub(crate) const STOP_OPCODE: u32 = 0x20;
-
-    /// `InputMap`: `+4` is the per-binding int array (indices into `+0x14`,
-    /// the operand array). Every operand word stops the VM at once.
-    pub(crate) fn input_map(c: &mut Cpu, map: u32) {
-        c.bus.write32(map + 0x4, map + 0x80);
-        c.bus.write32(map + 0x14, map + 0x100);
-        for i in 0..4 {
-            c.bus.write32(map + 0x80 + 4 * i, i); // operand offset in words
-            c.bus.write32(map + 0x100 + 4 * i, STOP_OPCODE);
+    /// `check`, but a caller-saved difference fails too: scratch registers are
+    /// visible to fake callees, so nothing may differ.
+    pub(crate) fn check_all(
+        generated: GuestFn,
+        hand: GuestFn,
+        seeds: u32,
+        setup: &dyn Fn(&mut Cpu, u32),
+    ) {
+        for seed in 0..crate::difftest::seed_count(seeds) {
+            let r = crate::difftest::compare(generated, hand, &|c| setup(c, seed));
+            assert!(
+                r.hard.is_empty() && r.soft.is_empty() && r.lohi.is_empty(),
+                "seed {seed}: hard {:#?} soft {:#?} lohi {:#?}",
+                r.hard,
+                r.soft,
+                r.lohi
+            );
         }
-        c.bus
-            .write32(INPUT_VM_TABLE + 4 * STOP_OPCODE, INPUT_VM_STOP);
     }
+
+    // --------------------------------------------------------------- input VM
 
     // ---------------------------------------------------------- camera vtable
 

@@ -3118,7 +3118,7 @@ mod tests {
             ee::s02::f_0018f2b8__generated,
             profile_load_refresh_profiles_adapter,
             0x0018_f2b8,
-            260,
+            5200,
             refresh_fixture,
         );
     }

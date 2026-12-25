@@ -38,6 +38,8 @@ pub fn mix(mut x: u64) -> u64 {
 thread_local! {
     /// Fake calls and unwinds made in this test thread.
     static STATS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// The unwinds of a [`boundary_unwinding`] so far; `None` in every other boundary test.
+    static UNWINDS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// `check`, and also require that the setups reached the fakes (the
@@ -70,6 +72,114 @@ pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn 
     boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
 }
 
+/// [`boundary`] with the unwinds [`machine`] schedules at [`LOG_UNWIND_AT`]: that fake call unwinds
+/// on both sides. The two must stop with the same `pc`, and some seed must unwind.
+pub fn boundary_unwinding(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+) {
+    UNWINDS.with(|u| u.set(Some(0)));
+    boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4);
+    let unwinds = UNWINDS.with(|u| u.take());
+    assert!(unwinds > Some(0), "no fake call unwound");
+}
+
+/// Which fakes the scheduled unwind applies to.
+#[derive(Clone, Copy, PartialEq)]
+enum Stops {
+    Both,
+    Standard,
+    Own,
+}
+
+thread_local! {
+    static STOPS: std::cell::Cell<Stops> = const { std::cell::Cell::new(Stops::Both) };
+    /// Calls of [`may_unwind`] so far.
+    static OWN_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// [`boundary_mapped`] with unwinds, as in [`boundary_unwinding`]: in seed `n` the fake call
+/// `n % calls` unwinds (calls the map drops are not counted). A fixture's own fakes
+/// ([`may_unwind`]) count apart from the standard ones: a second pass stops them alone, so that
+/// neither kind's low numbers hide the other's calls.
+pub fn boundary_mapped_unwinding(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    calls: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: MapFn,
+    skip: &[std::ops::Range<u32>],
+) {
+    let scheduled = |c: &mut Cpu, seed: u32| {
+        setup(c, seed);
+        c.bus.write32(LOG_UNWIND_AT, seed % calls);
+    };
+    UNWINDS.with(|u| u.set(Some(0)));
+    OWN_CALLS.with(|n| n.set(0));
+    for stops in [Stops::Standard, Stops::Own] {
+        if stops == Stops::Standard || OWN_CALLS.with(|n| n.get()) > 0 {
+            STOPS.with(|s| s.set(stops));
+            boundary_inner(old, typed, seeds, &scheduled, Some(map), skip, 0);
+        }
+    }
+    STOPS.with(|s| s.set(Stops::Both));
+    let unwinds = UNWINDS.with(|u| u.take());
+    assert!(unwinds > Some(0), "no fake call unwound");
+}
+
+/// [`boundary_mapped`] over one path of exactly `calls` standard fake calls (the setup, given the
+/// seeds `0..=calls`, takes it every time): in seed `n` the call `n` unwinds. Each of them must
+/// have, and the last seed, whose call does not exist, must not.
+pub fn boundary_mapped_every_stop(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    calls: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: MapFn,
+    skip: &[std::ops::Range<u32>],
+) {
+    let scheduled = |c: &mut Cpu, seed: u32| {
+        setup(c, seed);
+        c.bus.write32(LOG_UNWIND_AT, seed);
+    };
+    UNWINDS.with(|u| u.set(Some(0)));
+    boundary_inner(old, typed, calls + 1, &scheduled, Some(map), skip, 0);
+    let unwinds = UNWINDS.with(|u| u.take());
+    // Once in the old body and once in the typed one.
+    let all = 2 * super::seed_count(calls + 1).min(calls);
+    assert_eq!(unwinds, Some(all), "stops that happened");
+}
+
+/// The call a test kit stops at for its seeds from 240 on: every other block of 61 seeds stops at
+/// each of the first 61 calls in turn, the rest at none. For kits whose own schedule stops only
+/// among the first few calls, which leaves the ends of the long functions out. (61 is prime: the
+/// fixtures pick their cases by the seed's small divisors.)
+pub fn late_stop(seed: u32) -> u32 {
+    if (seed / 61).is_multiple_of(2) {
+        u32::MAX
+    } else {
+        seed % 61
+    }
+}
+
+/// For a fixture's own fakes, last: counts the call, and if [`boundary_mapped_unwinding`] scheduled
+/// it, sets the `pc` of an unwound call.
+pub fn may_unwind(c: &mut Cpu) {
+    let Some(unwinds) = UNWINDS.with(|u| u.get()) else {
+        return;
+    };
+    let n = c.bus.read32(LOG_COUNT);
+    c.bus.write32(LOG_COUNT, n + 1);
+    OWN_CALLS.with(|n| n.set(n.get() + 1));
+    if STOPS.with(|s| s.get()) != Stops::Standard && n == c.bus.read32(LOG_UNWIND_AT) {
+        UNWINDS.with(|u| u.set(Some(unwinds + 1)));
+        c.pc = 0xdead_0000 | n << 4;
+    }
+}
+
 fn boundary_inner(
     old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
@@ -84,6 +194,7 @@ fn boundary_inner(
         let run = |f: fn(&mut Cpu), generated: bool| {
             let mut c = super::fresh();
             setup(&mut c, seed);
+            super::fixture_in_ram(&c);
             if generated {
                 super::release_objects(&mut c);
             }
@@ -124,6 +235,10 @@ fn boundary_inner(
         // The typed side's register-level callees make kernel calls too: the same map.
         let (b, log_b, _) = run(typed, false);
         total_calls += log_a.len();
+        if UNWINDS.with(|u| u.get()).is_some() {
+            let stop = |c: &Cpu| (c.pc >> 16 == 0xdead).then_some(c.pc);
+            assert_eq!(stop(&a), stop(&b), "seed {seed}: stopped at");
+        }
         assert!(
             log_a.len() == log_b.len(),
             "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
@@ -200,6 +315,7 @@ pub fn check_reaching(
     for seed in 0..seeds {
         let mut c = super::fresh();
         setup(&mut c, seed);
+        super::fixture_in_ram(&c);
         super::run_generated(&mut c, generated);
         seen.extend(logged_returns(&mut c));
     }
@@ -210,6 +326,66 @@ pub fn check_reaching(
         );
     }
 }
+
+/// Run test `name` of `module` (`module_path!()`) in a child process, this test binary with that one
+/// test, where it runs `body`: for fixtures that replace the function table or fill override slots
+/// without a gate ([`child_callees!`]), both one per process. The child is known by the test's
+/// path in its environment and by its arguments: a marker some other process left there does not
+/// make `body` run beside other tests.
+pub fn in_child(module: &str, name: &str, body: fn()) {
+    const CHILD: &str = "SSX3_DIFFTEST_CHILD";
+    let path = format!("{}::{name}", module.split_once("::").map_or("", |p| p.1));
+    let args = child_args(&path);
+    if is_child(&path, std::env::var_os(CHILD), std::env::args().skip(1)) {
+        return body();
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(args)
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "child run of {path}:\n{text}"
+    );
+}
+
+/// `fn $install()`, for each machine of an [`in_child`] fixture: every callee is a fake that logs
+/// the call and returns or unwinds. The listed ones `(address, shard, slot, function)` get it in
+/// their override slot, or the function after `=>`; a function table of these (and of the `real`
+/// ones, which run) makes all others miss. So a direct call of the generated body and a typed
+/// call by address take the same way. Addresses ascending.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! child_callees {
+    ($install:ident: $(($addr:literal, $shard:ident, $slot:ident, $f:ident $(=> $fake:expr)?),)*
+     $(real: $(($real:literal, $real_shard:ident, $real_f:ident)),*)?) => {
+        fn $install() {
+            use ssx3_ee_rt::funcs::{FnEntry, register_functions};
+            static TABLE: std::sync::LazyLock<Vec<FnEntry>> = std::sync::LazyLock::new(|| {
+                let mut table: Vec<FnEntry> = vec![
+                    $(FnEntry { start: $addr, end: $addr + 4, f: ssx3_ee::$shard::$f },)*
+                    $($(FnEntry { start: $real, end: $real + 4, f: ssx3_ee::$real_shard::$real_f },)*)?
+                ];
+                table.sort_by_key(|f| f.start);
+                table
+            });
+            // SAFETY: the child process runs this one test, on one thread.
+            $(unsafe {
+                ssx3_ee::$shard::$slot = $crate::child_callees!(@fake $addr $(, $fake)?);
+            })*
+            register_functions(&TABLE);
+        }
+    };
+    (@fake $addr:literal) => { |c| $crate::difftest::fakes::fake_call(c, $addr) };
+    (@fake $addr:literal, $fake:expr) => { $fake };
+}
+pub use crate::child_callees;
 
 /// The return address (`ra`) of every call logged on this machine.
 pub fn logged_returns(c: &mut Cpu) -> Vec<u32> {
@@ -318,6 +494,13 @@ fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
         c.g[V0][0] = forced.unwrap_or(0x0080_0000 + (h & 0x3fff0));
         c.g[V1][0] = mix(h);
         c.pc = ret;
+        if let Some(unwinds) = UNWINDS.with(|u| u.get())
+            && STOPS.with(|s| s.get()) != Stops::Own
+            && n == u64::from(c.bus.read32(LOG_UNWIND_AT))
+        {
+            UNWINDS.with(|u| u.set(Some(unwinds + 1)));
+            c.pc = 0xdead_0000 | (n as u32) << 4;
+        }
         true
     })
 }
@@ -368,6 +551,36 @@ pub mod hook {
     /// `Hooks::start_job(entry, arg, gp, sp)`: `[START_JOB, entry, arg, gp, sp]`; answers the
     /// hashed id.
     pub const START_JOB: u32 = 0xfff0_0005;
+}
+
+/// Puts the gated test fake `fake` in an override slot, remembering in `prev`
+/// what the slot held (the body the fake runs when its gate is off).
+///
+/// Each fake is hooked once per process: later calls do nothing. A fake that
+/// re-records `prev` after another fake was chained on top of it would make
+/// the two fall back to each other, and a test reaching the slot with neither
+/// gate set would loop forever. Hooked once, every chain follows install
+/// order and ends at the generated body. Never put the old body back on drop
+/// either (a fake chained on top meanwhile would be lost or loop).
+pub fn hook(slot: *mut fn(&mut Cpu), fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
+    // The port is in the slot before a fake chains onto it.
+    super::install_ports();
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static HOOKED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+    let mut hooked = HOOKED.lock().unwrap_or_else(|p| p.into_inner());
+    if !hooked
+        .get_or_insert_with(HashSet::new)
+        .insert(fake as usize)
+    {
+        return;
+    }
+    // SAFETY: override slots are plain `fn` pointers; every test hooks them
+    // under this lock.
+    unsafe {
+        prev.store(*slot as usize, std::sync::atomic::Ordering::Relaxed);
+        *slot = fake;
+    }
 }
 
 fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
@@ -758,36 +971,6 @@ pub fn vtable(c: &mut Cpu, r: &mut Rng, slots: &[u32]) -> u32 {
     vt
 }
 
-/// Puts the gated test fake `fake` in an override slot, remembering in `prev`
-/// what the slot held (the body the fake runs when its gate is off).
-///
-/// Each fake is hooked once per process: later calls do nothing. A fake that
-/// re-records `prev` after another fake was chained on top of it would make
-/// the two fall back to each other, and a test reaching the slot with neither
-/// gate set would loop forever. Hooked once, every chain follows install
-/// order and ends at the generated body. Never put the old body back on drop
-/// either (a fake chained on top meanwhile would be lost or loop).
-pub fn hook(slot: *mut fn(&mut Cpu), fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
-    // The port is in the slot before a fake chains onto it.
-    super::install_ports();
-    use std::collections::HashSet;
-    use std::sync::Mutex;
-    static HOOKED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
-    let mut hooked = HOOKED.lock().unwrap_or_else(|p| p.into_inner());
-    if !hooked
-        .get_or_insert_with(HashSet::new)
-        .insert(fake as usize)
-    {
-        return;
-    }
-    // SAFETY: override slots are plain `fn` pointers; every test hooks them
-    // under this lock.
-    unsafe {
-        prev.store(*slot as usize, std::sync::atomic::Ordering::Relaxed);
-        *slot = fake;
-    }
-}
-
 /// What a gated fake runs with its gate off: the body [`hook`] found in the
 /// slot (`prev`), or `generated` if the fake was never hooked.
 pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) {
@@ -825,9 +1008,40 @@ pub fn prev_cell(fake: fn(&mut Cpu)) -> &'static std::sync::atomic::AtomicUsize 
         .or_insert_with(|| Box::leak(Box::new(AtomicUsize::new(0))))
 }
 
+/// The arguments [`in_child`] gives the test binary to run the test at `path` alone.
+fn child_args(path: &str) -> [&str; 4] {
+    [path, "--exact", "--test-threads=1", "--nocapture"]
+}
+
+/// Whether a process with this marker and these arguments is the child of the test at `path`.
+fn is_child(
+    path: &str,
+    marker: Option<std::ffi::OsString>,
+    args: impl Iterator<Item = String>,
+) -> bool {
+    marker.is_some_and(|m| m == path) && args.eq(child_args(path))
+}
+
 #[cfg(test)]
 mod machine_rt_tests {
     use super::*;
+
+    /// Only the process [`in_child`] started runs the body.
+    #[test]
+    fn a_child_is_known_by_its_marker_and_its_arguments() {
+        let child = |marker: Option<&str>, args: &[&str]| {
+            let args = args.iter().map(|a| a.to_string());
+            is_child("a::test", marker.map(Into::into), args)
+        };
+        let own = child_args("a::test");
+        assert!(child(Some("a::test"), &own));
+        for marker in [None, Some(""), Some("0"), Some("1"), Some("a::test_2")] {
+            assert!(!child(marker, &own), "{marker:?}");
+        }
+        for args in [&[][..], &["a::test"], &own[..2], &["--test-threads=4"]] {
+            assert!(!child(Some("a::test"), args), "{args:?}");
+        }
+    }
 
     /// `machine_rt` leaves the runtime a real allocating callee needs.
     #[test]

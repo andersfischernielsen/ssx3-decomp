@@ -915,8 +915,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, elf_image, fresh};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
@@ -1890,6 +1890,27 @@ mod tests {
         a_dlheap_mallopt
     );
 
+    /// The jump table the old body dispatches through (`.rodata`).
+    const MALLOPT_TABLE: u32 = 0x0048_db50;
+
+    /// In parameter order (-4..1), the labels are those of the game's own table.
+    const MALLOPT_LABELS: [u32; 6] = [
+        MALLOPT_MMAP_MAX,
+        MALLOPT_MMAP_THRESHOLD,
+        MALLOPT_TOP_PAD,
+        MALLOPT_TRIM_THRESHOLD,
+        MALLOPT_NONE,
+        MALLOPT_MXFAST,
+    ];
+
+    #[test]
+    fn mallopt_table_holds_the_case_labels() {
+        let mut c = fresh();
+        elf_image(&mut c);
+        let table = [0, 1, 2, 3, 4, 5].map(|i| c.bus.read32(MALLOPT_TABLE + 4 * i));
+        assert_eq!(table, MALLOPT_LABELS);
+    }
+
     #[test]
     fn dlheap_mallopt_boundary() {
         install();
@@ -1919,16 +1940,8 @@ mod tests {
                 (-3i64) as u64,
                 0xdead_beef_0000_0005,
             ];
-            let table = [
-                MALLOPT_MMAP_MAX,
-                MALLOPT_MMAP_THRESHOLD,
-                MALLOPT_TOP_PAD,
-                MALLOPT_TRIM_THRESHOLD,
-                MALLOPT_NONE,
-                MALLOPT_MXFAST,
-            ];
-            for (i, w) in table.iter().enumerate() {
-                c.bus.write32(0x0048_db50 + 4 * i as u32, *w);
+            for (i, w) in MALLOPT_LABELS.iter().enumerate() {
+                c.bus.write32(MALLOPT_TABLE + 4 * i as u32, *w);
             }
             let heap_ptr = F + 0x1000;
             let av = F + 0x2000;

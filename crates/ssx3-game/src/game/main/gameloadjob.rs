@@ -1,19 +1,37 @@
 //! `GameModule_Load` (0x22ebc8, C++ `cGame_load`) as a typed async function: the race's
-//! managers are built in the same order and with the same guest calls as the register-level
-//! `gameload::game_module_load_body`, but the locals are Rust variables and the code makes its
-//! calls through [`call`]. The only awaits are the AI set-up (`AI_Init`), the AI-load wait of the
+//! managers are built in the same order and with the same guest calls as in the generated body, but
+//! the locals are Rust variables and the code makes its calls through [`call`]. The only awaits are the AI set-up (`AI_Init`), the AI-load wait of the
 //! replay set-up and the preload wait: a frame sleep each instead of `THREAD_yieldticks` /
 //! `EAThread_Yield`.
 
 use crate::call::{Callee, Flow, JOB_RA, Unwound, call_ptr};
-use crate::game::main::gameload::{
-    BE_GET_BE, BE_GET_INTERFACE, CROWD_MAN_2D_CTOR, GAME_VIEW_MAN_CTOR, LOAD_PROGRESS_BEGIN,
-    LOAD_PROGRESS_SET, OPERATOR_NEW,
-};
+use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_game_base::race::{Ai, GameModule};
+
+pub(crate) const BE_GET_BE: u32 = 0x0014_dc80;
+
+pub(crate) const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+
+/// The `cCrowdMan2d` and `cGameViewMan` constructors: the two
+/// direct (same-shard) calls of `cGame_load`.
+pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee {
+    addr: 0x0022_9180,
+    f: ee::s05::CrowdMan2d_ctor,
+};
+
+pub(crate) const GAME_VIEW_MAN_CTOR: Callee = Callee {
+    addr: 0x0022_e3b8,
+    f: ee::s05::GameViewMan_ctor,
+};
+
+pub(crate) const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
+
+pub(crate) const LOAD_PROGRESS_SET: u32 = 0x0031_7550;
+
+pub(crate) const OPERATOR_NEW: u32 = 0x0031_7d70;
 
 /// `cBENetworkInterface_networkOpt` (`[0]` network game, `[2]` host, `[4]` latency) and
 /// `cBENewRaceInterface_newRace` (`+0x48` mode, `+0x49` flag, `+0x4a` sub mode).
@@ -447,17 +465,53 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     Ok(())
 }
 
+/// `cGame_load` as a registered job (`WORKER_JOBS`).
+pub fn game_module_load_native(
+    mut cx: Ctx,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+    Box::pin(async move {
+        let this = cx.cpu().g[A0][0] as u32;
+        if game_module_load(&mut cx, this).await.is_err() {
+            let c = cx.cpu();
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "GameModule_Load job unwound");
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::mix;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, fresh, scramble};
-    use crate::game::main::gameload::tests::{
-        AI_OBJ, AI_VT, APP, CTRL, GAME, GAME_COMM, GRMAN, GRMAN_VT, NETWORK_OPT as T_NETWORK_OPT,
-        NEW_RACE as T_NEW_RACE, SECOND_PLAYER,
-    };
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::cell::{Cell, RefCell};
+
+    pub(crate) const AI_OBJ: u32 = DATA + 0x8_8000;
+
+    pub(crate) const AI_VT: u32 = DATA + 0x8_9000;
+
+    pub(crate) const APP: u32 = DATA + 0x8_0800;
+
+    /// Stub controls (`DATA + 0x200000` and up).
+    pub(crate) const CTRL: u32 = DATA + 0x20_0000;
+
+    /// Fixture layout (all in `DATA..DATA+0xfffff`, above the fakes' pointer
+    /// range `0x800000..0x840000`).
+    pub(crate) const GAME: u32 = DATA + 0x8_0000;
+
+    pub(crate) const GAME_COMM: u32 = DATA + 0x8_a000;
+
+    pub(crate) const GRMAN: u32 = DATA + 0x8_4000;
+
+    pub(crate) const GRMAN_VT: u32 = DATA + 0x8_6000;
+
+    /// `cBENetworkInterface_networkOpt` and `cBENewRaceInterface_newRace`.
+    pub(crate) const T_NETWORK_OPT: u32 = 0x0053_4b30;
+
+    pub(crate) const T_NEW_RACE: u32 = 0x0053_5bc8;
+
+    pub(crate) const SECOND_PLAYER: u32 = DATA + 0x8_9400;
 
     const CHILD_ENV: &str = "SSX3_GMLJOB_CHILD";
     static EMPTY: [FnEntry; 0] = [];
@@ -547,7 +601,8 @@ mod tests {
         rec(c, at, ret)
     }
 
-    /// `gameload::tests::gml_setup`, with the call recorder instead of the logging fakes.
+    /// Network or local, replay or not, every mode and sub-mode pair, the wait loops, a failing menu
+    /// file load, unwinds at random call indices.
     fn setup(c: &mut Cpu, seed: u32) {
         register_functions(&EMPTY);
         let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64) << 8 ^ 0x22_ebc8);
@@ -660,7 +715,7 @@ mod tests {
         let seeds = crate::difftest::seed_count(160);
         let mut total = 0;
         for seed in 0..seeds {
-            let (a, calls_a, skip) = run(crate::game::main::gameload::game_module_load, seed);
+            let (a, calls_a, skip) = run(ssx3_ee::s05::f_0022ebc8__generated, seed);
             let (b, calls_b, _) = run(typed, seed);
             total += calls_a.len();
             assert_eq!(calls_a.len(), calls_b.len(), "seed {seed}: number of calls");
@@ -693,9 +748,7 @@ mod tests {
         assert!(total > 0, "no calls recorded");
     }
 
-    /// The typed `cGame_load` against the register-level body over the fixture of
-    /// `game_module_load_matches` (network/local, replay/non-replay, every mode and sub-mode
-    /// pair, the wait loops, a failing menu file load, unwinds at random call indices): the same
+    /// The typed `cGame_load` against the generated body over the machines of [`setup`]: the same
     /// guest calls with the same arguments (a0..a3, f12, f13) in the same order and the same RAM
     /// outside the stack window. Runs in a child process: the function table is empty so every
     /// callee lands in the recorder (the yield calls are not recorded: the typed code sleeps).

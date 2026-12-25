@@ -4589,7 +4589,12 @@ mod tests {
             }
             STRLEN => answer = [4, 0x18, 0x19, 0x30][seed as usize % 4],
             BUDDY_CREATE => {
-                if seed & 2 == 0 {
+                let creates = if seed < 240 {
+                    seed & 2 == 0
+                } else {
+                    fakes::mix(u64::from(seed) ^ 0x26_0f80) & 1 == 0
+                };
+                if creates {
                     let buddy = global(c, GP_BUDDY);
                     c.bus.write32(buddy, BUDDY);
                 }
@@ -4715,6 +4720,7 @@ mod tests {
                 0x8000_0000,
                 0xe2,
                 0x1_0000_00e3,
+                0,
             ],
             0x001c_0358 => &[0xef, 0xf3, 0xee, 0x1_0000_00ef, 0x1_0000_00f3],
             0x001c_19c8 => &[
@@ -4757,8 +4763,14 @@ mod tests {
         c.bus.write32(REAL_TEXT, 0);
         c.bus.write32(IN_LIBC, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..16 => u32::MAX,
+                16..240 => seed % 12,
+                _ => fakes::late_stop(seed),
+            },
+        );
         // Random contents, then the structure the candidates walk.
         fill_random(c, &mut rng, THIS, 0x800);
         for k in 0..16 {
@@ -4857,7 +4869,14 @@ mod tests {
             [0, 10000, 20000, 123, 0x7fff_ffff, 0x8000_0000][seed as usize % 6],
         );
         for (offset, value) in [
-            (GP_BUDDY, if seed % 5 == 0 { 0 } else { BUDDY }),
+            (
+                GP_BUDDY,
+                if seed % 5 == 0 || seed >= 240 && fakes::mix(u64::from(seed)).is_multiple_of(3) {
+                    0
+                } else {
+                    BUDDY
+                },
+            ),
             (GP_LOBBY, LOBBY),
             (GP_APP, APP),
             (GP_GAME_COMM, [0, 1][seed as usize % 2]),
@@ -5078,7 +5097,7 @@ mod tests {
         0x001a_fe68,
         ee::s03::f_001afe68__generated,
         challenge_popup_init_a,
-        96
+        2900
     );
     boundary_test!(
         challenge_popup_v32_boundary,
@@ -5136,7 +5155,7 @@ mod tests {
         0x001b_0708,
         ee::s03::f_001b0708__generated,
         challenge_popup_v31_a,
-        96,
+        3900,
         result
     );
     boundary_test!(
@@ -5228,7 +5247,7 @@ mod tests {
         0x001b_31a0,
         ee::s03::f_001b31a0__generated,
         chat_room_on_widget_action_a,
-        96,
+        3900,
         mapped
     );
     boundary_test!(

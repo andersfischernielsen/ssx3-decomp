@@ -2422,7 +2422,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        boundary_mapped, fall_back, hook, kernel_map, logged_targets, machine, mix, prev_cell,
+        boundary_mapped, boundary_unwinding, fall_back, hook, kernel_map, logged_targets, machine,
+        mix, prev_cell,
     };
     use crate::difftest::{Rng, SP};
 
@@ -3641,6 +3642,26 @@ mod tests {
         isce_sif_set_dma_a,
         0x424170
     );
+
+    /// The DMA syscalls with a thread switch inside: the stub stops there, `pc` as the kernel left it.
+    #[test]
+    fn sif_dma_syscalls_unwind() {
+        use ssx3_ee::s15::*;
+        let stubs: [(fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
+            (f_00424160__generated, sce_sif_set_dma_a, 34),
+            (f_00424140__generated, sce_sif_dma_stat_a, 38),
+            (f_00424150__generated, isce_sif_dma_stat_a, 1_321_002),
+            (f_00424170__generated, isce_sif_set_dma_a, 1_321_003),
+        ];
+        for (generated, typed, salt) in stubs {
+            boundary_unwinding(generated, typed, 200, &|c, seed| {
+                let mut r = machine(c, seed, salt, 1);
+                for reg in [A0, A1, A2, A3] {
+                    c.g[reg][0] = (crate::difftest::DATA + (r.next_u32() & 0xff0)) as u64;
+                }
+            });
+        }
+    }
 
     // --- The multi-client RPC manager. ----------------------------------------------------
 

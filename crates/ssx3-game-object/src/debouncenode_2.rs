@@ -835,6 +835,7 @@ mod tests {
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
+                fakes::may_unwind($c);
             }
         };
     }
@@ -863,6 +864,7 @@ mod tests {
                 }
                 zero_v0(c);
                 c.pc = c.g[RA][0] as u32;
+                fakes::may_unwind(c);
             }
         };
     }
@@ -1159,58 +1161,64 @@ mod tests {
     #[test]
     fn crowd_man3d_save_state_boundary() {
         const ENTRY: u32 = 0x0034_41a8;
-        fakes::boundary(
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, ENTRY);
+            let groups = F + 0x1000;
+            let stream = F + 0x2000;
+            let vt1 = F + 0x2100;
+            let vt2 = F + 0x2200;
+            fill(c, &mut r, groups, GROUP_TOTAL / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt1, 0x20 / 4);
+            fill(c, &mut r, vt2, 0x20 / 4);
+            for i in 0..GROUP_COUNT {
+                let group = groups + i * GROUP_SIZE;
+                let unused = (seed >> i) & 1 == 0;
+                put32(
+                    c,
+                    group + GROUP_KEY,
+                    if unused {
+                        u32::MAX
+                    } else {
+                        r.next_u32() & 0x7fff_ffff
+                    },
+                );
+                if (seed + i) % 3 == 0 {
+                    // A live typed group whose block holds another key: the stream has to
+                    // get the typed one, and may change it.
+                    let group = c.object::<CrowdGroup3d>(group);
+                    group.key = if unused { seed as i32 } else { -1 };
+                }
+            }
+            put32(c, stream, vt1);
+            put16(c, vt1 + STREAM_WRITE_DELTA, delta_for(seed, &mut r) as u16);
+            put32(c, vt1 + STREAM_WRITE_FN, STREAM_WRITE);
+            put16(
+                c,
+                vt2 + STREAM_WRITE_DELTA,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, vt2 + STREAM_WRITE_FN, STREAM_WRITE);
+            put32(c, CFG_STREAM, stream);
+            put32(c, CFG_STREAM_NEW_VT, if seed % 3 == 0 { vt2 } else { 0 });
+            put32(c, CFG_MUT_FROM_A1, if seed % 5 == 0 { 1 } else { 0 });
+            put32(c, CFG_MUT_VAL, u32::MAX);
+            put64(c, CFG_WRITE_RET, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | groups as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
+        fakes::boundary(old_crowd_save_state, new_crowd_save_state, 128, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
             old_crowd_save_state_released,
             new_crowd_save_state,
             128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let groups = F + 0x1000;
-                let stream = F + 0x2000;
-                let vt1 = F + 0x2100;
-                let vt2 = F + 0x2200;
-                fill(c, &mut r, groups, GROUP_TOTAL / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt1, 0x20 / 4);
-                fill(c, &mut r, vt2, 0x20 / 4);
-                for i in 0..GROUP_COUNT {
-                    let group = groups + i * GROUP_SIZE;
-                    let unused = (seed >> i) & 1 == 0;
-                    put32(
-                        c,
-                        group + GROUP_KEY,
-                        if unused {
-                            u32::MAX
-                        } else {
-                            r.next_u32() & 0x7fff_ffff
-                        },
-                    );
-                    if (seed + i) % 3 == 0 {
-                        // A live typed group whose block holds another key: the stream has to
-                        // get the typed one, and may change it.
-                        let group = c.object::<CrowdGroup3d>(group);
-                        group.key = if unused { seed as i32 } else { -1 };
-                    }
-                }
-                put32(c, stream, vt1);
-                put16(c, vt1 + STREAM_WRITE_DELTA, delta_for(seed, &mut r) as u16);
-                put32(c, vt1 + STREAM_WRITE_FN, STREAM_WRITE);
-                put16(
-                    c,
-                    vt2 + STREAM_WRITE_DELTA,
-                    delta_for(seed / 3, &mut r) as u16,
-                );
-                put32(c, vt2 + STREAM_WRITE_FN, STREAM_WRITE);
-                put32(c, CFG_STREAM, stream);
-                put32(c, CFG_STREAM_NEW_VT, if seed % 3 == 0 { vt2 } else { 0 });
-                put32(c, CFG_MUT_FROM_A1, if seed % 5 == 0 { 1 } else { 0 });
-                put32(c, CFG_MUT_VAL, u32::MAX);
-                put64(c, CFG_WRITE_RET, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | groups as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            16,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 

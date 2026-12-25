@@ -990,6 +990,13 @@ mod tests {
                 let missing = (steer >> ((serial + 7) % 32)) & 1 != 0;
                 c.g[V0][0] = if missing { 0 } else { sx(BUCKET_ALT) };
             }
+            // The body clears the deferred count itself: the emitters are what fills it.
+            EMIT_PATCH_TYPE1 | EMIT_PATCH_TYPE2 => {
+                let bits = steer >> ((serial + 5) % 28);
+                if bits & 1 != 0 {
+                    c.bus.write32(BM + DEFERRED_COUNT, 1 + (bits >> 1) % 3);
+                }
+            }
             _ => {}
         }
     }
@@ -1285,7 +1292,17 @@ mod tests {
             ssx3_ee::s12::f_0038b370__generated,
             a_ps2_bezier_man_v18,
             300,
-            &|c, seed| v18_setup(c, seed),
+            &v18_setup,
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            ssx3_ee::s12::f_0038b370__generated,
+            a_ps2_bezier_man_v18,
+            1200,
+            60,
+            &v18_setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 }

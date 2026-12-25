@@ -3195,6 +3195,7 @@ mod tests {
                             12,
                             0x1_0000_0006,
                             u64::MAX,
+                            0,
                             6,
                             7,
                             8,
@@ -3745,7 +3746,7 @@ mod tests {
         0x001e_1a30,
         ssx3_ee::s04::f_001e1a30__generated,
         match_character_a,
-        48,
+        960,
         result
     );
     boundary_test!(
@@ -3768,7 +3769,7 @@ mod tests {
         0x001e_1dd0,
         ssx3_ee::s04::f_001e1dd0__generated,
         set_peak_event_flag_a,
-        48
+        960
     );
     boundary_test!(
         process_pending_peak_flags_boundary,
@@ -3892,7 +3893,7 @@ mod tests {
         0x001e_2ea0,
         ssx3_ee::s04::f_001e2ea0__generated,
         get_sender_name_hash_a,
-        32,
+        960,
         result
     );
     boundary_test!(

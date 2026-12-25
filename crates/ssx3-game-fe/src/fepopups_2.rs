@@ -3578,9 +3578,12 @@ mod tests {
         }
         if target == USTR_TO_ASCII
             && in_stack(a0 as u32)
-            && matches!(c.bus.read32(ENTRY_WORD), 0x001c_e5e0 | 0x001c_c1e0)
+            && matches!(
+                c.bus.read32(ENTRY_WORD),
+                0x001c_e5e0 | 0x001c_c1e0 | 0x001c_db98
+            )
         {
-            // `AppendQuickMessage` (also under `PressKey`) converts the localized text as an owned value.
+            // `AppendQuickMessage` (also under `PressKey` and `HandleInput`) converts the localized text as an owned value.
             return fakes::fold(c, ee::s14::f_003dcb20__generated);
         }
         if folded(c, target, a0 as u32) {
@@ -3694,8 +3697,8 @@ mod tests {
                     0x41,
                     0x7a,
                     0x20,
-                    0x1f,
                     0x60,
+                    0x1f,
                     0x40,
                     0x7e,
                     0xffff_ffff_ffff_ffe1,
@@ -3708,7 +3711,8 @@ mod tests {
                 answer = match slot {
                     0x150 => CODES[(seed as usize / 14 + n as usize) % 16],
                     0x158 => CHARACTERS[(seed as usize / 14 + n as usize) % 12],
-                    _ => (EVENTS[case.min(10)] == slot) as u64,
+                    // Case 13: no event at all.
+                    _ => (case != 13 && EVENTS[case.min(10)] == slot) as u64,
                 };
             }
             CLASS_LOCALIZER => {
@@ -3932,8 +3936,14 @@ mod tests {
             c.bus.write32(JLOG + 4 * word, 0);
         }
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 24 { u32::MAX } else { seed % 10 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..24 => u32::MAX,
+                24..240 => seed % 10,
+                _ => fakes::late_stop(seed),
+            },
+        );
         c.bus.write32(INPUT_CASE, seed % 14);
         for n in 0..4096u32 {
             let value: u64 = match rng.next_u32() % 10 {
@@ -4012,6 +4022,31 @@ mod tests {
     // arguments, the same RAM outside the stack window, the same result. The helper chain the
     // typed side calls as Rust (`INTERNAL`) is composed: the real old callee runs and its call is
     // left out of the journal. From seed 24 on a call unwinds at a seed-chosen index.
+
+    /// From seed 240 on, every other time: a short text wholly inside a wide window and the cursor
+    /// anywhere in it, as the player leaves it with the cursor keys.
+    fn type_inside_text(c: &mut Cpu, seed: u32) {
+        let bits = fakes::mix(u64::from(seed) ^ 0x1cc1e0);
+        if seed < 240 || bits & 1 == 0 {
+            return;
+        }
+        let max = get(c, f::MAX_LENGTH);
+        let length = (bits >> 8) as u32 % (max.min(6) + 1);
+        put_bytes(c, THIS + f::TEXT, &b"abcdef"[..length as usize]);
+        c.bus.write8(THIS + f::TEXT + length, 0);
+        let cursor = (bits >> 16) as u32 % (length + 1);
+        set(c, f::CURSOR, cursor);
+        // The window starts with the text or at the cursor, and may end before the text does.
+        let start = [0, cursor][(bits >> 24) as usize % 2];
+        let end = start.max(length.saturating_sub((bits >> 28) as u32 & 1));
+        set(c, f::START, start);
+        set(c, f::END, end);
+        put_f32(c, THIS + f::TEXT_SIZE, 400.0);
+        if (bits >> 32) & 3 == 0 {
+            set(c, f::LOWER + 4 * 0x4b, 0);
+            set(c, f::UPPER + 4 * 0x4b, 0);
+        }
+    }
 
     macro_rules! unit_test {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
@@ -4332,8 +4367,9 @@ mod tests {
         0x001c_c1e0,
         ee::s04::f_001cc1e0__generated,
         keyboard_popup_press_key_a,
-        138,
+        2760,
         |c, seed| {
+            type_inside_text(c, seed);
             let keys = [
                 27, 42, 56, 70, 76, 83, 55, 75, 0, 4, 9, 13, 28, 69, 79, 5, 0x1d, 0x20, 0x37, 0x46,
                 12, 0x2b, 0x38,
@@ -4568,8 +4604,18 @@ mod tests {
         0x001c_db98,
         ee::s04::f_001cdb98__generated,
         keyboard_popup_handle_input_a,
-        224,
+        4480,
         |c, seed| {
+            type_inside_text(c, seed);
+            let bits = fakes::mix(u64::from(seed) ^ 0x1cdb98);
+            if bits.is_multiple_of(3) {
+                // The keys the typed control codes jump to, disabled.
+                for key in [0, 0xe, 0x1c, 0x2a, 0x38] {
+                    set(c, f::LOWER + 4 * key, 0);
+                    set(c, f::UPPER + 4 * key, 0);
+                }
+            }
+            c.bus.write32(APP + 0x84, [0, 5][(bits >> 8) as usize % 2]);
             c.g[A1][0] = wide(INPUT, seed);
         }
     );

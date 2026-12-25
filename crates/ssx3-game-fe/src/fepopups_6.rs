@@ -3614,8 +3614,14 @@ mod tests {
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..16 => u32::MAX,
+                16..240 => seed % 12,
+                _ => fakes::late_stop(seed),
+            },
+        );
         // Random contents, then the structure the candidates walk.
         fill_random(c, &mut rng, THIS, 0x1000);
         for k in 0..16 {
@@ -3690,8 +3696,14 @@ mod tests {
             CLOCK_OBJ + 0x18,
             [0u32, 30, 60, 7, 0xffff_ffe2, 31, 0x7fff_ffff, 0x8000_0000][seed as usize % 8],
         );
-        c.bus
-            .write32(la(0x0053_0000, 0x4b30), [0, 1][(seed as usize / 2) % 2]);
+        c.bus.write32(
+            la(0x0053_0000, 0x4b30),
+            if seed < 240 {
+                (seed / 2) % 2
+            } else {
+                fakes::mix(u64::from(seed)) as u32 & 1
+            },
+        );
         c.bus.write8(
             la(0x0053_0000, 0x5c11),
             [2u8, 2, 2, 0, 3][seed as usize % 5],
@@ -4651,7 +4663,7 @@ mod tests {
         0x001e_75d0,
         ee::s04::f_001e75d0__generated,
         final_standings_on_activate_a,
-        128
+        1280
     );
     boundary_test!(
         final_standings_on_deactivate_boundary,

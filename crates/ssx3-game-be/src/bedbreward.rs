@@ -1313,4 +1313,28 @@ mod tests {
             },
         );
     }
+
+    fakes::child_callees! { load_callees: (0x0015_a818, s01, OVERRIDE_0015A818, f_0015a818), }
+
+    /// Loading now (`a1 == 0`) and requesting the file; any of the calls unwinds.
+    #[test]
+    fn rewards_file_load_unwinds() {
+        fakes::in_child(module_path!(), "rewards_file_load_unwinds", || {
+            fakes::boundary_unwinding(
+                old_rewards_file_load,
+                new_rewards_file_load,
+                100,
+                &|c, seed| {
+                    let mut r = fakes::machine(c, seed, 0x15_ad58, 5);
+                    load_callees();
+                    let (out, world) = (DATA + 0x4_0100, DATA + 0x4_0200);
+                    c.g[A0][0] = out as u64;
+                    c.g[A1][0] = [0u64, 0, 1, 0x77][seed as usize % 4];
+                    put32(c, GAME_GP - G_WORLD, world);
+                    put32(c, world + WORLD_REAL_FE, r.next_u32());
+                    put32(c, GAME_GP - G_REWARDS_FILE, r.next_u32());
+                },
+            );
+        });
+    }
 }

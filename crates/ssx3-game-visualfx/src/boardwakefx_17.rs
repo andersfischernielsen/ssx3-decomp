@@ -707,6 +707,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_delete(c: &mut Cpu) {
@@ -719,6 +720,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_free(c: &mut Cpu) {
@@ -727,6 +729,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_brightness(c: &mut Cpu) {
@@ -739,6 +742,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_transition_start(c: &mut Cpu) {
@@ -754,6 +758,7 @@ mod tests {
         c.bus.write64(CFG_JOURNAL + 16, c.f[14] as u64);
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_flare_ctor(c: &mut Cpu) {
@@ -771,6 +776,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_default_flares(c: &mut Cpu) {
@@ -783,6 +789,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -910,7 +917,7 @@ mod tests {
 
     #[test]
     fn c_speed_boost_streamer_fx_dtor_boundary() {
-        fakes::boundary(old_speed_dtor, new_speed_dtor, 48, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, 0x002e64c0);
             fill(c, &mut r, THIS, 0x3b0 / 4);
             fill(c, &mut r, RIDER, 0x700 / 4);
@@ -929,7 +936,18 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
-        });
+        };
+        fakes::boundary(old_speed_dtor, new_speed_dtor, 48, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_speed_dtor,
+            new_speed_dtor,
+            96,
+            4,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 
     // --- cBoardWakeFX_dtor. --------------------------------------------------------------------

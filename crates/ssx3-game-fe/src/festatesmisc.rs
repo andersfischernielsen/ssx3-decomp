@@ -6118,13 +6118,18 @@ mod tests {
     // -----------------------------------------------------------------------------------------
     // The LobbyMenu pages: the page object is `THIS` (0x2000 bytes of biased random words); the
     // data objects the pages copy a word from are pool objects. The page constructors have no
-    // branches: the callee answers, the unwinds from seed 12 on and the lanes vary.
+    // branches: the callee answers, the unwinds from seed 12 on and the lanes vary, and each data
+    // object is null in a quarter of the seeds.
 
     fn page(c: &mut Cpu, seed: u32) {
         c.g[A0][0] = wide(THIS, seed);
-        c.g[A1][0] = wide(pool(seed), seed / 3);
-        c.g[A2][0] = wide(pool(seed + 1), seed / 5);
-        c.g[A3][0] = wide(pool(seed + 2), seed / 7);
+        for (i, lane) in [3, 5, 7].into_iter().enumerate() {
+            c.g[A1 + i][0] = if seed / 2 % 4 == i as u32 {
+                0
+            } else {
+                wide(pool(seed + i as u32), seed / lane)
+            };
+        }
     }
 
     boundary_test!(

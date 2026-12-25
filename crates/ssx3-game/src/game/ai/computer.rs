@@ -9,14 +9,25 @@ use crate::call::Flow;
 use crate::call::Frame;
 
 pub(crate) use crate::game::ai::rider::p;
-pub(crate) use crate::game::visualfx::boardtrailfx::add32 as add32_2;
-pub(crate) use crate::game::visualfx::boardtrailfx::shl32_2;
 use crate::guest::Addr;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// 32-bit wrapping add of two register values.
+#[inline(always)]
+pub(crate) fn add32_2(a: u64, b: u64) -> u64 {
+    sx((a as u32).wrapping_add(b as u32))
+}
+
+/// `sll` on a register value (`sx` of the 32-bit result, as the generator
+/// writes it).
+#[inline(always)]
+pub(crate) fn shl32_2(v: u64, n: u32) -> u64 {
+    sx((v as u32) << n)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -25,15 +36,22 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
+    use crate::call::Callee;
+    use ssx3_ee as ee;
+    pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::AUDIO_GET_INSTANCE;
-    pub(crate) use crate::game::movie::movieplayer::callee::AUDIO_RESET_BOOST_PITCH;
+    pub const AUDIO_RESET_BOOST_PITCH: u32 = 0x0029_ab08;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_CHAR_ATTRIB_FACTOR;
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_LIBRARY_GET_INSTANCE as BE_LIBRARY_GET_INSTANCE_2;
-    pub(crate) use crate::game::movie::movieplayer::callee::BE_LIBRARY_GET_INTERFACE;
+    pub const BE_CHAR_ATTRIB_FACTOR: u32 = 0x0014_9690;
 
-    pub(crate) use crate::game::movie::movieplayer::callee::SET_TIMED_EVENT;
+    pub const BE_LIBRARY_GET_INSTANCE_2: u32 = 0x0014_dc80;
+
+    pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
+
+    pub const SET_TIMED_EVENT: Callee = Callee {
+        addr: 0x0010_e028,
+        f: ee::s00::Rider_SetTimedEvent,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -73,10 +91,7 @@ pub(crate) mod computer {}
 pub(crate) mod g {}
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
-pub(crate) mod table {
-
-    pub const STR_HASH: u32 = 0x0031_7670;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // ComputerActorRider_CruiseFollowPath (0x00100680)
@@ -832,18 +847,6 @@ pub(crate) fn rider_add_boost_finish(c: &mut Cpu, frame: &Frame) {
 // ---------------------------------------------------------------------------
 // Rider difficulty.
 
-/// `lh_2` (sign-extended).
-#[inline(always)]
-pub(crate) fn lh_2(c: &mut Cpu, a: u32) -> u64 {
-    c.lh(a)
-}
-
-/// `sd`.
-#[inline(always)]
-pub(crate) fn sd(c: &mut Cpu, a: u32, v: u64) {
-    c.sd(a, v);
-}
-
 // ---------------------------------------------------------------------------
 // Spin.
 
@@ -961,8 +964,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::put_words;
     use crate::difftest::scramble;
-
-    pub(crate) use crate::game::movie::movieplayer::tests::STUB;
 
     use ssx3_ee as ee;
 
@@ -1097,10 +1098,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- cruise follow
 
-    pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
-
     // ------------------------------------------------------ rider FX reset
 
     // ---------------------------------------------------------- think spin
@@ -1148,6 +1145,10 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- rider
 
     use crate::difftest::events::driven;
+
+    /// A `jr ra` stub the tests use for vtable slots whose result does not
+    /// matter (`VfxVisualEffectsTest_Update`).
+    pub(crate) const STUB: u32 = 0x0038_f7f8;
 
     driven!(cad_generated_driven, ee::s00::f_00108fa8__generated);
 

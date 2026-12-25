@@ -50,13 +50,9 @@ pub mod shadow;
 pub mod streaming;
 #[cfg(feature = "ui")]
 pub mod ui;
-#[cfg(feature = "util")]
-pub mod util;
 // Phase 3: game files from the host (SSX3_NATIVE_FILES); uses `streaming`.
 #[cfg(feature = "audio_system")]
 pub mod audio_system;
-#[cfg(feature = "graphics")]
-pub mod graphics;
 #[cfg(feature = "streaming")]
 pub mod native_files;
 #[cfg(feature = "oc643")]
@@ -88,16 +84,12 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(camera::OVERRIDES);
     #[cfg(feature = "render")]
     v.extend_from_slice(render::OVERRIDES);
-    #[cfg(feature = "util")]
-    v.extend_from_slice(util::OVERRIDES);
     #[cfg(feature = "ui")]
     v.extend_from_slice(ui::OVERRIDES);
     #[cfg(feature = "audio")]
     v.extend_from_slice(audio::OVERRIDES);
     #[cfg(feature = "streaming")]
     v.extend_from_slice(streaming::OVERRIDES);
-    #[cfg(feature = "graphics")]
-    v.extend_from_slice(graphics::OVERRIDES);
     #[cfg(feature = "rider_logic")]
     v.extend_from_slice(rider_logic::OVERRIDES);
     #[cfg(feature = "audio_system")]

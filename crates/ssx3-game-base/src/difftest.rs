@@ -296,6 +296,15 @@ pub fn compare(generated: GuestFn, hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> R
     compare_with(generated, hand, setup, |_, _, _| {})
 }
 
+/// A fixture outside RAM describes nothing: writes there are dropped and reads are zero.
+fn fixture_in_ram(c: &Cpu) {
+    assert_eq!(
+        c.bus.unmapped, 0,
+        "the fixture touches {:#x}, outside RAM",
+        c.bus.last_unmapped
+    );
+}
+
 /// Compare the two runs and allow the caller to add hard differences from either machine.
 pub fn compare_with(
     generated: GuestFn,
@@ -309,7 +318,9 @@ pub fn compare_with(
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
+    fixture_in_ram(&a);
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     generated(&mut a);
@@ -636,6 +647,7 @@ pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn 
     for seed in 0..seeds {
         let mut c = fresh();
         setup(&mut c, seed);
+        fixture_in_ram(&c);
         let before = c.cycles;
         run_generated(&mut c, generated);
         seen.insert(c.cycles - before);
@@ -1055,7 +1067,9 @@ pub fn compare_boundary(
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
+    fixture_in_ram(&a);
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start_boundary();
     old(&mut a);
@@ -1235,4 +1249,44 @@ fn extended_rows(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usi
         .unwrap();
     }
     rows
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+
+    fn back(c: &mut Cpu) {
+        c.pc = c.g[31][0] as u32;
+    }
+
+    /// A setup that writes past the end of RAM on its `bad`-th run only.
+    fn misses_on(bad: u32) -> impl Fn(&mut Cpu) {
+        let runs = std::cell::Cell::new(0);
+        move |c| {
+            runs.set(runs.get() + 1);
+            if runs.get() == bad {
+                c.bus.write32(0x0208_3000, 1);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn compare_checks_the_second_fixture() {
+        compare(back, back, &misses_on(2));
+    }
+
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn compare_boundary_checks_the_second_fixture() {
+        compare_boundary(back, back, &misses_on(2), 0..0);
+    }
+
+    /// `require_paths` runs every seed, also those the comparison leaves out.
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn require_paths_checks_every_fixture() {
+        let setup = misses_on(3);
+        require_paths(back, 3, &[], &|c, _| setup(c));
+    }
 }

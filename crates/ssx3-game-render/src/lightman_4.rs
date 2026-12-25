@@ -760,6 +760,7 @@ mod tests {
             );
         }
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// The gated fake of `Render2D_DrawQuad`: returns to `ra` (the sprite draw ignores `v0`).
@@ -890,23 +891,29 @@ mod tests {
     #[test]
     fn font_ctor_boundary() {
         install_fakes();
-        fakes::boundary(
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0039_15e8, 0);
+            c.pc = ENTRY_FONT_CTOR;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, FONT_OBJ, 0x40);
+            c.bus.write8(FONT_NAME, 0);
+            let self_ptr = FONT_OBJ + (seed % 8);
+            c.g[A0][0] = high64(&mut r) | self_ptr as u64;
+            c.g[A1][0] = high64(&mut r) | FONT_NAME as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
+        fakes::boundary(ssx3_ee::s12::f_003915e8__generated, a_font_ctor, 32, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
             ssx3_ee::s12::f_003915e8__generated,
             a_font_ctor,
-            32,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0039_15e8, 0);
-                c.pc = ENTRY_FONT_CTOR;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, FONT_OBJ, 0x40);
-                c.bus.write8(FONT_NAME, 0);
-                let self_ptr = FONT_OBJ + (seed % 8);
-                c.g[A0][0] = high64(&mut r) | self_ptr as u64;
-                c.g[A1][0] = high64(&mut r) | FONT_NAME as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            8,
+            1,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 
