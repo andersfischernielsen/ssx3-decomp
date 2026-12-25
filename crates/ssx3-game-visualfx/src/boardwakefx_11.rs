@@ -36,6 +36,7 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::{FlareElement, FlareSet, LensFx, element_addr, list_count, set_addr};
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -104,7 +105,6 @@ const CAMERA_VTABLE: u32 = 0x10d8;
 const CAMERA_SLOT_VIEW_RECT: u32 = 0xe0;
 const CAMERA_SLOT_VIEW_MATRIX: u32 = 0x118;
 const CAMERA_SLOT_FOV: u32 = 0xf0;
-const LENS_MATRIX: u32 = 0x10;
 const LENS_FOV_X: u32 = 0x50;
 const LENS_FOV_Y: u32 = 0x54;
 const LENS_FOV_Z: u32 = 0x58;
@@ -113,25 +113,10 @@ const PREPARE_LOOP_HEAD: u32 = 0x002e_3438;
 const LENS_VTABLE: u32 = 0x649c;
 const LENS_SLOT_PUSH: u32 = 0x10;
 const LENS_SLOT_POP: u32 = 0x18;
-const LENS_SUNS: u32 = 0x6070;
-const LENS_SUN_SIZE: u32 = 0x210;
-const LENS_COUNTS: u32 = 0x60;
-const LENS_FLARES: u32 = 0x68;
-const LENS_FLARE_VIEW_SIZE: u32 = 0x3000;
-const LENS_FLARE_SIZE: u32 = 0x30;
-const LENS_FLARE_ON: u32 = 0x94;
 const LENS_DRAW_LOOP_HEAD: u32 = 0x002e_3510;
 const GP_SUN_ENABLED: u32 = 0xa28;
 
-/// `LensFX_DrawFlareSet` fields.
-const FLARE_SUN_X: u32 = 0x1f0;
-const FLARE_SUN_Y: u32 = 0x1f4;
-const FLARE_COUNT: u32 = 0x200;
-const FLARE_INTENSITY: u32 = 0x204;
-const FLARE_TYPE: u32 = 0x30;
-const FLARE_DIST: u32 = 0x34;
-const FLARE_SIZE: u32 = 0x38;
-const FLARE_COLOUR: u32 = 0x3c;
+/// The size of a flare in a set.
 const FLARE_STRIDE: u32 = 0x1c;
 const FLARE_LOOP_HEAD: u32 = 0x002f_47b0;
 
@@ -519,33 +504,30 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
     for (row, q) in rows.iter_mut().enumerate() {
         *q = c.bus.read128(matrix.wrapping_add(0x10 * row as u32));
     }
-    let dst = fx.wrapping_add(LENS_MATRIX);
-    for (row, q) in rows.iter().enumerate() {
-        c.bus.write128(dst.wrapping_add(0x10 * row as u32), *q);
-    }
+    c.object::<LensFx>(fx).matrix = std::array::from_fn(|i| (rows[i / 4] >> (32 * (i % 4))) as u32);
 
     // The FOV values (the slot writes them through the three pointers).
     let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
     let (delta, func) = read_slot(c, vt, CAMERA_SLOT_FOV);
-    call_full(
-        c,
-        func,
-        [
-            sx(cam.wrapping_add(delta)),
-            sx(fx.wrapping_add(LENS_FOV_X)),
-            sx(fx.wrapping_add(LENS_FOV_Y)),
-            sx(fx.wrapping_add(LENS_FOV_Z)),
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    c.lend_span(fx.wrapping_add(LENS_FOV_X), 0xc, |c| {
+        call_full(
+            c,
+            func,
+            [
+                sx(cam.wrapping_add(delta)),
+                sx(fx.wrapping_add(LENS_FOV_X)),
+                sx(fx.wrapping_add(LENS_FOV_Y)),
+                sx(fx.wrapping_add(LENS_FOV_Z)),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
 
     // The sun of this view.
-    let sun = fx
-        .wrapping_add(LENS_SUNS)
-        .wrapping_add(view.wrapping_mul(LENS_SUN_SIZE));
+    let sun = set_addr(c, fx, view);
     call_full(
         c,
         LENS_FX_UPDATE_SUN_POSITION,
@@ -553,25 +535,17 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
     )?;
 
     // Project the view's flare sources.
-    let counts_at = fx
-        .wrapping_add(LENS_COUNTS)
-        .wrapping_add(view.wrapping_shl(2));
-    let count = c.lw(counts_at);
-    if (count as i64) > 0 {
-        let mut flare = fx
-            .wrapping_add(LENS_FLARES)
-            .wrapping_add(view.wrapping_mul(LENS_FLARE_VIEW_SIZE));
+    if list_count(c, fx, view) > 0 {
         let mut done: u32 = 0;
         loop {
+            let flare = element_addr(c, fx, view, done);
             call_full(
                 c,
                 LENS_FX_PROJECT_SOURCE,
                 [sx(flare), fx_full, 0, 0, 0, 0, 0, 0],
             )?;
             done = done.wrapping_add(1);
-            let count = c.lw(counts_at);
-            flare = flare.wrapping_add(LENS_FLARE_SIZE);
-            if !((sx(done) as i64) < (count as i64)) {
+            if done as i32 >= list_count(c, fx, view) {
                 break;
             }
             if event_due(c) {
@@ -595,8 +569,7 @@ pub fn lens_fx_draw_flares(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<u64> 
     let gp = c.g[GP][0] as u32;
     let sun_on = c.lw(gp.wrapping_add(GP_SUN_ENABLED));
     if sun_on != 0 {
-        let off = view.wrapping_mul(LENS_SUN_SIZE);
-        let sun = sx(fx.wrapping_add(LENS_SUNS).wrapping_add(off));
+        let sun = sx(set_addr(c, fx, view));
         let _ = call_full(
             c,
             LENS_FX_DRAW_SUN,
@@ -609,17 +582,11 @@ pub fn lens_fx_draw_flares(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<u64> 
     let this = sx(fx.wrapping_add(delta));
     let _ = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
 
-    let count_at = fx
-        .wrapping_add(LENS_COUNTS)
-        .wrapping_add(view.wrapping_shl(2));
-    let count = c.lw(count_at);
-    if (count as i64) > 0 {
-        let block = view.wrapping_mul(LENS_FLARE_VIEW_SIZE);
-        let mut flare_ptr = fx.wrapping_add(LENS_FLARES).wrapping_add(block);
-        let mut on_ptr = fx.wrapping_add(LENS_FLARE_ON).wrapping_add(block);
+    if list_count(c, fx, view) > 0 {
         let mut idx: u32 = 0;
         loop {
-            let on = c.lhu(on_ptr);
+            let flare_ptr = element_addr(c, fx, view, idx);
+            let on = c.read_object::<FlareElement, _>(flare_ptr, |e| e.flags[0]);
             if on != 0 {
                 let _ = call_full(
                     c,
@@ -627,13 +594,8 @@ pub fn lens_fx_draw_flares(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<u64> 
                     [sx(flare_ptr), view_full, 0, 0, 0, 0, 0, 0],
                 )?;
             }
-            let count = c.lw(count_at);
             idx = idx.wrapping_add(1);
-            let idx_sx = sx(idx);
-            flare_ptr = flare_ptr.wrapping_add(LENS_FLARE_SIZE);
-            let more = (idx_sx as i64) < (count as i64);
-            on_ptr = on_ptr.wrapping_add(LENS_FLARE_SIZE);
-            if !more {
+            if idx as i32 >= list_count(c, fx, view) {
                 break;
             }
             if event_due(c) {
@@ -676,8 +638,10 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
     let height_raw = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
     let centre_y = unsigned_to_fpu(height_raw) * half;
 
-    let sun_x = rd_f32(c, fx.wrapping_add(FLARE_SUN_X));
-    let sun_y = rd_f32(c, fx.wrapping_add(FLARE_SUN_Y));
+    let (sun_x, sun_y) = {
+        let s = c.read_object::<FlareSet, _>(fx, |s| s.sun);
+        (FpuF32(s[0]), FpuF32(s[1]))
+    };
     let ray_x = sun_x - centre_x;
     let ray_y = sun_y - centre_y;
 
@@ -685,7 +649,7 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
     let state = c.lw(rend.wrapping_add(RENDER_STATE)) as u32;
     let blend = c.lw(rend.wrapping_add(RENDER_BLEND));
     c.sh(state.wrapping_add(0x10), blend);
-    let count = c.lw(fx.wrapping_add(FLARE_COUNT));
+    let count = sx(c.read_object::<FlareSet, _>(fx, |s| s.count as u32));
     let mut final_v0 = blend;
 
     if (count as i64) > 0 {
@@ -698,8 +662,11 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
             let mut i: u32 = 0;
             let mut result: u64;
             loop {
-                let flare = fx.wrapping_add(i.wrapping_mul(FLARE_STRIDE));
-                let dist = rd_f32(c, flare.wrapping_add(FLARE_DIST));
+                let entry =
+                    c.read_object::<FlareSet, _>(fx, |s| s.entries.get(i as usize).copied());
+                let [ty, dist, size, colour @ ..] =
+                    entry.unwrap_or_else(|| panic!("LensFX_DrawFlareSet: flare {i} of 16"));
+                let dist = FpuF32(dist);
                 let dx = ray_x * dist;
                 let dy = ray_y * dist;
                 wr_f32(c, pos_ptr, centre_x + dx);
@@ -707,10 +674,9 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
                 c.bus.write32(pos_ptr.wrapping_add(8), 0);
                 c.bus.write32(pos_ptr.wrapping_add(0x0c), FpuF32::ONE.0);
 
-                let src = fx
-                    .wrapping_add(FLARE_COLOUR)
-                    .wrapping_add(i.wrapping_mul(FLARE_STRIDE));
-                copy16_unaligned(c, src, colour_ptr);
+                for (k, w) in colour.into_iter().enumerate() {
+                    c.bus.write32(colour_ptr.wrapping_add(4 * k as u32), w);
+                }
 
                 let _ = call_full(
                     c,
@@ -718,12 +684,11 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
                     [6, 0, 0, 0, 0, 0, 0, 0],
                 )?;
                 let sun_intensity = FpuF32(c.f[0]);
-                let intensity = rd_f32(c, fx.wrapping_add(FLARE_INTENSITY));
+                let intensity = FpuF32(c.read_object::<FlareSet, _>(fx, |s| s.intensity));
                 let scale = intensity * sun_intensity;
                 let red = rd_f32(c, colour_ptr) * scale;
                 wr_f32(c, colour_ptr, red);
 
-                let ty = c.lw(flare.wrapping_add(FLARE_TYPE));
                 let (u0x, u0y, u1x, u1y) = match ty {
                     1 => (half, FpuF32::ZERO, FpuF32::ONE, half),
                     0 => (FpuF32::ZERO, FpuF32::ZERO, half, half),
@@ -736,8 +701,7 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
                 wr_f32(c, uv1_ptr, u1x);
                 wr_f32(c, uv1_ptr.wrapping_add(4), u1y);
 
-                let size = rd_f32(c, flare.wrapping_add(FLARE_SIZE));
-                let size_scaled = size * FpuF32(0x4396_0000);
+                let size_scaled = FpuF32(size) * FpuF32(0x4396_0000);
                 let mut size_x = size_scaled.0;
                 let flat = ssx3_core::view::flat_width();
                 if flat != 1.0 {
@@ -765,7 +729,7 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
                         0,
                     ],
                 )?;
-                let count = c.lw(fx.wrapping_add(FLARE_COUNT));
+                let count = sx(c.read_object::<FlareSet, _>(fx, |s| s.count as u32));
                 let more = (sx(i) as i64) < (count as i64);
                 result = sx(fx.wrapping_add(i.wrapping_mul(FLARE_STRIDE)));
                 if !more {
@@ -1004,6 +968,14 @@ mod tests {
     const QUEUE_STRENGTH: u32 = 0xe0;
     const QUEUE_POS: u32 = 0xf0;
     const QUEUE_SHORT_RANGE: u32 = 0x124;
+    const FLARE_SUN_X: u32 = 0x1f0;
+    const FLARE_SUN_Y: u32 = 0x1f4;
+    const FLARE_COUNT: u32 = 0x200;
+    const FLARE_INTENSITY: u32 = 0x204;
+    const FLARE_TYPE: u32 = 0x30;
+    const FLARE_DIST: u32 = 0x34;
+    const FLARE_SIZE: u32 = 0x38;
+    const FLARE_COLOUR: u32 = 0x3c;
 
     const RIDER_ANIM_MODEL: u32 = 0x780;
     const RIDER_IDLE_BONE: u32 = 0x89c;
@@ -1013,7 +985,8 @@ mod tests {
     const QUEUE_RIDER_CARVE_B: u32 = 0xafc;
     const QUEUE_RIDER_CARVE_C: u32 = 0xb00;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, fresh, put_vec};
+    use crate::lensfx_state::{halt_message, live_lens};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1202,7 +1175,7 @@ mod tests {
         }
         let n = c.bus.read32(CFG + CFG_CALLS);
         c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
-        let base = JOURNAL + (n % 8) * 0x40;
+        let base = JOURNAL + (n % 16) * 0x40;
         c.bus.write64(base, c.g[A0][0]);
         let pos = c.g[A1][0] as u32;
         let size = c.g[A2][0] as u32;
@@ -1725,10 +1698,11 @@ mod tests {
     }
 
     // --- LensFX_DrawFlares. --------------------------------------------------------------------
-    // Branches: sun on/off; flare count 0, negative and 1..5; each flare on/off; push/pop this
-    // deltas; whole 64-bit fx/view forwarded to the sun (a0 sun ptr = sx(fx+0x6070+view*0x210))
-    // and whole view forwarded to the quad draw; pop's whole v0 returned. Loop back-edge events
-    // are not reached (no cycles charged, 60 Hz fixtures).
+    // Branches: sun on/off; flare count 0, negative and 1..5; each flare on/off; six and a full
+    // list of 256 with only the last flare on; push/pop this deltas; whole 64-bit fx/view
+    // forwarded to the sun (a0 sun ptr = sx(fx+0x6070+view*0x210)) and whole view forwarded to
+    // the quad draw; pop's whole v0 returned. Loop back-edge events are not reached (no cycles
+    // charged, 60 Hz fixtures).
 
     pair_v0!(
         old_draw_flares,
@@ -1739,11 +1713,47 @@ mod tests {
 
     #[test]
     fn lens_fx_draw_flares_boundary() {
+        draw_flares_boundary(new_draw_flares);
+    }
+
+    #[test]
+    fn lens_fx_draw_flares_live() {
+        draw_flares_boundary(|c| {
+            live_lens(c, FLARE_FX, LensFx::LIST_LEN);
+            new_draw_flares(c);
+        });
+    }
+
+    // Past the second list, and in a third view, lies a live flare set.
+    #[test]
+    fn lens_fx_draw_flares_past_the_lists() {
+        arm();
+        let cases = [
+            (1, 2, "LensFX: flare set 2 of 2"),
+            (0, 2, "LensFX: element 0 of view 2 lies over a flare set"),
+            (0, 1, "LensFX: element 256 of view 1 lies over a flare set"),
+        ];
+        for (sun_on, view, message) in cases {
+            let mut c = fresh();
+            prepare(&mut c, 0, ENTRY_DRAW_FLARES);
+            put32(&mut c, FLARE_VT + LENS_SLOT_PUSH + 4, PUSH_FN);
+            put32(&mut c, FLARE_FX + LENS_VTABLE, FLARE_VT);
+            put32(&mut c, GAME_GP.wrapping_add(GP_SUN_ENABLED), sun_on);
+            live_lens(&mut c, FLARE_FX, 0);
+            c.object::<LensFx>(FLARE_FX).counts = [0, 257];
+            put32(&mut c, LensFx::count_addr(FLARE_FX, 2), 1);
+            c.g[A0][0] = FLARE_FX.into();
+            c.g[A1][0] = view;
+            assert_eq!(halt_message(|| new_draw_flares(&mut c)), message);
+        }
+    }
+
+    fn draw_flares_boundary(typed: fn(&mut Cpu)) {
         arm();
         fakes::boundary_mapped(
             old_draw_flares,
-            new_draw_flares,
-            72,
+            typed,
+            80,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_DRAW_FLARES);
                 fill(c, &mut r, FLARE_FX, 0x6600 / 4);
@@ -1764,7 +1774,7 @@ mod tests {
                 put32(c, FLARE_FX + LENS_VTABLE, FLARE_VT);
                 let sun_on = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
                 put32(c, GAME_GP.wrapping_add(GP_SUN_ENABLED), sun_on);
-                let count = match (seed / 2) % 8 {
+                let count: u32 = match (seed / 2) % 10 {
                     0 => 0,
                     1 => 0xffff_ffff,
                     2 => 0x8000_0000,
@@ -1772,13 +1782,16 @@ mod tests {
                     4 => 2,
                     5 => 3,
                     6 => 4,
-                    _ => 5,
+                    7 => 5,
+                    8 => 6,
+                    _ => LensFx::LIST_LEN,
                 };
-                put32(c, FLARE_FX + LENS_COUNTS + 4 * view, count);
-                for k in 0..5u32 {
-                    let flare =
-                        FLARE_FX + LENS_FLARES + view * LENS_FLARE_VIEW_SIZE + k * LENS_FLARE_SIZE;
-                    let on = if (seed + k) % 3 == 0 {
+                put32(c, LensFx::count_addr(FLARE_FX, view), count);
+                for k in 0..(count as i32).max(5) as u32 {
+                    let flare = LensFx::element_at(FLARE_FX, view, k);
+                    let on = if (count as i32) > 5 {
+                        (k == count - 1) as u16
+                    } else if (seed + k) % 3 == 0 {
                         0
                     } else {
                         1 + ((seed + k) % 3) as u16
@@ -1801,11 +1814,11 @@ mod tests {
 
     // --- LensFX_DrawFlareSet. ------------------------------------------------------------------
     // Branches: renderer width/height word getters (positive and top-bit-set unsigned conversion
-    // path), flare count 0/negative/1..4, all five UV type arms (0,1,2,3,default including -1 and
-    // >3), colour/intensity/sun scaling, size * 300 and the flat-width adjustment (1.0 headless),
-    // signed renderer slot deltas, per-flare DrawSprite3D arguments journalled from its stack
-    // buffers; final v0 blend/pointer. `keep_round` at non-1.0 flat width is not exercised by the
-    // boundary test (headless aspect is 0).
+    // path), flare count 0/negative/1..4, 9 (the default) and 16 (full), all five UV type arms
+    // (0,1,2,3,default including -1 and >3), colour/intensity/sun scaling, size * 300 and the
+    // flat-width adjustment (1.0 headless), signed renderer slot deltas, per-flare DrawSprite3D
+    // arguments journalled from its stack buffers; final v0 blend/pointer. `keep_round` at
+    // non-1.0 flat width is not exercised by the boundary test (headless aspect is 0).
 
     pair_v0!(
         old_flare_set,
@@ -1816,10 +1829,46 @@ mod tests {
 
     #[test]
     fn lens_fx_draw_flare_set_boundary() {
+        flare_set_boundary(new_flare_set);
+    }
+
+    #[test]
+    fn lens_fx_draw_flare_set_live() {
+        flare_set_boundary(|c| {
+            adopt_stale::<FlareSet>(c, FLARE_FX);
+            new_flare_set(c);
+        });
+    }
+
+    // A seventeenth flare halts, with the sixteen before it drawn.
+    #[test]
+    fn lens_fx_draw_flare_set_past_its_flares() {
+        arm();
+        let mut c = fresh();
+        prepare(&mut c, 0, ENTRY_FLARE_SET);
+        put32(&mut c, GAME_GP.wrapping_sub(GP_RENDERER), FLARE_REND);
+        put32(&mut c, FLARE_REND + RENDER_VTABLE, FLARE_RVT);
+        put32(&mut c, FLARE_REND + RENDER_STATE, FLARE_STATE);
+        put32(&mut c, FLARE_REND + 0x59cc, FLARE_SCREEN);
+        for (slot, target) in [
+            (RENDER_SLOT_WIDTH, GET_SCREEN_WIDTH),
+            (RENDER_SLOT_HEIGHT, GET_SCREEN_HEIGHT),
+            (RENDER_SLOT_DRAW_SPRITE, DRAW_SPRITE_3D),
+        ] {
+            put32(&mut c, FLARE_RVT + slot + 4, target);
+        }
+        c.object::<FlareSet>(FLARE_FX).count = 17;
+        c.g[A0][0] = FLARE_FX.into();
+        let halt = halt_message(|| new_flare_set(&mut c));
+        assert_eq!(halt, "LensFX_DrawFlareSet: flare 16 of 16");
+        assert_eq!(c.bus.read32(CFG + CFG_CALLS), 16);
+    }
+
+    fn flare_set_boundary(typed: fn(&mut Cpu)) {
         arm();
         fakes::boundary_mapped(
             old_flare_set,
-            new_flare_set,
+            typed,
             120,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_FLARE_SET);
@@ -1861,17 +1910,18 @@ mod tests {
                 put32(c, FLARE_FX + FLARE_SUN_X, r.edge_f32());
                 put32(c, FLARE_FX + FLARE_SUN_Y, r.edge_f32());
                 put32(c, FLARE_FX + FLARE_INTENSITY, r.edge_f32());
-                let count = match seed % 7 {
+                let count = match seed % 8 {
                     0 => 0,
                     1 => 0xffff_ffff,
                     2 => 1,
                     3 => 2,
                     4 => 3,
                     5 => 4,
-                    _ => 4,
+                    6 => 9,
+                    _ => 16,
                 };
                 put32(c, FLARE_FX + FLARE_COUNT, count);
-                for k in 0..5u32 {
+                for k in 0..16u32 {
                     let f = FLARE_FX + k * FLARE_STRIDE;
                     let ty = match (seed as u32 + k) % 7 {
                         0 => -1i32,
@@ -2077,8 +2127,59 @@ mod tests {
 
     #[test]
     fn lens_fx_prepare_view_boundary() {
+        prepare_view_boundary(new_prepare);
+    }
+
+    // On a live manager the FOV slot still writes through its pointers.
+    #[test]
+    fn lens_fx_prepare_view_live() {
+        prepare_view_boundary(|c| {
+            adopt_stale::<LensFx>(c, PV_FX);
+            new_prepare(c);
+        });
+    }
+
+    // A third view halts before its sun is placed, a list past its end before that projection.
+    #[test]
+    fn lens_fx_prepare_view_past_the_lists() {
         arm();
-        fakes::boundary(old_prepare, new_prepare, 192, &|c, seed| {
+        let cases = [
+            (2, 3, 0, "LensFX: flare set 2 of 2"),
+            (
+                1,
+                260,
+                256,
+                "LensFX: element 256 of view 1 lies over a flare set",
+            ),
+        ];
+        for (view, calls, projected, message) in cases {
+            let mut c = fresh();
+            prepare(&mut c, 0, ENTRY_PREPARE);
+            put32(&mut c, GAME_GP + GP_CAMERA, PV_CAM);
+            put32(&mut c, PV_CAM + CAMERA_VTABLE, PV_VT);
+            for (slot, target) in [
+                (CAMERA_SLOT_VIEW_RECT, PV_RECT_FN),
+                (CAMERA_SLOT_VIEW_MATRIX, PV_MATRIX_FN),
+                (CAMERA_SLOT_FOV, PV_FOV_FN),
+            ] {
+                put32(&mut c, PV_VT + slot + 4, target);
+            }
+            put32(&mut c, PV_CFG + 0x20, PV_MATRIX);
+            put32(&mut c, PV_CFG + 0x44, u32::MAX);
+            live_lens(&mut c, PV_FX, 0);
+            c.object::<LensFx>(PV_FX).counts = [0, 257];
+            c.g[A0][0] = PV_FX.into();
+            c.g[A1][0] = view;
+            assert_eq!(halt_message(|| new_prepare(&mut c)), message);
+            // All the fakes that ran, and the projections among them.
+            assert_eq!(c.bus.read32(PV_CFG + 0x40), calls);
+            assert_eq!(c.bus.read32(PV_CFG + 0x48), projected);
+        }
+    }
+
+    fn prepare_view_boundary(typed: fn(&mut Cpu)) {
+        arm();
+        fakes::boundary(old_prepare, typed, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_PREPARE);
             let view = seed % 2;
             put32(c, GAME_GP + GP_CAMERA, PV_CAM);
@@ -2119,7 +2220,7 @@ mod tests {
                 1 => (r.next_u32() % 5 + 1).wrapping_neg(),
                 _ => 1 + r.next_u32() % 4,
             };
-            put32(c, PV_FX + LENS_COUNTS + 4 * view, count);
+            put32(c, LensFx::count_addr(PV_FX, view), count);
             c.g[A0][0] = high_bits(&mut r, seed) | PV_FX as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | view as u64;
             c.g[A2][0] = full64(&mut r);

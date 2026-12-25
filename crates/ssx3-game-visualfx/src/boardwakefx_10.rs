@@ -31,6 +31,7 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::{FlareElement, FlareSet, LensFx, element_addr, list_count, set_addr};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::snowstate::{SnowBox, SnowFall};
 use ssx3_ee_rt::Cpu;
@@ -179,13 +180,6 @@ const CAM_PROJECTOR_VT: u32 = 0x10d8;
 /// Projector slots: `IsOccluded(point)` and `Project(out, point)`.
 const VT_OCCLUDED: u32 = 0x2d8;
 const VT_PROJECT: u32 = 0x2e0;
-/// Lens flare fields: the source, the visible and on-screen halfwords, the sample rectangle
-/// (`+0x00..0x1c`), the projected radius depth (`+0x24`) and the horizontal offset (`+0x28`).
-const LENS_SOURCE: u32 = 0x20;
-const LENS_VISIBLE: u32 = 0x2c;
-const LENS_ON_SCREEN: u32 = 0x2e;
-const LENS_DEPTH: u32 = 0x24;
-const LENS_X_OFFSET: u32 = 0x28;
 /// Light source: world position and kind bits (`& 0x70`).
 const SRC_POS: u32 = 0x1c;
 const SRC_KIND: u32 = 0xc;
@@ -229,7 +223,7 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
     let view = view_full as u32;
     let gp = c.g[GP][0] as u32;
     let cam = c.lw(gp.wrapping_add(LENS_CAMERA_GP)) as u32;
-    let src = c.lw(lens.wrapping_add(LENS_SOURCE)) as u32;
+    let src = c.read_object::<FlareElement, _>(lens, |e| e.source);
     let pos = [
         c.bus.read32(src.wrapping_add(SRC_POS)),
         c.bus.read32(src.wrapping_add(SRC_POS + 4)),
@@ -256,13 +250,12 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
             [sx(cam.wrapping_add(delta)), sx(point), 0, 0, 0, 0, 0, 0],
         )?;
         if occluded != 0 {
-            c.sh(lens.wrapping_add(LENS_ON_SCREEN), 0);
-            c.sh(lens.wrapping_add(LENS_VISIBLE), 0);
+            c.with_view::<FlareElement, _>(lens, |e| e.flags = [0; 2]);
             return Ok(());
         }
 
         // Project it: the screen vector (x, y, depth) comes back in `scr`.
-        c.sh(lens.wrapping_add(LENS_VISIBLE), 1);
+        c.with_view::<FlareElement, _>(lens, |e| e.flags[0] = 1);
         let vt = c.lw(cam.wrapping_add(CAM_PROJECTOR_VT)) as u32;
         let (delta, func) = read_slot(c, vt, VT_PROJECT);
         for w in 0..4u32 {
@@ -296,7 +289,6 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         // The sample rectangle from the depth.
         let w_raw = (scaled * FpuF32(0x4448_0000)).to_i32();
         let h_raw = (scaled * FpuF32(0x43c8_0000)).to_i32();
-        c.sh(lens.wrapping_add(LENS_ON_SCREEN), 1);
         let w = if w_raw <= 0 { 1 } else { w_raw.min(16) };
         let h = if h_raw <= 0 { 1 } else { h_raw.min(8) };
 
@@ -304,12 +296,6 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         let sixteen = FpuF32(0x4180_0000);
         let eight = FpuF32(0x4100_0000);
         let four = FpuF32(0x4080_0000);
-        wr_f(c, lens, scr_x - FpuF32::from_i32(w >> 1));
-        wr_f(c, lens.wrapping_add(0x4), scr_y - FpuF32::from_i32(h >> 1));
-        wr_f(c, lens.wrapping_add(0x8), FpuF32::from_i32(w));
-        wr_f(c, lens.wrapping_add(0xc), FpuF32::from_i32(h));
-        wr_f(c, lens.wrapping_add(0x18), sixteen);
-        wr_f(c, lens.wrapping_add(0x1c), eight);
         let left = scr_x - eight;
         let top = scr_y - four;
         let view_x = rd_f(c, view);
@@ -321,16 +307,28 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         } else {
             FpuF32::ZERO
         };
-        wr_f(c, lens.wrapping_add(0x10), clipped_left);
         let clipped_top = if FpuF32::ZERO.le(top) {
             top.min(view_y + view_h - eight)
         } else {
             FpuF32::ZERO
         };
-        wr_f(c, lens.wrapping_add(0x14), clipped_top);
+        let rect = [
+            scr_x - FpuF32::from_i32(w >> 1),
+            scr_y - FpuF32::from_i32(h >> 1),
+            FpuF32::from_i32(w),
+            FpuF32::from_i32(h),
+            clipped_left,
+            clipped_top,
+            sixteen,
+            eight,
+        ];
+        let src = c.with_view::<FlareElement, _>(lens, |e| {
+            e.rect = rect.map(|v| v.0);
+            e.flags[1] = 1;
+            e.source
+        });
 
         // The flare radius by source kind (0 for the other kinds).
-        let src = c.lw(lens.wrapping_add(LENS_SOURCE)) as u32;
         let kind = c.bus.read32(src.wrapping_add(SRC_KIND)) & 0x70;
         let radius = FpuF32(match kind {
             0x20 => 0x42a0_0000,
@@ -340,9 +338,10 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         });
 
         // Project the point offset by the radius along the view axes (probe at `+0x30`).
-        let off_x = rd_f(c, view.wrapping_add(0x18)) * radius;
-        let off_y = rd_f(c, view.wrapping_add(0x28)) * radius;
-        let off_z = rd_f(c, view.wrapping_add(0x38)) * radius;
+        let matrix = c.read_object::<LensFx, _>(view, |f| f.matrix);
+        let off_x = FpuF32(matrix[2]) * radius;
+        let off_y = FpuF32(matrix[6]) * radius;
+        let off_z = FpuF32(matrix[10]) * radius;
         wr_f(c, probe_out, off_x);
         wr_f(c, probe_out.wrapping_add(4), off_y);
         wr_f(c, probe_out.wrapping_add(8), off_z);
@@ -376,7 +375,6 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
             ],
         )?;
         let probe_depth = c.bus.read32(probe_out.wrapping_add(8));
-        wr32(c, lens.wrapping_add(LENS_DEPTH), probe_depth);
 
         // The horizontal screen offset in -1..1.
         let scr_x = rd_f(c, scr);
@@ -385,7 +383,10 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         let x_scale = rd_f(c, gp.wrapping_sub(GP_X_OFFSET_SCALE));
         let rel = scr_x - view_x;
         let norm = (rel + rel).div(view_w) - FpuF32::ONE;
-        wr_f(c, lens.wrapping_add(LENS_X_OFFSET), norm * x_scale);
+        c.with_view::<FlareElement, _>(lens, |e| {
+            e.depth = probe_depth;
+            e.x_offset = (norm * x_scale).0;
+        });
         Ok(())
     })
 }
@@ -395,14 +396,13 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
 const LENS_BUSY: u32 = 0x6494;
 const LENS_SOURCE_COUNT: u32 = 0x6490;
 const LENS_OCCLUSION: u32 = 0x649c;
-const LENS_SOURCES: u32 = 0x6070;
-const LENS_SOURCE_SIZE: u32 = 0x210;
-const LENS_SOURCE_FALLBACK: u32 = 0x6694;
-const LENS_SOURCE_QUERIED: u32 = 0x609e;
-const LENS_SOURCE_VISIBILITY: u32 = 0x6274;
-const LENS_ELEMENT_COUNTS: u32 = 0x60;
-const LENS_ELEMENT_SIZE: u32 = 0x30;
-const LENS_LIST_SIZE: u32 = 0x3000;
+/// The bytes of an element or a set the query reads: the rectangles, the source and the depth.
+const QUERY_RECORD: u32 = 0x28;
+/// What a missed query stores, from the record it asked about: for a set the word there, for an
+/// element a word at the pointer there (the source of the element two lists on). The game's
+/// queries never miss.
+const SET_FALLBACK: u32 = 0x624;
+const ELEMENT_FALLBACK: u32 = LensFx::LISTS * LensFx::LIST_SIZE + 0x20;
 /// `gp + 0xa28`: occlusion queries enabled.
 const GP_OCCLUSION_ON: u32 = 0xa28;
 const SOURCE_LOOP_HEAD: u32 = 0x002e_3190;
@@ -415,11 +415,13 @@ fn occlusion_query(c: &mut Cpu, lens: u32, at: u32, out: u32) -> R<u64> {
     wr32(c, out, 0);
     let vt = c.lw(lens.wrapping_add(LENS_OCCLUSION)) as u32;
     let (delta, func) = read_slot(c, vt, 0x20);
-    call_full(
-        c,
-        func,
-        [sx(lens.wrapping_add(delta)), sx(at), sx(out), 0, 0, 0, 0, 0],
-    )
+    c.peek_span(at, QUERY_RECORD, |c| {
+        call_full(
+            c,
+            func,
+            [sx(lens.wrapping_add(delta)), sx(at), sx(out), 0, 0, 0, 0, 0],
+        )
+    })
 }
 
 /// `void LensFX_UpdateSourceVisibility(LensFX* self)` (0x2e3130): refresh how visible each
@@ -450,16 +452,15 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
         if occlusion_on != 0 && (count as i64) > 0 {
             let mut i: u32 = 0;
             loop {
-                let rec = this.wrapping_add(i.wrapping_mul(LENS_SOURCE_SIZE));
-                if c.lhu(rec.wrapping_add(LENS_SOURCE_QUERIED)) != 0 {
-                    let at = rec.wrapping_add(LENS_SOURCES);
-                    let hit = occlusion_query(c, this, at, buf)?;
+                let set = set_addr(c, this, i);
+                if c.read_object::<FlareSet, _>(set, |s| s.flags[1]) != 0 {
+                    let hit = occlusion_query(c, this, set, buf)?;
                     let visibility = if hit != 0 {
                         c.bus.read32(buf)
                     } else {
-                        c.bus.read32(rec.wrapping_add(LENS_SOURCE_FALLBACK))
+                        c.bus.read32(set.wrapping_add(SET_FALLBACK))
                     };
-                    wr32(c, rec.wrapping_add(LENS_SOURCE_VISIBILITY), visibility);
+                    c.with_view::<FlareSet, _>(set, |s| s.intensity = visibility);
                 }
                 count = c.lw(this.wrapping_add(LENS_SOURCE_COUNT));
                 i = i.wrapping_add(1);
@@ -478,40 +479,29 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
         if (count as i64) > 0 {
             let mut list: u32 = 0;
             loop {
-                let counts_at = this
-                    .wrapping_add(LENS_ELEMENT_COUNTS)
-                    .wrapping_add(list.wrapping_shl(2));
-                let list_off = list.wrapping_mul(LENS_LIST_SIZE);
                 let index_off = list.wrapping_shl(2);
-                let n = c.lw(counts_at);
-                if (n as i64) > 0 {
-                    let mut source_el = this.wrapping_add(0x6088).wrapping_add(list_off);
-                    let mut el = this.wrapping_add(0x88).wrapping_add(list_off);
-                    let mut at = this.wrapping_add(0x68).wrapping_add(list_off);
+                if list_count(c, this, list) > 0 {
                     let mut k: u32 = 0;
                     loop {
-                        if c.lhu(el.wrapping_add(0xe)) != 0 {
+                        let at = element_addr(c, this, list, k);
+                        let (target, on_screen) =
+                            c.read_object::<FlareElement, _>(at, |e| (e.source, e.flags[1] != 0));
+                        if on_screen {
                             let hit = occlusion_query(c, this, at, buf.wrapping_add(4))?;
-                            let target = c.lw(el) as u32;
-                            if hit != 0 {
-                                let v = c.bus.read32(buf.wrapping_add(4));
-                                let slot = target.wrapping_add(index_off).wrapping_add(0x40);
-                                wr32(c, slot, v);
+                            let v = if hit != 0 {
+                                c.bus.read32(buf.wrapping_add(4))
                             } else {
-                                let from = c.lw(source_el) as u32;
-                                let v = c
-                                    .bus
-                                    .read32(from.wrapping_add(index_off).wrapping_add(0x40));
-                                let slot = target.wrapping_add(index_off).wrapping_add(0x40);
-                                wr32(c, slot, v);
-                            }
+                                // The word can lie inside a flare set.
+                                let from = at.wrapping_add(ELEMENT_FALLBACK);
+                                let from = c.peek_span(from, 4, |c| c.bus.read32(from));
+                                c.bus
+                                    .read32(from.wrapping_add(index_off).wrapping_add(0x40))
+                            };
+                            let slot = target.wrapping_add(index_off).wrapping_add(0x40);
+                            wr32(c, slot, v);
                         }
-                        let n_now = c.lw(counts_at);
                         k = k.wrapping_add(1);
-                        source_el = source_el.wrapping_add(LENS_ELEMENT_SIZE);
-                        el = el.wrapping_add(LENS_ELEMENT_SIZE);
-                        at = at.wrapping_add(LENS_ELEMENT_SIZE);
-                        if !((sx(k) as i64) < (n_now as i64)) {
+                        if k as i32 >= list_count(c, this, list) {
                             break;
                         }
                         if event_due(c) {
@@ -851,7 +841,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, fresh, put_vec};
+    use crate::lensfx_state::{halt_message, live_lens};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use std::ptr::addr_of_mut;
@@ -1090,6 +1081,12 @@ mod tests {
     const ENTRY_PROJECT: u32 = 0x002e_2b00;
     const ENTRY_VISIBILITY: u32 = 0x002e_3130;
 
+    // In a flare set and in an element.
+    const SET_QUERIED: u32 = 0x2e;
+    const SET_VISIBILITY: u32 = 0x204;
+    const ELEMENT_SOURCE: u32 = 0x20;
+    const ELEMENT_QUERIED: u32 = 0x2e;
+
     /// `IsOccluded(point)`: journals the point (16 bytes) and `this`, answers the whole `v0` the
     /// fixture forced at `PS_CFG+0`, unwinds when `PS_CFG+8` is set.
     fn fake_occluded(c: &mut Cpu) {
@@ -1146,7 +1143,8 @@ mod tests {
         };
     }
 
-    /// `Query(this, at, &out)`: journals `this`, `at` and the value of `out` before the call,
+    /// `Query(this, at, &out)`: journals `this`, `at`, the value of `out` before the call and the
+    /// record at `at`,
     /// writes a hashed float to `out` (not at every call) and answers 0 or a hashed whole `v0`;
     /// unwinds at the call index in `Q_CFG+4`.
     fn fake_query(c: &mut Cpu) {
@@ -1165,6 +1163,12 @@ mod tests {
         c.bus.write64(base + 8, c.g[A1][0]);
         let before = c.bus.read32(out);
         c.bus.write32(base + 0x10, before);
+        // The query's record: its rectangles and the depth.
+        let at = c.g[A1][0] as u32;
+        let record = (0..10).fold(0, |h, i| {
+            fakes::mix(h ^ u64::from(c.bus.read32(at.wrapping_add(4 * i))))
+        });
+        c.bus.write64(base + 0x18, record);
         let h = fakes::mix(0x2e4578u64 ^ ((n as u64) << 32) ^ MAGIC as u64);
         if h % 4 != 3 {
             c.bus.write32(out, (h >> 8) as u32 ^ 0x3f00_0000);
@@ -1404,8 +1408,21 @@ mod tests {
 
     #[test]
     fn lens_fx_project_source_boundary() {
+        project_source_boundary(new_project);
+    }
+
+    #[test]
+    fn lens_fx_project_source_live() {
+        project_source_boundary(|c| {
+            adopt_stale::<FlareElement>(c, PS_LENS);
+            adopt_stale::<LensFx>(c, PS_VIEW);
+            new_project(c);
+        });
+    }
+
+    fn project_source_boundary(typed: fn(&mut Cpu)) {
         arm();
-        fakes::boundary(old_project, new_project, 256, &|c, seed| {
+        fakes::boundary(old_project, typed, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_PROJECT);
             put32(c, GAME_GP + LENS_CAMERA_GP, PS_CAM);
             put32(c, PS_CAM + CAM_PROJECTOR_VT, PS_VT);
@@ -1419,7 +1436,7 @@ mod tests {
             put32(c, GAME_GP.wrapping_sub(GP_NEAR_LIMIT), 0.001f32.to_bits());
             put32(c, GAME_GP.wrapping_sub(GP_X_OFFSET_SCALE), r.f32(2.0));
             fill(c, &mut r, PS_LENS, 0x40 / 4);
-            put32(c, PS_LENS + LENS_SOURCE, PS_SRC);
+            put32(c, PS_LENS + ELEMENT_SOURCE, PS_SRC);
             for i in 0..3u32 {
                 put32(c, PS_SRC + SRC_POS + 4 * i, r.f32(500.0));
             }
@@ -1506,8 +1523,58 @@ mod tests {
 
     #[test]
     fn lens_fx_update_source_visibility_boundary() {
+        visibility_boundary(new_visibility, 3);
+    }
+
+    // Two views, as the game has at most: a third set and list lie over live records and halt.
+    #[test]
+    fn lens_fx_update_source_visibility_live() {
+        visibility_boundary(
+            |c| {
+                live_lens(c, PS_LENS, 4);
+                new_visibility(c);
+            },
+            2,
+        );
+    }
+
+    #[test]
+    fn lens_fx_update_source_visibility_past_the_lists() {
+        // Occlusion test on or off, the views, the length of list 1 and of a third.
+        let cases = [
+            (1, 3, 0, 0, "LensFX: flare set 2 of 2"),
+            (
+                0,
+                3,
+                0,
+                1,
+                "LensFX: element 0 of view 2 lies over a flare set",
+            ),
+            (
+                0,
+                2,
+                257,
+                0,
+                "LensFX: element 256 of view 1 lies over a flare set",
+            ),
+        ];
+        for (occlusion, views, second, third, message) in cases {
+            let mut c = fresh();
+            prepare(&mut c, 0, ENTRY_VISIBILITY);
+            put32(&mut c, GAME_GP.wrapping_add(GP_OCCLUSION_ON), occlusion);
+            put32(&mut c, PS_LENS + LENS_BUSY, 0);
+            put32(&mut c, PS_LENS + LENS_SOURCE_COUNT, views);
+            live_lens(&mut c, PS_LENS, 0);
+            c.object::<LensFx>(PS_LENS).counts = [0, second];
+            put32(&mut c, LensFx::count_addr(PS_LENS, 2), third);
+            c.g[A0][0] = PS_LENS.into();
+            assert_eq!(halt_message(|| new_visibility(&mut c)), message);
+        }
+    }
+
+    fn visibility_boundary(typed: fn(&mut Cpu), views: u32) {
         arm();
-        fakes::boundary(old_visibility, new_visibility, 256, &|c, seed| {
+        fakes::boundary(old_visibility, typed, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_VISIBILITY);
             let this = PS_LENS;
             fill(c, &mut r, TARGETS, 0x420);
@@ -1518,7 +1585,7 @@ mod tests {
                 GAME_GP.wrapping_add(GP_OCCLUSION_ON),
                 ((seed / 2) % 4 != 1) as u32 * 3,
             );
-            let count = ((seed / 3) % 5) as i32 - 1;
+            let count = ((seed / 3) % (views + 2)) as i32 - 1;
             put32(c, this + LENS_SOURCE_COUNT, count as u32);
             put32(c, this + LENS_OCCLUSION, Q_VT);
             put16(c, Q_VT + 0x20, (r.next_u32() & 0x3c) as u16);
@@ -1533,19 +1600,19 @@ mod tests {
                 },
             );
             for i in 0..3u32 {
-                let src = this + LENS_SOURCE_SIZE * i;
-                put16(c, src + LENS_SOURCE_QUERIED, (r.next_u32() % 3 != 0) as u16);
-                put32(c, src + LENS_SOURCE_FALLBACK, r.f32(1.0));
-                put32(c, src + LENS_SOURCE_VISIBILITY, r.f32(1.0));
+                let set = LensFx::set_at(this, i);
+                put16(c, set + SET_QUERIED, (r.next_u32() % 3 != 0) as u16);
+                put32(c, set + SET_FALLBACK, r.f32(1.0));
+                put32(c, set + SET_VISIBILITY, r.f32(1.0));
                 let n = (r.next_u32() % 5) as i32 - 1;
-                put32(c, this + LENS_ELEMENT_COUNTS + 4 * i, n as u32);
+                put32(c, LensFx::count_addr(this, i), n as u32);
                 for k in 0..4u32 {
-                    let el = this + 0x88 + LENS_LIST_SIZE * i + LENS_ELEMENT_SIZE * k;
+                    let el = LensFx::element_at(this, i, k);
                     let t = target(&mut r);
-                    put32(c, el, t);
-                    put16(c, el + 0xe, (r.next_u32() % 3 != 0) as u16);
+                    put32(c, el + ELEMENT_SOURCE, t);
+                    put16(c, el + ELEMENT_QUERIED, (r.next_u32() % 3 != 0) as u16);
                     let t = target(&mut r);
-                    put32(c, el + 0x6000, t);
+                    put32(c, el + ELEMENT_FALLBACK, t);
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;

@@ -21,6 +21,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::FlareSet;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -96,19 +97,7 @@ const DYNAMIC_EMITTER_VTABLE: u32 = 0x1f8;
 const DYNAMIC_VSLOT_DELTA: u32 = 0x20;
 const DYNAMIC_VSLOT_METHOD: u32 = 0x24;
 
-/// `cSunHalo` / lens-flare field words touched by the initialiser.
-const FLARE_COUNT: u32 = 0x200;
-const FLARE_CLEAR_204: u32 = 0x204;
-const FLARE_CLEAR_2E: u32 = 0x2e;
-const FLARE_CLEAR_2C: u32 = 0x2c;
-
 /// Default flare records: nine 0x1c-byte lights at `self + 0x30`.
-const FLARE_BASE: u32 = 0x30;
-const FLARE_STRIDE: u32 = 0x1c;
-const FLARE_TYPE: u32 = 0x00;
-const FLARE_A: u32 = 0x04;
-const FLARE_B: u32 = 0x08;
-const FLARE_COL: u32 = 0x0c;
 const FLARE_COUNT_VALUE: u32 = 9;
 
 /// Static 16-byte colour records, 0x20 bytes apart (`D_004FAB80`..).
@@ -251,21 +240,6 @@ fn destructor_head(
     );
     let patch2 = (c.lhu(table_b.wrapping_add(8)) as u32).wrapping_add(offset);
     c.sh(frame.wrapping_add(0x58), patch2 as u64);
-}
-
-#[inline]
-fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    for i in 0..8u32 {
-        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
-    }
-}
-
-/// Copy one 16-byte flare colour record (`ldl`/`ldr` + `sdl`/`sdr` pairs).
-fn copy_colour(c: &mut Cpu, src: u32, dst: u32) {
-    let lo = c.bus.read64(src);
-    let hi = c.bus.read64(src.wrapping_add(8));
-    store_u64_unaligned(c, dst, lo);
-    store_u64_unaligned(c, dst.wrapping_add(8), hi);
 }
 
 #[inline]
@@ -475,14 +449,14 @@ pub fn c_transition_man_script_get_binding_00284ae0(_this: u32, _index: u32) -> 
 // --- LensFX_InitFlareSet (0x002f4380). ---------------------------------------------------------
 
 /// `cSunHalo* LensFX_InitFlareSet(self)` (0x002f4380): run the flare constructor stub, clear
-/// the `+0x204` word and the `+0x2e`/`+0x2c` halfwords in the old order, install the default
-/// flares, and return the whole incoming `self`.
+/// the intensity (`+0x204`) and the flags (`+0x2c`), install the default flares, and return the
+/// whole incoming `self`.
 pub fn lensfx_init_flare_set(c: &mut Cpu, this_full: u64) -> R<u64> {
     call_full(c, LENS_FX_FLARE_CTOR_STUB, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let this = this_full as u32;
-    c.sw(this.wrapping_add(FLARE_CLEAR_204), 0);
-    c.sh(this.wrapping_add(FLARE_CLEAR_2E), 0);
-    c.sh(this.wrapping_add(FLARE_CLEAR_2C), 0);
+    let s = c.object::<FlareSet>(this);
+    s.intensity = 0;
+    s.flags = [0; 2];
     call_full(
         c,
         LENS_FX_SET_DEFAULT_FLARES,
@@ -495,54 +469,44 @@ pub fn lensfx_init_flare_set(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 /// `void LensFX_SetDefaultFlares(LensFX* self)` (0x002f43e0): write the nine default 0x1c-byte
 /// flare records (type, two raw float words from the gp-relative literals, and the 16-byte
-/// colour copied from the static table), reset `mNumLens` to 0 and leave it at 9. Returns the
-/// old final `v0` (9).
+/// colour copied from the static table) and set `mNumLens` to 9. Returns the old final `v0` (9).
 pub fn lensfx_set_default_flares(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(FLARE_COUNT), 0);
-    let base = |i: u32| this.wrapping_add(FLARE_BASE + i * FLARE_STRIDE);
-    let light = |c: &mut Cpu, i: u32, ty: u32, a: u32, b: u32| {
-        let p = base(i);
-        wr32(c, p.wrapping_add(FLARE_TYPE), ty);
-        wr32(c, p.wrapping_add(FLARE_A), a);
-        wr32(c, p.wrapping_add(FLARE_B), b);
-        copy_colour(
-            c,
-            FLARE_COLOUR_TABLE.wrapping_add(i * FLARE_COLOUR_STRIDE),
-            p.wrapping_add(FLARE_COL),
-        );
-    };
-
-    let b04 = gp_word(c, GP_LIT_38F0);
-    let a0 = gp_word(c, GP_LIT_38EC);
-    light(c, 0, 1, a0, b04);
-
-    let a1 = gp_word(c, GP_LIT_38E8);
-    let b1 = gp_word(c, GP_LIT_38E4);
-    light(c, 1, 3, a1, b1);
-
-    let b2 = gp_word(c, GP_LIT_38E0);
-    light(c, 2, 0, 0x3f00_0000, b2);
-
-    let b3 = gp_word(c, GP_LIT_38DC);
-    light(c, 3, 2, b2, b3);
-
-    light(c, 4, 0, 0, b04);
-
-    let a5 = gp_word(c, GP_LIT_38D8);
-    let b5 = gp_word(c, GP_LIT_38D4);
-    light(c, 5, 0, a5, b5);
-
-    let a6 = gp_word(c, GP_LIT_38D0);
-    let b6 = gp_word(c, GP_LIT_38CC);
-    light(c, 6, 1, a6, b6);
-
-    let a7 = gp_word(c, GP_LIT_38C8);
-    light(c, 7, 3, a7, b04);
-
-    let b8 = gp_word(c, GP_LIT_38C4);
-    light(c, 8, 1, 0xbf80_0000, b8);
-
-    wr32(c, this.wrapping_add(FLARE_COUNT), FLARE_COUNT_VALUE);
+    let [d0, s0, d1, s1, s2, s3, d5, s5, d6, s6, d7, s8] = [
+        GP_LIT_38EC,
+        GP_LIT_38F0,
+        GP_LIT_38E8,
+        GP_LIT_38E4,
+        GP_LIT_38E0,
+        GP_LIT_38DC,
+        GP_LIT_38D8,
+        GP_LIT_38D4,
+        GP_LIT_38D0,
+        GP_LIT_38CC,
+        GP_LIT_38C8,
+        GP_LIT_38C4,
+    ]
+    .map(|lit| gp_word(c, lit));
+    // Type, distance, size.
+    let flares = [
+        [1, d0, s0],
+        [3, d1, s1],
+        [0, 0x3f00_0000, s2],
+        [2, s2, s3],
+        [0, 0, s0],
+        [0, d5, s5],
+        [1, d6, s6],
+        [3, d7, s0],
+        [1, 0xbf80_0000, s8],
+    ];
+    let mut entries = [[0; 7]; FLARE_COUNT_VALUE as usize];
+    for (i, (entry, [ty, dist, size])) in (0u32..).zip(entries.iter_mut().zip(flares)) {
+        let colour = FLARE_COLOUR_TABLE.wrapping_add(i * FLARE_COLOUR_STRIDE);
+        let [r, g, b, a] = [0, 4, 8, 12].map(|o| c.bus.read32(colour.wrapping_add(o)));
+        *entry = [ty, dist, size, r, g, b, a];
+    }
+    let s = c.object::<FlareSet>(this);
+    s.entries[..entries.len()].copy_from_slice(&entries);
+    s.count = FLARE_COUNT_VALUE as i32;
     FLARE_COUNT_VALUE
 }
 
@@ -653,7 +617,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1183,8 +1147,8 @@ mod tests {
 
     // --- LensFX_SetDefaultFlares. --------------------------------------------------------------
     // Leaf, no branches: nine flare records (type/a/b and 16-byte colour copy from the static
-    // table into possibly 4-mod-8 destination offsets via unaligned stores), count reset to 0
-    // and left at 9, final v0 = 9; gp-relative literals and colour table fully random.
+    // table into possibly 4-mod-8 destination offsets), count left at 9, final v0 = 9;
+    // gp-relative literals and colour table fully random.
 
     fn old_default_flares(c: &mut Cpu) {
         ssx3_ee::s09::f_002f43e0__generated(c);
@@ -1199,9 +1163,22 @@ mod tests {
 
     #[test]
     fn lensfx_set_default_flares_boundary() {
+        default_flares_boundary(new_default_flares);
+    }
+
+    #[test]
+    fn lensfx_set_default_flares_live() {
+        default_flares_boundary(|c| {
+            let this = c.g[A0][0] as u32;
+            adopt_stale::<FlareSet>(c, this);
+            new_default_flares(c);
+        });
+    }
+
+    fn default_flares_boundary(typed: fn(&mut Cpu)) {
         fakes::boundary_mapped(
             old_default_flares,
-            new_default_flares,
+            typed,
             16,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002f43e0);

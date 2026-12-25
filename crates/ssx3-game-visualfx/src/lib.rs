@@ -55,6 +55,7 @@ pub mod hudfx;
 pub mod lensfx;
 pub mod lensfx_2;
 pub mod lensfx_3;
+pub mod lensfx_state;
 pub mod renderstateman;
 pub mod renderstateman_2;
 pub mod renderstateman_3;

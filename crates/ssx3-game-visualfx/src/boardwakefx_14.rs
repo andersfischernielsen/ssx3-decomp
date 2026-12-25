@@ -21,6 +21,7 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::lensfx_state::LensFx;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -154,16 +155,6 @@ const SPRAY_BONE_NAMES: [u32; 30] = [
 const LENS_VTABLE_OFF: u32 = 0x649c;
 const LENS_VTABLE: u32 = 0x0048_86b0;
 const LENS_LOCKED: u32 = 0x6494;
-const LENS_PAIR_A: u32 = 0x60;
-const LENS_PAIR_B: u32 = 0x64;
-const LENS_HALO_BASE: u32 = 0x68;
-const LENS_HALO_STRIDE: u32 = 0x30;
-const LENS_HALO_BLOCKS: u32 = 2;
-const LENS_HALO_PER_BLOCK: u32 = 256;
-const LENS_HALO_BLOCK_STRIDE: u32 = 0x3000;
-const LENS_SET_BASE: u32 = 0x6070;
-const LENS_SET_STRIDE: u32 = 0x210;
-const LENS_SET_COUNT: u32 = 2;
 const GP_EFFECT_CONTEXT: u32 = 0x2a90;
 const CTX_VTABLE: u32 = 0x10d8;
 const SLOT_REGISTER_DRAW: u32 = 0x3a8;
@@ -486,24 +477,18 @@ pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     c.bus
         .write32(this.wrapping_add(LENS_VTABLE_OFF), LENS_VTABLE);
-    for block in 0..LENS_HALO_BLOCKS {
-        for item in 0..LENS_HALO_PER_BLOCK {
-            let addr = this
-                .wrapping_add(LENS_HALO_BASE)
-                .wrapping_add(block.wrapping_mul(LENS_HALO_BLOCK_STRIDE))
-                .wrapping_add(item.wrapping_mul(LENS_HALO_STRIDE));
+    for block in 0..LensFx::LISTS {
+        for item in 0..LensFx::LIST_LEN {
+            let addr = LensFx::element_at(this, block, item);
             let _ = gcall(c, LENS_FX_FLARE_CTOR_STUB, [addr])?;
         }
     }
-    for i in 0..LENS_SET_COUNT {
-        let addr = this
-            .wrapping_add(LENS_SET_BASE)
-            .wrapping_add(i.wrapping_mul(LENS_SET_STRIDE));
+    for i in 0..LensFx::LISTS {
+        let addr = LensFx::set_at(this, i);
         let _ = gcall(c, LENS_FX_INIT_FLARE_SET, [addr])?;
     }
     c.bus.write32(this.wrapping_add(LENS_LOCKED), 1);
-    c.bus.write32(this.wrapping_add(LENS_PAIR_A), 0);
-    c.bus.write32(this.wrapping_add(LENS_PAIR_B), 0);
+    c.object::<LensFx>(this).counts = [0; 2];
 
     let gp = c.g[GP][0] as u32;
     let manager = c.bus.read32(gp_at(gp, GP_EFFECT_CONTEXT as i32));
