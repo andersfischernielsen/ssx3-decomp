@@ -94,7 +94,7 @@ fn all_players_finished(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

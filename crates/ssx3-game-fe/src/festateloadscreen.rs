@@ -171,11 +171,11 @@ mod screen {
 
 mod ai {
     pub const VTABLE: u32 = super::Ai::VTABLE;
-    #[cfg(all(test, feature = "ee-reference"))]
+    #[cfg(test)]
     pub const RIDERS: u32 = 0x28;
-    #[cfg(all(test, feature = "ee-reference"))]
+    #[cfg(test)]
     pub const COUNT: u32 = 0x78;
-    #[cfg(all(test, feature = "ee-reference"))]
+    #[cfg(test)]
     pub const HUMANS: u32 = 0x7c;
 }
 
@@ -186,16 +186,16 @@ const GAME: i32 = -0x488;
 const FINISH: i32 = -0x204;
 const GRAPHICS_VTABLE: u32 = 0x10d8;
 const APP_MODULE: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_UI: u32 = 0x48;
 const APP_MODE_MANAGER: u32 = 0xc0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_RIDERS: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODULE_HUD: u32 = 0x94;
 const SCRIPT_PHASE: u32 = 0x550;
 const MODE: u32 = 0x0053_5c10;
@@ -1087,7 +1087,7 @@ pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::hold_live;

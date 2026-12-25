@@ -352,7 +352,7 @@ fn a_rider_base_ctor(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0010_fcd8, a_rider_base_ctor, "RiderBase_ctor")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

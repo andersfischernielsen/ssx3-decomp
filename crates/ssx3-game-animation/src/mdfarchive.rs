@@ -388,7 +388,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_4fe8, a_unregister_bank, "GameAnimMap_UnregisterBank"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

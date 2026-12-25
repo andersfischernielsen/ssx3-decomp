@@ -801,7 +801,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // the `miss` hook. Fixture range 0x018c0000..0x018cf000 (control words, state/manager/widget
 // objects, vtables, text), gate word 0x018cf000, magic 0x4e313904.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};

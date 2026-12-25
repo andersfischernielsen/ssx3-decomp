@@ -18,7 +18,6 @@ pub mod asyncsys;
 pub mod asyncsys_2;
 pub mod audio_config;
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod audio_fakes;
 pub mod audio_update;
 pub mod bank_instance;
@@ -52,11 +51,9 @@ pub mod bankmonitor_8;
 pub mod bankmonitor_9;
 pub mod board_loops;
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod config_fakes;
 pub mod crowd_config;
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod driver_fakes;
 mod guest_call;
 pub mod ini_parser;
@@ -64,7 +61,6 @@ pub mod music_config;
 pub mod output_mode;
 pub mod path_events;
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod path_fakes;
 pub mod path_platform;
 pub mod ps2soundman;
@@ -232,3 +228,5 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     ]
     .concat()
 }
+
+ssx3_game_base::test_ports!();

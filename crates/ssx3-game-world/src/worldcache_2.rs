@@ -121,9 +121,9 @@ const CACHE_SLOT_LISTS: u32 = 0x3f8;
 const CACHE_SLOT_SIZE: u32 = 0x18;
 const SECTION_ALLOCATOR: u32 = 0x3c;
 const BANK_TYPES: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIST_COUNT: u32 = 0x8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIST_ITEMS: u32 = 0xc;
 const GLOBAL_BANK: u64 = 0xff;
 const NAME_SHAREDMEM: u32 = 0x0049_4d40;
@@ -964,7 +964,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

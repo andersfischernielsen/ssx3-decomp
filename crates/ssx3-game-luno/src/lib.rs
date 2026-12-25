@@ -20,3 +20,5 @@ pub mod lunovm;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [lunovm::TYPED].concat()
 }
+
+ssx3_game_base::test_ports!();

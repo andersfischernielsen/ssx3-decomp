@@ -335,11 +335,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -403,7 +404,7 @@ mod tests {
     gated_fakes! {
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated 0x0031_c228 |c| {
             let f12 = c.f[12];
-            c.f[0] = bf(fb(f12).atan());
+            c.f[0] = bf(fb(f12).patan());
             answer(c, 0)
         };
         fake_reset_boost s00 OVERRIDE_00120D58 f_00120d58__generated 0x0012_0d58 |c| answer(c, 0);

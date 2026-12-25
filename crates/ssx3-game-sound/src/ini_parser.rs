@@ -490,7 +490,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_7ea8, a_ini_parser_read_int, "IniParser_ReadInt"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config_fakes::{self, PARSER, PARSER_HEADS};
