@@ -67,15 +67,15 @@ jobs:
   # Every game crate's tests, the differential tests included: without the generated code
   # they replay the outcomes recorded against it (crates/*/vectors.bin,
   # docs/porting/oracle-vectors.md). The game profile: the suite runs optimized code.
-  # Four jobs, each with a quarter of the crates (balanced by build and test time, `vectors.py --shard`).
+  # Eight jobs, each with an eighth of the crates (balanced by build and test time, `vectors.py --shard`).
   game-tests:
-    name: Game tests ${{ matrix.shard }}/4 (recorded outcomes)
+    name: Game tests ${{ matrix.shard }}/8 (recorded outcomes)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
 
@@ -88,14 +88,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # One cache for the four shards: it holds the third-party dependencies (the workspace's
+          # One cache for the eight shards: it holds the third-party dependencies (the workspace's
           # crates are not cached), which are the same in each. Worth keeping when a test fails.
           shared-key: game-tests
           cache-on-failure: true
 
       # Every test in its own process, skipping crates/<crate>/vectors-pending.txt.
       - name: Test
-        run: python3 tools/vectors.py replay --shard ${{ matrix.shard }}/4 --timeout 600
+        run: python3 tools/vectors.py replay --shard ${{ matrix.shard }}/8 --timeout 600
 
   # Clippy over every hand-written crate (`cargo lint`); RUSTFLAGS makes its warnings errors.
   # The lint policy is `[workspace.lints.clippy]` in Cargo.toml.

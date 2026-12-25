@@ -36,7 +36,7 @@ They were checked when the outcomes were recorded.
 
 ```sh
 # What CI runs (replay, every game crate, pending tests skipped): no generated code needed.
-# CI splits it into four matrix jobs (--shard 1/4 .. 4/4): crates balanced by their build and
+# CI splits it into eight matrix jobs (--shard 1/8 .. 8/8): crates balanced by their build and
 # test time (tools/vectors-slow.tsv). Each shard runs all its tests in one pool, the long ones
 # first, and prints the slowest; every test's time is in the log folder's durations.tsv.
 python3 tools/vectors.py replay                     # or name crates: replay ssx3-game-camera
