@@ -2086,6 +2086,11 @@ mod tests {
                     let bytes: Vec<u8> = (0..0x190).map(|i| c.bus.read8(THIS + i)).collect();
                     (c.pc == 0x0040_0000, bytes)
                 };
+                // A replay has no old body: the typed side alone, with its ownership check.
+                if crate::difftest::vectors::replay() {
+                    run(typed);
+                    continue;
+                }
                 assert_eq!(run(typed), run(old), "seed {seed}");
             }
         }

@@ -714,6 +714,14 @@ mod tests {
     fn child_run() {
         let seeds = crate::difftest::seed_count(160);
         let mut total = 0;
+        if crate::difftest::vectors::replay() {
+            // A replay has no old body: the typed side alone, every seed, still making its calls.
+            for seed in 0..seeds {
+                total += run(typed, seed).1.len();
+            }
+            assert!(total > 0, "no calls recorded");
+            return;
+        }
         for seed in 0..seeds {
             let (a, calls_a, skip) = run(ssx3_ee::s05::f_0022ebc8__generated, seed);
             let (b, calls_b, _) = run(typed, seed);
