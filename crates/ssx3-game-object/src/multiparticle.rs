@@ -40,6 +40,7 @@
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle_state::MultiParticle;
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -93,13 +94,8 @@ const SNAPSHOT_ALLOC_FLAGS: u64 = 0x2000_0000;
 const DEFAULT_QUAD: u32 = 0x004f_f120;
 
 /// `MultiParticle` fields.
-const MP_CAPACITY: u32 = 0x00;
 const MP_COUNT: u32 = 0x04;
-const MP_TEMPLATE: u32 = 0x08;
-const MP_ITEMS: u32 = 0x0c;
-const MP_DESC: u32 = 0x10;
 const MP_BOX_MIN: u32 = 0x20;
-const MP_BOX_MAX: u32 = 0x30;
 const MP_CENTER: u32 = 0x40;
 /// World handle-table / instance offsets used by `MultiParticle_EmitAtInstances`.
 const WORLD_TABLES: u32 = 0x00;
@@ -165,6 +161,15 @@ const READ_SLOT: u32 = 0x10;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
+}
+
+/// Four typed words as the quad `rdq` would read.
+#[inline]
+fn quad_words(words: [u32; 4]) -> u128 {
+    (words[0] as u128)
+        | ((words[1] as u128) << 32)
+        | ((words[2] as u128) << 64)
+        | ((words[3] as u128) << 96)
 }
 
 #[inline]
@@ -257,7 +262,7 @@ fn copy_matrix_quads(c: &mut Cpu, src: u32, dst: u32) {
 /// at `self + 0x10` with the frame step loaded from `gp - 0x2a80` into `f12`.
 pub fn multi_particle_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this_lo = this_full as u32;
-    let system = c.lw(this_lo.wrapping_add(MP_DESC));
+    let system = sx(c.read_object::<MultiParticle, _>(this_lo, |p| p.desc));
     let gp_lo = c.g[GP][0] as u32;
     c.f[12] = c.bus.read32(gp_lo.wrapping_sub(GP_FRAME_STEP));
     call_full(c, EMITTER_UPDATE, [system, 0, 0, 0, 0, 0, 0, 0])?;
@@ -275,22 +280,24 @@ pub fn multi_particle_remove_section_instances(
     key_full: u64,
 ) -> R<()> {
     let this_lo = this_full as u32;
-    let mut t0 = c.lw(this_lo.wrapping_add(MP_COUNT));
+    // The count and table, taken once: this loop writes only the pointed
+    // table and the typed count (kept in a local and stored as it changes).
+    let (mut t0, t1) = {
+        let (count, items) = c.read_object::<MultiParticle, _>(this_lo, |p| (p.count, p.items));
+        (sx(count as u32), sx(items))
+    };
     if (t0 as i64) <= 0 {
         return Ok(());
     }
-    let mut t1 = c.lw(this_lo.wrapping_add(MP_ITEMS));
     let mut i: u64 = 0;
     loop {
         let idx = sx((i as u32) << 2);
         let entry = sx((idx as u32).wrapping_add(t1 as u32));
         let v1 = c.lbu(entry as u32);
-        if v1 != key_full {
-            t0 = c.lw(this_lo.wrapping_add(MP_COUNT));
-        } else {
+        if v1 == key_full {
             let new_count = sx((t0 as u32).wrapping_sub(1));
             let less = (i as i64) < (new_count as i64);
-            c.sw(this_lo.wrapping_add(MP_COUNT), new_count);
+            c.object::<MultiParticle>(this_lo).count = new_count as i32;
             if !less {
                 c.sw(entry as u32, u64::MAX);
             } else {
@@ -300,14 +307,13 @@ pub fn multi_particle_remove_section_instances(
                 let v1b = c.lw(v0 as u32);
                 c.sw(entry as u32, v1b);
             }
-            t0 = c.lw(this_lo.wrapping_add(MP_COUNT));
+            t0 = new_count;
         }
         i = sx((i as u32).wrapping_add(1));
         let more = (i as i64) < (t0 as i64);
         if !more {
             break;
         }
-        t1 = c.lw(this_lo.wrapping_add(MP_ITEMS));
         if event_due(c) {
             deliver_event_here(c, 0x0035_8158);
         }
@@ -321,16 +327,12 @@ pub fn multi_particle_remove_section_instances(
 /// item at `items[count]` and increment the count when `count < capacity`.
 pub fn multi_particle_add_instance(c: &mut Cpu, this_full: u64, item_full: u64) -> R<()> {
     let this_lo = this_full as u32;
-    let count = c.lw(this_lo.wrapping_add(MP_COUNT));
-    let cap = c.lw(this_lo.wrapping_add(MP_CAPACITY));
-    let fits = (count as i64) < (cap as i64);
-    let offset = sx((count as u32) << 2);
-    if fits {
-        let items = c.lw(this_lo.wrapping_add(MP_ITEMS));
-        let new_count = sx((count as u32).wrapping_add(1));
-        let at = sx((offset as u32).wrapping_add(items as u32));
-        c.sw(at as u32, item_full);
-        c.sw(this_lo.wrapping_add(MP_COUNT), new_count);
+    let (count, cap, items) =
+        c.read_object::<MultiParticle, _>(this_lo, |p| (p.count, p.capacity, p.items));
+    if count < cap as i32 {
+        let at = items.wrapping_add((count as u32) << 2);
+        c.sw(at, item_full);
+        c.object::<MultiParticle>(this_lo).count = count + 1;
     }
     Ok(())
 }
@@ -342,22 +344,24 @@ pub fn multi_particle_add_instance(c: &mut Cpu, this_full: u64, item_full: u64) 
 /// `0xffffffff`).
 pub fn multi_particle_remove_instance(c: &mut Cpu, this_full: u64, key_full: u64) -> R<()> {
     let this_lo = this_full as u32;
-    let mut t0 = c.lw(this_lo.wrapping_add(MP_COUNT));
+    // The count and table, taken once: the search writes only the pointed
+    // table and the typed count.
+    let (t0, t1) = {
+        let (count, items) = c.read_object::<MultiParticle, _>(this_lo, |p| (p.count, p.items));
+        (sx(count as u32), sx(items))
+    };
     if (t0 as i64) <= 0 {
         return Ok(());
     }
-    let mut t1 = c.lw(this_lo.wrapping_add(MP_ITEMS));
     let mut i: u64 = 0;
     loop {
         let idx = sx((i as u32) << 2);
         let entry = sx((idx as u32).wrapping_add(t1 as u32));
         let v1 = c.lw(entry as u32);
         if v1 != key_full {
-            t0 = c.lw(this_lo.wrapping_add(MP_COUNT));
             i = sx((i as u32).wrapping_add(1));
             let more = (i as i64) < (t0 as i64);
             if more {
-                t1 = c.lw(this_lo.wrapping_add(MP_ITEMS));
                 if event_due(c) {
                     deliver_event_here(c, 0x0035_8208);
                 }
@@ -367,7 +371,7 @@ pub fn multi_particle_remove_instance(c: &mut Cpu, this_full: u64, key_full: u64
         } else {
             let new_count = sx((t0 as u32).wrapping_sub(1));
             let less = (i as i64) < (new_count as i64);
-            c.sw(this_lo.wrapping_add(MP_COUNT), new_count);
+            c.object::<MultiParticle>(this_lo).count = new_count as i32;
             if !less {
                 c.sw(entry as u32, u64::MAX);
             } else {
@@ -1059,19 +1063,25 @@ fn resolve_instance(c: &mut Cpu, world: u32, refs: u32, i: u32) -> u32 {
 /// `position + center`, and call `Emitter_RenderAt(desc, &box, &pos_plus_center)`.
 pub fn multi_particle_emit_at_instances(c: &mut Cpu, this_full: u64) -> R<()> {
     let this_lo = this_full as u32;
-    let count = c.lw(this_lo.wrapping_add(MP_COUNT));
-    if (count as i64) <= 0 {
+    // The header fields, taken once: the box/centre do not change while
+    // emitting; only the count is re-read, because the render call can
+    // change the instance list.
+    let (items, box_min, box_max, center, desc) = c.read_object::<MultiParticle, _>(this_lo, |p| {
+        (p.items, p.box_min, p.box_max, p.center, p.desc)
+    });
+    let count = c.read_object::<MultiParticle, _>(this_lo, |p| p.count);
+    if count <= 0 {
         return Ok(());
     }
     with_frame(c, 0x80, |c, frame| {
         let mut i: u64 = 0;
         loop {
             let world = call_full(c, WORLD_GET, [0; 8])?;
-            let refs = c.lw(this_lo.wrapping_add(MP_ITEMS)) as u32;
+            let refs = items;
             let instance = resolve_instance(c, world as u32, refs, i as u32);
             if instance != 0 {
-                let min_q = rdq(c, this_lo.wrapping_add(MP_BOX_MIN));
-                let max_q = rdq(c, this_lo.wrapping_add(MP_BOX_MAX));
+                let min_q = quad_words(box_min);
+                let max_q = quad_words(box_max);
                 wrq(c, frame, min_q);
                 wrq(c, frame.wrapping_add(0x10), max_q);
                 let a2 = sx(frame.wrapping_add(0x20)) as u64;
@@ -1092,21 +1102,20 @@ pub fn multi_particle_emit_at_instances(c: &mut Cpu, this_full: u64) -> R<()> {
 
                 let pos3 = rdq(c, instance.wrapping_add(INSTANCE_POS));
                 wrq(c, frame.wrapping_add(0x30), pos3);
-                let center = rdq(c, this_lo.wrapping_add(MP_CENTER));
+                let center = quad_words(center);
                 let pos_q = rdq(c, frame.wrapping_add(0x30));
                 let center_sum = vu_add_3_4_5(c, pos_q, center);
                 wrq(c, frame.wrapping_add(0x40), center_sum);
 
                 let result_q = rdq(c, frame.wrapping_add(0x40));
-                let desc = c.lw(this_lo.wrapping_add(MP_DESC));
                 wrq(c, frame.wrapping_add(0x20), result_q);
                 call_full(
                     c,
                     EMITTER_RENDER_AT,
-                    [desc, sx(frame) as u64, a2, 0, 0, 0, 0, 0],
+                    [sx(desc), sx(frame) as u64, a2, 0, 0, 0, 0, 0],
                 )?;
             }
-            let count = c.lw(this_lo.wrapping_add(MP_COUNT));
+            let count = sx(c.read_object::<MultiParticle, _>(this_lo, |p| p.count) as u32);
             i = sx((i as u32).wrapping_add(1));
             let more = (i as i64) < (count as i64);
             if !more {
@@ -1127,12 +1136,19 @@ pub fn multi_particle_emit_at_instances(c: &mut Cpu, this_full: u64) -> R<()> {
 /// and, for a positive count, the item array (`count << 2` bytes) through the stream's slot 1.
 pub fn multi_particle_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this_lo = this_full as u32;
+    // The stream reads this block's bytes (header, count, origin, bounds)
+    // by address: release the typed object first so they are in RAM.
+    c.release_object(this_lo);
     stream_write_slot(c, stream_full, this_full, 4)?;
     stream_write_slot(c, stream_full, sx(this_lo.wrapping_add(MP_COUNT)) as u64, 4)?;
-    let template = c.lw(this_lo.wrapping_add(MP_TEMPLATE));
-    stream_write_slot(c, stream_full, template, 0xd8)?;
-    let emitter = c.lw(this_lo.wrapping_add(MP_DESC));
-    call_full(c, EMITTER_SAVE, [emitter, stream_full, 0, 0, 0, 0, 0, 0])?;
+    let template = c.read_object::<MultiParticle, _>(this_lo, |p| p.data);
+    stream_write_slot(c, stream_full, sx(template), 0xd8)?;
+    let emitter = c.read_object::<MultiParticle, _>(this_lo, |p| p.desc);
+    call_full(
+        c,
+        EMITTER_SAVE,
+        [sx(emitter), stream_full, 0, 0, 0, 0, 0, 0],
+    )?;
     stream_write_slot(
         c,
         stream_full,
@@ -1145,11 +1161,10 @@ pub fn multi_particle_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<(
         sx(this_lo.wrapping_add(MP_BOX_MIN)) as u64,
         0x20,
     )?;
-    let count = c.lw(this_lo.wrapping_add(MP_COUNT));
+    let (count, items) = c.read_object::<MultiParticle, _>(this_lo, |p| (p.count, p.items));
     let size = sx((count as u32) << 2) as u64;
-    if (count as i64) > 0 {
-        let items = c.lw(this_lo.wrapping_add(MP_ITEMS));
-        stream_write_slot(c, stream_full, items, size)?;
+    if count > 0 {
+        stream_write_slot(c, stream_full, sx(items), size)?;
     }
     Ok(())
 }
@@ -1366,7 +1381,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -1382,6 +1397,13 @@ mod tests {
     const JOURNAL: u32 = FIX + 0x400;
     const READ_SRC: u32 = FIX + 0x8000;
 
+    // `MultiParticle` fields.
+    const MP_CAPACITY: u32 = 0x00;
+    const MP_TEMPLATE: u32 = 0x08;
+    const MP_ITEMS: u32 = 0x0c;
+    const MP_DESC: u32 = 0x10;
+    const MP_BOX_MAX: u32 = 0x30;
+
     const CFG_WORLD_RET: u32 = 0x00;
     const CFG_ALLOC_RET: u32 = 0x08;
     const CFG_WRITE_RET: u32 = 0x10;
@@ -1394,6 +1416,12 @@ mod tests {
     const CFG_ACTIVE_NEXT: u32 = 0x38;
     const CFG_READ_CURSOR: u32 = 0x40;
     const CFG_CELL_RET: u32 = 0x48;
+    /// Where the stream's `Write` keeps its next payload (0: nowhere).
+    const CFG_SAVED: u32 = 0x50;
+
+    /// The payloads of a save, and the particle it saves.
+    const SAVED: u32 = FIX + 0x9000;
+    const SAVED_PARTICLE: u32 = FIX + 0x1000;
 
     const REPLAY_WRITE: u32 = 0x0026_e9d0;
     const REPLAY_READ: u32 = 0x0026_ea20;
@@ -1460,7 +1488,11 @@ mod tests {
         let addr = put_get(c, CFG + CFG_MUT_ADDR);
         if addr != 0 {
             let val = put_get(c, CFG + CFG_MUT_VAL);
-            put32(c, addr, val);
+            // The count of a live particle changes there alone: its block stays stale.
+            match c.live_object::<MultiParticle>(addr.wrapping_sub(MP_COUNT)) {
+                Some(particle) => particle.count = val as i32,
+                None => put32(c, addr, val),
+            }
             put32(c, CFG + CFG_MUT_ADDR, 0);
         }
     }
@@ -1508,6 +1540,21 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_replay_write s07 OVERRIDE_0026E9D0 f_0026e9d0__generated |c| {
+            let at = c.bus.read32(CFG + CFG_SAVED);
+            if at != 0 {
+                let live = c.live_object::<MultiParticle>(SAVED_PARTICLE).is_some();
+                assert!(!live, "the stream reads the bytes of a live particle");
+                let len = c.g[A2][0] as u32;
+                let payload = c.bus.read_bytes(c.g[A1][0] as u32, len as usize);
+                c.bus.write_bytes(at, &payload);
+                c.bus.write32(CFG + CFG_SAVED, at + len);
+                // Each write moves the template and the emitter: the save reads them when it uses
+                // them.
+                c.with_view::<MultiParticle, _>(SAVED_PARTICLE, |p| {
+                    p.data += 0x10;
+                    p.desc += 0x10;
+                });
+            }
             mutate_stream(c);
             c.g[V0][0] = c.bus.read64(CFG + CFG_WRITE_RET);
             c.pc = c.g[RA][0] as u32;
@@ -1681,7 +1728,10 @@ mod tests {
     pair_void!(
         old_mp_update,
         new_mp_update,
-        ssx3_ee::s11::f_00358120__generated,
+        |c: &mut Cpu| {
+            c.release_object(FIX + 0x1000);
+            ssx3_ee::s11::f_00358120__generated(c)
+        },
         a_multi_particle_update
     );
 
@@ -1698,6 +1748,7 @@ mod tests {
                 _ => r.next_u32() & !3,
             };
             put32(c, this + MP_DESC, system);
+            adopt_stale::<MultiParticle>(c, this);
             put32(c, GAME_GP.wrapping_sub(GP_FRAME_STEP), r.edge_f32());
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = full64(&mut r);
@@ -1714,7 +1765,10 @@ mod tests {
     pair_void!(
         old_mp_remove_section,
         new_mp_remove_section,
-        ssx3_ee::s11::f_00358140__generated,
+        |c: &mut Cpu| {
+            c.release_object(FIX + 0x2000);
+            ssx3_ee::s11::f_00358140__generated(c)
+        },
         a_multi_particle_remove_section_instances
     );
 
@@ -1762,6 +1816,7 @@ mod tests {
                 }
                 put32(c, this + MP_COUNT, count as u32);
                 put32(c, this + MP_ITEMS, entries);
+                adopt_stale::<MultiParticle>(c, this);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = key;
                 c.g[A2][0] = full64(&mut r);
@@ -1779,7 +1834,10 @@ mod tests {
     pair_void!(
         old_mp_add_instance,
         new_mp_add_instance,
-        ssx3_ee::s11::f_003581b8__generated,
+        |c: &mut Cpu| {
+            c.release_object(FIX + 0x2000);
+            ssx3_ee::s11::f_003581b8__generated(c)
+        },
         a_multi_particle_add_instance
     );
 
@@ -1811,6 +1869,7 @@ mod tests {
                 put32(c, this + MP_CAPACITY, cap as u32);
                 put32(c, this + MP_COUNT, count as u32);
                 put32(c, this + MP_ITEMS, items);
+                adopt_stale::<MultiParticle>(c, this);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -1828,7 +1887,10 @@ mod tests {
     pair_void!(
         old_mp_remove_instance,
         new_mp_remove_instance,
-        ssx3_ee::s11::f_003581f0__generated,
+        |c: &mut Cpu| {
+            c.release_object(FIX + 0x2000);
+            ssx3_ee::s11::f_003581f0__generated(c)
+        },
         a_multi_particle_remove_instance
     );
 
@@ -1872,6 +1934,7 @@ mod tests {
                 };
                 put32(c, this + MP_COUNT, count as u32);
                 put32(c, this + MP_ITEMS, entries);
+                adopt_stale::<MultiParticle>(c, this);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = key_full;
                 c.g[A2][0] = full64(&mut r);
@@ -2503,7 +2566,10 @@ mod tests {
     pair_void!(
         old_mp_emit,
         new_mp_emit,
-        ssx3_ee::s11::f_00358260__generated,
+        |c: &mut Cpu| {
+            c.release_object(FIX + 0x1000);
+            ssx3_ee::s11::f_00358260__generated(c)
+        },
         a_multi_particle_emit_at_instances
     );
 
@@ -2546,6 +2612,7 @@ mod tests {
                 put64(c, this + off, q0);
                 put64(c, this + off + 8, q1);
             }
+            adopt_stale::<MultiParticle>(c, this);
             let n = count.max(0).min(4) as u32;
             for i in 0..n {
                 let index = (r.next_u32() % 4) as u32;
@@ -2589,12 +2656,16 @@ mod tests {
     // --- MultiParticle_Save. ------------------------------------------------------------------
     // Branches: count <= 0 (skip item write) vs > 0 (items pointer, `count << 2` size); six
     // stream slot-1 writes with the vtable re-read each time (the first write fake may replace
-    // it) around Emitter_Save; template/origin/bounds pointers and item count/size checked.
+    // it) around Emitter_Save; template/origin/bounds pointers and item count/size checked. The
+    // particle is live and its block stale: each write keeps its payload as the stream sees it.
 
     pair_void!(
         old_mp_save,
         new_mp_save,
-        ssx3_ee::s11::f_00358380__generated,
+        |c: &mut Cpu| {
+            c.release_object(SAVED_PARTICLE);
+            ssx3_ee::s11::f_00358380__generated(c)
+        },
         a_multi_particle_save
     );
 
@@ -2602,7 +2673,7 @@ mod tests {
     fn multi_particle_save_boundary() {
         fakes::boundary(old_mp_save, new_mp_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8380);
-            let this = FIX + 0x1000;
+            let this = SAVED_PARTICLE;
             let stream = FIX + 0x2000;
             let vt1 = FIX + 0x2100;
             let vt2 = FIX + 0x2200;
@@ -2640,6 +2711,8 @@ mod tests {
                 _ => (seed % 4) as i32,
             };
             put32(c, this + MP_COUNT, count as u32);
+            adopt_stale::<MultiParticle>(c, this);
+            put32(c, CFG + CFG_SAVED, SAVED);
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
             c.g[A2][0] = full64(&mut r);
