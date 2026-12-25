@@ -11,11 +11,13 @@
   vectors.py replay [CRATE...] [--shard K/N] [--logs DIR] [--timeout SECONDS] [--update-pending]
       Build every game crate's lib tests once (game profile, no oracle: replay mode) and run
       every test in its own process (tests share global state, such as the override slots, so
-      a test's outcome must not depend on what runs beside it), in parallel, skipping the
-      tests listed in crates/<crate>/vectors-pending.txt. Exits nonzero when a test fails. A
-      test still running after --timeout seconds (default 600) is stopped and fails.
-      --shard K/N runs the K-th of N groups of crates (1-based), balanced by source size:
-      CI's matrix jobs.
+      a test's outcome must not depend on what runs beside it), all crates' tests in one
+      parallel pool (the long ones in tools/vectors-slow.tsv first), skipping the tests
+      listed in crates/<crate>/vectors-pending.txt. Exits nonzero when a test fails. A test
+      still running after --timeout seconds (default 600) is stopped and fails. Prints the
+      slowest tests; every test's time is in DIR/durations.tsv.
+      --shard K/N runs the K-th of N groups of crates (1-based), balanced by each crate's
+      build and test time (tools/vectors-slow.tsv): CI's matrix jobs.
       --update-pending writes each crate's failed tests into its vectors-pending.txt (to
       establish the list; CI never does this). This is what CI runs.
   vectors.py record [CRATE...] [--logs DIR] [--timeout SECONDS] [--update-pending]
@@ -40,9 +42,17 @@ import re
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Tests that run long (seconds, then "crate test"): started first, so they do not end a run on
+# their own. Refresh from a run's `durations.tsv`.
+SLOW = ROOT / "tools" / "vectors-slow.tsv"
+# For --shard: what one crate's test binary costs to build and link on a CI runner, and the
+# runner's cores (GitHub's public ubuntu-latest).
+CRATE_BUILD_SECONDS = 30
+RUNNER_CORES = 4
 MAGIC = b"SSX3VEC1"
 
 
@@ -128,16 +138,20 @@ def game_crates() -> list:
 
 
 def shard(crates: list, k: int, n: int) -> list:
-    """The k-th (1-based) of n groups of `crates`, balanced by source size (largest first, each
-    to the lightest group)."""
-    size = {c: sum(f.stat().st_size for f in (ROOT / "crates" / c / "src").rglob("*.rs"))
-            for c in crates}
+    """The k-th (1-based) of n groups of `crates`, balanced by an estimate of each crate's cost
+    on a CI runner (largest first, each to the cheapest group): building and linking its test
+    binary (`CRATE_BUILD_SECONDS`) and its tests over the runner's cores (the `crate *` totals of
+    `SLOW`; a crate without one counts as the median)."""
+    totals = {name[:-2]: secs for name, secs in read_slow().items() if name.endswith(" *")}
+    known = sorted(totals.get(c, 0) for c in crates if c in totals) or [0]
+    median = known[len(known) // 2]
+    cost = {c: CRATE_BUILD_SECONDS + totals.get(c, median) / RUNNER_CORES for c in crates}
     groups = [[] for _ in range(n)]
-    load = [0] * n
-    for c in sorted(crates, key=lambda c: (-size[c], c)):
+    load = [0.0] * n
+    for c in sorted(crates, key=lambda c: (-cost[c], c)):
         i = load.index(min(load))
         groups[i].append(c)
-        load[i] += size[c]
+        load[i] += cost[c]
     return sorted(groups[k - 1])
 
 
@@ -184,69 +198,95 @@ def build(crates: list, oracle: bool) -> dict:
 
 def run_one(exe: str, name: str, cwd: Path, envs: list, timeout: int):
     """One test in its own process (no other test shares its globals), once per environment in
-    `envs` while it passes; (name, status, output)."""
+    `envs` while it passes; (status, output, seconds)."""
     out = ""
+    t0 = time.monotonic()
     for env in envs:
         try:
             p = subprocess.run([exe, "--exact", name, "--test-threads=1"], cwd=cwd, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"").decode(errors="replace")
-            return name, f"stopped after {timeout} s", out
+            return f"stopped after {timeout} s", out, time.monotonic() - t0
         out = p.stdout.decode(errors="replace")
         if p.returncode != 0:
-            return name, "FAILED", out
-    return name, "ok", out
+            return "FAILED", out, time.monotonic() - t0
+    return "ok", out, time.monotonic() - t0
 
 
-def run_binary(krate: str, exe: str, skips: list, log: Path, timeout: int, oracle: bool):
-    """Run a crate's tests, each in its own process, in parallel; {failed test: output}."""
-    cwd = ROOT / "crates" / krate
-    env = dict(os.environ, CARGO_MANIFEST_DIR=str(cwd))
-    env.pop("SSX3_VECTORS", None)
-    # Record: live against the oracle first, then (if that passes) the typed side alone,
-    # recording what a replay will check.
-    envs = [dict(env, SSX3_DIFF_STRICT="args"), dict(env, SSX3_VECTORS="record")] if oracle else [env]
+def list_tests(exe: str, cwd: Path, env: dict) -> list:
     listed = subprocess.run([exe, "--list", "--format", "terse"], cwd=cwd, env=env,
                             stdout=subprocess.PIPE, text=True, check=True).stdout
-    skip = set(skips)
-    tests = [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
-    tests = [t for t in tests if t not in skip]
-    failed = {}
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        jobs = [pool.submit(run_one, exe, t, cwd, envs, timeout) for t in tests]
-        for job in concurrent.futures.as_completed(jobs):
-            name, status, out = job.result()
-            if status != "ok":
-                failed[name] = f"{status}\n{out}"
-    with open(log, "w") as f:
-        f.write(f"{len(tests)} run, {len(skip)} pending skipped, {len(failed)} failed\n")
-        for name in sorted(failed):
-            f.write(f"\n==== {name}: {failed[name]}\n")
-    return failed, len(tests)
+    return [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
 
 
 def run(crates: list, logs: Path, timeout: int, update: bool, oracle: bool) -> None:
+    """Every test of `crates` (but the pending ones), each in its own process, all in one pool:
+    the slow tests named in `SLOW` first, then crate by crate."""
     crates = crates or game_crates()
     logs.mkdir(parents=True, exist_ok=True)
     exes = build(crates, oracle)
-    bad = 0
+    slow = read_slow()
+    plan = []  # (crate, test, cwd, envs)
+    skips = {}
     for krate in crates:
         if krate not in exes:
             sys.exit(f"{krate}: no lib test binary was built")
-        skips = read_pending(krate)
-        log = logs / f"{krate}.log"
-        failed, ran = run_binary(krate, exes[krate], skips, log, timeout, oracle)
-        print(f"{krate}: {ran} run, {len(skips)} pending skipped, {len(failed)} failed", flush=True)
+        cwd = ROOT / "crates" / krate
+        env = dict(os.environ, CARGO_MANIFEST_DIR=str(cwd))
+        env.pop("SSX3_VECTORS", None)
+        # Record: live against the oracle first, then (if that passes) the typed side alone,
+        # recording what a replay will check.
+        envs = ([dict(env, SSX3_DIFF_STRICT="args"), dict(env, SSX3_VECTORS="record")]
+                if oracle else [env])
+        skips[krate] = read_pending(krate)
+        skip = set(skips[krate])
+        plan += [(krate, t, cwd, envs) for t in list_tests(exes[krate], cwd, env) if t not in skip]
+    plan.sort(key=lambda j: -slow.get(f"{j[0]} {j[1]}", 0))
+    results = {}
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        jobs = {pool.submit(run_one, exes[k], t, cwd, envs, timeout): (k, t)
+                for k, t, cwd, envs in plan}
+        for job in concurrent.futures.as_completed(jobs):
+            results[jobs[job]] = job.result()
+    bad = 0
+    for krate in crates:
+        mine = {t: r for (k, t), r in results.items() if k == krate}
+        failed = {t: f"{st}\n{out}" for t, (st, out, _) in mine.items() if st != "ok"}
+        with open(logs / f"{krate}.log", "w") as f:
+            f.write(f"{len(mine)} run, {len(skips[krate])} pending skipped, {len(failed)} failed\n")
+            for name in sorted(failed):
+                f.write(f"\n==== {name}: {failed[name]}\n")
+        print(f"{krate}: {len(mine)} run, {len(skips[krate])} pending skipped, "
+              f"{len(failed)} failed", flush=True)
         for t in sorted(failed):
             print(f"  FAILED {t}")
             if not update:
                 print("    " + failed[t].strip()[-3000:].replace("\n", "\n    "))
         if update:
-            write_pending(krate, set(skips) | set(failed))
+            write_pending(krate, set(skips[krate]) | set(failed))
         bad += len(failed)
+    times = sorted(((r[2], k, t) for (k, t), r in results.items()), reverse=True)
+    with open(logs / "durations.tsv", "w") as f:
+        f.writelines(f"{s:.2f}\t{k} {t}\n" for s, k, t in times)
+    print(f"slowest of {len(times)} tests ({sum(s for s, _, _ in times):.0f} s in all):")
+    for s, k, t in times[:15]:
+        print(f"  {s:7.1f} s  {k} {t}")
     if bad and not update:
         sys.exit(f"{bad} tests failed (logs in {logs})")
+
+
+def read_slow() -> dict:
+    """`SLOW`: tests that take long enough to start first ({"crate test": seconds}), and each
+    crate's total ({"crate *": seconds})."""
+    if not SLOW.exists():
+        return {}
+    out = {}
+    for line in SLOW.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            secs, name = line.split("\t", 1)
+            out[name.strip()] = float(secs)
+    return out
 
 
 def main() -> None:
