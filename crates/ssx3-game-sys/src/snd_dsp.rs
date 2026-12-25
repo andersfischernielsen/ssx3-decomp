@@ -18,7 +18,7 @@
 
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
@@ -565,13 +565,14 @@ pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -
         // All of a block's outputs are computed before any is stored, as the old body loads
         // its 16 inputs before its `sqc2`s: `out` may be the input buffer.
         let mut y = [0u32; RS_BLOCK as usize];
-        for (m, y) in y.iter_mut().enumerate() {
-            let p = pos.wrapping_add(step.wrapping_mul(m as u32));
-            let t = VuF32(float::from_fixed((p & 0xffff) as i32, 0)) * scale;
-            let src = cur.wrapping_add((p >> 16) << 2);
-            let x0 = VuF32(lw(c, src));
-            let x1 = VuF32(lw(c, src.wrapping_add(4)));
-            *y = ((x1 - x0) * t + x0).0;
+        for (i, y) in y.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let p: [u32; 4] =
+                std::array::from_fn(|l| pos.wrapping_add(step.wrapping_mul((4 * i + l) as u32)));
+            let t = p.map(|p| VuF32(float::from_fixed((p & 0xffff) as i32, 0)));
+            let src = p.map(|p| cur.wrapping_add((p >> 16) << 2));
+            let x0 = src.map(|src| VuF32(lw(c, src)));
+            let x1 = src.map(|src| VuF32(lw(c, src.wrapping_add(4))));
+            *y = madd4(x0, sub4(x1, x0), mul4(t, [scale; 4])).map(|y| y.0);
         }
         for (m, y) in y.iter().enumerate() {
             sw(c, at.wrapping_add(4 * m as u32), *y);
@@ -3794,6 +3795,44 @@ mod tests {
             }
             let n = 16 * (1 + (seed / 30) % 8);
             args(c, &[obj, n, input + 0x40, out + 0x40]);
+        });
+    }
+
+    /// `SND_DspResample_Process` in place, two blocks at half the rate from the fractions 0 and
+    /// 0xffff: the second block reads samples the first one wrote. A denormal sample comes out as
+    /// zero at fraction 0 too.
+    #[test]
+    fn dsp_resample_process_in_place_boundary() {
+        const SAMPLES: [u32; 9] = [
+            0x0000_0001,
+            0x3f80_0000,
+            0x8000_0000,
+            0x7f7f_ffff,
+            0xffff_ffff,
+            0x0080_0000,
+            0x807f_ffff,
+            0xc700_0000,
+            0x46ff_fe00,
+        ];
+        store_v0!(o, ee::s14::f_003cb540__generated);
+        store_v0!(t, a_dsp_resample_process);
+        run(o, t, 0x003c_b540, 2 * 9, &|c, _, seed| {
+            let (obj, buffer) = (DATA, DATA + 0x1000);
+            let sample = |i: u32| SAMPLES[(i + seed / 2) as usize % 9];
+            c.bus.write32(obj + DSP_UPSTREAM, 0);
+            c.bus.write32(obj + RS_STEP, 0x8000);
+            c.bus.write32(obj + RS_POS, [0, 0xffff][seed as usize % 2]);
+            c.bus.write16(obj + RS_STARTED, 1);
+            c.bus.write16(obj + RS_TAKEN, 0);
+            for i in 0..4 {
+                c.bus.write32(obj + RS_FRAME + 4 * i, sample(i));
+            }
+            for i in 4..32 {
+                c.bus.write32(buffer + 4 * i, sample(i));
+            }
+            c.bus.write32(buffer - 4, 0x1234_5678);
+            c.bus.write32(buffer + 4 * 32, 0x1234_5678);
+            args(c, &[obj, 32, buffer, buffer]);
         });
     }
 
