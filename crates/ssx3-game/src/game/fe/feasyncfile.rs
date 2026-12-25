@@ -1,7 +1,6 @@
 //! `src/fe/feasyncfile.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 use crate::call::Callee;
 use crate::call::Frame;
@@ -26,12 +25,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 #[inline(always)]
 pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
     r32(c, reg).wrapping_add(off)
-}
-
-/// `lw` (sign-extended).
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
-    c.lw(a)
 }
 
 /// Replacements in this unit: (address, function, name).
@@ -75,16 +68,6 @@ pub(crate) mod callee {
     // Menu items (shard 9).
 
     // `call_indirect` targets the generator left as table calls.
-
-    pub const BOLT_FILE_ACQUIRE: Callee = Callee {
-        addr: 0x0019_da10,
-        f: ee::s03::f_0019da10,
-    };
-
-    pub const REWARDS_FILE_PARSE: Callee = Callee {
-        addr: 0x0015_a818,
-        f: ee::s01::f_0015a818,
-    };
 
     // `call_indirect` targets the generator left as table calls.
 }
@@ -352,24 +335,6 @@ pub(crate) fn sw_4(c: &mut Cpu, reg: usize, off: u32, v: u64) {
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
-
-/// `base + off` (32-bit).
-#[inline(always)]
-pub(crate) fn at_5(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
-}
-
-/// `lw_6` of a 32-bit object field.
-#[inline(always)]
-pub(crate) fn lw_6(c: &mut Cpu, a: u32) -> u64 {
-    Addr(a).lw(c)
-}
-
-/// A `gp_16`-relative global.
-#[inline(always)]
-pub(crate) fn gp_16(c: &Cpu, off: i32) -> u32 {
-    abi::r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Net messenger: "user found" popup.

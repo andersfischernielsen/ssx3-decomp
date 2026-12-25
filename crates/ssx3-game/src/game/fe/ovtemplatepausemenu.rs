@@ -9,12 +9,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Memory helpers.
 
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn p(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Pause-menu template initialisers (five modes, same shape).
 

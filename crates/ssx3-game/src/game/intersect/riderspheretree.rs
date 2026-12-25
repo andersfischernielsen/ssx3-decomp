@@ -174,30 +174,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- CollHull_OverlapsAABB
 
-    pub(crate) use crate::game::be::beintaggression::be_aggression_step;
-
-    /// The aggression state machine against a plain restatement of the
-    /// C++ switch (state / level / points transitions).
-    #[test]
-    fn be_aggression_step_matches_switch() {
-        for st in -2..6i64 {
-            for lvl in 0..8i64 {
-                let (_, s, l, p) = be_aggression_step(st, lvl, 7);
-                let (mut es, mut el, mut ep) = (st, lvl, 7u64);
-                match st {
-                    0 if lvl >= 3 => (el, ep) = (2, 10),
-                    1 if lvl >= 4 => (el, ep, es) = (2, 10, 3),
-                    2 if lvl <= 0 => el = 1,
-                    2 if lvl >= 4 => (el, ep) = (3, 15),
-                    3 if lvl == 0 => (es, el, ep) = (1, 3, 15),
-                    3 if lvl >= 5 => (el, ep) = (4, 20),
-                    _ => {}
-                }
-                assert_eq!((s, l, p), (es, el, ep), "st {st} lvl {lvl}");
-            }
-        }
-    }
-
     // ShellSortDesc_KeyVal is bounded only by its input: the gated fake logs the
     // call and returns, the generated body runs otherwise.
 }

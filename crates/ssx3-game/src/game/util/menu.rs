@@ -839,8 +839,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
-
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::base as base_6;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals_5;
 
@@ -916,6 +914,10 @@ pub(crate) mod tests {
     use crate::difftest::elf_image;
 
     use std::ptr::addr_of_mut;
+
+    pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
 
     /// An edge-case 64-bit register value (0, 1, -1, small, random).
     #[allow(dead_code)]

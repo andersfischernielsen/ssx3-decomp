@@ -567,9 +567,6 @@ pub fn tail_return_0x101(c: &mut Cpu) {
     }
 }
 
-// `Bolts_LoadDB` (0x14c6a0) is already ported in `game::be::belibrary`
-// (`bolts_load_db`); it is registered in this module's table with its test.
-
 /// The three label stubs at 0x17fe4c, 0x17fe54 and 0x17fe5c: `a1 = id` and a
 /// tail jump to 0x17fe68 (the resume arm of `0x17fe64`) through the function
 /// table. No frame and no return check: the arm returns to our caller.
@@ -835,8 +832,6 @@ pub(crate) mod tests {
     use crate::difftest::events::driven;
 
     use crate::difftest::RA as TEST_RA;
-
-    use crate::game::be::belibrary::bolts_load_db;
 
     use crate::game::lib::libc::tests::DST;
     use crate::game::lib::libc::tests::REENT_3;
@@ -1745,190 +1740,6 @@ pub(crate) mod tests {
     pub(crate) fn fill_frame(c: &mut Cpu, sp: u32, seed: u32) {
         let mut r = crate::difftest::Rng(0x1ff7a8 ^ seed as u64);
         fill(c, &mut r, sp, 4);
-    }
-
-    /// Gate word in the machine's RAM: the callee fakes below answer only
-    /// when it holds [`OC1536_MAGIC`] (otherwise they fall back to the body
-    /// they replaced).
-    pub(crate) const OC1536_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC1536_MAGIC: u32 = 0x1536_c0de;
-
-    /// The forced `Bolts_FindBoltIndex` result, read by its fake.
-    pub(crate) const OC1536_FIND_RESULT: u32 = OC1536_CTRL + 0x20;
-
-    pub(crate) static OC1536_PREV_0014D448: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014D240: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014BE70: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014C2B0: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014C320: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014C3C8: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1536_PREV_0014C488: AtomicUsize = AtomicUsize::new(0);
-
-    /// Log a call the gate lets through (`fakes::fake`; the fixtures use no
-    /// call budget, so it never unwinds). With the gate off, run the body the
-    /// fake replaced and return false.
-    pub(crate) fn oc1536_gated(
-        c: &mut Cpu,
-        addr: u32,
-        prev: &AtomicUsize,
-        generated: fn(&mut Cpu),
-    ) -> bool {
-        if c.bus.read32(OC1536_CTRL) != OC1536_MAGIC {
-            fakes::fall_back(c, prev, generated);
-            return false;
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, addr, ra);
-        true
-    }
-
-    pub(crate) fn oc1536_fake_find_bolt_index(c: &mut Cpu) {
-        if oc1536_gated(
-            c,
-            0x0014_d448,
-            &OC1536_PREV_0014D448,
-            ee::s01::f_0014d448__generated,
-        ) {
-            let index = c.bus.read32(OC1536_FIND_RESULT);
-            c.g[V0][0] = sx(index);
-        }
-    }
-
-    pub(crate) fn oc1536_fake_free_db(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_d240,
-            &OC1536_PREV_0014D240,
-            ee::s01::f_0014d240__generated,
-        );
-    }
-
-    pub(crate) fn oc1536_fake_read_file(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_be70,
-            &OC1536_PREV_0014BE70,
-            ee::s01::f_0014be70__generated,
-        );
-    }
-
-    pub(crate) fn oc1536_fake_index_bolts(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_c2b0,
-            &OC1536_PREV_0014C2B0,
-            ee::s01::f_0014c2b0__generated,
-        );
-    }
-
-    pub(crate) fn oc1536_fake_index_table2(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_c320,
-            &OC1536_PREV_0014C320,
-            ee::s01::f_0014c320__generated,
-        );
-    }
-
-    pub(crate) fn oc1536_fake_index_table3(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_c3c8,
-            &OC1536_PREV_0014C3C8,
-            ee::s01::f_0014c3c8__generated,
-        );
-    }
-
-    pub(crate) fn oc1536_fake_index_table4(c: &mut Cpu) {
-        oc1536_gated(
-            c,
-            0x0014_c488,
-            &OC1536_PREV_0014C488,
-            ee::s01::f_0014c488__generated,
-        );
-    }
-
-    /// Hook the callee fakes (once per process; each falls back when the
-    /// gate is off).
-    pub(crate) fn oc1536_install() {
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014D448),
-            oc1536_fake_find_bolt_index,
-            &OC1536_PREV_0014D448,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014D240),
-            oc1536_fake_free_db,
-            &OC1536_PREV_0014D240,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014BE70),
-            oc1536_fake_read_file,
-            &OC1536_PREV_0014BE70,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014C2B0),
-            oc1536_fake_index_bolts,
-            &OC1536_PREV_0014C2B0,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014C320),
-            oc1536_fake_index_table2,
-            &OC1536_PREV_0014C320,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014C3C8),
-            oc1536_fake_index_table3,
-            &OC1536_PREV_0014C3C8,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0014C488),
-            oc1536_fake_index_table4,
-            &OC1536_PREV_0014C488,
-        );
-    }
-
-    /// The `Bolts_LoadDB` fixture: a loaded database (the early return), or
-    /// the full reload with the callees faked and the four index loops fed
-    /// a few entries.
-    pub(crate) fn oc1536_load_db_setup(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, 0x14c6a0, 0);
-        c.bus.write32(OC1536_CTRL, OC1536_MAGIC);
-        let this = DATA + 0x1000;
-        c.g[A0][0] = sx(this);
-        if seed % 3 == 0 {
-            c.bus.write32(this + 0x10, DATA + 0x3000);
-            return;
-        }
-        c.bus.write32(this + 0x10, 0);
-        // 0 skips the table loops (the count is below one).
-        c.bus.write32(this + 4, (seed / 3) % 2);
-        // Loop counts at the global table for (outer k, inner j).
-        for (k, j, n) in [(0u32, 0u32, 2u32), (1, 3, 1), (2, 9, 3)] {
-            let base = 0x004a_6ca8 + k * 0x9b50 + j * 0xf88;
-            c.bus.write32(base + 0x28c, n);
-            for i in 0..n {
-                c.bus.write32(base + 0x290 + 4 * i, r.next_u32());
-            }
-        }
-    }
-
-    #[test]
-    fn bolts_load_db_matches() {
-        oc1536_install();
-        check_lohi(
-            ee::s01::f_0014c6a0__generated,
-            bolts_load_db,
-            200,
-            &|c, seed| oc1536_load_db_setup(c, seed),
-        );
     }
 
     /// The gated fake of `InputBinding_EvalBool` (0x320c48): the resume arm of

@@ -101,7 +101,6 @@ macro_rules! oc435_callee {
         Callee { addr: $addr, f: $f }
     };
 }
-pub(crate) use oc435_callee;
 
 /// `void World_Load(World *w, a1, a2)` (0x3a6ae0): resets and loads the world
 /// cache (`w->+0`), sizes the script caches by the streamer's section count
