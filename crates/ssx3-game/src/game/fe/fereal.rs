@@ -1,7 +1,9 @@
 //! `src/fe/fereal.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
@@ -14,12 +16,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Callees.
 
 pub(crate) mod callee {}
-
-/// A `gp`-relative global address.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // `FEModule_LoadAnimData` (0x001a2b00).

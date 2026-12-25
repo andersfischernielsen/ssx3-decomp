@@ -21,12 +21,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
-/// `lw` (sign-extended).
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
-    c.lw(a)
-}
-
 // ---------------------------------------------------------------------------
 // Callees (direct calls, same shard or cross-shard through the table).
 
@@ -232,12 +226,6 @@ pub(crate) fn chase_reset_for_rider(c: &mut Cpu, entry: u32, variant: BackHeight
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
-
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn p_8(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
 
 // ---------------------------------------------------------------------------
 // Frame slots. The first four words double as the child descriptor the
