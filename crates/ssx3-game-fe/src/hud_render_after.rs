@@ -514,15 +514,13 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
         )?;
     }
 
-    // The empty places of the position panel (nine in all).
-    let row = r.panel_row as u32;
-    if (row as i32) < 9 {
+    // The empty places of the position panel (nine in all) from the row on: the whole word says
+    // whether there are any, its signed low byte is the first of them.
+    if (r.panel_row as i32) < 9 {
         let font = rd(c, this, hud::FONT);
         font_offset(c, font, FpuF32::ZERO, FpuF32::ZERO);
-        let mut place = row & 0xff;
-        while place < 9 {
-            position_panel(c, r, u64::from(place))?;
-            place += 1;
+        for place in i64::from(r.panel_row as u8 as i8)..9 {
+            position_panel(c, r, place as u64)?;
         }
         let font = rd(c, this, hud::FONT);
         font_offset(c, font, TWO, TWO);

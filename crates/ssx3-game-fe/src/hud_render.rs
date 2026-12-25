@@ -2452,7 +2452,7 @@ pub(crate) mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            128,
+            256,
             &|c, seed| {
                 machine(c, seed, u64::from(ENTRY), 48);
                 c.pc = ENTRY;
@@ -2517,6 +2517,15 @@ pub(crate) mod tests {
         };
         let meter = THIS + hud::METERS + hud::METER_STRIDE;
         let flags = rng.next_u32() | rng.next_u32();
+        // The panel row. After the items also rows whose word and signed low byte differ: 9 or
+        // more as a word, but below 9 as a byte (0x80, 0x101), and the other way round (-247).
+        // By the seed itself: `sel` reaches only three of eight values.
+        let panel_row = if setup.after_items {
+            const ROWS: [i32; 8] = [0, 1, 2, 3, -1, -247, 0x80, 0x101];
+            ROWS[seed as usize % 8] as u32
+        } else {
+            sel(seed, 901, &[0u32, 1, 2, 3])
+        };
         let words: [(u32, u32); 17] = [
             (0x320, players),
             (0x324, layout),
@@ -2525,7 +2534,7 @@ pub(crate) mod tests {
             (0x330, (!setup.after_items) as u32),
             (0x334, 1),
             (0x338, meter),
-            (0x33c, sel(seed, 901, &[0u32, 1, 2, 3])),
+            (0x33c, panel_row),
             (0x340, PLAYERS[0]),
             (0x344, SCREENS[0]),
             (0x348, flags),
