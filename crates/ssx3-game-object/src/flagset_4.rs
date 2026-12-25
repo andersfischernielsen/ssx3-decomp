@@ -814,7 +814,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -824,6 +824,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::difftest::Portable as _;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset_4`).
     const GATE: u32 = DATA + 0x2bc0;
@@ -1600,7 +1601,7 @@ mod tests {
         prepare(&mut c, 0, 0x0034_b228);
         arm2(&mut c);
         for i in 0..0x200u32 {
-            let v = (i as f32 * 0.0123).sin();
+            let v = (i as f32 * 0.0123).psin();
             c.bus.write32(0x0050_4fb8 + 4 * i, v.to_bits());
         }
         let f = |x: f32| x.to_bits();

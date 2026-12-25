@@ -5495,7 +5495,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // random objects, a journal and a private area per part; gate word 0x0154f000, magic
 // 0x4e313706.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

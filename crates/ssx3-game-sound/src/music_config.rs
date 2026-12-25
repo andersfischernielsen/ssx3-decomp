@@ -431,7 +431,7 @@ fn a_music_player_ctor(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x002b_28c0, a_music_player_ctor, "MusicPlayer_ctor")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config_fakes::{

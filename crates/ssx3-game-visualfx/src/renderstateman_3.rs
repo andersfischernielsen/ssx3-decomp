@@ -137,9 +137,9 @@ const VFX_PARTS_AFTER_DETAIL: [(u32, u32, u32); 9] = [
 /// `cAirStreamerFX` tables, hooks, frame sizes and constructor allocation.
 const AIR_FX_TABLE1: u32 = 0x0049_0000 - 0x7730;
 const AIR_FX_TABLE2: u32 = 0x0049_0000 - 0x76e8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_FX_TABLE1_LEN: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_FX_TABLE2_LEN: u32 = 0xb0;
 const AIR_FX_TABLE2_FILL: u32 = 0xa0;
 const AIR_FX_HOOK_6E8: u32 = 0x6e8;
@@ -147,7 +147,7 @@ const AIR_FX_HOOK_6D0: u32 = 0x6d0;
 const AIR_FX_HOOK_6C0: u32 = 0x6c0;
 const AIR_FX_STATIC_6D0: u32 = 0x0046_0000 - 0x6470;
 const AIR_FX_OWNER_OFFSET: u32 = 0x20;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_FX_BUFFER_PTR: u32 = 0x04;
 /// The size of the `cAirStreamerFX` part, lent to its register-level reset.
 const AIR_FX_LEN: u32 = 0x20;
@@ -718,7 +718,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};

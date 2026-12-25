@@ -66,7 +66,7 @@ fn a_rider_profile(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA, Rng, fakes, fill, require_paths};

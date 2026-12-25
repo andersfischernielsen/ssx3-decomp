@@ -103,7 +103,6 @@ fn a_update_view(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;

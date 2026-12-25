@@ -882,7 +882,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const ACTOR_TARGET: u32 = 0xe70;
     const ATTACK_FX_ACTIVE: u32 = 0xa0;

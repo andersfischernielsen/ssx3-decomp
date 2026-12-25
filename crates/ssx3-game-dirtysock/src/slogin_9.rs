@@ -76,7 +76,7 @@ const ELF_SECTION_FILE_OFFSET: u32 = 0x10;
 const ELF_SECTION_BYTES: u32 = 0x14;
 
 /// `e_type` ET_REL (1) and `e_machine` EM_MIPS (8).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const ELF_RELAY_TYPE: u64 = 0x0008_0001;
 
 /// The last ordinary section index (`SHN_LORESERVE - 1`) and `SHN_ABS`.
@@ -1286,7 +1286,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

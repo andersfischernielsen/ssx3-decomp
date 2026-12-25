@@ -746,14 +746,14 @@ macro_rules! adapter {
 }
 
 adapter!(show_buy_buttons_a, show_buy_buttons, pair);
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(shutdown_a, shutdown, globals);
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(on_activate_a, on_activate, pair);
 adapter!(uber_dtor_a, uber_dtor, pair);
 adapter!(show_cost_a, show_cost, pair);
 adapter!(show_execute_info_a, show_execute_info, pair);
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(init_a, init, globals);
 adapter!(update_a, update, globals);
 adapter!(credits_dtor_a, credits_dtor, pair);
@@ -862,7 +862,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

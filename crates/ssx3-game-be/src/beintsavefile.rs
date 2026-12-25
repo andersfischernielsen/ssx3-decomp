@@ -115,7 +115,7 @@ const PROFILE_SUB_COUNT: u32 = 10;
 const PROFILE_NAME_BYTES: u32 = 0xc;
 const PROFILE_FLAG_OFFSET: u32 = PROFILE_NAME_BYTES + PROFILE_STRIDE;
 const PROFILE_CRC_OFFSET: u32 = PROFILE_FLAG_OFFSET + 1;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SYSTEM_CRC_OFFSET: u32 = SYSTEM_SAVE_SIZE - 4;
 const SYSTEM_HEADER_SCORES_OFFSET: u32 = SAVE_HEADER_BYTES + SAVE_SCORES_BYTES;
 
@@ -879,7 +879,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
