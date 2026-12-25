@@ -29,6 +29,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -498,14 +499,14 @@ pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- SplineModifier_IsPathVisible (0x345320). --------------------------------------------------
 
-/// `bool SplineModifier_IsPathVisible(SplineModifier* self)` (0x345320, `cSpline_isVisible`):
-/// `self->get()` resolves the modifier's reference word (`sets[ref & 0xff]`, then
+/// `bool SplineModifier_IsPathVisible(PathFollower* self)` (0x345320, `cSpline_isVisible`):
+/// `self->get()` resolves the follower's path id (`sets[ref & 0xff]`, then
 /// `refs[ref >> 8] >> 8 << 2`, or 0 when either is missing) to a record whose floats at `+4..+0x18`
 /// are the path's box; the graphics manager's box test must not cull it.
 pub fn spline_modifier_is_path_visible(c: &mut Cpu, this: u32) -> R<bool> {
     let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let world = rd32(c, cell);
-    let key = rd32(c, this);
+    let key = c.read_object(this, |f: &PathFollower| f.id);
     let sets = rd32(c, world.wrapping_add(WORLD_SETS));
     let set = rd32(c, sets.wrapping_add((key & 0xff) << 2));
     let record = if set == 0 {
@@ -854,6 +855,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `debouncenode_3`).
     const GATE: u32 = DATA + 0x2b50;
@@ -1108,10 +1110,16 @@ mod tests {
     const PV_SELF: u32 = PV + 0x700;
     const PV_GFX: u32 = PV + 0x800;
     const PV_VT: u32 = PV + 0x900;
+    const PV_GOT_BOX: u32 = PV + 0x1000;
     const PV_CULL_FN: u32 = fakes::FAKE + 0x10;
 
     fn path_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == PV_CULL_FN {
+            // The box is on the stack, which the comparison leaves out: keep what the test got.
+            for (corner, out) in [(r[2] as u32, PV_GOT_BOX), (r[3] as u32, PV_GOT_BOX + 0x10)] {
+                let bytes = c.bus.read_bytes(corner, 0x10);
+                c.bus.write_bytes(out, &bytes);
+            }
             match c.bus.read32(PV_CULL) {
                 1 => return fakes::Map::AsWith(*r, 1),
                 2 => return fakes::Map::AsWith(*r, 0x0000_0001_0000_0000),
@@ -1125,7 +1133,10 @@ mod tests {
     pair_u64!(
         old_is_path_visible,
         new_is_path_visible,
-        ssx3_ee::s11::f_00345320__generated,
+        |c: &mut Cpu| {
+            c.release_object(PV_SELF);
+            ssx3_ee::s11::f_00345320__generated(c);
+        },
         a_spline_modifier_is_path_visible
     );
 
@@ -1143,6 +1154,9 @@ mod tests {
                 put32(c, PV_WORLD + 8, PV_SETS);
                 let key = (seed % 3) | (seed / 3 % 3) << 8;
                 put32(c, PV_SELF, key);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, PV_SELF);
+                }
                 let set = if seed / 9 % 4 == 0 { 0 } else { PV_SET };
                 put32(c, PV_SETS + 4 * (key & 0xff), set);
                 put32(c, PV_SET + 0x44, PV_REFS);

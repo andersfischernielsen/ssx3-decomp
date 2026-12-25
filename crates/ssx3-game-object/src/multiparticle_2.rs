@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,9 +96,6 @@ const SM_QUAD_C0: u32 = 0xc0;
 const SM_D0: u32 = 0xd0;
 const SM_D4: u32 = 0xd4;
 const SM_PATH: u32 = 0xd8;
-const SM_PATH_COUNT: u32 = 0xdc;
-const SM_PATH_PTR: u32 = 0xe0;
-const SM_PATH_LEN: u32 = 0xe4;
 
 const DESC_PATH: u32 = 0x04;
 const DESC_A: u32 = 0x08;
@@ -245,10 +243,8 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
     let this = this_full as u32;
     let desc = desc_full as u32;
     c.sw(this.wrapping_add(SM_VTABLE), SPLINE_MODIFIER_VTABLE as u64);
-    c.sw(this.wrapping_add(SM_PATH), u64::MAX);
-    c.sw(this.wrapping_add(SM_PATH_PTR), 0);
-    c.sw(this.wrapping_add(SM_PATH_COUNT), 0);
-    c.sw(this.wrapping_add(SM_PATH_LEN), 0);
+    let follower = this.wrapping_add(SM_PATH);
+    c.with_view(follower, PathFollower::reset);
     c.sw(this.wrapping_add(SM_FIELD_4C), 0);
 
     let deg2rad_addr = gp_minus(c, GP_DEG2RAD);
@@ -267,11 +263,7 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
     c.sw(this.wrapping_add(SM_END), end.0 as u64);
 
     let path = c.lw(desc.wrapping_add(DESC_PATH));
-    call_full(
-        c,
-        SPLINE_INIT_PATH,
-        [sx(this.wrapping_add(SM_PATH)), path, 0, 0, 0, 0, 0, 0],
-    )?;
+    call_full(c, SPLINE_INIT_PATH, [sx(follower), path, 0, 0, 0, 0, 0, 0])?;
 
     let speed = rdf(c, desc.wrapping_add(DESC_SPEED));
     c.f[12] = speed.0;
@@ -281,7 +273,7 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
     let initial = if FpuF32::ZERO.le(speed_now) {
         FpuF32::ZERO
     } else {
-        rdf(c, this.wrapping_add(SM_PATH_LEN))
+        c.read_object(follower, PathFollower::length)
     };
     c.sw(this.wrapping_add(SM_DIST), initial.0 as u64);
 
@@ -308,7 +300,7 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
     let clamp = if below {
         true
     } else {
-        let len = rdf(c, this.wrapping_add(SM_PATH_LEN));
+        let len = c.read_object(follower, PathFollower::length);
         len.lt(dist)
     };
     if clamp {
@@ -904,6 +896,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row
     /// `multiparticle_2`).
@@ -1025,12 +1018,15 @@ mod tests {
         fake_spline_init_path s11 OVERRIDE_003451C0 f_003451c0__generated |c| {
             let out = c.g[A0][0] as u32;
             let path = c.g[A1][0] as u32;
-            c.bus.write32(out, path);
-            c.bus.write32(out.wrapping_add(4), 0);
             let node = c.bus.read32(CFG + CFG_PATH_NODE);
             let len = c.bus.read32(CFG + CFG_PATH_LEN);
-            c.bus.write32(out.wrapping_add(8), node);
-            c.bus.write32(out.wrapping_add(0xc), len);
+            // The live follower on the typed side, the block on the generated one.
+            c.with_view(out, |f: &mut PathFollower| {
+                f.id = path;
+                f.index = 0;
+                f.key = node;
+                f.length = f32::from_bits(len);
+            });
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -1166,7 +1162,10 @@ mod tests {
     pair!(
         old_spline_modifier_ctor,
         new_spline_modifier_ctor,
-        ssx3_ee::s11::f_00359460__generated,
+        |c: &mut Cpu| {
+            c.release_object(SPL_SELF + SM_PATH);
+            ssx3_ee::s11::f_00359460__generated(c);
+        },
         a_spline_modifier_ctor
     );
 
@@ -1182,6 +1181,9 @@ mod tests {
                 let this = SPL_SELF;
                 let desc = SPL_DESC;
                 fill(c, &mut r, this, 0x100 / 4);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, this + SM_PATH);
+                }
                 fill(c, &mut r, desc, 0x40 / 4);
                 put32(c, GAME_GP.wrapping_sub(GP_DEG2RAD), 0x3c8e_fa36);
                 put32(c, GAME_GP.wrapping_sub(0x2a60), 0x3dcc_cccd);

@@ -18,7 +18,7 @@ ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 default = ["ee-threads"]
 ee-threads = ["dep:ssx3-ee-threads"]
 # The generated code: the old bodies the boundary tests compare against.
-ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference", "ssx3-game-intersect/ee-reference"]
 
 [dev-dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }

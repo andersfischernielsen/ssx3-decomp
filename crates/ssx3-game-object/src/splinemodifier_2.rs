@@ -32,6 +32,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,7 +75,6 @@ const SM_SPEED: u32 = 0x48;
 const SM_STOPPED: u32 = 0x50;
 const SM_ACTIVE: u32 = 0x54;
 const SM_DIRTY: u32 = 0x58;
-const SM_LENGTH: u32 = 0xe4;
 const GP_END_MARGIN_STOP: u32 = 0x2a5c;
 const GP_END_MARGIN_BOUNCE: u32 = 0x2a58;
 const GP_END_MARGIN_STOP4: u32 = 0x2a54;
@@ -648,7 +648,7 @@ pub fn spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
             wrf(c, this.wrapping_add(SM_SPEED), neg_speed);
             wrf(c, this.wrapping_add(SM_POS), neg_pos);
         } else if mode != 4 {
-            let length = rdf(c, this.wrapping_add(SM_LENGTH));
+            let length = c.read_object(this.wrapping_add(SMX_PATH), PathFollower::length);
             pos_out = new_pos + length;
             store_pos = true;
         } else {
@@ -662,7 +662,7 @@ pub fn spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
             c.sw(this.wrapping_add(SM_ACTIVE), 0);
         }
     } else {
-        let length = rdf(c, this.wrapping_add(SM_LENGTH));
+        let length = c.read_object(this.wrapping_add(SMX_PATH), PathFollower::length);
         let past_end = length.le(new_pos);
         if past_end {
             let mode = rd32(c, this.wrapping_add(SM_MODE));
@@ -963,6 +963,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier_2`).
     const GATE: u32 = DATA + 0x2e50;
@@ -1353,7 +1354,10 @@ mod tests {
     pair!(
         old_spline_modifier_update,
         new_spline_modifier_update,
-        ssx3_ee::s11::f_00359698__generated,
+        |c: &mut Cpu| {
+            c.release_object(SELF_UPD + SMX_PATH);
+            ssx3_ee::s11::f_00359698__generated(c);
+        },
         a_spline_modifier_update
     );
 
@@ -1425,7 +1429,10 @@ mod tests {
                 put32(c, SELF_UPD + SM_ACCEL, accel.to_bits());
                 put32(c, SELF_UPD + SM_SPEED, speed.to_bits());
                 put32(c, SELF_UPD + SM_POS, pos.to_bits());
-                put32(c, SELF_UPD + SM_LENGTH, length.to_bits());
+                put32(c, SELF_UPD + SMX_PATH + 0xc, length.to_bits());
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, SELF_UPD + SMX_PATH);
+                }
                 put32(c, SELF_UPD + SM_MODE, mode);
                 put32(c, SELF_UPD + SM_ACTIVE, active);
                 put32(c, SELF_UPD + SM_STOPPED, stopped);
