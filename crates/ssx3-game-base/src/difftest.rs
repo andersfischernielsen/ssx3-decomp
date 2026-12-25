@@ -724,6 +724,10 @@ fn image_bytes() -> &'static [u8] {
             })
             .take(len)
             .collect();
+        for (a, v) in library_constants() {
+            let o = a as usize - at;
+            b[o..o + v.len()].copy_from_slice(&v);
+        }
         if !vectors::replay() {
             for (a, w) in jump_tables() {
                 let o = a as usize - at;
@@ -732,6 +736,26 @@ fn image_bytes() -> &'static [u8] {
         }
         b
     })
+}
+
+/// newlib's constant tables inside the image, written from their definitions (the decimal
+/// literals and strings of newlib's source), not copied from the executable: `dtoa`'s powers of
+/// ten (`__mprec_tens`, `__mprec_bigtens`, `__mprec_tinytens`) and its special-value strings.
+/// With hash words there the conversion loops of `dtoa` and `printf` would not end.
+fn library_constants() -> Vec<(u32, Vec<u8>)> {
+    let doubles = |lits: &mut dyn Iterator<Item = String>| -> Vec<u8> {
+        lits.flat_map(|l| l.parse::<f64>().unwrap().to_le_bytes())
+            .collect()
+    };
+    let big = [16, 32, 64, 128, 256];
+    vec![
+        (0x0049_a8f8, doubles(&mut (0..25).map(|i| format!("1e{i}")))),
+        (0x0049_a9c0, doubles(&mut big.iter().map(|e| format!("1e{e}")))),
+        (0x0049_a9e8, doubles(&mut big.iter().map(|e| format!("1e-{e}")))),
+        (0x0049_aaa0, b"Infinity\0".to_vec()),
+        (0x0049_aab0, b"NaN\0".to_vec()),
+        (0x0049_aab8, b"0\0".to_vec()),
+    ]
 }
 
 /// The word at `addr` of the image [`elf_image`] writes, if `addr` is inside it.
