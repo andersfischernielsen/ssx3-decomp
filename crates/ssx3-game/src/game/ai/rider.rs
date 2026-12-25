@@ -10,7 +10,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 #[cfg(test)]
@@ -29,6 +28,12 @@ use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::vu0::Y;
 #[cfg(test)]
 use ssx3_ee_rt::vu0::Z;
+
+/// The word at `reg + off`.
+#[inline(always)]
+pub(crate) fn lw_4(c: &mut Cpu, reg: usize, off: u32) -> u64 {
+    Addr((c.g[reg][0] as u32).wrapping_add(off)).lw(c)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -171,8 +176,7 @@ pub(crate) mod anim_callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod table {
-
-    pub(crate) use crate::game::fe::feasyncfile::table::STR_CASECMP;
+    pub const STR_CASECMP: u32 = 0x0041_aa88;
 }
 
 // ---------------------------------------------------------------------------

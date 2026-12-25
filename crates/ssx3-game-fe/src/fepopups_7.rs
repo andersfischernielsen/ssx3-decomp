@@ -3745,6 +3745,8 @@ mod tests {
                     0,
                 ][seed as usize % 8];
             }
+            // The destructor hands its flags on: none, delete and wide ones.
+            0x001d_fcc8 => c.g[A1][0] = [0, 1, wide(OBJ, seed)][seed as usize % 3],
             // Branches: which of the three answers the cell getter returns, wide selectors.
             0x001d_f028 => {
                 c.g[A1][0] =

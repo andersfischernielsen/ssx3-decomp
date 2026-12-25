@@ -1422,11 +1422,9 @@ pub(crate) mod tests {
                 | HUD_DRAW_METER_BAR
                 | HUD_DRAW_CONTROL_HINT
                 | HUD_DRAW_PIP_METER
-                | HUD_DRAW_RIDER_INDICATOR
                 | DRAW_COLLECTED_COUNT
                 | DRAW_PROGRESS_METER
                 | DRAW_PROGRESS_METER_MP
-                | HUD_DRAW_SPEEDOMETER
                 | HUD_DRAW_OPTION_ICON_TEXT
         ) || target == VFN + ui::SLOT_ORTHO
             || target == VFN + ui::SLOT_VIEWPORT
@@ -2452,7 +2450,7 @@ pub(crate) mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            256,
+            1280,
             &|c, seed| {
                 machine(c, seed, u64::from(ENTRY), 48);
                 c.pc = ENTRY;

@@ -3191,6 +3191,8 @@ mod tests {
     const FIND_ANSWER: u32 = CTRL + 0x38;
     const SCREEN_ANSWER: u32 = CTRL + 0x40;
     const RIDER_ANSWER_SECOND: u32 = CTRL + 0x50;
+    /// The name hash the screen does not know (0: it knows every name).
+    const MISSING_NAME: u32 = CTRL + 0x58;
     const LOCAL_ADDRESS_WORD: u32 = CTRL + 0x48;
     const VTABLE_SWAP: u32 = CTRL + 0x4c;
     const ANSWERS: u32 = CTRL + 0x100;
@@ -3832,7 +3834,14 @@ mod tests {
                 }
                 c.bus.write64(JOURNAL + 8 * n, hash);
             }
-            0x0039_d860 => answer = c.bus.read64(FIND_ANSWER),
+            0x0039_d860 => {
+                let missing = c.bus.read32(MISSING_NAME);
+                if missing == 0 || a1 as u32 != missing {
+                    answer = c.bus.read64(FIND_ANSWER);
+                } else {
+                    answer = 0;
+                }
+            }
             0x0039_7cc0 => answer = c.bus.read64(SCREEN_ANSWER),
             // The status answer `GetLocalAddr` turns into the local address word.
             0x003f_3cc0 => answer = c.bus.read32(LOCAL_ADDRESS_WORD) as u64,
@@ -3943,7 +3952,9 @@ mod tests {
         c.bus.write32(ENTRY_WORD, entry);
         c.bus.write32(
             UNWIND_AT,
-            if seed % 5 == 4 {
+            if seed >= 240 {
+                fakes::late_stop(seed)
+            } else if seed % 5 == 4 {
                 (seed / 5) % if entry == 0x001e_8200 { 60 } else { 6 }
             } else {
                 u32::MAX
@@ -4213,9 +4224,11 @@ mod tests {
             // game mode byte (0, 1, 2), the state word (heat 1, heat 2, other), the AI count
             // (0..2), the final-round word, the order/flag/progress tables, the two riders, the
             // location name, the locale object and the object every lookup answers.
+            // In six of the seeds that come back the screen has no first option: the init goes on
+            // with the second.
             // Not reached: an event type outside 1..=3 (the old title read address 0 for its
-            // second `%s`), and a missing object (`FIND_ANSWER == 0`: the old row code would call
-            // through a null widget).
+            // second `%s`), and a missing row object (`FIND_ANSWER == 0`: the old row code would
+            // call through a null widget).
             0x001e_5b80 => {
                 let h = fakes::mix(seed as u64 ^ 0x1e5b_8000);
                 c.bus
@@ -4226,6 +4239,10 @@ mod tests {
                 // random word and both bodies walk a huge number of rows.
                 c.bus.write32(APP + 0xc0, STATS);
                 c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                if seed < 240 && seed % 40 == 0 {
+                    let name = sprintf_guest_format(c, OPTION_FORMAT, &[Arg::Int(0)]);
+                    c.bus.write32(MISSING_NAME, str_hash_bytes(&name) as u32);
+                }
                 c.bus.write32(WIDGET + 8, VTABLE_W);
                 c.bus
                     .write16(VTABLE_W + 0x48, ((((h >> 40) % 5) as i16 - 2) * 4) as u16);
@@ -4347,7 +4364,10 @@ mod tests {
                 c.bus
                     .write64(SCREEN_ANSWER, if h % 5 == 0 { 0 } else { SCREEN as u64 });
                 c.bus.write32(THIS + 0x10, ENGINE);
-                c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                c.bus.write64(
+                    FIND_ANSWER,
+                    if (h >> 50) % 4 == 0 { 0 } else { WIDGET as u64 },
+                );
                 c.bus.write32(WIDGET + 8, VTABLE_W);
                 c.bus
                     .write16(VTABLE_W + 0x48, ((((h >> 40) % 5) as i16 - 2) * 4) as u16);
@@ -5145,7 +5165,7 @@ mod tests {
         ssx3_ee::s04::f_001e5b80__generated,
         freestyle_standings_init_a,
         0x001e_5b80,
-        96,
+        960,
         boundary
     );
 
@@ -5163,7 +5183,7 @@ mod tests {
         ssx3_ee::s04::f_001e8200__generated,
         finish_ov2_init_a,
         0x001e_8200,
-        128,
+        2900,
         boundary
     );
 

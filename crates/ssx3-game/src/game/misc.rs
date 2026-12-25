@@ -2342,8 +2342,6 @@ pub(crate) mod tests {
 
     use crate::difftest::require_paths;
 
-    pub(crate) use crate::game::fe::ovstatehud::tests::obj;
-
     /// Rider_TurnAroundIfBackward: braking (no turn), moving forward (no
     /// turn) and moving backward (turn: rebuild the world matrix and toggle
     /// the stance through the real callees).
@@ -2646,6 +2644,12 @@ pub(crate) mod tests {
     use crate::difftest::check_paths;
 
     use crate::difftest::events::driven;
+
+    /// A 16-byte aligned object in the lower half of the test data area
+    /// (clear of the fake-call log at 0x90_0000).
+    pub(crate) fn obj(r: &mut Rng) -> u32 {
+        DATA + (r.next_u32() & 0x7_fff0)
+    }
 
     driven!(c_comm_system_ctor_generated, ee::s06::f_002558c0__generated);
 

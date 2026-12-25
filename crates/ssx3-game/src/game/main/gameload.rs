@@ -15,14 +15,18 @@ use crate::call::Unwound;
 
 use crate::events::back_edge_unwinds;
 
-pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw;
-
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// The word at `reg + off`.
+#[inline(always)]
+pub(crate) fn lw(c: &mut Cpu, reg: usize, off: u32) -> u64 {
+    Addr((c.g[reg][0] as u32).wrapping_add(off)).lw(c)
+}
 
 /// `gp + off` (a gp-relative global) as a guest address.
 #[inline(always)]

@@ -5074,8 +5074,8 @@ mod tests {
             }
             0x001e_4578 => {
                 message_center_object(c, rng, seed);
-                let keys: [u64; 10] = [4, 5, 6, 7, 8, 9, 3, 10, 0x1_0000_0004, u64::MAX];
-                put(c, this, 0, keys[seed as usize % 10], value(2), 0);
+                let keys: [u64; 11] = [4, 5, 6, 7, 8, 9, 3, 10, 0x1_0000_0004, u64::MAX, 0];
+                put(c, this, 0, keys[seed as usize % 11], value(2), 0);
             }
             0x001e_4610 => {
                 message_center_object(c, rng, seed);

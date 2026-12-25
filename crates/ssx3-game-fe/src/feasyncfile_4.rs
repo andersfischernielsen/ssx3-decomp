@@ -4242,7 +4242,9 @@ mod tests {
         c.bus.write32(CALL_COUNT, 0);
         c.bus.write32(
             UNWIND_AT,
-            if seed % 4 != 3 {
+            if seed >= 240 {
+                fakes::late_stop(seed)
+            } else if seed % 4 != 3 {
                 u32::MAX
             } else {
                 (seed / 4) % 12
@@ -4492,8 +4494,12 @@ mod tests {
                     0xe1,
                     0x100,
                     0x1_0000_00f3,
-                    0x10c,
+                    0x40,
                 ][s as usize % 16];
+                if s >= 8000 {
+                    // Each of an event's first calls stopped.
+                    c.bus.write32(UNWIND_AT, s / 16 % 5);
+                }
             }
             0x001b_1a08 => {
                 c.g[A1][0] = [0, 1, 0x1_0000_0000][s as usize % 3];
@@ -4990,7 +4996,7 @@ mod tests {
         0x001b_15d8,
         ssx3_ee::s03::f_001b15d8__generated,
         online_select_v31_a,
-        96,
+        9760,
         result
     );
     boundary_test!(

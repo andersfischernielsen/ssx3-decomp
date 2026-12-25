@@ -9606,7 +9606,7 @@ mod tests {
         gal_handle_input_boundary,
         0x001c_f270,
         gal_handle_input_a,
-        240,
+        2400,
         result
     );
 

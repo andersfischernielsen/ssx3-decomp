@@ -5418,6 +5418,10 @@ mod tests {
         }
         // The localisation getter (slot 4 of the locale's table): wide text.
         if target == FAKE_BASE + 0x40 && entry != PAUSE_BEO_ACTION {
+            // (Now and then none, which the options screen checks for.)
+            if entry == PAUSE_BEO_INIT && (h >> 33).is_multiple_of(8) {
+                return Some(0);
+            }
             return Some(sx(WIDE_POOL + 0x40 * ((h >> 28) as u32 % 4)));
         }
         if entry != PAUSE_SR_V26 {
@@ -5540,7 +5544,9 @@ mod tests {
         c.bus.write32(ENTRY, entry);
         c.bus.write32(
             UNWIND_AT,
-            if seed % 4 != 3 {
+            if seed >= 240 {
+                fakes::late_stop(seed)
+            } else if seed % 4 != 3 {
                 u32::MAX
             } else {
                 (seed / 4) % 12
@@ -7191,7 +7197,7 @@ mod tests {
         PAUSE_BEO_INIT,
         ssx3_ee::s04::f_001f9188__generated,
         be_options_init_a,
-        96,
+        960,
         be_options_init_setup
     );
     // Events 5 (the save item or another tag), 6, 9 for each control and for none, other events,

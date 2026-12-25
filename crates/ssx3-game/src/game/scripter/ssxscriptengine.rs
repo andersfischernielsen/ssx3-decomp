@@ -12,15 +12,32 @@ use crate::call::guest;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::festateloadhint::lqsp;
-pub(crate) use crate::game::fe::festateloadhint::p_3 as p_4;
-pub(crate) use crate::game::fe::festateloadhint::sqsp;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// `lq reg, off(sp)`.
+#[inline(always)]
+pub(crate) fn lqsp(c: &mut Cpu, reg: usize, off: u32) {
+    let a = (c.g[SP][0] as u32).wrapping_add(off);
+    c.lq(reg, a);
+}
+
+/// `a + o`, 32-bit.
+#[inline(always)]
+pub(crate) fn p_4(a: u32, o: u32) -> u32 {
+    a.wrapping_add(o)
+}
+
+/// `sq reg, off(sp)`.
+#[inline(always)]
+pub(crate) fn sqsp(c: &mut Cpu, reg: usize, off: u32) {
+    let a = (c.g[SP][0] as u32).wrapping_add(off);
+    c.sq(reg, a);
+}
 
 /// A `gp`-relative global.
 #[inline(always)]
@@ -38,11 +55,20 @@ pub(crate) mod callee {
     use super::Callee;
     use super::ee;
 
-    pub(crate) use crate::game::fe::festaterewards::callee::GET_SEQ_PROCESS_ID;
+    pub const GET_SEQ_PROCESS_ID: Callee = Callee {
+        addr: 0x0028_2be0,
+        f: ee::s07::f_00282be0,
+    };
 
-    pub(crate) use crate::game::fe::festaterewards::callee::SCRIPT_LIST_ON_SEQ_START;
+    pub const SCRIPT_LIST_ON_SEQ_START: Callee = Callee {
+        addr: 0x0027_72c0,
+        f: ee::s07::f_002772c0,
+    };
 
-    pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
+    pub const SEQ_LISTENER_ON_START: Callee = Callee {
+        addr: 0x0028_29d0,
+        f: ee::s07::f_002829d0,
+    };
 
     pub const SCRIPT_LIST_ADD: Callee = Callee {
         addr: 0x0027_5dd8,
@@ -3819,8 +3845,6 @@ pub(crate) mod tests {
     use crate::difftest::RA as TEST_RA;
     use crate::difftest::SP;
 
-    pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------- ScriptViewObj_Update
@@ -4012,6 +4036,11 @@ pub(crate) mod tests {
     pub(crate) use crate::game::main::gameload::game_module_load_world;
     use ssx3_ee_rt::funcs::FnEntry;
     use ssx3_ee_rt::funcs::register_functions;
+
+    /// A 32-bit word of test data.
+    pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
     /// `cGame_loadTrack` makes about 40 calls, most unported. Like
     /// `cGame_load`'s test it runs in a child process (this test binary, this
     /// one test, `--exact`) whose function table holds only the stub below:

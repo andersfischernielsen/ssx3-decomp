@@ -5152,7 +5152,9 @@ mod tests {
         w32(c, ENTRY_WORD, entry);
         w32(c, OWN_TEXT, 0);
         // A quarter of the fixtures unwind at one of the first calls.
-        let unwind = if seed % 4 == 3 {
+        let unwind = if seed >= 240 {
+            fakes::late_stop(seed)
+        } else if seed % 4 == 3 {
             (seed / 4) % 10
         } else {
             u32::MAX
@@ -5371,6 +5373,10 @@ mod tests {
         w32(c, CHILD + 0x18, pick(&[0u32, 0x832, 7], seed / 5));
         w32(c, THIS + acct::POPUP_EVENT, pick(&[0u32, 15, 17], seed / 7));
         arguments(c, &[wide(THIS, seed), wide(CHILD, seed + 1), message]);
+        if seed >= 5280 {
+            // Each of a message's first calls stopped, in every state.
+            w32(c, UNWIND_AT, seed / 264 % 4);
+        }
     }
 
     fn prep_acct_ctor(c: &mut Cpu, rng: &mut Rng, seed: u32) {
@@ -6424,7 +6430,7 @@ mod tests {
             ssx3_ee::s03::f_001b84d8__generated,
             account_mem_on_child_event_a,
             0x001b_84d8,
-            264,
+            7920,
             &prep_acct_child,
         );
     }
@@ -6556,7 +6562,7 @@ mod tests {
             ssx3_ee::s03::f_001b8c38__generated,
             step1_on_widget_action_a,
             0x001b_8c38,
-            288,
+            7920,
             &prep_step1_action,
         );
     }
@@ -6592,7 +6598,7 @@ mod tests {
             ssx3_ee::s03::f_001b92c8__generated,
             step1_on_edit_done_popup_event_a,
             0x001b_92c8,
-            66,
+            2900,
             &prep_step1_kind,
         );
     }

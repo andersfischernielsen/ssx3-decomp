@@ -6349,8 +6349,14 @@ mod tests {
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..16 => u32::MAX,
+                16..240 => seed % 12,
+                _ => fakes::late_stop(seed),
+            },
+        );
         c.bus
             .write32(NULL_MASK, [0u32, 0, 3, 0, 1, 0, 7, 0][seed as usize % 8]);
         // Stack words the old body reads but never writes differ between the two frames.
@@ -6984,8 +6990,15 @@ mod tests {
             let mask = if seed % 3 == 0 {
                 0
             } else {
-                (fakes::mix(seed as u64) >> 9) as u32 & 0x3f
+                (fakes::mix(seed as u64) >> 9) as u32 & 0x1ff
             };
+            // And one location of each table (its label is not null-checked: the words go to 0).
+            let j = seed / 3 % 4;
+            let locations = [
+                format!("Peak1RaceLoc{j}"),
+                format!("Peak2FreestyleLoc{j}"),
+                format!("Peak3FreerideLoc{j}"),
+            ];
             set_null_names(
                 c,
                 &[
@@ -6995,6 +7008,9 @@ mod tests {
                     "Mountain",
                     "ConfirmMenu_Yes",
                     "ConfirmMenu_No",
+                    &locations[0],
+                    &locations[1],
+                    &locations[2],
                 ],
                 mask,
             );
@@ -7005,7 +7021,7 @@ mod tests {
             0x0020_0de8,
             ee::s05::f_00200de8__generated,
             peaktexts::setup_peak_texts_a,
-            192,
+            1920,
             setup
         );
     }
@@ -7827,6 +7843,10 @@ mod tests {
             c.bus.write32(NULL_MASK, 0);
             c.bus.write32(NULLS, 0);
             set_gp(c, GP_MAP_STATE, [2u32, 0, 1, 2, 2, 2][digit(seed, 90, 6)]);
+            if digit(seed, 91, 16) == 0 {
+                // An event that is neither race, freestyle nor freeride: no arm.
+                set_gp(c, GP_SELECTED_EVENT, 3);
+            }
         }
 
         boundary_test!(
@@ -7834,7 +7854,7 @@ mod tests {
             0x0020_7430,
             ee::s05::f_00207430__generated,
             eventlist::refresh_event_list_a,
-            256,
+            2560,
             setup
         );
     }

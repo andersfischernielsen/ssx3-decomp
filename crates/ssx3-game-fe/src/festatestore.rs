@@ -2300,7 +2300,7 @@ mod tests {
         fakes::boundary_mapped(
             ssx3_ee::s02::f_00185268__generated,
             on_widget_action_a,
-            152,
+            928,
             &|c, seed| {
                 setup(c, seed, 0x0018_5268);
                 c.bus.write32(ACTION_TEST, 1);
@@ -2343,8 +2343,23 @@ mod tests {
                         c.bus.write32(MUTATE, 0);
                         c.bus.write32(RIGHT + MENU_SELECTED, 0);
                     }
+                } else if seed >= 664 {
+                    // The other events: an item under neither menu, then each call stopped.
+                    c.g[A2][0] = [5, 6, 7, 1][seed as usize % 4];
+                    if seed < 672 {
+                        c.bus.write32(WIDGET + WIDGET_PARENT, 0);
+                    } else {
+                        let parent = if (seed - 672) % 8 < 4 { LEFT } else { RIGHT };
+                        c.bus.write32(WIDGET + WIDGET_PARENT, parent);
+                        c.bus.write32(UNWIND, (seed - 672) / 8);
+                    }
                 } else if seed < 40 || seed >= 112 {
-                    let mode = if seed >= 112 { 1 } else { seed % 8 };
+                    // From 152 on every purchase case is stopped at each of its first 64 calls.
+                    let mode = match seed {
+                        0..112 => seed % 8,
+                        112..152 => 1,
+                        _ => (seed - 152) / 64,
+                    };
                     c.bus.write64(
                         ASSIGN_RESULT,
                         if mode % 2 == 0 { 0x1234_0000_0000 } else { 0 },
@@ -2380,7 +2395,12 @@ mod tests {
                             c.bus.write64(ALLOCATION_RESULT, 0);
                         }
                     } else {
-                        c.bus.write32(UNWIND, seed - 112);
+                        let stop = if seed < 152 {
+                            seed - 112
+                        } else {
+                            (seed - 152) % 64
+                        };
+                        c.bus.write32(UNWIND, stop);
                     }
                 } else if seed < 56 {
                     c.g[A2][0] = 7;
