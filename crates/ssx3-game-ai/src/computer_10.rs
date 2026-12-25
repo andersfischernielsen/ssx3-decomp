@@ -313,6 +313,9 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
 pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     framed(c, 0x70, |c, buf| {
         let marker = own(this);
+        // Without a marker nothing writes the distance, but the trick plan reads it. The original
+        // finds what its stack held, nearly always 0.
+        wr32(c, at(buf, 0x18), 0);
         c.g[T0][0] = sx(at(buf, 0x18));
         c.g[T1][0] = sx(at(buf, 0x1c));
         c.g[T2][0] = sx(at(buf, 0x20));
@@ -1089,12 +1092,15 @@ mod tests {
     fn fake_jump(c: &mut Cpu) {
         let regs = [A0, A1, A2, A3, T0, T1, T2].map(|r| reg(c, r));
         let n = record(c, C_JUMP, &regs);
-        for (k, out) in regs[2..].iter().enumerate() {
-            let v = word(c, T_OUT + 0x20 * k as u32, n);
-            c.bus.write32(*out, v);
+        // As the real one: without a marker the out words stay as they are.
+        let found = word(c, T_FOUND, n);
+        if found != 0 {
+            for (k, out) in regs[2..].iter().enumerate() {
+                let v = word(c, T_OUT + 0x20 * k as u32, n);
+                c.bus.write32(*out, v);
+            }
         }
-        let v = word(c, T_FOUND, n);
-        answer(c, v);
+        answer(c, found);
     }
 
     /// `PlanAirTricks`: records `a0`..`a3` and `t0`.
@@ -1392,6 +1398,15 @@ mod tests {
 
     // --- ThinkRailslide. ---------------------------------------------------------------------------
 
+    /// The adapter with other leftovers on the stack than the original finds (0): the distance
+    /// without a marker must not come from there.
+    fn think_railslide_on_used_stack(c: &mut Cpu) {
+        for a in (STACK - 0x400..STACK).step_by(4) {
+            c.bus.write32(a, 0xffff_ffff);
+        }
+        a_computer_actor_rider_think_railslide(c);
+    }
+
     /// Every branch: a jump marker found with a trick to plan (the plan call with its five
     /// registers) and without (the trick word zero) and none found; the balance as above with the
     /// dead zone 0.1; the rider in states 3, 4 and others (lean skipped or taken), the layer
@@ -1402,7 +1417,7 @@ mod tests {
     fn computer_actor_rider_think_railslide_boundary() {
         run(
             ssx3_ee::s00::f_0010aed8__generated,
-            a_computer_actor_rider_think_railslide,
+            think_railslide_on_used_stack,
             0x0010_aed8,
             3000,
             &|c, r| {
