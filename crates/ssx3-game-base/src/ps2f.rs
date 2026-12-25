@@ -67,6 +67,17 @@ pub fn msub4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
     value::msub4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
 }
 
+/// The rows of a matrix weighted by the lanes of `v`: `rows[0] * v.x + rows[1] * v.y + rows[2] *
+/// v.z + rows[3] * v.w`, summed in that order. `rows` applied to a vector, and one row of a matrix
+/// product.
+#[inline(always)]
+pub fn combine_rows(rows: &[[VuF32; 4]; 4], v: [VuF32; 4]) -> [VuF32; 4] {
+    let acc = mul4(rows[0], [v[0]; 4]);
+    let acc = madd4(acc, rows[1], [v[1]; 4]);
+    let acc = madd4(acc, rows[2], [v[2]; 4]);
+    madd4(acc, rows[3], [v[3]; 4])
+}
+
 impl std::ops::Add for VuF32 {
     type Output = VuF32;
     #[inline]
@@ -274,6 +285,46 @@ mod tests {
             s ^= s >> 17;
             s ^= s << 5;
             assert_eq!((VuF32(s) - VuF32(s)).0, 0, "{s:#x}");
+        }
+    }
+
+    /// Any bits, and matrices of ordinary size with a word at an edge of the format.
+    #[test]
+    fn combine_rows_is_the_sum_lane_by_lane() {
+        let mut s = 0x9e37_79b9u32;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s
+        };
+        let edges = [
+            0,
+            0x8000_0000,
+            1,
+            0x007f_ffff,
+            0x0080_0000,
+            0x7f7f_ffff,
+            0xffff_ffff,
+        ];
+        for i in 0..200_000 {
+            let mut m = [[VuF32::ZERO; 4]; 5];
+            for lane in m.iter_mut().flatten() {
+                let bits = next();
+                let ordinary = (bits & 0x83ff_ffff) + 0x3c00_0000;
+                *lane = VuF32(if i % 2 == 0 { bits } else { ordinary });
+            }
+            m[next() as usize % 5][next() as usize % 4] = VuF32(edges[next() as usize % 7]);
+            let [a, b, c, d, v] = m;
+            let sum = |l: usize| {
+                let acc = VuF32::madd(a[l] * v[0], b[l], v[1]);
+                VuF32::madd(VuF32::madd(acc, c[l], v[2]), d[l], v[3])
+            };
+            assert_eq!(
+                combine_rows(&[a, b, c, d], v),
+                [0, 1, 2, 3].map(sum),
+                "{m:x?}"
+            );
         }
     }
 }

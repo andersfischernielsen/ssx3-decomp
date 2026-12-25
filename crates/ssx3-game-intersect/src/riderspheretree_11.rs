@@ -26,7 +26,7 @@
 //! and never reads it). Still assumed: the objects do not overlap the 0x1a0-byte stack frame.
 
 use crate::abi::{arg, ret};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -34,8 +34,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 type V4 = [VuF32; 4];
 /// The x, y and z lanes.
 type V3 = [VuF32; 3];
-/// The patch: four matrices of four rows each; a row is the lanes x, y, z.
-type Patch = [[V3; 4]; 4];
+/// The patch: four matrices of four rows each. Only the lanes x, y and z of a row are used.
+type Patch = [[V4; 4]; 4];
 
 // --- Guest layout. -----------------------------------------------------------------------------
 
@@ -109,19 +109,8 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// The four-lane vector times the four rows of `m` (`mula`, `madda`, `madda`, `madd` with the
-/// lanes of `x` as the scalars): lane `l` is `r0[l]*x0 + r1[l]*x1 + r2[l]*x2 + r3[l]*x3`.
-fn mtx_vec(m: &[V3; 4], x: V4) -> V3 {
-    std::array::from_fn(|l| {
-        let acc = m[0][l] * x[0];
-        let acc = VuF32::madd(acc, m[1][l], x[1]);
-        let acc = VuF32::madd(acc, m[2][l], x[2]);
-        VuF32::madd(acc, m[3][l], x[3])
-    })
-}
-
 /// Lane `l` of the four vectors, as one vector.
-fn column(c: &[V3; 4], l: usize) -> V4 {
+fn column(c: &[V4; 4], l: usize) -> V4 {
     [c[0][l], c[1][l], c[2][l], c[3][l]]
 }
 
@@ -132,8 +121,7 @@ fn read_patch(c: &mut Cpu, patch: u32) -> Patch {
                 .wrapping_add(PATCH_MATRICES)
                 .wrapping_add(MATRIX_SIZE * k as u32)
                 .wrapping_add(ROW_SIZE * r as u32);
-            let q = rdq(c, at);
-            [q[0], q[1], q[2]]
+            rdq(c, at)
         })
     })
 }
@@ -156,8 +144,8 @@ fn evaluate(m: &Patch, u: FpuF32, v: FpuF32) -> Surface {
     let dupow = [vu(u2 * THREE), vu(u + u), one, VuF32::ZERO];
     let dvpow = [vu(v2 * THREE), vu(v + v), one, VuF32::ZERO];
     // One product per matrix with `(u^3, u^2, u, 1)`, and with its derivative for `dP/du`.
-    let cu: [V3; 4] = std::array::from_fn(|k| mtx_vec(&m[k], upow));
-    let cdu: [V3; 4] = std::array::from_fn(|k| mtx_vec(&m[k], dupow));
+    let cu = m.map(|rows| combine_rows(&rows, upow));
+    let cdu = m.map(|rows| combine_rows(&rows, dupow));
     Surface {
         pos: std::array::from_fn(|l| vdot(column(&cu, l), vpow)),
         du: std::array::from_fn(|l| fp(vdot(vpow, column(&cdu, l)))),

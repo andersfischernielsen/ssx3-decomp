@@ -26,7 +26,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -1185,14 +1185,7 @@ fn mat_mul(c: &mut Cpu, lhs: &BoneMatrix, rhs: u32, out: u32) {
         rd_lanes(c, rhs.wrapping_add(0x30)),
     ];
     for (k, b) in r.iter().enumerate() {
-        let mut row = [VuF32::ZERO; 4];
-        for (i, lane) in row.iter_mut().enumerate() {
-            let mut acc = l[0][i] * b[0];
-            acc = VuF32::madd(acc, l[1][i], b[1]);
-            acc = VuF32::madd(acc, l[2][i], b[2]);
-            *lane = VuF32::madd(acc, l[3][i], b[3]);
-        }
-        wr_lanes(c, out.wrapping_add(0x10 * k as u32), row);
+        wr_lanes(c, out.wrapping_add(0x10 * k as u32), combine_rows(&l, *b));
     }
 }
 
