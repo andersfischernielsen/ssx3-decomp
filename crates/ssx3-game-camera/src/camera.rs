@@ -4350,6 +4350,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use ssx3_game_base::difftest::Portable as _;
     // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
     const CA_POS: u32 = 0x20;
     const CA_VEL: u32 = 0x40;
@@ -5029,7 +5030,7 @@ mod tests {
             let k = if hz == 60 {
                 fc(0.97)
             } else {
-                FpuF32(0.97f32.powf(60.0 / hz as f32).to_bits())
+                FpuF32(0.97f32.ppowf(60.0 / hz as f32).to_bits())
             };
             assert_eq!(got, (fc(100.0) * k).0, "rate {hz}");
         }

@@ -828,6 +828,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     // Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
     const PRED_SURFACE: u32 = 0x90;
     const PRED_NORMAL: u32 = 0x10;
@@ -1061,8 +1062,8 @@ mod tests {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
             rec_words(c, &[18, f12]);
             let x = f32::from_bits(f12);
-            c.bus.write32(a0, x.sin().to_bits());
-            c.bus.write32(a1, x.cos().to_bits());
+            c.bus.write32(a0, x.psin().to_bits());
+            c.bus.write32(a1, x.pcos().to_bits());
             0
         }
         fake_apply_rumble s00 OVERRIDE_00125B18 f_00125b18__generated |c| {

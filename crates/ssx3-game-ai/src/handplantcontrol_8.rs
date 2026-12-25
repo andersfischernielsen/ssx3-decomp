@@ -802,6 +802,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     // The raw layouts of the typed parts the fixtures write.
     const RS_ANGLE: u32 = 0x10;
     const RS_ENTRY_ANGLE: u32 = 0x1c;
@@ -969,7 +970,7 @@ mod tests {
         };
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated 0x0031_c228 |c| {
             let x = f32::from_bits(c.f[12]);
-            c.f[0] = x.atan().to_bits();
+            c.f[0] = x.patan().to_bits();
             c.pc = c.g[RA][0] as u32;
         };
         fake_rail_frame s01 OVERRIDE_0013BD80 f_0013bd80__generated 0x0013_bd80 |c| {

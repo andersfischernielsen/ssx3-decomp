@@ -1850,7 +1850,7 @@ mod board_press_tests {
                     c.bus
                         .write32(rec + 4, values[(i * 3 + seed as usize) % values.len()]);
                     let min = if marker == Some(i) {
-                        mins[(r.next_u32() as usize) % mins.len()].min(range_hi)
+                        crate::difftest::fmin(mins[(r.next_u32() as usize) % mins.len()], range_hi)
                     } else {
                         mins[(i + seed as usize + 1) % mins.len()]
                     };

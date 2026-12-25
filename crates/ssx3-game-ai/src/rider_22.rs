@@ -863,6 +863,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
     use crate::difftest::{DATA, Rng, SP, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64c0;
@@ -1030,8 +1031,8 @@ mod tests {
             // The sine and cosine of the angle, written through the pointers like the real one.
             0x0031_be50 => {
                 let x = f32::from_bits(c.f[12]);
-                c.bus.write32(a[0], x.sin().to_bits());
-                c.bus.write32(a[1], x.cos().to_bits());
+                c.bus.write32(a[0], x.psin().to_bits());
+                c.bus.write32(a[1], x.pcos().to_bits());
             }
             _ => {}
         }

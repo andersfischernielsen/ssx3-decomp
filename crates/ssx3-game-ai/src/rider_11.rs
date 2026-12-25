@@ -727,6 +727,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6400;
@@ -859,7 +860,7 @@ mod tests {
         fake_model_render s10 OVERRIDE_00310640 f_00310640__generated |c| { 0 }
         // The arctangent of `f12` (a function of its argument alone).
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
-            let y = f32::from_bits(c.f[12]).atan();
+            let y = f32::from_bits(c.f[12]).patan();
             c.f[0] = if y.is_finite() { y.to_bits() } else { 0 };
             0
         }
@@ -867,7 +868,7 @@ mod tests {
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let (a0, a1) = (reg32(c, A0), reg32(c, A1));
             let bits = c.f[12];
-            let (mut s, mut co) = f32::from_bits(bits).sin_cos();
+            let (mut s, mut co) = f32::from_bits(bits).psin_cos();
             if !s.is_finite() || !co.is_finite() {
                 s = 0.0;
                 co = 1.0;
@@ -1247,7 +1248,7 @@ mod tests {
                 n[0].to_bits(),
                 n[1].to_bits(),
                 n[2].to_bits(),
-                offset.to_bits(),
+                ssx3_game_base::difftest::canon(offset),
             ]
         })
     }

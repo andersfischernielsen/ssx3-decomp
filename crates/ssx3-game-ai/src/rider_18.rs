@@ -534,6 +534,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::difftest::Portable as _;
 
     /// The owner (`rider_handler`): take-off frame at +0x10, jump flag at +0x14.
     const OWNER_FRAME: u32 = 0x10;
@@ -598,12 +599,12 @@ mod tests {
         // The math functions answer in f0, from their argument.
         fake_cos s10 OVERRIDE_0031C040 f_0031c040__generated |c| {
             let x = f32::from_bits(c.f[12]);
-            c.f[0] = x.cos().to_bits();
+            c.f[0] = x.pcos().to_bits();
             0
         }
         fake_sin s10 OVERRIDE_0031BF60 f_0031bf60__generated |c| {
             let x = f32::from_bits(c.f[12]);
-            c.f[0] = x.sin().to_bits();
+            c.f[0] = x.psin().to_bits();
             0
         }
         fake_main_state s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| {

@@ -621,6 +621,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::difftest::Portable as _;
 
     /// The wipeout part's words the fixtures write raw.
     const WS_LAUNCHED: u32 = 0x0;
@@ -886,8 +887,8 @@ mod tests {
             let angle = c.f[12];
             sink(c, &[ps, pc, angle]);
             let a = f32::from_bits(angle);
-            c.bus.write32(ps, a.sin().to_bits());
-            c.bus.write32(pc, a.cos().to_bits());
+            c.bus.write32(ps, a.psin().to_bits());
+            c.bus.write32(pc, a.pcos().to_bits());
             answer(c, 0)
         };
         fake_slot_force s01 OVERRIDE_0015D050 f_0015d050__generated |c| {

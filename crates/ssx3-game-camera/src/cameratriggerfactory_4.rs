@@ -1089,6 +1089,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::difftest::Portable as _;
     const ALGORITHM_TARGET: u32 = 0x30;
     const SPOKE_FOCUS: u32 = 0x20;
     const SPOKE_EYE: u32 = 0x40;
@@ -2439,7 +2440,11 @@ mod tests {
             let mut old = spoke_at(hz, 0, -80.0, [1.0, 0.0]);
             let keep = f32::from_bits(old.bus.read32(gp_at(KEEP)));
             assert!(keep > 0.9 && keep < 1.0);
-            put32(&mut old, gp_at(KEEP), keep.powf(60.0 / hz as f32).to_bits());
+            put32(
+                &mut old,
+                gp_at(KEEP),
+                keep.ppowf(60.0 / hz as f32).to_bits(),
+            );
             spoke_step(&mut typed, a_spoke_chase_camera_algorithm_update);
             spoke_step(&mut old, ssx3_ee::s02::f_00178208__generated);
             for field in [SPOKE_FOCUS, SPOKE_EYE, SPOKE_EYE_DIRECTION] {
@@ -2477,12 +2482,12 @@ mod tests {
     #[test]
     fn spoke_chase_camera_heading_follows_the_rate() {
         for start in [10.0f32, 45.0, 90.0] {
-            let (sin, cos) = start.to_radians().sin_cos();
+            let (sin, cos) = start.to_radians().psin_cos();
             let sample = |hz| -> Vec<f32> {
                 let mut c = spoke_at(hz, 0, -200.0, [cos, sin]);
                 spoke_second(&mut c, hz, SPOKE_EYE_DIRECTION)
                     .iter()
-                    .map(|v| v[1].atan2(v[0]).to_degrees())
+                    .map(|v| v[1].patan2(v[0]).to_degrees())
                     .collect()
             };
             let stock = sample(60);

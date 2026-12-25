@@ -553,6 +553,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::difftest::Portable as _;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardtrailfx_6`).
@@ -1098,7 +1099,7 @@ mod tests {
                 c.bus.write32(LOG_R_N, 0);
                 for i in 0..640u32 {
                     let a = (i as f32) * (std::f32::consts::TAU / 512.0);
-                    c.bus.write32(SINE + 4 * i, a.sin().to_bits());
+                    c.bus.write32(SINE + 4 * i, a.psin().to_bits());
                 }
                 let cx = [320.0f32, -40.0, 700.0, 100.0, 0.0, 640.0][(seed % 6) as usize];
                 let cy = [240.0f32, 20.0, 500.0, 0.0, 480.0, 300.0][((seed / 6) % 6) as usize];

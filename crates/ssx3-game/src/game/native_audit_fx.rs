@@ -1162,6 +1162,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_game_base::difftest::Portable as _;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1277,7 +1278,7 @@ mod tests {
     }
 
     fn sine(bits: u32) -> u32 {
-        f32::from_bits(bits).sin().to_bits()
+        f32::from_bits(bits).psin().to_bits()
     }
 
     /// The burst call takes `t0` and the strength in `f12` as well, and reads the position the

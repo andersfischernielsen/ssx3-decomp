@@ -56,6 +56,92 @@ pub fn install_ports() {
     });
 }
 
+/// The bits of a host float a fixture computed, with every NaN as one pattern: which NaN an
+/// operation on NaNs gives (its sign and payload) differs between architectures, and a recorded
+/// outcome must replay anywhere. Use it in place of `to_bits` on host arithmetic that can meet
+/// a NaN (an edge float, random bits).
+pub fn canon(v: f32) -> u32 {
+    if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() }
+}
+
+/// `a.min(b)` with the same answer everywhere: `f32::min` may give either zero for `-0.0` and
+/// `0.0` (arm64 gives `-0.0`, as this does) and either input for a NaN (this gives the other).
+pub fn fmin(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b < a || (b == a && b.is_sign_negative()) {
+        b
+    } else {
+        a
+    }
+}
+
+/// Transcendental functions for fixtures (fakes of the game's `sinf`, `atanf`, ...) that give
+/// the same bits on every platform: the host's libm differs between macOS and glibc in the last
+/// place, and a recorded outcome must replay anywhere. Use these in test code, never
+/// `f32::sin` and friends (`psin` for `sin`, and so on).
+pub trait Portable: Copy {
+    fn psin(self) -> Self;
+    fn pcos(self) -> Self;
+    fn ptan(self) -> Self;
+    fn pasin(self) -> Self;
+    fn pacos(self) -> Self;
+    fn patan(self) -> Self;
+    fn patan2(self, x: Self) -> Self;
+    fn pexp(self) -> Self;
+    fn pln(self) -> Self;
+    fn ppowf(self, e: Self) -> Self;
+    fn phypot(self, b: Self) -> Self;
+    fn psin_cos(self) -> (Self, Self) {
+        (self.psin(), self.pcos())
+    }
+}
+
+macro_rules! portable {
+    ($t:ty, $sin:ident, $cos:ident, $tan:ident, $asin:ident, $acos:ident, $atan:ident,
+     $atan2:ident, $exp:ident, $ln:ident, $pow:ident, $hypot:ident) => {
+        impl Portable for $t {
+            fn psin(self) -> Self {
+                libm::$sin(self)
+            }
+            fn pcos(self) -> Self {
+                libm::$cos(self)
+            }
+            fn ptan(self) -> Self {
+                libm::$tan(self)
+            }
+            fn pasin(self) -> Self {
+                libm::$asin(self)
+            }
+            fn pacos(self) -> Self {
+                libm::$acos(self)
+            }
+            fn patan(self) -> Self {
+                libm::$atan(self)
+            }
+            fn patan2(self, x: Self) -> Self {
+                libm::$atan2(self, x)
+            }
+            fn pexp(self) -> Self {
+                libm::$exp(self)
+            }
+            fn pln(self) -> Self {
+                libm::$ln(self)
+            }
+            fn ppowf(self, e: Self) -> Self {
+                libm::$pow(self, e)
+            }
+            fn phypot(self, b: Self) -> Self {
+                libm::$hypot(self, b)
+            }
+        }
+    };
+}
+portable!(
+    f32, sinf, cosf, tanf, asinf, acosf, atanf, atan2f, expf, logf, powf, hypotf
+);
+portable!(
+    f64, sin, cos, tan, asin, acos, atan, atan2, exp, log, pow, hypot
+);
+
 /// A fresh CPU on a fresh machine, with `sp`/`ra` set and events off.
 pub fn fresh() -> Box<Cpu> {
     install_ports();

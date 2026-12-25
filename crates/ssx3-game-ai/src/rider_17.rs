@@ -719,6 +719,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     /// The handler's wipeout motion state (`+0x30`).
     const H_AIR_STATE: u32 = 0x30;
     use super::*;
@@ -1306,7 +1307,7 @@ mod tests {
                 putq(
                     c,
                     INFO + HIT_NORMAL,
-                    [t.cos().to_bits(), t.sin().to_bits(), 0, w],
+                    [t.pcos().to_bits(), t.psin().to_bits(), 0, w],
                 );
                 put32(c, ME + R_GOOFY, r.next_u32() % 2);
                 let speed =

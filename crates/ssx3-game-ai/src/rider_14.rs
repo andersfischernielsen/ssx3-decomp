@@ -660,6 +660,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6430;
@@ -799,26 +800,26 @@ mod tests {
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             let f12 = c.f[12];
             rec_words(c, &[2, f12]);
-            c.f[0] = bf(fb(f12).atan());
+            c.f[0] = bf(fb(f12).patan());
             0
         }
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
             rec_words(c, &[3, f12]);
-            c.bus.write32(a0, bf(fb(f12).sin()));
-            c.bus.write32(a1, bf(fb(f12).cos()));
+            c.bus.write32(a0, bf(fb(f12).psin()));
+            c.bus.write32(a1, bf(fb(f12).pcos()));
             0
         }
         fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
             let f12 = c.f[12];
             rec_words(c, &[4, f12]);
-            c.f[0] = bf(fb(f12).clamp(-1.0, 1.0).asin());
+            c.f[0] = bf(fb(f12).clamp(-1.0, 1.0).pasin());
             0
         }
         fake_sin s10 OVERRIDE_0031BF60 f_0031bf60__generated |c| {
             let f12 = c.f[12];
             rec_words(c, &[5, f12]);
-            c.f[0] = bf(fb(f12).sin());
+            c.f[0] = bf(fb(f12).psin());
             0
         }
         fake_build s00 OVERRIDE_0011E098 f_0011e098__generated |c| {

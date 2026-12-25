@@ -825,6 +825,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_base::difftest::Portable as _;
     const ST_ATTACHED: u32 = 0x14;
     const ST_LEAN: u32 = 0x10;
     const ST_ROLL: u32 = 0x1c;
@@ -974,7 +975,7 @@ mod tests {
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             // Sine and cosine of the angle, written through the pointers.
             let x = f32::from_bits(c.f[12]);
-            let (s, k) = (x.sin(), x.cos());
+            let (s, k) = (x.psin(), x.pcos());
             let (ps, pk) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             c.bus.write32(ps, s.to_bits());
             c.bus.write32(pk, k.to_bits());
@@ -1296,7 +1297,7 @@ mod tests {
         let k60 = (1.0f32 * f32::from_bits(tick::STEP_60) * 30.0) as f64;
         let stock = 0.5f32;
         assert_eq!(weight(60, stock, 1.0), stock);
-        let expect = |hz: f64| (1.0 - (1.0 - k60).powf(60.0 / hz)) as f32;
+        let expect = |hz: f64| (1.0 - (1.0 - k60).ppowf(60.0 / hz)) as f32;
         assert!((weight(120, stock, 1.0) - expect(120.0)).abs() < 1e-6);
         assert!((weight(240, stock, 1.0) - expect(240.0)).abs() < 1e-6);
         // Above 1 the stock coefficient is kept.

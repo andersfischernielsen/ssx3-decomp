@@ -987,6 +987,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::difftest::Portable as _;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset_3`).
     const GATE: u32 = DATA + 0x2bb0;
@@ -1337,7 +1338,7 @@ mod tests {
                 elf_image(c);
                 let mut r = prepare(c, seed, ENTRY);
                 for i in 0..0x280u32 {
-                    let v = (i as f32 * std::f32::consts::TAU / 512.0).sin();
+                    let v = (i as f32 * std::f32::consts::TAU / 512.0).psin();
                     c.bus.write32(WAVE_TABLE + 4 * i, v.to_bits());
                 }
                 let g = DATA;

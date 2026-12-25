@@ -2274,6 +2274,7 @@ dependencies = [
 name = "ssx3-game-base"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",

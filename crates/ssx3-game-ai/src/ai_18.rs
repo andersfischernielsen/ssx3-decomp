@@ -885,6 +885,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::difftest::Portable as _;
 
     /// Raw offsets of the sub-state fields the fixtures write.
     const BP_ID: u32 = 0x10;
@@ -993,7 +994,7 @@ mod tests {
         fake_flip_stance s00 OVERRIDE_0012FEC8 f_0012fec8__generated |_| 0;
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             // The host arctangent of f12, in f0.
-            c.f[0] = f32::from_bits(c.f[12]).atan().to_bits();
+            c.f[0] = f32::from_bits(c.f[12]).patan().to_bits();
             0
         };
         fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
