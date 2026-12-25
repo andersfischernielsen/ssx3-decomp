@@ -9,7 +9,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_algorithm_base};
 
 const LIST: u32 = 8;
 const CURRENT: u32 = 0x18;
@@ -24,7 +24,6 @@ const TIMER: u32 = 0x38;
 const SPOKE: u32 = 0x3c;
 const TARGET_RIDER: u32 = 4;
 const TARGET_VELOCITY: u32 = 0x18;
-const ALGORITHM_ID: u32 = 0xc;
 const ALGORITHM_VTABLE: u32 = 0x10;
 const ALGORITHM_TICK: u32 = 0x48;
 const RACE_STARTED: u32 = 0x484;
@@ -279,7 +278,7 @@ impl Fade {
         node.off(WEIGHT).write_fpu(c, w);
         node.off(EASED).write_fpu(c, eased);
         let algorithm = node.lw(c);
-        let id = Addr(algorithm as u32).off(ALGORITHM_ID).lw(c);
+        let id = read_algorithm_base(c, algorithm as u32, |b| b.algorithm_type) as i64 as u64;
         if id == self.discard {
             node.off(WEIGHT).sw(c, 0);
         }

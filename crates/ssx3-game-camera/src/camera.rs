@@ -4,10 +4,12 @@
 //! getters, the camera algorithm constructors, the roll jitterer (`CameraWobble`) and the chase
 //! algorithm's jump and landing curve blend.
 //!
-//! The camera's own words (`GameCamera`, typed state: `ssx3_game_base::race`) are Rust values;
-//! its embedded chase algorithm, its vtable and collision hint, the controllers, the algorithms
-//! and the rider camera target stay in guest RAM where the register-level code still reads
-//! them, through named offsets. Calls into code that is
+//! The camera's own words (`GameCamera`, typed state: `ssx3_game_base::race`) are Rust values,
+//! and so are the chase algorithms' fields (`ChaseAlgorithm`: `read_chase` / `with_chase`; the
+//! `cCameraAlgorithm` base words of any algorithm class go through `read_algorithm_base` /
+//! `algorithm_base`). The camera's vtable and collision hint, the controllers, the algorithms'
+//! vtables, embedded splines and subclass fields past `+0x390`, and the rider camera target stay
+//! in guest RAM where the register-level code still reads them, through named offsets. Calls into code that is
 //! still register-level (the controller functions, the algorithm constructors, the maths
 //! library, the collision world, the spline library, the rig's virtual methods) stay `gcall`s /
 //! `gvcall`s by address, so the call logs match the old bodies'; the float arguments of those
@@ -40,7 +42,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
-    Ai, GameCamera, GameModule, camera_base, read_air_predictor, read_rider,
+    Ai, ChaseAlgorithm, GameCamera, GameModule, algorithm_base, camera_base, read_air_predictor,
+    read_algorithm_base, read_chase, read_rider, with_chase,
 };
 use ssx3_game_base::tick;
 
@@ -117,10 +120,11 @@ const CAM_CONTROLLER_B: u32 = 0xa8;
 #[cfg(all(test, feature = "ee-reference"))]
 const CAM_CONTROLLER_C: u32 = 0xac;
 const CAM_DEFAULT3: u32 = GameCamera::ALGORITHM;
-/// The collision avoidance's fields: the look-at point and the eye (vec4), the lift along world
-/// up (f32, decayed per update), the last contact's normal (vec4), the hit-info argument, the
-/// script camera's last clear eye (vec4) and its two flags.
+/// The look-at point and the eye the collision avoidance moves are the embedded chase
+/// algorithm's (`cam_look_at`, `cam_eye`).
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_LOOK_AT: u32 = 0xe0;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAM_EYE: u32 = 0x100;
 #[cfg(all(test, feature = "ee-reference"))]
 const CAM_LIFT: u32 = 0x460;
@@ -147,28 +151,11 @@ const WB_AMOUNT: u32 = 0x1c;
 const WB_TIMER: u32 = 0x24;
 const WB_PERIOD: u32 = 0x2c;
 
-// The chase algorithm (`ChaseCameraAlgorithm`) fields of the jump curves.
-const CA_POS: u32 = 0x20;
-const CA_VEL: u32 = 0x40;
-/// The rig (its first word is the vtable of the virtual methods called below).
-const CA_RIG: u32 = 0x30;
-const CA_JUMP_BLEND: u32 = 0x1f4;
-const CA_LAND_BLEND: u32 = 0x1f8;
-const CA_JUMP_SCALE: u32 = 0x1fc;
-const CA_AMPLITUDE: u32 = 0x200;
-const CA_JUMP_VEL_X: u32 = 0x20c;
-const CA_JUMP_VEL_Y: u32 = 0x210;
-const CA_CURVE_T: u32 = 0x218;
-const CA_LAND_VEL_X: u32 = 0x21c;
-const CA_LAND_VEL_Y: u32 = 0x220;
-const CA_VERTICAL_VEL: u32 = 0x224;
-const CA_TIME: u32 = 0x228;
-const CA_AIRBORNE: u32 = 0x2d0;
-/// The takeoff countdown (60 Hz frames).
+// The chase algorithm (`ChaseCameraAlgorithm`) fields of the jump curves are the typed
+// `ChaseAlgorithm`'s; what stays addressed is the takeoff countdown (the key of its 60 Hz clock)
+// and the embedded splines.
+/// The takeoff countdown (60 Hz frames): `air_cam_setup_countdown`.
 const CA_TIMER: u32 = 0x2c4;
-const CA_APPLYING: u32 = 0x2e0;
-const CA_LANDING: u32 = 0x2e4;
-const CA_JUMP_READY: u32 = 0x2e8;
 /// The two landing splines and the two jump splines (0xc bytes each).
 const CA_LAND_SPLINE_A: u32 = 0x304;
 const CA_LAND_SPLINE_B: u32 = 0x310;
@@ -273,6 +260,39 @@ fn cam_f(c: &mut Cpu, cam: u32, f: impl FnOnce(&GameCamera) -> u32) -> FpuF32 {
 
 fn cam_q(c: &mut Cpu, cam: u32, f: impl FnOnce(&GameCamera) -> [u32; 4]) -> V4 {
     lanes_q(c.read_object::<GameCamera, _>(cam, f))
+}
+
+/// A word of the chase algorithm at `algo` (a reader never adopts the block).
+fn chase_f(c: &mut Cpu, algo: u32, f: impl FnOnce(&ChaseAlgorithm) -> u32) -> FpuF32 {
+    FpuF32(read_chase(c, algo, f))
+}
+
+fn chase_q(c: &mut Cpu, algo: u32, f: impl FnOnce(&ChaseAlgorithm) -> [u32; 4]) -> V4 {
+    lanes_q(read_chase(c, algo, f))
+}
+
+/// The algorithm's rig (`target`: the rider camera target, whose first word is the vtable of the
+/// virtual methods called below).
+fn chase_target(c: &mut Cpu, algo: u32) -> u32 {
+    read_chase(c, algo, |a| a.target)
+}
+
+/// The camera's look-at point and eye: the embedded default chase algorithm's `target_pos` and
+/// `position` (`cam + 0xe0`, `cam + 0x100`).
+fn cam_look_at(c: &mut Cpu, cam: u32) -> V4 {
+    chase_q(c, cam + CAM_DEFAULT3, |a| a.target_pos)
+}
+
+fn set_cam_look_at(c: &mut Cpu, cam: u32, v: V4) {
+    with_chase(c, cam + CAM_DEFAULT3, |a| a.target_pos = q_lanes(v));
+}
+
+fn cam_eye(c: &mut Cpu, cam: u32) -> V4 {
+    chase_q(c, cam + CAM_DEFAULT3, |a| a.position)
+}
+
+fn set_cam_eye(c: &mut Cpu, cam: u32, v: V4) {
+    with_chase(c, cam + CAM_DEFAULT3, |a| a.position = q_lanes(v));
 }
 
 /// The three controllers (manual, chase, script).
@@ -447,9 +467,9 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 
     // The sweep segment's geometry: the sine of the eye's elevation seen from the look-at point.
     let lift = cam_f(c, cam, |g| g.last_ground_move);
-    let eye = rdq(c, cam + CAM_EYE);
+    let eye = cam_eye(c, cam);
     let lifted = vadd(eye, vscale(up, vu(lift)));
-    let target = rdq(c, cam + CAM_LOOK_AT);
+    let target = cam_look_at(c, cam);
     let d = vsub(target, lifted);
     let mut h = d;
     h[2] = VuF32::ZERO;
@@ -463,7 +483,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     let distance = fp(vlength(to_target));
     let ratio = hl.div(root);
     let lift = cam_f(c, cam, |g| g.last_ground_move);
-    let eye = rdq(c, cam + CAM_EYE);
+    let eye = cam_eye(c, cam);
     let centre = vadd(eye, vscale(up, vu(lift)));
     let least = lit(c, 0x6c58);
     let ratio = ratio.max(least);
@@ -534,21 +554,21 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 
     // Lift the eye, keep its distance, decay the lift.
     let lift = cam_f(c, cam, |g| g.last_ground_move);
-    let eye = rdq(c, cam + CAM_EYE);
+    let eye = cam_eye(c, cam);
     let eye = vadd(eye, vscale(up, vu(lift)));
-    wrq(c, cam + CAM_EYE, eye);
+    set_cam_eye(c, cam, eye);
     let mut keep = lit(c, 0x6c54);
     if tick::rate(c) != 60 {
         keep = keep_per_tick(c, keep);
     }
-    let target = rdq(c, cam + CAM_LOOK_AT);
+    let target = cam_look_at(c, cam);
     let eye_to_target = vsub(target, eye);
     let away = fp(vlength(eye_to_target));
     let back = distance.div(away);
     let eye = vsub(target, vscale(eye_to_target, vu(back)));
     let lift = cam_f(c, cam, |g| g.last_ground_move);
     let controller = cam_word(c, cam, |g| g.chase_controller);
-    wrq(c, cam + CAM_EYE, eye);
+    set_cam_eye(c, cam, eye);
     c.object::<GameCamera>(cam).last_ground_move = (lift * keep).0;
     let active = gcall(c, IS_SCRIPT_ACTIVE, [controller])?;
     if active == 0 {
@@ -559,8 +579,8 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     }
 
     // The script camera's segment, from 100 above the look-at point to the eye.
-    let target = rdq(c, cam + CAM_LOOK_AT);
-    let eye = rdq(c, cam + CAM_EYE);
+    let target = cam_look_at(c, cam);
+    let eye = cam_eye(c, cam);
     let from = vadd(target, vscale(up, vu(fc(100.0))));
     wrq(c, fb + 0x1c0, from);
     wrq(c, fb + 0x1d0, eye);
@@ -575,23 +595,23 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
         if cam_word(c, cam, |g| g.safe_position_invalid as u32) == 0 {
             // Back to the last clear eye.
             let safe = cam_q(c, cam, |g| g.last_safe_position);
-            wrq(c, cam + CAM_EYE, safe);
+            set_cam_eye(c, cam, safe);
         } else {
             // 180 above and beside the look-at point.
             let above = vadd(target, vscale(up, vu(fc(180.0))));
             let side = rdq(c, WORLD_SIDE);
             let beside = vscale(side, vu(fc(180.0)));
-            wrq(c, cam + CAM_EYE, vadd(above, beside));
+            set_cam_eye(c, cam, vadd(above, beside));
         }
         if cam_word(c, cam, |g| g.using_safe_position as u32) == 0 {
             // The first blocked update: 50 along the contact normal.
             let hit_normal = rdq(c, fb + 0x2b0);
             let nudge = vscale(hit_normal, vu(fc(50.0)));
-            let eye = rdq(c, cam + CAM_EYE);
-            wrq(c, cam + CAM_EYE, vadd(eye, nudge));
+            let eye = cam_eye(c, cam);
+            set_cam_eye(c, cam, vadd(eye, nudge));
         }
         c.object::<GameCamera>(cam).using_safe_position = 1;
-        let eye = rdq(c, cam + CAM_EYE);
+        let eye = cam_eye(c, cam);
         let e = vsub(target, eye);
         let e_len = fp(vlength(e));
         let too_close =
@@ -601,12 +621,12 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
             let above = vadd(target, vscale(up, vu(fc(150.0))));
             let side = rdq(c, WORLD_SIDE);
             let beside = vscale(side, vu(fc(100.0)));
-            wrq(c, cam + CAM_EYE, vadd(above, beside));
+            set_cam_eye(c, cam, vadd(above, beside));
         }
     }
-    let eye = c.bus.read128(cam + CAM_EYE);
+    let eye = q_lanes(cam_eye(c, cam));
     let g = c.object::<GameCamera>(cam);
-    g.last_safe_position = lanes(eye);
+    g.last_safe_position = eye;
     g.safe_position_invalid = 0;
     Ok(())
 }
@@ -717,10 +737,12 @@ pub fn manual_cam_algo_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, DEFAULT_FOV, [this])?;
     let fov = c.f[0];
     let third = lit(c, 0x6c48);
-    wr32(c, this, fov);
-    wrf(c, this + 4, fc(10.0));
-    wrf(c, this + 8, third);
-    wr32(c, this + 0xc, 0x4f);
+    algorithm_base(c, this, |b| {
+        b.fov = fov;
+        b.near = fc(10.0).0;
+        b.far = third.0;
+        b.algorithm_type = 0x4f;
+    });
     wr32(c, this + 0x10, 0x0045_bd78);
     wr32(c, this + 0x30, 0);
     wr32(c, this + 0x34, 0);
@@ -733,7 +755,7 @@ pub fn manual_cam_algo_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// the class vtable (`+0x10`). Returns `this`.
 fn algorithm_ctor(c: &mut Cpu, this: u32, base: u32, tag: u32, vtable: u32) -> R<u32> {
     gcall(c, base, [this])?;
-    wr32(c, this + 0xc, tag);
+    algorithm_base(c, this, |b| b.algorithm_type = tag as i32);
     wr32(c, this + 0x10, vtable);
     Ok(this)
 }
@@ -862,7 +884,7 @@ fn evaluate(c: &mut Cpu, spline: u32, x: FpuF32) -> R<FpuF32> {
 
 /// The rig's float-returning virtual method `slot`.
 fn rig_call(c: &mut Cpu, algo: u32, slot: u32) -> R<FpuF32> {
-    let rig = rd32(c, algo + CA_RIG);
+    let rig = chase_target(c, algo);
     gvcall(c, rig, 0, slot, &NO_ARGS)?;
     Ok(FpuF32(c.f[0]))
 }
@@ -964,7 +986,7 @@ fn build_landing_splines(c: &mut Cpu, algo: u32, f26: FpuF32, f25: FpuF32) -> R<
 /// `f14 * f12` (the caller's two factors).
 fn rebuild_jump(c: &mut Cpu, algo: u32, base: FpuF32) -> R<()> {
     let start = lit(c, 0x6a9c);
-    wrf(c, algo + CA_CURVE_T, start);
+    with_chase(c, algo, |a| a.full_air_cam_time_in_air = start.0);
     let progress = rig_call(c, algo, SLOT_JUMP_PROGRESS)?;
     // The ramp: 0 below 300, 1 from 500, linear in between.
     let ramp = if fc(300.0).le(progress) {
@@ -978,16 +1000,18 @@ fn rebuild_jump(c: &mut Cpu, algo: u32, base: FpuF32) -> R<()> {
     };
     // f26: the curve's time scale (its sign decides whether the splines are rebuilt).
     let f26 = base * ramp;
-    wrf(c, algo + CA_TIME, ramp);
+    with_chase(c, algo, |a| a.vertical_jump_factor = ramp.0);
     if !FpuF32::ZERO.lt(f26) {
         return Ok(());
     }
     build_jump_splines(c, algo, f26)?;
-    wr32(c, algo + CA_JUMP_READY, 1);
-    wrf(c, algo + CA_AMPLITUDE, fc(4.0));
-    wrf(c, algo + CA_JUMP_SCALE, fc(1.0));
-    wrf(c, algo + CA_LAND_BLEND, fc(1.0));
-    wr32(c, algo + CA_LANDING, 0);
+    with_chase(c, algo, |a| {
+        a.applying_full_air_func = 1;
+        a.air_cam_max_time = fc(4.0).0;
+        a.air_time_scalar = fc(1.0).0;
+        a.air_spline_scalar = fc(1.0).0;
+        a.hit_ground_since_air_func = 0;
+    });
     Ok(())
 }
 
@@ -996,7 +1020,7 @@ fn rebuild_jump(c: &mut Cpu, algo: u32, base: FpuF32) -> R<()> {
 fn blend_landing(c: &mut Cpu, algo: u32, a14: FpuF32, f29: FpuF32) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    wrf(c, algo + CA_JUMP_BLEND, f29);
+    with_chase(c, algo, |a| a.air_cam_time_in_air = f29.0);
     let f27 = rig_call(c, algo, SLOT_LAND_PROGRESS)?;
     let low = lit(c, 0x69fc);
     let f26 = f27 * fc(0.25);
@@ -1017,17 +1041,19 @@ fn blend_landing(c: &mut Cpu, algo: u32, a14: FpuF32, f29: FpuF32) -> R<()> {
         zero
     };
     let blend = weight * a14;
-    let time = rdf(c, algo + CA_TIME);
+    let time = chase_f(c, algo, |a| a.vertical_jump_factor);
     let f25 = blend * time;
     if !zero.lt(f25) {
         return Ok(());
     }
     build_landing_splines(c, algo, f26, f25)?;
-    wr32(c, algo + CA_APPLYING, 1);
-    wrf(c, algo + CA_JUMP_SCALE, one);
-    wrf(c, algo + CA_AMPLITUDE, f27);
-    wrf(c, algo + CA_LAND_BLEND, one);
-    wr32(c, algo + CA_LANDING, 0);
+    with_chase(c, algo, |a| {
+        a.applying_air_func = 1;
+        a.air_time_scalar = one.0;
+        a.air_cam_max_time = f27.0;
+        a.air_spline_scalar = one.0;
+        a.hit_ground_since_air_func = 0;
+    });
     Ok(())
 }
 
@@ -1036,7 +1062,7 @@ fn blend_landing(c: &mut Cpu, algo: u32, a14: FpuF32, f29: FpuF32) -> R<()> {
 fn jump_timer(c: &mut Cpu, algo: u32, a12: FpuF32, a14: FpuF32) -> R<()> {
     let timer = algo + CA_TIMER;
     let mut f29 = FpuF32::ZERO;
-    let n = rd32(c, timer);
+    let n = read_chase(c, algo, |a| a.air_cam_setup_countdown as u32);
     // It counts 60 Hz frames: at another rate it is taken down only when the algorithm's own
     // 60 Hz clock has a frame due, and the reactions run once, on the tick the value was reached.
     let at_60 = tick::rate(c) == 60;
@@ -1046,33 +1072,33 @@ fn jump_timer(c: &mut Cpu, algo: u32, a12: FpuF32, a14: FpuF32) -> R<()> {
         count = n.wrapping_sub(1);
         tick::frame60_ran(c, timer, count);
     }
-    wr32(c, timer, count);
+    with_chase(c, algo, |a| a.air_cam_setup_countdown = count as i32);
     if (count as i32) > 0 {
         // Still counting: has the rider already landed?
-        let rig = rd32(c, algo + CA_RIG);
+        let rig = chase_target(c, algo);
         let landed = gvcall(c, rig, 0, SLOT_LANDED, &NO_ARGS)?;
         if landed != 0 {
             // The air time `(16 - n) / 60` s: the count is in 60 Hz frames, a frame is 1/60 s
             // whatever the step this `.lit4` entry holds.
-            let n = rd32(c, timer);
+            let n = read_chase(c, algo, |a| a.air_cam_setup_countdown as u32);
             let mut step = lit(c, 0x6aa0);
             if tick::rate(c) != 60 {
                 step = FpuF32(tick::STEP_60);
             }
             let frames = 0x10u32.wrapping_sub(n);
-            wr32(c, timer, 0);
+            with_chase(c, algo, |a| a.air_cam_setup_countdown = 0);
             moved = true;
             tick::frame60_ran(c, timer, 0);
             f29 = FpuF32::from_i32(frames as i32) * step;
         }
     }
     // The jump splines are rebuilt when the timer reaches 14.
-    if rd32(c, timer) == 0xe && moved {
+    if read_chase(c, algo, |a| a.air_cam_setup_countdown) == 0xe && moved {
         let base = a14 * a12;
         rebuild_jump(c, algo, base)?;
     }
     // The curves are blended when it has run out.
-    if rd32(c, timer) == 0 && moved {
+    if read_chase(c, algo, |a| a.air_cam_setup_countdown) == 0 && moved {
         blend_landing(c, algo, a14, f29)?;
     }
     Ok(())
@@ -1082,7 +1108,7 @@ fn jump_timer(c: &mut Cpu, algo: u32, a12: FpuF32, a14: FpuF32) -> R<()> {
 /// caller's `f15`.
 fn fade_vertical(c: &mut Cpu, algo: u32, a15: FpuF32) -> R<()> {
     let one = FpuF32::ONE;
-    let t = rdf(c, algo + CA_CURVE_T);
+    let t = chase_f(c, algo, |a| a.full_air_cam_time_in_air);
     let from = lit(c, 0x6948);
     // `g`: the normalised time into the current phase.
     let g = if from.le(t) {
@@ -1093,9 +1119,9 @@ fn fade_vertical(c: &mut Cpu, algo: u32, a15: FpuF32) -> R<()> {
     };
     let rest = lit(c, 0x6940);
     let vv = g * a15 + (one - g) * rest;
-    wrf(c, algo + CA_VERTICAL_VEL, vv);
+    with_chase(c, algo, |a| a.air_exit_smoothness = vv.0);
     let air = rig_call(c, algo, SLOT_AIR_FACTOR)?;
-    let vv = rdf(c, algo + CA_VERTICAL_VEL);
+    let vv = chase_f(c, algo, |a| a.air_exit_smoothness);
     let half = fc(0.5);
     let lo = lit(c, 0x693c);
     let towards = vv + (one - vv) * half;
@@ -1109,8 +1135,9 @@ fn fade_vertical(c: &mut Cpu, algo: u32, a15: FpuF32) -> R<()> {
             (air - lo).div(lit(c, 0x6934))
         }
     };
-    let vv = rdf(c, algo + CA_VERTICAL_VEL);
-    wrf(c, algo + CA_VERTICAL_VEL, w * towards + (one - w) * vv);
+    let vv = chase_f(c, algo, |a| a.air_exit_smoothness);
+    let blended = w * towards + (one - w) * vv;
+    with_chase(c, algo, |a| a.air_exit_smoothness = blended.0);
     Ok(())
 }
 
@@ -1138,19 +1165,18 @@ pub fn chase_camera_algorithm_apply_jump_curves(
 ) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    let pos = rdq(c, algo + CA_POS);
-    let vel = rdq(c, algo + CA_VEL);
+    let (pos, vel) = read_chase(c, algo, |a| (lanes_q(a.target_pos), lanes_q(a.position)));
     // f30: the distance between the eye and the look-at point.
     let f30 = fp(vlength(vsub(pos, vel)));
     let info_set = rd32(c, info + INFO_SET) != 0;
-    if info_set && rd32(c, algo + CA_AIRBORNE) == 0 {
+    if info_set && read_chase(c, algo, |a| a.doing_half_pipe_cam) == 0 {
         jump_timer(c, algo, a12, a14)?;
     }
 
     // Evaluate the jump curves: the up curve, then the down curve scaled by the landing blend.
-    let ready = rd32(c, algo + CA_JUMP_READY);
+    let ready = read_chase(c, algo, |a| a.applying_full_air_func);
     if ready != 0 {
-        let t = rdf(c, algo + CA_CURVE_T);
+        let t = chase_f(c, algo, |a| a.full_air_cam_time_in_air);
         let limit = lit(c, 0x6954);
         let four = fc(4.0);
         let t = if limit.le(t) {
@@ -1158,48 +1184,53 @@ pub fn chase_camera_algorithm_apply_jump_curves(
         } else {
             (t + lit(c, 0x6950)).min(four)
         };
-        wrf(c, algo + CA_CURVE_T, t);
-        let scale = rdf(c, algo + CA_JUMP_SCALE);
-        let t = rdf(c, algo + CA_CURVE_T);
+        with_chase(c, algo, |a| a.full_air_cam_time_in_air = t.0);
+        let scale = chase_f(c, algo, |a| a.air_time_scalar);
+        let t = chase_f(c, algo, |a| a.full_air_cam_time_in_air);
         let down = evaluate(c, algo + CA_SPLINE_B, scale * t)?;
-        let scale = rdf(c, algo + CA_JUMP_SCALE);
-        let t = rdf(c, algo + CA_CURVE_T);
-        let land = rdf(c, algo + CA_LAND_BLEND);
+        let scale = chase_f(c, algo, |a| a.air_time_scalar);
+        let t = chase_f(c, algo, |a| a.full_air_cam_time_in_air);
+        let land = chase_f(c, algo, |a| a.air_spline_scalar);
         let up = evaluate(c, algo + CA_SPLINE_A, scale * t)?;
         let land_y = land * down;
-        let land = rdf(c, algo + CA_LAND_BLEND);
-        wrf(c, algo + CA_LAND_VEL_Y, land_y);
-        wrf(c, algo + CA_LAND_VEL_X, land * up);
+        let land = chase_f(c, algo, |a| a.air_spline_scalar);
+        with_chase(c, algo, |a| {
+            a.last_full_air_position_delta = land_y.0;
+            a.last_full_air_target_delta = (land * up).0;
+        });
     }
 
     // The landing dip: blend the landing splines toward the target.
-    let applying = rd32(c, algo + CA_APPLYING);
+    let applying = read_chase(c, algo, |a| a.applying_air_func);
     if applying == 0 {
         wr32(c, G_LANDING_FLAG, 0);
         wr32(c, G_LANDING_SPLINE_B, 0);
         wr32(c, G_LANDING_SPLINE_A, 0);
     } else {
-        let amplitude = rdf(c, algo + CA_AMPLITUDE);
+        let amplitude = chase_f(c, algo, |a| a.air_cam_max_time);
         let step = lit(c, 0x694c);
-        let blend = rdf(c, algo + CA_JUMP_BLEND);
-        if (amplitude - step).le(blend) {
-            wrf(c, algo + CA_JUMP_BLEND, amplitude);
+        let blend = chase_f(c, algo, |a| a.air_cam_time_in_air);
+        let advanced = if (amplitude - step).le(blend) {
+            amplitude
         } else {
-            wrf(c, algo + CA_JUMP_BLEND, (blend + step).min(amplitude));
-        }
+            (blend + step).min(amplitude)
+        };
+        with_chase(c, algo, |a| a.air_cam_time_in_air = advanced.0);
         let spline_b = algo + CA_LAND_SPLINE_B;
         let spline_a = algo + CA_LAND_SPLINE_A;
-        let scale = rdf(c, algo + CA_JUMP_SCALE);
-        let blend = rdf(c, algo + CA_JUMP_BLEND);
+        let scale = chase_f(c, algo, |a| a.air_time_scalar);
+        let blend = chase_f(c, algo, |a| a.air_cam_time_in_air);
         let down = evaluate(c, spline_b, scale * blend)?;
-        let scale = rdf(c, algo + CA_JUMP_SCALE);
-        let blend = rdf(c, algo + CA_JUMP_BLEND);
-        let land = rdf(c, algo + CA_LAND_BLEND);
+        let scale = chase_f(c, algo, |a| a.air_time_scalar);
+        let blend = chase_f(c, algo, |a| a.air_cam_time_in_air);
+        let land = chase_f(c, algo, |a| a.air_spline_scalar);
         let up = evaluate(c, spline_a, scale * blend)?;
         let jump_y = land * down;
-        let land = rdf(c, algo + CA_LAND_BLEND);
-        wrf(c, algo + CA_JUMP_VEL_Y, jump_y);
-        wrf(c, algo + CA_JUMP_VEL_X, land * up);
+        let land = chase_f(c, algo, |a| a.air_spline_scalar);
+        with_chase(c, algo, |a| {
+            a.last_air_position_delta = jump_y.0;
+            a.last_air_target_delta = (land * up).0;
+        });
         wr32(c, G_LANDING_FLAG, 1);
         wr32(c, G_LANDING_SPLINE_B, spline_b);
         wr32(c, G_LANDING_SPLINE_A, spline_a);
@@ -1207,69 +1238,74 @@ pub fn chase_camera_algorithm_apply_jump_curves(
 
     // Fade the jump/landing state out when the set-up is invalid.
     if rd32(c, info + INFO_SET) == 0 {
-        if rd32(c, algo + CA_LANDING) == 0 {
+        if read_chase(c, algo, |a| a.hit_ground_since_air_func) == 0 {
             fade_vertical(c, algo, a15)?;
         }
-        wr32(c, algo + CA_APPLYING, 0);
-        wr32(c, algo + CA_LANDING, 1);
-        wr32(c, algo + CA_JUMP_READY, 0);
+        with_chase(c, algo, |a| {
+            a.applying_air_func = 0;
+            a.hit_ground_since_air_func = 1;
+            a.applying_full_air_func = 0;
+        });
     }
 
     // Scale the carried velocities by the vertical blend.
-    if rd32(c, algo + CA_LANDING) != 0 {
-        let mut k = rdf(c, algo + CA_VERTICAL_VEL);
+    if read_chase(c, algo, |a| a.hit_ground_since_air_func) != 0 {
+        let mut k = chase_f(c, algo, |a| a.air_exit_smoothness);
         // After landing the four curve offsets shrink by this factor per update: at another
         // rate by `k^(60/rate)` (a factor of 0 or below is kept). Unchanged at 60.
         if tick::rate(c) != 60 && k.to_f32() > 0.0 {
             k = keep_per_tick(c, k);
         }
-        let jx = rdf(c, algo + CA_JUMP_VEL_X);
-        let jy = rdf(c, algo + CA_JUMP_VEL_Y);
-        let lx = rdf(c, algo + CA_LAND_VEL_X);
-        let ly = rdf(c, algo + CA_LAND_VEL_Y);
-        wrf(c, algo + CA_JUMP_VEL_X, jx * k);
-        wrf(c, algo + CA_JUMP_VEL_Y, jy * k);
-        wrf(c, algo + CA_LAND_VEL_X, lx * k);
-        wrf(c, algo + CA_LAND_VEL_Y, ly * k);
+        with_chase(c, algo, |a| {
+            a.last_air_target_delta = (FpuF32(a.last_air_target_delta) * k).0;
+            a.last_air_position_delta = (FpuF32(a.last_air_position_delta) * k).0;
+            a.last_full_air_target_delta = (FpuF32(a.last_full_air_target_delta) * k).0;
+            a.last_full_air_position_delta = (FpuF32(a.last_full_air_position_delta) * k).0;
+        });
     }
 
     // f13: the jump blend over the caller's `f13`, at most 1 (0 while nothing applies).
-    let f13 = if rd32(c, algo + CA_APPLYING) == 0 {
+    let f13 = if read_chase(c, algo, |a| a.applying_air_func) == 0 {
         zero
     } else {
-        rdf(c, algo + CA_JUMP_BLEND).div(a13).min(one)
+        chase_f(c, algo, |a| a.air_cam_time_in_air)
+            .div(a13)
+            .min(one)
     };
     c.f[13] = f13.0;
 
     // Move the eye and look-at points along the curve, then update the camera's placement.
     let world_up = rdq(c, WORLD_UP);
-    let diff = vsub(rdq(c, algo + CA_POS), rdq(c, algo + CA_VEL));
+    let (eye, look) = read_chase(c, algo, |a| (lanes_q(a.target_pos), lanes_q(a.position)));
+    let diff = vsub(eye, look);
     let k1 = lit(c, 0x6930);
-    let land_x = rdf(c, algo + CA_LAND_VEL_X);
+    let land_x = chase_f(c, algo, |a| a.last_full_air_target_delta);
     let distance = fp(vlength(diff));
     let f3 = one - f13;
-    let jump_x = rdf(c, algo + CA_JUMP_VEL_X);
-    let jump_y = rdf(c, algo + CA_JUMP_VEL_Y);
-    let land_y = rdf(c, algo + CA_LAND_VEL_Y);
+    let jump_x = chase_f(c, algo, |a| a.last_air_target_delta);
+    let jump_y = chase_f(c, algo, |a| a.last_air_position_delta);
+    let land_y = chase_f(c, algo, |a| a.last_full_air_position_delta);
     let f2 = distance * k1;
     let f4 = f3 * (f2 * land_x);
     let f0 = f13 * (f2 * jump_x) + f4;
     let f2b = f2 * land_y;
     let f1 = f13 * (f2 * jump_y) + f3 * f2b;
     let step = vscale(world_up, vu(f0));
-    let eye = vadd(rdq(c, algo + CA_POS), step);
-    wrq(c, algo + CA_POS, eye);
+    let eye = vadd(chase_q(c, algo, |a| a.target_pos), step);
+    with_chase(c, algo, |a| a.target_pos = q_lanes(eye));
     let step = vscale(world_up, vu(f1));
-    let look = vadd(rdq(c, algo + CA_VEL), step);
-    wrq(c, algo + CA_VEL, look);
+    let look = vadd(chase_q(c, algo, |a| a.position), step);
+    with_chase(c, algo, |a| a.position = q_lanes(look));
     gcall(c, CHECK_DISTANCE, [algo])?;
-    let diff = vsub(rdq(c, algo + CA_POS), rdq(c, algo + CA_VEL));
+    let (eye, look) = read_chase(c, algo, |a| (lanes_q(a.target_pos), lanes_q(a.position)));
+    let diff = vsub(eye, look);
     // The eye keeps at least 50 from the target: a distance, not a step.
     let wanted = f30.max(fc(50.0));
     let now = fp(vlength(diff));
     let back = wanted.div(now);
-    let look = vsub(rdq(c, algo + CA_POS), vscale(diff, vu(back)));
-    wrq(c, algo + CA_VEL, look);
+    let eye = chase_q(c, algo, |a| a.target_pos);
+    let look = vsub(eye, vscale(diff, vu(back)));
+    with_chase(c, algo, |a| a.position = q_lanes(look));
     Ok(())
 }
 
@@ -1455,8 +1491,6 @@ const CC_VTABLE: u32 = 0x14;
 const CC_VTABLE_CHASE: u32 = 0x0045_b908;
 
 /// `RelativeChaseCameraAlgorithm` fields.
-const RC_FOCUS: u32 = 0x20;
-const RC_EYE: u32 = 0x40;
 const RC_ORBIT_ANGLE: u32 = 0x390;
 const RC_INITIALIZED: u32 = 0x394;
 const RC_PREV_EYE_OFFSET: u32 = 0x3a0;
@@ -1479,7 +1513,7 @@ fn blend_rate_60(c: &mut Cpu, raw: FpuF32) -> FpuF32 {
 /// vtable `D_0045BA58` and the reset flag (`+0x390`) cleared. Returns `this`.
 pub fn matrix_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
-    wr32(c, this + 0xc, 0x29);
+    with_chase(c, this, |a| a.algorithm_type = 0x29);
     wr32(c, this + 0x10, 0x0045_ba58);
     wr32(c, this + 0x390, 0);
     Ok(this)
@@ -1504,7 +1538,7 @@ pub fn relative_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, tuning: FpuF
 /// The test the three `*_ResetForRider` share: whether the camera target's rider (virtual
 /// method 7 of the object at `+0x6c0` of the target's owner) is `id`.
 fn rider_matches(c: &mut Cpu, this: u32, id: u32) -> R<bool> {
-    let target = rd32(c, this + 0x30);
+    let target = chase_target(c, this);
     let owner = rd32(c, target + 4);
     let rider = gvcall(c, owner + 0x6c0, 0, 7, &NO_ARGS)?;
     Ok(rider == id)
@@ -1613,7 +1647,7 @@ fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let mut dir = if moving {
         gathered
     } else {
-        let rig = rd32(c, this + CA_RIG);
+        let rig = chase_target(c, this);
         rig_quad_call(c, rig, 0x20, buf + 0x80)?;
         let forward = rdq(c, buf + 0x80);
         if abs(forward[0]).lt(min) && abs(forward[1]).lt(min) {
@@ -1631,18 +1665,18 @@ fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let side = vscale(side, inv);
 
     // The focus: the rig's, plus a zero lift (up * 0), blended with the previous one.
-    let rig = rd32(c, this + CA_RIG);
+    let rig = chase_target(c, this);
     rig_quad_call(c, rig, 8, buf + 0xa0)?;
     let rig_focus = rdq(c, buf + 0xa0);
     let mut focus = vadd(rig_focus, vscale(up, VuF32::ZERO));
-    wrq(c, this + RC_FOCUS, focus);
+    with_chase(c, this, |a| a.target_pos = q_lanes(focus));
     if rd32(c, this + RC_INITIALIZED) != 0 {
         let retained = lit(c, 0x6b88);
         let previous = vscale(rdq(c, this + RC_PREV_FOCUS), vu(retained));
         let incoming = lit(c, 0x6b84);
-        let current = vscale(rdq(c, this + RC_FOCUS), vu(incoming));
+        let current = vscale(chase_q(c, this, |a| a.target_pos), vu(incoming));
         focus = vadd(previous, current);
-        wrq(c, this + RC_FOCUS, focus);
+        with_chase(c, this, |a| a.target_pos = q_lanes(focus));
     }
     wrq(c, this + RC_PREV_FOCUS, focus);
 
@@ -1651,24 +1685,28 @@ fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let radius = lit(c, 0x6b80);
     let cos = math(c, MATH_COS, FpuF32(angle))?;
     let along = vscale(dir, vu(cos * radius));
-    let moved = vadd(rdq(c, this + RC_FOCUS), along);
+    let moved = vadd(chase_q(c, this, |a| a.target_pos), along);
     let angle = rd32(c, this + RC_ORBIT_ANGLE);
     let sin = math(c, MATH_SIN, FpuF32(angle))?;
     let across = vscale(side, vu(sin * radius));
     let on_orbit = vadd(moved, across);
     let height = lit(c, 0x6b7c);
     let eye = vadd(on_orbit, vscale(up, vu(height)));
-    wrq(c, this + RC_EYE, eye);
+    with_chase(c, this, |a| a.position = q_lanes(eye));
     if rd32(c, this + RC_INITIALIZED) != 0 {
-        let focus = rdq(c, this + RC_FOCUS);
-        let offset = vsub(focus, rdq(c, this + RC_EYE));
+        let focus = chase_q(c, this, |a| a.target_pos);
+        let offset = vsub(focus, chase_q(c, this, |a| a.position));
         let retained = lit(c, 0x6b78);
         let incoming = lit(c, 0x6b74);
         let previous = vscale(rdq(c, this + RC_PREV_EYE_OFFSET), vu(retained));
         let blended = vadd(previous, vscale(offset, vu(incoming)));
-        wrq(c, this + RC_EYE, vsub(focus, blended));
+        let eye = vsub(focus, blended);
+        with_chase(c, this, |a| a.position = q_lanes(eye));
     }
-    let offset = vsub(rdq(c, this + RC_FOCUS), rdq(c, this + RC_EYE));
+    let offset = vsub(
+        chase_q(c, this, |a| a.target_pos),
+        chase_q(c, this, |a| a.position),
+    );
     wr32(c, this + RC_INITIALIZED, 1);
     wrq(c, this + RC_PREV_EYE_OFFSET, offset);
     Ok(())
@@ -1736,7 +1774,7 @@ pub fn chase_cam_controller_push_algorithm(
     algorithm: u32,
     weight: FpuF32,
 ) -> R<()> {
-    let blend = rd32(c, algorithm + 0xc);
+    let blend = read_algorithm_base(c, algorithm, |b| b.algorithm_type as u32);
     let list = rd32(c, this + CC_LIST);
     wr32(c, this + CC_BLEND_WEIGHT, blend);
     if rd32(c, list + 4) != 0 {
@@ -2011,11 +2049,13 @@ pub fn rider_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, DEFAULT_FOV, [this])?;
     let fov = c.f[0];
     let third = lit(c, 0x6b0c);
-    wr32(c, this, fov);
-    wrf(c, this + 4, fc(10.0));
-    wrf(c, this + 8, third);
+    algorithm_base(c, this, |b| {
+        b.fov = fov;
+        b.near = fc(10.0).0;
+        b.far = third.0;
+    });
     wr32(c, this + 0x10, 0x0045_bc38);
-    wr32(c, this + 0xc, 0x53);
+    algorithm_base(c, this, |b| b.algorithm_type = 0x53);
     Ok(this)
 }
 
@@ -2036,18 +2076,21 @@ pub fn chase_camera_start_shake(c: &mut Cpu, this: u32, x: FpuF32, y: FpuF32, z:
     let half = fc(0.5);
     let neg_z = -z;
     let two_z = z - neg_z;
+    // The shake words `+0x254..+0x2b8` (`ChaseAlgorithm::shake`): the first set's limits and
+    // offsets, the second set's (slots 12..18), the rest restarts at zero.
+    let mut shake = [0u32; 25];
     let u = rand_unit(c)?;
-    wrf(c, this + 0x254, x + y * u);
+    shake[shake_ix(0x254)] = (x + y * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x258, x + y * u);
+    shake[shake_ix(0x258)] = (x + y * u).0;
     let k = z * lit(c, 0x68d4);
     let neg_k = -k;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x25c, x + y * u);
+    shake[shake_ix(0x25c)] = (x + y * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x260, neg_z + two_z * u);
+    shake[shake_ix(0x260)] = (neg_z + two_z * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x264, neg_z + two_z * u);
+    shake[shake_ix(0x264)] = (neg_z + two_z * u).0;
     let u = rand_unit(c)?;
     // The second set, at half the amplitudes.
     let two_k = k - neg_k;
@@ -2057,28 +2100,40 @@ pub fn chase_camera_start_shake(c: &mut Cpu, this: u32, x: FpuF32, y: FpuF32, z:
     let z2 = z * half;
     let neg_k2 = -k2;
     let neg_z2 = -z2;
-    for off in [0x26c, 0x270, 0x274, 0x278, 0x27c, 0x280] {
-        wr32(c, this + off, 0);
-    }
-    wrf(c, this + 0x268, neg_k + two_k * u);
+    shake[shake_ix(0x268)] = (neg_k + two_k * u).0;
     let two_z2 = z2 - neg_z2;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x284, x2 + y2 * u);
+    shake[shake_ix(0x284)] = (x2 + y2 * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x288, x2 + y2 * u);
+    shake[shake_ix(0x288)] = (x2 + y2 * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x28c, x2 + y2 * u);
+    shake[shake_ix(0x28c)] = (x2 + y2 * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x290, neg_z2 + two_z2 * u);
+    shake[shake_ix(0x290)] = (neg_z2 + two_z2 * u).0;
     let u = rand_unit(c)?;
-    wrf(c, this + 0x294, neg_z2 + two_z2 * u);
+    shake[shake_ix(0x294)] = (neg_z2 + two_z2 * u).0;
     let u = rand_unit(c)?;
-    for off in [0x2b4, 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2ac, 0x2b0, 0x2ec] {
-        wr32(c, this + off, 0);
-    }
     let two_k2 = k2 - neg_k2;
-    wrf(c, this + 0x298, neg_k2 + two_k2 * u);
+    shake[shake_ix(0x298)] = (neg_k2 + two_k2 * u).0;
+    with_chase(c, this, |a| {
+        a.shake = shake;
+        a.shaking_last_frame = 0;
+    });
     Ok(())
+}
+
+/// The index of the shake word at byte offset `off` (`+0x254..+0x2b8`) in `ChaseAlgorithm::shake`.
+fn shake_ix(off: u32) -> usize {
+    ((off - 0x254) / 4) as usize
+}
+
+/// A shake word by byte offset.
+fn shake_f(c: &mut Cpu, this: u32, off: u32) -> FpuF32 {
+    chase_f(c, this, |a| a.shake[shake_ix(off)])
+}
+
+fn set_shake(c: &mut Cpu, this: u32, off: u32, v: u32) {
+    with_chase(c, this, |a| a.shake[shake_ix(off)] = v);
 }
 
 /// `void ChaseCameraAlgorithm_SmoothPitch(this, float x, float y, float z, float w)` (0x1662a0):
@@ -2108,16 +2163,20 @@ pub fn chase_camera_algorithm_smooth_pitch(
 fn smooth_pitch(c: &mut Cpu, this: u32, buf: u32, f: [FpuF32; 4]) -> R<()> {
     let [x, y, z, w] = f;
     let one = FpuF32::ONE;
-    let up = rdf(c, this + 0x1d8).lt(rdf(c, this + 0x54));
+    let (smoothed, pitch) = read_chase(c, this, |a| (FpuF32(a.last_pitch), FpuF32(a.pitch)));
+    let up = smoothed.lt(pitch);
     let (mut k, ang) = if up { (w, y) } else { (z, x) };
     if tick::rate(c) != 60 {
         k = keep_per_tick(c, k);
     }
-    let old = rdf(c, this + 0x54);
-    let smoothed = rdf(c, this + 0x1d8);
-    wrf(c, this + 0x54, k * smoothed + (one - k) * old);
+    let old = chase_f(c, this, |a| a.pitch);
+    let smoothed = chase_f(c, this, |a| a.last_pitch);
+    with_chase(c, this, |a| a.pitch = (k * smoothed + (one - k) * old).0);
     // The first aimed direction.
-    let d = vsub(rdq(c, this + 0x20), rdq(c, this + 0x40));
+    let d = vsub(
+        chase_q(c, this, |a| a.target_pos),
+        chase_q(c, this, |a| a.position),
+    );
     wrq(c, buf + 0x10, d);
     gcall(c, ROTATE_BY_PITCH, [this, buf + 0x10])?;
     let v = rdq(c, buf + 0x10);
@@ -2142,21 +2201,23 @@ fn smooth_pitch(c: &mut Cpu, this: u32, buf: u32, f: [FpuF32; 4]) -> R<()> {
         let ratio = angle.div(limit);
         k2 = k.div(ratio);
     }
-    let smoothed = rdf(c, this + 0x1d8);
+    let smoothed = chase_f(c, this, |a| a.last_pitch);
     let blended = k2 * smoothed + (one - k2) * old;
-    wrf(c, this + 0x1d8, blended);
-    wrf(c, this + 0x54, blended);
+    with_chase(c, this, |a| {
+        a.last_pitch = blended.0;
+        a.pitch = blended.0;
+    });
     // The second aimed direction, the rig's offset projected on it.
     gcall(c, ROTATE_BY_PITCH, [this, buf + 0x20])?;
-    let rig = rd32(c, this + 0x30);
+    let rig = chase_target(c, this);
     rig_quad_call(c, rig, 8, buf + 0x40)?;
     let v2 = rdq(c, buf + 0x20);
     let target = rdq(c, buf + 0x40);
-    let eye = rdq(c, this + 0x40);
+    let eye = chase_q(c, this, |a| a.position);
     let off = vsub(target, eye);
     let t = fp(vdot(off, v2)).div(fp(vdot(v2, v2)));
     let focus = vadd(eye, vscale(v2, vu(t)));
-    wrq(c, this + 0x20, focus);
+    with_chase(c, this, |a| a.target_pos = q_lanes(focus));
     gcall(c, CHECK_DISTANCE, [this])?;
     Ok(())
 }
@@ -2178,13 +2239,19 @@ pub fn chase_camera_algorithm_default_heading_d(c: &mut Cpu) -> FpuF32 {
 /// `void ChaseCameraAlgorithm_ClearHeadingRing(this, float v)` (0x167db8): the cursor (`+0x3c`)
 /// to 0, then five slots of the two sample rings (`+0x0` and `+0x14`) take `v` (`f12`: the
 /// callers pass 0.0) and the five words at `+0x28` are cleared.
+///
+/// `this` points at the filter's state inside a chase algorithm (`+0x340`: `pid_input_history`,
+/// `pid_result_history`, `pid_difference`, `pid_next_free_index`): the 0x40 bytes are lent to the
+/// raw writes.
 pub fn chase_camera_algorithm_clear_heading_ring(c: &mut Cpu, this: u32, v: FpuF32) {
-    wr32(c, this + 0x3c, 0);
-    for i in 0..5 {
-        wrf(c, this + 4 * i, v);
-        wrf(c, this + 0x14 + 4 * i, v);
-        wr32(c, this + 0x28 + 4 * i, 0);
-    }
+    c.lend_span(this, 0x40, |c| {
+        wr32(c, this + 0x3c, 0);
+        for i in 0..5 {
+            wrf(c, this + 4 * i, v);
+            wrf(c, this + 0x14 + 4 * i, v);
+            wr32(c, this + 0x28 + 4 * i, 0);
+        }
+    });
 }
 
 /// `float CameraAlgorithm_DefaultFov(void)` (0x167e30): the literal at `gp - 0x677c`.
@@ -2209,8 +2276,8 @@ pub fn camera_algorithm_tick(c: &mut Cpu, this: u32) -> R<()> {
 /// `void* RiderCameraAlgorithm_GetLookAt(out, this)` (0x167fa0): copy the look-at vector at
 /// `this + 0x20` to `out` and return `out`.
 pub fn rider_camera_algorithm_get_look_at(c: &mut Cpu, out: u32, this: u32) -> u32 {
-    let q = c.bus.read128(this.wrapping_add(0x20));
-    c.bus.write128(out, q);
+    let look = chase_q(c, this, |a| a.target_pos);
+    wrq(c, out, look);
     out
 }
 
@@ -2482,6 +2549,9 @@ pub fn chase_camera_check_distance_reset_wrapper(c: &mut Cpu, this: u32) -> R<u3
 /// vtable, the five splines' destructors (`+0x334`, `+0x328`, `+0x31c`, `+0x310`, `+0x304`,
 /// flag 2), the base vtable and `operator delete(this)` when `flags & 1`.
 pub fn chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    // The typed chase algorithm ends here: some live in a caller's stack frame (the front end's
+    // character screens), which other code reuses as soon as it returns.
+    c.release_object(this);
     wr32(c, this + 0x10, 0x0045_bbc0);
     for off in [
         CA_SPLINE_C,
@@ -2931,7 +3001,7 @@ pub fn chase_camera_algorithm_rotate_by_pitch(c: &mut Cpu, this: u32, out: u32) 
     framed(c, 0x130, |c, buf| {
         let base = rdq4(c, ROT_BASE);
         let axis_q = rdq(c, MANUAL_AXIS);
-        let pitch = -rdf(c, this + 0x54);
+        let pitch = -chase_f(c, this, |a| a.pitch);
         let (sin, cos) = sincos_call(c, pitch, buf + 0x90, buf + 0x94)?;
         let axis = rd_axis(c, ROT_PITCH_AXIS);
         let r1 = axis_angle_rows(axis, sin, cos);
@@ -2943,7 +3013,7 @@ pub fn chase_camera_algorithm_rotate_by_pitch(c: &mut Cpu, this: u32, out: u32) 
             vmat_row(&s, t[2]),
             vmat_row(&s, t[3]),
         ];
-        let heading = -rdf(c, this + 0x50);
+        let heading = -chase_f(c, this, |a| a.heading);
         c.f[13] = r1.f13.0;
         let (sin, cos) = sincos_call(c, heading, buf + 0x98, buf + 0x9c)?;
         let axis = rd_axis(c, WORLD_UP);
@@ -2967,13 +3037,13 @@ pub fn chase_camera_algorithm_rotate_by_pitch(c: &mut Cpu, this: u32, out: u32) 
 /// `sin * az` of the heading rotation, as the old body left them.
 pub fn chase_camera_build_output_view(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0x120, |c, buf| {
-        wrf(c, this + 0x4c, FpuF32::ONE);
+        with_chase(c, this, |a| a.position[3] = FpuF32::ONE.0);
         let base = rdq4(c, ROT_BASE);
-        let eye = rdq(c, this + 0x40);
+        let eye = chase_q(c, this, |a| a.position);
         let row3 = vmat_row(&base, eye);
         let start = [base[0], base[1], base[2], row3];
         let axis_q = rdq(c, MANUAL_AXIS);
-        let pitch = -rdf(c, this + 0x54);
+        let pitch = -chase_f(c, this, |a| a.pitch);
         let (sin, cos) = sincos_call(c, pitch, buf + 0x90, buf + 0x94)?;
         let axis = rd_axis(c, ROT_PITCH_AXIS);
         let r1 = axis_angle_rows(axis, sin, cos);
@@ -2985,7 +3055,7 @@ pub fn chase_camera_build_output_view(c: &mut Cpu, this: u32) -> R<()> {
             vmat_row(&s, t[2]),
             vmat_row(&s, t[3]),
         ];
-        let heading = -rdf(c, this + 0x50);
+        let heading = -chase_f(c, this, |a| a.heading);
         c.f[13] = r1.f13.0;
         let (sin, cos) = sincos_call(c, heading, buf + 0x98, buf + 0x9c)?;
         let axis = rd_axis(c, WORLD_UP);
@@ -3006,11 +3076,13 @@ pub fn chase_camera_build_output_view(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, MAT4_TO_POS_QUAT, [buf + 0x40, buf])?;
         let position = rdq(c, buf + 0x40);
         let quat = rdq(c, buf + 0x50);
-        wrq(c, this + 0x60, position);
-        wrq(c, this + 0x70, quat);
-        let q = rdq(c, this + 0x70);
+        // The quaternion goes out with its x, y and z negated.
         let neg = |v: VuF32| VuF32(v.0 ^ 0x8000_0000);
-        wrq(c, this + 0x70, [neg(q[0]), neg(q[1]), neg(q[2]), q[3]]);
+        let q = [neg(quat[0]), neg(quat[1]), neg(quat[2]), quat[3]];
+        with_chase(c, this, |a| {
+            a.pose_p = q_lanes(position);
+            a.pose_q = q_lanes(q);
+        });
         Ok(())
     })
 }
@@ -3101,15 +3173,70 @@ pub fn game_camera_snap_to_default_chase_view(
 // --- The heading filter, the shake and the rider reset. ----------------------------------------
 
 /// The heading filter of `ChaseCameraAlgorithm_UpdateChaseHeading`: the smoothed heading
-/// (`+0x80`), the last valid look direction (`+0x1c0`), the filter's history (`+0x340`: five
-/// angles, five filtered values at `+0x14`, five errors at `+0x28`, the cursor at `+0x3c`, the
-/// gains at `+0x40`, `+0x44`, `+0x48`).
-const CH_HEADING: u32 = 0x80;
-const CH_LAST_DIR: u32 = 0x1c0;
-const CH_HIST: u32 = 0x340;
-const CH_H_B: u32 = 0x14;
-const CH_H_C: u32 = 0x28;
-const CH_H_IDX: u32 = 0x3c;
+/// (`last_cam_dir`), the last valid look direction (`last_direction_vel`), the filter's history
+/// (`pid_input_history`: five angles, `pid_result_history`: five filtered values,
+/// `pid_difference`: five errors, `pid_next_free_index`: the cursor, the gains `pid_proportion`,
+/// `pid_error_history`, `pid_derivative`).
+const PID_INPUT: u32 = 0x340;
+const PID_RESULT: u32 = 0x354;
+const PID_DIFFERENCE: u32 = 0x368;
+const PID_INDEX: u32 = 0x37c;
+
+/// The filter's word at byte offset `off` of the algorithm, when a named field holds it.
+fn pid_at(a: &ChaseAlgorithm, off: u32) -> Option<u32> {
+    let word = |base: u32, words: &[u32]| words.get(((off - base) / 4) as usize).copied();
+    match off {
+        PID_INPUT..=0x353 if off.is_multiple_of(4) => word(PID_INPUT, &a.pid_input_history),
+        PID_RESULT..=0x367 if off.is_multiple_of(4) => word(PID_RESULT, &a.pid_result_history),
+        PID_DIFFERENCE..=0x37b if off.is_multiple_of(4) => word(PID_DIFFERENCE, &a.pid_difference),
+        PID_INDEX => Some(a.pid_next_free_index as u32),
+        0x380 => Some(a.pid_proportion),
+        0x384 => Some(a.pid_error_history),
+        0x388 => Some(a.pid_derivative),
+        _ => None,
+    }
+}
+
+/// Store the filter's word at byte offset `off`; false when no named field holds it.
+fn pid_put(a: &mut ChaseAlgorithm, off: u32, v: u32) -> bool {
+    match off {
+        PID_INPUT..=0x353 if off.is_multiple_of(4) => {
+            a.pid_input_history[((off - PID_INPUT) / 4) as usize] = v
+        }
+        PID_RESULT..=0x367 if off.is_multiple_of(4) => {
+            a.pid_result_history[((off - PID_RESULT) / 4) as usize] = v
+        }
+        PID_DIFFERENCE..=0x37b if off.is_multiple_of(4) => {
+            a.pid_difference[((off - PID_DIFFERENCE) / 4) as usize] = v
+        }
+        PID_INDEX => a.pid_next_free_index = v as i32,
+        0x380 => a.pid_proportion = v,
+        0x384 => a.pid_error_history = v,
+        0x388 => a.pid_derivative = v,
+        _ => return false,
+    }
+    true
+}
+
+/// The filter's word `off` bytes into the algorithm; the cursor can address past the arrays
+/// (the old body took whatever the address held), which reads the raw word.
+fn pid_f(c: &mut Cpu, this: u32, off: u32) -> FpuF32 {
+    match read_chase(c, this, |a| pid_at(a, off)) {
+        Some(v) => FpuF32(v),
+        None => rdf(c, this.wrapping_add(off)),
+    }
+}
+
+fn pid_word(c: &mut Cpu, this: u32, off: u32) -> u32 {
+    pid_f(c, this, off).0
+}
+
+fn set_pid(c: &mut Cpu, this: u32, off: u32, v: u32) {
+    if !with_chase(c, this, |a| pid_put(a, off, v)) {
+        wr32(c, this.wrapping_add(off), v);
+    }
+}
+
 /// The gathered travel info: the speed (`+0x44`) and the normalised heading it gets (`+0x30`).
 const INFO_SPEED: u32 = 0x44;
 const INFO_OUT: u32 = 0x30;
@@ -3131,7 +3258,7 @@ pub fn chase_camera_update_chase_heading(c: &mut Cpu, this: u32, info: u32) -> R
         let heading = if min_speed.lt(speed) {
             update_heading(c, this, info, buf)?
         } else {
-            rdq(c, this + CH_HEADING)
+            chase_q(c, this, |a| a.last_cam_dir)
         };
         let inv = VuF32::div(VuF32::ONE, vlength(heading));
         wrq(c, info + INFO_OUT, vscale(heading, inv));
@@ -3140,19 +3267,19 @@ pub fn chase_camera_update_chase_heading(c: &mut Cpu, this: u32, info: u32) -> R
 }
 
 /// The fast path of [`chase_camera_update_chase_heading`]: returns the new heading (also stored
-/// at `this + 0x80`).
+/// in `last_cam_dir`).
 fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
-    let rig = rd32(c, this + CA_RIG);
+    let rig = chase_target(c, this);
     rig_quad_call(c, rig, 0x18, buf + 0x10)?;
     let mut dir = rdq(c, buf + 0x10);
     if fp(vdot(dir, dir)).lt(FpuF32::ONE) {
-        dir = rdq(c, this + CH_LAST_DIR);
+        dir = chase_q(c, this, |a| a.last_direction_vel);
     }
     let min_len = lit(c, 0x6adc);
-    wrq(c, this + CH_LAST_DIR, dir);
-    let heading = rdq(c, this + CH_HEADING);
+    with_chase(c, this, |a| a.last_direction_vel = q_lanes(dir));
+    let heading = chase_q(c, this, |a| a.last_cam_dir);
     let hh = fp(vdot(heading, heading));
-    let last = rdq(c, this + CH_LAST_DIR);
+    let last = chase_q(c, this, |a| a.last_direction_vel);
     let ll = fp(vdot(last, last));
     let len = (hh * ll).sqrt();
     let angle = if !len.lt(min_len) {
@@ -3167,56 +3294,55 @@ fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
         FpuF32::ZERO
     };
 
-    // The filter.
-    let hist = this + CH_HIST;
-    let errors = hist + CH_H_C;
+    // The filter. The cursor can point past the arrays: the offsets are byte offsets from the
+    // algorithm, each word a named field or, past them, a raw word.
     let one = FpuF32::ONE;
     let zero = FpuF32::ZERO;
-    let idx = rd32(c, hist + CH_H_IDX);
+    let idx = pid_word(c, this, PID_INDEX);
     let prev = (idx.wrapping_add(4) as i32).wrapping_rem(5);
     let dead = lit(c, 0x6ad4);
     let ang = (angle - dead).max(zero);
-    let b_prev = rdf(
-        c,
-        this.wrapping_add((prev as u32) << 2)
-            .wrapping_add(CH_HIST + CH_H_B),
-    );
+    let b_prev = pid_f(c, this, ((prev as u32) << 2).wrapping_add(PID_RESULT));
     let d = ang - b_prev;
     let mut sum = zero;
     for i in 0..5 {
-        sum = sum + rdf(c, errors + 4 * i);
+        sum = sum + pid_f(c, this, PID_DIFFERENCE + 4 * i);
     }
-    let idx = rd32(c, hist + CH_H_IDX);
+    let idx = pid_word(c, this, PID_INDEX);
     let slot = (idx.wrapping_add(4) as i32).wrapping_rem(5);
-    let k0 = rdf(c, hist + 0x40);
-    let k1 = rdf(c, hist + 0x44);
+    let (k0, k1, k2) = read_chase(c, this, |a| {
+        (
+            FpuF32(a.pid_proportion),
+            FpuF32(a.pid_error_history),
+            FpuF32(a.pid_derivative),
+        )
+    });
     let p0 = d * k0;
     let p1 = sum * k1;
-    let k2 = rdf(c, hist + 0x48);
-    let a_slot = hist.wrapping_add(idx << 2);
+    let a_slot = PID_INPUT.wrapping_add(idx << 2);
     let scale = lit(c, 0x6ad0);
     let val = b_prev + p0;
     let range = lit(c, 0x6acc);
     let val = val + p1;
     let base = lit(c, 0x6ac8);
-    let a_prev = rdf(c, hist.wrapping_add((slot as u32) << 2));
-    wrf(c, a_slot, ang);
+    let a_prev = pid_f(c, this, PID_INPUT.wrapping_add((slot as u32) << 2));
+    set_pid(c, this, a_slot, ang.0);
     let e = a_prev - ang;
-    let idx = rd32(c, hist + CH_H_IDX);
+    let idx = pid_word(c, this, PID_INDEX);
     let q = e * k2;
     let val = val + q;
-    wrf(c, hist.wrapping_add(idx << 2).wrapping_add(CH_H_B), val);
+    set_pid(c, this, PID_RESULT.wrapping_add(idx << 2), val.0);
     let err = ang - val;
     let x = val * scale;
-    let idx = rd32(c, hist + CH_H_IDX);
+    let idx = pid_word(c, this, PID_INDEX);
     let x = x.min(one);
     let x = x.max(zero);
-    wrf(c, errors.wrapping_add(idx << 2), err);
+    set_pid(c, this, PID_DIFFERENCE.wrapping_add(idx << 2), err.0);
     let om = (one - x) * range;
-    let idx = rd32(c, hist + CH_H_IDX);
+    let idx = pid_word(c, this, PID_INDEX);
     let next = (idx.wrapping_add(1) as i32).wrapping_rem(5);
-    wr32(c, hist + CH_H_IDX, next as u32);
-    let owner = rd32(c, this + CA_RIG);
+    set_pid(c, this, PID_INDEX, next as u32);
+    let owner = chase_target(c, this);
     let rider = rd32(c, owner + 4);
     let state = read_rider(c, rider, |r| r.ground_material) as u32;
     let mut s = om + base;
@@ -3230,10 +3356,10 @@ fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
     let one_minus = one - s;
     let inv_speed = one.div(speed);
     let scaled = vscale(rdq(c, info + INFO_DIRECTION), vu(inv_speed));
-    let kept = vscale(rdq(c, this + CH_HEADING), vu(s));
+    let kept = vscale(chase_q(c, this, |a| a.last_cam_dir), vu(s));
     let moved = vscale(scaled, vu(one_minus));
     let new_heading = vadd(kept, moved);
-    wrq(c, this + CH_HEADING, new_heading);
+    with_chase(c, this, |a| a.last_cam_dir = q_lanes(new_heading));
     Ok(new_heading)
 }
 
@@ -3265,17 +3391,17 @@ pub fn chase_camera_algorithm_apply_shake(
 ) -> R<()> {
     let zero = FpuF32::ZERO;
     if on != 0 {
-        wr32(c, this + 0x2b4, 0);
-    } else if rd32(c, this + 0x2ec) != 0 {
-        wrf(c, this + 0x2b4, fc(2.0));
+        set_shake(c, this, 0x2b4, 0);
+    } else if read_chase(c, this, |a| a.shaking_last_frame) != 0 {
+        set_shake(c, this, 0x2b4, fc(2.0).0);
     }
-    let timer = rdf(c, this + 0x2b4);
-    wr32(c, this + 0x2ec, on);
+    let timer = shake_f(c, this, 0x2b4);
+    with_chase(c, this, |a| a.shaking_last_frame = on as i32);
     if zero.lt(timer) {
         let dec = lit(c, 0x68d0);
-        wrf(c, this + 0x2b4, (timer - dec).max(zero));
+        set_shake(c, this, 0x2b4, (timer - dec).max(zero).0);
     }
-    let timer = rdf(c, this + 0x2b4);
+    let timer = shake_f(c, this, 0x2b4);
     let timer_scale = if zero.lt(timer) {
         timer * fc(0.5)
     } else {
@@ -3287,12 +3413,12 @@ pub fn chase_camera_algorithm_apply_shake(
 
     // The first set's counters advance.
     let step = lit(c, 0x68cc);
-    let t0 = rdf(c, this + 0x278) + step;
-    let t1 = rdf(c, this + 0x27c) + step;
-    let t2 = rdf(c, this + 0x280) + step;
-    wrf(c, this + 0x278, t0);
-    wrf(c, this + 0x27c, t1);
-    wrf(c, this + 0x280, t2);
+    let t0 = shake_f(c, this, 0x278) + step;
+    let t1 = shake_f(c, this, 0x27c) + step;
+    let t2 = shake_f(c, this, 0x280) + step;
+    set_shake(c, this, 0x278, t0.0);
+    set_shake(c, this, 0x27c, t1.0);
+    set_shake(c, this, 0x280, t2.0);
 
     // Slots: [limit, offset, previous offset, counter].
     let amp_z = amp * lit(c, 0x68c8);
@@ -3322,8 +3448,8 @@ pub fn chase_camera_algorithm_apply_shake(
     let one = FpuF32::ONE;
     let mut part = [zero; 6];
     for i in 0..6 {
-        let cur_v = rdf(c, this + cur[i]);
-        let prev_v = rdf(c, this + prev[i]);
+        let cur_v = shake_f(c, this, cur[i]);
+        let prev_v = shake_f(c, this, prev[i]);
         part[i] = w[i] * cur_v + (one - w[i]) * prev_v;
     }
     let x = part[0] + part[3];
@@ -3332,7 +3458,8 @@ pub fn chase_camera_algorithm_apply_shake(
     let scale = if near == 0 {
         fc(15.0)
     } else {
-        let d = vsub(rdq(c, this + 0x20), rdq(c, this + 0x40));
+        let (focus, eye) = read_chase(c, this, |a| (lanes_q(a.target_pos), lanes_q(a.position)));
+        let d = vsub(focus, eye);
         let len = fp(vlength(d));
         if len.le(fc(150.0)) {
             len * lit(c, 0x68c4)
@@ -3343,42 +3470,42 @@ pub fn chase_camera_algorithm_apply_shake(
     let k = timer_scale * scale;
     let v = [vu(x), vu(y), vu(z), VuF32::ZERO];
     let off = vscale(v, vu(k));
-    let pos = vadd(rdq(c, this + 0x20), off);
-    wrq(c, this + 0x20, pos);
+    let pos = vadd(chase_q(c, this, |a| a.target_pos), off);
+    with_chase(c, this, |a| a.target_pos = q_lanes(pos));
     Ok(())
 }
 
 /// One slot of the shake (`o` = limit, offset, previous offset, counter): once the counter has
 /// passed the limit, two draws renew it (see [`chase_camera_algorithm_apply_shake`]).
 fn shake_slot(c: &mut Cpu, this: u32, o: [u32; 4], a: FpuF32, b: FpuF32, amp: FpuF32) -> R<()> {
-    let limit = rdf(c, this + o[0]);
-    let counter = rdf(c, this + o[3]);
+    let limit = shake_f(c, this, o[0]);
+    let counter = shake_f(c, this, o[3]);
     if !limit.lt(counter) {
         return Ok(());
     }
     let u1 = rand_unit(c)?;
-    let cur = rd32(c, this + o[1]);
-    wr32(c, this + o[2], cur);
+    let cur = shake_f(c, this, o[1]).0;
+    set_shake(c, this, o[2], cur);
     let neg = -amp;
     let new_limit = a + b * u1;
-    wrf(c, this + o[0], new_limit);
+    set_shake(c, this, o[0], new_limit.0);
     let u2 = rand_unit(c)?;
     let span = amp - neg;
-    let counter = rdf(c, this + o[3]);
-    let limit = rdf(c, this + o[0]);
+    let counter = shake_f(c, this, o[3]);
+    let limit = shake_f(c, this, o[0]);
     let scaled = span * u2;
     let rest = counter - limit;
     let value = neg + scaled;
-    wrf(c, this + o[3], rest);
-    wrf(c, this + o[1], value);
+    set_shake(c, this, o[3], rest.0);
+    set_shake(c, this, o[1], value.0);
     Ok(())
 }
 
 /// The smoothstep `3x^2 - 2x^3` of `counter / limit` (0 for a negative counter, 1 beyond the
 /// limit, at most 1).
 fn shake_blend(c: &mut Cpu, this: u32, counter_off: u32, limit_off: u32) -> FpuF32 {
-    let counter = rdf(c, this + counter_off);
-    let limit = rdf(c, this + limit_off);
+    let counter = shake_f(c, this, counter_off);
+    let limit = shake_f(c, this, limit_off);
     let zero = FpuF32::ZERO;
     if !zero.le(counter) {
         return zero;
@@ -3411,78 +3538,91 @@ pub fn chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u32) -
         return Ok(());
     }
     framed(c, 0x90, |c, buf| {
-        let rig = rd32(c, this + CA_RIG);
+        let rig = chase_target(c, this);
         rig_quad_call(c, rig, 0x20, buf)?;
-        let rig = rd32(c, this + CA_RIG);
+        let rig = chase_target(c, this);
         rig_quad_call(c, rig, 0x18, buf + 0x10)?;
-        wr32(c, this + 0x2c0, 0x1388);
-        wrf(c, this + 0x1e0, fc(10.0));
-        wrf(c, this + 0x1dc, FpuF32::ONE);
-        wr32(c, this + 0x1e4, 0);
-        wr32(c, this + 0x2d0, 0);
-        wr32(c, this + 0x2d8, 0);
         let a = rdq(c, buf);
-        let zero_q = c.bus.read128(WOBBLE_ZERO);
-        c.bus.write128(this + 0xc0, zero_q);
-        c.bus.write128(this + 0xd0, zero_q);
-        c.bus.write128(this + 0xe0, zero_q);
-        wrq(c, this + 0x80, a);
+        let zero_q = lanes(c.bus.read128(WOBBLE_ZERO));
+        with_chase(c, this, |s| {
+            s.frames_since_handplant = 0x1388;
+            s.seconds_since_handplant = fc(10.0).0;
+            s.last_view_scalar = FpuF32::ONE.0;
+            s.last_height = 0;
+            s.doing_half_pipe_cam = 0;
+            s.half_pipe_cam_initialized = 0;
+            s.last_rail_move = zero_q;
+            s.last_half_pipe_move = zero_q;
+            s.last_half_pipe_dist_correction = zero_q;
+            s.last_cam_dir = q_lanes(a);
+        });
         gvcall(c, this, 0x10, 13, &NO_ARGS)?;
         let f0 = FpuF32(c.f[0]);
-        wrf(c, this + 0x1d4, f0);
-        wr32(c, this + 0x1e8, 0);
-        wr32(c, this + 0x1ec, 0);
         let up = rdq(c, WORLD_UP);
         let a = rdq(c, buf);
         let cross = vcross(up, a);
         let k = lit(c, 0x68a0);
-        wrf(c, this + 0x224, k);
-        wrq(c, this + 0xf0, cross);
-        wr32(c, this + 0x2e4, 1);
-        wr32(c, this + 0x2c4, 0xffff_ffff);
-        wrf(c, this + 0x228, FpuF32::ONE);
-        for off in [
-            0x1f0, 0x2c8, 0x2dc, 0x1f8, 0x2e0, 0x204, 0x208, 0x210, 0x20c, 0x220, 0x21c, 0x214,
-            0x2e8, 0x2cc, 0x23c,
-        ] {
-            wr32(c, this + off, 0);
-        }
         let b = rdq(c, buf + 0x10);
-        c.bus.write128(this + 0x170, zero_q);
-        wr32(c, this + 0x244, 0);
-        wr32(c, this + 0x240, 0);
-        wrq(c, this + 0x190, b);
-        let a = rdq(c, buf);
         let d = vscale(a, VuF32::from_f32(250.0));
-        wrq(c, this + 0x1a0, d);
-        wr32(c, this + 0x300, 1);
-        wrf(c, this + 0x248, fc(0.5));
-        wr32(c, this + 0x24c, 0);
-        wr32(c, this + 0x250, 0);
-        let rig = rd32(c, this + CA_RIG);
+        with_chase(c, this, |s| {
+            s.last_drop = f0.0;
+            s.extra_boost_dist = 0;
+            s.last_boost_warp = 0;
+            s.air_exit_smoothness = k.0;
+            s.last_lookahead_skew = q_lanes(cross);
+            s.hit_ground_since_air_func = 1;
+            s.air_cam_setup_countdown = -1;
+            s.vertical_jump_factor = FpuF32::ONE.0;
+            s.last_camera_swing = 0;
+            s.jiggle_frame_count = 0;
+            s.boosting_last_frame = 0;
+            s.air_spline_scalar = 0;
+            s.applying_air_func = 0;
+            s.last_crouch_factor = 0;
+            s.last_target_crouch_factor = 0;
+            s.last_air_position_delta = 0;
+            s.last_air_target_delta = 0;
+            s.last_full_air_position_delta = 0;
+            s.last_full_air_target_delta = 0;
+            s.view_cam_last_factor = 0;
+            s.applying_full_air_func = 0;
+            s.last_air_frame = 0;
+            s.half_pipe_blend_out_time_left = 0;
+            s.half_pipe_blend_out_last_look = zero_q;
+            s.half_pipe_cross_blend_full_time = 0;
+            s.half_pipe_cross_blend_time = 0;
+            s.last_slow_velocity = q_lanes(b);
+            s.slow_cam_enter_look = q_lanes(d);
+            s.slow_cam_state = 1;
+            s.slow_cam_blend = fc(0.5).0;
+            s.last_horizontal_move_len = 0;
+            s.last_enemy_pullback = 0;
+        });
+        let rig = chase_target(c, this);
         rig_quad_call(c, rig, 0x20, buf + 0x20)?;
         let e = rdq(c, buf + 0x20);
-        wr32(c, this + 0x2ec, 0);
-        wrq(c, this + 0x1b0, e);
-        wr32(c, this + 0x2b4, 0);
-        wr32(c, this + 0x2b8, 0);
-        wr32(c, this + 0x2f0, 0);
-        wr32(c, this + 0x2bc, 0);
-        wr32(c, this + 0x37c, 0);
-        for i in 0..5 {
-            let p = this + 0x340 + 4 * i;
-            wr32(c, p, 0);
-            wr32(c, p + 0x14, 0);
-            wr32(c, p + 0x28, 0);
-        }
-        let rig = rd32(c, this + CA_RIG);
+        with_chase(c, this, |s| {
+            s.shaking_last_frame = 0;
+            s.last_original_vel = q_lanes(e);
+            s.shake[shake_ix(0x2b4)] = 0;
+            s.last_handplant_rise = 0;
+            s.do_snap = 0;
+            s.steer_time = 0;
+            s.pid_next_free_index = 0;
+            s.pid_input_history = [0; 5];
+            s.pid_result_history = [0; 5];
+            s.pid_difference = [0; 5];
+        });
+        let rig = chase_target(c, this);
         rig_quad_call(c, rig, 0x20, buf + 0x30)?;
         let f = rdq(c, buf + 0x30);
         let g = vscale(f, VuF32::from_f32(2.0));
         let b = rdq(c, buf + 0x10);
-        wrq(c, this + 0x1c0, g);
-        wrq(c, this + 0x100, b);
-        wr32(c, this + 0x108, 0);
+        with_chase(c, this, |s| {
+            s.last_direction_vel = q_lanes(g);
+            s.last_horizontal_vel = q_lanes(b);
+            s.last_horizontal_vel[2] = 0;
+        });
         gvcall(c, this, 0x10, 5, &NO_ARGS)?;
         gvcall(c, this, 0x10, 8, &[1])?;
         Ok(())
@@ -3539,7 +3679,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let count = rd32(c, list + 4);
     let head = rd32(c, list);
     let first = rd32(c, head);
-    let single = count == 1 || rd32(c, first + 0xc) == 0x4a;
+    let single = count == 1 || read_algorithm_base(c, first, |b| b.algorithm_type) == 0x4a;
     let mut chase_view = false;
     if single {
         alg_out_call(c, first, 0x10, buf + 0x30)?;
@@ -3552,17 +3692,17 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             g.eye = q_lanes(position);
         }
         if current == chase {
-            wrq(c, this + 0x100, position);
+            set_cam_eye(c, this, position);
             alg_out_call(c, first, 0x30, buf + 0x20)?;
             let eye = rdq(c, buf + 0x20);
-            wrq(c, this + 0xe0, eye);
+            set_cam_look_at(c, this, eye);
             chase_view = true;
         }
     } else {
-        let zero_q = c.bus.read128(DEFAULT_LOOK_AT);
-        c.bus.write128(this + 0xe0, zero_q);
-        let zero_q = c.bus.read128(DEFAULT_LOOK_AT);
-        c.bus.write128(this + 0x100, zero_q);
+        let zero_q = lanes_q(lanes(c.bus.read128(DEFAULT_LOOK_AT)));
+        set_cam_look_at(c, this, zero_q);
+        let zero_q = lanes_q(lanes(c.bus.read128(DEFAULT_LOOK_AT)));
+        set_cam_eye(c, this, zero_q);
         let list = rd32(c, ctrl + 8);
         let mut node = rd32(c, list);
         if node != 0 {
@@ -3575,17 +3715,17 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
                     total = total + w;
                     let t = w.div(total);
                     alg_out_call(c, alg, 0x10, buf + 0x20)?;
-                    let previous = rdq(c, this + 0x100);
+                    let previous = cam_eye(c, this);
                     let inv = one - t;
                     let view = rdq(c, buf + 0x20);
                     let blended = vadd(vscale(view, vu(t)), vscale(previous, vu(inv)));
-                    wrq(c, this + 0x100, blended);
+                    set_cam_eye(c, this, blended);
                     let alg = rd32(c, node);
                     alg_out_call(c, alg, 0x30, buf + 0x40)?;
-                    let previous = rdq(c, this + 0xe0);
+                    let previous = cam_look_at(c, this);
                     let eye = rdq(c, buf + 0x40);
                     let blended = vadd(vscale(eye, vu(t)), vscale(previous, vu(inv)));
-                    wrq(c, this + 0xe0, blended);
+                    set_cam_look_at(c, this, blended);
                 }
                 node = rd32(c, node + 0x14);
                 if node == 0 {
@@ -3595,8 +3735,10 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             }
         }
         let default = this + 0xc0;
-        wrf(c, this + 0xec, one);
-        wrf(c, this + 0x10c, one);
+        with_chase(c, default, |a| {
+            a.target_pos[3] = one.0;
+            a.position[3] = one.0;
+        });
         gcall(c, COMPUTE_ANGLES, [default, 1])?;
         gcall(c, BUILD_OUTPUT_VIEW, [default])?;
         gcall(c, GET_VIEW, [buf + 0x20, default])?;
@@ -3647,7 +3789,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
                 total = total + w;
                 let alg = rd32(c, node);
                 let f2 = cam_f(c, this, |g| g.fov);
-                let f0 = rdf(c, alg);
+                let f0 = FpuF32(read_algorithm_base(c, alg, |b| b.fov));
                 let t = w.div(total);
                 let f4 = cam_f(c, this, |g| g.near);
                 let f5 = cam_f(c, this, |g| g.far);
@@ -3658,10 +3800,10 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
                 let keep2 = inv * f5;
                 c.object::<GameCamera>(this).fov = (blend0 + keep0).0;
                 let alg = rd32(c, node);
-                let a4 = rdf(c, alg + 4);
+                let a4 = FpuF32(read_algorithm_base(c, alg, |b| b.near));
                 c.object::<GameCamera>(this).near = (t * a4 + keep1).0;
                 let alg = rd32(c, node);
-                let a8 = rdf(c, alg + 8);
+                let a8 = FpuF32(read_algorithm_base(c, alg, |b| b.far));
                 c.object::<GameCamera>(this).far = (t * a8 + keep2).0;
             }
             node = rd32(c, node + 0x14);
@@ -4208,6 +4350,25 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
+    const CA_POS: u32 = 0x20;
+    const CA_VEL: u32 = 0x40;
+    const CA_RIG: u32 = 0x30;
+    const CA_JUMP_BLEND: u32 = 0x1f4;
+    const CA_LAND_BLEND: u32 = 0x1f8;
+    const CA_JUMP_SCALE: u32 = 0x1fc;
+    const CA_AMPLITUDE: u32 = 0x200;
+    const CA_JUMP_VEL_X: u32 = 0x20c;
+    const CA_JUMP_VEL_Y: u32 = 0x210;
+    const CA_CURVE_T: u32 = 0x218;
+    const CA_LAND_VEL_X: u32 = 0x21c;
+    const CA_LAND_VEL_Y: u32 = 0x220;
+    const CA_VERTICAL_VEL: u32 = 0x224;
+    const CA_TIME: u32 = 0x228;
+    const CA_AIRBORNE: u32 = 0x2d0;
+    const CA_APPLYING: u32 = 0x2e0;
+    const CA_LANDING: u32 = 0x2e4;
+    const CA_JUMP_READY: u32 = 0x2e8;
     const STATE_AIR_TIME: u32 = 0x98;
     const STATE_AIR_TIME_9C: u32 = 0x9c;
     const STATE_AIR_LIMIT: u32 = 0xa0;

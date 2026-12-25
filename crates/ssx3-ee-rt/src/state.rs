@@ -95,6 +95,31 @@ fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) {
     }
 }
 
+/// A view of the `T` at `addr` loaded for one access (no object lives there). The bulk copy
+/// covers the `skip` ranges, which may hold an embedded typed object: only `T`'s own fields are
+/// checked as raw accesses.
+fn load_view<T: GuestObject>(bus: &mut Bus, addr: u32) -> T {
+    check_fields::<T>(bus, addr, false);
+    let _quiet = bus.guard.quiet();
+    T::load(bus, addr)
+}
+
+/// Write back a view loaded by [`load_view`].
+fn store_view<T: GuestObject>(bus: &mut Bus, addr: u32, v: &T) {
+    check_fields::<T>(bus, addr, true);
+    let _quiet = bus.guard.quiet();
+    v.store(bus, addr);
+}
+
+fn check_fields<T: GuestObject>(bus: &Bus, addr: u32, write: bool) {
+    if cfg!(feature = "guard") {
+        for (o, n) in T::guard_ranges() {
+            let at = addr.wrapping_add(o) as usize & (crate::bus::RAM_SIZE - 1);
+            bus.guard.check(at, n as usize, write);
+        }
+    }
+}
+
 /// Own or release the guarded bytes of an `S` at `addr` within the offsets `[lo, hi)`.
 fn guard_window<S: Store>(bus: &mut Bus, addr: u32, lo: u32, hi: u32, on: bool) {
     if cfg!(feature = "guard") {
@@ -199,6 +224,7 @@ impl<S: Store> Table for Objects<S> {
         for a in gone {
             if let Some(v) = self.0.remove(&a) {
                 own::<S>(bus, spans, a, false);
+                let _quiet = bus.guard.quiet();
                 v.put(bus, a);
             }
         }
@@ -217,6 +243,7 @@ impl<S: Store> Table for Objects<S> {
         let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.remove(&addr) {
             own::<S>(bus, spans, addr, false);
+            let _quiet = bus.guard.quiet();
             v.put(bus, addr);
         }
     }
@@ -418,7 +445,12 @@ impl Cpu {
     pub fn object<T: GuestObject>(&mut self, addr: u32) -> &mut T {
         if !self.table::<Obj<T>>().contains_key(&addr) {
             let _hush = crate::census::Hush::new();
-            let v = Obj(T::load(&mut self.bus, addr));
+            // Adoption reads the whole block, an embedded typed object's bytes too (the `skip`
+            // ranges, never used): not a raw access.
+            let v = {
+                let _quiet = self.bus.guard.quiet();
+                Obj(T::load(&mut self.bus, addr))
+            };
             own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, true);
             self.table::<Obj<T>>().insert(addr, v);
         } else {
@@ -438,7 +470,7 @@ impl Cpu {
         self.sync_in(TypeId::of::<Obj<T>>(), addr);
         match self.live::<Obj<T>>(addr) {
             Some(v) => f(&v.0),
-            None => f(&T::load(&mut self.bus, addr)),
+            None => f(&load_view::<T>(&mut self.bus, addr)),
         }
     }
 
@@ -462,9 +494,9 @@ impl Cpu {
             self.sync_out(TypeId::of::<Obj<T>>(), addr);
             return r;
         }
-        let mut v = T::load(&mut self.bus, addr);
+        let mut v = load_view::<T>(&mut self.bus, addr);
         let r = f(&mut v);
-        v.store(&mut self.bus, addr);
+        store_view(&mut self.bus, addr, &v);
         r
     }
 
