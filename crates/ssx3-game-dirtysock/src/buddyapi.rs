@@ -985,7 +985,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1784,7 +1784,7 @@ mod tests {
 }
 
 // The functions that keep a record or a text of their own.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod record_tests {
     use super::*;
     use crate::buddy_fakes::*;

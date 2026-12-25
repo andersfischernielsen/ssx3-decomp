@@ -150,7 +150,6 @@ fn a_save_base(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::FAKE;

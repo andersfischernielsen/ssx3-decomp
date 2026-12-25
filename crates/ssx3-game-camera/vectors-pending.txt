@@ -1,0 +1,27 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+camera_dispatch::tests::chase_camera_algorithm_reset_boundary
+camera_dispatch::tests::chase_camera_algorithm_tick_boundary
+camera_dispatch::tests::game_camera_set_target_rider_boundary
+camera_dispatch::tests::game_camera_update_boundary
+camera_dispatch::tests::manual_cam_controller_update_boundary
+camera_dispatch::tests::rider_camera_target_get_velocity_boundary
+camera_shake::tests::game_camera_init_shake_presets_boundary
+cameratriggerfactory_12::tests::direction_ne_chase_static_init_boundary
+cameratriggerfactory_4::tests::spoke_chase_camera_eye_follows_the_rate
+cameratriggerfactory_4::tests::spoke_chase_camera_heading_follows_the_rate
+cameratriggerfactory_4::tests::spoke_chase_camera_keeps_the_same_share_per_second
+chase_controller::tests::chase_cam_controller_update_boundary
+chase_controller::tests::timer_step_and_spoke_threshold_at_each_rate
+chase_controller::tests::update_auto_mode_boundary
+chase_holds::tests::apply_rail_pullback
+chase_holds::tests::rail_pullback_follows_rate
+chase_post::tests::post_update_vtables_match_the_image
+chase_transitions::tests::takeoff_threshold_follows_rate
+chase_transitions::tests::update_air_transitions
+chase_view::tests::check_distance_inclusive_limits_and_snap
+chase_view::tests::hips_matches_rider_get_hips_position
+chase_view::tests::init_heading_and_zero_length
+chase_view::tests::shake_thresholds_and_request_reloads
+wrap_angle::tests::wrap_angle_pi_boundary

@@ -517,7 +517,6 @@ mod edge_tests {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::GAME_GP;

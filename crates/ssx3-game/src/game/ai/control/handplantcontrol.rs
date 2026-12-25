@@ -204,6 +204,7 @@ pub(crate) mod boost_accel {}
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use ssx3_game_base::difftest::Portable as _;
 
     #[test]
     fn yaw_align_gain_keeps_the_stock_share_per_sixtieth() {
@@ -260,7 +261,7 @@ pub(crate) mod tests {
             c.bus.write32(0x0049_b828, tick::step_bits(hz));
             // Identity orientation (quaternion at +0x120).
             c.bus.write32(R + 0x12c, 1.0f32.to_bits());
-            for (i, v) in [0.05f32.sin(), 0.0, 0.05f32.cos(), 0.0]
+            for (i, v) in [0.05f32.psin(), 0.0, 0.05f32.pcos(), 0.0]
                 .into_iter()
                 .enumerate()
             {
@@ -279,7 +280,7 @@ pub(crate) mod tests {
             }
             let x = f32::from_bits(c.bus.read32(R + 0x1c0));
             let z = f32::from_bits(c.bus.read32(R + 0x1c8));
-            x.atan2(z).abs()
+            x.patan2(z).abs()
         };
         // The cap does not bind: one tick lands the whole turn.
         for hz in [60, 120, 240] {

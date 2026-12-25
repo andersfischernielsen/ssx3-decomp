@@ -798,7 +798,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_e7d0, a_rider_v14, "Rider_v14"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

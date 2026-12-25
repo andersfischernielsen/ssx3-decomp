@@ -161,7 +161,7 @@ const STATUS_EIE: u32 = 0x0001_0000;
 
 /// `RaceStateRace_Update`: AI frame counter (`+0xc`), the world (`gp-0x848`) and game module
 /// (`+0x84`), the finished AI state (6) and the end-of-race module state (5).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RACE_STATE_FRAMES: u32 = 0x0c;
 const RACE_WORLD_GP: u32 = 0x848;
 const RACE_WORLD_GAME_MODULE: u32 = 0x84;
@@ -187,7 +187,7 @@ const HUD_TWO: u32 = 0x4000_0000;
 /// (`+0x90`) and the instance flags word (`+0x8`).
 const LIGHT_WORLD_GP: u32 = 0x848;
 const LIGHT_GAME_MODULE: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIGHT_MAN: u32 = 0x90;
 const INSTANCE_FLAGS: u32 = 0x08;
 
@@ -1516,7 +1516,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -2838,7 +2838,7 @@ mod tests {
 /// the speed band (crouch and boost, nothing, slow-down bits), every flag-bit pattern for the
 /// air-trick arguments; a virtual call of `ComputeSteer` that unwinds. Not reached: `|steer| >=
 /// 1` (the real `ComputeSteer` clamps to 0.98).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod approach_jump_tests {
     use super::*;
     const CAJ_RIDER_VELOCITY: u32 = 0x1e0;
@@ -3161,7 +3161,7 @@ mod approach_jump_tests {
 /// both sides (its calls are compared; the typed side lends a different scratch frame, which the
 /// RAM comparison skips). Branches: the first hit, parallel, no rail in the list, a rail beyond
 /// the near radius, a rail within it.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod probe_rail_tests {
     use super::*;
     const PR_PATH: u32 = 0x780;
@@ -3303,7 +3303,7 @@ mod probe_rail_tests {
 /// below the buffer start, above `end - 8` (both exact edges) and inside; already released;
 /// the reader not stalled (state 0 and 1: no change, no read) and stalled (state 2: set to 1,
 /// next read issued with the normal size, or the low-water size when the flag is set).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod release_chunk_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

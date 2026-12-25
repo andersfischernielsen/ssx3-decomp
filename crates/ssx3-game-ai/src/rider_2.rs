@@ -72,9 +72,9 @@ const COMPUTE_ENTRY_ANGLE: u32 = 0x0013_adc0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SKEL_BONES: u32 = 0x2c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BONE_QUAT: u32 = 0x10;
 
 /// The rail record `Rider_FindRail` fills (0x80 bytes): the rail direction (`+0x10`), the ground
@@ -611,7 +611,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "Rider_TryStartRailslide",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

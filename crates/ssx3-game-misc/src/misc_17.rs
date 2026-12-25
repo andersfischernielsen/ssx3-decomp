@@ -71,7 +71,7 @@ const CMPDF2: u32 = 0x0041_2500;
 const STRCMP: u32 = 0x0041_65a8;
 const STRLEN: u32 = 0x0041_6810;
 const DECODE_SLEB128: u32 = 0x0041_3b80;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DECODE_ULEB128: u32 = 0x0041_3b38;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
@@ -1237,7 +1237,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, prev_cell};

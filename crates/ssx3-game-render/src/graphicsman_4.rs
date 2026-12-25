@@ -140,11 +140,11 @@ const BLEND_MATCH_TOL_B: u32 = 0x14;
 const BLEND_MATCH_TOL_C: u32 = 0x14;
 
 /// `gp + 0x2a98`: the deferred-delete bucket index; the four bucket heads at `0x0053_ab40`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DD_INDEX: u32 = 0x2a98;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DD_BUCKETS: u32 = 0x0054_0000 - 0x54c0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DD_BUCKET_SLOTS: u32 = 4;
 const DD_CALLS: u32 = 4;
 
@@ -944,7 +944,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

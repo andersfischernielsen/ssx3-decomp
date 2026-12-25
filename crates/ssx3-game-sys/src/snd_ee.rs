@@ -2037,7 +2037,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_8ec0, a_voice_remove_dsp, "SND_EeVoiceRemoveDsp"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
