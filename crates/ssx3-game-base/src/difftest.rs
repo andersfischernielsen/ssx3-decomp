@@ -19,6 +19,7 @@
 
 pub mod events;
 pub mod fakes;
+pub mod vectors;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -33,8 +34,45 @@ pub const RA: u32 = 0x0012_3450;
 /// it; set it when a function reads gp-relative data).
 pub const GAME_GP: u32 = 0x004a_30f0;
 
+/// The game's slot table for this test process: `ssx3_game::install`, registered by each test
+/// binary before `main` (`ssx3_game_base::test_ports!`).
+static PORTS: std::sync::OnceLock<fn() -> usize> = std::sync::OnceLock::new();
+
+/// Register the installer of the game's slot table ([`install_ports`] runs it once).
+pub fn set_ports(install: fn() -> usize) {
+    let _ = PORTS.set(install);
+}
+
+/// Put every port in its override slot, once per process, as the game does at boot: a function
+/// under test, old or typed, reaches its callees' ports, never their generated bodies. Only the
+/// old body itself is generated code, so the typed side runs the same with or without the oracle
+/// (`vectors`). Called by [`fresh`] and by [`fakes::hook`] (a fake chains onto the port).
+pub fn install_ports() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        if let Some(install) = PORTS.get() {
+            install();
+        }
+    });
+}
+
+/// Register `ssx3_game::install` for this test binary (the crate's tests then run with the
+/// game's slot table, [`install_ports`]). Put it in the crate root, with `ssx3-game` and `ctor`
+/// as dev-dependencies.
+#[macro_export]
+macro_rules! test_ports {
+    () => {
+        #[cfg(test)]
+        #[ctor::ctor(unsafe)]
+        fn register_game_ports() {
+            $crate::difftest::set_ports(ssx3_game::install);
+        }
+    };
+}
+
 /// A fresh CPU on a fresh machine, with `sp`/`ra` set and events off.
 pub fn fresh() -> Box<Cpu> {
+    install_ports();
     // Test machines never draw: no GS thread, no rasterizer worker pool.
     // (Thousands of machines per test run would otherwise each spawn
     // threads and oversubscribe the CPU.)
@@ -193,6 +231,9 @@ pub fn compare_with(
     setup: &dyn Fn(&mut Cpu),
     check_after: impl FnOnce(&Cpu, &Cpu, &mut Vec<String>),
 ) -> Report {
+    if vectors::replay() {
+        return replay_compare(hand, setup);
+    }
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
@@ -229,18 +270,8 @@ pub fn compare_with(
             )
         })
     };
-    // Registers some callees do not take, which callers may leave holding
-    // anything (slots: 1-4 a0-a3, 5 f12, 6 f13).
     for k in calls_a.iter_mut().chain(calls_b.iter_mut()) {
-        let unused: &[usize] = match k[0] {
-            0x0031b748 => &[3, 4, 5, 6], // Mat4_ToPosQuat(out *, mat *)
-            0x0031b7a8 => &[3, 4, 5, 6], // Quat_FromMatrix(out *, mat *)
-            0x0031be50 => &[3, 4, 6],    // Math_SinCos(sin *, cos *, angle)
-            _ => &[],
-        };
-        for &s in unused {
-            k[s] = 0;
-        }
+        clear_unused_args(k);
     }
     let same_callees =
         calls_a.len() == calls_b.len() && calls_a.iter().zip(&calls_b).all(|(x, y)| x[0] == y[0]);
@@ -380,13 +411,107 @@ pub fn compare_with(
         }
     }
     check_after(&a, &b, &mut hard);
+    if vectors::mode() == vectors::Mode::Record {
+        let mut d = vectors::Digest::default();
+        compare_digest(&mut d, &mut b, &calls_b);
+        let _ = vectors::outcome(0, &d);
+    }
     Report { hard, soft, lohi }
+}
+
+/// Registers some callees do not take, which callers may leave holding anything (slots: 1-4
+/// a0-a3, 5 f12, 6 f13).
+fn clear_unused_args(k: &mut ssx3_ee_rt::prof::trace::Call) {
+    let unused: &[usize] = match k[0] {
+        0x0031b748 => &[3, 4, 5, 6], // Mat4_ToPosQuat(out *, mat *)
+        0x0031b7a8 => &[3, 4, 5, 6], // Quat_FromMatrix(out *, mat *)
+        0x0031be50 => &[3, 4, 6],    // Math_SinCos(sin *, cos *, angle)
+        _ => &[],
+    };
+    for &s in unused {
+        k[s] = 0;
+    }
+}
+
+/// What [`compare_with`] compares, from the replacement's machine alone (`vectors`): the calls
+/// it made (its own entry left out), the registers compared hard, LO/HI, `fcr31`, `pc`, the
+/// cycles, RAM and the scratchpad.
+fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::prof::trace::Call]) {
+    d.u64(calls.len() as u64);
+    for k in calls {
+        for &v in k {
+            d.u64(v);
+        }
+    }
+    for r in [0, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31] {
+        d.u64(b.g[r][0]);
+        d.u64(b.g[r][1]);
+    }
+    for r in [0, 1, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31] {
+        d.u64(b.f[r] as u64);
+    }
+    for r in 0..32 {
+        for x in b.bus.plat.vf(r) {
+            d.u64(x as u64);
+        }
+    }
+    for x in b.bus.plat.acc() {
+        d.u64(x as u64);
+    }
+    for reg in (0..23u32).filter(|r| !(16..=18).contains(r)) {
+        d.u64(b.bus.plat.read_ctrl(reg) as u64);
+    }
+    for v in [b.fcr31 as u64, b.pc as u64, b.cycles] {
+        d.u64(v);
+    }
+    for p in 0..2 {
+        d.u64(b.lo[p]);
+        d.u64(b.hi[p]);
+    }
+    // The deadlines (`events::check_events` compares them).
+    let m = ssx3_ps2::mr!(b);
+    for v in [b.next_event, m.sched.next_vblank, m.sched.next_vblank_end] {
+        d.u64(v);
+    }
+    d.u64(m.hw.next_timer_event().unwrap_or(u64::MAX));
+    d.ram(b, &[]);
+    d.spr(b);
+}
+
+/// [`compare_with`] without the oracle: run the replacement and check its outcome against the
+/// recorded one (a difference is the one hard entry).
+fn replay_compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
+    let mut b = fresh();
+    setup(&mut b);
+    let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
+    ssx3_ee_rt::prof::trace::start();
+    hand(&mut b);
+    b.flush_objects();
+    let mut calls = ssx3_ee_rt::prof::trace::take();
+    if let Some(me) = calls.first().filter(|k| k[1..5] == args).map(|k| k[0]) {
+        calls.retain(|k| k[0] != me);
+    }
+    for k in calls.iter_mut() {
+        clear_unused_args(k);
+    }
+    let mut d = vectors::Digest::default();
+    compare_digest(&mut d, &mut b, &calls);
+    let hard = vectors::outcome(0, &d).err().into_iter().collect();
+    Report {
+        hard,
+        soft: Vec::new(),
+        lohi: Vec::new(),
+    }
 }
 
 /// How many of a test's `seeds` to run: all by default (coverage
 /// assertions in many tests need them; a seed costs ~4 ms).
 /// `SSX3_DIFF_SEEDS=N` caps at N for a quick smoke run.
 pub fn seed_count(seeds: u32) -> u32 {
+    if vectors::replay() {
+        // The recorded outcomes cover every seed.
+        return seeds;
+    }
     match ssx3_core::config::var("SSX3_DIFF_SEEDS").as_deref() {
         Some("all") => seeds,
         Some(v) => seeds.min(v.parse().unwrap_or(32)),
@@ -430,6 +555,10 @@ pub fn check_lohi(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(
 /// Require that the generated function takes every listed path (identified
 /// by its total cycle cost) for some seed, so the seeds really cover them.
 pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn Fn(&mut Cpu, u32)) {
+    if vectors::replay() {
+        // The oracle's paths were checked when the outcomes were recorded.
+        return;
+    }
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..seeds {
         let mut c = fresh();
@@ -553,28 +682,25 @@ pub fn put_words(c: &mut Cpu, addr: u32, words: &[u32]) {
     }
 }
 
-/// Copy the game's loaded image (the ELF's PT_LOAD segment from
-/// `orig/SLUS_207.72`: code, constants, initialised data) into RAM, for tests
-/// whose real callees read game data (libc state, tables, `.lit4`).
+/// The game's loaded image: the span of the executable's one load segment (its file bytes,
+/// from 0x100000; `bss` follows and stays zero).
+pub const IMAGE: (usize, usize) = (0x0010_0000, 0x003a_4bf4);
+
+/// Fill the game's loaded image with synthetic data, for tests whose real callees read game
+/// data (tables, `.lit4`, libc state). No byte of the executable is used, so the fixtures and
+/// their recorded outcomes (`vectors`) hold none: every word is a hash of its address. A fixture
+/// that needs a particular value there writes it itself after this call.
+///
+/// With the oracle (live and record runs) the old bodies' switch jump tables are laid over it
+/// from the local `orig/SLUS_207.72` ([`jump_tables`]): only the generated code reads them, and
+/// the recorded digests leave the image's own words out ([`image_word`]).
 pub fn elf_image(c: &mut Cpu) {
-    static IMAGE: std::sync::OnceLock<(u32, Vec<u8>)> = std::sync::OnceLock::new();
-    let (vaddr, bytes) = IMAGE.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-        let d = std::fs::read(path).expect("orig/SLUS_207.72");
-        let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-        let ph = u32_at(0x1c) as usize;
-        let (off, vaddr, size) = (
-            u32_at(ph + 4) as usize,
-            u32_at(ph + 8),
-            u32_at(ph + 16) as usize,
-        );
-        (vaddr, d[off..off + size].to_vec())
-    });
+    let (at, len) = IMAGE;
+    let bytes = image_bytes();
     // `fakes::test_allocator` changed some of the image's own data (the gp pool
     // table, the dlmalloc statics): reapply exactly those bytes, so
     // `machine_rt` and `elf_image` work in either order.
-    let at = *vaddr as usize;
-    c.bus.ram[at..at + bytes.len()].copy_from_slice(bytes);
+    c.bus.ram[at..at + len].copy_from_slice(bytes);
     if c.bus.read32(GAME_GP + 0xdd8) == 1 {
         RT_PATCH.with(|p| {
             for (a, b) in p.borrow().iter() {
@@ -582,6 +708,74 @@ pub fn elf_image(c: &mut Cpu) {
             }
         });
     }
+}
+
+/// The image [`elf_image`] writes in this process: synthetic words, with the oracle's jump
+/// tables over them when the oracle runs.
+fn image_bytes() -> &'static [u8] {
+    static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        let (at, len) = IMAGE;
+        let mut b: Vec<u8> = (0..len / 4 + 1)
+            .flat_map(|i| {
+                let a = (at + 4 * i) as u64;
+                ((fakes::mix(a ^ 0x5eed_0000_0000) >> 16) as u32).to_le_bytes()
+            })
+            .take(len)
+            .collect();
+        if !vectors::replay() {
+            for (a, w) in jump_tables() {
+                let o = a as usize - at;
+                b[o..o + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        b
+    })
+}
+
+/// The word at `addr` of the image [`elf_image`] writes, if `addr` is inside it.
+pub fn image_word(addr: u32) -> Option<u32> {
+    let (at, len) = IMAGE;
+    let o = (addr as usize).checked_sub(at).filter(|o| o + 4 <= len)?;
+    Some(u32::from_le_bytes(
+        image_bytes()[o..o + 4].try_into().unwrap(),
+    ))
+}
+
+/// The switch jump tables of the old bodies, read from the local `orig/SLUS_207.72` (the
+/// oracle runs need it; it is never in the repository): every aligned word of the load segment
+/// that holds an address inside a function but not its start. The typed code never reads them.
+fn jump_tables() -> Vec<(u32, u32)> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
+    let d = std::fs::read(path).unwrap_or_else(|e| {
+        panic!("{path}: {e} (the oracle's tests need the executable for its jump tables)")
+    });
+    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let ph = u32_at(0x1c) as usize;
+    let (off, vaddr, size) = (
+        u32_at(ph + 4) as usize,
+        u32_at(ph + 8),
+        u32_at(ph + 16) as usize,
+    );
+    assert_eq!(
+        (vaddr as usize, size),
+        IMAGE,
+        "the executable's load segment moved"
+    );
+    let table = &ssx3_ee::FUNCTIONS;
+    let starts: std::collections::HashSet<u32> = table.iter().map(|f| f.start).collect();
+    let mut spans: Vec<(u32, u32)> = table.iter().map(|f| (f.start, f.end)).collect();
+    spans.sort_unstable();
+    let inside = |v: u32| {
+        let i = spans.partition_point(|s| s.0 <= v);
+        i > 0 && v < spans[i - 1].1
+    };
+    (0..size / 4)
+        .filter_map(|i| {
+            let w = u32_at(off + 4 * i);
+            (w & 3 == 0 && inside(w) && !starts.contains(&w)).then_some((vaddr + 4 * i as u32, w))
+        })
+        .collect()
 }
 
 thread_local! {
@@ -593,12 +787,7 @@ thread_local! {
 
 /// The span `elf_image` writes: (start address, length).
 pub fn image_span() -> (usize, usize) {
-    // Read the segment header the same way `elf_image` does.
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-    let d = std::fs::read(path).expect("orig/SLUS_207.72");
-    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-    let ph = u32_at(0x1c) as usize;
-    (u32_at(ph + 8) as usize, u32_at(ph + 16) as usize)
+    IMAGE
 }
 
 /// Write a quadword of four float bit patterns.
@@ -634,6 +823,24 @@ pub fn compare_boundary(
     setup: &dyn Fn(&mut Cpu),
     skip: std::ops::Range<u32>,
 ) -> Vec<String> {
+    if vectors::replay() {
+        let mut b = fresh();
+        setup(&mut b);
+        let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
+        ssx3_ee_rt::prof::trace::start_boundary();
+        typed(&mut b);
+        b.flush_objects();
+        let mut calls = ssx3_ee_rt::prof::trace::take_boundary();
+        if let Some(me) = calls
+            .first()
+            .filter(|k| k.args[1..5] == args)
+            .map(|k| k.args[0])
+        {
+            calls.retain(|k| k.args[0] != me);
+        }
+        let d = boundary_digest(&b, &calls, std::slice::from_ref(&skip));
+        return vectors::outcome(0, &d).err().into_iter().collect();
+    }
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
@@ -670,8 +877,34 @@ pub fn compare_boundary(
     if a.g[2][0] != b.g[2][0] {
         out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
     }
-    out.extend(ram_diff(&a, &b, skip));
+    out.extend(ram_diff(&a, &b, skip.clone()));
+    if out.is_empty() && vectors::mode() == vectors::Mode::Record {
+        let _ = vectors::outcome(
+            0,
+            &boundary_digest(&b, &calls_b, std::slice::from_ref(&skip)),
+        );
+    }
     out
+}
+
+/// What [`compare_boundary`] compares, from the typed machine alone: the calls, `v0` and RAM
+/// outside `skip`.
+fn boundary_digest(
+    b: &Cpu,
+    calls: &[BoundaryCall],
+    skip: &[std::ops::Range<u32>],
+) -> vectors::Digest {
+    let mut d = vectors::Digest::default();
+    d.u64(calls.len() as u64);
+    for k in calls {
+        d.u64(k.args[0]);
+        for &v in &k.args[1..] {
+            d.u64(v);
+        }
+    }
+    d.u64(b.g[2][0]);
+    d.ram(b, skip);
+    d
 }
 
 /// The words of RAM that differ between two machines (pages written in either), except those in
