@@ -391,7 +391,8 @@ pub fn railmodifier_find_closest_point(
                 c.sw(h.wrapping_add(0x64), 0xffff_ffff);
                 c.sw(h.wrapping_add(0x4c), 0xffff_ffff);
                 let zero_a = rdq(c, VEC_ZERO);
-                let three_t = last_t * F_3;
+                // The tangent is the derivative at t: (3 t^2, 2 t, 1, 0).
+                let three_t2 = last_t * (last_t * F_3);
                 wrq(c, h.wrapping_add(0x20), zero_a);
                 let zero_b = rdq(c, VEC_ZERO);
                 wrq(c, h, last_point);
@@ -401,7 +402,7 @@ pub fn railmodifier_find_closest_point(
                 c.sw(h.wrapping_add(0x70), 0);
                 let tangent = row_combine(
                     &coefs,
-                    [VuF32(three_t.0), VuF32(two_t.0), VuF32::ONE, VuF32::ZERO],
+                    [VuF32(three_t2.0), VuF32(two_t.0), VuF32::ONE, VuF32::ZERO],
                 );
                 let norm = vu_dot(tangent, tangent);
                 let inv = VuF32::rsqrt(VuF32::ONE, norm);
@@ -764,12 +765,17 @@ mod tests {
                 put32(c, POINT + 8, f32bits(-0.25 * qx));
                 put32(c, POINT + 12, f32bits(1.0));
 
-                // Segments: p(t) = [t + 10*s, 0.5t, -0.25t, 1].
+                // Segments: p(t) = [t + 10*s, 0.5t, -0.25t, 1], every other time with random
+                // square and cubic terms (a curved rail).
+                let curved = r.next_u32() & 1 == 1;
                 for s in 0..3u32 {
                     let seg = SEGS + 0x100 * s;
                     for col in 0..4u32 {
-                        put32(c, seg + SEG_COEF + 4 * col, 0);
-                        put32(c, seg + SEG_COEF + 0x10 + 4 * col, 0);
+                        let bend = curved && col < 3;
+                        let cubic = if bend { r.f32(4.0) } else { 0 };
+                        let square = if bend { r.f32(4.0) } else { 0 };
+                        put32(c, seg + SEG_COEF + 4 * col, cubic);
+                        put32(c, seg + SEG_COEF + 0x10 + 4 * col, square);
                     }
                     put32(c, seg + SEG_COEF + 0x20, f32bits(1.0));
                     put32(c, seg + SEG_COEF + 0x24, f32bits(0.5));
