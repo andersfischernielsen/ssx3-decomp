@@ -276,7 +276,7 @@ pub fn bank_monitor_find_instance(c: &mut Cpu, bm: u32, id: u64, kind: u64) -> R
 
 /// `void BankMonitor_StopHandle(BankMonitor*, id, kind, float fade)` (0x2ad5f0): the found
 /// instance is reset (`fade == 0`) or faded out. `fade` is in `f12`, which the search calls see
-/// too. The audit's `a3` is stale.
+/// too and may change, so it is loaded again for the fade. The audit's `a3` is stale.
 pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: FpuF32) -> R<()> {
     c.f[12] = fade.0;
     let instance = bank_monitor_find_instance(c, bm, id, kind)?;
@@ -286,6 +286,7 @@ pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: 
     if fade.eq_s(FpuF32::ZERO) {
         gcall(c, BANK_RESET, [instance])?;
     } else {
+        c.f[12] = fade.0;
         gcall(c, BANK_FADE_VOLUME, [instance, SIGNED_MINUS_ONE, 1])?;
     }
     Ok(())
@@ -1026,7 +1027,9 @@ mod tests {
         c.bus.write32(REC_N, n + 1);
     }
 
+    /// The real call may destroy `f12`.
     fn poll(c: &mut Cpu) -> u32 {
+        c.f[12] = 0x7f7f_dead;
         let n = ((c.g[A0][0] as u32).wrapping_sub(INST) / INSTANCE_SIZE) & 63;
         c.bus.read32(POLLS + 4 * n)
     }
