@@ -37,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::race::{GameCamera, GameModule, with_chase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,8 +134,6 @@ const BOUNDED_CTX: u32 = 0x80;
 const ALGO_VTABLE: u32 = 0x10;
 const ALGO_VT_SET_TARGET: u32 = 0x60;
 const ALGO_VT_ACTIVATE: u32 = 0x20;
-/// The relative algorithms store their kind here.
-const ALGO_KIND: u32 = 0xc;
 
 /// The jump table's extent: kinds `0..KIND_COUNT` have a table entry.
 const KIND_COUNT: u32 = 0x62;
@@ -283,7 +281,7 @@ fn build_direction(c: &mut Cpu, dir: u32) -> R<u32> {
 /// the object (kinds 33..40 and 94..97).
 fn build_relative_tail(c: &mut Cpu, mem: u32, kind: u32) -> R<u32> {
     let algo = gcall(c, CTOR_RELATIVE, [mem])?;
-    wr32(c, algo + ALGO_KIND, kind);
+    with_chase(c, algo, |a| a.algorithm_type = kind as i32);
     Ok(algo)
 }
 
