@@ -86,11 +86,11 @@ const SM_READY: u32 = 0x1c0;
 const SM_PENDING_OBJECT: u32 = 0x1cc;
 
 /// `GameModule` fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_FOG_MAN: u32 = 0x18;
 const FOG_MAN_VTABLE: u32 = 0x4;
 const FOG_SLOT_RENDER: u32 = 0x10 / 8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GM_LENS_FX: u32 = 0x1c;
 /// Lens FX: the "rendering" flag around the render.
 const LENS_FX_RENDERING: u32 = 0x6494;
@@ -911,7 +911,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

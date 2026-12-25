@@ -604,7 +604,6 @@ fn mission_success(c: &mut Cpu, r: &HudRender) -> Res<()> {
 // kit's world, unwinds after call `(seed / 4) % 12` for `seed % 4 == 3`.
 // Not reached: the `style_sprite` halt for a foreign kind.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};

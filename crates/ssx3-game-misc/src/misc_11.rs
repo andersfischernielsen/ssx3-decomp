@@ -911,7 +911,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
@@ -1939,7 +1939,7 @@ mod tests {
 /// request (0, nothing else called); request taken with a short or a 255+ character name; the
 /// stream idle (marked busy, next request started at the urgent priority when the flag is set,
 /// else the normal one) and already busy (mutex taken and released, nothing started).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod queue_range_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

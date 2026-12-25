@@ -927,7 +927,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderMetrix_UpdateTrickHUD",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

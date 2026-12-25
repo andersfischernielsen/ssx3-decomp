@@ -93,7 +93,7 @@ const PROCESS_LIST_NEXT: u32 = 0x0035_4ef8;
 /// `SSXApp` pointer (`gp - 0x848`): its `Game` at `+0x84`, the game's replay at `+0x28` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
 const GAME_RACE: u32 = 0x84;
 /// The process manager (`gp + 0x2898`).
@@ -138,11 +138,11 @@ const STREAM_PAYLOAD: u32 = 0x1_c200;
 // The game: the race (`+0x84`) with its camera (`+0x4`); the level: `+0x8`, `+0x28` and the
 // current rider `+0x70` (its camera target `+0x18`).
 const RACE_CAMERA: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LEVEL_FIELD8: u32 = 0x8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LEVEL_FIELD28: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LEVEL_RIDER: u32 = 0x70;
 const RIDER_TARGET: u32 = 0x18;
 
@@ -179,9 +179,9 @@ const REPEAT_MASK: u32 = 0xfff;
 
 // The pad's guest layout, for the fixtures (`ssx3_game_input::pad`): the count at `+0x0`, the
 // buttons (`0x1c` bytes, the value at `+0x4` from the button before).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PAD_CHANNEL_SIZE: u32 = 0x1c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PAD_VALUE: u32 = 0x4;
 
 // The process list: a node's object (`+0x18`, the id at `+0x78` of it), its vtable (`+0xc`, the
@@ -936,7 +936,7 @@ const PBM_ENTRY_COUNT: u32 = 0x50;
 const PBM_MAX_FILES: u32 = 0x54;
 const PBM_PAIR: u32 = 0x6c;
 /// The `Game`'s level (`+0xc`, the playback world).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_LEVEL: u32 = 0xc;
 /// The allocation tags of the save data, the stream block, the file table, the pad words, the
 /// value pair and the big file.
@@ -954,16 +954,16 @@ const FILE_NAME_FORMAT: u32 = 0x004a_3430;
 const ENTRY_KEY: u32 = 0x0;
 const NODE_ENTRY_FREE: u32 = u32::MAX;
 /// The world state of `PlaybackMan_ctor`'s level: its pad table (`+0x40`, then `+0xdf0`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LEVEL_PADS: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PADS_TABLE: u32 = OWN_FIELDS;
 /// The game's vtable slot of the object save (`+0x40`) and the playback world's (`+0xcc`, slot
 /// at `+0x38`); the playback world's riders (`+0xa4`).
 const VT_GAME_SAVE: u32 = 8;
 const WORLD_VTABLE: u32 = 0xcc;
 const VT_WORLD_SAVE: u32 = 7;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_RIDERS: u32 = 0xa4;
 /// The save data's size, the stream block's `ReplayStream` payload size and the file table's
 /// entry size.
@@ -1606,7 +1606,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_c9f0, a_start_file_load, "PlaybackMan_StartFileLoad"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

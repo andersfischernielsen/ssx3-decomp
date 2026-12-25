@@ -3526,7 +3526,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// core; `memcpy`, `memchr`, `strlen`, `strcmp` and `_mbtowc_r` run as real code on both sides.
 /// The result register is compared through a RAM word (`RES`). The game image is loaded
 /// (`elf_image`) for the tables the old bodies read.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

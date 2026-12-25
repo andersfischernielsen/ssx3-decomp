@@ -94,7 +94,7 @@ const NEAREST_START: u32 = 0x0049_e6b4;
 /// section manager's BE location id (`+0x1bc`).
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_SECTION_MAN: u32 = 0x78;
 const SECTION_LOCATION: u32 = 0x1bc;
 /// The BE interface kind of the mission interface.
@@ -645,7 +645,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_c418, a_empty, "Path_ReadField"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -76,7 +76,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// The SSXApp pointer (`gp - 0x848`), its game (`+0x84`) and the camera list.
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 /// The boot-time identity matrix and world axes.
 const IDENTITY_MAT: u32 = 0x004f_f1a0;
@@ -789,7 +789,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

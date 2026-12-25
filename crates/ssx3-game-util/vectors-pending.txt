@@ -1,0 +1,19 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+fractal_noise::tests::noise_fractal_1d_boundary
+math_arc::tests::asin_matches_the_original_on_every_exponent
+math_arc::tests::atan_matches_the_original_on_every_exponent
+math_arc::tests::both_are_leaves
+math_sincos::tests::cos_boundary
+math_sincos::tests::scalar_compat_registers
+math_sincos::tests::sin_boundary
+math_sincos::tests::sin_cos_boundary
+math_sincos::tests::sin_cos_compat_registers
+statemachine::tests::clock_update_boundary
+statemachine::tests::format_date_boundary
+statemachine::tests::format_time_boundary
+vu_cache::tests::a_native_build_leaves_nothing_the_consumers_read
+vu_cache::tests::basis_is_the_boot_table
+vu_cache::tests::boundary::vu0_load_regs_and_call_boundary
+vu_cache::tests::patch_grid_matches_the_real_microprogram

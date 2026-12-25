@@ -666,7 +666,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // slot (`seed & 7`), a failing RPC (`seed % 7 == 3`), a reply word of 1 or not (`seed % 3`),
 // the debug word (`seed % 5 < 2`), and the frame bytes.
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};

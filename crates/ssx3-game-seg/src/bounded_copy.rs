@@ -150,7 +150,6 @@ fn a_strncpy(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_6ce0, a_strncpy, "strncpy")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};

@@ -464,7 +464,7 @@ const POST: &[(Dst, Src)] = &[
     (A(0x4a6304), I(0x3f800000)),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

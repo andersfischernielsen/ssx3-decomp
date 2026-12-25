@@ -638,7 +638,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The sphere tree's `+0x10` is the centre.
     const TREE_CENTER: u32 = 0x10;

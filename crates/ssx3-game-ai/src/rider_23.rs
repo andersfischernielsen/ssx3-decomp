@@ -833,11 +833,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_d660, a_rider_place, "Rider_Place"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
+    use ssx3_game_base::difftest::Portable as _;
     use std::cell::Cell;
     use std::thread::LocalKey;
 
@@ -1131,7 +1132,7 @@ mod tests {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
             assert_caller_buffers(c, &[(a0, 4), (a1, 4)]);
             let x = f32::from_bits(f12);
-            let (s, co) = if x.is_finite() { (x.sin(), x.cos()) } else { (0.0, 1.0) };
+            let (s, co) = if x.is_finite() { (x.psin(), x.pcos()) } else { (0.0, 1.0) };
             c.bus.write32(a0, s.to_bits());
             c.bus.write32(a1, co.to_bits());
             0

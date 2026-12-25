@@ -2442,7 +2442,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // (where the intentional division by zero hits a digit estimate whose precondition fails).
 // =============================================================================================
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{Map, MapFn, boundary_mapped};
