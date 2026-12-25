@@ -878,7 +878,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;
@@ -1331,7 +1331,7 @@ mod tests {
 /// and a different AI path, a jump marker found and not found, the selected-rival state
 /// (none, a rival, not a rival). A virtual call that unwinds is covered by the machine's unwind
 /// index.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod chase_tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
@@ -1688,7 +1688,7 @@ mod chase_tests {
 /// `ComputerActorRider_FindBoardPressMarker`: the generated body with the course query run for
 /// real and folded (`Path_QueryEvents` / `Path_QueryEventsReversed` by the object's vtable)
 /// against the owned cores of `ssx3-game-bx`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod board_press_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
@@ -1850,7 +1850,7 @@ mod board_press_tests {
                     c.bus
                         .write32(rec + 4, values[(i * 3 + seed as usize) % values.len()]);
                     let min = if marker == Some(i) {
-                        mins[(r.next_u32() as usize) % mins.len()].min(range_hi)
+                        crate::difftest::fmin(mins[(r.next_u32() as usize) % mins.len()], range_hi)
                     } else {
                         mins[(i + seed as usize + 1) % mins.len()]
                     };
@@ -1877,7 +1877,7 @@ mod board_press_tests {
 /// `WScriptFn_GetObjectSlot32` and `expf`: the generated bodies against the typed ones. The old
 /// `EA_MemCopy` of the defaults is run real and folded (the typed body reads the three words);
 /// everything else (`LunoVMRegister_AsInt`, the libm helpers) runs real on both sides.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod slot32_expf_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -395,7 +395,7 @@ fn rider_clear_nearby_lights(c: &mut Cpu) {
 /// Scripted callees for the rider tests. A fixture lists the calls it expects;
 /// each fake checks its turn, journals its arguments in RAM for the comparison
 /// of the two sides, and answers, writes memory or unwinds as scripted.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) mod scripted {
     use super::{FIND_STRONGEST_LIGHTS, MEM_SET};
     use crate::difftest::fakes::{self, MapFn, fall_back, hook, mix, prev_cell};
@@ -742,7 +742,7 @@ pub(crate) mod scripted {
     pub(crate) use entry_tests;
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const MODULE_SECTIONS: u32 = 0x78;
     const MODULE_LIGHTS: u32 = 0x90;

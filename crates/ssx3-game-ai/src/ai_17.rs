@@ -98,11 +98,11 @@ const CHAR_RANK_COUNT: u32 = 6;
 const AI_HOOK_BLOCK: u32 = 0xcc;
 const HOOK_ARG_OFFSET: u32 = 0x30;
 const HOOK_FN: u32 = 0x34;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_COMPUTERS: u32 = 0x48;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_RIDERS: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_NUM_COMPUTERS: u32 = 0x80;
 
 /// A computer record's rider (`+0x18`).
@@ -584,7 +584,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     /// The board press sub-state's ollie latch.
     const BP_OLLIE_HELD: u32 = 0x10;

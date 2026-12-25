@@ -69,7 +69,7 @@ const RS_SCISSOR_MASK: u32 = 0x1f;
 /// Deferred-draw ring (`cPS2DeferManager`, layout `0x69cc8` bytes): record count at +0x00,
 /// records at +0x80 (0x80 bytes each), capacity 2600, and the active matrix/scissor indices
 /// recorded in every queued record.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RING_COUNT: u32 = 0x00;
 const RING_ENTRIES: u32 = 0x80;
 const RING_ENTRY_SHIFT: u32 = 7;
@@ -302,7 +302,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

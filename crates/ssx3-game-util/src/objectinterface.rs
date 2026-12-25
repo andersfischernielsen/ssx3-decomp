@@ -53,9 +53,9 @@ const GP_ADDR: u32 = 0x004a_30f0;
 /// block (`+0x88`) and occlusion manager (`+0x8c`).
 const WORLD_PTR: u32 = GP_ADDR - 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MAN_INSTANCES: u32 = 0x88;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MAN_OCCLUSION: u32 = 0x8c;
 /// The occlusion manager: the number of active curtains (`+0x10c`), the candidate mask (`+0x110`)
 /// and the curtain pointers (`+0x8`, 8 bytes apart).
@@ -927,7 +927,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

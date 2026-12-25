@@ -475,7 +475,6 @@ pub fn points_icon(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
 // Arm-entry boundary tests on the entry's shared kit (`hud_render::tests`): the old body is
 // entered at the arm's block and compared with the arm followed by what the entry does after it.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::hud_render::tests::{ArmSetup, arm_boundary};

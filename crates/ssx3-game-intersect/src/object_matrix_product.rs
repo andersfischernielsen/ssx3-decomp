@@ -175,7 +175,6 @@ mod product_tests {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, fakes};

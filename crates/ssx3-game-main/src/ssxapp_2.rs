@@ -1027,7 +1027,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
@@ -2153,7 +2153,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod gather_tests {
     //! `Nash_GatherVisible` against the old body. Branches: the slot-43 receiver delta (0,
     //! positive, negative), the refreshed matrix read after the ensure call (its fake rewrites a

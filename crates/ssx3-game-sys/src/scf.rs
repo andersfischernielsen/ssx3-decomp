@@ -586,7 +586,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// syscall wrappers, the file layer) run as real code on both sides; the cold ROMVER read gates
 /// fakes into `sceOpen` / `sceRead` / `sceClose`. The result register is compared through a
 /// RAM word (`RES`), written by wrapper pairs for the functions that return something.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

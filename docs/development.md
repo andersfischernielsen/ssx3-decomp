@@ -60,11 +60,14 @@ still ran would panic with its address. `python3 tools/prod_generated.py --check
 `every_function_has_a_port` fails if a function has no registered port.
 
 CI runs from a clean checkout without a disc, extracted assets, or translated
-game code. It checks the committed Cargo lockfiles and runs engine and desktop
-frontend unit tests, the game's port coverage and menu layout tests, and the
-tick-rate tests that work with the skeleton. The no-game-material check remains
-separate. Replay and differential tests that need the disc or translated bodies
-still run locally.
+game code. It checks the committed Cargo lockfiles and runs the engine and desktop
+frontend unit tests and every game crate's tests. The differential tests run there
+without the generated code: they check the outcomes recorded against it
+(`crates/*/vectors.bin`, [oracle-vectors.md](porting/oracle-vectors.md);
+`python3 tools/vectors.py replay` runs them as CI does). A change to
+a recorded outcome records the touched tests again, with the generated code, in the
+same PR. The no-game-material check remains separate. The replay gate, the events
+and the scenarios need the disc and still run locally.
 
 ## Headless runs
 

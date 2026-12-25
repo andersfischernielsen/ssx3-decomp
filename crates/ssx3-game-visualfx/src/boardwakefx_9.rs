@@ -46,7 +46,7 @@ type V4 = [VuF32; 4];
 // --- Guest functions still called by address. --------------------------------------------------
 
 const NOISE_FRACTAL_1D: u32 = 0x002d_1928;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DRAW_ROTATED_SPRITES: u32 = 0x0037_81a0;
 
 // --- Board-wake layout and constants. ----------------------------------------------------------
@@ -708,7 +708,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     const WAKE_HEAD: u32 = 0x08;
