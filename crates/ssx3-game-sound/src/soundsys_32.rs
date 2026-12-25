@@ -23,6 +23,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::soundsys_31::{
     AVALANCHE_INDEX, CALC_AVALANCHE_VOLUME, GET_RACE_MAN, LISTENER_VT_SLOT_28, call_listener,
     update_avalanche_data,
@@ -60,9 +61,6 @@ const RIDER_AUDIO: u32 = 0x6c0;
 
 /// The race's rider table (`race::Ai::riders`), for the index arithmetic of the old body.
 const RACE_RIDERS: u32 = 0x28;
-
-/// The volume in the parameters that a sound's callback gets.
-const PARAMS_VOLUME: u32 = 0x64;
 
 /// `SSXAudioSystem`: monitored queue owner (`+0`), bank/sample tables (`+4`/`+8`), sound root
 /// (`+0x118`), speech subobject (`+0x5560`), per-rider last-amount float table (`+0x6080`).
@@ -263,10 +261,10 @@ pub fn ssxaudio_avalanche_update_stub(_c: &mut Cpu) {}
 
 // --- SSXAudioSystem_AvalancheSoundCallback. ----------------------------------------------------
 
-/// `void SSXAudioSystem_AvalancheSoundCallback(SSXAudioSystem* self, SndPlayParams* params)`
+/// `void SSXAudioSystem_AvalancheSoundCallback(SSXAudioSystem* self, BankMonitorInstance* inst)`
 /// (0x29e4a0): sets the volume of the avalanche's sound from what the avalanche is like where the
 /// rider it plays for is now, if that rider is still in the race.
-pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, params: u32) -> R<()> {
+pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, inst: u32) -> R<()> {
     let audio = this as u32;
     let index_at = audio.wrapping_add(AVALANCHE_INDEX);
     guest_call::with_stack(c, 0x70, |c| {
@@ -290,7 +288,7 @@ pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, params: u32) ->
         let position = call_listener(c, rider, LISTENER_VT_SLOT_28)?;
         let data = update_avalanche_data(c, audio, position as u32);
         let volume = guest_call::call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
-        c.sw(params.wrapping_add(PARAMS_VOLUME), volume);
+        c.with_view(inst, |i: &mut BankMonitorInstance| i.volume = volume as u32);
         Ok(())
     })
 }
@@ -1255,14 +1253,15 @@ mod value_tests {
     use crate::audio_fakes::{self, AUDIO, LISTENER_POSITION};
     use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{self, OBJECT, Returns, Row, Script, pick, pointer, rand64, record};
+    use crate::sound_state::adopt_stale;
     use crate::ssx3_ee;
 
     const RACES: [u32; 2] = [OBJECT + 0x1000, OBJECT + 0x1100];
-    const PARAMS: u32 = OBJECT + 0x1200;
+    const INST: u32 = OBJECT + 0x1200;
 
     fn callback_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         fill(c, r, AUDIO, 0x100);
-        fill(c, r, PARAMS, 0x80 / 4);
+        fill(c, r, INST, BankMonitorInstance::SIZE / 4);
         let rider = audio_fakes::avalanche(c, r, s);
         let methods = c.bus.read32(rider + 0x6c0);
         // Another rider for each race and index, which the address of its listener tells. Rider -1
@@ -1300,14 +1299,21 @@ mod value_tests {
         let next = r.next_u32() % 8;
         s.store_at(r.next_u32() % 3, AUDIO + 0x6070, next);
         c.g[A0][0] = pointer(r, AUDIO);
-        c.g[A1][0] = pointer(r, PARAMS);
+        c.g[A1][0] = pointer(r, INST);
+        // The sound is live, as in the per-frame walk.
+        adopt_stale::<BankMonitorInstance>(c, INST);
+    }
+
+    fn old_avalanche_sound_callback(c: &mut Cpu) {
+        c.release_object(INST);
+        ssx3_ee::s08::f_0029e4a0__generated(c);
     }
 
     #[test]
     fn ssxaudio_avalanche_sound_callback_boundary() {
         let row = Row {
             entry: 0x0029_e4a0,
-            old: ssx3_ee::s08::f_0029e4a0__generated,
+            old: old_avalanche_sound_callback,
             table: TYPED,
             returns: Returns::Nothing,
             seeds: 2000,
