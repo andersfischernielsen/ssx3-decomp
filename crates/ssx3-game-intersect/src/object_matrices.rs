@@ -57,6 +57,7 @@
 
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::object_call_helpers::PathFollower;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -148,7 +149,6 @@ const MSM_DIRTY: u32 = 0x30;
 const MSM_STATES: u32 = 0x3c;
 const MSM_NODES: u32 = 0x44;
 const MSM_PATH: u32 = 0x48;
-const MSM_LENGTH: u32 = 0x54;
 /// The node state (0x60 bytes): the position, the direction, the third output of the path
 /// evaluation and the squared direction x and y.
 const NS_DIR: u32 = 0x10;
@@ -723,7 +723,7 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
         ));
     }
     let nodes = count.max(0) as usize;
-    let length = rdf(c, at(MSM_LENGTH));
+    let length = c.read_object(at(MSM_PATH), PathFollower::length);
     let step = length.div(FpuF32::from_i32(count));
     let mut dist = [zero; MAX_NODES];
     dist[0] = rdf(c, at(MSM_START));
@@ -899,6 +899,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
+    use crate::object_call_helpers::make_follower_live;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     const SEEDS: u32 = 300;
@@ -1870,7 +1871,10 @@ mod tests {
 
     wrapped_void_vu!(
         old_update_nodes,
-        ssx3_ee::s11::f_0035ac20__generated,
+        |c: &mut Cpu| {
+            c.release_object(MSM + MSM_PATH);
+            ssx3_ee::s11::f_0035ac20__generated(c);
+        },
         Some(&NODES_VU)
     );
     wrapped_void_vu!(
@@ -1898,7 +1902,10 @@ mod tests {
         } else {
             pick(r, &[1.0f32, 2.0, 0.5, 4.0, 10.0, 0.0, -1.0]).to_bits()
         };
-        put32(c, MSM + MSM_LENGTH, length);
+        put32(c, MSM + MSM_PATH + 0xc, length);
+        if r.next_u32() % 2 == 0 {
+            make_follower_live(c, MSM + MSM_PATH);
+        }
         put32(c, MSM + MSM_STATES, ST[0]);
         put32(c, MSM + MSM_NODES, OBJS[0]);
         for st in ST {

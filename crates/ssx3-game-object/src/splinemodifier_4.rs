@@ -48,6 +48,7 @@ use crate::splinemodifier_3::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type V4 = [VuF32; 4];
 type R<T> = Result<T, Unwound>;
@@ -74,9 +75,6 @@ const MS_DIRTY: u32 = 0x30;
 const MS_MODEL: u32 = 0x40;
 const MS_INSTS: u32 = 0x44;
 const MS_FOLLOW: u32 = 0x48;
-const MS_FOLLOW_NODE: u32 = 0x4c;
-const MS_FOLLOW_COUNT: u32 = 0x50;
-const MS_FOLLOW_LENGTH: u32 = 0x54;
 /// Node array (`+0x3c`, stride 0x60): the box minimum at `+0x30`, maximum at `+0x40`.
 const NODE_BOX_MIN: u32 = 0x30;
 /// `RailModifier` fields: vtable (`+8`), box (`+0x10`, `0x30` bytes written by the stream), rail
@@ -312,10 +310,7 @@ pub fn multi_spline_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u6
     let this = this_full as u32;
     let stream = stream_full as u32;
     c.sw(this, MULTI_SPLINE_VTABLE as u64);
-    c.sw(this.wrapping_add(MS_FOLLOW), 0xffff_ffff);
-    c.sw(this.wrapping_add(MS_FOLLOW_COUNT), 0);
-    c.sw(this.wrapping_add(MS_FOLLOW_NODE), 0);
-    c.sw(this.wrapping_add(MS_FOLLOW_LENGTH), 0);
+    c.with_view(this.wrapping_add(MS_FOLLOW), PathFollower::reset);
     stream_call(
         c,
         stream,
@@ -512,6 +507,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row
     /// `splinemodifier_4`). No gated fakes are needed for this leaf; the word is still marked
@@ -776,6 +772,7 @@ mod tests {
     }
 
     fn old_ctor_2(c: &mut Cpu) {
+        c.release_object(G_SELF + MS_FOLLOW);
         ssx3_ee::s11::f_0035a118__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(G_RESULT, v);
@@ -803,6 +800,9 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare_g(c, seed, ENTRY);
                 fill(c, &mut r, G_SELF, 0x80 / 4);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, G_SELF + MS_FOLLOW);
+                }
                 fill(c, &mut r, G_INSTS, 0x20 / 4);
                 put_stream(c, &mut r, seed);
                 let count = [-1i32, 0, 1, 2, 3, 4, 4, 2][(seed % 8) as usize];
