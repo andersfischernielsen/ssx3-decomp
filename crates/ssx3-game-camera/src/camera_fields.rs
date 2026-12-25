@@ -2,10 +2,11 @@
 
 use crate::abi;
 use crate::guest::Addr;
-use crate::ps2f::Vec4;
+use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_chase, with_chase};
 
 /// `ChaseCamController` fields.
 const RESTORE_ALGORITHM: u32 = 0x24;
@@ -18,11 +19,7 @@ const OVERRIDE_ACTIVE: u64 = 1;
 const SCRIPT_CAMERA: u64 = 2;
 const SPOKE_ACTIVE: u64 = 4;
 
-/// Camera algorithm fields.
-const LOOK_AT: u32 = 0x20;
-const TARGET: u32 = 0x30;
-const OUT_EYE: u32 = 0x60;
-const OUT_ROTATION: u32 = 0x70;
+/// Script camera algorithm field (not a chase algorithm).
 const SCRIPT_OBJECT: u32 = 0x14;
 
 const RIDER_STATE_POSITION: u32 = 0x10;
@@ -31,6 +28,22 @@ const VIEW_ROTATION: u32 = 0x10;
 /// `CameraTriggerMan` header and the list kind stored there.
 const TRIGGER_KIND: u32 = 0xc;
 const CAMERA_TRIGGERS: u32 = 7;
+
+/// A chase algorithm's vector field as a quadword.
+fn lanes_bits(v: [u32; 4]) -> u128 {
+    Vec4 {
+        x: VuF32(v[0]),
+        y: VuF32(v[1]),
+        z: VuF32(v[2]),
+        w: VuF32(v[3]),
+    }
+    .to_bits()
+}
+
+/// A quadword as a chase algorithm's vector field.
+fn lane_words(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
 
 /// Go back to the algorithm in use before an override. Returns the new flags
 /// and the restored algorithm.
@@ -58,14 +71,14 @@ fn a_reset_state(c: &mut Cpu) {
 
 fn a_set_target(c: &mut Cpu) {
     let target = abi::arg(c, 1);
-    Addr(abi::arg(c, 0)).off(TARGET).write_u32(c, target);
+    with_chase(c, abi::arg(c, 0), |a| a.target = target);
     abi::ret(c);
 }
 
 /// Look at the rider's position.
 fn set_look_at_from_rider(c: &mut Cpu, algorithm: Addr, state: Addr) -> Vec4 {
     let position = state.off(RIDER_STATE_POSITION).read_vec4(c);
-    algorithm.off(LOOK_AT).write_vec4(c, position);
+    with_chase(c, algorithm.0, |a| a.target_pos = lane_words(position));
     position
 }
 
@@ -79,10 +92,14 @@ fn a_set_look_at_from_rider(c: &mut Cpu) {
 
 /// Copy the eye, then the rotation. `out` can overlap the algorithm's rotation.
 fn get_view(c: &mut Cpu, out: Addr, algorithm: Addr) -> (Vec4, Vec4) {
-    let eye = algorithm.off(OUT_EYE).read_vec4(c);
-    out.write_vec4(c, eye);
-    let rotation = algorithm.off(OUT_ROTATION).read_vec4(c);
-    out.off(VIEW_ROTATION).write_vec4(c, rotation);
+    let eye = read_chase(c, algorithm.0, |a| Vec4::from_bits(lanes_bits(a.pose_p)));
+    // `out` may lie inside the algorithm: the writes and the second read see one block.
+    let rotation = c.lend_at(&[out.0, out.0.wrapping_add(VIEW_ROTATION)], |c| {
+        out.write_vec4(c, eye);
+        let rotation = read_chase(c, algorithm.0, |a| Vec4::from_bits(lanes_bits(a.pose_q)));
+        out.off(VIEW_ROTATION).write_vec4(c, rotation);
+        rotation
+    });
     (eye, rotation)
 }
 
@@ -206,11 +223,13 @@ mod tests {
 
     #[test]
     fn chase_camera_algorithm_set_look_at_from_rider_boundary() {
+        // A chase algorithm is 16-byte aligned: a typed field has no `sq` rounding of an
+        // unaligned one to reproduce.
         check_leaf!(
             0x0016_2b80,
             s01::f_00162b80__generated,
             a_set_look_at_from_rider,
-            [OBJECT, OTHER - 0x10, OBJECT + 4],
+            [OBJECT, OTHER - 0x10],
         );
     }
 
