@@ -84,10 +84,7 @@ pub(crate) mod computer {}
 pub(crate) mod g {}
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
-pub(crate) mod table {
-
-    pub const STR_HASH: u32 = 0x0031_7670;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // ComputerActorRider_CruiseFollowPath (0x00100680)

@@ -1,17 +1,11 @@
 //! `src/fe/ovstateprofile.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::call_ptr;
-
-use crate::call::Frame;
-
-pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
-
-pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw_2;
-
-use crate::guest::Addr;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -26,62 +20,13 @@ pub(crate) mod callee {}
 pub(crate) mod table_callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-    pub(crate) use crate::game::fe::feasyncfile::table::STR_HASH;
-    pub(crate) use crate::game::fe::feasyncfile::table::UI_SCREEN_FIND_OBJECT;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Front end / profile save.
 
 // ---------------------------------------------------------------------------
 // Profile / PDA overlay.
-
-/// `u32 OVScreenSaveReplay_v39(self, _, visible)` (0x1fe648) and
-/// `OVScreenSaveRecords_v39` (0x1ff310): show/hide the screen's replay and
-/// records widgets and store the inverted visibility.
-pub(crate) fn ov_screen_set_widget_visibility(c: &mut Cpu, visible: u64) -> crate::call::Flow {
-    let frame = Frame::open(c, 0x40);
-    frame.save(c, S1, 0x20);
-    c.g[S1][0] = c.g[A0][0];
-    frame.save(c, S0, 0x30);
-    frame.save(c, S2, 0x10);
-    frame.save_ra(c, 0);
-    c.g[S0][0] = visible;
-    c.g[A0][0] = 0x004a_2090;
-    c.g[S0][0] ^= 1;
-    call_ptr(c, table::STR_HASH, 0x001f_e674)?;
-    c.g[A0][0] = lw_4(c, S1, 0x40);
-    c.g[A1][0] = c.g[V0][0];
-    call_ptr(c, table::UI_SCREEN_FIND_OBJECT, 0x001f_e680)?;
-    c.g[A0][0] = 0x004a_2568;
-    c.g[S2][0] = c.g[V0][0];
-    call_ptr(c, table::STR_HASH, 0x001f_e690)?;
-    c.g[A0][0] = lw_4(c, S1, 0x40);
-    c.g[A1][0] = c.g[V0][0];
-    call_ptr(c, table::UI_SCREEN_FIND_OBJECT, 0x001f_e69c)?;
-    c.g[V1][0] = Addr(c.g[V0][0] as u32).off(8).lw(c);
-    c.g[A1][0] = c.g[S0][0];
-    c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x48).lh(c);
-    c.g[A2][0] = lw_4(c, V1, 0x4c);
-    let target = c.g[A2][0] as u32;
-    c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001f_e6b4)?;
-    sw_2(c, S1, 0x224, c.g[S0][0]);
-    c.g[A1][0] = c.g[S0][0];
-    c.g[V0][0] = Addr(c.g[S2][0] as u32).off(8).lw(c);
-    c.g[A0][0] = Addr(c.g[V0][0] as u32).off(0x48).lh(c);
-    c.g[V1][0] = lw_4(c, V0, 0x4c);
-    let target = c.g[V1][0] as u32;
-    c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, target, 0x001f_e6d0)?;
-    frame.restore(c, S0, 0x30);
-    frame.restore(c, S1, 0x20);
-    frame.restore(c, S2, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------- OVScreenProfileSavePDA_ResetSlotList
 

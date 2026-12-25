@@ -12,7 +12,6 @@ pub mod ealib;
 pub mod fe;
 pub mod hashvalue;
 pub mod input;
-pub mod intersect;
 pub mod lib;
 pub mod luno;
 pub mod main;
@@ -44,7 +43,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(ealib::overrides());
     v.extend(fe::overrides());
     v.extend(input::overrides());
-    v.extend(intersect::overrides());
     v.extend(lib::overrides());
     v.extend(luno::overrides());
     v.extend(main::overrides());

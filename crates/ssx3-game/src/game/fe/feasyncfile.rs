@@ -69,10 +69,6 @@ pub(crate) mod callee {
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod table {
 
-    pub(crate) use crate::game::ai::computer::table::STR_HASH;
-
-    pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
     pub const STR_CASECMP: u32 = 0x0041_aa88;
 }
 
@@ -309,12 +305,6 @@ child_event_switch!(
 #[inline(always)]
 pub(crate) fn lw_5(c: &mut Cpu, reg: usize, off: u32) -> u64 {
     Addr(at(c, reg, off)).lw(c)
-}
-
-/// `sw_4 reg + off, value`.
-#[inline(always)]
-pub(crate) fn sw_4(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    Addr(at(c, reg, off)).sw(c, v);
 }
 
 // ---------------------------------------------------------------------------

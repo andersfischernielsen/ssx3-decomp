@@ -1084,6 +1084,31 @@ mod tests {
         a_be_aggression_int_decay_all
     );
 
+    /// The state machine against a plain restatement of the C++ switch, over every state and
+    /// level (and states outside).
+    #[test]
+    fn aggression_decay_step_matches_the_switch() {
+        for st in -2..6i64 {
+            for lvl in 0..8i64 {
+                let (mut state, mut level, mut points) = (st, lvl, 7);
+                match st {
+                    0 if lvl >= 3 => (level, points) = (2, 10),
+                    1 if lvl >= 4 => (state, level, points) = (3, 2, 10),
+                    2 if lvl <= 0 => level = 1,
+                    2 if lvl >= 4 => (level, points) = (3, 15),
+                    3 if lvl == 0 => (state, level, points) = (1, 3, 15),
+                    3 if lvl >= 5 => (level, points) = (4, 20),
+                    _ => {}
+                }
+                assert_eq!(
+                    aggression_decay_step(st, lvl, 7),
+                    (state, level, points),
+                    "state {st} level {lvl}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn be_aggression_int_decay_all_boundary() {
         fakes::boundary(old_decay_all, new_decay_all, 240, &|c, seed| {
