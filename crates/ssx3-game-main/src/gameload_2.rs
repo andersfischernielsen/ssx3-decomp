@@ -853,7 +853,7 @@ mod tests {
     const PS_G: u32 = F + 0x1200;
     const PS_BE: u32 = F + 0x1400;
     const PS_BE_VT: u32 = F + 0x1500;
-    const PS_LOADER: u32 = F + 0x1800;
+    const PS_LOADER_AT: u32 = F + 0x1800;
     const PS_SVT: u32 = F + 0x2000;
     const PS_START: u32 = 0x0023_0f40;
 
@@ -877,7 +877,7 @@ mod tests {
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, 0x230f, 6);
                 let (m, world, g, be, be_vt, svt, loader) =
-                    (PS_M, PS_WORLD, PS_G, PS_BE, PS_BE_VT, PS_SVT, PS_LOADER);
+                    (PS_M, PS_WORLD, PS_G, PS_BE, PS_BE_VT, PS_SVT, PS_LOADER_AT);
                 fill(c, &mut r, m, 0x90);
                 c.bus.write32(gp_at(-0x848), world);
                 c.bus.write32(world + 0x78, r.next_u32());
