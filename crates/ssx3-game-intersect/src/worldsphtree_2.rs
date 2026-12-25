@@ -4,7 +4,7 @@
 //! (`OverlapList_CollideObjects`) and the rail's closest point search
 //! (`Rail_FindNearestPoint`).
 //!
-//! The nash object, the overlap list, its nodes and objects, the query, the rail segment and the
+//! The nash object, the overlap list's nodes and objects, the query, the rail segment and the
 //! intersection info record stay in guest RAM where the register-level code still reads them,
 //! through the named offsets below. The allocator, the cache constructor, destructor and filler,
 //! the object vtable methods and the volume collision are called by address (`gcall`; `call_ptr`
@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{OverlapKind, overlaps};
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,10 +69,6 @@ const CACHE_DELETE: u32 = 3;
 
 /// The nash object: the cache pointer (`+0xa4`).
 const NASH_CACHE: u32 = 0xa4;
-
-/// `OverlapList`: the item count (`+0x08`) and the item pointers (`+0x0c`, four bytes each).
-const LIST_COUNT: u32 = 0x08;
-const LIST_ITEMS: u32 = 0x0c;
 
 /// An item: its flags (`+0x08`: `FLAG_BOX` has the node's own box, `FLAG_OBJECT` asks the
 /// object), the object (`+0x0c`), and the box minimum (`+0x60`) and maximum (`+0x6c`).
@@ -295,8 +292,7 @@ fn object_method(c: &mut Cpu, node: u32, slot: u32) -> R<u64> {
 /// written so far) with `cap` minus the contacts written as the room; answers the number of
 /// contacts written. An item with `FLAG_BOX` uses its own box, one with `FLAG_OBJECT` asks its
 /// object (a zero answer skips the item) for the box. `full` selects the mode (2, else 1) of the
-/// collision. The list's count is read again after every item (the collision may change it) and
-/// compared as an unsigned word.
+/// collision.
 fn overlap_list_collide_objects(
     c: &mut Cpu,
     list: u32,
@@ -306,15 +302,14 @@ fn overlap_list_collide_objects(
     full: u64,
 ) -> R<u32> {
     let mode: u64 = if full != 0 { 2 } else { 1 };
-    let count = |c: &mut Cpu| rd32(c, list.wrapping_add(LIST_COUNT));
-    if count(c) == 0 {
-        return Ok(0);
-    }
     let q = query as u32;
     let mut written = 0u32;
-    let mut i = 0u32;
-    loop {
-        let node = rd32(c, list.wrapping_add(LIST_ITEMS).wrapping_add(i << 2));
+    for node in overlaps(
+        c,
+        list,
+        OverlapKind::Instances,
+        "OverlapList_CollideObjects",
+    )? {
         let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
         let overlaps = if flags & FLAG_BOX != 0 {
             boxes_overlap(
@@ -342,11 +337,8 @@ fn overlap_list_collide_objects(
             call_ptr(c, COLLIDE_VOLUME_OBJECT, JOB_RA)?;
             written = written.wrapping_add(c.g[V0][0] as u32);
         }
-        i = i.wrapping_add(1);
-        if i >= count(c) {
-            return Ok(written);
-        }
     }
+    Ok(written)
 }
 
 // --- Rail_FindNearestPoint. ------------------------------------------------------------------------
@@ -609,6 +601,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
+    use ssx3_game_base::race::OverlapList;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -627,11 +620,10 @@ mod tests {
     const RESULT: u32 = DATA + 0x1_0020;
     const ANS: u32 = DATA + 0x1_0030;
     const COLLIDE_ANS: u32 = DATA + 0x1_0100;
-    const COLLIDE_MUT: u32 = DATA + 0x1_0200;
     const TEST_ANS: u32 = DATA + 0x1_0300;
     const TEST_MUT: u32 = DATA + 0x1_0400;
     const BOX_ANS: u32 = DATA + 0x1_0500;
-    const LIST: u32 = DATA + 0x1_1000;
+    const LIST: u32 = DATA + 0x1_8000;
     const QUERY: u32 = DATA + 0x1_1100;
     const VT_A: u32 = DATA + 0x1_1400;
     const VT_B: u32 = DATA + 0x1_1600;
@@ -757,15 +749,10 @@ mod tests {
         answer(c, 0x66)
     }
 
-    // The volume collision (reads `a0`..`a3`, `t0`): a scripted whole `v0`, and the list's count
-    // (a callee that writes memory the caller reads again).
+    // The volume collision (reads `a0`..`a3`, `t0`): a scripted whole `v0`.
     fn body_collide(c: &mut Cpu) {
         journal(c, 1, 4, 1);
         let n = next(c, CNT_COLLIDE);
-        let m = c.bus.read64(COLLIDE_MUT + 8 * n);
-        if m >> 32 != 0 {
-            c.bus.write32(LIST + LIST_COUNT, m as u32);
-        }
         let v = c.bus.read64(COLLIDE_ANS + 8 * n);
         answer(c, v)
     }
@@ -932,18 +919,15 @@ mod tests {
     // objects with their own vtables (random method deltas, some negative: the object plus delta is
     // the callee's `a0`), boxes of the items and of the object answers that overlap the query or
     // fail one of the six compares. The scripts: whole answers (zero, small, negative, junk high
-    // words; the box pointers with high words), and the effects (the count changes, the object and
-    // vtable switches) the old body must read again. One seed in eight is the huge count: every
-    // item overlaps, the first collision sets the count to a top-bit word (a signed compare would
-    // stop) and the second to a small one. `full` and the registers carry high words.
+    // words; the box pointers with high words), and the effects (the object and vtable switches)
+    // the old body must read again. `full` and the registers carry high words.
     #[test]
     fn overlap_list_collide_objects() {
         run(old_overlap, new_overlap, 0x0033_4458, &|c, r| {
-            fill(c, r, LIST, 0x40);
+            fill(c, r, LIST, 0x2c0);
             fill(c, r, QUERY, 0x40);
             fill(c, r, NODES, 0x400);
             fill(c, r, BOXES, 0x80);
-            let huge = r.next_u32() % 8 == 0;
             for (obj, vt) in [(OBJ_A, VT_A), (OBJ_B, VT_B)] {
                 c.bus.write32(obj + OBJ_VTABLE, vt);
                 for (slot, f) in [(SLOT_SHOULD_TEST, SHOULD_TEST_FN), (SLOT_BOX, BOX_FN)] {
@@ -954,29 +938,25 @@ mod tests {
             }
             for k in 0..16u32 {
                 let node = NODES + 0x100 * k;
-                let flags = if huge {
-                    FLAG_BOX
-                } else {
-                    pick(
-                        r,
-                        &[
-                            0x20,
-                            0x20,
-                            0x40,
-                            0x40,
-                            0x60,
-                            0,
-                            0x01,
-                            0x80,
-                            0x21,
-                            0xffff_ffff,
-                            0x41,
-                        ],
-                    )
-                };
+                let flags = pick(
+                    r,
+                    &[
+                        0x20,
+                        0x20,
+                        0x40,
+                        0x40,
+                        0x60,
+                        0,
+                        0x01,
+                        0x80,
+                        0x21,
+                        0xffff_ffff,
+                        0x41,
+                    ],
+                );
                 c.bus.write32(node + NODE_FLAGS, flags);
                 c.bus.write32(node + NODE_OBJECT, pick(r, &[OBJ_A, OBJ_B]));
-                let fail = if huge || r.next_u32() % 2 == 0 {
+                let fail = if r.next_u32() % 2 == 0 {
                     None
                 } else {
                     Some(r.next_u32() as usize % 6)
@@ -984,7 +964,7 @@ mod tests {
                 let (lo, hi) = box_floats(r, fail);
                 put_v3(c, node + NODE_BOX_MIN, lo);
                 put_v3(c, node + NODE_BOX_MAX, hi);
-                c.bus.write32(LIST + LIST_ITEMS + 4 * k, node);
+                c.object::<OverlapList>(LIST).instances[k as usize] = node;
 
                 let fail = if r.next_u32() % 2 == 0 {
                     None
@@ -1019,22 +999,13 @@ mod tests {
                 c.bus.write64(TEST_ANS + 8 * k, ans);
                 let mode = pick(r, &[0u32, 0, 0, 0, 1, 2, 3]);
                 c.bus.write32(TEST_MUT + 4 * k, mode);
-                c.bus.write64(COLLIDE_MUT + 8 * k, 0);
             }
-            if huge {
-                c.bus.write64(COLLIDE_MUT, (1 << 32) | 0x8000_0003);
-                c.bus.write64(COLLIDE_MUT + 8, (1 << 32) | 3);
-            } else if r.next_u32() % 3 == 0 {
-                let at = r.next_u32() % 16;
-                let count = (r.next_u32() % 17) as u64;
-                c.bus.write64(COLLIDE_MUT + 8 * at, (1 << 32) | count);
-            }
-            let count = if !huge && r.next_u32() % 8 == 0 {
+            let count = if r.next_u32() % 8 == 0 {
                 0
             } else {
                 2 + r.next_u32() % 15
             };
-            c.bus.write32(LIST + LIST_COUNT, count);
+            c.object::<OverlapList>(LIST).instance_count = count;
             put_v3(c, QUERY + QUERY_MAX, [1.0; 3]);
             put_v3(c, QUERY + QUERY_MIN, [-1.0; 3]);
 

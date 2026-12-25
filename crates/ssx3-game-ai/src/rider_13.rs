@@ -29,7 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
 use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
-use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, OverlapList, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -86,7 +86,6 @@ const BOUNDS: u32 = 0x400;
 const COUNTER_A30: u32 = 0xa30;
 const POSITION: u32 = 0x110;
 const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
-const LIST_STAMP: u32 = 0x4;
 const APP_MODULE: u32 = 0x84;
 const TREE_STAMP: u32 = 0xa0;
 const CONTROL_MODE: u32 = 0x70;
@@ -607,7 +606,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let list = read_rider(c, r, |x| x.overlap_list);
         let module = rd32(c, app + APP_MODULE);
-        let list_stamp = rd32(c, list + LIST_STAMP);
+        let list_stamp = c.read_object::<OverlapList, _>(list, |l| l.deletions);
         let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
         let tree_stamp = rd32(c, tree + TREE_STAMP);
         if list_stamp != tree_stamp {
@@ -798,7 +797,7 @@ mod tests {
     const MODULE: u32 = DATA + 0x33100;
     const TREE: u32 = DATA + 0x33200;
     const CONTROL: u32 = DATA + 0x33300;
-    const LIST: u32 = DATA + 0x33400;
+    const LIST: u32 = DATA + 0x38000;
     const OWNER: u32 = DATA + 0x33500;
     const AIRP: u32 = DATA + 0x33600;
     const MODEL: u32 = DATA + 0x33700;
@@ -1154,7 +1153,7 @@ mod tests {
                 } else {
                     stamp ^ 1
                 };
-                c.bus.write32(LIST + LIST_STAMP, ls);
+                c.object::<OverlapList>(LIST).deletions = ls;
                 let mode = [0u32, 1, 3, 2][(r.next_u32() % 4) as usize];
                 c.bus.write32(CONTROL + CONTROL_MODE, mode);
                 script(

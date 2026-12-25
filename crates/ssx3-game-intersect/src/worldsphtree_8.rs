@@ -3,13 +3,13 @@
 //! (`OverlapList_FindClosestContact`), the nearest rail (`OverlapList_FindNearestRail`) and the
 //! collision of a query volume with one world object (`Collide_VolumeObject`).
 //!
-//! The overlap list, the world node, its part table and collision record, the query volume and
-//! the contacts stay in guest RAM where the register-level code still reads them, through the
-//! named offsets below. The callees (the list collision, the rail point searches, the mesh leaf
-//! triangles, the world table lookups) and the virtual methods of the instance and of the query
-//! volume are called by address (`call_ptr`) with the registers the old bodies set for them:
-//! the whole `a0`..`a3`, the `t0`..`t3` they read and the `f12` they read, so the call logs
-//! match the old bodies'. A callee that unwinds makes the function return at once.
+//! The world node, its part table and collision record, the query volume and the contacts stay in
+//! guest RAM where the register-level code still reads them, through the named offsets below. The
+//! callees (the list collision, the rail point searches, the mesh leaf triangles, the world table
+//! lookups) and the virtual methods of the instance and of the query volume are called by address
+//! (`call_ptr`) with the registers the old bodies set for them: the whole `a0`..`a3`, the
+//! `t0`..`t3` they read and the `f12` they read, so the call logs match the old bodies'. A callee
+//! that unwinds makes the function return at once.
 //!
 //! The VU0 macro code (the matrix products through `mula`/`madda`/`madd`, the box corners, the
 //! negated translation) goes through `VuF32` lane by lane in the old instruction order; the FPU
@@ -22,8 +22,7 @@
 //! Guest reads and stores keep the old order, because the outputs may alias inputs: the
 //! part's bone matrix is read again for every product (the contact copy may land on it), the
 //! contact is written in the old store order and the part id is read after those stores, the
-//! zero vectors are read from the game image after the earlier contact stores, and the list
-//! count is read again after every rail callee.
+//! zero vectors are read from the game image after the earlier contact stores.
 //!
 //! Whole registers: the pointers handed on to the callees (the list, the volume, the node, the
 //! query, the output pointers, `pos`, `mask`, the flags, `cap`, the results of the table
@@ -37,10 +36,9 @@
 //! the VU0 registers, accumulator and `Q`, the FPU leftovers and condition bit, the stale
 //! argument registers the old bodies leave for the callees that do not read them (the typed
 //! side passes zeros; the transform call's `a2`, the vtable pointer, is not read either), and
-//! the runaway cases: more than 64 contacts from a callee, a negative list count, a part
-//! matrix computed on the stack beyond the 24 the frame holds, or a part whose parent is not an
-//! earlier part (the old bodies read or write past their frames) stop the machine with a
-//! message.
+//! the runaway cases: more than 64 contacts from a callee, a part matrix computed on the stack
+//! beyond the 24 the frame holds, or a part whose parent is not an earlier part (the old bodies
+//! read or write past their frames) stop the machine with a message.
 
 use crate::abi::{arg64, farg, set_fret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
@@ -49,6 +47,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{OverlapKind, overlaps};
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,10 +89,8 @@ const SURFACE_KEY: u32 = 0x150;
 /// The contacts the callees fill (the old frames hold 64).
 const MAX_CONTACTS: u64 = 64;
 
-/// `sOverlapList`: the object count and the object pointers behind it. `WorldObject`: the type
-/// (2 rail modifier, 3 flex rail, 1 plain rail), the data, the instance (its flags at +0x1c).
-const OVERLAP_COUNT: u32 = 0x210;
-const OVERLAP_ITEMS: u32 = 0x214;
+/// `WorldObject`: the type (2 rail modifier, 3 flex rail, 1 plain rail), the data, the instance
+/// (its flags at +0x1c).
 const OBJ_TYPE: u32 = 0x08;
 const OBJ_DATA: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x68;
@@ -368,8 +365,7 @@ fn contact_wins_tie(c: &mut Cpu, hit: u32, best: u32) -> bool {
 /// box `pos -/+ (r, r, r, 0)` in the frame, then every rail-like object of the list (rail
 /// modifiers and flex rails always, plain rails when their instance flags pass `mask`) is asked
 /// for its closest point to `pos`; the callees count the contacts and keep the nearest
-/// distance in the frame. Answers the contact count. The list's object count is read again
-/// after every callee (a callee may change it).
+/// distance in the frame. Answers the contact count.
 pub fn overlap_list_find_nearest_rail(
     c: &mut Cpu,
     list: u64,
@@ -407,7 +403,12 @@ pub fn overlap_list_find_nearest_rail_hit(
 }
 
 fn nearest_rail(c: &mut Cpu, list: u64, pos: u64, out: u64, mask: u64, r: FpuF32) -> R<u64> {
-    let list_at = list as u32;
+    let records = overlaps(
+        c,
+        list as u32,
+        OverlapKind::Typed,
+        "OverlapList_FindNearestRail",
+    )?;
     // The radius stays in f12 across the per-object calls, as the old body left it (the callees
     // read it).
     c.f[12] = r.0;
@@ -432,46 +433,31 @@ fn nearest_rail(c: &mut Cpu, list: u64, pos: u64, out: u64, mask: u64, r: FpuF32
         let high = vadd(rdq(c, max), rdq(c, ext));
         wrq(c, max, high);
 
-        if c.lw(list_at.wrapping_add(OVERLAP_COUNT)) != 0 {
-            let mut i = 0u32;
-            let mut item = list_at.wrapping_add(OVERLAP_ITEMS);
-            loop {
-                let obj = c.lw(item);
-                let at = obj as u32;
-                let ty = rd32(c, at.wrapping_add(OBJ_TYPE));
-                if ty == 2 || ty == 3 {
-                    let f = if ty == 2 {
-                        RAIL_MODIFIER_FIND_CLOSEST_POINT
-                    } else {
-                        FLEX_RAIL_FIND_CLOSEST_POINT
-                    };
-                    let data = c.lw(at.wrapping_add(OBJ_DATA));
-                    let args = [
-                        data,
-                        sx(frame),
-                        sx(frame),
-                        pos,
-                        mask,
-                        sx(count_at),
-                        sx(dist_at),
-                        out,
-                    ];
-                    gcall_regs(c, f, &args)?;
-                } else if ty == 1 {
-                    let instance = rd32(c, at.wrapping_add(OBJ_INSTANCE));
-                    if c.lw(instance.wrapping_add(INSTANCE_FLAGS)) & mask != 0 {
-                        let args = [obj, sx(frame), pos, sx(count_at), sx(dist_at), out];
-                        gcall_regs(c, RAIL_FIND_NEAREST_POINT, &args)?;
-                    }
-                }
-                let n = c.lw(list_at.wrapping_add(OVERLAP_COUNT));
-                if (n as i64) < 0 {
-                    return Err(halt(c, "FindNearestRail: negative object count"));
-                }
-                i = i.wrapping_add(1);
-                item = item.wrapping_add(4);
-                if sx(i) >= n {
-                    break;
+        for at in records {
+            let ty = rd32(c, at.wrapping_add(OBJ_TYPE));
+            if ty == 2 || ty == 3 {
+                let f = if ty == 2 {
+                    RAIL_MODIFIER_FIND_CLOSEST_POINT
+                } else {
+                    FLEX_RAIL_FIND_CLOSEST_POINT
+                };
+                let data = c.lw(at.wrapping_add(OBJ_DATA));
+                let args = [
+                    data,
+                    sx(frame),
+                    sx(frame),
+                    pos,
+                    mask,
+                    sx(count_at),
+                    sx(dist_at),
+                    out,
+                ];
+                gcall_regs(c, f, &args)?;
+            } else if ty == 1 {
+                let instance = rd32(c, at.wrapping_add(OBJ_INSTANCE));
+                if c.lw(instance.wrapping_add(INSTANCE_FLAGS)) & mask != 0 {
+                    let args = [sx(at), sx(frame), pos, sx(count_at), sx(dist_at), out];
+                    gcall_regs(c, RAIL_FIND_NEAREST_POINT, &args)?;
                 }
             }
         }
@@ -857,6 +843,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
+    use ssx3_game_base::race::OverlapList;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -870,7 +857,6 @@ mod tests {
     const CNT: u32 = DATA + 0x1_0000;
     const COUNTERS: u32 = DATA + 0x1_0010;
     const RESULT: u32 = DATA + 0x1_0100;
-    const LIST_CELL: u32 = DATA + 0x1_0108;
     const ANS: u32 = DATA + 0x1_1000;
     const JOURNAL: u32 = DATA + 0x3_0000;
 
@@ -928,7 +914,7 @@ mod tests {
 
     // The scene: the overlap list and its objects, the volume, the query, the node with its
     // instance, part table, bones, collision record, meshes and matrices, the contact pools.
-    const LIST: u32 = DATA + 0x1_4000;
+    const LIST: u32 = DATA + 0x1_c000;
     const OBJS: u32 = DATA + 0x1_4400;
     const INSTS: u32 = DATA + 0x1_4c00;
     const POSQ: u32 = DATA + 0x1_4e00;
@@ -1203,8 +1189,7 @@ mod tests {
     }
 
     // A rail closest-point search: logs the box, the extent and the count and distance cells
-    // as the callee finds them, then writes a scripted count, distance and word (`out`), and
-    // may change the list's object count (script bits 8..16: 0 keeps, else the new count + 1).
+    // as the callee finds them, then writes a scripted count, distance and word (`out`).
     fn rail_body(c: &mut Cpu, id: u32, t: usize, regs: [usize; 3]) {
         let (at, v, n) = serve(c, id, 4, t, false);
         let frame = c.g[A1][0] as u32;
@@ -1219,11 +1204,6 @@ mod tests {
         c.bus.write32(count_at, (v & 0xff) as u32);
         c.bus.write32(dist_at, dist);
         c.bus.write32(out_at, (v >> 16) as u32);
-        let change = ((v >> 8) & 0xff) as u32;
-        if change != 0 {
-            let list = c.bus.read32(LIST_CELL);
-            c.bus.write32(list + OVERLAP_COUNT, change - 1);
-        }
         answer(c, 0)
     }
 
@@ -1417,18 +1397,17 @@ mod tests {
     // instance flags pass the mask, as a whole 64-bit AND (flags with the top bit set against
     // `1 << 40`, `-1`, small masks, zero); the box `pos -/+ r` (small and edge floats) as the
     // callees see it in the frame, with the count and distance cells cleared; a callee that writes
-    // a scripted count, distance and word and may change the list's object count (the loop
-    // reads it again after every callee: shrinks to zero, to fewer, grows); `f12 = r` untouched;
+    // a scripted count, distance and word; `f12 = r` untouched;
     // `list`, `pos`, `out` and `mask` as whole 64-bit words.
     #[test]
     fn overlap_list_find_nearest_rail_boundary() {
         run(old_rail, new_rail, 0x0033_4680, &[], &|c, r| {
-            c.bus.write32(LIST_CELL, LIST);
+            fill(c, r, LIST, 0x2c0);
             let n = r.next_u32() % 9;
-            c.bus.write32(LIST + OVERLAP_COUNT, n);
-            for k in 0..8u32 {
+            c.object::<OverlapList>(LIST).typed_count = n;
+            for k in 0..8 {
                 let item = OBJS + 0x100 * (r.next_u32() % 8);
-                c.bus.write32(LIST + OVERLAP_ITEMS + 4 * k, item);
+                c.object::<OverlapList>(LIST).typed[k] = item;
             }
             for k in 0..8u32 {
                 let o = OBJS + 0x100 * k;
@@ -1445,13 +1424,8 @@ mod tests {
             for id in [ID_MODIFIER, ID_FLEX, ID_RAIL] {
                 for n in 0..16 {
                     let count = (r.next_u32() % 6) as u64;
-                    let change = if r.next_u32() % 4 == 0 {
-                        1 + (r.next_u32() % 9) as u64
-                    } else {
-                        0
-                    };
                     let word = r.next_u32() as u64;
-                    put_ans(c, id, n, count | change << 8 | word << 16);
+                    put_ans(c, id, n, count | word << 16);
                     let dist = small_f(r);
                     put_ans(c, id + 16, n, dist as u64);
                 }

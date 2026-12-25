@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -113,13 +114,7 @@ const OBJ_MAX: u32 = 0x164;
 const VSLOT_TEST: u32 = 0x160;
 const VSLOT_BOX: u32 = 0x168;
 
-/// The overlap list: the owner (`+0x00`, its `+0xa4` is the node cache), the node count
-/// (`+0x08`) and array (`+0x0c`), the object count (`+0x10c`) and array (`+0x110`).
-const LIST_OWNER: u32 = 0x00;
-const LIST_NODE_COUNT: u32 = 0x08;
-const LIST_NODES: u32 = 0x0c;
-const LIST_OBJ_COUNT: u32 = 0x10c;
-const LIST_OBJS: u32 = 0x110;
+/// The cell tree of an overlap list has the node cache at `+0xa4`.
 const OWNER_CACHE: u32 = 0xa4;
 /// The query volume's bounds: the first box corner (`+0x20`) and the second (`+0x30`).
 const Q_MAX: u32 = 0x20;
@@ -440,16 +435,22 @@ fn coll_sphere_tree_collide_aabb(c: &mut Cpu, this: u32, a1: u64, a2: u64, hit: 
 
 // --- Cell_GatherObjects. ------------------------------------------------------------------------
 
-/// Whether the object a node holds meets the box at `ctx`: the object's test (`true` unless it
-/// answers zero, all 64 bits), then its box getter (the object read again for each call), met
-/// with the context's box (read after the second call).
-fn node_object_meets_ctx(c: &mut Cpu, ctx: u32, node: u32) -> R<bool> {
+/// The address of the box of the object a node holds: the object's test (no box when it answers
+/// zero, all 64 bits), then its box getter (the object read again for each call).
+pub(crate) fn node_object_box(c: &mut Cpu, node: u32) -> R<Option<u32>> {
     let obj = rd32(c, node.wrapping_add(NODE_OBJ));
     if call_virtual(c, obj, VSLOT_TEST)? == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     let obj = rd32(c, node.wrapping_add(NODE_OBJ));
-    let held = call_virtual(c, obj, VSLOT_BOX)? as u32;
+    Ok(Some(call_virtual(c, obj, VSLOT_BOX)? as u32))
+}
+
+/// Whether the object a node holds meets the box at `ctx` (read after the calls).
+fn node_object_meets_ctx(c: &mut Cpu, ctx: u32, node: u32) -> R<bool> {
+    let Some(held) = node_object_box(c, node)? else {
+        return Ok(false);
+    };
     let ctx_box = rd32(c, ctx.wrapping_add(CTX_BOX));
     Ok(boxes_meet(
         c,
@@ -549,8 +550,7 @@ fn node_object_meets_query(c: &mut Cpu, node: u32, q: u32) -> R<bool> {
 /// `0x41` set, bounds meeting the query strictly): the node cache lookup and the object hit test
 /// (the frame buffer for its outputs), a hit written as a record at `hits[n]`; then the list's
 /// nodes that take part (word `+0x88` nonzero; the node's own box or its object's, as above):
-/// the instance walk fills `hits[n..]` up to `max - n` records and adds its count to `n`. Both
-/// loops re-read their count after each round and compare it unsigned with the index.
+/// the instance walk fills `hits[n..]` up to `max - n` records and adds its count to `n`.
 /// Answers `n`.
 fn overlap_list_collide_volume(
     c: &mut Cpu,
@@ -560,92 +560,77 @@ fn overlap_list_collide_volume(
     max: u32,
     mode: u32,
 ) -> R<u32> {
+    const NAME: &str = "OverlapList_CollideVolume";
     let qa = q as u32;
+    let patches = overlaps(c, this, OverlapKind::Patches, NAME)?;
+    let instances = overlaps(c, this, OverlapKind::Instances, NAME)?;
+    let nash = c.read_object::<OverlapList, _>(this, |l| l.nash);
     framed(c, FRAME_SIZE, |c, buf| {
         let mut n = 0u32;
-        if rd32(c, this.wrapping_add(LIST_OBJ_COUNT)) != 0 {
-            let mut rec = hits;
-            let mut i = 0u32;
-            loop {
-                let obj = rd32(c, this.wrapping_add(i << 2).wrapping_add(LIST_OBJS));
-                let flags = c.lhu(obj.wrapping_add(OBJ_FLAGS)) as u32;
-                if flags & 0x41 == 0x41
-                    && boxes_meet(
-                        c,
-                        (obj.wrapping_add(OBJ_MIN), obj.wrapping_add(OBJ_MAX)),
-                        query_box(qa),
-                        FpuF32::lt,
-                    )
-                {
-                    let owner = rd32(c, this.wrapping_add(LIST_OWNER));
-                    let cache = sx(rd32(c, owner.wrapping_add(OWNER_CACHE)));
-                    gcall64(
-                        c,
-                        NODE_FOR_OBJECT,
-                        [cache, sx(obj), sx(buf.wrapping_add(BUF_NODE)), 0],
-                    )?;
-                    let node = sx(rd32(c, buf.wrapping_add(BUF_NODE)));
-                    let v = gcall_t(
-                        c,
-                        OBJECT_HIT,
-                        [q, sx(obj), node, sx(buf.wrapping_add(BUF_POINT))],
-                        [
-                            sx(buf.wrapping_add(BUF_NORMAL)),
-                            sx(buf.wrapping_add(BUF_TIME)),
-                            sx(buf.wrapping_add(BUF_UV)),
-                            sx(mode),
-                        ],
-                    )?;
-                    if v != 0 {
-                        n = n.wrapping_add(1);
-                        write_hit_record(c, rec, buf, obj);
-                        rec = rec.wrapping_add(0x80);
-                    }
-                }
-                i = i.wrapping_add(1);
-                let count = rd32(c, this.wrapping_add(LIST_OBJ_COUNT));
-                if sx(i) >= sx(count) {
-                    break;
+        let mut rec = hits;
+        for obj in patches {
+            let flags = c.lhu(obj.wrapping_add(OBJ_FLAGS)) as u32;
+            if flags & 0x41 == 0x41
+                && boxes_meet(
+                    c,
+                    (obj.wrapping_add(OBJ_MIN), obj.wrapping_add(OBJ_MAX)),
+                    query_box(qa),
+                    FpuF32::lt,
+                )
+            {
+                let cache = sx(rd32(c, nash.wrapping_add(OWNER_CACHE)));
+                gcall64(
+                    c,
+                    NODE_FOR_OBJECT,
+                    [cache, sx(obj), sx(buf.wrapping_add(BUF_NODE)), 0],
+                )?;
+                let node = sx(rd32(c, buf.wrapping_add(BUF_NODE)));
+                let v = gcall_t(
+                    c,
+                    OBJECT_HIT,
+                    [q, sx(obj), node, sx(buf.wrapping_add(BUF_POINT))],
+                    [
+                        sx(buf.wrapping_add(BUF_NORMAL)),
+                        sx(buf.wrapping_add(BUF_TIME)),
+                        sx(buf.wrapping_add(BUF_UV)),
+                        sx(mode),
+                    ],
+                )?;
+                if v != 0 {
+                    n = n.wrapping_add(1);
+                    write_hit_record(c, rec, buf, obj);
+                    rec = rec.wrapping_add(0x80);
                 }
             }
         }
-        if rd32(c, this.wrapping_add(LIST_NODE_COUNT)) != 0 {
-            let mut j = 0u32;
-            loop {
-                let node = rd32(c, this.wrapping_add(j << 2).wrapping_add(LIST_NODES));
-                if rd32(c, node.wrapping_add(NODE_ACTIVE)) != 0 {
-                    let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
-                    let meets = if flags & NODE_OWN_BOX != 0 {
-                        boxes_meet(
-                            c,
-                            (node.wrapping_add(NODE_MIN), node.wrapping_add(NODE_MAX)),
-                            query_box(qa),
-                            FpuF32::lt,
-                        )
-                    } else if flags & NODE_OBJ_BOX != 0 {
-                        node_object_meets_query(c, node, qa)?
-                    } else {
-                        false
-                    };
-                    if meets {
-                        let v = gcall_t(
-                            c,
-                            INSTANCE_INTERSECT,
-                            [
-                                q,
-                                sx(node),
-                                sx(hits.wrapping_add(n << REC_SIZE_SHIFT)),
-                                sx(max.wrapping_sub(n)),
-                            ],
-                            [2, 0, 0, 0],
-                        )?;
-                        n = n.wrapping_add(v as u32);
-                    }
-                }
-                j = j.wrapping_add(1);
-                let count = rd32(c, this.wrapping_add(LIST_NODE_COUNT));
-                if sx(j) >= sx(count) {
-                    break;
+        for node in instances {
+            if rd32(c, node.wrapping_add(NODE_ACTIVE)) != 0 {
+                let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
+                let meets = if flags & NODE_OWN_BOX != 0 {
+                    boxes_meet(
+                        c,
+                        (node.wrapping_add(NODE_MIN), node.wrapping_add(NODE_MAX)),
+                        query_box(qa),
+                        FpuF32::lt,
+                    )
+                } else if flags & NODE_OBJ_BOX != 0 {
+                    node_object_meets_query(c, node, qa)?
+                } else {
+                    false
+                };
+                if meets {
+                    let v = gcall_t(
+                        c,
+                        INSTANCE_INTERSECT,
+                        [
+                            q,
+                            sx(node),
+                            sx(hits.wrapping_add(n << REC_SIZE_SHIFT)),
+                            sx(max.wrapping_sub(n)),
+                        ],
+                        [2, 0, 0, 0],
+                    )?;
+                    n = n.wrapping_add(v as u32);
                 }
             }
         }
@@ -863,8 +848,8 @@ mod tests {
     const VT_B: u32 = DATA + 0x1_3800;
     const RBOX_A: u32 = DATA + 0x1_3c00;
     const RBOX_B: u32 = DATA + 0x1_3c40;
-    // The overlap list, its owner, the query volume and the hit records.
-    const OL: u32 = DATA + 0x1_4000;
+    // The overlap list, the cell tree it was gathered from, the query volume and the hit records.
+    const OL: u32 = DATA + 0x1_8000;
     const OWNER: u32 = DATA + 0x1_4400;
     const Q: u32 = DATA + 0x1_4600;
     const HITS: u32 = DATA + 0x1_5000;
@@ -1674,29 +1659,27 @@ mod tests {
 
     // --- OverlapList_CollideVolume. --------------------------------------------------------------
 
-    // Branches: no objects, no nodes or up to five of each (the effects may change a count
-    // between rounds: the counts are read again after each round and compared unsigned with the
-    // index); an object skipped (flags `0x41` not both set), tested against the query box (all
-    // six strict compares, in the old order) and missing it, or hit: the node cache lookup (a
-    // scripted word, read again for the hit test's third argument, with the top bit set
-    // sometimes), the hit test (all of `v0`: zero or not, a high word only included; its
-    // outputs scripted) and the record written in the old order (constants, the two boxes from the
-    // `.bss` quadword read again after the first store, the time and uv after the earlier stores,
-    // the id sign-extended); the records aliasing the query box (the box changes between
-    // objects) or the global quadword (a second read sees the first store); a node skipped
-    // (word `+0x88` zero), taken by its own box (flag `0x20`, six strict compares) or by its
-    // object (flag `0x40`: a null object skipped, the test answering 0 skips, then the box
-    // getter, the object read again) and then the instance walk with `hits + n * 0x80`, `max - n` and
-    // the mode 2, its count added to `n` (a high word only, minus one included: the low word
-    // counts); `max` and the mode with upper noise (the mode passed on sign-extended from its
-    // low word); the effects as in the gather test, plus stores to the query box, the object
-    // bounds, the node words and the global quadword.
+    // Branches: no objects, no nodes or up to five of each; an object skipped (flags `0x41` not
+    // both set), tested against the query box (all six strict compares, in the old order) and
+    // missing it, or hit: the node cache lookup (a scripted word, read again for the hit test's
+    // third argument, with the top bit set sometimes), the hit test (all of `v0`: zero or not, a
+    // high word only included; its outputs scripted) and the record written in the old order
+    // (constants, the two boxes from the `.bss` quadword read again after the first store, the
+    // time and uv after the earlier stores, the id sign-extended); the records aliasing the query
+    // box (the box changes between objects) or the global quadword (a second read sees the first
+    // store); a node skipped (word `+0x88` zero), taken by its own box (flag `0x20`, six strict
+    // compares) or by its object (flag `0x40`: a null object skipped, the test answering 0 skips,
+    // then the box getter, the object read again) and then the instance walk with `hits + n *
+    // 0x80`, `max - n` and the mode 2, its count added to `n` (a high word only, minus one
+    // included: the low word counts); `max` and the mode with upper noise (the mode passed on
+    // sign-extended from its low word); the effects as in the gather test, plus stores to the
+    // query box, the object bounds, the node words and the global quadword.
     #[test]
     fn overlap_list_collide_volume_boundary() {
         run(old_volume, new_volume, 0x0033_3ef8, &|c, r| {
             build_scripts(c, r);
             put_objects(c, r);
-            fill(c, r, OL - 0x40, 0x120);
+            fill(c, r, OL - 0x40, 0x2c0);
             fill(c, r, OWNER - 0x40, 0x80);
             fill(c, r, Q - 0x40, 0x40);
             fill(c, r, RECORD_BOX - 0x40, 0x20);
@@ -1706,16 +1689,30 @@ mod tests {
             } else {
                 OL
             };
-            c.bus.write32(ol + LIST_OWNER, OWNER);
+            let list = c.object::<OverlapList>(ol);
+            list.nash = OWNER;
             let cache = r.next_u32();
             c.bus.write32(OWNER + OWNER_CACHE, cache);
             put_box(c, r, Q + Q_MIN, Q + Q_MAX);
+            // Everything is around the query box: both kinds are hit, and the order of the hits
+            // shows.
+            let all_meet = r.next_u32() % 3 == 0;
+            let around = |c: &mut Cpu, min: u32, max: u32| {
+                for axis in 0..3 {
+                    c.bus.write32(min + 4 * axis, (-8.0f32).to_bits());
+                    c.bus.write32(max + 4 * axis, 8.0f32.to_bits());
+                }
+            };
             for o in [OBJ_A, OBJ_B] {
                 let any = r.next_u32() & 0xffff;
                 let flags = pick(r, &[0x41, 0x41, 0x41, 0x40, 0x01, 0xffff, 0, any]);
                 let id = pick(r, &[0, 1, 0x7fff, 0x8000, 0xffff, any]);
                 c.bus.write32(o + OBJ_ID, (flags << 16) | id);
                 put_box(c, r, o + OBJ_MIN, o + OBJ_MAX);
+                if all_meet {
+                    c.bus.write32(o + OBJ_ID, (0x41 << 16) | id);
+                    around(c, o + OBJ_MIN, o + OBJ_MAX);
+                }
             }
             for k in 0..5 {
                 let node = NODES + 0x100 * k;
@@ -1729,24 +1726,26 @@ mod tests {
                 let obj = pick(r, &[0, OBJ_A, OBJ_B]);
                 c.bus.write32(node + NODE_OBJ, obj);
                 put_box(c, r, node + NODE_MIN, node + NODE_MAX);
+                if all_meet {
+                    c.bus.write32(node + NODE_ACTIVE, 1);
+                    c.bus.write32(node + NODE_FLAGS, NODE_OWN_BOX);
+                    around(c, node + NODE_MIN, node + NODE_MAX);
+                }
                 let o = pick(r, &[OBJ_A, OBJ_B]);
-                c.bus.write32(ol + LIST_OBJS + 4 * k, o);
                 let n = NODES + 0x100 * (r.next_u32() % 5);
-                c.bus.write32(ol + LIST_NODES + 4 * k, n);
+                let list = c.object::<OverlapList>(ol);
+                list.patches[k as usize] = o;
+                list.instances[k as usize] = n;
             }
             let objects = pick(r, &[0, 1, 2, 3, 5]);
-            c.bus.write32(ol + LIST_OBJ_COUNT, objects);
             let nodes = pick(r, &[0, 1, 2, 3, 5]);
-            c.bus.write32(ol + LIST_NODE_COUNT, nodes);
+            let list = c.object::<OverlapList>(ol);
+            list.patch_count = objects;
+            list.instance_count = nodes;
             let count = r.next_u32() % 4;
             let (flag, other) = (r.next_u32() % 2, r.next_u32());
             let (x, y) = (small_f(r), small_f(r));
             let extra = [
-                (ol + LIST_OBJ_COUNT, count),
-                (ol + LIST_NODE_COUNT, count),
-                (ol + LIST_OBJS + 4 * count, OBJ_A),
-                (ol + LIST_OBJS + 4 * count, OBJ_B),
-                (ol + LIST_NODES + 4 * count, NODES + 0x100 * count),
                 (Q + Q_MAX + 4 * (count % 3), x),
                 (Q + Q_MIN + 4 * (count % 3), y),
                 (OBJ_A + OBJ_MIN + 4 * (count % 3), x),

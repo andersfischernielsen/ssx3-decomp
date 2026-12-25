@@ -28,6 +28,7 @@ use ssx3_game_base::race::rider_handler::{
     RIDER_HANDLER_STATE, read_board_spark_fx, read_board_trail_fx, read_rider_handler_state,
     with_board_spark_fx, with_board_trail_fx,
 };
+use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,23 +158,23 @@ pub fn rider_base_get_sub_state_name(c: &mut Cpu, this: u32) -> u32 {
 // --- WorldLightMan overlap lists. --------------------------------------------------------------
 
 /// `void WorldLightMan_AllocOverlapList(WorldLightMan* self)` (0x2f5298): build the eight
-/// 0x40-byte overlap-list headers (each with a fresh 0xa14-byte list header buffer), clear the
+/// 0x40-byte overlap-list headers (each with a fresh [`OverlapList`]), clear the
 /// 32 node records' id/origin/links and clear the 32 instance head slots.
 pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
     let mut header = this;
     for _ in 0..OVERLAP_LIST_COUNT {
         c.sw(header.wrapping_add(0x10), 0xffff_ffff);
         c.sw(header.wrapping_add(0x14), 0);
-        let buf = gcall(c, OPERATOR_NEW, [0xa14u32, 0x0048_7cd8, 0x2000_0000, 0])?;
+        let buf = gcall(
+            c,
+            OPERATOR_NEW,
+            [OverlapList::SIZE, 0x0048_7cd8, 0x2000_0000, 0],
+        )?;
         // The owner word is read after the allocation call, as the old body does.
         let owner = c.lw(this) as u32;
         c.sw(header.wrapping_add(OVERLAP_LIST_HEAD), buf as u64);
-        c.sw(buf, owner as u64);
+        c.object::<OverlapList>(buf).init(owner);
         header = header.wrapping_add(OVERLAP_LIST_STRIDE);
-        c.sw(buf.wrapping_add(4), 0);
-        c.sw(buf.wrapping_add(8), 0xffff_ffff);
-        c.sw(buf.wrapping_add(0x10c), 0xffff_ffff);
-        c.sw(buf.wrapping_add(0x210), 0xffff_ffff);
     }
 
     // Node records: clear +0x214 before each record's turn, then the 16-byte origin row at
@@ -514,27 +515,26 @@ pub fn world_light_man_find_strongest_lights(
 }
 
 /// The owned core of `WorldLightMan_FindStrongestLights`: the `max` strongest type-6 lights of
-/// `mgr` (count at `+0x210`, light pointers from `+0x214`), as light pointers in descending
+/// the overlap list `mgr`, as light pointers in descending
 /// `WorldLightMan_LightContribution(a, b, light)` score order, `0` for the empty slots (`max <= 0`
 /// gives none). A typed caller keeps the list in Rust instead of lending the old body a guest
 /// `out` buffer.
 pub fn find_strongest_lights_value(c: &mut Cpu, a: u64, b: u64, mgr: u32, max: i64) -> R<Vec<u32>> {
-    const COUNT_OFF: u32 = 0x210;
-    const ARRAY_OFF: u32 = 0x214;
     let n = if max > 0 { max as u32 } else { 0 };
     let mut out = vec![0u32; n as usize];
     let mut score = vec![FpuF32::ZERO; n as usize];
 
-    let total = c.lw(mgr.wrapping_add(COUNT_OFF));
-    let mut j: u64 = 0;
     let mut min_score = FpuF32::ZERO;
     let mut selected: i64 = 0;
 
-    while j < total {
-        let light_full = c.lw(mgr.wrapping_add(ARRAY_OFF).wrapping_add((j as u32) << 2));
-        let light = light_full as u32;
+    for light in overlaps(
+        c,
+        mgr,
+        OverlapKind::Typed,
+        "WorldLightMan_FindStrongestLights",
+    )? {
         if c.lw(light.wrapping_add(8)) == 6 {
-            call_full(c, LIGHT_CONTRIBUTION, [a, b, light_full, 0, 0, 0, 0, 0])?;
+            call_full(c, LIGHT_CONTRIBUTION, [a, b, sx(light), 0, 0, 0, 0, 0])?;
             let s = FpuF32(c.f[0]);
             if min_score.lt(s) {
                 if max <= 0 {
@@ -589,13 +589,12 @@ pub fn find_strongest_lights_value(c: &mut Cpu, a: u64, b: u64, mgr: u32, max: i
                             m -= 1;
                         }
                     }
-                    out[k as usize] = light_full as u32;
+                    out[k as usize] = light;
                     score[k as usize] = s;
                 }
                 min_score = score[last as usize];
             }
         }
-        j += 1;
     }
     Ok(out)
 }
@@ -726,7 +725,7 @@ mod tests {
     use super::*;
     const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1255,7 +1254,7 @@ mod tests {
                 } else {
                     1 + ((seed / 2) % 5) as u32
                 };
-                fill(c, &mut r, LIGHT_MGR, 0x300 / 4);
+                fill(c, &mut r, LIGHT_MGR, OverlapList::SIZE / 4);
                 fill(c, &mut r, LIGHT_OUT, 0x80 / 4);
                 c.bus.write32(LIGHT_MGR + 0x210, count);
                 for j in 0..count {
@@ -1290,6 +1289,7 @@ mod tests {
                 for (i, v) in table.iter().enumerate() {
                     c.bus.write32(LIGHT_SCORES + 4 * i as u32, v.to_bits());
                 }
+                hold_live::<OverlapList>(c, LIGHT_MGR);
                 c.bus.write32(LIGHT_CTRL, 0);
                 let a = F + 0x100;
                 let b = F + 0x200;
