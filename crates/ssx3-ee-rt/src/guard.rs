@@ -22,7 +22,7 @@ pub struct Guard {
     bits: Vec<u64>,
     /// Set while typed objects write their views back in bulk (a flush): not raw accesses.
     #[cfg(feature = "guard")]
-    quiet: std::cell::Cell<bool>,
+    quiet: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Guard {
@@ -52,12 +52,15 @@ impl Guard {
         let _ = (o, n, write);
     }
 
-    /// Typed objects are (`on`) or are no longer writing their views back.
+    /// While the result lives, typed objects read or write their views: bulk copies go unchecked.
     #[inline(always)]
-    pub fn quiet(&self, on: bool) {
-        #[cfg(feature = "guard")]
-        self.quiet.set(on);
-        let _ = on;
+    pub fn quiet(&self) -> Quiet {
+        Quiet {
+            #[cfg(feature = "guard")]
+            before: self.quiet.replace(true),
+            #[cfg(feature = "guard")]
+            quiet: self.quiet.clone(),
+        }
     }
 
     /// Own (`on`) or release the `len` bytes at guest address `addr`.
@@ -81,6 +84,22 @@ impl Guard {
             }
         }
         let _ = (addr, len, on);
+    }
+}
+
+/// See [`Guard::quiet`]; dropping it puts back what it found.
+#[must_use]
+pub struct Quiet {
+    #[cfg(feature = "guard")]
+    before: bool,
+    #[cfg(feature = "guard")]
+    quiet: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+#[cfg(feature = "guard")]
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        self.quiet.set(self.before);
     }
 }
 
