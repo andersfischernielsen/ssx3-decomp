@@ -3,8 +3,6 @@
 
 use crate::call::Callee;
 
-pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
-
 #[cfg(test)]
 use crate::guest::Addr;
 use ssx3_ee as ee;

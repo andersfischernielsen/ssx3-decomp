@@ -1716,6 +1716,285 @@ mod tests {
         }
     }
 
+    pub(crate) mod spin_input {
+        use super::*;
+        use crate::difftest::fakes::{FAKE, fake_call, machine};
+        use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_vec};
+
+        /// The objects (zeroed RAM except the fields written below).
+        const THIS: u32 = DATA + 0x5_0000;
+        const PAD: u32 = DATA + 0x5_0100;
+        const RIDER: u32 = DATA + 0x5_1000;
+        const STATE: u32 = DATA + 0x5_2000;
+        const CTRL: u32 = DATA + 0x5_3000;
+        const CTRL_VT: u32 = DATA + 0x5_3100;
+        const SEQ_LISTS: u32 = DATA + 0x5_3200;
+        const SEQ: u32 = DATA + 0x5_3300;
+        const ANIM_STATE: u32 = DATA + 0x5_4000;
+        const METRIX: u32 = DATA + 0x5_5000;
+        const OVERLAPS: u32 = DATA + 0x5_6000;
+        const BE_LIBRARY: u32 = DATA + 0x5_7000;
+        const BE_OBJ: u32 = DATA + 0x5_7100;
+        const BE_VT: u32 = DATA + 0x5_7200;
+        const WORLD: u32 = DATA + 0x5_8000;
+        const WORLD_84: u32 = DATA + 0x5_8100;
+        const WORLD_TABLE: u32 = DATA + 0x5_8200;
+        /// The static animation table (28-byte entries; `+0` the entry kind
+        /// `AnimController_GetLayerAnimEntry` returns).
+        const ANIM_TABLE: u32 = 0x0044_6990;
+        /// The behaviour library's interface objects (`BELibrary_GetInterface`).
+        const BE_INTERFACES: u32 = 0x0053_08a8;
+        /// Fake methods: the behaviour interface getter, and the controller's
+        /// "current animation kind" (answers 0x207: `PlayAnim` and
+        /// `GetCurrentAnimLength` stop there).
+        const FAKE_BE: u32 = FAKE;
+        const FAKE_ANIM_KIND: u32 = FAKE + 0x10;
+
+        fn f(x: f32) -> u32 {
+            x.to_bits()
+        }
+
+        /// The fake hook: the animation-kind method answers 0x207.
+        fn miss(c: &mut Cpu, target: u32) {
+            fake_call(c, target);
+            if target == FAKE_ANIM_KIND {
+                c.g[V0][0] = 0x207;
+            }
+        }
+
+        /// A 6-bit signed stick field: centred half of the time.
+        fn axis(r: &mut Rng) -> u32 {
+            if r.next_u32() % 2 == 0 {
+                0
+            } else {
+                r.next_u32() & 0x3f
+            }
+        }
+
+        /// An angle-like float: 0, a half / whole turn, or random.
+        fn angle(r: &mut Rng) -> u32 {
+            match r.next_u32() % 6 {
+                0 | 1 => 0,
+                2 => f(std::f32::consts::PI),
+                3 => f(-std::f32::consts::PI),
+                4 => f(2.0 * std::f32::consts::PI),
+                _ => r.f32(7.0),
+            }
+        }
+
+        fn setup(c: &mut Cpu, seed: u32) {
+            let mut r = machine(c, seed, 0x0013_3308, 6);
+            let r = &mut r;
+            c.hooks.miss = miss;
+            elf_image(c);
+            let w = |c: &mut Cpu, a: u32, v: u32| c.bus.write32(a, v);
+            // Runtime-computed globals past the image (gp+0x1ba0..): half
+            // turn, epsilon, lean limits, gains, full turns, clamp.
+            for (off, v) in [
+                (0x1ba0, std::f32::consts::PI),
+                (0x1ba4, 0.01),
+                (0x1ba8, 0.6),
+                (0x1bac, 0.5),
+                (0x1bb0, 0.3),
+                (0x1bb4, 2.0 * std::f32::consts::PI),
+                (0x1bb8, 2.0 * std::f32::consts::PI),
+                (0x1bbc, 1.0),
+            ] {
+                w(c, GAME_GP + off, f(v));
+            }
+            // The behaviour library: the singleton exists, interface 0 is an
+            // object whose getter is a fake; the character tables give a
+            // divisor (character 0 of player 0).
+            w(c, GAME_GP - 0x1f04, BE_LIBRARY);
+            w(c, GAME_GP - 0x1efc, 0);
+            w(c, BE_INTERFACES, BE_OBJ);
+            w(c, BE_OBJ + 4, BE_VT);
+            w(c, BE_VT + 0xc, FAKE_BE);
+            c.bus.write8(0x0053_08e2, 10);
+            c.bus.write8(0x0053_08e4, 10);
+            // The world chain `Rider_TryAirReverse` reads (entry 0: zero).
+            w(c, GAME_GP - 0x848, WORLD);
+            w(c, WORLD + 0x84, WORLD_84);
+            w(c, WORLD_84 + 0x44, WORLD_TABLE);
+
+            // The pad: never the reset bit (12); the other buttons, the
+            // trick byte and the axes at random, centred often. Every third
+            // seed has no lean input at all (and no lean): the animation
+            // choice at the end runs only then.
+            let calm = seed % 3 == 0;
+            let buttons = (r.next_u32() & !0x3f00_1000) | axis(r) << 24;
+            let mut sticks = axis(r) | axis(r) << 6 | axis(r) << 12 | (r.next_u32() & 3) << 18;
+            sticks |= r.next_u32() & 0xfff0_0000;
+            if calm {
+                sticks &= !0x000f_ffc0;
+            }
+            w(c, PAD, buttons);
+            w(c, PAD + 4, sticks);
+
+            // The spin sub-state.
+            w(c, THIS + 0x0, r.next_u32() % 5); // MODE
+            w(c, THIS + 0x4, 6); // trick state: `UpdateTrick` only reads the layer
+            w(c, THIS + 0x8, r.next_u32());
+            w(c, THIS + 0xc, r.next_u32() % 5); // PHASE
+            let spin_target = angle(r);
+            let flip_target = angle(r);
+            w(c, THIS + 0x10, flip_target);
+            w(c, THIS + 0x14, spin_target);
+            w(
+                c,
+                THIS + 0x18,
+                if r.next_u32() % 2 == 0 {
+                    flip_target
+                } else {
+                    angle(r)
+                },
+            );
+            w(
+                c,
+                THIS + 0x1c,
+                if r.next_u32() % 2 == 0 {
+                    spin_target
+                } else {
+                    angle(r)
+                },
+            );
+            for off in [0x20, 0x24, 0x30, 0x34] {
+                w(c, THIS + off, r.f32(10.0));
+            }
+            let (lean_x, lean_y) = if calm { (0, 0) } else { (angle(r), angle(r)) };
+            w(c, THIS + 0x28, lean_x);
+            w(c, THIS + 0x2c, lean_y);
+            w(c, THIS + 0x38, r.f32(8.0));
+            w(c, THIS + 0x3c, r.f32(8.0));
+            w(c, THIS + 0x44, r.next_u32() % 2);
+            for off in [0x48, 0x4c, 0x50, 0x54] {
+                w(
+                    c,
+                    THIS + off,
+                    if r.next_u32() % 3 == 0 { 0 } else { r.f32(1.0) },
+                );
+            }
+            w(c, THIS + 0x58, RIDER);
+
+            // The rider: in the air (main state 2: no rail or handplant
+            // search), no boost (`Rider_AddBoost` returns at once).
+            w(c, RIDER + 0x77c, STATE);
+            w(c, STATE + 0xde0, 2);
+            w(c, RIDER + 0x784, CTRL);
+            w(c, RIDER + 0x788, ANIM_STATE);
+            w(c, RIDER + 0x790, METRIX);
+            w(c, RIDER + 0x860, OVERLAPS);
+            w(c, RIDER + 0x304, 3);
+            w(c, RIDER + 0x2f4, r.next_u32() % 10);
+            w(c, RIDER + 0x86c, 0);
+            w(c, RIDER + 0xb34, 1 + r.next_u32() % 5);
+            w(c, RIDER + 0x2dc, r.f32(5.0));
+            w(c, RIDER + 0x2e0, r.f32(5.0));
+            w(
+                c,
+                RIDER + 0x2ec,
+                if r.next_u32() % 2 == 0 { 0 } else { r.f32(1.0) },
+            );
+            w(c, RIDER + 0x320, r.next_u32() % 2);
+            w(c, RIDER + 0x324, r.next_u32() % 2);
+            w(
+                c,
+                RIDER + 0x28c,
+                if r.next_u32() % 3 == 0 { 0 } else { r.f32(1.0) },
+            );
+            w(
+                c,
+                RIDER + 0x298,
+                if r.next_u32() % 3 == 0 { 0 } else { r.f32(1.0) },
+            );
+            // `Rider_TryAirReverse` (anim kinds 1 and 3) gives up: the
+            // rider's up vector points against the reference.
+            put_vec(c, RIDER + 0x180, [f(1.0), 0, 0, 0]);
+            put_vec(c, ANIM_STATE + 0x20, [f(-1.0), 0, 0, 0]);
+            w(c, ANIM_STATE + 0xac, r.next_u32() % 4);
+            w(c, ANIM_STATE + 0x98, r.f32(2.0));
+            w(c, ANIM_STATE + 0xa0, r.f32(2.0));
+            // The metrix: zeroed (no trick to announce); the spin flag.
+            w(c, METRIX + 0x14, r.f32(1.0));
+
+            // The animation controller: layer 2 plays `id` (spin poses
+            // 0x10d..0x128, 0x11f, 0x120, 0x131, tweaks, "none"), whose
+            // table kind is a trick (0x12..0x14), 2, 9 or other.
+            const IDS: [u32; 6] = [0x11f, 0x120, 0x131, 0x129, 0x1b6, 0x200];
+            let id = if r.next_u32() % 2 == 0 {
+                0x10d + r.next_u32() % 0x1c
+            } else {
+                IDS[(r.next_u32() % 6) as usize]
+            };
+            const KINDS: [u32; 7] = [0x12, 0x13, 0x14, 2, 2, 9, 0];
+            w(
+                c,
+                ANIM_TABLE + id * 0x1c,
+                KINDS[(r.next_u32() % 7) as usize],
+            );
+            w(c, CTRL + 8, id);
+            w(c, CTRL + 0x1c, f(1.0));
+            w(c, CTRL + 0x50, SEQ_LISTS);
+            w(c, CTRL + 0x58, CTRL_VT);
+            w(c, CTRL_VT + 0x24, FAKE_ANIM_KIND);
+            w(c, SEQ_LISTS + 0x14, SEQ);
+            w(c, SEQ + 0xc0, r.next_u32() % 2);
+
+            // Rare paths made common (on top of the random state, all with
+            // no lean and no trick on the layer):
+            match seed % 9 {
+                // The spin settles this tick (phase 1 → 2, stick centred,
+                // rotation at its targets): the landing-blend jump table on
+                // a spin pose (or the default).
+                3 => {
+                    w(c, THIS + 0xc, 1);
+                    w(c, PAD, buttons & !0x3f00_0000);
+                    w(c, PAD + 4, sticks & !0x3f);
+                    w(c, THIS + 0x18, flip_target);
+                    w(c, THIS + 0x1c, spin_target);
+                    w(c, THIS + 0x54, f(10.0));
+                    let id = if seed % 2 == 0 {
+                        0x10d + r.next_u32() % 0x1c
+                    } else {
+                        0x200
+                    };
+                    w(c, CTRL + 8, id);
+                    w(c, ANIM_TABLE + id * 0x1c, if seed % 4 == 1 { 0 } else { 2 });
+                }
+                // A further half turn queued in phase 1 with the layer on a
+                // kind-2 entry: the flip-pose choice.
+                6 => {
+                    w(c, THIS + 0xc, 1);
+                    w(c, THIS + 0x44, 1);
+                    let id = 0x10d + r.next_u32() % 0x1c;
+                    w(c, CTRL + 8, id);
+                    w(c, ANIM_TABLE + id * 0x1c, 2);
+                }
+                _ => {}
+            }
+
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(PAD);
+            // The generated body (no override slot yet) dispatches on `pc`:
+            // enter at the start.
+            c.pc = 0x0013_3308;
+        }
+
+        /// `RiderSpinSub_HandleInput`: every hold mode and spin phase,
+        /// centred and pushed stick axes, targets reached or not, with and
+        /// without a trick on the layer, the animation choices (including
+        /// the landing-blend jump table) and fake callees that unwind.
+        #[test]
+        fn rider_spin_sub_handle_input_moved_fixture() {
+            crate::difftest::fakes::boundary_unwinding(
+                ssx3_ee::s01::f_00133308__generated,
+                a_rider_spin_sub_handle_input,
+                300,
+                &setup,
+            );
+        }
+    }
+
     #[test]
     fn rider_spin_sub_handle_input_boundary() {
         fakes::boundary_mapped(

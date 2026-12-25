@@ -38,6 +38,8 @@ pub fn mix(mut x: u64) -> u64 {
 thread_local! {
     /// Fake calls and unwinds made in this test thread.
     static STATS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// The unwinds of a [`boundary_unwinding`] so far; `None` in every other boundary test.
+    static UNWINDS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// `check`, and also require that the setups reached the fakes (the
@@ -64,6 +66,20 @@ pub fn covered(
 /// the registers and cycles hold. `v0` and the registers are not compared.
 pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
+}
+
+/// [`boundary`] with the unwinds [`machine`] schedules at [`LOG_UNWIND_AT`]: that fake call unwinds
+/// on both sides. The two must stop with the same `pc`, and some seed must unwind.
+pub fn boundary_unwinding(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+) {
+    UNWINDS.with(|u| u.set(Some(0)));
+    boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4);
+    let unwinds = UNWINDS.with(|u| u.take());
+    assert!(unwinds > Some(0), "no fake call unwound");
 }
 
 fn boundary_inner(
@@ -111,6 +127,10 @@ fn boundary_inner(
         // The typed side's register-level callees make kernel calls too: the same map.
         let (b, log_b, _) = run(typed, map);
         total_calls += log_a.len();
+        if UNWINDS.with(|u| u.get()).is_some() {
+            let stop = |c: &Cpu| (c.pc >> 16 == 0xdead).then_some(c.pc);
+            assert_eq!(stop(&a), stop(&b), "seed {seed}: stopped at");
+        }
         assert!(
             log_a.len() == log_b.len(),
             "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
@@ -281,6 +301,12 @@ fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
         c.g[V0][0] = forced.unwrap_or(0x0080_0000 + (h & 0x3fff0));
         c.g[V1][0] = mix(h);
         c.pc = ret;
+        if let Some(unwinds) = UNWINDS.with(|u| u.get())
+            && n == u64::from(c.bus.read32(LOG_UNWIND_AT))
+        {
+            UNWINDS.with(|u| u.set(Some(unwinds + 1)));
+            c.pc = 0xdead_0000 | (n as u32) << 4;
+        }
         true
     })
 }

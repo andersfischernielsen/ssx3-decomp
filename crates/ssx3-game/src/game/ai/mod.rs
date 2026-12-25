@@ -2,7 +2,6 @@
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-pub mod ai;
 pub mod aianimeventmap;
 pub mod aijobs;
 pub mod airpredictor;
@@ -19,7 +18,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     let mut v = Vec::new();
     v.extend(control::overrides());
     v.extend(motion::overrides());
-    v.extend_from_slice(ai::OVERRIDES);
     v.extend_from_slice(aianimeventmap::OVERRIDES);
     v.extend_from_slice(airpredictor::OVERRIDES);
     v.extend_from_slice(computer::OVERRIDES);

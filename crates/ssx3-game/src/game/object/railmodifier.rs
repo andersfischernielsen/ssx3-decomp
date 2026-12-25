@@ -243,7 +243,7 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::ai::ai::tests::be_library;
+    pub(crate) use crate::game::bx::bxstringctor::tests::be_library;
 
     use ssx3_ee as ee;
 

@@ -91,7 +91,6 @@ pub(crate) mod tests {
 
     use std::ptr::addr_of_mut;
 
-    pub(crate) use crate::game::ai::ai::ai_load_anim_data_sources;
     pub(crate) use crate::game::be::bedbreward::rewards_file_load_2 as rewards_file_load;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::default_3_chase_camera_algorithm_dtor;
     pub(crate) use crate::game::fe::debugfe::fe_ui_input_dtor;
@@ -258,30 +257,6 @@ pub(crate) mod tests {
     }
 
     // ---- tests whose callees are real guest code: run in a child process
-
-    pub(crate) fn ai_load_anim_data_sources_checked() {
-        covered(
-            ee::s00::f_0012b280__generated,
-            ai_load_anim_data_sources,
-            100,
-            &|c, seed| {
-                let mut r = child_machine(c, seed, 0x12b280, 6);
-                w_3(c, GAME_GP_TEST.wrapping_add(0xd08), BASE + 0x1000);
-                w_3(c, GAME_GP_TEST.wrapping_add(0xd8c), r.next_u32());
-            },
-        );
-    }
-
-    /// `AI_LoadAnimDataSources`: the six guest calls (mount, data source
-    /// allocation and construction, registration, post hook, unmount) with
-    /// their arguments, the table store, unwinds at any call.
-    #[test]
-    fn ai_load_anim_data_sources_matches() {
-        in_child(
-            "ai_load_anim_data_sources_matches",
-            ai_load_anim_data_sources_checked,
-        );
-    }
 
     pub(crate) const GAME_GP_TEST: u32 = crate::difftest::GAME_GP;
 
