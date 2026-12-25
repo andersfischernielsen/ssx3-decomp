@@ -29,6 +29,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{self, FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::snowstate::SnowFall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -93,8 +94,6 @@ const INFO_MAT: u32 = 0x50;
 /// `SnowFall` v-table written by its destructor.
 const SNOW_FALL_VTABLE: u32 = 0x0048_7fd8;
 const SNOW_FALL_VTABLE_OFF: u32 = 0x0c;
-const SNOW_FALL_BOXES: u32 = 0x10;
-const SNOW_FALL_BOX_COUNT: u32 = 12;
 
 /// `cSpeedBoostStreamerFX` fields.
 const BOOST_RIDER: u32 = 0x00;
@@ -472,14 +471,13 @@ pub fn snow_fall_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     c.bus
         .write32(this.wrapping_add(SNOW_FALL_VTABLE_OFF), SNOW_FALL_VTABLE);
     call_full(c, MEM_REPORT_STATS_LOCKED, [0; 8])?;
-    let mut cursor = this.wrapping_add(SNOW_FALL_BOXES);
-    for i in 0..SNOW_FALL_BOX_COUNT {
-        let ptr = c.bus.read32(cursor);
+    // The boxes, taken once: a box destructor cannot refill the slots.
+    let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
+    for (i, &ptr) in boxes.iter().enumerate() {
         if ptr != 0 {
             call_full(c, SNOW_BOX_DTOR, [sx(ptr), 3, 0, 0, 0, 0, 0, 0])?;
         }
-        cursor = cursor.wrapping_add(4);
-        if i + 1 < SNOW_FALL_BOX_COUNT && event_due(c) {
+        if i + 1 < boxes.len() && event_due(c) {
             deliver_event_here(c, 0x002e_5d50);
         }
     }
@@ -496,23 +494,15 @@ pub fn snow_fall_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
 /// `void SnowFall_ResetBoxes(SnowFall* self)` (0x2e62c8): reset the twelve
 /// snow boxes. Returns the live `v0` (the last box reset's result, or 0).
 pub fn snow_fall_reset_boxes(c: &mut Cpu, this: u32) -> R<u64> {
-    let mut cursor = this.wrapping_add(SNOW_FALL_BOXES);
-    let mut n: i32 = (SNOW_FALL_BOX_COUNT - 1) as i32;
-    let mut ptr = c.bus.read32(cursor);
-    let mut last: u64;
-    loop {
-        n = n.wrapping_sub(1);
-        cursor = cursor.wrapping_add(4);
+    let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
+    let mut last = 0u64;
+    for (i, &ptr) in boxes.iter().enumerate() {
         if ptr != 0 {
             last = call_full(c, SNOW_BOX_RESET, [sx(ptr), 0, 0, 0, 0, 0, 0, 0])?;
         } else {
             last = 0;
         }
-        if (n as i64) < 0 {
-            break;
-        }
-        ptr = c.bus.read32(cursor);
-        if event_due(c) {
+        if i + 1 < boxes.len() && event_due(c) {
             deliver_event_here(c, 0x002e_62e8);
         }
     }
@@ -862,6 +852,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    /// `SnowFall::boxes`.
+    const SNOW_FALL_BOXES: u32 = 0x10;
+    const SNOW_FALL_BOX_COUNT: u32 = 12;
+
     const BOOST_FADE: u32 = 0x04;
     const BOOST_ALPHA: u32 = 0x08;
     const BOOST_WIDTH: u32 = 0x0c;
@@ -883,7 +877,7 @@ mod tests {
     const RIDER_BONE_B: u32 = 0x8b0;
     const RIDER_BONE_C: u32 = 0x8b8;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
@@ -1209,6 +1203,7 @@ mod tests {
     // --- SnowFall_dtor. ------------------------------------------------------------------------
 
     fn old_dtor(c: &mut Cpu) {
+        c.release_object(THIS);
         ssx3_ee::s09::f_002e5d18__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1239,6 +1234,7 @@ mod tests {
                 let ptr = if nonzero { BOXES + 0x10 * i } else { 0 };
                 c.bus.write32(THIS + SNOW_FALL_BOXES + 4 * i, ptr);
             }
+            adopt_stale::<SnowFall>(c, THIS);
             c.bus.write64(CFG + CFG_MEM_RET, rand64(&mut r));
             c.bus.write64(CFG + CFG_SNOW_DTOR_RET, rand64(&mut r));
             c.bus.write64(CFG + CFG_GAME_DTOR_RET, rand64(&mut r));
@@ -1264,6 +1260,7 @@ mod tests {
     // --- SnowFall_ResetBoxes. ------------------------------------------------------------------
 
     fn old_reset_boxes(c: &mut Cpu) {
+        c.release_object(THIS);
         ssx3_ee::s09::f_002e62c8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1293,6 +1290,7 @@ mod tests {
                 let ptr = if nonzero { BOXES + 0x10 * i } else { 0 };
                 c.bus.write32(THIS + SNOW_FALL_BOXES + 4 * i, ptr);
             }
+            adopt_stale::<SnowFall>(c, THIS);
             c.bus.write64(CFG + CFG_RESET_RET, rand64(&mut r));
             c.g[A0][0] = hi_this(THIS, seed);
             c.g[A1][0] = rand64(&mut r);

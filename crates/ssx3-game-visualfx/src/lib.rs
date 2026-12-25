@@ -59,6 +59,7 @@ pub mod renderstateman;
 pub mod renderstateman_2;
 pub mod renderstateman_3;
 pub mod renderstateman_4;
+mod snowstate;
 pub mod view_colours;
 pub mod worldlightman;
 pub mod worldlightman_10;

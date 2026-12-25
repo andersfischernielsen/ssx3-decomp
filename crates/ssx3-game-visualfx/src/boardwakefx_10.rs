@@ -32,6 +32,7 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::snowstate::SnowFall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -84,9 +85,7 @@ const GP_OVERRIDE_F: [u32; 8] = [
 const OVERRIDE_C0: u32 = 0x0050_59b8;
 const OVERRIDE_C1: u32 = 0x0050_59c8;
 
-/// `SnowFall` fields and stack frame sizes.
-const SNOW_FALL_BOXES: u32 = 0x10;
-const SNOW_FALL_BOX_COUNT: u32 = 12;
+/// Stack frame sizes.
 const SNOW_FALL_FRAME: u32 = 0x120;
 const REC_SIZE: u32 = 0x40;
 
@@ -611,23 +610,18 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
 
-        // 0x2e5fa0: the twelve boxes (S1 counts down from 11).
-        let slots_base = this.wrapping_add(SNOW_FALL_BOXES);
-        let mut slot_ptr = slots_base;
-        let mut box_full = c.lw(slot_ptr);
-        for i in 0..SNOW_FALL_BOX_COUNT {
-            slot_ptr = slot_ptr.wrapping_add(4);
-            let current = box_full;
+        // 0x2e5fa0: the twelve boxes (S1 counts down from 11), taken once:
+        // a box update cannot change the manager's slots.
+        let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
+        for (i, &current) in boxes.iter().enumerate() {
             if current != 0 {
-                let box_ptr = current as u32;
-                let view_idx = c.lw(box_ptr) as u32;
+                let view_idx = c.lw(current) as u32;
                 let rec = sx(base.wrapping_add(view_idx.wrapping_shl(6))) as u64;
-                call_full(c, SNOW_BOX_UPDATE, [current, rec, 0, 0, 0, 0, 0, 0])?;
+                call_full(c, SNOW_BOX_UPDATE, [sx(current), rec, 0, 0, 0, 0, 0, 0])?;
             }
-            if i + 1 == SNOW_FALL_BOX_COUNT {
+            if i + 1 == boxes.len() {
                 break;
             }
-            box_full = c.lw(slot_ptr);
             if event_due(c) {
                 deliver_event_here(c, BOX_LOOP_HEAD);
             }
@@ -659,22 +653,26 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let k = k_full as u32;
         let rider_list = sx(manager.wrapping_add(k.wrapping_shl(2))) as u32;
         let rider = c.lw(rider_list.wrapping_add(4)) as u32;
-        let last = this.wrapping_add(k.wrapping_shl(4));
         let t0 = base;
         let t10 = base.wrapping_add(0x10);
         let t20 = base.wrapping_add(0x20);
         // The view camera's eye (`GameCamera.eye`).
         let eye = c.read_object::<GameCamera, _>(rider, |g| g.eye);
         let pos = eye.iter().rev().fold(0u128, |a, &w| a << 32 | w as u128);
+        // The typed last-eye vector of this view (the view manager holds
+        // two cameras, so the current view is always one of the two).
+        let old = c.read_object::<SnowFall, _>(this, |f| f.last_eye[k as usize]);
+        let old_pos = old.iter().rev().fold(0u128, |a, &w| a << 32 | w as u128);
         c.bus.write128(t0, pos);
+        c.bus.write128(t10, old_pos);
         c.lqc2(3, t0);
-        c.lqc2(4, last.wrapping_add(0x40));
+        c.lqc2(4, t10);
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, t20);
         let move_delta = c.bus.read128(t20);
         c.bus.write128(t10, move_delta);
         let rc = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
-        c.bus.write128(last.wrapping_add(0x40), pos);
+        c.object::<SnowFall>(this).last_eye[k as usize] = eye;
 
         // Push the render state: duplicate the top, then load the template.
         let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
@@ -742,23 +740,18 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let tint_g = (FpuF32(colour[1]) * scale) + offset;
         let tint_b = (FpuF32(colour[2]) * scale) + offset;
 
-        // The twelve snow boxes.
-        let slots_base = this.wrapping_add(SNOW_FALL_BOXES);
-        let mut slot_ptr = slots_base;
-        let mut box_full = c.lw(slot_ptr);
-        for i in 0..SNOW_FALL_BOX_COUNT {
-            let slot = slot_ptr;
-            slot_ptr = slot_ptr.wrapping_add(4);
-            let current = box_full;
+        // The twelve snow boxes, taken once: wrapping/rendering a box
+        // cannot change the manager's slots.
+        let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
+        for (i, &current) in boxes.iter().enumerate() {
             if current != 0 {
-                let box_ptr = current as u32;
-                let owner = c.lw(box_ptr);
+                let owner = c.lw(current);
                 if owner == k_full {
                     call_full(
                         c,
                         SNOW_BOX_WRAP_OFFSET,
                         [
-                            current,
+                            sx(current),
                             sx(base.wrapping_add(0x10)) as u64,
                             0,
                             0,
@@ -768,7 +761,7 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
                             0,
                         ],
                     )?;
-                    let box_full2 = c.lw(slot);
+                    let box_full2 = sx(current);
                     c.f[12] = tint_r.0;
                     c.f[13] = tint_g.0;
                     c.f[14] = tint_b.0;
@@ -779,10 +772,9 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
                     )?;
                 }
             }
-            if i + 1 == SNOW_FALL_BOX_COUNT {
+            if i + 1 == boxes.len() {
                 break;
             }
-            box_full = c.lw(slot_ptr);
             if event_due(c) {
                 deliver_event_here(c, BOX_LOOP_HEAD_RENDER);
             }
@@ -859,7 +851,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use std::ptr::addr_of_mut;
@@ -870,6 +862,9 @@ mod tests {
     const MAGIC: u32 = 0x5e27_001a;
     /// Private fixture range `DATA + 0x174_0000 .. DATA + 0x178_0000`.
     const F: u32 = DATA + 0x174_0000;
+
+    /// `SnowFall::boxes`.
+    const SNOW_FALL_BOXES: u32 = 0x10;
 
     const CFG: u32 = F + 0x0000;
     const JOURNAL: u32 = F + 0x0100;
@@ -1223,6 +1218,7 @@ mod tests {
     // propagation is not exercised.
 
     fn old_update(c: &mut Cpu) {
+        c.release_object(SELF);
         ssx3_ee::s09::f_002e5da0__generated(c);
     }
     fn new_update(c: &mut Cpu) {
@@ -1265,6 +1261,7 @@ mod tests {
                     put32(c, box_addr, view_idx);
                 }
             }
+            adopt_stale::<SnowFall>(c, SELF);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = 0;
             c.g[A2][0] = full64(&mut r);
@@ -1282,6 +1279,7 @@ mod tests {
     // negative vtable deltas; view-matrix virtual call through FAKE; wrap/render journalled.
 
     fn old_render(c: &mut Cpu) {
+        c.release_object(RENDER_SELF);
         ssx3_ee::s09::f_002e6008__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(F + 0x80, v);
@@ -1315,7 +1313,7 @@ mod tests {
             for i in 0..4u32 {
                 put32(c, RENDER_MANAGER + 4 + 4 * i, RENDER_RIDER0 + 0x100 * i);
             }
-            let k = (seed % 4) as u32;
+            let k = (seed % 2) as u32;
             put32(c, RENDER_MANAGER + 0x14, k);
             let rider = RENDER_RIDER0 + 0x100 * k;
             fill(c, &mut r, RENDER_RIDER0, 0x400 / 4);
@@ -1342,14 +1340,11 @@ mod tests {
                 };
                 put32(c, RENDER_SELF + SNOW_FALL_BOXES + 4 * i, box_addr);
                 if box_addr != 0 {
-                    let owner = if r.next_u32() % 3 == 0 {
-                        (k + 1) % 4
-                    } else {
-                        k
-                    };
+                    let owner = if r.next_u32() % 3 == 0 { k ^ 1 } else { k };
                     put32(c, box_addr, owner);
                 }
             }
+            adopt_stale::<SnowFall>(c, RENDER_SELF);
             put32(c, GAME_GP.wrapping_add(GP_GRAPHICS_MAN), RENDER_RC);
             let top = RENDER_STATE + 0x40 + if seed % 2 == 0 { 0 } else { 4 };
             put32(c, RENDER_RC + RENDERER_STATE_TOP, top);

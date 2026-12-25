@@ -528,6 +528,19 @@ pub fn fill(c: &mut Cpu, r: &mut Rng, addr: u32, words: u32) {
     }
 }
 
+/// For fixtures: adopt the `T` at `addr` as its block holds it, then invert every byte it owns
+/// there, so that a raw read of the block, or a raw write to it, gives another result. The
+/// generated side writes the object back ([`Cpu::release_object`]) before it runs.
+pub fn adopt_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32) {
+    c.object::<T>(addr);
+    for (at, len) in T::guard_ranges() {
+        for a in addr + at..addr + at + len {
+            let byte = c.bus.read8(a);
+            c.bus.write8(a, !byte);
+        }
+    }
+}
+
 impl Rng {
     /// A float bit pattern biased toward edge cases: ±0, denormals,
     /// exponent 255 (PS2 has no inf/NaN), ±1, small integers and halves.
