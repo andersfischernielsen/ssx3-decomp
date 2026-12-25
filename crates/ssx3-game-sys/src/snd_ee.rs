@@ -23,7 +23,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32, madd4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1338,7 +1338,7 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
         );
         return;
     }
-    let k = crate::ps2f::VuF32(scale);
+    let k = [VuF32(scale); 4];
     let (mut s, mut d) = (src & !0xf, dst & !0xf);
     for _ in 0..bytes / 0x40 {
         let mut sv = [0u32; 16];
@@ -1349,9 +1349,11 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
         for i in 0..16u32 {
             dv[i as usize] = rd32(c, d.wrapping_add(4 * i));
         }
-        for i in 0..16u32 {
-            let v = crate::ps2f::VuF32(dv[i as usize]) + crate::ps2f::VuF32(sv[i as usize]) * k;
-            wr32(c, d.wrapping_add(4 * i), v.0);
+        let (sv, dv) = (sv.as_chunks::<4>().0, dv.as_chunks::<4>().0);
+        for (i, (sv, dv)) in (0..).zip(sv.iter().zip(dv)) {
+            for (l, v) in (0..).zip(madd4(dv.map(VuF32), sv.map(VuF32), k)) {
+                wr32(c, d.wrapping_add(16 * i + 4 * l), v.0);
+            }
         }
         s = s.wrapping_add(0x40);
         d = d.wrapping_add(0x40);
@@ -3071,6 +3073,35 @@ mod tests {
                 c.f[12] = gain(r);
             },
         );
+    }
+
+    thread_local! {
+        static HALTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn count_halt(_: &mut Cpu, _: u32, _: &str) {
+        HALTS.with(|h| h.set(h.get() + 1));
+    }
+
+    /// Word counts the old loop never finishes: one halt, nothing written.
+    #[test]
+    fn snd_ee_mix_scaled_vu0_halts_on_partial_pass() {
+        let one = 1.0f32.to_bits();
+        for words in [0, 8, 17] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = count_halt;
+            let (src, dst) = (FX_BASE + 0x1000, FX_BASE + 0x3000);
+            for i in 0..32 {
+                c.bus.write32(src + 4 * i, one);
+                c.bus.write32(dst + 4 * i, one);
+            }
+            HALTS.with(|h| h.set(0));
+            mix_scaled(&mut c, words, src, dst, one);
+            assert_eq!(HALTS.with(|h| h.get()), 1, "{words} words");
+            for i in 0..32 {
+                assert_eq!(c.bus.read32(dst + 4 * i), one, "{words} words, word {i}");
+            }
+        }
     }
 
     // -- 0x3c7aa8 SND_EeMixerShutdownStub ----------------------------------------------------------
