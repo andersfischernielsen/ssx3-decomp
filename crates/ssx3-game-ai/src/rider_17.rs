@@ -387,6 +387,7 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         let flag =
             read_handplant_motion(c, ai.wrapping_add(HANDPLANT_MOTION), |m| m.is_toeside) as u32;
         let sub = ai.wrapping_add(HANDPLANT_CONTROL);
+        c.f[12] = factor.0;
         c.lend_at(&[sub], |c| gcall(c, HANDPLANT_SUB_INIT, [sub, out, flag]))?;
         gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT])?;
         gcall(c, SET_MAIN_STATE, [r, MAIN_STATE_HANDPLANT])?;
@@ -906,6 +907,8 @@ mod tests {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
             rec_words(c, &[8, a0, a1, f12]);
             rec_mem(c, a1, 0x70);
+            // The real one uses `f12` for its own work.
+            c.f[12] = 0xdead_beef;
             0
         }
         fake_hp_init s01 OVERRIDE_001329B0 f_001329b0__generated |c| {
