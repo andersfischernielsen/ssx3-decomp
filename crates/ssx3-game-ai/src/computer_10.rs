@@ -302,7 +302,7 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
 // --- ComputerActorRider_ThinkRailslide. ----------------------------------------------------------
 
 /// `void ComputerActorRider_ThinkRailslide(cComputer *this, Pad *pad)` (0x10aed8): the CPU rider's
-/// input on a rail. `FindJumpMarker` (its distance goes to `+0xe20`) fills five words of the
+/// input on a rail. `FindJumpMarker` (marker bit 2 goes to `to_rail`, `+0xe20`) fills five words of the
 /// frame (`+0x10`..`+0x20`); pad bits 17..24 are pressed; with a marker and a trick to plan
 /// (`+0x10` nonzero) bits 13 and 14 are pressed too and the air tricks are planned
 /// (`PlanAirTricks`), done. Otherwise: balance (`clamp(2 * up.z, -1, 1)` times 31 into pad bits
@@ -313,8 +313,8 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
 pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     framed(c, 0x70, |c, buf| {
         let marker = own(this);
-        // Without a marker nothing writes the distance, but the trick plan reads it. The original
-        // finds what its stack held, nearly always 0.
+        // Without a marker nothing writes marker bit 2, but the trick plan reads it from `to_rail`.
+        // The original finds what its stack held, nearly always 0.
         wr32(c, at(buf, 0x18), 0);
         c.g[T0][0] = sx(at(buf, 0x18));
         c.g[T1][0] = sx(at(buf, 0x1c));
@@ -326,8 +326,8 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
                 [this, marker, at(buf, 0x10), at(buf, 0x14)],
             )
         })?;
-        let distance = rd32(c, at(buf, 0x18));
-        with_computer_fields(c, own(this), |f| f.to_rail = distance as i32);
+        let to_rail = rd32(c, at(buf, 0x18));
+        with_computer_fields(c, own(this), |f| f.to_rail = to_rail as i32);
         let flags = rd32(c, at(pad, PAD_FLAGS)) | 0x01fe_0000;
         wr32(c, at(pad, PAD_FLAGS), flags);
         if found != 0 && rd32(c, at(buf, 0x10)) != 0 {
@@ -337,7 +337,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
             wr32(c, at(pad, PAD_FLAGS), flags | 0x6000);
             c.g[T0][0] = sx(first);
             c.lend_span(own(this), AI_OWN_SIZE, |c| {
-                gcall(c, PLAN_AIR_TRICKS, [this, tricks, height, distance])
+                gcall(c, PLAN_AIR_TRICKS, [this, tricks, height, to_rail])
             })?;
             return Ok(());
         }
@@ -1398,8 +1398,8 @@ mod tests {
 
     // --- ThinkRailslide. ---------------------------------------------------------------------------
 
-    /// The adapter with other leftovers on the stack than the original finds (0): the distance
-    /// without a marker must not come from there.
+    /// The adapter with other leftovers on the stack than the original finds (0): without a
+    /// marker, marker bit 2 (`to_rail`) must not come from there.
     fn think_railslide_on_used_stack(c: &mut Cpu) {
         for a in (STACK - 0x400..STACK).step_by(4) {
             c.bus.write32(a, 0xffff_ffff);
