@@ -5,8 +5,8 @@ use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
+use ssx3_ee_rt::float::value::{add4, madd4, mul4};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 
 /// Advance the 23-bit random state carried in the seed's mantissa. The next
 /// sample lies in `[1, 2)`, independent of the previous R.
@@ -37,7 +37,6 @@ fn a_vu0_rand_next(c: &mut Cpu) {
 const GM_WORLD_CLIP: u32 = 0x58a0;
 const GM_SCREEN_SCALE: u32 = 0x58e0;
 const GM_SCREEN_OFFSET: u32 = 0x58f0;
-const XYZW: u8 = 0b1111;
 
 fn lanes(v: Vec4) -> [u32; 4] {
     [v.x.0, v.y.0, v.z.0, v.w.0]
@@ -46,30 +45,14 @@ fn lanes(v: Vec4) -> [u32; 4] {
 /// Project a homogeneous point through the world-to-clip matrix, divide by
 /// clip.w, then apply the viewport scale and offset to all four lanes.
 fn project_point(c: &mut Cpu, graphics: Addr, point: Vec4) -> Vec4 {
-    let matrix = graphics.off(GM_WORLD_CLIP);
-    let rows = [0, 0x10, 0x20, 0x30].map(|offset| matrix.off(offset).read_vec4(c));
-    let scale = graphics.off(GM_SCREEN_SCALE).read_vec4(c);
-    let offset = graphics.off(GM_SCREEN_OFFSET).read_vec4(c);
+    let mut read = |offset| lanes(graphics.off(offset).read_vec4(c));
+    let [x, y, z, translation] = [0, 0x10, 0x20, 0x30].map(|row| read(GM_WORLD_CLIP + row));
+    let (scale, offset) = (read(GM_SCREEN_SCALE), read(GM_SCREEN_OFFSET));
 
-    // VU0 context saves expose ACC, Q and MAC/status, so keep the original
-    // multiply-add order and the divide even for either sign of zero.
-    let vu = c.vu0();
-    vu.set_vf(10, lanes(point));
-    for (i, row) in rows.into_iter().enumerate() {
-        vu.set_vf(1 + i, lanes(row));
-    }
-    vu.set_vf(5, lanes(scale));
-    vu.set_vf(6, lanes(offset));
-    vu.mula(XYZW, 1, Src::Bc(10, X));
-    vu.madda(XYZW, 2, Src::Bc(10, Y));
-    vu.madda(XYZW, 3, Src::Bc(10, Z));
-    vu.madd(XYZW, 11, 4, Src::Bc(10, W));
-    vu.div(0, W, 11, W);
-    vu.waitq();
-    vu.mul(XYZW, 12, 11, Src::Q);
-    vu.mula(XYZW, 5, Src::Vec(12));
-    vu.madd(XYZW, 13, 6, Src::Bc(0, W));
-    let [x, y, z, w] = vu.vf(13).map(VuF32);
+    let [px, py, pz, pw] = lanes(point).map(|lane| [lane; 4]);
+    let clip = madd4(madd4(madd4(mul4(x, px), y, py), z, pz), translation, pw);
+    let q = VuF32::div(VuF32::ONE, VuF32(clip[3]));
+    let [x, y, z, w] = add4(mul4(scale, mul4(clip, [q.0; 4])), offset).map(VuF32);
     Vec4 { x, y, z, w }
 }
 
@@ -97,6 +80,7 @@ mod tests {
     use crate::difftest::{self, DATA, Rng, fakes};
     use crate::ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP};
+    use ssx3_ee_rt::vu0::Src;
 
     const STATE: u32 = DATA + 0x36_d424;
     const RESULT: u32 = DATA + 0x37_f000;
@@ -119,13 +103,7 @@ mod tests {
 
     fn run(c: &mut Cpu, entry: GuestFn) {
         entry(c);
-        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
-            let addr = RESULT + 16 * i as u32;
-            c.sd(addr, c.g[reg][0]);
-            c.sd(addr + 8, c.g[reg][1]);
-        }
-        c.bus.write32(RESULT + 0x40, c.pc);
-        c.bus.write32(RESULT + 0x44, c.f[0]);
+        record(c);
         for reg in 1..32 {
             let vf = c.vu0().vf(reg);
             for (lane, bits) in vf.into_iter().enumerate() {
@@ -140,6 +118,17 @@ mod tests {
             let bits = c.vu0().read_ctrl(reg);
             c.bus.write32(RESULT + 0x310 + 4 * reg, bits);
         }
+    }
+
+    /// The registers a caller can read; not what the projection leaves in VU0.
+    fn record(c: &mut Cpu) {
+        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            let addr = RESULT + 16 * i as u32;
+            c.sd(addr, c.g[reg][0]);
+            c.sd(addr + 8, c.g[reg][1]);
+        }
+        c.bus.write32(RESULT + 0x40, c.pc);
+        c.bus.write32(RESULT + 0x44, c.f[0]);
     }
 
     // Straight line. Cross both seed signs with all four combinations of
@@ -169,16 +158,23 @@ mod tests {
     }
 
     // Straight line. Cross separate output and all seven input aliases with
-    // ±0 and ±finite clip.w, signed-zero point lanes, extremes and random data.
+    // ±0 and ±finite clip.w, signed-zero point lanes, extremes, random data and a point with w = 1
+    // that the translation gives another clip.w.
     #[test]
     fn project_point_boundary() {
         const GM: u32 = DATA + 0x37_1030;
         const POINT: u32 = DATA + 0x37_7220;
         const OUT: u32 = DATA + 0x37_7430;
         fakes::boundary_mapped(
-            |c| run(c, s12::f_0037dee0__generated),
-            |c| run(c, a_project_point),
-            64,
+            |c| {
+                s12::f_0037dee0__generated(c);
+                record(c);
+            },
+            |c| {
+                a_project_point(c);
+                record(c);
+            },
+            72,
             &|c, seed| {
                 let mut r = setup(c, seed, 0x0037_dee0);
                 let mode = seed / 8;
@@ -222,6 +218,23 @@ mod tests {
                         .enumerate()
                     {
                         c.bus.write32(POINT + 4 * i as u32, bits);
+                    }
+                    // A zero of either sign plus a zero offset.
+                    for lane in 0..4 {
+                        c.bus.write32(GM + 0x58e0 + 4 * lane, lane << 31);
+                        c.bus.write32(GM + 0x58f0 + 4 * lane, 0);
+                    }
+                } else if mode == 8 {
+                    let identity = |i: u32| if i % 5 == 0 { 1.0_f32 } else { 0.0 };
+                    for i in 0..16 {
+                        c.bus.write32(GM + 0x58a0 + 4 * i, identity(i).to_bits());
+                    }
+                    c.bus.write32(GM + 0x58dc, 2.0_f32.to_bits());
+                    for (i, value) in [2.0_f32, 0.0, 0.0, 1.0].into_iter().enumerate() {
+                        let at = 4 * i as u32;
+                        c.bus.write32(POINT + at, value.to_bits());
+                        c.bus.write32(GM + 0x58e0 + at, 1.0_f32.to_bits());
+                        c.bus.write32(GM + 0x58f0 + at, 0);
                     }
                 }
                 c.g[A0][0] = 0x8765_1234_0000_0000 | u64::from(out);

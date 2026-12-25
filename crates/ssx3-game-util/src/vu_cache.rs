@@ -34,11 +34,9 @@
 //! `v0`/`v1` as the last quads it loaded, which the one caller does not read.
 //!
 //! `Vu0_ReadVI1` stays a hardware bridge, not a native state: it is one VU0 control register
-//! read (`c.bus.plat.read_ctrl(1)`), and the machine state behind it remains until the
-//! visibility routines that call microprogram entries 0x828..0xef0 with `vcallms`
-//! (`World_IsOccluded`, 0x2d2058, among them) are typed. VI1 is not a result of the chain
-//! (entry 0x000 never writes it), so the value is whatever those routines left; it is returned
-//! because the function's contract is to return it, and the one caller (0x327c38) discards it.
+//! read (`c.bus.plat.read_ctrl(1)`). VI1 is not a result of the chain (entry 0x000 never
+//! writes it), so the value is whatever the last culling pass or matrix upload left; it is
+//! returned because the function's contract is to return it, and the one caller (0x327c38) discards it.
 //!
 //! Not reproduced on purpose: cycle charges and the event check of the copy loop, and the VU0
 //! leftover state the microprogram's run leaves behind (VF1..16 loaded from the coefficients,

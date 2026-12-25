@@ -804,7 +804,7 @@ impl PlaneSet {
     }
 
     /// 0x828: is `sphere` (centre, radius) in front of all planes, so inside the volume?
-    fn holds(&self, sphere: V) -> bool {
+    pub fn holds(&self, sphere: V) -> bool {
         self.0
             .iter()
             .all(|planes| !any_negative(sub(Self::distances(planes, sphere), bc(sphere, 3))))
@@ -961,7 +961,8 @@ mod typed_tests {
         );
     }
 
-    /// The sign bit decides, not the value: a distance plus radius of -0 is behind the plane.
+    /// The sign bit decides, not the value: a distance plus or minus the radius of -0 is behind the
+    /// plane.
     #[test]
     fn plane_set_takes_minus_zero_as_behind() {
         let [zero, minus, one] = [0.0f32, -0.0, 1.0].map(f32::to_bits);
@@ -975,6 +976,13 @@ mod typed_tests {
             run_routine(&mut vu, 0x948);
             assert_eq!(vu.vi[1], 1, "routine, plane {behind}");
             assert_eq!(PlaneSet::new(planes).side(sphere), 1, "plane {behind}");
+            let sphere = [one, one, one, zero];
+            let mut vu = Vu::new(0);
+            vu.vf[1..6].copy_from_slice(&planes);
+            vu.vf[6] = sphere;
+            run_routine(&mut vu, 0x828);
+            assert_eq!(vu.vi[1], 0, "routine, plane {behind}, radius 0");
+            assert!(!PlaneSet::new(planes).holds(sphere), "plane {behind}");
         }
     }
 
