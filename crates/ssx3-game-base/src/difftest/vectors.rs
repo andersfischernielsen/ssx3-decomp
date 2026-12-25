@@ -269,9 +269,11 @@ pub fn note(v: u64) {
 
 /// [`note`] of a value's `Debug` form (FNV-1a over it).
 pub fn note_debug(x: &impl std::fmt::Debug) {
-    let h = format!("{x:x?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
-    });
+    let h = format!("{x:x?}")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        });
     note(h);
 }
 

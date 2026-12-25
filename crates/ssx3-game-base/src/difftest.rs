@@ -56,21 +56,6 @@ pub fn install_ports() {
     });
 }
 
-/// Install the game's slot table (`ssx3_game::install`, [`install_ports`]) in this test binary
-/// before any test runs, so a test's own slot setup (stubs, gated fakes) always lands on top of
-/// it. Put it in the crate root, with `ssx3-game` and `ctor` as dev-dependencies.
-#[macro_export]
-macro_rules! test_ports {
-    () => {
-        #[cfg(test)]
-        #[ctor::ctor(unsafe)]
-        fn register_game_ports() {
-            $crate::difftest::set_ports(ssx3_game::install);
-            $crate::difftest::install_ports();
-        }
-    };
-}
-
 /// A fresh CPU on a fresh machine, with `sp`/`ra` set and events off.
 pub fn fresh() -> Box<Cpu> {
     install_ports();
@@ -751,8 +736,14 @@ fn library_constants() -> Vec<(u32, Vec<u8>)> {
     let big = [16, 32, 64, 128, 256];
     vec![
         (0x0049_a8f8, doubles(&mut (0..25).map(|i| format!("1e{i}")))),
-        (0x0049_a9c0, doubles(&mut big.iter().map(|e| format!("1e{e}")))),
-        (0x0049_a9e8, doubles(&mut big.iter().map(|e| format!("1e-{e}")))),
+        (
+            0x0049_a9c0,
+            doubles(&mut big.iter().map(|e| format!("1e{e}"))),
+        ),
+        (
+            0x0049_a9e8,
+            doubles(&mut big.iter().map(|e| format!("1e-{e}"))),
+        ),
         (0x0049_aaa0, b"Infinity\0".to_vec()),
         (0x0049_aab0, b"NaN\0".to_vec()),
         (0x0049_aab8, b"0\0".to_vec()),

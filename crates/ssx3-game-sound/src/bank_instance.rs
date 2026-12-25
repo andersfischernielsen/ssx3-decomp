@@ -976,7 +976,11 @@ mod tests {
         );
         let seen = OUTCOMES.with(|o| o.take());
         // A replay has no old side: the exits were checked when the outcomes were recorded.
-        let exits = if crate::difftest::vectors::replay() { &[][..] } else { exits };
+        let exits = if crate::difftest::vectors::replay() {
+            &[][..]
+        } else {
+            exits
+        };
         for (calls, v0) in exits {
             assert!(
                 seen.iter()
