@@ -24,6 +24,9 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_board_wake_fx, read_dynamic_spray_fx, read_speed_boost_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,21 +79,11 @@ const DYNAMIC_COPY_HEAD: u32 = 0x002d_f234;
 const DYNAMIC_FILL_HEAD: u32 = 0x002d_f298;
 const DYNAMIC_ARRAY_CALL_HEAD: u32 = 0x002d_f318;
 
-/// `cSpeedBoostStreamerFX` fields read by its destructor.
-const SPEED_STREAMER: u32 = 0x3ac;
-
-/// `cBoardWakeFX` buffers freed by its destructor.
-const BOARD_WAKE_BUFFER_C: u32 = 0x0c;
-const BOARD_WAKE_BUFFER_10: u32 = 0x10;
-
 /// `gp - 0x854`: the PS2 graphics manager passed to the brightness setter.
 const GP_GRAPHICS_MAN: u32 = 0x854;
 
-/// `cDynamicSprayFX` fields.
-const DYNAMIC_EMITTER_ARRAY: u32 = 0x28;
+/// The word before the first emitter of a `cDynamicSprayFX` counts them.
 const DYNAMIC_ARRAY_COUNT_BIAS: u32 = 0x10;
-const DYNAMIC_BUFFER_2C: u32 = 0x2c;
-const DYNAMIC_BUFFER_7C: u32 = 0x7c;
 const DYNAMIC_EMITTER_STRIDE: u32 = 0x210;
 const DYNAMIC_EMITTER_VTABLE: u32 = 0x1f8;
 const DYNAMIC_VSLOT_DELTA: u32 = 0x20;
@@ -333,7 +326,7 @@ pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u
             SPEED_COPY_HEAD,
             SPEED_FILL_HEAD,
         );
-        let streamer = c.lw(this.wrapping_add(SPEED_STREAMER));
+        let streamer = sx(read_speed_boost_fx(c, this, |b| b.stream_buf));
         if streamer != 0 {
             call_full(c, EA_MEM_FREE, [streamer, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -371,11 +364,11 @@ pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64
             BOARD_WAKE_COPY_HEAD,
             BOARD_WAKE_FILL_HEAD,
         );
-        let first = c.lw(this.wrapping_add(BOARD_WAKE_BUFFER_C));
+        let first = sx(read_board_wake_fx(c, this, |w| w.wake_lines));
         if first != 0 {
             call_full(c, EA_MEM_FREE, [first, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let second = c.lw(this.wrapping_add(BOARD_WAKE_BUFFER_10));
+        let second = sx(read_board_wake_fx(c, this, |w| w.wake_verts[0]));
         if second != 0 {
             call_full(c, EA_MEM_FREE, [second, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -410,7 +403,7 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             DYNAMIC_COPY_HEAD,
             DYNAMIC_FILL_HEAD,
         );
-        let array = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+        let array = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
         if array != 0 {
             let arr = array as u32;
             let count = c.lw(arr.wrapping_sub(DYNAMIC_ARRAY_COUNT_BIAS)) as i32;
@@ -424,7 +417,7 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
                     let method = c.lw(vt.wrapping_add(DYNAMIC_VSLOT_METHOD)) as u32;
                     let obj = sx(elem.wrapping_add(delta));
                     call_full(c, method, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-                    let now = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+                    let now = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
                     if now != sx(elem) {
                         elem = elem.wrapping_sub(DYNAMIC_EMITTER_STRIDE);
                         if event_due(c) {
@@ -435,15 +428,15 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
                     break;
                 }
             }
-            let ptr = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+            let ptr = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
             let header = sx((ptr as u32).wrapping_sub(DYNAMIC_ARRAY_COUNT_BIAS));
             call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let buffer2c = c.lw(this.wrapping_add(DYNAMIC_BUFFER_2C));
+        let buffer2c = sx(read_dynamic_spray_fx(c, this, |d| d.spray_data));
         if buffer2c != 0 {
             call_full(c, EA_MEM_FREE, [buffer2c, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let buffer7c = c.lw(this.wrapping_add(DYNAMIC_BUFFER_7C));
+        let buffer7c = sx(read_dynamic_spray_fx(c, this, |d| d.bone_indicies));
         if buffer7c != 0 {
             call_full(c, EA_MEM_FREE, [buffer7c, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -653,10 +646,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::rider_handler::{
+        BoardWakeFx, DynamicSprayFx, SpeedBoostFx, with_dynamic_spray_fx,
+    };
+
+    const SPEED_STREAMER: u32 = 0x3ac;
+    const BOARD_WAKE_BUFFER_C: u32 = 0x0c;
+    const BOARD_WAKE_BUFFER_10: u32 = 0x10;
+    const DYNAMIC_EMITTER_ARRAY: u32 = 0x28;
+    const DYNAMIC_BUFFER_2C: u32 = 0x2c;
+    const DYNAMIC_BUFFER_7C: u32 = 0x7c;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx_17`).
     const GATE: u32 = DATA + 0x3e90;
@@ -802,8 +805,8 @@ mod tests {
         }
         if c.bus.read32(CFG_DYN_MUTATE) != 0 {
             let owner = c.bus.read32(CFG_DYN_THIS);
-            c.bus
-                .write32(owner + DYNAMIC_EMITTER_ARRAY, c.g[A0][0] as u32);
+            let emitters = c.g[A0][0] as u32;
+            with_dynamic_spray_fx(c, owner, |d| d.emitters = emitters);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -959,6 +962,7 @@ mod tests {
             seed_tables(c, &mut r, SPEED_TABLE_A, SPEED_TABLE_B);
             c.bus
                 .write32(GAME_GP.wrapping_sub(GP_GRAPHICS_MAN), MANAGER);
+            hold_live::<SpeedBoostFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
@@ -998,6 +1002,7 @@ mod tests {
                 if (seed / 8) % 2 == 0 { 0 } else { BUFFER_10 },
             );
             seed_tables(c, &mut r, BOARD_WAKE_TABLE_A, BOARD_WAKE_TABLE_B);
+            hold_live::<BoardWakeFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
@@ -1080,6 +1085,7 @@ mod tests {
                 put32(c, CFG_DYN_MUTATE, 1);
                 put32(c, CFG_DYN_THIS, THIS);
             }
+            hold_live::<DynamicSprayFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
