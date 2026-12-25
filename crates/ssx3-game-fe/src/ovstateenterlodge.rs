@@ -23,7 +23,6 @@ const ENGINE: u32 = 0x10;
 const SCREEN: u32 = 0x40;
 const TRANSITION: u32 = 0x48;
 const PAUSE_MENU: u32 = 0x4c;
-const CUT_SCENE: u32 = 0x50;
 const REMOVE_PDA: u32 = 0x54;
 const CHAT: u32 = 0x58;
 const OVERLAY_ID: u32 = 0x98;
@@ -42,53 +41,31 @@ const SCRIPT_QUEUE: u32 = 0x1c4;
 const SCRIPT_CHALLENGE: u32 = 0x2a0;
 const APP: i32 = -0x848;
 const SCRIPTS: i32 = 0xce8;
-const SCREEN_DEPTH: i32 = -0x69c;
-const SCREEN_ID: i32 = -0x6a0;
 const TOP_TIMES: i32 = -0x9f4;
 const ONLINE: i32 = -0x9f0;
 const START_STATE: i32 = -0x172c;
-const SCREEN_HISTORY: u32 = 0x0053_66e8;
-const SCREEN_IDS: u32 = 0x0044_28f0;
 const DEFAULT_CHAT: u32 = 0x004a_2088;
 const OVERLAY_TABLE: u32 = 0x0047_4e08;
 const ENTER_LODGE_TABLE: u32 = 0x0047_3760;
 const BC_START_TABLE: u32 = 0x0047_3688;
 const BC_FAIL_TABLE: u32 = 0x0047_35b0;
 const TOP_TIMES_TABLE: u32 = 0x0047_34d0;
-const HUD_EVENT_SLOT: u32 = 0xc0;
-const NEXT_SLOT: u32 = 0xd0;
 
 const HASH: u32 = 0x0031_7670;
 const CREATE_SCREEN: u32 = 0x0039_7cc0;
 const PLAY_FRAME: u32 = 0x0039_c870;
 const FIND_OBJECT: u32 = 0x0039_d860;
-const FIND_FRAME: u32 = 0x0039_c778;
-const ACTIVATE: u32 = 0x0039_e4c0;
 const UI_CTOR: u32 = 0x0039_e2a0;
 const UI_DTOR: u32 = 0x0039_e390;
-const UI_SHUTDOWN: u32 = 0x0039_e4a0;
 const OVERLAY_INIT: u32 = 0x0020_a380;
-const OVERLAY_SHUTDOWN: u32 = 0x0020_a430;
 const OPEN_PDA: u32 = 0x0020_d110;
-const CLOSE_PDA: u32 = 0x0020_d190;
 const POP_EVENT: u32 = 0x0030_c820;
 const GET_BE: u32 = 0x0014_dc80;
 const GET_INTERFACE: u32 = 0x0014_dd58;
-const MISSION_TEXT: u32 = 0x0015_3c88;
-const MISSION_REWARD: u32 = 0x0015_3d28;
-const SET_WIDE: u32 = 0x003a_0e90;
-const SET_WRAPPED_WIDE: u32 = 0x003a_0d00;
 const SET_TEXT_ID: u32 = 0x003a_1000;
 const SHOW_POPUP: u32 = 0x0020_ab50;
-const FIND_STATE: u32 = 0x0039_f9d8;
-const END_CUT_SCENE: u32 = 0x002e_a860;
 const CLOSE_STATES: u32 = 0x0039_f190;
-const IS_MISSION_ACTIVE: u32 = 0x0030_b8c0;
-const START_MISSION: u32 = 0x0030_b540;
-const RESTART_MISSION: u32 = 0x0030_b6f8;
-const CANCEL_MISSION: u32 = 0x0030_b658;
 const GET_AUDIO: u32 = 0x0028_b180;
-const RESUME_AUDIO: u32 = 0x0029_d6d0;
 const QUIT_TO_LOAD_SCREEN: u32 = 0x0023_0488;
 
 fn field(object: u64, offset: u32) -> u32 {
@@ -110,14 +87,6 @@ fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-fn find_overlay_hud(c: &mut Cpu, stack: u64, name: u64) -> R<u64> {
-    let hud = call(c, FIND_STATE, &[stack, name])?;
-    // ClosePDA can forward a3 into a destructor when there is no HUD callback.
-    c.g[A0 + 3][0] = hud;
-    c.g[A0 + 1][0] = 4;
-    Ok(hud)
-}
-
 fn call_destructor(c: &mut Cpu, this: u64, flags: u64, context: u64) -> Flow {
     c.g[A0 + 3][0] = context;
     call(c, UI_DTOR, &[this, flags])?;
@@ -135,27 +104,10 @@ fn named_screen(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
     Ok(screen)
 }
 
-fn find_widget(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
-    let hash = call(c, HASH, &[name as u64])?;
-    let screen = c.lw(field(this, SCREEN));
-    call(c, FIND_OBJECT, &[screen, hash])
-}
-
 pub fn enter_lodge_init(c: &mut Cpu, this: u64) -> Flow {
     named_screen(c, this, 0x0046_f4d0)?;
     call(c, OPEN_PDA, &[])?;
     call(c, OVERLAY_INIT, &[this])?;
-    Ok(())
-}
-
-pub fn enter_lodge_activate(c: &mut Cpu, this: u64, previous: u64) -> Flow {
-    for (name, value) in [(0x004a_23e0, 0), (0x004a_23e8, 1)] {
-        let widget = find_widget(c, this, name)?;
-        if widget != 0 {
-            c.sw(field(widget, WIDGET_DATA), value);
-        }
-    }
-    call(c, ACTIVATE, &[this, previous])?;
     Ok(())
 }
 
@@ -178,25 +130,6 @@ pub fn bc_start_init(c: &mut Cpu, this: u64) -> Flow {
 // those getters overwrite a2/a3 before their locale callback (0x153ca4/ca8;
 // Reward has the corresponding sequence). With both widgets missing, a3 can
 // return live. This concrete continuation is no-read, not an all-return kill.
-pub fn bc_start_transition_in(c: &mut Cpu, this: u64, entering: u64) -> R<u32> {
-    if entering != 0 {
-        let backend = call(c, GET_BE, &[])?;
-        let missions = call(c, GET_INTERFACE, &[backend, 10])?;
-        let widget = find_widget(c, this, 0x0046_f4f0)?;
-        if widget != 0 {
-            let challenge = c.lw(field(this, CHALLENGE));
-            let text = call(c, MISSION_TEXT, &[missions, challenge])?;
-            call(c, SET_WIDE, &[widget, text])?;
-        }
-        let widget = find_widget(c, this, 0x004a_23f0)?;
-        if widget != 0 {
-            let challenge = c.lw(field(this, CHALLENGE));
-            let reward = call(c, MISSION_REWARD, &[missions, challenge])?;
-            call(c, SET_WRAPPED_WIDE, &[widget, reward])?;
-        }
-    }
-    Ok(0)
-}
 
 fn challenge_widget_created(c: &mut Cpu, widget: u64, names: &[u32]) -> Flow {
     for (value, &name) in names.iter().enumerate() {
@@ -524,17 +457,6 @@ pub fn top_times_notify(notification: u64) -> u32 {
     if notification == 6 { 0x101 } else { 0 }
 }
 
-pub fn top_times_action(c: &mut Cpu, this: u64, widget: u64, action: u64) -> Flow {
-    if widget != 0 && action == 5 {
-        let table = c.lw(field(this, VTABLE)) as u32;
-        let delta = c.lh(table.wrapping_add(NEXT_SLOT)) as u32;
-        let target = c.lw(table.wrapping_add(NEXT_SLOT + 4)) as u32;
-        let adjusted = sx((this as u32).wrapping_add(delta));
-        call(c, target, &[adjusted, widget, action, this])?;
-    }
-    Ok(())
-}
-
 pub fn top_times_next(c: &mut Cpu, this: u64, widget: u64, globals: u32) -> Flow {
     if c.lw(field(this, BUSY)) == 0 {
         let selection = c.lw(field(widget, WIDGET_DATA));
@@ -549,161 +471,6 @@ pub fn top_times_next(c: &mut Cpu, this: u64, widget: u64, globals: u32) -> Flow
             }
             _ => {}
         }
-    }
-    Ok(())
-}
-
-/// Held: the ForceOn/ClosePDA continuation must also be qualified by direct users.
-///
-/// The n13 held inventory names menu_ui_support, but neither its current source
-/// nor HEAD exports a shutdown core to reuse. This candidate stays unregistered;
-/// its scripted boundary does not close that shared continuation frontier.
-pub fn overlay_shutdown(c: &mut Cpu, this: u64, globals: u32) -> Flow {
-    let cut_scene = c.lw(field(this, CUT_SCENE));
-    let app = c.lw(global(globals, APP));
-    if cut_scene != 0 {
-        let game = c.lw(field(app, APP_GAME));
-        if game != 0 {
-            let manager =
-                sx(c.read_object::<GameModule, _>(game as u32, |g| g.cut_scene_transition_man));
-            call(c, END_CUT_SCENE, &[manager])?;
-            c.sw(field(this, CUT_SCENE), 0);
-        }
-    }
-    let engine = c.lw(field(this, ENGINE));
-    let stack = sx(field(engine, ENGINE_STACK));
-    let name = call(c, HASH, &[0x004a_20d0])?;
-    let hud = find_overlay_hud(c, stack, name)?;
-    if hud != 0 {
-        let table = c.lw(field(hud, VTABLE)) as u32;
-        let delta = c.lh(table.wrapping_add(HUD_EVENT_SLOT)) as u32;
-        let target = c.lw(table.wrapping_add(HUD_EVENT_SLOT + 4)) as u32;
-        call(
-            c,
-            target,
-            &[sx((hud as u32).wrapping_add(delta)), 4, 0, hud],
-        )?;
-    }
-    if c.lw(field(this, REMOVE_PDA)) != 0 {
-        call(c, CLOSE_PDA, &[])?;
-    }
-    call(c, UI_SHUTDOWN, &[this])?;
-    Ok(())
-}
-
-pub fn enter_lodge_shutdown(c: &mut Cpu, this: u64) -> Flow {
-    c.sw(field(this, CUT_SCENE), 0);
-    // The legacy bridge retains the same unresolved shutdown/PDA frontier.
-    call(c, OVERLAY_SHUTDOWN, &[this])?;
-    Ok(())
-}
-
-fn restore_screen(c: &mut Cpu, globals: u32, mark_top_times: bool) {
-    let depth = c.lw(global(globals, SCREEN_DEPTH)) as u32;
-    let previous = depth.wrapping_sub(1);
-    if mark_top_times {
-        c.sw(global(globals, TOP_TIMES), 3);
-        // START reads the history entry before publishing the new depth.
-        let index = c.lw(SCREEN_HISTORY.wrapping_add(previous.wrapping_mul(4))) as u32;
-        c.sw(global(globals, SCREEN_DEPTH), sx(previous));
-        let id = c.lw(SCREEN_IDS.wrapping_add(index.wrapping_mul(4)));
-        c.sw(global(globals, SCREEN_ID), id);
-    } else {
-        // FAIL publishes the depth first, even if it aliases the history table.
-        c.sw(global(globals, SCREEN_DEPTH), sx(previous));
-        let index = c.lw(SCREEN_HISTORY.wrapping_add(previous.wrapping_mul(4))) as u32;
-        let id = c.lw(SCREEN_IDS.wrapping_add(index.wrapping_mul(4)));
-        c.sw(global(globals, SCREEN_ID), id);
-    }
-}
-
-pub fn bc_start_action(c: &mut Cpu, this: u64, widget: u64, action: u64, globals: u32) -> Flow {
-    if widget == 0 {
-        return Ok(());
-    }
-    match action {
-        5 if c.lw(field(widget, WIDGET_DATA)) == 0 => {
-            let scripts = c.lw(global(globals, SCRIPTS));
-            let active = call(c, IS_MISSION_ACTIVE, &[scripts])?;
-            let scripts = c.lw(global(globals, SCRIPTS));
-            if active == 0 {
-                let challenge = c.lw(field(this, CHALLENGE));
-                c.sw(field(scripts, SCRIPT_CHALLENGE), challenge);
-                call(c, START_MISSION, &[scripts])?;
-            } else {
-                call(c, RESTART_MISSION, &[scripts])?;
-            }
-            restore_screen(c, globals, true);
-            let audio = call(c, GET_AUDIO, &[3])?;
-            call(c, RESUME_AUDIO, &[audio])?;
-        }
-        5 | 6 => {
-            let challenge = c.lw(field(this, CHALLENGE));
-            let scripts = c.lw(global(globals, SCRIPTS));
-            c.sw(field(scripts, SCRIPT_CHALLENGE), challenge);
-            call(c, CANCEL_MISSION, &[scripts])?;
-            restore_screen(c, globals, true);
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn close_states(c: &mut Cpu, this: u64) -> Flow {
-    let engine = c.lw(field(this, ENGINE));
-    call(c, CLOSE_STATES, &[sx(field(engine, ENGINE_STACK)), 1])?;
-    Ok(())
-}
-
-fn cancel_failed_challenge(c: &mut Cpu, this: u64, globals: u32, selection: Option<u64>) -> Flow {
-    let scripts = c.lw(global(globals, SCRIPTS));
-    if let Some(selection) = selection {
-        call(c, CANCEL_MISSION, &[scripts, selection])?;
-    } else {
-        call(c, CANCEL_MISSION, &[scripts])?;
-    }
-    close_states(c, this)?;
-    restore_screen(c, globals, false);
-    Ok(())
-}
-
-pub fn bc_fail_action(c: &mut Cpu, this: u64, widget: u64, action: u64, globals: u32) -> Flow {
-    if widget == 0 {
-        return Ok(());
-    }
-    match action {
-        5 => match c.lw(field(widget, WIDGET_DATA)) {
-            0 => {
-                let scripts = c.lw(global(globals, SCRIPTS));
-                let challenge = c.lw(field(this, CHALLENGE));
-                c.sw(field(scripts, SCRIPT_CHALLENGE), challenge);
-                call(c, RESTART_MISSION, &[scripts, 0])?;
-                close_states(c, this)?;
-                restore_screen(c, globals, false);
-                let audio = call(c, GET_AUDIO, &[])?;
-                call(c, RESUME_AUDIO, &[audio])?;
-            }
-            2 => {
-                call(c, SHOW_POPUP, &[0x1d, 2])?;
-            }
-            selection => cancel_failed_challenge(c, this, globals, Some(selection))?,
-        },
-        6 => {
-            let hash = call(c, HASH, &[0x0046_e050])?;
-            let screen = c.lw(field(this, SCREEN));
-            let frame = call(c, FIND_FRAME, &[screen, hash])?;
-            let cancel_input = if frame != 0xffff {
-                let screen = c.lw(field(this, SCREEN));
-                call(c, PLAY_FRAME, &[screen, frame & 0xffff, 1])?;
-                None
-            } else {
-                // The masking delay slot also runs when PlayFrame is skipped.
-                // Cancel's downstream a1 contract is not yet closed.
-                Some(frame & 0xffff)
-            };
-            cancel_failed_challenge(c, this, globals, cancel_input)?;
-        }
-        _ => {}
     }
     Ok(())
 }
@@ -886,43 +653,20 @@ macro_rules! notify_adapter {
 unary_adapter!(enter_lodge_init_a, enter_lodge_init);
 unary_adapter!(bc_start_init_a, bc_start_init);
 unary_adapter!(bc_fail_init_a, bc_fail_init);
-unary_adapter!(enter_lodge_shutdown_a, enter_lodge_shutdown);
 widget_adapter!(bc_start_widget_created_a, bc_start_widget_created);
 widget_adapter!(bc_fail_widget_created_a, bc_fail_widget_created);
 global_adapter!(bc_start_pop_event_arg_a, bc_start_pop_event_arg);
 global_adapter!(bc_fail_pop_event_arg_a, bc_fail_pop_event_arg);
-global_adapter!(overlay_shutdown_a, overlay_shutdown);
 global_adapter!(top_times_init_a, top_times_init);
 notify_adapter!(enter_lodge_notify_a, enter_lodge_notify);
 notify_adapter!(bc_start_notify_a, bc_start_notify);
 notify_adapter!(bc_fail_notify_a, bc_fail_notify);
 notify_adapter!(top_times_notify_a, top_times_notify);
-action_adapter!(bc_start_action_a, bc_start_action);
-action_adapter!(bc_fail_action_a, bc_fail_action);
 action_adapter!(enter_lodge_action_a, enter_lodge_action);
-
-pub fn enter_lodge_activate_a(c: &mut Cpu) {
-    let (this, previous) = (abi::arg64(c, 0), abi::arg64(c, 1));
-    adapt_void(c, |c| enter_lodge_activate(c, this, previous));
-}
-
-pub fn bc_start_transition_in_a(c: &mut Cpu) {
-    let (this, entering, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
-    if let Ok(result) = bc_start_transition_in(c, this, entering) {
-        abi::set_ret(c, result);
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
-}
 
 pub fn top_times_widget_created_a(c: &mut Cpu) {
     let (widget, globals) = (abi::arg64(c, 1), c.g[GP][0] as u32);
     adapt_void(c, |c| top_times_widget_created(c, widget, globals));
-}
-
-pub fn top_times_action_a(c: &mut Cpu) {
-    let (this, widget, action) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
-    adapt_void(c, |c| top_times_action(c, this, widget, action));
 }
 
 pub fn top_times_next_a(c: &mut Cpu) {
@@ -1065,21 +809,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x001f_7198, enter_lodge_init_a, "OVScreenEnterLodge_Init"),
     (
-        0x001f_7210,
-        enter_lodge_activate_a,
-        "OVScreenEnterLodge_OnActivate",
-    ),
-    (
         0x001f_72b8,
         enter_lodge_notify_a,
         "OVScreenEnterLodge_OnWidgetNotify",
     ),
     (0x001f_73a8, bc_start_init_a, "OVScreenBCStart_Init"),
-    (
-        0x001f_7418,
-        bc_start_transition_in_a,
-        "OVScreenBCStart_TransitionIn",
-    ),
     (
         0x001f_74e0,
         bc_start_widget_created_a,
@@ -1121,28 +855,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         top_times_notify_a,
         "OVScreenTopTimes_OnWidgetNotify",
     ),
-    (
-        0x001f_80d8,
-        top_times_action_a,
-        "OVScreenTopTimes_OnWidgetAction",
-    ),
     (0x001f_8118, top_times_next_a, "OVScreenTopTimes_v26"),
-    (0x0020_a430, overlay_shutdown_a, "cOVStateOverlay_Shutdown"),
-    (
-        0x001f_7298,
-        enter_lodge_shutdown_a,
-        "OVScreenEnterLodge_Shutdown",
-    ),
-    (
-        0x001f_75a0,
-        bc_start_action_a,
-        "OVScreenBCStart_OnWidgetAction",
-    ),
-    (
-        0x001f_7800,
-        bc_fail_action_a,
-        "OVScreenBCFail_OnWidgetAction",
-    ),
     (0x0022_0eb8, enter_lodge_dtor_a, "OVScreenEnterLodge_dtor"),
     (0x0022_0ee0, enter_lodge_ctor_a, "OVScreenEnterLodge_ctor"),
     (0x0022_0f48, bc_start_ctor_a, "OVScreenBCStart_ctor"),
@@ -1217,33 +930,17 @@ mod tests {
         CREATE_SCREEN,
         PLAY_FRAME,
         FIND_OBJECT,
-        FIND_FRAME,
-        ACTIVATE,
         UI_CTOR,
         UI_DTOR,
-        UI_SHUTDOWN,
         OVERLAY_INIT,
-        OVERLAY_SHUTDOWN,
         OPEN_PDA,
-        CLOSE_PDA,
         POP_EVENT,
         GET_BE,
         GET_INTERFACE,
-        MISSION_TEXT,
-        MISSION_REWARD,
-        SET_WIDE,
-        SET_WRAPPED_WIDE,
         SET_TEXT_ID,
         SHOW_POPUP,
-        FIND_STATE,
-        END_CUT_SCENE,
         CLOSE_STATES,
-        IS_MISSION_ACTIVE,
-        START_MISSION,
-        RESTART_MISSION,
-        CANCEL_MISSION,
         GET_AUDIO,
-        RESUME_AUDIO,
         QUIT_TO_LOAD_SCREEN,
         START_POP,
         FAIL_POP,
@@ -1277,18 +974,14 @@ mod tests {
 
     fn consumed(target: u32) -> &'static [usize] {
         match target {
-            HASH | UI_SHUTDOWN | OVERLAY_INIT | OVERLAY_SHUTDOWN | POP_EVENT | END_CUT_SCENE
-            | IS_MISSION_ACTIVE | START_MISSION | RESTART_MISSION | CANCEL_MISSION
-            | RESUME_AUDIO | SHOW_POPUP | START_POP | FAIL_POP => &[A0],
-            FIND_OBJECT | FIND_FRAME | UI_CTOR | SET_WIDE | SET_WRAPPED_WIDE | SET_TEXT_ID
-            | FIND_STATE | CLOSE_STATES | QUIT_TO_LOAD_SCREEN | TOP_NEXT | HUD_EVENT => &[A0, A1],
+            HASH | OVERLAY_INIT | POP_EVENT | SHOW_POPUP | START_POP | FAIL_POP => &[A0],
+            FIND_OBJECT | UI_CTOR | SET_TEXT_ID | CLOSE_STATES | QUIT_TO_LOAD_SCREEN | TOP_NEXT
+            | HUD_EVENT => &[A0, A1],
             CREATE_SCREEN => &[A0, A1, A2, A3],
             PLAY_FRAME => &[A0, A1, A2],
             UI_DTOR => &[A0, A1, A3],
-            ACTIVATE => &[A0],
-            GET_BE | OPEN_PDA | CLOSE_PDA | GET_AUDIO => &[],
+            GET_BE | OPEN_PDA | GET_AUDIO => &[],
             GET_INTERFACE => &[A1],
-            MISSION_TEXT | MISSION_REWARD => &[A1],
             _ => panic!("missing fake ABI for {target:#x}"),
         }
     }
@@ -1311,11 +1004,8 @@ mod tests {
         // the proven-consumer RAM journal. This is not a fake-only certificate.
         // GetInterface is no-read but returns a3 live in its concrete closure.
         let open: &[usize] = match target {
-            GET_INTERFACE | OVERLAY_INIT | OVERLAY_SHUTDOWN | END_CUT_SCENE | SET_TEXT_ID => &[A3],
-            ACTIVATE | SET_WIDE | SET_WRAPPED_WIDE | SHOW_POPUP | FIND_STATE | TOP_NEXT
-            | HUD_EVENT => &[A2, A3],
-            UI_SHUTDOWN | CLOSE_PDA => &[A1, A3],
-            IS_MISSION_ACTIVE | START_MISSION | RESTART_MISSION | CANCEL_MISSION => &[A1, A2, A3],
+            GET_INTERFACE | OVERLAY_INIT | SET_TEXT_ID => &[A3],
+            SHOW_POPUP | TOP_NEXT | HUD_EVENT => &[A2, A3],
             _ => &[],
         };
         for &register in open {
@@ -1382,16 +1072,6 @@ mod tests {
                     _ => wide(OTHER_WIDGET, seed),
                 }
             }
-            FIND_FRAME => {
-                c.bus.write32(STATE + SCREEN, UI_SCREEN);
-                match (seed / 5) % 5 {
-                    0 => 0xffff,
-                    1 => 0x1234_5678_0000_ffff,
-                    2 => 0,
-                    3 => u64::MAX,
-                    _ => 0x8000_0000_0000_0071,
-                }
-            }
             PLAY_FRAME => {
                 c.bus.write32(STATE + SCREEN, OTHER_SCREEN);
                 0
@@ -1410,45 +1090,18 @@ mod tests {
             }
             GET_BE => wide(BACKEND, seed),
             GET_INTERFACE => wide(MISSION_INTERFACE, seed),
-            MISSION_TEXT => wide(TEXT, seed),
-            MISSION_REWARD => wide(TEXT + 0x100, seed),
-            SET_WIDE | SET_WRAPPED_WIDE | SET_TEXT_ID => {
+            SET_TEXT_ID => {
                 c.bus.write32(STATE + CHALLENGE, 0x7654_0000 | seed);
                 c.bus
                     .write32(c.g[A0][0] as u32 + WIDGET_DATA, 0xab00_0000 | seed);
                 0
             }
-            END_CUT_SCENE => {
-                c.bus.write32(STATE + ENGINE, OTHER_ENGINE);
-                c.bus.write32(STATE + REMOVE_PDA, (seed >> 1) & 1);
-                0
-            }
-            FIND_STATE => {
-                c.bus.write32(STATE + REMOVE_PDA, seed & 1);
-                if seed % 3 == 0 { 0 } else { wide(HUD, seed) }
-            }
             HUD_EVENT => {
                 c.bus.write32(STATE + REMOVE_PDA, (seed >> 1) & 1);
                 0
             }
-            IS_MISSION_ACTIVE => {
-                let gp = globals(c);
-                c.bus.write32(global(gp, SCRIPTS), OTHER_SCRIPTS);
-                c.bus.write32(STATE + CHALLENGE, 0xa5a5_0000 | seed);
-                match seed % 3 {
-                    0 => 0,
-                    1 => 1,
-                    _ => 0xabcd_0000_0000_0000,
-                }
-            }
-            START_MISSION | RESTART_MISSION | CANCEL_MISSION | CLOSE_STATES => {
-                let gp = globals(c);
-                c.bus.write32(global(gp, SCREEN_DEPTH), 1 + (seed % 4));
+            CLOSE_STATES => {
                 c.bus.write32(STATE + ENGINE, OTHER_ENGINE);
-                if matches!(target, START_MISSION | RESTART_MISSION | CANCEL_MISSION) {
-                    let challenge = c.bus.read32(c.g[A0][0] as u32 + SCRIPT_CHALLENGE);
-                    c.bus.write32(record + 0x38, challenge);
-                }
                 0
             }
             UI_CTOR => {
@@ -1456,7 +1109,6 @@ mod tests {
                 // Both arguments are consumed by the base; its callback writes
                 // are visible before the derived constructor's compatibility stores.
                 c.bus.write32(c.g[A0][0] as u32 + ENGINE, c.g[A1][0] as u32);
-                c.bus.write32(c.g[A0][0] as u32 + CUT_SCENE, 0xabcdef01);
                 c.g[A0][0]
             }
             UI_DTOR => {
@@ -1481,8 +1133,7 @@ mod tests {
                 0
             }
             GET_AUDIO => wide(TEXT, seed),
-            ACTIVATE | UI_SHUTDOWN | OVERLAY_INIT | OVERLAY_SHUTDOWN | OPEN_PDA | CLOSE_PDA
-            | SHOW_POPUP | RESUME_AUDIO | QUIT_TO_LOAD_SCREEN => 0,
+            OVERLAY_INIT | OPEN_PDA | SHOW_POPUP | QUIT_TO_LOAD_SCREEN => 0,
             _ => unreachable!(),
         };
         let return_pc = c.g[RA][0] as u32;
@@ -1566,22 +1217,6 @@ mod tests {
             FIND_OBJECT
         ),
         (
-            frame,
-            P_FRAME,
-            s13,
-            OVERRIDE_0039C778,
-            f_0039c778__generated,
-            FIND_FRAME
-        ),
-        (
-            activate,
-            P_ACTIVATE,
-            s13,
-            OVERRIDE_0039E4C0,
-            f_0039e4c0__generated,
-            ACTIVATE
-        ),
-        (
             ctor,
             P_CTOR,
             s13,
@@ -1598,14 +1233,6 @@ mod tests {
             UI_DTOR
         ),
         (
-            shutdown,
-            P_SHUTDOWN,
-            s13,
-            OVERRIDE_0039E4A0,
-            f_0039e4a0__generated,
-            UI_SHUTDOWN
-        ),
-        (
             init,
             P_INIT,
             s05,
@@ -1614,28 +1241,12 @@ mod tests {
             OVERLAY_INIT
         ),
         (
-            overlay_stop,
-            P_OVERLAY_STOP,
-            s05,
-            OVERRIDE_0020A430,
-            f_0020a430__generated,
-            OVERLAY_SHUTDOWN
-        ),
-        (
             pda_open,
             P_PDA_OPEN,
             s05,
             OVERRIDE_0020D110,
             f_0020d110__generated,
             OPEN_PDA
-        ),
-        (
-            pda_close,
-            P_PDA_CLOSE,
-            s05,
-            OVERRIDE_0020D190,
-            f_0020d190__generated,
-            CLOSE_PDA
         ),
         (
             pop,
@@ -1662,38 +1273,6 @@ mod tests {
             GET_INTERFACE
         ),
         (
-            text,
-            P_TEXT,
-            s01,
-            OVERRIDE_00153C88,
-            f_00153c88__generated,
-            MISSION_TEXT
-        ),
-        (
-            reward,
-            P_REWARD,
-            s01,
-            OVERRIDE_00153D28,
-            f_00153d28__generated,
-            MISSION_REWARD
-        ),
-        (
-            wide_text,
-            P_WIDE,
-            s13,
-            OVERRIDE_003A0E90,
-            f_003a0e90__generated,
-            SET_WIDE
-        ),
-        (
-            wrapped_wide,
-            P_WRAPPED_WIDE,
-            s13,
-            OVERRIDE_003A0D00,
-            f_003a0d00__generated,
-            SET_WRAPPED_WIDE
-        ),
-        (
             text_id,
             P_ID,
             s13,
@@ -1710,22 +1289,6 @@ mod tests {
             SHOW_POPUP
         ),
         (
-            find_state,
-            P_FIND_STATE,
-            s13,
-            OVERRIDE_0039F9D8,
-            f_0039f9d8__generated,
-            FIND_STATE
-        ),
-        (
-            cut_scene,
-            P_CUT_SCENE,
-            s09,
-            OVERRIDE_002EA860,
-            f_002ea860__generated,
-            END_CUT_SCENE
-        ),
-        (
             close,
             P_CLOSE,
             s13,
@@ -1734,52 +1297,12 @@ mod tests {
             CLOSE_STATES
         ),
         (
-            mission,
-            P_MISSION,
-            s10,
-            OVERRIDE_0030B8C0,
-            f_0030b8c0__generated,
-            IS_MISSION_ACTIVE
-        ),
-        (
-            start,
-            P_START,
-            s10,
-            OVERRIDE_0030B540,
-            f_0030b540__generated,
-            START_MISSION
-        ),
-        (
-            restart,
-            P_RESTART,
-            s10,
-            OVERRIDE_0030B6F8,
-            f_0030b6f8__generated,
-            RESTART_MISSION
-        ),
-        (
-            cancel,
-            P_CANCEL,
-            s10,
-            OVERRIDE_0030B658,
-            f_0030b658__generated,
-            CANCEL_MISSION
-        ),
-        (
             audio,
             P_AUDIO,
             s07,
             OVERRIDE_0028B180,
             f_0028b180__generated,
             GET_AUDIO
-        ),
-        (
-            resume,
-            P_RESUME,
-            s08,
-            OVERRIDE_0029D6D0,
-            f_0029d6d0__generated,
-            RESUME_AUDIO
         ),
         (
             quit,
@@ -1850,12 +1373,10 @@ mod tests {
         let gp = globals(c);
         c.bus.write32(global(gp, APP), APPLICATION);
         c.bus.write32(global(gp, SCRIPTS), SCRIPT_MANAGER);
-        c.bus.write32(global(gp, SCREEN_DEPTH), 1 + seed % 4);
         c.bus.write32(global(gp, ONLINE), seed & 1);
         c.bus.write32(STATE + ENGINE, UI_ENGINE);
         c.bus.write32(STATE + SCREEN, UI_SCREEN);
         c.bus.write32(STATE + CHALLENGE, 0x8765_0000 | seed);
-        c.bus.write32(STATE + CUT_SCENE, seed & 1);
         c.bus.write32(STATE + REMOVE_PDA, (seed >> 1) & 1);
         c.bus.write32(STATE + BUSY, 0);
         c.bus.write32(APPLICATION + APP_GAME, GAME);
@@ -1870,15 +1391,6 @@ mod tests {
         c.bus.write32(OTHER_WIDGET + WIDGET_DATA, 0x8765_4321);
         c.bus.write32(STATE + VTABLE, TOP_TIMES_TABLE);
         c.bus.write32(HUD + VTABLE, HUD_TABLE);
-        // These are actual installed class tables, not synthetic substitutes.
-        assert_eq!(c.bus.read32(TOP_TIMES_TABLE + NEXT_SLOT + 4), TOP_NEXT);
-        assert_eq!(c.bus.read16(TOP_TIMES_TABLE + NEXT_SLOT), 0);
-        assert_eq!(c.bus.read32(HUD_TABLE + HUD_EVENT_SLOT + 4), HUD_EVENT);
-        assert_eq!(c.bus.read16(HUD_TABLE + HUD_EVENT_SLOT), 0);
-        for index in 0..8 {
-            c.bus.write32(SCREEN_HISTORY + index * 4, 7 - index);
-            c.bus.write32(SCREEN_IDS + index * 4, 0x9988_0000 | index);
-        }
         c.g[A0][0] = wide(STATE, seed);
         c.g[A1][0] = wide(WIDGET, seed ^ 1);
         c.g[A2][0] = wide(0x8765_4321, seed);
@@ -1923,17 +1435,6 @@ mod tests {
 
     // Independently missing buttons, alias with this, changing screens, wide
     // previous-state forwarding and unwind prefixes.
-    #[test]
-    fn enter_lodge_activate_boundary() {
-        boundary(
-            ee::s04::f_001f7210__generated,
-            enter_lodge_activate_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7210, 8, 5);
-            },
-        );
-    }
 
     value_pair!(
         old_enter_notify,
@@ -1961,29 +1462,6 @@ mod tests {
                 setup(c, seed, 0x001f_73a8, 4, 4);
             },
         );
-    }
-
-    value_pair!(
-        old_transition,
-        new_transition,
-        s04,
-        f_001f7418__generated,
-        bc_start_transition_in_a
-    );
-
-    // Zero/high-word-only/nonzero entry flag; independently absent text/reward
-    // widgets; callback challenge rereads; whole mission answers; cached/default
-    // GetInterface returning a3 live and cold paths clearing it.
-    #[test]
-    fn bc_start_transition_in_boundary() {
-        boundary(old_transition, new_transition, 112, &|c, seed| {
-            setup(c, seed, 0x001f_7418, 12, 10);
-            c.g[A1][0] = match seed % 3 {
-                0 => 0,
-                1 => 1,
-                _ => 0xabcd_0000_0000_0000,
-            };
-        });
     }
 
     // First/second/missing hash; callback name mutation and noncanonical-wide
@@ -2129,28 +1607,6 @@ mod tests {
         });
     }
 
-    // Real TOPTIMES +0xd0 is handleNext, not an arbitrary UIObject slot.
-    // Null widget, other/wide actions, signed this adjustments and callback unwind.
-    #[test]
-    fn top_times_action_boundary() {
-        boundary(
-            ee::s04::f_001f80d8__generated,
-            top_times_action_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001f_80d8, 6, 1);
-                c.g[A1][0] = if seed % 6 == 0 { 0 } else { wide(WIDGET, seed) };
-                c.g[A2][0] = match seed % 3 {
-                    0 | 1 => 5,
-                    _ => 0x1234_0000_0000_0005,
-                };
-                if seed & 4 != 0 {
-                    c.bus.write16(TOP_TIMES_TABLE + NEXT_SLOT, (-8i16) as u16);
-                }
-            },
-        );
-    }
-
     // Busy short-circuit, selection zero/one/other/signed and widget-state
     // aliasing; ShowPopup observes the busy store before it runs.
     #[test]
@@ -2176,97 +1632,9 @@ mod tests {
         );
     }
 
-    // No cutscene/null game/end cutscene; missing HUD or actual HUD1P slot24;
-    // callback-mutated engine/PDA flag, signed delta and all unwind prefixes.
-    #[test]
-    fn overlay_shutdown_boundary() {
-        boundary(
-            ee::s05::f_0020a430__generated,
-            overlay_shutdown_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0020_a430, 12, 6);
-                if seed % 5 == 4 {
-                    c.bus.write32(APPLICATION + APP_GAME, 0);
-                }
-                if seed & 8 != 0 {
-                    c.bus.write16(HUD_TABLE + HUD_EVENT_SLOT, (-8i16) as u16);
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn enter_lodge_shutdown_boundary() {
-        boundary(
-            ee::s04::f_001f7298__generated,
-            enter_lodge_shutdown_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7298, 3, 1);
-            },
-        );
-    }
-
-    // Null widget; unknown/wide action; confirm each selection and active/null/
-    // high-word-only mission answers; cancel/back; real history/id tables and
-    // mutation of the script global/depth/engine before the caller re-reads.
-    #[test]
-    fn bc_start_action_boundary() {
-        boundary(
-            ee::s04::f_001f75a0__generated,
-            bc_start_action_a,
-            160,
-            &|c, seed| {
-                setup(c, seed, 0x001f_75a0, 20, 4);
-                c.g[A1][0] = if seed % 10 == 0 {
-                    0
-                } else {
-                    wide(WIDGET, seed)
-                };
-                c.g[A2][0] = match seed % 5 {
-                    0..=2 => 5,
-                    3 => 6,
-                    _ => 0x1234_0000_0000_0005,
-                };
-                let selection = (seed / 5) % 4;
-                c.bus.write32(
-                    WIDGET + WIDGET_DATA,
-                    if selection == 3 { u32::MAX } else { selection },
-                );
-            },
-        );
-    }
-
     // Confirm retry/help/cancel; back with missing and wide low-ffff frame;
     // null widget/unknown message; callback mutation, live screen/engine/depth
     // reloads and every early unwind prefix.
-    #[test]
-    fn bc_fail_action_boundary() {
-        boundary(
-            ee::s04::f_001f7800__generated,
-            bc_fail_action_a,
-            160,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7800, 20, 6);
-                c.g[A1][0] = if seed % 10 == 0 {
-                    0
-                } else {
-                    wide(WIDGET, seed)
-                };
-                c.g[A2][0] = match seed % 5 {
-                    0..=2 => 5,
-                    3 => 6,
-                    _ => 0x1234_0000_0000_0005,
-                };
-                let selection = (seed / 5) % 4;
-                c.bus.write32(
-                    WIDGET + WIDGET_DATA,
-                    if selection == 3 { u32::MAX } else { selection },
-                );
-            },
-        );
-    }
 
     macro_rules! dtor_boundary {
         ($test:ident, $old:ident, $adapter:ident, $entry:expr) => {

@@ -7009,6 +7009,7 @@ mod tests {
             0x0018_d3c0 => opt_answer_save_on_render(c, target, h, regs),
             0x0018_d460 => opt_answer_save_child(c, target, h, regs),
             0x0018_d648 => opt_answer_save_action(c, target, h, regs),
+            0x0019_cf40 => bolt_answer_cache_shutdown(c, target, h, regs),
             0x0019_d000 => bolt_answer_unpack_slot(c, target, h, regs),
             0x0019_d428 => bolt_answer_find_slot_by_name(c, target, h, regs),
             0x0019_d4b8 => bolt_answer_free_slot(c, target, h, regs),
@@ -8434,6 +8435,7 @@ mod tests {
     // ---- part 2 0019cf40 ----
     //@callees: 00317e50 003df9d8 00317e98
     //@fn 0019cf40 bolt_fx_cache_shutdown
+    //@answer 0019cf40 bolt_answer_cache_shutdown
     /// A sparse cache (most slots free, a few loading or holding data: the real FreeSlot runs
     /// 2560 times and calls the faked release/free for those), random stamp counters, the file
     /// index manager word zero (v0 stays 0) or set (it is deleted and the word cleared).
@@ -8442,6 +8444,24 @@ mod tests {
         let manager = if digit(seed, 3, 2) == 0 { 0 } else { obj(seed) };
         c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
+    }
+    /// Freeing a slot replaces the file index manager and the stamps of all banks: the manager
+    /// is read after the last slot, a bank's stamp set after its last slot.
+    fn bolt_answer_cache_shutdown(
+        c: &mut Cpu,
+        target: u32,
+        h: u64,
+        _regs: [u64; 6],
+    ) -> Option<u64> {
+        if target != OPERATOR_DELETE {
+            let manager = if h & 3 == 0 { 0 } else { obj((h >> 2) as u32) };
+            c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
+            for bank in 0..BOLT_BANKS {
+                let stamp = (h >> 8) as u32 | 2;
+                c.bus.write32(BOLT_CACHE + BOLT_STAMPS + 4 * bank, stamp);
+            }
+        }
+        None
     }
     boundary_test!(
         bolt_cache_shutdown_boundary,

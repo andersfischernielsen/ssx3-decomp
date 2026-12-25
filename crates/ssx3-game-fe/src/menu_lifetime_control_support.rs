@@ -8,7 +8,6 @@ use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
 const STATE_VTABLE: u32 = 8;
@@ -18,14 +17,8 @@ const STATE_PAD_MASK: u32 = 0x15;
 const STATE_USER: u32 = 0x44;
 const LODGE_TABLE: u32 = 0x0047_3aa8;
 const LODGE_NAME: u64 = 0x27;
-const APP_GP: i32 = -0x848;
-const APP_MODULE: u32 = 0x84;
-const PDA_TEMPLATE_GP: i32 = -0x9e4;
-const COMM_SYSTEM_GP: i32 = -0x238;
 const BUDDY_GP: i32 = 0x238;
-const VOIP_GP: i32 = 0x304;
 const INTERFACE_VTABLE: u32 = 8;
-const DESTRUCTOR_SLOT: u32 = 8;
 const CONNECTION_TABLE: u32 = 0x0048_10c8;
 const GAME_CONNECTION_TABLE: u32 = 0x0048_10b0;
 const GAME_CONNECTION_VTABLE: u32 = 0x14;
@@ -39,14 +32,10 @@ const NO_EVENT: u64 = 0xffff;
 
 const BE_INTERFACE: u32 = 0x0014_dd58;
 const PLAYER_INDEX: u32 = 0x0014_7318;
-const REMOVE_NODE: u32 = 0x0039_7740;
-const UPDATE_OVERLAY: u32 = 0x0023_1840;
-const COMM_DTOR: u32 = 0x0025_59b0;
 const BUDDY_CLEAR_LOGIN: u32 = 0x0026_1058;
 const BUDDY_CLEAR_MESSAGES: u32 = 0x0026_1070;
 const BUDDY_DISCONNECT: u32 = 0x0026_1408;
 const BUDDY_DTOR: u32 = 0x0026_89b8;
-const VOIP_DTOR: u32 = 0x0026_6d10;
 
 fn field(object: u64, offset: u32) -> u32 {
     (object as u32).wrapping_add(offset)
@@ -91,42 +80,6 @@ pub fn c_fe_state_lodge_ctor(c: &mut Cpu, state: u64, engine: u64) -> Result<u64
     Ok(state)
 }
 
-pub fn ov_screen_pda_template_close(c: &mut Cpu) -> Flow {
-    let template = singleton(c, PDA_TEMPLATE_GP);
-    if template != 0 {
-        legacy_call(c, REMOVE_NODE, &[template])?;
-        let template = singleton(c, PDA_TEMPLATE_GP);
-        if template != 0 {
-            let table = c.lw(field(template, INTERFACE_VTABLE));
-            let delta = c.lh(field(table, DESTRUCTOR_SLOT)) as u32;
-            let target = c.lw(field(table, DESTRUCTOR_SLOT + 4)) as u32;
-            legacy_call(
-                c,
-                target,
-                &[sx((template as u32).wrapping_add(delta)), 3, template],
-            )?;
-        }
-    }
-    c.sw(global(c, PDA_TEMPLATE_GP), 0);
-    Ok(())
-}
-
-pub fn ov_state_overlay_update(c: &mut Cpu, state: u64) -> Flow {
-    let app = singleton(c, APP_GP);
-    let module = c.lw(field(app, APP_MODULE));
-    legacy_call(c, UPDATE_OVERLAY, &[module, 1])?;
-    crate::widget_support::ui_state_update(c, state)
-}
-
-pub fn c_comm_system_destroy(c: &mut Cpu) -> Flow {
-    let system = singleton(c, COMM_SYSTEM_GP);
-    if system != 0 {
-        legacy_call(c, COMM_DTOR, &[system, 3])?;
-        c.sw(global(c, COMM_SYSTEM_GP), 0);
-    }
-    Ok(())
-}
-
 pub fn buddy_man_destroy(c: &mut Cpu) -> Flow {
     if singleton(c, BUDDY_GP) != 0 {
         for target in [BUDDY_CLEAR_LOGIN, BUDDY_CLEAR_MESSAGES, BUDDY_DISCONNECT] {
@@ -162,15 +115,6 @@ pub fn fe_net_hook2_dtor(c: &mut Cpu, object: u64, flags: u64) -> Flow {
         GAME_CONNECTION_TABLE,
         GAME_CONNECTION_VTABLE,
     )
-}
-
-pub fn c_voip_man_destroy(c: &mut Cpu) -> Flow {
-    let voip = singleton(c, VOIP_GP);
-    if voip != 0 {
-        legacy_call(c, VOIP_DTOR, &[voip, 3])?;
-        c.sw(global(c, VOIP_GP), 0);
-    }
-    Ok(())
 }
 
 pub fn ps2_graphics_man_set_clear_color(c: &mut Cpu, graphics: u32, color: u32) {
@@ -238,25 +182,13 @@ macro_rules! void_adapter {
     };
 }
 
-void_adapter!(pda_close_adapter, ov_screen_pda_template_close);
-void_adapter!(comm_destroy_adapter, c_comm_system_destroy);
 void_adapter!(buddy_destroy_adapter, buddy_man_destroy);
-void_adapter!(voip_destroy_adapter, c_voip_man_destroy);
 
 fn lodge_ctor_adapter(c: &mut Cpu) {
     let (state, engine) = (abi::arg64(c, 0), abi::arg64(c, 1));
     let ra = c.g[RA][0];
     if let Ok(result) = c_fe_state_lodge_ctor(c, state, engine) {
         c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
-}
-
-fn overlay_update_adapter(c: &mut Cpu) {
-    let state = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if ov_state_overlay_update(c, state).is_ok() {
         c.g[RA][0] = ra;
         abi::ret(c);
     }
@@ -322,17 +254,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 /// Boundary-preserving candidates only; retain their installed legacy bodies.
-pub const OPEN: &[(u32, GuestFn, &str)] = &[
-    (0x0020_d190, pda_close_adapter, "OVScreenPDATemplate_Close"),
-    (
-        0x0020_e900,
-        overlay_update_adapter,
-        "cOVStateOverlay_Update",
-    ),
-    (0x0025_5898, comm_destroy_adapter, "cCommSystem_Destroy"),
-    (0x0026_1008, buddy_destroy_adapter, "BuddyMan_Destroy"),
-    (0x0026_6cd8, voip_destroy_adapter, "cVoipMan_Destroy"),
-];
+pub const OPEN: &[(u32, GuestFn, &str)] =
+    &[(0x0026_1008, buddy_destroy_adapter, "BuddyMan_Destroy")];
 
 #[cfg(test)]
 mod tests {
@@ -340,6 +263,7 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -359,7 +283,6 @@ mod tests {
     const ENGINE2: u32 = BASE + 0x2200;
     const MODULE: u32 = BASE + 0x2300;
     const MODULE2: u32 = BASE + 0x2400;
-    const APP: u32 = BASE + 0x2500;
     const BUDDY2: u32 = BASE + 0x2600;
     const BUDDY3: u32 = BASE + 0x2700;
     const BUDDY4: u32 = BASE + 0x2800;
@@ -457,22 +380,6 @@ mod tests {
                     c.bus.write8(OBJECT + STATE_USER, 0x7d);
                 }
             }
-            REMOVE_NODE => {
-                // Only the real null and remove-then-null paths are bounded.
-                // No invented vtable target stands in for cPDATemplate.
-                c.bus.write32(global(c, PDA_TEMPLATE_GP), 0);
-            }
-            UPDATE_OVERLAY => {
-                if mutate {
-                    c.bus.write32(OBJECT + STATE_ENGINE, ENGINE2);
-                    c.bus.write32(global(c, APP_GP), APP + 0x100);
-                }
-            }
-            COMM_DTOR => {
-                if mutate {
-                    c.bus.write32(global(c, COMM_SYSTEM_GP), BUDDY2);
-                }
-            }
             BUDDY_CLEAR_LOGIN => {
                 if mutate {
                     c.bus.write32(global(c, BUDDY_GP), BUDDY2);
@@ -491,11 +398,6 @@ mod tests {
             }
             BUDDY_DTOR => {
                 c.bus.write32(global(c, BUDDY_GP), BUDDY2);
-            }
-            VOIP_DTOR => {
-                if mutate {
-                    c.bus.write32(global(c, VOIP_GP), BUDDY2);
-                }
             }
             FREE_INTERNAL => {
                 let entry = c.bus.read32(ENTRY);
@@ -571,27 +473,6 @@ mod tests {
         &[0, 1]
     );
     fake!(
-        fake_remove,
-        PREV_REMOVE,
-        REMOVE_NODE,
-        ee::s13::f_00397740__generated,
-        &[0]
-    );
-    fake!(
-        fake_overlay,
-        PREV_OVERLAY,
-        UPDATE_OVERLAY,
-        ee::s06::f_00231840__generated,
-        &[0, 1]
-    );
-    fake!(
-        fake_comm,
-        PREV_COMM,
-        COMM_DTOR,
-        ee::s06::f_002559b0__generated,
-        &[0, 1]
-    );
-    fake!(
         fake_buddy_login,
         PREV_BUDDY_LOGIN,
         BUDDY_CLEAR_LOGIN,
@@ -617,13 +498,6 @@ mod tests {
         PREV_BUDDY_DTOR,
         BUDDY_DTOR,
         ee::s07::f_002689b8__generated,
-        &[0, 1]
-    );
-    fake!(
-        fake_voip,
-        PREV_VOIP,
-        VOIP_DTOR,
-        ee::s07::f_00266d10__generated,
         &[0, 1]
     );
     fake!(
@@ -789,12 +663,7 @@ mod tests {
         assert_eq!(c.bus.read32(FE_INPUT_TABLE + 0x164), SET_PORT);
         assert_eq!(c.bus.read32(FE_INPUT_TABLE + 0x16c), HAS_BINDING);
         c.bus.write32(global(c, -0x1f04), MODULE);
-        c.bus.write32(global(c, APP_GP), APP);
-        c.bus.write32(APP + APP_MODULE, MODULE);
-        c.bus.write32(global(c, PDA_TEMPLATE_GP), 0);
-        c.bus.write32(global(c, COMM_SYSTEM_GP), OBJECT);
         c.bus.write32(global(c, BUDDY_GP), OBJECT);
-        c.bus.write32(global(c, VOIP_GP), OBJECT);
 
         macro_rules! hook {
             ($shard:ident, $slot:ident, $function:ident, $previous:ident) => {
@@ -812,9 +681,6 @@ mod tests {
         hook!(s13, OVERRIDE_003977E8, fake_list_ctor, PREV_LIST_CTOR);
         hook!(s01, OVERRIDE_0014DD58, fake_interface, PREV_INTERFACE);
         hook!(s01, OVERRIDE_00147318, fake_index, PREV_INDEX);
-        hook!(s13, OVERRIDE_00397740, fake_remove, PREV_REMOVE);
-        hook!(s06, OVERRIDE_00231840, fake_overlay, PREV_OVERLAY);
-        hook!(s06, OVERRIDE_002559B0, fake_comm, PREV_COMM);
         hook!(s06, OVERRIDE_00261058, fake_buddy_login, PREV_BUDDY_LOGIN);
         hook!(
             s06,
@@ -829,7 +695,6 @@ mod tests {
             PREV_BUDDY_DISCONNECT
         );
         hook!(s07, OVERRIDE_002689B8, fake_buddy_dtor, PREV_BUDDY_DTOR);
-        hook!(s07, OVERRIDE_00266D10, fake_voip, PREV_VOIP);
         hook!(s14, OVERRIDE_003E5700, fake_lock, PREV_LOCK);
         hook!(s10, OVERRIDE_00319B48, fake_free, PREV_FREE);
         hook!(s14, OVERRIDE_003E5760, fake_unlock, PREV_UNLOCK);
@@ -874,27 +739,6 @@ mod tests {
         true
     );
     oracle!(
-        old_pda,
-        new_pda,
-        ee::s05::f_0020d190__generated,
-        pda_close_adapter,
-        false
-    );
-    oracle!(
-        old_overlay,
-        new_overlay,
-        ee::s05::f_0020e900__generated,
-        overlay_update_adapter,
-        false
-    );
-    oracle!(
-        old_comm,
-        new_comm,
-        ee::s06::f_00255898__generated,
-        comm_destroy_adapter,
-        false
-    );
-    oracle!(
         old_buddy,
         new_buddy,
         ee::s06::f_00261008__generated,
@@ -913,13 +757,6 @@ mod tests {
         new_net2,
         ee::s07::f_002639b0__generated,
         net_hook2_dtor_adapter,
-        false
-    );
-    oracle!(
-        old_voip,
-        new_voip,
-        ee::s07::f_00266cd8__generated,
-        voip_destroy_adapter,
         false
     );
     oracle!(
@@ -960,67 +797,6 @@ mod tests {
                 }
                 if seed / 28 != 0 {
                     c.bus.write32(UNWIND_AT, (seed / 7) % 3);
-                }
-            },
-            map,
-            &[],
-        );
-    }
-
-    #[test]
-    fn ov_screen_pda_template_close_boundary() {
-        // Null and removal clearing the singleton; the real dynamic destructor
-        // branch remains OPEN until its production class/table is assigned.
-        fakes::boundary_mapped(
-            old_pda,
-            new_pda,
-            12,
-            &|c, seed| {
-                setup(c, seed, 0x0020_d190);
-                if seed % 3 != 0 {
-                    c.bus.write32(global(c, PDA_TEMPLATE_GP), OBJECT);
-                }
-                if seed % 3 == 2 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-            map,
-            &[],
-        );
-    }
-
-    #[test]
-    fn ov_state_overlay_update_boundary() {
-        // Update-before-input, callback-replaced state engine, two unavailable
-        // input ports, and unwinds at the overlay and each input callback.
-        fakes::boundary_mapped(
-            old_overlay,
-            new_overlay,
-            30,
-            &|c, seed| {
-                setup(c, seed, 0x0020_e900);
-                if seed >= 10 {
-                    c.bus.write32(UNWIND_AT, seed % 5);
-                }
-            },
-            map,
-            &[],
-        );
-    }
-
-    #[test]
-    fn c_comm_system_destroy_boundary() {
-        // Null, deletion, singleton changed by deletion, and unwind.
-        fakes::boundary_mapped(
-            old_comm,
-            new_comm,
-            16,
-            &|c, seed| {
-                setup(c, seed, 0x0025_5898);
-                if seed % 4 == 0 {
-                    c.bus.write32(global(c, COMM_SYSTEM_GP), 0);
-                } else if seed % 4 == 3 {
-                    c.bus.write32(UNWIND_AT, 0);
                 }
             },
             map,
@@ -1082,26 +858,6 @@ mod tests {
             24,
             &|c, seed| {
                 setup_dtor(c, seed, 0x0026_39b0);
-            },
-            map,
-            &[],
-        );
-    }
-
-    #[test]
-    fn c_voip_man_destroy_boundary() {
-        // Null, deletion, callback-replaced singleton and unwind.
-        fakes::boundary_mapped(
-            old_voip,
-            new_voip,
-            16,
-            &|c, seed| {
-                setup(c, seed, 0x0026_6cd8);
-                if seed % 4 == 0 {
-                    c.bus.write32(global(c, VOIP_GP), 0);
-                } else if seed % 4 == 3 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
             },
             map,
             &[],

@@ -1,6 +1,6 @@
 //! n19 writer 5: the CharEquip preview camera, the CharSelect attribute bars and rider preview,
-//! the Options cheat-code matcher, the TrophyRoom widget binder and the pre-race load state's
-//! multi- and quick-play widget setup: the functions the n17 and n18 writers left legacy for
+//! the Options cheat-code matcher, and the pre-race load state's quick-play
+//! widget setup: the functions the n17 and n18 writers left legacy for
 //! budget.
 //!
 //! Persistent guest layouts (the state objects, the widgets, the riders) keep their addresses
@@ -108,11 +108,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
 }
 
-/// `StrHash` of a constant string at `address`.
-fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
-    call(c, STR_HASH, &[address as u64])
-}
-
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
 /// A typed body that calls guest code and returns `v0`.
@@ -137,127 +132,10 @@ macro_rules! value_adapter {
 const VTABLE: u32 = 0x08;
 
 const STR_HASH: u32 = 0x0031_7670;
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
-const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
 const GET_RIDER_PREVIEW: u32 = 0x001a_0548;
 const RIDER_PREVIEW_SET_VISIBLE: u32 = 0x0019_e538;
 const ANIM_RESET: u32 = 0x0031_1a50;
 const ANIM_PLAY: u32 = 0x0031_28e8;
-
-// ---------------------------------------------------------------------------------------------
-// cFEStateTrophyRoom_OnWidgetCreated (0x001d43f0, festatetrophyroom.cpp:74).
-
-/// The trophy room state (`+0x48` the image widget, `+0x4c` the info widget, `+0x54` the peak,
-/// `+0x58` the kind, `+0x9c` the selection), its widgets (`+0x18` the box index, `+0x38` the
-/// name hash) and the tables of the six event labels and their boxes.
-mod tr {
-    pub const IMAGE: u32 = 0x48;
-    pub const INFO: u32 = 0x4c;
-    pub const PEAK: u32 = 0x54;
-    pub const KIND: u32 = 0x58;
-    pub const SELECTION: u32 = 0x9c;
-    pub const W_DATA: u32 = 0x18;
-    pub const W_NAME: u32 = 0x38;
-    /// Virtual slots of the widget: `SetVisible(this, flag)` and `SetDisabled(this, flag)`.
-    pub const SLOT_VISIBLE: u32 = 0x48;
-    pub const SLOT_DISABLED: u32 = 0x40;
-    pub const STR_IMAGE: u32 = 0x004a_1fe8;
-    pub const STR_INFO: u32 = 0x004a_1ff0;
-    pub const STR_TITLE: u32 = 0x0046_6e60;
-    /// The title text ids of the kinds 0, 1, 2 and 3.
-    pub const TITLES: [u32; 4] = [0x0046_7708, 0x0046_7720, 0x0046_76f0, 0x0046_76d8];
-    pub const EVENT_NAMES: u32 = 0x0044_1600;
-    pub const EVENT_BOXES: u32 = 0x0044_1618;
-    pub const SHOW_IMAGE: u32 = 0x001d_47a0;
-    pub const COUNT_EVENTS: u32 = 0x001c_e6f0;
-    pub const SET_EVENT_NAME: u32 = 0x001c_e758;
-    pub const SECTION0_ENTRY: u32 = 0x0015_6a90;
-}
-
-/// A widget the peak has no event for: hidden (`SetVisible(0)`) and disabled (`SetDisabled(1)`).
-fn trophy_hide_widget(c: &mut Cpu, widget: u64) -> R<()> {
-    wcall(c, widget, tr::SLOT_VISIBLE, &[0])?;
-    wcall(c, widget, tr::SLOT_DISABLED, &[1])?;
-    Ok(())
-}
-
-/// Binds the trophy room's widgets by name hash: the trophy image, the (hidden) info panel, the
-/// title text from the kind's string id, and the six event labels and their boxes, which are
-/// hidden past the number of event entries of the peak (the first label shows the peak's name
-/// instead, the others the event's name). Returns the `v0` the old body leaves: the last
-/// callee's answer on the three single-widget paths, 0 after the loop.
-pub fn trophy_room_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u64> {
-    let name = rd(c, widget, tr::W_NAME);
-    let hash = hash_of(c, tr::STR_IMAGE)?;
-    if name == hash {
-        wr(c, this, tr::IMAGE, widget);
-        let selection = rd(c, this, tr::SELECTION);
-        return call(c, tr::SHOW_IMAGE, &[this, selection]);
-    }
-    let hash = hash_of(c, tr::STR_INFO)?;
-    if name == hash {
-        wr(c, this, tr::INFO, widget);
-        return wcall(c, widget, tr::SLOT_VISIBLE, &[0]);
-    }
-    let hash = hash_of(c, tr::STR_TITLE)?;
-    if name == hash {
-        let id = match rd(c, this, tr::KIND) {
-            kind @ 0..=3 => hash_of(c, tr::TITLES[kind as usize])?,
-            _ => 0,
-        };
-        return call(c, UI_TEXT_SET_TEXT_ID, &[widget, id]);
-    }
-    for i in 0..6u32 {
-        let label = c.lw(tr::EVENT_NAMES + 4 * i);
-        let hash = call(c, STR_HASH, &[label])?;
-        if name == hash {
-            let peak = rd(c, this, tr::PEAK);
-            let kind = rd(c, this, tr::KIND);
-            let count = call(c, tr::COUNT_EVENTS, &[peak, kind])?;
-            wr(c, widget, tr::W_DATA, i as u64);
-            if (count as i64) < i as i64 {
-                trophy_hide_widget(c, widget)?;
-            } else if i == 0 {
-                let library = call(c, BE_GET_INSTANCE, &[])?;
-                let interface = call(c, BE_GET_INTERFACE, &[library, 0xd])?;
-                let peak = rd(c, this, tr::PEAK);
-                let kind = rd(c, this, tr::KIND);
-                let entry = call(c, tr::SECTION0_ENTRY, &[interface, peak, kind])?;
-                let text = c.lw(entry as u32);
-                call(c, UI_TEXT_SET_STRING, &[widget, text])?;
-            } else {
-                let peak = rd(c, this, tr::PEAK);
-                let kind = rd(c, this, tr::KIND);
-                call(
-                    c,
-                    tr::SET_EVENT_NAME,
-                    &[widget, peak, kind, sx(i.wrapping_sub(1))],
-                )?;
-            }
-        } else {
-            let box_label = c.lw(tr::EVENT_BOXES + 4 * i);
-            let hash = call(c, STR_HASH, &[box_label])?;
-            if name == hash {
-                let peak = rd(c, this, tr::PEAK);
-                let kind = rd(c, this, tr::KIND);
-                let count = call(c, tr::COUNT_EVENTS, &[peak, kind])?;
-                if (count as i64) < i as i64 {
-                    trophy_hide_widget(c, widget)?;
-                }
-            }
-        }
-    }
-    Ok(0)
-}
-
-value_adapter!(
-    trophy_room_on_widget_created_a,
-    trophy_room_on_widget_created,
-    this = 0,
-    widget = 1
-);
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCharSelect_UpdateRiderPreview (0x00181ef0, festatecharselect.cpp).
@@ -682,7 +560,7 @@ pub fn char_equip_update_preview_camera_a(c: &mut Cpu) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// cGameLoadState_SetupMPWidget / SetupQPWidget (0x00246278 / 0x002464e8, festateloadhint.cpp).
+// cGameLoadState_SetupQPWidget (0x002464e8, festateloadhint.cpp).
 
 const HASH: u32 = 0x0031_7670;
 const GET_BE: u32 = 0x0014_dc80;
@@ -836,43 +714,6 @@ fn track_table_line(
     };
     let text = format_integer(c, &format, value)?;
     crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text)
-}
-
-/// `void cGameLoadState_widgetCreateMultiP(self, widget)` (0x00246278).
-pub fn setup_mp_widget(c: &mut Cpu, widget: u64) -> Flow {
-    let library = call(c, GET_BE, &[])?;
-    let interface = call(c, GET_INTERFACE, &[library, 0])?;
-    if widget_is_id(c, widget, 0x0047_ba48)? {
-        return load_peak_line(c, widget, interface);
-    }
-    let mode = c.lb(MODE_BASE.wrapping_add(0x48));
-    let name = if mode < 7 {
-        match mode {
-            0 | 4 => Some(0x0047_ba88u32),
-            1 => Some(0x0047_baa0),
-            2 => Some(0x0047_bab0),
-            3 => Some(0x0047_bac0),
-            5 | 6 => Some(0x0047_bad0),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    if let Some(name) = name
-        && widget_is_id(c, widget, name)?
-    {
-        wcall(c, widget, WIDGET_VISIBLE_SLOT, &[1])?;
-    }
-    Ok(())
-}
-
-pub fn setup_mp_widget_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let widget = abi::arg64(c, 1);
-    if setup_mp_widget(c, widget).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
 }
 
 /// `void cGameLoadState_widgetCreateQP(self, widget)` (0x002464e8).
@@ -1265,16 +1106,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "cFEStateOptions_ApplyCheatCode",
     ),
     (
-        0x001d_43f0,
-        trophy_room_on_widget_created_a,
-        "cFEStateTrophyRoom_OnWidgetCreated",
-    ),
-    (
-        0x0024_6278,
-        setup_mp_widget_a,
-        "cGameLoadState_SetupMPWidget",
-    ),
-    (
         0x0024_64e8,
         setup_qp_widget_a,
         "cGameLoadState_SetupQPWidget",
@@ -1392,16 +1223,13 @@ mod tests {
     const PROFILE_PTR: u32 = DATA + 0xa100;
     const HINT: u32 = DATA + 0xa200;
     const ENTRY_POINTER: u32 = DATA + 0xa300;
-    const DESCRIPTION: u32 = DATA + 0xa400;
     const ANIMATION: u32 = DATA + 0xa500;
     const ANIMATION2: u32 = DATA + 0xa600;
     const CODE: u32 = DATA + 0x1000;
 
-    const MODE_TROPHY: u32 = 1;
     const MODE_PREVIEW: u32 = 2;
     const MODE_CAMERA: u32 = 3;
     const MODE_CHEAT: u32 = 4;
-    const MODE_SETUP_MP: u32 = 5;
     const MODE_SETUP_QP: u32 = 6;
 
     const HASH: u32 = 0x0031_7670;
@@ -1412,12 +1240,8 @@ mod tests {
     const RESET_ANIMATION: u32 = 0x0031_1a50;
     const PLAY_ANIMATION: u32 = 0x0031_28e8;
     const APPLY_TRANSFORM: u32 = 0x0019_f2d0;
-    const SHOW_IMAGE: u32 = 0x001d_47a0;
     const SET_TEXT_ID: u32 = 0x003a_1000;
     const SET_STRING: u32 = 0x003a_0c50;
-    const COUNT_EVENTS: u32 = 0x001c_e6f0;
-    const SET_EVENT_NAME: u32 = 0x001c_e758;
-    const SECTION0_ENTRY: u32 = 0x0015_6a90;
     const WIDGET_VISIBLE: u32 = 0x003a_4a88;
     const WIDGET_DISABLED: u32 = 0x003a_4a68;
     const DIRTY: u32 = 0x003a_4a08;
@@ -1633,18 +1457,8 @@ mod tests {
                     }
                 }
             }
-            SHOW_IMAGE | SET_TEXT_ID | SET_STRING | SET_EVENT_NAME => {
+            SET_TEXT_ID | SET_STRING => {
                 answer = fakes::mix((target as u64) << 32 ^ n as u64) | 1;
-            }
-            COUNT_EVENTS => {
-                answer = c.bus.read64(COUNT_ANSWER);
-                if mutate & 8 != 0 {
-                    c.bus.write32(THIS + 0x54, 1);
-                    c.bus.write32(THIS + 0x58, 3);
-                }
-            }
-            SECTION0_ENTRY => {
-                answer = wide(ENTRY_POINTER, seed);
             }
             WIDGET_VISIBLE | WIDGET_DISABLED => {
                 answer = 0;
@@ -2261,75 +2075,6 @@ mod tests {
         c.bus.write32(UNWIND_AT, u32::MAX);
     }
 
-    fn keep(_c: &mut Cpu, _record: &[u64; 7]) -> fakes::Map {
-        fakes::Map::Keep
-    }
-
-    // ----- cFEStateTrophyRoom_OnWidgetCreated (0x001d43f0) --------------------------------
-
-    fn trophy_setup(c: &mut Cpu, seed: u32) {
-        machine(c, seed, 0x001d_43f0);
-        c.bus.write32(MODE, MODE_TROPHY);
-        c.bus
-            .write32(MUTATE, if seed % 8 == 0 { 8 | 16 } else { 0 });
-        c.bus
-            .write32(UNWIND_AT, if seed < 160 { u32::MAX } else { seed % 12 });
-        crate::event_names::fill(c, LABEL_TEXT);
-        let labels: Vec<u32> = {
-            let mut v = vec![0x004a_1fe8, 0x004a_1ff0, 0x0046_6e60, 0];
-            for i in 0..6u32 {
-                v.push(c.bus.read32(0x0044_1600 + 4 * i));
-            }
-            for i in 0..6u32 {
-                v.push(c.bus.read32(0x0044_1618 + 4 * i));
-            }
-            v
-        };
-        let label = sel(seed, 1, &labels);
-        let name_hash = if label == 0 { 0 } else { hash_guest(c, label) };
-        c.bus.write32(WIDGET + 0x38, name_hash);
-        c.bus.write32(WIDGET + 8, TABLE);
-        c.bus.write32(WIDGET_B + 8, TABLE);
-        for (table, delta) in [(TABLE, 16i16), (VTABLE_B, -16i16)] {
-            table_slot(c, table, 0x48, delta, WIDGET_VISIBLE);
-            table_slot(c, table, 0x40, -delta, WIDGET_DISABLED);
-        }
-        c.bus.write32(THIS + 0x54, sel(seed, 2, &[0u32, 1, 2, 3]));
-        c.bus
-            .write32(THIS + 0x58, sel(seed, 3, &[0u32, 1, 2, 3, 4, 0xffff_ffff]));
-        c.bus.write32(THIS + 0x9c, seed);
-        c.bus.write32(THIS + 0x48, WIDGET);
-        c.bus.write32(THIS + 0x4c, WIDGET);
-        c.bus.write64(
-            COUNT_ANSWER,
-            sel(
-                seed,
-                4,
-                &[0u64, 1, 2, 3, 5, 6, u64::MAX, 0x1_0000_0001, 0x8000_0000],
-            ),
-        );
-        c.bus.write32(ENTRY_POINTER, DESCRIPTION);
-        c.bus.write32(DESCRIPTION, DATA + 0x800);
-        c.g[A0][0] = wide(THIS, seed);
-        c.g[A1][0] = wide(WIDGET, seed + 1);
-        c.g[A2][0] = wide(0x1234, seed + 2);
-        c.g[A3][0] = wide(0x5678, seed + 3);
-        c.pc = 0x001d_43f0;
-    }
-
-    #[test]
-    fn trophy_room_on_widget_created_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001d43f0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
-        fn typed(c: &mut Cpu) {
-            trophy_room_on_widget_created_a(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
-        fakes::boundary_mapped(old, typed, 192, &|c, seed| trophy_setup(c, seed), keep, &[]);
-    }
-
     // ----- cFEStateCharSelect_UpdateRiderPreview (0x00181ef0) -----------------------------
 
     fn preview_setup(c: &mut Cpu, seed: u32, unwind: bool) {
@@ -2638,7 +2383,7 @@ mod tests {
         );
     }
 
-    // ----- cGameLoadState_SetupMPWidget (0x00246278) / SetupQPWidget (0x002464e8) -----------
+    // ----- cGameLoadState_SetupQPWidget (0x002464e8) ---------------------------------------
 
     const STRCPY: u32 = 0x0041_66f4;
     const LOWERCASE: u32 = 0x002c_2868;
@@ -2756,40 +2501,6 @@ mod tests {
         c.bus.write64(SHORT_NAME_ANSWER, wide(SHORT_NAME, seed));
     }
 
-    fn setup_mp_setup(c: &mut Cpu, seed: u32, unwind: bool) {
-        machine(c, seed, 0x0024_6278);
-        c.bus.write32(MODE, MODE_SETUP_MP);
-        c.bus
-            .write32(MUTATE, if seed % 6 == 0 { 1 | 32 | 128 } else { 0 });
-        c.bus.write32(TEXT_ALLOC_CALLS, 0);
-        if unwind {
-            c.bus.write32(UNWIND_AT, seed % 16);
-        }
-        setup_text_widgets(c, seed);
-        setup_localization(c, seed);
-        c.bus
-            .write64(PEAK_ANSWER, sel(seed, 10, &[0u64, 1, 2, 3, 4, u64::MAX]));
-        let mode_byte = sel(seed, 11, &[0u8, 1, 2, 3, 4, 5, 6, 7, 0xff]);
-        c.bus.write8(0x0053_5c10, mode_byte);
-        let names = [
-            0x0047_ba48u32,
-            0x0047_ba88,
-            0x0047_baa0,
-            0x0047_bab0,
-            0x0047_bac0,
-            0x0047_bad0,
-            0x0047_bc18,
-        ];
-        let key = names[sel(seed, 12, &[0usize, 1, 2, 3, 4, 5, 6])];
-        let id = hash_guest(c, key);
-        c.bus.write32(WIDGET + 0x38, id);
-        c.g[A0][0] = wide(THIS, seed);
-        c.g[A1][0] = wide(WIDGET, seed + 1);
-        c.g[A2][0] = wide(0x1234, seed + 2);
-        c.g[A3][0] = wide(0x5678, seed + 3);
-        c.pc = 0x0024_6278;
-    }
-
     fn setup_qp_setup(c: &mut Cpu, seed: u32, unwind: bool) {
         machine(c, seed, 0x0024_64e8);
         c.bus.write32(MODE, MODE_SETUP_QP);
@@ -2887,26 +2598,6 @@ mod tests {
             | 0x0041_2608 | 0x0041_2550 | 0x0041_2500 | 0x0041_26a0 => fakes::Map::Drop(0),
             _ => fakes::Map::Keep,
         }
-    }
-
-    #[test]
-    fn setup_mp_widget_boundary() {
-        fakes::boundary_mapped(
-            ee::s06::f_00246278__generated,
-            setup_mp_widget_a,
-            160,
-            &|c, seed| setup_mp_setup(c, seed, false),
-            setup_map,
-            &[],
-        );
-        fakes::boundary_mapped(
-            ee::s06::f_00246278__generated,
-            setup_mp_widget_a,
-            48,
-            &|c, seed| setup_mp_setup(c, seed, true),
-            setup_map,
-            &[],
-        );
     }
 
     #[test]
