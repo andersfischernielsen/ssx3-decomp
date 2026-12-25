@@ -48,7 +48,7 @@ const MPEG_SYS: u32 = 0x40;
 
 /// Callback table entry layout relative to the system block + `8 * index`:
 /// the function pointer at `+0xc`, its argument at `+0x10`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const CB_ENTRY_STRIDE: u32 = 8;
 const CB_FN: u32 = 0x0c;
 const CB_ARG: u32 = 0x10;
@@ -647,7 +647,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -72,12 +72,12 @@ const REPLAY_CHECK_INSTANT_REPLAY: u32 = 0x0027_05b0;
 /// `SSXApp` pointer (`gp - 0x848`), its `Game` at `+0x84` and the game's world at `+0xc` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_WORLD: u32 = 0xc;
 /// The world: the rider count and the rider pointers.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_RIDER_COUNT: u32 = 0x7c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_RIDERS: u32 = 0x40;
 /// A rider's object is at `+0x18`; the object's replay-id part (vtable pointer first) is at
 /// `+0x6c0` and its replay part at `+0x790`.
@@ -3647,7 +3647,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_51a0, a5_instance_advance, "InSeq_InstanceAdvance"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};

@@ -993,7 +993,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // A fake sometimes changes the state behind the caller's back (the font pointer, a texture, the
 // mission id, the layer word), so only reads at the old body's own points pass.
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};

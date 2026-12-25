@@ -46,11 +46,11 @@ const LIBMPEG_FLUSH_BITS: u32 = 0x0040_71f8;
 const LIBMPEG_SHOW_BITS: u32 = 0x0040_70f0;
 const LIBMPEG_IPU_VDEC: u32 = 0x0040_6f78;
 const LIBMPEG_ERROR: u32 = 0x0040_34a8;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIBMPEG_MOTION_VECTORS: u32 = 0x0040_6b00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIBMPEG_MOTION_VECTOR: u32 = 0x0040_6ca0;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const LIBMPEG_DECODE_MOTION_VECTOR: u32 = 0x0040_6a78;
 const LIBMPEG_DECODE_DM_VECTOR: u32 = 0x0040_5e10;
 const LIBMPEG_IPU_FROM_DMA_START: u32 = 0x0040_8af8;
@@ -92,7 +92,7 @@ const DEC_QUANTISER_SCALE: u32 = 0x1b4;
 const DEC_SLOT_INDEX: u32 = 0x810;
 const DEC_MPEG2: u32 = 0x848;
 const DEC_CALLBACK: u32 = 0x858;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const DEC_RECORD_STRIDE: u32 = 0x140;
 const DEC_CLEAR_OFFSET: u32 = 0x594;
 const DEC_SKIP_OFFSET: u32 = 0x6cc;
@@ -1086,7 +1086,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fake_call, fall_back, hook, prev_cell};

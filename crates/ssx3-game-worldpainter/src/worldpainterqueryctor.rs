@@ -69,7 +69,7 @@ const GP_QUERY_LIST_HEAD: u32 = 0x790; // gp + 0x790 (D_004A3880)
 
 // The header chain `*(*(*(gp-0x848)+0x84)+0x10)+8` and its sections.
 const WORLD_PAINT_MAN: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const WORLD_HEADER_OWNER: u32 = 0x10;
 const WORLD_HEADER: u32 = 0x08;
 const HEADER_SECTIONS: u32 = 0x04;
@@ -577,7 +577,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

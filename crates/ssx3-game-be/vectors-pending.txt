@@ -1,0 +1,16 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+be::tests::be_library_load_state_boundary
+beintplayer::tests::be_new_player_int_get_char_record_field_27c_boundary
+beintplayer::tests::be_new_player_int_get_char_state_flag_boundary
+beintplayer::tests::be_new_player_int_get_control_map_boundary
+beintplayer::tests::be_new_player_int_get_first_time_wc_flag_boundary
+beintplayer::tests::be_new_player_int_get_pad_index_by_slot_boundary
+beintplayer::tests::be_new_player_int_get_peak_flag_b_boundary
+beintplayer::tests::be_new_player_int_get_rider_state_flag_boundary
+beintplayer::tests::be_new_player_int_get_slot_flag3_boundary
+beintplayer::tests::be_new_player_int_get_vibration_boundary
+beintplayer::tests::be_new_player_int_has_event_record_boundary
+beintplayer::tests::benew_player_int_is_char_profile_flag_clear_boundary
+beintplayer::tests::benewplayerint_get_alt_character_by_slot_boundary

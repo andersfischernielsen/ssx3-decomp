@@ -162,7 +162,7 @@ fn aggression(c: &mut Cpu) {
     adapt(c, AGGRESSION_GP, be_aggression_int_get_instance);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};

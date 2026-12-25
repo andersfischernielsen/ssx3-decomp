@@ -600,32 +600,31 @@ macro_rules! adapter {
     };
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(
     reset_adapter | c,
     a | be_reset_player_profile(c, a[1] as i8)
 );
 adapter!(phase_adapter | c, a | be_library_set_phase(c, a[0]));
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(
     close_adapter | c,
     a | c_comm_system_close_channel(c, a[0], a[1] as u32)
 );
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(comm_destroy_adapter | c, _a | c_game_comm_destroy(c));
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(lobby_update_adapter | c, a | lobby_man_update(c, a[0]));
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(lobby_destroy_adapter | c, _a | lobby_man_destroy(c));
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(connect_adapter | c, a | net_update_connect(c, a[0]));
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 adapter!(setup_adapter | c, a | net_update_game_setup(c, a[0]));
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0014_de68, phase_adapter, "BELibrary_SetPhase")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

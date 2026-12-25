@@ -1,0 +1,14 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+font_2::tests::font_find_line_break_value_matches_old_body
+graphicsman_4::tests::emitter_setup_boundary
+graphicsman_5::tests::ps2_graphics_man_build_depth_fog_clut_boundary
+lightman_4::tests::tex_man_swizzle_t4_page_boundary
+lightman_4::tests::tex_man_swizzle_t8_page_boundary
+model_view::tests::graphics_man_draw_model_simple_boundary
+text_draw::tests::draw_text_boundary
+text_draw::tests::draw_text_centered_boundary
+text_draw::tests::measure_text_boundary
+viewport_rect::tests::ps2_graphics_man_set_scissor_clamped_boundary
+viewport_rect::tests::ps2_graphics_man_set_viewport_rect_boundary

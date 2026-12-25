@@ -38,7 +38,7 @@ const EXPF: u32 = 0x0040_d758;
 // --- Section tree, box and light layouts. ------------------------------------------------------
 
 // Section tree node.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const NODE_BOX_MIN: u32 = 0x00;
 const NODE_BOX_MAX: u32 = 0x10;
 const NODE_LEFT_PLANE: u32 = 0x20;
@@ -301,7 +301,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

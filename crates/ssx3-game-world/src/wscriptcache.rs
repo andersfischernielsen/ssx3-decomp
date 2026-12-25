@@ -75,16 +75,16 @@ const SNDSTRM_QUEUE_FILE: u32 = 0x003b_7de8;
 const GP_SSX_APP: u32 = 0x848;
 const SSX_APP_GAME: u32 = 0x84;
 /// Game module fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_OCCLUSION_MAN: u32 = 0x8c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_WORLD_LIGHT_MAN: u32 = 0x90;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0x0c;
 /// `cAI` fields: the rider pointers and their count.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
 
 /// `D_004A47B8` (`gp + 0x16c8`), the relocation table pointer.
@@ -1478,7 +1478,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -867,7 +867,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 /// world's hash cell with its eight octant roots and tables, the world's two-level rail
 /// reference table, a rail track with segments, the gated fake bodies for the world getters and
 /// the register-level hash calls (they log what they are lent), and the box builders.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) mod nash_fx {
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::Cpu;
@@ -1029,7 +1029,7 @@ pub(crate) mod nash_fx {
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -1,0 +1,14 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+seg_14b10::tests::trick_build_name_value_matches_old_body
+seg_2fe810_11::tests::ipu_from_dma_handler_matches_the_generated_body
+seg_2fe810_2::tests::kernel_rem_pio2f_boundary
+seg_2fe810_3::tests::libmpeg_add_bs_dma_chain_boundary
+seg_2fe810_3::tests::libmpeg_fetch_ref_blocks_boundary
+seg_2fe810_3::tests::libmpeg_reset_ipu_boundary
+seg_325220::tests::i_rotate_thread_ready_queue_boundary
+seg_325220::tests::i_suspend_thread_checked_boundary
+seg_325220::tests::i_wakeup_thread_signal_boundary
+seg_325220::tests::sce_sif_init_iop_heap_boundary
+seg_325220::tests::sce_sif_rpc_request_end_boundary

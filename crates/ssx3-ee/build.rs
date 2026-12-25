@@ -4,7 +4,9 @@
 //!
 //! The skeleton has what the hand-written crates name: the function table, the
 //! override slots, `set_override`/`get_override`/`generated_body` and the shard
-//! modules. Its generated bodies panic. The real code is compiled into this
+//! modules. Its generated bodies panic. Its slot wrappers record the call
+//! (`prof::enter`) as the generated ones do, so the differential tests see the
+//! same calls with or without the oracle (`ssx3_game_base::difftest::vectors`). The real code is compiled into this
 //! crate as the same modules (each shard file is a module; the `ssx3_ee_sNN`
 //! paths in the generated code resolve to the crate root).
 
@@ -63,7 +65,7 @@ fn skeleton(rows: &[Symbol]) -> String {
             if r.slot {
                 let _ = writeln!(
                     out,
-                    "    pub fn f_{a}(c: &mut Cpu) {{ ssx3_ee_rt::census::enter(0x{a}); unsafe {{ OVERRIDE_{up}(c) }}; ssx3_ee_rt::census::exit(); }}\n    \
+                    "    pub fn f_{a}(c: &mut Cpu) {{ ssx3_ee_rt::prof::enter(c, 0x{a}); ssx3_ee_rt::census::enter(0x{a}); unsafe {{ OVERRIDE_{up}(c) }}; ssx3_ee_rt::census::exit(); }}\n    \
                      pub fn f_{a}__generated(c: &mut Cpu) {{ absent(c) }}\n    \
                      pub static mut OVERRIDE_{up}: fn(&mut Cpu) = f_{a}__generated;"
                 );

@@ -466,6 +466,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "ctor"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "634fddd2efdd9320b175eef51a91fa8c787e76f8f848024daf372cf4fd286392"
+dependencies = [
+ "link-section",
+ "linktime-proc-macro",
+]
+
+[[package]]
 name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -573,7 +583,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1032,6 +1042,18 @@ dependencies = [
  "libc",
  "pkg-config",
 ]
+
+[[package]]
+name = "link-section"
+version = "0.19.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91d3c7928816ab9ebef4682f0ade7e64c74f0ecd50428cef4eeaa5aa62155307"
+
+[[package]]
+name = "linktime-proc-macro"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e57c38c1e860fd37c604281cdfb1dd2216977fd76a50f85ba2f388ef3219616"
 
 [[package]]
 name = "linux-raw-sys"
@@ -1938,7 +1960,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2178,6 +2200,7 @@ dependencies = [
 name = "ssx3-game"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "png",
  "ssx3-core",
  "ssx3-ee",
@@ -2223,9 +2246,11 @@ dependencies = [
 name = "ssx3-game-ai"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-ps2",
@@ -2235,9 +2260,11 @@ dependencies = [
 name = "ssx3-game-animation"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-util",
  "ssx3-ps2",
@@ -2247,6 +2274,7 @@ dependencies = [
 name = "ssx3-game-base"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
@@ -2257,9 +2285,11 @@ dependencies = [
 name = "ssx3-game-be"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-sys",
  "ssx3-ps2",
@@ -2269,9 +2299,11 @@ dependencies = [
 name = "ssx3-game-bx"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-sys",
  "ssx3-ps2",
@@ -2281,9 +2313,11 @@ dependencies = [
 name = "ssx3-game-camera"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-bx",
  "ssx3-game-intersect",
@@ -2296,9 +2330,11 @@ dependencies = [
 name = "ssx3-game-dirtysock"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-bx",
  "ssx3-game-sys",
@@ -2309,9 +2345,11 @@ dependencies = [
 name = "ssx3-game-fe"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-bx",
@@ -2334,9 +2372,11 @@ dependencies = [
 name = "ssx3-game-input"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2345,9 +2385,11 @@ dependencies = [
 name = "ssx3-game-intersect"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-util",
@@ -2358,9 +2400,11 @@ dependencies = [
 name = "ssx3-game-lib"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2369,9 +2413,11 @@ dependencies = [
 name = "ssx3-game-luno"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2380,9 +2426,11 @@ dependencies = [
 name = "ssx3-game-main"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-bx",
  "ssx3-game-input",
@@ -2397,9 +2445,11 @@ dependencies = [
 name = "ssx3-game-mem"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2408,9 +2458,11 @@ dependencies = [
 name = "ssx3-game-misc"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-ai",
  "ssx3-game-animation",
  "ssx3-game-base",
@@ -2428,9 +2480,11 @@ dependencies = [
 name = "ssx3-game-movie"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2439,9 +2493,11 @@ dependencies = [
 name = "ssx3-game-object"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-intersect",
  "ssx3-ps2",
@@ -2451,9 +2507,11 @@ dependencies = [
 name = "ssx3-game-path"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2462,9 +2520,11 @@ dependencies = [
 name = "ssx3-game-render"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-ps2",
@@ -2474,9 +2534,11 @@ dependencies = [
 name = "ssx3-game-replay"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-input",
  "ssx3-ps2",
@@ -2486,9 +2548,11 @@ dependencies = [
 name = "ssx3-game-scripter"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-input",
  "ssx3-ps2",
@@ -2498,9 +2562,11 @@ dependencies = [
 name = "ssx3-game-seg"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-sys",
  "ssx3-ps2",
@@ -2510,9 +2576,11 @@ dependencies = [
 name = "ssx3-game-sound"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-intersect",
  "ssx3-game-sys",
@@ -2525,9 +2593,11 @@ dependencies = [
 name = "ssx3-game-sys"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-printf",
  "ssx3-ps2",
@@ -2537,9 +2607,11 @@ dependencies = [
 name = "ssx3-game-ui"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-sys",
  "ssx3-game-util",
@@ -2550,9 +2622,11 @@ dependencies = [
 name = "ssx3-game-util"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-input",
  "ssx3-ps2",
@@ -2562,9 +2636,11 @@ dependencies = [
 name = "ssx3-game-visualfx"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-object",
@@ -2577,9 +2653,11 @@ dependencies = [
 name = "ssx3-game-world"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-bx",
  "ssx3-game-intersect",
@@ -2591,9 +2669,11 @@ dependencies = [
 name = "ssx3-game-worldpainter"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-bx",
  "ssx3-game-sys",
@@ -2604,9 +2684,11 @@ dependencies = [
 name = "ssx3-game-wscript"
 version = "0.1.0"
 dependencies = [
+ "ctor",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game",
  "ssx3-game-base",
  "ssx3-game-world",
  "ssx3-ps2",
@@ -3401,7 +3483,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3673,7 +3755,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

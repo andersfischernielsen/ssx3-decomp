@@ -498,7 +498,6 @@ fn a_get_active_state(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::Rng;

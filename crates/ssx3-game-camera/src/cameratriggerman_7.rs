@@ -332,7 +332,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::{a_camera_line_bound_obj_clamp_point, a_camera_trigger_man_remove_trigger_regions};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

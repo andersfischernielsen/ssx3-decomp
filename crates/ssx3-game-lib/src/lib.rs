@@ -21,3 +21,5 @@ pub mod memory;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [mc::TYPED, memory::TYPED].concat()
 }
+
+ssx3_game_base::test_ports!();

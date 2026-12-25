@@ -443,7 +443,7 @@ fn collect_instances(c: &mut Cpu) {
 /// What the tests of the walk, the collectors and the classifiers share: the
 /// hand-written VU0 routines for the generated twins, a view with occluders in
 /// VU0's data memory, and items around it.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 pub(crate) mod scene {
     use crate::difftest::{Rng, put_vec};
     use ssx3_ee_rt::Cpu;
@@ -529,7 +529,6 @@ pub(crate) mod scene {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, fill, put_vec, put_words, scramble};

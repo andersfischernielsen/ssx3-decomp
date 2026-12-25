@@ -451,7 +451,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "RiderWipeoutState_UpdateGround",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const WORLD_MATERIALS: u32 = 0x44;
 

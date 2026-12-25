@@ -290,7 +290,7 @@ pub const PENDING_CONTINUATION_PROOFS: &[(u32, GuestFn, &str)] = &[
     (0x001e_3408, unread_adapter, "MessageCenter_GetUnreadCount"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};

@@ -3566,7 +3566,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // the oracle's own call log). Fixtures live in this unit's data range.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
