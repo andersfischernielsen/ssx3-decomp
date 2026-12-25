@@ -2038,7 +2038,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng, SP as STACK};
@@ -2873,6 +2873,18 @@ mod tests {
 
     fn typed_thread_pass(c: &mut Cpu) {
         let _ = ee_thread_pass(c);
+    }
+
+    /// Let [`ee_thread_pass`] mix on `c`, with every function it calls a fake.
+    pub(crate) fn fake_mixing_pass(c: &mut Cpu) {
+        install();
+        c.hooks.miss = miss_hook;
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write8(SND_SYNC + Y_MIX_FLAG, 1);
+        c.bus.write32(PRE_MIX_HOOK, fake_target(1));
+        c.bus.write32(LAST_HOOK, fake_target(2));
+        c.bus.write32(SND_SYNC + Y_SWAP_A, BASE + 0x300);
+        c.bus.write32(SND_SYNC + Y_SWAP_B, BASE + 0x310);
     }
 
     /// Idle passes (mix flag clear) and whole passes with the optional hooks, the scratchpad DMA

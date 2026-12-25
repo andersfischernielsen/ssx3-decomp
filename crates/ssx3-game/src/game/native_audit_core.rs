@@ -245,10 +245,10 @@ pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
     Ok(())
 }
 
-/// `void SSXAudioSystem_RiderRelease(SSXAudioSystem*)` (0x289af8): the callers' second argument
-/// (the rider) is not read.
-pub fn ssx_audio_system_rider_release(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, KILL_RIDER_TIMERS, [this])?;
+/// `void SSXAudioSystem_RiderRelease(SSXAudioSystem*, Rider*)` (0x289af8): stops the sounds that
+/// belong to the rider.
+pub fn ssx_audio_system_rider_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
+    gcall(c, KILL_RIDER_TIMERS, [this, rider])?;
     Ok(())
 }
 
@@ -280,7 +280,7 @@ pub fn bank_monitor_find_instance(c: &mut Cpu, bm: u32, id: u64, kind: u64) -> R
 
 /// `void BankMonitor_StopHandle(BankMonitor*, id, kind, float fade)` (0x2ad5f0): the found
 /// instance is reset (`fade == 0`) or faded out. `fade` is in `f12`, which the search calls see
-/// too. The audit's `a3` is stale.
+/// too and may change, so it is loaded again for the fade. The audit's `a3` is stale.
 pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: FpuF32) -> R<()> {
     c.f[12] = fade.0;
     let instance = bank_monitor_find_instance(c, bm, id, kind)?;
@@ -290,6 +290,7 @@ pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: 
     if fade.eq_s(FpuF32::ZERO) {
         gcall(c, BANK_RESET, [instance])?;
     } else {
+        c.f[12] = fade.0;
         gcall(c, BANK_FADE_VOLUME, [instance, SIGNED_MINUS_ONE, 1])?;
     }
     Ok(())
@@ -758,7 +759,7 @@ fn a_replay_on_rider_reset(c: &mut Cpu) {
 
 fn a_ssx_audio_system_rider_release(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ssx_audio_system_rider_release(c, arg(c, 0));
+    let r = ssx_audio_system_rider_release(c, arg(c, 0), arg(c, 1));
     done(c, ra, r);
 }
 
@@ -904,9 +905,10 @@ mod tests {
     /// What the method-table fakes answer (by call index modulo 16) and the `f14` they saw.
     const VSCRIPT: u32 = W + 0x10;
     const F14LOG: u32 = W + 0x50;
-    /// `TrackSound`'s `t0` / `t1`, the recorded curve buffers.
+    /// `TrackSound`'s `t0` / `t1`, `KillRiderTimers`' rider, the recorded curve buffers.
     const REC_T0: u32 = W + 0x90;
     const REC_T1: u32 = W + 0x94;
+    const REC_RIDER: u32 = W + 0x98;
     const REC_N: u32 = W + 0xa0;
     const REC: u32 = W + 0x100;
     /// What `BankInstance_PollFree` answers per instance.
@@ -1029,7 +1031,9 @@ mod tests {
         c.bus.write32(REC_N, n + 1);
     }
 
+    /// The real call may destroy `f12`.
     fn poll(c: &mut Cpu) -> u32 {
+        c.f[12] = 0x7f7f_dead;
         let n = ((c.g[A0][0] as u32).wrapping_sub(INST) / INSTANCE_SIZE) & 63;
         c.bus.read32(POLLS + 4 * n)
     }
@@ -1082,7 +1086,12 @@ mod tests {
             c.f[0] = ans(c, A_CURVE_TABLE);
             0
         };
-        fake_kill_timers s07 OVERRIDE_00292AE8 f_00292ae8__generated |_| 0;
+        fake_kill_timers s07 OVERRIDE_00292AE8 f_00292ae8__generated |c| {
+            // The harness takes a 0 in `a1` for an argument that is not passed.
+            let rider = c.g[A1][0] as u32;
+            c.bus.write32(REC_RIDER, rider);
+            0
+        };
         fake_tracked s08 OVERRIDE_00295028 f_00295028__generated |c| ans(c, A_TRACKED);
         fake_track_sound s08 OVERRIDE_00295628 f_00295628__generated |c| {
             let (t0, t1) = (c.g[T0][0] as u32, c.g[T1][0] as u32);
@@ -1420,7 +1429,7 @@ mod tests {
         );
     }
 
-    /// One call with the argument in `a0`; the second argument is not read.
+    /// One call with both arguments passed on.
     #[test]
     fn ssx_audio_system_rider_release_boundary() {
         fakes::boundary_mapped(
