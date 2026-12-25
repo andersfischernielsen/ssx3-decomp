@@ -8,7 +8,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameCamera;
+use ssx3_game_base::race::{GameCamera, read_chase};
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
 const GET_HIPS_POSITION: u32 = 0x0011_ff48;
@@ -26,8 +26,6 @@ const ALGORITHM_POST_UPDATE: u32 = 0x40;
 
 const MANUAL_ALGORITHMS: u32 = 8;
 const CHASE_TARGET: u32 = 0x20;
-const ALGORITHM_TARGET: u32 = 0x30;
-const RESET_PENDING: u32 = 0x2f0;
 
 /// `RiderCameraTarget` rider and the interface at the rider's +0x6c0.
 const TARGET_RIDER: u32 = 4;
@@ -195,7 +193,7 @@ fn a_target_velocity(c: &mut Cpu) {
 
 /// One tick of a chase algorithm: a pending reset, the update, the post-update.
 fn chase_tick(c: &mut Cpu, algorithm: u64, state: u64) -> Flow {
-    if Addr(algorithm as u32).off(RESET_PENDING).lw(c) != 0 {
+    if read_chase(c, algorithm as u32, |a| a.do_snap) != 0 {
         call_method(c, algorithm, ALGORITHM_VTABLE, ALGORITHM_RESET, 0x0016_251c)?;
     }
     call_method(
@@ -225,7 +223,7 @@ fn a_chase_tick(c: &mut Cpu) {
 fn chase_reset(c: &mut Cpu, algorithm: u64) -> Flow {
     let base = Addr(algorithm as u32);
     let table = base.off(ALGORITHM_VTABLE).lw(c);
-    let target = Addr(base.off(ALGORITHM_TARGET).read_u32(c));
+    let target = Addr(read_chase(c, algorithm as u32, |a| a.target));
     // The adjusted object is computed before the rider is asked, the method is
     // read after it.
     let reset = Addr(table as u32).off(ALGORITHM_RESET_FOR_RIDER);

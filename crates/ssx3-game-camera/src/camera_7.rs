@@ -32,7 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,29 +73,8 @@ const TARGET_RIDER: u32 = 0x4;
 const STATE_LANDING_NORMAL: u32 = 0x20;
 const STATE_LANDING_VELOCITY: u32 = 0x10;
 
-// The look-at chase algorithm (`cLookAtChaseAlgorithm`).
-/// The camera target position (`CamTargetPos`), the target object (the rig, whose first word is
-/// the vtable of its virtual methods) and the eye (`Position`).
-const CA_FOCUS: u32 = 0x20;
-const CA_RIG: u32 = 0x30;
-const CA_EYE: u32 = 0x40;
-const HP_INBOUND_LOOK: u32 = 0x110;
-const HP_EXIT_LOOK: u32 = 0x120;
-const HP_ROTATOR: u32 = 0x130;
-const HP_NEW_LOOK: u32 = 0x140;
-const HP_FULL_OUT: u32 = 0x150;
-const HP_OUT: u32 = 0x160;
-const HP_BLEND_OUT_LAST_LOOK: u32 = 0x170;
-const HP_BLEND_OUT_LAST_DELTA: u32 = 0x180;
-const HP_INIT_WAIT: u32 = 0x22c;
-const HP_TIME_TO_LAND: u32 = 0x230;
-const HP_TIME_IN_AIR: u32 = 0x234;
-const HP_ROTATOR_ANGLE: u32 = 0x238;
-const HP_BLEND_OUT_TIME_LEFT: u32 = 0x23c;
-const HP_CROSS_BLEND_LEFT: u32 = 0x240;
-const HP_CROSS_BLEND_TOTAL: u32 = 0x244;
-const HP_DOING: u32 = 0x2d0;
-const HP_INITIALIZED: u32 = 0x2d8;
+// The look-at chase algorithm (`cLookAtChaseAlgorithm`): its named fields are `ChaseAlgorithm`
+// fields; the half-pipe ease curve at `+0x334` lies in the raw spline block.
 const HP_ANGLE_SPLINE: u32 = 0x334;
 /// The chase setup (`info`): the target position (`+0x10`) and velocity (`+0x20`).
 const INFO_TPOS: u32 = 0x10;
@@ -118,10 +97,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -149,10 +124,13 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
+/// A `ChaseAlgorithm` vector field (float bits) as VU lanes, and back.
+fn vq(a: [u32; 4]) -> V4 {
+    a.map(VuF32)
+}
+
+fn uq(v: V4) -> [u32; 4] {
+    v.map(|x| x.0)
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -320,31 +298,32 @@ pub fn debug_printf_stub(fmt: u64) -> u64 {
 /// the half-pipe normal, bent toward the wall's side), its component along the normal, the
 /// rotator axis and angle, and the nine-key ease curve.
 fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()> {
-    let focus = rdq(c, this + CA_FOCUS);
-    let eye = rdq(c, this + CA_EYE);
+    let (focus, eye) = read_chase(c, this, |a| (vq(a.target_pos), vq(a.position)));
     let v272 = vsub(focus, eye);
-    wrq(c, this + HP_INBOUND_LOOK, v272);
+    with_chase(c, this, |a| a.half_pipe_inbound_look = uq(v272));
     let dist = fp(vlength(v272));
 
     // `MAX(total air time - wait, 2.3)` with the total air time asked twice when it is kept.
-    let rig = rd32(c, this + CA_RIG);
+    let rig = read_chase(c, this, |a| a.target);
     gvcall(c, rig, 0, SLOT_TOTAL_AIR_TIME, &NO_ARGS)?;
-    let wait = rdf(c, this + HP_INIT_WAIT);
+    let wait = FpuF32(read_chase(c, this, |a| a.half_pipe_init_wait));
     let mut dur = FpuF32(c.f[0]) - wait;
     let floor = lit(c, 0x691c);
     if floor.le(dur) {
         gvcall(c, rig, 0, SLOT_TOTAL_AIR_TIME, &NO_ARGS)?;
-        let wait = rdf(c, this + HP_INIT_WAIT);
+        let wait = FpuF32(read_chase(c, this, |a| a.half_pipe_init_wait));
         dur = FpuF32(c.f[0]) - wait;
     } else {
         dur = floor;
     }
-    wrf(c, this + HP_TIME_TO_LAND, dur);
-    wrf(c, this + HP_BLEND_OUT_TIME_LEFT, blend_out);
-    wr32(c, this + HP_TIME_IN_AIR, 0);
+    with_chase(c, this, |a| {
+        a.half_pipe_time_to_land = dur.0;
+        a.half_pipe_blend_out_time_left = blend_out.0;
+        a.half_pipe_time_in_air = 0;
+    });
 
     // The half-pipe normal, and the side vector `Z x up`, turned to face the velocity.
-    let rig = rd32(c, this + CA_RIG);
+    let rig = read_chase(c, this, |a| a.target);
     gvcall(c, rig, 0, SLOT_HALF_PIPE_NORMAL, &NO_ARGS)?;
     let up_at = c.g[V0][0] as u32;
     let up = c.peek_at(&[up_at], |c| rdq(c, up_at));
@@ -378,7 +357,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
     let nn = fp(vdot(up, up));
     let vn = fp(vdot(v288, up));
     let v336 = vscale(up, vu(vn.div(nn)));
-    wrq(c, this + HP_FULL_OUT, v336);
+    with_chase(c, this, |a| a.half_pipe_full_out = uq(v336));
     // Pushed 200 sideways and 100 down when it would pass close to the normal.
     let lat = vsub(v288, v336);
     let limit = lit(c, 0x6910);
@@ -392,11 +371,11 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
             v288 = vsub(v288, vscale(zaxis, vu(FpuF32(0x42c8_0000))));
         }
     }
-    wrq(c, this + HP_EXIT_LOOK, v288);
+    with_chase(c, this, |a| a.half_pipe_exit_look = uq(v288));
 
     // The rotator: the axis (inbound x exit) and the angle term (pi/2 - asin of the cosine).
     let rotator = vnormalize(vcross(v272, v288));
-    wrq(c, this + HP_ROTATOR, rotator);
+    with_chase(c, this, |a| a.half_pipe_rotator = uq(rotator));
     let d272 = fp(vdot(v272, v272));
     let d288 = fp(vdot(v288, v288));
     let len = (d272 * d288).sqrt();
@@ -417,7 +396,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
         let asin = FpuF32(c.f[0]);
         lit(c, 0x6908) - asin
     };
-    wrf(c, this + HP_ROTATOR_ANGLE, ang);
+    with_chase(c, this, |a| a.half_pipe_rotator_angle = ang.0);
 
     // The nine-key ease curve.
     let spline = this.wrapping_add(HP_ANGLE_SPLINE);
@@ -447,7 +426,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
         c.f[13] = y;
         gcall(c, SPLINE_ADD, [spline])?;
     }
-    wr32(c, this + HP_INITIALIZED, 1);
+    with_chase(c, this, |a| a.half_pipe_cam_initialized = 1);
     Ok(())
 }
 
@@ -456,9 +435,13 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
 /// setup's target position over the first 30 % of the air time.
 fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
     let step = lit(c, 0x68e8);
-    let time = rdf(c, this + HP_TIME_IN_AIR) + step;
-    let dur = rdf(c, this + HP_TIME_TO_LAND);
-    wrf(c, this + HP_TIME_IN_AIR, time);
+    let (time, dur) = read_chase(c, this, |a| {
+        (
+            FpuF32(a.half_pipe_time_in_air) + step,
+            FpuF32(a.half_pipe_time_to_land),
+        )
+    });
+    with_chase(c, this, |a| a.half_pipe_time_in_air = time.0);
     if time.lt(dur) {
         let frac = time.div(dur);
         wr32(c, G_SPLINE_ACTIVE, 1);
@@ -467,38 +450,49 @@ fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
         c.f[12] = frac.0;
         gcall(c, SPLINE_EVAL, [spline])?;
         let fraction = FpuF32(c.f[0]);
-        let ang = rdf(c, this + HP_ROTATOR_ANGLE);
+        let ang = FpuF32(read_chase(c, this, |a| a.half_pipe_rotator_angle));
         let half = (fraction * ang) * FpuF32(0x3f00_0000);
         let (sn, cs) = framed(c, 0x20, |c, buf| {
             c.f[12] = half.0;
             gcall(c, SIN_COS, [buf, buf.wrapping_add(4)])?;
             Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))
         })?;
-        let ax = rdf(c, this + HP_ROTATOR);
-        let ay = rdf(c, this + HP_ROTATOR + 4);
-        let az = rdf(c, this + HP_ROTATOR + 8);
+        let (rotator, inbound, full) = read_chase(c, this, |a| {
+            (
+                a.half_pipe_rotator,
+                vq(a.half_pipe_inbound_look),
+                vq(a.half_pipe_full_out),
+            )
+        });
+        let [ax, ay, az] = [rotator[0], rotator[1], rotator[2]].map(FpuF32);
         let q = [vu(sn * ax), vu(sn * ay), vu(sn * az), vu(cs)];
-        let inbound = rdq(c, this + HP_INBOUND_LOOK);
         let look = rot_q(q, inbound);
-        wrq(c, this + HP_NEW_LOOK, look);
-        let full = rdq(c, this + HP_FULL_OUT);
-        wrq(c, this + HP_OUT, vscale(full, vu(fraction)));
+        let out = uq(vscale(full, vu(fraction)));
+        with_chase(c, this, |a| {
+            a.half_pipe_new_look = uq(look);
+            a.half_pipe_out = out;
+        });
     }
     // The focus eases toward the target position over the first 30 % of the air time.
     let ease = lit(c, 0x68e4);
-    let dur = rdf(c, this + HP_TIME_TO_LAND);
-    let time = rdf(c, this + HP_TIME_IN_AIR);
+    let (dur, time) = read_chase(c, this, |a| {
+        (
+            FpuF32(a.half_pipe_time_to_land),
+            FpuF32(a.half_pipe_time_in_air),
+        )
+    });
     let k = time.div(dur * ease).min(FpuF32::ONE).max(FpuF32::ZERO);
     let k = smooth(k);
     let one_minus = FpuF32::ONE - k;
-    let focus = rdq(c, this + CA_FOCUS);
+    let focus = vq(read_chase(c, this, |a| a.target_pos));
     let tpos = rdq(c, info + INFO_TPOS);
     let eased = vadd(vscale(focus, vu(one_minus)), vscale(tpos, vu(k)));
-    wrq(c, this + CA_FOCUS, eased);
-    let focus = rdq(c, this + CA_FOCUS);
-    let look = rdq(c, this + HP_NEW_LOOK);
-    let out = rdq(c, this + HP_OUT);
-    wrq(c, this + CA_EYE, vadd(vsub(focus, look), out));
+    let (look, out) = with_chase(c, this, |a| {
+        a.target_pos = uq(eased);
+        (vq(a.half_pipe_new_look), vq(a.half_pipe_out))
+    });
+    let eye = uq(vadd(vsub(eased, look), out));
+    with_chase(c, this, |a| a.position = eye);
     Ok(())
 }
 
@@ -506,62 +500,72 @@ fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
 /// points blend back toward the chase pose, saving the last look and target delta and the
 /// cross-blend times a following half-pipe swing blends out of.
 fn half_pipe_blend_out(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) {
-    let left = rdf(c, this + HP_BLEND_OUT_TIME_LEFT);
+    let left = FpuF32(read_chase(c, this, |a| a.half_pipe_blend_out_time_left));
     let step = lit(c, 0x68e0);
     let bt = (left - step).max(FpuF32::ZERO);
     let frac = bt.div(blend_out);
-    wrf(c, this + HP_BLEND_OUT_TIME_LEFT, bt);
+    with_chase(c, this, |a| a.half_pipe_blend_out_time_left = bt.0);
     let s = smooth(frac);
     let one_minus = FpuF32::ONE - s;
     let tpos = rdq(c, info + INFO_TPOS);
-    let focus_before = rdq(c, this + CA_FOCUS);
+    let focus_before = vq(read_chase(c, this, |a| a.target_pos));
     let focus = vadd(vscale(focus_before, vu(one_minus)), vscale(tpos, vu(s)));
-    wrq(c, this + CA_FOCUS, focus);
-    let eye = rdq(c, this + CA_EYE);
+    let (eye, look, out) = with_chase(c, this, |a| {
+        a.target_pos = uq(focus);
+        (
+            vq(a.position),
+            vq(a.half_pipe_new_look),
+            vq(a.half_pipe_out),
+        )
+    });
     let scaled_eye = vscale(eye, vu(one_minus));
-    let look = rdq(c, this + HP_NEW_LOOK);
-    let out = rdq(c, this + HP_OUT);
     let target_eye = vadd(vsub(tpos, look), out);
     let eye = vadd(scaled_eye, vscale(target_eye, vu(s)));
-    wrq(c, this + CA_EYE, eye);
-    let focus = rdq(c, this + CA_FOCUS);
-    let eye = rdq(c, this + CA_EYE);
-    wrq(c, this + HP_BLEND_OUT_LAST_LOOK, vsub(focus, eye));
-    let focus = rdq(c, this + CA_FOCUS);
-    wrq(c, this + HP_BLEND_OUT_LAST_DELTA, vsub(focus, focus_before));
-    let left = rdf(c, this + HP_BLEND_OUT_TIME_LEFT);
-    wrf(c, this + HP_CROSS_BLEND_LEFT, left);
-    wrf(c, this + HP_CROSS_BLEND_TOTAL, left);
+    let last_look = uq(vsub(focus, eye));
+    let last_delta = uq(vsub(focus, focus_before));
+    with_chase(c, this, |a| {
+        a.position = uq(eye);
+        a.half_pipe_blend_out_last_look = last_look;
+        a.half_pipe_blend_out_last_target_delta = last_delta;
+        let left = a.half_pipe_blend_out_time_left;
+        a.half_pipe_cross_blend_time = left;
+        a.half_pipe_cross_blend_full_time = left;
+    });
 }
 
 /// The cross blend: while the half-pipe camera is on and both cross-blend times last, the last
 /// look and target delta of the previous swing's blend-out fade out of the new pose.
 fn half_pipe_cross_blend(c: &mut Cpu, this: u32) {
-    let left = rdf(c, this + HP_CROSS_BLEND_LEFT);
+    let left = FpuF32(read_chase(c, this, |a| a.half_pipe_cross_blend_time));
     if !FpuF32::ZERO.lt(left) {
         return;
     }
-    let total = rdf(c, this + HP_CROSS_BLEND_TOTAL);
+    let total = FpuF32(read_chase(c, this, |a| a.half_pipe_cross_blend_full_time));
     if !FpuF32::ZERO.lt(total) {
         return;
     }
     let step = lit(c, 0x68dc);
     let bt = (left - step).max(FpuF32::ZERO);
     let frac = bt.div(total);
-    wrf(c, this + HP_CROSS_BLEND_LEFT, bt);
+    with_chase(c, this, |a| a.half_pipe_cross_blend_time = bt.0);
     let s = smooth(frac);
-    let focus = rdq(c, this + CA_FOCUS);
-    let eye = rdq(c, this + CA_EYE);
+    let (focus, eye, last_look, delta) = read_chase(c, this, |a| {
+        (
+            vq(a.target_pos),
+            vq(a.position),
+            vq(a.half_pipe_blend_out_last_look),
+            vq(a.half_pipe_blend_out_last_target_delta),
+        )
+    });
     let look = vsub(focus, eye);
     let one_minus = FpuF32::ONE - s;
-    let last_look = rdq(c, this + HP_BLEND_OUT_LAST_LOOK);
     let dd = vadd(vscale(last_look, vu(s)), vscale(look, vu(one_minus)));
-    let delta = rdq(c, this + HP_BLEND_OUT_LAST_DELTA);
-    let focus = rdq(c, this + CA_FOCUS);
     let focus = vadd(focus, vscale(delta, vu(s)));
-    wrq(c, this + CA_FOCUS, focus);
-    let focus = rdq(c, this + CA_FOCUS);
-    wrq(c, this + CA_EYE, vsub(focus, dd));
+    let eye = uq(vsub(focus, dd));
+    with_chase(c, this, |a| {
+        a.target_pos = uq(focus);
+        a.position = eye;
+    });
 }
 
 /// `void cLookAtChaseAlgorithm::updateHalfPipeCam(cChaseSetup* info, float blendOut)` (0x164878,
@@ -575,37 +579,39 @@ pub fn chase_camera_algorithm_apply_air_swing(
     blend_out: FpuF32,
 ) -> R<()> {
     wr32(c, G_SPLINE_ACTIVE, 0);
-    let focus0 = rdq(c, this + CA_FOCUS);
-    let eye0 = rdq(c, this + CA_EYE);
+    let (focus0, eye0) = read_chase(c, this, |a| (vq(a.target_pos), vq(a.position)));
     let off0 = vsub(focus0, eye0);
 
-    if rd32(c, this + HP_DOING) != 0 {
-        let mut init = rd32(c, this + HP_INITIALIZED);
+    if read_chase(c, this, |a| a.doing_half_pipe_cam) != 0 {
+        let mut init = read_chase(c, this, |a| a.half_pipe_cam_initialized);
         if init == 0 {
             let step = lit(c, 0x6920);
-            let wait = rdf(c, this + HP_INIT_WAIT) + step;
-            wrf(c, this + HP_INIT_WAIT, wait);
-            let rig = rd32(c, this + CA_RIG);
+            let wait = FpuF32(read_chase(c, this, |a| a.half_pipe_init_wait)) + step;
+            let rig = with_chase(c, this, |a| {
+                a.half_pipe_init_wait = wait.0;
+                a.target
+            });
             gvcall(c, rig, 0, SLOT_AIR_DONE, &NO_ARGS)?;
             // The old body tests the whole 64-bit `v0`.
             if c.g[V0][0] != 0 {
                 half_pipe_setup(c, this, info, blend_out)?;
             }
-            init = rd32(c, this + HP_INITIALIZED);
+            init = read_chase(c, this, |a| a.half_pipe_cam_initialized);
         }
         if init != 0 {
             half_pipe_swing(c, this, info)?;
         }
-    } else if FpuF32::ZERO.lt(rdf(c, this + HP_BLEND_OUT_TIME_LEFT)) {
+    } else if FpuF32::ZERO.lt(FpuF32(read_chase(c, this, |a| {
+        a.half_pipe_blend_out_time_left
+    }))) {
         half_pipe_blend_out(c, this, info, blend_out);
     }
-    if rd32(c, this + HP_DOING) != 0 {
+    if read_chase(c, this, |a| a.doing_half_pipe_cam) != 0 {
         half_pipe_cross_blend(c, this);
     }
 
     // The eye is kept at least 60 % of its starting distance from the target.
-    let focus = rdq(c, this + CA_FOCUS);
-    let eye = rdq(c, this + CA_EYE);
+    let (focus, eye) = read_chase(c, this, |a| (vq(a.target_pos), vq(a.position)));
     let cur = vsub(focus, eye);
     let ratio = lit(c, 0x68d8);
     let lmin = fp(vlength(off0)) * ratio;
@@ -613,10 +619,10 @@ pub fn chase_camera_algorithm_apply_air_swing(
     if length.lt(lmin) {
         if FpuF32::ONE.lt(length) {
             let cur = vscale(cur, vu(lmin.div(length)));
-            let focus = rdq(c, this + CA_FOCUS);
-            wrq(c, this + CA_EYE, vsub(focus, cur));
+            let eye = uq(vsub(focus, cur));
+            with_chase(c, this, |a| a.position = eye);
         } else {
-            wrq(c, this + CA_EYE, eye0);
+            with_chase(c, this, |a| a.position = uq(eye0));
         }
     }
     gcall(c, CHECK_DISTANCE, [this])?;
@@ -804,6 +810,28 @@ mod tests {
     const RIDER_SURFACE_TYPE: u32 = 0x438;
     const RIDER_TAKEOFF_POP: u32 = 0x5a4;
 
+    /// `ChaseAlgorithm` offsets the fixtures write raw: the target position, the target object
+    /// (the rig) and the eye, then the half-pipe fields.
+    const CA_FOCUS: u32 = 0x20;
+    const CA_RIG: u32 = 0x30;
+    const CA_EYE: u32 = 0x40;
+    const HP_INBOUND_LOOK: u32 = 0x110;
+    const HP_EXIT_LOOK: u32 = 0x120;
+    const HP_ROTATOR: u32 = 0x130;
+    const HP_NEW_LOOK: u32 = 0x140;
+    const HP_FULL_OUT: u32 = 0x150;
+    const HP_OUT: u32 = 0x160;
+    const HP_BLEND_OUT_LAST_LOOK: u32 = 0x170;
+    const HP_BLEND_OUT_LAST_DELTA: u32 = 0x180;
+    const HP_INIT_WAIT: u32 = 0x22c;
+    const HP_TIME_TO_LAND: u32 = 0x230;
+    const HP_TIME_IN_AIR: u32 = 0x234;
+    const HP_ROTATOR_ANGLE: u32 = 0x238;
+    const HP_BLEND_OUT_TIME_LEFT: u32 = 0x23c;
+    const HP_CROSS_BLEND_LEFT: u32 = 0x240;
+    const HP_CROSS_BLEND_TOTAL: u32 = 0x244;
+    const HP_DOING: u32 = 0x2d0;
+    const HP_INITIALIZED: u32 = 0x2d8;
     const SEEDS: u32 = 200;
     const AIR_SEEDS: u32 = 400;
     /// The gate word of this unit's fakes (the real bodies run when it is off) and where the
