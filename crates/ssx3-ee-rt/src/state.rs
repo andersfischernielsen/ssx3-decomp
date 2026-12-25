@@ -73,10 +73,23 @@ trait Store: Sized + 'static {
     }
 }
 
-/// Own or release the guarded ranges of an `S` at `addr`.
-fn guard<S: Store>(bus: &mut Bus, addr: u32, on: bool) {
+/// List the `S` at `addr` as live, or no longer (arrays own no bytes and are not listed), and own
+/// or release its guarded ranges.
+fn own<S: Store>(bus: &mut Bus, spans: &mut Spans, addr: u32, on: bool) {
+    let ranges = S::guard_ranges();
+    if let Some(len) = ranges.iter().map(|&(o, n)| o.saturating_add(n)).max() {
+        let id = TypeId::of::<S>();
+        spans.set(
+            Span {
+                base: addr,
+                id,
+                len,
+            },
+            on,
+        );
+    }
     if cfg!(feature = "guard") {
-        for (o, n) in S::guard_ranges() {
+        for (o, n) in ranges {
             bus.guard.own(addr.wrapping_add(o), n, on);
         }
     }
@@ -87,18 +100,15 @@ fn guard<S: Store>(bus: &mut Bus, addr: u32, on: bool) {
 /// checked as raw accesses.
 fn load_view<T: GuestObject>(bus: &mut Bus, addr: u32) -> T {
     check_fields::<T>(bus, addr, false);
-    bus.guard.quiet(true);
-    let v = T::load(bus, addr);
-    bus.guard.quiet(false);
-    v
+    let _quiet = bus.guard.quiet();
+    T::load(bus, addr)
 }
 
 /// Write back a view loaded by [`load_view`].
 fn store_view<T: GuestObject>(bus: &mut Bus, addr: u32, v: &T) {
     check_fields::<T>(bus, addr, true);
-    bus.guard.quiet(true);
+    let _quiet = bus.guard.quiet();
     v.store(bus, addr);
-    bus.guard.quiet(false);
 }
 
 fn check_fields<T: GuestObject>(bus: &Bus, addr: u32, write: bool) {
@@ -167,16 +177,12 @@ trait Table: Any {
     /// Write back the objects in `[start, end)`; they stay typed.
     fn flush_range(&self, bus: &mut Bus, start: u32, end: u32);
     /// Write back and drop the objects in `[start, end)`.
-    fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
-    fn forget(&mut self, bus: &mut Bus, start: u32, end: u32);
-    /// The live objects whose owned bytes overlap `[addr, addr + len)` (their block addresses).
-    fn overlapping(&self, addr: u32, len: u32) -> Vec<u32>;
-    /// The end of the bytes one object owns (0: none).
-    fn extent(&self) -> u32;
+    fn release(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32);
+    fn forget(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32);
     /// Hand the object at `addr` to raw code: write its view back and take it out of the table.
-    fn lend(&mut self, bus: &mut Bus, addr: u32);
+    fn lend(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32);
     /// Take the object at `addr` back from raw code: load it again from its block.
-    fn take_back(&mut self, bus: &mut Bus, addr: u32);
+    fn take_back(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32);
     /// Open the offsets `[lo, hi)` of the object at `base` to raw code: write that part of its
     /// view back and drop its guard there.
     fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32);
@@ -188,28 +194,16 @@ trait Table: Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-/// The objects of one type and the end of the bytes one of them owns (0: none, e.g. arrays).
-struct Objects<S>(BTreeMap<u32, S>, u32);
-
-impl<S: Store> Objects<S> {
-    fn new() -> Self {
-        let extent = S::guard_ranges()
-            .iter()
-            .map(|&(o, n)| o.saturating_add(n))
-            .max()
-            .unwrap_or(0);
-        Objects(BTreeMap::new(), extent)
-    }
-}
+/// The objects of one type.
+struct Objects<S>(BTreeMap<u32, S>);
 
 impl<S: Store> Table for Objects<S> {
     fn flush(&self, bus: &mut Bus) {
         let _hush = crate::census::Hush::new();
-        bus.guard.quiet(true);
+        let _quiet = bus.guard.quiet();
         for (&addr, v) in &self.0 {
             v.put(bus, addr);
         }
-        bus.guard.quiet(false);
     }
 
     fn snapshot(&self) -> bool {
@@ -218,71 +212,47 @@ impl<S: Store> Table for Objects<S> {
 
     fn flush_range(&self, bus: &mut Bus, start: u32, end: u32) {
         let _hush = crate::census::Hush::new();
-        bus.guard.quiet(true);
+        let _quiet = bus.guard.quiet();
         for (&a, v) in self.0.range(start..end) {
             v.put(bus, a);
         }
-        bus.guard.quiet(false);
     }
 
-    fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
+    fn release(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32) {
         let _hush = crate::census::Hush::new();
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
             if let Some(v) = self.0.remove(&a) {
-                guard::<S>(bus, a, false);
-                bus.guard.quiet(true);
+                own::<S>(bus, spans, a, false);
+                let _quiet = bus.guard.quiet();
                 v.put(bus, a);
-                bus.guard.quiet(false);
             }
         }
     }
 
-    fn forget(&mut self, bus: &mut Bus, start: u32, end: u32) {
+    fn forget(&mut self, bus: &mut Bus, spans: &mut Spans, start: u32, end: u32) {
         let _hush = crate::census::Hush::new();
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
-            self.0.remove(&a);
-            guard::<S>(bus, a, false);
+            let _gone = self.0.remove(&a);
+            own::<S>(bus, spans, a, false);
         }
     }
 
-    fn extent(&self) -> u32 {
-        self.1
-    }
-
-    fn overlapping(&self, addr: u32, len: u32) -> Vec<u32> {
-        if self.1 == 0 {
-            return Vec::new();
-        }
-        let mut found = Vec::new();
-        if let Some((&a, _)) = self.0.range(..=addr).next_back()
-            && addr - a < self.1
-        {
-            found.push(a);
-        }
-        let (next, end) = (addr.saturating_add(1), addr.saturating_add(len));
-        if next < end {
-            found.extend(self.0.range(next..end).map(|(&a, _)| a));
-        }
-        found
-    }
-
-    fn lend(&mut self, bus: &mut Bus, addr: u32) {
+    fn lend(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32) {
         let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.remove(&addr) {
-            guard::<S>(bus, addr, false);
-            bus.guard.quiet(true);
+            own::<S>(bus, spans, addr, false);
+            let _quiet = bus.guard.quiet();
             v.put(bus, addr);
-            bus.guard.quiet(false);
         }
     }
 
-    fn take_back(&mut self, bus: &mut Bus, addr: u32) {
+    fn take_back(&mut self, bus: &mut Bus, spans: &mut Spans, addr: u32) {
         let _hush = crate::census::Hush::new();
         if let Some(v) = S::reload(bus, addr) {
+            own::<S>(bus, spans, addr, true);
             self.0.insert(addr, v);
-            guard::<S>(bus, addr, true);
         }
     }
 
@@ -297,6 +267,7 @@ impl<S: Store> Table for Objects<S> {
     fn refresh(&mut self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
         let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.get_mut(&base) {
+            let _quiet = bus.guard.quiet();
             v.reload_range(bus, base, lo, hi);
         }
     }
@@ -348,10 +319,58 @@ impl Hasher for IdHasher {
 
 type ById<V> = HashMap<TypeId, V, BuildHasherDefault<IdHasher>>;
 
+/// The extent `[base, base + len)` of a live object of table `id`: up to the last byte it owns.
+/// Bytes in between may belong to other objects.
+#[derive(Clone, Copy)]
+struct Span {
+    base: u32,
+    id: TypeId,
+    len: u32,
+}
+
+/// The live objects of every type that own bytes, once each, sorted by address and type: a window
+/// asks this list once instead of each type's table.
+#[derive(Default)]
+struct Spans {
+    live: Vec<Span>,
+    /// The longest object listed so far: how far before an address one can start and reach it.
+    reach: u32,
+}
+
+impl Spans {
+    /// List `span` (once), or take it off the list.
+    fn set(&mut self, span: Span, on: bool) {
+        let at = self
+            .live
+            .binary_search_by_key(&(span.base, span.id), |s| (s.base, s.id));
+        match (at, on) {
+            (Ok(i), false) => {
+                self.live.remove(i);
+            }
+            (Err(i), true) => {
+                self.live.insert(i, span);
+                self.reach = self.reach.max(span.len);
+            }
+            _ => {}
+        }
+    }
+
+    /// The objects whose extent overlaps `[addr, addr + len)`.
+    fn overlapping(&self, addr: u32, len: u32) -> impl Iterator<Item = Span> {
+        let first = addr.saturating_sub(self.reach);
+        let (addr, end) = (u64::from(addr), u64::from(addr) + u64::from(len));
+        let from = self.live.partition_point(|s| s.base < first);
+        (self.live[from..].iter().copied())
+            .take_while(move |s| u64::from(s.base) < end)
+            .filter(move |s| addr < u64::from(s.base) + u64::from(s.len))
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     map: ById<Box<dyn Any>>,
     objects: ById<Box<dyn Table>>,
+    spans: Spans,
     /// Every live allocation: start address to size.
     blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
@@ -407,7 +426,7 @@ impl Cpu {
             .state
             .objects
             .entry(TypeId::of::<S>())
-            .or_insert_with(|| Box::new(Objects::<S>::new()))
+            .or_insert_with(|| Box::new(Objects::<S>(BTreeMap::new())))
             .as_any_mut()
             .downcast_mut::<Objects<S>>()
             .expect("objects of their own type")
@@ -428,11 +447,12 @@ impl Cpu {
             let _hush = crate::census::Hush::new();
             // Adoption reads the whole block, an embedded typed object's bytes too (the `skip`
             // ranges, never used): not a raw access.
-            self.bus.guard.quiet(true);
-            let v = Obj(T::load(&mut self.bus, addr));
-            self.bus.guard.quiet(false);
+            let v = {
+                let _quiet = self.bus.guard.quiet();
+                Obj(T::load(&mut self.bus, addr))
+            };
+            own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, true);
             self.table::<Obj<T>>().insert(addr, v);
-            guard::<Obj<T>>(&mut self.bus, addr, true);
         } else {
             self.sync_in(TypeId::of::<Obj<T>>(), addr);
             self.sync_out(TypeId::of::<Obj<T>>(), addr);
@@ -492,7 +512,7 @@ impl Cpu {
         let Some(v) = self.table::<Obj<T>>().remove(&addr) else {
             return f(self);
         };
-        guard::<Obj<T>>(&mut self.bus, addr, false);
+        own::<Obj<T>>(&mut self.bus, &mut self.state.spans, addr, false);
         {
             let _hush = crate::census::Hush::new();
             v.put(&mut self.bus, addr);
@@ -536,10 +556,13 @@ impl Cpu {
     /// while `f` runs (typed accessors inside see the block), then loaded again.
     pub fn lend_whole<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
         let mut held = Vec::new();
-        for (&id, t) in self.state.objects.iter_mut() {
-            for &addr in addrs {
-                for base in t.overlapping(addr, 1) {
-                    t.lend(&mut self.bus, base);
+        for &addr in addrs {
+            let found: Vec<Span> = self.state.spans.overlapping(addr, 1).collect();
+            for Span { base, id, .. } in found {
+                // What raw code wrote in windows open around this goes to the object first.
+                self.sync_in(id, base);
+                if let Some(t) = self.state.objects.get_mut(&id) {
+                    t.lend(&mut self.bus, &mut self.state.spans, base);
                     held.push((id, base));
                 }
             }
@@ -547,7 +570,7 @@ impl Cpu {
         let r = f(self);
         for &(id, base) in &held {
             if let Some(t) = self.state.objects.get_mut(&id) {
-                t.take_back(&mut self.bus, base);
+                t.take_back(&mut self.bus, &mut self.state.spans, base);
                 // Windows still open on it (a lend around this one) stay open to raw code.
                 for w in self
                     .state
@@ -580,16 +603,15 @@ impl Cpu {
         f: impl FnOnce(&mut Cpu) -> R,
     ) -> R {
         let mut mine: Vec<Window> = Vec::new();
-        for (&id, t) in self.state.objects.iter() {
-            for &(addr, len) in spans {
-                for base in t.overlapping(addr, len) {
-                    // The window ends where the object's bytes do (a neighbour has its own).
-                    let lo = addr.max(base) - base;
-                    let end = u64::from(addr) + u64::from(len) - u64::from(base);
-                    let hi = end.min(u64::from(t.extent())) as u32;
-                    if lo < hi {
-                        mine.push(Window { id, base, lo, hi });
-                    }
+        for &(addr, len) in spans {
+            for s in self.state.spans.overlapping(addr, len) {
+                // The window ends where the object's bytes do (a neighbour has its own).
+                let (id, base) = (s.id, s.base);
+                let lo = addr.max(base) - base;
+                let end = u64::from(addr) + u64::from(len) - u64::from(base);
+                let hi = end.min(u64::from(s.len)) as u32;
+                if lo < hi {
+                    mine.push(Window { id, base, lo, hi });
                 }
             }
         }
@@ -676,6 +698,8 @@ impl Cpu {
     /// The bytes of window `w` in its object's block.
     fn window_bytes(&self, w: Window) -> Vec<u8> {
         let _hush = crate::census::Hush::new();
+        // Another live object may lie between the fields of this one.
+        let _quiet = self.bus.guard.quiet();
         self.bus
             .read_bytes(w.base.wrapping_add(w.lo), (w.hi - w.lo) as usize)
     }
@@ -773,7 +797,7 @@ impl Cpu {
             Some(len) => {
                 let end = start.saturating_add(len.max(1));
                 for t in self.state.objects.values_mut() {
-                    t.release(&mut self.bus, start, end);
+                    t.release(&mut self.bus, &mut self.state.spans, start, end);
                 }
             }
             None => self.release_object(start),
@@ -802,7 +826,12 @@ impl Cpu {
     /// writes the block itself; the next typed access loads it again).
     pub fn release_object(&mut self, addr: u32) {
         for t in self.state.objects.values_mut() {
-            t.release(&mut self.bus, addr, addr.saturating_add(1));
+            t.release(
+                &mut self.bus,
+                &mut self.state.spans,
+                addr,
+                addr.saturating_add(1),
+            );
         }
     }
 
@@ -818,7 +847,7 @@ impl Cpu {
     pub fn forget_objects(&mut self, start: u32, len: u32) {
         let end = start.saturating_add(len);
         for t in self.state.objects.values_mut() {
-            t.forget(&mut self.bus, start, end);
+            t.forget(&mut self.bus, &mut self.state.spans, start, end);
         }
     }
 
@@ -999,6 +1028,231 @@ mod tests {
             assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [6, 7]);
         });
         assert_eq!(c.object::<Pair>(at).0, [6, 7]);
+    }
+
+    crate::guest_struct! {
+        /// Two words with room for another object between them.
+        struct Long: 0x20 {
+            0x00 => pub a: u32,
+            0x1c => pub z: u32,
+        }
+        partial: true
+    }
+
+    /// The parts of objects that `len` bytes at `addr` open to raw code: block, offsets.
+    fn opened(c: &mut Cpu, addr: u32, len: u32) -> Vec<(u32, u32, u32)> {
+        c.peek_span(addr, len, |c| {
+            let windows = c.state.windows.iter();
+            windows.map(|w| (w.base, w.lo, w.hi)).collect()
+        })
+    }
+
+    #[test]
+    fn windows_find_the_objects_of_every_type() {
+        let mut c = Cpu::detached();
+        let (before, long, after) = (0x10_0000, 0x10_0008, 0x10_0028);
+        c.object::<Long>(long).a = 1;
+        c.object::<Long>(long).z = 2;
+        c.object::<Pair>(before).0 = [3, 4];
+        c.object::<Pair>(after).0 = [5, 6];
+        assert_eq!(
+            opened(&mut c, long + 0x1c, 8),
+            [(long, 0x1c, 0x20), (after, 0, 4)]
+        );
+        assert_eq!(
+            opened(&mut c, before + 4, 0x40),
+            [(before, 4, 8), (long, 0, 0x20), (after, 0, 8)]
+        );
+        assert_eq!(opened(&mut c, long, 0), [], "no bytes");
+        // Whole objects: only the ones that hold the pointers.
+        c.lend_whole(&[long, after + 8], |c| {
+            assert!(c.live_object::<Pair>(before).is_some(), "ends there");
+            assert!(c.live_object::<Long>(long).is_none());
+            assert!(c.live_object::<Pair>(after).is_some());
+        });
+        c.lend_whole(&[long - 1, after], |c| {
+            assert!(c.live_object::<Pair>(before).is_none());
+            assert!(c.live_object::<Long>(long).is_some(), "starts behind it");
+            assert!(c.live_object::<Pair>(after).is_none());
+        });
+        // Raw code in nested lends writes to both objects, in the inner window and around it.
+        c.lend_at(&[long + 0x1c], |c| {
+            c.bus.write32(long + 0x1c, 7);
+            c.with_view::<Pair, _>(after, |p| p.0[1] = 8);
+            c.lend_span(after + 4, 4, |c| {
+                assert_eq!(c.bus.read32(after + 4), 8);
+                c.bus.write32(after, 9);
+                c.bus.write32(after + 4, 10);
+            });
+            assert_eq!(c.read_object::<Pair, _>(after, |p| p.0), [9, 10]);
+        });
+        assert_eq!(c.read_object::<Long, _>(long, |l| (l.a, l.z)), (1, 7));
+        assert_eq!(c.read_object::<Pair, _>(after, |p| p.0), [9, 10]);
+        c.release_object(long);
+        assert_eq!(
+            opened(&mut c, before, 0x40),
+            [(before, 0, 8), (after, 0, 8)]
+        );
+    }
+
+    #[test]
+    fn windows_open_live_objects_only() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.note_block(at, 0x20);
+        c.read_object::<Pair, _>(at, |_| ());
+        assert_eq!(opened(&mut c, at, 8), [], "a reader does not adopt");
+        c.object::<Pair>(at).0 = [1, 2];
+        assert_eq!(opened(&mut c, at, 8), [(at, 0, 8)]);
+        c.release_object(at);
+        assert_eq!(opened(&mut c, at, 8), [], "released");
+        // A lent object is out of its table, and back in it afterwards.
+        c.object::<Pair>(at);
+        c.lend_object::<Pair, _>(at, |c| assert_eq!(opened(c, at, 8), []));
+        assert_eq!(opened(&mut c, at, 8), [(at, 0, 8)]);
+        c.lend_whole(&[at + 4], |c| assert_eq!(opened(c, at, 8), []));
+        assert_eq!(opened(&mut c, at, 8), [(at, 0, 8)]);
+        // Once, too, when a callee adopted it meanwhile (the guard reports that load).
+        if cfg!(not(feature = "guard")) {
+            c.lend_whole(&[at], |c| c.object::<Pair>(at).0[0] = 3);
+            assert_eq!(opened(&mut c, at, 8), [(at, 0, 8)]);
+        }
+        // The block is freed and handed out again, for an object of another type.
+        c.free_block(at);
+        assert_eq!(opened(&mut c, at, 8), [], "freed");
+        c.object::<Pair>(at);
+        c.note_block(at, 0x20);
+        assert_eq!(opened(&mut c, at, 8), [], "a new block");
+        c.object::<Long>(at).z = 5;
+        assert_eq!(opened(&mut c, at + 4, 0x40), [(at, 4, 0x20)]);
+        // Null, where nothing lives, and an object at the start of RAM.
+        assert_eq!(opened(&mut c, 0, 0x40), []);
+        c.object::<Pair>(0).0[1] = 6;
+        assert_eq!(opened(&mut c, 4, 4), [(0, 4, 8)]);
+        assert_eq!(opened(&mut c, u32::MAX, 4), [], "the last address");
+    }
+
+    crate::guest_struct! {
+        /// A word in the first gap of a [`Long`].
+        struct Gap: 0x20 {
+            0x0c => pub m: u32,
+        }
+        partial: true
+    }
+
+    /// Objects of one type closer than their length, and of two types at one address.
+    #[test]
+    fn windows_find_objects_inside_others() {
+        let mut c = Cpu::detached();
+        let (at, next) = (0x10_0000, 0x10_0008);
+        // (Loading one reads the other's bytes: not what this is about.)
+        {
+            let _quiet = c.bus.guard.quiet();
+            c.object::<Long>(at).z = 1;
+            c.object::<Gap>(at).m = 2;
+            c.object::<Long>(next).a = 3;
+        }
+        assert_eq!(
+            opened(&mut c, at + 0x1c, 4),
+            [(at, 0x1c, 0x20), (next, 0x14, 0x18)]
+        );
+        assert_eq!(opened(&mut c, at + 0xc, 4).len(), 3);
+        // A raw write in an open window outlives a lend of the whole objects around it.
+        c.lend_span(at, 0x20, |c| {
+            c.bus.write32(at + 0x1c, 4);
+            c.lend_whole(&[at + 0x1c], |c| assert_eq!(c.bus.read32(at + 0x1c), 4));
+        });
+        assert_eq!(c.read_object::<Long, _>(at, |l| l.z), 4);
+        assert_eq!(c.read_object::<Gap, _>(at, |g| g.m), 2);
+        assert_eq!(c.read_object::<Long, _>(next, |l| l.a), 3);
+    }
+
+    #[test]
+    fn whole_lends_meet_the_windows_around_them() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at).0 = [1, 2];
+        c.lend_span(at, 8, |c| {
+            c.bus.write32(at, 3);
+            c.lend_whole(&[at], |c| {
+                assert_eq!(c.bus.read32(at), 3);
+                c.bus.write32(at + 4, 4);
+            });
+            // The window has the block as the object took it back: this change is newer.
+            c.live_object::<Pair>(at).expect("back").0[1] = 5;
+        });
+        assert_eq!(c.read_object::<Pair, _>(at, |p| p.0), [3, 5]);
+    }
+
+    /// Opening and closing the outer object reads over the inner one: not a raw access.
+    #[test]
+    fn windows_open_over_an_object_inside_another() {
+        let mut c = Cpu::detached();
+        let (at, inner) = (0x10_0000, 0x10_0008);
+        c.object::<Long>(at).z = 1;
+        c.object::<Pair>(inner).0 = [2, 3];
+        c.peek_span(at, 0x20, |c| assert_eq!(c.bus.read32(inner), 2));
+        c.lend_span(at, 0x20, |c| {
+            c.bus.write32(inner + 4, 4);
+            c.bus.write32(at + 0x1c, 5);
+        });
+        assert_eq!(c.read_object::<Pair, _>(inner, |p| p.0), [2, 4]);
+        assert_eq!(c.read_object::<Long, _>(at, |l| l.z), 5);
+    }
+
+    /// Windows opened in a quiet section leave the rest of it quiet.
+    #[test]
+    fn quiet_sections_nest() {
+        let mut c = Cpu::detached();
+        let (at, other) = (0x10_0000, 0x10_0010);
+        c.object::<Pair>(at);
+        c.object::<Pair>(other);
+        let _quiet = c.bus.guard.quiet();
+        c.lend_span(at, 4, |c| {
+            c.bus.read_bytes(other, 4);
+            c.bus.write32(at, 1)
+        });
+        c.bus.read_bytes(other, 4);
+        c.flush_objects();
+        c.bus.read_bytes(other, 4);
+    }
+
+    #[cfg(feature = "guard")]
+    #[test]
+    #[should_panic(expected = "raw")]
+    fn raw_copies_inside_a_window_are_still_checked() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at);
+        c.lend_span(at, 4, |c| {
+            c.read_object::<Pair, _>(at, |_| ());
+            c.bus.read_bytes(at + 4, 4)
+        });
+    }
+
+    #[cfg(feature = "guard")]
+    #[test]
+    #[should_panic(expected = "raw")]
+    fn raw_copies_after_a_lend_are_still_checked() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        c.object::<Pair>(at);
+        c.lend_span(at, 4, |c| c.bus.write32(at, 1));
+        c.bus.read_bytes(at, 4);
+    }
+
+    #[test]
+    fn windows_reach_the_last_address() {
+        let mut c = Cpu::detached();
+        let at = u32::MAX - 3;
+        c.object::<Pair>(at);
+        assert_eq!(opened(&mut c, u32::MAX, 1), [(at, 3, 4)]);
+        c.lend_whole(&[u32::MAX], |c| {
+            assert!(c.live_object::<Pair>(at).is_none())
+        });
+        c.release_object(at);
+        c.object::<Pair>(u32::MAX);
+        assert_eq!(opened(&mut c, u32::MAX, 4), [(u32::MAX, 0, 4)]);
     }
 
     /// Words to the end of the block.
