@@ -9,7 +9,6 @@ pub mod animation;
 pub mod be;
 pub mod bx;
 pub mod camera;
-pub mod dirtysock;
 pub mod ealib;
 pub mod fe;
 pub mod hashvalue;
@@ -50,7 +49,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(be::overrides());
     v.extend(bx::overrides());
     v.extend(camera::overrides());
-    v.extend(dirtysock::overrides());
     v.extend(ealib::overrides());
     v.extend(fe::overrides());
     v.extend(input::overrides());

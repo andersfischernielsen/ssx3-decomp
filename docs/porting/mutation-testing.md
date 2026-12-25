@@ -24,7 +24,7 @@ Install once: `cargo install --locked cargo-mutants` (a cargo subcommand, not a
 dependency; checked with 27.1.0). Then, from a green tree:
 
 ```sh
-python3 tools/mutants.py crates/ssx3-game/src/game/dirtysock/tags.rs tag_field_set_date
+python3 tools/mutants.py crates/ssx3-game/src/game/ui/uivector.rs ui_object_anim_loop_tail
 git diff origin/main... > /tmp/pr.diff && python3 tools/mutants.py --in-diff /tmp/pr.diff
 ```
 
@@ -89,8 +89,8 @@ surprising result.
 
 ## Reading a survivor
 
-Each survivor is one of three kinds. Examples from the tagsunk run (lines at
-`main`):
+Each survivor is one of three kinds. Examples from the run on `tagsunk.rs`, a
+unit deleted since (the typed `ssx3-game-dirtysock` replaced it):
 
 - **Gap: the fixture never reaches the difference.** `tagsunk.rs:11304`,
   `lobby_man_send_race_report`: `(s0 < 0x3)` to `(s0 <= 0x3)` survived; the
@@ -108,12 +108,13 @@ Of those 60: 33 gaps, 21 equivalent, 6 unreachable.
 
 ## Fixing a gap
 
-Fix the test, not the port: extend the fixture so it reaches the line (here,
-add track 17). Then run the exact mutant again; it must now be caught:
+Fix the test, not the port: extend the fixture so it reaches the line (in the
+example above, add track 17). Then run the exact mutant again; it must now be
+caught:
 
 ```sh
-cargo mutants --in-place --package ssx3-game --file crates/ssx3-game/src/game/dirtysock/tagsunk.rs \
-  -F 'tagsunk.rs:11304:42: replace < with <=' -- game::dirtysock::tagsunk::
+cargo mutants --in-place --package ssx3-game --file crates/ssx3-game/src/game/ui/uivector.rs \
+  -F 'uivector.rs.*: replace < with <= in ui_object_anim_loop_tail' -- game::ui::uivector::
 ```
 
 Equivalent and unreachable survivors stay; say why in the PR (one line each).

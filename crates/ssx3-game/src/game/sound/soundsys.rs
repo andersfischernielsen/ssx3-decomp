@@ -365,8 +365,6 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-
     // ------------------------------------------------------- sound / track slots
 
     // ------------------------------------------------------------- audio

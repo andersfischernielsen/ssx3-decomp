@@ -420,61 +420,8 @@ pub(crate) mod tests {
     use super::*;
 
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::sound::soundsys::tests::w;
 
     use ssx3_ee as ee;
-
-    /// Call a setup helper (a generated function) with up to six arguments.
-    pub(crate) fn call(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = 0x0012_3450;
-        c.pc = addr;
-        f(c);
-        c.g[V0][0]
-    }
-
-    /// The engine's size-class pool allocator, enabled through `gp + 0xdd8`.
-    pub(crate) fn pool_allocator(c: &mut Cpu) {
-        w(c, GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),
-            (0x2a60, 0x2000, 0x10),
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base_2 = nodes;
-            for n in 0..16u32 {
-                let node = base_2 + block * n;
-                w(c, node, if n == 15 { 0 } else { node + block });
-            }
-            w(c, pool + head, base_2);
-            w(c, GAME_GP + slot, pool);
-            nodes += block * 16;
-        }
-    }
-
-    /// The dlmalloc arena the named allocators fall back to.
-    pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
-
-    pub(crate) fn allocator(c: &mut Cpu) {
-        pool_allocator(c);
-        call(
-            c,
-            0x0031_ff60,
-            ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-    }
 
     // ------------------------------------------------------------ BE_2 char
 

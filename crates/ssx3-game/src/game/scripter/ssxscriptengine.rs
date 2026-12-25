@@ -34,13 +34,16 @@ pub(crate) mod callee {
     use super::Callee;
     use super::ee;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_LIST_ADD;
-
     pub(crate) use crate::game::fe::festaterewards::callee::GET_SEQ_PROCESS_ID;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SCRIPT_LIST_ON_SEQ_START;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
+
+    pub const SCRIPT_LIST_ADD: Callee = Callee {
+        addr: 0x0027_5dd8,
+        f: ee::s07::ScriptList_Add,
+    };
 
     pub const UI_LIST_NODE_IS_SENTINEL: Callee = Callee {
         addr: 0x0039_7718,
@@ -3854,11 +3857,6 @@ pub(crate) mod tests {
     /// through pointer slots) and no forced unwind.
     pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         machine(c, seed, salt, 0)
-    }
-
-    /// A `gp`-relative global address.
-    pub(crate) fn gp_at(off: i32) -> u32 {
-        GAME_GP.wrapping_add(off as u32)
     }
 
     /// Zero `words` words at `at`.

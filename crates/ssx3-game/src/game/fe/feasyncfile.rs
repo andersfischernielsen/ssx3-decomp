@@ -2,6 +2,7 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
+use crate::abi::r32;
 use crate::call::Callee;
 use crate::call::Frame;
 use crate::call::call_ptr;
@@ -9,10 +10,6 @@ use crate::call::guest;
 
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-
-pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
-
-pub(crate) use crate::game::dirtysock::tagsunk::lw;
 
 pub(crate) use crate::game::fe::fepopupmisc::lw_2;
 pub(crate) use crate::game::fe::fepopupmisc::p_2 as p_4;
@@ -24,6 +21,18 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+/// The address `reg + off`.
+#[inline(always)]
+pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
+    r32(c, reg).wrapping_add(off)
+}
+
+/// `lw` (sign-extended).
+#[inline(always)]
+pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
+    c.lw(a)
+}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -50,7 +59,10 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_ONLINE_MAIN_MENU_ON_DISCONNECT_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_ONLINE_MAIN_MENU_ON_LEAVE_POPUP_EVENT;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::NET_FE_STATE_ON_CHILD_EVENT_2 as NET_FE_STATE_ON_CHILD_EVENT_7;
+    pub const NET_FE_STATE_ON_CHILD_EVENT_7: Callee = Callee {
+        addr: 0x001a_97b8,
+        f: ee::s03::NetFEState_OnChildEvent,
+    };
 
     // Front-end state machine (shard 3).
 

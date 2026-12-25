@@ -110,8 +110,6 @@ pub(crate) mod ui_callee {}
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::cstr;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::env;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_6 as slot;
@@ -121,6 +119,14 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::EMPTY;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_12 as SEEDS;
+
+    /// A NUL-terminated string in the test data area.
+    pub(crate) fn cstr(c: &mut Cpu, at: u32, s: &str) {
+        for (i, b) in s.bytes().enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+        c.bus.write8(at + s.len() as u32, 0);
+    }
 
     /// `RA` the setup's helper calls return to.
     pub(crate) const RET_2: u32 = 0x0012_3450;

@@ -980,8 +980,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, elf_image};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1753,6 +1753,51 @@ mod tests {
             &[],
         );
     }
+
+    /// The same with an event due in one of the two loops, delivered there or, under the generated
+    /// body, unwinding and coming back at the loop's head.
+    #[test]
+    fn ds_secstotime_events() {
+        use crate::difftest::events::{driven, schedule, take_resumes};
+        driven!(generated, ssx3_ee::s14::f_003eaeb8__generated);
+        const DAY: u32 = 86400;
+        const SECS: [u32; 13] = [
+            0,
+            59,
+            3600,
+            DAY,
+            30 * DAY,
+            365 * DAY,
+            366 * DAY,
+            10 * 365 * DAY + 12345,
+            0xffff_ffff,
+            0x7fff_ffff,
+            // The first of March of 1972, 2000 (a leap year) and 2100 (none).
+            790 * DAY,
+            11017 * DAY,
+            47541 * DAY,
+        ];
+        take_resumes();
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = crate::difftest::Rng(0xaeb8 ^ seed as u64);
+            crate::difftest::scramble(c, &mut r);
+            elf_image(c);
+            for i in 0..9u32 {
+                c.bus.write32(OUT + 4 * i, 0x5858_5858);
+            }
+            c.g[A0][0] = sx(OUT);
+            c.g[A1][0] = sx(SECS[(seed % 13) as usize]);
+            schedule(c, &mut r, seed, 0x003e_aeb8);
+            if seed % 3 != 0 {
+                c.next_event = c.cycles + [0, 60, 120, 400][(seed / 13 % 4) as usize];
+            }
+        };
+        let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
+        fakes::boundary_mapped(generated, a_ds_secstotime, 104, &setup, all, &[]);
+        let heads: Vec<u32> = take_resumes().into_keys().collect();
+        assert_eq!(heads, [0x003e_af30, 0x003e_b058], "resumed at");
+    }
+
     #[test]
     fn binary_field_boundaries_and_polls() {
         let cases: &[(&[u8], &[u8], i64)] = &[

@@ -6,7 +6,7 @@
     python3 tools/mutants.py --list ...         # count the mutants, run nothing
     python3 tools/mutants.py --cargo-mutants ...  # one rebuild per mutant
 
-UNIT is a source file (`crates/ssx3-game/src/game/dirtysock/tags.rs`).
+UNIT is a source file (`crates/ssx3-game/src/game/ui/uivector.rs`).
 PR.diff: `git diff origin/main... > PR.diff` on the PR's branch. Lists the
 mutants once with cargo-mutants, drops those on `c.cycles +=` lines (a cycle
 charge's `-=` or `*=` is always caught, or equivalent where the count happens
@@ -38,7 +38,7 @@ SWITCH = "SSX3_MUTANT"
 
 
 def test_filter(path):
-    """crates/ssx3-game/src/game/dirtysock/tags.rs -> game::dirtysock::tags::"""
+    """crates/ssx3-game/src/game/ui/uivector.rs -> game::ui::uivector::"""
     mod = path[len(SRC):-len(".rs")]
     if mod.endswith("/mod"):
         mod = mod[: -len("/mod")]
