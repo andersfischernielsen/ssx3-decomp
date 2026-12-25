@@ -33,7 +33,6 @@ pub mod sce;
 pub mod scripter;
 pub mod seg;
 pub mod ui;
-pub mod world;
 pub mod worldpainter;
 
 /// Every replacement in this directory.
@@ -56,7 +55,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(scripter::overrides());
     v.extend(seg::overrides());
     v.extend(ui::overrides());
-    v.extend(world::overrides());
     v.extend(worldpainter::overrides());
     v.extend_from_slice(hashvalue::OVERRIDES);
     v.extend_from_slice(md5::OVERRIDES);

@@ -44,14 +44,7 @@ pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-    pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
-
-    pub const BXSTRING_DTOR: u32 = 0x0031_8260;
-
-    pub const SECTION_TABLE_CTOR: u32 = 0x002b_b1d0;
-}
+pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Reward gallery (fe/festaterewardgallery.cpp).

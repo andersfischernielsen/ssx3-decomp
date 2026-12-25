@@ -3,6 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
+#[cfg(test)]
 use crate::call::Callee;
 use crate::call::Frame;
 use crate::call::call_ptr;
@@ -12,6 +13,7 @@ use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -35,7 +37,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // Direct-call targets (the generated body's `c.pc = addr; Name(c)` calls).
 
 pub(crate) mod callee {
+    #[cfg(test)]
     use super::Callee;
+    #[cfg(test)]
     use super::ee;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
@@ -71,31 +75,6 @@ pub(crate) mod callee {
 
     #[cfg(test)]
     pub const BE_CHAR_ATTRIB5_FACTOR: u32 = 0x0014_9038;
-
-    pub const MPEG2_GET_BITS: Callee = Callee {
-        addr: 0x003b_1300,
-        f: ee::s13::MPEG2_Get_Bits,
-    };
-
-    pub const WORLD_CACHE_RESET: Callee = Callee {
-        addr: 0x003a_7f90,
-        f: ee::s13::cWorldCache_Reset,
-    };
-
-    pub const WORLD_CACHE_LOAD: Callee = Callee {
-        addr: 0x003a_7fc0,
-        f: ee::s13::cWorldCache_Load,
-    };
-
-    pub const STREAMER_GET_SECTION_COUNT: Callee = Callee {
-        addr: 0x003a_9800,
-        f: ee::s13::cWorldCache_StreamerGetSectionCount,
-    };
-
-    pub const WSCRIPT_CACHE_ALLOC: Callee = Callee {
-        addr: 0x003a_c800,
-        f: ee::s13::cWScriptCache_Alloc,
-    };
 }
 
 /// `RiderModel` (an `sAnimModel`): the two bone tables, the parts array and
