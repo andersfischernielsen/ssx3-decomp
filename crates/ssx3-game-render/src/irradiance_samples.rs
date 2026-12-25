@@ -1,5 +1,5 @@
 //! Irradiance sample arithmetic and lookup in the renderer's lighting database.
-//! The sound mixer saves VU0 state to memory, including the arithmetic flags.
+//! `VU0_SaveContext` stores VU0 state in memory, including the arithmetic flags.
 
 use crate::abi;
 use crate::call::{Flow, Unwound, call_ptr};
