@@ -1230,7 +1230,8 @@ mod tests {
                 }
             }
             // Rider_LoadStep(rider): the rider is loaded (state 7).
-            0x0011_c298 => c.bus.write32(a0 + 0x880, 7),
+            // The load step: the rider loaded (the typed rider when it is held live).
+            0x0011_c298 => ssx3_game_base::race::with_rider(c, a0, |r| r.load_step = 7),
             _ => {}
         }
     }
@@ -1371,6 +1372,10 @@ mod tests {
         c.bus.write32(0x0053_5bfc, players);
         c.bus.write32(GAME_GP - 0x848, app);
         c.bus.write32(GAME_GP - 0x850, pad);
+        // The timer's rates, which its set-up writes in the game: the 60 Hz hsyncs per second
+        // and 60 ticks a second (`Rider_Load`'s tick is a frame).
+        c.bus.write32(0x0045_0da0, 0x3d86);
+        c.bus.write32(0x0045_0dc8, 60);
         c.bus.write32(app + 0x84, game);
         c.bus.write32(game + 0x7c, sync);
         c.bus.write32(sync + 4, 1 + r.next_u32() % 3);
