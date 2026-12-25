@@ -19,6 +19,20 @@ Wait with the browser build as the final step of your work (smoke test), after t
 
 Debugging aid: `SSX3_EVENT=<code>` (`SSX3_RIDER=<name>`) boots straight into an event (racing at about frame 400: no memory card, title or menus); codes in `docs/options.md`, `SSX3_EVENT=list`. Use it to look at or measure one course; keep the menu replay for the gate and the scenarios.
 
+## Differential tests and recorded outcomes (oracle vectors)
+
+The boundary and differential tests compare a typed function with its old body, the generated code (the oracle, feature `ee-reference`). The oracle is translated game code: it is not in git and CI has no copy of it. Every test's outcomes are therefore recorded once against the oracle, as 32-bit digests of the typed side's outcome per seed, in `crates/<crate>/vectors.bin`. Without the oracle the harness runs only the typed side and checks those digests. The full workflow is `docs/porting/oracle-vectors.md`; read it before changing a test, a fixture or the harness.
+
+- **Modes:**
+  - **Live:** the `ee-reference` build compares old and typed as always.
+  - **Record:** `SSX3_VECTORS=record` with `ee-reference`: a replay that writes the typed side's digests instead of checking them (to `target/vectors/<crate>/`, merged with `python3 tools/vectors.py pack <crate>`, `--fresh` after a whole crate). Record with `python3 tools/vectors.py record [crate]`. It runs every test alone in its own process, live first (old against typed), and records it only if that passes. A digest taken live, beside the old side or beside another test, can differ from a replay: ports keep state across seeds, and tests share the override slots.
+  - **Replay:** the default skeleton build (CI), or `SSX3_VECTORS=replay`: typed side only, against `vectors.bin`.
+- **CI** runs `python3 tools/vectors.py replay`: every game crate's test binary in replay, with each crate's pending tests skipped. Run the same command locally before pushing (`record` is the oracle version: `vectors.py record`, then `vectors.py pack --fresh`). A PR that changes a recorded outcome on purpose (a fixture, a seed count, a typed function's calls or RAM, a moved layout) records the touched tests again and commits the changed `vectors.bin` in the same PR. A replay failure means the typed behaviour changed: run the test live for the difference. Never record only to make a replay pass.
+- **Pending tests:** `crates/<crate>/vectors-pending.txt` lists tests with no recorded outcomes yet. Their fixture still needs data of the real executable (a real vtable, a `.lit4` constant, dlmalloc's state), or a native loop never ends on the synthetic image. Replay skips them. To fix one, the fixture writes what it needs itself; then record the test and delete its line. Never add a test to the list to get past a failure. A new test is recorded in the PR that adds it.
+- **Fixtures hold no game data.** `difftest::elf_image` writes a synthetic image (each word a hash of its address), with newlib's constant tables written from their definitions (`library_constants`). In oracle runs, the old bodies' jump tables come from the local `orig/SLUS_207.72`. A fixture that needs a real value writes it itself.
+- **Slot table.** Tests run with the game's slot table: every port in its override slot (`ssx3_game_base::test_ports!()` in each game crate's root, `ssx3-game` and `ctor` as dev-dependencies). Only the old body under test is generated code. A test may not run an old body outside the harness: replay has none (it panics "generated EE code is not present").
+- **The oracle stays local** until typed state and the native work are done (roadmap "Delete the generated code"). After that a new case gets its expected values by hand.
+
 ---
 
 ## The native loop (typed Rust in place of PS2-shaped code)
@@ -74,6 +88,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
 6. **Verify.** One heavy process at a time:
    - build the tests (`cargo test --profile game -p ssx3-game --lib --no-run`, log to a file); fix mechanical compile errors yourself (u32/u64, double borrow, `?` outside a `Flow` function, a `&mut Cpu` kept across an `.await`);
    - run the new boundary tests and the strict tests of the touched units (`SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib <unit>::`); send semantic failures back to the same writer with the failing output (in `"x vs y"` lines x is the old body);
+   - record the touched crates' outcomes (`python3 tools/vectors.py record <crate>`, then `python3 tools/vectors.py pack <crate> --fresh`; each test runs alone in its own process, which recording needs) and commit the changed `vectors.bin` (`docs/porting/oracle-vectors.md`);
    - a writer that cannot find the cause after one round, or a fixture that cannot be bounded: keep the old body installed, say so, and list the function as open. Never leave an override pointing at a function without a passing test.
    - run the [dropped-argument audit](docs/porting/native-brief.md) with a fresh absolute file per binary. Fix real omissions and list unresolved pairs in `docs/porting/<area>-dropped-args.tsv` (callee, name, register, scanner verdict, status).
 7. **Install and gate.** Repoint the override table entry to the typed function, `cargo build --profile game -p ssx3 --bins` and `cargo lint` (clippy; warnings fail both, here and in CI), then:
