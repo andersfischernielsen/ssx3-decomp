@@ -777,10 +777,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
     }
 
-    // `UpdatePoints` reads and writes the streamer fields of the part behind `this`.
-    c.lend_span(fx, 0x3b0, |c| {
-        call_full(c, BOOST_UPDATE_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])
-    })
+    call_full(c, BOOST_UPDATE_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
