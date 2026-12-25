@@ -131,17 +131,17 @@ const APP_GAME_MODE_MAN: u32 = 0xc0;
 /// `GameModule` fields: `+0x0c` race manager (AI), `+0x28` Replay, `+0x78` SectionMan, `+0x94`
 /// LoadIndicator (the transition managers at `+0x5c` are read by the test fake of
 /// `GameModule_GetTransitionMan`).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_MODULE_AI: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_MODULE_REPLAY: u32 = 0x28;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_MODULE_SECTION_MAN: u32 = 0x78;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_MODULE_LOAD_INDICATOR: u32 = 0x94;
 
 /// `AI+0x40` = players[0]; `Player+0x18` = rider.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_PLAYERS: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
 
@@ -950,7 +950,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

@@ -890,7 +890,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_50b8, a_identity, "AnimData_Identity"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

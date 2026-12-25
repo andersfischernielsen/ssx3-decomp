@@ -104,7 +104,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_46e8, a_score_path_branch, "Player_ScorePathBranch"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes;

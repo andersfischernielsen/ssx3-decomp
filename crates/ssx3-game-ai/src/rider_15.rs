@@ -264,7 +264,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "Player_GetControlInput",
 )];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -267,7 +267,6 @@ fn a_spline_owner_call(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::FAKE;

@@ -212,9 +212,9 @@ const GP_EVENT_FLAG: u32 = 0xa70;
 const GP_MAIN_BANK_NAME: u32 = 0x3ac;
 /// The world's manager (`+0x84`), its rider table (`+0xc`) and the table's focus manager (`+0xa4`).
 const W_MANAGER: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const M_RIDERS: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RIDERS_FOCUS: u32 = 0xa4;
 
 /// The engine.
@@ -1256,7 +1256,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

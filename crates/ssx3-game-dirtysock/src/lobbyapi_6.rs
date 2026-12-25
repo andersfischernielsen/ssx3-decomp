@@ -935,7 +935,7 @@ fn a_lobby_api_update(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003e_95c8, a_lobby_api_update, "LobbyApi_Update")];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod update_tests {
     use super::*;
     use crate::difftest::Rng;

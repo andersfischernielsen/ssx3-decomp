@@ -14,7 +14,7 @@ const APP_GAME: u32 = 0x84;
 const ENGINE_STATES: u32 = 0x18;
 const APP_GLOBAL: i32 = -0x848;
 const HASH: u32 = 0x0031_7670;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_ENGINE: u32 = 0x48;
 const STATE_FLAGS: u32 = 0x1c;
 const STATE_NAME: u32 = 0x0c;
@@ -288,7 +288,7 @@ pub fn ui_menu_set_selection(c: &mut Cpu, menu: u64, selection: u8) -> Flow {
     Ok(())
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn selection_adapter(c: &mut Cpu) {
     let (menu, selection, ra) = (abi::arg64(c, 0), abi::arg64(c, 1) as u8, c.g[RA][0]);
     if ui_menu_set_selection(c, menu, selection).is_ok() {
@@ -334,7 +334,7 @@ pub fn ui_list_dtor(c: &mut Cpu, list: u64, flags: u64) -> Flow {
     Ok(())
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn list_dtor_adapter(c: &mut Cpu) {
     let (list, flags, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
     if ui_list_dtor(c, list, flags).is_ok() {
@@ -356,7 +356,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

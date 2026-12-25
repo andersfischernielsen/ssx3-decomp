@@ -17,7 +17,6 @@ pub(crate) fn ui_state_render(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};

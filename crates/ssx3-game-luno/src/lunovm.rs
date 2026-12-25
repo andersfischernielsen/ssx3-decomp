@@ -2046,7 +2046,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0022_24a0, a_return_zero, "LunoVM_ReturnZero"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
