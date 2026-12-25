@@ -67,7 +67,7 @@ const CLIP_Y_MAX: u32 = 0x6b84;
 const CLIP_Z_MIN: u32 = 0x6b88;
 
 /// `cPS2DeferManager` ring layout (`0x69cc8` bytes).
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const RING_COUNT: u32 = 0x00;
 const RING_ENTRIES: u32 = 0x80;
 const RING_ENTRY_SHIFT: u32 = 7;
@@ -566,7 +566,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

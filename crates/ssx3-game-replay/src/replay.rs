@@ -98,11 +98,11 @@ const GP: u32 = 0x004a_30f0;
 /// manager at `+0x84`; the AI's focus manager at `+0xa4`.
 const SSX_APP: u32 = GP - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AI_FOCUS: u32 = 0xa4;
 /// Where the AI's vtable pointer is, and the game's (at `+0x0`).
 const AI_VTABLE: u32 = 0xcc;
@@ -832,7 +832,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_dbf0, a_world_state_read, "WorldState_Read"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};

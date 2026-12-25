@@ -36,7 +36,6 @@ fn a_sample_1d(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x002d_18b0, a_sample_1d, "Noise_Sample1D")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::DATA;

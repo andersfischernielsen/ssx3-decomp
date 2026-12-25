@@ -1,4 +1,6 @@
 *.bin
+# Recorded test outcomes (docs/porting/oracle-vectors.md): digests only, no game data.
+!crates/*/vectors.bin
 *.cue
 
 # Rust

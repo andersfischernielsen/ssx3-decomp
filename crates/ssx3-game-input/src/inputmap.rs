@@ -139,11 +139,11 @@ fn read_map(c: &mut Cpu, addr: u32) -> InputMap {
 
 // The pad's guest layout (`cInputPad`, `crate::pad` is its typed state): the button count, then
 // the buttons. Only the fixtures write it.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const PAD_COUNT: u32 = 0x0;
 #[cfg(test)]
 const PAD_BUTTONS: u32 = 0x4;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const BUTTON_SIZE: u32 = 0x1c;
 // A button: the value, the pressed and released edges, the held state, the auto-repeat flag
 // and timer, and the frames since the last edge.
@@ -831,7 +831,7 @@ mod rate_tests {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

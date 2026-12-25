@@ -190,7 +190,7 @@ pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
 // --- RiderHandplantState_Setup. ----------------------------------------------------------------
 
 /// The pose's bone list (0x20-byte entries), and the spline hit's fields.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const HIT_POS: u32 = 0x0;
 const HIT_NORMAL: u32 = 0x10;
@@ -578,11 +578,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, put_vec};
+    use ssx3_game_base::difftest::Portable as _;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -689,19 +690,19 @@ mod tests {
             c.f[0] = if fixed != 0 {
                 fixed
             } else {
-                bf(fb(f12).clamp(-1.0, 1.0).asin())
+                bf(fb(f12).clamp(-1.0, 1.0).pasin())
             };
             answer(c, 0)
         };
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated 0x0031_be50 |c| {
             let (a0, a1, f12) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.f[12]);
-            c.bus.write32(a0, bf(fb(f12).sin()));
-            c.bus.write32(a1, bf(fb(f12).cos()));
+            c.bus.write32(a0, bf(fb(f12).psin()));
+            c.bus.write32(a1, bf(fb(f12).pcos()));
             answer(c, 0)
         };
         fake_sin s10 OVERRIDE_0031BF60 f_0031bf60__generated 0x0031_bf60 |c| {
             let f12 = c.f[12];
-            c.f[0] = bf(fb(f12).sin());
+            c.f[0] = bf(fb(f12).psin());
             answer(c, 0)
         };
     }

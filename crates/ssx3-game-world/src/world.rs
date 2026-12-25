@@ -91,9 +91,9 @@ const OBJECT_MODEL: u32 = 0x88;
 const MODEL_SECTION_INFO: u32 = 0x0c;
 const SECTION_DATA: u32 = 0x08;
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SCRIPT_CACHE_ENTRIES: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const SCRIPT_ENTRY_STRIDE: u32 = 0xc;
 
 const VIEW_MAP: u32 = 0x00;
@@ -757,7 +757,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

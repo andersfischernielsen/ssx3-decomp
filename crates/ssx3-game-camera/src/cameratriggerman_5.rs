@@ -107,7 +107,7 @@ fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 fn fc(x: f32) -> FpuF32 {
     FpuF32::from_f32(x)
 }
@@ -390,7 +390,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};

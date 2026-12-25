@@ -140,15 +140,15 @@ const GS_TEX_OFFSET: u32 = 0x10;
 
 /// `cAirStreamerFX` fields and the renderer's stack layout.
 const AIR_RIDER: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_POINTS: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_HEAD: u32 = 0x08;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_COUNT: u32 = 0x0c;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_START: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const AIR_LEN: u32 = 0x14;
 const AIR_FRAME: u32 = 0x1430;
 const AIR_ARRAY_STRIDE: u32 = 0x9c0;
@@ -941,7 +941,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

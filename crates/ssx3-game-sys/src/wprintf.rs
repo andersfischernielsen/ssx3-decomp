@@ -456,7 +456,7 @@ pub fn ustr_sprintf_ascii_units(format: &[u8], args: &[WArg]) -> Vec<u16> {
 ///   `_realloc_r` runs, and its words stay compared);
 /// - reent `+0x40..+0x50`: `_result`, `_result_k`, `_p5s` and `_freelist`, which `_dtoa_r`
 ///   fills and recycles through `Balloc`/`Bfree`.
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, Rng, elf_image, fakes, ram_diff_skipping};

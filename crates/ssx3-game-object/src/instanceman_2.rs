@@ -120,7 +120,7 @@ const RAND_NEG_ONE_BITS: u32 = 0xbf80_0000;
 
 /// `IntersectInfo` / `InstancesMan` fields and static tables/matrix.
 const INFO_SOURCE: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const INFO_VALS: u32 = 0x44;
 const INFO_TABLE: u32 = 0x84;
 const INFO_MATRIX: u32 = 0x90;
@@ -1063,7 +1063,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

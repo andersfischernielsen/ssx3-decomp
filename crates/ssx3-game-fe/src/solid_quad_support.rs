@@ -251,7 +251,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(ENTRY, draw_tri_strip_adapter, "PS2GraphicsMan_DrawTriStrip")];
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, GAME_GP, fakes};
