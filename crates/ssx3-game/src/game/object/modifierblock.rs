@@ -8,8 +8,8 @@ use crate::call::guest;
 
 use crate::call::Frame;
 
+pub(crate) use crate::game::sound::bankmonitor::p;
 pub(crate) use crate::game::world::world::oc435_callee;
-pub(crate) use crate::game::wscript::wscriptman::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;

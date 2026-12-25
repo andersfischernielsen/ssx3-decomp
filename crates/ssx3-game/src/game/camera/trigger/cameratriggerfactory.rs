@@ -9,8 +9,6 @@ use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
 
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
-
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -22,6 +20,12 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
+
+/// `lw` (sign-extended).
+#[inline(always)]
+pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
+    c.lw(a)
+}
 
 // ---------------------------------------------------------------------------
 // Callees (direct calls, same shard or cross-shard through the table).

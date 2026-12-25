@@ -42,7 +42,6 @@ pub mod util;
 pub mod visualfx;
 pub mod world;
 pub mod worldpainter;
-pub mod wscript;
 
 /// Every replacement in this directory.
 pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
@@ -74,7 +73,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(visualfx::overrides());
     v.extend(world::overrides());
     v.extend(worldpainter::overrides());
-    v.extend(wscript::overrides());
     v.extend_from_slice(hashvalue::OVERRIDES);
     v.extend_from_slice(md5::OVERRIDES);
     v.extend_from_slice(misc::OVERRIDES);
