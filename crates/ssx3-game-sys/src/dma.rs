@@ -794,7 +794,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_9708, a_ipu_init, "sceIpuInit"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map};

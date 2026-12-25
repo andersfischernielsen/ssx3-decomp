@@ -211,7 +211,6 @@ fn a_update_air_transitions(c: &mut Cpu) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};

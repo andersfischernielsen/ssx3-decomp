@@ -1219,7 +1219,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     const STATE_MANAGER_UI_48: u32 = 0x48;
     const STATE_MANAGER_AI_0C: u32 = 0x0c;

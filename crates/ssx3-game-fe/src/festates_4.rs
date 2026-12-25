@@ -3613,7 +3613,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 // same.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
@@ -5153,7 +5152,6 @@ mod tests {
 // `0x01a8_0000..0x01a9_0000`.
 
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod hud_draw_tests {
     use super::*;
     use crate::difftest::{self, fakes};

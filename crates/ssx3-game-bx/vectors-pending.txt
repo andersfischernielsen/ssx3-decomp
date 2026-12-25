@@ -1,0 +1,14 @@
+# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
+# need data of the real executable, or do not end on the synthetic image. Replay skips them.
+# Fix the fixture, record the test, then delete its line.
+cubicspline_3::tests::dlheap_malloc_boundary
+cubicspline_3::tests::dlheap_sys_alloc_boundary
+matrix_math::tests::mat4_inverse_boundary
+matrix_math::tests::math_det3x3_boundary
+matrix_math::tests::quat_from_two_vectors_boundary
+ps2main::tests::quat_rotate_towards_boundary
+ps2main::tests::quat_slerp_boundary
+random_state::tests::a_carry_that_fills_a_word_goes_on
+random_state::tests::long_sequences_match_the_original
+random_state::tests::sequences_across_the_counter_wrap_match_the_original
+seg_1ba100::tests::wp_data_relocate_boundary

@@ -3163,7 +3163,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 // lent to `UIText_SetString` as scratch is journaled at call time (the pointer itself differs
 // between the old frame and the lent scratch and counts as equal).
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};

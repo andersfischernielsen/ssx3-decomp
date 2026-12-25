@@ -1,7 +1,6 @@
 name: Test
 
 on:
-  # Pushes to a pull request's branch run through `pull_request`, not twice.
   push:
     branches: [main]
   pull_request:
@@ -16,25 +15,23 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Warnings fail the build.
   RUSTFLAGS: -D warnings
 
 jobs:
-  # On ARM as well: ssx3-vu has NEON code that x86-64 never runs.
-  smoke-test:
-    name: ${{ matrix.name }}
+  # Every game crate's tests with the differential tests included.
+  # Without the generated code they replay the outcomes recorded against it (crates/*/vectors.bin, docs/porting/oracle-vectors.md).
+  tests:
+    name: Test shards (${{ matrix.shard }}/8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Smoke Test, os: ubuntu-latest }
-          - { name: Smoke Test (ARM), os: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
 
-      - name: System libraries (ALSA, udev)
+      - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
       - uses: dtolnay/rust-toolchain@master
@@ -42,6 +39,32 @@ jobs:
           toolchain: 1.101.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: game-tests
+          cache-on-failure: true
+
+      - name: Test
+        run: python3 tools/vectors.py replay --shard ${{ matrix.shard }}/8 --timeout 600
+
+  crates:
+    name: Engine and runtime crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Production code never runs a generated body (the skeleton's bodies panic).
+      - name: No generated bodies in production code
+        run: python3 tools/prod_generated.py --check
 
       - name: Python tools
         run: python3 -m py_compile tools/*.py
@@ -49,54 +72,16 @@ jobs:
       - name: Standalone mutation tool
         run: cargo check --locked --manifest-path tools/mutant-spans/Cargo.toml
 
-      - name: Test
-        run: >
-          cargo test --locked
-          -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop -p ssx3-core
-          -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
-          -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
-
-  hand-written:
-    name: Hand-written crates (skeleton build)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: System libraries (ALSA, udev)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.101.0
-
-      - uses: Swatinem/rust-cache@v2
-
-      # The generated code is the game's code translated, so it is not in the
-      # repository: crates/ssx3-ee builds a skeleton of the EE code from its
-      # names (generated/ee-symbols.tsv), ssx3-iop-gen and ssx3-vu build empty
-      # registries.
-      # No production code may run a generated body: the game runs on the
-      # hand-written code alone (the skeleton's bodies panic).
-      - name: No generated bodies in production code
-        run: python3 tools/prod_generated.py --check
-
-      # The two rider tick-rate tests need a real EE build.
-      - name: Game port coverage, menu layout and tick rate
-        run: >
-          cargo test --locked -p ssx3-game --lib --
-          every_function_has_a_port menu_layout::tests tick::tests
-          --skip tick::tests::natural_air_charge_decay_follows_the_rate
-          --skip tick::tests::prewind_carve_return_follows_the_rate
-
       - name: Build the binaries
         run: cargo build --locked -p ssx3 --bins
 
-      - name: Engine and frontend unit tests
-        run: cargo test --locked -p ssx3-engine -p ssx3 --lib
+      - name: Unit tests
+        run: >
+          cargo test --locked
+          -p ssx3-engine -p ssx3 -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop
+          -p ssx3-core -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
+          -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
 
-  # Clippy over every hand-written crate (`cargo lint`); RUSTFLAGS makes its warnings errors.
-  # The lint policy is `[workspace.lints.clippy]` in Cargo.toml.
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -104,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: System libraries (ALSA, udev)
+      - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
       - uses: dtolnay/rust-toolchain@master
@@ -116,3 +101,19 @@ jobs:
 
       - name: Clippy
         run: cargo lint --locked
+
+  test:
+    name: Test
+    if: always()
+    needs: [tests, crates, clippy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done

@@ -126,7 +126,7 @@ const RENDERER_RELEASE_SLOT: u32 = 0x190;
 const OBJ_VTABLE: u32 = 0x8;
 const OBJ_FLAGS14: u32 = 0x14;
 #[cfg(test)]
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 const OBJ_ID: u32 = 0x38;
 const OBJ_SCENE: u32 = 0x5c;
 const OBJ_CHILDREN: u32 = 0x74;
@@ -970,7 +970,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
