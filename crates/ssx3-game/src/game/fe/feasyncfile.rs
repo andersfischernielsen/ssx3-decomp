@@ -73,10 +73,6 @@ pub(crate) mod table {
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 
-    pub const UI_LIST_FIRST: u32 = 0x0039_7840;
-
-    pub const UI_LIST_NODE_IS_SENTINEL: u32 = 0x0039_7718;
-
     pub const STR_CASECMP: u32 = 0x0041_aa88;
 }
 
@@ -764,11 +760,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- net FE handlers
 
-    /// Store a 32-bit word at `at`.
-    pub(crate) fn w_2(c: &mut Cpu, at: u32, v: u32) {
-        c.bus.write32(at, v);
-    }
-
     // ------------------------------------------------------------------
     // Front-end.
 
@@ -786,82 +777,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Front-end network states.
 
-    pub(crate) const SEEDS_12: u32 = 200;
-
-    /// An empty guest function (returns at once, 2 cycles).
-    pub(crate) const EMPTY: u32 = 0x0038_dc60;
-
-    pub(crate) fn w16(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write16(a, v as u16);
-    }
-
-    pub(crate) fn w32(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
-    /// A `gp_12`-relative global address.
-    pub(crate) fn gpat(off: i32) -> u32 {
-        GAME_GP.wrapping_add(off as u32)
-    }
-
-    /// `{ short delta; short; void (*fn)(); }` at `vt + off`.
-    pub(crate) fn slot_6(c: &mut Cpu, vt: u32, off: u32, func: u32) {
-        w16(c, vt + off, 0);
-        w32(c, vt + off + 4, func);
-    }
-
-    /// A zeroed BE-library singleton at `gp_12-0x1f04` (otherwise the UI/FE
-    /// helpers fall into the lazy disc load at `0x3de768`).
-    pub(crate) fn be_library_8(c: &mut Cpu) {
-        w32(c, gpat(-0x1f04), DATA + 0x30_0000);
-    }
-
-    /// The engine's size-class pool_4 allocator: the "pools ready" flag plus
-    /// sixteen free nodes per size class.
-    pub(crate) fn pool_4(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w32(c, gpat(0xdd8), 1);
-        for (i, (slot_off, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool_4 = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..16u32 {
-                let node = base + 0x400 * n;
-                w32(c, node, if n == 15 { 0 } else { node + 0x400 });
-            }
-            w32(c, pool_4 + head, base);
-            w32(c, GAME_GP + slot_off, pool_4);
-        }
-    }
-
-    /// The world_5 singleton at `gp_12-0x848` with an empty race-manager rider
-    /// list (a rider loop on junk data runs away).
-    pub(crate) fn world_5(c: &mut Cpu) {
-        let w = DATA + 0x2_0000;
-        w32(c, gpat(-0x848), w);
-        w32(c, w + 0x78, DATA + 0x2_1000);
-        w32(c, w + 0x84, DATA + 0x2_2000);
-        w32(c, DATA + 0x2_2000 + 0xc, DATA + 0x2_3000);
-        w32(c, DATA + 0x2_2000 + 0x84, DATA + 0x2_4000);
-        w32(c, DATA + 0x2_4000, 0);
-        w32(c, w + 0xc0, DATA + 0x2_5000);
-    }
-
-    /// All the standard fixtures.
-    pub(crate) fn env(c: &mut Cpu) {
-        be_library_8(c);
-        world_5(c);
-        pool_4(c);
-    }
-
     // ------------------------------------------------------------------
     // Front-end / online state handlers.
 
@@ -875,77 +790,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Shared fixtures.
-
-    pub(crate) fn w_4(c: &mut Cpu, at: u32, v: u32) {
-        c.bus.write32(at, v);
-    }
-
-    /// The BELibrary dummy, the world/race-manager chain and the interface
-    /// table the game normally builds at boot.
-    pub(crate) fn globals_9(c: &mut Cpu) {
-        let be = DATA + 0x30_0000;
-        let world = DATA + 0x8_0000;
-        w_4(c, GAME_GP.wrapping_sub(0x1f04), be);
-        w_4(c, GAME_GP.wrapping_sub(0x1efc), 0);
-        w_4(c, 0x0053_08a8, DATA + 0x30_1000);
-        w_4(c, GAME_GP.wrapping_sub(0x848), world);
-        let game = world + 0x1000;
-        w_4(c, world + 0x84, game);
-        let race = world + 0x2000;
-        w_4(c, game + 0xc, race);
-        w_4(c, race + 0x7c, 0);
-        w_4(c, race + 0x28, world + 0x3000);
-        w_4(c, DATA + 0x30_1000 + 4, DATA + 0x30_2000);
-        w_4(c, DATA + 0x30_2000 + 8, 0);
-        w_4(c, DATA + 0x30_2000 + 0xc, fakes::FAKE);
-    }
-
-    /// The engine's size-class pool_7 allocator: each pool_7's start is stored in
-    /// its `gp` slot, its free-list head at `start + size`, and eight free
-    /// blocks inside the pool_7's range (so `MEM_IsPoolPointer` accepts them).
-    pub(crate) fn pool_7(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w_4(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, size)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let start = DATA + 0x40_0000 + 0x4_0000 * i;
-            for n in 0..8u32 {
-                let node = start + 0x40 * (n + 1);
-                w_4(c, node, if n == 7 { 0 } else { node + 0x40 });
-            }
-            w_4(c, start + size, start + 0x40);
-            w_4(c, GAME_GP + slot, start);
-        }
-    }
-
-    pub(crate) fn heap_init_9(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        const RET: u64 = 0x0012_3450;
-        c.g[A0][0] = MEM_HEAP as u64;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x20_0000;
-        c.g[RA][0] = RET;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        assert_eq!(c.pc, RET as u32, "DLHeap_InitArena did not return");
-    }
-
-    pub(crate) fn base_11(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        c.g[GP][0] = GAME_GP as u64;
-        heap_init_9(c);
-        let r = fakes::machine(c, seed, salt, calls);
-        globals_9(c);
-        pool_7(c);
-        r
-    }
 
     // ---------------------------------------------------------------- front end
 

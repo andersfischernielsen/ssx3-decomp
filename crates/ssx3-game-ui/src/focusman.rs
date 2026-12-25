@@ -830,7 +830,7 @@ mod tests {
     #[test]
     fn focus_man_save_state_boundary() {
         const ENTRY: u32 = 0x0010_3480;
-        fakes::boundary(old_save_state, new_save_state, 66, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, FOCUS, 0x200 / 4);
             fill(c, &mut r, STREAM, 0x10 / 4);
@@ -869,7 +869,32 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | FOCUS as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-        });
+        };
+        fakes::boundary(old_save_state, new_save_state, 66, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_save_state,
+            new_save_state,
+            264,
+            10,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+        // Four boxes and four values make all ten calls: every one of them stops once.
+        let full = |c: &mut Cpu, seed: u32| {
+            setup(c, seed);
+            put32(c, FOCUS + FOCUS_COUNT, 4);
+            put32(c, FOCUS + FOCUS_VALUE_COUNT, 4);
+        };
+        fakes::boundary_mapped_every_stop(
+            old_save_state,
+            new_save_state,
+            10,
+            &full,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 
     // --- FocusMan_RemoveSectionObjects. --------------------------------------------------------

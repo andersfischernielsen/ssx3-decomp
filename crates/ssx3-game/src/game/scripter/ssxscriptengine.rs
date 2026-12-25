@@ -22,12 +22,6 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn p(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
 /// A `gp`-relative global.
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
@@ -53,21 +47,6 @@ pub(crate) mod callee {
     pub const SCRIPT_LIST_ADD: Callee = Callee {
         addr: 0x0027_5dd8,
         f: ee::s07::ScriptList_Add,
-    };
-
-    pub const UI_LIST_NODE_IS_SENTINEL: Callee = Callee {
-        addr: 0x0039_7718,
-        f: ee::s13::f_00397718,
-    };
-
-    pub const UI_LIST_FIRST_5: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::f_00397840,
-    };
-
-    pub const UI_SCREEN_FIND_OBJECT_3: Callee = Callee {
-        addr: 0x0039_d860,
-        f: ee::s13::f_0039d860,
     };
 
     /// `InSeq_Channel* InSeq_ChannelGetTrack(InSeq_Channel*, int index)`.

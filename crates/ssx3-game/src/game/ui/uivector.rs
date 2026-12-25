@@ -1,41 +1,13 @@
 //! `src/ui/uivector.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::Flow;
-use crate::call::Frame;
-use crate::call::call_ptr;
 use crate::call::guest;
-use crate::guest::Addr;
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::funcs::call_indirect;
-
-/// `*(void**)((char*)self + DISP) = VTABLE; if (flags & 1) operator delete(self);`
-/// — the body of the seventeen object/table destructors below. The `0x490000`
-/// page is loaded into `v0` first (the literal the compiler shared across the
-/// object files), then the final vtable address.
-pub(crate) fn reset_vtable_and_delete(c: &mut Cpu, ret: u32, vtable: u32, disp: u32) -> Flow {
-    c.cycles += 7;
-    c.g[V0][0] = 0x0049_0000;
-    let frame = Frame::open(c, 0x10);
-    c.g[V0][0] = sx(vtable);
-    frame.save_ra(c, 0);
-    c.g[A1][0] &= 0x1;
-    let keep = c.g[A1][0] == 0;
-    Addr(r32(c, A0).wrapping_add(disp)).sw(c, c.g[V0][0]);
-    if !keep {
-        c.cycles += 2;
-        call_ptr(c, 0x0031_7e50, ret)?;
-    }
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
@@ -75,15 +47,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // UIIcon_dtor
-
-/// `UISound_BaseDtor(self, flags)` (0x3a4da8): publish the sound base
-/// vtable (`0x46dd60`) in word 0 and free the object when bit 0 of `flags`
-/// is set.
-pub fn ui_sound_base_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        reset_vtable_and_delete(c, 0x003a_4dcc, 0x0046_dd60, 0)
-    });
-}
 
 /// Vtables the constructors store at +8 (or +0x48 for the list links), as
 /// `0x490000 + the immediate` in the generated bodies.
@@ -147,8 +110,6 @@ pub fn ui_object_anim_loop_tail(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::fakes::machine;
-    use crate::game::bx::bxstringctor::tests::be_library;
 
     use crate::difftest::fill;
 
@@ -170,34 +131,9 @@ pub(crate) mod tests {
 
     use crate::difftest::events::driven;
 
-    #[test]
-    fn ui_sound_base_dtor_matches() {
-        check(
-            ee::s13::f_003a4da8__generated,
-            ui_sound_base_dtor,
-            200,
-            &|c, seed| destructor_setup(c, seed, 0x003a_4da8),
-        );
-    }
-
     driven!(gen_ui_list_box_ctor_2, ee::s13::f_003a55d8__generated);
 
     use crate::difftest::elf_image;
-
-    /// The shared destructor fixture: half the seeds free a null object (the
-    /// `operator delete` path stays off the heap manager) and half keep a real
-    /// pointer with the flag cleared.
-    pub(crate) fn destructor_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = machine(c, seed, salt, 2);
-        be_library(c);
-        if seed % 2 == 1 {
-            c.g[A0][0] = 0;
-            c.g[A1][0] = 1;
-        } else {
-            c.g[A0][0] = sx(DATA + (r.next_u32() & 0xfff0));
-            c.g[A1][0] = sx(r.next_u32() & !1);
-        }
-    }
 
     /// The distinct cycle totals the generated body takes over the seeds.
     pub(crate) fn oc1477_paths(
