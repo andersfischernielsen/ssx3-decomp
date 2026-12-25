@@ -85,7 +85,8 @@ reasons:
 - the test calls an old body outside the harness (`f_..._generated` in the test body, a
   check of its own on the old side), which replay does not have.
 
-Replay skips them, and so does `record`. A test stays on the list until it is fixed: its
+Replay skips them, and so does `record`. They have no entries in `vectors.bin`: `pack` leaves
+them out, and `--update-pending` drops a test's entries when it lists it. A test stays on the list until it is fixed: its
 fixture writes what it needs itself (see Fixtures), or its old-body part goes through the harness
 or is skipped in replay (`difftest::vectors::replay()`, with `vectors::note` for what it compares
 beyond the harness). Then record it and delete its line.

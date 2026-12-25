@@ -5,6 +5,7 @@
       Merge what a record run wrote (target/vectors/<crate>/*.bin, one file per test)
       into crates/<crate>/vectors.bin; the recorded tests replace their entries, the
       others are kept. --fresh drops every entry first (after recording a whole crate).
+      Tests in the crate's vectors-pending.txt are left out (replay never checks them).
       Without CRATE: every crate with a record directory. The record files are removed.
   vectors.py stats [CRATE...]
       Tests and outcomes per crate.
@@ -105,6 +106,7 @@ def pack(crates: list, fresh: bool) -> None:
             for name, digests in entries(f.read_bytes()):
                 new += name not in tests or tests[name] != digests
                 tests[name] = digests
+        tests = without_pending(krate, tests)
         write_pack(dest, tests)
         for f in files:
             f.unlink()
@@ -173,12 +175,22 @@ def read_pending(krate: str) -> list:
     return [l.strip() for l in p.read_text().splitlines() if l.strip() and not l.startswith("#")]
 
 
+def without_pending(krate: str, tests: dict) -> dict:
+    """`tests` but the crate's pending ones: replay skips those, so their outcomes are never
+    checked and would only go stale."""
+    pending = set(read_pending(krate))
+    return {t: d for t, d in tests.items() if t not in pending}
+
+
 def write_pending(krate: str, tests: set) -> None:
     p = pending_path(krate)
     if not tests:
         p.unlink(missing_ok=True)
-        return
-    p.write_text(PENDING_HEADER + "".join(f"{t}\n" for t in sorted(tests)))
+    else:
+        p.write_text(PENDING_HEADER + "".join(f"{t}\n" for t in sorted(tests)))
+    dest = ROOT / "crates" / krate / "vectors.bin"
+    if dest.exists():
+        write_pack(dest, without_pending(krate, read_pack(dest)))
 
 
 def build(crates: list, oracle: bool) -> dict:
