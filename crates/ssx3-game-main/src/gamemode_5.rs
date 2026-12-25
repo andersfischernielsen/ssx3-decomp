@@ -10,8 +10,8 @@
 //! V-table methods use the slot's signed halfword `this` adjustment (`call_virtual`).
 //!
 //! The rider stats struct copy (`0xac` bytes from `metrix + 0xfc` to the frame) only feeds one
-//! little-endian word at stats offset `0x9c`; the typed bodies read that word bytewise from
-//! `metrix + 0x198` instead of copying the struct onto the guest stack. The finish-time test
+//! word at stats offset `0x9c`, the total points; the typed bodies read it from the metrix
+//! instead of copying the struct onto the guest stack. The finish-time test
 //! uses the PS2 float order (`FpuF32::ZERO.le(finish)`), and the final place factor reads the
 //! two float constants from their `gp-0x515c` / `gp-0x5158` slots.
 //!
@@ -27,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, ai_table_word};
+use ssx3_game_base::race::{Ai, GameModule, ai_table_word, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,16 +78,6 @@ const PLACE_TABLE: u32 = 0x0053_6730;
 const WORLD_GAME: u32 = 0x84;
 /// The player object's rider pointer (`players[0] + 0x18`).
 const PLAYER_RIDER: u32 = 0x18;
-/// `cRider` fields: metrix pointer, finish time, did-not-finish flag, the per-rider flag at
-/// `+0x100` and the final place factor at `+0x2f8`.
-const RIDER_METRIX: u32 = 0x790;
-const RIDER_FINISH_TIME: u32 = 0x470;
-const RIDER_DNF: u32 = 0x480;
-const RIDER_FLAG_100: u32 = 0x100;
-const RIDER_LOSS_FACTOR: u32 = 0x2f8;
-/// The copied rider stats start at `metrix + 0xfc` and the used word is at offset `0x9c`.
-const METRIX_STATS: u32 = 0xfc;
-const STATS_OFFSET: u32 = 0x9c;
 /// The handler's per-heat time rows: row 0 at `self + 4`, row stride `0x28`.
 const SELF_T_BASE: u32 = 0x04;
 const T_ROW: u32 = 0x28;
@@ -119,17 +109,6 @@ const VT_SLOT_4: u32 = 0x20;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Read a little-endian word from any (possibly 4-mod-8 but never unaligned-4) address, as the
-/// old `ldl`/`ldr` struct copy preserves it.
-#[inline]
-fn rd32_bytes(c: &mut Cpu, a: u32) -> u32 {
-    let b0 = c.bus.read8(a) as u32;
-    let b1 = c.bus.read8(a.wrapping_add(1)) as u32;
-    let b2 = c.bus.read8(a.wrapping_add(2)) as u32;
-    let b3 = c.bus.read8(a.wrapping_add(3)) as u32;
-    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
 #[inline]
@@ -246,9 +225,9 @@ fn copy_sum(c: &mut Cpu, mut a: u32, mut b: u32, mut dst: u32, gm: u32, head: u3
 }
 
 /// The per-rider flag helper of the finish callback's mode branches.
-fn set_rider_flag(c: &mut Cpu, idx_off: u32, value: u64) {
+fn set_rider_flag(c: &mut Cpu, idx_off: u32, value: i32) {
     let rider = rider_at(c, idx_off);
-    c.sw(rider.wrapping_add(RIDER_FLAG_100), value);
+    with_rider(c, rider, |r| r.should_celebrate_at_finish = value);
 }
 
 // --- GMHandler0_OnRiderFinished (0x00239230). --------------------------------------------------
@@ -372,7 +351,7 @@ fn gm0_finish_case3(
         loop {
             let race_i = race_ptr(c);
             let rider = ai_table_word(c, race_i, i as u32);
-            let bits = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
+            let bits = read_rider(c, rider, |r| r.finish_time.to_bits());
             let done = FpuF32::ZERO.le(FpuF32(bits));
             i = sx((i as u32).wrapping_add(1));
             if !done {
@@ -443,14 +422,11 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
 
     let race0 = race_ptr(c);
     let rider0 = ai_table_word(c, race0, idx_full as u32);
-    let metrix = rd32(c, rider0.wrapping_add(RIDER_METRIX));
-    let stats_time = rd32_bytes(
-        c,
-        metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
-    );
+    let metrix = read_rider(c, rider0, |r| r.metrix);
+    let stats_time = read_metrix(c, metrix, |m| m.totals.total_points) as u32;
 
     let dnf_rider = rider_at(c, idx_off);
-    let dnf = rd32(c, dnf_rider.wrapping_add(RIDER_DNF));
+    let dnf = read_rider(c, dnf_rider, |r| r.did_not_finish);
     let gm = gm_ptr(c);
     let heat = rd32(c, gm.wrapping_add(GM_MODE)).wrapping_sub(1);
     let row = this
@@ -493,7 +469,9 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let player0 = c.read_object::<Ai, _>(race, |a| a.players[0]);
     let factor_rider = rd32(c, player0.wrapping_add(PLAYER_RIDER));
-    c.sw(factor_rider.wrapping_add(RIDER_LOSS_FACTOR), bits as u64);
+    with_rider(c, factor_rider, |r| {
+        r.boost_power_bar = f32::from_bits(bits)
+    });
     Ok(())
 }
 
@@ -690,14 +668,11 @@ pub fn gm_handler9_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     let idx_off = (idx_full as u32).wrapping_shl(2);
     let race = race_ptr(c);
     let rider = ai_table_word(c, race, idx_full as u32);
-    let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
-    let score = rd32_bytes(
-        c,
-        metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
-    );
+    let metrix = read_rider(c, rider, |r| r.metrix);
+    let score = read_metrix(c, metrix, |m| m.totals.total_points) as u32;
 
     let dnf_rider = rider_at(c, idx_off);
-    let dnf = rd32(c, dnf_rider.wrapping_add(RIDER_DNF));
+    let dnf = read_rider(c, dnf_rider, |r| r.did_not_finish);
     if dnf == 0 {
         c.sw(STANDINGS.wrapping_add(idx_off), score as u64);
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 0);
@@ -780,10 +755,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, RiderMetrix};
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_METRIX: u32 = 0x790;
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_DNF: u32 = 0x480;
+    const METRIX_STATS: u32 = 0xfc;
+    const STATS_OFFSET: u32 = 0x9c;
 
     const RACE_RIDERS: u32 = 0x28;
     const RACE_PLAYERS: u32 = 0x40;
@@ -805,7 +789,7 @@ mod tests {
     const RACE_A: u32 = F + 0x4000;
     const RACE_B: u32 = F + 0x4100;
     const RIDERS: u32 = F + 0x5000;
-    const RIDER_STRIDE: u32 = 0x900;
+    const RIDER_STRIDE: u32 = 0xc00;
     const METRIX: u32 = F + 0xa000;
     const METRIX_STRIDE: u32 = 0x480;
     const PLAYER0: u32 = F + 0xc000;
@@ -1057,6 +1041,8 @@ mod tests {
                         r.next_u32(),
                     );
                     put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
+                    hold_live::<Rider>(c, rider);
+                    hold_live::<RiderMetrix>(c, metrix);
                 }
                 fill(c, &mut r, PLAYER0, 0x20);
                 put32(c, PLAYER0.wrapping_add(PLAYER_RIDER), RIDERS);
@@ -1201,6 +1187,8 @@ mod tests {
                         r.next_u32(),
                     );
                     put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
+                    hold_live::<Rider>(c, rider);
+                    hold_live::<RiderMetrix>(c, metrix);
                 }
                 c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
             },

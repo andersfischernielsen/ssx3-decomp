@@ -31,7 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -165,8 +165,6 @@ const RIDER_MODEL: u32 = 0x780;
 /// and the penalty time (`+0x47c`).
 const RIDER_INDEX: u32 = 0x86c;
 const RIDER_CONTROLLER: u32 = 0x870;
-const RIDER_FACING: u32 = 0x1b0;
-const RIDER_PENALTY: u32 = 0x47c;
 
 /// The names the allocations are tagged with.
 const NAME_MISSION: u32 = 0x0045_7f20;
@@ -249,8 +247,8 @@ fn place_direction(c: &mut Cpu, buf: u32, ai: u32, j: u32) {
         wrq(c, buf + 0x20, [d[0] * q, d[1] * q, d[2] * q, d[3] * q]);
     } else {
         let rider = list_get(c, ai, RiderList::Roster, j);
-        let facing = c.bus.read128(rider.wrapping_add(RIDER_FACING));
-        c.bus.write128(buf + 0x20, facing);
+        let facing = read_rider(c, rider, |r| r.matrix[1]);
+        wrq(c, buf + 0x20, facing.map(|lane| VuF32(lane.to_bits())));
     }
 }
 
@@ -514,7 +512,7 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
                 gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
                 let rider = list_get(c, ai, RiderList::Roster, j);
                 let penalty = count.wrapping_mul(PENALTY_STEP).wrapping_add(PENALTY_STEP);
-                wr32(c, rider.wrapping_add(RIDER_PENALTY), penalty);
+                with_rider(c, rider, |r| r.penalty_ticks = penalty as i32);
                 place_direction(c, buf, ai, j);
                 c.f[12] = 0;
                 let rider = list_get(c, ai, RiderList::Roster, j);
@@ -589,8 +587,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -603,13 +602,15 @@ mod tests {
     const CNT_ACTOR: u32 = DATA + 0x10008;
     const CNT_MARKER: u32 = DATA + 0x1000c;
     const CNT_POINT: u32 = DATA + 0x10010;
+    const CNT_PLACE: u32 = DATA + 0x10014;
     const SCRIPT: u32 = DATA + 0x10040;
     const MARKERS: u32 = DATA + 0x10100;
     const POINTS: u32 = DATA + 0x10200;
+    const PLACED: u32 = DATA + 0x10300;
     /// Fixture data.
     const AI: u32 = DATA + 0x11000;
     const RIDERS: u32 = DATA + 0x12000;
-    const RIDER_STRIDE: u32 = 0x600;
+    const RIDER_STRIDE: u32 = 0x1000;
     const ACTORS: u32 = DATA + 0x16000;
     const ACTOR_STRIDE: u32 = 0x100;
     const ALLOCS: u32 = DATA + 0x20000;
@@ -709,6 +710,17 @@ mod tests {
         scripted(c)
     }
 
+    /// `Rider_Place(rider, at, direction, ..)`: record the direction it is given.
+    fn place(c: &mut Cpu) {
+        let n = next(c, CNT_PLACE);
+        let direction = c.g[A2][0] as u32;
+        for k in 0..4 {
+            let v = c.bus.read32(direction + 4 * k);
+            c.bus.write32(PLACED + 4 * ((4 * n + k) % 64), v);
+        }
+        scripted(c)
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $body:ident $shard:ident $slot:ident $gen:ident;)*) => {
             $(
@@ -741,7 +753,7 @@ mod tests {
         fake_init_paths scripted s00 OVERRIDE_00112180 f_00112180__generated;
         fake_sub_state scripted s00 OVERRIDE_0011FEC8 f_0011fec8__generated;
         fake_main_state scripted s00 OVERRIDE_0011FE78 f_0011fe78__generated;
-        fake_place scripted s00 OVERRIDE_0011D660 f_0011d660__generated;
+        fake_place place s00 OVERRIDE_0011D660 f_0011d660__generated;
         fake_be_instance get_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated;
         fake_be_interface get_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated;
         fake_rider_slot scripted s01 OVERRIDE_00144D70 f_00144d70__generated;
@@ -832,7 +844,7 @@ mod tests {
         }
     }
 
-    /// The AI object with its rider slots (three riders, random contents including the facing
+    /// The AI object with its rider slots (three live riders, random contents including the facing
     /// quadword), the first free slot count and the path count.
     fn riders_world(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
         fill(c, r, AI, 0x100);
@@ -843,6 +855,9 @@ mod tests {
             put32(c, AI + AI_RIDERS + 4 * j, rider);
         }
         put32(c, PATH_COUNT, (seed / 4) % 4);
+        for j in 0..3 {
+            hold_live::<Rider>(c, RIDERS + RIDER_STRIDE * j);
+        }
         AI
     }
 

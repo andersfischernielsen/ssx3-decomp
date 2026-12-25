@@ -26,7 +26,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,7 +83,6 @@ const WORLD_RIDERS: u32 = 0x40;
 /// `+0x6c0` and its replay part at `+0x790`.
 const RIDER_OBJECT: u32 = 0x18;
 const OBJECT_ID_PART: u32 = 0x6c0;
-const OBJECT_REPLAY_PART: u32 = 0x790;
 /// The vtable slot of the id getter (`{ i16 delta; i16; u32 fn }` at `+0x38`).
 const ID_GETTER_SLOT: u32 = 0x38;
 /// The allocation tag and the size of a replay cache.
@@ -398,8 +397,8 @@ pub fn replay_end_instant_replay(c: &mut Cpu, replay: u32) -> R<()> {
         let world = world_ptr(c);
         let rider = c.read_object::<Ai, _>(world, |a| a.players[0]);
         let object = rd32(c, rider.wrapping_add(RIDER_OBJECT));
-        let part = rd32(c, object.wrapping_add(OBJECT_REPLAY_PART));
-        gcall(c, APP_SOMETHING, [part])?;
+        let metrix = read_rider(c, object, |r| r.metrix);
+        gcall(c, APP_SOMETHING, [metrix])?;
     }
     Ok(())
 }
@@ -3651,8 +3650,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, with_rider};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -3753,6 +3753,10 @@ mod tests {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
         let h = fakes::mix(((n as u64) << 32) ^ addr as u64 ^ (c.g[A0][0] as u32 as u64));
+        if addr == REPLAY_END_PLAYBACK {
+            // The caller has to read the metrix after the playback.
+            with_rider(c, OBJECTS, |r| r.metrix = r.metrix.wrapping_add(0x40));
+        }
         let v0 = match addr {
             REPLAY_FIND_RIDER_INDEX => c.bus.read32(ANSWER),
             SNAPSHOT_LIST_POP_FRONT => POP_NODE,
@@ -3835,9 +3839,9 @@ mod tests {
                 id_part.wrapping_add(delta).wrapping_add(0x10),
                 ids[i as usize],
             );
-            // The object's replay part (`+0x790`), for `Replay_EndInstantReplay`.
-            let part = r.next_u32();
-            put32(c, object + OBJECT_REPLAY_PART, part);
+            // The rider's metrix, for `Replay_EndInstantReplay`.
+            let metrix = r.next_u32();
+            with_rider(c, object, |r| r.metrix = metrix);
         }
     }
 
@@ -4107,7 +4111,7 @@ mod tests {
         });
     }
 
-    /// An instant replay running or not.
+    /// An instant replay running or not; the rider is live.
     #[test]
     fn replay_end_instant_replay_boundary() {
         run(
@@ -4121,6 +4125,7 @@ mod tests {
                 world_with(c, r, 2, &i);
                 let running = pick(r, &[0, 1, 5]);
                 put32(c, REPLAY + R_INSTANT_REPLAY, running);
+                hold_live::<Rider>(c, OBJECTS);
                 args(c, &[REPLAY]);
             },
         );

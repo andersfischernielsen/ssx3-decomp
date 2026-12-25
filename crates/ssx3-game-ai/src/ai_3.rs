@@ -41,8 +41,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
-    read_board_press_control, read_railslide_control, read_wipeout_control,
-    with_board_press_control, with_railslide_control, with_reset_control,
+    UBER_GRIND_CONTROL, read_board_press_control, read_railslide_control, read_wipeout_control,
+    with_board_press_control, with_railslide_control, with_reset_control, with_uber_grind_control,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -130,12 +130,10 @@ const HANDPLANT_RIDER: u32 = 0x14;
 const SPIN_PHASE: u32 = 0x4;
 const SPIN_RIDER: u32 = 0x58;
 
-/// The model fields: the board press side (`+0x18`) and the two flip quads (`+0x30`, `+0x40`);
-/// the state record's rail word.
+/// The model fields: the board press side (`+0x18`) and the two flip quads (`+0x30`, `+0x40`).
 const MODEL_PRESS_SIDE: u32 = 0x18;
 const MODEL_FLIP_QUAD_A: u32 = 0x30;
 const MODEL_FLIP_QUAD_B: u32 = 0x40;
-const RECORD_RAIL: u32 = 0x394;
 
 /// The tumble animation arms of `SelectTumbleAnim`, indexed by `anim - 0x148`: the animation
 /// when the sub-state's mode is not 1, and when it is.
@@ -255,7 +253,7 @@ fn play_if_changed(c: &mut Cpu, rider: u32, cur: u32, anim: u32) -> R<bool> {
 /// A `LoadState(self, iface)` thunk: the object's vtable slot 2 (`{ delta; fn }` at `+0x10`),
 /// called with `this = iface + delta`, `self`, the state size and `iface` (in `a3`).
 fn load_state(c: &mut Cpu, this: u32, iface: u32, size: u32) -> R<u32> {
-    gvcall(c, iface, 0, 2, &[this, size, iface])
+    c.lend_span(this, size, |c| gvcall(c, iface, 0, 2, &[this, size, iface]))
 }
 
 // --- Wipeout. ----------------------------------------------------------------------------------
@@ -605,7 +603,7 @@ pub fn rider_railslide_sub_exit(c: &mut Cpu, this: u32) {
 pub fn rider_railslide_sub_set_rail(c: &mut Cpu, this: u32, rail: u32) -> R<u32> {
     if rail != u32::MAX {
         let rider = rd32(c, this + RAIL_RIDER);
-        let (speed, flags, record) = read_rider(c, rider, |x| {
+        let (speed, flags, handler) = read_rider(c, rider, |x| {
             (
                 FpuF32::from_f32(x.uber_timer),
                 x.uber_flags as u32,
@@ -613,7 +611,9 @@ pub fn rider_railslide_sub_set_rail(c: &mut Cpu, this: u32, rail: u32) -> R<u32>
             )
         });
         if FpuF32::ZERO.lt(speed) && (flags >> 1) & 1 != 0 {
-            wr32(c, record + RECORD_RAIL, rail);
+            with_uber_grind_control(c, handler + UBER_GRIND_CONTROL, |x| {
+                x.current_grind = rail as i32
+            });
             let rider = rd32(c, this + RAIL_RIDER);
             gcall(c, RIDER_SET_SUB_STATE, [rider, 0xc])?;
             return Ok(1);
@@ -967,7 +967,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_game_base::race::Rider;
+    use ssx3_game_base::race::rider_handler::{
+        BoardPressControl, HandplantControl, NaturalAirControl, RailslideControl, ResetControl,
+        UberGrindControl, WipeoutControl,
+    };
 
     const SEEDS: u32 = 150;
     /// Sub-state words the fixtures write raw: the wipeout mode, the press slew, the current rail.
@@ -1137,7 +1143,10 @@ mod tests {
         fake_set_sub_state s00 OVERRIDE_0011FEC8 f_0011fec8__generated scripted;
         fake_audio_instance s07 OVERRIDE_0028B180 f_0028b180__generated scripted;
         fake_rail_sound s08 OVERRIDE_00299B70 f_00299b70__generated scripted;
-        fake_vmeth s00 OVERRIDE_0011D660 f_0011d660__generated scripted;
+        fake_vmeth s00 OVERRIDE_0011D660 f_0011d660__generated |c| {
+            crate::difftest::load_words(c);
+            scripted(c)
+        };
     }
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
@@ -1309,11 +1318,13 @@ mod tests {
     // The `LoadState` thunks: the vtable call with `this = iface + delta`, `self`, the size and
     // `iface`; the callee's answer (through RAM). One branch (a tail call).
     macro_rules! load_state_test {
-        ($test:ident, $addr:expr, $old:ident, $new:ident) => {
+        ($test:ident, $addr:expr, $old:ident, $new:ident, $state:ident) => {
             #[test]
             fn $test() {
                 run($old, $new, $addr, SEEDS, &|c, r, _| {
+                    fill(c, r, SELF, $state::SIZE / 4);
                     load_state_fixture(c, r);
+                    hold_live::<$state>(c, SELF);
                 });
             }
         };
@@ -1323,37 +1334,43 @@ mod tests {
         rider_wipeout_sub_load_state_boundary,
         0x0012_e740,
         old_wipeout_load_state,
-        new_wipeout_load_state
+        new_wipeout_load_state,
+        WipeoutControl
     );
     load_state_test!(
         rider_reset_sub_load_state_boundary,
         0x0012_f5e8,
         old_reset_load_state,
-        new_reset_load_state
+        new_reset_load_state,
+        ResetControl
     );
     load_state_test!(
         rider_natural_air_sub_load_state_boundary,
         0x0012_fc28,
         old_air_load_state,
-        new_air_load_state
+        new_air_load_state,
+        NaturalAirControl
     );
     load_state_test!(
         rider_board_press_sub_load_state_boundary,
         0x0013_15d0,
         old_press_load_state,
-        new_press_load_state
+        new_press_load_state,
+        BoardPressControl
     );
     load_state_test!(
         rider_railslide_sub_load_state_boundary,
         0x0013_2878,
         old_rail_load_state,
-        new_rail_load_state
+        new_rail_load_state,
+        RailslideControl
     );
     load_state_test!(
         rider_handplant_sub_load_state_boundary,
         0x0013_30f0,
         old_hand_load_state,
-        new_hand_load_state
+        new_hand_load_state,
+        HandplantControl
     );
 
     // --- Prewind. ------------------------------------------------------------------------------
@@ -1630,6 +1647,8 @@ mod tests {
                     RIDER + RIDER_RAIL_FLAGS,
                     pick(r, &[0, 2, 3, 1, 0xfff0_0002, 4]),
                 );
+                hold_live::<Rider>(c, RIDER);
+                hold_live::<UberGrindControl>(c, RECORD + UBER_GRIND_CONTROL);
                 args(c, &[SELF, rail]);
             },
         );

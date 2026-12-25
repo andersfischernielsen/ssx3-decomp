@@ -23,7 +23,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,8 +89,6 @@ const GAME_VIEWS: u32 = 0x84;
 const VIEWS_FIRST: u32 = 0x4;
 const CONTROLLER_VTABLE: u32 = 0x14;
 const CONTROLLER_REDRAW_SLOT: u32 = 0x20;
-/// A rider object's replay part, and the offset the highlight calls take it at.
-const OBJECT_REPLAY_PART: u32 = 0x790;
 const REPLAY_PART_DATA: u32 = 0xfc;
 
 // A `Replay`.
@@ -512,19 +510,19 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
     let object = ai_table_word(c, world, player);
     match kind {
         0 => {
-            let part = rd32(c, object.wrapping_add(OBJECT_REPLAY_PART));
+            let metrix = read_rider(c, object, |r| r.metrix);
             gcall(
                 c,
                 REPLAY_EMPTY_RIDER_HOOK,
-                [replay, part.wrapping_add(REPLAY_PART_DATA)],
+                [replay, metrix.wrapping_add(REPLAY_PART_DATA)],
             )?;
         }
         1 => {
-            let part = rd32(c, object.wrapping_add(OBJECT_REPLAY_PART));
+            let metrix = read_rider(c, object, |r| r.metrix);
             gcall(
                 c,
                 REPLAY_BEGIN_HIGHLIGHT,
-                [replay, index, part.wrapping_add(REPLAY_PART_DATA)],
+                [replay, index, metrix.wrapping_add(REPLAY_PART_DATA)],
             )?;
         }
         _ => {}
@@ -821,8 +819,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, with_rider};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1039,8 +1038,8 @@ mod tests {
         for i in 0..4u32 {
             let object = OBJS + 0x800 * i;
             put32(c, WORLD + WORLD_OBJECTS + 4 * i, object);
-            let part = r.next_u32();
-            put32(c, object + OBJECT_REPLAY_PART, part);
+            let metrix = r.next_u32();
+            with_rider(c, object, |r| r.metrix = metrix);
         }
         put32(c, GAME + GAME_VIEWS, VIEWS);
         put32(c, VIEWS + VIEWS_FIRST, VIEW);
@@ -1320,7 +1319,7 @@ mod tests {
     }
 
     /// One of the five busy words set (or none), the rider unknown (negative index) or known,
-    /// every kind (0, 1, others) and every player 0..3.
+    /// every kind (0, 1, others) and every player 0..3, whose rider is live.
     #[test]
     fn replay_on_rider_event_boundary() {
         run(
@@ -1351,6 +1350,7 @@ mod tests {
                 put32(c, ANS_RIDER, index);
                 let player = seed % 4;
                 let kind = pick(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
+                hold_live::<Rider>(c, OBJS + 0x800 * player);
                 args(c, &[THIS, player, kind]);
             },
         );

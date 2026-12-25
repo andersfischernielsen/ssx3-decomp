@@ -28,7 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::race::{GameModule, ai_table_word, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,22 +86,13 @@ const SORTED: u32 = 0x0053_6730;
 /// World -> game -> race chain offsets and the race's rider pointer table.
 const WORLD_GAME: u32 = 0x84;
 
-/// `cRider` fields used by the finish callbacks.
-const RIDER_FINISH_TIME: u32 = 0x470;
-const RIDER_FINISH_TICK: u32 = 0x478;
-const RIDER_DID_NOT_FINISH: u32 = 0x480;
-const RIDER_FLAG_100: u32 = 0x100;
+/// `cRider`'s embedded state object.
 const RIDER_STATE: u32 = 0x6c0;
-const RIDER_METRIX: u32 = 0x790;
 /// `cRider`'s state v-table slots (`isActive` at `+0x40`, `isFinished` at `+0x48`).
 const RIDER_VT_ACTIVE: u32 = 0x40;
 const RIDER_VT_FINISHED: u32 = 0x48;
 /// The handler reset slot (`vt + 0x28`).
 const HANDLER_VT_RESET: u32 = 0x28;
-/// The metrix stats block starts at `mMetrix + 0xfc`; the word read back from the private copy
-/// (`sp + 0x9c`) is the block's 0x9c word.
-const METRIX_STATS: u32 = 0xfc;
-const STATS_TIME_OFFSET: u32 = 0x9c;
 
 /// `cGameModeMan` fields.
 const GM_MODE: u32 = 0x00;
@@ -236,7 +227,7 @@ fn estimate_times(c: &mut Cpu, table: u32, estimator: u32, head: u32) -> R<()> {
     let mut entry = table;
     loop {
         let rider = rider_at(c, sx(i << 2) as u32);
-        let bits = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
+        let bits = read_rider(c, rider, |r| r.finish_time.to_bits());
         let done = finish_time_nonnegative(bits);
         if !done {
             let estimate = call_full(c, estimator, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
@@ -435,12 +426,12 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     };
     if !skip_update {
         let rider = rider_at(c, idx_off);
-        let dnf = rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH)) != 0;
+        let dnf = read_rider(c, rider, |r| r.did_not_finish) != 0;
         if dnf {
             c.sw(STANDINGS.wrapping_add(idx_off), DNF_TICK as u64);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         } else {
-            let tick = rd32(c, rider.wrapping_add(RIDER_FINISH_TICK));
+            let tick = read_rider(c, rider, |r| r.finish_tick) as u32;
             c.sw(STANDINGS.wrapping_add(idx_off), tick as u64);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 0);
         }
@@ -480,7 +471,7 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
             return Ok(());
         }
         let rider = rider_in_world(c, world, idx_off);
-        c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+        with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
     } else {
         estimate_times(c, STANDINGS, RIDER_ESTIMATE_TICK, 0x0023_ba78)?;
 
@@ -495,18 +486,18 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let world = world_ptr(c) as u32;
         if slot_taken {
             let rider = rider_in_world(c, world, idx_off);
-            c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+            with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
             return Ok(());
         }
         let rider = rider_in_world(c, world, idx_off);
-        let dnf = rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH)) != 0;
+        let dnf = read_rider(c, rider, |r| r.did_not_finish) != 0;
         let world = world_ptr(c) as u32;
         if dnf {
             let rider = rider_in_world(c, world, idx_off);
-            c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+            with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
             return Ok(());
         }
-        c.sw(rider.wrapping_add(RIDER_FLAG_100), 1);
+        with_rider(c, rider, |r| r.should_celebrate_at_finish = 1);
         let gm = gm_ptr(c) as u32;
         let previous = rd32(c, gm.wrapping_add(GM_ROUND));
         c.sw(gm.wrapping_add(GM_F84), 1);
@@ -526,23 +517,14 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     let idx_off = (idx_full as u32).wrapping_shl(2);
     let world = world_ptr(c) as u32;
     let rider = rider_in_world(c, world, idx_off);
-    let dnf = rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH)) != 0;
+    let dnf = read_rider(c, rider, |r| r.did_not_finish) != 0;
     if dnf {
         c.sw(STANDINGS.wrapping_add(idx_off), 0);
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
     } else {
-        let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
-        let src = metrix.wrapping_add(METRIX_STATS);
-        // The old body copies the 0xac-byte stats block through `ld`/`sd` or the unaligned
-        // `ldl`/`ldr` pairs and reads back only the block's 0x9c word; read those four bytes at
-        // their byte addresses so any source alignment matches.
-        let at = src.wrapping_add(STATS_TIME_OFFSET);
-        let time = u32::from_le_bytes([
-            c.bus.read8(at),
-            c.bus.read8(at.wrapping_add(1)),
-            c.bus.read8(at.wrapping_add(2)),
-            c.bus.read8(at.wrapping_add(3)),
-        ]);
+        // The old body copies the whole 0xac-byte stats block and reads back only this word.
+        let metrix = read_rider(c, rider, |r| r.metrix);
+        let time = read_metrix(c, metrix, |m| m.totals.total_points) as u32;
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 0);
         c.sw(STANDINGS.wrapping_add(idx_off), time as u64);
     }
@@ -572,7 +554,7 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
             return Ok(());
         }
         let rider = rider_in_world(c, world, idx_off);
-        c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+        with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
     } else {
         estimate_times(c, STANDINGS, RIDER_ESTIMATE_SCORE, 0x0023_bfb0)?;
 
@@ -587,18 +569,18 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let world = world_ptr(c) as u32;
         if slot_taken {
             let rider = rider_in_world(c, world, idx_off);
-            c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+            with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
             return Ok(());
         }
         let rider = rider_in_world(c, world, idx_off);
-        let dnf = rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH)) != 0;
+        let dnf = read_rider(c, rider, |r| r.did_not_finish) != 0;
         let world = world_ptr(c) as u32;
         if dnf {
             let rider = rider_in_world(c, world, idx_off);
-            c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
+            with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
             return Ok(());
         }
-        c.sw(rider.wrapping_add(RIDER_FLAG_100), 1);
+        with_rider(c, rider, |r| r.should_celebrate_at_finish = 1);
         let gm = gm_ptr(c) as u32;
         let previous = rd32(c, gm.wrapping_add(GM_ROUND));
         c.sw(gm.wrapping_add(GM_F84), 1);
@@ -663,10 +645,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{Rider, RiderMetrix};
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_FINISH_TICK: u32 = 0x478;
+    const RIDER_DID_NOT_FINISH: u32 = 0x480;
+    const RIDER_FLAG_100: u32 = 0x100;
+    const RIDER_METRIX: u32 = 0x790;
 
     const GAME_RACE: u32 = 0x0c;
     const RACE_RIDERS: u32 = 0x28;
@@ -1148,6 +1139,7 @@ mod tests {
     fn gm5_finish_fixture(c: &mut Cpu, seed: u32) {
         const N: u32 = 18;
         let s = seed % N;
+        let two_players = matches!(s, 7..=11 | 16 | 17);
         let mut r = base_fixture(c, seed, 0x0023_b8c8);
         let mut ai0: u64 = 1;
         let mut fin: u64 = 0;
@@ -1288,6 +1280,8 @@ mod tests {
                 table1 = 0x300;
             }
         }
+        // Two players: the loser's marker is cleared.
+        put8(c, QUICK_RACE, if two_players { 2 } else { 0 });
         put32(c, GM + GM_COUNT, ai_n);
         put32(c, GM + GM_F9C, 0x7777_7777);
         put32(c, GM + GM_ROUND, 0x1234_0000 + s);
@@ -1314,6 +1308,7 @@ mod tests {
             );
             put32(c, rider + RIDER_FINISH_TIME, timers[i as usize]);
             put32(c, rider + RIDER_FLAG_100, 0x1111_0000 + i);
+            hold_live::<Rider>(c, rider);
         }
         for i in 0..10u32 {
             put32(c, STANDINGS + 4 * i, 0x7777_0000 + i);
@@ -1387,6 +1382,7 @@ mod tests {
     fn gm6_finish_fixture(c: &mut Cpu, seed: u32) {
         const N: u32 = 18;
         let s = seed % N;
+        let two_players = matches!(s, 8..=12 | 17);
         let mut r = base_fixture(c, seed, 0x0023_bdb8);
         let dnf: u32;
         let idx_low: u32;
@@ -1526,6 +1522,8 @@ mod tests {
                 stats_override = Some((0, 0x200));
             }
         }
+        // Two players: the loser's marker is cleared.
+        put8(c, QUICK_RACE, if two_players { 2 } else { 0 });
         put32(c, GM + GM_COUNT, ai_n);
         put32(c, GM + GM_F9C, 0x7777_7777);
         put32(c, GM + GM_ROUND, 0x1234_0000 + s);
@@ -1563,6 +1561,8 @@ mod tests {
             );
             put32(c, rider + RIDER_FINISH_TIME, timers[i as usize]);
             put32(c, rider + RIDER_FLAG_100, 0x1111_0000 + i);
+            hold_live::<Rider>(c, rider);
+            hold_live::<RiderMetrix>(c, metrix);
         }
         for i in 0..10u32 {
             put32(c, STANDINGS + 4 * i, 0x7777_0000 + i);

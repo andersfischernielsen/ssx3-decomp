@@ -36,7 +36,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,8 +77,6 @@ const GAME_CAMERAS: u32 = 0x84;
 const VIEW_CAMERAS: u32 = 0x4;
 #[cfg(all(test, feature = "ee-reference"))]
 const CAMERA_CHASE: u32 = 0xa8;
-/// `cRider::mViewIndex` (sign-extended by the old body's `lw`).
-const RIDER_VIEW_INDEX: u32 = 0x870;
 
 // `cCTAction` and its derived actions (`Type` is at +0x0).
 const ACTION_SWITCH_TYPE: u32 = 0x8;
@@ -163,7 +161,7 @@ pub fn camera_trigger_apply_action(c: &mut Cpu, action: u32, rider: u32) -> R<u6
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let view_index = rd32(c, rider.wrapping_add(RIDER_VIEW_INDEX));
+    let view_index = read_rider(c, rider, |r| r.view_index) as u32;
     let camera = rd32(
         c,
         view_man
@@ -385,9 +383,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_VIEW_INDEX: u32 = 0x870;
 
     const SEEDS: u32 = 128;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -692,7 +695,7 @@ mod tests {
         const CHASE0: u32 = FIX + 0x2500;
         const CHASE1: u32 = FIX + 0x2600;
         const CHASENEG: u32 = FIX + 0x2680;
-        const RIDER: u32 = FIX + 0x2700;
+        const RIDER: u32 = FIX + 0x1_0000;
         const ACTION: u32 = FIX + 0x2800;
         const APPLY_SEEDS: u32 = 1024;
         run(
@@ -725,6 +728,7 @@ mod tests {
                 put32(c, CAMNEG + CAMERA_CHASE, CHASENEG);
                 let idx = [0u32, 1, 0xffff_ffff, 0x4000_0000][((seed / 4) % 4) as usize];
                 put32(c, RIDER + RIDER_VIEW_INDEX, idx);
+                hold_live::<Rider>(c, RIDER);
 
                 fill(c, r, ACTION, 0x10);
                 let kind = seed % 4;

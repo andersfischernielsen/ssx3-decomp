@@ -728,7 +728,7 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 /// `void RiderHandplantState_LoadState(State* this, Iface* iface)` (0x1399a8): slot 2 of the
 /// interface object: `iface->v02(this, 0xa0)`. The old body leaves `iface` in `a3` too.
 pub fn rider_handplant_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 0xa0, iface])?;
+    c.lend_span(this, 0xa0, |c| gvcall(c, iface, 0, 2, &[this, 0xa0, iface]))?;
     Ok(())
 }
 
@@ -783,6 +783,8 @@ mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::rider_handler::HandplantMotion;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).
     const R_SIDE_AXIS: u32 = 0x1a0;
     const R_FWD_AXIS: u32 = 0x1b0;
@@ -838,6 +840,8 @@ mod tests {
     /// The vtable method of the hit object's handler: a guest address with no code behind it,
     /// answered by the oracle's own fake.
     const FAKE_METHOD: u32 = fakes::FAKE;
+    /// The method that stands for a snapshot's load.
+    const LOAD_METHOD: u32 = 0x0011_d660;
 
     const K_SUB: u32 = 0;
     const K_LAYER: u32 = 1;
@@ -904,6 +908,10 @@ mod tests {
     }
 
     gated_fakes! {
+        fake_load s00 OVERRIDE_0011D660 f_0011d660__generated 0x0011_d660 |c| {
+            crate::difftest::load_words(c);
+            answer(c, 0)
+        };
         fake_cast s01 OVERRIDE_0013A7B0 f_0013a7b0__generated 0x0013_a7b0 |c| {
             let hit = c.g[A1][0] as u32;
             for i in 0..0x20 {
@@ -1265,8 +1273,11 @@ mod tests {
                 put32(c, IFACE, IVT);
                 let delta = (r.next_u32() as i16 as i32 & !3) as u32;
                 c.bus.write16(IVT + 0x10, delta as u16);
-                put32(c, IVT + 0x14, FAKE_METHOD);
-                c.g[A0][0] = sx(DATA + 0x1_5200 + (r.next_u32() & 0xff0));
+                arm(c);
+                put32(c, IVT + 0x14, LOAD_METHOD);
+                let state = DATA + 0x1_5200 + (r.next_u32() & 0xff0);
+                hold_live::<HandplantMotion>(c, state);
+                c.g[A0][0] = sx(state);
                 c.g[A1][0] = sx(IFACE);
             },
             fakes::kernel_map,

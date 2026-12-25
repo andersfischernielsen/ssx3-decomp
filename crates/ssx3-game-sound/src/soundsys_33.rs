@@ -25,7 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,12 +75,8 @@ const AUDIO_MUSIC_PLAYER: u32 = 0x118;
 const AUDIO_RACE_FLAG: u32 = 0x530;
 const AUDIO_SPEECH: u32 = 0x5560;
 
-/// `Rider`: the sub-object vtable pointer at `+0x6c0` and its local-player flag at `+0x87c`.
+/// `Rider`: the sub-object vtable pointer.
 const RIDER_SUB_OBJECT: u32 = 0x6c0;
-const RIDER_LOCAL_FLAG: u32 = 0x87c;
-
-/// `Rider::RaceRanking` (the multiplayer finish mask input).
-const RIDER_RACE_RANKING: u32 = 0xec;
 
 /// Virtual slots of the rider's sub-object: `getPosition` (`+0x28`) and `isComputer` (`+0x48`).
 const VT_POSITION: u32 = 0x28;
@@ -316,7 +312,7 @@ pub fn ssx_audio_system_rider_say_20b8(c: &mut Cpu, this: u64, rider: u64) -> R<
     let check = if is_computer != 0 {
         true
     } else {
-        c.lw((rider as u32).wrapping_add(RIDER_LOCAL_FLAG)) == 0
+        read_rider(c, rider as u32, |r| r.is_local) == 0
     };
     if check {
         let found = call_r(c, FIND_RIDER, [this, u64::MAX, 0, 0, 0, 0, 0, 0])?;
@@ -446,7 +442,7 @@ pub fn ssx_audio_system_get_finish_speech_mask(
         return Ok(Some(value));
     }
     let event0 = call_r(c, IS_TRACK_GROUP0_EVENT, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    let ranking = c.lw((rider as u32).wrapping_add(RIDER_RACE_RANKING));
+    let ranking = sx(read_rider(c, rider as u32, |r| r.race_ranking) as u32);
     if event0 == 0 {
         return Ok(Some(if ranking == 0 { 1 } else { 2 }));
     }
@@ -703,10 +699,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_LOCAL_FLAG: u32 = 0x87c;
+    const RIDER_RACE_RANKING: u32 = 0xec;
 
     const GATE: u32 = DATA + 0x24e0;
     const MAGIC: u32 = 0x5e20_003f;
@@ -1015,6 +1017,7 @@ mod tests {
             .write8(GAME_PATH, if seed % 3 == 0 { 2 } else { (seed % 2) as u8 });
         put32(c, RANKING_GLOBAL, (seed / 3 % 12) as u32);
         put32(c, RIDER + RIDER_RACE_RANKING, race_ranking(seed));
+        hold_live::<Rider>(c, RIDER);
         for (i, w) in REAL_FINISH_TABLE.iter().enumerate() {
             put32(c, FINISH_TABLE + 4 * i as u32, *w);
         }

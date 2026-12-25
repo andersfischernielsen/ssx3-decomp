@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,12 +73,10 @@ const SYS_SPEECH: u32 = 0x5560;
 const SYS_SECTION_SPEECH_ACTIVE: u32 = 0x5818;
 const STREAM_INNER_MONITOR: u32 = 0x1d8;
 
-/// `Rider`: the embedded speech object at `+0x6c0`, its vtable slot-7 delta at `+0x38` / `+0x3c`,
-/// and the speech index word at `+0xec`.
+/// `Rider`: the embedded speech object at `+0x6c0` and its vtable slot-7 delta at `+0x38` / `+0x3c`.
 const RIDER_SPEECH_OBJ: u32 = 0x6c0;
 const RIDER_VT_DELTA: u32 = 0x38;
 const RIDER_VT_FN: u32 = 0x3c;
-const RIDER_SPEECH_INDEX: u32 = 0xec;
 
 /// Globals: the speech post hook (`gp + 0x173c`), the 64-bit bank-monitor timer constant at
 /// `0x4a36e8`, and the six-entry jump table at `0x4830f0`.
@@ -316,9 +315,9 @@ pub fn ssx_audio_system_pa_say20_c4(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3
         call_a(c, GET_FINISH_SPEECH_MASK, [this, s2, 0, 0])?;
         speech_mask = c.g[V0][0];
     } else {
-        let index_word = c.lw((s2 as u32).wrapping_add(RIDER_SPEECH_INDEX));
-        if index_word < 6u64 {
-            let idx = (index_word as u32) << 2;
+        let ranking = read_rider(c, s2 as u32, |r| r.race_ranking);
+        if (0..6).contains(&ranking) {
+            let idx = (ranking as u32) << 2;
             let entry = c.lw(PA_SAY_JUMP_TABLE.wrapping_add(idx));
             match entry as u32 {
                 PA_SAY_CASE_1 => speech_mask = 1,
@@ -801,10 +800,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_SPEECH_INDEX: u32 = 0xec;
 
     const GATE: u32 = DATA + 0x2510;
     const MAGIC: u32 = 0x5e20_0042;
@@ -1299,6 +1303,7 @@ mod tests {
             }
             _ => {}
         }
+        hold_live::<Rider>(c, RIDER_PA);
         let this = (SELF_PA as u64) | if seed % 7 == 0 { 0x1_0000_0000 } else { 0 };
         c.g[A0][0] = this;
         c.g[A1][0] = a1;

@@ -42,7 +42,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
-    read_ground_motion, read_railslide_motion, with_ground_motion,
+    UBER_GRIND_CONTROL, read_ground_motion, read_railslide_motion, read_uber_grind_control,
+    with_ground_motion,
 };
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::tick;
@@ -126,8 +127,7 @@ const M_FRICTION_B: u32 = 0x18;
 const CURVE_X: [u32; 4] = [0x00, 0x08, 0x10, 0x18];
 const CURVE_Y: [u32; 4] = [0x04, 0x0c, 0x14, 0x1c];
 
-/// The stance word in the rider's sub-state object and the section object's float.
-const SUB_STANCE: u32 = 0x394;
+/// The section object's float.
 const ORIGIN_SCALE: u32 = 0x140;
 
 /// A contact record (0x80 bytes): the point, the normal, the velocity (quads), the depth, the
@@ -298,8 +298,9 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     if sub == 12 {
-        let stance_obj = read_rider(c, rider, |x| x.rider_handler);
-        let stance = rd32(c, stance_obj + SUB_STANCE);
+        let handler = read_rider(c, rider, |x| x.rider_handler);
+        let stance =
+            read_uber_grind_control(c, handler + UBER_GRIND_CONTROL, |x| x.current_grind) as u32;
         let mask = masks.get(stance as usize).copied().unwrap_or(0);
         with_sphere_tree(c, hull, |x| x.sph_mask = mask);
     } else {
@@ -348,7 +349,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `void RiderRailslideState_LoadState(State* this, Iface* iface)` (0x13c618): slot 2 of the
 /// interface object: `iface->v02(this, 0x50, iface)`.
 pub fn rider_railslide_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
-    gvcall(c, iface, 0, 2, &[this, 0x50, iface])?;
+    c.lend_span(this, 0x50, |c| gvcall(c, iface, 0, 2, &[this, 0x50, iface]))?;
     Ok(())
 }
 
@@ -913,9 +914,14 @@ mod tests {
     const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+    use ssx3_game_base::race::rider_handler::{RailslideMotion, UberGrindControl};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
+
+    // The offsets of typed fields, to fill the block.
+    const SUB_STANCE: u32 = 0x394;
 
     /// This module's gate word and magic (other modules of the crate hook the same slots), and
     /// its fixture data in `DATA+0x10000..0x40000`.
@@ -955,6 +961,8 @@ mod tests {
     const VT: u32 = DATA + 0x1_b900;
     const SURFS: u32 = DATA + 0x1_c000;
     const FAKE_METHOD: u32 = fakes::FAKE;
+    /// The method that stands for a snapshot's load.
+    const LOAD_METHOD: u32 = 0x0011_d660;
 
     const K_SUB: u32 = 0;
     const K_MAIN: u32 = 1;
@@ -1017,6 +1025,10 @@ mod tests {
     }
 
     gated_fakes! {
+        fake_load s00 OVERRIDE_0011D660 f_0011d660__generated 0x0011_d660 |c| {
+            crate::difftest::load_words(c);
+            answer(c, 0)
+        };
         fake_bounds s00 OVERRIDE_0011E150 f_0011e150__generated 0x0011_e150 |c| answer(c, 0);
         fake_launch s00 OVERRIDE_00114298 f_00114298__generated 0x0011_4298 |c| answer(c, 0);
         fake_sub s00 OVERRIDE_0011FEE8 f_0011fee8__generated 0x0011_fee8 |c| {
@@ -1107,6 +1119,7 @@ mod tests {
         }
         put32(c, RIDER + R_SUB_OBJECT, SUBOBJ);
         put32(c, SUBOBJ + SUB_STANCE, r.next_u32() % 4);
+        hold_live::<UberGrindControl>(c, SUBOBJ + UBER_GRIND_CONTROL);
         put32(c, RIDER + R_WALLS, HULL);
         let old = r.next_u32() | 1;
         put32(c, HULL + WALLS_MASK, old);
@@ -1179,8 +1192,11 @@ mod tests {
                 put32(c, IFACE, IVT);
                 let delta = (r.next_u32() as i16 as i32 & !3) as u32;
                 c.bus.write16(IVT + 0x10, delta as u16);
-                put32(c, IVT + 0x14, FAKE_METHOD);
-                c.g[A0][0] = sx(DATA + 0x1_d200 + (r.next_u32() & 0xff0));
+                arm(c);
+                put32(c, IVT + 0x14, LOAD_METHOD);
+                let state = DATA + 0x1_d200 + (r.next_u32() & 0xff0);
+                hold_live::<RailslideMotion>(c, state);
+                c.g[A0][0] = sx(state);
                 c.g[A1][0] = sx(IFACE);
             },
             fakes::kernel_map,

@@ -553,6 +553,47 @@ pub fn put_words(c: &mut Cpu, addr: u32, words: &[u32]) {
     }
 }
 
+/// Keep the object at `addr` typed, as it is in a race, and invert the bytes it owns: code that
+/// reads the block instead of the object then sees wrong ones, and what it writes there is lost.
+/// Call it last in a fixture. [`fakes::boundary`] writes the objects back before the
+/// register-level body runs.
+pub fn hold_live<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32) {
+    c.object::<T>(addr);
+    for (at, len) in T::guard_ranges() {
+        invert(c, addr + at..addr + at + len);
+    }
+}
+
+/// [`hold_live`] for the words at `offsets` alone: for a fixture whose other callees run at
+/// register level and read the rest of the block.
+pub fn hold_live_at<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32, offsets: &[u32]) {
+    c.object::<T>(addr);
+    let owned = T::guard_ranges();
+    for &word in offsets {
+        for &(at, len) in &owned {
+            let (from, to) = (word.max(at), (word + 4).min(at + len));
+            invert(c, addr + from..addr + to.max(from));
+        }
+    }
+}
+
+fn invert(c: &mut Cpu, bytes: std::ops::Range<u32>) {
+    for at in bytes {
+        let byte = c.bus.read8(at);
+        c.bus.write8(at, !byte);
+    }
+}
+
+/// The body of a faked `LoadState` method: fill the state block it is given (`a1`, `a2` bytes)
+/// as a snapshot does, with a float pattern that differs in every word.
+pub fn load_words(c: &mut Cpu) {
+    use ssx3_ee_rt::cpu::reg::{A1, A2};
+    let (block, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+    for off in (0..len).step_by(4) {
+        c.bus.write32(block + off, 0x3f00_0000 + off);
+    }
+}
+
 /// Copy the game's loaded image (the ELF's PT_LOAD segment from
 /// `orig/SLUS_207.72`: code, constants, initialised data) into RAM, for tests
 /// whose real callees read game data (libc state, tables, `.lit4`).
@@ -797,4 +838,92 @@ fn extended_rows(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usi
         .unwrap();
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::race::{Rider, read_rider, with_rider};
+    use ssx3_ee_rt::GuestObject;
+
+    const RIDER: u32 = DATA + 0x1000;
+    const SEEN: u32 = DATA + 0x100;
+    /// `penalty_ticks` of the rider, and a halfword field with untyped bytes after it.
+    const PENALTY: u32 = 0x47c;
+    const HALF: u32 = 0x2d4;
+
+    fn rider(c: &mut Cpu) {
+        for at in 0..Rider::SIZE {
+            c.bus.write8(RIDER + at, at as u8 ^ 0x5a);
+        }
+    }
+
+    /// The bytes a rider owns are inverted, and the ones between its fields are not; the rider
+    /// itself still has the old values.
+    #[test]
+    fn a_held_object_leaves_its_neighbours_alone() {
+        let owned = |at: u32| {
+            let ranges = Rider::guard_ranges();
+            ranges.iter().any(|&(o, n)| (o..o + n).contains(&at))
+        };
+        assert!(owned(HALF + 1) && !owned(HALF + 2));
+        for words in [None, Some([HALF, PENALTY])] {
+            let mut c = fresh();
+            rider(&mut c);
+            match words {
+                None => hold_live::<Rider>(&mut c, RIDER),
+                Some(at) => hold_live_at::<Rider>(&mut c, RIDER, &at),
+            }
+            for at in 0..Rider::SIZE {
+                let held = words.is_none_or(|w| w.contains(&(at & !3))) && owned(at);
+                let old = at as u8 ^ 0x5a;
+                let want = if held { !old } else { old };
+                assert_eq!(c.bus.read8(RIDER + at), want, "+{at:#x}");
+            }
+            c.flush_objects();
+            for at in 0..Rider::SIZE {
+                assert_eq!(c.bus.read8(RIDER + at), at as u8 ^ 0x5a, "+{at:#x}");
+            }
+        }
+    }
+
+    fn done(c: &mut Cpu) {
+        c.pc = c.g[31][0] as u32;
+    }
+
+    fn raw(c: &mut Cpu) {
+        let ticks = c.bus.read32(RIDER + PENALTY);
+        c.bus.write32(SEEN, ticks);
+        c.bus.write32(RIDER + PENALTY, ticks.wrapping_add(1));
+        done(c);
+    }
+
+    fn typed(c: &mut Cpu) {
+        let ticks = read_rider(c, RIDER, |r| r.penalty_ticks);
+        c.bus.write32(SEEN, ticks as u32);
+        with_rider(c, RIDER, |r| r.penalty_ticks = ticks.wrapping_add(1));
+        done(c);
+    }
+
+    fn compare(new: fn(&mut Cpu)) {
+        let setup = |c: &mut Cpu, _| {
+            rider(c);
+            hold_live::<Rider>(c, RIDER);
+        };
+        fakes::boundary(raw, new, 1, &setup);
+    }
+
+    /// The register-level side reads the fixture's values, and what it writes stays.
+    #[test]
+    fn the_oracle_works_on_the_blocks() {
+        compare(typed);
+    }
+
+    /// The same raw body on the typed side reads the inverted bytes, even though it is the very
+    /// function the oracle runs.
+    #[test]
+    #[should_panic(expected = "seed 0")]
+    fn a_raw_access_on_the_typed_side_fails() {
+        compare(raw);
+    }
 }

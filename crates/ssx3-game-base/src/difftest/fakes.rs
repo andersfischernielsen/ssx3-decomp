@@ -77,9 +77,14 @@ fn boundary_inner(
 ) {
     let mut total_calls = 0;
     for seed in 0..super::seed_count(seeds) {
-        let run = |f: fn(&mut Cpu), map: Option<MapFn>| {
+        let run = |f: fn(&mut Cpu), register_level: bool| {
             let mut c = super::fresh();
             setup(&mut c, seed);
+            if register_level {
+                // It reads and writes the blocks: no object of the fixture stays typed.
+                c.flush_objects();
+                c.forget_objects(0, u32::MAX);
+            }
             c.hooks.kick = rec_kick;
             c.hooks.add_handler = rec_add_handler;
             c.hooks.remove_handler = rec_remove_handler;
@@ -107,9 +112,9 @@ fn boundary_inner(
             }
             (c, log, sp)
         };
-        let (a, log_a, sp) = run(old, map);
+        let (a, log_a, sp) = run(old, true);
         // The typed side's register-level callees make kernel calls too: the same map.
-        let (b, log_b, _) = run(typed, map);
+        let (b, log_b, _) = run(typed, false);
         total_calls += log_a.len();
         assert!(
             log_a.len() == log_b.len(),
