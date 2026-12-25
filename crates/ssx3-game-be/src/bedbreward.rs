@@ -254,8 +254,12 @@ pub fn be_pre_race_destroy_instance(c: &mut Cpu) -> R<()> {
     destroy_instance(c, G_PRE_RACE_STATE)
 }
 
-/// `void BERace_Destroy(void)` (0x15c870): delete and clear `gp - 0x1ec4`.
+/// `void BERace_Destroy(void)` (0x15c870): delete and clear `gp - 0x1ec4`. The typed
+/// race state is written back and dropped first, so the delete sees its guest bytes.
 pub fn be_race_destroy(c: &mut Cpu) -> R<()> {
+    let at = (c.g[GP][0] as u32).wrapping_sub(G_RACE_STATE);
+    let p = c.lw(at) as u32;
+    c.release_object(p);
     destroy_instance(c, G_RACE_STATE)
 }
 
@@ -446,10 +450,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::race::BERace;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
@@ -589,7 +595,11 @@ mod tests {
                 ssx3_ee::s10::f_00317e50__generated,
             );
         }
-        journal(c, &[c.g[A0][0]]);
+        let object = c.g[A0][0] as u32;
+        let a0 = c.g[A0][0];
+        let word = c.bus.read32(object) as u64;
+        let live = c.live_object::<BERace>(object).is_some() as u64;
+        journal(c, &[a0, word, live]);
         answer(c, 0);
     }
 
@@ -979,17 +989,30 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_be_race_destroy,
-        new_be_race_destroy,
-        ssx3_ee::s01::f_0015c870__generated,
-        a_be_race_destroy
-    );
+    /// The generated oracle reads the race context from RAM, so release its live view first.
+    fn old_be_race_destroy(c: &mut Cpu) {
+        let at = (c.g[GP][0] as u32).wrapping_sub(G_RACE_STATE);
+        let object = c.lw(at) as u32;
+        c.release_object(object);
+        ssx3_ee::s01::f_0015c870__generated(c);
+    }
+
+    fn new_be_race_destroy(c: &mut Cpu) {
+        a_be_race_destroy(c);
+    }
 
     #[test]
     fn be_race_destroy_boundary() {
         fakes::boundary(old_be_race_destroy, new_be_race_destroy, 32, &|c, seed| {
-            destroy_instance_fixture(c, seed, 0x0015_c870, G_RACE_STATE)
+            destroy_instance_fixture(c, seed, 0x0015_c870, G_RACE_STATE);
+            if seed % 5 == 1 {
+                // A live typed race state whose block holds other bytes: the delete fake
+                // checks the released context and that no owner remains at the call.
+                let block = DATA + 0x10_0000;
+                put32(c, block, 0x0bad_f00d);
+                put32(c, block.wrapping_add(4), 0x0045_abe8);
+                c.object::<BERace>(block).context = 0x5eed_0000 | seed;
+            }
         });
     }
 

@@ -9,6 +9,7 @@
 
 pub mod ai;
 pub mod air_predictor;
+pub mod be_race;
 pub mod camera;
 pub mod focus_man;
 pub mod game_module;
@@ -21,6 +22,7 @@ pub mod surf_prop;
 
 pub use ai::{Ai, ai_table_word};
 pub use air_predictor::{AirPredictor, read_air_predictor, with_air_predictor};
+pub use be_race::BERace;
 pub use camera::{
     AlgorithmBase, CameraBase, ChaseAlgorithm, GameCamera, algorithm_base, camera_base,
     read_algorithm_base, read_camera_base, read_chase, with_chase,

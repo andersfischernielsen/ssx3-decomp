@@ -25,6 +25,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, with_stack, write_boxes};
+use crate::debouncenode::{
+    CrowdGroup3d, check_material_count, group_count, group_mode, group_slots,
+};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -88,26 +91,24 @@ const ALLOC_FLAGS: u64 = 0x2000_0000;
 const ALLOC_MESH_EXTRA: u32 = 0x10;
 
 /// Crowd group block fields.
+#[cfg(test)]
 const GROUP_MODEL_ID: u32 = 0x04;
 const GROUP_SLOTS: u32 = 0x0c;
 const GROUP_SLOT_STRIDE: u32 = 0x08;
 const GROUP_SLOT_COUNT: u32 = 32;
-const GROUP_SLOT_SECOND: u32 = 0x04;
-const GROUP_N_ACTIVE: u32 = 0x10c;
-const GROUP_MATERIAL_COUNT: u32 = 0x110;
-const GROUP_FIRST: u32 = 0x114;
 const GROUP_TOTAL: u32 = 0x118;
 const GROUP_PTRS: u32 = 0x11c;
 const GROUP_SLOT_LIST: u32 = 0x13c;
 const GROUP_SLOT_LIST_STRIDE: u32 = 0x14;
 const GROUP_SLOT_FC: u32 = 0x0c;
-const GROUP_TIME: u32 = 0x1dc;
-const GROUP_PERIOD: u32 = 0x1e0;
+#[cfg(test)]
 const GROUP_BUF: u32 = 0x1e8;
+#[cfg(test)]
 const GROUP_MESHES: u32 = 0x1ec;
-const GROUP_MODEL: u32 = 0x1f0;
+#[cfg(test)]
 const GROUP_RENDER_INSTANCES: u32 = 0x114;
 const GROUP_RENDER_MATERIALS: u32 = 0x118;
+#[cfg(test)]
 const GROUP_RENDER_MATRICES: u32 = 0x1e8;
 const GROUP_FILL_LEN: u32 = 0xc4;
 
@@ -177,7 +178,7 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
     let world_obj = rd32(c, world as u32);
-    let model_id = rd32(c, this.wrapping_add(GROUP_MODEL_ID));
+    let model_id = c.read_object::<CrowdGroup3d, _>(this, |g| g.model_id) as u32;
     let sets = rd32(c, world_obj.wrapping_add(WORLD_SETS));
     let set_index = (model_id & 0xff).wrapping_shl(2);
     let entry = rd32(c, sets.wrapping_add(set_index));
@@ -196,9 +197,9 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
     };
 
     let anim_model = rd32(c, instance.wrapping_add(INSTANCE_MODEL));
-    wr32(c, this.wrapping_add(GROUP_MODEL), anim_model);
+    c.object::<CrowdGroup3d>(this).model = anim_model;
     let period = rd32(c, anim_model.wrapping_add(MODEL_ANIM_TIME));
-    wr32(c, this.wrapping_add(GROUP_PERIOD), period);
+    c.object::<CrowdGroup3d>(this).period = period;
 
     let mesh_count_full = c.lw(anim_model.wrapping_add(MODEL_MESH_COUNT));
     let pad_size = sx((mesh_count_full as u32).wrapping_shl(6));
@@ -207,20 +208,19 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         OPERATOR_NEW_NAMED,
         [pad_size, ALLOC_PAD_NAME, ALLOC_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, this.wrapping_add(GROUP_BUF), pad as u32);
+    c.object::<CrowdGroup3d>(this).matrices = pad as u32;
 
-    let model = rd32(c, this.wrapping_add(GROUP_MODEL));
+    let model = c.read_object::<CrowdGroup3d, _>(this, |g| g.model);
     let mut hierarchy_full = c.lw(model.wrapping_add(MODEL_HIERARCHY));
-    wr32(c, this.wrapping_add(GROUP_N_ACTIVE), 0);
+    c.object::<CrowdGroup3d>(this).anim_count = 0;
     let initial_count = c.lw(model.wrapping_add(MODEL_MESH_COUNT));
     let mut scanned: u64 = 0;
     if (initial_count as i64) > 0 {
         loop {
             let anim = c.lw((hierarchy_full as u32).wrapping_add(MESH_ENTRY_ANIM));
             if anim != 0 {
-                let active = rd32(c, this.wrapping_add(GROUP_N_ACTIVE));
-                let next = active.wrapping_add(1);
-                wr32(c, this.wrapping_add(GROUP_N_ACTIVE), next);
+                let g = c.object::<CrowdGroup3d>(this);
+                g.anim_count = g.anim_count.wrapping_add(1);
             }
             let count = c.lw(model.wrapping_add(MODEL_MESH_COUNT));
             scanned = sx((scanned as u32).wrapping_add(1));
@@ -235,9 +235,9 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         }
     }
 
-    let n_active = c.lw(this.wrapping_add(GROUP_N_ACTIVE));
+    let n_active = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.anim_count) as u32);
     if n_active == 0 {
-        wr32(c, this.wrapping_add(GROUP_MESHES), 0);
+        c.object::<CrowdGroup3d>(this).mesh_records = 0;
     } else {
         let array_size = sx((n_active as u32)
             .wrapping_mul(MESH_RECORD_STRIDE)
@@ -274,11 +274,11 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
                 deliver_event_here(c, 0x0034_4510);
             }
         }
-        wr32(c, this.wrapping_add(GROUP_MESHES), meshes as u32);
+        c.object::<CrowdGroup3d>(this).mesh_records = meshes;
     }
 
     // Give each active mesh record its source animation pointer.
-    let model = rd32(c, this.wrapping_add(GROUP_MODEL));
+    let model = c.read_object::<CrowdGroup3d, _>(this, |g| g.model);
     let mesh_count_full = c.lw(model.wrapping_add(MODEL_MESH_COUNT));
     let mut entry_full = c.lw(model.wrapping_add(MODEL_HIERARCHY));
     if (mesh_count_full as i64) > 0 {
@@ -287,7 +287,7 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         loop {
             let anim = c.lw((entry_full as u32).wrapping_add(MESH_ENTRY_ANIM));
             if anim != 0 {
-                let meshes = rd32(c, this.wrapping_add(GROUP_MESHES));
+                let meshes = c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records);
                 let dst = sx(meshes.wrapping_add(active_offset));
                 active_offset = active_offset.wrapping_add(MESH_RECORD_STRIDE);
                 call_full(
@@ -296,7 +296,7 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
                     [dst as u64, anim, 0, 0, 0, 0, 0, 0],
                 )?;
             }
-            let model = rd32(c, this.wrapping_add(GROUP_MODEL));
+            let model = c.read_object::<CrowdGroup3d, _>(this, |g| g.model);
             i = sx((i as u32).wrapping_add(1));
             let count = c.lw(model.wrapping_add(MODEL_MESH_COUNT));
             let more = (i as i64) < (count as i64);
@@ -311,14 +311,14 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Advance every active mesh record with the group's animation time in f12.
-    let n_active_now = c.lw(this.wrapping_add(GROUP_N_ACTIVE));
+    let n_active_now = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.anim_count) as u32);
     if (n_active_now as i64) > 0 {
         let mut i: u64 = 0;
         let mut record_offset: u32 = 0;
-        let mut meshes = rd32(c, this.wrapping_add(GROUP_MESHES));
+        let mut meshes = c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records);
         loop {
             i = sx((i as u32).wrapping_add(1));
-            c.f[12] = rd32(c, this.wrapping_add(GROUP_TIME));
+            c.f[12] = c.read_object::<CrowdGroup3d, _>(this, |g| g.time);
             let frame = meshes.wrapping_add(record_offset);
             let vt = rd32(c, frame.wrapping_add(MESH_RECORD_VTABLE));
             record_offset = record_offset.wrapping_add(MESH_RECORD_STRIDE);
@@ -326,12 +326,12 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
             let target = rd32(c, vt.wrapping_add(MESH_UPDATE_FN));
             let this_arg = sx(frame.wrapping_add(delta as u32));
             call_full(c, target, [this_arg as u64, 0, 0, 0, 0, 0, 0, 0])?;
-            let count = c.lw(this.wrapping_add(GROUP_N_ACTIVE));
+            let count = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.anim_count) as u32);
             let more = (i as i64) < (count as i64);
             if !more {
                 break;
             }
-            meshes = rd32(c, this.wrapping_add(GROUP_MESHES));
+            meshes = c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records);
             if event_due(c) {
                 deliver_event_here(c, 0x0034_45a0);
             }
@@ -343,14 +343,13 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         CROWD_GROUP_BUILD_MATRICES,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, this.wrapping_add(GROUP_FIRST), 0);
+    c.object::<CrowdGroup3d>(this).mode = 0;
     let list = rd32(c, instance.wrapping_add(INSTANCE_MATERIALS));
     let list_count_full = c.lw(list);
-    wr32(
-        c,
-        this.wrapping_add(GROUP_MATERIAL_COUNT),
-        list_count_full as u32,
-    );
+    c.object::<CrowdGroup3d>(this).material_count = list_count_full as i32;
+    if !check_material_count(c, list_count_full as i32, 0x0034_43a8) {
+        return Ok(());
+    }
     if (list_count_full as i64) > 0 {
         let list_ptr = rd32(c, instance.wrapping_add(INSTANCE_MATERIALS));
         let item0 = rd32(c, list_ptr.wrapping_add(LIST_ITEMS));
@@ -359,10 +358,10 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         loop {
             if data != 0 {
                 let first = rd32(c, data);
-                wr32(c, this.wrapping_add(GROUP_FIRST), first);
+                c.object::<CrowdGroup3d>(this).mode = first;
                 break;
             }
-            let count = c.lw(this.wrapping_add(GROUP_MATERIAL_COUNT));
+            let count = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count) as u32);
             if event_due(c) {
                 deliver_event_here(c, 0x0034_4608);
             }
@@ -378,13 +377,15 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         }
     }
 
+    // The fill writes the material block as guest bytes.
+    c.release_object(this);
     let fill_target = sx(this.wrapping_add(GROUP_TOTAL));
     call_full(
         c,
         MEM_FILL,
         [fill_target as u64, 0, GROUP_FILL_LEN as u64, 0, 0, 0, 0, 0],
     )?;
-    let material_count = c.lw(this.wrapping_add(GROUP_MATERIAL_COUNT));
+    let material_count = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count) as u32);
     wr32(c, this.wrapping_add(GROUP_TOTAL), material_count as u32);
     if (material_count as i64) <= 0 {
         return Ok(());
@@ -430,7 +431,7 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
             let value = c.lhu(data_ptr.wrapping_add(ITEM_VALUE_OFFSET)) as u16;
             wr16(c, slot2.wrapping_add(GROUP_SLOT_LIST), value);
         }
-        let count = c.lw(this.wrapping_add(GROUP_MATERIAL_COUNT));
+        let count = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count) as u32);
         let more = (next_index as i64) < (count as i64);
         index = next_index as u32;
         if !more {
@@ -452,14 +453,14 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `+0x1e8`/`+0x1ec`.
 pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let meshes_full = c.lw(this.wrapping_add(GROUP_MESHES));
+    let meshes_full = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records));
     if meshes_full != 0 {
         let meshes = meshes_full as u32;
         let count = c.lw(meshes.wrapping_sub(MESH_ARRAY_COUNT_BACK));
         let product = (count as u32).wrapping_mul(MESH_RECORD_STRIDE);
         let end_full = sx(meshes.wrapping_add(product));
         if meshes_full == end_full {
-            let ptr = rd32(c, this.wrapping_add(GROUP_MESHES));
+            let ptr = c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records);
             let base = sx(ptr.wrapping_sub(MESH_ARRAY_COUNT_BACK));
             call_full(c, EA_MEM_FREE, [base as u64, 0, 0, 0, 0, 0, 0, 0])?;
         } else {
@@ -470,7 +471,7 @@ pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
                 let target = rd32(c, vt.wrapping_add(MESH_VTABLE_FN));
                 let this_arg = sx((record as u32).wrapping_add(delta as u32));
                 call_full(c, target, [this_arg as u64, 0, 0, 0, 0, 0, 0, 0])?;
-                let meshes_now = c.lw(this.wrapping_add(GROUP_MESHES));
+                let meshes_now = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records));
                 let more = meshes_now != record;
                 record = sx((record as u32).wrapping_sub(MESH_RECORD_STRIDE));
                 if !more {
@@ -480,19 +481,18 @@ pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
                     deliver_event_here(c, 0x0034_4838);
                 }
             }
-            let ptr = rd32(c, this.wrapping_add(GROUP_MESHES));
+            let ptr = c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records);
             let base = sx(ptr.wrapping_sub(MESH_ARRAY_COUNT_BACK));
             call_full(c, EA_MEM_FREE, [base as u64, 0, 0, 0, 0, 0, 0, 0])?;
         }
     }
-    let block = c.lw(this.wrapping_add(GROUP_BUF));
-    if block == 0 {
-        wr32(c, this.wrapping_add(GROUP_BUF), 0);
-    } else {
+    let block = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.matrices));
+    if block != 0 {
         call_full(c, EA_MEM_FREE, [block, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, this.wrapping_add(GROUP_BUF), 0);
     }
-    wr32(c, this.wrapping_add(GROUP_MESHES), 0);
+    let g = c.object::<CrowdGroup3d>(this);
+    g.matrices = 0;
+    g.mesh_records = 0;
     Ok(())
 }
 
@@ -535,19 +535,23 @@ pub fn spline_modifier_is_path_visible(c: &mut Cpu, this: u32) -> R<bool> {
 /// at `g+0` and free/reset the group when it is no longer positive.
 pub fn crowd_man3d_group_remove_section(c: &mut Cpu, this_full: u64, section_full: u64) -> R<()> {
     let this = this_full as u32;
+    // The slots are taken once unless GroupReset clears the whole set; ordinary clears are
+    // mirrored into this copy.
+    let mut slots = group_slots(c, this);
     let mut index: u64 = 0;
     while (index as i64) < GROUP_SLOT_COUNT as i64 {
         let next_index = sx((index as u32).wrapping_add(1));
-        let slot_base = this.wrapping_add((index as u32).wrapping_shl(3));
-        let key_full = c.lw(slot_base.wrapping_add(GROUP_SLOTS));
+        let key_full = sx(slots[index as usize][0]);
         let matches =
-            key_full != u64::MAX && c.lbu(slot_base.wrapping_add(GROUP_SLOTS)) == section_full;
+            key_full != u64::MAX && u64::from(slots[index as usize][0] as u8) == section_full;
         if matches {
             let mut scan_ptr = this.wrapping_add(GROUP_SLOTS);
             let mut counter: u32 = 0;
             loop {
                 counter = counter.wrapping_add(1);
-                let scan_key = c.lw(scan_ptr);
+                let scan_idx =
+                    ((scan_ptr - this.wrapping_add(GROUP_SLOTS)) / GROUP_SLOT_STRIDE) as usize;
+                let scan_key = sx(slots[scan_idx][0]);
                 if scan_key == key_full {
                     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
                     let world_obj = rd32(c, world as u32);
@@ -569,13 +573,15 @@ pub fn crowd_man3d_group_remove_section(c: &mut Cpu, this_full: u64, section_ful
                     };
                     let flags = (rd32(c, record.wrapping_add(0x08)) & 0xffff_fffb) | 2;
                     wr32(c, record.wrapping_add(0x08), flags);
-                    wr32(c, scan_ptr, u32::MAX);
-                    let count = sx(rd32(c, this).wrapping_sub(1));
-                    let still_positive = (count as i64) > 0;
-                    wr32(c, this, count as u32);
+                    c.object::<CrowdGroup3d>(this).slots[scan_idx][0] = u32::MAX;
+                    slots[scan_idx][0] = u32::MAX;
+                    let count = group_count(c, this).wrapping_sub(1);
+                    c.object::<CrowdGroup3d>(this).count = count;
+                    let still_positive = count > 0;
                     if !still_positive {
                         call_full(c, CROWD_GROUP_FREE_MESHES, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
                         call_full(c, CROWD_GROUP_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+                        slots = group_slots(c, this);
                     }
                     break;
                 }
@@ -606,18 +612,21 @@ pub fn crowd_man3d_group_remove_section(c: &mut Cpu, this_full: u64, section_ful
 /// `+0x300/+0x304` slot otherwise.
 pub fn crowd_man3d_group_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let mut slot_full = sx(this.wrapping_add(GROUP_SLOTS));
+    // The renderer reads the material block and the matrix buffer through their addresses.
+    c.sync_object(this);
+    let slots = group_slots(c, this);
+    let mut slot_index: u32 = 0;
     let gp = c.g[GP][0] as u32;
     let manager = c.lw(gp.wrapping_add(GP_CROWD_TABLE)) as u32;
-    let mut remaining: u32 = 0x1f;
+    let mut remaining: u32 = GROUP_SLOT_COUNT - 1;
     loop {
-        let ref_full = c.lw(slot_full as u32);
+        let ref_full = sx(slots[slot_index as usize][0]);
         if ref_full == u64::MAX {
-            slot_full = sx((slot_full as u32).wrapping_add(GROUP_SLOT_STRIDE));
+            slot_index = slot_index.wrapping_add(1);
         } else {
             let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
             let world_obj = rd32(c, world as u32);
-            let ref_word = c.lw(slot_full as u32);
+            let ref_word = ref_full;
             let sets = rd32(c, world_obj.wrapping_add(WORLD_SETS));
             let set_index = ((ref_word as u32) & 0xff).wrapping_shl(2);
             let entry = rd32(c, sets.wrapping_add(set_index));
@@ -654,23 +663,23 @@ pub fn crowd_man3d_group_render(c: &mut Cpu, this_full: u64) -> R<()> {
                 }
             };
             if !loaded {
-                slot_full = sx((slot_full as u32).wrapping_add(GROUP_SLOT_STRIDE));
+                slot_index = slot_index.wrapping_add(1);
             } else {
-                let instances = c.lw(this.wrapping_add(GROUP_RENDER_INSTANCES));
+                let instances = sx(group_mode(c, this));
                 if (instances as i64) < 2 {
                     let gobj = rd32(c, manager.wrapping_add(CROWD_TABLE_GRAPHICS));
                     let delta = c.lh(gobj.wrapping_add(RENDER_SINGLE_DELTA));
                     let target = rd32(c, gobj.wrapping_add(RENDER_SINGLE_FN));
-                    let draw_block = c.lw(this.wrapping_add(GROUP_RENDER_MATRICES));
+                    let draw_block = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.matrices));
                     let receiver = sx(manager.wrapping_add(delta as u32));
                     call_full(
                         c,
                         target,
                         [receiver as u64, model_full, draw_block, 0, 0, 0, 0, 0],
                     )?;
-                    slot_full = sx((slot_full as u32).wrapping_add(GROUP_SLOT_STRIDE));
+                    slot_index = slot_index.wrapping_add(1);
                 } else {
-                    let slot_arg = c.lw((slot_full as u32).wrapping_add(GROUP_SLOT_SECOND));
+                    let slot_arg = sx(slots[slot_index as usize][1]);
                     call_full(
                         c,
                         CROWD_GROUP_SET_MESH_FRAME,
@@ -682,7 +691,7 @@ pub fn crowd_man3d_group_render(c: &mut Cpu, this_full: u64) -> R<()> {
                     let target = rd32(c, gobj.wrapping_add(RENDER_MULTI_FN));
                     let materials = sx(this.wrapping_add(GROUP_RENDER_MATERIALS));
                     let model_arg3 = sx((model_full as u32).wrapping_add(0x10));
-                    let draw_block = c.lw(this.wrapping_add(GROUP_RENDER_MATRICES));
+                    let draw_block = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.matrices));
                     let receiver = sx(manager.wrapping_add(delta as u32));
                     call_full(
                         c,
@@ -698,7 +707,7 @@ pub fn crowd_man3d_group_render(c: &mut Cpu, this_full: u64) -> R<()> {
                             0,
                         ],
                     )?;
-                    slot_full = sx((slot_full as u32).wrapping_add(GROUP_SLOT_STRIDE));
+                    slot_index = slot_index.wrapping_add(1);
                 }
             }
         }
@@ -927,8 +936,24 @@ mod tests {
     void_fake!(fake_mem_fill, s14, f_003e6448__generated);
     void_fake!(fake_ea_mem_free, s10, f_00317e98__generated);
     void_fake!(fake_group_free_meshes, s11, f_00344800__generated);
-    void_fake!(fake_group_reset, s11, f_003442e0__generated);
     void_fake!(fake_set_mesh_frame, s11, f_00344730__generated);
+
+    fn fake_group_reset(c: &mut Cpu) {
+        use crate::debouncenode::crowd_man3d_group_reset;
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_group_reset),
+                ssx3_ee::s11::f_003442e0__generated,
+            );
+        }
+        let this = c.g[A0][0] as u32;
+        crowd_man3d_group_reset(c, this);
+        // The generated caller scans the reset slots from RAM after this call.
+        c.release_object(this);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {

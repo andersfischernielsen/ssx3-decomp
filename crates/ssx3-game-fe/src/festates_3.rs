@@ -17,6 +17,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::feasyncfile_3::fe_async_manager_texture_id;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -827,7 +828,7 @@ pub mod small {
         let file = rd(c, this, map::ASYNC_FILE);
         let offset = sx((file as u32 as i32).wrapping_mul(0x11c) as u32);
         let entry = add32(offset, manager as u32);
-        let texture = rd(c, entry, 0x110);
+        let texture = fe_async_manager_texture_id(c, manager, file);
         wr(c, icon, 0x7c, 0);
         wr(c, icon, 0x78, texture);
         wr(c, this, map::TEXTURE_SET, 1);

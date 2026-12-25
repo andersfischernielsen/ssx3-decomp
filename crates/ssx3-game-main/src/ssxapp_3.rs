@@ -42,6 +42,7 @@ use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 use crate::ps2f::VuF32;
+use crate::ssxapp::CrowdMan2d;
 
 type R<T> = Result<T, Unwound>;
 
@@ -138,10 +139,6 @@ const INIT_SLOT_POS: u32 = 0x40;
 const INIT_SLOT_UV: u32 = 0x70;
 const INIT_SLOT_COL: u32 = 0x90;
 /// Crowd slots: ids at `self + 8 + 4*i`, 0x40-byte slots (pos, dx, dy) at `self + 0x210 + 0x40*i`.
-const CROWD_IDS: u32 = 0x8;
-const CROWD_SLOT_POS: u32 = 0x210;
-const CROWD_SLOT_DX: u32 = 0x220;
-const CROWD_SLOT_DY: u32 = 0x230;
 /// The model's matrix and the quad scale constants (0.5, 150.0).
 const MODEL_MATRIX: u32 = 0x10;
 const HALF: VuF32 = VuF32(0x3f00_0000);
@@ -516,12 +513,6 @@ fn read_quad(c: &mut Cpu, at: u32) -> V4 {
     ]
 }
 
-fn write_quad(c: &mut Cpu, at: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(at, q);
-}
-
 /// `HandleToModel(id)`: the model record of a resource handle (0 when the first-level table has
 /// no entry; a second-level entry whose high 24 bits are 0 also gives 0).
 fn handle_to_model(c: &mut Cpu, id: u64) -> u32 {
@@ -574,11 +565,7 @@ fn scale4(a: V4, k: VuF32) -> V4 {
 pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_full: u64) -> R<()> {
     let this = this_full as u32;
     let index = index_full as u32;
-    c.sw(
-        this.wrapping_add(index.wrapping_shl(2))
-            .wrapping_add(CROWD_IDS),
-        id_full,
-    );
+    c.object::<CrowdMan2d>(this).ids[index as usize] = id_full as i32;
     let gfx = c.lw(gp_plus(c, GP_GRAPHICS_MAN)) as u32;
     let model = handle_to_model(c, id_full);
     with_stack(c, INIT_SLOT_FRAME, |c, frame| {
@@ -619,10 +606,13 @@ pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_fu
         let dy = scale4(sub4(corners[1], corners[0]), scale);
         let lift = [VuF32::ZERO, VuF32::ZERO, CROWD_LIFT, VuF32::ZERO];
         let top: V4 = std::array::from_fn(|l| centre[l] + lift[l]);
-        let slot = this.wrapping_add(index.wrapping_shl(6));
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_POS), top);
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_DX), dx);
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_DY), dy);
+        let words = |v: V4| [v[0].0, v[1].0, v[2].0, v[3].0];
+        let m = c.object::<CrowdMan2d>(this);
+        let mut emitter = m.emitters[index as usize];
+        emitter[0..4].copy_from_slice(&words(top));
+        emitter[4..8].copy_from_slice(&words(dx));
+        emitter[8..12].copy_from_slice(&words(dy));
+        m.emitters[index as usize] = emitter;
         Ok(())
     })
 }
