@@ -272,6 +272,9 @@ pub fn chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     ] {
         gcall(c, VEC3_CTOR, [this.wrapping_add(off)])?;
     }
+    // Every chase algorithm (the camera's own, the controller's subclasses, the front end's
+    // stack-local ones) is a typed object from here on, until its destructor.
+    c.object::<ChaseAlgorithm>(this);
     // The old body leaves `a0` at `this + 0x334` from the last vector call; the getters ignore
     // it, but passing it keeps the call journal identical.
     let stale = this.wrapping_add(ALGO_SPLINE_334);
@@ -320,9 +323,6 @@ pub fn chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         a.pid_error_history = 0;
         a.pid_derivative = heading_388;
     });
-    // Every chase algorithm (the camera's own and the controller's subclasses) is a typed object
-    // from here on.
-    c.object::<ChaseAlgorithm>(this);
     Ok(this)
 }
 
