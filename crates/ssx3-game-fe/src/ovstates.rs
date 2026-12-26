@@ -7,6 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 
 const STATE_VTABLE: u32 = 8;
 const STATE_KIND: u32 = 0x0c;
@@ -189,7 +190,7 @@ pub fn title_update(c: &mut Cpu, this: u64) -> Flow {
     let inputs = field(app, APP_INPUTS);
     for player in 0..2 {
         let input = c.lw(inputs.wrapping_add(player * 4));
-        let pad = c.lw(input as u32) as u32;
+        let pad = read_input(c, input as u32, |i| i.pad);
         let held = ssx3_game_input::pad::read(c, pad, |p| {
             (0..p.count).any(|i| p.button(i).is_some_and(|b| b.held != 0))
         });
@@ -1317,6 +1318,15 @@ mod tests {
                         let active = u32::from((seed / 24 + column + i) % 4 == 0);
                         c.bus
                             .write32(list + i * LIST_ITEM_STRIDE + LIST_ITEM_ACTIVE, active);
+                    }
+                }
+                if seed % 2 == 1 {
+                    // Live typed inputs hold the pads; the guest words are stale.
+                    for player in 0..2 {
+                        let input = LISTS + player * 0x100;
+                        c.object::<ssx3_game_base::input::Input>(input);
+                        c.bus.write32(input, 0x1357_9bdf);
+                        c.bus.write32(input + 4, 0x2468_ace0);
                     }
                 }
                 unwind(c, seed, 1);

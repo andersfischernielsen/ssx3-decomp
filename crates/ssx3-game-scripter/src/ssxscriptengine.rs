@@ -46,6 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::rider_owner::read_player_fields;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
@@ -685,7 +686,7 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                     let rider = player_at(c, riders, seen as u32)?;
                     let input = read_player_fields(c, rider.wrapping_add(RIDER_INPUT), |f| f.input);
                     // The binding's pad (`cInput::Pad`) has buttons.
-                    let pad = rd32(c, input);
+                    let pad = read_input(c, input, |i| i.pad);
                     let has_input = ssx3_game_input::pad::read(c, pad, |p| p.count != 0);
                     let mut pressed = false;
                     if has_input && rd32(c, this.wrapping_add(E_SKIP_DELAY)) == 0 {
@@ -1546,6 +1547,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use ssx3_game_base::input::Input;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1874,8 +1876,14 @@ mod tests {
         for k in 0..4 {
             put32(c, RIDERS + R_SLOTS + 4 * k, rider_at(k));
             put32(c, rider_at(k) + RIDER_INPUT, map_at(k));
-            put32(c, map_at(k), mapp_at(k));
             let any = r.next_u32();
+            if any & 8 != 0 {
+                // A live typed input holds the pad pointer over a stale word in RAM.
+                put32(c, map_at(k), !mapp_at(k));
+                c.object::<Input>(map_at(k)).pad = mapp_at(k);
+            } else {
+                put32(c, map_at(k), mapp_at(k));
+            }
             let has = pick(r, &[0, 1, 1, any]);
             put32(c, mapp_at(k), has);
         }
