@@ -11,9 +11,11 @@
 //!
 //! The view tables (`D_004FA370`, `0xf0`-byte slots), the irradiance table/reference fields and
 //! the gp-relative literals stay in guest RAM at their real addresses and layouts, reached
-//! through the named offsets below. Calls into code that is still register-level
+//! through the named offsets below. The sun and weather getters read the painted values from the
+//! typed query data (`ssx3_game_base::world_painter`: `WpSun`, `WpWeather`) instead of calling the
+//! data's virtual getter (which returned `this + offset`). Calls into code that is still register-level
 //! (`IrradianceRef_GetEntry`, `IrradianceRef_Resolve`, `Irradiance_GetEntry`, the irradiance
-//! name getters, `logf`, `expf` and the virtual weather/sun slot targets) stay `call_full`/
+//! name getters, `logf` and `expf`) stay `call_full`/
 //! `gcall` calls by address with whole 64-bit argument lanes, so the call logs match the
 //! generated bodies' (same-unit calls included). The whole 64-bit `a0` of
 //! `IrradianceRef_GetEntry` is forwarded to `IrradianceRef_Resolve`, and the whole 64-bit `v0`
@@ -30,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{WpSun, WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,8 +57,6 @@ const PAINTER_STRIDE: u32 = 0xf0;
 const WP_FIELD_SUN: u32 = 0x14;
 const WP_FIELD_WEATHER: u32 = 0x20;
 const WP_FADE: u32 = 0x24;
-/// Object field: the vtable pointer.
-const OBJ_VTABLE: u32 = 0x4;
 /// `gp + 0xa70`: non-zero while the weather lens effects are off.
 const GP_WEATHER_DISABLED: u32 = 0xa70;
 /// `gp + 0x24c0`: the global irradiance override reference.
@@ -100,40 +101,36 @@ fn read_f(c: &mut Cpu, addr: u32) -> FpuF32 {
     FpuF32(c.bus.read32(addr))
 }
 
-/// Call the virtual method of `obj` whose `{delta, fn}` pair is at `vt_off` of the vtable
-/// pointer at `obj + 4`, with `this = obj + delta`, and return the low word of `v0`.
-fn virtual_call_ptr(c: &mut Cpu, obj: u32, vt_off: u32) -> R<u32> {
-    let vt = c.lw(obj.wrapping_add(OBJ_VTABLE)) as u32;
-    let delta = c.lh(vt.wrapping_add(vt_off)) as u32;
-    let target = c.lw(vt.wrapping_add(vt_off + 4)) as u32;
-    let this = sx(obj.wrapping_add(delta));
-    call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    Ok(c.g[V0][0] as u32)
-}
-
-/// `*(virtual slot obj->vt + vt_off)` as a float pointer.
-fn virtual_float_ptr(c: &mut Cpu, obj: u32, vt_off: u32) -> R<FpuF32> {
-    let ptr = virtual_call_ptr(c, obj, vt_off)?;
-    Ok(read_f(c, ptr))
-}
-
-/// `float*(slot[view].field -> *obj, virtual slot vt_off)`.
-fn slot_float(c: &mut Cpu, view: u32, field: u32, vt_off: u32) -> R<FpuF32> {
-    let slot = PAINTERS.wrapping_add(view.wrapping_mul(PAINTER_STRIDE));
+/// The query data of slot `view`'s `field` holder (`WP_FIELD_SUN`, `WP_FIELD_WEATHER`): the holder's
+/// first word.
+fn painter_data(c: &mut Cpu, slot: u32, field: u32) -> u32 {
     let holder = c.lw(slot.wrapping_add(field)) as u32;
-    let obj = c.lw(holder) as u32;
-    virtual_float_ptr(c, obj, vt_off)
+    c.lw(holder) as u32
 }
 
-/// `float*(weather slot) * (1.0 - slot.fade)`, reading the fade after the call.
-fn weather_faded(c: &mut Cpu, view: u32, vt_off: u32) -> R<FpuF32> {
-    let slot = PAINTERS.wrapping_add(view.wrapping_mul(PAINTER_STRIDE));
-    let holder = c.lw(slot.wrapping_add(WP_FIELD_WEATHER)) as u32;
-    let obj = c.lw(holder) as u32;
-    let ptr = virtual_call_ptr(c, obj, vt_off)?;
+/// The painter slot of `view`.
+fn painter_slot(view: u32) -> u32 {
+    PAINTERS.wrapping_add(view.wrapping_mul(PAINTER_STRIDE))
+}
+
+/// A value of the view's sun data (the getter's `this + offset`, read from the kind).
+fn sun_value(c: &mut Cpu, view: u32, field: impl FnOnce(&WpSun) -> FpuF32) -> FpuF32 {
+    let data = painter_data(c, painter_slot(view), WP_FIELD_SUN);
+    read_kind::<WpSun, _>(c, data, field)
+}
+
+/// A value of the view's weather data.
+fn weather_value(c: &mut Cpu, view: u32, field: impl FnOnce(&WpWeather) -> FpuF32) -> FpuF32 {
+    let data = painter_data(c, painter_slot(view), WP_FIELD_WEATHER);
+    read_kind::<WpWeather, _>(c, data, field)
+}
+
+/// A weather value times `(1.0 - slot.fade)`.
+fn weather_faded(c: &mut Cpu, view: u32, field: impl FnOnce(&WpWeather) -> FpuF32) -> FpuF32 {
+    let slot = painter_slot(view);
+    let value = weather_value(c, view, field);
     let fade = read_f(c, slot.wrapping_add(WP_FADE));
-    let value = read_f(c, ptr);
-    Ok(value * (FpuF32::ONE - fade))
+    value * (FpuF32::ONE - fade)
 }
 
 fn weather_off(c: &mut Cpu) -> bool {
@@ -143,8 +140,8 @@ fn weather_off(c: &mut Cpu) -> bool {
 // --- WorldPainter_GetSunFlareIntensity (0x2ee268). --------------------------------------------
 
 /// `float WorldPainter_GetSunFlareIntensity(int view)`: sun slot 34 on the view's sun object.
-pub fn world_painter_sun_flare_intensity(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0x110)
+pub fn world_painter_sun_flare_intensity(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.lens_intensity)
 }
 
 // --- Irradiance_GetOverride (0x2ee2f8). -------------------------------------------------------
@@ -206,45 +203,45 @@ pub fn world_painter_get_irradiance2(c: &mut Cpu, view: u64) -> R<u64> {
 // --- WorldPainter_GetWeather30 (0x2ee6f0). ----------------------------------------------------
 
 /// `float WorldPainter_GetWeather30(int view)`: weather slot 30 on the view's weather object.
-pub fn world_painter_get_weather30(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x180)
+pub fn world_painter_get_weather30(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.temperature)
 }
 
 // --- WorldPainter_GetSun* (0x2ee070 .. 0x2ee2b0). ---------------------------------------------
 
 /// `float WorldPainter_GetSunElevation(int view)`: sun slot 27.
-pub fn world_painter_get_sun_elevation(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0xd8)
+pub fn world_painter_get_sun_elevation(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.pitch_offset)
 }
 
 /// `float WorldPainter_GetSunAzimuth(int view)`: sun slot 28.
-pub fn world_painter_get_sun_azimuth(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0xe0)
+pub fn world_painter_get_sun_azimuth(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.yaw_offset)
 }
 
 /// `float WorldPainter_GetSunRed(int view)`: sun slot 29.
-pub fn world_painter_get_sun_red(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0xe8)
+pub fn world_painter_get_sun_red(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.colour_r)
 }
 
 /// `float WorldPainter_GetSunGreen(int view)`: sun slot 30.
-pub fn world_painter_get_sun_green(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0xf0)
+pub fn world_painter_get_sun_green(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.colour_g)
 }
 
 /// `float WorldPainter_GetSunBlue(int view)`: sun slot 31.
-pub fn world_painter_get_sun_blue(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0xf8)
+pub fn world_painter_get_sun_blue(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.colour_b)
 }
 
 /// `float WorldPainter_GetSunIntensity(int view)`: sun slot 32.
-pub fn world_painter_get_sun_intensity(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0x100)
+pub fn world_painter_get_sun_intensity(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.intensity)
 }
 
 /// `float WorldPainter_GetSunSize(int view)`: sun slot 35.
-pub fn world_painter_get_sun_size(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_SUN, 0x118)
+pub fn world_painter_get_sun_size(c: &mut Cpu, view: u32) -> FpuF32 {
+    sun_value(c, view, |d| d.radius)
 }
 
 // --- WorldPainter_SampleSurfaceColours (0x2edb20). ---------------------------------------------
@@ -479,21 +476,27 @@ pub fn world_painter_compute_colour_factor(c: &mut Cpu, col: u32) -> R<FpuF32> {
 /// uses its stored index; an unnamed reference (first byte zero) uses the default index from
 /// `gp + 0x12d4`; any other is resolved first (whole 64-bit `a0` forwarded) and its index
 /// re-read. Then `Irradiance_GetEntry(table, index)`.
+///
+/// The reference is often a name of a typed `WpLighting` (the irradiance-name getters answer
+/// its address), so its 8 bytes are lent to the raw reads and to the resolver, which stores the
+/// resolved name through the pointer.
 pub fn irradiance_ref_get_entry(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let key = c.lw(this.wrapping_add(REF_KEY));
-    let index = if key == RESOLVED_KEY as u64 {
-        c.lw(this.wrapping_add(REF_INDEX))
-    } else {
-        let first = c.lb(this);
-        let default = c.lw(gp_low(c).wrapping_add(GP_DEFAULT_IRRADIANCE));
-        if first == 0 {
-            default
-        } else {
-            call_full(c, IRRADIANCE_REF_RESOLVE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let index = c.lend_span(this, 8, |c| -> R<u64> {
+        let key = c.lw(this.wrapping_add(REF_KEY));
+        Ok(if key == RESOLVED_KEY as u64 {
             c.lw(this.wrapping_add(REF_INDEX))
-        }
-    };
+        } else {
+            let first = c.lb(this);
+            let default = c.lw(gp_low(c).wrapping_add(GP_DEFAULT_IRRADIANCE));
+            if first == 0 {
+                default
+            } else {
+                call_full(c, IRRADIANCE_REF_RESOLVE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+                c.lw(this.wrapping_add(REF_INDEX))
+            }
+        })
+    })?;
     let table = sx(IRRADIANCE_TABLE);
     call_full(c, IRRADIANCE_GET_ENTRY, [table, index, 0, 0, 0, 0, 0, 0])
 }
@@ -502,64 +505,68 @@ pub fn irradiance_ref_get_entry(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 /// `float WorldPainter_GetWeather08(int view)`: 0 while weather is off; else `*weather08 *
 /// (1.0 - fade)`.
-pub fn world_painter_get_weather08(c: &mut Cpu, view: u32) -> R<FpuF32> {
+pub fn world_painter_get_weather08(c: &mut Cpu, view: u32) -> FpuF32 {
     if weather_off(c) {
-        return Ok(FpuF32::ZERO);
+        return FpuF32::ZERO;
     }
-    weather_faded(c, view, 0x158)
+    weather_faded(c, view, |d| d.snow_intensity)
 }
 
 /// `float WorldPainter_GetWeather10(int view)`: weather slot 0x160.
-pub fn world_painter_get_weather10(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x160)
+pub fn world_painter_get_weather10(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.flake_size)
 }
 
 /// `float WorldPainter_GetWeather18(int view)`: `*weather18 * (1.0 - fade)`.
-pub fn world_painter_get_weather18(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    weather_faded(c, view, 0x168)
+pub fn world_painter_get_weather18(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_faded(c, view, |d| d.wind_intensity)
 }
 
 /// `float WorldPainter_GetWeather38(int view)`: weather slot 0x188.
-pub fn world_painter_get_weather38(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x188)
+pub fn world_painter_get_weather38(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.snow_flurries)
 }
 
 /// `float WorldPainter_GetWeather48(int view)`: 0 while weather is off; else weather slot 0x198.
-pub fn world_painter_get_weather48(c: &mut Cpu, view: u32) -> R<FpuF32> {
+pub fn world_painter_get_weather48(c: &mut Cpu, view: u32) -> FpuF32 {
     if weather_off(c) {
-        return Ok(FpuF32::ZERO);
+        return FpuF32::ZERO;
     }
-    slot_float(c, view, WP_FIELD_WEATHER, 0x198)
+    weather_value(c, view, |d| d.fluff_intensity)
 }
 
 /// `float WorldPainter_GetWeather50(int view)`: weather slot 0x1a0.
-pub fn world_painter_get_weather50(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x1a0)
+pub fn world_painter_get_weather50(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.fluff_wind_intensity)
 }
 
 /// `float WorldPainter_GetWeather40(int view)`: weather slot 0x190.
-pub fn world_painter_get_weather40(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x190)
+pub fn world_painter_get_weather40(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.snow_gravity)
 }
 
 /// `float WorldPainter_GetWeather58(int view)`: weather slot 0x1a8.
-pub fn world_painter_get_weather58(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x1a8)
+pub fn world_painter_get_weather58(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.lightning_chance)
 }
 
 /// `float WorldPainter_GetWeather60(int view)`: weather slot 0x1b0.
-pub fn world_painter_get_weather60(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    slot_float(c, view, WP_FIELD_WEATHER, 0x1b0)
+pub fn world_painter_get_weather60(c: &mut Cpu, view: u32) -> FpuF32 {
+    weather_value(c, view, |d| d.flake_colour_a)
 }
 
 // --- Adapters. --------------------------------------------------------------------------------
 
 fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
     if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
+        done_value(c, ra, v);
     }
+}
+
+fn done_value(c: &mut Cpu, ra: u64, v: FpuF32) {
+    set_fret(c, v);
+    c.g[RA][0] = ra;
+    ret(c);
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -573,7 +580,7 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 fn a_world_painter_sun_flare_intensity(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_sun_flare_intensity(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_irradiance_get_override(c: &mut Cpu) {
@@ -603,49 +610,49 @@ fn a_world_painter_get_irradiance2(c: &mut Cpu) {
 fn a_world_painter_get_weather30(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather30(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_elevation(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_elevation(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_azimuth(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_azimuth(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_red(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_red(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_green(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_green(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_blue(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_blue(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_intensity(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_intensity(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_sun_size(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_sun_size(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_compute_colour_factor(c: &mut Cpu) {
@@ -663,55 +670,55 @@ fn a_irradiance_ref_get_entry(c: &mut Cpu) {
 fn a_world_painter_get_weather08(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather08(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather10(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather10(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather18(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather18(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather38(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather38(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather48(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather48(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather50(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather50(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather40(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather40(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather58(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather58(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 fn a_world_painter_get_weather60(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_painter_get_weather60(c, arg(c, 0));
-    done_f0(c, ra, r);
+    done_value(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -876,16 +883,16 @@ mod tests {
     const RESULT: u32 = DATA + 0x174_0000;
     const CFG: u32 = DATA + 0x174_0100;
     const JOURNAL: u32 = DATA + 0x174_0200;
-    const VALUE_BASE: u32 = DATA + 0x174_1000;
     const HOLDER: u32 = DATA + 0x174_2000;
     const OBJ: u32 = DATA + 0x174_3000;
     const VT: u32 = DATA + 0x174_4000;
+    /// Object field: the vtable pointer.
+    const OBJ_VTABLE: u32 = 0x4;
     const COLOUR: u32 = DATA + 0x174_5000;
     const REF: u32 = DATA + 0x174_6000;
 
-    const CFG_VALUE_PTR: u32 = 0x04;
-    const CFG_MUT_ADDR: u32 = 0x08;
-    const CFG_MUT_VAL: u32 = 0x0c;
+    /// The offset the fixture's getter adds to its receiver (the real getters return `this + off`).
+    const CFG_GETTER_OFF: u32 = 0x04;
     const CFG_NAME0_RET: u32 = 0x10;
     const CFG_NAME1_RET: u32 = 0x18;
     const CFG_NAME2_RET: u32 = 0x20;
@@ -927,17 +934,6 @@ mod tests {
             1 => 0xdead_beef_0000_0000,
             2 => 0xffff_ffff_0000_0000,
             _ => full64(r) & 0xffff_ffff_0000_0000,
-        }
-    }
-
-    fn delta_for(seed: u32, r: &mut Rng) -> i16 {
-        match seed % 6 {
-            0 => 0,
-            1 => 4,
-            2 => -4,
-            3 => 0x7ffc,
-            4 => i16::MIN,
-            _ => (r.next_u32() as i16) & !3,
         }
     }
 
@@ -1114,18 +1110,31 @@ mod tests {
     }
 
     fn vt_miss(c: &mut Cpu, target: u32) {
-        if target == fakes::FAKE {
-            fakes::fake_call(c, target);
-            let ptr = c.bus.read32(CFG + CFG_VALUE_PTR);
-            c.g[V0][0] = sx(ptr);
-            let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
-            if addr != 0 {
-                let val = c.bus.read32(CFG + CFG_MUT_VAL);
-                c.bus.write32(addr, val);
-            }
-            return;
-        }
         fakes::fake_call(c, target);
+    }
+
+    /// The fixture's getter: the real ones return `this + offset` of their kind with no receiver
+    /// adjustment. The typed side does not call it, so the call is left out of the comparison.
+    fn getter_map(c: &mut Cpu, args: &[u64; 7]) -> fakes::Map {
+        if args[0] as u32 == fakes::FAKE {
+            let this = args[1] as u32;
+            let off = c.bus.read32(CFG + CFG_GETTER_OFF);
+            return fakes::Map::Drop(sx(this.wrapping_add(off)));
+        }
+        fakes::Map::Keep
+    }
+
+    /// The query data kind a getter reads.
+    #[derive(Clone, Copy)]
+    enum Data {
+        Sun,
+        Weather,
+    }
+
+    /// The old body runs on the block: a live typed object is written back first.
+    fn released(c: &mut Cpu, old: fn(&mut Cpu)) {
+        c.release_object(OBJ);
+        old(c);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -1140,23 +1149,41 @@ mod tests {
         r
     }
 
-    fn setup_getter(c: &mut Cpu, seed: u32, entry: u32, field: u32, vt_off: u32) -> Rng {
+    /// A getter's fixture: the view's holder points at the data object, whose vtable slot `vt_off`
+    /// is the fixture's getter (no receiver adjustment). Half of the seeds adopt the object, then
+    /// write other words into its block: the typed side must read the object, not the block.
+    fn setup_getter(c: &mut Cpu, seed: u32, entry: u32, data: Data, vt_off: u32) -> Rng {
         let mut r = prepare(c, seed, entry);
         let view = (seed % 8) as u32;
         let slot = PAINTERS.wrapping_add(view.wrapping_mul(PAINTER_STRIDE));
-        let delta = delta_for(seed, &mut r);
-        let ptr = VALUE_BASE + 4 * ((seed / 8) % 8);
-        put32(c, CFG + CFG_VALUE_PTR, ptr);
-        for k in 0..8u32 {
-            put32(c, VALUE_BASE + 4 * k, r.edge_f32());
+        let (field, first_slot, size) = match data {
+            Data::Sun => (WP_FIELD_SUN, 27, WpSun::SIZE),
+            Data::Weather => (WP_FIELD_WEATHER, 43, WpWeather::SIZE),
+        };
+        put32(c, CFG + CFG_GETTER_OFF, (vt_off / 8 - first_slot) * 8 + 8);
+        for k in 0..size / 4 {
+            put32(c, OBJ + 4 * k, r.edge_f32());
         }
         put32(c, slot + field, HOLDER);
         put32(c, HOLDER, OBJ);
         put32(c, OBJ + OBJ_VTABLE, VT);
         fill(c, &mut r, VT, 0x200 / 4);
-        put16(c, VT.wrapping_add(vt_off), delta as u16);
+        put16(c, VT.wrapping_add(vt_off), 0);
         put32(c, VT.wrapping_add(vt_off + 4), fakes::FAKE);
         put32(c, slot + WP_FADE, r.edge_f32());
+        if seed % 2 == 1 {
+            match data {
+                Data::Sun => {
+                    c.object::<WpSun>(OBJ);
+                }
+                Data::Weather => {
+                    c.object::<WpWeather>(OBJ);
+                }
+            }
+            for k in 2..size / 4 {
+                put32(c, OBJ + 4 * k, r.edge_f32());
+            }
+        }
         c.g[A0][0] = high_bits(&mut r, seed) | view as u64;
         c.g[A1][0] = full64(&mut r);
         c.g[A2][0] = full64(&mut r);
@@ -1214,25 +1241,27 @@ mod tests {
     }
 
     // --- WorldPainter_GetSunFlareIntensity. ----------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas (0, +4, -4, extremes, random), 4-byte
-    // aligned value pointers and edge/random float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed object holding other words than its
+    // block, edge float bits. The old body's virtual getter call is dropped from the comparison.
 
     pair_f0!(
         old_sun_flare_intensity,
         new_sun_flare_intensity,
-        ssx3_ee::s09::f_002ee268__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee268__generated),
         a_world_painter_sun_flare_intensity
     );
 
     #[test]
     fn world_painter_sun_flare_intensity_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_sun_flare_intensity,
             new_sun_flare_intensity,
             64,
             &|c, seed| {
-                setup_getter(c, seed, 0x002e_e268, WP_FIELD_SUN, 0x110);
+                setup_getter(c, seed, 0x002e_e268, Data::Sun, 0x110);
             },
+            getter_map,
+            &[],
         );
     }
 
@@ -1321,139 +1350,203 @@ mod tests {
     }
 
     // --- WorldPainter_GetWeather30. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather30,
         new_weather30,
-        ssx3_ee::s09::f_002ee6f0__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee6f0__generated),
         a_world_painter_get_weather30
     );
 
     #[test]
     fn world_painter_get_weather30_boundary() {
-        fakes::boundary(old_weather30, new_weather30, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e6f0, WP_FIELD_WEATHER, 0x180);
-        });
+        fakes::boundary_mapped(
+            old_weather30,
+            new_weather30,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e6f0, Data::Weather, 0x180);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunElevation. ---------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_elevation,
         new_sun_elevation,
-        ssx3_ee::s09::f_002ee070__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee070__generated),
         a_world_painter_get_sun_elevation
     );
 
     #[test]
     fn world_painter_get_sun_elevation_boundary() {
-        fakes::boundary(old_sun_elevation, new_sun_elevation, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e070, WP_FIELD_SUN, 0xd8);
-        });
+        fakes::boundary_mapped(
+            old_sun_elevation,
+            new_sun_elevation,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e070, Data::Sun, 0xd8);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunAzimuth. -----------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_azimuth,
         new_sun_azimuth,
-        ssx3_ee::s09::f_002ee0b8__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee0b8__generated),
         a_world_painter_get_sun_azimuth
     );
 
     #[test]
     fn world_painter_get_sun_azimuth_boundary() {
-        fakes::boundary(old_sun_azimuth, new_sun_azimuth, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e0b8, WP_FIELD_SUN, 0xe0);
-        });
+        fakes::boundary_mapped(
+            old_sun_azimuth,
+            new_sun_azimuth,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e0b8, Data::Sun, 0xe0);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunRed. ---------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_red,
         new_sun_red,
-        ssx3_ee::s09::f_002ee100__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee100__generated),
         a_world_painter_get_sun_red
     );
 
     #[test]
     fn world_painter_get_sun_red_boundary() {
-        fakes::boundary(old_sun_red, new_sun_red, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e100, WP_FIELD_SUN, 0xe8);
-        });
+        fakes::boundary_mapped(
+            old_sun_red,
+            new_sun_red,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e100, Data::Sun, 0xe8);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunGreen. -------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_green,
         new_sun_green,
-        ssx3_ee::s09::f_002ee148__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee148__generated),
         a_world_painter_get_sun_green
     );
 
     #[test]
     fn world_painter_get_sun_green_boundary() {
-        fakes::boundary(old_sun_green, new_sun_green, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e148, WP_FIELD_SUN, 0xf0);
-        });
+        fakes::boundary_mapped(
+            old_sun_green,
+            new_sun_green,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e148, Data::Sun, 0xf0);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunBlue. --------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_blue,
         new_sun_blue,
-        ssx3_ee::s09::f_002ee190__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee190__generated),
         a_world_painter_get_sun_blue
     );
 
     #[test]
     fn world_painter_get_sun_blue_boundary() {
-        fakes::boundary(old_sun_blue, new_sun_blue, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e190, WP_FIELD_SUN, 0xf8);
-        });
+        fakes::boundary_mapped(
+            old_sun_blue,
+            new_sun_blue,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e190, Data::Sun, 0xf8);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunIntensity. ---------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_intensity,
         new_sun_intensity,
-        ssx3_ee::s09::f_002ee1d8__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee1d8__generated),
         a_world_painter_get_sun_intensity
     );
 
     #[test]
     fn world_painter_get_sun_intensity_boundary() {
-        fakes::boundary(old_sun_intensity, new_sun_intensity, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e1d8, WP_FIELD_SUN, 0x100);
-        });
+        fakes::boundary_mapped(
+            old_sun_intensity,
+            new_sun_intensity,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e1d8, Data::Sun, 0x100);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetSunSize. --------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_sun_size,
         new_sun_size,
-        ssx3_ee::s09::f_002ee2b0__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee2b0__generated),
         a_world_painter_get_sun_size
     );
 
     #[test]
     fn world_painter_get_sun_size_boundary() {
-        fakes::boundary(old_sun_size, new_sun_size, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e2b0, WP_FIELD_SUN, 0x118);
-        });
+        fakes::boundary_mapped(
+            old_sun_size,
+            new_sun_size,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e2b0, Data::Sun, 0x118);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_ComputeColourFactor. -----------------------------------------------------
@@ -1582,82 +1675,103 @@ mod tests {
     pair_f0!(
         old_weather08,
         new_weather08,
-        ssx3_ee::s09::f_002ee448__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee448__generated),
         a_world_painter_get_weather08
     );
 
     #[test]
     fn world_painter_get_weather08_boundary() {
-        fakes::boundary(old_weather08, new_weather08, 64, &|c, seed| {
-            let mut r = setup_getter(c, seed, 0x002e_e448, WP_FIELD_WEATHER, 0x158);
-            let slot = PAINTERS.wrapping_add(((seed % 8) as u32).wrapping_mul(PAINTER_STRIDE));
-            let disabled = seed % 4 == 0;
-            if !disabled {
-                put32(c, CFG + CFG_MUT_ADDR, slot + WP_FADE);
-                put32(c, CFG + CFG_MUT_VAL, r.edge_f32());
-            }
-            let value = match seed % 8 {
-                0 => 1,
-                4 => 0xffff_ffff,
-                _ => 0,
-            };
-            put32(c, GAME_GP.wrapping_add(GP_WEATHER_DISABLED), value);
-        });
+        fakes::boundary_mapped(
+            old_weather08,
+            new_weather08,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e448, Data::Weather, 0x158);
+                let value = match seed % 8 {
+                    0 => 1,
+                    4 => 0xffff_ffff,
+                    _ => 0,
+                };
+                put32(c, GAME_GP.wrapping_add(GP_WEATHER_DISABLED), value);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather10. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather10,
         new_weather10,
-        ssx3_ee::s09::f_002ee4c0__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee4c0__generated),
         a_world_painter_get_weather10
     );
 
     #[test]
     fn world_painter_get_weather10_boundary() {
-        fakes::boundary(old_weather10, new_weather10, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e4c0, WP_FIELD_WEATHER, 0x160);
-        });
+        fakes::boundary_mapped(
+            old_weather10,
+            new_weather10,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e4c0, Data::Weather, 0x160);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather18. ------------------------------------------------------------
-    // Branches: none; calls weather slot 0x168 and returns *pointer * (1 - fade), with the fake
-    // mutating the slot fade during the call so the fade must be read afterwards.
+    // Branches: none; returns the weather value * (1 - fade); half of the seeds with a live typed
+    // weather object holding other words than its block.
 
     pair_f0!(
         old_weather18,
         new_weather18,
-        ssx3_ee::s09::f_002ee508__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee508__generated),
         a_world_painter_get_weather18
     );
 
     #[test]
     fn world_painter_get_weather18_boundary() {
-        fakes::boundary(old_weather18, new_weather18, 64, &|c, seed| {
-            let mut r = setup_getter(c, seed, 0x002e_e508, WP_FIELD_WEATHER, 0x168);
-            let slot = PAINTERS.wrapping_add(((seed % 8) as u32).wrapping_mul(PAINTER_STRIDE));
-            put32(c, CFG + CFG_MUT_ADDR, slot + WP_FADE);
-            put32(c, CFG + CFG_MUT_VAL, r.edge_f32());
-        });
+        fakes::boundary_mapped(
+            old_weather18,
+            new_weather18,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e508, Data::Weather, 0x168);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather38. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather38,
         new_weather38,
-        ssx3_ee::s09::f_002ee5b8__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee5b8__generated),
         a_world_painter_get_weather38
     );
 
     #[test]
     fn world_painter_get_weather38_boundary() {
-        fakes::boundary(old_weather38, new_weather38, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e5b8, WP_FIELD_WEATHER, 0x188);
-        });
+        fakes::boundary_mapped(
+            old_weather38,
+            new_weather38,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e5b8, Data::Weather, 0x188);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather48. ------------------------------------------------------------
@@ -1667,89 +1781,128 @@ mod tests {
     pair_f0!(
         old_weather48,
         new_weather48,
-        ssx3_ee::s09::f_002ee600__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee600__generated),
         a_world_painter_get_weather48
     );
 
     #[test]
     fn world_painter_get_weather48_boundary() {
-        fakes::boundary(old_weather48, new_weather48, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e600, WP_FIELD_WEATHER, 0x198);
-            let value = match seed % 8 {
-                0 => 1,
-                4 => 0xffff_ffff,
-                _ => 0,
-            };
-            put32(c, GAME_GP.wrapping_add(GP_WEATHER_DISABLED), value);
-        });
+        fakes::boundary_mapped(
+            old_weather48,
+            new_weather48,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e600, Data::Weather, 0x198);
+                let value = match seed % 8 {
+                    0 => 1,
+                    4 => 0xffff_ffff,
+                    _ => 0,
+                };
+                put32(c, GAME_GP.wrapping_add(GP_WEATHER_DISABLED), value);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather50. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather50,
         new_weather50,
-        ssx3_ee::s09::f_002ee660__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee660__generated),
         a_world_painter_get_weather50
     );
 
     #[test]
     fn world_painter_get_weather50_boundary() {
-        fakes::boundary(old_weather50, new_weather50, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e660, WP_FIELD_WEATHER, 0x1a0);
-        });
+        fakes::boundary_mapped(
+            old_weather50,
+            new_weather50,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e660, Data::Weather, 0x1a0);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather40. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather40,
         new_weather40,
-        ssx3_ee::s09::f_002ee6a8__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee6a8__generated),
         a_world_painter_get_weather40
     );
 
     #[test]
     fn world_painter_get_weather40_boundary() {
-        fakes::boundary(old_weather40, new_weather40, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e6a8, WP_FIELD_WEATHER, 0x190);
-        });
+        fakes::boundary_mapped(
+            old_weather40,
+            new_weather40,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e6a8, Data::Weather, 0x190);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather58. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather58,
         new_weather58,
-        ssx3_ee::s09::f_002ee738__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee738__generated),
         a_world_painter_get_weather58
     );
 
     #[test]
     fn world_painter_get_weather58_boundary() {
-        fakes::boundary(old_weather58, new_weather58, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e738, WP_FIELD_WEATHER, 0x1a8);
-        });
+        fakes::boundary_mapped(
+            old_weather58,
+            new_weather58,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e738, Data::Weather, 0x1a8);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather60. ------------------------------------------------------------
-    // Branches: none; views 0..7, signed slot deltas, value pointers, edge float bits.
+    // Branches: none; views 0..7, odd seeds with a live typed
+    // object holding other words than its block, edge float bits.
 
     pair_f0!(
         old_weather60,
         new_weather60,
-        ssx3_ee::s09::f_002ee780__generated,
+        |c| released(c, ssx3_ee::s09::f_002ee780__generated),
         a_world_painter_get_weather60
     );
 
     #[test]
     fn world_painter_get_weather60_boundary() {
-        fakes::boundary(old_weather60, new_weather60, 64, &|c, seed| {
-            setup_getter(c, seed, 0x002e_e780, WP_FIELD_WEATHER, 0x1b0);
-        });
+        fakes::boundary_mapped(
+            old_weather60,
+            new_weather60,
+            64,
+            &|c, seed| {
+                setup_getter(c, seed, 0x002e_e780, Data::Weather, 0x1b0);
+            },
+            getter_map,
+            &[],
+        );
     }
 
     // --- WorldPainter_SampleSurfaceColours. ----------------------------------------------------

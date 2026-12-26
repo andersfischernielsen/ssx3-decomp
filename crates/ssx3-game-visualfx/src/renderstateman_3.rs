@@ -20,14 +20,16 @@
 //! registers for callees that ignore them, and the `f12`/`f13`/`v0` leftovers of the call
 //! paths. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
+use ssx3_game_base::world_painter::{WpLightGlow, WpSurface, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,26 +48,18 @@ const PATH_ARROW_CTOR: u32 = 0x0037_2aa0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-/// World-painter view table (`D_004FA370`, built as `0x500000 - 0x5c90`).
+/// World-painter view table (`D_004FA370`, built as `0x500000 - 0x5c90`), `0xf0` bytes per
+/// view; the entry's query holders: the light-glow holder at `+0x8`, the surface holder at
+/// `+0x18`, the irradiance holder at `+0x1c`, and the surface blend at `+0x24`.
 const WP_TABLE: u32 = 0x004f_a370;
 const WP_STRIDE: u32 = 0xf0;
-/// View entry: the light-glow/object holder at `+0x8`, the surface holder at `+0x18`, the
-/// surface blend at `+0x24`, the irradiance holder at `+0x1c`.
 const WP_LIGHT_GLOW: u32 = 0x08;
 const WP_SURFACE_HOLDER: u32 = 0x18;
 const WP_SURFACE_BLEND: u32 = 0x24;
 const WP_IRRADIANCE_HOLDER: u32 = 0x1c;
-/// The holder points at the object, whose v-table pointer is at `+0x4`.
-const WP_OBJ_VTABLE: u32 = 0x04;
-/// V-table slots of the light-glow getters and of the surface/irradiance methods.
-const VT_GLOW08: u32 = 0x68;
-const VT_GLOW10: u32 = 0x70;
-const VT_GLOW18: u32 = 0x78;
-const VT_GLOW20: u32 = 0x80;
-const VT_GLOW30: u32 = 0x90;
-const VT_GLOW38: u32 = 0x98;
-const VT_SURFACE08: u32 = 0x120;
-const VT_IRRADIANCE_NAME: u32 = 0x140;
+/// The `WpLighting` field whose address `WorldPainter_GetIrradianceName3` answers: the object
+/// irradiance name.
+const OBJECT_NAME: u32 = 0x38;
 
 /// `gp + 0xa74`: the world painter's "ready" word; `gp + 0x24c0`: the fallback name field.
 const GP_PAINTER_READY: u32 = 0xa74;
@@ -194,19 +188,14 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-/// The world-painter float getters share one body: index the view table, follow
-/// `entry->holder -> object -> object->vt`, call slot `slot` with `object + delta`, and return
-/// the float at the pointer it answers.
-fn painter_view_float(c: &mut Cpu, view: u32, slot: u32) -> R<FpuF32> {
-    let entry = WP_TABLE.wrapping_add(view.wrapping_mul(WP_STRIDE));
-    let holder = rd32(c, entry.wrapping_add(WP_LIGHT_GLOW));
-    let obj = rd32(c, holder);
-    let vt = rd32(c, obj.wrapping_add(WP_OBJ_VTABLE));
-    let delta = c.lh(vt.wrapping_add(slot));
-    let method = rd32(c, vt.wrapping_add(slot.wrapping_add(4)));
-    let this = sx(obj.wrapping_add(delta as u32));
-    let ptr = call_full(c, method, [this, 0, 0, 0, 0, 0, 0, 0])? as u32;
-    Ok(FpuF32(rd32(c, ptr)))
+/// A float getter of the view's light-glow data.
+fn painter_view_float(
+    c: &mut Cpu,
+    view: u32,
+    field: impl FnOnce(&WpLightGlow) -> FpuF32,
+) -> FpuF32 {
+    let data = query_data(c, view, WP_LIGHT_GLOW);
+    read_kind::<WpLightGlow, _>(c, data, field)
 }
 
 /// Copy the two air-streamer tables into `frame`, patch their halfwords with the owner offset,
@@ -278,71 +267,48 @@ fn copy_air_streamer_tables(c: &mut Cpu, frame: u32, this: u32, copy_head: u32, 
     c.sh(frame.wrapping_add(0x58), patch2 as u64);
 }
 
-// --- WorldPainter_GetLightGlow08 (0x2eedb0). -------------------------------------------------
+// --- WorldPainter light-glow getters. --------------------------------------------------------
 
-/// `float WorldPainter_GetLightGlow08(int view)` (0x2eedb0): view `view`'s light-glow float
-/// through virtual slot `0x68`.
-pub fn world_painter_get_light_glow08(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW08)
+/// `float WorldPainter_GetLightGlow08(int view)` (0x2eedb0): the glow's cutoff.
+pub fn world_painter_get_light_glow08(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.cutoff)
 }
 
-// --- WorldPainter_GetLightGlow10 (0x2eedf8). -------------------------------------------------
-
-/// `float WorldPainter_GetLightGlow10(int i)` (0x2eedf8): view `i`'s light-glow float through
-/// virtual slot `0x70`.
-pub fn world_painter_get_light_glow10(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW10)
+/// `float WorldPainter_GetLightGlow10(int i)` (0x2eedf8): the glow's cutoff scale.
+pub fn world_painter_get_light_glow10(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.cutoff_scale)
 }
 
-// --- WorldPainter_GetLightGlow18 (0x2eee40). -------------------------------------------------
-
-/// `float WorldPainter_GetLightGlow18(int world)` (0x2eee40): view `world`'s light-glow float
-/// through virtual slot `0x78`.
-pub fn world_painter_get_light_glow18(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW18)
+/// `float WorldPainter_GetLightGlow18(int world)` (0x2eee40): the glow's copy intensity.
+pub fn world_painter_get_light_glow18(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.copy_intensity)
 }
 
-// --- WorldPainter_GetLightGlow20 (0x2eee88). -------------------------------------------------
-
-/// `float WorldPainter_GetLightGlow20(int index)` (0x2eee88): view `index`'s light-glow float
-/// through virtual slot `0x80`.
-pub fn world_painter_get_light_glow20(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW20)
+/// `float WorldPainter_GetLightGlow20(int index)` (0x2eee88): the glow's source intensity.
+pub fn world_painter_get_light_glow20(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.source_intensity)
 }
 
-// --- WorldPainter_GetLightGlow30 (0x2eef18). -------------------------------------------------
-
-/// `float WorldPainter_GetLightGlow30(int i)` (0x2eef18): view `i`'s light-glow float through
-/// virtual slot `0x90`.
-pub fn world_painter_get_light_glow30(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW30)
+/// `float WorldPainter_GetLightGlow30(int i)` (0x2eef18): the glow's second blend.
+pub fn world_painter_get_light_glow30(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.blend2)
 }
 
-// --- WorldPainter_GetLightGlow38 (0x2eef60). -------------------------------------------------
-
-/// `float WorldPainter_GetLightGlow38(int view)` (0x2eef60): view `view`'s light-glow float
-/// through virtual slot `0x98`.
-pub fn world_painter_get_light_glow38(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    painter_view_float(c, view, VT_GLOW38)
+/// `float WorldPainter_GetLightGlow38(int view)` (0x2eef60): the glow's third blend.
+pub fn world_painter_get_light_glow38(c: &mut Cpu, view: u32) -> FpuF32 {
+    painter_view_float(c, view, |k| k.blend3)
 }
 
 // --- WorldPainter_GetSurface08 (0x2ef038). ---------------------------------------------------
 
-/// `float WorldPainter_GetSurface08(int i)` (0x2ef038): view `i`'s surface value: call virtual
-/// slot `0x120` of the object behind `views[i].holder`, read the float it points at, and return
-/// it times `1.0 - views[i].blend` in PS2 FPU arithmetic.
-pub fn world_painter_get_surface08(c: &mut Cpu, view: u32) -> R<FpuF32> {
+/// `float WorldPainter_GetSurface08(int i)` (0x2ef038): view `i`'s snow sparkle density times
+/// `1.0 - views[i].blend` in PS2 FPU arithmetic.
+pub fn world_painter_get_surface08(c: &mut Cpu, view: u32) -> FpuF32 {
     let entry = WP_TABLE.wrapping_add(view.wrapping_mul(WP_STRIDE));
-    let holder = rd32(c, entry.wrapping_add(WP_SURFACE_HOLDER));
-    let obj = rd32(c, holder);
-    let vt = rd32(c, obj.wrapping_add(WP_OBJ_VTABLE));
-    let delta = c.lh(vt.wrapping_add(VT_SURFACE08));
-    let method = rd32(c, vt.wrapping_add(VT_SURFACE08.wrapping_add(4)));
-    let this = sx(obj.wrapping_add(delta as u32));
-    let ptr = call_full(c, method, [this, 0, 0, 0, 0, 0, 0, 0])? as u32;
+    let data = query_data(c, view, WP_SURFACE_HOLDER);
     let blend = FpuF32(rd32(c, entry.wrapping_add(WP_SURFACE_BLEND)));
-    let value = FpuF32(rd32(c, ptr));
-    Ok(value * (FpuF32::ONE - blend))
+    let value = read_kind::<WpSurface, _>(c, data, |k| k.snow_sparkle_density);
+    value * (FpuF32::ONE - blend)
 }
 
 // --- PS2AIVisualEffectsMan_Update (0x2f04b0). ------------------------------------------------
@@ -454,21 +420,16 @@ pub fn visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 // --- WorldPainter_GetIrradianceName3 (0x2ef1f0). ---------------------------------------------
 
 /// `tWPNameField* WorldPainter_GetIrradianceName3(int i)` (0x2ef1f0): when `gp + 0xa74` is set
-/// return `gp + 0x24c0`; otherwise call virtual slot `0x140` of the object behind
-/// `views[i].holder + 0x1c` and return its whole answer.
-pub fn world_painter_get_irradiance_name3(c: &mut Cpu, view: u32) -> R<u64> {
+/// return `gp + 0x24c0`; otherwise the address of the object irradiance name in the lighting
+/// data of `views[i].holder + 0x1c` (what its virtual getter answers). Code that reads the name
+/// through the pointer peeks the data's bytes.
+pub fn world_painter_get_irradiance_name3(c: &mut Cpu, view: u32) -> u64 {
     let gp = c.g[GP][0] as u32;
     if rd32(c, gp.wrapping_add(GP_PAINTER_READY)) != 0 {
-        return Ok(sx(gp.wrapping_add(GP_PAINTER_NAME)));
+        return sx(gp.wrapping_add(GP_PAINTER_NAME));
     }
-    let entry = WP_TABLE.wrapping_add(view.wrapping_mul(WP_STRIDE));
-    let holder = rd32(c, entry.wrapping_add(WP_IRRADIANCE_HOLDER));
-    let obj = rd32(c, holder);
-    let vt = rd32(c, obj.wrapping_add(WP_OBJ_VTABLE));
-    let delta = c.lh(vt.wrapping_add(VT_IRRADIANCE_NAME));
-    let method = rd32(c, vt.wrapping_add(VT_IRRADIANCE_NAME.wrapping_add(4)));
-    let this = sx(obj.wrapping_add(delta as u32));
-    call_full(c, method, [this, 0, 0, 0, 0, 0, 0, 0])
+    let data = query_data(c, view, WP_IRRADIANCE_HOLDER);
+    sx(data.wrapping_add(OBJECT_NAME))
 }
 
 // --- cAirStreamerFX_dtor (0x2ef530). ---------------------------------------------------------
@@ -548,14 +509,6 @@ pub fn ps2_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -565,45 +518,45 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_world_painter_get_light_glow08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow08(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow08(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_light_glow10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow10(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow10(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_light_glow18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow18(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow18(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_light_glow20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow20(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow20(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_light_glow30(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow30(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow30(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_light_glow38(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_light_glow38(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_light_glow38(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_surface08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_surface08(c, arg(c, 0));
-    done_float(c, ra, r);
+    let value = world_painter_get_surface08(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_ps2_ai_visual_effects_man_update(c: &mut Cpu) {
@@ -633,9 +586,8 @@ fn a_visual_effects_man_ctor(c: &mut Cpu) {
 }
 
 fn a_world_painter_get_irradiance_name3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance_name3(c, arg(c, 0));
-    done_u64(c, ra, r);
+    c.g[V0][0] = world_painter_get_irradiance_name3(c, arg(c, 0));
+    ret(c);
 }
 
 fn a_c_air_streamer_fx_dtor(c: &mut Cpu) {
@@ -724,7 +676,9 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use crate::view_colours::wp_fixture::{entry_of, getter_boundary};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+    use ssx3_game_base::world_painter::WpLighting;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `renderstateman_3`).
     const GATE: u32 = DATA + 0x3f10;
@@ -734,9 +688,6 @@ mod tests {
     const FIX: u32 = DATA + 0x174_0000;
     const RESULT: u32 = FIX;
     const VALUE: u32 = FIX + 0x10;
-    const HOLDER_BASE: u32 = FIX + 0x1000;
-    const OBJ_BASE: u32 = FIX + 0x2000;
-    const VT_BASE: u32 = FIX + 0x3000;
     const AIR_SELF: u32 = FIX + 0x4000;
     const AIR_BODY: u32 = FIX + 0x8000;
     const DTOR_BODY: u32 = FIX + 0x9000;
@@ -958,211 +909,101 @@ mod tests {
         };
     }
 
-    macro_rules! pair_float {
-        ($old:ident, $new:ident, $oldf:expr, $a:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
-            fn $new(c: &mut Cpu) {
-                $a(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+    // --- WorldPainter getters. -----------------------------------------------------------------
+    // The old bodies call the data's real virtual getter, a call the typed side does without
+    // (`getter_boundary!` drops it). One path each: views 0, 1, 3, wrapped and -1, the upper
+    // argument word, every value word (0, +-1, edge, random), the data as a live typed object
+    // (odd seeds) or the block.
+
+    macro_rules! glow_boundary {
+        ($test:ident, $entry:literal, $old:ident, $typed:ident, $slot:literal, $getter:literal) => {
+            getter_boundary!(
+                $test,
+                WpLightGlow,
+                entry $entry,
+                old ssx3_ee::s09::$old,
+                typed $typed,
+                holder WP_LIGHT_GLOW,
+                slot $slot,
+                getter $getter,
+                result record_f0,
+            );
         };
     }
 
-    // --- WorldPainter getters. -----------------------------------------------------------------
-
-    fn view_setup(c: &mut Cpu, seed: u32, slot: u32) {
-        let mut r = prepare(c, seed, 0x1700_0000u64 ^ slot as u64);
-        let i = seed % 4;
-        let holder = HOLDER_BASE + i * 0x100;
-        let obj = OBJ_BASE + i * 0x100;
-        let vt = VT_BASE + i * 0x100;
-        let entry = WP_TABLE + i * WP_STRIDE;
-        c.bus.write32(entry + WP_LIGHT_GLOW, holder);
-        c.bus.write32(holder, obj);
-        c.bus.write32(obj + WP_OBJ_VTABLE, vt);
-        let delta = (r.next_u32() as i16) as u16;
-        c.bus.write16(vt + slot, delta);
-        c.bus.write32(vt + slot + 4, FAKE);
-        c.bus.write32(VALUE, r.edge_f32());
-        c.g[A0][0] = ((r.next_u32() as u64) << 32) | i as u64;
-    }
-
-    pair_float!(
-        old_glow08,
-        new_glow08,
-        ssx3_ee::s09::f_002eedb0__generated,
-        a_world_painter_get_light_glow08
+    glow_boundary!(
+        world_painter_get_light_glow08_boundary,
+        0x002e_edb0,
+        f_002eedb0__generated,
+        a_world_painter_get_light_glow08,
+        0x68,
+        0x002c_14f0
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x68 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow08_boundary() {
-        fakes::boundary_mapped(
-            old_glow08,
-            new_glow08,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW08),
-            value_map,
-            &[],
-        );
-    }
-
-    pair_float!(
-        old_glow10,
-        new_glow10,
-        ssx3_ee::s09::f_002eedf8__generated,
-        a_world_painter_get_light_glow10
+    glow_boundary!(
+        world_painter_get_light_glow10_boundary,
+        0x002e_edf8,
+        f_002eedf8__generated,
+        a_world_painter_get_light_glow10,
+        0x70,
+        0x002c_14f8
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x70 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow10_boundary() {
-        fakes::boundary_mapped(
-            old_glow10,
-            new_glow10,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW10),
-            value_map,
-            &[],
-        );
-    }
-
-    pair_float!(
-        old_glow18,
-        new_glow18,
-        ssx3_ee::s09::f_002eee40__generated,
-        a_world_painter_get_light_glow18
+    glow_boundary!(
+        world_painter_get_light_glow18_boundary,
+        0x002e_ee40,
+        f_002eee40__generated,
+        a_world_painter_get_light_glow18,
+        0x78,
+        0x002c_1500
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x78 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow18_boundary() {
-        fakes::boundary_mapped(
-            old_glow18,
-            new_glow18,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW18),
-            value_map,
-            &[],
-        );
-    }
-
-    pair_float!(
-        old_glow20,
-        new_glow20,
-        ssx3_ee::s09::f_002eee88__generated,
-        a_world_painter_get_light_glow20
+    glow_boundary!(
+        world_painter_get_light_glow20_boundary,
+        0x002e_ee88,
+        f_002eee88__generated,
+        a_world_painter_get_light_glow20,
+        0x80,
+        0x002c_1508
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x80 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow20_boundary() {
-        fakes::boundary_mapped(
-            old_glow20,
-            new_glow20,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW20),
-            value_map,
-            &[],
-        );
-    }
-
-    pair_float!(
-        old_glow30,
-        new_glow30,
-        ssx3_ee::s09::f_002eef18__generated,
-        a_world_painter_get_light_glow30
+    glow_boundary!(
+        world_painter_get_light_glow30_boundary,
+        0x002e_ef18,
+        f_002eef18__generated,
+        a_world_painter_get_light_glow30,
+        0x90,
+        0x002c_1518
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x90 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow30_boundary() {
-        fakes::boundary_mapped(
-            old_glow30,
-            new_glow30,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW30),
-            value_map,
-            &[],
-        );
-    }
-
-    pair_float!(
-        old_glow38,
-        new_glow38,
-        ssx3_ee::s09::f_002eef60__generated,
-        a_world_painter_get_light_glow38
+    glow_boundary!(
+        world_painter_get_light_glow38_boundary,
+        0x002e_ef60,
+        f_002eef60__generated,
+        a_world_painter_get_light_glow38,
+        0x98,
+        0x002c_1520
     );
-
-    /// One path: the view entry holder at +0x8, the object and v-table, slot 0x98 a fake
-    /// returning a float pointer; the unwind path of the call is not reached by boundary
-    /// (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_light_glow38_boundary() {
-        fakes::boundary_mapped(
-            old_glow38,
-            new_glow38,
-            64,
-            &|c, seed| view_setup(c, seed, VT_GLOW38),
-            value_map,
-            &[],
-        );
-    }
 
     // --- WorldPainter_GetSurface08. ------------------------------------------------------------
 
-    fn surface_setup(c: &mut Cpu, seed: u32) {
-        let mut r = prepare(c, seed, 0x2ef038);
-        let i = seed % 4;
-        let holder = HOLDER_BASE + i * 0x100;
-        let obj = OBJ_BASE + i * 0x100;
-        let vt = VT_BASE + i * 0x100;
-        let entry = WP_TABLE + i * WP_STRIDE;
-        c.bus.write32(entry + WP_SURFACE_HOLDER, holder);
-        c.bus.write32(holder, obj);
-        c.bus.write32(obj + WP_OBJ_VTABLE, vt);
-        let delta = (r.next_u32() as i16) as u16;
-        c.bus.write16(vt + VT_SURFACE08, delta);
-        c.bus.write32(vt + VT_SURFACE08 + 4, FAKE);
-        c.bus.write32(entry + WP_SURFACE_BLEND, r.edge_f32());
-        c.bus.write32(VALUE, r.edge_f32());
-        c.g[A0][0] = ((r.next_u32() as u64) << 32) | i as u64;
+    /// The blend word of the view's entry (`+0x24`): edge floats, so that `value * (1 - blend)`
+    /// meets zero, one, denormals and exponent 255 on both sides.
+    fn surface_blend(c: &mut Cpu, seed: u32) {
+        let mut r = Rng(0x2ef0_38u64 ^ (seed as u64) << 16);
+        c.bus
+            .write32(entry_of(seed).wrapping_add(WP_SURFACE_BLEND), r.edge_f32());
     }
 
-    pair_float!(
-        old_surface08,
-        new_surface08,
-        ssx3_ee::s09::f_002ef038__generated,
-        a_world_painter_get_surface08
+    // One path: read the surface holder's data, the blend at `+0x24` and the density, return
+    // `value * (1 - blend)` with edge-case floats on both inputs.
+    getter_boundary!(
+        world_painter_get_surface08_boundary,
+        WpSurface,
+        entry 0x002e_f038,
+        old ssx3_ee::s09::f_002ef038__generated,
+        typed a_world_painter_get_surface08,
+        holder WP_SURFACE_HOLDER,
+        slot 0x120,
+        getter 0x002c_15a8,
+        result record_f0,
+        extra surface_blend,
     );
-
-    /// One path: read the surface holder, call slot 0x120, read the blend at `+0x24` and the
-    /// value, return `value * (1 - blend)` with edge-case floats on both inputs. The call's
-    /// unwind path is not reached by boundary (fake_det never unwinds).
-    #[test]
-    fn world_painter_get_surface08_boundary() {
-        fakes::boundary_mapped(
-            old_surface08,
-            new_surface08,
-            64,
-            &|c, seed| surface_setup(c, seed),
-            value_map,
-            &[],
-        );
-    }
 
     // --- PS2AIVisualEffectsMan forwards. -------------------------------------------------------
 
@@ -1298,49 +1139,30 @@ mod tests {
 
     // --- WorldPainter_GetIrradianceName3. ------------------------------------------------------
 
-    fn irradiance_setup(c: &mut Cpu, seed: u32) {
-        let mut r = prepare(c, seed, 0x2ef1f0);
-        let k = (r.next_u32() % 4) as u32;
-        let ready = seed % 2 == 0;
+    /// `gp + 0xa74`: nonzero on half of the seeds (1..8).
+    fn painter_ready(c: &mut Cpu, seed: u32) {
+        let ready = seed / 5 % 2 == 0;
         c.bus.write32(
             GAME_GP + GP_PAINTER_READY,
-            if ready { 1 + (r.next_u32() & 7) } else { 0 },
+            if ready { 1 + (seed & 7) } else { 0 },
         );
-        let holder = HOLDER_BASE + k * 0x100;
-        let obj = OBJ_BASE + k * 0x100;
-        let vt = VT_BASE + k * 0x100;
-        let entry = WP_TABLE + k * WP_STRIDE;
-        c.bus.write32(entry + WP_IRRADIANCE_HOLDER, holder);
-        c.bus.write32(holder, obj);
-        c.bus.write32(obj + WP_OBJ_VTABLE, vt);
-        c.bus
-            .write16(vt + VT_IRRADIANCE_NAME, (r.next_u32() as i16) as u16);
-        c.bus.write32(vt + VT_IRRADIANCE_NAME + 4, FAKE);
-        c.bus.write32(VALUE, r.edge_f32());
-        c.g[A0][0] = ((r.next_u32() as u64) << 32) | k as u64;
     }
 
-    pair_u64!(
-        old_irradiance,
-        new_irradiance,
-        ssx3_ee::s09::f_002ef1f0__generated,
-        a_world_painter_get_irradiance_name3
+    // Both branches: `gp + 0xa74 != 0` returns `gp + 0x24c0`; zero follows
+    // `views[i].holder(+0x1c)` to the lighting data (live or block) and returns the address of
+    // its object name; the old body's call of the data's virtual getter is dropped.
+    getter_boundary!(
+        world_painter_get_irradiance_name3_boundary,
+        WpLighting,
+        entry 0x002e_f1f0,
+        old ssx3_ee::s09::f_002ef1f0__generated,
+        typed a_world_painter_get_irradiance_name3,
+        holder WP_IRRADIANCE_HOLDER,
+        slot 0x140,
+        getter 0x002c_15c8,
+        result record_v0,
+        extra painter_ready,
     );
-
-    /// Both branches: `gp + 0xa74 != 0` returns `gp + 0x24c0`; zero follows
-    /// `views[i].holder(+0x1c) -> object -> v-table slot 0x140` and returns the callee's pointer.
-    /// The call's unwind path is not reached by boundary.
-    #[test]
-    fn world_painter_get_irradiance_name3_boundary() {
-        fakes::boundary_mapped(
-            old_irradiance,
-            new_irradiance,
-            64,
-            &|c, seed| irradiance_setup(c, seed),
-            value_map,
-            &[],
-        );
-    }
 
     // --- cAirStreamerFX_dtor. ------------------------------------------------------------------
 

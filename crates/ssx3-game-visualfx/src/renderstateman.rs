@@ -7,15 +7,15 @@
 //! and the air-streamer/model/ring layouts stay in guest RAM at their real
 //! addresses and layouts, reached through the named offsets below. Calls into code that
 //! is still register-level go through [`call_full`] by address with whole 64-bit result
-//! capture (the virtual getters load their slot from the object's vtable and call it by
-//! address). The getters, scripts and streamer use no kernel services.
+//! capture. The world-painter getters read the query data's typed kind (`WpFog`, `WpScreenTint`,
+//! `WpLighting`) instead of calling the data's virtual getter. The getters, scripts and
+//! streamer use no kernel services.
 //!
 //! Floats: the air-streamer update runs the original VU0 macro operations for the
 //! ribbon points and the velocity length and the scalar start wrap through [`FpuF32`]
 //! in the original FPU operation order; the scalar vector-scale/scroll constants are read
 //! from their real gp-relative memory words (and the scroll constant keeps the 60 Hz tick
-//! conversion above 60 Hz). The getters only move raw float bits (the virtual callee
-//! answers a pointer and `lwc1` reads the word).
+//! conversion above 60 Hz). The getters only move the kind's float words.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, volatile FPU register leftovers, and
@@ -24,9 +24,10 @@
 //! the scroll-length conversion at other tick rates (all no-ops at 60 Hz), and keeps the
 //! original store order of the ribbon points and the ring-copy reads/writes.
 
-use crate::abi::{arg, arg64};
+use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -34,6 +35,7 @@ use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
+use ssx3_game_base::world_painter::{WpFog, WpLighting, WpScreenTint, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,16 +50,16 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// World-painter view table (`D_004FA370`): `sRSMEntry[?]`, `0xf0` bytes each.
-const WORLD_PAINTER_TABLE: u32 = 0x004f_a370;
-const WP_ENTRY_SIZE: u32 = 0xf0;
-/// `sRSMEntry` query holder offsets (`m_query[1]`, `[3]`, `[7]`).
+/// `sRSMEntry` query holder offsets (`m_query[1]`, `[3]`, `[7]`) of the world-painter view
+/// table (`D_004FA370`, `0xf0` bytes per entry).
 const WP_HOLDER_FOG: u32 = 0x04;
 const WP_HOLDER_SCREEN: u32 = 0x0c;
 const WP_HOLDER_IRRADIANCE: u32 = 0x1c;
-/// `sRSMObj` vtable pointer (`obj + 4`) and gcc 2.9x slot function word (`slot + 4`).
-const RSM_OBJ_VTABLE: u32 = 0x04;
-const SLOT_FN: u32 = 0x04;
+/// The `WpLighting` name fields (`light_name`, `shadow_name`, `tunnel_name`) whose addresses
+/// the irradiance-name getters answer.
+const LIGHT_NAME: u32 = 0x08;
+const SHADOW_NAME: u32 = 0x18;
+const TUNNEL_NAME: u32 = 0x28;
 
 /// GP-relative globals (`gp + offset`).
 const GP_SCREEN_OVERRIDES: u32 = 0xa70;
@@ -97,14 +99,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -157,127 +151,121 @@ fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 
 // --- World-painter virtual getters. ------------------------------------------------------------
 
-/// `entry = WORLD_PAINTER_TABLE[index]`, `holder = entry[table_off]`, `obj = *holder`,
-/// `vt = obj->vt`, then call `vt[slot](obj + delta)` and return the whole `v0`.
-fn world_painter_vtable_call(c: &mut Cpu, index: u32, table_off: u32, slot: u32) -> R<u64> {
-    let entry = WORLD_PAINTER_TABLE.wrapping_add(index.wrapping_mul(WP_ENTRY_SIZE));
-    let holder = c.lw(entry.wrapping_add(table_off)) as u32;
-    let obj = c.lw(holder) as u32;
-    let vt = c.lw(obj.wrapping_add(RSM_OBJ_VTABLE)) as u32;
-    let delta = c.lh(vt.wrapping_add(slot)) as u32;
-    let target = c.lw(vt.wrapping_add(slot).wrapping_add(SLOT_FN)) as u32;
-    let this = sx(obj.wrapping_add(delta));
-    call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])
-}
-
-/// A `WorldPainter` float getter: call the virtual slot and load the word its answer points at.
-fn world_painter_float_getter(c: &mut Cpu, index: u32, table_off: u32, slot: u32) -> R<FpuF32> {
-    let value = world_painter_vtable_call(c, index, table_off, slot)?;
-    Ok(FpuF32(c.bus.read32(value as u32)))
-}
-
-/// The tint/fill (guarded) getter: return `overridden` when `gp+0xa70` is nonzero, else call
-/// the virtual slot.
+/// The guarded (tint/fill) getter: `overridden` when `gp+0xa70` is nonzero, else the field of
+/// the view's screen-tint data.
 fn world_painter_guarded_getter(
     c: &mut Cpu,
     index: u32,
-    slot: u32,
     overridden: FpuF32,
-) -> R<FpuF32> {
+    field: impl FnOnce(&WpScreenTint) -> FpuF32,
+) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
     if c.lw(gp.wrapping_add(GP_SCREEN_OVERRIDES)) != 0 {
-        return Ok(overridden);
+        return overridden;
     }
-    world_painter_float_getter(c, index, WP_HOLDER_SCREEN, slot)
+    let data = query_data(c, index, WP_HOLDER_SCREEN);
+    read_kind::<WpScreenTint, _>(c, data, field)
 }
 
-/// `float WorldPainter_GetFog18(int index)` (0x2eea50): vt slot `+0x48`.
-pub fn world_painter_get_fog18(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_float_getter(c, index, WP_HOLDER_FOG, 0x48)
+/// A float getter of the view's fog data.
+fn world_painter_fog_getter(
+    c: &mut Cpu,
+    index: u32,
+    field: impl FnOnce(&WpFog) -> FpuF32,
+) -> FpuF32 {
+    let data = query_data(c, index, WP_HOLDER_FOG);
+    read_kind::<WpFog, _>(c, data, field)
 }
 
-/// `float WorldPainter_GetFog20(int index)` (0x2eea98): vt slot `+0x50`.
-pub fn world_painter_get_fog20(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_float_getter(c, index, WP_HOLDER_FOG, 0x50)
+/// `float WorldPainter_GetFog18(int index)` (0x2eea50): the fog's far distance.
+pub fn world_painter_get_fog18(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_fog_getter(c, index, |k| k.far)
 }
 
-/// `float WorldPainter_GetFog28(int index)` (0x2eeae0): vt slot `+0x58`.
-pub fn world_painter_get_fog28(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_float_getter(c, index, WP_HOLDER_FOG, 0x58)
+/// `float WorldPainter_GetFog20(int index)` (0x2eea98): the fog colour's red.
+pub fn world_painter_get_fog20(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_fog_getter(c, index, |k| k.colour_r)
 }
 
-/// `float WorldPainter_GetFog30(int index)` (0x2eeb28): vt slot `+0x60`.
-pub fn world_painter_get_fog30(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_float_getter(c, index, WP_HOLDER_FOG, 0x60)
+/// `float WorldPainter_GetFog28(int index)` (0x2eeae0): the fog colour's green.
+pub fn world_painter_get_fog28(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_fog_getter(c, index, |k| k.colour_g)
 }
 
-/// `float WorldPainter_GetScreenTintRed(int index)` (0x2eeb70): vt slot `+0xa0`; 1.0f when
-/// the screen overrides are on.
-pub fn world_painter_get_screen_tint_red(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xa0, FpuF32::ONE)
+/// `float WorldPainter_GetFog30(int index)` (0x2eeb28): the fog colour's blue.
+pub fn world_painter_get_fog30(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_fog_getter(c, index, |k| k.colour_b)
 }
 
-/// `float WorldPainter_GetScreenTintGreen(int index)` (0x2eebd0): vt slot `+0xa8`; 1.0f
-/// when the screen overrides are on.
-pub fn world_painter_get_screen_tint_green(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xa8, FpuF32::ONE)
+/// `float WorldPainter_GetScreenTintRed(int index)` (0x2eeb70): 1.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_tint_red(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ONE, |k| k.scale_r)
 }
 
-/// `float WorldPainter_GetScreenTintBlue(int index)` (0x2eec30): vt slot `+0xb0`; 1.0f
-/// when the screen overrides are on.
-pub fn world_painter_get_screen_tint_blue(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xb0, FpuF32::ONE)
+/// `float WorldPainter_GetScreenTintGreen(int index)` (0x2eebd0): 1.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_tint_green(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ONE, |k| k.scale_g)
 }
 
-/// `float WorldPainter_GetScreenFillRed(int index)` (0x2eec90): vt slot `+0xb8`; 0.0f when
-/// the screen overrides are on.
-pub fn world_painter_get_screen_fill_red(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xb8, FpuF32::ZERO)
+/// `float WorldPainter_GetScreenTintBlue(int index)` (0x2eec30): 1.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_tint_blue(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ONE, |k| k.scale_b)
 }
 
-/// `float WorldPainter_GetScreenFillGreen(int index)` (0x2eecf0): vt slot `+0xc0`; 0.0f
-/// when the screen overrides are on.
-pub fn world_painter_get_screen_fill_green(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xc0, FpuF32::ZERO)
+/// `float WorldPainter_GetScreenFillRed(int index)` (0x2eec90): 0.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_fill_red(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ZERO, |k| k.offset_r)
 }
 
-/// `float WorldPainter_GetScreenFillBlue(int index)` (0x2eed50): vt slot `+0xc8`; 0.0f
-/// when the screen overrides are on.
-pub fn world_painter_get_screen_fill_blue(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_guarded_getter(c, index, 0xc8, FpuF32::ZERO)
+/// `float WorldPainter_GetScreenFillGreen(int index)` (0x2eecf0): 0.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_fill_green(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ZERO, |k| k.offset_g)
 }
 
-/// `float WorldPainter_GetLighting28(int index)` (0x2eeff0): vt slot `+0x148`.
-pub fn world_painter_get_lighting28(c: &mut Cpu, index: u32) -> R<FpuF32> {
-    world_painter_float_getter(c, index, WP_HOLDER_IRRADIANCE, 0x148)
+/// `float WorldPainter_GetScreenFillBlue(int index)` (0x2eed50): 0.0f when the screen
+/// overrides are on.
+pub fn world_painter_get_screen_fill_blue(c: &mut Cpu, index: u32) -> FpuF32 {
+    world_painter_guarded_getter(c, index, FpuF32::ZERO, |k| k.offset_b)
+}
+
+/// `float WorldPainter_GetLighting28(int index)` (0x2eeff0): the lighting's ambient offset.
+pub fn world_painter_get_lighting28(c: &mut Cpu, index: u32) -> FpuF32 {
+    let data = query_data(c, index, WP_HOLDER_IRRADIANCE);
+    read_kind::<WpLighting, _>(c, data, |k| k.ambient_offset)
 }
 
 // --- World-painter irradiance names. -----------------------------------------------------------
 
 /// The shared body of the three irradiance-name getters: the built-in custom name when
-/// `gp+0xa74` is nonzero, else the selected virtual slot's returned pointer.
-fn world_painter_irradiance_name(c: &mut Cpu, index: u32, slot: u32) -> R<u64> {
+/// `gp+0xa74` is nonzero, else the address of the lighting data's name field `name` (what its
+/// virtual getter answers). Code that reads the name through the pointer peeks the data's bytes.
+fn world_painter_irradiance_name(c: &mut Cpu, index: u32, name: u32) -> u64 {
     let gp = c.g[GP][0] as u32;
     if c.lw(gp.wrapping_add(GP_CUSTOM_IRRADIANCE_ACTIVE)) != 0 {
-        return Ok(sx(gp.wrapping_add(GP_CUSTOM_IRRADIANCE_TEXT)));
+        return sx(gp.wrapping_add(GP_CUSTOM_IRRADIANCE_TEXT));
     }
-    world_painter_vtable_call(c, index, WP_HOLDER_IRRADIANCE, slot)
+    let data = query_data(c, index, WP_HOLDER_IRRADIANCE);
+    sx(data.wrapping_add(name))
 }
 
-/// `const char* func_002EF0E8(void)` (0x2ef0e8): irradiance slot 0 (`+0x128`).
-pub fn world_painter_get_irradiance_name0(c: &mut Cpu, index: u32) -> R<u64> {
-    world_painter_irradiance_name(c, index, 0x128)
+/// `const char* func_002EF0E8(void)` (0x2ef0e8): the light irradiance name.
+pub fn world_painter_get_irradiance_name0(c: &mut Cpu, index: u32) -> u64 {
+    world_painter_irradiance_name(c, index, LIGHT_NAME)
 }
 
-/// `const char* func_002EF140(void)` (0x2ef140): irradiance slot 1 (`+0x130`).
-pub fn world_painter_get_irradiance_name1(c: &mut Cpu, index: u32) -> R<u64> {
-    world_painter_irradiance_name(c, index, 0x130)
+/// `const char* func_002EF140(void)` (0x2ef140): the shadow irradiance name.
+pub fn world_painter_get_irradiance_name1(c: &mut Cpu, index: u32) -> u64 {
+    world_painter_irradiance_name(c, index, SHADOW_NAME)
 }
 
-/// `const char* WorldPainter_GetIrradianceName2(void)` (0x2ef198): irradiance slot 2
-/// (`+0x138`).
-pub fn world_painter_get_irradiance_name2(c: &mut Cpu, index: u32) -> R<u64> {
-    world_painter_irradiance_name(c, index, 0x138)
+/// `const char* WorldPainter_GetIrradianceName2(void)` (0x2ef198): the tunnel irradiance name.
+pub fn world_painter_get_irradiance_name2(c: &mut Cpu, index: u32) -> u64 {
+    world_painter_irradiance_name(c, index, TUNNEL_NAME)
 }
 
 // --- World-painter mode/override setters. ------------------------------------------------------
@@ -477,87 +465,84 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
 // --- Adapters (thin register layer). -----------------------------------------------------------
 
 fn a_world_painter_get_fog18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_fog18(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_fog18(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_fog20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_fog20(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_fog20(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_fog28(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_fog28(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_fog28(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_fog30(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_fog30(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_fog30(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_tint_red(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_tint_red(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_tint_red(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_tint_green(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_tint_green(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_tint_green(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_tint_blue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_tint_blue(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_tint_blue(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_fill_red(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_fill_red(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_fill_red(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_fill_green(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_fill_green(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_fill_green(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_screen_fill_blue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_screen_fill_blue(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_screen_fill_blue(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_lighting28(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_lighting28(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_lighting28(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_irradiance_name0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance_name0(c, arg(c, 0));
-    done_u64(c, ra, r);
+    c.g[V0][0] = world_painter_get_irradiance_name0(c, arg(c, 0));
+    ret(c);
 }
 
 fn a_world_painter_get_irradiance_name1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance_name1(c, arg(c, 0));
-    done_u64(c, ra, r);
+    c.g[V0][0] = world_painter_get_irradiance_name1(c, arg(c, 0));
+    ret(c);
 }
 
 fn a_world_painter_get_irradiance_name2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance_name2(c, arg(c, 0));
-    done_u64(c, ra, r);
+    c.g[V0][0] = world_painter_get_irradiance_name2(c, arg(c, 0));
+    ret(c);
 }
 
 fn a_world_painter_set_script_surface_mode(c: &mut Cpu) {
@@ -688,6 +673,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -723,11 +709,6 @@ mod tests {
     const BONES_B: u32 = BASE + 0x5000;
     const RING: u32 = BASE + 0x6000;
     const NAME: u32 = BASE + 0x7000;
-    const HOLDER: u32 = BASE + 0x7100;
-    const OBJ: u32 = BASE + 0x20000;
-    const VT: u32 = BASE + 0x7300;
-    const STATE: u32 = BASE + 0x30000;
-    const ANSWER: u32 = BASE + 0x32000;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -743,96 +724,6 @@ mod tests {
         c.bus.write8(addr + s.len() as u32, 0);
     }
 
-    /// Seed one `sRSMEntry` in the real table pointing at the private holder/object/vtable.
-    /// The virtual method is the real `Rider_GetMainState` (`0x11fe98`), whose body reads the
-    /// rider state pointer at `this + 0x77c` and the answer at `state + 0xde0`; the fixture
-    /// builds that graph so the getter loads the private answer word and the call is logged
-    /// through the real generated wrapper.
-    fn install_view(c: &mut Cpu, seed: u32, r: &mut Rng, table_off: u32, slot: u32) -> u32 {
-        let index = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-        let entry = WORLD_PAINTER_TABLE.wrapping_add(index.wrapping_mul(WP_ENTRY_SIZE));
-        c.bus.write32(entry.wrapping_add(table_off), HOLDER);
-        c.bus.write32(HOLDER, OBJ);
-        c.bus.write32(OBJ.wrapping_add(RSM_OBJ_VTABLE), VT);
-        let delta = match seed % 6 {
-            0 => 0i16,
-            1 => 4,
-            2 => -4,
-            3 => 0x7ffc,
-            4 => i16::MIN,
-            _ => (r.next_u32() as i16) & 0x7c,
-        };
-        c.bus.write16(VT.wrapping_add(slot), delta as u16);
-        c.bus.write32(
-            VT.wrapping_add(slot).wrapping_add(SLOT_FN),
-            RIDER_GET_MAIN_STATE,
-        );
-        let this = OBJ.wrapping_add(delta as u32);
-        c.bus.write32(this.wrapping_add(0x77c), STATE);
-        c.bus.write32(STATE.wrapping_add(0xde0), ANSWER);
-        let word = match seed % 5 {
-            0 => 0,
-            1 => 0x3f80_0000,
-            2 => 0xbf80_0000,
-            3 => r.edge_f32(),
-            _ => r.next_u32(),
-        };
-        c.bus.write32(ANSWER, word);
-        index
-    }
-
-    fn install_guarded(c: &mut Cpu, seed: u32, r: &mut Rng, slot: u32) -> u32 {
-        let index = install_view(c, seed, r, WP_HOLDER_SCREEN, slot);
-        let overrides = match seed % 4 {
-            0 => 0u32,
-            1 => 0,
-            2 => 1,
-            _ => 0x8000_0000,
-        };
-        c.bus
-            .write32(GAME_GP.wrapping_add(GP_SCREEN_OVERRIDES), overrides);
-        index
-    }
-
-    fn install_name_view(c: &mut Cpu, seed: u32, r: &mut Rng, slot: u32) -> u32 {
-        let index = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-        let entry = WORLD_PAINTER_TABLE.wrapping_add(index.wrapping_mul(WP_ENTRY_SIZE));
-        c.bus
-            .write32(entry.wrapping_add(WP_HOLDER_IRRADIANCE), HOLDER);
-        c.bus.write32(HOLDER, OBJ);
-        c.bus.write32(OBJ.wrapping_add(RSM_OBJ_VTABLE), VT);
-        let delta = match seed % 5 {
-            0 => 0i16,
-            1 => 4,
-            2 => -4,
-            3 => 0x7ffc,
-            _ => (r.next_u32() as i16) & 0x7c,
-        };
-        c.bus.write16(VT.wrapping_add(slot), delta as u16);
-        c.bus.write32(
-            VT.wrapping_add(slot).wrapping_add(SLOT_FN),
-            RIDER_GET_MAIN_STATE,
-        );
-        let this = OBJ.wrapping_add(delta as u32);
-        c.bus.write32(this.wrapping_add(0x77c), STATE);
-        c.bus.write32(STATE.wrapping_add(0xde0), ANSWER);
-        c.bus.write32(ANSWER, r.next_u32());
-        index
-    }
-
-    /// The custom-irradiance flag: nonzero on a third of the seeds (including the sign
-    /// bit), zero (the table path) on the rest.
-    fn set_custom_flag(c: &mut Cpu, seed: u32) -> bool {
-        let custom = match seed % 6 {
-            0 => 0x8000_0000u32,
-            1 => 1,
-            _ => 0,
-        };
-        c.bus
-            .write32(GAME_GP.wrapping_add(GP_CUSTOM_IRRADIANCE_ACTIVE), custom);
-        custom != 0
-    }
-
     macro_rules! pair_void {
         ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
             fn $old(c: &mut Cpu) {
@@ -840,21 +731,6 @@ mod tests {
             }
             fn $new(c: &mut Cpu) {
                 $adm(c);
-            }
-        };
-    }
-
-    macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
-            fn $new(c: &mut Cpu) {
-                $adm(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
             }
         };
     }
@@ -874,263 +750,205 @@ mod tests {
         };
     }
 
-    // --- Fog getters (table holder +0x4, slots 0x48/0x50/0x58/0x60). ----------------------------
-    // Branches: the table index (0..3 and -1), signed slot delta (0, +/-, extremes, random),
-    // and the pointer-loaded float word (0, +-1, edge/random); every seed reaches the real
-    // virtual callee wrapper. No unreached branches.
+    // --- The getters read the kind's field of the view's query data. -------------------------
+    // The old bodies call the data's real virtual getter (no receiver adjustment), a call the
+    // typed side does without (`getter_boundary!` drops it). Branches: the view table index (0,
+    // 1, 3, wrapped and -1), the upper argument word, every value word (0, +-1, edge, random),
+    // the data as a live typed object (odd seeds) or the block. The guarded getters: the
+    // screen-override word zero (the field) and nonzero (1 and the sign bit: the constant); the
+    // irradiance names: the custom flag nonzero (returns `gp+0x24c0`, no table access) or zero.
 
-    pair_f0!(
-        old_fog18,
-        new_fog18,
-        ssx3_ee::s09::f_002eea50__generated,
-        a_world_painter_get_fog18
-    );
-
-    #[test]
-    fn world_painter_get_fog18_boundary() {
-        fakes::boundary(old_fog18, new_fog18, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ea50);
-            let index = install_view(c, seed, &mut r, WP_HOLDER_FOG, 0x48);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
+    /// The screen-override word (`gp+0xa70`): nonzero (1 and the sign bit) on half of the seeds.
+    fn screen_overrides(c: &mut Cpu, seed: u32) {
+        let word = match seed % 4 {
+            0 | 1 => 0u32,
+            2 => 1,
+            _ => 0x8000_0000,
+        };
+        c.bus
+            .write32(GAME_GP.wrapping_add(GP_SCREEN_OVERRIDES), word);
     }
 
-    pair_f0!(
-        old_fog20,
-        new_fog20,
-        ssx3_ee::s09::f_002eea98__generated,
-        a_world_painter_get_fog20
-    );
-
-    #[test]
-    fn world_painter_get_fog20_boundary() {
-        fakes::boundary(old_fog20, new_fog20, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ea98);
-            let index = install_view(c, seed, &mut r, WP_HOLDER_FOG, 0x50);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
+    /// The custom-irradiance flag: nonzero on a third of the seeds (including the sign bit),
+    /// zero (the table path) on the rest.
+    fn custom_irradiance(c: &mut Cpu, seed: u32) {
+        let word = match seed % 6 {
+            0 => 0x8000_0000u32,
+            1 => 1,
+            _ => 0,
+        };
+        c.bus
+            .write32(GAME_GP.wrapping_add(GP_CUSTOM_IRRADIANCE_ACTIVE), word);
     }
 
-    pair_f0!(
-        old_fog28,
-        new_fog28,
-        ssx3_ee::s09::f_002eeae0__generated,
-        a_world_painter_get_fog28
-    );
-
-    #[test]
-    fn world_painter_get_fog28_boundary() {
-        fakes::boundary(old_fog28, new_fog28, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_eae0);
-            let index = install_view(c, seed, &mut r, WP_HOLDER_FOG, 0x58);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
+    macro_rules! fog_boundary {
+        ($test:ident, $entry:literal, $old:ident, $typed:ident, $slot:literal, $getter:literal) => {
+            getter_boundary!(
+                $test,
+                WpFog,
+                entry $entry,
+                old ssx3_ee::s09::$old,
+                typed $typed,
+                holder WP_HOLDER_FOG,
+                slot $slot,
+                getter $getter,
+                result record_f0,
+            );
+        };
     }
 
-    pair_f0!(
-        old_fog30,
-        new_fog30,
-        ssx3_ee::s09::f_002eeb28__generated,
-        a_world_painter_get_fog30
+    fog_boundary!(
+        world_painter_get_fog18_boundary,
+        0x002e_ea50,
+        f_002eea50__generated,
+        a_world_painter_get_fog18,
+        0x48,
+        0x002c_14d0
+    );
+    fog_boundary!(
+        world_painter_get_fog20_boundary,
+        0x002e_ea98,
+        f_002eea98__generated,
+        a_world_painter_get_fog20,
+        0x50,
+        0x002c_14d8
+    );
+    fog_boundary!(
+        world_painter_get_fog28_boundary,
+        0x002e_eae0,
+        f_002eeae0__generated,
+        a_world_painter_get_fog28,
+        0x58,
+        0x002c_14e0
+    );
+    fog_boundary!(
+        world_painter_get_fog30_boundary,
+        0x002e_eb28,
+        f_002eeb28__generated,
+        a_world_painter_get_fog30,
+        0x60,
+        0x002c_14e8
     );
 
-    #[test]
-    fn world_painter_get_fog30_boundary() {
-        fakes::boundary(old_fog30, new_fog30, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_eb28);
-            let index = install_view(c, seed, &mut r, WP_HOLDER_FOG, 0x60);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
+    macro_rules! screen_boundary {
+        ($test:ident, $entry:literal, $old:ident, $typed:ident, $slot:literal, $getter:literal) => {
+            getter_boundary!(
+                $test,
+                WpScreenTint,
+                entry $entry,
+                old ssx3_ee::s09::$old,
+                typed $typed,
+                holder WP_HOLDER_SCREEN,
+                slot $slot,
+                getter $getter,
+                result record_f0,
+                extra screen_overrides,
+            );
+        };
     }
 
-    // --- Tint scale getters (table holder +0xc, slots 0xa0/0xa8/0xb0). --------------------------
-    // Branches: screen-override word zero (table path, fake call) and nonzero (1 and the sign
-    // bit, constant 1.0f path); table index/delta/word as above. No unreached branches.
-
-    pair_f0!(
-        old_tint_red,
-        new_tint_red,
-        ssx3_ee::s09::f_002eeb70__generated,
-        a_world_painter_get_screen_tint_red
+    screen_boundary!(
+        world_painter_get_screen_tint_red_boundary,
+        0x002e_eb70,
+        f_002eeb70__generated,
+        a_world_painter_get_screen_tint_red,
+        0xa0,
+        0x002c_1528
+    );
+    screen_boundary!(
+        world_painter_get_screen_tint_green_boundary,
+        0x002e_ebd0,
+        f_002eebd0__generated,
+        a_world_painter_get_screen_tint_green,
+        0xa8,
+        0x002c_1530
+    );
+    screen_boundary!(
+        world_painter_get_screen_tint_blue_boundary,
+        0x002e_ec30,
+        f_002eec30__generated,
+        a_world_painter_get_screen_tint_blue,
+        0xb0,
+        0x002c_1538
+    );
+    screen_boundary!(
+        world_painter_get_screen_fill_red_boundary,
+        0x002e_ec90,
+        f_002eec90__generated,
+        a_world_painter_get_screen_fill_red,
+        0xb8,
+        0x002c_1540
+    );
+    screen_boundary!(
+        world_painter_get_screen_fill_green_boundary,
+        0x002e_ecf0,
+        f_002eecf0__generated,
+        a_world_painter_get_screen_fill_green,
+        0xc0,
+        0x002c_1548
+    );
+    screen_boundary!(
+        world_painter_get_screen_fill_blue_boundary,
+        0x002e_ed50,
+        f_002eed50__generated,
+        a_world_painter_get_screen_fill_blue,
+        0xc8,
+        0x002c_1550
     );
 
-    #[test]
-    fn world_painter_get_screen_tint_red_boundary() {
-        fakes::boundary(old_tint_red, new_tint_red, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_eb70);
-            let index = install_guarded(c, seed, &mut r, 0xa0);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    pair_f0!(
-        old_tint_green,
-        new_tint_green,
-        ssx3_ee::s09::f_002eebd0__generated,
-        a_world_painter_get_screen_tint_green
+    getter_boundary!(
+        world_painter_get_lighting28_boundary,
+        WpLighting,
+        entry 0x002e_eff0,
+        old ssx3_ee::s09::f_002eeff0__generated,
+        typed a_world_painter_get_lighting28,
+        holder WP_HOLDER_IRRADIANCE,
+        slot 0x148,
+        getter 0x002c_15d0,
+        result record_f0,
     );
 
-    #[test]
-    fn world_painter_get_screen_tint_green_boundary() {
-        fakes::boundary(old_tint_green, new_tint_green, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ebd0);
-            let index = install_guarded(c, seed, &mut r, 0xa8);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
+    macro_rules! name_boundary {
+        ($test:ident, $entry:literal, $old:ident, $typed:ident, $slot:literal, $getter:literal) => {
+            getter_boundary!(
+                $test,
+                WpLighting,
+                entry $entry,
+                old ssx3_ee::s09::$old,
+                typed $typed,
+                holder WP_HOLDER_IRRADIANCE,
+                slot $slot,
+                getter $getter,
+                result record_v0,
+                extra custom_irradiance,
+            );
+        };
     }
 
-    pair_f0!(
-        old_tint_blue,
-        new_tint_blue,
-        ssx3_ee::s09::f_002eec30__generated,
-        a_world_painter_get_screen_tint_blue
+    name_boundary!(
+        world_painter_get_irradiance_name0_boundary,
+        0x002e_f0e8,
+        f_002ef0e8__generated,
+        a_world_painter_get_irradiance_name0,
+        0x128,
+        0x002c_15b0
     );
-
-    #[test]
-    fn world_painter_get_screen_tint_blue_boundary() {
-        fakes::boundary(old_tint_blue, new_tint_blue, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ec30);
-            let index = install_guarded(c, seed, &mut r, 0xb0);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    // --- Fill offset getters (table holder +0xc, slots 0xb8/0xc0/0xc8). -------------------------
-    // Branches: screen-override word zero (table path, fake call) and nonzero (1 and the sign
-    // bit, constant 0.0f path); table index/delta/word as above. No unreached branches.
-
-    pair_f0!(
-        old_fill_red,
-        new_fill_red,
-        ssx3_ee::s09::f_002eec90__generated,
-        a_world_painter_get_screen_fill_red
+    name_boundary!(
+        world_painter_get_irradiance_name1_boundary,
+        0x002e_f140,
+        f_002ef140__generated,
+        a_world_painter_get_irradiance_name1,
+        0x130,
+        0x002c_15b8
     );
-
-    #[test]
-    fn world_painter_get_screen_fill_red_boundary() {
-        fakes::boundary(old_fill_red, new_fill_red, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ec90);
-            let index = install_guarded(c, seed, &mut r, 0xb8);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    pair_f0!(
-        old_fill_green,
-        new_fill_green,
-        ssx3_ee::s09::f_002eecf0__generated,
-        a_world_painter_get_screen_fill_green
+    name_boundary!(
+        world_painter_get_irradiance_name2_boundary,
+        0x002e_f198,
+        f_002ef198__generated,
+        a_world_painter_get_irradiance_name2,
+        0x138,
+        0x002c_15c0
     );
-
-    #[test]
-    fn world_painter_get_screen_fill_green_boundary() {
-        fakes::boundary(old_fill_green, new_fill_green, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ecf0);
-            let index = install_guarded(c, seed, &mut r, 0xc0);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    pair_f0!(
-        old_fill_blue,
-        new_fill_blue,
-        ssx3_ee::s09::f_002eed50__generated,
-        a_world_painter_get_screen_fill_blue
-    );
-
-    #[test]
-    fn world_painter_get_screen_fill_blue_boundary() {
-        fakes::boundary(old_fill_blue, new_fill_blue, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_ed50);
-            let index = install_guarded(c, seed, &mut r, 0xc8);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    // --- Lighting getter (table holder +0x1c, slot 0x148). --------------------------------------
-    // Branches: table index (0..3 and -1), signed slot delta, pointer-loaded float word; every
-    // seed reaches the real virtual callee wrapper. No unreached branches.
-
-    pair_f0!(
-        old_lighting28,
-        new_lighting28,
-        ssx3_ee::s09::f_002eeff0__generated,
-        a_world_painter_get_lighting28
-    );
-
-    #[test]
-    fn world_painter_get_lighting28_boundary() {
-        fakes::boundary(old_lighting28, new_lighting28, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_eff0);
-            let index = install_view(c, seed, &mut r, WP_HOLDER_IRRADIANCE, 0x148);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-        });
-    }
-
-    // --- Irradiance-name getters (table holder +0x1c, slots 0x128/0x130/0x138). -----------------
-    // Branches: custom-flag nonzero (1 and the sign bit, returns gp+0x24c0 with no call) and
-    // zero (table path, returns the virtual callee's pointer); table index/delta as above. No
-    // unreached branches.
-
-    pair_u64!(
-        old_name0,
-        new_name0,
-        ssx3_ee::s09::f_002ef0e8__generated,
-        a_world_painter_get_irradiance_name0
-    );
-
-    #[test]
-    fn world_painter_get_irradiance_name0_boundary() {
-        fakes::boundary(old_name0, new_name0, 72, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_f0e8);
-            if !set_custom_flag(c, seed) {
-                let index = install_name_view(c, seed, &mut r, 0x128);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-            } else {
-                c.g[A0][0] = r.next_u32() as u64;
-            }
-        });
-    }
-
-    pair_u64!(
-        old_name1,
-        new_name1,
-        ssx3_ee::s09::f_002ef140__generated,
-        a_world_painter_get_irradiance_name1
-    );
-
-    #[test]
-    fn world_painter_get_irradiance_name1_boundary() {
-        fakes::boundary(old_name1, new_name1, 72, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_f140);
-            if !set_custom_flag(c, seed) {
-                let index = install_name_view(c, seed, &mut r, 0x130);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-            } else {
-                c.g[A0][0] = r.next_u32() as u64;
-            }
-        });
-    }
-
-    pair_u64!(
-        old_name2,
-        new_name2,
-        ssx3_ee::s09::f_002ef198__generated,
-        a_world_painter_get_irradiance_name2
-    );
-
-    #[test]
-    fn world_painter_get_irradiance_name2_boundary() {
-        fakes::boundary(old_name2, new_name2, 72, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_f198);
-            if !set_custom_flag(c, seed) {
-                let index = install_name_view(c, seed, &mut r, 0x138);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | index as u64;
-            } else {
-                c.g[A0][0] = r.next_u32() as u64;
-            }
-        });
-    }
 
     // --- WorldPainter_SetScriptSurfaceMode. -----------------------------------------------------
     // Leaf (no calls; boundary_mapped with kernel_map and no skipped ranges). Branches: the
