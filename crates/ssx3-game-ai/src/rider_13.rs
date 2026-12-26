@@ -1039,6 +1039,37 @@ mod tests {
         );
     }
 
+    /// A full meter must last as long at every rate: half a second of ticks drains the same.
+    #[test]
+    fn the_boost_meter_drains_at_the_same_speed_at_every_rate() {
+        const DRAIN: u32 = crate::difftest::GAME_GP - 0x7bf4;
+        const DRAIN_AT_60: f32 = 0.001_506_799_4;
+        let drained = |hz: u32| -> f32 {
+            let mut c = crate::difftest::fresh();
+            let _ = setup_rider(&mut c, 1, 0x5e07_0042_0000 ^ 0x114130);
+            c.bus.write32(RIDER + R_PAD, CTRL);
+            c.bus.write32(RIDER + BOOST_METER, 1.0f32.to_bits());
+            c.bus.write32(RIDER + BOOST_LEVEL, 0);
+            c.bus.write32(RIDER + BOOST_DRAIN_HOLD, 0);
+            c.bus.write32(RIDER + BOOST_DRAIN_ON, 1);
+            c.bus.write32(RIDER + BOOST_DRAIN_COUNT, 0);
+            c.bus.write32(DRAIN, DRAIN_AT_60.to_bits());
+            tick::set_for_test(&mut c, hz);
+            tick::patch_per_tick(&mut c, hz);
+            for _ in 0..hz / 2 {
+                c.g[A0][0] = u64::from(RIDER);
+                c.g[A1][0] = 1; // held
+                c.g[A2][0] = 0; // not just pressed
+                a_rider_handle_boost_input(&mut c);
+            }
+            1.0 - f32::from_bits(c.bus.read32(RIDER + BOOST_METER))
+        };
+        for hz in [60, 120, 240] {
+            let got = drained(hz);
+            assert!((got - 30.0 * DRAIN_AT_60).abs() < 1e-5, "{hz} Hz: {got}");
+        }
+    }
+
     trait AbsBits {
         fn abs_bits(self) -> u32;
     }

@@ -1614,7 +1614,7 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
         .bus
         .read128((bone as u32).wrapping_shl(5).wrapping_add(bones as u32));
     let sun = [0, 32, 64, 96].map(|shift| VuF32((position >> shift) as u32));
-    irradiance_add_camera_relative_light_value(c, sun, FpuF32::ONE)?.add_to(&mut lights);
+    irradiance_add_camera_relative_light_value(c, |_| sun, FpuF32::ONE)?.add_to(&mut lights);
 
     // `GrMan->SetLights(&lights, 1)`: the set is lent to the virtual call.
     let gfx = gpw(c, GP_GFX);
