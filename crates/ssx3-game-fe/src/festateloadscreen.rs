@@ -1142,6 +1142,17 @@ mod tests {
     const POSITION_SLOT: u32 = 0x0016_2290;
     const TEXTURE_CREATE: u32 = 0x0037_c8c0;
     const PICTURE_DATA: u32 = DATA + 0x3a000;
+    const STREAM_TABLE_A: u32 = DATA + 0x3c000;
+    const STREAM_TABLE_B: u32 = DATA + 0x3c100;
+    const AI_TABLE: u32 = DATA + 0x3c200;
+    const RACE_TABLE: u32 = DATA + 0x3c300;
+    const PLAYER_TABLE: u32 = DATA + 0x3c400;
+    const GRAPHICS_TABLE: u32 = DATA + 0x3c600;
+    const STREAM_WRITE: u32 = 8;
+    const STREAM_READ: u32 = 0x10;
+    const INTERFACE_COMMIT: u32 = 8;
+    const WRITE_WORDS: u32 = 0x0026_e9d0;
+    const READ_WORDS: u32 = 0x0026_ea20;
 
     /// Pseudo-random fixture bits of a seed (the update test varies many independent branches).
     fn mix(seed: u32) -> u32 {
@@ -1361,7 +1372,7 @@ mod tests {
                     c.sw(global(c, SCRIPTS), u64::from(SCRIPTS_B));
                     c.sw(SCRIPTS_A + SCRIPT_PHASE, 1);
                 }
-                BASE_SAVE | BASE_LOAD => c.sw(STREAM, 0x0048_1898),
+                BASE_SAVE | BASE_LOAD => c.sw(STREAM, u64::from(STREAM_TABLE_B)),
                 _ => {}
             }
         }
@@ -1369,9 +1380,9 @@ mod tests {
             let destination = c.g[A1][0] as u32;
             let value = if destination == STREAM {
                 if case & 1 == 0 {
-                    0x0048_1850
+                    STREAM_TABLE_A
                 } else {
-                    0x0048_1898
+                    STREAM_TABLE_B
                 }
             } else {
                 case.wrapping_mul(0x10201) ^ index
@@ -1385,11 +1396,31 @@ mod tests {
         }
     }
 
+    /// The method tables of the fixture's objects. A slot holds what is added to the object and
+    /// the function; the added offsets differ, so that a method of the wrong table shows.
+    fn method_tables(c: &mut Cpu) {
+        for (table, slot, delta, function) in [
+            (STREAM_TABLE_A, STREAM_WRITE, 0x18, WRITE_WORDS),
+            (STREAM_TABLE_A, STREAM_READ, -0x10, READ_WORDS),
+            (STREAM_TABLE_B, STREAM_WRITE, -0x20, WRITE_WORDS),
+            (STREAM_TABLE_B, STREAM_READ, 0x28, READ_WORDS),
+            (AI_TABLE, 0x28, 8, 0x0012_9768),
+            (RACE_TABLE, INTERFACE_COMMIT, 0x10, 0x0014_4928),
+            (PLAYER_TABLE, INTERFACE_COMMIT, -8, 0x0014_59b8),
+            (GRAPHICS_TABLE, 0x78, 0, SET_CLEAR_COLOR),
+            (GRAPHICS_TABLE, 0x88, 0x30, 0x0039_5f60),
+            (GRAPHICS_TABLE, 0xa0, -0x18, 0x0037_7a10),
+            (GRAPHICS_TABLE, SLOT_LOAD_TEXTURE, 0x20, TEXTURE_CREATE),
+        ] {
+            c.sh(table + slot, sx(delta as u32));
+            c.sw(table + slot + 4, u64::from(function));
+        }
+    }
+
     fn setup(c: &mut Cpu, case: u32, entry: u32) {
         install();
         difftest::elf_image(c);
-        // The synthetic image has no method tables: a call through one halts.
-        fakes::may_not_return();
+        method_tables(c);
         c.g[GP][0] = u64::from(difftest::GAME_GP);
         c.g[SP][0] = u64::from(difftest::SP);
         c.g[RA][0] = u64::from(difftest::RA);
@@ -1418,11 +1449,11 @@ mod tests {
         }
         c.sw(
             STREAM,
-            if case & 1 == 0 {
-                0x0048_1850
+            u64::from(if case & 1 == 0 {
+                STREAM_TABLE_A
             } else {
-                0x0048_1898
-            },
+                STREAM_TABLE_B
+            }),
         );
 
         c.sw(global(c, APP), u64::from(APP_A));
@@ -1475,12 +1506,12 @@ mod tests {
         );
         c.sw(AI + ai::COUNT, u64::from(case % 4));
         c.sw(AI + ai::HUMANS, u64::from(case % 3));
-        c.sw(AI + ai::VTABLE, 0x0045_8488);
+        c.sw(AI + ai::VTABLE, u64::from(AI_TABLE));
         for graphics in [GRAPHICS_A, GRAPHICS_B] {
-            c.sw(graphics + GRAPHICS_VTABLE, 0x0049_3260);
+            c.sw(graphics + GRAPHICS_VTABLE, u64::from(GRAPHICS_TABLE));
         }
-        c.sw(RACE + 0xc, 0x0045_ae58);
-        c.sw(PLAYER + 0xc, 0x0045_ae28);
+        c.sw(RACE + 0xc, u64::from(RACE_TABLE));
+        c.sw(PLAYER + 0xc, u64::from(PLAYER_TABLE));
         for scripts in [SCRIPTS_A, SCRIPTS_B] {
             c.sw(scripts + SCRIPT_PHASE, u64::from(case % 3));
         }
@@ -1693,7 +1724,7 @@ mod tests {
             }
             let graphics = abi::arg(c, 0);
             let color = abi::arg(c, 1);
-            assert_eq!(c.bus.read32(graphics + GRAPHICS_VTABLE), 0x0049_3260);
+            assert_eq!(c.bus.read32(graphics + GRAPHICS_VTABLE), GRAPHICS_TABLE);
             for offset in [0, 4, 8] {
                 assert_eq!(c.bus.read32(color + offset), 0);
             }
@@ -1724,12 +1755,6 @@ mod tests {
             64,
             &|c, seed| {
                 setup(c, seed, 0x0023_38c8);
-                for graphics in [GRAPHICS_A, GRAPHICS_B] {
-                    let table = c.bus.read32(graphics + GRAPHICS_VTABLE);
-                    assert_eq!(table, 0x0049_3260);
-                    assert_eq!(c.bus.read16(table + 0x78) as i16, 0);
-                    assert_eq!(c.bus.read32(table + 0x7c), SET_CLEAR_COLOR);
-                }
                 c.sw(global(c, 0x1234), 0xfedc_ba98);
                 c.sw(GRAPHICS_A + 0x6ae0, 0x1234_5678);
                 c.sw(GRAPHICS_B + 0x6ae0, 0x89ab_cdef);
@@ -1737,7 +1762,10 @@ mod tests {
             map,
             &[],
         );
-        PRODUCED.with(|count| assert!(count.get() > 0, "clear-color producer was not reached"));
+        // Only the old side calls through the slot.
+        if !difftest::vectors::replay() {
+            PRODUCED.with(|count| assert!(count.get() > 0, "clear-color producer was not reached"));
+        }
     }
 
     call_boundary!(

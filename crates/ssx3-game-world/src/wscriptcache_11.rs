@@ -891,7 +891,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, elf_image, fill, put_c_str};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
@@ -1158,6 +1158,7 @@ mod tests {
     const PARSE_LIST: u32 = F + 0x200;
     const PARSE_TEXT: u32 = F + 0x1000;
     const PARSE_RECORDS: u32 = F + 0x2_0000;
+    const PARSE_NAMES: u32 = F + 0x2_8000;
     const PARSE_SETTERS: std::ops::RangeInclusive<u32> = 0x003b_03a8..=0x003b_0408;
 
     fn parse_text(shape: u32, seed: u32) -> Vec<u8> {
@@ -1250,10 +1251,37 @@ mod tests {
         }
     }
 
+    /// The strings `names`, and the table of pointers to them at `table`.
+    fn put_names(c: &mut Cpu, table: u32, strings: u32, names: &[&str]) {
+        for (i, name) in names.iter().enumerate() {
+            let at = strings + 0x10 * i as u32;
+            put_c_str(c, at, name);
+            c.bus.write32(table + 4 * i as u32, at);
+        }
+    }
+
     fn setup_parse(c: &mut Cpu, seed: u32) {
         ssx3_ee_rt::funcs::register_functions(parse_table());
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003a_f7f0, 0);
         elf_image(c);
+        let tokens = [
+            "FRAME",
+            "STRINGID",
+            "X",
+            "Y",
+            "WIDTH",
+            "HEIGHT",
+            "JUSTIFY_X",
+            "JUSTIFY_Y",
+            "SHAPE",
+            "A",
+            "R",
+            "G",
+            "B",
+        ];
+        put_names(c, TOKEN_TABLE, PARSE_NAMES, &tokens);
+        let justify = ["RIGHT", "TOP", "CENTER", "LEFT", "BOTTOM"];
+        put_names(c, JUSTIFY_NAMES_TABLE, PARSE_NAMES + 0x100, &justify);
         let text = parse_text(seed % 13, seed);
         for (i, b) in text.iter().enumerate() {
             c.bus.write8(PARSE_TEXT + i as u32, *b);

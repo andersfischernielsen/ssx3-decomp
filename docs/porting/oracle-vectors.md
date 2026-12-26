@@ -155,6 +155,11 @@ SSX3_VECTORS_TRACE=/tmp/rep.txt cargo test --profile game -p <crate> --lib -- <t
   segment) with synthetic words, each one a hash of its address. Neither fixtures nor vectors
   hold a byte of the executable. A fixture that needs a particular value there (a constant the
   typed code hardcodes, say) writes it itself after `elf_image`.
+- **Constants the function compares with.** On hash words a comparison with a constant, a widget
+  name or a table of pointers mostly goes one way for every seed, and the test passes without
+  reaching the calls behind it. The fixture writes such values itself: `difftest::put_floats`,
+  `put_words`, `put_c_str`, with the values the typed code documents, or its own where any will
+  do (names, ids, tables).
 - **Jump tables.** In live and record runs, the old bodies' switch jump tables are laid over the
   synthetic image from the local `orig/SLUS_207.72`. Only the generated code reads them. Inside
   the image, the digest leaves out words equal to the image and words that look like jump-table
@@ -178,10 +183,11 @@ SSX3_VECTORS_TRACE=/tmp/rep.txt cargo test --profile game -p <crate> --lib -- <t
   neither. What only the old side needs (jump tables) is skipped when `vectors::replay()`.
 - **Local settings stay out of the digest.** `SSX3_CYCLE_BUDGET` sets `next_event`; a deadline
   still at the budget is hashed as a marker.
-- **Library constants.** newlib's constant tables in the image (`dtoa`'s powers of ten and its
-  `Infinity`/`NaN`/`0` strings) are written from their definitions in newlib's source, not
-  copied, so the conversions end (`library_constants` in `difftest.rs`). Add a table there when
-  standard-library code reads one; game data stays out.
+- **Library constants.** newlib's constant tables in the image (`dtoa`'s powers and strings,
+  `printf`'s padding and digits, `scanf`'s radixes, the locale names, the `ctype.h` classes) are
+  written from their definitions in newlib's source, not copied, so the conversions end and a parser
+  finds its words (`library_constants` in `difftest.rs`). Add a table there when standard-library
+  code reads one; game data stays out.
 - **The game's slot table.** Every test process puts every port in its override slot before any
   test starts (`difftest::install_ports`, `ssx3_game::install`, from a constructor), as the game
   does at boot. A test's own slot setup (stubs, gated fakes) lands on top of it. The

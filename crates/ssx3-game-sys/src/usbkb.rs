@@ -1071,7 +1071,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, hook};
-    use crate::difftest::{DATA, elf_image};
+    use crate::difftest::{DATA, elf_image, put_c_str};
 
     const STATES: u32 = DATA + 0x1000;
     const OUT: u32 = DATA + 0x3000;
@@ -1562,6 +1562,25 @@ mod tests {
 
     const RECV_BUF: u32 = SEND2;
 
+    /// Conversion tables with every kind of entry: letters (upper case when shifted), keypad keys
+    /// (0x4000), keys without a character (0x8000), and seven keys that differ by the layout.
+    fn conversion_tables(c: &mut Cpu) {
+        for (layout, table) in (0..).zip(CNV_TABLES) {
+            for raw in 0..0x100u32 {
+                let (plain, shifted) = match raw {
+                    0x04..=0x1d => (0x61 + raw - 4, 0x41 + raw - 4),
+                    0x1e..=0x27 => (0x30 + raw - 0x1e, 0x21 + raw - 0x1e),
+                    0x28..=0x2e => (0x23 + layout, 0x2a + layout),
+                    0x53..=0x63 => (0x4000, 0x4000),
+                    _ => (0x8000, 0x8000),
+                };
+                c.bus.write16(table + 2 * raw, plain as u16);
+                c.bus.write16(table + 0x200 + 2 * raw, shifted as u16);
+            }
+        }
+        put_c_str(c, MSG_BAD_ARRANGEMENT, "arrangement?\n");
+    }
+
     /// `setup`, then the keyboard state with small random values in every field the functions
     /// of this group read: code type 0..=3, arrangement 0..=3 (3 is invalid: the message
     /// path), read mode 0/1, repeat state 0..=3, count/delay/rate in -1..=3, a ring of random
@@ -1571,6 +1590,7 @@ mod tests {
     /// overlap the previous ones); the pending request's keyboard and output buffer.
     fn rich(c: &mut Cpu, seed: u32, pc: u32) {
         setup(c, seed, pc);
+        conversion_tables(c);
         let mut s = seed.wrapping_mul(0x9e37_79b9) | 1;
         let mut rnd = move |m: u32| {
             s ^= s << 13;
