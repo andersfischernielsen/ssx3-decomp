@@ -2667,8 +2667,8 @@ mod tests {
         a_csetupman_client_recv_msg1
     );
 
-    fn recv_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = fakes::machine(c, seed, salt, 0);
+    fn recv_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         arm(c);
         fill(c, &mut r, RECV_THIS, 0x40);
         fill(c, &mut r, RECV_LIST, 0x40);
@@ -2698,7 +2698,7 @@ mod tests {
         let node = if seed % 16 == 0 { 0xffff_fff8 } else { node };
         put32(c, RECV_CFG, msg);
         put32(c, RECV_CFG + 4, node);
-        c.pc = 0x0026_9008;
+        c.pc = entry;
         c.g[A0][0] = if seed % 5 == 0 {
             0xdead_beef_0000_0000u64 | RECV_THIS as u64
         } else {
@@ -2715,7 +2715,7 @@ mod tests {
             old_csetupman_client_recv_msg1,
             new_csetupman_client_recv_msg1,
             48,
-            &|c, seed| recv_setup(c, seed, MAGIC as u64 ^ 0x0026_9008),
+            &|c, seed| recv_setup(c, seed, 0x0026_9008),
         );
     }
 
@@ -2734,7 +2734,7 @@ mod tests {
             old_csetupman_client_recv_msg3,
             new_csetupman_client_recv_msg3,
             48,
-            &|c, seed| recv_setup(c, seed, MAGIC as u64 ^ 0x0026_90c8),
+            &|c, seed| recv_setup(c, seed, 0x0026_90c8),
         );
     }
 }

@@ -78,7 +78,7 @@ mod tests {
             a_coll_hull_reset_transform,
             SEEDS,
             &|c, seed| {
-                c.pc = 0x0033_0778;
+                c.pc = 0x0032_f8b0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 fill(c, &mut r, SCRATCH, SCRATCH_WORDS);
                 let this = OBJECT + 0x10 * (seed % 16);

@@ -954,7 +954,7 @@ mod tests {
             a_c_world_sound_debug_printf,
             16,
             &|c, seed| {
-                c.pc = 0x002c_0b30;
+                c.pc = 0x002b_83b8;
                 let _ = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_83b8, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },

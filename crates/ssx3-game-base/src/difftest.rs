@@ -1124,6 +1124,12 @@ fn jump_tables() -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// Whether `pc` is in the game's code, whatever function table a fixture has registered.
+pub(crate) fn in_game_code(pc: u32) -> bool {
+    let code = &ssx3_ee::FUNCTIONS;
+    (code[0].start..code[code.len() - 1].end).contains(&pc)
+}
+
 /// A word that could be a switch jump-table entry: an aligned address inside a function but
 /// not its start. The digest leaves such words in the image out: the oracle runs lay the real
 /// tables over the image and some fixtures write them themselves, so only words like these can
@@ -1509,7 +1515,7 @@ mod tests {
 
     fn compare(new: fn(&mut Cpu)) {
         let setup = |c: &mut Cpu, _| {
-            c.pc = 0x1000;
+            c.pc = 0x0010_0008;
             rider(c);
             hold_live::<Rider>(c, RIDER);
         };

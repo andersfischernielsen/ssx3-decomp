@@ -3653,15 +3653,25 @@ mod tests {
     #[test]
     fn sif_dma_syscalls_unwind() {
         use ssx3_ee::s15::*;
-        let stubs: [(fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
-            (f_00424160__generated, sce_sif_set_dma_a, 34),
-            (f_00424140__generated, sce_sif_dma_stat_a, 38),
-            (f_00424150__generated, isce_sif_dma_stat_a, 1_321_002),
-            (f_00424170__generated, isce_sif_set_dma_a, 1_321_003),
+        let stubs: [(u32, fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
+            (0x0042_4160, f_00424160__generated, sce_sif_set_dma_a, 34),
+            (0x0042_4140, f_00424140__generated, sce_sif_dma_stat_a, 38),
+            (
+                0x0042_4150,
+                f_00424150__generated,
+                isce_sif_dma_stat_a,
+                1_321_002,
+            ),
+            (
+                0x0042_4170,
+                f_00424170__generated,
+                isce_sif_set_dma_a,
+                1_321_003,
+            ),
         ];
-        for (generated, typed, salt) in stubs {
+        for (entry, generated, typed, salt) in stubs {
             boundary_unwinding(generated, typed, 200, &|c, seed| {
-                c.pc = 0x0042_4160;
+                c.pc = entry;
                 let mut r = machine(c, seed, salt, 1);
                 for reg in [A0, A1, A2, A3] {
                     c.g[reg][0] = (crate::difftest::DATA + (r.next_u32() & 0xff0)) as u64;

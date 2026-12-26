@@ -126,7 +126,18 @@ struct Results {
     f0: bool,
 }
 
-/// What the function at `pc` returns (`results.tsv`).
+/// The first address of the function that `pc` is in, or `pc` itself if it is in none of the
+/// table (`PackVertex` has no row there).
+fn function_start(pc: u32) -> u32 {
+    let code = &ssx3_ee::FUNCTIONS;
+    let i = code.partition_point(|f| f.start <= pc);
+    match i.checked_sub(1).map(|i| &code[i]) {
+        Some(f) if pc < f.end => f.start,
+        _ => pc,
+    }
+}
+
+/// What the function that `pc` is in returns (`results.tsv` has its first address).
 fn results(pc: u32) -> Results {
     static RESULTS: LazyLock<HashMap<u32, Results>> = LazyLock::new(|| {
         include_str!("results.tsv")
@@ -148,7 +159,10 @@ fn results(pc: u32) -> Results {
             })
             .collect()
     });
-    RESULTS.get(&pc).copied().unwrap_or_default()
+    RESULTS
+        .get(&function_start(pc))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The frames below the fixture's `sp`: the two sides lay their buffers out differently there, so
@@ -291,10 +305,12 @@ fn boundary_inner(
         let run = |f: fn(&mut Cpu), generated: bool| {
             let mut c = super::fresh();
             setup(&mut c, seed);
-            // The results are looked up by it (`End::of`).
-            assert_ne!(
-                c.pc, 0,
-                "the fixture sets no `pc`, the address of the function"
+            // The results are looked up by it (`End::of`); `tools/fixture_pc.py` checks that it is
+            // the function under test.
+            assert!(
+                super::in_game_code(c.pc),
+                "the fixture's `pc` {:08x} is not the address of the function",
+                c.pc
             );
             super::fixture_in_ram(&c);
             if generated {
@@ -1271,7 +1287,7 @@ mod machine_rt_tests {
                 enter(c, 0x2000);
             },
             1,
-            &|c, _| c.pc = 0x1000,
+            &|c, _| c.pc = 0x0010_0008,
             Some(|_, args| {
                 let mut mapped = *args;
                 mapped[1] = 0;
