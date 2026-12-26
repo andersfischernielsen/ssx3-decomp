@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::world_painter_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,7 +111,6 @@ const GP_WORLD: i32 = -0x848;
 const WORLD_PAINTER_MAN: u32 = 0x84;
 #[cfg(test)]
 const MAN_CURRENT_PAINTER: u32 = 0x10;
-const PAINTER_NODES: u32 = 0x08;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -326,7 +326,7 @@ pub fn world_painter_man_debug_draw(c: &mut Cpu) -> R<()> {
     let man = c.lw(world.wrapping_add(WORLD_PAINTER_MAN)) as u32;
     let painter_full = sx(c.read_object::<GameModule, _>(man, |g| g.world));
     let painter = painter_full as u32;
-    let nodes_full = c.lw(painter.wrapping_add(PAINTER_NODES));
+    let nodes_full = sx(world_painter_man(c, painter));
     call_full(
         c,
         DEBUG_DRAW_CURRENT,
@@ -594,10 +594,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
+    use ssx3_game_base::world::World;
+
+    const PAINTER_NODES: u32 = 0x08;
 
     /// Gate word and magic of this module (`target/gate/native/n26/gates.tsv` row `worldpainterman`).
     const GATE: u32 = DATA + 0x3bd0;
@@ -1017,6 +1021,7 @@ mod tests {
             c.bus.write32(world + WORLD_PAINTER_MAN, man);
             c.bus.write32(man + MAN_CURRENT_PAINTER, painter);
             c.bus.write32(painter + PAINTER_NODES, nodes);
+            hold_live::<World>(c, painter);
             c.bus.write32(
                 CFG_UNWIND,
                 if seed % 7 == 0 {

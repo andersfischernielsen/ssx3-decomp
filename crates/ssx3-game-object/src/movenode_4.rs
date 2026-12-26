@@ -619,11 +619,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_intersect::mod_state::ModifierBlock;
 
     const OBJ_VIS_GROUP: u32 = 0x7d;
@@ -1150,6 +1152,7 @@ mod tests {
                     put32(c, slot_addr.wrapping_add(CACHE_PASS_MODE), pass_mode);
                 }
                 put32(c, WORLD, CACHE);
+                hold_live::<World>(c, WORLD);
                 put32(c, GRMAN + GFX_CAMERA_VT, GRMAN_VT);
                 set_slot(c, GRMAN_VT, GFX_DRAW_SLOT, delta_i16(seed, &mut r), T_DRAW);
                 let angle = match seed % 5 {

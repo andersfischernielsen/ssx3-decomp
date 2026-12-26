@@ -1051,10 +1051,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `instanceman_2`).
     const GATE: u32 = DATA + 0x2c80;
@@ -1439,6 +1441,7 @@ mod tests {
         );
         put32(c, GAME_GP + 0x16c8, C2_INST);
         put32(c, C2_INST, C2_HDR);
+        hold_live::<World>(c, C2_INST);
         put32(c, C2_HDR + 8, C2_TABLE);
         for i in 0..4u32 {
             let entry = C2_ENTRIES + 0x40 * i;

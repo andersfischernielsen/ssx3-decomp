@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -713,12 +714,12 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
         let focus = c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id);
         let idx = (sx(focus as u32) < 1) as u64;
         if state == 1 {
-            let cache = c.lw(world);
+            let cache = world_cache(c, world);
             let answered = call_full(
                 c,
                 STREAMER_CLEARANCE,
                 [
-                    sx((cache as u32).wrapping_add(CACHE_STREAMER)),
+                    sx(cache.wrapping_add(CACHE_STREAMER)),
                     idx,
                     sx(frame),
                     sx(frame.wrapping_add(0x10)),
@@ -805,7 +806,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
             [sx(frame), rider, 0, 0, 0, 0, 0, 0],
         )?;
         let view_distance = c.bus.read32(gp.wrapping_sub(GP_STREAM_VIEW_DISTANCE));
-        let cache = c.lw(world) as u32;
+        let cache = world_cache(c, world);
         c.sw(
             cache
                 .wrapping_add(CACHE_SLOT_STRIDE.wrapping_mul(idx as u32))
@@ -954,9 +955,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_5`).
     const GATE: u32 = DATA + 0x3550;
@@ -1811,6 +1814,7 @@ mod tests {
                 put32(c, PLAYER + PLAYER_RIDER, RIDER);
                 put32(c, VIEWS + VIEWS_CAMERA0, CAMERA);
                 put32(c, WORLD_OBJ, CACHE_OBJ);
+                hold_live::<World>(c, WORLD_OBJ);
                 put32(c, GAME_MODULE + GAME_MODULE_TRANSITION, TRANSITION);
                 put32(c, TRANSITION + 0x1c, TRANS_VT);
                 put32(

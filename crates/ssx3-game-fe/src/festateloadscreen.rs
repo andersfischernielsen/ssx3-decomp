@@ -10,6 +10,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -775,11 +776,11 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
     let riders = view_manager(c, module);
     if read(c, riders, 0x10) == 1 {
         let rider = read(c, riders, 4);
-        let owner = sx(gm(c, module, |g| g.world));
+        let world = gm(c, module, |g| g.world);
         let focus = c.read_object::<GameCamera, _>(rider as u32, |g| g.stream_focus_id);
         let side = u32::from(focus == 0);
-        let settings = read(c, owner, 0);
-        c.sw(field(settings, 0x250 + 0x50 * side), 0);
+        let cache = world_cache(c, world);
+        c.sw(cache.wrapping_add(0x250 + 0x50 * side), 0);
     }
     Ok(())
 }
@@ -1094,6 +1095,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1};
     use ssx3_game_base::difftest::{self, fakes};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::world::World;
 
     const DATA: u32 = 0x0108_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -1480,6 +1482,7 @@ mod tests {
         c.sw(MODULE + MODULE_HUD, u64::from(HUD));
         c.sw(MODULE + 0x10, u64::from(CONTROL + 0x84));
         c.sw(CONTROL + 0x84, u64::from(OPTIONAL + 0x100));
+        hold_live::<World>(c, CONTROL + 0x84);
         c.sw(MANAGER + 0x10, 3);
         c.sw(MANAGER + 0x14, 1);
         for index in 0..4 {

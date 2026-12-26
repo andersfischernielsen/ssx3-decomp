@@ -1899,8 +1899,10 @@ mod board_press_tests {
 mod slot32_expf_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (cluster n47).
@@ -2033,6 +2035,7 @@ mod slot32_expf_tests {
             c.bus.write32(gp(-0x3368), (1.0f32 / 30.0).to_bits());
             c.bus.write32(gp(0x16c8), OBJ_MAN);
             c.bus.write32(OBJ_MAN, OBJ_M);
+            hold_live::<World>(c, OBJ_MAN);
             c.bus.write32(OBJ_M + 8, OBJ_TABLES);
             for k in 0..8 {
                 let present = r.next_u32() % 4 != 0;

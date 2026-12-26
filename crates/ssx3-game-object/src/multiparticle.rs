@@ -1353,11 +1353,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const WORLD_TABLES: u32 = 0x00;
     const TABLES_SLOTS: u32 = 0x08;
@@ -2563,6 +2565,7 @@ mod tests {
             let inst_base = FIX + 0x3000;
             fill(c, &mut r, desc, 0x40 / 4);
             put32(c, world + WORLD_TABLES, tables);
+            hold_live::<World>(c, world);
             put32(c, tables + TABLES_SLOTS, table);
             put64(
                 c,
@@ -2729,6 +2732,7 @@ mod tests {
         put64(c, CFG + CFG_WORLD_RET, RAIL_HOLDER as u64);
         put32(c, CFG + CFG_CELL_RET, RAIL_CELL);
         put32(c, RAIL_HOLDER, RAIL_MGR);
+        hold_live::<World>(c, RAIL_HOLDER);
         put32(c, RAIL_MGR + 8, RAIL_TABLES);
         // Reference id: table selector 0 or 1 (the low byte), entry index 1..3.
         let sel = seed % 2;

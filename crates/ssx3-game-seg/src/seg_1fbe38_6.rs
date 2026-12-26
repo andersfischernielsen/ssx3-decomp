@@ -640,6 +640,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::world::World;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
 
@@ -1017,6 +1018,7 @@ mod tests {
         put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
         put32(c, GAME_GP.wrapping_sub(GP_FLOAT_SCALAR), r.next_u32());
         put32(c, TAGS, TAGS_TABLE);
+        hold_live::<World>(c, TAGS);
         put32(c, TAGS_TABLE.wrapping_add(8), SECTIONS);
         put32(c, SECTION.wrapping_add(0x1c), TAG_ENTRIES);
         put32(c, CTRL_ALLOC_RET, FX + 0x3_0000);

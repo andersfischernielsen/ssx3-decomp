@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_punch_fx;
+use ssx3_game_base::world::world_painter_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -148,7 +149,6 @@ const GP_PAINTER_ARG: u32 = 0x24a8;
 const WORLD_PAINTER: u32 = 0x84;
 #[cfg(test)]
 const PAINTER_QUERY_ROOT: u32 = 0x10;
-const QUERY_OBJECT: u32 = 0x08;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -353,7 +353,7 @@ pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> 
     let a1 = sx(gp.wrapping_add(GP_PAINTER_ARG));
     let painter = c.lw(world.wrapping_add(WORLD_PAINTER)) as u32;
     let a2 = sx(c.read_object::<GameModule, _>(painter, |g| g.world));
-    let a0 = c.lw((a2 as u32).wrapping_add(QUERY_OBJECT));
+    let a0 = sx(world_painter_man(c, a2 as u32));
     let v0 = call_full(c, WORLD_PAINTER_GET_QUERY, [a0, a1, a2, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(WLM_QUERY_PTR), v0);
     Ok(this_full)
@@ -446,11 +446,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
+
+    const QUERY_OBJECT: u32 = 0x08;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_10`).
@@ -793,6 +797,7 @@ mod tests {
             _ => r.next_u32(),
         };
         c.bus.write32(QUERY_ROOT + QUERY_OBJECT, query_obj);
+        hold_live::<World>(c, QUERY_ROOT);
         let p_nash = match seed % 4 {
             0 => 0u32,
             1 => F + 0x9000,

@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{call, enter};
+use ssx3_game_base::world::world_cache;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003a_6928, a_update_world, "World_Update"),
@@ -22,7 +23,7 @@ const STREAMER: u32 = 0x10;
 const STREAM_MANAGER: u32 = 0x300;
 
 fn update_world(c: &mut Cpu, world: u32) -> Flow {
-    let cache = c.lw(world);
+    let cache = sx(world_cache(c, world));
     call(c, UPDATE_CACHE, &[cache])?;
     Ok(())
 }
@@ -48,8 +49,10 @@ fn a_update_cache(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_game_base::object_calls::testing::*;
+    use ssx3_game_base::world::World;
     use ssx3_game_base::{journaled, scripted_callees};
 
     const WORLD: u32 = BASE + 0x1000;
@@ -83,6 +86,7 @@ mod tests {
             arm();
             machine(c, GATE, seed, 0x003a_6928, 1);
             put(c, WORLD, CACHE);
+            hold_live::<World>(c, WORLD);
             c.g[A0][0] = WORLD as u64;
         });
     }

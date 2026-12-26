@@ -30,7 +30,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_base::world::{Resource, world_resource};
+use ssx3_game_base::world::{
+    Resource, current_world, world_cache, world_resource, world_script_cache,
+};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -137,9 +139,6 @@ const WM_EVENTS: u32 = 0x44;
 // Globals (`gp = 0x4a30f0`).
 /// `cWScriptMan::TheWScriptMan` (`gp + 0xce8`).
 const THE_WSCRIPT_MAN: u32 = 0x004a_30f0 + 0xce8;
-/// `cWorld::m_pTheWorld` (`gp + 0x16c8`) and the world's script cache (`+0x4`).
-const THE_WORLD: u32 = 0x004a_30f0 + 0x16c8;
-const WORLD_SCRIPT_CACHE: u32 = 0x4;
 
 // A script stream (`cBxReplayFrame`): `Write(data, size)` is the virtual at slot 1, `Read` the
 // one at slot 2.
@@ -361,8 +360,8 @@ pub fn goto_task(c: &mut Cpu, this: u32, id: u32) -> R<()> {
 /// task's `WScriptTask_SaveState`.
 pub fn process_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     gvcall(c, stream, STREAM_VTABLE, SV_WRITE, &[this, 0x10])?;
-    let world = rd32(c, THE_WORLD);
-    let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
+    let world = current_world(c);
+    let cache = world_script_cache(c, world);
     let section = rd32(c, this + P_SECTION_ID);
     let base = gcall(c, CACHE_GET_DATA, [cache, section])?;
     let local = rd32(c, this + P_LOCAL);
@@ -818,15 +817,15 @@ const SECTION_SIZE: u32 = 12;
 /// `section count`: `cWorldCache_StreamerGetSectionCount` of the world's first word + 0x10.
 fn section_count(c: &mut Cpu, man: u32) -> R<i32> {
     let world = rd32(c, man + WM_WORLD);
-    let streamer = rd32(c, world);
-    Ok(gcall(c, WORLD_SECTION_COUNT, [streamer.wrapping_add(0x10)])? as i32)
+    let cache = world_cache(c, world);
+    Ok(gcall(c, WORLD_SECTION_COUNT, [cache.wrapping_add(0x10)])? as i32)
 }
 
 /// Whether script section `i` has a local table: its descriptor (`world->cache->sections`, 12
 /// bytes each) has a kind of 2 or more (signed halfword) and a non-null word at `+8`.
 fn section_has_table(c: &mut Cpu, man: u32, i: i32) -> bool {
     let world = rd32(c, man + WM_WORLD);
-    let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
+    let cache = world_script_cache(c, world);
     let sections = read_cache(c, cache).entries;
     let d = sections.wrapping_add((i as u32).wrapping_mul(SECTION_SIZE));
     (c.lh(d) as i64) >= 2 && rd32(c, d + 8) != 0
@@ -889,7 +888,7 @@ pub fn man_unload_section(c: &mut Cpu, this: u32, section: u32) -> R<()> {
 pub fn man_unload_section_and_free(c: &mut Cpu, this: u32, section: u32) -> R<()> {
     gcall(c, MAN_UNLOAD_SECTION, [this, section])?;
     let world = rd32(c, this + WM_WORLD);
-    let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
+    let cache = world_script_cache(c, world);
     let sections = read_cache(c, cache).entries;
     gcall(
         c,
@@ -1187,7 +1186,7 @@ pub fn man_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         wr32(c, this + WM_COLLECT_WORDS + 4 * i, u32::MAX);
     }
     gcall(c, RESET_COLLECT_SET, [this + WM_COLLECT_SET])?;
-    let world = rd32(c, THE_WORLD);
+    let world = current_world(c);
     wr32(c, THE_WSCRIPT_MAN, this);
     wr32(c, this + WM_WORLD, world);
     gcall(c, MEM_SET, [this + WM_GLOBAL_TABLES, 0, 0xc8])?;
@@ -1627,8 +1626,8 @@ const NAME_PROCESS_LOCAL_TABLE: u32 = 0x0049_0000 - 0x6778;
 /// the stream with the section's script base, then load each task (`WScriptTask_LoadState`).
 pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()> {
     gvcall(c, stream, STREAM_VTABLE, SV_READ, &[this, 0x10, a3])?;
-    let world = rd32(c, THE_WORLD);
-    let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
+    let world = current_world(c);
+    let cache = world_script_cache(c, world);
     let section = rd32(c, this + P_SECTION_ID);
     let base = gcall(c, CACHE_GET_DATA, [cache, section])?;
     let old = rd32(c, this + P_LOCAL);
@@ -1858,7 +1857,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
+    use crate::difftest::store32;
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use ssx3_game_base::world::World;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -2051,6 +2053,7 @@ mod tests {
         put32(c, STREAM, SVT);
         put32(c, GAME_GP + 0x16c8, WORLD);
         put32(c, WORLD + 4, CACHE);
+        hold_live::<World>(c, WORLD);
         let active = pick(r, &[0, 1, 1]);
         put32(c, IS_ACTIVE, active);
     }
@@ -2539,7 +2542,7 @@ mod tests {
     fn base2(c: &mut Cpu, r: &mut Rng) {
         base(c, r);
         arm2(c);
-        put32(c, WORLD, XOBJ);
+        store32(c, WORLD, XOBJ);
         put32(c, CACHE + 4, SECARR);
         put32(c, MAN + WM_WORLD, WORLD);
     }

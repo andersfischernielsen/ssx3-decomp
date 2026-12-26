@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,7 +110,6 @@ const RIDER_SLOT7_FN: u32 = 0x3c;
 const SECTION_EVENT_INDEX: u32 = 0x1bc;
 const VIEWS_CAMERA0: u32 = 0x04;
 const VIEWS_FIELD_10: u32 = 0x10;
-const WORLD_CACHE: u32 = 0x00;
 const CACHE_SLOT_F0: u32 = 0x250;
 const CACHE_SLOT_STRIDE: u32 = 0x50;
 
@@ -392,13 +392,13 @@ pub fn game_state_reset_exit(c: &mut Cpu, this: u64) -> R<u64> {
     let camera = lw32(c, views.wrapping_add(VIEWS_CAMERA0));
     let world = c.read_object::<GameModule, _>(game, |g| g.world);
     let player_index = sx(c.read_object::<GameCamera, _>(camera, |g| g.stream_focus_id) as u32);
-    let table = lw32(c, world.wrapping_add(WORLD_CACHE));
+    let cache = world_cache(c, world);
     let slot = if player_index < 1 {
         CACHE_SLOT_STRIDE
     } else {
         0
     };
-    let slot_base = table.wrapping_add(slot);
+    let slot_base = cache.wrapping_add(slot);
     c.sw(slot_base.wrapping_add(CACHE_SLOT_F0), 0);
     Ok(sx(slot))
 }
@@ -740,10 +740,14 @@ mod tests {
     const CAMERA_PLAYER_INDEX: u32 = 0xb0;
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
+
+    const WORLD_CACHE: u32 = 0x00;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_3`).
     const GATE: u32 = DATA + 0x3530;
@@ -1396,6 +1400,7 @@ mod tests {
             put32(c, GAME + GM_VIEWS, VIEWS);
             put32(c, GAME + GM_WORLD, WORLD);
             put32(c, WORLD + WORLD_CACHE, CACHE_TABLE);
+            hold_live::<World>(c, WORLD);
             put32(c, VIEWS + VIEWS_CAMERA0, CAMERA);
             c.bus.write8(
                 RACE_SETTINGS.wrapping_add(RACE_NETWORK),

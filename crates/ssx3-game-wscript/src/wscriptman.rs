@@ -36,7 +36,9 @@ use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
-use ssx3_game_base::world::{Resource, find_instance, world_resource};
+use ssx3_game_base::world::{
+    Resource, find_instance, world_cache, world_resource, world_script_cache,
+};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -135,7 +137,6 @@ const CLASS_SCRIPT0: u32 = 0;
 const CLASS_SCRIPT1: u32 = 1;
 const CLASS_KILL: u32 = 4;
 const NO_SCRIPT: u64 = u64::MAX;
-const CACHE_TABLE: u32 = 0x4;
 #[cfg(test)]
 const TABLE_RECORDS: u32 = 0x4;
 const RECORD_SIZE: u32 = 12;
@@ -465,9 +466,9 @@ pub fn wscript_man_is_scripted_instance(c: &mut Cpu, man: u32, obj: u32) -> R<bo
     if rd32(c, obj + OBJ_VIRTUAL) != 0 {
         return Ok(true);
     }
-    let cache = rd32(c, man + WM_CACHE);
+    let world = rd32(c, man + WM_CACHE);
     let id = c.lbu(obj + OBJ_SCRIPT_ID) as u32;
-    let scripts = rd32(c, cache + CACHE_TABLE);
+    let scripts = world_script_cache(c, world);
     let records = read_cache(c, scripts).entries;
     let record = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     if c.lh(record) as u32 != RECORD_TYPE_SCRIPTED {
@@ -1567,11 +1568,7 @@ const STATE_SIZE: u32 = 0x28c;
 
 /// The manager fields the shutdown clears (`+0x290`..`+0x2a8`).
 const SHUTDOWN_CLEARED: [u32; 5] = [0x290, 0x294, 0x298, 0x2a4, 0x2a8];
-/// The world cache: its info (`+0`; the section count lives at `info + 0x10`) and the data
-/// of the script cache (`+4`).
-const WORLD_INFO: u32 = 0x0;
 const INFO_STREAMER: u32 = 0x10;
-const WORLD_CACHE: u32 = 0x4;
 const SECTION_TYPE_SHUTDOWN: u32 = 3;
 
 /// The game-path flag byte and the mission-mode byte.
@@ -1600,9 +1597,9 @@ pub fn wscript_man_focus_enter(c: &mut Cpu, man: u32, obj: u32) -> R<()> {
         }
         return Ok(());
     }
-    let cache = rd32(c, man + WM_CACHE);
+    let world = rd32(c, man + WM_CACHE);
     let id = c.lbu(obj + OBJ_SCRIPT_ID) as u32;
-    let scripts = rd32(c, cache + CACHE_TABLE);
+    let scripts = world_script_cache(c, world);
     let records = read_cache(c, scripts).entries;
     let record = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     if c.lh(record) as u32 != RECORD_TYPE_SCRIPTED {
@@ -1647,7 +1644,7 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             if table != 0 {
                 stream_write(c, stream, &[buf + 4, 4])?;
                 let world = rd32(c, this + WM_CACHE);
-                let cache = rd32(c, world + WORLD_CACHE);
+                let cache = world_script_cache(c, world);
                 let data = gcall(c, CACHE_GET_DATA, [cache, j])?;
                 let table = rd32(c, tables.wrapping_add(4 * j));
                 gcall(c, LUNO_TABLE_WRITE, [table, stream, data])?;
@@ -1789,7 +1786,7 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this + off, 0);
     }
     let world = rd32(c, this + WM_CACHE);
-    let info = rd32(c, world + WORLD_INFO);
+    let info = world_cache(c, world);
     gcall(
         c,
         STREAMER_SECTION_COUNT,
@@ -1800,7 +1797,7 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
     if sections > 0 {
         loop {
             let world = rd32(c, this + WM_CACHE);
-            let scripts = rd32(c, world + CACHE_TABLE);
+            let scripts = world_script_cache(c, world);
             let records = read_cache(c, scripts).entries;
             let record = records.wrapping_add((i as u32).wrapping_mul(RECORD_SIZE));
             if c.lh(record) as u32 == SECTION_TYPE_SHUTDOWN {
@@ -3001,7 +2998,7 @@ pub fn wscript_man_load_state(c: &mut Cpu, man: u32, stream: u32) -> R<()> {
                 gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf + 4, 4])?;
                 i = i.wrapping_add(1);
                 let world = rd32(c, man + WM_CACHE);
-                let cache = rd32(c, world + WORLD_CACHE);
+                let cache = world_script_cache(c, world);
                 let index = rd32(c, buf + 4);
                 let data = gcall(c, CACHE_GET_DATA, [cache, index])?;
                 let index = rd32(c, buf + 4);
@@ -4375,7 +4372,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
+    use crate::difftest::store32;
     use crate::difftest::{DATA, Rng};
+    use ssx3_game_base::world::World;
+
+    const CACHE_TABLE: u32 = 0x4;
+    const WORLD_INFO: u32 = 0x0;
+    const WORLD_CACHE: u32 = 0x4;
 
     const CACHE_HANDLES: u32 = 0x0;
     const HANDLES_BY_LOW: u32 = 0x8;
@@ -4995,6 +4999,7 @@ mod tests {
             put32(c, MAN + WM_HUD_HANDLE, (rec << 8) | low);
             put32(c, MAN + WM_HUD_PLAYER, r.next_u32() % 3);
             put32(c, CACHE + CACHE_HANDLES, HANDLES);
+            hold_live::<World>(c, CACHE);
             put32(c, HANDLES + HANDLES_BY_LOW, BY_LOW);
             for i in 0..3 {
                 put32(c, BY_LOW + 4 * i, pick(r, &[0, ENTRY, ENTRY]));
@@ -5125,6 +5130,7 @@ mod tests {
         run(o, t, 0x0030_a310, 600, &|c, r, _| {
             put32(c, MAN + WM_CACHE, CACHE);
             put32(c, CACHE + CACHE_TABLE, SCRIPTS);
+            hold_live::<World>(c, CACHE);
             put32(c, SCRIPTS + TABLE_RECORDS, RECORDS);
             put32(c, OBJ + OBJ_VIRTUAL, pick(r, &[0, 0, 0, 0x0090_0400]));
             let id = r.next_u32() % 3;
@@ -6087,6 +6093,7 @@ mod tests {
     fn lookup_tables(c: &mut Cpu, r: &mut Rng) {
         put32(c, MAN + WM_CACHE, CACHE);
         put32(c, CACHE + CACHE_TABLE, SCRIPTS);
+        hold_live::<World>(c, CACHE);
         put32(c, SCRIPTS + TABLE_RECORDS, RECORDS);
         for i in 0..3 {
             let rec = pick(r, &[3, 3, 1, 0x1_0003]);
@@ -6142,6 +6149,7 @@ mod tests {
                 put32(c, MAN + WM_CACHE, CACHE);
                 let v = r.next_u32();
                 put32(c, CACHE + WORLD_CACHE, v);
+                hold_live::<World>(c, CACHE);
                 let live = pick(r, &[0, 1, 5, 50]);
                 for i in 0..50 {
                     let t = if r.next_u32() % 50 < live { TABLE_A } else { 0 };
@@ -6310,7 +6318,7 @@ mod tests {
                 lookup_tables(c, r);
                 put32(c, MAN, r.next_u32());
                 let info = r.next_u32();
-                put32(c, CACHE, info);
+                store32(c, CACHE, info);
                 for off in SHUTDOWN_CLEARED {
                     put32(c, MAN + off, r.next_u32());
                 }
@@ -6470,6 +6478,7 @@ mod tests {
             &|c, r, _| {
                 put32(c, WORLD_PTR, WORLD_X);
                 put32(c, WORLD_X, WCACHE);
+                hold_live::<World>(c, WORLD_X);
                 put32(c, WCACHE + HANDLES_BY_LOW, SECTIONS);
                 put32(c, SECTIONS, pick(r, &[SECT_A, SECT_A, 0]));
                 put32(c, SECTIONS + 4, pick(r, &[SECT_B, 0]));
@@ -6972,6 +6981,7 @@ mod tests {
         run(o, t, 0x0030_bfc0, 600, &|c, r, _| {
             put32(c, WORLD_PTR, G_WORLD);
             put32(c, G_WORLD + WORLD_INFO, G_CACHE);
+            hold_live::<World>(c, G_WORLD);
             put32(c, G_CACHE + HANDLES_BY_LOW, G_SETS);
             put32(c, G_SETS + 12, 0);
             for i in 0..3u32 {
@@ -7087,6 +7097,7 @@ mod tests {
                 put32(c, MAN + WM_CACHE, CACHE);
                 let v = r.next_u32();
                 put32(c, CACHE + WORLD_CACHE, v);
+                hold_live::<World>(c, CACHE);
                 let live = pick(r, &[0, 1, 5, 50]);
                 for i in 0..50 {
                     let t = if r.next_u32() % 50 < live { TABLE_A } else { 0 };
@@ -7122,6 +7133,7 @@ mod tests {
                 put32(c, MAN + WM_CACHE, CACHE);
                 let v = r.next_u32();
                 put32(c, CACHE + WORLD_CACHE, v);
+                hold_live::<World>(c, CACHE);
                 for i in 0..50 {
                     put32(c, MAN + WM_TABLES + 4 * i, 0);
                 }

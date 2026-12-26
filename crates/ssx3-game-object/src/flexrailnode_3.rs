@@ -989,10 +989,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word, magic and fixture range (DATA + 0xa0000 .. DATA + 0xad000).
     const GATE: u32 = DATA + 0x2c30;
@@ -1492,6 +1494,7 @@ mod tests {
                 c.bus.write32(node + NODE_LINK_ID, (hi << 8) | lo);
                 c.bus.write32(node + NODE_BONE, r.next_u32());
                 c.bus.write32(WCELL, world_obj);
+                hold_live::<World>(c, WCELL);
                 c.bus.write32(world_obj + 8, sets);
                 let mode = seed % 5;
                 for i in 0..4u32 {

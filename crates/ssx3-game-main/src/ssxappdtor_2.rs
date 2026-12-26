@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -542,10 +543,10 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
     } else {
         false
     };
-    let world_obj = sx(c.read_object::<GameModule, _>(low, |g| g.world));
+    let world = c.read_object::<GameModule, _>(low, |g| g.world);
     if ready {
-        let inner = c.lw(world_obj as u32);
-        c.sw((inner as u32).wrapping_add(WORLD_INNER_FLAG), 1);
+        let cache = world_cache(c, world);
+        c.sw(cache.wrapping_add(WORLD_INNER_FLAG), 1);
         c.object::<GameModule>(low).stream_paused = 0;
         let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
         c.object::<GameModule>(low).flush_streamer = 0;
@@ -555,8 +556,8 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
         return Ok(1);
     }
 
-    let inner = c.lw(world_obj as u32);
-    c.sw((inner as u32).wrapping_add(WORLD_INNER_FLAG), 0);
+    let cache = world_cache(c, world);
+    c.sw(cache.wrapping_add(WORLD_INNER_FLAG), 0);
     let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
     call_full(c, WORLD_UPDATE, [world, 0, 0, 0, 0, 0, 0, 0])?;
     let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
@@ -590,8 +591,8 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
             VIEW_MAN_UPDATE_STREAM_FOCUS,
             [views, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let world_obj = sx(c.read_object::<GameModule, _>(low, |g| g.world));
-        let cache = c.lw(world_obj as u32);
+        let world = c.read_object::<GameModule, _>(low, |g| g.world);
+        let cache = sx(world_cache(c, world));
         call_full(c, WORLD_CACHE_FLUSH, [cache, 0, 0, 0, 0, 0, 0, 0])?;
         c.object::<GameModule>(low).flush_streamer = 0;
     }
@@ -1085,11 +1086,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::input::Input;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3640;
@@ -2072,6 +2075,7 @@ mod tests {
             fill(c, &mut r, GFX_VT, 0x200 / 4);
             put32(c, SELF + MODULE_WORLD, WORLD);
             put32(c, WORLD, INNER);
+            hold_live::<World>(c, WORLD);
             put32(c, SELF + MODULE_SECTIONS, SECTION);
             put32(c, SELF + MODULE_VIEW_MAN, VIEW);
             put32(c, GAME_GP.wrapping_sub(0x854), GFX);

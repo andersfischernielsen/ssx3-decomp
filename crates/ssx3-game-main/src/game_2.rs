@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -209,11 +210,10 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 /// The world-cache view pointer the update/request calls take in `a0`:
 /// `*(*(game + 0x10)) + 0x10` with `game = *(self + 0x1b0)`.
-fn world_cache(c: &mut Cpu, this: u32) -> u32 {
+fn world_streamer(c: &mut Cpu, this: u32) -> u32 {
     let game = rd32(c, this.wrapping_add(SELF_GAME));
     let holder = c.read_object::<GameModule, _>(game, |g| g.world);
-    let view = rd32(c, holder);
-    view.wrapping_add(VIEW_CACHE)
+    world_cache(c, holder).wrapping_add(VIEW_CACHE)
 }
 
 // --- SectionMan_Update (0x0022d8d8). -----------------------------------------------------------
@@ -282,7 +282,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                     force_off = true;
                 }
                 STATE_FIVE => {
-                    let cache = world_cache(c, this);
+                    let cache = world_streamer(c, this);
                     let released = call_full(
                         c,
                         RELEASE_SECTION,
@@ -296,7 +296,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                     busy = true;
                 }
                 STATE_SIX => {
-                    let cache = world_cache(c, this);
+                    let cache = world_streamer(c, this);
                     let resident = call_full(
                         c,
                         SECTION_RESIDENT,
@@ -311,7 +311,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                     }
                 }
                 STATE_SEVEN => {
-                    let cache = world_cache(c, this);
+                    let cache = world_streamer(c, this);
                     let unloaded = call_full(
                         c,
                         SECTION_UNLOADED,
@@ -324,7 +324,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                     }
                 }
                 STATE_EIGHT => {
-                    let cache = world_cache(c, this);
+                    let cache = world_streamer(c, this);
                     let resident = call_full(
                         c,
                         SECTION_RESIDENT,
@@ -334,7 +334,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                         wr32(c, rec.wrapping_add(SECTION_STATE), 2);
                         let game = c.lw(this.wrapping_add(SELF_GAME));
                         call_full(c, INVALIDATE_FOCUS, [game, section_full, 0, 0, 0, 0, 0, 0])?;
-                        let cache2 = world_cache(c, this);
+                        let cache2 = world_streamer(c, this);
                         call_full(
                             c,
                             ACTIVATE_SECTION,
@@ -367,7 +367,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
 
     if !busy && pending {
         let mut n_full = call_full(c, NEXT_QUEUED, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let cache = world_cache(c, this);
+        let cache = world_streamer(c, this);
         let count_full = call_full(c, SECTION_COUNT, [sx(cache), 0, 0, 0, 0, 0, 0, 0])?;
         let prefix = if count_full < 2 {
             PREFIX_SINGLE
@@ -397,9 +397,9 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                     let prio_at = SKY_PRIORITY.wrapping_add((sky_raw as u32).wrapping_mul(4));
                     c.lwc1(12, prio_at);
                     let game = c.lw(this.wrapping_add(SELF_GAME));
-                    let holder = sx(c.read_object::<GameModule, _>(game as u32, |g| g.world));
-                    let view = c.lw(holder as u32);
-                    let cache2 = sx((view as u32).wrapping_add(VIEW_CACHE));
+                    let holder = c.read_object::<GameModule, _>(game as u32, |g| g.world);
+                    let view = world_cache(c, holder);
+                    let cache2 = sx(view.wrapping_add(VIEW_CACHE));
                     let requested =
                         call_full(c, REQUEST_SECTION, [cache2, section_full, 0, 0, 0, 0, 0, 0])?;
                     if state_raw == 3 {
@@ -432,13 +432,13 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
         wr32(c, this.wrapping_add(SELF_RATE), 3);
     } else {
         let game = c.lw(this.wrapping_add(SELF_GAME));
-        let holder = sx(c.read_object::<GameModule, _>(game as u32, |g| g.world));
-        let view = c.lw(holder as u32);
-        let active = c.lw((view as u32).wrapping_add(VIEW_ACTIVE));
+        let holder = c.read_object::<GameModule, _>(game as u32, |g| g.world);
+        let view = world_cache(c, holder);
+        let active = c.lw(view.wrapping_add(VIEW_ACTIVE));
         if active == 0 {
             wr32(c, this.wrapping_add(SELF_RATE), 0);
         } else {
-            let visible = c.lw((view as u32).wrapping_add(VIEW_VISIBLE));
+            let visible = c.lw(view.wrapping_add(VIEW_VISIBLE));
             if visible != 0 {
                 wr32(c, this.wrapping_add(SELF_RATE), 1);
             } else {
@@ -492,11 +492,11 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
     }
 
     let game = c.lw(this.wrapping_add(SELF_GAME));
-    let holder = sx(c.read_object::<GameModule, _>(game as u32, |g| g.world));
-    let view = c.lw(holder as u32);
+    let holder = c.read_object::<GameModule, _>(game as u32, |g| g.world);
+    let view = world_cache(c, holder);
     let rate = c.lw(this.wrapping_add(SELF_RATE)) as u32;
     let rate_value = c.lw(RATES.wrapping_add(rate.wrapping_mul(4)));
-    let stream = sx((view as u32).wrapping_add(VIEW_STREAM_MAN));
+    let stream = sx(view.wrapping_add(VIEW_STREAM_MAN));
     call_full(c, SET_RATE, [stream, rate_value, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
@@ -623,9 +623,9 @@ pub fn section_man_request_activate(c: &mut Cpu, self_full: u64, idx_full: u64) 
             ACTIVATE_TO_TWO => {
                 wr32(c, rec.wrapping_add(SECTION_STATE), 2);
                 let game = c.lw((self_full as u32).wrapping_add(SELF_GAME));
-                let holder = sx(c.read_object::<GameModule, _>(game as u32, |g| g.world));
-                let view = c.lw(holder as u32);
-                let cache = sx((view as u32).wrapping_add(VIEW_CACHE));
+                let holder = c.read_object::<GameModule, _>(game as u32, |g| g.world);
+                let view = world_cache(c, holder);
+                let cache = sx(view.wrapping_add(VIEW_CACHE));
                 let world = c.lw(rec.wrapping_add(SECTION_WORLD));
                 call_full(c, ACTIVATE_SECTION, [cache, world, 0, 0, 0, 0, 0, 0])?;
                 changed = true;
@@ -851,7 +851,7 @@ pub fn section_man_init(c: &mut Cpu) -> R<Option<u32>> {
                 stage = InitStage::SectionLoop;
             }
             InitStage::SectionLoop => {
-                let cache = world_cache(c, st.self_full as u32);
+                let cache = world_streamer(c, st.self_full as u32);
                 let count_full = call_full(c, SECTION_COUNT, [sx(cache), 0, 0, 0, 0, 0, 0, 0])?;
                 if st.j_full < count_full {
                     if back_edge_unwinds(c, INIT_COMPARE) {
@@ -869,7 +869,7 @@ pub fn section_man_init(c: &mut Cpu) -> R<Option<u32>> {
                     SECTION_ENTRY,
                     [st.iface_full, st.i_full, 0, 0, 0, 0, 0, 0],
                 )?;
-                let cache = world_cache(c, st.self_full as u32);
+                let cache = world_streamer(c, st.self_full as u32);
                 let world_name_full = call_full(
                     c,
                     STREAMER_GET_SECTION,
@@ -1011,10 +1011,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `game_2`).
     const GATE: u32 = DATA + 0x3410;
@@ -1384,6 +1386,7 @@ mod tests {
             put32(c, this + SELF_GAME, game);
             put32(c, game + GAME_HOLDER, holder);
             put32(c, holder, view);
+            hold_live::<World>(c, holder);
             put32(c, view + VIEW_ACTIVE, r.next_u32() & 1);
             put32(c, view + VIEW_VISIBLE, r.next_u32() & 1);
             put32(c, this + SELF_SKY_PENDING, (r.next_u32() % 3 == 0) as u32);
@@ -1616,6 +1619,7 @@ mod tests {
                 put32(c, this + SELF_GAME, game);
                 put32(c, game + GAME_HOLDER, holder);
                 put32(c, holder, view);
+                hold_live::<World>(c, holder);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | idx as u64;
             },
@@ -1705,6 +1709,7 @@ mod tests {
             put32(c, this + SELF_GAME, game);
             put32(c, game + GAME_HOLDER, holder);
             put32(c, holder, view);
+            hold_live::<World>(c, holder);
             for k in 0..50u32 {
                 let rec = SECTION_TABLE + SECTION_STRIDE * k;
                 put32(c, rec, r.next_u32());

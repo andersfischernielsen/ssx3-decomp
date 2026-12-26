@@ -658,6 +658,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
 
@@ -760,6 +762,7 @@ mod tests {
     fn seed_cache(c: &mut Cpu, r: &mut Rng) {
         put32(c, GAME_GP.wrapping_add(GP_WORLD_CACHE), CACHE);
         put32(c, CACHE, CACHE_X);
+        hold_live::<World>(c, CACHE);
         put32(c, CACHE_X + 8, SECTIONS);
         for sec in 0..4u32 {
             put32(c, SECTIONS + 4 * sec, SECTION + 0x40 * sec);
