@@ -28,6 +28,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -554,6 +555,9 @@ pub fn input_sync_add_remote_pad(c: &mut Cpu, this: u64, input_map: u64) -> R<u6
         MEM_ALLOC_NAMED,
         [VALUE_PAIR_SIZE as u64, TAG_SYNCED_INPUT, 0, 0, 0, 0, 0, 0],
     )?;
+    if object as u32 != 0 {
+        c.object::<Input>(object as u32);
+    }
     let target_word = c.lw(record.wrapping_add(PAD_TARGET));
     let _ = call_full(
         c,

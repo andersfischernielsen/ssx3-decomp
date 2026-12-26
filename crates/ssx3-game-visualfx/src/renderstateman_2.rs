@@ -14,7 +14,7 @@
 //! and 1/count reciprocals, the colour byte conversions) through [`FpuF32`] and its vector
 //! add/subtract and scalar multiply through [`VuF32`] in the old operation order; the vertex
 //! arrays are written at the old stack layout so their bytes are identical. The weather
-//! getters move raw words (the virtual callee answers a pointer and `lwc1` reads the word).
+//! getters read the query data's typed `WpWeather` fields.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart
 //! from the air-streamer's vertex arrays), stale argument registers for callees that ignore
@@ -22,16 +22,18 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, set_fret};
+use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_base::world_painter::{WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,11 +86,9 @@ const VFX_AVALANCHE_SIZE: u32 = 0x04;
 /// `gp + 0xa90`: the AI visual-effects manager singleton.
 const GP_AI_VFX_MAN: u32 = 0xa90;
 
-/// World-painter view table (`D_004FA370`), `0xf0` bytes per view.
-const WP_TABLE: u32 = 0x004f_a370;
-const WP_STRIDE: u32 = 0xf0;
+/// The weather query's holder in a view's render-state entry (`D_004FA370`, `0xf0` bytes
+/// per view).
 const WP_WEATHER_HOLDER: u32 = 0x20;
-const WP_OBJ_VTABLE: u32 = 0x04;
 
 /// World-painter getter results latched by `PS2VisualEffectsMan_ApplyWorldPainter`.
 const GP_PAINTER_READY: u32 = 0x1238;
@@ -272,20 +272,6 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = old;
     }
     r
-}
-
-/// `float` getter helper: entry -> holder (+0x20) -> object -> vtable -> slot; call
-/// `object + delta`, then load the float at the pointer the callee answers.
-fn weather_float(c: &mut Cpu, view: u32, slot: u32) -> R<FpuF32> {
-    let entry = WP_TABLE.wrapping_add(view.wrapping_mul(WP_STRIDE));
-    let holder = rd32(c, entry.wrapping_add(WP_WEATHER_HOLDER));
-    let obj = rd32(c, holder);
-    let vt = rd32(c, obj.wrapping_add(WP_OBJ_VTABLE));
-    let delta = c.lh(vt.wrapping_add(slot));
-    let target = rd32(c, vt.wrapping_add(slot).wrapping_add(4));
-    let this = sx(obj.wrapping_add(delta as u32));
-    let ptr = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])? as u32;
-    Ok(FpuF32(rd32(c, ptr)))
 }
 
 // --- cAirStreamerFX_Render (0x002ef950). -------------------------------------------------------
@@ -767,35 +753,37 @@ pub fn ps2_visual_effects_man_create(c: &mut Cpu) -> R<u64> {
 
 // --- WorldPainter weather getters (0x2ee8a0/0x2ee8e8/0x2ee930/0x2ee978). ----------------------
 
-/// `float WorldPainter_GetWeather80(int view)` (0x2ee8a0): weather slot `+0x1d0`.
-pub fn world_painter_get_weather80(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    weather_float(c, view, 0x1d0)
+/// A float getter of the view's weather data.
+fn world_painter_weather_getter(
+    c: &mut Cpu,
+    view: u32,
+    field: impl FnOnce(&WpWeather) -> FpuF32,
+) -> FpuF32 {
+    let data = query_data(c, view, WP_WEATHER_HOLDER);
+    read_kind::<WpWeather, _>(c, data, field)
 }
 
-/// `float WorldPainter_GetWeather88(int view)` (0x2ee8e8): weather slot `+0x1d8`.
-pub fn world_painter_get_weather88(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    weather_float(c, view, 0x1d8)
+/// `float WorldPainter_GetWeather80(int view)` (0x2ee8a0): the fluff colour's alpha.
+pub fn world_painter_get_weather80(c: &mut Cpu, view: u32) -> FpuF32 {
+    world_painter_weather_getter(c, view, |k| k.fluff_colour_a)
 }
 
-/// `float WorldPainter_GetWeather90(int index)` (0x2ee930): weather slot `+0x1e0`.
-pub fn world_painter_get_weather90(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    weather_float(c, view, 0x1e0)
+/// `float WorldPainter_GetWeather88(int view)` (0x2ee8e8): the fluff colour's red.
+pub fn world_painter_get_weather88(c: &mut Cpu, view: u32) -> FpuF32 {
+    world_painter_weather_getter(c, view, |k| k.fluff_colour_r)
 }
 
-/// `float WorldPainter_GetWeather98(int index)` (0x2ee978): weather slot `+0x1e8`.
-pub fn world_painter_get_weather98(c: &mut Cpu, view: u32) -> R<FpuF32> {
-    weather_float(c, view, 0x1e8)
+/// `float WorldPainter_GetWeather90(int index)` (0x2ee930): the fluff colour's green.
+pub fn world_painter_get_weather90(c: &mut Cpu, view: u32) -> FpuF32 {
+    world_painter_weather_getter(c, view, |k| k.fluff_colour_g)
+}
+
+/// `float WorldPainter_GetWeather98(int index)` (0x2ee978): the fluff colour's blue.
+pub fn world_painter_get_weather98(c: &mut Cpu, view: u32) -> FpuF32 {
+    world_painter_weather_getter(c, view, |k| k.fluff_colour_b)
 }
 
 // --- Adapters (thin register layer). -----------------------------------------------------------
-
-fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
@@ -857,27 +845,27 @@ fn a_ps2_visual_effects_man_create(c: &mut Cpu) {
 }
 
 fn a_world_painter_get_weather80(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather80(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_weather80(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_weather88(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather88(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_weather88(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_weather90(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather90(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_weather90(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 fn a_world_painter_get_weather98(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_get_weather98(c, arg(c, 0));
-    done_f0(c, ra, r);
+    let value = world_painter_get_weather98(c, arg(c, 0));
+    set_fret(c, value);
+    ret(c);
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -947,6 +935,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -962,7 +951,6 @@ mod tests {
     const CFG_COUNTER: u32 = CFG;
     const CFG_ISNULL: u32 = CFG + 0x08;
     const CFG_ALLOC: u32 = CFG + 0x10;
-    const CFG_WEATHER_PTR: u32 = CFG + 0x18;
     const SELF: u32 = FIX + 0x1000;
     const RIDER: u32 = FIX + 0x2000;
     const RIDER_MODEL: u32 = 0x780;
@@ -980,14 +968,9 @@ mod tests {
     const WORLD: u32 = FIX + 0x2_1000;
     const GAME: u32 = FIX + 0x2_1100;
     const ST: u32 = FIX + 0x2_1200;
-    const HOLDER: u32 = FIX + 0x2_2000;
-    const OBJ: u32 = FIX + 0x2_2100;
     const WVT: u32 = FIX + 0x2_2200;
-    const VALUE: u32 = FIX + 0x2_3000;
     const ALLOC: u32 = FIX + 0x2_8000;
     const OBJECT: u32 = FIX + 0x3_0000;
-
-    const WEATHER_TARGET: u32 = 0x002e_f0e8;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -1014,18 +997,6 @@ mod tests {
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
-
-    fn fake_weather_target(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_weather_target),
-                ssx3_ee::s09::f_002ef0e8__generated,
-            );
-        }
-        c.g[V0][0] = c.bus.read64(CFG_WEATHER_PTR);
-        c.pc = c.g[RA][0] as u32;
-    }
 
     macro_rules! float_getter_fake {
         ($name:ident, $addr:literal, $gen:ident $(,)?) => {
@@ -1163,7 +1134,6 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook_slot!(fake_weather_target, s09, OVERRIDE_002EF0E8);
             hook_slot!(fake_get_fog08, s09, OVERRIDE_002EE9C0);
             hook_slot!(fake_get_fog10, s09, OVERRIDE_002EEA08);
             hook_slot!(fake_get_fog18, s09, OVERRIDE_002EEA50);
@@ -1203,21 +1173,6 @@ mod tests {
             }
             fn $new(c: &mut Cpu) {
                 $adm(c);
-            }
-        };
-    }
-
-    macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
-            fn $new(c: &mut Cpu) {
-                $adm(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
             }
         };
     }
@@ -1581,98 +1536,57 @@ mod tests {
     }
 
     // --- WorldPainter weather getters. ---------------------------------------------------------
-    // Branches: none; views 0..3 and -1 (wrapped table index), signed slot deltas (0, +/-
-    // extremes/random), the pointer loaded from the returned pointer (0, +-1, edge/random),
-    // and the whole 64-bit returned pointer truncated to its low word for `lwc1`. No unreached
-    // branches.
+    // The old bodies call the data's real virtual getter, a call the typed side does without
+    // (`getter_boundary!` drops it). Branches: none; views 0, 1, 3, wrapped and -1, the upper
+    // argument word, every value word (0, +-1, edge, random), the data as a live typed object
+    // (odd seeds) or the block.
 
-    fn weather_setup(c: &mut Cpu, seed: u32, entry: u32, slot: u32) {
-        let mut r = prepare(c, seed, entry);
-        fill(c, &mut r, HOLDER, 0x10 / 4);
-        fill(c, &mut r, OBJ, 0x10 / 4);
-        fill(c, &mut r, WVT, 0x240 / 4);
-        fill(c, &mut r, VALUE, 0x10 / 4);
-        let index = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-        c.g[A0][0] = high_bits(&mut r, seed) | index as u64;
-        let e = WP_TABLE.wrapping_add(index.wrapping_mul(WP_STRIDE));
-        wr32(c, e.wrapping_add(WP_WEATHER_HOLDER), HOLDER);
-        wr32(c, HOLDER, OBJ);
-        wr32(c, OBJ.wrapping_add(WP_OBJ_VTABLE), WVT);
-        let delta = match seed % 6 {
-            0 => 0i16,
-            1 => 4,
-            2 => -4,
-            3 => 0x7ffc,
-            4 => i16::MIN,
-            _ => (r.next_u32() as i16) & !3,
+    macro_rules! weather_boundary {
+        ($test:ident, $entry:literal, $old:ident, $typed:ident, $slot:literal, $getter:literal) => {
+            getter_boundary!(
+                $test,
+                WpWeather,
+                entry $entry,
+                old ssx3_ee::s09::$old,
+                typed $typed,
+                holder WP_WEATHER_HOLDER,
+                slot $slot,
+                getter $getter,
+                result record_f0,
+            );
         };
-        c.bus.write16(WVT.wrapping_add(slot), delta as u16);
-        wr32(c, WVT.wrapping_add(slot).wrapping_add(4), WEATHER_TARGET);
-        let word = match seed % 5 {
-            0 => 0,
-            1 => 0x3f80_0000,
-            2 => 0xbf80_0000,
-            3 => r.edge_f32(),
-            _ => r.next_u32(),
-        };
-        wr32(c, VALUE, word);
-        c.bus
-            .write64(CFG_WEATHER_PTR, high_bits(&mut r, seed / 2) | VALUE as u64);
     }
 
-    pair_f0!(
-        old_weather80,
-        new_weather80,
-        ssx3_ee::s09::f_002ee8a0__generated,
-        a_world_painter_get_weather80
+    weather_boundary!(
+        world_painter_get_weather80_boundary,
+        0x002e_e8a0,
+        f_002ee8a0__generated,
+        a_world_painter_get_weather80,
+        0x1d0,
+        0x002c_1658
     );
-
-    #[test]
-    fn world_painter_get_weather80_boundary() {
-        fakes::boundary(old_weather80, new_weather80, 32, &|c, seed| {
-            weather_setup(c, seed, 0x002e_e8a0, 0x1d0);
-        });
-    }
-
-    pair_f0!(
-        old_weather88,
-        new_weather88,
-        ssx3_ee::s09::f_002ee8e8__generated,
-        a_world_painter_get_weather88
+    weather_boundary!(
+        world_painter_get_weather88_boundary,
+        0x002e_e8e8,
+        f_002ee8e8__generated,
+        a_world_painter_get_weather88,
+        0x1d8,
+        0x002c_1660
     );
-
-    #[test]
-    fn world_painter_get_weather88_boundary() {
-        fakes::boundary(old_weather88, new_weather88, 32, &|c, seed| {
-            weather_setup(c, seed, 0x002e_e8e8, 0x1d8);
-        });
-    }
-
-    pair_f0!(
-        old_weather90,
-        new_weather90,
-        ssx3_ee::s09::f_002ee930__generated,
-        a_world_painter_get_weather90
+    weather_boundary!(
+        world_painter_get_weather90_boundary,
+        0x002e_e930,
+        f_002ee930__generated,
+        a_world_painter_get_weather90,
+        0x1e0,
+        0x002c_1668
     );
-
-    #[test]
-    fn world_painter_get_weather90_boundary() {
-        fakes::boundary(old_weather90, new_weather90, 32, &|c, seed| {
-            weather_setup(c, seed, 0x002e_e930, 0x1e0);
-        });
-    }
-
-    pair_f0!(
-        old_weather98,
-        new_weather98,
-        ssx3_ee::s09::f_002ee978__generated,
-        a_world_painter_get_weather98
+    weather_boundary!(
+        world_painter_get_weather98_boundary,
+        0x002e_e978,
+        f_002ee978__generated,
+        a_world_painter_get_weather98,
+        0x1e8,
+        0x002c_1670
     );
-
-    #[test]
-    fn world_painter_get_weather98_boundary() {
-        fakes::boundary(old_weather98, new_weather98, 32, &|c, seed| {
-            weather_setup(c, seed, 0x002e_e978, 0x1e8);
-        });
-    }
 }

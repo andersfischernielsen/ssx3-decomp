@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::world_painter::{WpMix, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,9 +152,12 @@ const FIRST_PLAYER: u64 = -2i64 as u64;
 /// The ranking a player has to be below to lead.
 const WORST_RANKING: i64 = 30_000;
 
-/// A paint value: its vtable and the method that points at its mix preset.
-const PAINT_VTABLE: u32 = 0x4;
+/// A paint value (`tWPInGameData_Mix`): the vtable slot of the method that points at its mix
+/// preset.
+#[cfg(test)]
 const PAINT_SLOT_VALUE: u32 = 0x18;
+/// The address of the mix preset in a paint value (what that method answers).
+const PAINT_PRESET: u32 = 0x8;
 /// The speech system: its vtable and the method called before a channel's next sentence.
 const SPEECH_VTABLE: u32 = 0x1bc;
 const SPEECH_SLOT_BEFORE_NEXT: u32 = 0x20;
@@ -436,11 +440,12 @@ pub fn ssx_audio_system_get_race_man(c: &mut Cpu) -> u32 {
 
 /// `void SSXAudioSystem_ApplyMixPaint(SSXAudioSystem* self, Rider* rider, PaintValue* paint)`
 /// (0x289c98): switch to the mix preset painted on the ground under `rider`, if it is the leading
-/// player on this machine and there is a paint value there. The value's method gives a pointer to
-/// the preset number.
+/// player on this machine and there is a paint value there. The paint value is the mix query
+/// data (`WpMix`); the preset is read from it, where its method (`this + 8`) pointed.
 ///
 /// `rider` is compared, and `paint` tested against null, as whole 64-bit registers. Returns what
-/// is left in `v0`: the leading player's pointer, or the preset call's result.
+/// is left in `v0`: the leading player's pointer, or the preset call's result (the method's
+/// answer, the address of the preset, when that call leaves `v0` alone).
 pub fn ssx_audio_system_apply_mix_paint(c: &mut Cpu, this: u64, rider: u64, paint: u64) -> R<u64> {
     with_stack(c, 0x40, |c| {
         let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
@@ -448,14 +453,10 @@ pub fn ssx_audio_system_apply_mix_paint(c: &mut Cpu, this: u64, rider: u64, pain
             return Ok(leader);
         }
         let paint = paint as u32;
-        let vt = c.lw(paint.wrapping_add(PAINT_VTABLE)) as u32;
-        let (object, value) = method(c, vt, PAINT_SLOT_VALUE, paint);
-        // The method takes only its object; the other argument registers stay as they are.
-        // `v0` holds the method's address, which a method that sets no result would answer.
-        c.g[A0][0] = object;
-        c.g[V0][0] = sx(value);
-        call_ptr(c, value, JOB_RA)?;
-        let preset = c.lw(c.g[V0][0] as u32);
+        let preset = sx(read_kind::<WpMix, _>(c, paint, |d| d.mix_preset) as u32);
+        // The method answered the address of the preset in `v0`, which a callee that sets no
+        // result leaves.
+        c.g[V0][0] = sx(paint.wrapping_add(PAINT_PRESET));
         call_words(c, SET_MIX_PRESET, &[this, preset])
     })
 }
@@ -851,7 +852,6 @@ mod tests {
     const MODE: u32 = BASE + 0x8b00;
     const AUDIO: u32 = BASE + 0x8c00;
     const PAINT: u32 = BASE + 0x8d00;
-    const PRESET: u32 = BASE + 0x8d20;
     const VTABLE: u32 = BASE + 0x8e00;
     const VTABLE_B: u32 = BASE + 0x8e80;
     const RIDERS: u32 = BASE + 0x9000;
@@ -895,6 +895,8 @@ mod tests {
     }
 
     fn snapshot(c: &mut Cpu) -> Vec<u32> {
+        // Typed objects (a live paint value) count as their bytes.
+        c.flush_objects();
         (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
     }
 
@@ -1117,10 +1119,13 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($entry:expr, $shard:ident, $old:ident, $typed:ident) => {{
+        ($entry:expr, $shard:ident, $old:ident, $typed:ident) => {
+            pair!($entry, ssx3_ee::$shard::$old, $typed)
+        };
+        ($entry:expr, $old:expr, $typed:ident) => {{
             fn old_kept(c: &mut Cpu) {
                 let ra = c.g[RA][0];
-                ssx3_ee::$shard::$old(c);
+                ($old)(c);
                 keep_result(c, ra);
             }
             fn typed_kept(c: &mut Cpu) {
@@ -1130,7 +1135,7 @@ mod tests {
             }
             Pair {
                 entry: $entry,
-                old: ssx3_ee::$shard::$old,
+                old: $old,
                 typed: $typed,
                 old_kept,
                 typed_kept,
@@ -1141,12 +1146,17 @@ mod tests {
     /// The boundary comparison over `seeds` fixtures: the calls with their arguments, the
     /// journal, all RAM outside the stack window, and [`RESULT`].
     fn compare(p: Pair, seeds: u32, fix: &Fix) {
+        compare_mapped(p, seeds, fix, fakes::kernel_map);
+    }
+
+    /// [`compare`] with the old body's calls mapped by `map`.
+    fn compare_mapped(p: Pair, seeds: u32, fix: &Fix, map: fakes::MapFn) {
         fakes::boundary_mapped(
             p.old_kept,
             p.typed_kept,
             seeds,
             &|c, seed| setup(c, seed, p.entry, fix),
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1669,10 +1679,31 @@ mod tests {
 
     // --- SSXAudioSystem_ApplyMixPaint. ----------------------------------------------------------
 
+    /// The mix query data's getter for the preset (`tWPIGD_Mix_Get08`): what the paint value's
+    /// method is in the game, answering `this + 8`.
+    const MIX_PRESET_GETTER: u32 = 0x002c_14a0;
+
+    /// The old body reads the paint value's block: the typed `WpMix` is released first.
+    fn old_apply_mix_paint(c: &mut Cpu) {
+        c.release_object(PAINT);
+        ssx3_ee::s07::f_00289c98__generated(c)
+    }
+
+    /// The old body's call of the paint's getter is not compared: it gets what the real getter
+    /// answers, the address of the preset (the typed side reads the field).
+    fn mix_paint_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == MIX_PRESET_GETTER {
+            fakes::Map::Drop(sx((r[1] as u32).wrapping_add(PAINT_PRESET)))
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
     /// Seed % 3: the rider is the leader, differs from it in the upper word only, or is another.
     /// Seed / 3 % 4: no paint, a paint value, one with an upper word, and one that is null only in
-    /// the low word (its object is then at address 0). The rider search may change the vtable,
-    /// the method the preset word.
+    /// the low word (its object is then at address 0). The paint's vtable answers the real
+    /// getter. The preset word is set before the call, or by the rider search (raw block); half
+    /// of the paint values are live typed `WpMix` objects whose block then holds other words.
     fn apply_mix_paint_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let leader = dirty(r, RIDERS);
         c.bus.write64(ANSWERS, leader);
@@ -1685,56 +1716,60 @@ mod tests {
         let paint =
             [0, sx(PAINT), 0xffff_ffff_0000_0000 | PAINT as u64, 1 << 32][(seed / 3 % 4) as usize];
         c.g[A2][0] = paint;
-        let delta = pick(r, &[0, 0x10, 0xfff8]);
-        let target = pick(r, &[METHOD_A, METHOD_B]);
-        vtable(c, VTABLE, PAINT_SLOT_VALUE, delta, target);
-        let target = pick(r, &[METHOD_A, METHOD_B]);
-        vtable(c, VTABLE_B, PAINT_SLOT_VALUE, 0x20, target);
-        let at = (paint as u32).wrapping_add(PAINT_VTABLE);
-        settles(c, r, FIND_RIDER, at, VTABLE_B, VTABLE);
-        let answer = dirty(r, PRESET);
-        c.bus.write64(ANSWERS + 8, answer);
+        vtable(c, VTABLE, PAINT_SLOT_VALUE, 0, MIX_PRESET_GETTER);
+        let block = paint as u32;
+        put32(c, block.wrapping_add(4), VTABLE);
         let preset = r.next_u32();
-        put32(c, PRESET, preset);
-        if r.next_u32() % 2 == 0 {
-            stores(c, METHOD_A, PRESET, !preset);
-            stores(c, METHOD_B, PRESET, !preset);
+        if block != 0 && r.next_u32() % 2 == 0 {
+            put32(c, block + PAINT_PRESET, preset);
+            let other = r.next_u32();
+            put32(c, block + 0xc, other);
+            c.object::<WpMix>(block);
+            put32(c, block + PAINT_PRESET, !preset);
+        } else {
+            settles(
+                c,
+                r,
+                FIND_RIDER,
+                block.wrapping_add(PAINT_PRESET),
+                !preset,
+                preset,
+            );
         }
+        let word = r.next_u32();
+        let answer = dirty(r, word);
+        c.bus.write64(ANSWERS + 8, answer);
     }
 
-    /// Branches: another rider (also one that differs in the upper word), no paint, a preset set.
-    /// Unwinds: all 3 calls.
+    /// Branches: another rider (also one that differs in the upper word), no paint, a preset set
+    /// (the block raw or typed). Unwinds: both calls.
     #[test]
     fn apply_mix_paint_boundary() {
-        let p = pair!(0x0028_9c98, s07, f_00289c98__generated, a_apply_mix_paint);
+        let p = pair!(0x0028_9c98, old_apply_mix_paint, a_apply_mix_paint);
         const SEEDS: u32 = 240;
-        compare(p, SEEDS, &apply_mix_paint_fix);
+        compare_mapped(p, SEEDS, &apply_mix_paint_fix, mix_paint_map);
+        // A callee that leaves `v0` alone: the preset call then leaves the method's answer, the
+        // address of the preset.
+        let keep = |c: &mut Cpu, r: &mut Rng, seed: u32| {
+            apply_mix_paint_fix(c, r, seed);
+            put32(c, KEEP_V0, SET_MIX_PRESET);
+        };
+        compare_mapped(p, SEEDS, &keep, mix_paint_map);
+        // What runs the old body outside the harness is live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         reaches(
             p,
             SEEDS,
             &apply_mix_paint_fix,
             &[
                 ("nothing to do", &|c| calls(c).len() == 1),
-                ("method A", &|c| {
-                    calls(c) == [FIND_RIDER, METHOD_A, SET_MIX_PRESET]
-                }),
-                ("method B", &|c| {
-                    calls(c) == [FIND_RIDER, METHOD_B, SET_MIX_PRESET]
-                }),
+                ("preset set", &|c| calls(c) == [FIND_RIDER, SET_MIX_PRESET]),
             ],
         );
-        unwinds(p, 24, &apply_mix_paint_fix, 3);
-
-        // A callee that leaves `v0` alone: the method then answers its own address, and the
-        // preset call leaves the method's answer.
-        for callee in [METHOD_A, METHOD_B, SET_MIX_PRESET] {
-            let keep = move |c: &mut Cpu, r: &mut Rng, seed: u32| {
-                apply_mix_paint_fix(c, r, seed);
-                put32(c, KEEP_V0, callee);
-            };
-            compare(p, SEEDS, &keep);
-            unwinds(p, 24, &keep, 3);
-        }
+        unwinds(p, 24, &apply_mix_paint_fix, 2);
+        unwinds(p, 24, &keep, 2);
     }
 
     // --- SSXAudioSystem_GetGameModule, SSXAudioSystem_GetRaceMan. -------------------------------

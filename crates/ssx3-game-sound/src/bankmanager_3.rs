@@ -21,6 +21,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,9 +77,6 @@ const AUDIO_LAST_VALUE: u32 = 0x6268;
 const AUDIO_ARMED: u32 = 0x6270;
 const AUDIO_PAUSED: u32 = 0x62b8;
 
-const TRIGGER_VT: u32 = 0x4;
-const TRIGGER_SLOT_STATE: u32 = 0x8;
-const TRIGGER_SLOT_VALUE: u32 = 0x10;
 const MUSIC_SLOT_18: u32 = 0x18;
 const MUSIC_SLOT_20: u32 = 0x20;
 
@@ -163,41 +161,25 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> T) -> T {
 
 // --- SSXAudioSystem_HandleMusicTrigger (0x28d988). -------------------------------------------
 
-/// The trigger object's vtable pointer, then sign-extended `delta` and `fn` of `slot`.
-fn trigger_method(c: &mut Cpu, trigger: u32, slot: u32) -> (u32, u32) {
-    let vt = rd32(c, trigger.wrapping_add(TRIGGER_VT));
-    let delta = lh_u32(c, vt.wrapping_add(slot));
-    let target = rd32(c, vt.wrapping_add(slot + 4));
-    (trigger.wrapping_add(delta), target)
+/// The trigger's state (`tWPInGameData_MusicTrigger::m_Type`, what its slot-8 getter pointed at).
+fn trigger_state(c: &mut Cpu, trigger: u32) -> u32 {
+    read_kind::<WpMusicTrigger, _>(c, trigger, |d| d.kind) as u32
 }
 
-/// Call a trigger vtable getter (slot `slot`), returning the pointer it answers.
-fn trigger_get(c: &mut Cpu, trigger: u32, slot: u32) -> R<u32> {
-    let (this, target) = trigger_method(c, trigger, slot);
-    gcall(c, target, [this])
-}
-
-/// `*trigger->GetState()`: slot 8 returns a pointer to the state word.
-fn trigger_state(c: &mut Cpu, trigger: u32) -> R<u32> {
-    let p = trigger_get(c, trigger, TRIGGER_SLOT_STATE)?;
-    Ok(rd32(c, p))
-}
-
-/// `*trigger->GetValue()`: slot 0x10 returns a pointer to the value/cue word.
-fn trigger_value(c: &mut Cpu, trigger: u32) -> R<u32> {
-    let p = trigger_get(c, trigger, TRIGGER_SLOT_VALUE)?;
-    Ok(rd32(c, p))
+/// The trigger's value or cue (`m_Value`, what its slot-0x10 getter pointed at).
+fn trigger_value(c: &mut Cpu, trigger: u32) -> u32 {
+    read_kind::<WpMusicTrigger, _>(c, trigger, |d| d.value) as u32
 }
 
 /// Compare the trigger's current state and value with the remembered ones; `true` when both
 /// are equal. A different state skips the value getter, as in the old body.
-fn trigger_same_as_last(c: &mut Cpu, self_: u32, trigger: u32) -> R<bool> {
-    let state = trigger_state(c, trigger)?;
+fn trigger_same_as_last(c: &mut Cpu, self_: u32, trigger: u32) -> bool {
+    let state = trigger_state(c, trigger);
     if state != rd32(c, self_.wrapping_add(AUDIO_LAST_STATE)) {
-        return Ok(false);
+        return false;
     }
-    let value = trigger_value(c, trigger)?;
-    Ok(value == rd32(c, self_.wrapping_add(AUDIO_LAST_VALUE)))
+    let value = trigger_value(c, trigger);
+    value == rd32(c, self_.wrapping_add(AUDIO_LAST_VALUE))
 }
 
 /// Call the music player's virtual method at `slot` of the vtable at `vt`, with the player
@@ -217,7 +199,7 @@ fn music_state_switch(c: &mut Cpu, self_: u32, trigger: u32, cue: u32) -> R<()> 
     if changed == 0 {
         return Ok(());
     }
-    let same = trigger_same_as_last(c, self_, trigger)?;
+    let same = trigger_same_as_last(c, self_, trigger);
     if !same {
         gcall(c, SSX_START_NEXT_SONG, [self_, 0])?;
     }
@@ -285,7 +267,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         let t1 = if paused != 0 { sx(s3) } else { 0u64 };
         bank_monitor_timer(c, self_, 0x7d0, TIMER_CONST_0, 0, t1)?;
 
-        if trigger_same_as_last(c, self_, trigger)? {
+        if trigger_same_as_last(c, self_, trigger) {
             wr32(c, self_.wrapping_add(AUDIO_ARMED), 0);
             return Ok(());
         }
@@ -301,7 +283,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         if changed == 0 {
             return Ok(());
         }
-        if !trigger_same_as_last(c, self_, trigger)? {
+        if !trigger_same_as_last(c, self_, trigger) {
             let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
             if race == 0 {
                 wr32(c, self_.wrapping_add(AUDIO_PENDING_FLAG2), s3);
@@ -317,7 +299,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         if changed == 0 {
             return Ok(());
         }
-        if trigger_same_as_last(c, self_, trigger)? {
+        if trigger_same_as_last(c, self_, trigger) {
             return Ok(());
         }
         let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
@@ -343,7 +325,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
     }
 
     if cue == 0x2a {
-        if trigger_same_as_last(c, self_, trigger)? {
+        if trigger_same_as_last(c, self_, trigger) {
             return Ok(());
         }
         let vt = rd32(c, self_.wrapping_add(AUDIO_MUSIC_VT));
@@ -368,14 +350,14 @@ pub fn ssx_audio_system_handle_music_trigger(
         return Ok(());
     }
     let mut s3: u32 = 1;
-    let state = trigger_state(c, trigger)? as i32;
+    let state = trigger_state(c, trigger) as i32;
     if state != 0 {
         if state > 0 {
             if state == 1 {
-                let value = trigger_value(c, trigger)?;
+                let value = trigger_value(c, trigger);
                 gcall(c, SSX_START_MUSIC_TRIGGER, [self_, value, rider])?;
             } else if state == 2 {
-                let value = trigger_value(c, trigger)?;
+                let value = trigger_value(c, trigger);
                 gcall(c, SSX_CONFIRM_MUSIC_TRIGGER, [self_, value, rider])?;
             }
         } else if state == -1 {
@@ -393,13 +375,13 @@ pub fn ssx_audio_system_handle_music_trigger(
         if found != rider {
             return Ok(());
         }
-        let cue = trigger_value(c, trigger)?;
+        let cue = trigger_value(c, trigger);
         handle_music_cue(c, self_, trigger, cue, s3)?;
     }
     if s3 != 0 {
-        let state = trigger_state(c, trigger)?;
+        let state = trigger_state(c, trigger);
         wr32(c, self_.wrapping_add(AUDIO_LAST_STATE), state);
-        let value = trigger_value(c, trigger)?;
+        let value = trigger_value(c, trigger);
         wr32(c, self_.wrapping_add(AUDIO_LAST_VALUE), value);
     }
     Ok(())
@@ -684,8 +666,6 @@ mod tests {
     const JOURNAL: u32 = DATA + 0x3_c000;
     const RESULT: u32 = DATA + 0x3_f000;
 
-    const ID_TGT_STATE: u32 = 0;
-    const ID_TGT_VALUE: u32 = 1;
     const ID_TGT_M20: u32 = 2;
     const ID_TGT_M18: u32 = 3;
     const ID_GET_INSTANCE: u32 = 4;
@@ -718,8 +698,6 @@ mod tests {
     // Real function addresses used as virtual-method stand-ins. The generated bodies at these
     // addresses read only `a0` (or `a0`..`a2` after the call setup), so the argument audit sees
     // no reads of extra lanes.
-    const TGT_STATE: u32 = 0x0028_d960;
-    const TGT_VALUE: u32 = 0x0028_df08;
     const TGT_M20: u32 = 0x0028_f520;
     const TGT_M18: u32 = 0x0028_f200;
 
@@ -796,14 +774,6 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_tgt_state s07 OVERRIDE_0028D960 f_0028d960__generated |c| {
-            let v = next_answer(c, ID_TGT_STATE);
-            reply(c, v)
-        };
-        fake_tgt_value s07 OVERRIDE_0028DF08 f_0028df08__generated |c| {
-            let v = next_answer(c, ID_TGT_VALUE);
-            reply(c, v)
-        };
         fake_tgt_m20 s07 OVERRIDE_0028F520 f_0028f520__generated |c| {
             let v = next_answer(c, ID_TGT_M20);
             reply(c, v)
@@ -1365,17 +1335,48 @@ mod tests {
         h
     }
 
+    /// The trigger of the HandleMusicTrigger tests, its vtable slots (the old body's getters) and
+    /// the field offsets those getters answered.
+    const HMT_TRIGGER: u32 = FIX + 0x8000;
+    const TRIGGER_SLOT_STATE: u32 = 0x8;
+    const TRIGGER_SLOT_VALUE: u32 = 0x10;
+    const TRIGGER_STATE: u32 = 0x8;
+    const TRIGGER_VALUE: u32 = 0x10;
+    /// The real getters of the two slots (`tWPInGameData_MusicTrigger::Type`, `::Value`).
+    const GET_TYPE: u32 = 0x002c_1490;
+    const GET_VALUE: u32 = 0x002c_1498;
+
+    /// The old body reads the trigger's block: the typed object is released first.
+    fn old_handle_music_trigger(c: &mut Cpu) {
+        c.release_object(HMT_TRIGGER);
+        ssx3_ee::s07::f_0028d988__generated(c)
+    }
+
+    /// The calls of the trigger's two getters are not compared: the old body gets what the
+    /// real getters answer, the address of the field.
+    fn hmt_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let field = |off: u32| fakes::Map::Drop(sx((r[1] as u32).wrapping_add(off)));
+        match r[0] as u32 {
+            GET_TYPE => field(TRIGGER_STATE),
+            GET_VALUE => field(TRIGGER_VALUE),
+            _ => fakes::Map::Keep,
+        }
+    }
+
     // Branches: trigger null; states 1, 2, another positive, -1 with and without an active
     // last state (clear returning 0 disables remembering, nonzero remembers) and another
     // negative; state 0 with a different focused rider; every cue path (0 with and without
     // custom music, 0xb race/non-race with armed/SetMusicState/compare/fade timer variants,
     // 0xd with SetMusicState/compare/race/pending flag, 0xe..0x11 queued with store and
     // no-store variants, 0x12 with event-mode/race/armed/switch variants, 0x2a same and
-    // changed, and two other cues), and the remember-state/value getters at the end.
+    // changed, and two other cues), and the remember-state/value reads at the end. The trigger
+    // is a `WpMusicTrigger`: half of the seeds adopt it and then change the block's bytes. The
+    // old body's two getter calls (the slot-8 and slot-0x10 stand-ins, which answer the
+    // addresses of the fields) are not compared, the typed side reads the fields.
     #[test]
     fn ssx_audio_system_handle_music_trigger_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028d988__generated,
+        fakes::boundary_mapped(
+            old_handle_music_trigger,
             a_ssx_audio_system_handle_music_trigger,
             320,
             &|c, seed| {
@@ -1386,11 +1387,9 @@ mod tests {
                 let h = hmt_case(case);
                 let rep = seed / 40;
                 let self_ = FIX + 0x1000;
-                let trigger = FIX + 0x8000;
+                let trigger = HMT_TRIGGER;
                 let trigger_vt = FIX + 0x8200;
                 let music_vt = FIX + 0x8300;
-                let state_ptr = FIX + 0x8400;
-                let value_ptr = FIX + 0x8404;
                 let rider = FIX + 0x8500;
                 let instance = FIX + 0x8600;
                 let player1 = FIX + 0x8700;
@@ -1408,28 +1407,33 @@ mod tests {
                 put32(c, self_ + AUDIO_PENDING_FLAG2, 0x2222_0000 + case);
                 put32(c, self_ + AUDIO_PENDING_SET, 0x3333_0000 + case);
                 put32(c, self_ + AUDIO_PENDING_CUE, 0x4444_0000 + case);
-                put32(c, trigger + TRIGGER_VT, trigger_vt);
-                put32(c, state_ptr, h.state as u32);
-                put32(c, value_ptr, h.value);
+                put32(c, trigger + 4, trigger_vt);
+                put32(c, trigger + TRIGGER_STATE, h.state as u32);
+                put32(c, trigger + TRIGGER_VALUE, h.value);
+                put32(c, trigger + 0xc, r.next_u32());
+                put32(c, trigger + 0x14, r.next_u32());
                 // Vtable slots: sign-extended deltas (including negative ones) and targets.
                 let dbits = r.next_u32();
                 let deltas = [
-                    ((dbits & 0x7) as i32 - 3) * 4,
-                    (((dbits >> 4) & 0x7) as i32 - 3) * 4,
+                    0,
+                    0,
                     (((dbits >> 8) & 0x7) as i32 - 3) * 4,
                     (((dbits >> 12) & 0x7) as i32 - 3) * 4,
                 ];
                 put16(c, trigger_vt + TRIGGER_SLOT_STATE, deltas[0] as u16);
-                put32(c, trigger_vt + TRIGGER_SLOT_STATE + 4, TGT_STATE);
+                put32(c, trigger_vt + TRIGGER_SLOT_STATE + 4, GET_TYPE);
                 put16(c, trigger_vt + TRIGGER_SLOT_VALUE, deltas[1] as u16);
-                put32(c, trigger_vt + TRIGGER_SLOT_VALUE + 4, TGT_VALUE);
+                put32(c, trigger_vt + TRIGGER_SLOT_VALUE + 4, GET_VALUE);
+                if !h.null_trigger && r.next_u32() % 2 == 0 {
+                    c.object::<WpMusicTrigger>(trigger);
+                    put32(c, trigger + TRIGGER_STATE, !(h.state as u32));
+                    put32(c, trigger + TRIGGER_VALUE, !h.value);
+                }
                 put16(c, music_vt + MUSIC_SLOT_20, deltas[2] as u16);
                 put32(c, music_vt + MUSIC_SLOT_20 + 4, TGT_M20);
                 put16(c, music_vt + MUSIC_SLOT_18, deltas[3] as u16);
                 put32(c, music_vt + MUSIC_SLOT_18 + 4, TGT_M18);
                 let find_ans = if h.find_match { rider } else { FIX + 0x8490 };
-                script(c, ID_TGT_STATE, &[state_ptr]);
-                script(c, ID_TGT_VALUE, &[value_ptr]);
                 script(c, ID_TGT_M20, &[0]);
                 script(c, ID_TGT_M18, &[0]);
                 script(c, ID_GET_INSTANCE, &[instance]);
@@ -1447,6 +1451,8 @@ mod tests {
                 c.g[A1][0] = sx(rider);
                 c.g[A2][0] = if h.null_trigger { 0 } else { sx(trigger) };
             },
+            hmt_map,
+            &[],
         );
     }
 }

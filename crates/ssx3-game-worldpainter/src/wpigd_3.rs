@@ -73,12 +73,15 @@ fn replay_frame_call(
     let vt = c.lw(frame);
     let slot = VSlot::read(c, vt, slot_off);
     let a0 = sx(frame.wrapping_add(slot.delta as u32));
-    call_full(
-        c,
-        slot.func as u32,
-        ret,
-        [a0, buffer, TRANSFER_LEN, a3, 0, 0, 0, 0],
-    )
+    // The buffer is a word of the query data, a typed kind when one lives there: the read slot
+    // writes it (lend), the write slot only reads it (peek).
+    let regs = [a0, buffer, TRANSFER_LEN, a3, 0, 0, 0, 0];
+    let call = |c: &mut Cpu| call_full(c, slot.func as u32, ret, regs);
+    if slot_off == REPLAY_FRAME_READ_SLOT {
+        c.lend_span(buffer as u32, TRANSFER_LEN as u32, call)
+    } else {
+        c.peek_span(buffer as u32, TRANSFER_LEN as u32, call)
+    }
 }
 
 /// Shared body of the seven replay-frame transfers: call `slot_off` with `self + 8`, then with
@@ -296,6 +299,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world_painter::{
+        WpAmbience, WpCamera, WpKind, WpMix, WpSkyBox, WpSpeech, WpSurface,
+    };
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `wpigd_3`).
     const GATE: u32 = DATA + 0x3c80;
@@ -370,9 +376,14 @@ mod tests {
     /// at `slot_off` with a signed this-delta, whole random incoming `a0`..`a3` (with high bits
     /// in `self`/`frame` to check the sign-extended first buffer and whole second buffer), and
     /// an unwind at call 0, call 1 or not at all.
-    fn setup_transfer(c: &mut Cpu, seed: u32, entry: u32, slot_off: u32) {
+    fn setup_transfer<K: WpKind>(c: &mut Cpu, seed: u32, entry: u32, slot_off: u32) {
         let mut r = prepare(c, seed, entry);
         fill(c, &mut r, THIS, 0x40 / 4);
+        if (seed / 2) % 2 == 1 {
+            // The kind is a live typed object holding other words than its block.
+            c.object::<K>(THIS);
+            fill(c, &mut r, THIS, 0x40 / 4);
+        }
         fill(c, &mut r, FRAME, 0x10 / 4);
         fill(c, &mut r, VT, 0x20 / 4);
         fill(c, &mut r, VT2, 0x20 / 4);
@@ -429,7 +440,7 @@ mod tests {
             old_twpigd_surface_load_state,
             new_twpigd_surface_load_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_READ_SLOT),
+            &|c, seed| setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_READ_SLOT),
         );
     }
 
@@ -451,7 +462,7 @@ mod tests {
             old_twpigd_mix_save_state,
             new_twpigd_mix_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpMix>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 
@@ -473,7 +484,7 @@ mod tests {
             old_twpigd_ambience_save_state,
             new_twpigd_ambience_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpAmbience>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 
@@ -495,7 +506,7 @@ mod tests {
             old_twpigd_speech_save_state,
             new_twpigd_speech_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpSpeech>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 
@@ -517,7 +528,7 @@ mod tests {
             old_twpigd_camera_save_state,
             new_twpigd_camera_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpCamera>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 
@@ -539,7 +550,7 @@ mod tests {
             old_twpigd_sky_box_save_state,
             new_twpigd_sky_box_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpSkyBox>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 
@@ -561,7 +572,7 @@ mod tests {
             old_twpigd_surface_save_state,
             new_twpigd_surface_save_state,
             96,
-            &|c, seed| setup_transfer(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
+            &|c, seed| setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
         );
     }
 }

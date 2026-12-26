@@ -99,7 +99,15 @@ fn transfer(
     } else {
         sx((state_full as u32).wrapping_add(offset)) as u64
     };
-    call_full(c, slot.func as u32, [a0, a1, size, 0, 0, 0, 0, 0])
+    // The data is a typed kind when one lives there: the stream's read slot writes the span
+    // (lend), its write slot only reads it (peek).
+    let span = (a1 as u32, size as u32);
+    let call = |c: &mut Cpu| call_full(c, slot.func as u32, [a0, a1, size, 0, 0, 0, 0, 0]);
+    if slot_off == STREAM_READ_SLOT {
+        c.lend_span(span.0, span.1, call)
+    } else {
+        c.peek_span(span.0, span.1, call)
+    }
 }
 
 /// A transfer of each state field at `offsets[n]`, always followed by the state's base word.
@@ -348,6 +356,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world_painter::{
+        WpDanger, WpFog, WpKind, WpLighting, WpMusicTrigger, WpSun, WpWeather,
+    };
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpaintermanquery_3`).
@@ -403,9 +414,14 @@ mod tests {
     /// A replay-frame fixture: `a0` is the state object (with whole-lane high bits), `a1` the
     /// replay frame whose first word is a vtable with one `slot` entry (`{ i16 delta; i16;
     /// u32 fn }`) pointing at a fake target, and `a2`/`a3` random caller leftovers.
-    fn replay_fixture(c: &mut Cpu, seed: u32, entry: u32, slot: u32) -> Rng {
+    fn replay_fixture<K: WpKind>(c: &mut Cpu, seed: u32, entry: u32, slot: u32) -> Rng {
         let mut r = prepare(c, seed, entry);
         fill(c, &mut r, OBJ, 0x100 / 4);
+        if (seed / 2) % 2 == 1 {
+            // The kind is a live typed object holding other words than its block.
+            c.object::<K>(OBJ);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+        }
         fill(c, &mut r, FRAME, 0x10 / 4);
         fill(c, &mut r, VT, 0x40 / 4);
         put32(c, FRAME, VT);
@@ -442,7 +458,7 @@ mod tests {
     #[test]
     fn twpigd_sun_load_state_boundary() {
         fakes::boundary(old_sun, new_sun, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_ea38, STREAM_READ_SLOT);
+            replay_fixture::<WpSun>(c, seed, 0x002b_ea38, STREAM_READ_SLOT);
         });
     }
 
@@ -463,7 +479,7 @@ mod tests {
     #[test]
     fn twpigd_lighting_load_state_boundary() {
         fakes::boundary(old_lighting, new_lighting, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_ecc8, STREAM_READ_SLOT);
+            replay_fixture::<WpLighting>(c, seed, 0x002b_ecc8, STREAM_READ_SLOT);
         });
     }
 
@@ -484,7 +500,7 @@ mod tests {
     #[test]
     fn twpigd_weather_load_state_boundary() {
         fakes::boundary(old_weather, new_weather, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_ee48, STREAM_READ_SLOT);
+            replay_fixture::<WpWeather>(c, seed, 0x002b_ee48, STREAM_READ_SLOT);
         });
     }
 
@@ -505,7 +521,7 @@ mod tests {
     #[test]
     fn twpigd_danger_load_state_boundary() {
         fakes::boundary(old_danger, new_danger, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_f2a0, STREAM_READ_SLOT);
+            replay_fixture::<WpDanger>(c, seed, 0x002b_f2a0, STREAM_READ_SLOT);
         });
     }
 
@@ -526,7 +542,7 @@ mod tests {
     #[test]
     fn twpigd_music_trigger_save_state_boundary() {
         fakes::boundary(old_music_trigger, new_music_trigger, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_f340, STREAM_WRITE_SLOT);
+            replay_fixture::<WpMusicTrigger>(c, seed, 0x002b_f340, STREAM_WRITE_SLOT);
         });
     }
 
@@ -547,7 +563,7 @@ mod tests {
     #[test]
     fn twpigd_fog_save_state_boundary() {
         fakes::boundary(old_fog, new_fog, 48, &|c, seed| {
-            replay_fixture(c, seed, 0x002b_f580, STREAM_WRITE_SLOT);
+            replay_fixture::<WpFog>(c, seed, 0x002b_f580, STREAM_WRITE_SLOT);
         });
     }
 }

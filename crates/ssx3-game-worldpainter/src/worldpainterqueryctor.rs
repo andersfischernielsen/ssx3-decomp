@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world_painter::with_travel;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,7 +89,6 @@ const QUERY_TYPE: u32 = 0x10;
 const QUERY_NEXT: u32 = 0x14;
 
 // The data object (impl) fields.
-const OBJ_DIST: u32 = 0x00;
 const OBJ_VTABLE: u32 = 0x04;
 
 // Cell item and list fields.
@@ -240,7 +240,7 @@ fn update_probe(c: &mut Cpu, query_full: u64, fresh: bool, step: FpuF32, section
     let entered = call_painter(c, obj, SLOT_ENTER, &[value])?;
     if entered != 0 {
         let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        c.sw(obj_now as u32, 0);
+        with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
     }
 
     if fresh {
@@ -249,7 +249,7 @@ fn update_probe(c: &mut Cpu, query_full: u64, fresh: bool, step: FpuF32, section
         let value = c.lw(cell.wrapping_add(CELL_VALUE));
         let _ = call_painter(c, obj, SLOT_BLEND, &[value])?;
         let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        c.sw(obj_now as u32, 0);
+        with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
         return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
     }
 
@@ -272,12 +272,12 @@ fn update_probe(c: &mut Cpu, query_full: u64, fresh: bool, step: FpuF32, section
     if positive {
         let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
         obj_for_neg = obj;
-        let acc = FpuF32(rd32(c, obj as u32));
+        let acc = with_travel(c, obj as u32, |t| *t);
         if level.le(acc) {
             c.f[12] = 0x3f80_0000; // +1.0f
             let _ = call_painter(c, obj, SLOT_BLEND, &[value])?;
             let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-            c.sw(obj_now as u32, 0);
+            with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
             return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
         }
     } else {
@@ -320,7 +320,7 @@ pub fn world_painter_query_update_at_pos(
     let fresh_value = FpuF32(rd32(c, fresh_at));
     let obj_full = c.lw(query_lo.wrapping_add(QUERY_OBJ));
     let p2 = rd32(c, p1.wrapping_add(WORLD_PAINT_MAN));
-    let acc = FpuF32(rd32(c, (obj_full as u32).wrapping_add(OBJ_DIST)));
+    let acc = with_travel(c, obj_full as u32, |t| *t);
     let p3 = c.read_object::<GameModule, _>(p2, |g| g.world);
     let fresh = acc.eq_s(fresh_value);
     let hdr = rd32(c, p3.wrapping_add(WORLD_HEADER));
@@ -339,7 +339,7 @@ pub fn world_painter_query_update_at_pos(
         let dy2 = dy * dy;
         let dist = (dx2 + dy2).sqrt();
         let total = acc + dist;
-        c.sw(obj.wrapping_add(OBJ_DIST), total.0 as u64);
+        with_travel(c, obj, |t| *t = total);
         layer = rd32(c, gp_plus(c, GP_LAYER));
     }
     // The old body writes the query position after the layer word was captured; the
@@ -585,7 +585,11 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world_painter::WpMix;
     use std::ptr::addr_of_mut;
+
+    /// The data object's travel word.
+    const OBJ_DIST: u32 = 0x00;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterqueryctor`).
@@ -773,6 +777,7 @@ mod tests {
     // --- WorldPainterQuery_UpdateAtPos. --------------------------------------------------------
 
     fn old_update(c: &mut Cpu) {
+        c.release_object(OBJ);
         ssx3_ee::s08::f_002c0778__generated(c);
         let v = c.g[V0][0];
         put64(c, RESULT, v);
@@ -792,8 +797,9 @@ mod tests {
     /// with a positive level reaching the accumulator (`+1`), a positive level above it
     /// (`-level`), a zero level, negative levels and a negative accumulator. Query high words
     /// vary to check whole-lane forwarding to `LookupCell`; `f12`/`f13` are checked at every
-    /// virtual call. Not reached: the back-edge event check unwind (the 60 Hz fixture never
-    /// makes an event due).
+    /// virtual call. Half of the seeds hold the data object live (`WpMix`) with a stale block.
+    /// Not reached: the back-edge event check unwind (the 60 Hz fixture never makes an event
+    /// due).
     #[test]
     fn world_painter_query_update_at_pos_boundary() {
         fakes::boundary(old_update, new_update, 96, &|c, seed| {
@@ -1015,6 +1021,11 @@ mod tests {
             };
             c.f[12] = xb;
             c.f[13] = yb;
+            // Half of the seeds: the data object is live and its block holds another word.
+            if seed / 24 % 2 == 1 {
+                c.object::<WpMix>(OBJ);
+                put32(c, OBJ + OBJ_DIST, r.next_u32());
+            }
         });
     }
 

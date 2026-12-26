@@ -1,12 +1,15 @@
-//! Per-view colours and virtual property lookups for the world painter.
+//! Per-view colours and the world painter's property getters (the typed kinds' fields of the
+//! view's query data).
 
 use crate::abi;
-use crate::call::{Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{
+    WpCamera, WpFog, WpLightGlow, WpSkyBox, WpSun, WpWeather, read_kind,
+};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -36,8 +39,6 @@ const WEATHER: u32 = 0x20;
 const FIRST_COLOUR: u32 = 0x28;
 const SECOND_COLOUR: u32 = 0x38;
 const GP_BLEND_WEIGHT: u32 = 0x3978;
-const VTABLE: u32 = 4;
-const SAVE_AREA: u32 = 0x10;
 
 /// Read all four components before writing either half of the packed result.
 /// A colour can start four bytes past a doubleword boundary.
@@ -81,104 +82,76 @@ fn a_blend_view_colours(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Select the view's interface, call its property getter and read the returned word.
-/// The view index is consumed by the table lookup. The method sees the adjusted
-/// receiver, vtable and original object, with the remaining argument lanes intact.
-fn property(c: &mut Cpu, view: u32, field: u32, slot: u32, resume: u32) -> Result<u32, Unwound> {
-    let sp = abi::r32(c, SP);
-    let ra = abi::reg(c, RA);
-    abi::set_word(c, SP, sp.wrapping_sub(SAVE_AREA));
-    let painter = PAINTERS.off(abi::mult(c, view, PAINTER_STRIDE));
-    let holder = painter.off(field).lw(c);
-    let object = Addr(holder as u32).lw(c);
-    let table = Addr(object as u32).off(VTABLE).lw(c);
-    let method = VSlot::read(c, table, slot);
-
-    abi::set_reg(c, V0, method.func);
-    abi::set_reg(c, V1, holder);
-    abi::set_reg(c, A0, method.this(object));
-    abi::set_reg(c, A1, table);
-    abi::set_reg(c, A2, object);
-    call_ptr(c, method.func as u32, resume)?;
-
-    let value = Addr(abi::r32(c, V0)).read_u32(c);
-    abi::set_word(c, SP, sp);
-    abi::set_reg(c, RA, ra);
-    Ok(value)
+/// The painted data (`m_data`) of the query that view `view`'s render-state entry keeps at
+/// `holder`: entry, query, then the query's first word. The kind it holds is the one the
+/// painter's field is for, read with [`read_kind`].
+pub(crate) fn query_data(c: &mut Cpu, view: u32, holder: u32) -> u32 {
+    let query = PAINTERS
+        .off(view.wrapping_mul(PAINTER_STRIDE))
+        .off(holder)
+        .lw(c) as u32;
+    Addr(query).lw(c) as u32
 }
 
-/// The texture identifier is signed. All other properties return a float
-/// and leave the method's entire pointer in v0.
+/// The texture identifier is signed (`WpSun::sun_type`).
+fn world_painter_get_sun_texture(c: &mut Cpu, view: u32) -> i32 {
+    let data = query_data(c, view, SUN);
+    read_kind::<WpSun, _>(c, data, |k| k.sun_type)
+}
+
 fn a_sun_texture(c: &mut Cpu) {
-    if let Ok(texture) = property(c, abi::arg(c, 0), SUN, 0x108, 0x002e_e258) {
-        abi::set_ret(c, texture);
-        abi::ret(c);
-    }
+    let texture = world_painter_get_sun_texture(c, abi::arg(c, 0));
+    abi::set_ret(c, texture as u32);
+    abi::ret(c);
 }
 
-fn float_property(c: &mut Cpu, field: u32, slot: u32, resume: u32) {
-    if let Ok(bits) = property(c, abi::arg(c, 0), field, slot, resume) {
-        abi::set_fret(c, FpuF32(bits));
-        abi::ret(c);
-    }
+/// A float getter of one painted kind: the field of the view's query data.
+macro_rules! float_getters {
+    ($($(#[$doc:meta])* $adapter:ident, $name:ident: $holder:expr, $kind:ty, $field:ident;)*) => {$(
+        $(#[$doc])*
+        fn $name(c: &mut Cpu, view: u32) -> FpuF32 {
+            let data = query_data(c, view, $holder);
+            read_kind::<$kind, _>(c, data, |k| k.$field)
+        }
+
+        fn $adapter(c: &mut Cpu) {
+            let value = $name(c, abi::arg(c, 0));
+            abi::set_fret(c, value);
+            abi::ret(c);
+        }
+    )*};
 }
 
-/// Camera property at +0x08.
-fn a_camera08(c: &mut Cpu) {
-    float_property(c, CAMERA, 0x30, 0x002e_e3f0);
-}
-
-/// Sky box property at +0x08.
-fn a_sky_box08(c: &mut Cpu) {
-    float_property(c, SKY_BOX, 0xd0, 0x002e_e438);
-}
-
-/// Weather property at +0x68.
-fn a_weather68(c: &mut Cpu) {
-    float_property(c, WEATHER, 0x1b8, 0x002e_e800);
-}
-
-/// Weather property at +0x70.
-fn a_weather70(c: &mut Cpu) {
-    float_property(c, WEATHER, 0x1c0, 0x002e_e848);
-}
-
-/// Weather property at +0x78.
-fn a_weather78(c: &mut Cpu) {
-    float_property(c, WEATHER, 0x1c8, 0x002e_e890);
-}
-
-/// Fog property at +0x08.
-fn a_fog08(c: &mut Cpu) {
-    float_property(c, FOG, 0x38, 0x002e_e9f8);
-}
-
-/// Fog property at +0x10.
-fn a_fog10(c: &mut Cpu) {
-    float_property(c, FOG, 0x40, 0x002e_ea40);
-}
-
-/// Light glow property at +0x28.
-fn a_light_glow28(c: &mut Cpu) {
-    float_property(c, LIGHT_GLOW, 0x88, 0x002e_ef08);
+float_getters! {
+    /// Camera property at +0x08.
+    a_camera08, world_painter_get_camera08: CAMERA, WpCamera, draw_distance;
+    /// Sky box property at +0x08.
+    a_sky_box08, world_painter_get_sky_box08: SKY_BOX, WpSkyBox, rotation;
+    /// Weather property at +0x68.
+    a_weather68, world_painter_get_weather68: WEATHER, WpWeather, flake_colour_r;
+    /// Weather property at +0x70.
+    a_weather70, world_painter_get_weather70: WEATHER, WpWeather, flake_colour_g;
+    /// Weather property at +0x78.
+    a_weather78, world_painter_get_weather78: WEATHER, WpWeather, flake_colour_b;
+    /// Fog property at +0x08.
+    a_fog08, world_painter_get_fog08: FOG, WpFog, density;
+    /// Fog property at +0x10.
+    a_fog10, world_painter_get_fog10: FOG, WpFog, near;
+    /// Light glow property at +0x28.
+    a_light_glow28, world_painter_get_light_glow28: LIGHT_GLOW, WpLightGlow, frame_intensity;
 }
 
 #[cfg(test)]
 mod tests {
+    use super::wp_fixture::getter_boundary;
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, SP as STACK, elf_image, fakes};
-    use ssx3_ee::{s08, s09};
-    use ssx3_ee_rt::cpu::reg::A3;
-    use std::ptr::addr_of_mut;
+    use crate::difftest::{DATA, GAME_GP, fakes};
+    use ssx3_ee::s09;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
 
     const GATE: u32 = DATA + 0x67_1000;
-    const MAGIC: u32 = 0x2ee2_20ae;
-    const MODE: u32 = GATE + 4;
-    const ENTRY: u32 = GATE + 0x20;
     const EXIT: u32 = GATE + 0x100;
-    const HOLDER: u32 = GATE + 0x214;
     const OBJECT: u32 = GATE + 0x354;
-    const UNWIND: u32 = 0xdead_7820;
 
     fn journal(c: &mut Cpu, at: u32) {
         for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
@@ -234,231 +207,270 @@ mod tests {
         );
     }
 
-    // First case in each group invokes the actual method. The other four
-    // cross preserve/replace v0 with return/unwind at the one virtual call.
-    fn answer(c: &mut Cpu, target: u32, method: GuestFn) {
-        assert_eq!(c.pc, target);
-        assert_eq!(abi::r32(c, SP), STACK - 0x10);
-        journal(c, ENTRY);
-        for i in 0..8 {
-            c.bus.write64(ENTRY + 0x58 + i as u32 * 8, abi::arg64(c, i));
-        }
-        for f in 12..=15 {
-            c.bus.write32(ENTRY + 0x98 + (f - 12) as u32 * 4, c.f[f]);
-        }
-        let mode = c.bus.read32(MODE);
-        if mode == 0 {
-            return method(c);
-        }
-        if mode == 2 || mode == 4 {
-            // Return a wide pointer to a word the virtual method just changed.
-            let at = abi::arg(c, 0) + 0x24;
-            c.bus.write32(at, 0xc3a5_3377);
-            c.g[V0][0] = 0xbadc_0ffe_0000_0000 | u64::from(at);
-            c.g[V1][0] = 0xaabb_ccdd_1234_5678;
-            c.f[0] = 0x7f88_0123;
-        }
-        if mode >= 3 {
-            c.pc = UNWIND;
+    // The getters read the kind's field of the view's query data; the old bodies call the real
+    // virtual getter (no receiver adjustment), a call the typed side does without. Half of the
+    // seeds keep the data as a live typed object whose block holds other words.
+    getter_boundary!(
+        world_painter_get_sun_texture_boundary,
+        WpSun,
+        entry 0x002e_e220,
+        old s09::f_002ee220__generated,
+        typed a_sun_texture,
+        holder SUN,
+        slot 0x108,
+        getter 0x002c_1590,
+        result record_v0,
+    );
+
+    getter_boundary!(
+        world_painter_get_camera08_boundary,
+        WpCamera,
+        entry 0x002e_e3b8,
+        old s09::f_002ee3b8__generated,
+        typed a_camera08,
+        holder CAMERA,
+        slot 0x30,
+        getter 0x002c_14b8,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_sky_box08_boundary,
+        WpSkyBox,
+        entry 0x002e_e400,
+        old s09::f_002ee400__generated,
+        typed a_sky_box08,
+        holder SKY_BOX,
+        slot 0xd0,
+        getter 0x002c_1558,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_weather68_boundary,
+        WpWeather,
+        entry 0x002e_e7c8,
+        old s09::f_002ee7c8__generated,
+        typed a_weather68,
+        holder WEATHER,
+        slot 0x1b8,
+        getter 0x002c_1640,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_weather70_boundary,
+        WpWeather,
+        entry 0x002e_e810,
+        old s09::f_002ee810__generated,
+        typed a_weather70,
+        holder WEATHER,
+        slot 0x1c0,
+        getter 0x002c_1648,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_weather78_boundary,
+        WpWeather,
+        entry 0x002e_e858,
+        old s09::f_002ee858__generated,
+        typed a_weather78,
+        holder WEATHER,
+        slot 0x1c8,
+        getter 0x002c_1650,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_fog08_boundary,
+        WpFog,
+        entry 0x002e_e9c0,
+        old s09::f_002ee9c0__generated,
+        typed a_fog08,
+        holder FOG,
+        slot 0x38,
+        getter 0x002c_14c0,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_fog10_boundary,
+        WpFog,
+        entry 0x002e_ea08,
+        old s09::f_002eea08__generated,
+        typed a_fog10,
+        holder FOG,
+        slot 0x40,
+        getter 0x002c_14c8,
+        result record_f0,
+    );
+
+    getter_boundary!(
+        world_painter_get_light_glow28_boundary,
+        WpLightGlow,
+        entry 0x002e_eed0,
+        old s09::f_002eeed0__generated,
+        typed a_light_glow28,
+        holder LIGHT_GLOW,
+        slot 0x88,
+        getter 0x002c_1510,
+        result record_f0,
+    );
+}
+
+/// The fixture the world-painter getter tests share (this unit's and the renderstateman units').
+#[cfg(test)]
+pub(crate) mod wp_fixture {
+    use super::{PAINTER_STRIDE, PAINTERS};
+    use crate::difftest::fakes::{self, Map};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill};
+    use ssx3_ee_rt::Cpu;
+    use ssx3_ee_rt::cpu::reg::{A0, V0};
+    use ssx3_game_base::world_painter::WpKind;
+
+    /// Where a test records its result.
+    pub const RESULT: u32 = DATA + 0x67_2000;
+    const QUERY: u32 = RESULT + 0x100;
+    /// The query data block (`m_data`) and the vtable the old body reads its getter from.
+    const BLOCK: u32 = RESULT + 0x200;
+    const VTABLE: u32 = RESULT + 0x400;
+
+    /// The old bodies call the data's real virtual getter (`tWPIGD_*_Get*`, 0x2c1490..0x2c1690);
+    /// the typed side reads the kind's field instead, so the call is not compared.
+    pub fn drop_getters(_: &mut Cpu, call: &[u64; 7]) -> Map {
+        if (0x002c_1490..0x002c_1690).contains(&(call[0] as u32)) {
+            Map::Drop(0)
         } else {
-            abi::ret(c);
+            Map::Keep
         }
     }
 
-    fn check_exit(c: &mut Cpu) {
-        assert_ne!(c.bus.read32(ENTRY + 0x40), 0);
-        if c.bus.read32(MODE) >= 3 {
-            assert_eq!(c.pc, UNWIND);
-            assert_eq!(abi::r32(c, SP), STACK - 0x10);
-        }
-        journal(c, EXIT);
+    pub fn nothing(_: &mut Cpu, _: u32) {}
+
+    /// A float getter's result.
+    pub fn record_f0(c: &mut Cpu) {
+        c.bus.write32(RESULT, c.f[0]);
+        c.bus.write32(RESULT + 8, c.pc);
     }
 
-    fn setup(c: &mut Cpu, seed: u32, entry: u32, field: u32, table: u32, slot: u32, target: u32) {
-        fakes::machine(c, seed, entry as u64, 0);
+    /// A getter's whole 64-bit `v0`.
+    pub fn record_v0(c: &mut Cpu) {
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write32(RESULT + 8, c.pc);
+    }
+
+    /// The view index of `seed`: the table entries 0, 1, 3, the wrapped 0x8000_0001 and -1.
+    pub fn view_index(seed: u32) -> u32 {
+        [0u32, 1, 3, 0x8000_0001, 0xffff_ffff][(seed % 5) as usize]
+    }
+
+    /// The address of the render-state entry of `seed`'s view.
+    pub fn entry_of(seed: u32) -> u32 {
+        PAINTERS
+            .0
+            .wrapping_add(view_index(seed).wrapping_mul(PAINTER_STRIDE))
+    }
+
+    /// Argument words and values for the kind `K` painted in view `seed % 5`'s entry: the entry's
+    /// query `holder` points at a query whose `m_data` is the block; the vtable slot `slot` holds
+    /// the real getter, `getter`, with no receiver adjustment (the C++ getters `return &m_X`).
+    /// Odd seeds adopt the block as a live `K` first (and invert its block bytes), so a raw read
+    /// of the block would give another result.
+    pub fn view<K: WpKind>(
+        c: &mut Cpu,
+        seed: u32,
+        entry: u32,
+        holder: u32,
+        slot: u32,
+        getter: u32,
+    ) -> Rng {
+        let mut r = fakes::machine(c, seed, entry as u64, 0);
         c.pc = entry;
-        c.bus.write32(GATE, MAGIC);
-        c.bus.write32(MODE, seed % 5);
-        // Check the constructor's table against the ELF before varying the
-        // receiver delta. The high view bit changes HI without moving the slot.
-        let (view, delta, alias) = match seed / 5 {
-            0 => (3u32, 0i16, 0u32),
-            1 => (0x8000_0001, -8, 0xa000_0000),
-            _ => (0, 12, 0x8000_0000),
+        let index = view_index(seed);
+        let high = match seed / 5 % 3 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            _ => 0xffff_ffff_0000_0000,
         };
-        if seed == 0 {
-            elf_image(c);
-            assert_eq!(c.bus.read16(table + slot), 0);
-            assert_eq!(c.bus.read32(table + slot + 4), target);
+        c.g[A0][0] = high | index as u64;
+        c.bus.write32(entry_of(seed).wrapping_add(holder), QUERY);
+        c.bus.write32(QUERY, BLOCK);
+        fill(c, &mut r, BLOCK, 0xa0 / 4);
+        for off in (8..0xa0).step_by(4) {
+            let word = match (seed + off / 4) % 5 {
+                0 => 0,
+                1 => 0x3f80_0000,
+                2 => 0xbf80_0000,
+                3 => r.edge_f32(),
+                _ => r.next_u32(),
+            };
+            c.bus.write32(BLOCK + off, word);
         }
-        c.g[A0][0] = 0x7788_1234_0000_0000 | u64::from(view);
-        let painter = 0x004f_a370 + view.wrapping_mul(0xf0);
-        c.bus.write32(painter + field, HOLDER | alias);
-        c.bus.write32(HOLDER, OBJECT | alias);
-        c.bus.write32(OBJECT + 4, table | alias);
-        c.bus.write16(table + slot, delta as u16);
-        c.bus.write32(table + slot + 4, target);
-        for offset in (8..0x90).step_by(4) {
-            c.bus.write32(OBJECT + offset, 0x4321_abcd ^ offset);
+        c.bus.write32(BLOCK + 4, VTABLE);
+        c.bus.write16(VTABLE + slot, 0);
+        c.bus.write32(VTABLE + slot + 4, getter);
+        if seed % 2 == 1 {
+            adopt_stale::<K>(c, BLOCK);
         }
+        r
     }
 
-    macro_rules! check_property {
-        ($entry:expr, $old:ident, $typed:ident, $field:expr, $table:expr, $slot:expr,
-            $target:expr, $hook:ident, $callee:ident $(,)?) => {{
-            fn fake(c: &mut Cpu) {
-                if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell(fake), s08::$callee);
+    /// One getter's boundary test: the old body (`old`) against the typed adapter (`typed`) over
+    /// 60 seeds of [`view`], `extra` setting up anything else.
+    macro_rules! getter_boundary {
+        (
+            $test:ident, $kind:ty,
+            entry $entry:literal,
+            old $old:path,
+            typed $typed:path,
+            holder $holder:expr,
+            slot $slot:expr,
+            getter $getter:literal,
+            result $result:ident $(,)?
+        ) => {
+            getter_boundary!(
+                $test, $kind, entry $entry, old $old, typed $typed, holder $holder, slot $slot,
+                getter $getter, result $result,
+                extra $crate::view_colours::wp_fixture::nothing,
+            );
+        };
+        (
+            $test:ident, $kind:ty,
+            entry $entry:literal,
+            old $old:path,
+            typed $typed:path,
+            holder $holder:expr,
+            slot $slot:expr,
+            getter $getter:literal,
+            result $result:ident,
+            extra $extra:expr $(,)?
+        ) => {
+            #[test]
+            fn $test() {
+                fn old(c: &mut ssx3_ee_rt::Cpu) {
+                    $old(c);
+                    $crate::view_colours::wp_fixture::$result(c);
                 }
-                answer(c, $target, s08::$callee);
+                fn typed(c: &mut ssx3_ee_rt::Cpu) {
+                    $typed(c);
+                    $crate::view_colours::wp_fixture::$result(c);
+                }
+                $crate::difftest::fakes::boundary_mapped(
+                    old,
+                    typed,
+                    60,
+                    &|c, seed| {
+                        $crate::view_colours::wp_fixture::view::<$kind>(
+                            c, seed, $entry, $holder, $slot, $getter,
+                        );
+                        ($extra)(c, seed);
+                    },
+                    $crate::view_colours::wp_fixture::drop_getters,
+                    &[],
+                );
             }
-            fn old(c: &mut Cpu) {
-                s09::$old(c);
-                check_exit(c);
-            }
-            fn typed(c: &mut Cpu) {
-                $typed(c);
-                check_exit(c);
-            }
-            fakes::hook(addr_of_mut!(s08::$hook), fake, fakes::prev_cell(fake));
-            fakes::boundary(old, typed, 15, &|c, seed| {
-                setup(c, seed, $entry, $field, $table, $slot, $target)
-            });
-        }};
+        };
     }
-
-    #[test]
-    fn world_painter_get_sun_texture_boundary() {
-        check_property!(
-            0x002e_e220,
-            f_002ee220__generated,
-            a_sun_texture,
-            0x14,
-            0x0048_4700,
-            0x108,
-            0x002c_1590,
-            OVERRIDE_002C1590,
-            f_002c1590__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_camera08_boundary() {
-        check_property!(
-            0x002e_e3b8,
-            f_002ee3b8__generated,
-            a_camera08,
-            0,
-            0x0048_5218,
-            0x30,
-            0x002c_14b8,
-            OVERRIDE_002C14B8,
-            f_002c14b8__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_sky_box08_boundary() {
-        check_property!(
-            0x002e_e400,
-            f_002ee400__generated,
-            a_sky_box08,
-            0x10,
-            0x0048_4938,
-            0xd0,
-            0x002c_1558,
-            OVERRIDE_002C1558,
-            f_002c1558__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_weather68_boundary() {
-        check_property!(
-            0x002e_e7c8,
-            f_002ee7c8__generated,
-            a_weather68,
-            0x20,
-            0x0048_4058,
-            0x1b8,
-            0x002c_1640,
-            OVERRIDE_002C1640,
-            f_002c1640__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_weather70_boundary() {
-        check_property!(
-            0x002e_e810,
-            f_002ee810__generated,
-            a_weather70,
-            0x20,
-            0x0048_4058,
-            0x1c0,
-            0x002c_1648,
-            OVERRIDE_002C1648,
-            f_002c1648__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_weather78_boundary() {
-        check_property!(
-            0x002e_e858,
-            f_002ee858__generated,
-            a_weather78,
-            0x20,
-            0x0048_4058,
-            0x1c8,
-            0x002c_1650,
-            OVERRIDE_002C1650,
-            f_002c1650__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_fog08_boundary() {
-        check_property!(
-            0x002e_e9c0,
-            f_002ee9c0__generated,
-            a_fog08,
-            4,
-            0x0048_4fe0,
-            0x38,
-            0x002c_14c0,
-            OVERRIDE_002C14C0,
-            f_002c14c0__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_fog10_boundary() {
-        check_property!(
-            0x002e_ea08,
-            f_002eea08__generated,
-            a_fog10,
-            4,
-            0x0048_4fe0,
-            0x40,
-            0x002c_14c8,
-            OVERRIDE_002C14C8,
-            f_002c14c8__generated,
-        );
-    }
-
-    #[test]
-    fn world_painter_get_light_glow28_boundary() {
-        check_property!(
-            0x002e_eed0,
-            f_002eeed0__generated,
-            a_light_glow28,
-            8,
-            0x0048_4da8,
-            0x88,
-            0x002c_1510,
-            OVERRIDE_002C1510,
-            f_002c1510__generated,
-        );
-    }
+    pub(crate) use getter_boundary;
 }

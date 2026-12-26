@@ -4,7 +4,9 @@
 //! `WorldPainterQuery_DebugPrintf` variadic stub, the empty `tWPIGD_Base_v67`, and the
 //! `this + field` address getters of the world-painter ingame-data blocks.
 //!
-//! The objects stay in guest RAM at their layouts; the getters return `this + off` as a
+//! The save states hand the replay frame's write slot a pointer into the query data (a typed
+//! kind, `ssx3_game_base::world_painter`): the span is written back around the call
+//! (`Cpu::peek_span`). The objects stay in guest RAM at their layouts; the getters return `this + off` as a
 //! sign-extended 32-bit address. The save states call the replay frame's virtual write slot
 //! (`{i16 delta; i16; u32 fn}` at `vt + 0x8`) once per field and once for the object's first
 //! word. The write slot takes three arguments `(this, src, size)`: the receiver is
@@ -196,7 +198,10 @@ fn frame_write(c: &mut Cpu, frame: u32, src: u64, size: u32) -> R<()> {
     let delta = c.lh(field_address(vt, FRAME_WRITE_DELTA)) as u32;
     let target = rd32(c, field_address(vt, FRAME_WRITE_FN));
     let receiver = sx(field_address(frame, delta));
-    let _ = call_full(c, target, [receiver, src, size as u64, 0, 0, 0, 0, 0])?;
+    // The callee only reads the words (the kind may live as a typed object): hand it the bytes.
+    c.peek_span(src as u32, size, |c| {
+        call_full(c, target, [receiver, src, size as u64, 0, 0, 0, 0, 0])
+    })?;
     Ok(())
 }
 
@@ -1361,6 +1366,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world_painter::{
+        WpDanger, WpKind, WpLightGlow, WpLighting, WpScreenTint, WpSun,
+    };
 
     const SEEDS: u32 = 120;
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
@@ -1442,13 +1450,18 @@ mod tests {
 
     /// A replay frame at `FRAME` whose write slot has a random `this` delta and `FAKE`,
     /// an object at `OBJECT` with non-canonical high words on both pointer arguments.
-    fn save_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+    fn save_fixture<K: WpKind>(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = prepare(c, seed, entry);
         c.bus.write32(FRAME, VT);
         c.bus
             .write16(VT + FRAME_WRITE_DELTA, delta_for(seed, &mut r) as u16);
         c.bus.write32(VT + FRAME_WRITE_FN, FAKE);
         fill(c, &mut r, OBJECT, 0x40);
+        if (seed / 2) % 2 == 1 {
+            // The kind is a live typed object holding other words than its block.
+            c.object::<K>(OBJECT);
+            fill(c, &mut r, OBJECT, 0x40);
+        }
         c.g[A0][0] = high_bits(&mut r, seed) | OBJECT as u64;
         c.g[A1][0] = high_bits(&mut r, seed / 2) | FRAME as u64;
         c.g[A2][0] = full64(&mut r);
@@ -1488,7 +1501,7 @@ mod tests {
 
     /// A save state with vtable-slot calls: same fixture, faked write slot, `v0` recorded.
     macro_rules! save_case {
-        ($test:ident, $old:ident, $new:ident, $addr:expr, $gen:ident, $adapter:ident) => {
+        ($test:ident, $old:ident, $new:ident, $addr:expr, $gen:ident, $adapter:ident, $kind:ty) => {
             fn $old(c: &mut Cpu) {
                 ssx3_ee::s08::$gen(c);
                 let v = c.g[V0][0];
@@ -1502,7 +1515,7 @@ mod tests {
             #[test]
             fn $test() {
                 fakes::boundary($old, $new, SEEDS, &|c, seed| {
-                    save_fixture(c, seed, $addr);
+                    save_fixture::<$kind>(c, seed, $addr);
                 });
             }
         };
@@ -1519,7 +1532,8 @@ mod tests {
         new_002bf700,
         0x002b_f700,
         f_002bf700__generated,
-        a_light_glow_save_state
+        a_light_glow_save_state,
+        WpLightGlow
     );
     save_case!(
         screen_tint_save_state_boundary,
@@ -1527,7 +1541,8 @@ mod tests {
         new_002bf8b8,
         0x002b_f8b8,
         f_002bf8b8__generated,
-        a_screen_tint_save_state
+        a_screen_tint_save_state,
+        WpScreenTint
     );
     save_case!(
         twpigd_sun_save_state_boundary,
@@ -1535,7 +1550,8 @@ mod tests {
         new_002bfaa0,
         0x002b_faa0,
         f_002bfaa0__generated,
-        a_twpigd_sun_save_state
+        a_twpigd_sun_save_state,
+        WpSun
     );
     save_case!(
         lighting_save_state_boundary,
@@ -1543,7 +1559,8 @@ mod tests {
         new_002bfd30,
         0x002b_fd30,
         f_002bfd30__generated,
-        a_lighting_save_state
+        a_lighting_save_state,
+        WpLighting
     );
     save_case!(
         danger_save_state_boundary,
@@ -1551,7 +1568,8 @@ mod tests {
         new_002c0308,
         0x002c_0308,
         f_002c0308__generated,
-        a_danger_save_state
+        a_danger_save_state,
+        WpDanger
     );
 
     // --- Debug printf stub and empty base method. ----------------------------------------------

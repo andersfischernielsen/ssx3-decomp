@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -739,7 +740,7 @@ pub fn menu_sys_update(c: &mut Cpu, sys: u32) -> R<()> {
         return Ok(());
     }
     let pad = rd32(c, sys + SY_PAD);
-    let inner = rd32(c, pad);
+    let inner = read_input(c, pad, |i| i.pad);
     if inner == 0 || ssx3_game_input::pad::read(c, inner, |p| p.count == 0) {
         return Ok(());
     }
@@ -4957,6 +4958,12 @@ mod tests {
                 put32(c, KB_CHR, chr);
                 let ans = pick(r, &[0, 1, 2, 2, 3, 0xffff_ffff]);
                 put32(c, IN_RES, ans);
+                if r.next_u32() % 2 == 1 && c.bus.read32(SYS + SY_PAD) == PADP {
+                    // A live typed input holds the pad; the guest words are stale.
+                    c.object::<ssx3_game_base::input::Input>(PADP);
+                    put32(c, PADP, 0x1357_9bdf);
+                    put32(c, PADP + 4, 0x2468_ace0);
+                }
                 args(c, &[SYS]);
             },
         );

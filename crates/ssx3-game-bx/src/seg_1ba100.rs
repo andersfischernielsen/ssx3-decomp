@@ -3,11 +3,13 @@
 //! the lighting/weather default initialisers.
 //!
 //! The world-painter records and `cWorldPainterSection` stay in guest RAM at their real layouts
-//! and are reached through the named offsets below (mirroring the C++ field names). Calls into
+//! and are reached through the named offsets below (mirroring the C++ field names); the
+//! in-game data (`tWPInGameData_<X>`) is typed state, read and written through its kind
+//! (`ssx3_game_base::world_painter`), and the compares' other side (`tWPData_<X>`) stays guest. Calls into
 //! code that is still register-level (`QuadTree_InitFreeList`, `WPData_Relocate`, `EA_MemFree`)
 //! stay `gcall` calls by address with whole 64-bit argument lanes, so the call logs match the
 //! generated bodies' (same-unit calls included). Floats compare through [`FpuF32::eq_s`] in the
-//! PS2 `c.eq.s` total order; the default initialisers store the literal bit patterns.
+//! PS2 `c.eq.s` total order; the default initialisers store the literal bit patterns into the kind.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (including
 //! `Audio_DebugPrintf`'s private 0x80-byte spill frame, whose only writes are to its own dead
@@ -21,6 +23,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{
+    WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpLighting, WpMusicTrigger, WpScreenTint,
+    WpSkyBox, WpSun, WpSurface, WpWeather, read_kind, with_kind,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -34,9 +40,6 @@ const WP_DATA_RELOCATE: u32 = 0x002b_af08;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
-
-/// `tWPInGameData` base word (`m_wpTravelDistance`).
-const WPIGD_BASE_WORD: u32 = 0x00;
 
 /// `cWorldPainterSection` fields: state halfword at +0, streamed/keep halfword at +2, header
 /// pointer at +8. The header starts with its magic (0x10), record count and offset array.
@@ -58,21 +61,30 @@ const WP_RELOC_WORD: u32 = 0x04;
 const WP_RELOC_STRIDE: u32 = 8;
 
 /// `tWPInGameData_MusicTrigger` and `tWPData_MusicTrigger`.
+#[cfg(test)]
 const IG_MUSIC_TRIGGER_TYPE: u32 = 0x08;
+#[cfg(test)]
 const IG_MUSIC_TRIGGER_VALUE: u32 = 0x10;
 const DATA_MUSIC_TRIGGER_TYPE: u32 = 0x04;
 const DATA_MUSIC_TRIGGER_VALUE: u32 = 0x08;
 
 /// `tWPInGameData_Camera` and `tWPData_Camera`.
+#[cfg(test)]
 const IG_CAMERA_DRAW_DISTANCE: u32 = 0x08;
 const DATA_CAMERA_DRAW_DISTANCE: u32 = 0x04;
 
 /// `tWPInGameData_Fog` and `tWPData_Fog`.
+#[cfg(test)]
 const IG_FOG_DENSITY: u32 = 0x08;
+#[cfg(test)]
 const IG_FOG_NEAR: u32 = 0x10;
+#[cfg(test)]
 const IG_FOG_FAR: u32 = 0x18;
+#[cfg(test)]
 const IG_FOG_COLOUR_R: u32 = 0x20;
+#[cfg(test)]
 const IG_FOG_COLOUR_G: u32 = 0x28;
+#[cfg(test)]
 const IG_FOG_COLOUR_B: u32 = 0x30;
 const DATA_FOG_DENSITY: u32 = 0x04;
 const DATA_FOG_NEAR: u32 = 0x08;
@@ -82,12 +94,19 @@ const DATA_FOG_COLOUR_G: u32 = 0x14;
 const DATA_FOG_COLOUR_B: u32 = 0x18;
 
 /// `tWPInGameData_LightGlow` and `tWPData_LightGlow`.
+#[cfg(test)]
 const IG_LIGHT_GLOW_CUTOFF: u32 = 0x08;
+#[cfg(test)]
 const IG_LIGHT_GLOW_CUTOFF_SCALE: u32 = 0x10;
+#[cfg(test)]
 const IG_LIGHT_GLOW_COPY_INTENSITY: u32 = 0x18;
+#[cfg(test)]
 const IG_LIGHT_GLOW_SOURCE_INTENSITY: u32 = 0x20;
+#[cfg(test)]
 const IG_LIGHT_GLOW_FRAME_INTENSITY: u32 = 0x28;
+#[cfg(test)]
 const IG_LIGHT_GLOW_BLEND2: u32 = 0x30;
+#[cfg(test)]
 const IG_LIGHT_GLOW_BLEND3: u32 = 0x38;
 const DATA_LIGHT_GLOW_CUTOFF: u32 = 0x04;
 const DATA_LIGHT_GLOW_CUTOFF_SCALE: u32 = 0x08;
@@ -98,11 +117,17 @@ const DATA_LIGHT_GLOW_BLEND2: u32 = 0x18;
 const DATA_LIGHT_GLOW_BLEND3: u32 = 0x1c;
 
 /// `tWPInGameData_ScreenTint` and `tWPData_ScreenTint`.
+#[cfg(test)]
 const IG_SCREEN_TINT_SCALE_R: u32 = 0x08;
+#[cfg(test)]
 const IG_SCREEN_TINT_SCALE_G: u32 = 0x10;
+#[cfg(test)]
 const IG_SCREEN_TINT_SCALE_B: u32 = 0x18;
+#[cfg(test)]
 const IG_SCREEN_TINT_OFFSET_R: u32 = 0x20;
+#[cfg(test)]
 const IG_SCREEN_TINT_OFFSET_G: u32 = 0x28;
+#[cfg(test)]
 const IG_SCREEN_TINT_OFFSET_B: u32 = 0x30;
 const DATA_SCREEN_TINT_SCALE_R: u32 = 0x04;
 const DATA_SCREEN_TINT_SCALE_G: u32 = 0x08;
@@ -112,18 +137,28 @@ const DATA_SCREEN_TINT_OFFSET_G: u32 = 0x14;
 const DATA_SCREEN_TINT_OFFSET_B: u32 = 0x18;
 
 /// `tWPInGameData_SkyBox` and `tWPData_SkyBox`.
+#[cfg(test)]
 const IG_SKY_BOX_ROTATION: u32 = 0x08;
 const DATA_SKY_BOX_ROTATION: u32 = 0x04;
 
 /// `tWPInGameData_Sun` and `tWPData_Sun`.
+#[cfg(test)]
 const IG_SUN_PITCH_OFFSET: u32 = 0x08;
+#[cfg(test)]
 const IG_SUN_YAW_OFFSET: u32 = 0x10;
+#[cfg(test)]
 const IG_SUN_COLOUR_R: u32 = 0x18;
+#[cfg(test)]
 const IG_SUN_COLOUR_G: u32 = 0x20;
+#[cfg(test)]
 const IG_SUN_COLOUR_B: u32 = 0x28;
+#[cfg(test)]
 const IG_SUN_INTENSITY: u32 = 0x30;
+#[cfg(test)]
 const IG_SUN_TYPE: u32 = 0x38;
+#[cfg(test)]
 const IG_SUN_LENS_INTENSITY: u32 = 0x40;
+#[cfg(test)]
 const IG_SUN_RADIUS: u32 = 0x48;
 const DATA_SUN_PITCH_OFFSET: u32 = 0x04;
 const DATA_SUN_YAW_OFFSET: u32 = 0x08;
@@ -136,28 +171,48 @@ const DATA_SUN_LENS_INTENSITY: u32 = 0x20;
 const DATA_SUN_RADIUS: u32 = 0x24;
 
 /// `tWPInGameData_Surface` and `tWPData_Surface`.
+#[cfg(test)]
 const IG_SURFACE_DENSITY: u32 = 0x08;
 const DATA_SURFACE_DENSITY: u32 = 0x04;
 
 /// `tWPInGameData_Weather` and `tWPData_Weather`.
+#[cfg(test)]
 const IG_WEATHER_SNOW_INTENSITY: u32 = 0x08;
+#[cfg(test)]
 const IG_WEATHER_FLAKE_SIZE: u32 = 0x10;
+#[cfg(test)]
 const IG_WEATHER_WIND_INTENSITY: u32 = 0x18;
+#[cfg(test)]
 const IG_WEATHER_WIND_ROTATION: u32 = 0x20;
+#[cfg(test)]
 const IG_WEATHER_PLAYER_WIND_INTENSITY: u32 = 0x28;
+#[cfg(test)]
 const IG_WEATHER_TEMPERATURE: u32 = 0x30;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLURRIES: u32 = 0x38;
+#[cfg(test)]
 const IG_WEATHER_SNOW_GRAVITY: u32 = 0x40;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_INTENSITY: u32 = 0x48;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY: u32 = 0x50;
+#[cfg(test)]
 const IG_WEATHER_LIGHTNING_CHANCE: u32 = 0x58;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLAKE_COLOUR_A: u32 = 0x60;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLAKE_COLOUR_R: u32 = 0x68;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLAKE_COLOUR_G: u32 = 0x70;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLAKE_COLOUR_B: u32 = 0x78;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_COLOUR_A: u32 = 0x80;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_COLOUR_R: u32 = 0x88;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_COLOUR_G: u32 = 0x90;
+#[cfg(test)]
 const IG_WEATHER_SNOW_FLUFF_COLOUR_B: u32 = 0x98;
 const DATA_WEATHER_SNOW_INTENSITY: u32 = 0x04;
 const DATA_WEATHER_FLAKE_SIZE: u32 = 0x08;
@@ -180,20 +235,15 @@ const DATA_WEATHER_SNOW_FLUFF_COLOUR_G: u32 = 0x48;
 const DATA_WEATHER_SNOW_FLUFF_COLOUR_B: u32 = 0x4c;
 
 /// `tWPInGameData_Danger` and `tWPData_Danger`.
+#[cfg(test)]
 const IG_DANGER_LEVEL: u32 = 0x08;
+#[cfg(test)]
 const IG_DANGER_POINT_RATE: u32 = 0x10;
 const DATA_DANGER_LEVEL: u32 = 0x04;
 const DATA_DANGER_POINT_RATE: u32 = 0x08;
 
-/// `tWPInGameData_Lighting` name fields, scalar fields, the gp-relative null name at
-/// `D_004A53D0` (`gp + 0x22e0`, generated as `ldl/ldr` at +0x22e7/+0x22e0) and the literal
-/// constants.
-const LIGHTING_LIGHT_NAME: u32 = 0x08;
-const LIGHTING_SHADOW_NAME: u32 = 0x18;
-const LIGHTING_TUNNEL_NAME: u32 = 0x28;
-const LIGHTING_OBJECT_NAME: u32 = 0x38;
-const LIGHTING_AMBIENT_OFFSET: u32 = 0x48;
-const LIGHTING_RIM_OFFSET: u32 = 0x50;
+/// `tWPInGameData_Lighting`: the gp-relative null name at `D_004A53D0` (`gp + 0x22e0`,
+/// generated as `ldl/ldr` at +0x22e7/+0x22e0) and the literal constants.
 const GP_NULL_NAME: u32 = 0x22e0;
 const F32_0_75: u32 = 0x3f40_0000;
 
@@ -203,132 +253,89 @@ const F32_6: u32 = 0x40c0_0000;
 const F32_10: u32 = 0x4120_0000;
 
 /// A compared field: either a PS2 float compare (`c.eq.s`) or a word compare, with the
-/// `tWPInGameData_*` offset first and the `tWPData_*` offset second.
+/// `tWPData_*` offset (the typed `tWPInGameData_*` side is read from the kind).
 #[derive(Clone, Copy)]
 enum CompareField {
-    Float(u32, u32),
-    Word(u32, u32),
+    Float(u32),
+    Word(u32),
 }
 
 use CompareField::{Float, Word};
 
 const MUSIC_TRIGGER_FIELDS: [CompareField; 2] = [
-    Word(IG_MUSIC_TRIGGER_TYPE, DATA_MUSIC_TRIGGER_TYPE),
-    Word(IG_MUSIC_TRIGGER_VALUE, DATA_MUSIC_TRIGGER_VALUE),
+    Word(DATA_MUSIC_TRIGGER_TYPE),
+    Word(DATA_MUSIC_TRIGGER_VALUE),
 ];
 
-const CAMERA_FIELDS: [CompareField; 1] =
-    [Float(IG_CAMERA_DRAW_DISTANCE, DATA_CAMERA_DRAW_DISTANCE)];
+const CAMERA_FIELDS: [CompareField; 1] = [Float(DATA_CAMERA_DRAW_DISTANCE)];
 
 const FOG_FIELDS: [CompareField; 6] = [
-    Float(IG_FOG_DENSITY, DATA_FOG_DENSITY),
-    Float(IG_FOG_NEAR, DATA_FOG_NEAR),
-    Float(IG_FOG_FAR, DATA_FOG_FAR),
-    Float(IG_FOG_COLOUR_R, DATA_FOG_COLOUR_R),
-    Float(IG_FOG_COLOUR_G, DATA_FOG_COLOUR_G),
-    Float(IG_FOG_COLOUR_B, DATA_FOG_COLOUR_B),
+    Float(DATA_FOG_DENSITY),
+    Float(DATA_FOG_NEAR),
+    Float(DATA_FOG_FAR),
+    Float(DATA_FOG_COLOUR_R),
+    Float(DATA_FOG_COLOUR_G),
+    Float(DATA_FOG_COLOUR_B),
 ];
 
 const LIGHT_GLOW_FIELDS: [CompareField; 7] = [
-    Float(IG_LIGHT_GLOW_CUTOFF, DATA_LIGHT_GLOW_CUTOFF),
-    Float(IG_LIGHT_GLOW_CUTOFF_SCALE, DATA_LIGHT_GLOW_CUTOFF_SCALE),
-    Float(IG_LIGHT_GLOW_COPY_INTENSITY, DATA_LIGHT_GLOW_COPY_INTENSITY),
-    Float(
-        IG_LIGHT_GLOW_SOURCE_INTENSITY,
-        DATA_LIGHT_GLOW_SOURCE_INTENSITY,
-    ),
-    Float(
-        IG_LIGHT_GLOW_FRAME_INTENSITY,
-        DATA_LIGHT_GLOW_FRAME_INTENSITY,
-    ),
-    Float(IG_LIGHT_GLOW_BLEND2, DATA_LIGHT_GLOW_BLEND2),
-    Float(IG_LIGHT_GLOW_BLEND3, DATA_LIGHT_GLOW_BLEND3),
+    Float(DATA_LIGHT_GLOW_CUTOFF),
+    Float(DATA_LIGHT_GLOW_CUTOFF_SCALE),
+    Float(DATA_LIGHT_GLOW_COPY_INTENSITY),
+    Float(DATA_LIGHT_GLOW_SOURCE_INTENSITY),
+    Float(DATA_LIGHT_GLOW_FRAME_INTENSITY),
+    Float(DATA_LIGHT_GLOW_BLEND2),
+    Float(DATA_LIGHT_GLOW_BLEND3),
 ];
 
 const SCREEN_TINT_FIELDS: [CompareField; 6] = [
-    Float(IG_SCREEN_TINT_SCALE_R, DATA_SCREEN_TINT_SCALE_R),
-    Float(IG_SCREEN_TINT_SCALE_G, DATA_SCREEN_TINT_SCALE_G),
-    Float(IG_SCREEN_TINT_SCALE_B, DATA_SCREEN_TINT_SCALE_B),
-    Float(IG_SCREEN_TINT_OFFSET_R, DATA_SCREEN_TINT_OFFSET_R),
-    Float(IG_SCREEN_TINT_OFFSET_G, DATA_SCREEN_TINT_OFFSET_G),
-    Float(IG_SCREEN_TINT_OFFSET_B, DATA_SCREEN_TINT_OFFSET_B),
+    Float(DATA_SCREEN_TINT_SCALE_R),
+    Float(DATA_SCREEN_TINT_SCALE_G),
+    Float(DATA_SCREEN_TINT_SCALE_B),
+    Float(DATA_SCREEN_TINT_OFFSET_R),
+    Float(DATA_SCREEN_TINT_OFFSET_G),
+    Float(DATA_SCREEN_TINT_OFFSET_B),
 ];
 
-const SKY_BOX_FIELDS: [CompareField; 1] = [Float(IG_SKY_BOX_ROTATION, DATA_SKY_BOX_ROTATION)];
+const SKY_BOX_FIELDS: [CompareField; 1] = [Float(DATA_SKY_BOX_ROTATION)];
 
 const SUN_FIELDS: [CompareField; 9] = [
-    Float(IG_SUN_PITCH_OFFSET, DATA_SUN_PITCH_OFFSET),
-    Float(IG_SUN_YAW_OFFSET, DATA_SUN_YAW_OFFSET),
-    Float(IG_SUN_COLOUR_R, DATA_SUN_COLOUR_R),
-    Float(IG_SUN_COLOUR_G, DATA_SUN_COLOUR_G),
-    Float(IG_SUN_COLOUR_B, DATA_SUN_COLOUR_B),
-    Float(IG_SUN_INTENSITY, DATA_SUN_INTENSITY),
-    Word(IG_SUN_TYPE, DATA_SUN_TYPE),
-    Float(IG_SUN_LENS_INTENSITY, DATA_SUN_LENS_INTENSITY),
-    Float(IG_SUN_RADIUS, DATA_SUN_RADIUS),
+    Float(DATA_SUN_PITCH_OFFSET),
+    Float(DATA_SUN_YAW_OFFSET),
+    Float(DATA_SUN_COLOUR_R),
+    Float(DATA_SUN_COLOUR_G),
+    Float(DATA_SUN_COLOUR_B),
+    Float(DATA_SUN_INTENSITY),
+    Word(DATA_SUN_TYPE),
+    Float(DATA_SUN_LENS_INTENSITY),
+    Float(DATA_SUN_RADIUS),
 ];
 
-const SURFACE_FIELDS: [CompareField; 1] = [Float(IG_SURFACE_DENSITY, DATA_SURFACE_DENSITY)];
+const SURFACE_FIELDS: [CompareField; 1] = [Float(DATA_SURFACE_DENSITY)];
 
 const WEATHER_FIELDS: [CompareField; 19] = [
-    Float(IG_WEATHER_SNOW_INTENSITY, DATA_WEATHER_SNOW_INTENSITY),
-    Float(IG_WEATHER_FLAKE_SIZE, DATA_WEATHER_FLAKE_SIZE),
-    Float(IG_WEATHER_WIND_INTENSITY, DATA_WEATHER_WIND_INTENSITY),
-    Float(IG_WEATHER_WIND_ROTATION, DATA_WEATHER_WIND_ROTATION),
-    Float(
-        IG_WEATHER_PLAYER_WIND_INTENSITY,
-        DATA_WEATHER_PLAYER_WIND_INTENSITY,
-    ),
-    Float(IG_WEATHER_TEMPERATURE, DATA_WEATHER_TEMPERATURE),
-    Float(IG_WEATHER_SNOW_FLURRIES, DATA_WEATHER_SNOW_FLURRIES),
-    Float(IG_WEATHER_SNOW_GRAVITY, DATA_WEATHER_SNOW_GRAVITY),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_INTENSITY,
-        DATA_WEATHER_SNOW_FLUFF_INTENSITY,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY,
-        DATA_WEATHER_SNOW_FLUFF_WIND_INTENSITY,
-    ),
-    Float(IG_WEATHER_LIGHTNING_CHANCE, DATA_WEATHER_LIGHTNING_CHANCE),
-    Float(
-        IG_WEATHER_SNOW_FLAKE_COLOUR_A,
-        DATA_WEATHER_SNOW_FLAKE_COLOUR_A,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLAKE_COLOUR_R,
-        DATA_WEATHER_SNOW_FLAKE_COLOUR_R,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLAKE_COLOUR_G,
-        DATA_WEATHER_SNOW_FLAKE_COLOUR_G,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLAKE_COLOUR_B,
-        DATA_WEATHER_SNOW_FLAKE_COLOUR_B,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_COLOUR_A,
-        DATA_WEATHER_SNOW_FLUFF_COLOUR_A,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_COLOUR_R,
-        DATA_WEATHER_SNOW_FLUFF_COLOUR_R,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_COLOUR_G,
-        DATA_WEATHER_SNOW_FLUFF_COLOUR_G,
-    ),
-    Float(
-        IG_WEATHER_SNOW_FLUFF_COLOUR_B,
-        DATA_WEATHER_SNOW_FLUFF_COLOUR_B,
-    ),
+    Float(DATA_WEATHER_SNOW_INTENSITY),
+    Float(DATA_WEATHER_FLAKE_SIZE),
+    Float(DATA_WEATHER_WIND_INTENSITY),
+    Float(DATA_WEATHER_WIND_ROTATION),
+    Float(DATA_WEATHER_PLAYER_WIND_INTENSITY),
+    Float(DATA_WEATHER_TEMPERATURE),
+    Float(DATA_WEATHER_SNOW_FLURRIES),
+    Float(DATA_WEATHER_SNOW_GRAVITY),
+    Float(DATA_WEATHER_SNOW_FLUFF_INTENSITY),
+    Float(DATA_WEATHER_SNOW_FLUFF_WIND_INTENSITY),
+    Float(DATA_WEATHER_LIGHTNING_CHANCE),
+    Float(DATA_WEATHER_SNOW_FLAKE_COLOUR_A),
+    Float(DATA_WEATHER_SNOW_FLAKE_COLOUR_R),
+    Float(DATA_WEATHER_SNOW_FLAKE_COLOUR_G),
+    Float(DATA_WEATHER_SNOW_FLAKE_COLOUR_B),
+    Float(DATA_WEATHER_SNOW_FLUFF_COLOUR_A),
+    Float(DATA_WEATHER_SNOW_FLUFF_COLOUR_R),
+    Float(DATA_WEATHER_SNOW_FLUFF_COLOUR_G),
+    Float(DATA_WEATHER_SNOW_FLUFF_COLOUR_B),
 ];
 
-const DANGER_FIELDS: [CompareField; 2] = [
-    Word(IG_DANGER_LEVEL, DATA_DANGER_LEVEL),
-    Float(IG_DANGER_POINT_RATE, DATA_DANGER_POINT_RATE),
-];
+const DANGER_FIELDS: [CompareField; 2] = [Word(DATA_DANGER_LEVEL), Float(DATA_DANGER_POINT_RATE)];
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -338,34 +345,30 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 }
 
 #[inline]
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.bus.write32(a, v);
-}
-
-#[inline]
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-#[inline]
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// Compare the record fields in order, stopping at the first mismatch (the generated unrolled
-/// `lwc1`/`c.eq.s` and `lw` compares).
-fn record_equal(c: &mut Cpu, this: u32, data: u32, fields: &[CompareField]) -> u32 {
-    for &field in fields {
+/// `lwc1`/`c.eq.s` and `lw` compares). The `tWPInGameData_*` words come from the kind `K` (as
+/// `this_words` lists them in the table's order), the `tWPData_*` words from guest memory.
+fn record_equal<K: WpKind, const N: usize>(
+    c: &mut Cpu,
+    this: u32,
+    data: u32,
+    fields: &[CompareField; N],
+    this_words: impl FnOnce(&K) -> [u32; N],
+) -> u32 {
+    let mine = read_kind::<K, _>(c, this, this_words);
+    for (&field, x) in fields.iter().zip(mine) {
         match field {
-            Float(oa, ob) => {
-                let x = rdf(c, this.wrapping_add(oa));
+            Float(ob) => {
                 let y = rdf(c, data.wrapping_add(ob));
-                if !x.eq_s(y) {
+                if !FpuF32(x).eq_s(y) {
                     return 0;
                 }
             }
-            Word(oa, ob) => {
-                let x = rd32(c, this.wrapping_add(oa));
+            Word(ob) => {
                 let y = rd32(c, data.wrapping_add(ob));
                 if x != y {
                     return 0;
@@ -495,125 +498,201 @@ pub fn wp_file_relocate(c: &mut Cpu, this: u32) -> R<u64> {
 /// `bool tWPInGameData_MusicTrigger_isEqual(this, data)` (0x2bda98): the type word and the
 /// value word match.
 pub fn wp_igd_music_trigger_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &MUSIC_TRIGGER_FIELDS)
+    record_equal(
+        c,
+        this,
+        data,
+        &MUSIC_TRIGGER_FIELDS,
+        |d: &WpMusicTrigger| [d.kind as u32, d.value as u32],
+    )
 }
 
 /// `bool tWPInGameData_Camera_isEqual(this, data)` (0x2bdb10): the draw-distance float matches.
 pub fn camera_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &CAMERA_FIELDS)
+    record_equal(c, this, data, &CAMERA_FIELDS, |d: &WpCamera| {
+        [d.draw_distance.0]
+    })
 }
 
 /// `bool tWPInGameData_Fog_isEqual(this, data)` (0x2bdb38): the six fog floats match.
 pub fn twpin_fog_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &FOG_FIELDS)
+    record_equal(c, this, data, &FOG_FIELDS, |d: &WpFog| {
+        [
+            d.density.0,
+            d.near.0,
+            d.far.0,
+            d.colour_r.0,
+            d.colour_g.0,
+            d.colour_b.0,
+        ]
+    })
 }
 
 /// `bool tWPInGameData_LightGlow_isEqual(this, data)` (0x2bdbd0): the seven light-glow floats
 /// match.
 pub fn light_glow_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &LIGHT_GLOW_FIELDS)
+    record_equal(c, this, data, &LIGHT_GLOW_FIELDS, |d: &WpLightGlow| {
+        [
+            d.cutoff.0,
+            d.cutoff_scale.0,
+            d.copy_intensity.0,
+            d.source_intensity.0,
+            d.frame_intensity.0,
+            d.blend2.0,
+            d.blend3.0,
+        ]
+    })
 }
 
 /// `bool tWPInGameData_ScreenTint_isEqual(this, data)` (0x2bdc78): the six screen-tint floats
 /// match.
 pub fn twpin_screen_tint_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &SCREEN_TINT_FIELDS)
+    record_equal(c, this, data, &SCREEN_TINT_FIELDS, |d: &WpScreenTint| {
+        [
+            d.scale_r.0,
+            d.scale_g.0,
+            d.scale_b.0,
+            d.offset_r.0,
+            d.offset_g.0,
+            d.offset_b.0,
+        ]
+    })
 }
 
 /// `bool tWPInGameData_SkyBox_isEqual(this, data)` (0x2bdd10): the rotation float matches.
 pub fn sky_box_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &SKY_BOX_FIELDS)
+    record_equal(c, this, data, &SKY_BOX_FIELDS, |d: &WpSkyBox| {
+        [d.rotation.0]
+    })
 }
 
 /// `bool tWPInGameData_Sun_isEqual(this, data)` (0x2bdd38): the six colour/intensity floats,
 /// the integer sun type, and the lens intensity and radius floats match.
 pub fn twpin_sun_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &SUN_FIELDS)
+    record_equal(c, this, data, &SUN_FIELDS, |d: &WpSun| {
+        [
+            d.pitch_offset.0,
+            d.yaw_offset.0,
+            d.colour_r.0,
+            d.colour_g.0,
+            d.colour_b.0,
+            d.intensity.0,
+            d.sun_type as u32,
+            d.lens_intensity.0,
+            d.radius.0,
+        ]
+    })
 }
 
 /// `bool tWPInGameData_Surface_isEqual(this, data)` (0x2bde08): the snow-sparkle density float
 /// matches.
 pub fn surface_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &SURFACE_FIELDS)
+    record_equal(c, this, data, &SURFACE_FIELDS, |d: &WpSurface| {
+        [d.snow_sparkle_density.0]
+    })
 }
 
 /// `bool tWPInGameData_Weather_isEqual(this, data)` (0x2bdee0): the nineteen weather floats
 /// match.
 pub fn twpin_weather_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &WEATHER_FIELDS)
+    record_equal(c, this, data, &WEATHER_FIELDS, |d: &WpWeather| {
+        [
+            d.snow_intensity.0,
+            d.flake_size.0,
+            d.wind_intensity.0,
+            d.wind_rotation.0,
+            d.player_wind_intensity.0,
+            d.temperature.0,
+            d.snow_flurries.0,
+            d.snow_gravity.0,
+            d.fluff_intensity.0,
+            d.fluff_wind_intensity.0,
+            d.lightning_chance.0,
+            d.flake_colour_a.0,
+            d.flake_colour_r.0,
+            d.flake_colour_g.0,
+            d.flake_colour_b.0,
+            d.fluff_colour_a.0,
+            d.fluff_colour_r.0,
+            d.fluff_colour_g.0,
+            d.fluff_colour_b.0,
+        ]
+    })
 }
 
 /// `bool tWPInGameData_Danger_isEqual(this, data)` (0x2be078): the level word and the point-rate
 /// float match.
 pub fn wp_igd_danger_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
-    record_equal(c, this, data, &DANGER_FIELDS)
+    record_equal(c, this, data, &DANGER_FIELDS, |d: &WpDanger| {
+        [d.level as u32, d.point_rate.0]
+    })
 }
 
 // --- setDefaults (0x2be1f8, 0x2be258). ---------------------------------------------------------
 
-/// Copy the unaligned 8-byte null name at `gp + 0x22e0` (`ldl gp+0x22e7; ldr gp+0x22e0`) to
-/// `this + off` (`sdl this+off+7; sdr this+off`), re-reading the source for every copy and
-/// returning the loaded value (the `ldl`/`ldr` pair leaves it in `v0`).
-fn copy_lighting_name(c: &mut Cpu, this: u32, off: u32) -> u64 {
+/// Load the unaligned 8-byte null name at `gp + 0x22e0` (`ldl gp+0x22e7; ldr gp+0x22e0`), as the
+/// old body re-reads it for every copy.
+fn lighting_null_name(c: &mut Cpu) -> u64 {
     let gp = c.g[GP][0] as u32;
-    let name = Addr(gp.wrapping_add(GP_NULL_NAME)).read_u64_unaligned(c);
-    Addr(this.wrapping_add(off)).write_u64_unaligned(c, name);
-    name
+    Addr(gp.wrapping_add(GP_NULL_NAME)).read_u64_unaligned(c)
 }
 
-/// `void tWPInGameData_Lighting::setDefaults(this)` (0x2be1f8): four unaligned 8-byte copies of
-/// the gp null name at `+8`, `+0x18`, `+0x28` and `+0x38`; the ambient offset `+0x48` set to 1.0
-/// and the rim offset `+0x50` to 0.75; and the base word at `+0` cleared. Returns the old body's
-/// leftover `v0`: the null name loaded by the fourth `ldl`/`ldr` pair.
+/// `void tWPInGameData_Lighting::setDefaults(this)` (0x2be1f8): the four irradiance names
+/// (light, shadow, tunnel, object) set to the gp null name (loaded again for each); the ambient
+/// offset set to 1.0 and the rim offset to 0.75; and the travel word cleared. Returns the old
+/// body's leftover `v0`: the null name loaded by the fourth `ldl`/`ldr` pair.
 pub fn tw_ingame_lighting_set_defaults(c: &mut Cpu, this: u32) -> u64 {
+    let slots: [fn(&mut WpLighting, [u32; 2]); 4] = [
+        |d, n| d.light_name = n,
+        |d, n| d.shadow_name = n,
+        |d, n| d.tunnel_name = n,
+        |d, n| d.object_name = n,
+    ];
     let mut v0 = 0;
-    for off in [
-        LIGHTING_LIGHT_NAME,
-        LIGHTING_SHADOW_NAME,
-        LIGHTING_TUNNEL_NAME,
-        LIGHTING_OBJECT_NAME,
-    ] {
-        v0 = copy_lighting_name(c, this, off);
+    for set in slots {
+        v0 = lighting_null_name(c);
+        let name = [v0 as u32, (v0 >> 32) as u32];
+        with_kind::<WpLighting, _>(c, this, |d| set(d, name));
     }
-    wrf(c, this.wrapping_add(LIGHTING_AMBIENT_OFFSET), FpuF32::ONE);
-    wrf(c, this.wrapping_add(LIGHTING_RIM_OFFSET), FpuF32(F32_0_75));
-    wr32(c, this.wrapping_add(WPIGD_BASE_WORD), 0);
+    with_kind::<WpLighting, _>(c, this, |d| {
+        d.ambient_offset = FpuF32::ONE;
+        d.rim_offset = FpuF32(F32_0_75);
+        d.travel = FpuF32(0);
+    });
     v0
 }
 
 /// `void tWPInGameData_Weather_setDefaults(this)` (0x2be258): store the weather defaults in the
-/// record at `this`: 6.0 at `+0x10`, 10.0 at `+0x30`, the gp literal at `gp - 0x4290` at `+0x80`,
-/// 1.0 at the twelve scalar/colour fields, and zero at the base word and five integer fields.
+/// record at `this`: 6.0 for the flake size, 10.0 for the temperature, the gp literal at
+/// `gp - 0x4290` for the fluff alpha, 1.0 for the twelve scalar/colour fields, and zero for the
+/// travel word and the five integer fields.
 pub fn wp_in_game_weather_set_defaults(c: &mut Cpu, this: u32) {
     let gp = c.g[GP][0] as u32;
     let fog = rdf(c, gp.wrapping_sub(GP_WEATHER_FOG_LITERAL));
     let one = FpuF32::ONE;
-    let six = FpuF32(F32_6);
-    let ten = FpuF32(F32_10);
-    wrf(c, this.wrapping_add(IG_WEATHER_FLAKE_SIZE), six);
-    wrf(c, this.wrapping_add(IG_WEATHER_TEMPERATURE), ten);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_A), fog);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_B), one);
-    wr32(c, this.wrapping_add(WPIGD_BASE_WORD), 0);
-    wr32(c, this.wrapping_add(IG_WEATHER_SNOW_INTENSITY), 0);
-    wr32(c, this.wrapping_add(IG_WEATHER_WIND_INTENSITY), 0);
-    wr32(c, this.wrapping_add(IG_WEATHER_WIND_ROTATION), 0);
-    wr32(c, this.wrapping_add(IG_WEATHER_PLAYER_WIND_INTENSITY), 0);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLURRIES), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_GRAVITY), one);
-    wr32(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_INTENSITY), 0);
-    wr32(
-        c,
-        this.wrapping_add(IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY),
-        0,
-    );
-    wr32(c, this.wrapping_add(IG_WEATHER_LIGHTNING_CHANCE), 0);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_A), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_R), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_G), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_B), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_R), one);
-    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_G), one);
+    let zero = FpuF32(0);
+    with_kind::<WpWeather, _>(c, this, |d| {
+        d.flake_size = FpuF32(F32_6);
+        d.temperature = FpuF32(F32_10);
+        d.fluff_colour_a = fog;
+        d.fluff_colour_b = one;
+        d.travel = zero;
+        d.snow_intensity = zero;
+        d.wind_intensity = zero;
+        d.wind_rotation = zero;
+        d.player_wind_intensity = zero;
+        d.snow_flurries = one;
+        d.snow_gravity = one;
+        d.fluff_intensity = zero;
+        d.fluff_wind_intensity = zero;
+        d.lightning_chance = zero;
+        d.flake_colour_a = one;
+        d.flake_colour_r = one;
+        d.flake_colour_g = one;
+        d.flake_colour_b = one;
+        d.fluff_colour_r = one;
+        d.fluff_colour_g = one;
+    });
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -779,6 +858,74 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
+    const MUSIC_TRIGGER_IG: [u32; 2] = [IG_MUSIC_TRIGGER_TYPE, IG_MUSIC_TRIGGER_VALUE];
+    const CAMERA_IG: [u32; 1] = [IG_CAMERA_DRAW_DISTANCE];
+    const FOG_IG: [u32; 6] = [
+        IG_FOG_DENSITY,
+        IG_FOG_NEAR,
+        IG_FOG_FAR,
+        IG_FOG_COLOUR_R,
+        IG_FOG_COLOUR_G,
+        IG_FOG_COLOUR_B,
+    ];
+    const LIGHT_GLOW_IG: [u32; 7] = [
+        IG_LIGHT_GLOW_CUTOFF,
+        IG_LIGHT_GLOW_CUTOFF_SCALE,
+        IG_LIGHT_GLOW_COPY_INTENSITY,
+        IG_LIGHT_GLOW_SOURCE_INTENSITY,
+        IG_LIGHT_GLOW_FRAME_INTENSITY,
+        IG_LIGHT_GLOW_BLEND2,
+        IG_LIGHT_GLOW_BLEND3,
+    ];
+    const SCREEN_TINT_IG: [u32; 6] = [
+        IG_SCREEN_TINT_SCALE_R,
+        IG_SCREEN_TINT_SCALE_G,
+        IG_SCREEN_TINT_SCALE_B,
+        IG_SCREEN_TINT_OFFSET_R,
+        IG_SCREEN_TINT_OFFSET_G,
+        IG_SCREEN_TINT_OFFSET_B,
+    ];
+    const SKY_BOX_IG: [u32; 1] = [IG_SKY_BOX_ROTATION];
+    const SUN_IG: [u32; 9] = [
+        IG_SUN_PITCH_OFFSET,
+        IG_SUN_YAW_OFFSET,
+        IG_SUN_COLOUR_R,
+        IG_SUN_COLOUR_G,
+        IG_SUN_COLOUR_B,
+        IG_SUN_INTENSITY,
+        IG_SUN_TYPE,
+        IG_SUN_LENS_INTENSITY,
+        IG_SUN_RADIUS,
+    ];
+    const SURFACE_IG: [u32; 1] = [IG_SURFACE_DENSITY];
+    const WEATHER_IG: [u32; 19] = [
+        IG_WEATHER_SNOW_INTENSITY,
+        IG_WEATHER_FLAKE_SIZE,
+        IG_WEATHER_WIND_INTENSITY,
+        IG_WEATHER_WIND_ROTATION,
+        IG_WEATHER_PLAYER_WIND_INTENSITY,
+        IG_WEATHER_TEMPERATURE,
+        IG_WEATHER_SNOW_FLURRIES,
+        IG_WEATHER_SNOW_GRAVITY,
+        IG_WEATHER_SNOW_FLUFF_INTENSITY,
+        IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY,
+        IG_WEATHER_LIGHTNING_CHANCE,
+        IG_WEATHER_SNOW_FLAKE_COLOUR_A,
+        IG_WEATHER_SNOW_FLAKE_COLOUR_R,
+        IG_WEATHER_SNOW_FLAKE_COLOUR_G,
+        IG_WEATHER_SNOW_FLAKE_COLOUR_B,
+        IG_WEATHER_SNOW_FLUFF_COLOUR_A,
+        IG_WEATHER_SNOW_FLUFF_COLOUR_R,
+        IG_WEATHER_SNOW_FLUFF_COLOUR_G,
+        IG_WEATHER_SNOW_FLUFF_COLOUR_B,
+    ];
+    const DANGER_IG: [u32; 2] = [IG_DANGER_LEVEL, IG_DANGER_POINT_RATE];
+
+    /// Make the kind `K` live at the record `A` (its block then holds other words).
+    fn adopt<K: WpKind>(c: &mut Cpu) {
+        c.object::<K>(A);
+    }
+
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `seg_1ba100`).
     const GATE: u32 = DATA + 0x42b0;
     const MAGIC: u32 = 0x5e29_0017;
@@ -933,6 +1080,22 @@ mod tests {
         };
     }
 
+    macro_rules! pair_record {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                c.release_object(A);
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
     fn edge_float(r: &mut Rng) -> u32 {
         match r.next_u32() % 15 {
             0 => 0x0000_0000,
@@ -958,19 +1121,27 @@ mod tests {
         }
     }
 
-    /// Two records (`A`, `B`) with matching fields; for `seed % (len + 1) == k < len`, field `k`
-    /// of `B` differs, and `k == len` is the full match, so every early exit and the success
-    /// return are reached.
-    fn record_setup(c: &mut Cpu, seed: u32, fields: &[CompareField], entry: u32) {
+    /// Two records (`A`, `B`) with matching fields (`ig` lists the offsets of the typed side's
+    /// words in `A`); for `seed % (len + 1) == k < len`, field `k` of `B` differs, and `k == len`
+    /// is the full match, so every early exit and the success return are reached. Half of the
+    /// time `A` is a live kind object (`adopt`) whose block then holds other words.
+    fn record_setup(
+        c: &mut Cpu,
+        seed: u32,
+        fields: &[CompareField],
+        ig: &[u32],
+        entry: u32,
+        adopt: fn(&mut Cpu),
+    ) {
         let mut r = prepare(c, seed, entry);
         fill(c, &mut r, A, 0x100 / 4);
         fill(c, &mut r, B, 0x100 / 4);
         let n = fields.len() as u32;
         let fail = seed % (n + 1);
-        for (i, field) in fields.iter().enumerate() {
-            let (is_float, oa, ob) = match *field {
-                CompareField::Float(oa, ob) => (true, oa, ob),
-                CompareField::Word(oa, ob) => (false, oa, ob),
+        for (i, (field, &oa)) in fields.iter().zip(ig).enumerate() {
+            let (is_float, ob) = match *field {
+                CompareField::Float(ob) => (true, ob),
+                CompareField::Word(ob) => (false, ob),
             };
             let x = if is_float {
                 edge_float(&mut r)
@@ -989,6 +1160,10 @@ mod tests {
         c.g[A1][0] = high_bits(&mut r, seed / 2) | B as u64;
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        if r.next_u32() % 2 == 0 {
+            adopt(c);
+            fill(c, &mut r, A, 0x100 / 4);
+        }
     }
 
     // --- Audio_DebugPrintf. -------------------------------------------------------------------
@@ -1243,7 +1418,7 @@ mod tests {
     // (seed % (fields + 1) == fields), with edge floats (zeros, denormals, exponent 255, NaN,
     // max), word edge values, and noncanonical pointer high halves ignored.
 
-    pair_u64!(
+    pair_record!(
         old_music_trigger_is_equal,
         new_music_trigger_is_equal,
         ssx3_ee::s08::f_002bda98__generated,
@@ -1256,13 +1431,22 @@ mod tests {
             old_music_trigger_is_equal,
             new_music_trigger_is_equal,
             96,
-            &|c, seed| record_setup(c, seed, &MUSIC_TRIGGER_FIELDS, 0x002b_da98),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &MUSIC_TRIGGER_FIELDS,
+                    &MUSIC_TRIGGER_IG,
+                    0x002b_da98,
+                    adopt::<WpMusicTrigger>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_camera_is_equal,
         new_camera_is_equal,
         ssx3_ee::s08::f_002bdb10__generated,
@@ -1275,13 +1459,22 @@ mod tests {
             old_camera_is_equal,
             new_camera_is_equal,
             96,
-            &|c, seed| record_setup(c, seed, &CAMERA_FIELDS, 0x002b_db10),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &CAMERA_FIELDS,
+                    &CAMERA_IG,
+                    0x002b_db10,
+                    adopt::<WpCamera>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_fog_is_equal,
         new_fog_is_equal,
         ssx3_ee::s08::f_002bdb38__generated,
@@ -1294,13 +1487,13 @@ mod tests {
             old_fog_is_equal,
             new_fog_is_equal,
             168,
-            &|c, seed| record_setup(c, seed, &FOG_FIELDS, 0x002b_db38),
+            &|c, seed| record_setup(c, seed, &FOG_FIELDS, &FOG_IG, 0x002b_db38, adopt::<WpFog>),
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_light_glow_is_equal,
         new_light_glow_is_equal,
         ssx3_ee::s08::f_002bdbd0__generated,
@@ -1313,13 +1506,22 @@ mod tests {
             old_light_glow_is_equal,
             new_light_glow_is_equal,
             160,
-            &|c, seed| record_setup(c, seed, &LIGHT_GLOW_FIELDS, 0x002b_dbd0),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &LIGHT_GLOW_FIELDS,
+                    &LIGHT_GLOW_IG,
+                    0x002b_dbd0,
+                    adopt::<WpLightGlow>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_screen_tint_is_equal,
         new_screen_tint_is_equal,
         ssx3_ee::s08::f_002bdc78__generated,
@@ -1332,13 +1534,22 @@ mod tests {
             old_screen_tint_is_equal,
             new_screen_tint_is_equal,
             168,
-            &|c, seed| record_setup(c, seed, &SCREEN_TINT_FIELDS, 0x002b_dc78),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &SCREEN_TINT_FIELDS,
+                    &SCREEN_TINT_IG,
+                    0x002b_dc78,
+                    adopt::<WpScreenTint>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_sky_box_is_equal,
         new_sky_box_is_equal,
         ssx3_ee::s08::f_002bdd10__generated,
@@ -1351,13 +1562,22 @@ mod tests {
             old_sky_box_is_equal,
             new_sky_box_is_equal,
             96,
-            &|c, seed| record_setup(c, seed, &SKY_BOX_FIELDS, 0x002b_dd10),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &SKY_BOX_FIELDS,
+                    &SKY_BOX_IG,
+                    0x002b_dd10,
+                    adopt::<WpSkyBox>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_sun_is_equal,
         new_sun_is_equal,
         ssx3_ee::s08::f_002bdd38__generated,
@@ -1370,13 +1590,13 @@ mod tests {
             old_sun_is_equal,
             new_sun_is_equal,
             220,
-            &|c, seed| record_setup(c, seed, &SUN_FIELDS, 0x002b_dd38),
+            &|c, seed| record_setup(c, seed, &SUN_FIELDS, &SUN_IG, 0x002b_dd38, adopt::<WpSun>),
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_surface_is_equal,
         new_surface_is_equal,
         ssx3_ee::s08::f_002bde08__generated,
@@ -1389,13 +1609,22 @@ mod tests {
             old_surface_is_equal,
             new_surface_is_equal,
             96,
-            &|c, seed| record_setup(c, seed, &SURFACE_FIELDS, 0x002b_de08),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &SURFACE_FIELDS,
+                    &SURFACE_IG,
+                    0x002b_de08,
+                    adopt::<WpSurface>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_weather_is_equal,
         new_weather_is_equal,
         ssx3_ee::s08::f_002bdee0__generated,
@@ -1408,13 +1637,22 @@ mod tests {
             old_weather_is_equal,
             new_weather_is_equal,
             400,
-            &|c, seed| record_setup(c, seed, &WEATHER_FIELDS, 0x002b_dee0),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &WEATHER_FIELDS,
+                    &WEATHER_IG,
+                    0x002b_dee0,
+                    adopt::<WpWeather>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
     }
 
-    pair_u64!(
+    pair_record!(
         old_danger_is_equal,
         new_danger_is_equal,
         ssx3_ee::s08::f_002be078__generated,
@@ -1427,7 +1665,16 @@ mod tests {
             old_danger_is_equal,
             new_danger_is_equal,
             96,
-            &|c, seed| record_setup(c, seed, &DANGER_FIELDS, 0x002b_e078),
+            &|c, seed| {
+                record_setup(
+                    c,
+                    seed,
+                    &DANGER_FIELDS,
+                    &DANGER_IG,
+                    0x002b_e078,
+                    adopt::<WpDanger>,
+                )
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1438,7 +1685,25 @@ mod tests {
     // base is 4-byte aligned in both modulo-8 alignments (exercising the sdl/sdr path and the
     // aligned plain swc1/sw stores), and high pointer halves are ignored.
 
-    pair_u64!(
+    macro_rules! pair_defaults {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                for k in 0..8 {
+                    c.release_object(FIX + 0x1000 + 4 * k);
+                }
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    pair_defaults!(
         old_lighting_set_defaults,
         new_lighting_set_defaults,
         ssx3_ee::s08::f_002be1f8__generated,
@@ -1459,6 +1724,10 @@ mod tests {
                 for i in 0..0x100 / 4 {
                     c.bus.write32(this + 4 * i, r.next_u32());
                 }
+                if r.next_u32() % 2 == 0 {
+                    c.object::<WpLighting>(this);
+                    fill(c, &mut r, this, 0x100 / 4);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -1474,7 +1743,7 @@ mod tests {
     // target is seeded with random words, the base is 4-byte aligned in both modulo-8
     // alignments, and high pointer halves are ignored.
 
-    pair_u64!(
+    pair_defaults!(
         old_weather_set_defaults,
         new_weather_set_defaults,
         ssx3_ee::s08::f_002be258__generated,
@@ -1494,6 +1763,10 @@ mod tests {
                 let this = FIX + 0x1000 + 4 * (seed % 8);
                 for i in 0..0x100 / 4 {
                     c.bus.write32(this + 4 * i, r.next_u32());
+                }
+                if r.next_u32() % 2 == 0 {
+                    c.object::<WpWeather>(this);
+                    fill(c, &mut r, this, 0x100 / 4);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = full64(&mut r);

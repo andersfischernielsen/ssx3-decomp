@@ -21,6 +21,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,10 +42,19 @@ const EXEC_MAN_VTABLE: u32 = 0x08;
 const EXEC_MAN_VTABLE_VALUE: u32 = 0x0048_dc30;
 
 /// `InputBinding` fields: the `InputPad*` at `+0` and the `InputMap*` at `+4`.
+#[cfg(test)]
 const BINDING_PAD: u32 = 0x00;
+#[cfg(test)]
 const BINDING_MAP: u32 = 0x04;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// The binding's pad and map words, sign-extended as the old `lw` loads left them.
+fn binding_words(c: &mut Cpu, binding: u32) -> (u64, u64) {
+    read_input(c, binding, |i| {
+        (i.pad as i32 as i64 as u64, i.map as i32 as i64 as u64)
+    })
+}
 
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -163,8 +173,7 @@ pub fn input_binding_eval_float_args(
     a1_full: u64,
     a2_full: u64,
 ) -> R<u64> {
-    let pad = c.lw(binding.wrapping_add(BINDING_PAD));
-    let map = c.lw(binding.wrapping_add(BINDING_MAP));
+    let (pad, map) = binding_words(c, binding);
     call_full(
         c,
         INPUT_MAP_EVAL_FLOAT_ARGS,
@@ -182,8 +191,7 @@ pub fn input_binding_eval_bool_args(
     a1_full: u64,
     a2_full: u64,
 ) -> R<u64> {
-    let pad = c.lw(binding.wrapping_add(BINDING_PAD));
-    let map = c.lw(binding.wrapping_add(BINDING_MAP));
+    let (pad, map) = binding_words(c, binding);
     call_full(
         c,
         INPUT_MAP_EVAL_BOOL_ARGS,
@@ -269,6 +277,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::input::Input;
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `execman`).
     const GATE: u32 = DATA + 0x4270;
@@ -296,6 +305,20 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    /// The binding's words: in RAM, or (odd seeds) held by a live typed input over stale RAM.
+    fn put_binding(c: &mut Cpu, seed: u32, pad: u32, map: u32) {
+        if seed % 2 == 1 {
+            put32(c, BINDING + BINDING_PAD, !pad);
+            put32(c, BINDING + BINDING_MAP, !map);
+            let i = c.object::<Input>(BINDING);
+            i.pad = pad;
+            i.map = map;
+        } else {
+            put32(c, BINDING + BINDING_PAD, pad);
+            put32(c, BINDING + BINDING_MAP, map);
+        }
     }
 
     fn put64(c: &mut Cpu, a: u32, v: u64) {
@@ -691,8 +714,7 @@ mod tests {
                 2 => 0x0001_0000,
                 _ => r.next_u32(),
             };
-            put32(c, BINDING + BINDING_PAD, pad);
-            put32(c, BINDING + BINDING_MAP, map);
+            put_binding(c, seed, pad, map);
             let ret = match seed % 4 {
                 0 => 0,
                 1 => 0xffff_ffff_8000_0001,
@@ -742,8 +764,7 @@ mod tests {
                 2 => 0x0001_0000,
                 _ => r.next_u32(),
             };
-            put32(c, BINDING + BINDING_PAD, pad);
-            put32(c, BINDING + BINDING_MAP, map);
+            put_binding(c, seed, pad, map);
             let ret = match seed % 4 {
                 0 => 0,
                 1 => 0xffff_ffff_8000_0001,
