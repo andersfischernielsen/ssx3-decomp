@@ -5610,6 +5610,15 @@ mod t1 {
         let class = seed % 18;
         let variant = seed / 18;
         machine(c, seed, 0x001a_8e40);
+        // The buddy manager: there in one variant of three.
+        c.bus.write32(
+            GAME_GP.wrapping_add_signed(ERR_BUDDY_MAN_GP),
+            if variant % 3 == 2 {
+                FIXTURE + 0x1c00
+            } else {
+                0
+            },
+        );
         fakes::hook(
             std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9CC0),
             real_show_net_error_popup,

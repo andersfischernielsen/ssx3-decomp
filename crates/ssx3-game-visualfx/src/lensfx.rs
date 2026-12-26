@@ -63,7 +63,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
-use ssx3_game_base::world::{current_cache, find_patch, patch_loaded};
+use ssx3_game_base::world::{current_cache, find_patch, patch_loaded, world_cache};
 use ssx3_game_render::irradiance_samples::{
     Sample, add_value, read_sample, scale_in_place_value, write_sample,
 };
@@ -774,9 +774,9 @@ fn follow_event_section(c: &mut Cpu) -> R<()> {
     let section = gcall(c, SECTION_GET_EVENT_WORLD_SECTION, [owner, key])?;
     let game = gp_word(c, GP_GAME);
     let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
-    let sections = c.read_object::<GameModule, _>(block, |g| g.world);
-    let table = c.lw(sections) as u32;
-    let kind = c.lw(table.wrapping_add(section << 3).wrapping_add(SECTION_KIND)) as u32;
+    let world = c.read_object::<GameModule, _>(block, |g| g.world);
+    let cache = world_cache(c, world);
+    let kind = c.lw(cache.wrapping_add(section << 3).wrapping_add(SECTION_KIND)) as u32;
     if kind == SECTION_KIND_EVENT && section != gp_word(c, GP_LAYER_B) {
         c.sw(gp_at(c, GP_LAYER_A), u64::from(section));
         c.sw(gp_at(c, GP_LAYER_B), u64::from(section));
@@ -1012,10 +1012,12 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `lensfx`).
     const GATE: u32 = DATA + 0x3ec0;
@@ -2031,6 +2033,7 @@ mod tests {
         // The world tables: layers, tiles, surface and material kinds.
         put32(c, gp(0x16c8), U_ROOT);
         put32(c, U_ROOT, U_WORLD);
+        hold_live::<World>(c, U_ROOT);
         put32(c, U_WORLD + 8, U_LAYERS);
         for l in 0..4u32 {
             let layer = if r.next_u32() % 6 == 0 {

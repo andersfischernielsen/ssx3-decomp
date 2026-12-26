@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -305,8 +306,8 @@ fn gmu_process_list(c: &mut Cpu, target: u32, list: u32) -> R<()> {
 fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
-    let world = rd32(c, world_ref);
-    wr32(c, world.wrapping_add(0x3d4), 0);
+    let cache = world_cache(c, world_ref);
+    wr32(c, cache.wrapping_add(0x3d4), 0);
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     gcall(c, 0x003a_6928, [world_ref])?;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
@@ -336,8 +337,8 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
         let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
         gcall(c, 0x0022_e8b8, [view_man])?;
         let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
-        let world = rd32(c, world_ref);
-        gcall(c, 0x003a_88a8, [world])?;
+        let cache = world_cache(c, world_ref);
+        gcall(c, 0x003a_88a8, [cache])?;
         c.object::<GameModule>(m).flush_streamer = 0;
     }
     Ok(())
@@ -346,8 +347,8 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
 fn gmu_resume(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
-    let world = rd32(c, world_ref);
-    wr32(c, world.wrapping_add(0x3d4), 1);
+    let cache = world_cache(c, world_ref);
+    wr32(c, cache.wrapping_add(0x3d4), 1);
     c.object::<GameModule>(m).stream_paused = 0;
     c.object::<GameModule>(m).flush_streamer = 0;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
@@ -828,10 +829,12 @@ mod tests {
     use super::layout::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_2`).
@@ -1296,6 +1299,7 @@ mod tests {
                 }
                 gmu_w(c, GMU_SECTION_MAN + 0x1d0, r.next_u32() & 1);
                 gmu_w(c, GMU_WORLD_REF, GMU_WORLD_OBJ);
+                hold_live::<World>(c, GMU_WORLD_REF);
                 let race = match r.next_u32() % 5 {
                     0 => 0,
                     1 => 3,

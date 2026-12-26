@@ -694,10 +694,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_OBJECT_TABLE: u32 = 0x16c8;
@@ -780,6 +782,7 @@ mod tests {
     fn seed_chain(c: &mut Cpu, id: u32, kind: u32, obj: u32, low: u32) {
         c.bus.write32(GAME_GP + GP_OBJECT_TABLE, WORLD);
         c.bus.write32(WORLD + WORLD_CACHE, CACHE);
+        hold_live::<World>(c, WORLD);
         c.bus.write32(CACHE + CACHE_SECTIONS, SECTIONS);
         let lo = (id & 0xff) * 4;
         let hi = ((id >> 8) & 0xff) * 4;

@@ -756,10 +756,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -1151,6 +1153,7 @@ mod tests {
 
                 put32(c, GAME_GP + GP_WORLD_CACHE, AP_WORLD);
                 put32(c, AP_WORLD, AP_ROOT);
+                hold_live::<World>(c, AP_WORLD);
                 put32(c, AP_ROOT + WORLD_SECTIONS, AP_SECTIONS);
                 for i in 0..4u32 {
                     put32(c, AP_SECTIONS + 4 * i, 0);

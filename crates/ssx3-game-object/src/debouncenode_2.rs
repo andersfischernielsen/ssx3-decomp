@@ -734,12 +734,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::spline3d::spline_modifier_get_path_length;
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     const WORLD_SETS: u32 = 0x8;
@@ -1388,6 +1390,7 @@ mod tests {
                     fill(c, &mut r, segments, 0x400 / 4);
                     put32(c, GAME_GP + 0x16c8, cell);
                     put32(c, cell, world);
+                    hold_live::<World>(c, cell);
                     put32(c, world + WORLD_SETS, sets);
 
                     let set_idx = (r.next_u32() % 4) as usize;
@@ -1512,6 +1515,7 @@ mod tests {
                 fill(c, &mut r, key_ptr, 0x10 / 4);
                 put32(c, GAME_GP + 0x16c8, cell);
                 put32(c, cell, world);
+                hold_live::<World>(c, cell);
                 put32(c, world + WORLD_SETS, sets);
 
                 let set_idx = (r.next_u32() % 4) as usize;
@@ -1635,6 +1639,7 @@ mod tests {
                 fill(c, &mut r, key_ptr, 0x10 / 4);
                 put32(c, GAME_GP + 0x16c8, cell);
                 put32(c, cell, world);
+                hold_live::<World>(c, cell);
                 put32(c, world + WORLD_SETS, sets);
 
                 let set_idx = (r.next_u32() % 4) as usize;

@@ -399,10 +399,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const WORLD_SETS: u32 = 0x08;
     const MODEL_SET_REFS: u32 = 0x1c;
@@ -544,6 +546,7 @@ mod tests {
                 c.bus.write32(node + NODE_MODEL_ID, (hi << 8) | lo);
                 c.bus.write32(node + NODE_BONE, r.next_u32());
                 c.bus.write32(WCELL, world);
+                hold_live::<World>(c, WCELL);
                 c.bus.write32(world + WORLD_SETS, sets);
                 for i in 0..8u32 {
                     c.bus.write32(sets + 4 * i, 0);

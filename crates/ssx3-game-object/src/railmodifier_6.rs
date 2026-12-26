@@ -519,10 +519,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
     const WORLD_SETS: u32 = 0x08;
@@ -666,6 +668,7 @@ mod tests {
                 // World tables: gp+0x16c8 -> cell -> world -> sets.
                 put32(c, GAME_GP.wrapping_add(0x16c8), WORLD);
                 put32(c, WORLD, WORLD + 0x10);
+                hold_live::<World>(c, WORLD);
                 put32(c, WORLD.wrapping_add(0x10 + WORLD_SETS), SETS);
 
                 // Identity world matrix for the fake RailModifier_GetWorldMatrix.

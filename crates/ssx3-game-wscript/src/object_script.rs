@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::world_script_cache;
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -57,8 +58,6 @@ const GET_OBJECT_SLOT: u32 = 0x003a_d120;
 const WM_CACHE: u32 = 0x28c;
 /// The object the running script belongs to (zero when none runs).
 const WM_RUNNING_ID: u32 = 0x290;
-/// The world's script cache (`WScriptCache`, whose entries are the script records).
-const CACHE_SCRIPTS: u32 = 4;
 /// The size of a script record.
 const RECORD_SIZE: u32 = 12;
 /// The object's script id (a byte).
@@ -98,12 +97,12 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 // --- The lookup and the run. -----------------------------------------------------------------
 
-/// `Handle World_GetObjectScriptFunc(Cache* cache, WObj* obj, int class)` (0x3a6b78): the handle
+/// `Handle World_GetObjectScriptFunc(World* world, WObj* obj, int class)` (0x3a6b78): the handle
 /// of the function of `class` in the script record of the object's script id (the whole
 /// 64-bit answer of the slot lookup; all ones when there is none).
-pub fn world_get_object_script_func(c: &mut Cpu, cache: u32, obj: u32, class: u32) -> R<u64> {
+pub fn world_get_object_script_func(c: &mut Cpu, world: u32, obj: u32, class: u32) -> R<u64> {
     let id = c.lbu(obj.wrapping_add(OBJ_SCRIPT_ID)) as u32;
-    let scripts = rd32(c, cache.wrapping_add(CACHE_SCRIPTS));
+    let scripts = world_script_cache(c, world);
     let records = read_cache(c, scripts).entries;
     let entry = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     gcall64(c, GET_OBJECT_SLOT, [entry, obj, class, RECORD_SIZE])
@@ -163,7 +162,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng};
+    use ssx3_game_base::world::World;
 
     const SEEDS: u32 = 300;
 
@@ -326,6 +327,7 @@ mod tests {
             put32(c, CACHE, r.next_u32());
             put32(c, CACHE + 4, SCRIPTS);
             put32(c, CACHE + 8, r.next_u32());
+            hold_live::<World>(c, CACHE);
             put32(c, SCRIPTS, r.next_u32());
             let junk = r.next_u32();
             let records = pick(

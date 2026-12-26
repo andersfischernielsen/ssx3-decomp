@@ -641,6 +641,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
 
@@ -1080,6 +1082,7 @@ mod tests {
 
         put32(c, GAME_GP.wrapping_add(GP_WORLD_CACHE), CACHE);
         put32(c, CACHE, SECTIONS);
+        hold_live::<World>(c, CACHE);
         put32(c, SECTIONS.wrapping_add(8), ARRAY);
         for low in 0..256u32 {
             let entry = match low {

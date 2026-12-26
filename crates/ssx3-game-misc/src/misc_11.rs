@@ -892,10 +892,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_OBJECT_TABLE: u32 = 0x16c8;
 
@@ -1293,6 +1295,7 @@ mod tests {
             );
             put32(c, GAME_GP + GP_OBJECT_TABLE, DP_TABLE);
             put32(c, DP_TABLE, DP_ROOT);
+            hold_live::<World>(c, DP_TABLE);
             put32(c, DP_ROOT + 8, DP_CLASSES);
             for i in 0..8u32 {
                 put32(c, DP_CLASSES + 4 * i, if i == 7 { DP_SECTION } else { 0 });
@@ -1427,6 +1430,7 @@ mod tests {
                 }
                 put32(c, GAME_GP + GP_OBJECT_TABLE, PO_DIR);
                 put32(c, PO_DIR, PO_ROOT);
+                hold_live::<World>(c, PO_DIR);
                 put32(c, PO_ROOT + 8, PO_TABLE);
                 for i in 0..4u32 {
                     put32(c, PO_TABLE + 4 * i, if i == 3 { 0 } else { PO_SECTION });
@@ -1553,6 +1557,7 @@ mod tests {
                 }
                 put32(c, GAME_GP + GP_OBJECT_TABLE, SO_MGR);
                 put32(c, SO_MGR, SO_M);
+                hold_live::<World>(c, SO_MGR);
                 put32(c, SO_M + 8, SO_CLASSES);
                 for k in 0..256u32 {
                     let present = k < 8 && r.next_u32() % 4 != 0;

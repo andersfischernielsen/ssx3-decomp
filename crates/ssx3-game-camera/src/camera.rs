@@ -47,6 +47,7 @@ use ssx3_game_base::race::{
     read_air_predictor, read_algorithm_base, read_chase, read_rider, with_chase,
 };
 use ssx3_game_base::tick;
+use ssx3_game_base::world::current_cache;
 
 pub mod preview;
 
@@ -2477,8 +2478,6 @@ const RIDER_ALGORITHM_SET_TARGET: u32 = 0x0016_2310;
 const CAMERA_RESET_DEFAULT_CHASE: u32 = 0x0015_e030;
 /// `cWorldCache_StreamerGetViewClearance(cache, view, out, out_clearance)`.
 const STREAMER_VIEW_CLEARANCE: u32 = 0x003a_96e0;
-/// The pointer to the world cache's holder (`gp + 0x16c8`).
-const GP_WORLD_CACHE: u32 = GP_BASE + 0x16c8;
 /// `ChaseCameraAlgorithm_ComputeAngles(this, flag)`, `_BuildOutputView(this)` and
 /// `_GetView(out, this)` (the position at `+0x60` and the orientation at `+0x70` copied out).
 const COMPUTE_ANGLES: u32 = 0x0016_6640;
@@ -2709,10 +2708,8 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     };
     c.f[12] = (r * fc(1.5)).0;
     let view = cam_word(c, this, |g| g.stream_focus_id as u32);
-    let holder = rd32(c, GP_WORLD_CACHE);
-    let cache = rd32(c, holder);
+    let cache = current_cache(c);
     wr32(c, cache.wrapping_add(view.wrapping_mul(0x50)) + 0x250, 1);
-    let cache = rd32(c, holder);
     let view = cam_word(c, this, |g| g.stream_focus_id as u32);
     // `cWorldCache_StreamerSetView(cache + 0x10, view, &this->eye, f12)`, with the eye by value.
     let eye = c.read_object::<GameCamera, _>(this, |g| g.eye.map(VuF32));
@@ -2720,7 +2717,6 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     c.object::<GameCamera>(this).stream_ready = 0;
     framed(c, 0x70, |c, buf| {
         let view = cam_word(c, this, |g| g.stream_focus_id as u32);
-        let cache = rd32(c, holder);
         let found = gcall(
             c,
             STREAMER_VIEW_CLEARANCE,
@@ -4351,6 +4347,7 @@ mod tests {
     use crate::difftest::hold_live;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::world::World;
     // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
     const CA_POS: u32 = 0x20;
     const CA_VEL: u32 = 0x40;
@@ -6537,6 +6534,7 @@ mod tests {
                 put32(c, K_THIS + 0xb0, view);
                 put32(c, GAME_GP + 0x16c8, K_HOLDER);
                 put32(c, K_HOLDER, K_CACHE);
+                hold_live::<World>(c, K_HOLDER);
                 fill(c, r, K_CACHE, 0x400 / 4);
                 for (off, of) in [
                     (0x6c68u32, [15000.0f32, 100.0, 30000.0]),

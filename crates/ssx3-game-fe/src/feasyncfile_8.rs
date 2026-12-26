@@ -5976,6 +5976,7 @@ mod tests {
         quick_base(c, rng);
         difftest::c_library(c);
         put_str(c, ZEROES, "0000000000000000");
+        put_str(c, 0x0046_5bb0, "message%02d");
         let which = seed % 13;
         let id = match which {
             0 => hash_string(c, 0x0046_5ba0),

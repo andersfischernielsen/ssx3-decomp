@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::world_painter_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,7 +97,6 @@ const GAME_AUDIO_STATE: u32 = 0x0053_5c11;
 const RIDER_VTABLE2: u32 = 0x6c0;
 const RIDER_VTABLE2_SLOT: u32 = 7;
 const WORLD_MODULE: u32 = 0x84;
-const UI_PAINTER: u32 = 0x8;
 
 const ENTER_GAME_HIDDEN_LOOP: u32 = 0x0028_69e8;
 const RESET_RACE_LOOP: u32 = 0x0028_7218;
@@ -249,8 +249,8 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     let key_mix = g.wrapping_add(0x2180);
     let world = rd32(c, g.wrapping_sub(GP_WORLD));
     let module = rd32(c, world.wrapping_add(WORLD_MODULE));
-    let ui = c.read_object::<GameModule, _>(module, |g| g.world);
-    let painter = rd32(c, ui.wrapping_add(UI_PAINTER));
+    let loaded = c.read_object::<GameModule, _>(module, |g| g.world);
+    let painter = world_painter_man(c, loaded);
 
     let q1 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_music])?;
     wr32(c, this.wrapping_add(AUD_PAINTER_MUSIC_1), q1);
@@ -437,11 +437,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row ssxaudio_4).
@@ -777,6 +779,7 @@ mod tests {
                 put32(c, WORLD + 0x84, MODULE);
                 put32(c, MODULE + 0x10, UI);
                 put32(c, UI + 0x8, PAINTER);
+                hold_live::<World>(c, UI);
                 let state: u8 = match (seed / 6) % 3 {
                     0 => 0,
                     1 => 1,

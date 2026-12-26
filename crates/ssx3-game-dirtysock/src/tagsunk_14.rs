@@ -1067,6 +1067,20 @@ mod message_tests {
     fn fixture(c: &mut Cpu, seed: u32) {
         let mut r: Rng = fakes::machine(c, seed, MAGIC as u64, 0);
         elf_image(c);
+        // The commands, the line's fields as `record` writes them below, and the two keys.
+        for (at, text) in [
+            (0x0048_0610, "challenge"),
+            (0x0048_0620, "%s %d %d %d %d %d %d %d %d %s %d %d %d %d"),
+            (0x0048_0660, "abortChal"),
+            (0x0048_0670, "lockChal"),
+            (0x0048_0680, "badversion"),
+            (0x004a_2ef8, "decline"),
+            (0x004a_2f00, "ignore"),
+            (KEY_SENDER, "N"),
+            (KEY_MESSAGE_TEXT, "T"),
+        ] {
+            put_text(c, at, text.as_bytes());
+        }
         c.pc = 0x0025_9b10;
         c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
         for i in 0..0x40 / 4 {

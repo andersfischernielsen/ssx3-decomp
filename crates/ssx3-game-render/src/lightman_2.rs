@@ -1903,8 +1903,14 @@ mod tests {
 
             fill(c, &mut r, V05_SELF, 0x40 / 4);
             put32(c, V05_SELF, LIGHT_MAN_PS2_VTABLE);
-            put32(c, V05_SELF + LIGHT_MAN_INSTANCES, V05_SLOTS);
-            fill(c, &mut r, V05_SLOTS, 0x200 / 4);
+            // Its `GetInstance` slot: what is added to the manager, and the function.
+            let slot = LIGHT_MAN_PS2_VTABLE + LIGHT_MAN_GET_INSTANCE_SLOT;
+            let added = seed % 3 * 0x10;
+            put32(c, slot, added);
+            put32(c, slot + 4, 0x0039_4c88);
+            put32(c, V05_SELF + LIGHT_MAN_INSTANCES, V05_SLOTS + 0x200);
+            put32(c, V05_SELF + added + LIGHT_MAN_INSTANCES, V05_SLOTS);
+            fill(c, &mut r, V05_SLOTS, 0x400 / 4);
             fill(c, &mut r, V05_LIGHTS, 4 * LIGHT_RECORD_SIZE / 4);
 
             let count_full: u64;

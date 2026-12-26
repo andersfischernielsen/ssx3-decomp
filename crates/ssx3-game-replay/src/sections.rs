@@ -3,8 +3,9 @@
 //! asked for. Every row has its own four references, so a wrong section, kind or index shows.
 //! The seed's digits say what is missing, so every case comes up.
 
-use crate::difftest::Rng;
+use crate::difftest::{Rng, hold_live};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::world::World;
 
 const SECTIONS: u32 = 4;
 const KINDS: u32 = 13;
@@ -19,9 +20,9 @@ const TABLE_LIST: u32 = 0x80;
 const TABLES: u32 = 0x100;
 const REFERENCES: u32 = TABLES + TABLE_SIZE * SECTIONS;
 
-/// Put a world and its cache at `at` (0x600 bytes). `instance` gives the address of the instance at
-/// (section, index). In one seed of five every section has its table, in the others one has none;
-/// in every section one reference is empty.
+/// Put a live world and its cache at `at` (0x600 bytes). `instance` gives the address of the
+/// instance at (section, index). In one seed of five every section has its table, in the others one
+/// has none; in every section one reference is empty.
 pub(crate) fn install(
     c: &mut Cpu,
     r: &mut Rng,
@@ -54,6 +55,7 @@ pub(crate) fn install(
             }
         }
     }
+    hold_live::<World>(c, at);
 }
 
 /// The handle of an instance: each of them in turn.

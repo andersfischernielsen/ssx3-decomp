@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::current_world;
 use ssx3_game_sys::snd_handles::init_play_params;
 
 type R<T> = Result<T, Unwound>;
@@ -87,8 +88,6 @@ const AI_RIDERS: u32 = 0x28;
 #[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
 
-/// `D_004A47B8` (`gp + 0x16c8`), the relocation table pointer.
-const GP_WSCRIPT_RELOCATE_GP: u32 = 0x16c8;
 /// `RCMP_rcmp_sys.FreeMemFunc` (`D_00509434`, the `+4` field of `D_00509430`).
 const RCMP_FREE_FUNC_PTR: u32 = 0x0050_9434;
 /// `D_00509430`: the RCMP allocator entry, and its flags word at `+8` (`D_00509438`).
@@ -497,13 +496,13 @@ pub fn wscript_cache_set_data(
 ) -> R<()> {
     let item = item_full as u32;
     c.sw(item.wrapping_add(WSCRIPT_ENTRY_DATA), value_full);
-    let tags = c.lw((c.g[GP][0] as u32).wrapping_add(GP_WSCRIPT_RELOCATE_GP));
+    let world = sx(current_world(c));
     c.sh(item.wrapping_add(WSCRIPT_ENTRY_TYPE), 2);
     c.sh(item.wrapping_add(WSCRIPT_ENTRY_OWNED), 1);
     let _ = call_full(
         c,
         T_WSCRIPT_CACHE_RELOCATE,
-        [item_full, tags, index_full, index_full, 0, 0, 0, 0],
+        [item_full, world, index_full, index_full, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -1486,6 +1485,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_WSCRIPT_RELOCATE_GP: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `wscriptcache`).
     const GATE: u32 = DATA + 0x4360;

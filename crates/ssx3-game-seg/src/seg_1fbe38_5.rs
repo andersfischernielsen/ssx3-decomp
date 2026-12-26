@@ -645,10 +645,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
     const SECTIONS_LIST_OFFSET: u32 = 0x08;
@@ -871,6 +873,7 @@ mod tests {
         fill(c, r, SECTIONS, 0x40);
         put32(c, GAME_GP + GP_TAG_ROOT, TAGS);
         put32(c, TAGS, TAGS_Q);
+        hold_live::<World>(c, TAGS);
         put32(c, TAGS_Q + SECTIONS_LIST_OFFSET, SECTIONS);
         put32(c, SECTIONS, SECTION);
         put32(c, SECTIONS + 4, 0);

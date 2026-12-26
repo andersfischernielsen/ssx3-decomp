@@ -1,7 +1,8 @@
 //! Queries on two global objects: whether the debug menu is up, and the world.
 
 use crate::abi::{arg, ret, set_ret};
-use ssx3_ee_rt::{Cpu, cpu::reg::GP, funcs::GuestFn};
+use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::world::current_world;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_c098, a_menu_is_active, "MenuSys_IsActive"),
@@ -12,16 +13,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 const PAGE_DEPTH: u32 = 0;
 const ACTIVE: u32 = 0x54;
 
-/// The world pointer, relative to `gp`.
-const WORLD_GP: u32 = 0x16c8;
-
 /// Whether a menu page is open and the menu system is active.
 fn menu_is_active(c: &mut Cpu, menu: u32) -> bool {
     c.lw(menu.wrapping_add(PAGE_DEPTH)) != 0 && c.lw(menu.wrapping_add(ACTIVE)) != 0
-}
-
-fn world_instance(c: &mut Cpu, gp: u32) -> u32 {
-    c.lw(gp.wrapping_add(WORLD_GP)) as u32
 }
 
 fn a_menu_is_active(c: &mut Cpu) {
@@ -31,7 +25,7 @@ fn a_menu_is_active(c: &mut Cpu) {
 }
 
 fn a_world_instance(c: &mut Cpu) {
-    let world = world_instance(c, c.g[GP][0] as u32);
+    let world = current_world(c);
     set_ret(c, world);
     ret(c);
 }
@@ -40,6 +34,7 @@ fn a_world_instance(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, RA, Rng, fakes, require_paths};
+    use ssx3_ee_rt::cpu::reg::GP;
     use ssx3_ee_rt::cpu::reg::{A0, SP, V0};
 
     const RESULT: u32 = DATA + 0x30000;

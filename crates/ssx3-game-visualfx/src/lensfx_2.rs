@@ -841,10 +841,12 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const SS_GP_TABLES: u32 = 0x16c8;
     const SS_MATERIAL_INDEX: u32 = 0x156;
@@ -1925,6 +1927,7 @@ mod tests {
         let gp_at = |off: u32| (GAME_GP).wrapping_add(off);
         c.bus.write32(gp_at(SS_GP_TABLES), SS_TABLES);
         c.bus.write32(SS_TABLES, SS_BASE);
+        hold_live::<World>(c, SS_TABLES);
         let surface = r.next_u32() % 4;
         let material = r.next_u32() % 4;
         c.bus.write8(SS_THIS + SS_SURFACE_INDEX, surface as u8);

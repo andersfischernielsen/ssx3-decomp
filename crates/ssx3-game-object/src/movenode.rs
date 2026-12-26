@@ -1214,11 +1214,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const MODEL_LAYER: u32 = 0x7d;
     const MODEL_PASS: u32 = 0x7e;
@@ -1858,6 +1860,7 @@ mod tests {
             let gp = c.g[GP][0] as u32;
             put32(c, gp + 0x16c8, LAYER_PP);
             put32(c, LAYER_PP, LTABLE);
+            hold_live::<World>(c, LAYER_PP);
             put32(c, gp + 0x2a90, GFX);
             put32(c, GFX + 0x10d8, CAMVT);
             // Layer and pass switches.

@@ -26,7 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::world::{Resource, world_resource};
+use ssx3_game_base::world::{Resource, current_world, world_cache, world_resource};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,7 +79,6 @@ const HULL_ID: u32 = 0x02;
 const GP_INSIDE_PRIORITY: u32 = 0x23c0; // gp - 0x23c0
 const GP_PRIORITY_SCALE: u32 = 0x23bc; // gp - 0x23bc
 const GP_CLAMP_5000: u32 = 0x23b8; // gp - 0x23b8
-const GP_WORLD: u32 = 0x16c8; // gp + 0x16c8
 
 // Resolver / chunk descriptor layouts.
 const RESOLVER_VTABLE: u32 = 0x08;
@@ -932,11 +931,10 @@ pub fn c_ps2_chunk_resolve_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
 /// `int cPS2ChunkResolve_Init(cPS2ChunkResolve* self, int n)` (0x3aae40): remember the world from
 /// `gp+0x16c8`, the chunk count and the world's section count. Leaves `*(world)` in `v0`.
 pub fn cps2_chunk_resolve_init(c: &mut Cpu, this: u32, n: u32) -> u32 {
-    let gp = c.g[GP][0] as u32;
-    let world = rd32(c, gp.wrapping_add(GP_WORLD));
+    let world = current_world(c);
     wr32(c, this.wrapping_add(RESOLVER_COUNT), n);
     wr32(c, this.wrapping_add(INIT_WORLD), world);
-    let v0 = rd32(c, world);
+    let v0 = world_cache(c, world);
     let inner = rd32(c, v0);
     let section_count = c.lh(inner.wrapping_add(WORLD_SECTION_COUNT)) as u32;
     wr32(c, this.wrapping_add(RESOLVER_SECTION_COUNT), section_count);
@@ -1338,10 +1336,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
+
+    const GP_WORLD: u32 = 0x16c8;
 
     /// A section's tables of materials, models and kind 4.
     const SECTION_HASH_04: u32 = 0x04;
@@ -2319,6 +2321,7 @@ mod tests {
         let target = AUX + 0x200;
         put32(c, this, p1);
         put32(c, p1, p2);
+        hold_live::<World>(c, p1);
         put32(c, p2 + RESOLVER_VTABLE, table);
         let low = h & 0xff;
         let idx = h >> 8;
@@ -2440,6 +2443,7 @@ mod tests {
                 let p2 = AUX + 0x20;
                 put32(c, OBJ, p1);
                 put32(c, p1, p2);
+                hold_live::<World>(c, p1);
                 put32(c, p2 + RESOLVER_VTABLE, table);
                 let n_sel = (seed / 16) % 7;
                 let n: i64 = match n_sel {
@@ -2862,6 +2866,7 @@ mod tests {
                 let v = F + 0x7200;
                 put32(c, GAME_GP.wrapping_add(GP_WORLD), world);
                 put32(c, world, p);
+                hold_live::<World>(c, world);
                 put32(c, p, v);
                 let short = match seed % 6 {
                     0 => 0u16,
