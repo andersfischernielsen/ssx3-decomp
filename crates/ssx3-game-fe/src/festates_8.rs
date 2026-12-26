@@ -2944,12 +2944,26 @@ pub struct HostSpeakerEntry {
 }
 
 /// The host's speaker entries.
-pub const HOST_SPEAKER_ENTRIES: [HostSpeakerEntry; 1] = [HostSpeakerEntry {
-    value: 4,
-    text: host_text::SPEAKER_51,
-    card_mode: SPEAKER_DTS,
-    surround: Surround::FivePointOne,
-}];
+pub const HOST_SPEAKER_ENTRIES: [HostSpeakerEntry; 3] = [
+    HostSpeakerEntry {
+        value: 4,
+        text: host_text::SPEAKER_51,
+        card_mode: SPEAKER_DTS,
+        surround: Surround::FivePointOne,
+    },
+    HostSpeakerEntry {
+        value: 5,
+        text: host_text::SPEAKER_HEADPHONES,
+        card_mode: SPEAKER_DTS,
+        surround: Surround::Headphones,
+    },
+    HostSpeakerEntry {
+        value: 6,
+        text: host_text::SPEAKER_NATIVE,
+        card_mode: SPEAKER_DTS,
+        surround: Surround::Native,
+    },
+];
 
 /// The host's speaker entries the list offers: all of them when the front end can keep the
 /// choice (`ssx3_core::config::has_writer`; a choice it cannot keep would be lost at once, as
@@ -7347,10 +7361,12 @@ mod tests {
     #[test]
     fn speaker_choice_maps_host_entries() {
         let entries = &HOST_SPEAKER_ENTRIES;
-        for value in [0, 1, 2, 3, 5, 6, 0x1_0000_0004, u64::MAX] {
+        for value in [0, 1, 2, 3, 7, 0x1_0000_0004, u64::MAX] {
             assert_eq!(speaker_choice(entries, value), (value, Surround::Quad));
         }
         assert_eq!(speaker_choice(entries, 4), (3, Surround::FivePointOne));
+        assert_eq!(speaker_choice(entries, 5), (3, Surround::Headphones));
+        assert_eq!(speaker_choice(entries, 6), (3, Surround::Native));
         assert_eq!(speaker_choice(&[], 4), (4, Surround::Quad));
     }
 
@@ -7360,13 +7376,15 @@ mod tests {
     fn speaker_entry_selects_host_entries() {
         let entries = &HOST_SPEAKER_ENTRIES;
         assert_eq!(speaker_entry(entries, 3, Surround::FivePointOne), 4);
+        assert_eq!(speaker_entry(entries, 3, Surround::Headphones), 5);
+        assert_eq!(speaker_entry(entries, 3, Surround::Native), 6);
         assert_eq!(speaker_entry(entries, 3, Surround::Quad), 3);
         for mode in [0, 1, 2, 0x1234] {
             assert_eq!(speaker_entry(entries, mode, Surround::FivePointOne), mode);
             assert_eq!(speaker_entry(entries, mode, Surround::Quad), mode);
         }
         assert_eq!(speaker_entry(&[], 3, Surround::FivePointOne), 3);
-        for value in 0..=4 {
+        for value in 0..=6 {
             let (mode, how) = speaker_choice(entries, value);
             assert_eq!(speaker_entry(entries, mode, how), value);
         }
@@ -7387,8 +7405,8 @@ mod tests {
         );
     }
 
-    /// The speaker list: cleared, the game's four entries (values 0..3), then 5.1 (value 4, its
-    /// text id's hash).
+    /// The speaker list: cleared, the game's four entries (values 0..3), then 5.1, Headphones and
+    /// Native Surround (values 4..6, their text ids' hashes).
     #[test]
     fn speaker_list_adds_host_entries() {
         let mut c = difftest::fresh();
@@ -7404,11 +7422,13 @@ mod tests {
         let adds: Vec<usize> = (0..targets.len())
             .filter(|&i| targets[i] == UI_LIST_ADD_ENTRY)
             .collect();
-        assert_eq!(adds.len(), 5);
+        assert_eq!(adds.len(), 7);
         for (value, &call) in adds.iter().enumerate() {
             assert_eq!(arg(&mut c, call, A0), list);
             assert_eq!(arg(&mut c, call, A2), value as u64);
         }
         assert_eq!(arg(&mut c, adds[4], A1), sx(host_text::SPEAKER_51));
+        assert_eq!(arg(&mut c, adds[5], A1), sx(host_text::SPEAKER_HEADPHONES));
+        assert_eq!(arg(&mut c, adds[6], A1), sx(host_text::SPEAKER_NATIVE));
     }
 }

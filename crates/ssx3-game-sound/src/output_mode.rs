@@ -66,8 +66,8 @@ const DTS: Setup = Setup {
     render_modes: STEREO_RENDER_MODES,
 };
 /// Five speakers and the LFE through S/PDIF, as the library sets up DTS 5.1 (`SND_ApplyConfig`
-/// adds the LFE plane at exactly five): the game's DTS mode while [`Surround::FivePointOne`] is
-/// chosen. The game never offered it.
+/// adds the LFE plane at exactly five): the game's DTS mode while a 5.1 way to play it is chosen
+/// ([`Surround::five_one`]: 5.1, headphones or native). The game never offered it.
 const FIVE_ONE: Setup = Setup { speakers: 5, ..DTS };
 
 /// The speakers of the S/PDIF setup last set (0: none yet). Switching between four and five
@@ -88,10 +88,7 @@ enum Change {
 /// `spdif_speakers`: the speakers of the S/PDIF setup in place (0: not known).
 fn change(mode: u64, output: u32, choice: Surround, spdif_speakers: u8) -> Change {
     let dts = output == u32::from(OUTPUT_SPDIF);
-    let spdif = match choice {
-        Surround::Quad => &DTS,
-        Surround::FivePointOne => &FIVE_ONE,
-    };
+    let spdif = if choice.five_one() { &FIVE_ONE } else { &DTS };
     match mode as i64 {
         0..=2 if dts => Change::Rebuild,
         0 | 1 => Change::Set(&STEREO),
