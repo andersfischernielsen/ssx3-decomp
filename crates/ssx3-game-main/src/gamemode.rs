@@ -141,6 +141,13 @@ fn updates_per_second(c: &mut Cpu) -> u32 {
     ssx3_game_base::tick::rate(c)
 }
 
+/// The time the game gives a rider who is out: 6000 seconds, in ticks like every finish time
+/// (the old 360000 at 60 Hz). A rider who finishes can have the same count at a higher rate, so
+/// it goes with the out flag, not with the number.
+pub(crate) fn out_time(c: &mut Cpu) -> u32 {
+    ssx3_game_base::tick::ticks_from_frames60(c, 360_000)
+}
+
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {

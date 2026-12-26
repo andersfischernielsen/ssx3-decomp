@@ -1341,7 +1341,7 @@ mod tests {
         if check_unwind(c) {
             return;
         }
-        c.g[V0][0] = cfg64(c, CFG_EVENT_TARGET);
+        c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -2471,7 +2471,7 @@ mod tests {
             put8(&mut c, RACE_SETTINGS + RACE_B48, event_type);
             put8(&mut c, RACE_SETTINGS + RACE_B49, 0);
             // A board that any time and any score gets onto as number one.
-            let last = if event_type == SCORE_EVENT { 0 } else { 5999 };
+            let last = if event_type == SCORE_EVENT { 0 } else { 6001 };
             for i in 0..HIGH_SCORE_COUNT as u32 {
                 put32(
                     &mut c,
@@ -2493,6 +2493,11 @@ mod tests {
                     assert_eq!(got, (seconds, seconds), "{ticks} ticks at {hz} Hz");
                 }
             }
+            // A rider who is out: 6000 s in ticks. At 240 Hz a finish can have the count that this
+            // is at 60 Hz: 25:00.
+            assert_eq!(run(0, 6000 * hz, hz), (6000, 6000), "{hz} Hz");
+            let same = 360_000 / hz;
+            assert_eq!(run(0, 360_000, hz), (same, same), "{hz} Hz");
             assert_eq!(run(SCORE_EVENT, 7612, hz), (7612, 7612), "{hz} Hz");
         }
     }
