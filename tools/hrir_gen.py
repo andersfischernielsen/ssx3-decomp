@@ -30,8 +30,18 @@ Steps:
    far-ear rear response loses -17 dB.
 5. Scale all of them by one gain so a centre-only signal reaches each ear
    with the power the stereo downmix gives it (C/2 in each front:
-   0.25 x white-noise power), then write the taps as the shortest f32
-   literals that read back exactly.
+   0.25 x white-noise power).
+6. Equalise: one minimum-phase filter (`EQ_CURVE`), the same for every
+   response and both ears, so the positions (the interaural level and
+   time differences) stay. It makes the render sound like the 5.1 mix
+   folded to stereo, which is what "5.1" plays on headphones: two
+   speakers reach each ear about 0.25 ms apart, which adds in the bass
+   and cancels around 1.5 kHz, so without it the bass stands about 4 dB
+   above the 1-2 kHz range and the render sounds muffled. The curve is
+   measured from captures of the game by `tools/hrir_tune.py` (a race and
+   the front end's music); it is applied to the full 256-tap responses
+   before the trim of step 4. Then the taps are written as the shortest
+   f32 literals that read back exactly.
 """
 
 import hashlib
@@ -51,6 +61,18 @@ OUT = Path(__file__).resolve().parent.parent / "crates/ssx3-audio/src/hrir.rs"
 START = 32
 TAPS = 192
 FADE = 8
+# The equaliser (step 6): dB at third-octave centres, measured by
+# `tools/hrir_tune.py` from 5.1 captures of ARA1 and the front end.
+EQ_FFT = 8192
+EQ_TAPS = 160
+EQ_CURVE = [
+    (39, -3.2), (50, -3.2), (62, -3.2), (79, -3.0), (99, -3.0), (125, -3.1),
+    (157, -3.1), (198, -3.2), (250, -3.2), (315, -3.0), (397, -2.7),
+    (500, -1.5), (630, -0.1), (794, +1.0), (1000, +1.2), (1260, +2.3),
+    (1587, +3.3), (2000, +1.1), (2520, -1.2), (3175, -1.2), (4000, -1.6),
+    (5040, -2.0), (6350, -1.1), (8000, -0.8), (10079, -1.8), (12699, -1.2),
+    (16000, +0.5), (20159, +1.0),
+]
 # The per-ear amplitude of a centre-only signal in the stereo downmix.
 CENTRE_EAR_GAIN = 0.5
 
@@ -92,6 +114,24 @@ def window() -> np.ndarray:
     return w
 
 
+def equaliser() -> np.ndarray:
+    """Step 6: the minimum-phase filter of `EQ_CURVE` (log-frequency
+    interpolation, held flat beyond its ends)."""
+    f = np.fft.rfftfreq(EQ_FFT, 1 / 48000)
+    hz, db = (np.array(v, dtype=float) for v in zip(*EQ_CURVE))
+    curve = np.interp(np.log2(np.maximum(f, 1.0)), np.log2(hz), db)
+    # Minimum phase from the magnitude (real cepstrum, folded).
+    cep = np.fft.irfft(np.log(10 ** (curve / 20)), EQ_FFT)
+    fold = np.zeros(EQ_FFT)
+    fold[0] = cep[0]
+    fold[1 : EQ_FFT // 2] = 2 * cep[1 : EQ_FFT // 2]
+    fold[EQ_FFT // 2] = cep[EQ_FFT // 2]
+    h = np.fft.irfft(np.exp(np.fft.rfft(fold)), EQ_FFT)[:EQ_TAPS]
+    ramp = 0.5 - 0.5 * np.cos(np.pi * (np.arange(FADE) + 0.5) / FADE)
+    h[-FADE:] *= ramp[::-1]
+    return h
+
+
 def f32_literal(v: np.float32) -> str:
     s = np.format_float_positional(v, unique=True, trim="0")
     if s in ("0.0", "-0.0"):
@@ -119,12 +159,13 @@ def main() -> None:
     ir = f["Data.IR"][:]
 
     w = window()
-    cut = {}
+    full = {}
     for _, az in SPEAKERS:
         for a in (az, (360.0 - az) % 360.0):
-            full = left_ear(sp, ir, a)
-            cut[a] = full[START : START + TAPS] * w
-    gain = CENTRE_EAR_GAIN / np.sqrt(np.sum(cut[0.0] ** 2))
+            full[a] = left_ear(sp, ir, a)
+    gain = CENTRE_EAR_GAIN / np.sqrt(np.sum((full[0.0][START : START + TAPS] * w) ** 2))
+    eq = equaliser()
+    cut = {a: np.convolve(h, eq)[START : START + TAPS] * w for a, h in full.items()}
 
     rows = []
     for name, az in SPEAKERS:
@@ -156,7 +197,11 @@ def main() -> None:
         f"//! an {FADE}-tap raised-cosine fade at each end (what is cut off is at most",
         "//! −28 dB of a response's energy); one gain for all, so a centre-only",
         "//! signal reaches each ear with the white-noise power the stereo downmix",
-        f"//! gives it (C/2 in each front). Gain applied: {gain:.6f}.",
+        f"//! gives it (C/2 in each front; gain {gain:.6f}); then one minimum-phase",
+        "//! equaliser for all (`EQ_CURVE`, measured by `tools/hrir_tune.py`), so",
+        "//! the render sounds like the 5.1 mix folded to stereo instead of",
+        "//! bass-heavy (two speakers reaching an ear 0.25 ms apart cancel around",
+        "//! 1.5 kHz and add in the bass). It is applied before the trim.",
         "",
         f"/// Taps per response ({TAPS} at 48 kHz: {TAPS / 48:.0f} ms).",
         f"pub const TAPS: usize = {TAPS};",
