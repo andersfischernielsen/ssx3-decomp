@@ -433,18 +433,19 @@ impl CameraRelativeLight {
     }
 }
 
-/// `Irradiance_AddCameraRelativeLight` as a value (0x389cb8): the sun at `sun` (a position) as a
-/// zonal lobe turned toward it as the camera sees it. The lobe's ten coefficients are constants;
-/// the camera's position comes from its view matrix (virtual call), the unit direction to `sun`
-/// gives an elevation (`Math_Atan`) and an azimuth (`Math_Asin` of the cosine against the pole,
-/// measured from the quarter turn and mirrored for negative `y`; none without a horizontal part
-/// or when the length product is tiny); the base orientation, moved to the camera, is rotated by
-/// both angles about their axes (`Math_SinCos`), transposed and multiplied by the axis-swap
-/// matrix (built on first use, a guest-side static); its 3x3 part rotates the lobe
-/// (`Irradiance_Rotate` on the `w` channel, vectors 1..=9) and the sun term is `scale * k`.
+/// `Irradiance_AddCameraRelativeLight` as a value (0x389cb8): the sun at `sun` (a position, read
+/// after the camera's view call) as a zonal lobe turned toward it as the camera sees it. The lobe's
+/// ten coefficients are constants; the camera's position comes from its view matrix (virtual call),
+/// the unit direction to `sun` gives an elevation (`Math_Atan`) and an azimuth (`Math_Asin` of the
+/// cosine against the pole, measured from the quarter turn and mirrored for negative `y`; none
+/// without a horizontal part or when the length product is tiny); the base orientation, moved to
+/// the camera, is rotated by both angles about their axes (`Math_SinCos`), transposed and
+/// multiplied by the axis-swap matrix (built on first use, a guest-side static); its 3x3 part
+/// rotates the lobe (`Irradiance_Rotate` on the `w` channel, vectors 1..=9) and the sun term is
+/// `scale * k`.
 pub fn irradiance_add_camera_relative_light_value(
     c: &mut Cpu,
-    sun: V4,
+    sun: impl FnOnce(&mut Cpu) -> V4,
     scale: FpuF32,
 ) -> R<CameraRelativeLight> {
     let mut lobe = [0u32; IRRADIANCE_VECTORS];
@@ -462,7 +463,7 @@ pub fn irradiance_add_camera_relative_light_value(
     eye[3] = VuF32::ONE;
 
     // The unit direction to the sun; its azimuth source, the horizontal length.
-    let to_sun = sub4(sun, eye);
+    let to_sun = sub4(sun(c), eye);
     let inv_len = VuF32::rsqrt(VuF32::ONE, dot4(to_sun, to_sun));
     let mut dir = scale4(to_sun, inv_len);
     let z = FpuF32(dir[2].0);
@@ -540,8 +541,7 @@ pub fn irradiance_add_camera_relative_light(
     sun: u32,
     scale: FpuF32,
 ) -> R<()> {
-    let sun = read_quad(c, sun);
-    let term = irradiance_add_camera_relative_light_value(c, sun, scale)?;
+    let term = irradiance_add_camera_relative_light_value(c, |c| read_quad(c, sun), scale)?;
     for (i, lobe) in term.lobe.into_iter().enumerate() {
         let at = irr.wrapping_add(0x10 * i as u32 + 0xc);
         let sum = rd_float(c, at) + lobe * term.scale;
@@ -1373,13 +1373,15 @@ mod tests {
         }
     }
 
-    /// The view-matrix call (target `FAKE`) answers the word at `CAM_VANS`; the rotation and the
-    /// scaled-w add are folded into Rust (dropped); the real math callees read `f12` only, so
-    /// `f13` is not compared for them.
+    /// The view-matrix call (target `FAKE`) moves the sun and answers the word at `CAM_VANS`; the
+    /// rotation and the scaled-w add are folded into Rust (dropped); the real math callees read
+    /// `f12` only, so `f13` is not compared for them.
     fn camera_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         let mut x = *r;
         match r[0] as u32 {
             fakes::FAKE => {
+                let y = c.bus.read32(CAM_SUN + 4);
+                put32(c, CAM_SUN, y);
                 return fakes::Map::AsWith(*r, c.bus.read32(CAM_VANS) as i32 as i64 as u64);
             }
             0x0038_9840 | 0x0038_9620 => return fakes::Map::Drop(0),
