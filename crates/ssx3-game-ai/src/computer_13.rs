@@ -5,8 +5,8 @@
 //! `RiderBase_UpdateFX` (0x111948), `RiderBase_RenderFX` (0x1119f8), `RiderBase_LoadState`
 //! (0x111d98) and `Rider_GetStartDistToFinish` (0x113130).
 //!
-//! The riders' fields go through the typed rider (`read_rider`, `with_rider`). The AI manager and
-//! the path objects stay in guest RAM where the register-level code reads them, through the named
+//! The riders' fields go through the typed rider (`read_rider`, `with_rider`). The track path's distance goes
+//! through `read_track_path`. The AI manager stays in guest RAM where the register-level code reads it, through the named
 //! offsets below; so do the rider fields a callee reads or fills through a pointer. Everything the bodies call (the path
 //! queries, the rider's virtuals, the FX objects, the save-state sub-objects and the save
 //! stream's virtual `read`) is still register-level and stays a `gcall` / `gvcall` by address;
@@ -37,7 +37,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, Rider, read_rider, with_hint, with_path_info, with_rider};
+use ssx3_game_base::race::{
+    Ai, Rider, read_rider, read_track_path, with_hint, with_path_info, with_rider,
+};
 use ssx3_game_base::world::find_patch;
 
 type R<T> = Result<T, Unwound>;
@@ -180,8 +182,6 @@ const M_AI_PATH: u32 = 0x24;
 const R_AIM_POINT: u32 = 0x490;
 const R_PARAM_B: u32 = 0x4c4;
 const R_AIM_AUX: u32 = 0x4c8;
-/// Path length field (`+0x38`).
-const PATH_LENGTH_FIELD: u32 = 0x38;
 
 /// The rider controller's virtual at slot 8 (`+0x40`; the "refuses a path" / is-human query),
 /// slot 9 (`+0x48`; the FX skip query) and the stream's `read(buf, len)` at slot 2 (`+0x10`).
@@ -474,7 +474,7 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
         )?;
         let travelled = f0(c);
         let track_path = read_rider(c, this, |r| r.track_path);
-        let length = rdf(c, at(track_path, PATH_LENGTH_FIELD));
+        let length = FpuF32::from_f32(read_track_path(c, track_path, |p| p.base_distance_left));
         let subtracted = if length.lt(travelled) {
             FpuF32::ZERO
         } else {
@@ -858,6 +858,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    /// `TrackPath::base_distance_left`.
+    const PATH_LENGTH_FIELD: u32 = 0x38;
     // The rider's fields the fixtures place by offset.
     const R_DIST_TO_FINISH: u32 = 0x4d8;
     const R_AI_PATH: u32 = 0xab8;

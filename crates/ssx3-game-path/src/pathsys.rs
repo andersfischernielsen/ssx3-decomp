@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{AiPath, GameModule, TrackPath};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,8 +78,6 @@ const START_SESSION: u32 = 2;
 /// The size of an AI path (`cAIPath`) and a track path (`cTrackPath`).
 const AI_PATH_SIZE: u32 = 0x40;
 const TRACK_PATH_SIZE: u32 = 0x3c;
-/// The vtable word of both (`cPath` + `0x34`).
-const PATH_VTABLE: u32 = 0x34;
 /// The vtables the array constructors install.
 const AI_VTABLE: u32 = 0x0048_1478;
 const TRACK_VTABLE: u32 = 0x0048_1448;
@@ -349,6 +347,16 @@ struct PathTable {
     size: u32,
     tag: u32,
     vtable: u32,
+    /// The inlined array constructor of one record: adopt it and store its vtable.
+    construct: fn(&mut Cpu, u32, u32),
+}
+
+fn construct_track_path(c: &mut Cpu, record: u32, vtable: u32) {
+    c.object::<TrackPath>(record).core.vtable = vtable;
+}
+
+fn construct_ai_path(c: &mut Cpu, record: u32, vtable: u32) {
+    c.object::<AiPath>(record).core.vtable = vtable;
 }
 
 const TRACK_PATHS: PathTable = PathTable {
@@ -357,6 +365,7 @@ const TRACK_PATHS: PathTable = PathTable {
     size: TRACK_PATH_SIZE,
     tag: TRACK_TAG,
     vtable: TRACK_VTABLE,
+    construct: construct_track_path,
 };
 
 const AI_PATHS: PathTable = PathTable {
@@ -365,11 +374,12 @@ const AI_PATHS: PathTable = PathTable {
     size: AI_PATH_SIZE,
     tag: AI_TAG,
     vtable: AI_VTABLE,
+    construct: construct_ai_path,
 };
 
 /// Read a path table: the count (kept in the path system), a `count * size` byte array allocated
-/// under the table's tag (pointer in the path system) whose records get the vtable at `+0x34`,
-/// then each record read with `Path_Read`. Returns the bytes consumed.
+/// under the table's tag (pointer in the path system) whose records are adopted as typed paths
+/// with their vtable, then each record read with `Path_Read`. Returns the bytes consumed.
 fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
     let PathTable {
         count_off,
@@ -377,6 +387,7 @@ fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
         size,
         tag,
         vtable,
+        construct,
     } = *t;
     framed(c, 16, |c, buf| {
         gcall(c, READ_INT, [buf, data])?;
@@ -384,10 +395,10 @@ fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
         let count = rd32(c, buf);
         wr32(c, this + count_off, count);
         let array = gcall(c, OPERATOR_NEW_NAMED, [count.wrapping_mul(size), tag])?;
-        // The constructors: the vtable word of every record.
+        // The constructors: every record becomes a typed path with its vtable.
         let mut record = array;
         for _ in 0..count {
-            wr32(c, record + PATH_VTABLE, vtable);
+            construct(c, record, vtable);
             record = record.wrapping_add(size);
         }
         wr32(c, this + array_off, array);

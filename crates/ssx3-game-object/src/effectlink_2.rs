@@ -24,6 +24,7 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::effectlink::DynamicParticleModifier;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -77,9 +78,6 @@ const NODE_KIND: u64 = 5;
 /// Stream v-table slot 2 (`{ i16 delta; i16; u32 fn }` at `vt+0x10`/`0x14`).
 const STREAM_SLOT2: u32 = 0x10;
 const STREAM_READ_LEN: u64 = 0x30;
-
-/// `DynamicParticleModifier` transfer word.
-const DPM_ON_TRANSFER: u32 = 0x14;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -226,7 +224,10 @@ pub fn flex_bridge_ctor_2(
 /// Returns the constant the old body leaves in `v0`.
 pub fn dynamic_particle_modifier_on_transfer(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(DPM_ON_TRANSFER), 1);
+    c.with_view(
+        DynamicParticleModifier::of(this),
+        |p: &mut DynamicParticleModifier| p.fade = 1,
+    );
     1
 }
 
@@ -501,6 +502,7 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY);
                 fill(c, &mut r, NODE, 0x80 / 4);
                 c.g[A0][0] = ptr_hi(NODE, high_bits(&mut r, seed));
+                crate::difftest::adopt_stale::<DynamicParticleModifier>(c, NODE + 0x10);
             },
             fakes::kernel_map,
             &[],

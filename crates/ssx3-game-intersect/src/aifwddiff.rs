@@ -3,7 +3,8 @@
 //! hash, the roller matrix block copy, the two-sided sphere/triangle test, and the spatial hash
 //! (the keys of boxes and the update of an object's place in the hash).
 //!
-//! Everything stays in guest RAM where the register-level code still reads it, through named
+//! The cache and its entries are typed (`ssx3_game_base::race::FwdDiffCache`, `FwdDiff`); the rest
+//! stays in guest RAM where the register-level code still reads it, through named
 //! offsets: a cache `+4` the list head, a list node `+4` next and `+8` previous (circular, the
 //! head's previous is the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a
 //! hash entry `+0` the key and `+0xc` the next entry of the bucket (ascending keys); a spatial
@@ -60,6 +61,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{
+    read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -83,17 +87,14 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The cache: the list head.
-const CACHE_HEAD: u32 = 0x4;
-/// A list node: the next and the previous node.
-const NODE_NEXT: u32 = 0x4;
-const NODE_PREV: u32 = 0x8;
-
-/// A hash: the bucket array and the bucket count.
+/// Test fixtures: a hash's bucket array and bucket count, an entry's key and next link.
+#[cfg(test)]
 const HASH_BUCKETS: u32 = 0x8;
+#[cfg(test)]
 const HASH_COUNT: u32 = 0xc;
-/// A hash entry: the key and the next entry of its bucket.
+#[cfg(test)]
 const ENTRY_KEY: u32 = 0x0;
+#[cfg(test)]
 const ENTRY_NEXT: u32 = 0xc;
 
 /// The matrix block: nine quadwords, then the pointer to the tail block at `+0x98`, and four
@@ -250,61 +251,79 @@ fn bucket(key: u32, count: u32) -> u32 {
 /// word.
 fn ai_fwd_diff_cache_touch(c: &mut Cpu, cache: u32, node_reg: u64) {
     let node = node_reg as u32;
-    let at = cache.wrapping_add(CACHE_HEAD);
-    let head = rd32(c, at);
+    let head = read_fwd_diff_cache(c, cache, |x| x.age_queue);
     if sx(head) == node_reg {
-        let next = rd32(c, node.wrapping_add(NODE_NEXT));
-        wr32(c, at, next);
+        let next = age_next(c, node);
+        with_fwd_diff_cache(c, cache, |x| x.age_queue = next);
         return;
     }
-    if sx(rd32(c, head.wrapping_add(NODE_PREV))) == node_reg {
+    if sx(age_prev(c, head)) == node_reg {
         return;
     }
     // The old body re-reads every link after each store; the order is kept.
-    let prev = rd32(c, node.wrapping_add(NODE_PREV));
-    let next = rd32(c, node.wrapping_add(NODE_NEXT));
-    wr32(c, prev.wrapping_add(NODE_NEXT), next);
-    let prev = rd32(c, node.wrapping_add(NODE_PREV));
-    let next = rd32(c, node.wrapping_add(NODE_NEXT));
-    wr32(c, next.wrapping_add(NODE_PREV), prev);
-    let head = rd32(c, at);
-    let tail = rd32(c, head.wrapping_add(NODE_PREV));
-    wr32(c, node.wrapping_add(NODE_PREV), tail);
-    let head = rd32(c, at);
-    wr32(c, node.wrapping_add(NODE_NEXT), head);
-    let head = rd32(c, at);
-    let tail = rd32(c, head.wrapping_add(NODE_PREV));
-    wr32(c, tail.wrapping_add(NODE_NEXT), node);
-    let head = rd32(c, at);
-    wr32(c, head.wrapping_add(NODE_PREV), node);
+    let prev = age_prev(c, node);
+    let next = age_next(c, node);
+    set_age_next(c, prev, next);
+    let prev = age_prev(c, node);
+    let next = age_next(c, node);
+    set_age_prev(c, next, prev);
+    let head = read_fwd_diff_cache(c, cache, |x| x.age_queue);
+    let tail = age_prev(c, head);
+    set_age_prev(c, node, tail);
+    let head = read_fwd_diff_cache(c, cache, |x| x.age_queue);
+    set_age_next(c, node, head);
+    let head = read_fwd_diff_cache(c, cache, |x| x.age_queue);
+    let tail = age_prev(c, head);
+    set_age_next(c, tail, node);
+    let head = read_fwd_diff_cache(c, cache, |x| x.age_queue);
+    set_age_prev(c, head, node);
+}
+
+fn age_next(c: &mut Cpu, e: u32) -> u32 {
+    read_fwd_diff(c, e, |x| x.next)
+}
+
+fn age_prev(c: &mut Cpu, e: u32) -> u32 {
+    read_fwd_diff(c, e, |x| x.prev)
+}
+
+fn set_age_next(c: &mut Cpu, e: u32, v: u32) {
+    with_fwd_diff(c, e, |x| x.next = v);
+}
+
+fn set_age_prev(c: &mut Cpu, e: u32, v: u32) {
+    with_fwd_diff(c, e, |x| x.prev = v);
 }
 
 /// `AIFwdDiffCache_HashRemove(hash, key*)`: unlink the entry with that key from its bucket (the
-/// key `0xffffffff` is not looked up).
+/// key `0xffffffff` is not looked up). `hash` is the cache, `key_ptr` an entry.
 fn ai_fwd_diff_cache_hash_remove(c: &mut Cpu, hash: u32, key_ptr: u32) {
-    let key = rd32(c, key_ptr);
+    let key = read_fwd_diff(c, key_ptr, |x| x.key);
     if key == u32::MAX {
         return;
     }
-    let count = rd32(c, hash.wrapping_add(HASH_COUNT));
-    let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
-    let mut slot = buckets.wrapping_add(bucket(key, count).wrapping_mul(4));
+    let (count, buckets) = read_fwd_diff_cache(c, hash, |x| (x.hash_size, x.patch_hash));
+    let slot = buckets.wrapping_add(bucket(key, count).wrapping_mul(4));
     let mut entry = rd32(c, slot);
     if entry == 0 {
         return;
     }
+    // The link to patch: the bucket word (raw) first, then the previous entry's `hash_link`.
+    let mut prev: Option<u32> = None;
     loop {
-        let entry_key = rd32(c, entry.wrapping_add(ENTRY_KEY));
+        let (entry_key, next) = read_fwd_diff(c, entry, |x| (x.key, x.hash_link));
         if key < entry_key {
             return;
         }
         if entry_key == key {
-            let next = rd32(c, entry.wrapping_add(ENTRY_NEXT));
-            wr32(c, slot, next);
+            match prev {
+                None => wr32(c, slot, next),
+                Some(p) => with_fwd_diff(c, p, |x| x.hash_link = next),
+            }
             return;
         }
-        slot = entry.wrapping_add(ENTRY_NEXT);
-        entry = rd32(c, slot);
+        prev = Some(entry);
+        entry = next;
         if entry == 0 {
             return;
         }
@@ -314,23 +333,25 @@ fn ai_fwd_diff_cache_hash_remove(c: &mut Cpu, hash: u32, key_ptr: u32) {
 /// `AIFwdDiffCache_HashInsert(hash, entry)`: link `entry` into its bucket before the first
 /// entry with a greater key (after entries with equal keys).
 fn ai_fwd_diff_cache_hash_insert(c: &mut Cpu, hash: u32, entry: u32) {
-    let count = rd32(c, hash.wrapping_add(HASH_COUNT));
-    let key = rd32(c, entry.wrapping_add(ENTRY_KEY));
-    let buckets = rd32(c, hash.wrapping_add(HASH_BUCKETS));
-    let mut slot = buckets.wrapping_add(bucket(key, count).wrapping_mul(4));
+    let (count, buckets) = read_fwd_diff_cache(c, hash, |x| (x.hash_size, x.patch_hash));
+    let key = read_fwd_diff(c, entry, |x| x.key);
+    let slot = buckets.wrapping_add(bucket(key, count).wrapping_mul(4));
+    let mut prev: Option<u32> = None;
     let next = loop {
-        let at = rd32(c, slot);
-        if at == 0 {
-            wr32(c, slot, entry);
+        let at = match prev {
+            None => rd32(c, slot),
+            Some(p) => read_fwd_diff(c, p, |x| x.hash_link),
+        };
+        if at == 0 || key < read_fwd_diff(c, at, |x| x.key) {
+            match prev {
+                None => wr32(c, slot, entry),
+                Some(p) => with_fwd_diff(c, p, |x| x.hash_link = entry),
+            }
             break at;
         }
-        if key < rd32(c, at.wrapping_add(ENTRY_KEY)) {
-            wr32(c, slot, entry);
-            break at;
-        }
-        slot = at.wrapping_add(ENTRY_NEXT);
+        prev = Some(at);
     };
-    wr32(c, entry.wrapping_add(ENTRY_NEXT), next);
+    with_fwd_diff(c, entry, |x| x.hash_link = next);
 }
 
 // --- RollerModifier. ---------------------------------------------------------------------------

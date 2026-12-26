@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_ai_path, read_path, with_path};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,8 +63,6 @@ const PATH_DATA_PARSE: u32 = 0x0026_adf0;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// Range list `{int count; Range* items}` (16-byte range `{u32,u32,float min,float max}`).
-const RANGE_COUNT: u32 = 0x00;
-const RANGE_ITEMS: u32 = 0x04;
 const RANGE_MIN: u32 = 0x08;
 const RANGE_MAX: u32 = 0x0c;
 const RANGE_SIZE: u32 = 0x10;
@@ -71,12 +70,7 @@ const RANGE_TYPE: u32 = 0x00;
 const EVENT_TYPE_START: u32 = 0x12;
 const EVENT_TYPE_END: u32 = 0x14;
 
-/// Track playback record (`+8` count, `+0xc` start xyz, `+0x18` segments).
-const TRACK_COUNT: u32 = 0x08;
-const TRACK_START_X: u32 = 0x0c;
-const TRACK_START_Y: u32 = 0x10;
-const TRACK_START_Z: u32 = 0x14;
-const TRACK_SEGMENTS: u32 = 0x18;
+/// The path's segments (`tPathNode`, in the path file's data).
 const SEG_DIR_X: u32 = 0x00;
 const SEG_DIR_Y: u32 = 0x04;
 const SEG_DIR_Z: u32 = 0x08;
@@ -91,24 +85,15 @@ const PATH_DATA_TRACK_PATHS: u32 = 0x14;
 const PATH_DATA_FILE_BUFFER: u32 = 0x48;
 const PATH_DATA_FILE_LOADED: u32 = 0x4c;
 
-/// Bounds of `cAIPath`/`cTrackPath` records (`+0x3c` enabled in AI paths; stride 0x40/0x3c).
+/// The strides of the `cAIPath`/`cTrackPath` arrays.
 const AI_PATH_STRIDE: u32 = 0x40;
 const TRACK_PATH_STRIDE: u32 = 0x3c;
-const AI_PATH_ENABLED: u32 = 0x3c;
 const GP_AI_FAR: u32 = 0x4a4c;
 const GP_AI_USED: u32 = 0x4a48;
 const GP_TRACK_TAKEN: u32 = 0x4a44;
 const GP_TRACK_TAKEN_2: u32 = 0x4a40;
 
-/// `cPath` record read by `Path_Read` (counts/items and vectors, vtable at `+0x34`).
-const PATH_REC_COUNT2: u32 = 0x00;
-const PATH_REC_ITEMS2: u32 = 0x04;
-const PATH_REC_COUNT1: u32 = 0x08;
-const PATH_REC_VECA: u32 = 0x0c;
-const PATH_REC_ITEMS1: u32 = 0x18;
-const PATH_REC_VECB: u32 = 0x1c;
-const PATH_REC_VECC: u32 = 0x28;
-const PATH_REC_VTABLE: u32 = 0x34;
+/// The `cPath` vtable slots `Path_Read` calls (the vtable word is `PathCore::vtable`).
 const PATH_VT_SLOT3: u32 = 0x18;
 const PATH_VT_SLOT4: u32 = 0x20;
 
@@ -252,6 +237,16 @@ pub fn path_query_events_value(
     records
 }
 
+/// `cPath::NumEvents`, sign-extended like the old `lw`.
+fn event_count(c: &mut Cpu, path: u32) -> u64 {
+    sx(read_path(c, path, |p| p.num_events) as u32)
+}
+
+/// `cPath::Events`: the `tPathEventNode`s (16-byte records in the path file's data).
+fn event_items(c: &mut Cpu, path: u32) -> u32 {
+    read_path(c, path, |p| p.events)
+}
+
 /// The scan of `Path_QueryEvents`; `emit(c, item)` takes each overlapping record in order, at
 /// the point the old body copied it.
 fn query_events_with(
@@ -265,13 +260,13 @@ fn query_events_with(
     if hi.lt(lo) {
         return 0;
     }
-    let count0 = c.lw(list.wrapping_add(RANGE_COUNT));
+    let count0 = event_count(c, list);
     if (count0 as i64) <= 0 {
         return 0;
     }
     let mut i: u32 = 0;
     let mut copied: u32 = 0;
-    let mut items = c.lw(list.wrapping_add(RANGE_ITEMS)) as u32;
+    let mut items = event_items(c, list);
     let mut count = count0;
     loop {
         let item = items.wrapping_add(i.wrapping_shl(4));
@@ -283,14 +278,14 @@ fn query_events_with(
         }
         let mut finished = false;
         if skip {
-            count = c.lw(list.wrapping_add(RANGE_COUNT));
+            count = event_count(c, list);
         } else {
             emit(c, item);
             copied = copied.wrapping_add(1);
             if sx(copied) == max_full {
                 finished = true;
             } else {
-                count = c.lw(list.wrapping_add(RANGE_COUNT));
+                count = event_count(c, list);
             }
         }
         if finished {
@@ -300,7 +295,7 @@ fn query_events_with(
         if !((sx(i) as i64) < (count as i64)) {
             break;
         }
-        items = c.lw(list.wrapping_add(RANGE_ITEMS)) as u32;
+        items = event_items(c, list);
         if event_due(c) {
             deliver_event_here(c, 0x0026_aaa8);
         }
@@ -323,21 +318,22 @@ pub fn path_get_point_at_distance(
     in_range_full: u64,
     t: FpuF32,
 ) -> u64 {
+    let start = read_path(c, track, |p| p.start);
     let mut pos = [
-        VuF32(rd_raw(c, track.wrapping_add(TRACK_START_X))),
-        VuF32(rd_raw(c, track.wrapping_add(TRACK_START_Y))),
-        VuF32(rd_raw(c, track.wrapping_add(TRACK_START_Z))),
+        VuF32(start[0].to_bits()),
+        VuF32(start[1].to_bits()),
+        VuF32(start[2].to_bits()),
         VuF32(0x3f80_0000),
     ];
     if in_range_full != 0 {
         wr32(c, in_range_full as u32, 1);
     }
     let mut index: u32 = 0;
-    let mut segments = c.lw(track.wrapping_add(TRACK_SEGMENTS)) as u32;
+    let mut segments = read_path(c, track, |p| p.nodes);
     let mut t = t;
     loop {
         let offset = sx(index.wrapping_shl(4)) as u32;
-        let count = c.lw(track.wrapping_add(TRACK_COUNT));
+        let count = sx(read_path(c, track, |p| p.num_nodes) as u32);
         let past = sx(index) == count;
         let seg = segments.wrapping_add(offset);
         if past {
@@ -366,7 +362,7 @@ pub fn path_get_point_at_distance(
         ];
         pos = vu_scale_add(pos, dir, VuF32(len.0));
         index = index.wrapping_add(1);
-        segments = c.lw(track.wrapping_add(TRACK_SEGMENTS)) as u32;
+        segments = read_path(c, track, |p| p.nodes);
         if event_due(c) {
             deliver_event_here(c, 0x0026_ab60);
         }
@@ -385,12 +381,12 @@ pub fn path_get_point_at_distance(
 /// range overlaps `[lo, hi]` and its type is 0x12 or 0x14, else 0. Count and item pointer are
 /// read like the old body (the item pointer advances by 16 bytes).
 pub fn path_has_event_in_range(c: &mut Cpu, list: u32, lo: FpuF32, hi: FpuF32) -> u32 {
-    let count = c.lw(list.wrapping_add(RANGE_COUNT));
+    let count = event_count(c, list);
     if (count as i64) <= 0 {
         return 0;
     }
     let mut checked: u32 = 0;
-    let mut item = c.lw(list.wrapping_add(RANGE_ITEMS)) as u32;
+    let mut item = event_items(c, list);
     loop {
         let start = FpuF32(rd_raw(c, item.wrapping_add(RANGE_MIN)));
         if !hi.lt(start) {
@@ -545,17 +541,20 @@ pub fn path_data_find_near_ai_paths(
         loop {
             let paths = c.lw(data.wrapping_add(PATH_DATA_AI_PATHS)) as u32;
             let record = sx(paths.wrapping_add(off));
-            call_full(
-                c,
-                PATH_BOUNDS_DISTANCE,
-                [record, point_arg, out_full, max_full, 0, 0, 0, 0],
-            )?;
+            // `Path_BoundsDistance` reads the path's bounds through the pointer.
+            c.peek_at(&[record as u32], |c| {
+                call_full(
+                    c,
+                    PATH_BOUNDS_DISTANCE,
+                    [record, point_arg, out_full, max_full, 0, 0, 0, 0],
+                )
+            })?;
             let d = FpuF32(c.f[0]);
             dist[i as usize] = d;
             if enabled_full != 0 {
                 let paths = c.lw(data.wrapping_add(PATH_DATA_AI_PATHS)) as u32;
                 let rec = sx(paths.wrapping_add(off));
-                let enabled = c.lw((rec as u32).wrapping_add(AI_PATH_ENABLED));
+                let enabled = read_ai_path(c, rec as u32, |p| p.is_reset_path);
                 if enabled == 0 {
                     dist[i as usize] = far;
                 }
@@ -658,11 +657,14 @@ pub fn path_data_find_near_track_paths(
         loop {
             let items = c.lw(data.wrapping_add(PATH_DATA_TRACK_PATHS)) as u32;
             let record = sx(items.wrapping_add(off));
-            call_full(
-                c,
-                PATH_BOUNDS_DISTANCE,
-                [record, pos_full, out_full, max_full, 0, 0, 0, 0],
-            )?;
+            // `Path_BoundsDistance` reads the path's bounds through the pointer.
+            c.peek_at(&[record as u32], |c| {
+                call_full(
+                    c,
+                    PATH_BOUNDS_DISTANCE,
+                    [record, pos_full, out_full, max_full, 0, 0, 0, 0],
+                )
+            })?;
             let d = FpuF32(c.f[0]);
             dist[i as usize] = d;
             if d.eq_s(FpuF32::ZERO) {
@@ -747,12 +749,14 @@ pub fn path_data_find_near_track_paths(
 pub fn path_read(c: &mut Cpu, path_full: u64, data_full: u64) -> R<u32> {
     let path = path_full as u32;
     let data = data_full as u32;
-    let vt = c.lw(path.wrapping_add(PATH_REC_VTABLE));
-    let vt_low = vt as u32;
+    let vt_low = read_path(c, path, |p| p.vtable);
     let slot3_delta = c.lh(vt_low.wrapping_add(PATH_VT_SLOT3)) as u32;
     let slot3_fn = c.lw(vt_low.wrapping_add(PATH_VT_SLOT3 + 4)) as u32;
     let slot3_receiver = sx(path.wrapping_add(slot3_delta));
-    call_full(c, slot3_fn, [slot3_receiver, data_full, 0, 0, 0, 0, 0, 0])?;
+    // The slot-3 method (`populateDataWithDefaults`) fills the path's own words.
+    c.lend_whole(&[path], |c| {
+        call_full(c, slot3_fn, [slot3_receiver, data_full, 0, 0, 0, 0, 0, 0])
+    })?;
 
     let n_word = load_raw_u32(c, data);
     let mut cursor = data.wrapping_add(4);
@@ -764,16 +768,19 @@ pub fn path_read(c: &mut Cpu, path_full: u64, data_full: u64) -> R<u32> {
             cursor = cursor.wrapping_add(4);
             let b_word = load_raw_u32(c, cursor);
             cursor = cursor.wrapping_add(4);
-            let item_vt = c.lw(path.wrapping_add(PATH_REC_VTABLE)) as u32;
+            let item_vt = read_path(c, path, |p| p.vtable);
             let slot4_delta = c.lh(item_vt.wrapping_add(PATH_VT_SLOT4)) as u32;
             let slot4_fn = c.lw(item_vt.wrapping_add(PATH_VT_SLOT4 + 4)) as u32;
             let receiver = sx(path.wrapping_add(slot4_delta));
             i = i.wrapping_add(1);
-            call_full(
-                c,
-                slot4_fn,
-                [receiver, sx(cursor), sx(a_word), sx(b_word), 0, 0, 0, 0],
-            )?;
+            // The slot-4 method (`populateDataWithData`) fills the path's own words.
+            c.lend_whole(&[path], |c| {
+                call_full(
+                    c,
+                    slot4_fn,
+                    [receiver, sx(cursor), sx(a_word), sx(b_word), 0, 0, 0, 0],
+                )
+            })?;
             cursor = cursor.wrapping_add(b_word);
             if !((sx(i) as i64) < (n as i64)) {
                 break;
@@ -786,74 +793,58 @@ pub fn path_read(c: &mut Cpu, path_full: u64, data_full: u64) -> R<u32> {
 
     let count1_word = load_raw_u32(c, cursor);
     cursor = cursor.wrapping_add(4);
-    wr32(c, path.wrapping_add(PATH_REC_COUNT1), count1_word);
+    with_path(c, path, |p| p.num_nodes = count1_word as i32);
     let count2_word = load_raw_u32(c, cursor);
     cursor = cursor.wrapping_add(4);
-    wr32(c, path.wrapping_add(PATH_REC_COUNT2), count2_word);
+    with_path(c, path, |p| p.num_events = count2_word as i32);
 
     let src_a = cursor;
     cursor = cursor.wrapping_add(0xc);
-    call_full(
-        c,
-        PATH_DATA_READ_VEC3,
-        [
-            sx(path.wrapping_add(PATH_REC_VECA)),
-            sx(src_a),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    // `PathData_ReadVec3` writes the vector at path + 0xc.
+    c.lend_whole(&[path], |c| {
+        call_full(
+            c,
+            PATH_DATA_READ_VEC3,
+            [sx(path.wrapping_add(0xc)), sx(src_a), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
     let src_b = cursor;
     cursor = cursor.wrapping_add(0xc);
-    call_full(
-        c,
-        PATH_DATA_READ_VEC3,
-        [
-            sx(path.wrapping_add(PATH_REC_VECB)),
-            sx(src_b),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    // `PathData_ReadVec3` writes the vector at path + 0x1c.
+    c.lend_whole(&[path], |c| {
+        call_full(
+            c,
+            PATH_DATA_READ_VEC3,
+            [sx(path.wrapping_add(0x1c)), sx(src_b), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
     let src_c = cursor;
     cursor = cursor.wrapping_add(0xc);
-    call_full(
-        c,
-        PATH_DATA_READ_VEC3,
-        [
-            sx(path.wrapping_add(PATH_REC_VECC)),
-            sx(src_c),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    // `PathData_ReadVec3` writes the vector at path + 0x28.
+    c.lend_whole(&[path], |c| {
+        call_full(
+            c,
+            PATH_DATA_READ_VEC3,
+            [sx(path.wrapping_add(0x28)), sx(src_c), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
 
-    let seg_count = c.lw(path.wrapping_add(PATH_REC_COUNT1));
-    wr32(c, path.wrapping_add(PATH_REC_ITEMS1), cursor);
+    let seg_count = sx(read_path(c, path, |p| p.num_nodes) as u32);
+    with_path(c, path, |p| p.nodes = cursor);
     if (seg_count as i64) > 0 {
         let mut idx: u32 = 0;
         loop {
-            let items = c.lw(path.wrapping_add(PATH_REC_ITEMS1));
-            let dst = sx((items as u32).wrapping_add(idx.wrapping_shl(4)));
+            let items = read_path(c, path, |p| p.nodes);
+            let dst = sx(items.wrapping_add(idx.wrapping_shl(4)));
             idx = idx.wrapping_add(1);
-            call_full(
-                c,
-                PATH_READ_SEGMENT,
-                [path_full, sx(cursor), dst, 0, 0, 0, 0, 0],
-            )?;
-            let count_now = c.lw(path.wrapping_add(PATH_REC_COUNT1));
+            c.lend_whole(&[path], |c| {
+                call_full(
+                    c,
+                    PATH_READ_SEGMENT,
+                    [path_full, sx(cursor), dst, 0, 0, 0, 0, 0],
+                )
+            })?;
+            let count_now = sx(read_path(c, path, |p| p.num_nodes) as u32);
             let more = (sx(idx) as i64) < (count_now as i64);
             cursor = cursor.wrapping_add(0x10);
             if !more {
@@ -865,20 +856,22 @@ pub fn path_read(c: &mut Cpu, path_full: u64, data_full: u64) -> R<u32> {
         }
     }
 
-    let event_count = c.lw(path.wrapping_add(PATH_REC_COUNT2));
-    wr32(c, path.wrapping_add(PATH_REC_ITEMS2), cursor);
-    if (event_count as i64) > 0 {
+    let events = sx(read_path(c, path, |p| p.num_events) as u32);
+    with_path(c, path, |p| p.events = cursor);
+    if (events as i64) > 0 {
         let mut idx: u32 = 0;
         loop {
-            let items = c.lw(path.wrapping_add(PATH_REC_ITEMS2));
-            let dst = sx((items as u32).wrapping_add(idx.wrapping_shl(4)));
+            let items = read_path(c, path, |p| p.events);
+            let dst = sx(items.wrapping_add(idx.wrapping_shl(4)));
             idx = idx.wrapping_add(1);
-            call_full(
-                c,
-                PATH_READ_EVENT,
-                [path_full, sx(cursor), dst, 0, 0, 0, 0, 0],
-            )?;
-            let count_now = c.lw(path.wrapping_add(PATH_REC_COUNT2));
+            c.lend_whole(&[path], |c| {
+                call_full(
+                    c,
+                    PATH_READ_EVENT,
+                    [path_full, sx(cursor), dst, 0, 0, 0, 0, 0],
+                )
+            })?;
+            let count_now = sx(read_path(c, path, |p| p.num_events) as u32);
             let more = (sx(idx) as i64) < (count_now as i64);
             cursor = cursor.wrapping_add(0x10);
             if !more {
@@ -1315,6 +1308,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TRACK_COUNT: u32 = 0x08;
+    const TRACK_START_X: u32 = 0x0c;
+    const TRACK_START_Y: u32 = 0x10;
+    const TRACK_START_Z: u32 = 0x14;
+    const TRACK_SEGMENTS: u32 = 0x18;
+    const AI_PATH_ENABLED: u32 = 0x3c;
+    const PATH_REC_VTABLE: u32 = 0x34;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::ssx3_ee;
