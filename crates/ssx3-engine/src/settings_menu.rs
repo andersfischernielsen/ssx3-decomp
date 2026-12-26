@@ -48,6 +48,13 @@ pub const ITEMS: &[Item<'static>] = &[
         debug: false,
     },
     Item {
+        key: "SSX3_SPEAKERS",
+        label: "Speakers",
+        choices: &[("", "Auto"), ("stereo", "Stereo"), ("quad", "Quad")],
+        live: false,
+        debug: false,
+    },
+    Item {
         key: "SSX3_FOV",
         label: "Field of view",
         choices: &[
@@ -505,6 +512,10 @@ mod tests {
         ITEMS.to_vec()
     }
 
+    fn fov_row() -> usize {
+        ITEMS.iter().position(|i| i.key == "SSX3_FOV").unwrap()
+    }
+
     fn open_full() -> (MemSettings, Menu<'static>) {
         let settings = MemSettings::with(&[
             ("SSX3_FOV", "1.2"),
@@ -635,9 +646,10 @@ mod tests {
         let settings = MemSettings::with(&[("SSX3_FOV", "bogus")]);
         let mut menu = Menu::new(full_rows());
         let view = menu.view(&settings);
-        assert_eq!(view.rows[2].value, "Standard");
-        menu.input(&settings, Action::Down);
-        menu.input(&settings, Action::Down);
+        assert_eq!(view.rows[fov_row()].value, "Standard");
+        for _ in 0..fov_row() {
+            menu.input(&settings, Action::Down);
+        }
         assert!(matches!(
             menu.input(&settings, Action::Right),
             Outcome::Changed { key, .. } if key == "SSX3_FOV"
@@ -781,11 +793,12 @@ mod tests {
         let get = |key: &str| map.get(key).cloned();
         let settings: &dyn Settings = &get;
         let mut menu = Menu::new(full_rows());
-        menu.input(settings, Action::Down);
-        menu.input(settings, Action::Down);
-        assert_eq!(menu.view(settings).rows[2].value, "+10%");
+        for _ in 0..fov_row() {
+            menu.input(settings, Action::Down);
+        }
+        assert_eq!(menu.view(settings).rows[fov_row()].value, "+10%");
         assert_eq!(menu.input(settings, Action::Right), Outcome::Stay);
         assert!(!menu.view(settings).restart_pending);
-        assert_eq!(menu.view(settings).rows[2].value, "+10%");
+        assert_eq!(menu.view(settings).rows[fov_row()].value, "+10%");
     }
 }

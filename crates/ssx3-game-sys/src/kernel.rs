@@ -363,8 +363,9 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     gcall(c, SND_INIT_IOP_CMD_BUFFER, NO_ARGS)?;
     let block = rd32(c, drv + 0xcb0);
     c.sd(block.wrapping_add(8), 0x0000_ffff_ffff_ffff);
-    // The encoder (option bit 1<<1): its state and the ring buffer.
-    if rd8(c, g + 0x49) & 2 != 0 {
+    // The encoder (option bit 1<<1): its state and the ring buffer. Not without one: the game's
+    // DTS mode on the native driver installs no encoder (its hooks stay 0) and needs neither.
+    if rd8(c, g + 0x49) & 2 != 0 && rd32(c, 0x0050_c840) != 0 {
         let format = rd8(c, g + 0x47);
         let mode = if format == 5 { 2 } else { 1 };
         let hook_query = rd32(c, 0x0050_c840);

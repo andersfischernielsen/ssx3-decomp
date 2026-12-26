@@ -186,7 +186,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
                 eprintln!(
                     "[catch-up] {:.1}s wall, {catch_sum} queued, {upd} game updates, audio gaps {:.2}s, lead {} ms",
                     started.elapsed().as_secs_f64(),
-                    ssx3_iop::audio::underrun_frames() as f64 / 48000.0,
+                    ssx3_audio::underrun_frames() as f64 / 48000.0,
                     ssx3_ps2::machine::audio_lead_frames() / 48
                 );
             }

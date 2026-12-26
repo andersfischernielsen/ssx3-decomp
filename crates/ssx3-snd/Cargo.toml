@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+ssx3-audio = { path = "../ssx3-audio" }
 ssx3-iop = { path = "../ssx3-iop" }
 
 [lints]

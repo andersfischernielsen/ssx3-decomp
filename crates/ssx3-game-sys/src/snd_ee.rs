@@ -1019,7 +1019,7 @@ pub fn mix(c: &mut Cpu, outs: u32, len: i32) -> R<()> {
 /// optional hooks, `SND_Service(0x5e)` (a missed frame is counted when the service flag is
 /// negative), the change callbacks, a copy of the 0x240-byte voice status block, release of
 /// finished voices, save of the scratchpad DMA state when its flag is set, one block through
-/// `SND_EeMix`, the block handed to the output hook or copied, the DMA state restored, the stream
+/// `SND_EeMix`, the block handed to the output hook (when one is set) or copied, the DMA state restored, the stream
 /// callbacks, the two buffer words set to the tag word, a cache flush, the tag buffer's SIF DMA
 /// with interrupts off, and the last two hooks.
 ///
@@ -1055,9 +1055,13 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     gcall(c, MIX_FN, [SND_SYNC + Y_MIX_OUTS, size as u32])?;
     let out_hook = rd32(c, OUTPUT_HOOK);
     if rd8(c, SND_STATE + S_OUTPUT_MODE) & 2 != 0 {
-        let size = rd32(c, SND_SYNC + Y_OUT_HOOK_SIZE);
-        let buf = rd32(c, SND_SYNC + Y_OUT_HOOK_BUF);
-        gcall(c, out_hook, [SND_SYNC + Y_OUT_HOOK_ARG, size, buf])?;
+        // S/PDIF: the encoder's hook, unset (0) when the native driver takes the speaker
+        // channels as they are (the game's DTS mode without its encoder).
+        if out_hook != 0 {
+            let size = rd32(c, SND_SYNC + Y_OUT_HOOK_SIZE);
+            let buf = rd32(c, SND_SYNC + Y_OUT_HOOK_BUF);
+            gcall(c, out_hook, [SND_SYNC + Y_OUT_HOOK_ARG, size, buf])?;
+        }
     } else if rd8(c, SND_STATE + S_SPEAKERS) == 1 {
         let n = rd16s(c, SND_SYNC + Y_BLOCK_SIZE) as u32;
         let dst = rd32(c, SND_SYNC + Y_COPY_DST);

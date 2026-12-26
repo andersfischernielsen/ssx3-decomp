@@ -15,9 +15,10 @@ type R<T> = Result<T, Unwound>;
 
 const SND_SET_CONFIG: u32 = 0x003b_4fc0;
 
-/// `PS2SoundManager`: how the library puts sound out; the game also has 2, DTS.
+/// `PS2SoundManager`: how the library puts sound out, 1 PCM or 2 S/PDIF (the game's DTS).
 const OUTPUT: u32 = 0x8;
 const OUTPUT_PCM: u8 = 1;
+const OUTPUT_SPDIF: u8 = 2;
 
 /// The settings that a speaker mode changes (`SndOptions`), as offsets.
 const MAX_BANKS: usize = 0x28;
@@ -34,14 +35,69 @@ const RENDER_MODES: usize = 0x4e;
 const STEREO_RENDER_MODES: &[u16] = &[0x28, 0x120, 0x24];
 const SURROUND_RENDER_MODES: &[u16] = &[0x48, 0x140, 0x44, 0x28, 0x120, 0x24];
 
+/// How the library is set up for one speaker mode.
+struct Setup {
+    /// EE, IOP and SPU voices.
+    voices: [u8; 3],
+    speakers: u8,
+    output: u8,
+    render_modes: &'static [u16],
+}
+
+const STEREO: Setup = Setup {
+    voices: [16, 8, 48],
+    speakers: 2,
+    output: OUTPUT_PCM,
+    render_modes: STEREO_RENDER_MODES,
+};
+const SURROUND: Setup = Setup {
+    voices: [16, 8, 48],
+    speakers: 2,
+    output: OUTPUT_PCM,
+    render_modes: SURROUND_RENDER_MODES,
+};
+/// Four speakers through S/PDIF: the SPU voices are mirrored onto both cores, so 24 of them.
+const DTS: Setup = Setup {
+    voices: [16, 8, 24],
+    speakers: 4,
+    output: OUTPUT_SPDIF,
+    render_modes: STEREO_RENDER_MODES,
+};
+
+/// What a speaker mode asks for, given the output now set up.
+enum Change {
+    /// Set the library up so.
+    Set(&'static Setup),
+    /// Between DTS and the others: the caller builds the sound system anew.
+    Rebuild,
+    /// Not a mode: only the settings every mode shares.
+    Unknown,
+}
+
+fn change(mode: u64, output: u32) -> Change {
+    let dts = output == u32::from(OUTPUT_SPDIF);
+    match mode as i64 {
+        0..=2 if dts => Change::Rebuild,
+        0 | 1 => Change::Set(&STEREO),
+        2 => Change::Set(&SURROUND),
+        3 if output == u32::from(OUTPUT_PCM) => Change::Rebuild,
+        3 => Change::Set(&DTS),
+        _ => Change::Unknown,
+    }
+}
+
 /// `int PS2SoundManager_SetOutputMode(PS2SoundManager* this, int mode)` (0x2a8d90): set the sound
-/// library up for the speaker `mode`: 0 mono, 1 stereo, 2 surround, 3 DTS. Our sound driver puts
-/// out stereo only, so DTS is set up like surround. The game installs its encoder there and
-/// answers 1 to a change between DTS and the others, for the caller to build the sound system
-/// anew. Returns 2: the mode is set.
+/// library up for the speaker `mode`: 0 mono, 1 stereo, 2 surround, 3 DTS (four speakers through
+/// S/PDIF). A change between DTS and the others answers 1 and sets nothing, for the caller to build
+/// the sound system anew. Otherwise returns 2: the mode is set.
+///
+/// The game also installs the DTS encoder for mode 3 (`SNDENC_InstallDts`). Not here: the native
+/// sound driver takes the four speaker channels as they are mixed, so nothing encodes them, and
+/// the library skips its encoder hooks while they are unset.
 fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
     const FRAME: u32 = 0x120;
     const CHANGED: u32 = 2;
+    const REBUILD: u32 = 1;
     let output = manager.wrapping_add(OUTPUT);
     with_stack(c, FRAME, |c| {
         let mut config = config_value(c)?;
@@ -52,20 +108,19 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
         set(SERVICE_FLAG, &[0]);
         set(PERCENTS, &[50, 50]);
 
-        let render_modes = match mode as i64 {
-            0 | 1 => Some(STEREO_RENDER_MODES),
-            2 | 3 => Some(SURROUND_RENDER_MODES),
-            _ => None,
-        };
-        if let Some(render_modes) = render_modes {
-            set(CORE_PARAMS, &[16, 8, 48]);
-            set(SPEAKERS, &[2]);
-            set(OUTPUT_MODE, &[OUTPUT_PCM]);
-            set(RENDER_MODE_COUNT, &[render_modes.len() as u8]);
-            for (at, mode) in (RENDER_MODES..).step_by(2).zip(render_modes) {
-                set(at, &mode.to_le_bytes());
+        match change(mode, c.lw(output) as u32) {
+            Change::Rebuild => return Ok(REBUILD),
+            Change::Set(setup) => {
+                set(CORE_PARAMS, &setup.voices);
+                set(SPEAKERS, &[setup.speakers]);
+                set(OUTPUT_MODE, &[setup.output]);
+                set(RENDER_MODE_COUNT, &[setup.render_modes.len() as u8]);
+                for (at, mode) in (RENDER_MODES..).step_by(2).zip(setup.render_modes) {
+                    set(at, &mode.to_le_bytes());
+                }
+                c.sw(output, setup.output.into());
             }
-            c.sw(output, OUTPUT_PCM.into());
+            Change::Unknown => {}
         }
 
         let lent = c.g[SP][0];
@@ -100,7 +155,7 @@ mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{
-        OBJECT, Returns, Row, Script, check_cases, pick, pointer, rand64, record, saw,
+        OBJECT, Returns, Row, Script, check_folded, pick, pointer, rand64, record, saw,
     };
     use crate::ssx3_ee::s08::*;
     use ssx3_game_sys::snd::CONFIG_SIZE;
@@ -117,7 +172,7 @@ mod tests {
         fill(c, r, OBJECT, 0x10);
         c.bus.write32(DEFAULTS_SET, pick(r, &[0, 1, 1]));
         let mode = seed % 7;
-        let before = pick(r, &[0, 1, 1, 3]);
+        let before = pick(r, &[0, 1, 1, 2, 3]);
         c.bus.write32(OBJECT + OUTPUT, before);
         saw(u64::from(mode << 4 | before));
         s.answers(DEFAULT_CONFIG, &[rand64(r)]);
@@ -126,26 +181,41 @@ mod tests {
             let lent = (at..).step_by(4).take(CONFIG_SIZE / 4);
             record(lent.map(|at| c.bus.read32(at)).collect::<Vec<_>>());
         });
-        s.store_at(r.next_u32() % 3, OBJECT + OUTPUT, pick(r, &[0, 1]));
+        // A callee may change the output word, but not from DTS: `old` must know it beforehand.
+        if before != 2 {
+            s.store_at(r.next_u32() % 3, OBJECT + OUTPUT, pick(r, &[0, 1]));
+        }
         c.g[A0][0] = pointer(r, OBJECT);
         c.g[A1][0] = MODES[mode as usize];
         c.g[A2][0] = rand64(r);
     }
 
-    /// The game's function, with surround for DTS.
+    /// `SNDENC_InstallDts`, which the game's mode 3 calls and the typed side leaves out: its
+    /// calls are not compared, and the hook words it sets are put back.
+    const INSTALL_DTS: u32 = 0x003b_c930;
+    const ENCODER_HOOKS: std::ops::Range<u32> = 0x0050_c840..0x0050_c84c;
+
+    /// The game's function, without the encoder install. The translation lost one branch of it
+    /// (0x2a8ed8, `beq v0, 2` to 0x2a8e68): mono or stereo while DTS is set answers 1, as
+    /// surround does there, so those calls run as surround.
     fn old(c: &mut Cpu) {
-        if c.g[A1][0] == 3 {
+        let output = c.bus.read32(c.g[A0][0] as u32 + OUTPUT);
+        if matches!(c.g[A1][0], 0 | 1) && output == 2 {
             c.g[A1][0] = 2;
         }
+        let hooks: Vec<u32> = ENCODER_HOOKS.step_by(4).map(|a| c.bus.read32(a)).collect();
         f_002a8d90__generated(c);
+        for (a, w) in ENCODER_HOOKS.step_by(4).zip(hooks) {
+            c.bus.write32(a, w);
+        }
     }
 
     #[test]
     fn set_output_mode_boundary() {
         let cases: Vec<u64> = (0..7)
-            .flat_map(|mode| [0, 1, 3].map(move |before| mode << 4 | before))
+            .flat_map(|mode| [0, 1, 2, 3].map(move |before| mode << 4 | before))
             .collect();
-        check_cases(
+        check_folded(
             Row {
                 entry: 0x002a_8d90,
                 old,
@@ -157,10 +227,13 @@ mod tests {
                 exits: &[
                     (&[SND_SET_CONFIG], Some(2)),
                     (&[DEFAULT_CONFIG, SND_SET_CONFIG], Some(2)),
+                    (&[], Some(1)),
+                    (&[DEFAULT_CONFIG], Some(1)),
                 ],
                 kept: &[],
                 watch: &[],
             },
+            &[INSTALL_DTS],
             &cases,
         );
     }

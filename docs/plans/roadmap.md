@@ -90,7 +90,10 @@ Replace hardware models with host implementations at the game's own interfaces, 
 
 - ✅ Files → `std::fs` (`../investigation/phase3-files.md`).
 - ✅ Sound → native driver and mixer (`../investigation/phase3-sound.md`,
-  `ssx3-snd`).
+  `ssx3-snd`). The game's DTS speaker mode plays as discrete quad PCM on
+  a surround device and folds to stereo elsewhere (`ssx3-audio`, issue
+  #347); its S/PDIF and DTS encoder path is not rebuilt. Next: 5.1, then
+  the browser's multichannel output.
 - ✅ Movies → native MPEG-2 decoder (`ssx3-mpeg`).
 - 🟡 Rendering → the game's draw functions record typed draws, drawn with
   wgpu; higher resolutions, widescreen (`native-rendering.md`: N1, N2 done,

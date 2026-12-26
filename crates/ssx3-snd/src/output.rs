@@ -4,8 +4,9 @@
 //! Literal ports of `SNDIOP_ee36_iop24` (0x3510c, the SSX 3 path),
 //! `SNDIOP_ee24_iop24` (0x34e04), `SNDIOP_ee36_iop36` (0x354bc) and
 //! `SNDIOP_ee48_iop48` (0x35824), plus the stereo part of the dispatch in
-//! `SNDIOP_mix` (0x36b74). The `*_spu48` (DTS, 4+ channels) variants are not
-//! ported.
+//! `SNDIOP_mix` (0x36b74), and of `SNDIOP_ee36_iop24_spu48` (0x35c88), the
+//! multichannel path ([`PlaneMixer`]). The other `*_spu48` rate pairs
+//! (0x35a0c, 0x3608c, 0x365a4) are not ported: SSX 3 mixes at 36/24 kHz.
 //!
 //! Layouts (all verified against the decompile and the tables in SNDDRV's
 //! data at 0x3a3ec..0x3a40c):
@@ -259,6 +260,92 @@ pub fn ee48_iop48(ee_pcm: &[i16], iop_bus: &mut [Vec<i32>], half: &mut [i16; 102
     }
 }
 
+/// Most output planes the IOP driver mixes (`channels + aux`; DTS 5.1).
+pub const MAX_PLANES: usize = 6;
+/// Output frames per plane and tick.
+pub const PLANE_FRAMES: usize = 512;
+/// EE frames per plane and tick at 36 kHz.
+const EE36_FRAMES: usize = 384;
+
+/// The multichannel output stage (`channels >= 4`): one plane per speaker,
+/// each the EE plane and IOP bus of the same index resampled to 48 kHz plus
+/// that speaker's SPU dry voice sum. Persistent state per plane: the last
+/// EE sample and the last IOP sample (SNDDRV's `b2f8[c]`, `b304[c]`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaneMixer {
+    pub pe: [i16; MAX_PLANES],
+    pub pp: [i32; MAX_PLANES],
+}
+
+impl PlaneMixer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `SNDIOP_ee36_iop24_spu48` (0x35c88) for `out.len()` planes. Plane c
+    /// reads EE plane c (`ee_pcm[c * 384..][..384]`), IOP bus c (256 ints,
+    /// cleared as it is read) and `spu[c]`, and writes 512 contiguous
+    /// frames. The interpolation is [`Resampler::ee36_iop24`]'s over the
+    /// whole plane (no sub-blocks), with the SPU sample added before the one
+    /// clamp; for j in 0..128:
+    /// ```text
+    /// out[4j  ] = clamp( e[3j-1]                     + (p[2j-1] >> 7)             + s[4j  ] )
+    /// out[4j+1] = clamp( ((e[3j-1] + 3*e[3j]) >> 2)   + ((p[2j-1] + p[2j]) >> 8)   + s[4j+1] )
+    /// out[4j+2] = clamp( ((e[3j] + e[3j+1]) >> 1)     + (p[2j] >> 7)               + s[4j+2] )
+    /// out[4j+3] = clamp( ((3*e[3j+1] + e[3j+2]) >> 2) + ((p[2j] + p[2j+1]) >> 8)   + s[4j+3] )
+    /// ```
+    /// with `e[-1] = pe[c]`, `p[-1] = pp[c]`; then `pe[c] = e[383]`,
+    /// `pp[c] = p[255]`.
+    pub fn ee36_iop24_spu48(
+        &mut self,
+        ee_pcm: &[i16],
+        iop_bus: &mut [Vec<i32>],
+        spu: &[[i16; PLANE_FRAMES]],
+        out: &mut [[i16; PLANE_FRAMES]],
+    ) {
+        for (c, out) in out.iter_mut().enumerate() {
+            let e = &ee_pcm[c * EE36_FRAMES..(c + 1) * EE36_FRAMES];
+            let p = &mut iop_bus[c][..256];
+            let s = &spu[c];
+            let ev = |i: usize| -> i32 {
+                if i == 0 {
+                    self.pe[c] as i32
+                } else {
+                    e[i - 1] as i32
+                }
+            };
+            // `x[i]` is input sample i - 1, so `x[0]` is the history.
+            let px: Vec<i32> = std::iter::once(self.pp[c])
+                .chain(p.iter().copied())
+                .collect();
+            for j in 0..PLANE_FRAMES / 4 {
+                let (e0, e1, e2, e3) = (ev(3 * j), ev(3 * j + 1), ev(3 * j + 2), ev(3 * j + 3));
+                let (p0, p1, p2) = (px[2 * j], px[2 * j + 1], px[2 * j + 2]);
+                let k = 4 * j;
+                out[k] = clamp16(e0.wrapping_add(p0 >> 7).wrapping_add(s[k] as i32));
+                out[k + 1] = clamp16(
+                    ((e0 + e1 * 3) >> 2)
+                        .wrapping_add(p0.wrapping_add(p1) >> 8)
+                        .wrapping_add(s[k + 1] as i32),
+                );
+                out[k + 2] = clamp16(
+                    ((e1 + e2) >> 1)
+                        .wrapping_add(p1 >> 7)
+                        .wrapping_add(s[k + 2] as i32),
+                );
+                out[k + 3] = clamp16(
+                    ((e2 * 3 + e3) >> 2)
+                        .wrapping_add(p1.wrapping_add(p2) >> 8)
+                        .wrapping_add(s[k + 3] as i32),
+                );
+            }
+            self.pe[c] = e[EE36_FRAMES - 1];
+            self.pp[c] = p[255];
+            p.fill(0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +530,72 @@ mod tests {
         assert_eq!(half[767], 100);
         assert_eq!(half[768], 9);
         assert!(b[0].iter().chain(b[1].iter()).all(|&x| x == 0));
+    }
+
+    fn lcg(seed: &mut u32) -> u32 {
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *seed
+    }
+
+    #[test]
+    fn planes_without_spu_are_the_stereo_blocks_end_to_end() {
+        // The stereo routine's two sub-blocks of one side are one contiguous
+        // 384 -> 512 interpolation (sub-block 1 starts from sub-block 0's
+        // last samples), so plane R (EE plane 0, bus 0) and plane L (EE
+        // plane 1, bus 1) must match them, tick after tick.
+        let mut seed = 0x0bad_cafe;
+        let mut stereo = Resampler::new();
+        let mut planes = PlaneMixer::new();
+        for _ in 0..3 {
+            let ee: Vec<i16> = (0..768).map(|_| lcg(&mut seed) as i16).collect();
+            let mut a = buses(256);
+            for v in a.iter_mut().flatten() {
+                *v = (lcg(&mut seed) as i32) >> 6;
+            }
+            let mut b = a.clone();
+            let mut half = [0i16; 1024];
+            stereo.ee36_iop24(&ee, &mut a, &mut half);
+            let silent = [[0i16; PLANE_FRAMES]; 2];
+            let mut out = [[0i16; PLANE_FRAMES]; 2];
+            planes.ee36_iop24_spu48(&ee, &mut b, &silent, &mut out);
+            let r = [&half[256..512], &half[768..1024]].concat();
+            let l = [&half[0..256], &half[512..768]].concat();
+            assert_eq!(out[0].to_vec(), r);
+            assert_eq!(out[1].to_vec(), l);
+            assert_eq!((planes.pe[0], planes.pe[1]), (stereo.pe[1], stereo.pe[0]));
+            assert_eq!((planes.pp[0], planes.pp[1]), (stereo.pp[1], stereo.pp[0]));
+            assert!(b.iter().flatten().all(|&x| x == 0));
+        }
+    }
+
+    #[test]
+    fn planes_add_the_spu_sum_before_the_one_clamp() {
+        // EE plane 0 at 30000 throughout: out = 30000 from frame 4 on.
+        let mut ee = vec![0i16; 4 * 384];
+        ee[..384].fill(30000);
+        // Plane 3's EE samples ramp: i.
+        for i in 0..384 {
+            ee[3 * 384 + i] = i as i16;
+        }
+        let mut bus = vec![vec![0i32; 256]; 4];
+        bus[2][0] = 128 * 40; // plane 2: out[2] = 40 + spu
+        let mut spu = [[0i16; PLANE_FRAMES]; 4];
+        spu[0][4] = 10000; // over the top: clamps
+        spu[0][5] = -30000; // brings it back: no clamp in between
+        spu[2][2] = 2;
+        spu[3][8] = -1;
+        let mut m = PlaneMixer::new();
+        let mut out = [[0i16; PLANE_FRAMES]; 4];
+        m.ee36_iop24_spu48(&ee, &mut bus, &spu, &mut out);
+        assert_eq!(out[0][4], 0x7fff);
+        assert_eq!(out[0][5], 0);
+        assert_eq!(out[0][6], 30000);
+        assert_eq!(out[1], [0; PLANE_FRAMES]);
+        assert_eq!(&out[2][..4], &[0, 20, 42, 20]);
+        // e = 0, 1, 2...: out[8] = e[5] - 1, out[9] = (e[5] + 3 e[6]) >> 2.
+        assert_eq!(&out[3][8..10], &[4, (5 + 18) >> 2]);
+        assert_eq!(m.pe[..4], [30000, 0, 0, 383]);
+        assert_eq!(bus[2][0], 0);
     }
 
     #[test]
