@@ -36,6 +36,7 @@ use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, find_instance, world_cache, world_resource, world_script_cache,
 };
@@ -926,8 +927,6 @@ const LUNO_REGISTER_SET_RAW: u32 = 0x0022_6600;
 const LUNO_TABLE_CTOR: u32 = 0x0022_4da0;
 /// `WScriptMan_PostTriggerEvent(man, id)`.
 const POST_TRIGGER_EVENT: u32 = 0x0030_97e0;
-/// `WScriptMan_RunObjScript3(man, obj)`.
-const RUN_OBJ_SCRIPT3: u32 = 0x0030_a548;
 /// `WorldObj_ctor(this, a, b, c)`.
 const WORLD_OBJ_CTOR: u32 = 0x0034_fb00;
 /// `operator_new_named(size, name, a, b)`.
@@ -1474,46 +1473,6 @@ pub fn wscript_man_on_object_trigger(
 const OBJ_CONTROLLER: u32 = 0xc;
 const CTL_VTABLE: u32 = 0xc;
 const CTL_SLOT_HANDLES_FOCUS: u32 = 20;
-const CTL_SLOT_LEAVE: u32 = 22;
-const CTL_SLOT_LEAVE_DEFAULT: u32 = 35;
-const CTL_KIND: u32 = 0x10;
-const CTL_KIND_PASSIVE: u32 = 6;
-const CTL_OWNER: u32 = 0x18;
-
-/// `void WScriptMan_FocusLeave(WScriptMan* man, WorldObj* obj)` (0x30a460): the focus leaves
-/// `obj`. A controller that handles focus itself (slot 20) gets slot 22; a passive one (kind 6)
-/// nothing; otherwise the controller's owner runs its focus-leave script (script 3) if it has
-/// one, else the controller's slot 35. Without a controller the object's own script 3 runs if
-/// it has one. The controller is read afresh from the object at each step, as the old body did.
-pub fn wscript_man_focus_leave(c: &mut Cpu, man: u32, obj: u32) -> R<()> {
-    let ctl = rd32(c, obj + OBJ_CONTROLLER);
-    if ctl == 0 {
-        gcall(c, MAN_HAS_OBJ_SCRIPT3, [man, obj])?;
-        if v0_64(c) != 0 {
-            gcall(c, RUN_OBJ_SCRIPT3, [man, obj])?;
-        }
-        return Ok(());
-    }
-    gvcall(c, ctl, CTL_VTABLE, CTL_SLOT_HANDLES_FOCUS, &[ctl])?;
-    if v0_64(c) != 0 {
-        let ctl = rd32(c, obj + OBJ_CONTROLLER);
-        gvcall(c, ctl, CTL_VTABLE, CTL_SLOT_LEAVE, &[obj, ctl])?;
-        return Ok(());
-    }
-    let ctl = rd32(c, obj + OBJ_CONTROLLER);
-    if c.lh(ctl + CTL_KIND) as u32 & 0xffff == CTL_KIND_PASSIVE {
-        return Ok(());
-    }
-    let owner = rd32(c, ctl + CTL_OWNER);
-    gcall(c, MAN_HAS_OBJ_SCRIPT3, [man, owner])?;
-    if v0_64(c) != 0 {
-        gcall(c, RUN_OBJ_SCRIPT3, [man, owner])?;
-    } else {
-        let ctl = rd32(c, obj + OBJ_CONTROLLER);
-        gvcall(c, ctl, CTL_VTABLE, CTL_SLOT_LEAVE_DEFAULT, &[ctl])?;
-    }
-    Ok(())
-}
 
 // --- List n6-wscript-wscriptman-4: saving, shutdown, commands, mission commands. ---------------
 
@@ -1568,7 +1527,6 @@ const STATE_SIZE: u32 = 0x28c;
 
 /// The manager fields the shutdown clears (`+0x290`..`+0x2a8`).
 const SHUTDOWN_CLEARED: [u32; 5] = [0x290, 0x294, 0x298, 0x2a4, 0x2a8];
-const INFO_STREAMER: u32 = 0x10;
 const SECTION_TYPE_SHUTDOWN: u32 = 3;
 
 /// The game-path flag byte and the mission-mode byte.
@@ -1786,12 +1744,8 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this + off, 0);
     }
     let world = rd32(c, this + WM_CACHE);
-    let info = world_cache(c, world);
-    gcall(
-        c,
-        STREAMER_SECTION_COUNT,
-        [info.wrapping_add(INFO_STREAMER)],
-    )?;
+    let cache = world_cache(c, world);
+    gcall(c, STREAMER_SECTION_COUNT, [streamer(cache)])?;
     let sections = v0_64(c) as i64;
     let mut i: i32 = 0;
     if sections > 0 {
@@ -3574,13 +3528,6 @@ fn a_wscript_man_on_object_trigger(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[allow(dead_code)]
-fn a_wscript_man_focus_leave(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_focus_leave(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
-}
-
 fn a_wscript_man_focus_enter(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = wscript_man_focus_enter(c, arg(c, 0), arg(c, 1));
@@ -4690,7 +4637,6 @@ mod tests {
         (fake_set_raw, LUNO_REGISTER_SET_RAW, ssx3_ee::s05::OVERRIDE_00226600, ssx3_ee::s05::f_00226600__generated),
         (fake_table_ctor, LUNO_TABLE_CTOR, ssx3_ee::s05::OVERRIDE_00224DA0, ssx3_ee::s05::f_00224da0__generated),
         (fake_post_trigger, POST_TRIGGER_EVENT, ssx3_ee::s10::OVERRIDE_003097E0, ssx3_ee::s10::f_003097e0__generated),
-        (fake_run_script3, RUN_OBJ_SCRIPT3, ssx3_ee::s10::OVERRIDE_0030A548, ssx3_ee::s10::f_0030a548__generated),
         (fake_world_obj_ctor, WORLD_OBJ_CTOR, ssx3_ee::s11::OVERRIDE_0034FB00, ssx3_ee::s11::f_0034fb00__generated),
         (fake_new_named, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
         (fake_memset, EA_MEMSET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
@@ -6022,50 +5968,6 @@ mod tests {
                 answers(c, &a);
                 let source = r.next_u32();
                 args(c, &[MAN, source, VOLUME, TRIG_OBJ]);
-            },
-        );
-    }
-
-    /// No controller (the object's own script 3: has or not); a controller that handles focus
-    /// itself (slot 22 gets the object and the controller); a passive controller (kind 6, with
-    /// random upper bits of the word); one whose owner has script 3 (runs it) or not (slot 35).
-    #[test]
-    #[ignore = "open: differs on seed 47 (target/gate/native/open.tsv)"]
-    fn wscript_man_focus_leave_boundary() {
-        run(
-            ssx3_ee::s10::f_0030a460__generated,
-            a_wscript_man_focus_leave,
-            0x0030_a460,
-            SEEDS,
-            &|c, r, _| {
-                put32(
-                    c,
-                    FOCUS_OBJ + OBJ_CONTROLLER,
-                    pick(r, &[0, CONTROLLER, CONTROLLER]),
-                );
-                put32(c, CONTROLLER + CTL_VTABLE, CONTROLLER_VT);
-                slot(c, r, CONTROLLER_VT, CTL_SLOT_HANDLES_FOCUS, LUNO_TABLE_DTOR);
-                slot(
-                    c,
-                    r,
-                    CONTROLLER_VT,
-                    CTL_SLOT_LEAVE,
-                    WORLD_GET_OBJECT_SCRIPT_FUNC,
-                );
-                slot(
-                    c,
-                    r,
-                    CONTROLLER_VT,
-                    CTL_SLOT_LEAVE_DEFAULT,
-                    LUNO_REGISTER_DTOR,
-                );
-                let kind = pick(r, &[6, 6, 0, 5, 0xffff]) | (r.next_u32() << 16);
-                put32(c, CONTROLLER + CTL_KIND, kind);
-                let owner = r.next_u32();
-                put32(c, CONTROLLER + CTL_OWNER, owner);
-                let a: Vec<u64> = (0..8).map(|_| flag64(r)).collect();
-                answers(c, &a);
-                args(c, &[MAN, FOCUS_OBJ]);
             },
         );
     }

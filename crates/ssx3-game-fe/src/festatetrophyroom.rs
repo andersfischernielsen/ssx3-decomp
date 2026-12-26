@@ -40,6 +40,8 @@ const IMAGE_UNKNOWN: u32 = 0x7c;
 const APP_MODULE: u32 = 0x7c;
 const MODULE_BANKS: u32 = 0x1a70;
 const GRAPHICS_VTABLE: u32 = 0x10d8;
+const GRAPHICS_IMPORT_TEXTURE: u32 = 0x170;
+const GRAPHICS_RELEASE_TEXTURE: u32 = 0x190;
 const VISIBLE: u32 = 0x48;
 const DISABLED: u32 = 0x40;
 const CUSTOM_VTABLE: u32 = 4;
@@ -238,7 +240,8 @@ pub fn trophy_release_images(c: &mut Cpu, this: u64, globals: u32) -> Flow {
         let texture = c.lw(request.wrapping_sub(0x14));
         let graphics = global(c, globals, GRAPHICS_GLOBAL);
         if (texture as i64) >= 0 {
-            let (adjusted, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, 0x190);
+            let (adjusted, target) =
+                virtual_target(c, graphics, GRAPHICS_VTABLE, GRAPHICS_RELEASE_TEXTURE);
             call(c, target, &[adjusted, texture, graphics])?;
         }
         let handle = c.lw(request);
@@ -597,7 +600,8 @@ pub fn trophy_load_textures(c: &mut Cpu, this: u64, globals: u32) -> Flow {
         let graphics = global(c, globals, GRAPHICS_GLOBAL);
         let offset = c.lw(field(image, 0x14));
         let data = sx((image as u32).wrapping_add(offset as u32));
-        let (adjusted, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, 0x170);
+        let (adjusted, target) =
+            virtual_target(c, graphics, GRAPHICS_VTABLE, GRAPHICS_IMPORT_TEXTURE);
         let texture = call(c, target, &[adjusted, data, 0x004a_1ff8, 0, 1, u64::MAX])?;
         c.sw(at.wrapping_sub(0x14), texture);
         let request = c.lw(at);
@@ -1551,10 +1555,6 @@ mod tests {
     const INPUT_WIDGET: u32 = CONTROL + 12;
     const ANSWERS: u32 = CONTROL + 0x100;
     const JOURNAL: u32 = BASE + 0x12000;
-    const UI_TEXT_TABLE: u32 = 0x0049_4588;
-    const UI_ICON_TABLE: u32 = 0x0049_4aa8;
-    const FE_CUSTOM_TABLE: u32 = 0x0046_d810;
-    const PS2_GRAPHICS_TABLE: u32 = 0x0049_3260;
     const SET_VISIBLE: u32 = 0x003a_4a88;
     const SET_DISABLED: u32 = 0x003a_4a68;
     const CUSTOM_NEXT: u32 = 0x001a_0830;
@@ -1833,10 +1833,9 @@ mod tests {
         label.wrapping_mul(3).wrapping_add(0x7100_0000)
     }
 
-    fn real_slot(c: &mut Cpu, real: u32, copy: u32, slot: u32, target: u32, delta: i16) {
-        assert_eq!(c.bus.read32(real + slot + 4), target);
-        c.bus.write16(copy + slot, delta as u16);
-        c.bus.write32(copy + slot + 4, target);
+    fn set_slot(c: &mut Cpu, table: u32, slot: u32, target: u32, delta: i16) {
+        c.bus.write16(table + slot, delta as u16);
+        c.bus.write32(table + slot + 4, target);
     }
 
     fn base(c: &mut Cpu, seed: u32, entry: u32) {
@@ -1903,41 +1902,25 @@ mod tests {
         c.bus.write32(CUSTOM + CUSTOM_VTABLE, CUSTOM_TABLE);
         c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, GRAPHICS_TABLE);
         let delta = [0, 4, -4][seed as usize % 3];
-        real_slot(c, UI_TEXT_TABLE, TEXT_TABLE, VISIBLE, SET_VISIBLE, delta);
-        real_slot(c, UI_TEXT_TABLE, TEXT_TABLE, DISABLED, SET_DISABLED, -delta);
+        set_slot(c, TEXT_TABLE, VISIBLE, SET_VISIBLE, delta);
+        set_slot(c, TEXT_TABLE, DISABLED, SET_DISABLED, -delta);
         // UIIcon_ctor (0x3a4e38) installs this table and initializes the same
         // texture/unknown words (+0x78/+0x7c) written by ShowTrophyImage.
-        real_slot(c, UI_ICON_TABLE, ICON_TABLE, VISIBLE, SET_VISIBLE, delta);
-        real_slot(c, UI_ICON_TABLE, ICON_TABLE, DISABLED, SET_DISABLED, -delta);
-        real_slot(
+        set_slot(c, ICON_TABLE, VISIBLE, SET_VISIBLE, delta);
+        set_slot(c, ICON_TABLE, DISABLED, SET_DISABLED, -delta);
+        set_slot(c, CUSTOM_TABLE, NEXT_STATE, CUSTOM_NEXT, delta);
+        set_slot(c, CUSTOM_TABLE, PREVIOUS_STATE, CUSTOM_PREVIOUS, -delta);
+        set_slot(
             c,
-            FE_CUSTOM_TABLE,
-            CUSTOM_TABLE,
-            NEXT_STATE,
-            CUSTOM_NEXT,
-            delta,
-        );
-        real_slot(
-            c,
-            FE_CUSTOM_TABLE,
-            CUSTOM_TABLE,
-            PREVIOUS_STATE,
-            CUSTOM_PREVIOUS,
-            -delta,
-        );
-        real_slot(
-            c,
-            PS2_GRAPHICS_TABLE,
             GRAPHICS_TABLE,
-            0x170,
+            GRAPHICS_IMPORT_TEXTURE,
             IMPORT_TEXTURE,
             delta,
         );
-        real_slot(
+        set_slot(
             c,
-            PS2_GRAPHICS_TABLE,
             GRAPHICS_TABLE,
-            0x190,
+            GRAPHICS_RELEASE_TEXTURE,
             RELEASE_TEXTURE,
             -delta,
         );

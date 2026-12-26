@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::section_cache::{VIEW_SIZE, set_view_in_use};
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -110,8 +111,6 @@ const RIDER_SLOT7_FN: u32 = 0x3c;
 const SECTION_EVENT_INDEX: u32 = 0x1bc;
 const VIEWS_CAMERA0: u32 = 0x04;
 const VIEWS_FIELD_10: u32 = 0x10;
-const CACHE_SLOT_F0: u32 = 0x250;
-const CACHE_SLOT_STRIDE: u32 = 0x50;
 
 /// `GameStateReset` state-object fields written by the overlay entry and exit.
 const RESET_OVERLAY_F10: u32 = 0x10;
@@ -393,14 +392,9 @@ pub fn game_state_reset_exit(c: &mut Cpu, this: u64) -> R<u64> {
     let world = c.read_object::<GameModule, _>(game, |g| g.world);
     let player_index = sx(c.read_object::<GameCamera, _>(camera, |g| g.stream_focus_id) as u32);
     let cache = world_cache(c, world);
-    let slot = if player_index < 1 {
-        CACHE_SLOT_STRIDE
-    } else {
-        0
-    };
-    let slot_base = cache.wrapping_add(slot);
-    c.sw(slot_base.wrapping_add(CACHE_SLOT_F0), 0);
-    Ok(sx(slot))
+    let view = u32::from(player_index == 0);
+    set_view_in_use(c, cache, view, false);
+    Ok(u64::from(view * VIEW_SIZE))
 }
 
 // --- GameStateResults_Enter (0x00236da0). ------------------------------------------------------
@@ -1401,6 +1395,9 @@ mod tests {
             put32(c, GAME + GM_WORLD, WORLD);
             put32(c, WORLD + WORLD_CACHE, CACHE_TABLE);
             hold_live::<World>(c, WORLD);
+            // Both views in use: one is cleared.
+            put32(c, CACHE_TABLE + 0x250, 7);
+            put32(c, CACHE_TABLE + 0x2a0, 7);
             put32(c, VIEWS + VIEWS_CAMERA0, CAMERA);
             c.bus.write8(
                 RACE_SETTINGS.wrapping_add(RACE_NETWORK),

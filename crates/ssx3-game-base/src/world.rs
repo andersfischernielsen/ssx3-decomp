@@ -8,22 +8,20 @@
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 
+use crate::section_cache::section_active;
+
 /// `gp + 0x16c8`: the world.
 const WORLD_GP: u32 = 0x16c8;
 
 // `cWorldCache`.
 const SECTION_TABLES: u32 = 0x08;
-const SECTION_STATES: u32 = 0x24;
-const SECTION_STATE_SIZE: u32 = 8;
 const HULL_SLOTS: u32 = 0x3f0;
 const HULL_SLOT_SIZE: u32 = 0x18;
 
 /// A section table's first row: the references of a kind, then their count.
-const TABLE_ROWS: u32 = 0x04;
-const TABLE_ROW_SIZE: u32 = 8;
+pub(crate) const TABLE_ROWS: u32 = 0x04;
+pub(crate) const TABLE_ROW_SIZE: u32 = 8;
 
-/// The state of a section that is resident and switched on.
-const SECTION_ACTIVE: u32 = 6;
 /// The state of a hull slot whose data is in memory.
 const HULL_RESIDENT: u32 = 3;
 /// The section of the instances that belong to none: they are always there.
@@ -59,6 +57,7 @@ pub enum Resource {
     /// What a chunk of type 5 refers to.
     Kind4 = 4,
     Spline = 8,
+    Texture = 9,
     /// What a script's records of type 1 and 3 refer to.
     Kind12 = 12,
 }
@@ -131,8 +130,7 @@ pub fn find_patch(c: &mut Cpu, handle: u32) -> u32 {
 }
 
 fn data_loaded(c: &mut Cpu, cache: u32, section: u32, hull: i16) -> bool {
-    let state = cache.wrapping_add(section * SECTION_STATE_SIZE);
-    if c.bus.read32(state.wrapping_add(SECTION_STATES)) != SECTION_ACTIVE {
+    if !section_active(c, cache, section) {
         return false;
     }
     let slot = cache.wrapping_add((hull as u32).wrapping_mul(HULL_SLOT_SIZE));

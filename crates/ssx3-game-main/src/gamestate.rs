@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::section_cache::{set_view_in_use, streamer};
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -117,11 +118,6 @@ const APP_MODE_MAN: u32 = 0xc0;
 
 // `GameModule` fields.
 
-/// `World` field: the `cWorldCache*`.
-/// `cWorldCache`: view slot stride, active flag at +0x250, streamer object at +0x10.
-pub(crate) const CACHE_SLOT_STRIDE: u32 = 0x50;
-pub(crate) const CACHE_SLOT_ACTIVE: u32 = 0x250;
-const CACHE_STREAMER: u32 = 0x10;
 /// `GameViewMan` fields (camera array +0x4; camera view count at +0xb0).
 const VIEWS_CAMERA0: u32 = 0x4;
 
@@ -723,39 +719,24 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
             return Ok(());
         }
         call_ai(c, AI_RESET_DEFAULT, [race, 0, 0, 0, 0, 0, 0, 0])?;
-        let offset = CACHE_SLOT_STRIDE.wrapping_mul(view_idx as u32);
         let module = c.lw(gp_at(c, GP_GAME));
         let app = c.lw(gp_at(c, GP_APP));
         let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
         c.object::<Ai>(race as u32).computers_active = 1;
-        let cache = sx(world_cache(c, world as u32));
-        c.sw(
-            (cache as u32)
-                .wrapping_add(offset)
-                .wrapping_add(CACHE_SLOT_ACTIVE),
-            1,
-        );
+        let cache = world_cache(c, world as u32);
+        set_view_in_use(c, cache, view_idx as u32, true);
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
         let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
         let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0]));
         let rider = c.lw((player0 as u32).wrapping_add(PLAYER_RIDER));
         call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
-        let cache = sx(world_cache(c, world as u32));
+        let cache = world_cache(c, world as u32);
         let view_distance = c.bus.read32(gp_at(c, GP_STREAM_VIEW_DISTANCE));
         c.f[12] = view_distance;
         call_full(
             c,
             STREAMER_SET_VIEW,
-            [
-                sx((cache as u32).wrapping_add(CACHE_STREAMER)),
-                view_idx,
-                sx(frame),
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
+            [sx(streamer(cache)), view_idx, sx(frame), 0, 0, 0, 0, 0],
         )?;
         c.sw(this.wrapping_add(GS_STEP), 2);
         return Ok(());
@@ -793,12 +774,12 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
     if step == 2 {
         let flag = c.lw(this.wrapping_add(GS_COUNT18));
         if flag != 0 {
-            let cache = sx(world_cache(c, world as u32));
+            let cache = world_cache(c, world as u32);
             call_full(
                 c,
                 STREAMER_CLEARANCE,
                 [
-                    sx((cache as u32).wrapping_add(CACHE_STREAMER)),
+                    sx(streamer(cache)),
                     view_idx,
                     sx(frame),
                     sx(frame.wrapping_add(0x10)),

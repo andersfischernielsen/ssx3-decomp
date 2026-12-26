@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -307,7 +308,7 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     let cache = world_cache(c, world_ref);
-    wr32(c, cache.wrapping_add(0x3d4), 0);
+    set_reader_throttled(c, cache, false);
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     gcall(c, 0x003a_6928, [world_ref])?;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
@@ -348,7 +349,7 @@ fn gmu_resume(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     let cache = world_cache(c, world_ref);
-    wr32(c, cache.wrapping_add(0x3d4), 1);
+    set_reader_throttled(c, cache, true);
     c.object::<GameModule>(m).stream_paused = 0;
     c.object::<GameModule>(m).flush_streamer = 0;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
@@ -1300,6 +1301,8 @@ mod tests {
                 gmu_w(c, GMU_SECTION_MAN + 0x1d0, r.next_u32() & 1);
                 gmu_w(c, GMU_WORLD_REF, GMU_WORLD_OBJ);
                 hold_live::<World>(c, GMU_WORLD_REF);
+                // The reader's throttle, cleared while the game is held.
+                gmu_w(c, GMU_WORLD_OBJ + 0x3d4, 7);
                 let race = match r.next_u32() % 5 {
                     0 => 0,
                     1 => 3,
