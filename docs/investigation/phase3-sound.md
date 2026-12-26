@@ -607,3 +607,73 @@ tests cover the resamplers and the IOP mixer (PCM8/16, EA-XA, loops, gain ramps,
 
 Open: reverb (mode 0 throughout SSX 3, not modelled); the sweep phase bit and Gaussian
 interpolation (SPU2 model limits, shared with the IOP path).
+
+---
+
+## The 4-channel path (the game's DTS mode, issue #347)
+
+Read from SNDDRV.IRX (base 0x30000) and the EE library; the native driver builds the speaker
+planes and stops there: nothing of the DTS encoder and S/PDIF transport below is rebuilt.
+
+**Front end and EE.** Options → Sound offers Stereo, Surround, Mono and DTS
+(`cFEStateOptionsSound_SetSpeakerMode` maps them to device modes 1, 2, 0, 3).
+`PS2SoundManager_SetOutputMode` (0x2a8d90) answers 1 (rebuild the audio system) for a change
+between DTS and the others: modes 0 to 2 while the output word (+8) is 2, mode 3 while it is 1.
+Otherwise mode 3 sets 4 speakers (+0x47), S/PDIF output mode 2 (+0x49), voices EE 16 / IOP 8 /
+SPU 24 (+0x2e), the three stereo render modes, installs the encoder (`SNDENC_InstallDts`,
+0x3bc930) and sets the output word to 2. (The translated body lost the branch at 0x2a8ed8,
+`beq v0, 2` to 0x2a8e68, that answers 1 for modes 0 and 1.) The library caps at 5 channels;
+the LFE plane is added only at exactly 5 (DTS 5.1).
+
+**Speakers.** `virtualspkrcfg3d[3]` = 0x2000, 0x6000, 0xA000, 0xE000: speaker 0 front right,
+1 rear right, 2 rear left, 3 front left. Panning is equal power between neighbouring speakers
+(`SNDI_precalcaztospkrvol`). `SNDDRV_applyVolume` gives SPU voice v on core 0 the gains of
+speakers 3/0 (VOLL/VOLR: the front pair) and its mirror v+24 on core 1 those of 2/1 (the rear
+pair). The EE mixer (`MIX_audio`) writes one 36 kHz plane per speaker; the music (one 6-channel
+32 kHz stream, 5.1 material) is folded by `srcchancfg3d[5]`, so its surrounds reach the rear
+speakers. IOP voices carry one dry gain per plane (`channels + aux`).
+
+**IOP mix.** `SNDIOP_mix` takes `SNDIOP_ee36_iop24_spu48` (0x35c88; the other rate pairs are
+0x35a0c, 0x3608c, 0x365a4) when channels ≥ 4. Per plane c (V, from the recompiled body): EE
+plane c (384 samples, contiguous from plane 0), IOP bus c (256 ints) and the SPU sum for plane c
+give 512 contiguous s16 in `sndiopdtspcm` (0x43470) + c·0x400, with the `ee36_iop24`
+interpolation over the whole plane and the SPU sample added before the one clamp:
+
+```
+out[4j  ] = clamp( e[3j-1]                     + (p[2j-1] >> 7)            + s[4j  ] )
+out[4j+1] = clamp( ((e[3j-1] + 3*e[3j]) >> 2)   + ((p[2j-1] + p[2j]) >> 8)  + s[4j+1] )
+out[4j+2] = clamp( ((e[3j] + e[3j+1]) >> 1)     + (p[2j] >> 7)              + s[4j+2] )
+out[4j+3] = clamp( ((3*e[3j+1] + e[3j+2]) >> 2) + ((p[2j] + p[2j+1]) >> 8)  + s[4j+3] )
+```
+
+for j in 0..128, with `e[-1]` and `p[-1]` the plane's history (`b2f8[c]`, `b304[c]`, indexed
+past their stereo size), then `pe = e[383]`, `pp = p[255]` and the bus cleared.
+
+**SPU sums.** `SNDIOPcoreoutaddr` (0x3abc8) = 0x2400, 0x3400, 0x3000, 0x2000: the per-core dry
+voice-sum rings in sound RAM (core 0 R, core 1 R, core 1 L, core 0 L), before MMIX, effects and
+MVOL. They are read by SPU → IOP DMA per AutoDMA half (`transfersputoiop`, 0x38d8c) into two
+banks, so on the PS2 the SPU part lags the EE/IOP part by about one tick (I).
+
+**The rest.** `sndiopdtspcm` (planar s16, 512 frames per plane, in speaker order) goes to the
+EE (T11). The EE encodes it in `SNDDRV_thread` (planes FL, FR, RL, RR) into tag 4 of the tag
+buffer; the IOP plays tag 4 through AutoDMA half 0's L blocks (`loadautodma1`/`2`, 0x36df0 /
+0x36ea8). The init calibration (noise voice, median of six ring wraps, 0x500–0x700)
+phase-locks AutoDMA; DTS init also sets `SPDIF_MODE` 0x801, leaves MVOL 0 and clears sound RAM
+0x0–0x5000. Nothing reads the PCM buffer or the encoded frame back (I), the EE never waits
+for T11 (V), and the status block, sequence numbers and tags 0/5 are as in stereo (V).
+
+**5.1.** The IOP has room for 6 planes, but SPU voices reach only the four corner speakers: in
+5-channel mode a SPU sound panned to the centre (gain on speaker 0 only) would be silent.
+
+### Native (2026-12-26)
+
+- `SetOutputMode` sets mode 3 up as the game does, without the encoder install;
+  `SND_IopInit` skips the encoder state and ring and the driver-thread pass the encode hook
+  while the hooks are unset. Tag 4's space stays in the tag buffer and is skipped.
+- `ssx3_snd::output::PlaneMixer` is the 36/24 kHz `spu48` routine (another rate pair or
+  channel count halts with a message); `Spu2::render_next_parts` returns the per-core dry sums
+  as values. The planes take the SPU sums rendered in the same tick, as the stereo path pairs
+  its AutoDMA half with the voices (the PS2 lags the SPU part by a tick instead).
+- `SndDriver::tick` returns the layout with the frames; the planes map once to quad frames
+  FL FR RL RR (planes 3, 0, 2, 1). `ssx3-audio` places them on the device's speakers or folds
+  them to stereo (equal power, FL+RL → L, FR+RR → R).
