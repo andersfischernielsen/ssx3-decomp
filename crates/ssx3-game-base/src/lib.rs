@@ -12,6 +12,7 @@
 extern crate ssx3_ee_threads as ssx3_ee;
 
 pub mod abi;
+pub mod anim_model;
 pub mod call;
 #[cfg(feature = "difftest")]
 pub mod difftest;

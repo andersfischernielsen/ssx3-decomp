@@ -1191,10 +1191,10 @@ fn pr_framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -
 /// stack temporaries, the argument registers of the last call.
 pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<u32> {
     let gp = c.g[GP][0] as u32;
-    let (path, index) = read_rider(c, me, |r| (r.anim_model, r.bone_board_root as u32));
+    let (model, index) = read_rider(c, me, |r| (r.anim_model, r.bone_board_root as u32));
     let one = FpuF32::ONE;
     // The model's skeleton bone (position words 0..4, rotation quaternion words 4..8).
-    let Some(bone) = skel_bone(c, path, index) else {
+    let Some(bone) = skel_bone(c, model, index) else {
         c.fatal(
             RIDER_PROBE_RAIL_ENTRY,
             "Rider_ProbeRail: skeleton array missing or bone past its block",

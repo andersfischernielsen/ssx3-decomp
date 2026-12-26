@@ -6,8 +6,8 @@
 
 use crate::abi;
 use crate::animmodel::{
-    MODEL_LOCAL_POS, MODEL_LOCAL_ROT, MODEL_SKEL, MODEL_SKEL_SCALED, local_pose_entry,
-    set_skel_bone, set_skel_matrix, skel_bone, skel_matrix,
+    MODEL_BONES, MODEL_LOCAL_POS, MODEL_LOCAL_ROT, MODEL_SKEL, MODEL_SKEL_SCALED, local_pose_entry,
+    model_array, set_skel_bone, set_skel_matrix, skel_bone, skel_matrix,
 };
 use crate::bone_matrix::BoneTransform;
 use crate::call::{Unwound, gcall};
@@ -17,6 +17,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
+use ssx3_game_base::anim_model::{ModelPart, read_model, read_record};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_0200, a_apply_pose, "RiderModel_ApplyPose"),
@@ -30,24 +31,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_4760, a_get_at, "AnimSeqList_GetAt"),
 ];
 
-const SEGMENT_COUNT: u32 = 8;
-const SEGMENTS: u32 = 0xc;
-const BONE_COUNT: u32 = 0x10;
-const BONES: u32 = 0x2c;
-const SCALE: u32 = 0x140;
-
 const SEGMENT_SIZE: u32 = 0x58;
-const FIRST_BONE: u32 = 4;
-const DEFS: u32 = 0x38;
-const SEGMENT_BONES: u32 = 0x44;
 const DEF_SIZE: u32 = 0x50;
 const PARENT: u32 = 0x12;
 const ROTATION: u32 = 0x10;
 const ORIGIN: Addr = Addr(0x004f_f130);
-
-fn base(c: &mut Cpu, object: Addr, field: u32) -> Addr {
-    Addr(object.off(field).read_u32(c))
-}
 
 /// A segment's definitions are fixed on entry. The pose and matrix stores can
 /// overwrite any of the other pointers, first indices or loop bounds.
@@ -56,36 +44,56 @@ enum Walk {
     Visited { segments: u32, last: Addr },
 }
 
+/// Part `index`'s first bone, bone names and bone count; a missing parts array or a part past
+/// it halts.
+fn part_bones(
+    c: &mut Cpu,
+    parts: u32,
+    index: u32,
+    entry: u32,
+    what: &'static str,
+) -> (u32, u32, i32) {
+    match read_record(c, parts, index, |p: &ModelPart| {
+        (p.first_bone as u32, p.bone_names, p.num_bones)
+    }) {
+        Some(fields) => fields,
+        None => {
+            (c.hooks.fatal)(c, entry, what);
+            (0, 0, 0)
+        }
+    }
+}
+
 fn walk_bones<const POSE: bool>(
     c: &mut Cpu,
     model: Addr,
+    entry: u32,
+    what: &'static str,
     mut visit: impl FnMut(&mut Cpu, u32, Addr),
 ) -> Walk {
-    let count = model.off(SEGMENT_COUNT).read_u32(c);
+    let count = read_model(c, model.0, |m| m.num_parts as u32);
     if count as i32 <= 0 {
         return Walk::Empty(count);
     }
     let mut index = 0u32;
     loop {
         let offset = index.wrapping_mul(SEGMENT_SIZE);
-        let mut segment = base(c, model, SEGMENTS).off(offset);
-        let mut n = segment.off(SEGMENT_BONES).read_u32(c) as i32;
-        let mut def = if POSE {
-            base(c, segment, DEFS)
-        } else {
-            Addr(0)
-        };
+        let parts = read_model(c, model.0, |m| m.parts);
+        let mut segment = Addr(parts).off(offset);
+        let (mut first, names, mut n) = part_bones(c, parts, index, entry, what);
+        let mut def = if POSE { Addr(names) } else { Addr(0) };
         let mut i = 0i32;
         while i < n {
-            let bone = segment.off(FIRST_BONE).read_u32(c).wrapping_add(i as u32);
+            let bone = first.wrapping_add(i as u32);
             visit(c, bone, def);
             i += 1;
             def = def.off(DEF_SIZE);
-            segment = base(c, model, SEGMENTS).off(offset);
-            n = segment.off(SEGMENT_BONES).read_u32(c) as i32;
+            let parts = read_model(c, model.0, |m| m.parts);
+            segment = Addr(parts).off(offset);
+            (first, _, n) = part_bones(c, parts, index, entry, what);
         }
         index += 1;
-        if index as i32 >= model.off(SEGMENT_COUNT).read_u32(c) as i32 {
+        if index as i32 >= read_model(c, model.0, |m| m.num_parts) {
             return Walk::Visited {
                 segments: index,
                 last: segment,
@@ -200,6 +208,8 @@ fn rotate_offset(scaled: Vec4, origin: Vec4, q: Vec4) -> Displacement {
 }
 
 const APPLY_POSE: u32 = 0x0031_0200;
+const WALK_MSG_POSE: &str = "RiderModel_ApplyPose: parts array missing or part past its block";
+const WALK_MSG_TRANSLATE: &str = "RiderModel_Translate: parts array missing or part past its block";
 const TRANSLATE: u32 = 0x0031_0530;
 
 /// Bone `bone`'s entry of the model's local pose array at `field` (`MODEL_LOCAL_POS` or
@@ -286,8 +296,9 @@ fn pose_bone(
     parent: Parent,
 ) -> (BoneTransform, PoseLeftovers) {
     let translation = pose_entry(c, model, MODEL_LOCAL_POS, bone);
-    let scale = model.off(SCALE);
-    let [sx, sy, sz] = [0, 4, 8].map(|offset| scale.off(offset).read_fpu(c));
+    let [sx, sy, sz] = read_model(c, model.0, |m| {
+        [m.scale[0], m.scale[1], m.scale[2]].map(|x| FpuF32(x.to_bits()))
+    });
     let [tx, ty, tz, _] = translation.map(FpuF32);
     // The original scales w too, and nothing uses it.
     let scaled = Vec4 {
@@ -332,7 +343,7 @@ fn pose_bone(
 /// Compose local bone transforms with their parents, consuming one root per negative parent.
 fn apply_pose(c: &mut Cpu, model: Addr, mut roots: Addr) -> (Walk, Option<BoneTransform>) {
     let mut last = None;
-    let walk = walk_bones::<true>(c, model, |c, bone, def| {
+    let walk = walk_bones::<true>(c, model, APPLY_POSE, WALK_MSG_POSE, |c, bone, def| {
         let parent_index = def.off(PARENT).read_u16(c) as i16;
         let parent = if parent_index < 0 {
             let root = roots;
@@ -373,7 +384,7 @@ fn a_apply_pose(c: &mut Cpu) {
 /// refer to the same rows, in which case each row receives both adds.
 fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
     let mut last = None;
-    let walk = walk_bones::<false>(c, model, |c, bone, _| {
+    let walk = walk_bones::<false>(c, model, TRANSLATE, WALK_MSG_TRANSLATE, |c, bone, _| {
         const MSG: &str =
             "RiderModel_Translate: skeleton or matrix array missing or bone past its block";
         let index = skel_index(bone);
@@ -444,19 +455,19 @@ fn with_stack(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Result<u32, Unwound>) 
 
 /// Build the local and skin matrices in bone order. The callee can replace the array.
 fn build_matrices(c: &mut Cpu, model: Addr) -> Result<u32, Unwound> {
-    let count = model.off(BONE_COUNT).read_u32(c);
+    let count = read_model(c, model.0, |m| m.num_bones as u32);
     if count as i32 <= 0 {
         return Ok(count);
     }
     let mut index = 0u32;
     loop {
-        let bones = base(c, model, BONES);
+        let bones = Addr(model_array(c, model.0, MODEL_BONES));
         let transform = bones.off(index << 5);
         // A callee that unwinds before writing its result still sees the array.
         abi::set_ret(c, bones.0);
         gcall(c, BUILD_MATRIX, [model.0, index, transform.0])?;
         index += 1;
-        if index as i32 >= model.off(BONE_COUNT).read_u32(c) as i32 {
+        if index as i32 >= read_model(c, model.0, |m| m.num_bones) {
             return Ok(0);
         }
     }
@@ -649,6 +660,8 @@ mod tests {
                 }
             })
         };
+        // The parts are a typed array of 3 records.
+        c.note_block(SEG, 3 * 0x58);
         c.note_block(TRANS, 16 * 16);
         c.note_block(QUAT, 16 * 16);
         // The skeleton and the two matrix arrays are typed arrays of 16 bones, each its own block.

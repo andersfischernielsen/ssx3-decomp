@@ -42,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -143,8 +144,6 @@ const ENT_NAME: u32 = 0x104;
 const LIST_COUNT_A: u32 = 0x2940;
 const LIST_COUNT_B: u32 = 0x2944;
 const LIST_SIZE: u32 = 0x2948;
-/// The model's bone table (`0x20` bytes a bone: translation quad, rotation quaternion at `+0x10`).
-const SKEL_BONES: u32 = 0x2c;
 /// The animation player's fields the build sets.
 const ANIM_STATE: u32 = 0x18;
 const ANIM_ROOT_POS: u32 = 0x30;
@@ -400,7 +399,7 @@ fn conj_of_bone(b: &BoneRecord) -> V4 {
 
 /// The pose callee rewrites the bones in guest memory: write the typed view back first.
 fn release_bones(c: &mut Cpu, skel: u32) {
-    let bones = rd32(c, skel.wrapping_add(SKEL_BONES));
+    let bones = read_model(c, skel, |m| m.bones);
     c.release_object(bones);
 }
 
@@ -834,7 +833,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         // `f12` is the rider scale times 92 (the FPU multiply).
         c.f[12] = (scale * FpuF32(PHYS_SCALE)).0;
         let skel_now = read_rider(c, rider, |x| x.anim_model);
-        let bones = rd32(c, skel_now.wrapping_add(SKEL_BONES));
+        let bones = read_model(c, skel_now, |m| m.bones);
         let first = rd32(c, indices);
         c.g[T0][0] = sx(weights);
         c.g[T1][0] = sx(first);
@@ -861,6 +860,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "R
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SKEL_BONES: u32 = 0x2c;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
     use crate::difftest::{DATA, Rng, SP, elf_image};
     use ssx3_game_base::difftest::Portable as _;

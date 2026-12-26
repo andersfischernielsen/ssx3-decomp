@@ -12,6 +12,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
@@ -150,13 +151,12 @@ fn a_reset_default_chase(c: &mut Cpu) {
 /// share table 0x45b7a8 with zero receiver adjustments.
 fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
     let (model, index) = read_rider(c, rider.0, |r| (r.anim_model, r.bone_hips as u32));
-    let pose = Addr(model);
-    let bones = pose.off(0x2c).lw(c);
-    let hip = Addr(bones as u32).off(index << 5);
-    abi::set_reg(c, A1, bones);
+    let bones = read_model(c, model, |m| m.bones);
+    let hip = Addr(bones).off(index << 5);
+    abi::set_reg(c, A1, bones as i32 as i64 as u64);
     abi::set_word(c, A2, hip.0);
     // The skeleton is a typed array: write it into its block (it stays typed) before reading it.
-    c.sync_object(bones as u32);
+    c.sync_object(bones);
     hip.read_vec4(c)
 }
 

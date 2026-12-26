@@ -43,6 +43,7 @@ use ssx3_game_animation::animmodel::{MODEL_LOCAL_POS, MODEL_LOCAL_ROT, set_local
 use ssx3_game_animation::animsequencer::{
     mdf_file_create_model_by_name, mdf_file_ctor, mdf_file_dtor, mdf_file_set_borrowed_data,
 };
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_render::particle_7::{
     IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
     irradiance_add_scaled_value, read_irradiance, write_irradiance,
@@ -556,7 +557,7 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
             }
         }
         let model_now = rd(c, this, P_MODEL);
-        let table_b = rd(c, model_now, MODEL_LOCAL_ROT);
+        let table_b = sx(read_model(c, model_now as u32, |m| m.local_rot));
         let model = rd(c, this, P_MODEL);
         with_stack(c, 0x40, |c, buffer| {
             for (i, quad) in quads.into_iter().enumerate() {
@@ -1549,8 +1550,6 @@ const PREVIEW_LIGHT_NAMES: [u32; 10] = [
 ];
 const PREVIEW_LIGHT_NAME_OTHER: u32 = 0x004a_19a0;
 const ROOT_BONE_NAME: u32 = 0x004a_1978;
-/// `RiderModel` field: the bone matrix table (32 bytes a bone, the position quad first).
-const MODEL_BONE_TABLE: u32 = 0x2c;
 /// The graphics manager's `SetLights(lights, count)` slot, its draw state and the draw state's
 /// flag word with the layer in bits 5..9.
 const GFX_SLOT_SET_LIGHTS: u32 = 0x228;
@@ -1605,7 +1604,7 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
     let model = rd(c, this, P_MODEL);
     let bone = call(c, RIDER_MODEL_FIND_BONE, &[model, 0, sx(ROOT_BONE_NAME)])?;
     let model = rd(c, this, P_MODEL);
-    let bones = rd(c, model, MODEL_BONE_TABLE);
+    let bones = sx(read_model(c, model as u32, |m| m.bones));
     // The skeleton is a typed array: write it back before reading its block.
     c.release_object(bones as u32);
     let position = c
@@ -3549,6 +3548,9 @@ mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
+
+    /// `cAnimModel::bones`: the bone matrix table (32 bytes a bone, the position quad first).
+    const MODEL_BONE_TABLE: u32 = 0x2c;
 
     const DATA: u32 = 0x0160_0000;
     const GATE: u32 = 0x0160_f000;

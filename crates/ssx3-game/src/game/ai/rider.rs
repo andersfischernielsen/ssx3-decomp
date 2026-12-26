@@ -82,46 +82,6 @@ pub(crate) mod callee {
     pub const BE_CHAR_ATTRIB5_FACTOR: u32 = 0x0014_9038;
 }
 
-/// `RiderModel` (an `sAnimModel`): the two bone tables, the parts array and
-/// the per-part LOD info.
-#[allow(dead_code)]
-pub(crate) mod model {
-
-    pub const BONE_OFFSETS: u32 = 0x24;
-
-    pub const BONE_ROTATIONS: u32 = 0x28;
-
-    pub const BONES: u32 = 0x2c;
-
-    pub const SCALE: u32 = 0x140;
-
-    pub const NUM_PARTS: u32 = 0x8;
-
-    pub const PARTS: u32 = 0xc;
-
-    pub const NUM_BONES: u32 = 0x10;
-
-    pub const HAS_PARTS: u32 = 0x18;
-
-    pub const BONE_TABLE_A: u32 = 0x34;
-
-    pub const BONE_TABLE_A_SHADOW: u32 = 0x30;
-
-    pub const BONE_TABLE_B: u32 = 0x38;
-
-    pub const LOD_INFO: u32 = 0x40;
-
-    pub const SCALE_Y: u32 = 0x144;
-
-    /// `sAnimModelPart` stride; `lods[lod]` is `{used, refs}` at `+0x18+8*lod`,
-    /// `refIndex` at `+0x50`, and each `sAnimModelLodRef` is 16 bytes.
-    pub const PART_STRIDE: u32 = 0x58;
-
-    pub const PART_LODS: u32 = 0x18;
-
-    pub const PART_REF_INDEX: u32 = 0x50;
-}
-
 // ---------------------------------------------------------------------------
 // Steering.
 

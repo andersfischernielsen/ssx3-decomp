@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -98,7 +99,6 @@ const R_SCRIPT_MATRIX: u32 = 0x700;
 /// bones (`0x20` each, the position first) and the scale (x, y, z, w words).
 const M_LOCAL_POS: u32 = 0x24;
 const M_LOCAL_ROT: u32 = 0x28;
-const M_SCALE: u32 = 0x140;
 
 /// The rider animation's frame rate factor.
 const AN_RATE_FACTOR: u32 = 0x1c;
@@ -327,11 +327,11 @@ fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
         );
         return Ok(());
     };
+    let scale = read_model(c, model, |m| m.scale).map(FpuF32::from_f32);
     let mut node_p = [VuF32::ZERO; 4];
     for (l, p) in node_p.iter_mut().enumerate() {
-        let off = 4 * l as u32;
         let v = FpuF32(local_pos[l]);
-        let k = rdf(c, model.wrapping_add(M_SCALE + off));
+        let k = scale[l];
         *p = VuF32((v * k).0);
     }
     let node_q = local_rot.map(VuF32);
@@ -662,6 +662,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     const M_BONES: u32 = 0x2c;
+    const M_SCALE: u32 = 0x140;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).
     const R_POS: u32 = 0x110;
     const R_ROT: u32 = 0x120;

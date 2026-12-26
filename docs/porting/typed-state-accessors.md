@@ -94,3 +94,8 @@ wrapped.
   destructor releases it (`c.release_object(this)`), and every subclass destructor runs that one;
   otherwise the stale object outlives the frame and the code that reuses the stack sees its bytes
   as typed.
+- Raw bulk copies do not always stop at their own block: `TexMan_LoadTexture` copies a palette
+  in 0x400-byte steps and reads the next block's head. When the replay RAM differs in bytes of
+  a typed object's neighbour, look for such a copy (a watch on the address in `Bus::mark` and
+  the native `memcpy`/`EA_MemCopy` names it) and write the object back (`c.sync_object`) before
+  the call that copies.

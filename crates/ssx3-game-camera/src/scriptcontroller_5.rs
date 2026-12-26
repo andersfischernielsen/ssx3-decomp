@@ -25,6 +25,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -90,7 +91,6 @@ const HEADER_WORLD_RELATIVE: u32 = 0x1e;
 const RIDER_FRONT: u32 = 0x1b0;
 const RIDER_UP: u32 = 0x1c0;
 const RIDER_CAMERA_OBJ: u32 = 0x6c0;
-const MODEL_ROT: u32 = 0x140;
 
 /// Globals relative to `gp`: the script engine (`0x4a28a4`) and the `SSXApp` chain to the first
 /// rider (`gp - 0x848`, `+0x84`, `+0xc`, `+0x28`).
@@ -346,7 +346,7 @@ pub fn algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, this: u32) ->
         c.read_object::<Ai, _>(race, |a| a.riders[0])
     };
     let model = read_rider(c, rider, |r| r.anim_model);
-    let rot = rdq(c, model.wrapping_add(MODEL_ROT));
+    let rot = read_model(c, model, |m| m.scale).map(VuF32::from_f32);
     let obj = rider.wrapping_add(RIDER_CAMERA_OBJ);
     let rp = gvcall(c, obj, 0, 5, &NO_ARGS)?;
 
@@ -517,6 +517,8 @@ mod tests {
 
     // The offsets of typed fields, to fill the block.
     const RIDER_MODEL: u32 = 0x780;
+    /// The model's scale quad (`cAnimModel::ScaleVect`).
+    const MODEL_ROT: u32 = 0x140;
 
     const RACE_RIDERS: u32 = 0x28;
 

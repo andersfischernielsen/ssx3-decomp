@@ -32,8 +32,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
-    BoneRecord, MODEL_BONES, expose_skel_bone, local_pose_entry, set_skel_bone, skel_bone,
+    BoneRecord, expose_skel_bone, local_pose_entry, set_skel_bone, skel_bone,
 };
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider::LegInfo;
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -65,9 +66,8 @@ const BE_GET_ATTRIB: u32 = 0x0014_8f50;
 
 /// The rider's model (`anim_model`): its bone offset table (`+0x24`, 16 bytes a bone), the bone
 /// transform array (`+0x2c`, 32 bytes a bone: position quadword, orientation quaternion at
-/// `+0x10`) and the scale vector (`+0x140`, x y z w).
+/// `+0x10`); the scale vector is read typed.
 const MODEL_BONE_OFFSETS: u32 = 0x24;
-const MODEL_SCALE: u32 = 0x140;
 /// The orientation quaternion of a transform.
 const XF_QUAT: u32 = 0x10;
 /// Where the legs and the pose (`position`, `rotation`) sit in the rider.
@@ -450,7 +450,7 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
         set_bone_pos(c, model, foot_index, moved);
         c.f[12] = blend.0;
         // `Quat_Slerp` reads the foot's rotation through a pointer: expose that bone.
-        let array = rd32(c, model.wrapping_add(MODEL_BONES));
+        let array = read_model(c, model, |m| m.bones);
         expose_skel_bone(c, model, foot_index);
         let foot = array.wrapping_add(foot_index << 5);
         gcall(
@@ -468,10 +468,10 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
 
     // Bone lengths: the x of the scaled offsets of the knee and foot bones.
     let model = read_rider(c, r, |x| x.anim_model);
-    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let scale_x = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
     let upper = FpuF32(bone_offset(c, model, knee_index)[0]) * scale_x;
     let upper2 = upper * upper;
-    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let scale_x = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
     let lower = FpuF32(bone_offset(c, model, foot_index)[0]) * scale_x;
     let lower2 = lower * lower;
     let toward_foot = vsub(
@@ -603,7 +603,7 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
     // xf.pos += body offset * scale.x * (pitch input * 45)
     let (model, body) = read_rider(c, r, |x| (x.anim_model, x.ground_side));
     let scaled = pitch_in * PITCH_BODY;
-    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let scale_x = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
     let k = scale_x * scaled;
     let shift = vscale(quad(body), vu(k));
     let pos = vadd(pose_pos(c, r, xf), shift);
@@ -617,11 +617,11 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
 fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u32) -> R<()> {
     let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
     let at = bone_offset(c, model, bone);
-    let scale = model.wrapping_add(MODEL_SCALE);
+    let scale = read_model(c, model, |m| m.scale).map(FpuF32::from_f32);
     let mut offset = [VuF32::ZERO; 4];
     for (i, lane) in offset.iter_mut().enumerate() {
         let b = FpuF32(at[i]);
-        let s = rdf(c, scale.wrapping_add(4 * i as u32));
+        let s = scale[i];
         *lane = vu(b * s);
     }
     let pivot = rdq(c, PIVOT);
@@ -754,6 +754,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_animation::animmodel::MODEL_BONES;
+    const MODEL_SCALE: u32 = 0x140;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
 
