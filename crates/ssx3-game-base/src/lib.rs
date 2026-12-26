@@ -34,6 +34,7 @@ macro_rules! test_ports {
 }
 pub mod events;
 pub mod guest;
+pub mod input;
 pub mod mmi;
 pub mod object_calls;
 pub mod ps2f;

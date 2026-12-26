@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
@@ -538,7 +539,7 @@ pub fn feui_input_has_binding(c: &mut Cpu, this: u64) -> u64 {
         return 0;
     }
     // The binding's pad (`cInput::Pad`, `+0`) has buttons.
-    let pad = rd(c, binding, 0) as u32;
+    let pad = read_input(c, binding as u32, |i| i.pad);
     ssx3_game_input::pad::read(c, pad, |p| p.count != 0) as u64
 }
 leaf_value_adapter!(feui_input_has_binding_a, feui_input_has_binding, this = 0);
@@ -4056,6 +4057,12 @@ mod tests {
                 c.bus.write32(BINDING, MAP);
                 let counts = [0u32, 1, 0xffff_ffff, 0x8000_0000, 7, 0x7fff_ffff];
                 c.bus.write32(MAP, counts[seed as usize % counts.len()]);
+                if binding != 0 && seed % 2 == 1 {
+                    // A live typed input holds the pad; the guest words are stale.
+                    c.object::<ssx3_game_base::input::Input>(BINDING);
+                    c.bus.write32(BINDING, 0x1357_9bdf);
+                    c.bus.write32(BINDING + 4, 0x2468_ace0);
+                }
             }
             // `SetPort`: ports with high bits (the byte mask), the array of bindings.
             0x0018_0478 => {

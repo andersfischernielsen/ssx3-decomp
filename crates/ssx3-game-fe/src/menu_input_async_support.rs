@@ -11,10 +11,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 
 const INPUT_BINDING: u32 = 0x18;
-const BINDING_PAD: u32 = 0;
-const BINDING_MAP: u32 = 4;
 const INPUT_MAP_BOOL: u32 = 0x0032_1108;
 const FREE_BOLT_SLOT: u32 = 0x0019_d4b8;
 const BOLT_BANK_COUNT: u32 = 10;
@@ -256,8 +255,7 @@ fn unread_adapter(c: &mut Cpu) {
 }
 
 pub fn input_binding_eval_bool(c: &mut Cpu, binding: u32, state: u64) -> Result<u64, Unwound> {
-    let pad = c.lw(binding.wrapping_add(BINDING_PAD));
-    let map = c.lw(binding.wrapping_add(BINDING_MAP));
+    let (pad, map) = read_input(c, binding, |i| (sx(i.pad), sx(i.map)));
     // Installed inputmap::eval_bool -> eval_float unconditionally calls
     // gcall(VM_INIT, [vm]), killing a3 before any entry-lane read or error.
     legacy_call(c, INPUT_MAP_BOOL, &[map, pad, state, 0])
@@ -297,6 +295,7 @@ mod tests {
     use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use ssx3_game_base::input::Input;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f220;
@@ -319,6 +318,8 @@ mod tests {
     const FRAME_ANSWER: u32 = BASE + 72;
     const FRAME_CALLS: u32 = BASE + 80;
     const MODE: u32 = BASE + 84;
+    const BINDING_PAD: u32 = 0;
+    const BINDING_MAP: u32 = 4;
     const OBJECT: u32 = BASE + 0x1000;
     const BINDING: u32 = BASE + 0x1800;
     const BINDING_TWO: u32 = BASE + 0x1900;
@@ -394,8 +395,11 @@ mod tests {
         let index = record(c, target, &arguments);
         if c.bus.read32(MUTATE) != 0 {
             c.bus.write32(OBJECT + INPUT_BINDING, BINDING_TWO);
-            c.bus.write32(BINDING_TWO, 0x8000_0042);
-            c.bus.write32(BINDING_TWO + BINDING_MAP, 0x8123_4560);
+            // The binding's words, typed when an input lives there (as the setters do).
+            ssx3_game_base::input::with_input(c, BINDING_TWO, |i| {
+                i.pad = 0x8000_0042;
+                i.map = 0x8123_4560;
+            });
         }
         let result = c.bus.read64(ANSWER);
         let float = c.bus.read32(FLOAT_ANSWER);
@@ -1058,6 +1062,12 @@ mod tests {
                     BINDING_TWO + BINDING_MAP,
                     [0x8000_0000, 0, 0x8123_4560][seed as usize % 3],
                 );
+                if seed % 2 == 1 {
+                    // A live typed input holds the words; the guest words are stale.
+                    c.object::<Input>(BINDING_TWO);
+                    c.bus.write32(BINDING_TWO + BINDING_PAD, 0x1357_9bdf);
+                    c.bus.write32(BINDING_TWO + BINDING_MAP, 0x2468_ace0);
+                }
                 c.bus.write32(REPEAT, u32::from(seed >= 24));
                 c.bus.write32(MUTATE, u32::from(seed >= 24));
                 if seed >= 48 {

@@ -30,6 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
 
@@ -115,7 +116,6 @@ const MODULE_INPUT_MAPS: u32 = 0xb8;
 #[cfg(test)]
 const WORLD_INPUT_SYNC: u32 = 0x7c;
 const DEVICE_TABLE: u32 = 0x2eec;
-const INPUT_MAP: u32 = 0x4;
 
 /// The option block (`D_005308B8`): entries of 12 bytes (`+0` the option bits, `+4` the base
 /// score); the word at `+0x18` holds the global bits.
@@ -325,7 +325,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                             .wrapping_add(MODULE_INPUT_MAPS),
                     );
                     let input = rd32(c, inputs);
-                    wr32(c, input.wrapping_add(INPUT_MAP), map);
+                    with_input(c, input, |i| i.map = map);
                     let world = rd32(c, module.wrapping_add(MODULE_WORLD));
                     let input = rd32(c, inputs);
                     let sync = c.read_object::<GameModule, _>(world, |g| g.input_sync);
@@ -360,7 +360,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                         .wrapping_add(MODULE_INPUT_MAPS),
                 );
                 let input = rd32(c, inputs);
-                wr32(c, input.wrapping_add(INPUT_MAP), map);
+                with_input(c, input, |i| i.map = map);
                 let input = rd32(c, inputs);
                 let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
                 set_input(c, player, input, pad);
@@ -732,6 +732,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::input::Input;
 
     const RIDER_WIPEOUT_FLAG: u32 = 0x150;
 
@@ -1385,6 +1386,10 @@ mod tests {
             c.bus
                 .write32(app + 0xb0 + 4 * k, DATA + 0x5_2400 + 0x100 * k);
             fill(c, &mut r, DATA + 0x5_2400 + 0x100 * k, 4);
+            if seed >= 48 {
+                // The module's inputs are live typed objects.
+                c.object::<Input>(DATA + 0x5_2400 + 0x100 * k);
+            }
         }
         oc428_force(c, 0x0014_7290, ch);
         oc428_force(c, 0x0014_7618, ctrl);

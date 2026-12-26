@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
 
@@ -1330,8 +1331,7 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     wr32(c, this.wrapping_add(PBM_MODE), 0);
     let pads = c.read_object::<Ai, _>(level, |a| a.players[0]);
     let table = read_player_fields(c, pads.wrapping_add(OWN_FIELDS), |p| p.input);
-    let live = rd32(c, table);
-    let second = rd32(c, table.wrapping_add(4));
+    let (live, second) = read_input(c, table, |i| (i.pad, i.map));
     wr32(c, this.wrapping_add(PBM_LIVE_PAD), live);
     let out = gcall(
         c,
@@ -1341,6 +1341,9 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     wr32(c, this.wrapping_add(PBM_OUT_PAD), out);
     ssx3_game_input::pad::pad(c, out).count = 0;
     let pair = gcall(c, MEM_ALLOC_NAMED, [PAIR_SIZE, PAIR_NAME, 0x2000_0000, 0])?;
+    if pair != 0 {
+        c.object::<Input>(pair);
+    }
     let first = rd32(c, this.wrapping_add(PBM_OUT_PAD));
     gcall(c, VALUE_PAIR_SET_FIRST, [pair, first])?;
     gcall(c, VALUE_PAIR_SET_SECOND, [pair, second])?;
@@ -2924,19 +2927,29 @@ mod tests {
         const TABLE: u32 = SCRATCH + 0x2000;
         store_v0!(o, ssx3_ee::s07::f_0026c458__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0026_c458, SEEDS, &|c, r, _| {
+        run(o, t, 0x0026_c458, SEEDS, &|c, r, seed| {
             arm_b(c);
             world(c, r, 0, false);
             put32(c, GAME + GAME_LEVEL, LEVEL);
             put32(c, LEVEL + LEVEL_PADS, PADS);
             put32(c, PADS + PADS_TABLE, TABLE);
             words(c, r, TABLE, 4);
+            if seed % 2 == 1 {
+                // The player's input is a live typed object over stale words in RAM.
+                let (pad, map) = (c.bus.read32(TABLE), c.bus.read32(TABLE + 4));
+                put32(c, TABLE, !pad);
+                put32(c, TABLE + 4, !map);
+                let i = c.object::<Input>(TABLE);
+                i.pad = pad;
+                i.map = map;
+            }
             words(c, r, PBM, 32);
             for at in [GP_FORMAT_A, GP_FORMAT_B, GP_FORMAT_C] {
                 let v = r.next_u32();
                 put32(c, at, v);
             }
-            answer(c, 0, MEM_ALLOC_NAMED, SCRATCH + 0x4000);
+            // Every allocation answers its own address (the pad words and the new input must
+            // not overlap).
             let max = r.next_u32();
             args(c, &[PBM, max]);
         });

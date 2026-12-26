@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -571,8 +572,8 @@ pub fn input_sync_add_local_pad(c: &mut Cpu, this: u32, src: u32) -> R<u64> {
     wr32(c, record.wrapping_add(PAD_READPOS), 0);
     let sendlimit = c.lw(this.wrapping_add(IS_SENDLIMIT));
     wr32(c, record.wrapping_add(PAD_WRITEPOS), sendlimit as u32);
-    let source_word = c.lw(src);
-    wr32(c, record.wrapping_add(PAD_SOURCEPAD), source_word as u32);
+    let source_word = read_input(c, src, |i| i.pad);
+    wr32(c, record.wrapping_add(PAD_SOURCEPAD), source_word);
     let target = call_full(
         c,
         OPERATOR_NEW,
@@ -581,8 +582,11 @@ pub fn input_sync_add_local_pad(c: &mut Cpu, this: u32, src: u32) -> R<u64> {
     wr32(c, record.wrapping_add(PAD_TARGET), target as u32);
     ssx3_game_input::pad::pad(c, target as u32).count = 0;
     let object = call_full(c, OPERATOR_NEW, [OBJECT_SIZE, TAG_OBJECT, 0, 0, 0, 0, 0, 0])?;
+    if object as u32 != 0 {
+        c.object::<Input>(object as u32);
+    }
     let first = c.lw(record.wrapping_add(PAD_TARGET));
-    let second = c.lw(src.wrapping_add(4));
+    let second = sx(read_input(c, src, |i| i.map));
     call_full(c, VALUE_PAIR_SET_FIRST, [object, first, 0, 0, 0, 0, 0, 0])?;
     call_full(c, VALUE_PAIR_SET_SECOND, [object, second, 0, 0, 0, 0, 0, 0])?;
     wr32(c, record.wrapping_add(PAD_OBJECT), object as u32);
@@ -1575,6 +1579,12 @@ mod tests {
                 put32(c, this + IS_NUMPADS, count);
                 put32(c, src, r.next_u32());
                 put32(c, src + 4, r.next_u32());
+                if seed % 2 == 1 {
+                    // The source input is a live typed object; its guest words are stale.
+                    c.object::<Input>(src);
+                    put32(c, src, r.next_u32());
+                    put32(c, src + 4, r.next_u32());
+                }
                 let buf = FIX + 0x1_0000;
                 let target = FIX + 0x1_8000;
                 let object = FIX + 0x2_8000;
