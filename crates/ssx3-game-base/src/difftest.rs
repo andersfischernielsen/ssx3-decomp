@@ -1509,6 +1509,7 @@ mod tests {
 
     fn compare(new: fn(&mut Cpu)) {
         let setup = |c: &mut Cpu, _| {
+            c.pc = 0x1000;
             rider(c);
             hold_live::<Rider>(c, RIDER);
         };

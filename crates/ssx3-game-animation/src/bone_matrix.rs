@@ -350,6 +350,7 @@ mod tests {
     /// A scrambled machine (random GPRs, VF1..31 and ACC: nonzero initial VU state), random
     /// memory around the model, and the plan's layout.
     fn fixture(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0031_0120;
         let p = plan(seed);
         let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64) << 8 ^ 0x5e0a_002b);
         scramble(c, &mut r);

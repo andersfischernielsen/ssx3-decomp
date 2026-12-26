@@ -66,6 +66,7 @@ mod tests {
             |c| keep_return(c, a_wrap_angle_pi),
             800,
             &|c, seed| {
+                c.pc = 0x0016_bce0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
                 let sign = r.next_u32() & 0x8000_0000;

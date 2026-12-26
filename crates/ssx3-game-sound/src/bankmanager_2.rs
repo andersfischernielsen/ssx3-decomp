@@ -1224,6 +1224,7 @@ mod tests {
             typed,
             seeds,
             &|c, seed| {
+                c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
                 arm(c);
                 fix(c, &mut r, seed);
@@ -1269,6 +1270,7 @@ mod tests {
             0x0028_fc58,
             64,
             &|c, r, _seed| {
+                c.pc = 0x0028_fc58;
                 base_scene(c, r);
                 let rv = r.next_u32();
                 let v = pick(r, &[0, 1, 0x7f, 0xffff_ffff, rv]);
@@ -1288,6 +1290,7 @@ mod tests {
         wrapped_v0!(old_group5, ssx3_ee::s08::f_002a3f90__generated);
         wrapped_v0!(new_group5, a_ssx_audio_system_is_track_group5);
         run(old_group5, new_group5, 0x002a_3f90, 64, &|c, r, seed| {
+            c.pc = 0x002a_3f90;
             let id = match seed % 6 {
                 0 => 0x11,
                 1 => 0x15,
@@ -1307,6 +1310,7 @@ mod tests {
         wrapped_v0!(old_group4, ssx3_ee::s08::f_002a3fe8__generated);
         wrapped_v0!(new_group4, a_ssx_audio_system_is_track_group4);
         run(old_group4, new_group4, 0x002a_3fe8, 64, &|c, r, seed| {
+            c.pc = 0x002a_3fe8;
             let id = match seed % 6 {
                 0 => 0xe,
                 1 => 0x10,
@@ -1334,6 +1338,7 @@ mod tests {
             new_group0,
             64,
             &|c, seed| {
+                c.pc = 0x002a_40e0;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_40e0, 0);
                 args(c, &[SYS]);
                 let id: u64 = match seed % 8 {
@@ -1362,6 +1367,7 @@ mod tests {
             new_group4_id,
             64,
             &|c, seed| {
+                c.pc = 0x002a_4030;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4030, 0);
                 args(c, &[SYS]);
                 let low = match seed % 9 {
@@ -1396,6 +1402,7 @@ mod tests {
             new_group1,
             64,
             &|c, seed| {
+                c.pc = 0x002a_4158;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4158, 0);
                 args(c, &[SYS]);
                 let low = match seed % 9 {
@@ -1430,6 +1437,7 @@ mod tests {
             new_group2,
             64,
             &|c, seed| {
+                c.pc = 0x002a_41c8;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_41c8, 0);
                 args(c, &[SYS]);
                 let low = match seed % 9 {
@@ -1464,6 +1472,7 @@ mod tests {
             new_group3,
             64,
             &|c, seed| {
+                c.pc = 0x002a_4238;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4238, 0);
                 args(c, &[SYS]);
                 let low = match seed % 9 {
@@ -1497,6 +1506,7 @@ mod tests {
         wrapped_v0!(old_race, ssx3_ee::s08::f_002a42c8__generated);
         wrapped_v0!(new_race, a_ssx_audio_system_is_race_type6_to11);
         run(old_race, new_race, 0x002a_42c8, 64, &|c, _r, seed| {
+            c.pc = 0x002a_42c8;
             let v = [0u8, 5, 6, 7, 11, 12, 13, 0x7f, 0x80, 0xff];
             c.bus.write8(0x0053_5c12, v[(seed as usize) % v.len()]);
             args(c, &[SYS]);
@@ -1512,6 +1522,7 @@ mod tests {
             a_music_player_clear_loops_active,
             64,
             &|c, seed| {
+                c.pc = 0x002b_4708;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_4708, 0);
                 args(c, &[SYS]);
                 let song = if seed % 3 == 0 { 0 } else { SONG };
@@ -1565,7 +1576,10 @@ mod tests {
             a_ssx_audio_system_update_peak_music,
             0x0028_e100,
             416,
-            &|c, r, seed| peak_fixture(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x0028_e100;
+                peak_fixture(c, r, seed)
+            },
         );
     }
 

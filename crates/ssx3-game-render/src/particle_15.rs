@@ -1117,6 +1117,7 @@ mod tests {
             new_find_display_mode,
             64,
             &|c, seed| {
+                c.pc = 0x0037_62f8;
                 let mut r = prepare(c, seed, 0x0037_62f8);
                 let count: i32 = match seed % 16 {
                     0 => 0,
@@ -1273,6 +1274,7 @@ mod tests {
             new_select_display_mode,
             24,
             &|c, seed| {
+                c.pc = 0x0037_64c0;
                 let mut r = prepare(c, seed, 0x0037_64c0);
                 fill(c, &mut r, OBJ, 0x7000 / 4);
                 fill(c, &mut r, MODE_TABLE, (6 * MODE_STRIDE) / 4 + 4);
@@ -1336,6 +1338,7 @@ mod tests {
             new_set_dither_matrix,
             32,
             &|c, seed| {
+                c.pc = 0x0037_c198;
                 let mut r = prepare(c, seed, 0x0037_c198);
                 fill(c, &mut r, OBJ, 0x7000 / 4);
                 let dest = OBJ + GM_DITHER;
@@ -1385,6 +1388,7 @@ mod tests {
             new_snapshot_texture_table,
             16,
             &|c, seed| {
+                c.pc = 0x0037_c808;
                 let mut r = prepare(c, seed, 0x0037_c808);
                 fill(c, &mut r, OBJ, 0x7000 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -1408,6 +1412,7 @@ mod tests {
     fn ps2_graphics_man_lock_texture_boundary() {
         install_fakes();
         fakes::boundary(old_lock_texture, new_lock_texture, 16, &|c, seed| {
+            c.pc = 0x0037_d738;
             let mut r = prepare(c, seed, 0x0037_d738);
             fill(c, &mut r, OBJ + 0x18e0, 0x40 / 4);
             c.bus.write32(OBJ + GM_TEX_MAN, r.next_u32());
@@ -1437,6 +1442,7 @@ mod tests {
             new_set_phase2_callback,
             16,
             &|c, seed| {
+                c.pc = 0x0038_66e0;
                 let mut r = prepare(c, seed, 0x0038_66e0);
                 fill(c, &mut r, OBJ + 0x6cf0, 0x40 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -1676,6 +1682,7 @@ mod tests {
     fn ps2_graphics_man_v109_boundary() {
         install_fakes();
         fakes::boundary(old_v109, new_v109, 64, &|c, seed| {
+            c.pc = 0x0038_66f0;
             v109_setup(c, seed);
         });
     }
@@ -1699,6 +1706,7 @@ mod tests {
     fn m_emitter_alloc_data_boundary() {
         install_fakes();
         fakes::boundary(old_alloc_data, new_alloc_data, 16, &|c, seed| {
+            c.pc = 0x0037_1548;
             let mut r = prepare(c, seed, 0x0037_1548);
             fill(c, &mut r, OBJ + 0x160, 0x100 / 4);
             let count = if seed % 4 == 0 {

@@ -1197,6 +1197,7 @@ mod tests {
     fn attached_emitter_fx_free_type_data_boundary() {
         arm_hooks();
         fakes::boundary(old_free_type_data, new_free_type_data, 48, &|c, seed| {
+            c.pc = 0x002f_1810;
             let _r = prepare(c, seed, 0x2f18_1000);
             let data = if seed % 2 == 0 { 0 } else { FIX + 0x1000 };
             put32(c, GAME_GP + GP_TYPE_DATA_ARRAY, data);
@@ -1222,6 +1223,7 @@ mod tests {
     fn attached_emitter_fx_ctor_boundary() {
         arm_hooks();
         fakes::boundary(old_ctor, new_ctor, 48, &|c, seed| {
+            c.pc = 0x002f_1850;
             let mut r = prepare(c, seed, 0x2f18_5000);
             for i in 0..0x120 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());
@@ -1252,6 +1254,7 @@ mod tests {
     fn attached_emitter_fx_ctor_2_boundary() {
         arm_hooks();
         fakes::boundary(old_ctor_2, new_ctor_2, 48, &|c, seed| {
+            c.pc = 0x002f_1890;
             let mut r = prepare(c, seed, 0x2f18_9000);
             for i in 0..0x120 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());
@@ -1280,6 +1283,7 @@ mod tests {
     fn attached_emitter_fx_init_boundary() {
         arm_hooks();
         fakes::boundary(old_init, new_init, 60, &|c, seed| {
+            c.pc = 0x002f_18d8;
             let mut r = prepare(c, seed, 0x2f18_d800);
             for i in 0..0x140 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());
@@ -1310,6 +1314,7 @@ mod tests {
             a_attached_emitter_fx_set_model,
             32,
             &|c, seed| {
+                c.pc = 0x002f_19f0;
                 let mut r = prepare(c, seed, 0x2f19_f000);
                 for i in 0..0x110 / 4 {
                     put32(c, THIS + 4 * i, r.next_u32());
@@ -1349,6 +1354,7 @@ mod tests {
     fn attached_emitter_fx_update_boundary() {
         arm_hooks();
         fakes::boundary(old_update, new_update, 120, &|c, seed| {
+            c.pc = 0x002f_1a08;
             let mut r = prepare(c, seed, 0x2f1a_0800);
             putf(c, GAME_GP - GP_SPEED_WINDOW_SCALE, 27.777_778);
             putf(c, GAME_GP - GP_CHANCE_LIMIT, 0.99);
@@ -1531,6 +1537,7 @@ mod tests {
     fn attached_emitter_fx_destroy_emitter_boundary() {
         arm_hooks();
         fakes::boundary(old_destroy_emitter, new_destroy_emitter, 64, &|c, seed| {
+            c.pc = 0x002f_2218;
             let mut r = prepare(c, seed, 0x2f22_1800);
             for i in 0..0xa0 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());
@@ -1566,6 +1573,7 @@ mod tests {
     fn attached_emitter_fx_render_boundary() {
         arm_hooks();
         fakes::boundary(old_render, new_render, 96, &|c, seed| {
+            c.pc = 0x002f_2088;
             let mut r = prepare(c, seed, 0x2f20_8800);
             for i in 0..0x120 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());
@@ -1613,6 +1621,7 @@ mod tests {
     fn attached_emitter_fx_load_type_data_boundary() {
         arm_hooks();
         fakes::boundary(old_load_type_data, new_load_type_data, 32, &|c, seed| {
+            c.pc = 0x002f_17d0;
             let mut r = prepare(c, seed, 0x2f17_d000);
             put32(c, GAME_GP + GP_TYPE_DATA_ARRAY, r.next_u32());
             c.g[A0][0] = full64(&mut r);
@@ -1633,6 +1642,7 @@ mod tests {
             a_attached_emitter_fx_reset,
             32,
             &|c, seed| {
+                c.pc = 0x002f_1a00;
                 let mut r = prepare(c, seed, 0x2f1a_0000);
                 for i in 0..0x110 / 4 {
                     put32(c, THIS + 4 * i, r.next_u32());
@@ -1668,6 +1678,7 @@ mod tests {
     fn attached_emitter_fx_find_bones_boundary() {
         arm_hooks();
         fakes::boundary(old_find_bones, new_find_bones, 32, &|c, seed| {
+            c.pc = 0x002f_22c8;
             let mut r = prepare(c, seed, 0x2f22_c800);
             for i in 0..0x80 / 4 {
                 put32(c, THIS + 4 * i, r.next_u32());

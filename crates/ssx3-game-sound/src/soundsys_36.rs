@@ -1101,6 +1101,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_section_speech_timer_callback_boundary() {
         run_leaf(old_section_cb, new_section_cb, 40, &|c, r, seed| {
+            c.pc = 0x002a_4a68;
             let this = DATA + 0x20000 + 0x200 * (seed % 8);
             put32(c, this + 0x5814, r.next_u32());
             put32(c, this + 0x5818, r.next_u32() | 1);

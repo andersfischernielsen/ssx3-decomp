@@ -1480,6 +1480,7 @@ mod tests {
             a_cworld_sound_calc_audio_volume_box,
             120,
             &|c, seed| {
+                c.pc = 0x002b_6f40;
                 let mut r = mach(c, seed, 0x002b_6f40);
                 let typ = match seed % 8 {
                     0 => 0u32,
@@ -1540,6 +1541,7 @@ mod tests {
             a_cworld_sound_compute_region_bounds,
             160,
             &|c, seed| {
+                c.pc = 0x002b_6cf8;
                 let mut r = mach(c, seed, 0x002b_6cf8);
                 let lo_const = if seed % 5 == 0 {
                     1.0e30f32.to_bits()
@@ -1634,6 +1636,7 @@ mod tests {
             a_c_world_sound_insert_emitter,
             120,
             &|c, seed| {
+                c.pc = 0x002b_7318;
                 let mut r = mach(c, seed, 0x002b_7318);
                 let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
                 let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
@@ -1702,6 +1705,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_create_instance_boundary() {
         fakes::boundary(old_create_instance, new_create_instance, 80, &|c, seed| {
+            c.pc = 0x002b_4b08;
             let _r = mach(c, seed, 0x002b_4b08);
             let exists = if seed % 2 == 0 {
                 0u32
@@ -1748,6 +1752,7 @@ mod tests {
             new_load_trigger_info,
             160,
             &|c, seed| {
+                c.pc = 0x002b_5a18;
                 let mut r = mach(c, seed, 0x002b_5a18);
                 random_words(c, &mut r, LTI_MGR, 0xd1);
                 random_words(c, &mut r, LTI_FILE, 0x100);
@@ -1834,6 +1839,7 @@ mod tests {
             new_get_trigger_name,
             160,
             &|c, seed| {
+                c.pc = 0x002b_65b0;
                 let mut r = mach(c, seed, 0x002b_65b0);
                 zero_words(c, GTN_MGR, 0x30);
                 zero_words(c, GTN_TABLE, 0x20);
@@ -1925,6 +1931,7 @@ mod tests {
             a_world_trigger_manager_reset,
             40,
             &|c, seed| {
+                c.pc = 0x002b_68d0;
                 let mut r = mach(c, seed, 0x002b_68d0);
                 let this = match seed % 4 {
                     0 => 0u32,
@@ -1956,6 +1963,7 @@ mod tests {
             new_relocate_emitters,
             120,
             &|c, seed| {
+                c.pc = 0x002b_6b50;
                 let mut r = mach(c, seed, 0x002b_6b50);
                 random_words(c, &mut r, REL_BLOB, 0x80);
                 let case = seed % 12;
@@ -2030,6 +2038,7 @@ mod tests {
             a_world_trigger_manager_dtor,
             80,
             &|c, seed| {
+                c.pc = 0x002b_5988;
                 let mut r = mach(c, seed, 0x002b_5988);
                 random_words(c, &mut r, DTOR_MGR, 0x10);
                 random_words(c, &mut r, DTOR_ARRAY.wrapping_sub(0x20), 0x100);
@@ -2063,6 +2072,7 @@ mod tests {
             a_world_trigger_manager_free_trigger_info,
             60,
             &|c, seed| {
+                c.pc = 0x002b_5b40;
                 let mut r = mach(c, seed, 0x002b_5b40);
                 random_words(c, &mut r, FTI_MGR, 0xd1);
                 let case = seed % 3;
@@ -2093,6 +2103,7 @@ mod tests {
             a_world_trigger_manager_stop_all_with_owner,
             80,
             &|c, seed| {
+                c.pc = 0x002b_5ed8;
                 let mut r = mach(c, seed, 0x002b_5ed8);
                 c.bus.write32(STOP_MGR + WTM_INSTANCES, STOP_ARRAY);
                 random_words(c, &mut r, STOP_ARRAY, 40 * 0x70 / 4);
@@ -2148,6 +2159,7 @@ mod tests {
             new_special_trigger_name,
             32,
             &|c, seed| {
+                c.pc = 0x002b_6628;
                 let _r = mach(c, seed, 0x002b_6628);
                 set_args(c, &[seed, seed.wrapping_mul(3), 0, 0]);
             },
@@ -2177,6 +2189,7 @@ mod tests {
             new_is_type3,
             84,
             &|c, seed| {
+                c.pc = 0x002b_6918;
                 let mut r = mach(c, seed, 0x002b_6918);
                 const TABLE: u32 = IT3_MGR + 0x100;
                 const OBJ: u32 = IT3_MGR + 0x200;

@@ -2502,8 +2502,8 @@ mod tests {
         );
     }
 
-    fn song_part_setup(c: &mut Cpu, seed: u32) {
-        let mut r = base(c, seed, 0);
+    fn song_part_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = base(c, seed, entry);
         fill(c, &mut r, OBJ, 0x100);
         let cur = if seed % 2 == 0 {
             (seed % 17) as u32
@@ -2561,7 +2561,7 @@ mod tests {
             old_song_title,
             typed_song_title,
             SEEDS,
-            &|c, seed| song_part_setup(c, seed),
+            &|c, seed| song_part_setup(c, seed, 0x002b_40f0),
             fakes::kernel_map,
             &[],
         );
@@ -2573,7 +2573,7 @@ mod tests {
             old_song_artist,
             typed_song_artist,
             SEEDS,
-            &|c, seed| song_part_setup(c, seed),
+            &|c, seed| song_part_setup(c, seed, 0x002b_4120),
             fakes::kernel_map,
             &[],
         );
@@ -2585,7 +2585,7 @@ mod tests {
             old_song_album,
             typed_song_album,
             SEEDS,
-            &|c, seed| song_part_setup(c, seed),
+            &|c, seed| song_part_setup(c, seed, 0x002b_4150),
             fakes::kernel_map,
             &[],
         );

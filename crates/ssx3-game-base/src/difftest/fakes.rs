@@ -291,6 +291,11 @@ fn boundary_inner(
         let run = |f: fn(&mut Cpu), generated: bool| {
             let mut c = super::fresh();
             setup(&mut c, seed);
+            // The results are looked up by it (`End::of`).
+            assert_ne!(
+                c.pc, 0,
+                "the fixture sets no `pc`, the address of the function"
+            );
             super::fixture_in_ram(&c);
             if generated {
                 super::release_objects(&mut c);
@@ -1266,7 +1271,7 @@ mod machine_rt_tests {
                 enter(c, 0x2000);
             },
             1,
-            &|_, _| {},
+            &|c, _| c.pc = 0x1000,
             Some(|_, args| {
                 let mut mapped = *args;
                 mapped[1] = 0;

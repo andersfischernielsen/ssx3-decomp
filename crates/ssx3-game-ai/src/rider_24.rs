@@ -1232,6 +1232,7 @@ mod tests {
             new_pose,
             200,
             &|c, seed| {
+                c.pc = 0x0011_5b08;
                 let mut r = setup_machine(c, seed, 0x115b08);
                 let scale = if r.next_u32() % 3 == 0 {
                     r.edge_f32()
@@ -1269,6 +1270,7 @@ mod tests {
             new_ctor,
             120,
             &|c, seed| {
+                c.pc = 0x0011_b698;
                 let mut r = setup_machine(c, seed, 0x11b698);
                 let gp = c.g[GP][0] as u32;
                 c.bus.write32(gp.wrapping_sub(GP_GAME), GAME);
@@ -1343,6 +1345,7 @@ mod tests {
             new_names,
             600,
             &|c, seed| {
+                c.pc = 0x0011_bd60;
                 let mut r = setup_machine(c, seed, 0x11bd60);
                 let n = load_list_fixture(c, &mut r, seed);
                 c.g[A0][0] = sx(RIDER);
@@ -1374,6 +1377,7 @@ mod tests {
             new_files,
             800,
             &|c, seed| {
+                c.pc = 0x0011_be88;
                 let mut r = setup_machine(c, seed, 0x11be88);
                 let n = load_list_fixture(c, &mut r, seed);
                 let flat = if seed % 2 == 0 { r.next_u32() | 1 } else { 0 };
@@ -1426,6 +1430,7 @@ mod tests {
             new_attach,
             1200,
             &|c, seed| {
+                c.pc = 0x0012_3640;
                 let mut r = setup_machine(c, seed, 0x123640);
                 let gp = c.g[GP][0] as u32;
                 if r.next_u32() % 4 == 0 {

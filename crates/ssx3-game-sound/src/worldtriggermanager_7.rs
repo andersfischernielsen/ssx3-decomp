@@ -734,6 +734,7 @@ mod tests {
             a_c_world_sound_unlink_emitters,
             96,
             &|c, seed| {
+                c.pc = 0x002b_6c20;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6c20, 0);
                 arm(c);
                 let obj = FIX;
@@ -877,6 +878,7 @@ mod tests {
             a_cworldsound_static_init,
             24,
             &|c, seed| {
+                c.pc = 0x002b_8818;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_8818, 0);
                 c.g[GP][0] = GAME_GP as u64;
                 fill(c, &mut r, 0x004d_3b00, 0x400 / 4);
@@ -911,6 +913,7 @@ mod tests {
             a_world_trigger_manager_set_enabled,
             64,
             &|c, seed| {
+                c.pc = 0x002b_6950;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6950, 0);
                 arm(c);
                 let obj = FIX + 0x100;
@@ -951,6 +954,7 @@ mod tests {
             a_c_world_sound_debug_printf,
             16,
             &|c, seed| {
+                c.pc = 0x002c_0b30;
                 let _ = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_83b8, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },

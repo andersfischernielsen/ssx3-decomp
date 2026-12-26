@@ -638,28 +638,25 @@ mod tests {
     /// sides of its conditions (VU0 save/restore on and off with the pending job, the signal
     /// with and without the waiting / busy flag, the main-thread and the other-thread arm of
     /// `RunCallbackSync`).
-    fn matches(old: GuestFn, typed: GuestFn, salt: u64, skip: &[Range<u32>]) {
-        matches_with(old, typed, salt, skip, exec_map, None);
+    fn matches(old: GuestFn, typed: GuestFn, entry: u32, skip: &[Range<u32>]) {
+        matches_with(old, typed, entry, skip, exec_map);
     }
 
-    /// [`matches`] with a map and, for a dispatcher-shaped old body, the entry `pc`.
+    /// [`matches`] with a map.
     fn matches_with(
         old: GuestFn,
         typed: GuestFn,
-        salt: u64,
+        entry: u32,
         skip: &[Range<u32>],
         map: fakes::MapFn,
-        pc: Option<u32>,
     ) {
         boundary_mapped(
             old,
             typed,
             16,
             &|c, seed| {
-                world(c, seed, salt);
-                if let Some(pc) = pc {
-                    c.pc = pc;
-                }
+                world(c, seed, entry.into());
+                c.pc = entry;
             },
             map,
             skip,
@@ -758,7 +755,6 @@ mod tests {
             0x31ab30,
             &[],
             callback_map,
-            None,
         );
     }
 
@@ -780,7 +776,6 @@ mod tests {
             0x31aa58,
             &[],
             exec_map,
-            Some(0x31aa58),
         );
     }
 
@@ -841,6 +836,7 @@ mod tests {
             v06_adapter,
             4,
             &|c, seed| {
+                c.pc = 0x0032_0b08;
                 world(c, seed, 0x320b08);
                 c.hooks.thread_id = tid1;
             },

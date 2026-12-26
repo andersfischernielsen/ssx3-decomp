@@ -1556,6 +1556,7 @@ mod tests {
             new_buffer_size,
             64,
             &|c, seed| {
+                c.pc = 0x0028_b928;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0028_b928, 0);
                 let bank = LOCATION_DEFAULT;
                 fill_random(c, &mut r, bank, 0x40);
@@ -1581,6 +1582,7 @@ mod tests {
         wrapped_v0!(old_fade, ssx3_ee::s07::f_0028f108__generated);
         wrapped_v0!(new_fade, a_ssx_audio_system_reset_music_fade_in);
         run(old_fade, new_fade, 0x0028_f108, 64, &|c, r, seed| {
+            c.pc = 0x0028_f108;
             base_scene(c, r);
             let tier = match seed % 6 {
                 0 => 0,
@@ -1607,6 +1609,7 @@ mod tests {
         wrapped_v0!(old_group, ssx3_ee::s07::f_0028d8a0__generated);
         wrapped_v0!(new_group, a_ssx_audio_system_get_track_music_group);
         run(old_group, new_group, 0x0028_d8a0, 96, &|c, r, seed| {
+            c.pc = 0x0028_d8a0;
             base_scene(c, r);
             let loc = match seed % 5 {
                 0 => 0,
@@ -1699,6 +1702,7 @@ mod tests {
             0x0028_f5b8,
             96,
             &|c, r, seed| {
+                c.pc = 0x0028_f5b8;
                 base_scene(c, r);
                 let case = seed % 10;
                 put32(c, SYS + AUDIO_PAUSED, if case == 0 { 1 } else { 0 });
@@ -1741,6 +1745,7 @@ mod tests {
             0x0028_f700,
             64,
             &|c, r, seed| {
+                c.pc = 0x0028_f700;
                 base_scene(c, r);
                 let stream = rd32(c, SYS + AUDIO_MUSIC_SYS);
                 let bank = if seed % 3 == 0 { BANK1 } else { BANK2 };
@@ -1795,6 +1800,7 @@ mod tests {
             0x0028_f768,
             72,
             &|c, r, seed| {
+                c.pc = 0x0028_f768;
                 base_scene(c, r);
                 // Clear the play-option array and the sentinel arrays.
                 fill_random(c, r, CUR1, 0x400);
@@ -2085,7 +2091,10 @@ mod tests {
             a_ssx_audio_system_play_music,
             0x0028_cf98,
             128,
-            &|c, r, seed| peak_theme_fixture(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x0028_cf98;
+                peak_theme_fixture(c, r, seed)
+            },
         );
     }
 
@@ -2163,7 +2172,10 @@ mod tests {
             a_ssx_audio_system_select_random_song,
             0x0028_d488,
             160,
-            &|c, r, seed| random_song_fixture(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x0028_d488;
+                random_song_fixture(c, r, seed)
+            },
         );
     }
 
@@ -2179,6 +2191,7 @@ mod tests {
             0x0028_f478,
             96,
             &|c, r, seed| {
+                c.pc = 0x0028_f478;
                 base_scene(c, r);
                 let case = seed % 10;
                 let vol = match case {

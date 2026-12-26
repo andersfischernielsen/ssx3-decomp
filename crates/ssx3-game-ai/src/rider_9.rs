@@ -318,6 +318,7 @@ mod tests {
             new,
             1600,
             &|c, seed| {
+                c.pc = 0x0012_00d0;
                 let mut r = fakes::machine(c, seed, 0x5e07_005a_0000 ^ 0x1200d0, 4);
                 elf_image(c);
                 arm(c);

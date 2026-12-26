@@ -5369,6 +5369,7 @@ mod tests {
                 feui_input_dtor_a,
                 100,
                 &|c, seed| {
+                    c.pc = 0x001d_d530;
                     let mut r = fakes::machine(c, seed, 0x1d_d530, 1);
                     no_callees();
                     c.g[A0][0] = (difftest::DATA + 0x4_0100) as u64;

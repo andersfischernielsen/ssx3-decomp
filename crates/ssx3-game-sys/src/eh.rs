@@ -4214,6 +4214,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109a, 0x0041_2b98);
                 spec_landing(c, seed, &mut r);
             },
@@ -4231,6 +4232,7 @@ mod tests {
             check_eh_spec_a,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109b, 0x0041_2ba0);
                 spec_landing(c, seed, &mut r);
             },
@@ -4245,6 +4247,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109c, 0x0041_2ca0);
                 spec_landing(c, seed, &mut r);
             },
@@ -4259,6 +4262,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109d, 0x0041_2ca8);
                 spec_landing(c, seed, &mut r);
             },

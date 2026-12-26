@@ -828,6 +828,7 @@ mod tests {
     #[test]
     fn rider_place_at_start_boundary() {
         run(old_place, new_place, 0x11dd98, 200, &|c, r, seed| {
+            c.pc = 0x0011_dd98;
             for i in 0..8 {
                 let w = r.edge_f32();
                 put32(c, MARKER + 4 * i, w);
@@ -860,6 +861,7 @@ mod tests {
     #[test]
     fn rider_handle_wall_rail_contact_boundary() {
         run(old_wall, new_wall, 0x106f78, 900, &|c, r, seed| {
+            c.pc = 0x0010_6f78;
             // The rider.
             put32(c, THIS + R_SKELETON, SKEL);
             put32(c, SKEL + SKEL_BONES, BONES);

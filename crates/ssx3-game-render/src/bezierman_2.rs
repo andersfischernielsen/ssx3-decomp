@@ -765,6 +765,7 @@ mod tests {
             a_ps2_bezier_man_emit_patch_type1,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0038_ca70;
                 let mut r = setup_common(c, seed, 0x3710_0001);
                 c.bus
                     .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
@@ -824,6 +825,7 @@ mod tests {
             a_ps2_bezier_man_emit_patch_type2,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0038_ce20;
                 let mut r = setup_common(c, seed, 0x3710_0002);
                 c.bus
                     .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
@@ -870,6 +872,7 @@ mod tests {
             a_ps2_bezier_man_emit_patch_matrix_pass,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0038_d168;
                 let mut r = fakes::machine(c, seed, 0x3710_0003, 0);
                 world(c, &mut r, 0x5400 / 4);
                 fill(c, &mut r, CACHE_ENTRY, 1);
@@ -910,6 +913,7 @@ mod tests {
             a_ps2_bezier_man_free_caches_stub,
             40,
             &|c, seed| {
+                c.pc = 0x0038_d660;
                 let _ = fakes::machine(c, seed, 0x3710_0004, 0);
             },
             fakes::kernel_map,

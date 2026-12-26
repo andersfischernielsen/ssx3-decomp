@@ -568,6 +568,7 @@ mod tests {
     #[test]
     fn render2d_draw_quad_boundary() {
         fakes::boundary(old_draw_quad, new_draw_quad, 96, &|c, seed| {
+            c.pc = 0x0038_e118;
             let (mut r, rect, _) = fixture(c, seed, 0x0038_e118);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -590,6 +591,7 @@ mod tests {
     #[test]
     fn render2d_draw_quad_rot90_boundary() {
         fakes::boundary(old_draw_quad_rot90, new_draw_quad_rot90, 96, &|c, seed| {
+            c.pc = 0x0038_e200;
             let (mut r, rect, _) = fixture(c, seed, 0x0038_e200);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -613,6 +615,7 @@ mod tests {
     #[test]
     fn render2d_draw_quad_uv_boundary() {
         fakes::boundary(old_draw_quad_uv, new_draw_quad_uv, 96, &|c, seed| {
+            c.pc = 0x0038_e5e8;
             let (mut r, rect, uv) = fixture(c, seed, 0x0038_e5e8);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -639,6 +642,7 @@ mod tests {
             new_draw_quad_uv_rot90,
             96,
             &|c, seed| {
+                c.pc = 0x0038_e738;
                 let (mut r, rect, uv) = fixture(c, seed, 0x0038_e738);
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -700,6 +704,7 @@ mod tests {
     #[test]
     fn render2d_draw_quad_xform_boundary() {
         fakes::boundary(old_draw_quad_xform, new_draw_quad_xform, 120, &|c, seed| {
+            c.pc = 0x0038_e2e8;
             let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e2e8);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -722,6 +727,7 @@ mod tests {
             new_draw_quad_rot90_xform,
             120,
             &|c, seed| {
+                c.pc = 0x0038_e468;
                 let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e468);
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -745,6 +751,7 @@ mod tests {
             new_draw_quad_uv_xform,
             120,
             &|c, seed| {
+                c.pc = 0x0038_e880;
                 let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_e880);
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
@@ -769,6 +776,7 @@ mod tests {
             new_draw_quad_uv_rot90_xform,
             120,
             &|c, seed| {
+                c.pc = 0x0038_ea60;
                 let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_ea60);
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;

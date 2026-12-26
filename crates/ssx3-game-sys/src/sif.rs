@@ -3661,6 +3661,7 @@ mod tests {
         ];
         for (generated, typed, salt) in stubs {
             boundary_unwinding(generated, typed, 200, &|c, seed| {
+                c.pc = 0x0042_4160;
                 let mut r = machine(c, seed, salt, 1);
                 for reg in [A0, A1, A2, A3] {
                     c.g[reg][0] = (crate::difftest::DATA + (r.next_u32() & 0xff0)) as u64;

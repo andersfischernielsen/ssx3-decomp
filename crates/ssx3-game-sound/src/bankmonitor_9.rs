@@ -1240,6 +1240,7 @@ mod tests {
     #[test]
     fn spch_init_boundary() {
         fakes::boundary(old_spch_init, new_spch_init, 64, &|c, seed| {
+            c.pc = 0x002b_0ce0;
             let mut r = base(c, seed, 0x2b_0ce0, 0);
             let this = DATA + 0x20000;
             let p1 = DATA + 0x20100;
@@ -1275,6 +1276,7 @@ mod tests {
             a_speech_system_clear_event_contexts,
             64,
             &|c, seed| {
+                c.pc = 0x002b_1428;
                 let mut r = base(c, seed, 0x2b_1428, 0);
                 let this = DATA + 0x20000 + 0x400 * (seed % 4);
                 fill(c, &mut r, this, 0x160 / 4);
@@ -1290,6 +1292,7 @@ mod tests {
     #[test]
     fn speech_system_cancel_pending_instance_boundary() {
         fakes::boundary(old_cancel_pending, new_cancel_pending, 80, &|c, seed| {
+            c.pc = 0x002b_1758;
             let mut r = base(c, seed, 0x2b_1758, 0);
             let sys = DATA + 0x20000;
             let table = DATA + 0x20400;
@@ -1319,6 +1322,7 @@ mod tests {
             a_music_player_play_song,
             120,
             &|c, seed| {
+                c.pc = 0x002b_35a0;
                 let mut r = base(c, seed, 0x2b_35a0, 0);
                 let this_low = DATA + 0x20000;
                 let vbase = DATA + 0x20100;
@@ -1406,6 +1410,7 @@ mod tests {
             a_music_player_start_song,
             144,
             &|c, seed| {
+                c.pc = 0x002b_3838;
                 let mut r = base(c, seed, 0x2b_3838, 0);
                 let this_low = DATA + 0x20000;
                 let vbase = DATA + 0x21000;
@@ -1503,6 +1508,7 @@ mod tests {
             a_music_player_select_next_song,
             200,
             &|c, seed| {
+                c.pc = 0x002b_42b8;
                 let mut r = base(c, seed, 0x2b_42b8, 0);
                 let this = DATA + 0x20000;
                 fill(c, &mut r, this, 0x940 / 4);
@@ -1571,6 +1577,7 @@ mod tests {
             a_path_set_paused,
             200,
             &|c, seed| {
+                c.pc = 0x003d_1038;
                 let mut r = base(c, seed, 0x3d_1038, 0);
                 let player = DATA + 0x21000;
                 fill(c, &mut r, player, 0x100 / 4);

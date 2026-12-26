@@ -1396,6 +1396,7 @@ mod tests {
             a_irradiance_add_camera_relative_light,
             200,
             &|c, seed| {
+                c.pc = 0x0038_9cb8;
                 crate::difftest::elf_image(c);
                 let mut r = fakes::machine(c, seed, 0x0038_9cb8, 0);
                 fill(c, &mut r, crate::difftest::SP - 0x300, 0xc0);
