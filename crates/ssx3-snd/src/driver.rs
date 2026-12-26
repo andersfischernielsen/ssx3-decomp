@@ -109,6 +109,12 @@ const PLANE_SPEAKER: [usize; 4] = [1, 3, 2, 0];
 /// front pair, core 1 the rear pair.
 const PLANE_CORE: [(usize, usize); 4] = [(0, 1), (1, 1), (1, 0), (0, 0)];
 
+/// The EE PCM samples of one tick under `p`: one plane per output channel
+/// and aux (at least the stereo pair), `ee_frames` each.
+fn pcm_samples(p: &InitParams) -> usize {
+    (p.channels as usize + p.aux as usize).max(2) * p.ee_frames()
+}
+
 /// What one tick produces.
 pub struct TickOutput {
     /// Status block for the EE (`StatusBlock::to_bytes` at the init block's
@@ -303,7 +309,10 @@ impl SndDriver {
             if let Some(cmd) = &t.command {
                 self.update_voices(cmd, iop_ram);
             }
-            if !t.pcm.is_empty() {
+            // A block of another plane count was built for a setup the
+            // driver has not been told of yet (the EE rebuilds its sound
+            // system and sends the init after): the tick plays the SPU alone.
+            if !t.pcm.is_empty() && t.pcm.len() == pcm_samples(&cfg) {
                 self.mix_half(cfg, &t.pcm, iop_ram);
             }
         }
@@ -718,5 +727,27 @@ mod tests {
     #[should_panic(expected = "only 4 channels")]
     fn five_channels_halt() {
         init(5);
+    }
+
+    #[test]
+    fn blocks_of_another_setup_play_as_silence() {
+        // The EE rebuilds its sound system: its blocks change size before
+        // the driver's init arrives, either way.
+        let mut d = init(4);
+        let out = d.tick(&tags(0, &[], &[100; 2]), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Quad);
+        assert!(out.audio.iter().all(|&x| x == 0));
+        let mut d = init(2);
+        let out = d.tick(&tags(0, &[], &[100; 4]), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Stereo);
+        assert!(out.audio.iter().all(|&x| x == 0));
+        // The init brings the blocks back.
+        d.init(InitParams {
+            channels: 4,
+            ..d.cfg.unwrap()
+        });
+        let out = d.tick(&tags(1, &[], &[100; 4]), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Quad);
+        assert!(out.audio.iter().skip(8).all(|&x| x == 100));
     }
 }
