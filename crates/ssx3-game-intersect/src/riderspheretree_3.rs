@@ -1277,6 +1277,9 @@ mod tests {
                 let mut r = fakes::machine(c, seed, SALT ^ entry as u64, 0);
                 c.pc = entry;
                 elf_image(c);
+                if entry == 0x0032_e4d0 {
+                    crate::difftest::put_words(c, 0x004a_0374, &[EPS.0, TOL.0]);
+                }
                 arm(c);
                 for cell in COUNTERS {
                     c.bus.write32(cell, 0);

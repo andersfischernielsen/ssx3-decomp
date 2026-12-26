@@ -198,7 +198,9 @@ def wire(mods):
     s = s.replace(anchor, "".join(f"{m} = []\n" for m in mods) + anchor, 1)
     open(CARGO, "w").write(s)
     s = open(LIB).read()
-    anchor = '#[cfg(feature = "rider_logic")]\npub mod rider_logic;\n'
+    anchor = '#[cfg(all(test, feature = "rider_logic"))]\nmod rider_logic;\n'
+    if anchor not in s:
+        raise SystemExit(f"{LIB}: missing rider_logic module anchor")
     s = s.replace(anchor, "".join(f'#[cfg(feature = "{m}")]\npub mod {m};\n' for m in mods) + anchor, 1)
     anchor = "    v.extend(game::overrides());\n"
     s = s.replace(

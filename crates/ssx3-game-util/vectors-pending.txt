@@ -4,11 +4,6 @@
 fractal_noise::tests::noise_fractal_1d_boundary
 math_arc::tests::asin_matches_the_original_on_every_exponent
 math_arc::tests::atan_matches_the_original_on_every_exponent
-math_arc::tests::both_are_leaves
-math_sincos::tests::cos_boundary
-math_sincos::tests::scalar_compat_registers
-math_sincos::tests::sin_boundary
-math_sincos::tests::sin_cos_boundary
 math_sincos::tests::sin_cos_compat_registers
 statemachine::tests::clock_update_boundary
 statemachine::tests::format_date_boundary

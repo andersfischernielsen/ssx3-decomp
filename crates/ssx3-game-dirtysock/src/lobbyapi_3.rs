@@ -1841,6 +1841,12 @@ mod connection_tests {
 
     /// Bits of a seed: how many replies, late requests, callbacks and lists there are.
     fn pings(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32, times: &'static [u32]) {
+        for (k, name) in ["ORIG", "NAME", "", "ADDR", "PING", "%dms"]
+            .into_iter()
+            .enumerate()
+        {
+            crate::difftest::put_c_str(c, 0x004a_4878 + 8 * k as u32, name);
+        }
         // Without a reply the original's name for late requests is what its stack held.
         clear_stack(c);
         let replies = seed % 4;

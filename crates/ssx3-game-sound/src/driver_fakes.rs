@@ -11,7 +11,7 @@
 //! every call unwinding in turn.
 
 use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
-use crate::difftest::{DATA, Rng};
+use crate::difftest::{DATA, Rng, vectors};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -375,6 +375,9 @@ fn produce(
     frame: i32,
     table: &[(u32, GuestFn, &str)],
 ) {
+    if table.is_empty() && !parser_frames() {
+        return fall_back(c, prev, generated);
+    }
     if !active() {
         return fall_back(c, prev, generated);
     }
@@ -391,6 +394,12 @@ fn produce(
     if c.pc == ra {
         with_script(|s| s.hidden -= frame);
     }
+}
+
+// These tests compare the stack on an injected unwind. The installed
+// parser and scanner omit the frames that the value parser models.
+fn parser_frames() -> bool {
+    is_folded(0x002a_77f8)
 }
 
 macro_rules! callees {
@@ -612,6 +621,11 @@ callees! {
         beat_pos s14 f_003d32b8__generated OVERRIDE_003D32B8 0x003d_32b8 0x70 crate::bankmonitor_17::TYPED;
         find_entry s14 f_003e2768__generated OVERRIDE_003E2768 0x003e_2768 0xe0 ssx3_game_sys::ealib::TYPED;
         find_entry_forward s14 f_003e2ce0__generated OVERRIDE_003E2CE0 0x003e_2ce0 0x10 ssx3_game_sys::ealib::TYPED;
+        scan_format s15 f_00417ab8__generated OVERRIDE_00417AB8 0x0041_7ab8 0 &[];
+        read_format s15 f_004178b0__generated OVERRIDE_004178B0 0x0041_78b0 0 &[];
+        parser_get_int s08 f_002a80d8__generated OVERRIDE_002A80D8 0x002a_80d8 0 &[];
+        parser_get_float s08 f_002a8070__generated OVERRIDE_002A8070 0x002a_8070 0 &[];
+        parser_open s08 f_002a77f8__generated OVERRIDE_002A77F8 0x002a_77f8 0 &[];
         parser_close s08 f_002a7890__generated OVERRIDE_002A7890 0x002a_7890 0 crate::bankmonitor::TYPED;
         parser_at_section_end s08 f_002a7f90__generated OVERRIDE_002A7F90 0x002a_7f90 0 crate::bankmonitor::TYPED;
         bank_type s14 f_003d8330__generated OVERRIDE_003D8330 0x003d_8330 0x10 ssx3_game_sys::speech::TYPED;
@@ -853,11 +867,30 @@ fn unwinds(keep_v0: bool) {
             let memory = snapshot(&mut c);
             (outcome, script, memory, c)
         };
-        let total = end(None, row.old).0.calls.len() as u32;
+        let replay = vectors::replay();
+        let body = typed_entry(row.table, row.entry);
+        let total = end(None, if replay { body } else { row.old }).0.calls.len() as u32;
         for n in 0..total {
             let at = format!("seed {seed:#x}, call {n} of {total} unwinds");
+            let typed = end(Some(n), body);
+            let mut d = vectors::Digest::default();
+            d.u64(typed.0.sp);
+            d.u64(typed.0.v0);
+            if n + 1 == total
+                && let Some(v0) = typed.0.kept_v0
+            {
+                d.u64(v0);
+            }
+            vectors::check_outcome(seed * MAX_CALLS + n, &d);
+            if replay {
+                assert_eq!(typed.0.calls.len() as u32, n + 1, "{at}: typed went on");
+                assert_eq!(typed.0.pc, UNWOUND_PC | n << 4, "{at}: typed pc");
+                let (then, _) = typed.1.at_unwind.as_ref().expect("the unwinding call");
+                assert!(then == &typed.2, "{at}: typed stored after it");
+                unwound.extend(typed.0.calls.last().map(|call| call.target));
+                continue;
+            }
             let mut old = end(Some(n), row.old);
-            let typed = end(Some(n), typed_entry(row.table, row.entry));
             for (side, (outcome, script, memory, _)) in [("old", &old), ("typed", &typed)] {
                 assert_eq!(outcome.calls.len() as u32, n + 1, "{at}: {side} went on");
                 assert_eq!(outcome.pc, UNWOUND_PC | n << 4, "{at}: {side} pc");

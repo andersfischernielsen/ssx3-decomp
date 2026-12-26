@@ -5096,6 +5096,17 @@ mod tests {
         let mut rng = fakes::machine(c, seed, 0x4e31_360a_0000_0000, 0);
         difftest::elf_image(c);
         install_ti_fakes();
+        for (at, text) in [
+            (0x0046_e4c0, "row%d"),
+            (0x0046_e558, "%s - Run"),
+            (0x0046_e638, "cell%d"),
+            (0x004a_2138, "%d"),
+            (0x004a_2140, "%s - %s"),
+            (0x004a_2170, "a%d"),
+            (0x004a_2178, "b%d"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
         c.bus.write32(GATE, 0);
         c.bus.write32(TI_GATE, TI_MAGIC);
         c.bus.write32(TI_SEED, seed);

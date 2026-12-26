@@ -5,5 +5,3 @@ view_streaming::tests::section_count_boundary
 view_streaming::tests::update_view_boundary
 world_update::tests::world_cache_update_boundary
 world_update::tests::world_update_boundary
-wscriptcache_5::tests::world_static_init_destroy_boundary
-wscriptcache_6::tests::shp_create_boundary

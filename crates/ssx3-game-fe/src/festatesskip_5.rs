@@ -1726,6 +1726,11 @@ mod tests {
     fn machine(c: &mut Cpu, seed: u32, salt: u64) {
         fakes::machine(c, seed, MAGIC as u64 ^ salt, 0);
         difftest::elf_image(c);
+        if matches!(salt, 0x0018_1ef0 | 0x0019_bfe8) {
+            use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+            difftest::put_words(c, 0x004a_0230, &[TWO_OVER_PI.0, HALF_PI.0]);
+            difftest::put_words(c, 0x004a_0238, &SIN_POLY.map(|v| v.0));
+        }
         install();
         clear(c);
         for offset in (0..0x4000u32).step_by(4) {

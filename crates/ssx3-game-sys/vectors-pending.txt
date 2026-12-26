@@ -91,7 +91,6 @@ gfxman::tests::on_vif1_dma_end_matches
 gfxman::tests::remove_interrupt_handlers_matches
 gfxman::tests::renderer_init_matches
 gfxman::tests::shutdown_matches
-kernel::tests::libkernl_print_double_matches
 kernel::tests::snd_iop_init_matches
 kernel::tests::snd_iop_shutdown_matches
 mc::tests::change_thread_priority_matches
@@ -117,13 +116,8 @@ printf::tests::edge_table_matches_the_twin
 printf::tests::entries_read_the_stack_slots
 printf::tests::float_edge_table_matches_the_twin
 printf::tests::locale_reads_the_guest_state
-printf::tests::multibyte_literals_match_the_twin
 printf::tests::owned_api_matches_the_twin
-printf::tests::random_formats_match_the_twin
-printf::tests::sprintf_r_matches_the_twin
-printf::tests::vsnprintf_matches_the_twin
 printf::tests::vsnprintf_truncation_table_matches_the_twin
-printf::tests::vsprintf_matches_the_twin
 sif::tests::libmrpc_request_end_matches
 sif::tests::mcall_through_the_hook_runs_the_end_function
 sif::tests::sce_sif_exec_request_matches
@@ -131,7 +125,6 @@ sif::tests::sce_sif_get_other_data_matches
 sif::tests::sce_sif_mbind_rpc_matches
 sif::tests::sce_sif_mcall_rpc_matches
 sif::tests::sce_sif_mterm_rpc_matches
-snd_dec::tests::utk_decode_frame_boundary
 snd_handles::tests::channel_calc_pitch_boundary
 snd_handles::tests::channel_release_boundary
 snd_handles::tests::default_lock_boundary

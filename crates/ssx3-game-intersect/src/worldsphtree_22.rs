@@ -1150,6 +1150,7 @@ mod tests {
     fn static_init_machine(c: &mut Cpu, seed: u32, initialize: Option<(u64, u64)>) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ COLLISION_STATIC_INIT as u64, 0);
         elf_image(c);
+        crate::difftest::colour_pool(c, 0x004a_0444, |k| SV4[k / 4][k % 4]);
         c.pc = COLLISION_STATIC_INIT;
         fill(c, &mut r, SV4_BASE, 4 * SV4.len() as u32 + 32);
         let (a0, a1) = initialize.unwrap_or_else(|| static_init_args(&mut r, seed));

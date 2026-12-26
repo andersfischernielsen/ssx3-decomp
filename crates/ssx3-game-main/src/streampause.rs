@@ -824,13 +824,14 @@ mod tests {
 
     #[test]
     fn ssxapp_static_init_destruct_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_ssxapp_static_init_destruct,
             new_ssxapp_static_init_destruct,
             72,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_STATIC_INIT);
                 elf_image(c);
+                crate::difftest::colour_pool(c, 0x0049_dfd4, |k| COLOUR_VECTORS[k / 4].1[k % 4]);
                 fill(c, &mut r, COLOUR_BASE, 56 * 4);
                 fill(c, &mut r, SLOT_BASE, 0x80 / 4);
                 let (init, prio, unwind) = match seed % 12 {
@@ -851,6 +852,16 @@ mod tests {
                 c.g[A0][0] = init;
                 c.g[A1][0] = prio;
             },
+            // Constructors take the receiver, destructors also take flags.
+            |_, call| {
+                let flags = if matches!(call[0] as u32, SSXAPP_CTOR | RANDOM_INIT) {
+                    0
+                } else {
+                    call[2]
+                };
+                fakes::Map::As([call[0], call[1], flags, 0, 0, 0, 0])
+            },
+            &[],
         );
     }
 

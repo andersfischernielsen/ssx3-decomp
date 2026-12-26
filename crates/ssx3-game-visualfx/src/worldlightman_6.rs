@@ -198,6 +198,19 @@ mod tests {
     fn init_part2_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_INIT_PART2);
         elf_image(c);
+        // Populate GP-relative operands from the existing record fields.
+        crate::difftest::put_words(
+            c,
+            0x0049_fb00,
+            &[
+                7, 3, 36, 39, 46, 35, 54, 66, 67, 110, 101, 102, 103, 104, 114, 115, 116, 122, 128,
+                134, 140, 141, 142, 144, 135, 182, 178, 171, 172, 180, 229, 250, 237, 238, 239,
+                240, 244, 252, 271, 276, 278, 279, 305, 314, 318, 306, 307, 320, 334, 35, 339, 412,
+                413, 414, 415, 441, 447, 448, 66, 475, 480, 482, 483, 509, 542, 569, 548, 549, 550,
+                551, 565, 578, 579, 582, 583, 588, 590, 595, 678, 135,
+            ]
+            .map(|i| EMITTER_TYPE_DATA_10_TO_19[i]),
+        );
         c.g[GP][0] = GAME_GP as u64;
         let base = F + 0x1000 + 0x40 * (seed % 8);
         fill(c, &mut r, base, 0x1540 / 4 + 4);

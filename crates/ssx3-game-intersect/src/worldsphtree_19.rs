@@ -895,6 +895,7 @@ mod tests {
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
                 elf_image(c);
+                crate::difftest::put_words(c, 0x004a_0398, &[MARGIN.0; 6]);
                 c.pc = ENTRY;
                 arm(c);
                 for off in (0..0x400).step_by(4) {

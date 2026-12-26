@@ -1160,46 +1160,60 @@ mod tests {
         const DEF: u32 = BASE + 0x5000;
         const MATRIX: u32 = BASE + 0x6000;
         const RAND_STATE: u32 = 0x0050_0000 - 0xfe8;
-        fakes::boundary(old_setup, new_setup, 72, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY);
-            for i in 0..0x190 / 4 {
-                c.bus.write32(EMITTER + 4 * i, r.f32(50.0));
-            }
-            for i in 0..0xd8 / 4 {
-                c.bus.write32(DEF + 4 * i, r.f32(20.0));
-            }
-            fill(c, &mut r, 0x004f_f120, 4);
-            c.bus.write32(DEF, r.next_u32() % 8 + 1);
-            c.bus.write32(DEF + 4, r.next_u32() % 8 + 1);
-            let start = match seed % 4 {
-                0 => 0.0f32.to_bits(),
-                1 => r.f32(5.0) | 0x8000_0000,
-                _ => r.f32(5.0) & 0x7fff_ffff,
-            };
-            c.bus.write32(DEF + DEF_START, start);
-            c.bus.write32(DEF + DEF_FADE_IN, r.f32(2.0));
-            c.bus.write32(DEF + DEF_FADE, r.f32(3.0));
-            c.bus.write32(DEF + DEF_Y, r.f32(4.0));
-            c.bus.write32(DEF + DEF_SCALE, r.f32(2.0));
-            for i in 0..0x10 {
-                c.bus.write32(MATRIX + 4 * i, r.f32(4.0));
-            }
-            if seed % 5 != 0 {
-                c.bus.write32(DEF + DEF_SCALE, 1.5f32.to_bits());
-                c.bus
-                    .write32(EMITTER + EMITTER_DESC + EMD_SCALE, 0.25f32.to_bits());
-            }
-            for i in 0..6 {
-                c.bus.write32(RAND_STATE + 4 * i, r.next_u32());
-            }
-            let gp_base = (GAME_GP as i32 - 0x2868) as u32;
-            for i in 0..24 {
-                c.bus.write32(gp_base + 4 * i, r.f32(10.0));
-            }
-            c.g[A0][0] = hi_word(&mut r, seed) | EMITTER as u64;
-            c.g[A1][0] = hi_word(&mut r, seed / 2) | MATRIX as u64;
-            c.g[A2][0] = hi_word(&mut r, seed / 3) | DEF as u64;
-        });
+        fakes::boundary_mapped(
+            old_setup,
+            new_setup,
+            72,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                for i in 0..0x190 / 4 {
+                    c.bus.write32(EMITTER + 4 * i, r.f32(50.0));
+                }
+                for i in 0..0xd8 / 4 {
+                    c.bus.write32(DEF + 4 * i, r.f32(20.0));
+                }
+                fill(c, &mut r, 0x004f_f120, 4);
+                c.bus.write32(DEF, r.next_u32() % 8 + 1);
+                c.bus.write32(DEF + 4, r.next_u32() % 8 + 1);
+                let start = match seed % 4 {
+                    0 => 0.0f32.to_bits(),
+                    1 => r.f32(5.0) | 0x8000_0000,
+                    _ => r.f32(5.0) & 0x7fff_ffff,
+                };
+                c.bus.write32(DEF + DEF_START, start);
+                c.bus.write32(DEF + DEF_FADE_IN, r.f32(2.0));
+                c.bus.write32(DEF + DEF_FADE, r.f32(3.0));
+                c.bus.write32(DEF + DEF_Y, r.f32(4.0));
+                c.bus.write32(DEF + DEF_SCALE, r.f32(2.0));
+                for i in 0..0x10 {
+                    c.bus.write32(MATRIX + 4 * i, r.f32(4.0));
+                }
+                if seed % 5 != 0 {
+                    c.bus.write32(DEF + DEF_SCALE, 1.5f32.to_bits());
+                    c.bus
+                        .write32(EMITTER + EMITTER_DESC + EMD_SCALE, 0.25f32.to_bits());
+                }
+                for i in 0..6 {
+                    c.bus.write32(RAND_STATE + 4 * i, r.next_u32());
+                }
+                let gp_base = (GAME_GP as i32 - 0x2868) as u32;
+                for i in 0..24 {
+                    c.bus.write32(gp_base + 4 * i, r.f32(10.0));
+                }
+                c.g[A0][0] = hi_word(&mut r, seed) | EMITTER as u64;
+                c.g[A1][0] = hi_word(&mut r, seed / 2) | MATRIX as u64;
+                c.g[A2][0] = hi_word(&mut r, seed / 3) | DEF as u64;
+            },
+            |c, r| {
+                if r[0] == 0x0037_0058 {
+                    // BuildDescriptor takes four words and time in f12.
+                    fakes::Map::As([r[0], r[1], r[2], r[3], r[4], r[5], 0])
+                } else {
+                    fakes::kernel_map(c, r)
+                }
+            },
+            &[],
+        );
     }
 
     fn old_setup(c: &mut Cpu) {

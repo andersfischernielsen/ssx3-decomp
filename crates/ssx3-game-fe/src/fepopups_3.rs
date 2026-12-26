@@ -3566,6 +3566,44 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3603_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x0017_e5c8 {
+            // Dispatch by page as in render_screen. Set the title and detail scales.
+            for state in 0..25 {
+                let pc = match state {
+                    0 | 1 => 0x0017_e628,
+                    2 => 0x0017_e688,
+                    4 => 0x0017_e6e8,
+                    5 => 0x0017_e748,
+                    7 => 0x0017_e868,
+                    8 => 0x0017_e7a8,
+                    9 => 0x0017_e808,
+                    11 => 0x0017_e8c8,
+                    13 => 0x0017_e928,
+                    17 => 0x0017_e93c,
+                    18 => 0x0017_e9c8,
+                    19 => 0x0017_eaa0,
+                    20 => 0x0017_eb78,
+                    21 => 0x0017_ec64,
+                    22 => 0x0017_eb8c,
+                    23 => 0x0017_ed3c,
+                    24 => 0x0017_ee14,
+                    16 => 0x0017_ef20,
+                    _ => 0x0017_f1a8,
+                };
+                c.bus.write32(0x0045_d450 + 4 * state, pc);
+            }
+            let mut at = 0x0049_d5e0;
+            for value in [0.2f32, 0.9]
+                .into_iter()
+                .cycle()
+                .take(18)
+                .chain([0.2, 0.9, 0.8].into_iter().cycle().take(20))
+                .chain([0.7, 0.6, 530., 530., 530., 0.9, 0.8, 0.9, 0.2])
+            {
+                c.bus.write32(at, value.to_bits());
+                at += 4;
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.hooks.jump_out = miss_jump;

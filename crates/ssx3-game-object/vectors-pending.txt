@@ -1,7 +1,6 @@
 # Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
-flexbridgenode_2::tests::flexbridge_update_verts_boundary
 modifier_passes::tests::mod_obj_post_update_modifiers_boundary
 modifier_passes::tests::mod_obj_update_boundary
 modifier_passes::tests::mod_obj_update_ends_with_a_kill

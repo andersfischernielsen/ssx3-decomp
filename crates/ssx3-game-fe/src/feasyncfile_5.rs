@@ -6368,6 +6368,21 @@ mod chat_tests {
         );
         // The lobby manager: down for some seeds (the entries that read its stats keep it up).
         let stats_entry = matches!(entry, 0x001b_27b0 | 0x001b_3bf0);
+        if entry == 0x001b_27b0 {
+            // Complete conversions for the installed wide formatter.
+            for (i, fmt) in ["%s %d", "%s %d", "%s %d/%d %.1f%%", "%s %d", "%s %d"]
+                .into_iter()
+                .enumerate()
+            {
+                let address = BASE + 0x5000 + i as u32 * 0x40;
+                put_ascii(c, address, fmt);
+                put(c, gp - 0x15c0 + i as u32 * 4, address);
+            }
+            put_ascii(c, 0x004a_2f30, "l*");
+            put_ascii(c, STR_EMPTY, "");
+            put_ascii(c, STR_BLANK_NAME, " ");
+            put(c, gp + 0xda0, 0x0048_dcd4);
+        }
         let up = stats_entry || seed % 9 != 0;
         put(c, LOBBY, if up { 1 + seed % 3 } else { 0 });
         put(c, LOBBY + 0x60, LIST);
@@ -6576,6 +6591,20 @@ mod chat_tests {
         160,
         "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 31; stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
     );
+    #[test]
+    fn ranking_formats_drop_only_an_unpaired_percent() {
+        for (input, expected) in [
+            ("%s %d%", "%s %d"),
+            ("%d%%", "%d%%"),
+            ("%d%%%", "%d%%"),
+            ("%d", "%d"),
+        ] {
+            let mut format = input.as_bytes().to_vec();
+            drop_dangling_percent(&mut format);
+            assert_eq!(format, expected.as_bytes());
+        }
+    }
+
     /// Typed only: the players' connections are asked for every 10000 frames of 60 Hz at any rate.
     #[test]
     fn chat_room_poll_follows_the_rate() {

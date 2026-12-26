@@ -1036,6 +1036,34 @@ mod tests {
                 let mut r = fakes::machine(c, seed, SALT ^ entry as u64, 0);
                 c.pc = entry;
                 elf_image(c);
+                if entry == 0x0032_b6e0 {
+                    // The two branches use separate pools for the same tests.
+                    crate::difftest::put_words(
+                        c,
+                        0x004a_0330,
+                        &[
+                            (1.0f32 / 3.).to_bits(),
+                            (1.0f32 / 6.).to_bits(),
+                            (1.0f32 / 9.).to_bits(),
+                            (1.0f32 / 18.).to_bits(),
+                            UNSET.0,
+                            DEGENERATE.0,
+                            DEGENERATE.0,
+                            FACING_LIMIT.0,
+                        ],
+                    );
+                    crate::difftest::put_words(
+                        c,
+                        0x004a_0354,
+                        &[
+                            DEGENERATE.0,
+                            FACING_LIMIT.0,
+                            UNSET.0,
+                            DEGENERATE.0,
+                            FACING_LIMIT.0,
+                        ],
+                    );
+                }
                 arm(c);
                 for cell in [CNT, CNT_TEST, CNT_UV, CNT_NODE, CNT_OFFSET] {
                     c.bus.write32(cell, 0);

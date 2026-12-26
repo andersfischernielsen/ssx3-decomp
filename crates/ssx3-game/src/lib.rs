@@ -56,8 +56,8 @@ pub mod audio_system;
 #[cfg(feature = "streaming")]
 pub mod native_files;
 pub mod plugin_host;
-#[cfg(feature = "rider_logic")]
-pub mod rider_logic;
+#[cfg(all(test, feature = "rider_logic"))]
+mod rider_logic;
 
 /// The configurable tick rate.
 pub mod tick;
@@ -82,8 +82,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(audio::OVERRIDES);
     #[cfg(feature = "streaming")]
     v.extend_from_slice(streaming::OVERRIDES);
-    #[cfg(feature = "rider_logic")]
-    v.extend_from_slice(rider_logic::OVERRIDES);
     #[cfg(feature = "audio_system")]
     v.extend_from_slice(audio_system::OVERRIDES);
     // The native system libraries last: they replace the register-level bodies above.

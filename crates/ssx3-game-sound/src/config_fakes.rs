@@ -70,6 +70,11 @@ pub(crate) const PARSER_HEADS: [u32; 3] =
 
 /// The game's texts and tables: `sscanf` finds its way with them.
 pub(crate) fn game_data(c: &mut Cpu) {
+    library_data(c);
+    parser_words(c);
+}
+
+pub(crate) fn library_data(c: &mut Cpu) {
     const RANGE: Range<usize> = 0x0045_0000..0x004a_4bf4;
     static DATA: OnceLock<Vec<u8>> = OnceLock::new();
     let data = DATA.get_or_init(|| {
@@ -84,6 +89,82 @@ pub(crate) fn game_data(c: &mut Cpu) {
     const REENT: u32 = 0x0045_4658;
     const FILES_SET_UP: u32 = 0x38;
     c.bus.write32(REENT + FILES_SET_UP, 1);
+}
+
+/// Grammar tokens, format strings and section names used by the test files.
+/// Use the same vocabulary as the configuration readers.
+pub(crate) fn parser_words(c: &mut Cpu) {
+    for (at, key) in [
+        (0x0048_28c0, "BASEPATH"),
+        (0x0048_28d0, "SPUBOARD"),
+        (0x0048_28e0, "MOUNTAIN"),
+        (0x0048_28f0, "TRANSPORT"),
+        (0x0048_2930, "CHARACTER"),
+        (0x0048_2940, "COLLISION"),
+        (0x0048_2950, "ARCADESFX"),
+        (0x0048_2960, "ARCADESPEECH"),
+        (0x0048_3118, "ANTICIPATE%d"),
+        (0x0048_3128, "ATTACK%d"),
+        (0x0048_3138, "MAXBEND%d"),
+        (0x0048_32d8, "%sheaders.big"),
+        (0x0048_32e8, "%slanghead.big"),
+        (0x0048_3470, "CATEGORY"),
+        (0x0048_3480, "PATHDATA"),
+        (0x0048_3490, "LOOPDATA"),
+        (0x0048_34a0, "BeatsPerMeasure"),
+        (0x0048_34b0, "MeasuresPerBar"),
+        (0x0048_34c0, "PhrasesPerBank"),
+        (0x0048_34d0, "BeatsPerPhrase"),
+        (0x0048_34e0, "PhraseAlign"),
+        (0x0048_34f0, "DelayCount"),
+        (0x0048_3500, "DelayFeedback"),
+        (0x0048_3510, "DelayTime"),
+        (0x0048_3520, "DelayLevel"),
+        (0x0048_3530, "Pathlevel"),
+        (0x0048_3540, "Asynclevel"),
+        (0x0048_3550, "SEDVALUE"),
+        (0x0048_3560, "DUCKTOLOOPS"),
+        (0x004a_3570, "GLOBAL"),
+        (0x004a_3578, "FE"),
+        (0x004a_3580, "MAIN"),
+        (0x004a_3588, "%s%s%s"),
+        (0x004a_3590, "data/"),
+        (0x004a_35a0, "WORLD"),
+        (0x004a_35a8, ""),
+        (0x004a_35b0, "BOARD"),
+        (0x004a_35b8, "CROWD"),
+        (0x004a_35c0, "AUX"),
+        (0x004a_35c8, "TRICKY"),
+        (0x004a_35d0, "LAND"),
+        (0x004a_35d8, "MUSIC"),
+        (0x004a_35e0, "DJ"),
+        (0x004a_35e8, "PA"),
+        (0x004a_35f0, "AMBIENT"),
+        (0x004a_35f8, "TIME"),
+        (0x004a_3608, "SONG"),
+        (0x004a_36e0, "%s%s"),
+        (0x004a_3708, "TRICK%d"),
+        (0x004a_3710, "FALL%d"),
+        (0x004a_3718, "DECAY%d"),
+        (0x004a_3720, "]"),
+        (0x004a_3728, "\""),
+        (0x004a_3730, "%f"),
+        (0x004a_3738, "%d"),
+        (0x004a_3740, "="),
+        (0x004a_37c8, "BIGFILE"),
+        (0x004a_37d0, "BANK"),
+        (0x004a_37f0, "TITLE"),
+        (0x004a_37f8, "ARTIST"),
+        (0x004a_3800, "ALBUM"),
+        (0x004a_3808, "ADDTOFE"),
+        (0x004a_3810, "MUSDATA"),
+        (0x004a_3818, "BPM"),
+        (0x004a_3820, "LOWPASS"),
+        (0x004a_3828, "PREVIEW"),
+        (0x004a_3830, "SONGBIG"),
+    ] {
+        difftest::put_c_str(c, at, key);
+    }
 }
 
 /// The next loads get `files`, each into its buffer. Behind a file is no NUL yet. What closes one

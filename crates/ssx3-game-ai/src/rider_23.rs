@@ -1239,6 +1239,23 @@ mod tests {
                 c.pc = entry;
                 arm(c);
                 elf_image(c);
+                if entry == 0x0011_d660 {
+                    crate::difftest::put_words(
+                        c,
+                        0x0049_b740,
+                        &[
+                            (-HALF_PI).0,
+                            HALF_PI.0,
+                            PI.0,
+                            PI.0,
+                            RAY_BELOW.0,
+                            RAY_RADIUS.0,
+                            YAW_OFFSET.0,
+                            TILT_MIN.0,
+                            PI.0,
+                        ],
+                    );
+                }
                 for off in (0..0x400).step_by(4) {
                     put32(c, SP - 0x400 + off, 0);
                 }
@@ -1551,10 +1568,15 @@ mod tests {
             },
         );
         let seeds = crate::difftest::seed_count(300);
-        // Both sides run every seed, and each run ends in the animation setup.
+        // Each side that runs reaches setup once per seed.
+        let sides = if crate::difftest::vectors::replay() {
+            1
+        } else {
+            2
+        };
         assert_eq!(
             counted(&REPOINTED),
-            2 * seeds,
+            sides * seeds,
             "setups with another controller"
         );
         if seeds == 300 {

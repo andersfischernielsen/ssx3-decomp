@@ -918,6 +918,54 @@ pub fn load_words(c: &mut Cpu) {
     }
 }
 
+/// The static colour initializers load 69 distinct scalars, reusing them
+/// across 56 RGBA records. Each index is the first destination lane for
+/// that load, in increasing order of source address.
+pub fn colour_pool(c: &mut Cpu, at: u32, lane: impl Fn(usize) -> u32) {
+    let mut fields = [
+        4, 8, 12, 15, 16, 20, 24, 27, 28, 32, 13, 14, 17, 18, 25, 26, 29, 33, 36, 39, 51, 34, 37,
+        38, 50, 87, 92, 86, 90, 85, 93, 94, 111, 119, 117, 129, 130, 110, 102, 105, 106, 109, 114,
+        113, 148, 155, 159, 167, 137, 153, 154, 157, 162, 165, 191, 195, 189, 194, 198, 201, 202,
+        211, 215, 205, 206, 209, 210, 213, 214,
+    ];
+    // The same 56 records are emitted by different translation units.
+    // Their scalar pools differ in load order (GP-relative lwc1 -> swc1).
+    match at {
+        0x0049_d1bc | 0x0049_f9ec | 0x0049_fc40 => (),
+        _ => fields[27..30].copy_from_slice(&[85, 86, 90]),
+    }
+    match at {
+        0x004a_0444 | 0x0049_e6b8 => {
+            fields[34..43].copy_from_slice(&[102, 105, 106, 109, 110, 114, 117, 129, 130])
+        }
+        0x0049_e97c => {
+            fields[9..21].copy_from_slice(&[13, 14, 17, 18, 25, 26, 29, 32, 36, 39, 51, 33]);
+            fields[32..44]
+                .copy_from_slice(&[117, 129, 130, 113, 111, 119, 102, 106, 105, 109, 110, 114]);
+            fields[47..54].rotate_left(1);
+            fields[59..63].rotate_left(2);
+        }
+        0x004a_0d44 => {
+            fields.swap(4, 5);
+            fields.swap(8, 9);
+            fields[37..42].rotate_left(1);
+        }
+        0x0049_e230 | 0x0049_e11c | 0x0049_dfd4 => {
+            fields[37] = 113;
+            fields[42..44].copy_from_slice(&[110, 114]);
+            if at == 0x0049_e11c {
+                fields.swap(33, 34);
+                fields.swap(35, 36);
+            } else if at == 0x0049_dfd4 {
+                fields[32..35].rotate_right(1);
+            }
+        }
+        0x0049_d1bc | 0x0049_f9ec | 0x0049_fc40 => (),
+        _ => unreachable!("unknown colour pool"),
+    }
+    put_words(c, at, &fields.map(lane));
+}
+
 /// Write the float constants a test's function reads from the image, as `(address, value)`: with
 /// [`elf_image`]'s hash words there its comparisons go one way for every seed. Of equal values
 /// each one after the first is a little larger, so that a constant read from the wrong address

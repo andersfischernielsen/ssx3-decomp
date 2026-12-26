@@ -2377,6 +2377,65 @@ pub(crate) mod tests {
     fn machine(c: &mut Cpu, seed: u32, salt: u64, unwind_period: u32) -> Rng {
         let mut rng = fakes::machine(c, seed, 0x4e34_3645_0000_0000 ^ salt, 0);
         difftest::elf_image(c);
+        if matches!(
+            salt,
+            0x001e_e8a0
+                | 0x001e_e690
+                | 0x001e_e46c
+                | 0x001e_cffc
+                | 0x001e_f624
+                | 0x001e_f850
+                | 0x001e_f924
+                | 0x001e_f468
+                | 0x001e_dc6c
+        ) {
+            // Format conversions and plausible timing constants for the text arms.
+            for (at, fmt) in [
+                (0x004a_12c0, "%d"),
+                (0x004a_2138, "%d"),
+                (0x004a_2298, "+%d"),
+                (0x004a_22a0, "%s"),
+                (0x004a_22b0, "%dX"),
+                (0x004a_22c0, "+%s"),
+                (0x004a_22c8, "Chain"),
+                (0x004a_22d8, "X%s"),
+                (0x0046_eb70, "%dX Chain"),
+                (0x0046_eb50, "GOAL: %d"),
+                (0x0046_ebc0, "Gather: +%s"),
+            ] {
+                difftest::put_c_str(c, at, fmt);
+            }
+            c.bus.write32(0x004a_2eec, 0);
+            // Give each arm its own phase factors and amplitude so a swapped address shows.
+            let pulses = [
+                0x0049_da28,
+                0x0049_da4c,
+                0x0049_da78,
+                0x0049_da94,
+                0x0049_daa8,
+                0x0049_dad0,
+                0x0049_dae4,
+            ];
+            for (i, at) in pulses.into_iter().enumerate() {
+                let i = i as f32;
+                let pulse = [
+                    (4.0 + i * 0.25) * std::f32::consts::PI,
+                    80.0 + i,
+                    0.2 + i * 0.01,
+                ];
+                difftest::put_words(c, at, &pulse.map(f32::to_bits));
+            }
+            for at in [0x0049_da70, 0x0049_da8c] {
+                difftest::put_words(c, at, &[0.3f32, 10.0 / 3.0].map(f32::to_bits));
+                difftest::put_words(c, at + 20, &[0.6f32, 10.0 / 3.0].map(f32::to_bits));
+            }
+            difftest::put_words(c, 0x0049_dadc, &[0.2f32, 5.0].map(f32::to_bits));
+            difftest::put_words(
+                c,
+                0x0049_db60,
+                &[1.0f32 / 60.0, 0.1, 0.6, 5.0 / 3.0, 0.6, 0.4].map(f32::to_bits),
+            );
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

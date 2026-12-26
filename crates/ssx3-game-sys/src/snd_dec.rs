@@ -3419,6 +3419,24 @@ mod tests {
             0x003c_d878,
             HEAVY,
             &|c, r, _| {
+                // Use a uniform quantizer and a two-state, three-bit alphabet.
+                // Both states include escapes, zero runs and signed samples.
+                for n in 0..10 {
+                    word(c, UTK_BIT_MASKS + 4 * n, (1 << n) - 1);
+                }
+                for i in 0..64 {
+                    word(c, RC_TABLE + 4 * i, ((i as f32 - 31.5) / 64.0).to_bits());
+                }
+                for i in 0..512 {
+                    let symbol = (i & 7) ^ (i >> 8);
+                    c.bus.write8(UTK_SYMBOLS + i, symbol as u8);
+                }
+                for sym in 0..8 {
+                    let at = UTK_CODES + 12 * sym;
+                    word(c, at, sym & 1);
+                    word(c, at + 4, 3);
+                    word(c, at + 8, (sym as f32 - 5.5).to_bits());
+                }
                 utk_obj(c, r, U, IN);
                 args(c, &[U]);
             },
