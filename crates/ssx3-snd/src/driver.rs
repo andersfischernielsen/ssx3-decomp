@@ -300,8 +300,13 @@ impl SndDriver {
         self.cfg = Some(p);
         let layout = layout_for(&p);
         if layout != self.layout {
+            // The resamplers' last samples belong to the old layout's planes
+            // (plane 0 is front right in quad, the centre in 5.1): a new
+            // layout starts from silence, as the first init does.
             self.layout = layout;
             self.pending = Pending::Silence;
+            self.out = Resampler::new();
+            self.planes = PlaneMixer::new();
         }
         let planes = (p.channels + p.aux) as usize;
         self.mix = IopMixer::new(p.iop_voices as usize, planes);
@@ -839,5 +844,42 @@ mod tests {
         let out = d.tick(&tags(1, &[], &[100; 4]), &[]);
         assert_eq!(out.layout, SpeakerLayout::Quad);
         assert!(out.audio.iter().skip(8).all(|&x| x == 100));
+    }
+
+    #[test]
+    fn a_new_layout_starts_without_the_old_planes() {
+        let mut d = init_aux(5, 1);
+        let out = d.tick(&tags(0, &[], &[1000; 6]), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Surround51);
+        assert!(out.audio.iter().skip(12).all(|&x| x == 1000));
+        let cfg = d.cfg.unwrap();
+        for (channels, aux, layout) in [
+            (4, 0, SpeakerLayout::Quad),
+            (2, 0, SpeakerLayout::Stereo),
+            (5, 1, SpeakerLayout::Surround51),
+        ] {
+            let planes = (channels + aux) as usize;
+            d.init(InitParams {
+                channels,
+                aux,
+                ..cfg
+            });
+            let out = d.tick(&tags(1, &[], &vec![1000; planes]), &[]);
+            assert_eq!(out.layout, layout);
+            // The first frame is the resamplers' initial state, not the old
+            // layout's last samples; from the third on the block plays.
+            let n = out.audio.len() / TICK_FRAMES;
+            assert!(out.audio[..n].iter().all(|&x| x == 0), "{layout:?}");
+            // Stereo plays through the SPU's master volume (0x3fff): 997.
+            let steady = if layout == SpeakerLayout::Stereo {
+                997
+            } else {
+                1000
+            };
+            assert!(
+                out.audio[2 * n..].iter().all(|&x| x == steady),
+                "{layout:?}"
+            );
+        }
     }
 }
