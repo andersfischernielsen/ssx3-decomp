@@ -47,6 +47,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
@@ -177,6 +178,7 @@ const R_SIDE_FORCE: u32 = 0x3f8;
 const R_NORMAL: u32 = 0x370;
 
 /// The model's scale (`k`).
+#[cfg(test)]
 const MODEL_SCALE: u32 = 0x140;
 
 /// The smoothed channels used here: the lean (0), the carve (2), the spin share (3), the grip
@@ -461,7 +463,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let step = lit(c, LIT_STEP);
     let dt = timescale * step;
     let model = read_rider(c, rider, |x| x.anim_model);
-    let k = rdf(c, model + MODEL_SCALE);
+    let k = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
     let hundred = fc(100.0);
     let slew = dt * hundred;
     let target = k * FpuF32::from_f32(row.powder_depth1_g);

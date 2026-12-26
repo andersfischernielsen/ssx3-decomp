@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{GameModule, OverlapList, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -85,7 +86,6 @@ const MINUS_ONE: u32 = 0xbf80_0000;
 const BOUNDS: u32 = 0x400;
 const COUNTER_A30: u32 = 0xa30;
 const POSITION: u32 = 0x110;
-const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const APP_MODULE: u32 = 0x84;
 const TREE_STAMP: u32 = 0xa0;
 const CONTROL_MODE: u32 = 0x70;
@@ -630,7 +630,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         let mut at = r + POSITION;
         if read_rider(c, r, |x| x.nis_show_board_visual_fx) != 0 {
             let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
-            let bones = rd32(c, model + MODEL_BONES);
+            let bones = read_model(c, model, |m| m.bones);
             at = bones.wrapping_add(bone << 5);
             // The probe reads the bone through a pointer: expose it; the skeleton stays typed.
             expose_skel_bone(c, model, bone);
@@ -751,6 +751,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_animation::animmodel::MODEL_BONES;
     // Rider offsets the fixtures write raw.
     const BRAKE_CUR: u32 = 0x214;
     const BRAKE_STEP: u32 = 0x218;

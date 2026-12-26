@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_ground_motion, read_railslide_motion, read_uber_grind_control,
     with_ground_motion,
@@ -128,6 +129,7 @@ const CURVE_X: [u32; 4] = [0x00, 0x08, 0x10, 0x18];
 const CURVE_Y: [u32; 4] = [0x04, 0x0c, 0x14, 0x1c];
 
 /// The section object's float.
+#[cfg(test)]
 const ORIGIN_SCALE: u32 = 0x140;
 
 /// A contact record (0x80 bytes): the point, the normal, the velocity (quads), the depth, the
@@ -393,7 +395,7 @@ pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let world = rd32(c, game + GAME_WORLD);
     let (index, origin) = read_rider(c, rider, |x| (x.surface_type as u32, x.anim_model));
     let table = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
-    let scale = rdf(c, origin + ORIGIN_SCALE);
+    let scale = FpuF32::from_f32(read_model(c, origin, |m| m.scale[0]));
     let (a, b) = match read_surf_prop(c, table, |t| {
         t.surf_data
             .get(index as usize)
@@ -685,7 +687,7 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
         )
     });
     let speed = FpuF32::from_f32(probe_speed) * FpuF32::from_f32(45.0);
-    let k = rdf(c, origin + ORIGIN_SCALE);
+    let k = FpuF32::from_f32(read_model(c, origin, |m| m.scale[0]));
     let shift = k * speed;
     let offset = vscale(side, vu(shift));
     let start = vadd(pos, offset);

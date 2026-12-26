@@ -44,7 +44,8 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{BoneRecord, MODEL_BONES, expose_skel_bone, skel_bone};
+use ssx3_game_animation::animmodel::{BoneRecord, expose_skel_bone, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
     GROUND_MOTION, RAILSLIDE_CONTROL, RIDER_HANDLER_STATE, WIPEOUT_MOTION, read_spin_control,
     read_wipeout_control, read_wipeout_motion, with_spin_control, with_wipeout_control,
@@ -114,7 +115,7 @@ const RIDER_VELOCITY: u32 = 0x1e0;
 /// velocity (`+0x30`) is what the animation speed reads as the owner's velocity.
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
 #[cfg(test)]
-const MODEL_POSES: u32 = MODEL_BONES;
+const MODEL_POSES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 /// The animation controller's scale (`+0x1c`); a sequence's speed (`+0x10`) and scale (`+0x90`).
 const ANIM_SCALE: u32 = 0x1c;
 const SEQ_SPEED: u32 = 0x10;
@@ -412,7 +413,7 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             let rider = rd32(c, this + WIPEOUT_RIDER);
             let owner = read_rider(c, rider, |x| x.rider_handler);
             // The callee reads the pose through a pointer: expose it; the skeleton stays typed.
-            let poses = rd32(c, model + MODEL_BONES);
+            let poses = read_model(c, model, |m| m.bones);
             expose_skel_bone(c, model, node2);
             let pose2_at = poses.wrapping_add(node2 << 5);
             let state = owner.wrapping_add(WIPEOUT_MOTION);

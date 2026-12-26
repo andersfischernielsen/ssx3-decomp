@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
 };
@@ -119,7 +120,9 @@ pub const R_HIT_FLOAT_B: u32 = 0xab0;
 
 /// The animation model: the bone array (`+0x2c`, 0x20 bytes a bone: position quad, rotation
 /// quaternion at `+0x10`) and the scale (`+0x140`).
+#[cfg(test)]
 pub const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
+#[cfg(test)]
 pub const MODEL_SCALE: u32 = 0x140;
 pub const BONE_SIZE_SHIFT: u32 = 5;
 pub const BONE_ROTATION: u32 = 0x10;
@@ -467,9 +470,9 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     c.sd(buf + RADII, lo);
     c.sd(buf + RADII + 8, hi);
     let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
-    let bones = rd32(c, model + MODEL_BONES);
+    let (bones, model_scale) = read_model(c, model, |m| (m.bones, m.scale[0]));
     let bone = bones.wrapping_add(index << BONE_SIZE_SHIFT);
-    let scale = rdf(c, model + MODEL_SCALE);
+    let scale = FpuF32::from_f32(model_scale);
 
     let Some(rec) = skel_bone(c, model, index) else {
         (c.hooks.fatal)(
@@ -519,7 +522,7 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let rider = rd32(c, state + WS_RIDER);
     let model = read_rider(c, rider, |r| r.anim_model);
     let ninety = FpuF32(0x42b4_0000);
-    let radius_scale = rdf(c, model + MODEL_SCALE) * ninety;
+    let radius_scale = FpuF32::from_f32(read_model(c, model, |m| m.scale[0])) * ninety;
     let tree = rd32(c, state + WS_TREE);
     c.f[12] = radius_scale.0;
     c.f[13] = ninety.0;
