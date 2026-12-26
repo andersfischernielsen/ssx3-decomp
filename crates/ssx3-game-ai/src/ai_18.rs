@@ -905,7 +905,7 @@ mod tests {
     const R_ANIM: u32 = 0x784;
     const R_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill, put_floats, put_vec};
+    use crate::difftest::{DATA, Rng, elf_image, fill, put_equal_floats, put_floats, put_vec};
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1104,7 +1104,7 @@ mod tests {
             old_check_spin,
             typed_check_spin,
             0x0013_08d8,
-            &|c, r, _seed| {
+            &|c, r, seed| {
                 rider_fixture(c, r);
                 let lits = [
                     (LIT_STICK_SCALE, 1.0 / 31.0),
@@ -1136,10 +1136,14 @@ mod tests {
                     (LIT_PRESS_HIGH, 0.85),
                     (LIT_PRESS_SPEED, 1.0 / 60.0),
                 ];
-                put_floats(
-                    c,
-                    &lits.map(|(off, v)| (GP_BASE.wrapping_add_signed(off), v)),
-                );
+                let lits = lits.map(|(off, v)| (GP_BASE.wrapping_add_signed(off), v));
+                // The hard step takes the lean to an end of the press window: exactly, as in the
+                // game, in half of the seeds.
+                if seed.is_multiple_of(2) {
+                    put_floats(c, &lits);
+                } else {
+                    put_equal_floats(c, &lits);
+                }
                 put32(c, SELF + BP_RIDER, RIDER);
                 let id = pick(r, &[0, 0, 0, 0, 1, 7]);
                 put32(c, SELF + BP_ID, id);

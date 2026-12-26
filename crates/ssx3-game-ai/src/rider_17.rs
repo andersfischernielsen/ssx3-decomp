@@ -1187,14 +1187,12 @@ mod tests {
                     &[
                         (GAME_GP - LIT_CLAMP, 555.56),
                         (GAME_GP - LIT_BUMP_MIN, 40.0),
-                        // The same as the threshold (a bump) or above it (a wipeout).
-                        (
-                            GAME_GP - LIT_FORCED,
-                            if seed % 4 == 0 { 650.0 } else { 599.97 },
-                        ),
                         (GAME_GP - LIT_WIPEOUT_MIN, 599.97),
                     ],
                 );
+                // The threshold itself, as in the game (a bump), or above it (a wipeout).
+                let forced = if seed % 4 == 0 { 650.0f32 } else { 599.97 };
+                put32(c, GAME_GP - LIT_FORCED, forced.to_bits());
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, OTHER, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x100);

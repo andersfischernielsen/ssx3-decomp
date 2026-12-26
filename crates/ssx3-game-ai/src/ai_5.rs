@@ -1365,7 +1365,7 @@ mod tests {
     const R_ANIM_STATE: u32 = 0x788;
     const R_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_equal_floats, put_floats};
 
     const SEEDS: u32 = 1500;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1550,8 +1550,9 @@ mod tests {
         fake_attrib s01 OVERRIDE_001495A8 f_001495a8__generated scripted_f;
     }
 
-    /// Every constant the function reads.
-    fn literals(c: &mut Cpu) {
+    /// Every constant the function reads. The turns it adds and the limits it compares them with
+    /// are equal, as in the game, in every other block of 128 seeds.
+    fn literals(c: &mut Cpu, seed: u32) {
         let pi = std::f32::consts::PI;
         let mut table = vec![
             // `Math_Atan2` of the stick: straight up, the half turn taken off, its dead zone.
@@ -1623,7 +1624,12 @@ mod tests {
             table.extend(octants.iter().copied().zip(eighths));
         }
         let at = |(offset, value): (i32, f32)| (GAME_GP.wrapping_add_signed(offset), value);
-        put_floats(c, &table.into_iter().map(at).collect::<Vec<_>>());
+        let table = table.into_iter().map(at).collect::<Vec<_>>();
+        if (seed / 128).is_multiple_of(2) {
+            put_equal_floats(c, &table);
+        } else {
+            put_floats(c, &table);
+        }
     }
 
     /// The pad, the object and the rider of one seed. Branches reached across the seeds: the
@@ -1647,7 +1653,7 @@ mod tests {
     fn fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         // The image first: the pool, the jump table and the tuning words' initial values.
         elf_image(c);
-        literals(c);
+        literals(c, seed);
         for off in (0..0x400).step_by(4) {
             put32(c, crate::difftest::SP - 0x400 + off, 0);
         }
@@ -1821,27 +1827,34 @@ mod tests {
         }
         put32(c, ANS_ANIM_ID, 0x11f);
         put32(c, ANS_ANIM_ENTRY, 2);
-        let direction = (n / 4 % 8) as f32 * PI / 4.0;
+        // Spin and flip of the eight directions.
+        let (spin, flip) = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+        ][(n / 4 % 8) as usize];
         match n % 4 {
             // The stick is pushed.
             0 => {
                 put32(c, SELF + PHASE, 3);
                 put32(c, PAD, 0x10 << 24);
                 put32(c, ANS_QUANT_ON, 1);
-                set(c, ANS_QUANT_FLIP, direction.sin().round());
-                set(c, ANS_QUANT_SPIN, direction.cos().round());
+                set(c, ANS_QUANT_FLIP, flip);
+                set(c, ANS_QUANT_SPIN, spin);
             }
             // The rider turns toward a target.
             1 => {
                 put32(c, SELF + PHASE, 1);
                 put32(c, SELF + TURNED, 1);
                 put32(c, SELF + RELEASED, 0);
-                for (cur, target, side) in [
-                    (SPIN, SPIN_TARGET, direction.cos()),
-                    (FLIP, FLIP_TARGET, direction.sin()),
-                ] {
+                for (cur, target, side) in [(SPIN, SPIN_TARGET, spin), (FLIP, FLIP_TARGET, flip)] {
                     set(c, SELF + cur, 1.0);
-                    set(c, SELF + target, 1.0 + 2.0 * side.round());
+                    set(c, SELF + target, 1.0 + 2.0 * side);
                 }
             }
             // The end of the jump is closer than the animation is long.
@@ -1942,7 +1955,7 @@ mod tests {
             let r = &mut r;
             c.hooks.miss = miss;
             elf_image(c);
-            literals(c);
+            literals(c, seed);
             let w = |c: &mut Cpu, a: u32, v: u32| c.bus.write32(a, v);
             // Runtime-computed globals past the image (gp+0x1ba0..): half
             // turn, epsilon, lean limits, gains, full turns, clamp.

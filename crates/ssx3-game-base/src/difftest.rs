@@ -921,12 +921,20 @@ pub fn load_words(c: &mut Cpu) {
 /// Write the float constants a test's function reads from the image, as `(address, value)`: with
 /// [`elf_image`]'s hash words there its comparisons go one way for every seed. Of equal values
 /// each one after the first is a little larger, so that a constant read from the wrong address
-/// shows.
+/// shows. Where the function compares equal ones, see [`put_equal_floats`].
 pub fn put_floats(c: &mut Cpu, constants: &[(u32, f32)]) {
     for (i, &(address, value)) in constants.iter().enumerate() {
         let repeats = constants[..i].iter().filter(|(_, v)| *v == value).count();
         c.bus
             .write32(address, value.to_bits() + 64 * repeats as u32);
+    }
+}
+
+/// [`put_floats`] with equal values left equal, as in the game: for the seeds of a function that
+/// compares one of them with another.
+pub fn put_equal_floats(c: &mut Cpu, constants: &[(u32, f32)]) {
+    for &(address, value) in constants {
+        c.bus.write32(address, value.to_bits());
     }
 }
 
