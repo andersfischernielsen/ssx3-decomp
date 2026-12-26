@@ -748,14 +748,12 @@ pub fn be_score_int_submit_placement(
     )?;
     let mut final_medal = medal;
     if best != u64::MAX {
-        let condition = if mode_full == 0 {
-            let timed = sx((best as u32 as i32).wrapping_mul(60) as u32);
+        let condition = if mode_full == 0 || mode_full == 4 {
+            // A race: the target is in seconds, `score` in ticks.
+            let timed = sx((best as u32).wrapping_mul(tick::rate(c)));
             (timed as i64) < (score as i64)
-        } else if mode_full != 4 {
-            (score as i64) < (best as i64)
         } else {
-            let timed = sx((best as u32 as i32).wrapping_mul(60) as u32);
-            (timed as i64) < (score as i64)
+            (score as i64) < (best as i64)
         };
         if !condition {
             final_medal = 0;
@@ -1343,7 +1341,7 @@ mod tests {
         if check_unwind(c) {
             return;
         }
-        c.g[V0][0] = 0;
+        c.g[V0][0] = cfg64(c, CFG_EVENT_TARGET);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -2507,7 +2505,7 @@ mod tests {
     // early return; callback B with RACE_B49 clear, its flag re-read (mutation skips C) and
     // mode 4/5 skipping callback C; reward GetInterface(0xd); RACE_B49 nonzero after reward
     // returns the sign-extended byte; RACE_B48 == 4 returns its byte; record target -1 and
-    // non--1 with timed (mode 0/4, best*60 wrapping compare) and score>=best arms, both medal
+    // non--1 with timed (mode 0/4, best*rate wrapping compare) and score>=best arms, both medal
     // outcomes; OnEventResult six-lane call including t0/t1 journal; unwinds at calls 0..9.
 
     pair!(
@@ -2638,6 +2636,31 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// The best medal goes to a time up to the target, in seconds, at every rate.
+    #[test]
+    fn be_score_int_submit_placement_race_target_follows_the_rate() {
+        const TARGET: u32 = 100;
+        let medal = |mode: u8, score: u32, hz: u32| {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, ENTRY_SUBMIT_PLACEMENT);
+            put64(&mut c, CFG_EVENT_TARGET, TARGET as u64);
+            put8(&mut c, RACE_GLOBAL + RACE_MODE, mode);
+            put8(&mut c, RACE_SETTINGS + RACE_B49, 0);
+            tick::set_for_test(&mut c, hz);
+            be_score_int_submit_placement(&mut c, SELF as u64, 0, 0, score as u64).unwrap();
+            c.bus.read32(JOURNAL + 8 * 5)
+        };
+        for hz in [60u32, 120, 240] {
+            for mode in [0u8, 4] {
+                assert_eq!(medal(mode, TARGET * hz, hz), 0, "mode {mode}, {hz} Hz");
+                assert_eq!(medal(mode, TARGET * hz + 1, hz), 1, "mode {mode}, {hz} Hz");
+            }
+            // A score event: the target is a score.
+            assert_eq!(medal(1, TARGET, hz), 0, "{hz} Hz");
+            assert_eq!(medal(1, TARGET - 1, hz), 1, "{hz} Hz");
+        }
     }
 
     // --- BEScoreInt_GetRecordLevel. ------------------------------------------------------------
