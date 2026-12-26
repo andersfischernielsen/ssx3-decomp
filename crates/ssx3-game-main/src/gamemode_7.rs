@@ -454,7 +454,7 @@ pub fn gm_handler0_pick_opponents(c: &mut Cpu) -> R<()> {
 // --- GMHandler1_OnRiderFinished (0x0023a760). --------------------------------------------------
 
 /// `void GMHandler1_OnRiderFinished(self, idx)` (0x23a760): record rider `idx`'s finish time
-/// (or 360000 for a DNF) in `self->tbl[heat-1][idx]` and the out flags unless the first
+/// (or [`crate::gamemode::out_time`] for a DNF) in `self->tbl[heat-1][idx]` and the out flags unless the first
 /// `AI_AllPlayersFinished`/rider-query check says it is already recorded; when the race is active
 /// and the rider's second query passes, estimate the still-running riders, copy the heat table
 /// to `D_00536640`, sort by time, update the heat/round state from the human rider's medal place
@@ -501,7 +501,8 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
             .wrapping_add((heat_prev as u32).wrapping_mul(HANDLER_ROW))
             .wrapping_add(idx_off);
         if dnf != 0 {
-            c.sw(slot, 0x0005_7e40);
+            let time = crate::gamemode::out_time(c);
+            c.sw(slot, time as u64);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         } else {
             c.sw(slot, finish_tick as u64);
@@ -1512,6 +1513,27 @@ mod tests {
             200,
             &a760_fixture,
         );
+    }
+
+    /// A rider who is out has 6000 s at every rate; one who finishes keeps the finish tick, also
+    /// where it is the same number.
+    #[test]
+    fn gm_handler1_out_time_follows_the_rate() {
+        for hz in [60u32, 120, 240] {
+            for (out, time) in [(1, 6000 * hz), (0, 360_000)] {
+                let mut c = crate::difftest::fresh();
+                // The race is not finished: the first heat's time of rider 0 is stored.
+                a760_fixture(&mut c, 0);
+                ssx3_game_base::tick::set_for_test(&mut c, hz);
+                with_rider(&mut c, RIDERS, |r| {
+                    r.did_not_finish = out;
+                    r.finish_tick = 360_000;
+                });
+                gm_handler1_on_rider_finished(&mut c, SELF as u64, 0).unwrap();
+                let got = (c.bus.read32(SELF + HANDLER_TABLE), c.bus.read32(OUT_FLAGS));
+                assert_eq!(got, (time, out as u32), "{hz} Hz");
+            }
+        }
     }
 
     // --- GMHandler8_PickOpponents (0x0023b0a8). ----------------------------------------------

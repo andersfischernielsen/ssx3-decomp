@@ -244,7 +244,7 @@ fn gm_handler8_forward(c: &mut Cpu, self_full: u64, stream_full: u64, slot: u32)
 // --- GMHandler8_OnRiderFinished (0x0023ae00). --------------------------------------------------
 
 /// `void GMHandler8_OnRiderFinished(self, int idx)` (0x23ae00): store rider `idx`'s finish time
-/// (or 360000 for a DNF) into `self->times[idx]` and the standings/out tables; when the race is
+/// (or [`crate::gamemode::out_time`] for a DNF) into `self->times[idx]` and the standings/out tables; when the race is
 /// active, estimate the missing finish times of the other riders, copy the times into the
 /// standings, sort them by time and clear the winner flag when the medal is not bronze-or-worse
 /// (`D_00536730[idx] >= 3`), then mark the manager at `+0x9c`. Returns the live `v0` (1 when the
@@ -268,8 +268,9 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let rider = race_rider(c, race2, idx_off);
         let dnf = read_rider(c, rider, |r| r.did_not_finish);
         if dnf != 0 {
-            c.sw(this.wrapping_add(idx_off).wrapping_add(4), 360_000);
-            c.sw(STANDINGS.wrapping_add(idx_off), 360_000);
+            let time = u64::from(crate::gamemode::out_time(c));
+            c.sw(this.wrapping_add(idx_off).wrapping_add(4), time);
+            c.sw(STANDINGS.wrapping_add(idx_off), time);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         } else {
             let finish_rider = race_rider(c, race as u32, idx_off);
@@ -431,7 +432,7 @@ pub fn gm_handler4_reset(c: &mut Cpu, self_full: u64) -> R<()> {
 // --- GMHandler4_OnRiderFinished (0x0023b468). --------------------------------------------------
 
 /// `void GMHandler4_OnRiderFinished(self, int p)` (0x23b468): store rider `p`'s finish tick in
-/// the standings; a DNF stores 360000 and the out flag, a finish past the handler's time limit
+/// the standings; a DNF stores [`crate::gamemode::out_time`] and the out flag, a finish past the handler's time limit
 /// clears the rider's flag and stores the out flag 0, otherwise the rider's flag is set and the
 /// medal comes from the gold/silver medal times (scaled by the game rate). Leaves the address
 /// of the written table entry in `v0`.
@@ -451,7 +452,8 @@ pub fn gm_handler4_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let rider2 = race_rider(c, race2, idx_off);
     let dnf = read_rider(c, rider2, |r| r.did_not_finish);
     if dnf != 0 {
-        c.sw(STANDINGS.wrapping_add(idx_off), 0x5_7e40);
+        let time = u64::from(crate::gamemode::out_time(c));
+        c.sw(STANDINGS.wrapping_add(idx_off), time);
         let race3 = race_ptr(c) as u32;
         let rider3 = race_rider(c, race3, idx_off);
         with_rider(c, rider3, |r| r.should_celebrate_at_finish = 0);
@@ -1740,6 +1742,34 @@ mod tests {
             assert_eq!(limit, limit60.wrapping_mul(hz / 60));
             assert_eq!(deadline, deadline60.wrapping_mul(hz / 60));
             assert_eq!(deadline, limit);
+        }
+    }
+
+    /// A rider who is out has 6000 s at every rate; one who finishes keeps the finish tick, also
+    /// where it is the same number.
+    #[test]
+    fn a_rider_who_is_out_has_the_same_seconds_at_every_rate() {
+        type Finished = fn(&mut Cpu, u64, u64) -> R<u32>;
+        let handlers: [(fn(&mut Cpu, u32), Finished); 2] = [
+            (gm4_finished_fixture, gm_handler4_on_rider_finished),
+            (gm8_finished_fixture, gm_handler8_on_rider_finished),
+        ];
+        for (fixture, finished) in handlers {
+            for hz in [60u32, 120, 240] {
+                for (out, time) in [(1, 6000 * hz), (0, 360_000)] {
+                    let mut c = crate::difftest::fresh();
+                    fixture(&mut c, 0);
+                    put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
+                    ssx3_game_base::tick::set_for_test(&mut c, hz);
+                    with_rider(&mut c, RIDERS, |r| {
+                        r.did_not_finish = out;
+                        r.finish_tick = 360_000;
+                    });
+                    finished(&mut c, SELF as u64, 0).unwrap();
+                    let got = (c.bus.read32(STANDINGS), c.bus.read32(OUT_FLAGS));
+                    assert_eq!(got, (time, out as u32), "{hz} Hz");
+                }
+            }
         }
     }
 

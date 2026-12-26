@@ -21,8 +21,8 @@
 //! `BEScoreInt_UpdateBestStats`, `BEScoreInt_CanSubmitScore`, `BEScoreInt_PlaceToMedal`) also
 //! stay by address so the call logs match. Floats in `BEScoreInt_SubmitRaceResult`'s timed-score
 //! scaling run on [`FpuF32`] in the old FPU operation order (`cvt.s.w` including the unsigned
-//! negative-register split, `mul.s` by the `gp - 0x6dec` literal `0x3c888889` (1/60), `cvt.w.s`);
-//! the old `.lit4` literal is embedded as its exact bit pattern.
+//! negative-register split, `mul.s`, `cvt.w.s`). The step is the game's own ([`tick::dt`], the
+//! value of the old `gp - 0x6dec` literal, 1/60 at the original rate).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
 //! `mult` LO/HI leftovers, the old stack temporaries in `SubmitRaceResult`/`SubmitPlacement`
@@ -40,6 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
 
@@ -122,9 +123,6 @@ const HIGH_SCORE_CHARACTER: u32 = 0x04;
 const HIGH_SCORE_NAME: u32 = 0x08;
 const HIGH_SCORE_COUNT: i64 = 5;
 
-/// The `gp - 0x6dec` `.lit4` literal `1.0f / 60.0f`.
-const INV60_BITS: u32 = 0x3c88_8889;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -170,12 +168,12 @@ fn store64_unaligned(c: &mut Cpu, a: u32, v: u64) {
     }
 }
 
-/// The timed-score conversion of `BEScoreInt_SubmitRaceResult`: `score * (1/60)` as the old FPU
-/// code does (`cvt.s.w` of the signed low word, or of the unsigned half/double split when the
-/// whole 64-bit register is negative, then `mul.s` and `cvt.w.s`), leaving the sign-extended
-/// 32-bit result.
+/// The timed-score conversion of `BEScoreInt_SubmitRaceResult`: `score * step` (ticks to seconds,
+/// 1/60 at the original rate) as the old FPU code does (`cvt.s.w` of the signed low word, or of
+/// the unsigned half/double split when the whole 64-bit register is negative, then `mul.s` and
+/// `cvt.w.s`), leaving the sign-extended 32-bit result.
 #[inline]
-fn scale_timed_score(score: u64) -> u64 {
+fn scale_timed_score(score: u64, step: f32) -> u64 {
     let f = if (score as i64) < 0 {
         let half = ((score as u32) >> 1) | ((score as u32) & 1);
         let v = FpuF32::from_i32(half as i32);
@@ -183,7 +181,7 @@ fn scale_timed_score(score: u64) -> u64 {
     } else {
         FpuF32::from_i32(score as i32)
     };
-    sx((f * FpuF32(INV60_BITS)).to_i32() as u32)
+    sx((f * FpuF32::from_f32(step)).to_i32() as u32)
 }
 
 /// Copy one `sRaceStats` (`0xac` bytes) as the old `SubmitRaceResult` sequence does: five
@@ -512,7 +510,7 @@ pub fn bescore_int_get_event_best_place(c: &mut Cpu, rider: u64, event: u64, pla
 /// `void BEScoreInt_SubmitRaceResult(BEScoreInt* self, int rider, tRiderStats* stats,
 /// unsigned int score)` (0x154ab8): copy the `0xac`-byte rider stats into the profile slot and
 /// clear its result; update best stats; insert the score into the event's top-5 table (timed
-/// scores are divided by 60 as PS2 floats) when eligible; update records and the character's
+/// scores go from ticks to seconds as PS2 floats) when eligible; update records and the character's
 /// event score. Returns the live `v0` (0 when the profile is out of range, `0x5305b0` when the
 /// final `RACE_B49` check suppresses the score update, else the last callee's whole `v0`).
 pub fn be_score_int_submit_race_result(
@@ -569,7 +567,7 @@ pub fn be_score_int_submit_race_result(
     let b48 = c.lb(RACE_SETTINGS.wrapping_add(RACE_B48));
     let timed = b48 == 0 || b48 == 5;
     let score_cur = if timed {
-        scale_timed_score(score)
+        scale_timed_score(score, tick::dt(c))
     } else {
         score
     };
@@ -750,14 +748,12 @@ pub fn be_score_int_submit_placement(
     )?;
     let mut final_medal = medal;
     if best != u64::MAX {
-        let condition = if mode_full == 0 {
-            let timed = sx((best as u32 as i32).wrapping_mul(60) as u32);
+        let condition = if mode_full == 0 || mode_full == 4 {
+            // A race: the target is in seconds, `score` in ticks.
+            let timed = sx((best as u32).wrapping_mul(tick::rate(c)));
             (timed as i64) < (score as i64)
-        } else if mode_full != 4 {
-            (score as i64) < (best as i64)
         } else {
-            let timed = sx((best as u32 as i32).wrapping_mul(60) as u32);
-            (timed as i64) < (score as i64)
+            (score as i64) < (best as i64)
         };
         if !condition {
             final_medal = 0;
@@ -2265,7 +2261,7 @@ mod tests {
             240,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_SUBMIT_RACE_RESULT);
-                put32(c, GAME_GP.wrapping_sub(0x6dec), INV60_BITS);
+                put32(c, GAME_GP.wrapping_sub(0x6dec), tick::STEP_60);
                 fill(c, &mut r, SELF, 0x400 / 4);
                 fill(c, &mut r, STATS, 0x200 / 4);
                 fill(c, &mut r, TABLE - 0x40, 0x400 / 4);
@@ -2348,7 +2344,7 @@ mod tests {
                     (600 + (seed as u64 % 1200)) as u64
                 };
                 let score_cur = if timed {
-                    scale_timed_score(score)
+                    scale_timed_score(score, f32::from_bits(tick::STEP_60))
                 } else {
                     score
                 };
@@ -2462,6 +2458,50 @@ mod tests {
         );
     }
 
+    /// A race time is recorded in seconds at every rate, a score as it is.
+    #[test]
+    fn be_score_int_submit_race_result_records_seconds_at_every_rate() {
+        const SCORE_EVENT: u8 = 1;
+        let run = |event_type: u8, score: u32, hz: u32| {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, ENTRY_SUBMIT_RACE_RESULT);
+            put64(&mut c, CFG_CAN_SUBMIT, 1);
+            put64(&mut c, CFG_TABLE, TABLE as u64);
+            put64(&mut c, CFG_NAME_PTR, NAME as u64);
+            put8(&mut c, RACE_SETTINGS + RACE_B48, event_type);
+            put8(&mut c, RACE_SETTINGS + RACE_B49, 0);
+            // A board that any time and any score gets onto as number one.
+            let last = if event_type == SCORE_EVENT { 0 } else { 6001 };
+            for i in 0..HIGH_SCORE_COUNT as u32 {
+                put32(
+                    &mut c,
+                    TABLE + i * HIGH_SCORE_STRIDE + HIGH_SCORE_VALUE,
+                    last,
+                );
+            }
+            tick::set_for_test(&mut c, hz);
+            be_score_int_submit_race_result(&mut c, SELF as u64, 0, STATS as u64, score as u64)
+                .unwrap();
+            // The board's first entry, and the career's value (the last call's fourth argument).
+            (c.bus.read32(TABLE + HIGH_SCORE_VALUE), c.g[A3][0] as u32)
+        };
+        for hz in [60u32, 120, 240] {
+            for event_type in [0u8, 5] {
+                for (seconds, part) in [(62, 0), (62, 59), (175, 1)] {
+                    let ticks = (seconds * 60 + part) * (hz / 60);
+                    let got = run(event_type, ticks, hz);
+                    assert_eq!(got, (seconds, seconds), "{ticks} ticks at {hz} Hz");
+                }
+            }
+            // A rider who is out: 6000 s in ticks. At 240 Hz a finish can have the count that this
+            // is at 60 Hz: 25:00.
+            assert_eq!(run(0, 6000 * hz, hz), (6000, 6000), "{hz} Hz");
+            let same = 360_000 / hz;
+            assert_eq!(run(0, 360_000, hz), (same, same), "{hz} Hz");
+            assert_eq!(run(SCORE_EVENT, 7612, hz), (7612, 7612), "{hz} Hz");
+        }
+    }
+
     // --- BEScoreInt_SubmitPlacement. -----------------------------------------------------------
     // Branches: profile out of signed-64 range (returns 0xb0); result stored at
     // self+profile*0xb0+0xcc; mode 4/5 override (result zero -> medal 1, nonzero -> -1) and
@@ -2470,7 +2510,7 @@ mod tests {
     // early return; callback B with RACE_B49 clear, its flag re-read (mutation skips C) and
     // mode 4/5 skipping callback C; reward GetInterface(0xd); RACE_B49 nonzero after reward
     // returns the sign-extended byte; RACE_B48 == 4 returns its byte; record target -1 and
-    // non--1 with timed (mode 0/4, best*60 wrapping compare) and score>=best arms, both medal
+    // non--1 with timed (mode 0/4, best*rate wrapping compare) and score>=best arms, both medal
     // outcomes; OnEventResult six-lane call including t0/t1 journal; unwinds at calls 0..9.
 
     pair!(
@@ -2601,6 +2641,31 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// The best medal goes to a time up to the target, in seconds, at every rate.
+    #[test]
+    fn be_score_int_submit_placement_race_target_follows_the_rate() {
+        const TARGET: u32 = 100;
+        let medal = |mode: u8, score: u32, hz: u32| {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, ENTRY_SUBMIT_PLACEMENT);
+            put64(&mut c, CFG_EVENT_TARGET, TARGET as u64);
+            put8(&mut c, RACE_GLOBAL + RACE_MODE, mode);
+            put8(&mut c, RACE_SETTINGS + RACE_B49, 0);
+            tick::set_for_test(&mut c, hz);
+            be_score_int_submit_placement(&mut c, SELF as u64, 0, 0, score as u64).unwrap();
+            c.bus.read32(JOURNAL + 8 * 5)
+        };
+        for hz in [60u32, 120, 240] {
+            for mode in [0u8, 4] {
+                assert_eq!(medal(mode, TARGET * hz, hz), 0, "mode {mode}, {hz} Hz");
+                assert_eq!(medal(mode, TARGET * hz + 1, hz), 1, "mode {mode}, {hz} Hz");
+            }
+            // A score event: the target is a score.
+            assert_eq!(medal(1, TARGET, hz), 0, "{hz} Hz");
+            assert_eq!(medal(1, TARGET - 1, hz), 1, "{hz} Hz");
+        }
     }
 
     // --- BEScoreInt_GetRecordLevel. ------------------------------------------------------------
