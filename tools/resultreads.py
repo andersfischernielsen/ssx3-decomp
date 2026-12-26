@@ -37,6 +37,10 @@ INDIRECT = {
     # cFEStateCharSelect_HandleInput (1802a0: slot +0x124) and cFEStateCharEquip_HandleInput
     'f0': [0x001802a0, 0x001802c0, 0x001802e0],  # FEUIInput_GetCamZoom, _GetCamPan, _GetCamRotate
     'v0': [
+        # Slots whose callers read the result: App_RunModuleLoop (31700c), SndBank_SetMemory (28b5ec),
+        # cPS2MemCard_MarkSlotsWithoutSpace (2c62c0), cFELoadScreen_Render (233a20),
+        # PS2GraphicsMan_WaitForRenderIdle (369c9c)
+        0x00232cf8, 0x0028bf10, 0x002c5338, 0x00395f60, 0x00395f80,
         # FEUIInput_IsStart .. _IsCamRotate: the HandleInput methods of the menu states
         *range(0x0017fe80, 0x001802a0, 0x20),
         # cFEStateRewardGallery_IsItemOwned: cFEStateRewardGallery_UpdateItemInfo (slot +0x12c)
