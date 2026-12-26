@@ -3,8 +3,8 @@
 //! progress updates, the look-ahead helpers, the distance to the finish, the `AirPredictor`
 //! constructor, the rider destructor, the jump marker search and the attack-back decision.
 //!
-//! The rider is the typed `race::Rider` (`read_rider` / `with_rider`); the AI actor and the paths
-//! stay in guest RAM where the register-level code still reads them, through the named offsets
+//! The rider is the typed `race::Rider` (`read_rider` / `with_rider`); the paths are the typed `race::TrackPath` /
+//! `AiPath` (`read_path`, `read_track_path`); the AI actor stays in guest RAM where the register-level code still reads them, through the named offsets
 //! below, as do the rider fields handed to register-level callees by address. Calls into code that is still register-level (the
 //! path queries, the path selection, the race event handler, the maths library, the rider's
 //! virtual methods) stay `gcall`/`gvcall`s by address, so the call logs match the old bodies'. The
@@ -36,7 +36,8 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{
-    Ai, GameModule, read_rider, with_air_predictor, with_path_info, with_rider,
+    Ai, GameModule, read_path, read_rider, read_track_path, with_air_predictor, with_path_info,
+    with_rider,
 };
 use ssx3_game_base::tick;
 
@@ -112,8 +113,16 @@ const SLOT_ATTACKING: u32 = 8;
 
 /// A path: vtable pointer (slot 1: segment query, slot 2: event test; slot 1 of a track: marker
 /// query) and total length.
-const PATH_VTABLE: u32 = 0x34;
-const PATH_LENGTH: u32 = 0x38;
+/// `gvcall` on a path: the vtable (`+0x34`) comes from the typed path.
+fn path_vcall(c: &mut Cpu, path: u32, slot: u32, a: &[u32]) -> R<u32> {
+    let vt = read_path(c, path, |p| p.vtable);
+    let at = vt.wrapping_add(slot * 8);
+    let delta = c.lh(at) as u32;
+    let f = c.lw(at.wrapping_add(4)) as u32;
+    let mut args = vec![path.wrapping_add(delta)];
+    args.extend_from_slice(a);
+    gcall(c, f, args)
+}
 const SLOT_SEGMENT: u32 = 1;
 const SLOT_EVENT: u32 = 2;
 const SLOT_MARKERS: u32 = 1;
@@ -349,7 +358,7 @@ pub fn rider_update_dist_to_finish(
     let (path, prev) = read_rider(c, rider, |x| (x.track_path, x.min_distance_left));
     let prev = FpuF32::from_f32(prev);
     c.f[12] = prev.0;
-    let length = rdf(c, path.wrapping_add(PATH_LENGTH));
+    let length = FpuF32::from_f32(read_track_path(c, path, |p| p.base_distance_left));
     let dist = length - along;
     with_rider(c, rider, |x| x.dist_to_finish = dist.to_f32());
     let segment = rider.wrapping_add(R_RACE_ENTRIES);
@@ -357,7 +366,7 @@ pub fn rider_update_dist_to_finish(
     if !dist.lt(prev) {
         // Not closer: refresh the segment cache at the old distance.
         c.f[13] = c.f[12];
-        let r = gvcall(c, path, PATH_VTABLE, SLOT_SEGMENT, &[segment, 0xc])?;
+        let r = path_vcall(c, path, SLOT_SEGMENT, &[segment, 0xc])?;
         with_rider(c, rider, |x| x.num_path_events_cur = r as i32);
         return Ok(());
     }
@@ -397,7 +406,7 @@ pub fn rider_update_dist_to_finish(
     });
     c.f[12] = FpuF32::from_f32(prev).0;
     c.f[13] = FpuF32::from_f32(dist).0;
-    let r = gvcall(c, path, PATH_VTABLE, SLOT_SEGMENT, &[segment, 0xc])?;
+    let r = path_vcall(c, path, SLOT_SEGMENT, &[segment, 0xc])?;
     let now = dist_to_finish(c, rider);
     with_rider(c, rider, |x| {
         x.num_path_events_cur = r as i32;
@@ -457,7 +466,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                 });
                 c.f[12] = FpuF32::from_f32(prev).0;
                 c.f[13] = FpuF32::from_f32(dist).0;
-                let event = gvcall(c, path, PATH_VTABLE, SLOT_EVENT, &[])?;
+                let event = path_vcall(c, path, SLOT_EVENT, &[])?;
                 if event != 0 {
                     gcall(c, SELECT_RACE_PATH, [rider, 0])?;
                 }
@@ -622,7 +631,7 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                 // The path's event test: virtual slot 2 of the path, the arc length in `f12`.
                 let (path, arc_len) = read_rider(c, rider, |x| (x.ai_path, x.prev_path_param));
                 c.f[12] = FpuF32::from_f32(arc_len).0;
-                let event = gvcall(c, path, PATH_VTABLE, SLOT_EVENT, &[])?;
+                let event = path_vcall(c, path, SLOT_EVENT, &[])?;
                 if event != 0 {
                     gcall(c, SELECT_AI_PATH, [rider, 0])?;
                 }
@@ -763,7 +772,7 @@ fn find_jump_marker(
     let (dist, x) = (FpuF32::from_f32(dist), FpuF32::from_f32(x));
     c.f[12] = x.0;
     c.f[13] = (dist + fc(300.0)).0;
-    let count = gvcall(c, track, PATH_VTABLE, SLOT_MARKERS, &[buf, MARKER_MAX])? as i32;
+    let count = path_vcall(c, track, SLOT_MARKERS, &[buf, MARKER_MAX])? as i32;
     if count <= 0 {
         return Ok(0);
     }
@@ -1025,6 +1034,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
+    const PATH_VTABLE: u32 = 0x34;
+    const PATH_LENGTH: u32 = 0x38;
     const R_RACE_ENTRY_COUNT: u32 = 0x59c;
     const R_DIST: u32 = 0x4d0;
     const R_DIST_PREV: u32 = 0x4d4;

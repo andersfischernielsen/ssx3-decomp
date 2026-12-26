@@ -362,7 +362,10 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     let (path, dist, side) = read_rider(c, rider, |r| (r.ai_path, r.prev_path_param, r.path_param));
     c.f[12] = FpuF32::from_f32(dist).0;
     c.f[13] = (FpuF32::from_f32(side) + FpuF32::from_f32(50.0)).0;
-    let n = gvcall(c, path, PATH_VTABLE, PATH_SLOT_EVENTS, &[buf, MAX_EVENTS])? as i32;
+    // The query is a virtual that only reads the path's guest bytes.
+    let n = c.peek_at(&[path], |c| {
+        gvcall(c, path, PATH_VTABLE, PATH_SLOT_EVENTS, &[buf, MAX_EVENTS])
+    })? as i32;
     if n > MAX_EVENTS as i32 {
         (c.hooks.fatal)(
             c,
@@ -409,7 +412,7 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         let target = buf.wrapping_add(PREWIND_VEC_TARGET);
         wrq(c, out, half);
         c.f[12] = rd32(c, buf.wrapping_add(i * EVENT_SIZE + EVENT_PARAM_END));
-        gcall(c, PATH_GET_POINT, [out, path, 0])?;
+        c.peek_at(&[path], |c| gcall(c, PATH_GET_POINT, [out, path, 0]))?;
         let point = rdq(c, out);
         wrq(c, target, sub4(point, half));
         c.lend_span(own, COMPUTER_FIELDS_LEN, |c| {
