@@ -37,6 +37,7 @@ macro_rules! test_ports {
 pub mod events;
 pub mod font;
 pub mod guest;
+pub mod hud;
 pub mod input;
 pub mod mmi;
 pub mod object_calls;
@@ -45,6 +46,7 @@ pub mod qsort;
 pub mod race;
 pub mod section_cache;
 pub mod tick;
+pub mod ui;
 pub mod waits;
 pub mod world;
 pub mod world_painter;
