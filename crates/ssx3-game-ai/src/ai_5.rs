@@ -1391,8 +1391,6 @@ mod tests {
     const ANS_QUANT_ON: u32 = ANSWERS + 32;
     const ANS_QUANT_FLIP: u32 = ANSWERS + 36;
     const ANS_QUANT_SPIN: u32 = ANSWERS + 40;
-    /// The animation controller's `frame_rate_factor`.
-    const MODEL_SPEED: u32 = 0x1c;
     /// The model's speed when its animation was last played.
     const PLAYED_SPEED: u32 = ANSWERS + 44;
     /// The scripts of integer and float results the scripted callees answer from.
@@ -1505,7 +1503,8 @@ mod tests {
     /// `Anim_PlayAnim(model, ..)`: keeps the speed the model has then, which the caller writes over
     /// afterwards.
     fn play(c: &mut Cpu) -> u32 {
-        let speed = c.bus.read32(c.g[A0][0] as u32 + MODEL_SPEED);
+        let model = c.g[A0][0] as u32;
+        let speed = ssx3_game_base::anim::read_anim(c, model, |a| a.frame_rate_factor.to_bits());
         c.bus.write32(PLAYED_SPEED, speed);
         scripted(c)
     }
