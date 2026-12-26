@@ -10,9 +10,19 @@ license.workspace = true
 ssx3-core = { path = "../ssx3-core" }
 cpal = "0.18"
 
-# The default output device's speaker order (`order::host`).
+# The default output device's speaker order (`order::host`) and type.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+# Native surround: the spatial mixer audio unit (`spatial_macos`).
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = [
+    "std",
+    "AUComponent",
+    "AudioComponent",
+    "AudioOutputUnit",
+    "AudioUnitProperties",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

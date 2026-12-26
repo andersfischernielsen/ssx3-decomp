@@ -28,6 +28,8 @@ mod device;
 pub mod hrir;
 pub mod layout;
 pub mod order;
+#[cfg(target_os = "macos")]
+mod spatial_macos;
 mod wav;
 
 use std::collections::VecDeque;
