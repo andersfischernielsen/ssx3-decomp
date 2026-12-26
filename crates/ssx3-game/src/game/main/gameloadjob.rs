@@ -483,7 +483,7 @@ pub fn game_module_load_native(
 mod tests {
     use super::*;
     use crate::difftest::fakes::mix;
-    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, fresh, scramble};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, fresh, scramble, vectors};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::cell::{Cell, RefCell};
 
@@ -714,17 +714,17 @@ mod tests {
     fn child_run() {
         let seeds = crate::difftest::seed_count(160);
         let mut total = 0;
-        if crate::difftest::vectors::replay() {
-            // A replay has no old body: the typed side alone, every seed, still making its calls.
-            for seed in 0..seeds {
-                total += run(typed, seed).1.len();
-            }
-            assert!(total > 0, "no calls recorded");
-            return;
-        }
         for seed in 0..seeds {
-            let (a, calls_a, skip) = run(ssx3_ee::s05::f_0022ebc8__generated, seed);
-            let (b, calls_b, _) = run(typed, seed);
+            let (b, calls_b, skip) = run(typed, seed);
+            if vectors::replay() {
+                total += calls_b.len();
+                let mut outcome = vectors::Digest::default();
+                calls_b.iter().flatten().for_each(|v| outcome.u64(*v));
+                outcome.ram(&b, &[skip]);
+                vectors::check_outcome(seed, &outcome);
+                continue;
+            }
+            let (a, calls_a, _) = run(ssx3_ee::s05::f_0022ebc8__generated, seed);
             total += calls_a.len();
             assert_eq!(calls_a.len(), calls_b.len(), "seed {seed}: number of calls");
             for (i, (x, y)) in calls_a.iter().zip(&calls_b).enumerate() {

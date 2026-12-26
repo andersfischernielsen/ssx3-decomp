@@ -16,6 +16,8 @@ use super::{DATA, GAME_GP, Rng, SP, check, fill, scramble};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::prof::trace::BoundaryCall;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 pub const LOG: u32 = 0x0090_0000;
 pub const LOG_NEXT: u32 = LOG;
@@ -67,9 +69,92 @@ pub fn covered(
 /// the same guest calls with the same arguments, and leave the same RAM, as `old` (the
 /// register-level body), apart from the stack window below the fixture's `sp`. The fakes answer
 /// from the call index alone here (`fake_det`), so the two runs see the same results whatever
-/// the registers and cycles hold. `v0` and the registers are not compared.
+/// the registers and cycles hold. Of the registers only the result is compared: `v0` or `f0`, when
+/// the function at the fixture's `pc` returns one ([`results`]). Both runs must come back, or stop
+/// in the same fake.
 pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
+}
+
+/// How a run of a function ended.
+#[derive(Debug, PartialEq)]
+enum End {
+    /// It came back to its caller, with these results ([`results`]).
+    Returned { v0: Option<u64>, f0: Option<u32> },
+    /// It did not: the mark of the fake that unwound, or `None` where the address says nothing
+    /// (a throw, a jump table without the entry: the typed side has no such place).
+    Stopped(Option<u32>),
+}
+
+impl End {
+    /// The end of the run of the function at `pc` that was called from `ra`.
+    fn of(c: &Cpu, pc: u32, ra: u32, stack: &std::ops::Range<u32>) -> Self {
+        if c.pc != ra {
+            return Self::Stopped((c.pc >> 16 == 0xdead).then_some(c.pc));
+        }
+        let results = results(pc);
+        Self::Returned {
+            v0: results
+                .v0
+                .map(|bits| super::vectors::value_or_stack(c.g[V0][0], stack) & bits),
+            f0: results.f0.then_some(c.f[0]),
+        }
+    }
+
+    /// A function that came back without a result adds nothing.
+    fn record(&self, d: &mut super::vectors::Digest) {
+        match *self {
+            Self::Returned { v0: None, f0: None } => {}
+            Self::Returned { v0, f0 } => {
+                d.u64(0);
+                for v in v0.into_iter().chain(f0.map(u64::from)) {
+                    d.u64(v);
+                }
+            }
+            Self::Stopped(mark) => {
+                d.u64(1);
+                d.u64(mark.unwrap_or(0).into());
+            }
+        }
+    }
+}
+
+/// The result registers of a function: the bits of `v0` that count, and whether `f0` does.
+#[derive(Clone, Copy, Default)]
+struct Results {
+    v0: Option<u64>,
+    f0: bool,
+}
+
+/// What the function at `pc` returns (`results.tsv`).
+fn results(pc: u32) -> Results {
+    static RESULTS: LazyLock<HashMap<u32, Results>> = LazyLock::new(|| {
+        include_str!("results.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| {
+                let (address, registers) = line.split_once('\t').expect("address, registers");
+                let mut results = Results::default();
+                for register in registers.split(',') {
+                    match register {
+                        "v0" => results.v0 = Some(u64::MAX),
+                        "v0:32" => results.v0 = Some(u32::MAX.into()),
+                        "f0" => results.f0 = true,
+                        _ => panic!("results.tsv: {line}"),
+                    }
+                }
+                let address = u32::from_str_radix(address, 16).expect("hex address");
+                (address, results)
+            })
+            .collect()
+    });
+    RESULTS.get(&pc).copied().unwrap_or_default()
+}
+
+/// The frames below the fixture's `sp`: the two sides lay their buffers out differently there, so
+/// pointers into them count as equal.
+fn stack_window(sp: u32) -> std::ops::Range<u32> {
+    sp.wrapping_sub(0x4000)..sp
 }
 
 /// [`boundary`] with the unwinds [`machine`] schedules at [`LOG_UNWIND_AT`]: that fake call unwinds
@@ -166,6 +251,17 @@ pub fn late_stop(seed: u32) -> u32 {
     }
 }
 
+/// Run an old body that goes on where the game never does (behind a call that does not return
+/// there, through a jump table entry that is wrong on purpose), so that its end finds the return
+/// address of its own last call. The typed side just returns: so does the old one here.
+pub fn run_past_last_call(c: &mut Cpu, old: fn(&mut Cpu)) {
+    let ra = c.g[RA][0] as u32;
+    old(c);
+    if c.pc == c.g[RA][0] as u32 {
+        c.pc = ra;
+    }
+}
+
 /// For a fixture's own fakes, last: counts the call, and if [`boundary_mapped_unwinding`] scheduled
 /// it, sets the `pc` of an unwound call.
 pub fn may_unwind(c: &mut Cpu) {
@@ -205,10 +301,15 @@ fn boundary_inner(
             c.hooks.irq_enable = rec_irq_enable;
             c.hooks.start_job = rec_start_job;
             let sp = c.g[29][0] as u32;
+            let (pc, ra) = (c.pc, c.g[RA][0] as u32);
             DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
             MAP.with(|m| m.set(map));
             ssx3_ee_rt::prof::trace::start_boundary();
-            f(&mut c);
+            if generated {
+                super::run_generated(&mut c, f);
+            } else {
+                f(&mut c);
+            }
             c.flush_objects();
             MAP.with(|m| m.set(None));
             let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
@@ -224,22 +325,19 @@ fn boundary_inner(
                     Map::As(r) | Map::AsWith(r, _) => log.push(mapped(t, r)),
                 }
             }
-            (c, log, sp)
+            let end = End::of(&c, pc, ra, &stack_window(sp));
+            (c, log, sp, end)
         };
         if super::vectors::replay() {
-            let (b, log_b, sp) = run(typed, false);
+            let (b, log_b, sp, end) = run(typed, false);
             total_calls += log_b.len();
-            super::vectors::check_outcome(seed, &boundary_digest(&b, &log_b, sp, skip));
+            super::vectors::check_outcome(seed, &boundary_digest(&b, &log_b, sp, &end, skip));
             continue;
         }
-        let (a, log_a, sp) = run(old, true);
+        let (a, log_a, sp, end_a) = run(old, true);
         // The typed side's register-level callees make kernel calls too: the same map.
-        let (b, log_b, _) = run(typed, false);
+        let (b, log_b, _, end_b) = run(typed, false);
         total_calls += log_a.len();
-        if UNWINDS.with(|u| u.get()).is_some() {
-            let stop = |c: &Cpu| (c.pc >> 16 == 0xdead).then_some(c.pc);
-            assert_eq!(stop(&a), stop(&b), "seed {seed}: stopped at");
-        }
         assert!(
             log_a.len() == log_b.len(),
             "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
@@ -248,10 +346,9 @@ fn boundary_inner(
             log_a.iter().map(|k| k.args[0]).collect::<Vec<_>>(),
             log_b.iter().map(|k| k.args[0]).collect::<Vec<_>>()
         );
+        let stack = stack_window(sp);
+        let stacky = |v: u64| stack.contains(&(v as u32));
         for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
-            // Pointers into the stack below the fixture's `sp` (buffers the two sides lay out
-            // differently) count as equal.
-            let stacky = |v: u64| (sp.wrapping_sub(0x4000)..sp).contains(&(v as u32));
             let mut y = *y;
             for i in 1..5 {
                 if stacky(x.args[i]) && stacky(y.args[i]) {
@@ -269,6 +366,12 @@ fn boundary_inner(
             );
             super::audit_extended(x, &y, seed, i);
         }
+        assert!(
+            end_a == end_b,
+            "seed {seed}: ended with {end_a:x?} vs {end_b:x?} (pc {:08x}, {:08x})",
+            a.pc,
+            b.pc
+        );
         let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
         ranges.extend(skip.iter().cloned());
         let d = super::ram_diff_skipping(&a, &b, &ranges);
@@ -278,20 +381,22 @@ fn boundary_inner(
 }
 
 /// What [`boundary`] compares, from the typed machine alone (`vectors`): the calls and their
-/// arguments (pointers into the stack window as one token) and RAM outside the stack window
-/// below `sp` and `skip`.
+/// arguments (pointers into the stack window as one token), the result, and RAM outside the stack
+/// window below `sp` and `skip`.
 fn boundary_digest(
     b: &Cpu,
     log: &[BoundaryCall],
     sp: u32,
+    end: &End,
     skip: &[std::ops::Range<u32>],
 ) -> super::vectors::Digest {
     let mut d = super::vectors::Digest::default();
     d.u64(log.len() as u64);
-    let stack = sp.wrapping_sub(0x4000)..sp;
+    let stack = stack_window(sp);
     for k in log {
         d.call(k, &stack);
     }
+    end.record(&mut d);
     let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
     ranges.extend(skip.iter().cloned());
     d.ram(b, &ranges);
@@ -1042,6 +1147,56 @@ mod machine_rt_tests {
         for args in [&[][..], &["a::test"], &own[..2], &["--test-threads=4"]] {
             assert!(!child(Some("a::test"), args), "{args:?}");
         }
+    }
+
+    /// Every difference in how a run ended shows, live and in the recorded digest.
+    #[test]
+    fn different_ends_differ() {
+        const RETURNS_V0: u32 = 0x0010_0610;
+        const RETURNS_LOW_V0: u32 = 0x0041_e9e0;
+        const RETURNS_F0: u32 = 0x0010_0250;
+        const RETURNS_NOTHING: u32 = 0x0010_0000;
+        let ends = |pc: u32, ends: &[(u32, u64, u32)]| {
+            let mut c = super::super::fresh();
+            let ends = ends.iter().map(|&(at, v0, f0)| {
+                (c.pc, c.g[V0][0], c.f[0]) = (at, v0, f0);
+                let end = End::of(&c, pc, super::super::RA, &stack_window(SP));
+                let mut digest = crate::difftest::vectors::Digest::default();
+                end.record(&mut digest);
+                (end, digest.value())
+            });
+            ends.collect::<Vec<_>>()
+        };
+        let all_differ = |ends: Vec<(End, u32)>| {
+            for (i, a) in ends.iter().enumerate() {
+                for b in &ends[..i] {
+                    assert!(a.0 != b.0 && a.1 != b.1, "{a:x?} vs {b:x?}");
+                }
+            }
+        };
+        let all_same = |ends: Vec<(End, u32)>| {
+            assert!(ends.iter().all(|end| *end == ends[0]), "{ends:x?}");
+        };
+        let back = super::super::RA;
+        let stops = [(RETURNS_V0, 0, 0), (0xdead_0000, 0, 0), (0xdead_0010, 0, 0)];
+        let v0 = [
+            (back, 0, 0),
+            (back, 1, 0),
+            (back, 1 << 32, 0),
+            (back, u64::MAX, 0),
+        ];
+        all_differ(ends(RETURNS_V0, &[&v0[..], &stops].concat()));
+        // The two zeros, and a NaN.
+        let f0 = [0, 0x8000_0000, 0x7fc0_0000].map(|f0| (back, 0, f0));
+        all_differ(ends(RETURNS_F0, &[&f0[..], &stops].concat()));
+        all_differ(ends(RETURNS_LOW_V0, &v0[..2]));
+        all_differ(ends(RETURNS_NOTHING, &[&v0[..1], &stops].concat()));
+        all_same(ends(RETURNS_LOW_V0, &[v0[0], v0[2]]));
+        all_same(ends(RETURNS_NOTHING, &[v0[0], v0[1], f0[1]]));
+        // Buffers below `sp`, and two ways to get lost.
+        let buffers = [0x10, 0x20].map(|at| (back, u64::from(SP - at), 0));
+        all_same(ends(RETURNS_V0, &buffers));
+        all_same(ends(RETURNS_V0, &[(RETURNS_V0, 0, 0), (0x74f3_c1f2, 0, 0)]));
     }
 
     /// `machine_rt` leaves the runtime a real allocating callee needs.

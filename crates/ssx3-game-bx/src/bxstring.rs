@@ -3005,11 +3005,13 @@ mod tests {
     /// The register entry of a value core: the cell's text goes in, the answered text goes back.
     fn new_assign_cstr_value(c: &mut Cpu) {
         let ra = c.g[RA][0];
-        let this = c.g[A0][0] as u32;
+        let this_full = c.g[A0][0];
+        let this = this_full as u32;
         let str_full = c.g[A1][0];
         let text = c.lw(this) as u32;
         if let Ok(t) = bx_string_assign_cstr_value(c, text, str_full) {
             c.sw(this, sx(t));
+            c.g[V0][0] = this_full;
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
@@ -3029,11 +3031,13 @@ mod tests {
 
     fn new_append_cstr_value(c: &mut Cpu) {
         let ra = c.g[RA][0];
-        let this = c.g[A0][0] as u32;
+        let this_full = c.g[A0][0];
+        let this = this_full as u32;
         let str_full = c.g[A1][0];
         let text = c.lw(this) as u32;
         if let Ok(t) = bx_string_append_cstr_value(c, text, str_full) {
             c.sw(this, sx(t));
+            c.g[V0][0] = this_full;
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
@@ -3041,12 +3045,14 @@ mod tests {
 
     fn new_append_str_value(c: &mut Cpu) {
         let ra = c.g[RA][0];
-        let this = c.g[A0][0] as u32;
+        let this_full = c.g[A0][0];
+        let this = this_full as u32;
         let holder = c.g[A1][0] as u32;
         let text = c.lw(this) as u32;
         let other = c.lw(holder) as u32;
         if let Ok(t) = bx_string_append_str_value(c, text, other) {
             c.sw(this, sx(t));
+            c.g[V0][0] = this_full;
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }

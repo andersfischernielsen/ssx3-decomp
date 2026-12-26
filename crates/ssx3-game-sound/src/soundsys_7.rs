@@ -1303,7 +1303,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, vectors};
     use crate::sound_state::{CrowdInstance, adopt_stale, crowd_group_word};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -2086,9 +2086,10 @@ mod tests {
                     let bytes: Vec<u8> = (0..0x190).map(|i| c.bus.read8(THIS + i)).collect();
                     (c.pc == 0x0040_0000, bytes)
                 };
-                // A replay has no old body: the typed side alone, with its ownership check.
-                if crate::difftest::vectors::replay() {
-                    run(typed);
+                // A replay has no old body: the typed side's result against the recorded one.
+                if vectors::replay() {
+                    vectors::note_debug(&run(typed));
+                    vectors::check_outcome(seed, &vectors::Digest::default());
                     continue;
                 }
                 assert_eq!(run(typed), run(old), "seed {seed}");

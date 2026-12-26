@@ -52,8 +52,50 @@ pub fn install_ports() {
     DONE.call_once(|| {
         if let Some(install) = PORTS.get() {
             install();
+            if !vectors::replay() {
+                keep_removed_services();
+            }
         }
     });
+}
+
+/// The kernel's alarm, thread and semaphore calls (the `libkernel` stubs), which the game no
+/// longer has: their ports halt.
+const REMOVED_SERVICES: [std::ops::Range<u32>; 3] = [
+    0x0042_3b20..0x0042_3b40,
+    0x0042_3b80..0x0042_3d80,
+    0x0042_3da0..0x0042_3e00,
+];
+
+static REMOVED_SERVICE_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
+    std::sync::OnceLock::new();
+
+thread_local! {
+    /// The function under test runs its generated body.
+    static GENERATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Let the old body under test make its [`REMOVED_SERVICES`] calls (`reference_syscall` or the
+/// fakes answer them) instead of halting in their ports at the first one.
+fn keep_removed_services() {
+    fn service(c: &mut Cpu) {
+        let pc = c.pc;
+        if GENERATED.get() {
+            ssx3_ee::generated_body(pc).expect("a kernel stub")(c)
+        } else {
+            REMOVED_SERVICE_PORTS.get().expect("installed")[&pc](c)
+        }
+    }
+    let ports = REMOVED_SERVICES
+        .into_iter()
+        .flatten()
+        .step_by(4)
+        .filter_map(|pc| Some((pc, ssx3_ee::get_override(pc)?)))
+        .collect();
+    let ports = REMOVED_SERVICE_PORTS.get_or_init(|| ports);
+    for &pc in ports.keys() {
+        ssx3_ee::set_override(pc, service);
+    }
 }
 
 /// The bits of a host float a fixture computed, with every NaN as one pattern: which NaN an
@@ -283,7 +325,17 @@ pub struct Report {
 /// Call a generated function, entering at its start unless `c.pc` is
 /// already an entry inside it (the unwind form dispatches on `pc`).
 pub fn run_generated(c: &mut Cpu, f: GuestFn) {
+    let outer = GENERATED.replace(true);
     f(c);
+    GENERATED.set(outer);
+}
+
+/// Run the old body `f` with the halting ports of the kernel services the game no longer has:
+/// for a port that still makes such a call and halts there.
+pub fn halting_at_services(c: &mut Cpu, f: GuestFn) {
+    let outer = GENERATED.replace(false);
+    f(c);
+    GENERATED.set(outer);
 }
 
 /// Call a generated function at the `pc` its caller set (no entry lookup).
@@ -323,7 +375,7 @@ pub fn compare_with(
     fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
-    generated(&mut a);
+    run_generated(&mut a, generated);
     a.flush_objects();
     let mut calls_a = ssx3_ee_rt::prof::trace::take();
     ssx3_ee_rt::prof::trace::start();
@@ -863,6 +915,13 @@ pub fn load_words(c: &mut Cpu) {
     let (block, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
     for off in (0..len).step_by(4) {
         c.bus.write32(block + off, 0x3f00_0000 + off);
+    }
+}
+
+/// Write a string and its zero byte: a name or a format a test's function reads from the image.
+pub fn put_c_str(c: &mut Cpu, at: u32, text: &str) {
+    for (i, b) in text.bytes().chain([0]).enumerate() {
+        c.bus.write8(at + i as u32, b);
     }
 }
 

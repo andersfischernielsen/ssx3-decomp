@@ -373,6 +373,7 @@ fn a_snd_play_params_ctor(c: &mut Cpu) {
     let in_charge = arg(c, 1);
     let audio_mode = arg(c, 2);
     if snd_play_params_ctor(c, this, in_charge, audio_mode).is_ok() {
+        c.g[V0][0] = sx(this);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }

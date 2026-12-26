@@ -4806,6 +4806,17 @@ mod tests {
                 x_put(c, TXT, b"abcdef\0");
                 x_put(c, TXT + 0x20, b"q\0");
                 x_put(c, TXT + 0x40, b"\0");
+                for (name, text) in [
+                    (LOCALE_C, "C"),
+                    (LOCALE_EMPTY, ""),
+                    (LOCALE_A, "C-JIS"),
+                    (LOCALE_B, "C-EUCJP"),
+                    (LOCALE_D, "C-SJIS"),
+                    (LOCALE_CUR, "C"),
+                    (LOCALE_PREV, ""),
+                ] {
+                    crate::difftest::put_c_str(c, name, text);
+                }
                 let names = [
                     0u32,
                     LOCALE_C,

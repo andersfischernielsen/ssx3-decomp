@@ -2313,7 +2313,9 @@ mod tests {
     #[test]
     fn default_terminate_matches() {
         boundary(
-            ssx3_ee::s15::f_004103a0__generated,
+            |c| {
+                crate::difftest::fakes::run_past_last_call(c, ssx3_ee::s15::f_004103a0__generated);
+            },
             default_terminate_a,
             40,
             &|c, seed| {
@@ -3550,7 +3552,8 @@ mod tests {
     #[test]
     fn uncatch_exception_matches() {
         install_fakes();
-        boundary(ue_old, ue_new, SEEDS, &|c, seed| {
+        let old = |c: &mut Cpu| crate::difftest::fakes::run_past_last_call(c, ue_old);
+        boundary(old, ue_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x106e, 0x0041_2af0);
             let info = fake_v0(0, FAKE).wrapping_add(8);
             c.bus.write32(TERM_GATE, 1);

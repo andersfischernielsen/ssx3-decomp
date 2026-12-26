@@ -2956,15 +2956,21 @@ mod tests {
     /// calls: `GetNextRequest` k + 1 times, `ExecRequest` k times with each request.
     #[test]
     fn sce_sif_rpc_loop_matches() {
+        const ASLEEP: u32 = 0xdead_0000;
         install_fakes();
         boundary_mapped(
             ssx3_ee::s15::f_004273f8__generated,
-            sce_sif_rpc_loop_a,
+            |c| {
+                sce_sif_rpc_loop_a(c);
+                c.pc = ASLEEP;
+            },
             12,
             &|c, seed| {
                 st(c, seed, 0x4273f8, 0x4273f8);
                 c.bus.write32(NEXT_N, 0);
                 c.bus.write32(NEXT_K, seed % 4);
+                // The loop's one system call is `SleepThread`.
+                c.hooks.syscall = |c, _| c.pc = ASLEEP;
                 c.hooks.event = |_| true;
                 set_args(c, &[0x00a7_0000 + seed * 0x40]);
             },

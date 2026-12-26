@@ -1847,6 +1847,7 @@ mod tests {
         set_ret(c, records.len() as u32);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
+        c.pc = crate::difftest::RA;
     }
 
     #[test]

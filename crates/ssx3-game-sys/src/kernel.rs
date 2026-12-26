@@ -4775,7 +4775,7 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = w3_setup(c, seed, 0x42ca80);
-                c.g[A0][0] = r.next_u32() as u64;
+                c.g[A0][0] = sx(r.next_u32());
             },
             kmap_w3,
             &[],

@@ -1321,7 +1321,8 @@ mod tests {
     // value 0/1 compared in RESULT.
     #[test]
     fn ssx_audio_system_pa_say20_c4_boundary() {
-        run_calls(old_pa_say, new_pa_say, PA_SAY_ENTRY, 256, &|c, r, seed| {
+        let old = |c: &mut Cpu| fakes::run_past_last_call(c, old_pa_say);
+        run_calls(old, new_pa_say, PA_SAY_ENTRY, 256, &|c, r, seed| {
             fixture_pa(c, r, seed)
         });
     }

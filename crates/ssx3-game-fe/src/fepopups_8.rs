@@ -3944,6 +3944,15 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3608_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        for (format, text) in [
+            (DEBUG_FMT_INT, "%d"),
+            (DEBUG_FMT_STRING, "%s"),
+            (DEBUG_FMT_TRACK, "%s (%s)"),
+            (DEBUG_FMT_TRACK_BAM, "%s (%s-%s)"),
+            (DEBUG_FMT_ADDRESS, "%d.%d.%d.%d"),
+        ] {
+            difftest::put_c_str(c, format, text);
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.hooks.jump_out = miss_jump;
