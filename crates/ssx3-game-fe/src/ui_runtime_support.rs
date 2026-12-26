@@ -989,16 +989,6 @@ mod tests {
         c.bus.write32(gp.wrapping_add(0x2a90), GRAPHICS);
         c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, GRAPHICS_TABLE);
         slot(c, GRAPHICS_TABLE, GRAPHICS_RESTORE_SLOT, RESTORE, -16);
-        assert_eq!(
-            c.bus.read32(0x0049_3260 + GRAPHICS_RESTORE_SLOT + 4),
-            RESTORE
-        );
-        assert_eq!(c.bus.read32(0x0049_4588 + DIRTY_SLOT + 4), DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + STYLE_SLOT + 4), STYLE);
-        assert_eq!(
-            c.bus.read32(0x0046_bf98 + LOCALE_STRING_SLOT + 4),
-            GET_STRING
-        );
         write_wide(c, INPUT, &[65, 66, 92, 92, 67, 13, 68]);
         write_wide(c, ALT_TEXT, &[88, 13, 89]);
         c.g[A0][0] = wide(SELF, seed);

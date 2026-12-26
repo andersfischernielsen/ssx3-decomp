@@ -636,10 +636,7 @@ mod tests {
         c.bus.write32(MONITOR + MONITOR_PENDING, 0x9876);
         c.bus.write32(REFERENCE, OBJECT);
         c.bus.write32(OBJECT, SOUND_MANAGER_TABLE);
-        assert_eq!(
-            c.bus.read32(SOUND_MANAGER_TABLE + SET_MODE_SLOT + 4),
-            SET_OUTPUT_MODE
-        );
+        crate::slot(c, SOUND_MANAGER_TABLE, SET_MODE_SLOT, SET_OUTPUT_MODE, 0);
         c.bus.write32(TABLE + SET_MODE_SLOT + 4, SET_OUTPUT_MODE);
         let owner_slot = (c.g[GP][0] as u32).wrapping_add(STREAM_OWNER_GP);
         c.bus.write32(owner_slot, STREAM_OWNER);

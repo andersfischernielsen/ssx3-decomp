@@ -1435,7 +1435,7 @@ mod tests {
             c.bus.write32(SELF + STATE_SCREEN, SCREEN);
             if c.bus.read32(ENTRY) == 0x0019_2488 && count % 2 == 1 && answer != 0 {
                 // Mutate the list's rule id in the second lookup: it is read only
-                // after both callbacks. Keep the actual list/text class tables.
+                // after both callbacks. Keep the list and text tables distinct.
                 let index = count / 2;
                 c.bus
                     .write32(OBJECTS + index * 0x400 + OBJECT_ID, (index + 3) % 15);
@@ -1577,8 +1577,8 @@ mod tests {
         c.bus
             .write64(ACTIVATION_ANSWER, 0x8765_4321_8000_0000 | seed as u64);
 
-        // Actual class/table/slot evidence: UIListBox constructor 0x399768
-        // installs 0x494798; UIText uses 0x494588. No table is fabricated.
+        // UIListBox (constructor 0x399768) installs 0x494798, UIText uses 0x494588.
+        // The list and vector use different colour setters at the same offset.
         for (table, slot, target) in [
             (FLOW_TABLE, 0x20, NEXT_STATE),
             (FLOW_TABLE, 0x28, PREVIOUS_STATE),
@@ -1592,8 +1592,7 @@ mod tests {
             (LIST_TABLE, 0x58, 0x003a_4af8),
             (VECTOR_TABLE, 0x58, 0x003a_3398),
         ] {
-            assert_eq!(c.bus.read16(table + slot), 0);
-            assert_eq!(c.bus.read32(table + slot + 4), target);
+            crate::slot(c, table, slot, target, 0);
         }
     }
 

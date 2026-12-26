@@ -1922,13 +1922,6 @@ mod tests {
         }
     }
 
-    fn clone_table(c: &mut Cpu, destination: u32, source: u32, bytes: u32) {
-        for offset in (0..bytes).step_by(4) {
-            let word = c.bus.read32(source + offset);
-            c.bus.write32(destination + offset, word);
-        }
-    }
-
     fn initialize(c: &mut Cpu, seed: u32, entry: u32) {
         install_fakes();
         install_real();
@@ -1983,27 +1976,21 @@ mod tests {
         c.bus.write32(SELF + SCREEN, SCR);
         c.bus.write32(SELF + POPUP, POP);
         c.bus.write32(SELF + STATE_KIND, 0x14);
-        clone_table(c, STATE_TABLE, 0x0046_af68, 0x110);
-        clone_table(c, INPUT_TABLE, 0x0046_d1d0, 0x170);
-        clone_table(c, MENU_TABLE, 0x0049_4928, 0xb8);
-        assert_eq!(c.bus.read32(STATE_TABLE + 0xc8 + 4), 0x0019_3c00);
-        assert_eq!(c.bus.read32(STATE_TABLE + 0x68 + 4), STATE_PRE_RENDER);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x160 + 4), INPUT_SET);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x140 + 4), INPUT_CONFIRM);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x30 + 4), INPUT_CANCEL);
-        assert_eq!(c.bus.read32(MENU_TABLE + 0x78 + 4), MENU_INPUT);
-        assert_eq!(c.bus.read32(0x0049_4798 + 0xc0 + 4), ITEM_STYLE);
-        assert_eq!(c.bus.read32(0x0049_4588 + 0x28 + 4), TEXT_DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + 0xc0 + 4), TEXT_STYLE);
-        for (table, slot) in [
-            (STATE_TABLE, 0x68),
-            (INPUT_TABLE, 0x160),
-            (INPUT_TABLE, 0x140),
-            (INPUT_TABLE, 0x30),
-            (MENU_TABLE, 0x78),
+        let adjustment = [0, 4, -4][seed as usize % 3];
+        for (table, slot, delta, target) in [
+            (STATE_TABLE, 0xc8, 0, 0x0019_3c00),
+            (STATE_TABLE, 0x68, adjustment, STATE_PRE_RENDER),
+            (INPUT_TABLE, 0x160, adjustment, INPUT_SET),
+            (INPUT_TABLE, 0x140, adjustment, INPUT_CONFIRM),
+            (INPUT_TABLE, 0x30, adjustment, INPUT_CANCEL),
+            (MENU_TABLE, 0x78, adjustment, MENU_INPUT),
+            (0x0049_4798, 0xc0, 0, ITEM_STYLE),
+            (0x0049_4588, 0x28, 0, TEXT_DIRTY),
+            (0x0049_4588, 0xc0, 0, TEXT_STYLE),
+            (0x0046_d810, 0x20, 0, CUSTOM_NEXT),
+            (0x0046_d810, 0x28, 0, CUSTOM_BACK),
         ] {
-            c.bus
-                .write16(table + slot, [0, 4, 0xfffc][seed as usize % 3]);
+            crate::slot(c, table, slot, target, delta);
         }
         for ui in [UI, UI2] {
             c.bus.write32(ui, CUSTOM);

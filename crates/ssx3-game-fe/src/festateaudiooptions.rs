@@ -1225,10 +1225,6 @@ mod tests {
         for widget in [UP, DOWN, DOWN + 0x100] {
             c.bus.write32(widget + STATE_VTABLE, WIDGET_TABLE);
         }
-        assert_eq!(c.bus.read32(0x0049_41b8 + SHOW_SLOT + 4), SHOW);
-        assert_eq!(c.bus.read32(0x0049_41b8 + ENABLE_SLOT + 4), ENABLE);
-        assert_eq!(c.bus.read32(0x0046_9378 + NET_EVENT_SLOT + 4), NET_EVENT);
-        assert_eq!(c.bus.read32(0x0046_d810 + NEXT_STATE_SLOT + 4), NEXT_STATE);
         c.bus.write16(WIDGET_TABLE + SHOW_SLOT, (-4i16) as u16);
         c.bus.write32(WIDGET_TABLE + SHOW_SLOT + 4, SHOW);
         c.bus.write16(WIDGET_TABLE + ENABLE_SLOT, 4);

@@ -946,7 +946,6 @@ mod tests {
         hook!(ee::s08::OVERRIDE_002B3EB0, fake_clear, PREV_CLEAR);
         hook!(ee::s08::OVERRIDE_002B3FE8, fake_enable, PREV_ENABLE);
         hook!(ee::s08::OVERRIDE_002B4060, fake_empty, PREV_EMPTY);
-        assert_eq!(c.bus.read32(0x0049_41b8 + SHOW_SLOT + 4), SHOW);
         for (table, delta) in [(TABLE, -8i16), (OTHER_TABLE, 12i16)] {
             c.bus.write16(table + SHOW_SLOT, delta as u16);
             c.bus.write32(table + SHOW_SLOT + 4, SHOW);

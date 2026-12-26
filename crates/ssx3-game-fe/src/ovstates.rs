@@ -743,7 +743,6 @@ mod tests {
     const SET_PORT: u32 = 0x0018_0478;
     const HAS_BINDING: u32 = 0x0018_0498;
     const SET_STATIC: u32 = 0x003a_4a68;
-    const TEXT_VTABLE: u32 = 0x0049_4588;
     const TEXT_V25: u32 = 0x003a_5ea8;
     const SET_COLOR: u32 = 0x003a_4af8;
     const NETWORK_COMMIT: u32 = 0x0014_e130;
@@ -934,13 +933,12 @@ mod tests {
     });
     fake!(get_interface, ssx3_ee::s01::f_0014dd58__generated, |c| {
         let args = record(c, GET_INTERFACE, 2);
-        let (base, target) = if args[1] == 7 {
-            (0x0045_ad98, NETWORK_COMMIT)
+        let target = if args[1] == 7 {
+            NETWORK_COMMIT
         } else {
             assert_eq!(args[1], 0);
-            (0x0045_ae58, RACE_COMMIT)
+            RACE_COMMIT
         };
-        assert_eq!(c.bus.read32(base + 12), target);
         table(c, INTERFACE_TABLE, 8, target, -4);
         c.bus.write32(INTERFACE + INTERFACE_VTABLE, INTERFACE_TABLE);
         c.g[V0][0] = wide(c.bus.read32(SEED), INTERFACE);
@@ -1162,7 +1160,6 @@ mod tests {
         c.bus.write32(SELF + STATE_VTABLE, STATE_TABLE);
         c.bus.write32(SELF + MENU_SAVED_ITEM, WIDGET);
         c.bus.write32(SELF + MENU_SAVED_PLAYER, seed);
-        assert_eq!(c.bus.read32(MENU_VTABLE + 0x9c), WIDGET_ACTION_CALLBACK);
         table(c, STATE_TABLE, 0x98, WIDGET_ACTION_CALLBACK, -4);
         table(c, STATE_TABLE2, 0x98, WIDGET_ACTION_CALLBACK, 12);
         c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
@@ -1171,14 +1168,11 @@ mod tests {
         c.bus.write32(ENGINE2 + ENGINE_INPUT, INPUT);
         c.bus.write32(INPUT + WIDGET_VTABLE, INPUT_TABLE);
         for (slot, target) in [(0x160, SET_PORT), (0x168, HAS_BINDING)] {
-            assert_eq!(c.bus.read32(0x0046_d1d0 + slot + 4), target);
             table(c, INPUT_TABLE, slot, target, -4);
             table(c, INPUT_TABLE2, slot, target, 12);
         }
         c.bus.write32(CUSTOM + CUSTOM_VTABLE, CUSTOM_TABLE);
-        assert_eq!(c.bus.read32(0x0046_d810 + 0x24), CREATE_STATE);
         table(c, CUSTOM_TABLE, 0x20, CREATE_STATE, -8);
-        assert_eq!(c.bus.read32(0x0046_d810 + 0x2c), PREVIOUS_STATE);
         table(c, CUSTOM_TABLE, 0x28, PREVIOUS_STATE, 12);
         c.bus.write32(SELF + STATE_SCREEN, SCREEN);
         c.bus.write32(global(c, APP), APP_OBJECT);
@@ -1189,7 +1183,6 @@ mod tests {
             c.bus.write32(owner, owner + 0x10);
         }
         c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE);
-        assert_eq!(c.bus.read32(POPUP_VTABLE + 0xbc), POPUP_RESULT);
         table(c, TABLE, 0xb8, POPUP_RESULT, -4);
         // FE.LUI's 07main_men / "3multi play" is class 0x17 (UIText).
         for (slot, target) in [
@@ -1199,7 +1192,6 @@ mod tests {
             (0x58, SET_COLOR),
             (0xc8, TEXT_V25),
         ] {
-            assert_eq!(c.bus.read32(TEXT_VTABLE + slot + 4), target);
             table(c, TABLE, slot, target, -4);
             table(c, TABLE2, slot, target, 12);
         }

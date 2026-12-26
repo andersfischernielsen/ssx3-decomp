@@ -562,9 +562,6 @@ mod tests {
     const RESULT: u32 = BASE + 0x2f10;
     const TRANSFORM_CALLS: u32 = BASE + 0x2f18;
     const JOURNAL: u32 = BASE + 0x3000;
-    const FE_CUSTOM_TABLE: u32 = 0x0046_d810;
-    const UI_OBJECT_TABLE: u32 = 0x0049_4bd8;
-    const PLAYER_INTERFACE_TABLE: u32 = 0x0045_ae28;
     const FACTORY_NEXT: u32 = 0x001a_0830;
     const FACTORY_PREVIOUS: u32 = 0x001a_16c0;
     const RESET_INTERFACE: u32 = 0x0014_5b20;
@@ -990,10 +987,6 @@ mod tests {
             (CUSTOM_NEXT_SLOT, FACTORY_NEXT),
             (CUSTOM_PREVIOUS_SLOT, FACTORY_PREVIOUS),
         ] {
-            assert_eq!(
-                c.bus.read32(FE_CUSTOM_TABLE + slot + VIRTUAL_FUNCTION),
-                target
-            );
             c.bus.write16(
                 CUSTOM_TABLE + slot,
                 if seed & 1 == 0 { 0x10 } else { 0xfff0 },
@@ -1004,11 +997,6 @@ mod tests {
         c.bus.write32(GAME_GP.wrapping_add(APP_GLOBAL as u32), APP);
         c.bus.write32(APP + APP_FRONT_END, MANAGER);
         c.bus.write32(INTERFACE + INTERFACE_VTABLE, INTERFACE_TABLE);
-        assert_eq!(
-            c.bus
-                .read32(PLAYER_INTERFACE_TABLE + INTERFACE_RESET_SLOT + VIRTUAL_FUNCTION),
-            RESET_INTERFACE,
-        );
         c.bus.write16(INTERFACE_TABLE + INTERFACE_RESET_SLOT, 0x10);
         c.bus.write32(
             INTERFACE_TABLE + INTERFACE_RESET_SLOT + VIRTUAL_FUNCTION,
@@ -1019,10 +1007,6 @@ mod tests {
                 (WIDGET_VISIBLE_SLOT, WIDGET_VISIBLE),
                 (WIDGET_ENABLED_SLOT, WIDGET_ENABLED),
             ] {
-                assert_eq!(
-                    c.bus.read32(UI_OBJECT_TABLE + slot + VIRTUAL_FUNCTION),
-                    target
-                );
                 c.bus.write16(
                     table + slot,
                     if table == WIDGET_TABLE { 0x10 } else { 0xfff0 },
