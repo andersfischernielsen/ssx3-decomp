@@ -53,6 +53,26 @@ ssx3_ee_rt::guest_struct! {
     }
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// The moving emitter's inputs, starting after the effect owner. The transformed points
+    /// and the emitter itself stay available by address to the particle system.
+    pub(crate) struct DynamicParticleModifier: 0x254 {
+        0x00 => node: u32,
+        0x04 => pub(crate) fade: i32,
+        0x08 => done: u32,
+        0x10 => local_a: [u32; 4],
+        0x40 => local_b: [u32; 4],
+        0x250 => definition: u32,
+    }
+    partial: true
+}
+
+impl DynamicParticleModifier {
+    pub(crate) fn of(modifier: u32) -> u32 {
+        modifier.wrapping_add(0x10)
+    }
+}
+
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
@@ -122,23 +142,12 @@ const PMOD_DEF: u32 = 0x1e0;
 const PMOD_SHARED: u32 = 0x1e4;
 
 /// `DynamicParticleModifier` fields.
-#[cfg(test)]
-const DPM_INSTANCE: u32 = 0x0c;
-const DPM_NODE: u32 = 0x10;
-const DPM_EMIT_COUNT: u32 = 0x14;
-const DPM_DONE: u32 = 0x18;
-const DPM_LOCAL_A: u32 = 0x20;
 const DPM_WORLD_A: u32 = 0x30;
 const DPM_WORLD_B: u32 = 0x40;
-const DPM_LOCAL_B: u32 = 0x50;
 const DPM_EMITTER: u32 = 0x60;
 const DPM_LIVE: u32 = 0x240;
 const DPM_SUB_VTABLE: u32 = 0x258;
-const DPM_DEFINITION: u32 = 0x260;
 const DPM_DEF_POINT: u32 = 0x48;
-const DPM_SAVE_BLOCK: u32 = 0x10;
-const DPM_SAVE_STATIC: u32 = 0x18;
-const DPM_SAVE_STATE: u32 = 0x260;
 
 /// `HaloModifier` fields.
 const HALO_TEXTURE: u32 = 0x10;
@@ -557,8 +566,9 @@ pub fn particle_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
 /// base destructor; bumps the dynamic count down at `gp + 0xf0c`.
 pub fn dynamic_particle_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
+    let params = DynamicParticleModifier::of(this);
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(DPM_VTABLE));
-    let state = c.lw(this.wrapping_add(DPM_DEFINITION));
+    let state = sx(c.read_object(params, |p: &DynamicParticleModifier| p.definition));
     if state != 0 {
         call_full(c, OPERATOR_DELETE, [state, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -676,15 +686,15 @@ fn particle_update(c: &mut Cpu, s: u32, emit: u64, step: u32) -> R<()> {
 /// left; a one-shot one updates with emission on and finishes once its life (`+0x60`) runs out.
 pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if rd32(c, this.wrapping_add(DPM_DONE)) != 0 {
+    let params = DynamicParticleModifier::of(this);
+    if c.object::<DynamicParticleModifier>(params).done != 0 {
         return Ok(());
     }
     call_full(c, TRANSFORM_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    let emit_count = rdi32(c, this.wrapping_add(DPM_EMIT_COUNT));
-    if emit_count > 0 {
+    if c.read_object(params, |p: &DynamicParticleModifier| p.fade) > 0 {
         let live = rdi32(c, this.wrapping_add(DPM_LIVE));
         if live <= 0 {
-            c.sw(this.wrapping_add(DPM_DONE), 1);
+            c.with_view(params, |p: &mut DynamicParticleModifier| p.done = 1);
         } else {
             particle_update(c, this, 0, DPM_STEP_LIVE_GP)?;
         }
@@ -696,7 +706,7 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
             particle_update(c, this, 1, DPM_STEP_DYING_GP)?;
             let life = FpuF32(rd32(c, this.wrapping_add(DPM_EMITTER)));
             if life.le(FpuF32::ZERO) {
-                c.sw(this.wrapping_add(DPM_DONE), 1);
+                c.with_view(params, |p: &mut DynamicParticleModifier| p.done = 1);
             }
         }
     }
@@ -711,9 +721,10 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `+0x40`) with the VU0 `mula`/`madda`/`madda`/`madd` sequence.
 pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
+    let params = DynamicParticleModifier::of(this);
     with_frame(c, 0x80, |c, frame| {
         let inst = c.lw(this.wrapping_add(MODIFIER_OWNER));
-        let node = c.lw(this.wrapping_add(DPM_NODE));
+        let node = sx(c.read_object(params, |p: &DynamicParticleModifier| p.node));
         call_full(
             c,
             INSTANCE_GET_NODE_MATRIX,
@@ -725,10 +736,11 @@ pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -
             rdq(c, frame.wrapping_add(0x20)),
             rdq(c, frame.wrapping_add(0x30)),
         ];
-        let a = rdq(c, this.wrapping_add(DPM_LOCAL_A));
+        let (a, b) = c.read_object(params, |p: &DynamicParticleModifier| {
+            (p.local_a.map(VuF32), p.local_b.map(VuF32))
+        });
         let out_a = row_combine(rows, a);
         wrq(c, this.wrapping_add(DPM_WORLD_A), out_a);
-        let b = rdq(c, this.wrapping_add(DPM_LOCAL_B));
         let out_b = row_combine(rows, b);
         wrq(c, this.wrapping_add(DPM_WORLD_B), out_b);
         Ok(())
@@ -741,7 +753,8 @@ pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -
 /// hidden (`+0x18`), render the embedded emitter (`DynamicEmitter_Render(&self->emitter, 7)`).
 pub fn dynamic_particle_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if rd32(c, this.wrapping_add(DPM_DONE)) == 0 {
+    let params = DynamicParticleModifier::of(this);
+    if c.read_object(params, |p: &DynamicParticleModifier| p.done) == 0 {
         call_full(
             c,
             DYNAMIC_EMITTER_RENDER,
@@ -859,16 +872,14 @@ pub fn particle_modifier_base_save(c: &mut Cpu, this_full: u64, stream_full: u64
 /// its 0xd8-byte state (`+0x260`) and saves its embedded emitter.
 pub fn dynamic_particle_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
+    let params = DynamicParticleModifier::of(this);
+    c.release_object(params);
     call_full(c, BASE_SAVE, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
-    stream_write(
-        c,
-        stream_full,
-        sx(this.wrapping_add(DPM_SAVE_BLOCK)),
-        BLOCK_DPM_SAVE_LEN,
-    )?;
-    let is_static = c.lw(this.wrapping_add(DPM_SAVE_STATIC));
-    if is_static == 0 {
-        let state = c.lw(this.wrapping_add(DPM_SAVE_STATE));
+    stream_write(c, stream_full, sx(params), BLOCK_DPM_SAVE_LEN)?;
+    let (done, state) = c.read_object(params, |p: &DynamicParticleModifier| {
+        (p.done, sx(p.definition))
+    });
+    if done == 0 {
         stream_write(c, stream_full, state, BLOCK_DPM_STATE_LEN)?;
         call_full(
             c,
@@ -998,36 +1009,39 @@ pub fn dynamic_particle_modifier_ctor(
     pos_full: u64,
 ) -> R<u64> {
     let this = this_full as u32;
+    let params = DynamicParticleModifier::of(this);
     let desc = desc_full as u32;
     call_full(c, BASE_CTOR, [this_full, inst_full, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(DPM_VTABLE));
     let emitter = sx(this.wrapping_add(DPM_EMITTER));
     call_full(c, DYNAMIC_EMITTER_CTOR, [emitter, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(DPM_DEFINITION), desc_full);
-    c.sw(this.wrapping_add(DPM_NODE), node_full);
+    c.with_view(params, |p: &mut DynamicParticleModifier| {
+        p.definition = desc_full as u32;
+        p.node = node_full as u32;
+    });
     c.sw(this.wrapping_add(DPM_SUB_VTABLE), sx(DPM_SUB_VTABLE_VALUE));
     let a = rdq(c, pos_full as u32);
-    wrq(c, this.wrapping_add(DPM_LOCAL_A), a);
+    c.with_view(params, |p: &mut DynamicParticleModifier| {
+        p.local_a = a.map(|v| v.0)
+    });
     let x = rd32(c, desc.wrapping_add(DPM_DEF_POINT));
     let y = rd32(c, desc.wrapping_add(DPM_DEF_POINT + 4));
     let z = rd32(c, desc.wrapping_add(DPM_DEF_POINT + 8));
-    c.sw(this.wrapping_add(DPM_EMIT_COUNT), 0);
-    wrq(
-        c,
-        this.wrapping_add(DPM_LOCAL_B),
-        [VuF32(x), VuF32(y), VuF32(z), VuF32::ZERO],
-    );
+    c.with_view(params, |p: &mut DynamicParticleModifier| {
+        p.fade = 0;
+        p.local_b = [x, y, z, 0];
+    });
     c.sw(desc.wrapping_add(DPM_DEF_POINT + 8), 0);
     c.sw(desc.wrapping_add(DPM_DEF_POINT), 0);
     c.sw(desc.wrapping_add(DPM_DEF_POINT + 4), 0);
-    let def = c.lw(this.wrapping_add(DPM_DEFINITION));
+    let def = sx(c.read_object(params, |p: &DynamicParticleModifier| p.definition));
     c.f[12] = NO_TIME_LEFT_BITS;
     call_full(c, DYNAMIC_EMITTER_SETUP, [emitter, def, 0, 0, 0, 0, 0, 0])?;
     call_full(c, TRANSFORM_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let gp = c.g[GP][0] as u32;
     let count = rd32(c, gp.wrapping_add(DYNAMIC_COUNT_GP));
     c.sw(gp.wrapping_add(DYNAMIC_COUNT_GP), sx(count.wrapping_add(1)));
-    c.sw(this.wrapping_add(DPM_DONE), 0);
+    c.with_view(params, |p: &mut DynamicParticleModifier| p.done = 0);
     Ok(this_full)
 }
 
@@ -1108,11 +1122,13 @@ pub fn halo_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64, owner_ful
 /// Returns the whole incoming `self`.
 pub fn dynamic_particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
+    let params = DynamicParticleModifier::of(this);
+    c.release_object(params);
     let stream = stream_full as u32;
     call_full(c, BASE_CTOR_2, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(DPM_VTABLE));
     let emitter = sx(this.wrapping_add(DPM_EMITTER));
-    let matrix = sx(this.wrapping_add(MODIFIER_MATRIX));
+    let matrix = sx(params);
     call_full(c, DYNAMIC_EMITTER_CTOR, [emitter, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(DPM_SUB_VTABLE), sx(DPM_SUB_VTABLE_VALUE));
 
@@ -1134,15 +1150,17 @@ pub fn dynamic_particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full
         ],
     )?;
 
-    if rd32(c, this.wrapping_add(DPM_DONE)) != 0 {
-        c.sw(this.wrapping_add(DPM_DEFINITION), 0);
+    if c.read_object(params, |p: &DynamicParticleModifier| p.done) != 0 {
+        c.with_view(params, |p: &mut DynamicParticleModifier| p.definition = 0);
     } else {
         let alloc = call_full(
             c,
             OPERATOR_NEW_NAMED,
             [ALLOC_DPM_STATE_SIZE, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        c.sw(this.wrapping_add(DPM_DEFINITION), alloc);
+        c.with_view(params, |p: &mut DynamicParticleModifier| {
+            p.definition = alloc as u32
+        });
         let vt2 = c.lw(stream);
         let delta2 = c.lh((vt2 as u32).wrapping_add(VT_SLOT_STREAM_READ));
         let target2 = c.lw((vt2 as u32).wrapping_add(VT_SLOT_STREAM_READ + 4)) as u32;
@@ -1161,7 +1179,7 @@ pub fn dynamic_particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full
             ],
         )?;
         c.f[12] = NO_TIME_LEFT_BITS;
-        let state = c.lw(this.wrapping_add(DPM_DEFINITION));
+        let state = sx(c.read_object(params, |p: &DynamicParticleModifier| p.definition));
         call_full(c, DYNAMIC_EMITTER_SETUP, [emitter, state, 0, 0, 0, 0, 0, 0])?;
         call_full(
             c,
@@ -1491,6 +1509,13 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `effectlink`).
     const GATE: u32 = DATA + 0x2b70;
     const MAGIC: u32 = 0x5e22_0008;
+    const DPM_INSTANCE: u32 = 0x0c;
+    const DPM_NODE: u32 = 0x10;
+    const DPM_DONE: u32 = 0x18;
+    const DPM_EMIT_COUNT: u32 = 0x14;
+    const DPM_LOCAL_A: u32 = 0x20;
+    const DPM_LOCAL_B: u32 = 0x50;
+    const DPM_DEFINITION: u32 = 0x260;
     const HALO_INSTANCE: u32 = 0x0c;
     const HALO_SIZE: u32 = 0x20;
     const HALO_MODE: u32 = 0x24;
@@ -1565,6 +1590,7 @@ mod tests {
                     return fall_back(c, prev_cell($fake), $generated);
                 }
                 if matches!($target, BASE_CTOR_2 | BASE_SAVE) {
+                    assert!(c.live_object::<DynamicParticleModifier>(F + 0x10).is_none());
                     assert!(c.live_object::<HaloModifier>(F + 0x20).is_none());
                     assert!(c.live_object::<ParticleModifier>(F + 0x1e0).is_none());
                 }
@@ -2184,6 +2210,7 @@ mod tests {
             );
             c.bus.write32(GAME_GP + 0xf0c, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
             c.g[A1][0] = full64(&mut r);
         });
     }
@@ -2311,6 +2338,30 @@ mod tests {
         assert_eq!(angle(240, 240), a60);
     }
 
+    #[test]
+    fn a_finished_dynamic_modifier_leaves_world_points_and_emitter_to_the_renderer() {
+        DynamicParticleModifier::check_layout();
+        let mut c = crate::difftest::fresh();
+        c.note_block(F, 0x270);
+        c.bus.write32(F + 0x18, 1);
+        dynamic_particle_modifier_update(&mut c, sx(F)).unwrap();
+        let p = c.live_object::<DynamicParticleModifier>(F + 0x10).unwrap();
+        p.local_a = [1, 2, 3, 4];
+        p.local_b = [5, 6, 7, 8];
+        p.definition = 0x8123_4567;
+        for at in [0x30, 0x40, 0x60, 0x240, 0x258] {
+            c.bus.write32(F + at, !at);
+        }
+        c.free_block(F);
+        assert!(c.live_object::<DynamicParticleModifier>(F + 0x10).is_none());
+        for at in [0x30, 0x40, 0x60, 0x240, 0x258] {
+            assert_eq!(c.bus.read32(F + at), !at);
+        }
+        assert_eq!(c.bus.read32(F + 0x20), 1);
+        assert_eq!(c.bus.read32(F + 0x5c), 8);
+        assert_eq!(c.bus.read32(F + 0x260), 0x8123_4567);
+    }
+
     // --- DynamicParticleModifier_Update (0x345f90). --------------------------------------------
     // Branches: done nonzero; continuous emitter (`emit_count > 0`) with live count <= 0 (finish
     // without update) and > 0 (live update, emit 0); one-shot emitter with life < 0 (expired
@@ -2351,6 +2402,7 @@ mod tests {
             c.bus
                 .write32(gp(c, -(DPM_STEP_DYING_GP as i32)), 0x3c88_888b);
             c.g[A0][0] = ptr_hi(s, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
         });
     }
 
@@ -2392,6 +2444,7 @@ mod tests {
                     c.bus.write32(m + DPM_LOCAL_B + 4 * i, r.edge_f32());
                 }
                 c.g[A0][0] = ptr_hi(m, high_bits(&mut r, seed));
+                crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
             },
         );
     }
@@ -2418,6 +2471,7 @@ mod tests {
                 if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
             );
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
         });
     }
 
@@ -2553,15 +2607,16 @@ mod tests {
             fill(c, &mut r, vt, 0x40 / 4);
             slot_target(c, stream, vt, seed, &mut r, 0x08);
             c.bus.write32(
-                this + DPM_SAVE_STATIC,
+                this + DPM_DONE,
                 if seed % 3 == 0 {
                     1 + r.next_u32() % 9
                 } else {
                     0
                 },
             );
-            c.bus.write32(this + DPM_SAVE_STATE, F + 0x2000);
+            c.bus.write32(this + DPM_DEFINITION, F + 0x2000);
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
@@ -2673,6 +2728,7 @@ mod tests {
             }
             c.bus.write32(GAME_GP + 0xf0c, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
             c.g[A1][0] = ptr_hi(desc, high_bits(&mut r, seed / 2));
             c.g[A2][0] = ptr_hi(inst, high_bits(&mut r, seed / 3));
             c.g[A3][0] = match seed % 5 {
@@ -2788,6 +2844,7 @@ mod tests {
             c.bus
                 .write32(gp(c, -(DPM_STEP_REPLAY_GP as i32)), 0x3c88_8889);
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
