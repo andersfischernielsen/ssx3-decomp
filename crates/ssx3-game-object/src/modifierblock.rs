@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::section_cache::instance_count;
 use ssx3_game_base::world::{Resource, section_resource, world_cache};
 use ssx3_game_intersect::mod_state::{
     ModifierBlock, boost_of, tex_flip_of, transform_of, uv_scroll_of,
@@ -162,10 +163,14 @@ const INSTANCE_MODEL: u32 = 0x80;
 const MODEL_MATERIAL: u32 = 0x0c;
 const MATRIX_SCRATCH: u32 = 0x50;
 
-// World section lookup (`cSkyBox::setSection`).
+// The section file, for the fixtures of `cSkyBox::setSection`.
+#[cfg(test)]
 const WORLD_TABLE: u32 = 0x00;
+#[cfg(test)]
 const TABLE_ENTRIES: u32 = 0x14;
+#[cfg(test)]
 const ENTRY_SIZE: u32 = 0x58;
+#[cfg(test)]
 const ENTRY_COUNT: u32 = 0x26;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -945,11 +950,7 @@ pub fn sky_box_set_section(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     }
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let cache = world_cache(c, world);
-    let table = rd32(c, cache.wrapping_add(WORLD_TABLE));
-    let entries = rd32(c, table.wrapping_add(TABLE_ENTRIES));
-    let entry = entries.wrapping_add(id.wrapping_mul(ENTRY_SIZE));
-    let count = c.lh(entry.wrapping_add(ENTRY_COUNT)) as i64;
-    if count > 0 {
+    if instance_count(c, cache, id) > 0 {
         let first = section_resource(c, cache, Resource::Instance, id & 0xff, 0);
         c.sw(sky.wrapping_add(SB_INSTANCE), u64::from(first));
     }

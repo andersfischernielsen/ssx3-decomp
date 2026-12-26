@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::section_cache::{set_view_in_use, streamer};
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -114,10 +115,6 @@ const GP_STREAM_CLEARANCE_LIMIT: u32 = 0x5164;
 const COMM_COUNT: u32 = 0x00;
 const COMM_ERROR: u32 = 0x04;
 const COMM_CONNECTED: u32 = 0x40;
-/// `cWorldCache`: view slot stride, slot active flag `+0x250`, streamer object `+0x10`.
-const CACHE_SLOT_STRIDE: u32 = 0x50;
-const CACHE_SLOT_ACTIVE: u32 = 0x250;
-const CACHE_STREAMER: u32 = 0x10;
 /// `GameViewMan+4` = camera 0; `SectionMan+0x1bc` = location, `+0x1c8` = wait-transport flag.
 const VIEWS_CAMERA0: u32 = 0x4;
 const SECTION_LOCATION: u32 = 0x1bc;
@@ -719,7 +716,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
                 c,
                 STREAMER_CLEARANCE,
                 [
-                    sx(cache.wrapping_add(CACHE_STREAMER)),
+                    sx(streamer(cache)),
                     idx,
                     sx(frame),
                     sx(frame.wrapping_add(0x10)),
@@ -807,26 +804,12 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
         )?;
         let view_distance = c.bus.read32(gp.wrapping_sub(GP_STREAM_VIEW_DISTANCE));
         let cache = world_cache(c, world);
-        c.sw(
-            cache
-                .wrapping_add(CACHE_SLOT_STRIDE.wrapping_mul(idx as u32))
-                .wrapping_add(CACHE_SLOT_ACTIVE),
-            1,
-        );
+        set_view_in_use(c, cache, idx as u32, true);
         c.f[12] = view_distance;
         call_full(
             c,
             STREAMER_SET_VIEW,
-            [
-                sx(cache.wrapping_add(CACHE_STREAMER)),
-                idx,
-                sx(frame),
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
+            [sx(streamer(cache)), idx, sx(frame), 0, 0, 0, 0, 0],
         )?;
         c.sw(this.wrapping_add(GS_STATE), 1);
         Ok(())

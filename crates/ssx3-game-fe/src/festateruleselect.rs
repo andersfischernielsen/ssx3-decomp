@@ -4,7 +4,6 @@
 
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
-use crate::widget_support::UiColor;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -66,7 +65,6 @@ const GET_RULE_VALUE: u32 = 0x0019_2240;
 const RULE_KIND_TABLE: u32 = 0x0044_1008;
 const RULE_TEXT_TABLE: u32 = 0x0044_1018;
 const INIT_ROWS: u32 = 0x0019_26f0;
-const ROW_ENABLED: u32 = 0x0019_2948;
 
 fn field(object: u64, offset: u32) -> u32 {
     (object as u32).wrapping_add(offset)
@@ -489,10 +487,6 @@ pub fn fill_rule_list_a(c: &mut Cpu) {
 
 // The base activation's indirect +0x68 edge still needs qualification. Keep
 // its live lanes in the bridge; a unary fake does not close that frontier.
-pub fn on_activate(c: &mut Cpu, this: u64) -> Flow {
-    call(c, 0x0039_e4c0, &[this])?;
-    Ok(())
-}
 
 fn play_label(c: &mut Cpu, this: u64, greyed: bool) -> Flow {
     let hash = if greyed {
@@ -579,41 +573,6 @@ pub fn apply_rule_dependencies(c: &mut Cpu, this: u64, widget: u64) -> Flow {
         }
     }
     call(c, UPDATE_VISIBILITY, &[this])?;
-    Ok(())
-}
-
-pub fn update_row_colors(c: &mut Cpu, this: u64) -> Flow {
-    let owner = c.lw(this as u32);
-    if owner == 0 {
-        return Ok(());
-    }
-    let selected = c.lb(field(owner, OBJECT_SELECTED_ROW)) as i64;
-    let gp = c.g[GP][0] as u32;
-    let constants: [f32; 5] = std::array::from_fn(|i| {
-        f32::from_bits(c.lwu(gp.wrapping_sub(0x59cc).wrapping_add(i as u32 * 4)) as u32)
-    });
-    for index in 0..8 {
-        let slot = field(this, ROW_ITEMS + index * 4);
-        if c.lw(slot) == 0 {
-            continue;
-        }
-        let enabled = call(c, ROW_ENABLED, &[this, index as u64])?;
-        if enabled == 0 {
-            continue;
-        }
-        let color: UiColor = if index as i64 == selected {
-            [1.0; 4]
-        } else {
-            let row = c.lw(slot);
-            if call(c, SELECTED_VALUE, &[row])? != 0 {
-                [1.0, constants[0], constants[1], 0.0]
-            } else {
-                [1.0, constants[2], constants[3], constants[4]]
-            }
-        };
-        let row = c.lw(slot);
-        crate::widget_support::ui_object_set_color_virtual(c, row, color)?;
-    }
     Ok(())
 }
 
@@ -715,10 +674,8 @@ void_adapter!(set_rows_visible_a, set_rows_visible, this:arg=0, visible:arg64=1)
 result_adapter!(bragging_rights_ctor_a, bragging_rights_ctor, this:arg64=0, owner:arg64=1);
 void_adapter!(init_a, init, this:arg64=0);
 void_adapter!(update_row_visibility_a, update_row_visibility, this:arg64=0);
-void_adapter!(on_activate_a, on_activate, this:arg64=0);
 result_adapter!(on_widget_notify_a, on_widget_notify, this:arg64=0, kind:arg64=2, row:arg=3);
 void_adapter!(apply_rule_dependencies_a, apply_rule_dependencies, this:arg64=0, widget:arg64=1);
-void_adapter!(update_row_colors_a, update_row_colors, this:arg64=0);
 void_adapter!(hide_unused_rows_a, hide_unused_rows, this:arg64=0, screen:arg64=1);
 
 pub fn init_player_rows_a(c: &mut Cpu) {
@@ -796,7 +753,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         update_row_visibility_a,
         "cFEStateRuleSelect_UpdateRowVisibility",
     ),
-    (0x0019_1c48, on_activate_a, "cFEStateRuleSelect_OnActivate"),
     (
         0x0019_1e48,
         on_widget_notify_a,
@@ -811,11 +767,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         0x0019_2380,
         apply_rule_dependencies_a,
         "cFEStateRuleSelect_ApplyRuleDependencies",
-    ),
-    (
-        0x0019_27b0,
-        update_row_colors_a,
-        "cFEStateBraggingRights_UpdateRowColors",
     ),
     (
         0x0019_2918,
@@ -1017,7 +968,7 @@ mod tests {
             LIST_ADD_ID | LIST_ADD_ASCII => 3,
             LIST_CLEAR => 1,
             SELECTED_VALUE | UPDATE_VISIBILITY | INIT_ROWS | ACTIVATE => 1,
-            ROW_ENABLED | GET_INTERFACE => 2,
+            GET_INTERFACE => 2,
             GET_LIBRARY => 0,
             _ => return None,
         })
@@ -1225,15 +1176,6 @@ mod tests {
         1,
         |c, args| {
             c.g[V0][0] = init_player_rows(c, args[0]);
-        }
-    );
-    fake!(
-        row_enabled,
-        ee::s02::f_00192948__generated,
-        ROW_ENABLED,
-        2,
-        |c, args| {
-            c.g[V0][0] = is_row_enabled(c, args[0] as u32, args[1] as u32) as u64;
         }
     );
     fake!(
@@ -1522,7 +1464,6 @@ mod tests {
         install!(s02, OVERRIDE_00192488, visibility);
         install!(s03, OVERRIDE_001A8500, base_ctor);
         install!(s02, OVERRIDE_001926F0, init_rows);
-        install!(s02, OVERRIDE_00192948, row_enabled);
         install!(s13, OVERRIDE_0039E4C0, activate);
         install!(s01, OVERRIDE_0014DC80, get_library);
         install!(s01, OVERRIDE_0014DD58, get_interface);
@@ -1898,16 +1839,6 @@ mod tests {
         }
     );
 
-    boundary!(
-        on_activate_boundary,
-        ee::s02::f_00191c48__generated,
-        on_activate_a,
-        0x0019_1c48,
-        false,
-        24,
-        |_c, _seed| {}
-    );
-
     // Refill with signed-byte narrowing, unrelated notifications, value
     // changes for rule zero/nonzero, disabled/enabled, optional decorations,
     // missing frame, and a wide answer whose low word alone equals 0xffff.
@@ -1957,40 +1888,6 @@ mod tests {
         90,
         |c, seed| {
             c.bus.write32(WIDGET + OBJECT_ID, seed % 15);
-        }
-    );
-
-    // Null owner/items, disabled and selected rows, both selected values;
-    // the getter can replace the current row before the colour call.
-    boundary!(
-        update_row_colors_boundary,
-        ee::s02::f_001927b0__generated,
-        update_row_colors_a,
-        0x0019_27b0,
-        false,
-        96,
-        |c, seed| {
-            c.bus.write32(SELF, if seed % 11 == 0 { 0 } else { OWNER });
-            c.bus.write8(
-                OWNER + OBJECT_SELECTED_ROW,
-                [0, 3, 7, 8, 255][seed as usize % 5],
-            );
-            c.bus.write32(
-                SELF + ROW_MASK,
-                [0, 0xff, 0x55, 0x80, 0x100][seed as usize % 5],
-            );
-            for index in 0..8 {
-                c.bus.write32(
-                    SELF + ROW_ITEMS + index * 4,
-                    if (seed + index) % 4 == 0 {
-                        0
-                    } else if seed % 7 == 0 {
-                        OBJECTS
-                    } else {
-                        OBJECTS + index * 0x400
-                    },
-                );
-            }
         }
     );
 
