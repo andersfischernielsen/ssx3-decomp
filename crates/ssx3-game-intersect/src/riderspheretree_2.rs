@@ -283,6 +283,16 @@ struct Grid {
 /// The vertices of an entry's grid in a row.
 const GRID_W: usize = 10;
 
+/// A cell inside the grid: its row and column, its index in the cell array and the vertex
+/// indices of its corners `(p00, p10, p01, p11)`. Only [`Grid`] makes one.
+#[derive(Clone, Copy)]
+struct Cell {
+    u: usize,
+    v: usize,
+    index: usize,
+    quad: [usize; 4],
+}
+
 impl Grid {
     /// Volume kind 0 is the coarse grid (3 x 3 cells over three vertices each); the other kinds
     /// the fine one (9 x 9 over one).
@@ -306,17 +316,28 @@ impl Grid {
         }
     }
 
-    /// The vertex indices of cell `(u, v)`: `(p00, p10, p01, p11)`.
-    fn quad(&self, u: usize, v: usize) -> [usize; 4] {
+    /// Cell `(u, v)`, which the caller knows is inside the grid.
+    fn at(&self, u: usize, v: usize) -> Cell {
         let p00 = u * self.step * GRID_W + v * self.step;
         let p10 = p00 + self.step * GRID_W;
         let p01 = p00 + self.step;
-        [p00, p10, p01, p10 + self.step]
+        Cell {
+            u,
+            v,
+            index: u * self.n + v,
+            quad: [p00, p10, p01, p10 + self.step],
+        }
     }
 
-    /// The cell of `(u, v)` in its array.
-    fn cell(&self, u: usize, v: usize) -> usize {
-        u * self.n + v
+    /// Cell `(u, v)`, or `None` when it lies outside the grid (a hint no scan of this grid
+    /// stored).
+    fn cell(&self, u: usize, v: usize) -> Option<Cell> {
+        (u < self.n && v < self.n).then(|| self.at(u, v))
+    }
+
+    /// Every cell, row by row.
+    fn cells(&self) -> impl Iterator<Item = Cell> + '_ {
+        (0..self.n).flat_map(move |u| (0..self.n).map(move |v| self.at(u, v)))
     }
 
     /// The cell array of `e`.
@@ -570,10 +591,17 @@ impl Collide {
             return Ok(false);
         }
         let (u, v) = read_hint(c, h, |hint| (hint.u as usize, hint.v as usize));
-        let g = &self.grid;
-        let cell = g.cell(u, v);
-        let [p00, p10, p01, p11] = g.quad(u, v);
-        self.bounds(c, cell, [p00, p10, p01, p11]);
+        // A cell outside the grid is a hint no scan of this grid stored (the old body read
+        // past the cells): it is dropped like a miss, and the scan runs.
+        let Some(Cell {
+            index: cell, quad, ..
+        }) = self.grid.cell(u, v)
+        else {
+            self.forget(c);
+            return Ok(false);
+        };
+        let [p00, p10, p01, p11] = quad;
+        self.bounds(c, cell, quad);
         let (second, tri, uv) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
             (false, [p11, p10, p01], buf.wrapping_add(UV_CACHED_0))
         } else {
@@ -604,11 +632,15 @@ impl Collide {
 
     /// One cell of the scan: its box (computed on first use), the overlap with the volume, then its
     /// two triangles. True on a hit (the UV delivered, the hint remembered).
-    fn scan_cell(&self, c: &mut Cpu, buf: u32, u: usize, v: usize) -> R<bool> {
-        let g = &self.grid;
-        let cell = g.cell(u, v);
-        let [p00, p10, p01, p11] = g.quad(u, v);
-        let (lo, hi) = self.bounds(c, cell, [p00, p10, p01, p11]);
+    fn scan_cell(&self, c: &mut Cpu, buf: u32, at: Cell) -> R<bool> {
+        let Cell {
+            u,
+            v,
+            index: cell,
+            quad,
+        } = at;
+        let [p00, p10, p01, p11] = quad;
+        let (lo, hi) = self.bounds(c, cell, quad);
         if !self.overlaps(c, lo, hi) {
             return Ok(false);
         }
@@ -628,11 +660,9 @@ impl Collide {
 
     /// Every cell in turn, row by row.
     fn scan(&self, c: &mut Cpu, buf: u32) -> R<bool> {
-        for u in 0..self.grid.n {
-            for v in 0..self.grid.n {
-                if self.scan_cell(c, buf, u, v)? {
-                    return Ok(true);
-                }
+        for cell in self.grid.cells() {
+            if self.scan_cell(c, buf, cell)? {
+                return Ok(true);
             }
         }
         Ok(false)
@@ -758,6 +788,29 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK_TOP, elf_image, fill};
 
     const SEEDS: u32 = 300;
+
+    // A hint's cell is a cell only inside its grid (a fine hint past 2 is no coarse cell), and
+    // the scan's cells are every cell once, row by row, with the corners the old addresses had.
+    #[test]
+    fn hint_cells_are_parsed_against_the_grid() {
+        let (fine, coarse) = (Grid::of(1), Grid::of(0));
+        for (g, n) in [(&fine, 9), (&coarse, 3)] {
+            assert!(g.cell(n - 1, n - 1).is_some());
+            for (u, v) in [(n, 0), (0, n), (n, n), (65535, 0), (0, 65535)] {
+                assert!(g.cell(u, v).is_none(), "({u}, {v}) on a {n} x {n} grid");
+            }
+            let all: Vec<(usize, usize, usize)> = g.cells().map(|c| (c.u, c.v, c.index)).collect();
+            assert_eq!(all.len(), n * n);
+            assert!(
+                all.iter()
+                    .enumerate()
+                    .all(|(i, &(u, v, index))| { index == i && (u, v) == (i / n, i % n) })
+            );
+        }
+        assert_eq!(fine.cell(4, 7).map(|c| c.quad), Some([47, 57, 48, 58]));
+        assert_eq!(coarse.cell(2, 1).map(|c| c.quad), Some([63, 93, 66, 96]));
+    }
+
     /// This list's gate word (the real bodies run when it is off) and magic.
     const GATE: u32 = DATA + 0x8080;
     const MAGIC: u32 = 0x5e0a_0008;
