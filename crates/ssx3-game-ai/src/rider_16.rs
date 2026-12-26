@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
@@ -105,12 +106,8 @@ const SURFACE_SIZE: u32 = 0xb0;
 const SURFACE_PLANE: u32 = 0x44;
 /// The surface whose landing plane is the rider's own.
 const SURFACE_OWN_PLANE: u32 = 0x12;
-/// Character: bone table pointer and the per-axis scales (`x`, `y`, `z`, `w`).
+/// Character: bone table pointer.
 const CH_BONES: u32 = 0x24;
-const CH_SCALE_X: u32 = 0x140;
-const CH_SCALE_Y: u32 = 0x144;
-const CH_SCALE_Z: u32 = 0x148;
-const CH_SCALE_W: u32 = 0x14c;
 /// `.lit4` through `gp`: the velocity-into-ground limit (277.8), the along-plane limit (0.9),
 /// the prime time (3333.3); the reverse limit (`-0.0`) and the zero origin in the data.
 const LIT_VEL_LIMIT: u32 = 0x7b94;
@@ -424,7 +421,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     // The flip: the pivot bone scaled by the character's scale, relative to the origin (z
     // cleared), doubled and rotated by the orientation.
     let (ch, bone_index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
-    let bones = rd32(c, ch.wrapping_add(CH_BONES));
+    let bones = read_model(c, ch, |m| m.local_pos);
     let Some(bone) = local_pose_entry(c, ch, CH_BONES, bone_index) else {
         (c.hooks.fatal)(
             c,
@@ -433,15 +430,12 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         );
         return Ok(false);
     };
-    let scale_w = rdf(c, ch.wrapping_add(CH_SCALE_W));
-    let scale_x = rdf(c, ch.wrapping_add(CH_SCALE_X));
+    let [scale_x, scale_y, scale_z, scale_w] = read_model(c, ch, |m| m.scale).map(FpuF32::from_f32);
     let bw = FpuF32(bone[3]);
     let bx = FpuF32(bone[0]);
     let bw = bw * scale_w;
-    let scale_y = rdf(c, ch.wrapping_add(CH_SCALE_Y));
     let bx = bx * scale_x;
     let by = FpuF32(bone[1]);
-    let scale_z = rdf(c, ch.wrapping_add(CH_SCALE_Z));
     let bz = FpuF32(bone[2]);
     let by = by * scale_y;
     let bz = bz * scale_z;
@@ -835,6 +829,10 @@ mod tests {
     const PRED_POINT: u32 = 0x20;
     const PRED_STATE: u32 = 0xac;
     use super::*;
+    const CH_SCALE_X: u32 = 0x140;
+    const CH_SCALE_Y: u32 = 0x144;
+    const CH_SCALE_Z: u32 = 0x148;
+    const CH_SCALE_W: u32 = 0x14c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
 

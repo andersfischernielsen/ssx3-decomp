@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_board_press_control, with_board_press_control};
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -113,6 +114,7 @@ const PRESS_RIDER: u32 = 0x14;
 /// (`+0x140`).
 const MODEL_NODES: u32 = 0x24;
 const MODEL_ROOTS: u32 = 0x28;
+#[cfg(test)]
 const MODEL_SCALE: u32 = 0x140;
 /// The word `gp + 0x1b18` handed to the pose sampler and the VU0 constant quadword (`0x4ff130`)
 /// the get-up subtracts from and adds to its positions.
@@ -315,10 +317,11 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
             rd32(c, buf.wrapping_add(0x6c)),
         ];
         // The node vector scaled by the model's scale quadword (FPU products).
+        let model_scale = read_model(c, model, |m| m.scale);
         let mut p = [VuF32::ZERO; 4];
         for (i, lane) in p.iter_mut().enumerate() {
             let n = FpuF32(nodes[i]);
-            let s = rdf(c, model.wrapping_add(MODEL_SCALE + 4 * i as u32));
+            let s = FpuF32::from_f32(model_scale[i]);
             *lane = VuF32((n * s).0);
         }
         let r = roots.map(VuF32);

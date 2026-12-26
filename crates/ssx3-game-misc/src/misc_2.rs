@@ -259,9 +259,9 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         }
     }
     framed(c, 0x60, |c, buf| {
-        let (path, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
+        let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
         // The model's skeleton bone (its position, words 0..4).
-        let Some(bone) = skel_bone(c, path, index) else {
+        let Some(bone) = skel_bone(c, model, index) else {
             c.fatal(
                 0x0010_8a48,
                 "Rider_FindRail: skeleton array missing or bone past its block",

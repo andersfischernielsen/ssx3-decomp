@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -138,7 +139,6 @@ const HDR_SUBJECT_SUBJECT: u32 = 0x22;
 
 /// The subject rider fields.
 const RIDER_CAMERA_OBJ: u32 = 0x6c0;
-const MODEL_ROT: u32 = 0x140;
 
 /// `.lit4` offsets (`gp - off`) used by the algorithmic update: degree/radian factors, the two
 /// atan2 constant sets, the length and step factors.
@@ -465,7 +465,7 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let model = read_rider(c, rider, |x| x.anim_model);
-    let scale = rdq(c, model.wrapping_add(MODEL_ROT));
+    let scale = quad(read_model(c, model, |m| m.scale));
     let rot_z = rdf(c, script.wrapping_add(SCRIPT_ROT_Z));
     let rot_y = rdf(c, script.wrapping_add(SCRIPT_ROT_Y));
     let pit = pitch + rot_z;
@@ -623,7 +623,7 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, CAMERA_SUBJECT_FRAME, [cam, this.wrapping_add(SC_OX)])?;
 
     let model = read_rider(c, rider, |x| x.anim_model);
-    let scale = rdq(c, model.wrapping_add(MODEL_ROT));
+    let scale = quad(read_model(c, model, |m| m.scale));
     let r64 = rdf(c, this.wrapping_add(SC_R64));
     let deg = lit(c, GP_SUBJECT_DEG);
     let roll = r64 * deg;
@@ -803,6 +803,8 @@ mod tests {
     const RIDER_FRONT: u32 = 0x1b0;
     const RIDER_UP: u32 = 0x1c0;
     const RIDER_MODEL: u32 = 0x780;
+    /// The model's scale quad (`cAnimModel::ScaleVect`).
+    const MODEL_ROT: u32 = 0x140;
     const RIDER_A: u32 = FIX + 0x1000;
     const RIDER_B: u32 = FIX + 0x2000;
     const APP: u32 = FIX + 0x3000;

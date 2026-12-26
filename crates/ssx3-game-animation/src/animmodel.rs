@@ -2,9 +2,12 @@
 //! `list-n6-animation-animmodel-1`): the animated model's part visibility, its renderers, the
 //! replay state transfer, the animation data base and the ADF data source.
 //!
-//! The model (`cAnimModel`, called `RiderModel` in the old names), the data base
-//! (`cAnimDataBase`), the data source (`cAdfDataSource`) and the channel caches stay in guest RAM
-//! where the register-level code still reads them (named offsets with the C++ field names below).
+//! The model (`cAnimModel`, called `RiderModel` in the old names), its parts, the part index and
+//! the LOD refs are typed (`ssx3_game_base::anim_model`); the data base (`cAnimDataBase`), the
+//! data source (`cAdfDataSource`) and the channel caches stay in guest RAM where the
+//! register-level code still reads them (named offsets with the C++ field names below). A part,
+//! LOD slot or reference the typed arrays do not hold halts with a message where the old bodies
+//! read whatever was in memory.
 //! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
 //! register adapters of [`TYPED`].
 //!
@@ -32,6 +35,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::{
+    LodRef, ModelPart, part_slot, read_model, read_record, with_model, with_record,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,30 +63,6 @@ const EVAL_CHAN_CURVES: u32 = 0x0031_2c20;
 const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 
 // --- Guest data. -------------------------------------------------------------------------------
-
-// The model (`cAnimModel`).
-const AM_NUM_PARTS: u32 = 0x8;
-const AM_PARTS: u32 = 0xc;
-const AM_NUM_BONES: u32 = 0x10;
-const AM_MAX_PART_INDEX: u32 = 0x14;
-const AM_ALLOW_VARIANCE: u32 = 0x18;
-const AM_PART_INDEX: u32 = 0x1c;
-/// First curve of every curve slot (`boneChannelIndex`).
-const AM_CURVE_BASE: u32 = 0x20;
-const AM_BONES: u32 = 0x2c;
-/// The bone matrices of the shadow pass (`SkelMatrices`), the scaled ones the model pass
-/// concatenates (`SkelMatricesScaled`) and the inverse default matrices (`InvDefaultMatrices`).
-const AM_SKEL: u32 = 0x30;
-const AM_SKEL_SCALED: u32 = 0x34;
-const AM_INV_DEFAULT: u32 = 0x38;
-/// `lodInfo[4]`: `{ NumEntries, Table }`.
-const AM_LOD_INFO: u32 = 0x40;
-/// The scale vector (`ScaleVect`) and its y.
-const AM_SCALE: u32 = 0x140;
-const AM_SCALE_Y: u32 = 0x144;
-/// The mask of enabled parts, and the animation minimum parts mask (64 bits).
-const AM_MASK: u32 = 0x150;
-const AM_MIN_MASK: u32 = 0x158;
 
 /// The per-bone channel offsets (`boneChannelIndex`, allocation tag `BoneChannelOffset`): one
 /// word per bone, the index of the bone's first curve in the clip's channel data. The view is
@@ -289,7 +271,7 @@ pub fn expose_record<const N: usize>(c: &mut Cpu, array: u32, i: u32) {
 /// Write bone `bone`'s record of the model's typed skeleton into its guest bytes, for a callee
 /// that reads the bone through a pointer; the skeleton stays typed.
 pub fn expose_skel_bone(c: &mut Cpu, model: u32, bone: u32) {
-    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    let array = model_array(c, model, MODEL_BONES);
     expose_record::<8>(c, array, bone);
 }
 
@@ -299,18 +281,31 @@ pub const MODEL_BONES: u32 = 0x2c;
 pub const MODEL_SKEL: u32 = 0x30;
 pub const MODEL_SKEL_SCALED: u32 = 0x34;
 
+/// The model's pointer at `field` (`MODEL_BONES`, `MODEL_SKEL`, `MODEL_SKEL_SCALED`,
+/// `MODEL_LOCAL_POS` or `MODEL_LOCAL_ROT`), read from the typed model when one lives there.
+pub fn model_array(c: &mut Cpu, model: u32, field: u32) -> u32 {
+    read_model(c, model, |m| match field {
+        MODEL_BONES => m.bones,
+        MODEL_SKEL => m.skel_matrices,
+        MODEL_SKEL_SCALED => m.skel_matrices_scaled,
+        MODEL_LOCAL_POS => m.local_pos,
+        MODEL_LOCAL_ROT => m.local_rot,
+        _ => panic!("cAnimModel+{field:#x} is not a per-bone array"),
+    })
+}
+
 /// Bone `bone`'s record of the model's skeleton; `None` when the pointer is in no live block or
 /// the bone is past it (the caller halts). Reads the typed array when there is one, else the
 /// block as it is.
 pub fn skel_bone(c: &mut Cpu, model: u32, bone: u32) -> Option<BoneRecord> {
-    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    let array = model_array(c, model, MODEL_BONES);
     record(c, array, bone)
 }
 
 /// Set bone `bone`'s record of the model's skeleton; `false` when the pointer is in no live block
 /// or the bone is past it (the caller halts).
 pub fn set_skel_bone(c: &mut Cpu, model: u32, bone: u32, rec: BoneRecord) -> bool {
-    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    let array = model_array(c, model, MODEL_BONES);
     c.array::<SkelPoses>(array)
         .map(|t| t.set(bone, rec))
         .unwrap_or(false)
@@ -320,14 +315,14 @@ pub fn set_skel_bone(c: &mut Cpu, model: u32, bone: u32, rec: BoneRecord) -> boo
 /// `MODEL_SKEL_SCALED`); `None` when the pointer is in no live block or the bone is past it (the
 /// caller halts). Reads the typed array when there is one, else the block as it is.
 pub fn skel_matrix(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<BoneMatrix> {
-    let array = rd32(c, model.wrapping_add(field));
+    let array = model_array(c, model, field);
     record(c, array, bone)
 }
 
 /// Set bone `bone`'s matrix of the array at `field`; `false` when the pointer is in no live block
 /// or the bone is past it (the caller halts).
 pub fn set_skel_matrix(c: &mut Cpu, model: u32, field: u32, bone: u32, m: BoneMatrix) -> bool {
-    let array = rd32(c, model.wrapping_add(field));
+    let array = model_array(c, model, field);
     c.array::<SkelMatrices>(array)
         .map(|t| t.set(bone, m))
         .unwrap_or(false)
@@ -341,7 +336,7 @@ pub const MODEL_LOCAL_ROT: u32 = 0x28;
 /// `MODEL_LOCAL_ROT`); `None` when the pointer is in no live block or the bone is past it (the
 /// caller halts). Reads the typed array when there is one, else the block as it is.
 pub fn local_pose_entry(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<PoseEntry> {
-    let array = rd32(c, model.wrapping_add(field));
+    let array = model_array(c, model, field);
     record(c, array, bone)
 }
 
@@ -354,27 +349,11 @@ pub fn set_local_pose_entry(
     bone: u32,
     entry: PoseEntry,
 ) -> bool {
-    let array = rd32(c, model.wrapping_add(field));
+    let array = model_array(c, model, field);
     c.array::<BonePose>(array)
         .map(|t| t.set(bone, entry))
         .unwrap_or(false)
 }
-
-// A model part (`sAnimModelPart`, 0x58 bytes).
-const P_SIZE: u32 = 0x58;
-const P_ID: u32 = 0x0;
-const P_FIRST_BONE: u32 = 0x4;
-const P_MASK: u32 = 0x10;
-/// `lods[4]`: `{ used, refs }`, 8 bytes each.
-const P_LODS: u32 = 0x18;
-const P_BONE_NAMES: u32 = 0x38;
-const P_REF_INDEX: u32 = 0x50;
-
-// A LOD reference (`sAnimModelLodRef`, 0x10 bytes).
-const LR_PART: u32 = 0x0;
-const LR_DATA: u32 = 0x4;
-const LR_ENTRIES: u32 = 0x8;
-const LR_TABLE: u32 = 0xc;
 
 // A bone name record (`boneNames[i]`, 0x50 bytes) as the sampler reads it.
 const BN_PARENT: u32 = 0x10;
@@ -452,14 +431,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-fn rd64(c: &mut Cpu, a: u32) -> u64 {
-    c.ld(a)
-}
-
-fn wr64(c: &mut Cpu, a: u32, v: u64) {
-    c.sd(a, v);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
@@ -528,22 +499,87 @@ fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
 
 // --- Part visibility. --------------------------------------------------------------------------
 
-/// The part record of part number `part`: `None` when the number is above the maximum, the part
-/// table is missing or the part is unloaded (negative index).
-fn part_entry(c: &mut Cpu, this: u32, part: u32) -> Option<u32> {
-    if (rd32(c, this + AM_MAX_PART_INDEX) as i32) < part as i32 {
+/// A part array or LOD slot the old body would have read as garbage: halt.
+fn halt_part(c: &mut Cpu, entry: u32) {
+    (c.hooks.fatal)(
+        c,
+        entry,
+        "cAnimModel: part array missing, part past its block or LOD slot past the fourth",
+    );
+}
+
+/// Read record `i` of the part array `parts`; a missing array or a part past it halts.
+fn read_part<R>(
+    c: &mut Cpu,
+    entry: u32,
+    parts: u32,
+    i: u32,
+    f: impl FnOnce(&ModelPart) -> R,
+) -> Option<R> {
+    let r = read_record::<ModelPart, _>(c, parts, i, f);
+    if r.is_none() {
+        halt_part(c, entry);
+    }
+    r
+}
+
+/// Change record `i` of the part array `parts`; a missing array or a part past it halts.
+fn with_part<R>(
+    c: &mut Cpu,
+    entry: u32,
+    parts: u32,
+    i: u32,
+    f: impl FnOnce(&mut ModelPart) -> R,
+) -> Option<R> {
+    let r = with_record::<ModelPart, _>(c, parts, i, f);
+    if r.is_none() {
+        halt_part(c, entry);
+    }
+    r
+}
+
+/// The part's `used` flag of LOD slot `channel`, or of all four when `channel` is negative;
+/// `false` for a slot past the fourth.
+fn mark_lods(p: &mut ModelPart, channel: u32, used: u32) -> bool {
+    if (channel as i32) < 0 {
+        for l in p.lods.iter_mut() {
+            l.used = used;
+        }
+        true
+    } else if let Some(l) = p.lods.get_mut(channel as usize) {
+        l.used = used;
+        true
+    } else {
+        false
+    }
+}
+
+/// [`mark_lods`] on record `i` of `parts`; halts for a missing part or a slot past the fourth.
+fn mark_part(c: &mut Cpu, entry: u32, parts: u32, i: u32, channel: u32, used: u32) {
+    if with_part(c, entry, parts, i, |p| mark_lods(p, channel, used)) == Some(false) {
+        halt_part(c, entry);
+    }
+}
+
+/// The part record of part number `part` as (the part array, the index into it): `None` when
+/// the number is above the maximum, the part table is missing or the part is unloaded (negative
+/// index); a part table in no live block halts (`entry` names the caller).
+fn part_entry(c: &mut Cpu, entry: u32, this: u32, part: u32) -> Option<(u32, u32)> {
+    let (max, table, parts) = read_model(c, this, |m| (m.max_part_index, m.part_index, m.parts));
+    if max < part as i32 {
         return None;
     }
-    let table = rd32(c, this + AM_PART_INDEX);
     if table == 0 {
         return None;
     }
-    let index = rd32(c, table.wrapping_add(part << 2));
-    if (index as i32) < 0 {
+    let Some(index) = part_slot(c, table, part) else {
+        halt_part(c, entry);
+        return None;
+    };
+    if index < 0 {
         return None;
     }
-    let parts = rd32(c, this + AM_PARTS);
-    Some(parts.wrapping_add(index.wrapping_mul(P_SIZE)))
+    Some((parts, index as u32))
 }
 
 /// `int compareAnimModelPartIds(void* a, void* b)` (0x30db90, `RiderModel_CompareInt`):
@@ -557,54 +593,50 @@ pub fn rider_model_compare_int(c: &mut Cpu, a: u32, b: u32) -> u32 {
 /// `void cAnimModel::setScale(float length, float width)` (0x30dba0, `RiderModel_SetColorScale`):
 /// the scale vector `(length, width, width, 1)`.
 pub fn rider_model_set_color_scale(c: &mut Cpu, this: u32, length: FpuF32, width: FpuF32) {
-    let at = this.wrapping_add(AM_SCALE);
-    wrf(c, at, length);
-    wrf(c, at.wrapping_add(4), width);
-    wrf(c, at.wrapping_add(8), width);
-    wrf(c, at.wrapping_add(12), FpuF32::ONE);
+    with_model(c, this, |m| {
+        m.scale = [
+            length.to_f32(),
+            width.to_f32(),
+            width.to_f32(),
+            FpuF32::ONE.to_f32(),
+        ];
+    });
 }
 
 /// `void cAnimModel::enablePart(int i, int channel)` (0x30e9e0, `RiderModel_ShowPart`): OR the
 /// part's mask into the model's and mark its LOD slot `channel` used (all four when negative).
 pub fn rider_model_show_part(c: &mut Cpu, this: u32, part: u32, channel: u32) {
-    let Some(e) = part_entry(c, this, part) else {
+    const ENTRY: u32 = 0x0030_e9e0;
+    let Some((parts, i)) = part_entry(c, ENTRY, this, part) else {
         return;
     };
-    let mask = rd64(c, this + AM_MASK);
-    let part_mask = rd64(c, e + P_MASK);
-    wr64(c, this + AM_MASK, mask | part_mask);
-    if (channel as i32) < 0 {
-        for k in (0..4).rev() {
-            wr32(c, e + P_LODS + 8 * k, 1);
-        }
-    } else {
-        wr32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3), 1);
-    }
+    let Some(part_mask) = read_part(c, ENTRY, parts, i, |p| p.mask) else {
+        return;
+    };
+    with_model(c, this, |m| m.mask |= part_mask);
+    mark_part(c, ENTRY, parts, i, channel, 1);
 }
 
 /// `void cAnimModel::disablePart(int i, int channel)` (0x30ea80, `RiderModel_HidePart`): clear the
 /// part's mask bits from the model's and the LOD slot's used flag (all four when negative); a
 /// single slot keeps the mask when another slot of the part is still used.
 pub fn rider_model_hide_part(c: &mut Cpu, this: u32, part: u32, channel: u32) {
-    let Some(e) = part_entry(c, this, part) else {
+    const ENTRY: u32 = 0x0030_ea80;
+    let Some((parts, i)) = part_entry(c, ENTRY, this, part) else {
         return;
     };
-    let mask = rd64(c, this + AM_MASK);
-    let part_mask = rd64(c, e + P_MASK);
-    wr64(c, this + AM_MASK, mask & !part_mask);
+    let Some(part_mask) = read_part(c, ENTRY, parts, i, |p| p.mask) else {
+        return;
+    };
+    with_model(c, this, |m| m.mask &= !part_mask);
+    mark_part(c, ENTRY, parts, i, channel, 0);
     if (channel as i32) >= 0 {
-        wr32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3), 0);
-        for k in 0..4 {
-            if rd32(c, e + P_LODS + 8 * k) != 0 {
-                let mask = rd64(c, this + AM_MASK);
-                let part_mask = rd64(c, e + P_MASK);
-                wr64(c, this + AM_MASK, mask | part_mask);
-                return;
-            }
-        }
-    } else {
-        for k in (0..4).rev() {
-            wr32(c, e + P_LODS + 8 * k, 0);
+        let Some(any) = read_part(c, ENTRY, parts, i, |p| p.lods.iter().any(|l| l.used != 0))
+        else {
+            return;
+        };
+        if any {
+            with_model(c, this, |m| m.mask |= part_mask);
         }
     }
 }
@@ -612,32 +644,32 @@ pub fn rider_model_hide_part(c: &mut Cpu, this: u32, part: u32, channel: u32) {
 /// `void cAnimModel::disableAllParts()` (0x30eb60, `RiderModel_HideAllParts`): clear every LOD
 /// slot of every part and the model's mask.
 pub fn rider_model_hide_all_parts(c: &mut Cpu, this: u32) {
-    let count = rd32(c, this + AM_NUM_PARTS) as i32;
-    if count > 0 {
-        let mut j = 0i32;
-        let mut off = 0u32;
-        loop {
-            for k in 0..4u32 {
-                let parts = rd32(c, this + AM_PARTS);
-                wr32(c, parts.wrapping_add(off).wrapping_add(P_LODS + 8 * k), 0);
-            }
-            j += 1;
-            off = off.wrapping_add(P_SIZE);
-            let count = rd32(c, this + AM_NUM_PARTS) as i32;
-            if j >= count {
-                break;
-            }
+    const ENTRY: u32 = 0x0030_eb60;
+    let (count, parts) = read_model(c, this, |m| (m.num_parts, m.parts));
+    for j in 0..count.max(0) as u32 {
+        if with_part(c, ENTRY, parts, j, |p| mark_lods(p, u32::MAX, 0)).is_none() {
+            return;
         }
     }
-    wr64(c, this + AM_MASK, 0);
+    with_model(c, this, |m| m.mask = 0);
 }
 
 /// `int cAnimModel::isPartEnabled(int i, int channel)` (0x30ebc0, `RiderModel_IsPartVisible`):
 /// the used flag of the part's LOD slot, 0 for a missing part.
 pub fn rider_model_is_part_visible(c: &mut Cpu, this: u32, part: u32, channel: u32) -> u32 {
-    match part_entry(c, this, part) {
+    const ENTRY: u32 = 0x0030_ebc0;
+    let Some((parts, i)) = part_entry(c, ENTRY, this, part) else {
+        return 0;
+    };
+    match read_part(c, ENTRY, parts, i, |p| {
+        p.lods.get(channel as usize).map(|l| l.used)
+    }) {
+        Some(Some(used)) => used,
+        Some(None) => {
+            halt_part(c, ENTRY);
+            0
+        }
         None => 0,
-        Some(e) => rd32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3)),
     }
 }
 
@@ -645,28 +677,33 @@ pub fn rider_model_is_part_visible(c: &mut Cpu, this: u32, part: u32, channel: u
 /// `RiderModel_ShowPartVariant`): make `variant` the part's current variant, enable the part and
 /// mark all four LOD slots used.
 pub fn rider_model_show_part_variant(c: &mut Cpu, this: u32, part: u32, variant: u32) {
-    let Some(e) = part_entry(c, this, part) else {
+    const ENTRY: u32 = 0x0030_ec18;
+    let Some((parts, i)) = part_entry(c, ENTRY, this, part) else {
         return;
     };
-    wr32(c, e + P_REF_INDEX, variant);
-    let part_mask = rd64(c, e + P_MASK);
-    let mask = rd64(c, this + AM_MASK);
-    wr64(c, this + AM_MASK, mask | part_mask);
-    for k in (0..4).rev() {
-        wr32(c, e + P_LODS + 8 * k, 1);
-    }
+    let Some(part_mask) = with_part(c, ENTRY, parts, i, |p| {
+        p.ref_index = variant as i32;
+        mark_lods(p, u32::MAX, 1);
+        p.mask
+    }) else {
+        return;
+    };
+    with_model(c, this, |m| m.mask |= part_mask);
 }
 
 /// `void cAnimModel::addAnimMinPart(int i)` (0x30eca0, `RiderModel_LockPart`): OR the mask of
 /// part `partIndex[i]` into the animation minimum parts mask (no range check).
 pub fn rider_model_lock_part(c: &mut Cpu, this: u32, part: u32) {
-    let table = rd32(c, this + AM_PART_INDEX);
-    let parts = rd32(c, this + AM_PARTS);
-    let index = rd32(c, table.wrapping_add(part << 2));
-    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
-    let min = rd64(c, this + AM_MIN_MASK);
-    let part_mask = rd64(c, e + P_MASK);
-    wr64(c, this + AM_MIN_MASK, min | part_mask);
+    const ENTRY: u32 = 0x0030_eca0;
+    let (table, parts) = read_model(c, this, |m| (m.part_index, m.parts));
+    let Some(index) = part_slot(c, table, part) else {
+        halt_part(c, ENTRY);
+        return;
+    };
+    let Some(part_mask) = read_part(c, ENTRY, parts, index as u32, |p| p.mask) else {
+        return;
+    };
+    with_model(c, this, |m| m.anim_min_parts_mask |= part_mask);
 }
 
 // --- Replay state. -----------------------------------------------------------------------------
@@ -676,9 +713,9 @@ pub fn rider_model_lock_part(c: &mut Cpu, this: u32, part: u32) {
 /// function pointer also stays in `a3`, as the old bodies call it).
 fn transfer_bones(c: &mut Cpu, this: u32, stream: u32, slot: u32) -> R<()> {
     let vt = rd32(c, stream);
-    let size = rd32(c, this + AM_NUM_BONES) << 5;
+    let (num_bones, bones) = read_model(c, this, |m| (m.num_bones as u32, m.bones));
+    let size = num_bones << 5;
     let delta = c.lh(vt.wrapping_add(slot)) as u32;
-    let bones = rd32(c, this + AM_BONES);
     let f = rd32(c, vt.wrapping_add(slot + 4));
     // The stream reads or writes the skeleton block as guest bytes: write the typed view back
     // and drop it first (the next typed access loads the block again).
@@ -1079,14 +1116,18 @@ pub fn rider_model_sample_part_transform(
         let pos_buf = buf + 0x20;
         let rot_buf = buf + 0x30;
         // The bone of the part and its curve slots.
-        let part_table = rd32(c, model + AM_PART_INDEX);
-        let bone_index = rd32(c, part_table.wrapping_add(part << 2));
-        let parts = rd32(c, model + AM_PARTS);
-        let bone = parts.wrapping_add(bone_index.wrapping_mul(P_SIZE));
+        let (part_table, parts, curve_base) =
+            read_model(c, model, |m| (m.part_index, m.parts, m.bone_channel_index));
+        let Some(bone_index) = part_slot(c, part_table, part) else {
+            halt_part(c, 0x0030_ecd8);
+            return Ok(out);
+        };
+        let Some((info, slot)) = read_part(c, 0x0030_ecd8, parts, bone_index as u32, |p| {
+            (p.bone_names, p.first_bone as u32)
+        }) else {
+            return Ok(out);
+        };
         let alt = rd32(c, st + ST_ALT);
-        let info = rd32(c, bone + P_BONE_NAMES);
-        let slot = rd32(c, bone + P_FIRST_BONE);
-        let curve_base = rd32(c, model + AM_CURVE_BASE);
         let slot_at = if alt != 0 {
             let alt_slot = c.lh(info + BN_ALT_SLOT) as u32;
             curve_base.wrapping_add(alt_slot.wrapping_add(slot) << 2)
@@ -1207,7 +1248,7 @@ struct Kind {
 const RENDER: Kind = Kind {
     entry: 0x0031_0640,
     once: 0x2858,
-    table: AM_SKEL_SCALED,
+    table: MODEL_SKEL_SCALED,
     mats: MATS_RENDER,
     draw: VT_DRAW,
     shadow: false,
@@ -1216,7 +1257,7 @@ const RENDER: Kind = Kind {
 const SHADOW: Kind = Kind {
     entry: 0x0031_0948,
     once: 0x285c,
-    table: AM_SKEL,
+    table: MODEL_SKEL,
     mats: MATS_SHADOW,
     draw: VT_DRAW_SHADOW,
     shadow: true,
@@ -1252,10 +1293,48 @@ fn draw_part(c: &mut Cpu, k: &Kind, model: u32, ctx: u32, d: &Draw, x: u32, y: u
         d.id == 2
     };
     if !k.shadow {
-        c.f[12] = rd32(c, model + AM_SCALE_Y);
+        c.f[12] = read_model(c, model, |m| m.scale[1].to_bits());
     }
     call(c, f, &[this, d.part, d.data, if use_x { x } else { y }, 0])?;
     Ok(())
+}
+
+/// The LOD slot `lod` of record `i` of the part array `parts` as (used, refs, the record's
+/// `refIndex`, the part's id); a missing array, a part past it or a LOD past the fourth halts.
+fn part_lod(
+    c: &mut Cpu,
+    entry: u32,
+    parts: u32,
+    i: u32,
+    lod: u32,
+) -> Option<(bool, u32, i32, u32)> {
+    match read_part(c, entry, parts, i, |p| {
+        p.lods
+            .get(lod as usize)
+            .map(|l| (l.used != 0, l.refs, p.ref_index, p.id as u32))
+    })? {
+        Some(v) => Some(v),
+        None => {
+            halt_part(c, entry);
+            None
+        }
+    }
+}
+
+/// Reference `index` of the LOD refs at `refs`: (part header, data, blend entries, blend table);
+/// a missing array or a reference past it halts.
+fn lod_ref(c: &mut Cpu, entry: u32, refs: u32, index: u32) -> Option<(u32, u32, u32, u32)> {
+    let r = read_record::<LodRef, _>(c, refs, index, |r| {
+        (r.part, r.data, r.blend_entries as u32, r.blend_table)
+    });
+    if r.is_none() {
+        (c.hooks.fatal)(
+            c,
+            entry,
+            "cAnimModel render: LOD refs missing or reference past its block",
+        );
+    }
+    r
 }
 
 /// `void cAnimModel::render(int lod, int x, int y)` / `rendershadow` (0x310640 / 0x310948):
@@ -1271,52 +1350,49 @@ fn render_impl(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32, k: &Kind) -> R
         wr32(c, once_at, 1);
     }
     // The bone matrices.
-    let bones = rd32(c, model + AM_NUM_BONES) as i32;
-    if bones > 0 {
+    let (bones, inv_default) = read_model(c, model, |m| (m.num_bones, m.inv_default_matrices));
+    for i in 0..bones.max(0) as u32 {
+        // The bone's matrix of the model's typed `SkelMatrices` array (read, never adopted).
+        let Some(a) = skel_matrix(c, model, k.table, i) else {
+            (c.hooks.fatal)(
+                c,
+                k.entry,
+                "RiderModel_Render: bone matrix array missing or bone past its block",
+            );
+            return Ok(());
+        };
+        mat_mul(
+            c,
+            &a,
+            inv_default.wrapping_add(i << 6),
+            k.mats.wrapping_add(i << 6),
+        );
+    }
+    let (allow, count, mut parts) =
+        read_model(c, model, |m| (m.allow_variance, m.num_parts, m.parts));
+    if allow != 0 {
+        // Every part with its own reference.
+        let mut count = count;
         let mut i = 0u32;
-        loop {
-            // The bone's matrix of the model's typed `SkelMatrices` array (read, never adopted).
-            let Some(a) = skel_matrix(c, model, k.table, i) else {
-                (c.hooks.fatal)(
-                    c,
-                    k.entry,
-                    "RiderModel_Render: bone matrix array missing or bone past its block",
-                );
+        while (i as i32) < count {
+            let Some((used, refs, ref_index, _)) = part_lod(c, k.entry, parts, i, lod) else {
                 return Ok(());
             };
-            let b = rd32(c, model + AM_INV_DEFAULT);
-            mat_mul(c, &a, b.wrapping_add(i << 6), k.mats.wrapping_add(i << 6));
-            i += 1;
-            let bones = rd32(c, model + AM_NUM_BONES) as i32;
-            if (i as i32) >= bones {
-                break;
-            }
-        }
-    }
-    let lod8 = lod << 3;
-    if rd32(c, model + AM_ALLOW_VARIANCE) != 0 {
-        // Every part with its own reference.
-        let count = rd32(c, model + AM_NUM_PARTS) as i32;
-        if count <= 0 {
-            return Ok(());
-        }
-        let mut i = 0i32;
-        let mut off = 0u32;
-        loop {
-            let parts = rd32(c, model + AM_PARTS);
-            let part = parts.wrapping_add(off);
-            if rd32(c, part + lod8 + P_LODS) != 0 {
-                let refs = rd32(c, part + lod8 + P_LODS + 4);
-                let index = rd32(c, part + P_REF_INDEX);
-                let r = refs.wrapping_add(index << 4);
-                let ref_part = rd32(c, r + LR_PART);
+            if used {
+                let Some((ref_part, _, entries, table)) =
+                    lod_ref(c, k.entry, refs, ref_index as u32)
+                else {
+                    return Ok(());
+                };
                 if ref_part != 0 {
-                    let table = rd32(c, r + LR_TABLE);
-                    let entries = rd32(c, r + LR_ENTRIES);
                     blend_matrices(c, ctx, k.mats, table, entries)?;
-                    let parts = rd32(c, model + AM_PARTS);
-                    let id = rd32(c, parts.wrapping_add(off) + P_ID);
-                    let data = rd32(c, r + LR_DATA);
+                    parts = read_model(c, model, |m| m.parts);
+                    let Some((_, _, _, id)) = part_lod(c, k.entry, parts, i, lod) else {
+                        return Ok(());
+                    };
+                    let Some((_, data, _, _)) = lod_ref(c, k.entry, refs, ref_index as u32) else {
+                        return Ok(());
+                    };
                     let d = Draw {
                         id,
                         part: ref_part,
@@ -1325,35 +1401,30 @@ fn render_impl(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32, k: &Kind) -> R
                     draw_part(c, k, model, ctx, &d, x, y)?;
                 }
             }
-            let count = rd32(c, model + AM_NUM_PARTS) as i32;
+            (count, parts) = read_model(c, model, |m| (m.num_parts, m.parts));
             i += 1;
-            off = off.wrapping_add(P_SIZE);
-            if i >= count {
-                break;
-            }
         }
         return Ok(());
     }
     // One matrix set for the whole LOD.
-    let info = model.wrapping_add(lod8);
-    let entries = rd32(c, info + AM_LOD_INFO);
-    let table = rd32(c, info + AM_LOD_INFO + 4);
-    blend_matrices(c, ctx, k.mats, table, entries)?;
-    let count = rd32(c, model + AM_NUM_PARTS) as i32;
-    if count <= 0 {
+    let Some((entries, table)) = read_model(c, model, |m| {
+        m.lod_info.get(lod as usize).map(|e| (e[0], e[1]))
+    }) else {
+        halt_part(c, k.entry);
         return Ok(());
-    }
-    let mut i = 0i32;
-    let mut off = 0u32;
-    loop {
-        let parts = rd32(c, model + AM_PARTS);
-        let part = parts.wrapping_add(off);
-        if rd32(c, part + lod8 + P_LODS) != 0 {
-            let refs = rd32(c, part + lod8 + P_LODS + 4);
-            let ref_part = rd32(c, refs + LR_PART);
+    };
+    blend_matrices(c, ctx, k.mats, table, entries)?;
+    let (mut count, mut parts) = read_model(c, model, |m| (m.num_parts, m.parts));
+    let mut i = 0u32;
+    while (i as i32) < count {
+        let Some((used, refs, _, id)) = part_lod(c, k.entry, parts, i, lod) else {
+            return Ok(());
+        };
+        if used {
+            let Some((ref_part, data, _, _)) = lod_ref(c, k.entry, refs, 0) else {
+                return Ok(());
+            };
             if ref_part != 0 {
-                let id = rd32(c, part + P_ID);
-                let data = rd32(c, refs + LR_DATA);
                 let d = Draw {
                     id,
                     part: ref_part,
@@ -1362,12 +1433,8 @@ fn render_impl(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32, k: &Kind) -> R
                 draw_part(c, k, model, ctx, &d, x, y)?;
             }
         }
-        let count = rd32(c, model + AM_NUM_PARTS) as i32;
+        (count, parts) = read_model(c, model, |m| (m.num_parts, m.parts));
         i += 1;
-        off = off.wrapping_add(P_SIZE);
-        if i >= count {
-            break;
-        }
     }
     Ok(())
 }
@@ -1521,20 +1588,6 @@ const STR_MODEL_VARIANT: u32 = 0x0048_9c80;
 const STR_ANIM_CHAN_CACHE: u32 = 0x0048_9d50;
 const STR_MORPH: u32 = 0x004a_3df0;
 
-/// The number of LOD reference slots (`numLodRefs`) and the texture file list
-/// (`NumTextureFiles`, `TextureFiles`) of the model.
-const AM_NUM_LOD_REFS: u32 = 0x4;
-const AM_NUM_TEXTURE_FILES: u32 = 0x60;
-const AM_TEXTURE_FILES: u32 = 0x64;
-
-// More of a model part: the morph channel (`PartMorphIndex`), the hot spots and their counts.
-const P_MORPH: u32 = 0xc;
-const P_HOT_SPOTS: u32 = 0x3c;
-const P_MORPH_TARG_INFO: u32 = 0x40;
-const P_NUM_BONES: u32 = 0x44;
-const P_NUM_HOT_SPOTS: u32 = 0x48;
-const P_NUM_MORPH_TARGS: u32 = 0x4c;
-
 /// The stride of a bone name record, and a hot spot (`{ x, y, z, bone }`).
 const BONE_NAME_SIZE: u32 = 0x50;
 const HOT_SPOT_BONE: u32 = 0xc;
@@ -1546,12 +1599,26 @@ const CHAN_CACHE_BLOCK: u32 = 0x2d0;
 const CURVE_SIZE: u32 = 0x14;
 
 /// `void cAnimModel::addTextureFile(int item)` (0x30db70, `RiderModel_AddModelRef`): append
-/// `item` to the texture file list (no bounds check).
+/// `item` to the texture file list (the old body had no bounds check; a full list halts).
 pub fn rider_model_add_model_ref(c: &mut Cpu, this: u32, item: u32) {
-    let count = rd32(c, this + AM_NUM_TEXTURE_FILES);
-    let at = this.wrapping_add(count << 2).wrapping_add(AM_TEXTURE_FILES);
-    wr32(c, at, item);
-    wr32(c, this + AM_NUM_TEXTURE_FILES, count.wrapping_add(1));
+    let full = with_model(c, this, |m| {
+        let count = m.num_texture_files as u32;
+        match m.texture_files.get_mut(count as usize) {
+            Some(slot) => {
+                *slot = item;
+                m.num_texture_files = count.wrapping_add(1) as i32;
+                false
+            }
+            None => true,
+        }
+    });
+    if full {
+        (c.hooks.fatal)(
+            c,
+            0x0030_db70,
+            "RiderModel_AddModelRef: texture file list full",
+        );
+    }
 }
 
 /// `void cAnimModel::addModelPartLOD(int lod, char* part, int index)` (0x30d8b8,
@@ -1559,110 +1626,119 @@ pub fn rider_model_add_model_ref(c: &mut Cpu, this: u32, item: u32) {
 /// its id (the signed byte at `+0x52`). A part the model has already gets the LOD marked used
 /// and `refs[index]` set; a new part first gets four zeroed reference arrays of `numLodRefs`
 /// entries ("ModelVariant"), then the same, its bone names, hot spots and morph targets, their
-/// counts and its reference index. The part count is not checked.
+/// counts and its reference index. The part count is not checked beyond the part array's block.
 pub fn rider_model_load_variant(c: &mut Cpu, this: u32, lod: u32, part: u32, index: u32) -> R<()> {
+    const ENTRY: u32 = 0x0030_d8b8;
     let data = part.wrapping_add(0x60);
-    let lod8 = lod << 3;
-    let slot16 = index << 4;
     let id = c.lb(part.wrapping_add(0x52)) as u32;
-    let count = rd32(c, this + AM_NUM_PARTS) as i32;
-    if count > 0 {
-        let mut i = 0i32;
-        let mut off = 0u32;
-        loop {
-            let parts = rd32(c, this + AM_PARTS);
-            let e = parts.wrapping_add(off);
-            if rd32(c, e + P_ID) == id {
-                // known: file this LOD's reference in it
-                wr32(c, e.wrapping_add(lod8).wrapping_add(P_LODS), 1);
-                let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
-                wr32(c, refs.wrapping_add(slot16), part);
-                let parts = rd32(c, this + AM_PARTS);
-                let e = parts.wrapping_add(off);
-                let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
-                wr32(c, refs.wrapping_add(slot16).wrapping_add(4), data);
-                return Ok(());
-            }
-            i += 1;
-            off = off.wrapping_add(P_SIZE);
-            let count = rd32(c, this + AM_NUM_PARTS) as i32;
-            if i >= count {
-                break;
-            }
+    let (count, parts) = read_model(c, this, |m| (m.num_parts, m.parts));
+    for i in 0..count.max(0) as u32 {
+        let Some(known) = read_part(c, ENTRY, parts, i, |p| p.id as u32 == id) else {
+            return Ok(());
+        };
+        if known {
+            // known: file this LOD's reference in it
+            file_ref(c, ENTRY, parts, i, lod, index, part, data);
+            return Ok(());
         }
     }
     // A new part entry: four zeroed reference arrays.
-    for k in 0..4u32 {
-        let n = rd32(c, this + AM_NUM_PARTS);
-        let parts = rd32(c, this + AM_PARTS);
-        let slot = n
-            .wrapping_mul(P_SIZE)
-            .wrapping_add(parts)
-            .wrapping_add(P_LODS + 4)
-            .wrapping_add(k << 3);
-        let size = rd32(c, this + AM_NUM_LOD_REFS) << 4;
+    for k in 0..4usize {
+        let (n, parts) = read_model(c, this, |m| (m.num_parts as u32, m.parts));
+        let size = read_model(c, this, |m| (m.num_lod_refs as u32) << 4);
         let refs = call(c, OPERATOR_NEW, &[size, STR_MODEL_VARIANT, 0, 0])?;
-        wr32(c, slot, refs);
-        let n = rd32(c, this + AM_NUM_PARTS);
-        let parts = rd32(c, this + AM_PARTS);
-        let at = n
-            .wrapping_mul(P_SIZE)
-            .wrapping_add(parts)
-            .wrapping_add(k << 3);
-        let refs = rd32(c, at + P_LODS + 4);
-        let size = rd32(c, this + AM_NUM_LOD_REFS) << 4;
+        if with_part(c, ENTRY, parts, n, |p| p.lods[k].refs = refs).is_none() {
+            return Ok(());
+        }
+        let (n, parts) = read_model(c, this, |m| (m.num_parts as u32, m.parts));
+        let Some(refs) = read_part(c, ENTRY, parts, n, |p| p.lods[k].refs) else {
+            return Ok(());
+        };
+        let size = read_model(c, this, |m| (m.num_lod_refs as u32) << 4);
         call(c, MEM_FILL, &[refs, 0, size])?;
     }
-    let n = rd32(c, this + AM_NUM_PARTS);
-    let parts = rd32(c, this + AM_PARTS);
-    let e = n.wrapping_mul(P_SIZE).wrapping_add(parts);
-    wr32(c, e + P_ID, id);
-    wr32(c, e.wrapping_add(lod8).wrapping_add(P_LODS), 1);
-    let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
-    wr32(c, refs.wrapping_add(slot16), part);
-    wr32(c, refs.wrapping_add(slot16).wrapping_add(4), data);
+    let (n, parts) = read_model(c, this, |m| (m.num_parts as u32, m.parts));
+    file_ref(c, ENTRY, parts, n, lod, index, part, data);
     let names = rd32(c, part + 0x18);
-    wr32(c, e + P_BONE_NAMES, data.wrapping_add(names));
     let morph = rd32(c, part + 0x2c);
-    wr32(c, e + P_MORPH_TARG_INFO, data.wrapping_add(morph));
     let spots = rd32(c, part + 0x1c);
-    wr32(c, e + P_HOT_SPOTS, data.wrapping_add(spots));
     let bones = c.lh(part + 0x4a) as u32;
-    wr32(c, e + P_NUM_BONES, bones);
     let hot = c.lh(part + 0x4e) as u32;
-    wr32(c, e + P_NUM_HOT_SPOTS, hot);
     let targs = c.lh(part + 0x50) as u32;
-    wr32(c, e + P_NUM_MORPH_TARGS, targs);
-    wr32(c, e + P_REF_INDEX, index);
-    let n = rd32(c, this + AM_NUM_PARTS);
-    wr32(c, this + AM_NUM_PARTS, n.wrapping_add(1));
+    let filled = with_part(c, ENTRY, parts, n, |p| {
+        p.id = id as i32;
+        p.bone_names = data.wrapping_add(names);
+        p.morph_targ_info = data.wrapping_add(morph);
+        p.hot_spots = data.wrapping_add(spots);
+        p.num_bones = bones as i32;
+        p.num_hot_spots = hot as i32;
+        p.num_morph_targs = targs as i32;
+        p.ref_index = index as i32;
+    });
+    if filled.is_some() {
+        with_model(c, this, |m| m.num_parts = m.num_parts.wrapping_add(1));
+    }
     Ok(())
+}
+
+/// Mark LOD `lod` of record `i` of `parts` used and file `part` and its `data` as reference
+/// `index` of that LOD's refs; a missing array, a part or reference past its block or a LOD past
+/// the fourth halts.
+#[allow(clippy::too_many_arguments)]
+fn file_ref(
+    c: &mut Cpu,
+    entry: u32,
+    parts: u32,
+    i: u32,
+    lod: u32,
+    index: u32,
+    part: u32,
+    data: u32,
+) {
+    let Some(refs) = with_part(c, entry, parts, i, |p| {
+        p.lods.get_mut(lod as usize).map(|l| {
+            l.used = 1;
+            l.refs
+        })
+    }) else {
+        return;
+    };
+    let Some(refs) = refs else {
+        halt_part(c, entry);
+        return;
+    };
+    let filed = with_record::<LodRef, _>(c, refs, index, |r| {
+        r.part = part;
+        r.data = data;
+    });
+    if filed.is_none() {
+        (c.hooks.fatal)(
+            c,
+            entry,
+            "RiderModel_LoadVariant: LOD refs missing or reference past its block",
+        );
+    }
 }
 
 /// `int cAnimModel::findBone(int part, const char* name)` (0x310c48, `RiderModel_FindBone`): the
 /// model-wide index (`firstBone + j`) of the bone called `name` among the part's bone name
 /// records, or -1. The part number goes through the part index table (no range check).
 pub fn rider_model_find_bone(c: &mut Cpu, this: u32, part: u32, name: u32) -> R<u32> {
-    let table = rd32(c, this + AM_PART_INDEX);
-    let index = rd32(c, table.wrapping_add(part << 2));
-    let parts = rd32(c, this + AM_PARTS);
-    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
-    let names = rd32(c, e + P_BONE_NAMES);
-    let count = rd32(c, e + P_NUM_BONES) as i32;
-    if count > 0 {
-        let mut j = 0i32;
-        let mut at = names;
-        loop {
-            if call(c, STRCMP, &[at, name])? == 0 {
-                let first = rd32(c, e + P_FIRST_BONE);
-                return Ok(first.wrapping_add(j as u32));
-            }
-            let count = rd32(c, e + P_NUM_BONES) as i32;
-            j += 1;
-            at = at.wrapping_add(BONE_NAME_SIZE);
-            if j >= count {
-                break;
-            }
+    const ENTRY: u32 = 0x0031_0c48;
+    let (table, parts) = read_model(c, this, |m| (m.part_index, m.parts));
+    let Some(index) = part_slot(c, table, part) else {
+        halt_part(c, ENTRY);
+        return Ok(u32::MAX);
+    };
+    let Some((names, count, first)) = read_part(c, ENTRY, parts, index as u32, |p| {
+        (p.bone_names, p.num_bones, p.first_bone as u32)
+    }) else {
+        return Ok(u32::MAX);
+    };
+    for j in 0..count.max(0) as u32 {
+        let at = names.wrapping_add(j.wrapping_mul(BONE_NAME_SIZE));
+        if call(c, STRCMP, &[at, name])? == 0 {
+            return Ok(first.wrapping_add(j));
         }
     }
     Ok(u32::MAX)
@@ -1674,19 +1750,20 @@ pub fn rider_model_find_bone(c: &mut Cpu, this: u32, part: u32, name: u32) -> R<
 /// name's own length), else bit `firstBone + j` of the first bone record whose full name it
 /// is; unknown names add nothing. 0 for a part past the maximum or without an entry.
 pub fn rider_model_get_bone_mask(c: &mut Cpu, this: u32, part: u32, names: u32) -> R<u64> {
-    if (rd32(c, this + AM_MAX_PART_INDEX) as i32) < part as i32 {
+    const ENTRY: u32 = 0x0031_0ce8;
+    let Some((parts, index)) = part_entry(c, ENTRY, this, part) else {
         return Ok(0);
-    }
-    let table = rd32(c, this + AM_PART_INDEX);
-    if table == 0 {
+    };
+    let Some((morph, list, num, first)) = read_part(c, ENTRY, parts, index, |p| {
+        (
+            p.morph_index as u32,
+            p.bone_names,
+            p.num_bones,
+            p.first_bone as u32,
+        )
+    }) else {
         return Ok(0);
-    }
-    let index = rd32(c, table.wrapping_add(part << 2));
-    if (index as i32) < 0 {
-        return Ok(0);
-    }
-    let parts = rd32(c, this + AM_PARTS);
-    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
+    };
     let mut mask = 0u64;
     let mut token = names;
     if c.lb(token) as u8 == 0 {
@@ -1694,7 +1771,6 @@ pub fn rider_model_get_bone_mask(c: &mut Cpu, this: u32, part: u32, names: u32) 
     }
     loop {
         // The end of the token: the NUL or the comma.
-        let morph = rd32(c, e + P_MORPH);
         let mut end = token;
         loop {
             let ch = c.lb(end) as u8;
@@ -1706,25 +1782,19 @@ pub fn rider_model_get_bone_mask(c: &mut Cpu, this: u32, part: u32, names: u32) 
         let len = end.wrapping_sub(token);
         let mut found = false;
         if (morph as i32) >= 0 && call(c, STRNCMP, &[token, STR_MORPH, len])? == 0 {
-            let bones = rd32(c, this + AM_NUM_BONES);
+            let bones = read_model(c, this, |m| m.num_bones as u32);
             mask |= 1u64 << (morph.wrapping_add(bones) & 63);
             found = true;
         }
         if !found {
-            let list = rd32(c, e + P_BONE_NAMES);
             let mut at = list;
             let mut j = 0u32;
-            loop {
-                let bones = rd32(c, e + P_NUM_BONES) as i32;
-                if (j as i32) >= bones {
-                    break;
-                }
+            while (j as i32) < num {
                 let r = call(c, STRNCMP, &[at, token, len])?;
                 let tail = list
                     .wrapping_add(len)
                     .wrapping_add(j.wrapping_mul(BONE_NAME_SIZE));
                 if r == 0 && c.lb(tail) as u8 == 0 {
-                    let first = rd32(c, e + P_FIRST_BONE);
                     mask |= 1u64 << (first.wrapping_add(j) & 63);
                     break;
                 }
@@ -1850,51 +1920,42 @@ pub fn rider_model_get_part_point_world(
     id: u32,
     index: u32,
 ) -> u32 {
-    let count = rd32(c, this + AM_NUM_PARTS) as i32;
-    if count > 0 {
-        let mut i = 0i32;
-        let mut off = 0u32;
-        loop {
-            let parts = rd32(c, this + AM_PARTS);
-            let part = parts.wrapping_add(off);
-            if rd32(c, part + P_ID) == id {
-                let spots = rd32(c, part + P_HOT_SPOTS);
-                let first = rd32(c, part + P_FIRST_BONE);
-                let spot = spots.wrapping_add(index << 4);
-                let bone = rd32(c, spot + HOT_SPOT_BONE);
-                let p = [
-                    VuF32(rd32(c, spot)),
-                    VuF32(rd32(c, spot + 4)),
-                    VuF32(rd32(c, spot + 8)),
-                    VuF32::ONE,
-                ];
-                let Some(w) = skel_matrix(c, this, MODEL_SKEL_SCALED, bone.wrapping_add(first))
-                else {
-                    (c.hooks.fatal)(
-                        c,
-                        0x0031_0458,
-                        "RiderModel_GetPartPointWorld: matrix array missing or bone past its block",
-                    );
-                    return out;
-                };
-                let m: [[VuF32; 4]; 4] =
-                    std::array::from_fn(|r| std::array::from_fn(|l| VuF32(w[4 * r + l])));
-                let mut r = [VuF32::ZERO; 4];
-                for (l, lane) in r.iter_mut().enumerate() {
-                    let mut acc = m[0][l] * p[0];
-                    acc = VuF32::madd(acc, m[1][l], p[1]);
-                    acc = VuF32::madd(acc, m[2][l], p[2]);
-                    *lane = VuF32::madd(acc, m[3][l], p[3]);
-                }
-                wr_lanes(c, out, r);
+    const ENTRY: u32 = 0x0031_0458;
+    let (count, parts) = read_model(c, this, |m| (m.num_parts, m.parts));
+    for i in 0..count.max(0) as u32 {
+        let Some((pid, spots, first)) = read_part(c, ENTRY, parts, i, |p| {
+            (p.id as u32, p.hot_spots, p.first_bone as u32)
+        }) else {
+            return out;
+        };
+        if pid == id {
+            let spot = spots.wrapping_add(index << 4);
+            let bone = rd32(c, spot + HOT_SPOT_BONE);
+            let p = [
+                VuF32(rd32(c, spot)),
+                VuF32(rd32(c, spot + 4)),
+                VuF32(rd32(c, spot + 8)),
+                VuF32::ONE,
+            ];
+            let Some(w) = skel_matrix(c, this, MODEL_SKEL_SCALED, bone.wrapping_add(first)) else {
+                (c.hooks.fatal)(
+                    c,
+                    ENTRY,
+                    "RiderModel_GetPartPointWorld: matrix array missing or bone past its block",
+                );
                 return out;
+            };
+            let m: [[VuF32; 4]; 4] =
+                std::array::from_fn(|r| std::array::from_fn(|l| VuF32(w[4 * r + l])));
+            let mut r = [VuF32::ZERO; 4];
+            for (l, lane) in r.iter_mut().enumerate() {
+                let mut acc = m[0][l] * p[0];
+                acc = VuF32::madd(acc, m[1][l], p[1]);
+                acc = VuF32::madd(acc, m[2][l], p[2]);
+                *lane = VuF32::madd(acc, m[3][l], p[3]);
             }
-            i += 1;
-            off = off.wrapping_add(P_SIZE);
-            let count = rd32(c, this + AM_NUM_PARTS) as i32;
-            if i >= count {
-                break;
-            }
+            wr_lanes(c, out, r);
+            return out;
         }
     }
     for k in 0..4 {
@@ -2071,6 +2132,37 @@ mod tests {
     const CTX: u32 = DATA + 0x4000;
     const VTAB: u32 = DATA + 0x4100;
 
+    // The model, part and LOD reference offsets the fixtures write raw.
+    const AM_NUM_PARTS: u32 = 0x8;
+    const AM_PARTS: u32 = 0xc;
+    const AM_NUM_BONES: u32 = 0x10;
+    const AM_MAX_PART_INDEX: u32 = 0x14;
+    const AM_ALLOW_VARIANCE: u32 = 0x18;
+    const AM_PART_INDEX: u32 = 0x1c;
+    const AM_CURVE_BASE: u32 = 0x20;
+    const AM_BONES: u32 = 0x2c;
+    const AM_SKEL: u32 = 0x30;
+    const AM_SKEL_SCALED: u32 = 0x34;
+    const AM_INV_DEFAULT: u32 = 0x38;
+    const AM_SCALE_Y: u32 = 0x144;
+    const AM_MASK: u32 = 0x150;
+    const AM_NUM_LOD_REFS: u32 = 0x4;
+    const AM_NUM_TEXTURE_FILES: u32 = 0x60;
+    const P_SIZE: u32 = 0x58;
+    const P_ID: u32 = 0x0;
+    const P_FIRST_BONE: u32 = 0x4;
+    const P_MASK: u32 = 0x10;
+    const P_LODS: u32 = 0x18;
+    const P_BONE_NAMES: u32 = 0x38;
+    const P_REF_INDEX: u32 = 0x50;
+    const P_MORPH: u32 = 0xc;
+    const P_HOT_SPOTS: u32 = 0x3c;
+    const P_NUM_BONES: u32 = 0x44;
+    const LR_PART: u32 = 0x0;
+    const LR_DATA: u32 = 0x4;
+    const LR_ENTRIES: u32 = 0x8;
+    const LR_TABLE: u32 = 0xc;
+
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
@@ -2241,6 +2333,9 @@ mod tests {
     /// `table_ok`: the part table is never missing.
     fn model_fix(c: &mut Cpu, r: &mut Rng, table_ok: bool) {
         fill(c, r, MODEL, 0x58);
+        // The part array and the part table are typed arrays: each its own block.
+        c.note_block(PARTS, 6 * P_SIZE);
+        c.note_block(PIDX, 10 * 4);
         put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 6, 0xffff_ffff]));
         put32(c, MODEL + AM_PARTS, PARTS);
         put32(
@@ -2699,6 +2794,8 @@ mod tests {
         // The model: parts with their curve slot and bone info, the part table, the curve bases.
         put32(c, MODEL + AM_PARTS, SPARTS);
         put32(c, MODEL + AM_PART_INDEX, SPIDX);
+        c.note_block(SPARTS, 4 * P_SIZE);
+        c.note_block(SPIDX, 4 * 4);
         put32(c, MODEL + AM_CURVE_BASE, SCURVES);
         c.note_block(SCURVES, 16 * 4);
         for p in 0..4 {
@@ -2847,6 +2944,7 @@ mod tests {
         put32(c, MODEL + AM_NUM_BONES, pick(r, &[0, 1, 3, 0xffff_ffff]));
         put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
         put32(c, MODEL + AM_PARTS, PARTS);
+        c.note_block(PARTS, 4 * P_SIZE);
         put32(c, MODEL + AM_ALLOW_VARIANCE, pick(r, &[0, 1]));
         put32(c, MODEL + AM_SKEL, MATS_A);
         put32(c, MODEL + AM_SKEL_SCALED, MATS_B);
@@ -2867,6 +2965,7 @@ mod tests {
             put32(c, e + P_REF_INDEX, pick(r, &[0, 1, 2, 3]));
             for k in 0..4 {
                 let refs = REFS + (p * 4 + k) * 0x40;
+                c.note_block(refs, 4 * 0x10);
                 put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1, 1]));
                 put32(c, e + P_LODS + 8 * k + 4, refs);
                 for q in 0..4 {
@@ -2944,6 +3043,9 @@ mod tests {
     gated!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| {
         let n = c.bus.read32(NEW_N);
         c.bus.write32(NEW_N, n + 1);
+        // A tagged block, as the allocator notes it.
+        let size = c.g[A0][0] as u32;
+        c.note_block(DATA + 0xa000 + n * 0x400, size);
         answer(c, DATA + 0xa000 + n * 0x400)
     });
     gated!(fake_mem_fill, ssx3_ee::s14::f_003e6448__generated, |c| {
@@ -3011,19 +3113,31 @@ mod tests {
                 arm2(c);
                 fill(c, r, MODEL, 0x58);
                 put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3]));
-                put32(c, MODEL + AM_NUM_LOD_REFS, pick(r, &[1, 2, 4]));
+                let lod_refs = pick(r, &[1, 2, 4]);
+                put32(c, MODEL + AM_NUM_LOD_REFS, lod_refs);
                 put32(c, MODEL + AM_PARTS, PARTS);
-                for p in 0..3 {
+                // The part array (room for the new part) and each LOD's refs are typed arrays;
+                // the `used` words are 0 or 1 whole (the typed flag keeps the bytes after it).
+                c.note_block(PARTS, 4 * P_SIZE);
+                for p in 0..4 {
                     let e = PARTS + p * P_SIZE;
-                    fill(c, r, e, 22);
-                    put32(c, e + P_ID, pick(r, &[0, 1, 2, 3, 0xffff_ffff]));
+                    if p < 3 {
+                        fill(c, r, e, 22);
+                        put32(c, e + P_ID, pick(r, &[0, 1, 2, 3, 0xffff_ffff]));
+                    }
                     for k in 0..4 {
-                        put32(c, e + P_LODS + 8 * k + 4, REFS + (p * 4 + k) * 0x40);
+                        put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1]));
+                        if p < 3 {
+                            let refs = REFS + (p * 4 + k) * 0x40;
+                            put32(c, e + P_LODS + 8 * k + 4, refs);
+                            c.note_block(refs, 4 * 0x10);
+                        }
                     }
                 }
                 fill(c, r, HDR, 0x18);
                 c.bus.write8(HDR + 0x52, pick(r, &[0, 1, 2, 3, 0xff]) as u8);
-                let (lod, index) = (r.next_u32() % 4, r.next_u32() % 4);
+                // A variant the model has (a new part's refs hold `numLodRefs` of them).
+                let (lod, index) = (r.next_u32() % 4, r.next_u32() % lod_refs);
                 args(c, &[MODEL, lod, HDR, index]);
             },
         );
@@ -3037,6 +3151,8 @@ mod tests {
         fill(c, r, MODEL, 0x58);
         put32(c, MODEL + AM_PARTS, PARTS);
         put32(c, MODEL + AM_PART_INDEX, PIDX);
+        c.note_block(PARTS, 3 * P_SIZE);
+        c.note_block(PIDX, 10 * 4);
         put32(
             c,
             MODEL + AM_MAX_PART_INDEX,
@@ -3203,6 +3319,7 @@ mod tests {
             fill(c, r, MODEL, 0x58);
             put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
             put32(c, MODEL + AM_PARTS, PARTS);
+            c.note_block(PARTS, 4 * P_SIZE);
             put32(c, MODEL + AM_SKEL_SCALED, SK);
             c.note_block(SK, 8 * 0x40);
             for p in 0..4 {

@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
     BoneRecord, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -59,12 +60,11 @@ const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
 /// The model's bone offsets (`+0x24`, 16 bytes a bone), bone rotations (`+0x28`, 16 bytes a bone),
-/// bones (`+0x2c`, 32 bytes a bone: position, then rotation at `+0x10`) and scale (`+0x140`).
+/// bones (`+0x2c`, 32 bytes a bone: position, then rotation at `+0x10`); the scale is read typed.
 const M_BONE_OFFSETS: u32 = 0x24;
 const M_BONE_ROTATIONS: u32 = 0x28;
 #[cfg(test)]
 const M_BONES: u32 = 0x2c;
-const M_SCALE: u32 = 0x140;
 /// The leg descriptors (`+0x8e0`, `+0x910`), handed to `Rider_SolveLegIK` by address.
 const R_LEG_A: u32 = 0x8e0;
 const R_LEG_B: u32 = 0x910;
@@ -544,12 +544,7 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 /// position `bone.pos + rotate(bone.rot, scaled offset - pivot)`. `bone` is the spine bone's index.
 fn rehang_pelvis(c: &mut Cpu, r: u32, model: u32, bone: u32) {
     let index = read_rider(c, r, |x| x.bone_board_child as u32);
-    let scale = [
-        rdf(c, model.wrapping_add(M_SCALE)),
-        rdf(c, model.wrapping_add(M_SCALE + 4)),
-        rdf(c, model.wrapping_add(M_SCALE + 8)),
-        rdf(c, model.wrapping_add(M_SCALE + 12)),
-    ];
+    let scale = read_model(c, model, |m| m.scale).map(FpuF32::from_f32);
     let offset = pose_q(c, model, M_BONE_OFFSETS, index).map(|l| FpuF32(l.0));
     let scaled: V4 = [
         vu(offset[0] * scale[0]),
@@ -618,6 +613,7 @@ mod tests {
     use super::*;
 
     const BONE_ROT: u32 = 0x10;
+    const M_SCALE: u32 = 0x140;
 
     // The rider's field offsets the fixtures write (the old body reads the raw bytes).
     const R_POS: u32 = 0x110;
