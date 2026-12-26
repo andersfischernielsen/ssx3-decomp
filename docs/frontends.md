@@ -222,7 +222,7 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
 | --- | --- |
 | `Device` (default) | The engine opens the default output device itself (cpal). |
 | `Off` | No output (the headless runner). |
-| `Pull` | The front end owns the device: `engine.audio_pull(&mut Vec<i16>)` appends the samples mixed since the last call (interleaved stereo; returns the frames). From an audio callback on another thread, `ssx3_iop::audio::pull` / `pull_into(&mut [i16])` do the same without the engine. The browser uses it: the worker pulls once per presented frame and the page plays the samples with an AudioWorklet. |
+| `Pull` | The front end owns the device: `engine.audio_pull(&mut Vec<i16>)` appends the samples mixed since the last call (interleaved stereo; returns the frames). From an audio callback on another thread, `ssx3_audio::pull` / `pull_into(&mut [i16])` do the same without the engine. Both are stereo (the 4-channel DTS mode folds); `engine.audio_layout()` and `engine.audio_pull_frames(&mut Vec<i16>)` (`ssx3_audio::layout` / `pull_frames`) hand out the frames in their own layout (`SpeakerLayout`: mono, stereo or quad FL FR RL RR). The browser uses it: the worker pulls once per presented frame and the page plays the samples with an AudioWorklet. |
 
 The game is not in lock step with the sound card: at most ~200 ms is
 queued, newer samples are dropped while it is full, and the front end
@@ -234,7 +234,7 @@ whatever the output.
 
 With `Pull` and catch-up on, the game mixes ahead while the queue is short.
 The queue includes the ring from startup and the latest downstream buffer
-reported via `engine.audio_buffered(frames)` or `ssx3_iop::audio::report_buffered`.
+reported via `engine.audio_buffered(frames)` or `ssx3_audio::report_buffered`.
 `pull_into` reports zero on its first call if there is no report yet. The
 mixer adds that same buffer to the pacer's lead when comparing the
 target with the queued count, so it aims to keep the ring itself at the

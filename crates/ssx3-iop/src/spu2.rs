@@ -165,7 +165,7 @@ pub struct Spu2 {
     /// IOP cycle of the next output batch.
     pub next_tick: u64,
     ticks: u64,
-    pub sink: Option<crate::audio::Sink>,
+    pub sink: Option<ssx3_audio::Sink>,
     pub samples_out: u64,
     pub trace: bool,
     /// Pending interrupt raise (IRQ address hit).

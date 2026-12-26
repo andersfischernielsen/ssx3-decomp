@@ -15,8 +15,7 @@
 //! * [`sif`]: the IOP end of SIF (command handlers, RPC servers);
 //! * [`hw`]: INTC and DMA controller; [`spu2`]: the sound processor;
 //! * [`sio2`]: the controller/memory card port, with a [`ds2`] DualShock 2
-//!   and a [`memcard`] 8 MB card backed by a host file;
-//! * [`audio`]: host output (cpal) and WAV capture.
+//!   and a [`memcard`] 8 MB card backed by a host file.
 //!
 //! Execution model (same as the EE side, see `docs/archive/recompiler.md`):
 //! every function is a block dispatcher over its labels; a thread switch sets
@@ -24,7 +23,6 @@
 //! the new thread at its saved `pc`. The host (`ssx3-ps2`) calls
 //! [`Iop::run`] with the IOP time that corresponds to the EE clock.
 
-pub mod audio;
 pub mod ds2;
 pub mod hw;
 pub mod imports;
