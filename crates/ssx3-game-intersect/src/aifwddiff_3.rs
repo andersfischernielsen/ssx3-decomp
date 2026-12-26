@@ -3,7 +3,8 @@
 //! cache construction, the spatial hash insertion with its root growth, the chunk header parse of
 //! a sphere tree, the tree-against-shape test and the two level walks.
 //!
-//! The cache, the hash root and nodes, the sphere trees and their level blocks stay in guest RAM
+//! The cache and its entries are typed (`ssx3_game_base::race::FwdDiffCache`, `FwdDiff`: every
+//! entry is adopted before `AIFwdDiffCache_Init` links it). The hash root and nodes, the sphere trees and their level blocks stay in guest RAM
 //! where the register-level code still reads them, through the named offsets below. Calls into
 //! code that is still register level (the allocators, `EA_MemSet`/`EA_MemCopy`, the cache entry
 //! constructor, the mask lookup, the node collision, `SpatialHash_InsertAtKey` and the draw
@@ -41,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -152,16 +154,6 @@ const MAX_GROWTH: u32 = 256;
 
 // --- Forward-difference cache. --------------------------------------------------------------
 
-/// The cache: the entries, the first entry, the buckets and their count.
-const CACHE_ENTRIES: u32 = 0x00;
-const CACHE_FIRST: u32 = 0x04;
-const CACHE_BUCKETS: u32 = 0x08;
-const CACHE_BUCKET_COUNT: u32 = 0x0c;
-/// An entry (ring-linked): the id (`-1`), the next and the previous entry.
-const ENTRY_SIZE: u32 = 0x1cd0;
-const ENTRY_ID: u32 = 0x00;
-const ENTRY_NEXT: u32 = 0x04;
-const ENTRY_PREV: u32 = 0x08;
 /// More constructor calls than the 32 MB of RAM can hold entries: halt.
 const MAX_ENTRIES: u64 = 0x2000;
 
@@ -468,7 +460,7 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
             "AIFwdDiffCache_Init: the constructor loop would run more than MAX_ENTRIES times",
         ));
     }
-    let size = n.wrapping_mul(ENTRY_SIZE);
+    let size = n.wrapping_mul(FwdDiff::STRIDE);
     let mem_reg = call_raw(
         c,
         OPERATOR_NEW_NAMED,
@@ -478,45 +470,39 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
     let mut entry = mem_reg;
     for _ in 0..ctors {
         call_raw(c, CACHE_ENTRY_CTOR, [entry, 0, 0, 0])?;
-        entry = sx((entry as u32).wrapping_add(ENTRY_SIZE));
+        entry = sx((entry as u32).wrapping_add(FwdDiff::STRIDE));
     }
-    wr32(c, this.wrapping_add(CACHE_ENTRIES), mem);
+    with_fwd_diff_cache(c, this, |x| x.cache = mem);
     if (n_reg as i64) > 0 {
         for i in 0..n {
-            let off = i.wrapping_mul(ENTRY_SIZE);
-            let base = rd32(c, this.wrapping_add(CACHE_ENTRIES)).wrapping_add(off);
-            wr32(
-                c,
-                base.wrapping_add(ENTRY_NEXT),
-                base.wrapping_add(ENTRY_SIZE),
-            );
-            let base = rd32(c, this.wrapping_add(CACHE_ENTRIES)).wrapping_add(off);
-            wr32(
-                c,
-                base.wrapping_add(ENTRY_PREV),
-                base.wrapping_sub(ENTRY_SIZE),
-            );
-            let base = rd32(c, this.wrapping_add(CACHE_ENTRIES)).wrapping_add(off);
-            wr32(c, base.wrapping_add(ENTRY_ID), 0xffff_ffff);
+            let off = i.wrapping_mul(FwdDiff::STRIDE);
+            let base = read_fwd_diff_cache(c, this, |x| x.cache).wrapping_add(off);
+            // The entry's bytes are the typed object's from here on.
+            let e = c.object::<FwdDiff>(base);
+            e.next = base.wrapping_add(FwdDiff::STRIDE);
+            e.prev = base.wrapping_sub(FwdDiff::STRIDE);
+            e.key = FwdDiff::UNUSED;
         }
     }
     let buckets = n.wrapping_shl(1).wrapping_add(13);
     // The ends close the ring: the first's previous is the last, the last's next is the first.
-    let first = rd32(c, this.wrapping_add(CACHE_ENTRIES));
-    let last = first.wrapping_add(size).wrapping_sub(ENTRY_SIZE);
-    wr32(c, first.wrapping_add(ENTRY_PREV), last);
-    let first = rd32(c, this.wrapping_add(CACHE_ENTRIES));
-    let last = first.wrapping_add(size).wrapping_sub(ENTRY_SIZE);
-    wr32(c, last.wrapping_add(ENTRY_NEXT), first);
-    wr32(c, this.wrapping_add(CACHE_BUCKET_COUNT), buckets);
-    let first = rd32(c, this.wrapping_add(CACHE_ENTRIES));
-    wr32(c, this.wrapping_add(CACHE_FIRST), first);
+    let first = read_fwd_diff_cache(c, this, |x| x.cache);
+    let last = first.wrapping_add(size).wrapping_sub(FwdDiff::STRIDE);
+    with_fwd_diff(c, first, |x| x.prev = last);
+    let first = read_fwd_diff_cache(c, this, |x| x.cache);
+    let last = first.wrapping_add(size).wrapping_sub(FwdDiff::STRIDE);
+    with_fwd_diff(c, last, |x| x.next = first);
+    let first = read_fwd_diff_cache(c, this, |x| x.cache);
+    with_fwd_diff_cache(c, this, |x| {
+        x.hash_size = buckets;
+        x.age_queue = first;
+    });
     let table = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [buckets << 2, NAME_CACHE_BUCKETS, 0x8000_0000, 0],
     )?;
-    wr32(c, this.wrapping_add(CACHE_BUCKETS), table);
+    with_fwd_diff_cache(c, this, |x| x.patch_hash = table);
     Ok(())
 }
 

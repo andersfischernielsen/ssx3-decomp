@@ -17,6 +17,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{with_ai_path, with_track_path};
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,12 +61,8 @@ const MSG_SIZE_FE: u64 = 0x0c;
 const NODE_SIZE: u64 = 0x0c;
 
 /// `cAIPath` default fields (`PathAttributes = 46`, `IsResetPath = 1`).
-const AI_PATH_ATTRIBUTES: u32 = 0x38;
-const AI_PATH_IS_RESET_PATH: u32 = 0x3c;
 const AI_PATH_DEFAULT_ATTRIBUTES: u32 = 0x2e;
-const AI_PATH_DEFAULT_IS_RESET_PATH: u32 = 1;
-/// `cTrackPath::BaseDistanceLeft` (`+0x38 = 0`).
-const TRACK_PATH_BASE_DISTANCE_LEFT: u32 = 0x38;
+const AI_PATH_DEFAULT_IS_RESET_PATH: i32 = 1;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -162,14 +159,10 @@ pub fn csetupman_client_recv_msg6(c: &mut Cpu, row: u32) -> R<u64> {
 /// `void cAIPath::populateDataWithDefaults()` (0x269ec0): set `PathAttributes = 46` and
 /// `IsResetPath = 1`; the old body leaves `46` in `v0`.
 pub fn path_init_ai_fields(c: &mut Cpu, this: u32) -> u32 {
-    c.sw(
-        this.wrapping_add(AI_PATH_ATTRIBUTES),
-        AI_PATH_DEFAULT_ATTRIBUTES as u64,
-    );
-    c.sw(
-        this.wrapping_add(AI_PATH_IS_RESET_PATH),
-        AI_PATH_DEFAULT_IS_RESET_PATH as u64,
-    );
+    with_ai_path(c, this, |p| {
+        p.attributes = AI_PATH_DEFAULT_ATTRIBUTES as i32;
+        p.is_reset_path = AI_PATH_DEFAULT_IS_RESET_PATH;
+    });
     AI_PATH_DEFAULT_ATTRIBUTES
 }
 
@@ -177,7 +170,7 @@ pub fn path_init_ai_fields(c: &mut Cpu, this: u32) -> u32 {
 
 /// `void cTrackPath::populateDataWithDefaults()` (0x26a068): clear `BaseDistanceLeft` (`+0x38`).
 pub fn path_init_track_fields(c: &mut Cpu, this: u32) {
-    c.sw(this.wrapping_add(TRACK_PATH_BASE_DISTANCE_LEFT), 0);
+    with_track_path(c, this, |p| p.base_distance_left = 0.0);
 }
 
 // --- PathData_EmptyHook (0x0026ada0). ----------------------------------------------------------

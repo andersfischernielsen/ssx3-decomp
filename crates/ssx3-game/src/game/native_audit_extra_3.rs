@@ -28,10 +28,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, with_anim};
-use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_anger_fx, read_board_spark_fx, read_dynamic_spray_fx,
 };
+use ssx3_game_base::race::{read_path, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -126,10 +126,9 @@ pub fn path_data_set_buffer(c: &mut Cpu, this: u32, blob: u32) -> R<u32> {
 /// `+0xc` of the 0x10-byte segments at `path->segments` (`+0x18`); the count is the signed word
 /// at `+8`), added in order with the FPU's `add.s`.
 pub fn path_get_length(c: &mut Cpu, path: u32) -> FpuF32 {
-    let count = rd32(c, path.wrapping_add(8)) as i32;
+    let (count, segments) = read_path(c, path, |p| (p.num_nodes, p.nodes));
     let mut sum = FpuF32::ZERO;
     if count > 0 {
-        let segments = rd32(c, path.wrapping_add(0x18));
         for i in 0..count as u32 {
             let at = segments
                 .wrapping_add(0xc)

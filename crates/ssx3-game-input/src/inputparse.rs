@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{FwdDiffCache, read_fwd_diff_cache};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1220,23 +1221,24 @@ pub fn pad_device_dtor(c: &mut Cpu, d: u32, flags: u32) -> R<()> {
     Ok(())
 }
 
-/// `AIFwdDiffCache* AIFwdDiffCache_ctor(AIFwdDiffCache* this)` (0x327810): zero the four head
-/// words, return `this`.
+/// `AIFwdDiffCache* AIFwdDiffCache_ctor(AIFwdDiffCache* this)` (0x327810): adopt the cache and
+/// zero its four head words, return `this`.
 pub fn ai_fwd_diff_cache_ctor(c: &mut Cpu, this: u32) -> u32 {
-    for off in [0, 4, 8, 0xc] {
-        wr32(c, this + off, 0);
-    }
+    let x = c.object::<FwdDiffCache>(this);
+    x.cache = 0;
+    x.age_queue = 0;
+    x.patch_hash = 0;
+    x.hash_size = 0;
     this
 }
 
 /// `void AIFwdDiffCache_dtor(AIFwdDiffCache* this, uint flags)` (0x327828): free the blocks at
 /// `+0` and `+8`, delete the object when `flags & 1`.
 pub fn ai_fwd_diff_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let first = rd32(c, this);
+    let (first, second) = read_fwd_diff_cache(c, this, |x| (x.cache, x.patch_hash));
     if first != 0 {
         gcall(c, EA_MEM_FREE, [first])?;
     }
-    let second = rd32(c, this + 8);
     if second != 0 {
         gcall(c, EA_MEM_FREE, [second])?;
     }

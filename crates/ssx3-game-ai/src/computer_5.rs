@@ -42,7 +42,9 @@ use ssx3_game_base::race::rider_handler::{
     HandplantControl, HandplantMotion, NaturalAirControl, RailslideControl, RailslideMotion,
     ResetControl, SpinControl, UberGrindControl, WipeoutControl, WipeoutMotion,
 };
-use ssx3_game_base::race::{Ai, read_hint, read_metrix, read_rider, with_path_info, with_rider};
+use ssx3_game_base::race::{
+    Ai, read_hint, read_metrix, read_rider, read_track_path, with_path_info, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -159,7 +161,6 @@ const SLOT_STREAM_WRITE: u32 = 1;
 /// jumped) and a path's distance float.
 #[cfg(test)]
 const AI_STATE_RESET: u32 = 0x14;
-const PATH_DIST: u32 = 0x38;
 
 // --- Helpers. ------------------------------------------------------------------------------------
 
@@ -169,10 +170,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
@@ -609,7 +606,9 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                 let path = rd32(c, cursor);
                 if path == read_rider(c, this, |r| r.track_path) {
                     let track_dist = FpuF32::from_f32(read_rider(c, this, |r| r.dist_to_finish));
-                    let jump = (rdf(c, path.wrapping_add(PATH_DIST)) - track_dist - along).abs();
+                    let path_dist =
+                        FpuF32::from_f32(read_track_path(c, path, |p| p.base_distance_left));
+                    let jump = (path_dist - track_dist - along).abs();
                     if PATH_LOST.lt(jump) {
                         let state = read_rider(c, this, |r| r.track_path_hint);
                         with_path_info(c, state, |p| p.node_id = -1);
@@ -701,6 +700,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    /// A track path's distance float (`base_distance_left`).
+    const PATH_DIST: u32 = 0x38;
     use ssx3_game_base::difftest::Portable as _;
     /// The score object's points word.
     const SCORE_POINTS: u32 = 0x198;
