@@ -63,6 +63,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
+use ssx3_game_base::section_cache::section_active;
 use ssx3_game_base::world::{current_cache, find_patch, patch_loaded, world_cache};
 use ssx3_game_render::irradiance_samples::{
     Sample, add_value, read_sample, scale_in_place_value, write_sample,
@@ -553,8 +554,6 @@ const GP_FADE_THRESHOLD: i32 = -0x3960;
 /// `+0x24`) and rider slots (`+0xc`, one word per view from `+0x28`).
 const GAME_PLAYER_BLOCK: u32 = 0x84;
 const OWNER_SECTION_KEY: u32 = 0x1bc;
-const SECTION_KIND: u32 = 0x24;
-const SECTION_KIND_EVENT: u32 = 6;
 
 /// The default and blend colour constants (16 bytes each).
 const DEFAULT_COLOURS: u32 = 0x004f_ab20;
@@ -776,8 +775,7 @@ fn follow_event_section(c: &mut Cpu) -> R<()> {
     let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
     let world = c.read_object::<GameModule, _>(block, |g| g.world);
     let cache = world_cache(c, world);
-    let kind = c.lw(cache.wrapping_add(section << 3).wrapping_add(SECTION_KIND)) as u32;
-    if kind == SECTION_KIND_EVENT && section != gp_word(c, GP_LAYER_B) {
+    if section_active(c, cache, section) && section != gp_word(c, GP_LAYER_B) {
         c.sw(gp_at(c, GP_LAYER_A), u64::from(section));
         c.sw(gp_at(c, GP_LAYER_B), u64::from(section));
     }

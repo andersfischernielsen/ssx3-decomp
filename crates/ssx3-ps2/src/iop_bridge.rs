@@ -83,7 +83,7 @@ fn ensure(c: &mut Cpu) {
         iop.cycles + ssx3_iop::spu2::BATCH as u64 * ssx3_iop::spu2::CYCLES_PER_SAMPLE;
     // With native sound the IOP's SPU2 is idle and must not open a second
     // output (or WAV writer).
-    iop.spu.sink = (!crate::snd_native::enabled()).then(ssx3_iop::audio::Sink::from_env);
+    iop.spu.sink = (!crate::snd_native::enabled()).then(ssx3_audio::Sink::from_env);
     eprintln!("[iop] recompiled IOP enabled (the game's IRX modules run as translated code)");
     m!(c).sif.iop = Some(Box::new(IopSide {
         iop,

@@ -33,7 +33,7 @@ pub struct NativeSnd {
     drv: SndDriver,
     /// EE cycle of the next tick (`None` until the init RPC).
     next_tick: Option<u64>,
-    sink: ssx3_iop::audio::Sink,
+    sink: ssx3_audio::Sink,
     pub ticks: u64,
     /// EE cycle the last tick (scheduled or extra) ran (`run_tick` stamps
     /// it): the extra gate measures the gap from here, never from the
@@ -56,7 +56,7 @@ fn state(c: &mut Cpu) -> &mut NativeSnd {
         Box::new(NativeSnd {
             drv: SndDriver::new(),
             next_tick: None,
-            sink: ssx3_iop::audio::Sink::from_env(),
+            sink: ssx3_audio::Sink::from_env(),
             ticks: 0,
             last_tick: 0,
             tag_fresh: false,
@@ -76,6 +76,12 @@ pub fn rpc(c: &mut Cpu, fno: u32, args: u32, size: u32) {
     let Some(p) = InitParams::parse(&data) else {
         return;
     };
+    // Once per sound system the game builds (at boot and on a speaker mode
+    // change).
+    eprintln!(
+        "[snd] init: {} channels + {} aux, EE {} Hz / IOP {} Hz",
+        p.channels, p.aux, p.ee_rate, p.iop_rate
+    );
     if m!(c).sif.trace {
         eprintln!("[snd] init {p:?}");
     }
@@ -178,7 +184,7 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     // Extras borrow from the future: the next one waits at least
     // MIN_EXTRA_GAP after the tick that actually ran last.
     let last = m!(c).sif.native_snd.as_ref().unwrap().last_tick;
-    let front = ssx3_iop::audio::front_buffered_frames();
+    let front = ssx3_audio::front_buffered_frames();
     let (ring, ring_lead) = ring_share(queued(c), lead, front);
     if extra_due(c.now(), last, ring, ring_lead, fresh(c)) {
         // One tick per fresh buffer, spaced at least MIN_EXTRA_GAP apart; the
@@ -198,7 +204,7 @@ fn run_tick(c: &mut Cpu) {
     let tag = &iop[TAG_RX as usize..TAG_RX as usize + TAG_MAX];
     let s = m!(c).sif.native_snd.as_mut().unwrap();
     let out = s.drv.tick(tag, &iop);
-    s.sink.push(&out.audio);
+    s.sink.push_frames(out.layout, &out.audio);
     s.ticks += 1;
     s.last_tick = now;
     s.tag_fresh = false;
@@ -282,7 +288,7 @@ mod tests {
     fn a_tick_stamps_its_own_cycle_and_starts_the_gap() {
         // The real `service` and `run_tick`, which every tick goes through.
         // No device: the tick mixes into a sink that plays nothing.
-        ssx3_iop::audio::set_output(ssx3_iop::audio::Output::Off);
+        ssx3_audio::set_output(ssx3_audio::Output::Off);
         let mut c = crate::new_cpu();
         let due = 3 * TICK_EE_CYCLES;
         let now = due + MIN_EXTRA_GAP / 2;

@@ -36,6 +36,7 @@ use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, find_instance, world_cache, world_resource, world_script_cache,
 };
@@ -1526,7 +1527,6 @@ const STATE_SIZE: u32 = 0x28c;
 
 /// The manager fields the shutdown clears (`+0x290`..`+0x2a8`).
 const SHUTDOWN_CLEARED: [u32; 5] = [0x290, 0x294, 0x298, 0x2a4, 0x2a8];
-const INFO_STREAMER: u32 = 0x10;
 const SECTION_TYPE_SHUTDOWN: u32 = 3;
 
 /// The game-path flag byte and the mission-mode byte.
@@ -1744,12 +1744,8 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, this + off, 0);
     }
     let world = rd32(c, this + WM_CACHE);
-    let info = world_cache(c, world);
-    gcall(
-        c,
-        STREAMER_SECTION_COUNT,
-        [info.wrapping_add(INFO_STREAMER)],
-    )?;
+    let cache = world_cache(c, world);
+    gcall(c, STREAMER_SECTION_COUNT, [streamer(cache)])?;
     let sections = v0_64(c) as i64;
     let mut i: i32 = 0;
     if sections > 0 {

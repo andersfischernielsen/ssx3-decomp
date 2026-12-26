@@ -25,12 +25,12 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::gamestate::{CACHE_SLOT_ACTIVE, CACHE_SLOT_STRIDE};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -369,19 +369,16 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
         let game = c.lw(app2.wrapping_add(APP_GAME)) as u32;
         let world = c.read_object::<GameModule, _>(game, |g| g.world);
         let cache = world_cache(c, world);
-        let first = cache.wrapping_add(CACHE_SLOT_ACTIVE);
-        c.sw(first, 0);
-        c.sw(first.wrapping_add(CACHE_SLOT_STRIDE), 0);
+        set_view_in_use(c, cache, 0, false);
+        set_view_in_use(c, cache, 1, false);
     } else {
         let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
         let app3 = read_gp32(c, GP_APP);
         let index = c.read_object::<GameCamera, _>(cam1, |g| g.stream_focus_id) as u32;
         let game = c.lw(app3.wrapping_add(APP_GAME)) as u32;
-        let offset = index.wrapping_mul(CACHE_SLOT_STRIDE);
         let world = c.read_object::<GameModule, _>(game, |g| g.world);
         let cache = world_cache(c, world);
-        let target = cache.wrapping_add(offset).wrapping_add(CACHE_SLOT_ACTIVE);
-        c.sw(target, 0);
+        set_view_in_use(c, cache, index, false);
     }
     Ok(())
 }

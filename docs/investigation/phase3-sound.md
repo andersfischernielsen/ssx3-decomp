@@ -607,3 +607,111 @@ tests cover the resamplers and the IOP mixer (PCM8/16, EA-XA, loops, gain ramps,
 
 Open: reverb (mode 0 throughout SSX 3, not modelled); the sweep phase bit and Gaussian
 interpolation (SPU2 model limits, shared with the IOP path).
+
+---
+
+## The 4-channel path (the game's DTS mode, issue #347)
+
+Read from SNDDRV.IRX (base 0x30000) and the EE library; the native driver builds the speaker
+planes and stops there: nothing of the DTS encoder and S/PDIF transport below is rebuilt.
+
+**Front end and EE.** Options → Sound offers Stereo, Surround, Mono and DTS
+(`cFEStateOptionsSound_SetSpeakerMode` maps them to device modes 1, 2, 0, 3).
+`PS2SoundManager_SetOutputMode` (0x2a8d90) answers 1 (rebuild the audio system) for a change
+between DTS and the others: modes 0 to 2 while the output word (+8) is 2, mode 3 while it is 1.
+Otherwise mode 3 sets 4 speakers (+0x47), S/PDIF output mode 2 (+0x49), voices EE 16 / IOP 8 /
+SPU 24 (+0x2e), the three stereo render modes, installs the encoder (`SNDENC_InstallDts`,
+0x3bc930) and sets the output word to 2. (The translated body lost the branch at 0x2a8ed8,
+`beq v0, 2` to 0x2a8e68, that answers 1 for modes 0 and 1.) The library caps at 5 channels;
+the LFE plane is added only at exactly 5 (DTS 5.1).
+
+**Speakers.** `virtualspkrcfg3d[3]` = 0x2000, 0x6000, 0xA000, 0xE000: speaker 0 front right,
+1 rear right, 2 rear left, 3 front left. Panning is equal power between neighbouring speakers
+(`SNDI_precalcaztospkrvol`). `SNDDRV_applyVolume` gives SPU voice v on core 0 the gains of
+speakers 3/0 (VOLL/VOLR: the front pair) and its mirror v+24 on core 1 those of 2/1 (the rear
+pair). The EE mixer (`MIX_audio`) writes one 36 kHz plane per speaker; the music (one 6-channel
+32 kHz stream, 5.1 material) is folded by `srcchancfg3d[5]`, so its surrounds reach the rear
+speakers. IOP voices carry one dry gain per plane (`channels + aux`).
+
+**IOP mix.** `SNDIOP_mix` takes `SNDIOP_ee36_iop24_spu48` (0x35c88; the other rate pairs are
+0x35a0c, 0x3608c, 0x365a4) when channels ≥ 4. Per plane c (V, from the recompiled body): EE
+plane c (384 samples, contiguous from plane 0), IOP bus c (256 ints) and the SPU sum for plane c
+give 512 contiguous s16 in `sndiopdtspcm` (0x43470) + c·0x400, with the `ee36_iop24`
+interpolation over the whole plane and the SPU sample added before the one clamp:
+
+```
+out[4j  ] = clamp( e[3j-1]                     + (p[2j-1] >> 7)            + s[4j  ] )
+out[4j+1] = clamp( ((e[3j-1] + 3*e[3j]) >> 2)   + ((p[2j-1] + p[2j]) >> 8)  + s[4j+1] )
+out[4j+2] = clamp( ((e[3j] + e[3j+1]) >> 1)     + (p[2j] >> 7)              + s[4j+2] )
+out[4j+3] = clamp( ((3*e[3j+1] + e[3j+2]) >> 2) + ((p[2j] + p[2j+1]) >> 8)  + s[4j+3] )
+```
+
+for j in 0..128, with `e[-1]` and `p[-1]` the plane's history (`b2f8[c]`, `b304[c]`, indexed
+past their stereo size), then `pe = e[383]`, `pp = p[255]` and the bus cleared.
+
+**SPU sums.** `SNDIOPcoreoutaddr` (0x3abc8) = 0x2400, 0x3400, 0x3000, 0x2000: the per-core dry
+voice-sum rings in sound RAM (core 0 R, core 1 R, core 1 L, core 0 L), before MMIX, effects and
+MVOL. They are read by SPU → IOP DMA per AutoDMA half (`transfersputoiop`, 0x38d8c) into two
+banks, so on the PS2 the SPU part lags the EE/IOP part by about one tick (I).
+
+**The rest.** `sndiopdtspcm` (planar s16, 512 frames per plane, in speaker order) goes to the
+EE (T11). The EE encodes it in `SNDDRV_thread` (planes FL, FR, RL, RR) into tag 4 of the tag
+buffer; the IOP plays tag 4 through AutoDMA half 0's L blocks (`loadautodma1`/`2`, 0x36df0 /
+0x36ea8). The init calibration (noise voice, median of six ring wraps, 0x500–0x700)
+phase-locks AutoDMA; DTS init also sets `SPDIF_MODE` 0x801, leaves MVOL 0 and clears sound RAM
+0x0–0x5000. Nothing reads the PCM buffer or the encoded frame back (I), the EE never waits
+for T11 (V), and the status block, sequence numbers and tags 0/5 are as in stereo (V).
+
+**5.1.** The library's DTS 5.1 setup (the game never offered it) is DTS with five speakers
+(+0x47 = 5); `SND_ApplyConfig` then sets the LFE byte (+0x48 = 1), so six planes. Changing between
+four and five speakers needs the sound system built anew: the pan tables, the tag layout, the
+mixer and the IOP are sized for the count at init (V). The speakers (`virtualspkrcfg3d[4]`) are
+0 centre, 1 front right, 2 rear right, 3 rear left, 4 front left, and plane 5 is the LFE (V). The
+music's six channels L C R Ls Rs LFE (`srcchancfg3d[5]`) pan to their own speakers (layout 0),
+the LFE voice only onto plane 5 (V). The SPU reaches only the corners: `SNDDRV_applyVolume`
+gives core 0 speakers 4/1 and core 1 speakers 3/2, and the IOP adds its zero buffer (0x44c70) to
+planes 0 and 5. The library pans a centred SPU sound into the front pair itself (FL = FR = 0.707
+in `SND_ChannelApplyPan`), so nothing goes silent (V).
+
+Measured natively (2026-12-26): in the front end the music is one 6-voice channel whose LFE voice
+plays onto plane 5 at 0.70, but its centre and LFE channels hold only codec noise (peaks of 2 to
+4 of 32767): the centre and LFE speakers stay silent there. In ARA1 no channel has more than two
+voices; the centre carries the 3D sounds panned to the front (RMS 2337), uncorrelated with FL/FR.
+
+### Native (2026-12-26)
+
+- `SetOutputMode` sets mode 3 up as the game does, without the encoder install;
+  `SND_IopInit` skips the encoder state and ring and the driver-thread pass the encode hook
+  while the hooks are unset. Tag 4's space stays in the tag buffer and is skipped.
+- `ssx3_snd::output::PlaneMixer` is the 36/24 kHz `spu48` routine (another rate pair or
+  channel count halts with a message); `Spu2::render_next_parts` returns the per-core dry sums
+  as values. The planes take the SPU sums rendered in the same tick, as the stereo path pairs
+  its AutoDMA half with the voices (the PS2 lags the SPU part by a tick instead).
+- 5.1 (`SSX3_SURROUND=5.1`, the speaker menu's "5.1" entry): `SetOutputMode` sets mode 3 up
+  with five speakers and answers rebuild when the S/PDIF speaker count changes; the driver maps
+  the six planes to FL FR C LFE RL RR (planes 4, 1, 0, 5, 3, 2), with no SPU sum on C and LFE.
+- `SndDriver::tick` returns the layout with the frames; the planes map once to quad frames
+  FL FR RL RR (planes 3, 0, 2, 1). `ssx3-audio` places them on the device's speakers or folds
+  them to stereo (equal power, FL+RL → L, FR+RR → R).
+- Headphones and Native Surround (`SSX3_SURROUND=headphones` / `native`, the speaker menu's
+  entries after 5.1) play the 5.1 setup; switching among the three needs no rebuild, and the
+  output follows the choice at once (`ssx3_core::speakers::surround`).
+  - Headphones: `ssx3_audio::binaural` renders the 5.1 frames to stereo in `Sink::push_frames`
+    (so the device and `SSX3_WAV` get the same stereo): each speaker through the left-ear HRIR
+    of SADIE II's KEMAR (D2, 48 kHz, Apache-2.0) at its BS.775 angle (C 0°, FL/FR ±30°,
+    RL/RR ±110°, elevation 0; the right ear mirrored), 192 taps, one gain (0.858) that keeps a
+    centred sound at the stereo downmix's level, the LFE at 0.5 to both ears. One
+    minimum-phase equaliser for all responses makes the render sound like the 5.1 fold: two
+    speakers reaching an ear 0.25 ms apart add in the bass and cancel around 1.5 kHz, so
+    without it the bass stood 3 to 5.5 dB above the 1–2 kHz range against the fold (measured on
+    ARA1 and the front end's music); with it every octave band is within 1.5 dB. The curve is
+    measured by `tools/hrir_tune.py` from 5.1 captures; `hrir.rs` is generated by
+    `tools/hrir_gen.py`. About 1.6% of a tick.
+  - Native Surround on macOS: the output thread leaves cpal for Apple's spatial mixer
+    (`kAudioUnitSubType_SpatialMixer`, the 5.1 frames as an ambience bed with the
+    `MPEG_5_1_A` layout, output type from the default device), and back when the choice
+    changes; when the mixer cannot be built it logs once and stays on cpal. No head tracking.
+    The personalized HRTF needs Apple's `spatial-audio.profile-access` entitlement (macOS 15),
+    which an unsigned build lacks: it plays with the generic HRTF. Elsewhere Native Surround
+    is the plain 5.1 output, which the system's spatializer (Windows Sonic, Dolby Atmos for
+    Headphones, a PipeWire spatializer sink) renders when it is on.

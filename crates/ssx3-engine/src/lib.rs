@@ -32,12 +32,14 @@ use std::sync::Arc;
 
 pub use boot::{init_paths, repo_root};
 pub use debug::{dump, status};
-pub use ssx3_gfx::Renderer;
 /// Who plays the game's sound ([`EngineConfig::audio`]).
-pub use ssx3_iop::audio::Output as Audio;
+pub use ssx3_audio::Output as Audio;
+/// The speakers the sound carries ([`Engine::audio_layout`]).
+pub use ssx3_audio::SpeakerLayout;
+pub use ssx3_gfx::Renderer;
 pub use ssx3_ps2::Cpu;
 /// The crates a front end works with, at the versions the engine uses.
-pub use {ssx3_core, ssx3_game, ssx3_gfx, ssx3_iop, ssx3_plugin, ssx3_ps2};
+pub use {ssx3_audio, ssx3_core, ssx3_game, ssx3_gfx, ssx3_iop, ssx3_plugin, ssx3_ps2};
 
 /// Running the renderer's VU1 work elsewhere (`docs/frontends.md`, "VU
 /// offload"): the browser's helper workers. A front end without threads
@@ -229,6 +231,11 @@ impl Engine {
         if ssx3_core::config::set_provider(Box::new(move |k| provider.get(k))).is_err() {
             eprintln!("[ssx3-engine] settings provider already installed; keeping the first");
         }
+        // The options the game itself chooses that its memory card has no room for.
+        let writer = settings.clone();
+        if ssx3_core::config::set_writer(Box::new(move |k, v| writer.set(k, v))).is_err() {
+            eprintln!("[ssx3-engine] settings writer already installed; keeping the first");
+        }
         if let Some(cache) = config.cache_root {
             // The front end sets its cache root once: keep the first.
             let _ = ssx3_core::platform_paths::set_cache(cache);
@@ -245,7 +252,7 @@ impl Engine {
                 "0"
             },
         );
-        ssx3_iop::audio::set_output(config.audio);
+        ssx3_audio::set_output(config.audio);
         // What the engine reads itself, with the same precedence.
         let settings: Arc<dyn Settings> = Arc::new(EnvFirst(settings));
         let skip = settings
@@ -429,7 +436,7 @@ impl Engine {
             }
             return Pace::Wait(self.pacer.wait(now, period));
         }
-        let front_frames = ssx3_iop::audio::front_buffered_frames();
+        let front_frames = ssx3_audio::front_buffered_frames();
         let android = cfg!(target_os = "android");
         let audio_lead = audio_lead_secs(self.pacer.audio_lead(), front_frames, android);
         ssx3_ps2::machine::set_audio_lead_frames((audio_lead * 48000.0) as u32);
@@ -517,28 +524,42 @@ impl Engine {
     }
 
     /// [`Audio::Pull`]: append the sound produced since the last call to
-    /// `out`, interleaved stereo i16 at 48 kHz ([`ssx3_iop::audio::RATE`]).
+    /// `out`, interleaved stereo i16 at 48 kHz ([`ssx3_audio::RATE`]).
     /// Returns the stereo frames appended (none while paused or
     /// [`Engine::audio_suspend`]ed). Call it once per presented image or from
-    /// the front end's audio callback (any thread: [`ssx3_iop::audio::pull`]
-    /// and [`ssx3_iop::audio::pull_into`] are the same without the engine).
+    /// the front end's audio callback (any thread: [`ssx3_audio::pull`]
+    /// and [`ssx3_audio::pull_into`] are the same without the engine).
     pub fn audio_pull(&mut self, out: &mut Vec<i16>) -> usize {
-        ssx3_iop::audio::pull(out)
+        ssx3_audio::pull(out)
+    }
+
+    /// [`Audio::Pull`]: the speakers the queued sound carries now
+    /// ([`ssx3_audio::layout`]); [`Engine::audio_pull_frames`] hands out
+    /// frames in it.
+    pub fn audio_layout(&self) -> SpeakerLayout {
+        ssx3_audio::layout()
+    }
+
+    /// [`Engine::audio_pull`] in the sound's own layout (no stereo fold):
+    /// appends the interleaved frames to `out` and returns their layout and
+    /// count ([`ssx3_audio::pull_frames`]).
+    pub fn audio_pull_frames(&mut self, out: &mut Vec<i16>) -> (SpeakerLayout, usize) {
+        ssx3_audio::pull_frames(out)
     }
 
     /// [`Audio::Pull`]: report the stereo frames the front end is holding
-    /// downstream ([`ssx3_iop::audio::report_buffered`]). Catch-up counts
+    /// downstream ([`ssx3_audio::report_buffered`]). Catch-up counts
     /// these frames in both the queued audio and the target lead, so the
     /// engine aims to keep the same amount ready in its ring.
     pub fn audio_buffered(&mut self, frames: usize) {
-        ssx3_iop::audio::report_buffered(frames)
+        ssx3_audio::report_buffered(frames)
     }
 
     fn sync_audio(&self) {
         if self.paused || self.audio_interrupted {
-            ssx3_iop::audio::suspend();
+            ssx3_audio::suspend();
         } else {
-            ssx3_iop::audio::resume();
+            ssx3_audio::resume();
         }
     }
 
@@ -664,7 +685,7 @@ impl Engine {
 /// lead remains the target for the ring itself. Android's mixer takes 40 ms at
 /// a time and runs a 60 ms ring dry, so the lead is at least 84 ms there.
 fn audio_lead_secs(pacer: f64, front_frames: usize, android: bool) -> f64 {
-    let lead = pacer + front_frames as f64 / f64::from(ssx3_iop::audio::RATE);
+    let lead = pacer + front_frames as f64 / f64::from(ssx3_audio::RATE);
     if android { lead.max(0.084) } else { lead }
 }
 

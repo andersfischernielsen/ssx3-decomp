@@ -74,9 +74,9 @@ pub fn load() {
         .map(|t| parse(&t))
         .unwrap_or_default();
     let mut values: BTreeMap<String, String> = file.iter().cloned().collect();
-    for item in ITEMS {
-        if let Ok(v) = std::env::var(item.key) {
-            values.insert(item.key.to_string(), v);
+    for key in ITEMS.iter().map(|i| i.key).chain(GAME_KEYS.iter().copied()) {
+        if let Ok(v) = std::env::var(key) {
+            values.insert(key.to_string(), v);
         }
     }
     *STATE.write().unwrap() = Some(State { values, file });
@@ -97,11 +97,16 @@ pub fn get(key: &str) -> Option<String> {
 /// back, so a stepped row shows its new value at once.
 pub struct Desktop;
 
+/// Keys the game's own menus keep in the file (no row of the overlay): its
+/// options that the memory card has no room for.
+const GAME_KEYS: &[&str] = &[ssx3_core::speakers::KEY];
+
 impl ssx3_engine::Settings for Desktop {
     fn get(&self, key: &str) -> Option<String> {
-        match ITEMS.iter().find(|i| i.key == key) {
-            Some(_) => get(key),
-            None => std::env::var(key).ok().filter(|v| !v.is_empty()),
+        if ITEMS.iter().any(|i| i.key == key) || GAME_KEYS.contains(&key) {
+            get(key)
+        } else {
+            std::env::var(key).ok().filter(|v| !v.is_empty())
         }
     }
     fn set(&self, key: &str, value: &str) {
@@ -356,8 +361,8 @@ mod tests {
             assert_eq!(get("SSX3_FOV").as_deref(), Some("1.3"));
             let menu = open_menu();
             let view = menu.view(&Desktop);
-            assert_eq!(view.rows[2].value, "+30%");
-            assert!(view.rows[2].env_set);
+            assert_eq!(view.rows[fov_row()].value, "+30%");
+            assert!(view.rows[fov_row()].env_set);
         });
     }
 
@@ -385,14 +390,15 @@ mod tests {
         // file under the row's key; the env value itself is never written.
         with_temp_store("SSX3_FOV = 1.1\n", &[("SSX3_FOV", Some("1.3"))], || {
             let mut menu = open_menu();
-            menu.input(&Desktop, Action::Down);
-            menu.input(&Desktop, Action::Down);
+            for _ in 0..fov_row() {
+                menu.input(&Desktop, Action::Down);
+            }
             assert!(matches!(
                 menu.input(&Desktop, Action::Right),
                 Outcome::Changed { key, .. } if key == "SSX3_FOV"
             ));
             assert_eq!(get("SSX3_FOV").as_deref(), Some("1.4"));
-            assert_eq!(menu.view(&Desktop).rows[2].value, "+40%");
+            assert_eq!(menu.view(&Desktop).rows[fov_row()].value, "+40%");
             let text = settings_file();
             assert!(text.contains("SSX3_FOV = 1.4\n"), "{text}");
             assert!(!text.contains("1.3"), "{text}");
@@ -452,8 +458,8 @@ mod tests {
             || {
                 let menu = open_menu();
                 let view = menu.view(&Desktop);
-                assert!(!view.rows[2].default);
-                assert_eq!(view.rows[2].value, "+20%");
+                assert!(!view.rows[fov_row()].default);
+                assert_eq!(view.rows[fov_row()].value, "+20%");
                 let catchup_at = ITEMS.iter().position(|i| i.key == "SSX3_CATCHUP").unwrap();
                 assert!(view.rows[catchup_at].default);
             },
@@ -462,6 +468,10 @@ mod tests {
 
     fn open_menu() -> Menu<'static> {
         Menu::new(ITEMS.iter().cloned().collect())
+    }
+
+    fn fov_row() -> usize {
+        ITEMS.iter().position(|i| i.key == "SSX3_FOV").unwrap()
     }
 
     #[test]
@@ -558,16 +568,17 @@ mod tests {
                 let view = menu.view(&Desktop);
                 assert_eq!(view.rows[0].value, "144 Hz (exp.)");
                 assert!(view.restart_pending);
-                // Then the env-set live row: two Downs to FOV, Right steps it.
-                menu.input(&Desktop, Action::Down);
-                menu.input(&Desktop, Action::Down);
+                // Then the env-set live row: Down to FOV, Right steps it.
+                for _ in 0..fov_row() {
+                    menu.input(&Desktop, Action::Down);
+                }
                 assert!(matches!(
                     menu.input(&Desktop, Action::Right),
                     Outcome::Changed { key, .. } if key == "SSX3_FOV"
                 ));
                 let view = menu.view(&Desktop);
-                assert_eq!(view.rows[2].value, "+30%");
-                assert!(view.rows[2].env_set);
+                assert_eq!(view.rows[fov_row()].value, "+30%");
+                assert!(view.rows[fov_row()].env_set);
                 assert!(view.restart_pending);
                 // The latched footer draws orange (the frame borders are orange
                 // too, so look only at the footer text rows above them).

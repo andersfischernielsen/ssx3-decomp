@@ -10,6 +10,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -780,7 +781,7 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
         let focus = c.read_object::<GameCamera, _>(rider as u32, |g| g.stream_focus_id);
         let side = u32::from(focus == 0);
         let cache = world_cache(c, world);
-        c.sw(cache.wrapping_add(0x250 + 0x50 * side), 0);
+        set_view_in_use(c, cache, side, false);
     }
     Ok(())
 }
@@ -1844,12 +1845,6 @@ mod tests {
         game_state_idle_save_state_adapter
     );
     call_boundary!(
-        boundary_game_state_pre_race_load_exit,
-        0x0023_4750,
-        f_00234750__generated,
-        game_state_pre_race_load_exit_adapter
-    );
-    call_boundary!(
         boundary_game_state_load_state,
         0x0023_3b28,
         f_00233b28__generated,
@@ -2022,6 +2017,28 @@ mod tests {
                 c.g[A1][0] = [0, 1, 2, 0x100_0000_0001][seed as usize % 4];
                 c.sw(MANAGER + 0x10, u64::from(seed % 4));
                 c.sw(MANAGER + 0x14, u64::from((seed >> 2) % 3));
+            },
+        );
+    }
+
+    /// The race manager has the method the exit calls. One view or another number of them, the
+    /// camera following the first player or the second, both of the streamer's views in use before.
+    #[test]
+    fn boundary_game_state_pre_race_load_exit() {
+        const METHODS: u32 = OPTIONAL + 0x800;
+        const CACHE: u32 = OPTIONAL + 0x100;
+        boundary(
+            ssx3_ee::s06::f_00234750__generated,
+            game_state_pre_race_load_exit_adapter,
+            0x0023_4750,
+            |c, seed| {
+                c.sw(AI + ai::VTABLE, u64::from(METHODS));
+                c.sw(METHODS + 0x28, 0);
+                c.sw(METHODS + 0x2c, 0x0012_8a48);
+                c.sw(RIDERS + 0x10, [1, 1, 2, 0][(seed >> 1) as usize % 4]);
+                c.sw(RIDER + 0xb0, u64::from(seed & 1));
+                c.sw(CACHE + 0x250, 7);
+                c.sw(CACHE + 0x2a0, 7);
             },
         );
     }

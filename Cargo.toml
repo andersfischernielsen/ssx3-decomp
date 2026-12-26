@@ -41,6 +41,7 @@ members = [
     "crates/ssx3-ps2",
     "crates/ssx3-vu",
     "crates/ssx3-iop",
+    "crates/ssx3-audio",
     "crates/ssx3-snd",
     "crates/ssx3-render",
     "crates/ssx3-gfx",

@@ -62,6 +62,7 @@ but the default mode does not use them on the frame path.
 | `ssx3-mc` | The native memory card. |
 | `ssx3-engine` | The game as a library for every front end: boot, input, pacing, renderer, lifecycle (`frontends.md`). |
 | `ssx3-iop` | IOP runtime for the recompiled IRX modules, SPU2, SIO2/pad/memory card. |
+| `ssx3-audio` | Host audio: the sound ring in a speaker layout, the output device (cpal) placed by its speaker order, the front end's pull API, WAV capture. |
 | `ssx3-recomp` | `recomp-ee`, `recomp-iop` (generators). |
 | `ssx3` | Desktop front ends (window, headless). |
 
