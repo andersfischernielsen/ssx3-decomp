@@ -269,8 +269,6 @@ festates_4::hud_draw_tests::hud_draw_time_elem_boundary
 festates_5::tests::char_equip_handle_input_boundary
 festates_5::tests::mf_pre_init_boundary
 festates_5::tests::options_hud_refresh_selection_boundary
-festates_5::tests::reward_list_get_entry_text_boundary
-festates_5::tests::reward_list_show_page_boundary
 festates_5::tests::save_records_v26_boundary
 festates_6::tests::fs_rewards_on_widget_menu_boundary
 festates_7::tests::load_indicator_update_boundary

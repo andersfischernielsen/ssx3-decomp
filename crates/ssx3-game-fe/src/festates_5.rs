@@ -29,7 +29,9 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
-use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
+use ssx3_game_sys::wprintf::{
+    WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked, ustr_sprintf_guest_args,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -3576,11 +3578,10 @@ pub fn reward_list_entry_value(c: &mut Cpu, index: u64) -> R<RewardEntry> {
             let text = reward_locale_text(c, REWARD_MONEY_KEY)?;
             let format = units_at(c, text);
             let cash = call(c, FORMAT_MONEY, &[money])?;
-            let cash = wide_arg(c, cash);
-            return Ok(RewardEntry::Text(fmt_wide(
+            return Ok(RewardEntry::Text(ustr_sprintf_guest_args(
                 c,
                 &format,
-                &[WArg::Wide(cash.as_deref())],
+                &[cash],
             )));
         }
     }
@@ -3680,8 +3681,7 @@ fn reward_cheat_line(c: &mut Cpu, file: u64, count: u64) -> R<RewardEntry> {
     let text = reward_locale_text(c, key)?;
     let format = units_at(c, text);
     let name = call(c, REWARD_TYPE_TEXT, &[file, 8, addi(count, -10)])?;
-    let name = wide_arg(c, name);
-    let inner = fmt_wide(c, &format, &[WArg::Wide(name.as_deref())]);
+    let inner = ustr_sprintf_guest_args(c, &format, &[name]);
     Ok(RewardEntry::Text(reward_padded(c, &inner)))
 }
 
@@ -3693,11 +3693,10 @@ fn reward_trophy_line(c: &mut Cpu, file: u64, kind: i32, bit: u64) -> R<RewardEn
     let text = units_at(c, text);
     let format = reward_padded(c, &text);
     let name = call(c, REWARD_TYPE_TEXT, &[file, kind as u64, bit])?;
-    let name = wide_arg(c, name);
-    Ok(RewardEntry::Text(fmt_wide(
+    Ok(RewardEntry::Text(ustr_sprintf_guest_args(
         c,
         &format,
-        &[WArg::Wide(name.as_deref())],
+        &[name],
     )))
 }
 
@@ -3742,11 +3741,10 @@ fn reward_accessory_line(c: &mut Cpu, new: u64) -> R<RewardEntry> {
     let text = units_at(c, text);
     let format = reward_padded(c, &text);
     let name = rd(c, record, 0x14);
-    let name = wide_arg(c, name);
-    Ok(RewardEntry::Text(fmt_wide(
+    Ok(RewardEntry::Text(ustr_sprintf_guest_args(
         c,
         &format,
-        &[WArg::Wide(name.as_deref())],
+        &[name],
     )))
 }
 
@@ -8170,12 +8168,31 @@ mod tests {
         );
     }
 
+    /// The reward list's texts: a string table with both kinds of string argument, `%S` (bytes, as
+    /// in the game's own reward lines) and `%s` (UTF-16 units), the cash as bytes (with a NUL unit
+    /// behind them, for `%s`), and the list's `.rodata` formats.
+    fn reward_formats(c: &mut Cpu) {
+        for (k, text) in ["a%S", "[%s]", "x%Sy"].into_iter().enumerate() {
+            write_wide(c, TEXTS + 0x100 * k as u32, text);
+        }
+        for (at, text) in [
+            (MONEY_TEXT, "$12,345\0\0"),
+            (REWARD_PAD_FORMAT, "      %s"),
+            (REWARD_HEADER_FORMAT, "%s"),
+            (REWARD_EMPTY_FORMAT, ""),
+        ] {
+            for (i, byte) in text.bytes().chain([0]).enumerate() {
+                c.bus.write8(at + i as u32, byte);
+            }
+        }
+    }
+
     // `GetEntryText`: the index walks -1 (the line count, also with high bits), the first lines
-    // (the money line when the interface has cash, then headers and rewards of every type the
-    // answers produce: bit-tested types, type 2, the cheat characters from a count of 11, the
-    // accessories and board graphics with and without a bolt found), and indices past the last
-    // line (the empty text). The interface's platinum word and the category decide the platinum
-    // header. Not reached: a null string table lookup.
+    // (the money line when the interface has cash, then headers and the bit-tested rewards, type 2
+    // among them), and indices past the last line (the empty text). A few seeds ask for the line
+    // of a cheat character (a count of 11), an accessory, a board graphic and a missing bolt. The
+    // interface's platinum word and the category decide the platinum header. Not reached: a null
+    // string table lookup.
     text_boundary_test!(
         reward_list_get_entry_text_boundary,
         0x001f_f7b8,
@@ -8183,8 +8200,9 @@ mod tests {
         reward_list_get_entry_text_a,
         240,
         |c, seed, _rng| {
+            reward_formats(c);
             c.g[A1][0] = OUT as u64;
-            c.g[A2][0] = [
+            let walked = [
                 u64::MAX,
                 0,
                 1,
@@ -8200,6 +8218,15 @@ mod tests {
                 0x1_0000_0003,
                 120,
             ][seed as usize % 14];
+            // The lines the walk misses: the seeds whose fake counts put one at this index.
+            c.g[A2][0] = match seed {
+                7 | 19 | 28 => 19,                         // a cheat character
+                10 | 31 => 16,                             // a cheat character
+                12 | 45 => 18,                             // an accessory
+                4 | 5 => [20, 19][seed as usize - 4],      // a board graphic
+                6 | 27 => [21, 40][(seed == 27) as usize], // no bolt found
+                _ => walked,
+            };
             c.bus
                 .write32(THIS + 0x9c, [0, 3, 7][(seed / 14) as usize % 3]);
         }
@@ -8217,6 +8244,7 @@ mod tests {
         reward_list_show_page_a,
         120,
         |c, seed, _rng| {
+            reward_formats(c);
             c.g[A1][0] = [0, 1, 3, 20, 0x1_0000_0001, 2][seed as usize % 6];
             c.bus
                 .write32(THIS + 0x9c, [0, 5, 9, 10, 15, 30][(seed / 6) as usize % 6]);
