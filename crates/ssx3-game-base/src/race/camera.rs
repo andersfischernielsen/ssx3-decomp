@@ -125,7 +125,8 @@ pub fn read_camera_base<R>(
 impl GameCamera {
     /// The embedded chase algorithm.
     pub const ALGORITHM: u32 = 0xc0;
-    /// The collision hint (`tIntHint`), still a guest object.
+    /// The collision hint (`tIntHint`), its own typed object (`IntHint`, adopted by the first
+    /// ground sweep).
     pub const HINT: u32 = 0x480;
 }
 

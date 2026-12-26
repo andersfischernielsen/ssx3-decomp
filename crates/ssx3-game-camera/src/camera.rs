@@ -42,8 +42,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
-    Ai, ChaseAlgorithm, GameCamera, GameModule, algorithm_base, camera_base, read_air_predictor,
-    read_algorithm_base, read_chase, read_rider, with_chase,
+    Ai, ChaseAlgorithm, GameCamera, GameModule, IntHint, algorithm_base, camera_base,
+    read_air_predictor, read_algorithm_base, read_chase, read_rider, with_chase,
 };
 use ssx3_game_base::tick;
 
@@ -130,7 +130,6 @@ const CAM_EYE: u32 = 0x100;
 const CAM_LIFT: u32 = 0x460;
 #[cfg(test)]
 const CAM_CONTACT_NORMAL: u32 = 0x470;
-const CAM_IGNORE: u32 = GameCamera::HINT;
 #[cfg(test)]
 const CAM_SAFE_EYE: u32 = 0x490;
 #[cfg(test)]
@@ -510,11 +509,10 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     wrq(c, fb + 0x1c0, vadd(lo, side));
     c.f[12] = half.0;
     gcall(c, SEGMENT_CTOR, [fb + 0x110, fb + 0x100, fb + 0x1c0, 2])?;
-    gcall(
-        c,
-        FIND_CLOSEST_CONTACT,
-        [world, fb + 0x110, fb, cam + CAM_IGNORE],
-    )?;
+    // The camera's intersect hint, a typed object from its first sweep on.
+    let hint = cam + GameCamera::HINT;
+    c.object::<IntHint>(hint);
+    gcall(c, FIND_CLOSEST_CONTACT, [world, fb + 0x110, fb, hint])?;
     // The contact's fraction along the segment (<= 0: none).
     let fraction = FpuF32(c.f[0]);
     if zero.lt(fraction) {
