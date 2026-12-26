@@ -1,8 +1,9 @@
 //! `animmodel` (misc), native (`docs/plans/single-loop.md`, cluster n32, list
 //! `list-n32-misc-animmodel-1`): `RiderModel_BlendAnimPose`.
 //!
-//! The model, its parts, bones, layers, banks, clips and entries stay in guest RAM where the
-//! register-level code still reads them, through the named offsets below. Calls into code that
+//! The model header and its parts and part index are read typed (`ssx3_game_base::anim_model`,
+//! the header once per call); the bones, layers, banks, clips and entries stay in guest RAM where
+//! the register-level code still reads them, through the named offsets below. Calls into code that
 //! is still register-level go through `gcall` by address (whole argument lanes including `t0`/
 //! `t1`), so the call logs match the old body's. The prologue's three zeroing `memset` calls,
 //! the group-split `memcpy` and the final rest-pose morph zeroing are Rust values/stores and
@@ -31,6 +32,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneChannelIndex, BonePose, PoseEntry};
+use ssx3_game_base::anim_model::{ModelPart, part_slot, read_model, read_record};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -48,32 +50,6 @@ const MEM_FILL: u32 = 0x003e_6448;
 const MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data and layouts. --------------------------------------------------------------------
-
-/// The model (`cAnimModel`).
-const AM_NUM_PARTS: u32 = 0x08;
-const AM_PARTS: u32 = 0x0c;
-const AM_NUM_BONES: u32 = 0x10;
-const AM_MAX_PART_INDEX: u32 = 0x14;
-const AM_PART_INDEX: u32 = 0x1c;
-/// `boneChannelIndex` (`+0x20`), the two local pose arrays (`+0x24`/`+0x28`), the morph values
-/// pointer (`+0x3c`), and the two 64-bit part masks (`+0x150`/`+0x158`).
-const AM_BONE_CHANNEL: u32 = 0x20;
-const AM_LOCAL_POS: u32 = 0x24;
-const AM_LOCAL_ROT: u32 = 0x28;
-const AM_MORPH_VALUES: u32 = 0x3c;
-const AM_MASK: u32 = 0x150;
-const AM_MIN_MASK: u32 = 0x158;
-
-/// A model part (`sAnimModelPart`, 0x58 bytes).
-const P_SIZE: u32 = 0x58;
-const P_FIRST_BONE: u32 = 0x04;
-const P_MORPH_OFFSET: u32 = 0x08;
-const P_MORPH_INDEX: u32 = 0x0c;
-const P_MASK: u32 = 0x10;
-const P_BONE_NAMES: u32 = 0x38;
-const P_MORPH_TARG_INFO: u32 = 0x40;
-const P_NUM_BONES: u32 = 0x44;
-const P_NUM_MORPH_TARGS: u32 = 0x4c;
 
 /// A bone info record (`boneNames[i]`, 0x50 bytes).
 const BI_SIZE: u32 = 0x50;
@@ -348,6 +324,81 @@ fn swizzle_lane(c: &mut Cpu, q: V4, k: u8) -> VuF32 {
 }
 
 /// The bank pointer of a layer's clip: `banks[(u8)layer->id]`.
+/// The model header fields the blend reads, taken once per call (nothing the blend calls writes
+/// them).
+struct Header {
+    num_parts: i32,
+    parts: u32,
+    num_bones: i32,
+    max_part_index: i32,
+    part_index: u32,
+    bone_channel: u32,
+    local_pos: u32,
+    local_rot: u32,
+    morph_values: u32,
+    mask: u64,
+    min_mask: u64,
+}
+
+impl Header {
+    fn read(c: &mut Cpu, model: u32) -> Header {
+        read_model(c, model, |m| Header {
+            num_parts: m.num_parts,
+            parts: m.parts,
+            num_bones: m.num_bones,
+            max_part_index: m.max_part_index,
+            part_index: m.part_index,
+            bone_channel: m.bone_channel_index,
+            local_pos: m.local_pos,
+            local_rot: m.local_rot,
+            morph_values: m.morph_channels,
+            mask: m.mask,
+            min_mask: m.anim_min_parts_mask,
+        })
+    }
+}
+
+/// The fields of one model part the blend reads.
+#[derive(Clone, Copy)]
+struct PartView {
+    first_bone: i32,
+    morph_offset: i32,
+    morph_index: i32,
+    mask: u64,
+    bone_names: u32,
+    morph_targ_info: u32,
+    num_bones: i32,
+    num_morph_targs: i32,
+}
+
+/// Part record `i` of the model's parts; `None` when the parts pointer is in no live block or `i`
+/// is past it (the caller halts).
+fn part_view(c: &mut Cpu, h: &Header, i: u32) -> Option<PartView> {
+    read_record(c, h.parts, i, |p: &ModelPart| PartView {
+        first_bone: p.first_bone,
+        morph_offset: p.morph_offset,
+        morph_index: p.morph_index,
+        mask: p.mask,
+        bone_names: p.bone_names,
+        morph_targ_info: p.morph_targ_info,
+        num_bones: p.num_bones,
+        num_morph_targs: p.num_morph_targs,
+    })
+}
+
+/// The part numbered `part` (`partIndex`, then `parts`): `Ok(None)` past `maxPartIndex` or with a
+/// negative index, `Err` when an array is in no live block (the caller halts).
+fn part_by_number(c: &mut Cpu, h: &Header, part: u32) -> Result<Option<PartView>, ()> {
+    if (h.max_part_index as i64) < (part as i64) {
+        return Ok(None);
+    }
+    let idx = part_slot(c, h.part_index, part).ok_or(())?;
+    if idx < 0 {
+        return Ok(None);
+    }
+    part_view(c, h, idx as u32).map(Some).ok_or(())
+}
+
 fn bank_of(c: &mut Cpu, banks: u32, layer: u32) -> u32 {
     let idx = rd32(c, layer) & 0xff;
     rd32(c, banks.wrapping_add(idx.wrapping_shl(2)))
@@ -391,9 +442,7 @@ fn entry_of(v: V4) -> PoseEntry {
 }
 
 impl LocalPose {
-    fn take(c: &mut Cpu, model: u32) -> LocalPose {
-        let pos_ptr = rd32(c, model.wrapping_add(AM_LOCAL_POS));
-        let rot_ptr = rd32(c, model.wrapping_add(AM_LOCAL_ROT));
+    fn take(c: &mut Cpu, pos_ptr: u32, rot_ptr: u32) -> LocalPose {
         LocalPose {
             pos_ptr,
             rot_ptr,
@@ -467,8 +516,9 @@ fn blend_impl(
     layers: u32,
     use_mask2: u32,
 ) -> R<()> {
-    let mut lp = LocalPose::take(c, model);
-    let r = blend_body(c, frame, model, n_layers, layers, use_mask2, &mut lp);
+    let h = Header::read(c, model);
+    let mut lp = LocalPose::take(c, h.local_pos, h.local_rot);
+    let r = blend_body(c, frame, &h, n_layers, layers, use_mask2, &mut lp);
     lp.store(c);
     r
 }
@@ -476,7 +526,7 @@ fn blend_impl(
 fn blend_body(
     c: &mut Cpu,
     frame: u32,
-    model: u32,
+    h: &Header,
     n_layers: i32,
     layers: u32,
     use_mask2: u32,
@@ -541,28 +591,29 @@ fn blend_body(
                         .wrapping_add(4)
                         .wrapping_add(first_entry.wrapping_shl(3));
                     let step = stride.wrapping_shl(3);
-                    let max_part = rd_i32(c, model.wrapping_add(AM_MAX_PART_INDEX));
                     let mut k = 0u32;
                     while k < num_channels {
                         let part = c.lbu(entry) as u32;
-                        if !((max_part as i64) < (part as i64)) {
-                            let part_index = rd32(c, model.wrapping_add(AM_PART_INDEX));
-                            let idx = rd_i32(c, part_index.wrapping_add(part.wrapping_shl(2)));
-                            if idx >= 0 {
-                                let parts = rd32(c, model.wrapping_add(AM_PARTS));
-                                let part_ptr =
-                                    parts.wrapping_add((idx as u32).wrapping_mul(P_SIZE));
-                                m |= c.ld(part_ptr.wrapping_add(P_MASK));
+                        match part_by_number(c, h, part) {
+                            Ok(Some(pv)) => m |= pv.mask,
+                            Ok(None) => {}
+                            Err(()) => {
+                                (c.hooks.fatal)(
+                                    c,
+                                    ENTRY,
+                                    "RiderModel_BlendAnimPose: part past its block",
+                                );
+                                return Ok(());
                             }
                         }
                         entry = entry.wrapping_add(step);
                         k = k.wrapping_add(1);
                     }
                 }
-                m &= c.ld(model.wrapping_add(AM_MASK));
+                m &= h.mask;
                 m &= c.ld(layer.wrapping_add(L_MASK));
                 if use_mask2 != 0 {
-                    m &= c.ld(model.wrapping_add(AM_MIN_MASK));
+                    m &= h.min_mask;
                 }
 
                 let ng = groups.len();
@@ -655,24 +706,25 @@ fn blend_body(
                         let entry_index = first_entry.wrapping_add(k.wrapping_mul(stride));
                         let entry = entries_ptr.wrapping_add(entry_index.wrapping_shl(3));
                         let part_id = c.lbu(entry.wrapping_add(ENTRY_PART)) as u32;
-                        let max_part = rd_i32(c, model.wrapping_add(AM_MAX_PART_INDEX));
-                        if !((max_part as i64) < (part_id as i64)) {
-                            let part_index = rd32(c, model.wrapping_add(AM_PART_INDEX));
-                            let pidx = rd_i32(c, part_index.wrapping_add(part_id.wrapping_shl(2)));
-                            if pidx >= 0 {
-                                let parts = rd32(c, model.wrapping_add(AM_PARTS));
-                                let part_ptr =
-                                    parts.wrapping_add((pidx as u32).wrapping_mul(P_SIZE));
+                        let Ok(found) = part_by_number(c, h, part_id) else {
+                            (c.hooks.fatal)(
+                                c,
+                                ENTRY,
+                                "RiderModel_BlendAnimPose: part past its block",
+                            );
+                            return Ok(());
+                        };
+                        {
+                            if let Some(pv) = found {
                                 let gm = groups[g_idx].mask;
-                                let pm = c.ld(part_ptr.wrapping_add(P_MASK));
+                                let pm = pv.mask;
                                 if (pm & gm) != 0 {
                                     // Morph channels.
-                                    let cnt = rd_i32(c, part_ptr.wrapping_add(P_NUM_MORPH_TARGS));
-                                    let morph_idx = rd_i32(c, part_ptr.wrapping_add(P_MORPH_INDEX));
+                                    let cnt = pv.num_morph_targs;
+                                    let morph_idx = pv.morph_index;
                                     let mut morph_active = false;
                                     if cnt != 0 {
-                                        let model_bones =
-                                            rd_i32(c, model.wrapping_add(AM_NUM_BONES));
+                                        let model_bones = h.num_bones;
                                         let shift = ((model_bones as u32)
                                             .wrapping_add(morph_idx as u32))
                                             & 63;
@@ -682,12 +734,10 @@ fn blend_body(
                                     }
                                     if morph_active {
                                         let w_one = weight.eq_s(FpuF32::ONE);
-                                        let off = rd_i32(c, part_ptr.wrapping_add(P_MORPH_OFFSET));
+                                        let off = pv.morph_offset;
                                         let s4 = (off as u32).wrapping_shl(2);
                                         let dst = if w_one {
-                                            let morph_values =
-                                                rd32(c, model.wrapping_add(AM_MORPH_VALUES));
-                                            morph_values.wrapping_add(s4)
+                                            h.morph_values.wrapping_add(s4)
                                         } else {
                                             chan_buf.wrapping_add(s4)
                                         };
@@ -702,10 +752,7 @@ fn blend_body(
                                             if cnt > 0 {
                                                 let mut j = 0u32;
                                                 while j < cnt as u32 {
-                                                    let targ_info = rd32(
-                                                        c,
-                                                        part_ptr.wrapping_add(P_MORPH_TARG_INFO),
-                                                    );
+                                                    let targ_info = pv.morph_targ_info;
                                                     let m_idx = rd_i32(
                                                         c,
                                                         targ_info.wrapping_add(j.wrapping_shl(2)),
@@ -744,9 +791,7 @@ fn blend_body(
                                             chan_done[morph_idx as usize] = true;
                                         } else if cnt > 0 {
                                             let iw = FpuF32::ONE - weight;
-                                            let morph_values =
-                                                rd32(c, model.wrapping_add(AM_MORPH_VALUES));
-                                            let dbase = morph_values.wrapping_add(s4);
+                                            let dbase = h.morph_values.wrapping_add(s4);
                                             let mut j = 0u32;
                                             while j < cnt as u32 {
                                                 let d_addr = dbase.wrapping_add(j.wrapping_shl(2));
@@ -761,9 +806,7 @@ fn blend_body(
                                     }
 
                                     // Bone channels.
-                                    let num_bones_after =
-                                        rd_i32(c, part_ptr.wrapping_add(P_NUM_BONES));
-                                    if num_bones_after > 0 {
+                                    if pv.num_bones > 0 {
                                         let bp = bank_of(c, banks, layer);
                                         let _ = gcall(
                                             c,
@@ -771,17 +814,15 @@ fn blend_body(
                                             [bp, data_buf, layer, k, 0, 0x80],
                                         )?;
                                     }
-                                    let first_bone = rd_i32(c, part_ptr.wrapping_add(P_FIRST_BONE));
-                                    let mut num_bones =
-                                        rd_i32(c, part_ptr.wrapping_add(P_NUM_BONES));
-                                    let mut info_ptr = rd32(c, part_ptr.wrapping_add(P_BONE_NAMES));
-                                    let mut end = first_bone.wrapping_add(num_bones);
+                                    let first_bone = pv.first_bone;
+                                    let mut info_ptr = pv.bone_names;
+                                    let end = first_bone.wrapping_add(pv.num_bones);
                                     let mut b = first_bone;
                                     while (b as i64) < (end as i64) {
                                         let gm = groups[g_idx].mask;
                                         if ((gm >> ((b as u32) & 63)) & 1) != 0 {
                                             let remap = rd_i32(c, layer.wrapping_add(L_REMAP));
-                                            let bci = rd32(c, model.wrapping_add(AM_BONE_CHANNEL));
+                                            let bci = h.bone_channel;
                                             let idx = if remap != 0 {
                                                 let slot = c.lh(info_ptr.wrapping_add(BI_ALT_SLOT))
                                                     as i16
@@ -991,8 +1032,6 @@ fn blend_body(
                                         }
                                         b = b.wrapping_add(1);
                                         info_ptr = info_ptr.wrapping_add(BI_SIZE);
-                                        num_bones = rd_i32(c, part_ptr.wrapping_add(P_NUM_BONES));
-                                        end = first_bone.wrapping_add(num_bones);
                                     }
                                 }
                             }
@@ -1007,22 +1046,19 @@ fn blend_body(
     }
 
     // --- Phase 3: rest pose for undriven bones, zero undriven morph targets. --------------------
-    let num_parts = rd_i32(c, model.wrapping_add(AM_NUM_PARTS));
+    let num_parts = h.num_parts;
     if num_parts > 0 {
         let mut g = 0i32;
         loop {
-            let parts_start = rd32(c, model.wrapping_add(AM_PARTS));
-            let part_start = parts_start.wrapping_add((g as u32).wrapping_mul(P_SIZE));
-            let nb0 = rd_i32(c, part_start.wrapping_add(P_NUM_BONES));
-            let bone_names = rd32(c, part_start.wrapping_add(P_BONE_NAMES));
-            let mut parts_after = parts_start;
-            if nb0 > 0 {
+            let Some(pv) = part_view(c, h, g as u32) else {
+                (c.hooks.fatal)(c, ENTRY, "RiderModel_BlendAnimPose: part past its block");
+                return Ok(());
+            };
+            if pv.num_bones > 0 {
                 let mut j = 0i32;
-                let mut info = bone_names.wrapping_add(0x30);
+                let mut info = pv.bone_names.wrapping_add(0x30);
                 loop {
-                    let part_now = parts_after.wrapping_add((g as u32).wrapping_mul(P_SIZE));
-                    let first_bone = rd_i32(c, part_now.wrapping_add(P_FIRST_BONE));
-                    let b = j.wrapping_add(first_bone);
+                    let b = j.wrapping_add(pv.first_bone);
                     if b < 0 || (b as usize) >= MAX_BONES {
                         (c.hooks.fatal)(c, ENTRY, "RiderModel_BlendAnimPose: bone index");
                         return Ok(());
@@ -1053,27 +1089,22 @@ fn blend_body(
                     }
                     j = j.wrapping_add(1);
                     info = info.wrapping_add(BI_SIZE);
-                    parts_after = rd32(c, model.wrapping_add(AM_PARTS));
-                    let part_next = parts_after.wrapping_add((g as u32).wrapping_mul(P_SIZE));
-                    let nb = rd_i32(c, part_next.wrapping_add(P_NUM_BONES));
-                    if !((j as i64) < (nb as i64)) {
+                    if !((j as i64) < (pv.num_bones as i64)) {
                         break;
                     }
                 }
             }
-            let part_after = parts_after.wrapping_add((g as u32).wrapping_mul(P_SIZE));
-            let morph_idx = rd_i32(c, part_after.wrapping_add(P_MORPH_INDEX));
+            let morph_idx = pv.morph_index;
             if morph_idx >= 0 {
                 if (morph_idx as usize) >= MAX_MORPHS {
                     (c.hooks.fatal)(c, ENTRY, "RiderModel_BlendAnimPose: morph index");
                     return Ok(());
                 }
                 if !chan_done[morph_idx as usize] {
-                    let off = rd_i32(c, part_after.wrapping_add(P_MORPH_OFFSET));
-                    let cnt = rd_i32(c, part_after.wrapping_add(P_NUM_MORPH_TARGS));
+                    let off = pv.morph_offset;
+                    let cnt = pv.num_morph_targs;
                     if cnt > 0 {
-                        let morph_values = rd32(c, model.wrapping_add(AM_MORPH_VALUES));
-                        let dst = morph_values.wrapping_add((off as u32).wrapping_shl(2));
+                        let dst = h.morph_values.wrapping_add((off as u32).wrapping_shl(2));
                         let mut j = 0u32;
                         while j < cnt as u32 {
                             wr32(c, dst.wrapping_add(j.wrapping_shl(2)), 0);
@@ -1083,8 +1114,7 @@ fn blend_body(
                 }
             }
             let next = g.wrapping_add(1);
-            let np = rd_i32(c, model.wrapping_add(AM_NUM_PARTS));
-            if !((next as i64) < (np as i64)) {
+            if !((next as i64) < (num_parts as i64)) {
                 break;
             }
             g = next;
@@ -1119,6 +1149,32 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The model (`cAnimModel`).
+    const AM_NUM_PARTS: u32 = 0x08;
+    const AM_PARTS: u32 = 0x0c;
+    const AM_NUM_BONES: u32 = 0x10;
+    const AM_MAX_PART_INDEX: u32 = 0x14;
+    const AM_PART_INDEX: u32 = 0x1c;
+    /// `boneChannelIndex` (`+0x20`), the two local pose arrays (`+0x24`/`+0x28`), the morph values
+    /// pointer (`+0x3c`), and the two 64-bit part masks (`+0x150`/`+0x158`).
+    const AM_BONE_CHANNEL: u32 = 0x20;
+    const AM_LOCAL_POS: u32 = 0x24;
+    const AM_LOCAL_ROT: u32 = 0x28;
+    const AM_MORPH_VALUES: u32 = 0x3c;
+    const AM_MASK: u32 = 0x150;
+    const AM_MIN_MASK: u32 = 0x158;
+
+    /// A model part (`sAnimModelPart`, 0x58 bytes).
+    const P_SIZE: u32 = 0x58;
+    const P_FIRST_BONE: u32 = 0x04;
+    const P_MORPH_OFFSET: u32 = 0x08;
+    const P_MORPH_INDEX: u32 = 0x0c;
+    const P_MASK: u32 = 0x10;
+    const P_BONE_NAMES: u32 = 0x38;
+    const P_MORPH_TARG_INFO: u32 = 0x40;
+    const P_NUM_BONES: u32 = 0x44;
+    const P_NUM_MORPH_TARGS: u32 = 0x4c;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `animmodel`).
     const GATE: u32 = DATA + 0x4a70;
@@ -1338,6 +1394,8 @@ mod tests {
         put32(c, MODEL + AM_NUM_BONES, 4);
         put32(c, MODEL + AM_MAX_PART_INDEX, 3);
         put32(c, MODEL + AM_PART_INDEX, PART_INDEX);
+        c.note_block(PART_INDEX, 8 * 4);
+        c.note_block(PARTS, 4 * P_SIZE);
         put32(c, MODEL + AM_BONE_CHANNEL, BONE_CHANNEL);
         c.note_block(BONE_CHANNEL, 16 * 4);
         put32(c, MODEL + AM_LOCAL_POS, LOCAL_POS);
