@@ -22,6 +22,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_database, with_database};
 
 type R<T> = Result<T, Unwound>;
 
@@ -31,6 +32,23 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// The bank object of bank `bank_num` in the animation database `db`. The database holds 255
+/// banks; the entry's bank number is a byte, and 255 reads the word past the table as before.
+fn db_source(c: &mut Cpu, db: u32, bank_num: u32) -> u32 {
+    match bank_num {
+        0..=254 => read_database(c, db, |d| d.data_sources[bank_num as usize]),
+        _ => rd32(c, db.wrapping_add(bank_num << 2)),
+    }
+}
+
+/// Store the bank object of bank `bank_num` (see [`db_source`]).
+fn set_db_source(c: &mut Cpu, db: u32, bank_num: u32, source: u32) {
+    match bank_num {
+        0..=254 => with_database(c, db, |d| d.data_sources[bank_num as usize] = source),
+        _ => wr32(c, db.wrapping_add(bank_num << 2), source),
+    }
 }
 
 /// Finish a function that made calls: its result and the caller's return address back (nothing
@@ -198,9 +216,8 @@ pub fn script_anim_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R
     let gp = c.g[GP][0] as u32;
     let db = rd32(c, gp.wrapping_add(GP_ANIM_DB));
     let bank_num = c.lbu(entry.wrapping_add(E_BANK_NUM)) as u32;
-    let slot = db.wrapping_add(bank_num << 2);
-    let object = rd32(c, slot);
-    wr32(c, slot, 0);
+    let object = db_source(c, db, bank_num);
+    set_db_source(c, db, bank_num, 0);
     gcall(c, ANIM_DB_FREE_CHAN_CACHES, [db, entry])?;
     if object != 0 {
         gcall(c, ADF_DTOR, [object, 3])?;
@@ -278,7 +295,7 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     let bank_num = c.lbu(entry.wrapping_add(E_BANK_NUM)) as u32;
     let gp = c.g[GP][0] as u32;
     let db = rd32(c, gp.wrapping_add(GP_ANIM_DB));
-    wr32(c, db.wrapping_add(bank_num << 2), bank);
+    set_db_source(c, db, bank_num, bank);
     Ok(rd32(c, entry.wrapping_add(E_BANK_NUM)))
 }
 
