@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
 
@@ -136,11 +137,6 @@ const CROWD_VARIANT_OFFSET: u32 = 4;
 const CROWD_VARIANT_SHIFT: u32 = 2;
 /// Eight 0x14-byte material records fit before the typed animation clock at `+0x1dc`.
 const CROWD_MATERIAL_CAPACITY: i32 = 8;
-
-/// World cache lookup: `cell -> [0] world -> [+8] sets[] -> [+0x1c] refs[]`.
-const WORLD_SETS: u32 = 0x08;
-const SET_REFS: u32 = 0x1c;
-const TAG_LOC_SHIFT: u32 = 8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -808,21 +804,9 @@ pub fn crowd_man3d_group_init(c: &mut Cpu, this_full: u64, model_id_full: u64) -
 /// `void CrowdMan3d_GroupSetMeshFrame(CrowdBlock3d* self, int index)` (0x344730): select
 /// `index`'s variant value for every item of the block's crowd model that has data.
 pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R<()> {
-    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let world = rd32(c, cell as u32);
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let model_id = c.read_object::<CrowdGroup3d, _>(this, |g| g.model_id) as u32;
-    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-    let set_addr = sets.wrapping_add((model_id & 0xff) << 2);
-    let set_ptr = rd32(c, set_addr);
-    let model_ptr = if set_ptr == 0 {
-        0
-    } else {
-        let refs = rd32(c, set_ptr.wrapping_add(SET_REFS));
-        let ref_idx = (model_id >> 8) << 2;
-        let ref_word = rd32(c, refs.wrapping_add(ref_idx));
-        let p = ref_word >> TAG_LOC_SHIFT;
-        if p != 0 { sx(p << 2) as u32 } else { 0 }
-    };
+    let model_ptr = world_resource(c, world, Resource::Instance, model_id);
     let mut count = i64::from(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count));
     if count <= 0 {
         return Ok(());
@@ -1171,6 +1155,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    const WORLD_SETS: u32 = 0x08;
+    const SET_REFS: u32 = 0x1c;
+    const TAG_LOC_SHIFT: u32 = 8;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `debouncenode`).
     const GATE: u32 = DATA + 0x2b30;

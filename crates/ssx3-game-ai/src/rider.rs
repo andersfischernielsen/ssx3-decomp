@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, expose_skel_bone, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -63,9 +64,6 @@ const HANDLE_IMPACT: u32 = 0x0010_5d98;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The bone array of the rider's skeleton object (`anim_model`) at `+0x2c`; 32 bytes a bone: the
-/// position quadword, then the orientation quaternion at `+0x10`.
-const SKEL_BONES: u32 = 0x2c;
 /// A bone's orientation quaternion (x, y, z, w) at `+0x10..+0x1c`.
 #[cfg(test)]
 const BONE_QUAT: u32 = 0x10;
@@ -384,7 +382,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let contact = buf + FR_CONTACT;
     let skeleton = read_rider(c, r, |x| x.anim_model);
     let index = read_rider(c, r, |x| x.bone_hips as u32);
-    let bones = rd32(c, skeleton.wrapping_add(SKEL_BONES));
+    let bones = read_model(c, skeleton, |m| m.bones);
     let bone = bones.wrapping_add(index << 5);
     let rec = bone_rec(c, skeleton, index);
 
@@ -572,6 +570,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SKEL_BONES: u32 = 0x2c;
     const R_START_ID: u32 = 0x86c;
     const R_VELOCITY: u32 = 0x1e0;
     const R_UP: u32 = 0x370;

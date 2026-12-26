@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, Rider, read_rider, with_hint, with_path_info, with_rider};
+use ssx3_game_base::world::find_patch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -155,9 +156,8 @@ const UPDATE_SPHERE_TREE: u32 = 0x0010_6828;
 
 // --- Guest data and struct offsets. ---------------------------------------------------------------
 
-/// The FX switch (`gp + 0x1444`) and the resource table global (`gp + 0x16c8`).
+/// The FX switch (`gp + 0x1444`).
 const GP_FX_SWITCH: u32 = 0x1444;
-const GP_RESOURCE_TABLE: u32 = 0x16c8;
 /// `.lit4`: the relation distance default (1e10) and the nearest-path score start.
 const LIT_RELATION_DISTANCE: u32 = 0x7cb0;
 const LIT_SCORE_START: u32 = 0x7c78;
@@ -660,23 +660,6 @@ fn stream_read(c: &mut Cpu, stream: u32, dst: u32, len: u32) -> R<()> {
     Ok(())
 }
 
-/// The resource a stream id names: `*gp[0x16c8]` is the table, `table + 8` its entry array, an
-/// entry's slot array (`+0xc`) holds a word per `id >> 8` whose upper 24 bits are the resource
-/// pointer divided by four. 0 for an empty entry or slot.
-fn lookup_resource(c: &mut Cpu, id: u32) -> u32 {
-    let gp = c.g[GP][0] as u32;
-    let global = rd32(c, at(gp, GP_RESOURCE_TABLE));
-    let table = rd32(c, global);
-    let entries = rd32(c, at(table, 8));
-    let entry = rd32(c, at(entries, (id & 0xff) << 2));
-    if entry == 0 {
-        return 0;
-    }
-    let slots = rd32(c, at(entry, 0xc));
-    let word = rd32(c, at(slots, (id >> 8) << 2));
-    (word >> 8) << 2
-}
-
 /// One intersect hint of the stream: read the patch id (`-1` = none) and the hint (into the
 /// hint at `part + slot`), then, unless it is none, point the hint at the looked-up patch.
 fn read_resource(
@@ -694,7 +677,7 @@ fn read_resource(
     stream_read(c, stream, record, RESOURCE_RECORD_SIZE)?;
     let id = rd32(c, at(fp, id_at));
     if id != u32::MAX {
-        let resource = lookup_resource(c, id);
+        let resource = find_patch(c, id);
         let part = rd32(c, at(this, R_PART));
         let record = read_rider(c, part, slot);
         with_hint(c, record, |h| h.patch = resource);
@@ -893,6 +876,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
+
+    const GP_RESOURCE_TABLE: u32 = 0x16c8;
 
     /// The gate word of this unit's fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6270;

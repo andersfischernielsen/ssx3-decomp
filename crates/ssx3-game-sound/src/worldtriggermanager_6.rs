@@ -45,6 +45,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::{Resource, current_world, world_resource};
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -92,7 +93,6 @@ const WTI_ARRAY_COOKIE_COUNT: u32 = 0x10;
 /// initial bounding-box corners.
 const GP_WORLD_TRIGGER_MANAGER: u32 = 0x21e4;
 const GP_STR_P5H: u32 = 0x768;
-const GP_WORLD: u32 = 0x16c8;
 const GP_BOX_INIT_LO: u32 = 0x4544;
 const GP_BOX_INIT_HI: u32 = 0x4540;
 
@@ -699,7 +699,7 @@ pub fn c_world_sound_relocate_emitters(c: &mut Cpu, this: u64, blob: u64) -> R<u
     if (count as i64) <= 0 {
         return call_words64(c, WORLD_SOUND_INSERT_EMITTERS, call_args);
     }
-    let world = rd32(c, gp_at(c, GP_WORLD));
+    let world = current_world(c);
     let mut remaining = count as u32 as i32;
     let mut rec = records as u32;
     loop {
@@ -710,24 +710,7 @@ pub fn c_world_sound_relocate_emitters(c: &mut Cpu, this: u64, blob: u64) -> R<u
         let new_instance = if old_id == u64::MAX {
             0
         } else {
-            let registry = rd32(c, world);
-            let entry_index = (old_id as u32 & 0xff).wrapping_shl(2);
-            let table = rd32(c, registry.wrapping_add(8));
-            let entry = rd32(c, sx(entry_index.wrapping_add(table)) as u32);
-            if entry == 0 {
-                0
-            } else {
-                let slot = sx((old_id as u32) >> 8) as u32;
-                let inner = rd32(c, entry.wrapping_add(0x1c));
-                let addr = sx(slot.wrapping_shl(2).wrapping_add(inner)) as u32;
-                let word = c.lw(addr);
-                let resolved = sx((word as u32) >> 8) as u32;
-                if resolved != 0 {
-                    sx(resolved.wrapping_shl(2)) as u32
-                } else {
-                    0
-                }
-            }
+            world_resource(c, world, Resource::Instance, old_id as u32)
         };
         wr32(c, rec.wrapping_add(IA_INSTANCE), new_instance);
         let linked = rd32(c, rec.wrapping_add(IA_INSTANCE));
@@ -1046,6 +1029,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_WORLD: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row
     /// `worldtriggermanager_6`).

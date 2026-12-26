@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
@@ -78,7 +79,6 @@ const EM_DTOR_SLOT: u32 = 0x20;
 /// `DynamicEmitter`/`Rider` fields used by the rider queries.
 const RIDER_INTERFACE: u32 = 0x6c0;
 const UPDATE_ENTRY: u32 = 0x002f_1a08;
-const MODEL_SCALE: u32 = 0x140;
 
 /// `AttachedEmitterTypeData` descriptor fields.
 const DESC_MIN_SPEED: u32 = 0xfc;
@@ -488,9 +488,12 @@ fn attached_emitter_fx_update_one(
         model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
     }
 
-    let scale_x = FpuF32(c.bus.read32(model.wrapping_add(MODEL_SCALE)));
-    let scale_y = FpuF32(c.bus.read32(model.wrapping_add(MODEL_SCALE + 4)));
-    let scale_z = FpuF32(c.bus.read32(model.wrapping_add(MODEL_SCALE + 8)));
+    let scale = read_model(c, model, |m| m.scale);
+    let (scale_x, scale_y, scale_z) = (
+        FpuF32(scale[0].to_bits()),
+        FpuF32(scale[1].to_bits()),
+        FpuF32(scale[2].to_bits()),
+    );
     let off_x = off_x * scale_x;
     let off_y = off_y * scale_y;
     let off_z = off_z * scale_z;
@@ -891,6 +894,8 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_game_base::race::Rider;
+
+    const MODEL_SCALE: u32 = 0x140;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_VISIBLE: u32 = 0xb18;

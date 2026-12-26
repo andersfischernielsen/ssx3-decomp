@@ -2,17 +2,17 @@
 //! `list-n6-animation-mdfarchive-1`): the animation map (`cGameAnimMap`: the name index, the
 //! hash lookup, the handle table and its bank registration) and `MdfFile_CreateModel`.
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named
-//! offsets:
+//! State:
 //!
-//! - `GameAnimMap`: the 0x206 name hashes at `+0`, the order of the hashes (indices sorted by
-//!   hash) at `+0x818` and the handle table (one word per animation, -1 when unset) at `+0x1030`.
-//!   The map is published in a global (`gp + 0xd8c`); the sort comparator reads the hash table
-//!   through another one (`gp + 0xd88`), which is set only while `qsort` runs.
+//! - `GameAnimMap` (typed, adopted by its constructor): the 0x206 name hashes, the order of the
+//!   hashes (indices sorted by hash) and the handle table (one word per animation, -1 when
+//!   unset). The map is published in a global (`gp + 0xd8c`); the guest comparator
+//!   `GameAnimMap_CompareNameIndex` reads a raw hash table through another one (`gp + 0xd88`);
+//!   the name index sorts natively and leaves that word 0.
 //! - `MdfFile`: the model records (0x60 bytes each) at `+8` and the second section (the packed
 //!   extra data of a model) at `+0xc`.
-//! - A bank (`AnimBank`): a header pointer at `+4` (the entry count is the halfword at `+2` of
-//!   it) and the entries (0x14 bytes each, the name hash first) at `+8`.
+//! - A bank (`AdfDataSource`, typed): the archive header (the entry count is the halfword at
+//!   `+2` of it, guest data) and the clip headers (0x14 bytes each, the name hash first).
 //!
 //! Calls into code that is still register-level are `gcall`s by address (also the functions of
 //! this file that call each other, so the call logs match the old bodies'). An argument
@@ -34,6 +34,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{
+    GameAnimMap, NUM_GAME_ANIMS, read_game_anim_map, read_source, with_game_anim_map,
+};
+use ssx3_game_base::qsort::bsd_qsort;
+use std::cmp::Ordering;
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,8 +48,6 @@ type R<T> = Result<T, Unwound>;
 const FIND_HASH: u32 = 0x0031_4e88;
 /// `SetHandle(map, hash, value)`.
 const SET_HANDLE: u32 = 0x0031_4ef0;
-/// `GameAnimMap_CompareNameIndex`, the comparator `qsort` is given.
-const COMPARE_NAME_INDEX: u32 = 0x0031_4d60;
 /// `StrHash(string)`.
 const STR_HASH: u32 = 0x0031_7670;
 /// `operator new(size, tag, flags, align)`.
@@ -57,10 +60,6 @@ const EAC_UNPACK: u32 = 0x003b_47f8;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `sprintf(buf, format, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
-/// `memset(ptr, value, size)`.
-const MEMSET: u32 = 0x0041_6210;
-/// `qsort(base, count, size, compare)`.
-const QSORT: u32 = 0x0041_8ef8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -75,16 +74,7 @@ const SORT_HASHES: u32 = 0x004a_3e78;
 /// The handle `UnregisterBank` stores (`D_004A5950`, `gp + 0x2860`).
 const UNSET_HANDLE: u32 = 0x004a_5950;
 
-// `GameAnimMap`.
-const MAP_HASHES: u32 = 0x0;
-const MAP_ORDER: u32 = 0x818;
-const MAP_HANDLES: u32 = 0x1030;
-/// The size of the handle table.
-const MAP_HANDLES_SIZE: u32 = 0x818;
-
-// A bank (`AnimBank`).
-const BANK_HEADER: u32 = 0x4;
-const BANK_ENTRIES: u32 = 0x8;
+// A bank's archive header and clip headers.
 /// The entry count in the bank's header (a halfword).
 const HEADER_COUNT: u32 = 0x2;
 const ENTRY_SIZE: u32 = 0x14;
@@ -131,7 +121,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 /// The entry count of a bank.
 fn bank_count(c: &mut Cpu, bank: u32) -> i32 {
-    let header = rd32(c, bank + BANK_HEADER);
+    let header = read_source(c, bank, |s| s.archive);
     rd16s(c, header + HEADER_COUNT)
 }
 
@@ -139,6 +129,7 @@ fn bank_count(c: &mut Cpu, bank: u32) -> i32 {
 
 /// `GameAnimMap* GameAnimMap_ctor(GameAnimMap* this)` (0x314d98): publish the map.
 pub fn game_anim_map_ctor(c: &mut Cpu, this: u32) -> u32 {
+    c.object::<GameAnimMap>(this);
     wr32(c, GAME_ANIM_MAP, this);
     this
 }
@@ -167,26 +158,29 @@ pub fn game_anim_map_compare_name_index(c: &mut Cpu, a: u32, b: u32) -> i32 {
 
 /// `void GameAnimMap_BuildNameIndex(GameAnimMap* this)` (0x314dd8): hash the 0x206 fixed
 /// animation names into the map, fill the order with their indices, sort the order by hash
-/// (the comparator reads the hashes through `gp + 0xd88` meanwhile) and clear the handles.
+/// (natively, as `qsort` with the comparator did; `gp + 0xd88` ends 0) and clear the handles.
 pub fn game_anim_map_build_name_index(c: &mut Cpu, this: u32) -> R<()> {
     for i in 0..ANIM_COUNT {
         let name = rd32(c, NAME_TABLE + 4 * i);
         let hash = gcall(c, STR_HASH, [name])?;
-        wr32(c, this + MAP_ORDER + 4 * i, i);
-        wr32(c, this + MAP_HASHES + 4 * i, hash);
+        with_game_anim_map(c, this, |m| {
+            m.sort[i as usize] = i;
+            m.hashes[i as usize] = hash;
+        });
     }
-    wr32(c, SORT_HASHES, this);
-    gcall(
-        c,
-        QSORT,
-        [this + MAP_ORDER, ANIM_COUNT, 4, COMPARE_NAME_INDEX],
-    )?;
+    with_game_anim_map(c, this, |m| {
+        let hashes = m.hashes;
+        // EA's comparator never answers equal: ties order as `bsd_qsort` leaves them.
+        bsd_qsort(&mut m.sort, &mut |a, b| {
+            if hashes[*a as usize] < hashes[*b as usize] {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        });
+        m.map = [0xffff_ffff; NUM_GAME_ANIMS];
+    });
     wr32(c, SORT_HASHES, 0);
-    gcall(
-        c,
-        MEMSET,
-        [this + MAP_HANDLES, 0xffff_ffff, MAP_HANDLES_SIZE],
-    )?;
     Ok(())
 }
 
@@ -197,8 +191,12 @@ pub fn game_anim_map_find_hash(c: &mut Cpu, this: u32, hash: u32) -> i32 {
     let mut hi: i32 = ANIM_COUNT as i32;
     loop {
         let mid = (lo + hi) / 2;
-        let index = rd32(c, this + MAP_ORDER + 4 * mid as u32);
-        let found = rd32(c, this.wrapping_add(index.wrapping_shl(2)));
+        let (index, found) = read_game_anim_map(c, this, |m| {
+            let index = m.sort[mid as usize];
+            (index, m.hashes.get(index as usize).copied())
+        });
+        // An index past the table reads the words behind it, as before.
+        let found = found.unwrap_or_else(|| rd32(c, this.wrapping_add(index.wrapping_shl(2))));
         if hash == found {
             return index as i32;
         }
@@ -219,10 +217,19 @@ pub fn game_anim_map_find_hash(c: &mut Cpu, this: u32, hash: u32) -> i32 {
 pub fn game_anim_map_set_handle(c: &mut Cpu, this: u32, hash: u32, value: u32, a3: u32) -> R<()> {
     let index = gcall(c, FIND_HASH, [this, hash, value, a3])? as i32;
     if index >= 0 {
-        let handle = this
-            .wrapping_add((index as u32).wrapping_shl(2))
-            .wrapping_add(MAP_HANDLES);
-        wr32(c, handle, value);
+        let stored = with_game_anim_map(c, this, |m| match m.map.get_mut(index as usize) {
+            Some(slot) => {
+                *slot = value;
+                true
+            }
+            None => false,
+        });
+        if !stored {
+            let handle = this
+                .wrapping_add((index as u32).wrapping_shl(2))
+                .wrapping_add(0x1030);
+            wr32(c, handle, value);
+        }
     }
     Ok(())
 }
@@ -235,7 +242,7 @@ pub fn game_anim_map_register_bank(c: &mut Cpu, this: u32, kind: u32, bank: u32)
     let mut i: i32 = 0;
     if bank_count(c, bank) > 0 {
         loop {
-            let entries = rd32(c, bank + BANK_ENTRIES);
+            let entries = read_source(c, bank, |s| s.anims);
             let hash = rd32(c, entries.wrapping_add((i as u32).wrapping_mul(ENTRY_SIZE)));
             let handle = kind | ((i as u32) << 8);
             i += 1;
@@ -254,7 +261,7 @@ pub fn game_anim_map_unregister_bank(c: &mut Cpu, this: u32, bank: u32) -> R<()>
     let mut i: i32 = 0;
     if bank_count(c, bank) > 0 {
         loop {
-            let entries = rd32(c, bank + BANK_ENTRIES);
+            let entries = read_source(c, bank, |s| s.anims);
             let hash = rd32(c, entries.wrapping_add((i as u32).wrapping_mul(ENTRY_SIZE)));
             let unset = rd32(c, UNSET_HANDLE);
             i += 1;
@@ -392,14 +399,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, Rng};
 
     const SEEDS: u32 = 120;
-    /// The gate of the fake callees (the real bodies run when it is off), where the `qsort` fake
-    /// notes the comparator table it saw, and where the wrappers store `v0`.
+    /// The gate of the fake callees (the real bodies run when it is off) and where the wrappers
+    /// store `v0`.
     const GATE: u32 = DATA + 0x5800;
     const MAGIC: u32 = 0x5d00_0006;
-    const QS_SEEN: u32 = DATA + 0x5804;
+    // `GameAnimMap` offsets, and a bank's.
+    const MAP_HASHES: u32 = 0x0;
+    const MAP_ORDER: u32 = 0x818;
+    const MAP_HANDLES: u32 = 0x1030;
+    const BANK_HEADER: u32 = 0x4;
+    const BANK_ENTRIES: u32 = 0x8;
     const RES: u32 = DATA + 0x5808;
     /// The memory the faked allocator hands out.
     const NEWMEM: u32 = DATA + 0x4000;
@@ -449,6 +461,17 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    }
+
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -458,7 +481,7 @@ mod tests {
                 c.pc = entry;
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -546,28 +569,6 @@ mod tests {
         finish(c, 0);
     }
 
-    /// `qsort`: notes the hash table the comparator would read.
-    fn fk_qsort(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_qsort), ssx3_ee::s15::f_00418ef8__generated);
-        }
-        let v = c.bus.read32(GAME_GP + 0xd88);
-        c.bus.write32(QS_SEEN, v);
-        finish(c, 0);
-    }
-
-    /// `memset`: fills `a2` bytes (at most 0x1000) with the low byte of `a1`.
-    fn fk_memset(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_memset), ssx3_ee::s15::f_00416210__generated);
-        }
-        let (d, v, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
-        for k in 0..n.min(0x1000) {
-            c.bus.write8(d.wrapping_add(k), v);
-        }
-        finish(c, d);
-    }
-
     /// `SetHandle`, for the two bank walkers (its own test leaves the gate off).
     fn fk_set_handle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -583,7 +584,7 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 9] = [
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
             (
                 std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
                 fk_new,
@@ -607,14 +608,6 @@ mod tests {
             (
                 std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
                 fk_sprintf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418EF8),
-                fk_qsort,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fk_memset,
             ),
             (
                 std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314EF0),
@@ -707,16 +700,27 @@ mod tests {
         );
     }
 
-    /// The 0x206 names (distinct short strings, a few equal): every `StrHash` call, the order and
-    /// hash words, the comparator table set while `qsort` ran and cleared after, the handle
-    /// table cleared (the map starts with random words).
+    /// The 0x206 names (distinct short strings, a few equal, so equal hashes tie): the hash
+    /// words, the order, the comparator table word cleared after the sort, the handle table
+    /// cleared (the map starts with random words). The old side runs the real `qsort` (with the
+    /// guest comparator) and `memset`, which the typed side replaced by the native sort and a
+    /// typed fill: their calls are not compared, their effects are (the order of equal hashes
+    /// too).
     #[test]
     fn build_name_index_boundary() {
-        run(
+        /// The old side's `qsort` (and the comparator calls under it) and `memset`.
+        fn without_the_sort(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+            match r[0] as u32 {
+                0x0041_8ef8 | 0x0031_4d60 | 0x0041_6210 => fakes::Map::Drop(0),
+                _ => fakes::kernel_map(c, r),
+            }
+        }
+        run_mapped(
             ssx3_ee::s10::f_00314dd8__generated,
             a_build_name_index,
             0x0031_4dd8,
             40,
+            without_the_sort,
             &|c, r, _| {
                 arm(c);
                 for i in 0..ANIM_COUNT {
@@ -734,7 +738,6 @@ mod tests {
                     put32(c, MAP + 4 * k, r.next_u32());
                 }
                 put32(c, SORT_HASHES, r.next_u32());
-                put32(c, QS_SEEN, 0);
                 args(c, &[MAP]);
             },
         );

@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -123,9 +124,6 @@ const SLEW_LEAN: usize = 15;
 const SLEW_PITCH: usize = 16;
 const R_SLEW0_VALUE: u32 = 0x2a4;
 const R_SLEW5_VALUE: u32 = 0x2b0;
-/// The animation controller: the identity quad (`+0x30`) and the yaw rotation (`+0x40`).
-const ANIM_ROT_IDENTITY: u32 = 0x30;
-const ANIM_ROT_YAW: u32 = 0x40;
 
 /// The old frame of the prewind handler (the `Math_SinCos` buffer is at `+0x10`).
 const PREWIND_FRAME: u32 = 0x80;
@@ -140,10 +138,6 @@ const MINUS_ONE: u32 = 0xbf80_0000;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -243,18 +237,18 @@ fn prewind_release(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     if dir.wrapping_sub(3) < 2 {
         let anim = anim_ctrl(c, rider);
         c.f[12] = 0x8000_0000;
-        for i in 0..4 {
-            let w = rd32(c, ANIM_IDENTITY + 4 * i);
-            wr32(c, anim + ANIM_ROT_IDENTITY + 4 * i, w);
-        }
+        let identity: [f32; 4] =
+            std::array::from_fn(|i| f32::from_bits(rd32(c, ANIM_IDENTITY + 4 * i as u32)));
+        with_anim(c, anim, |a| a.orientation_offset[0] = identity);
         gcall(c, MATH_SIN_COS, [buf + SINCOS_SIN, buf + SINCOS_COS])?;
         let sin = rdf(c, buf + SINCOS_SIN);
         let cos = rd32(c, buf + SINCOS_COS);
-        for i in 0..3 {
-            let k = rdf(c, YAW_AXIS + 4 * i);
-            wr32(c, anim + ANIM_ROT_YAW + 4 * i, (sin * k).0);
+        let mut yaw = [f32::from_bits(cos); 4];
+        for (i, v) in yaw.iter_mut().take(3).enumerate() {
+            let k = rdf(c, YAW_AXIS + 4 * i as u32);
+            *v = f32::from_bits((sin * k).0);
         }
-        wr32(c, anim + ANIM_ROT_YAW + 12, cos);
+        with_anim(c, anim, |a| a.orientation_offset[1] = yaw);
     }
     gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_RELEASE])?;
     let rider = rd32(c, this + SUB_RIDER);

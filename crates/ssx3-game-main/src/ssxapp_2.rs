@@ -38,13 +38,16 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
-use crate::nash_culling::{CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting};
+use crate::nash_culling::{
+    CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting, set_cache,
+};
 use crate::ssxapp::CrowdMan2d;
 use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::OcclusionMan;
+use ssx3_game_base::world::{Resource, patch_loaded, world_resource};
 use ssx3_game_render::model_view::{Row, world_to_clip_matrix_value};
 
 type R<T> = Result<T, Unwound>;
@@ -160,17 +163,8 @@ const FX_KIND: u32 = 0x08;
 const FX_SPHERE: u32 = 0x50;
 const KIND_EMITTER: u64 = 7;
 const KIND_LIGHT: u64 = 8;
-/// A patch: next at +0, sphere at +0x140, section byte at +0x155, logical section at +0x156.
+/// A patch: next at +0, sphere at +0x140.
 pub(crate) const PATCH_SPHERE: u32 = 0x140;
-pub(crate) const PATCH_SECTION: u32 = 0x155;
-pub(crate) const PATCH_LOGICAL: u32 = 0x156;
-/// Section tables: holder -> tables; section entry (`8` bytes) state at +0x24, logical entry
-/// (`0x18` bytes) state at +0x3f0.
-pub(crate) const SECTION_STATE: u32 = 0x24;
-pub(crate) const LOGICAL_STATE: u32 = 0x3f0;
-const SECTION_ACTIVE: u32 = 6;
-const LOGICAL_ACTIVE: u32 = 3;
-pub(crate) const LOGICAL_STRIDE: u32 = 0x18;
 
 /// An item (8 bytes): model at +0, argument at +4; the model's node list head is at +0x28.
 const ITEM_MODEL: u32 = 0x00;
@@ -189,10 +183,6 @@ const SRC_PATCH_HEAD: u32 = 0x24;
 const NODE_BOX_MIN: u32 = 0x68;
 const NODE_SPHERE: u32 = 0x50;
 
-/// `World_GetInstance` lookup chain (`HandleToModel` in `CrowdMan2d_BindInstanceFrame`).
-const WORLD_MANAGER: u32 = 0x00;
-const MANAGER_TABLES: u32 = 0x08;
-const TABLE_ENTRIES: u32 = 0x1c;
 const MODEL_SKEL: u32 = 0x80;
 const MODEL_POSE: u32 = 0x94;
 const SKEL_COUNT: u32 = 0x04;
@@ -213,31 +203,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Patches reject negative logical ids before this check. Instances use the
-/// signed offset and can also bypass both checks with section 0xff.
-pub(crate) fn section_active(
-    c: &mut Cpu,
-    tables: u32,
-    section: u32,
-    logical: impl FnOnce(&mut Cpu) -> i32,
-) -> bool {
-    let entry = tables.wrapping_add(section << 3);
-    if c.bus.read32(entry.wrapping_add(SECTION_STATE)) != SECTION_ACTIVE {
-        return false;
-    }
-    let logical_entry = tables.wrapping_add((logical(c) as u32).wrapping_mul(LOGICAL_STRIDE));
-    c.bus.read32(logical_entry.wrapping_add(LOGICAL_STATE)) == LOGICAL_ACTIVE
-}
-
-/// Are the sections of `patch` loaded? A patch without a logical section is never drawn.
-pub(crate) fn active_patch(c: &mut Cpu, set: u32, patch: u32) -> bool {
-    let holder = c.bus.read32(set.wrapping_add(NASH_SECTION_HOLDER));
-    let tables = c.bus.read32(holder);
-    let logical = c.lh(patch.wrapping_add(PATCH_LOGICAL)) as i32;
-    let section = c.lbu(patch.wrapping_add(PATCH_SECTION)) as u32;
-    logical >= 0 && section_active(c, tables, section, |_| logical)
 }
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp` (`sp` restored on completion).
@@ -322,6 +287,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     let mut pair = nodes;
     let patches_base = this.wrapping_add(NASH_PATCHES);
     let mut pass = CullPass::load(c);
+    let cache = set_cache(c, this);
     loop {
         let node = c.lw(pair.wrapping_add(PAIR_NODE)) as u32;
         remaining = sx((remaining as u32).wrapping_sub(1));
@@ -330,7 +296,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
         if patch != 0 {
             loop {
                 let occluders = c.lw(pair.wrapping_add(PAIR_CLIP)) as u32;
-                if active_patch(c, this, patch as u32) {
+                if patch_loaded(c, cache, patch as u32) {
                     let sphere = (patch as u32).wrapping_add(PATCH_SPHERE);
                     if occluders == 0 || !pass.hidden(c, sphere, occluders) {
                         let n = c.lw(this.wrapping_add(NASH_PATCH_COUNT));
@@ -572,6 +538,7 @@ pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
 /// then file the last one when it still waits.
 pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
     let mut pass = CullPass::load(c);
+    let cache = set_cache(c, this);
     let mut remaining = count;
     let mut list_ptr = lists;
     if (remaining as i64) > 0 {
@@ -584,7 +551,7 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
             if node != 0 {
                 let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 loop {
-                    nash_classify_instance(c, &mut pass, this, node, occluders);
+                    nash_classify_instance(c, &mut pass, this, cache, node, occluders);
                     node = c.lw(node as u32);
                     if node == 0 {
                         break;
@@ -599,7 +566,7 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
         }
     }
     if c.lw(this.wrapping_add(INSTANCE_LISTS.pending)) != 0 {
-        nash_classify_instance(c, &mut pass, this, 0, 0);
+        nash_classify_instance(c, &mut pass, this, cache, 0, 0);
     }
     pass.publish(c);
 }
@@ -611,6 +578,7 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
 /// the last one when it still waits.
 pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
     let mut pass = CullPass::load(c);
+    let cache = set_cache(c, this);
     let mut remaining = count;
     let mut list_ptr = lists;
     if (remaining as i64) > 0 {
@@ -623,7 +591,7 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
             if node != 0 {
                 let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
                 loop {
-                    nash_classify_patch(c, &mut pass, this, node, occluders);
+                    nash_classify_patch(c, &mut pass, this, cache, node, occluders);
                     node = c.lw(node as u32);
                     if node == 0 {
                         break;
@@ -638,7 +606,7 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
         }
     }
     if c.lw(this.wrapping_add(PATCH_LISTS.pending)) != 0 {
-        nash_classify_patch(c, &mut pass, this, 0, 0);
+        nash_classify_patch(c, &mut pass, this, cache, 0, 0);
     }
     pass.publish(c);
 }
@@ -700,32 +668,23 @@ pub fn crowd_man2d_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// `(model->pose + 4)[*(short*)(part->bones[bone])]`.
 pub fn crowd_man2d_bind_instance_frame(c: &mut Cpu, handle: u32, part: u64, bone: u64) -> R<()> {
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-    let manager = c.lw(world.wrapping_add(WORLD_MANAGER)) as u32;
-    let tables = c.lw(manager.wrapping_add(MANAGER_TABLES)) as u32;
-    let table = c.lw(tables.wrapping_add((handle & 0xff).wrapping_mul(4))) as u32;
-    if table != 0 {
-        let entries = c.lw(table.wrapping_add(TABLE_ENTRIES)) as u32;
-        let entry_index = (handle >> 8).wrapping_mul(4);
-        let word = c.lw(entries.wrapping_add(entry_index)) as u32;
-        let packed = word >> 8;
-        let model = sx(packed.wrapping_shl(2)) as u32;
-        if model != 0 {
-            let skel = c.lw(model.wrapping_add(MODEL_SKEL)) as u32;
-            let pose = c.lw(model.wrapping_add(MODEL_POSE)) as u32;
-            let count = c.lw(skel.wrapping_add(SKEL_COUNT));
-            let parts = c.lw(skel.wrapping_add(SKEL_PARTS)) as u32;
-            if (part as i64) < (count as i64) {
-                let part_ref = parts.wrapping_add((part as u32).wrapping_shl(4));
-                let p = c.lw(part_ref.wrapping_add(PART_REF_PART)) as u32;
-                let p_count = c.lw(p.wrapping_add(PART_COUNT));
-                if (bone as i64) < (p_count as i64) {
-                    let bones = c.lw(p.wrapping_add(PART_BONES)) as u32;
-                    let bone_word = c.lw(bones.wrapping_add((bone as u32).wrapping_shl(2))) as u32;
-                    let index = c.lh(bone_word) as u32;
-                    let dst = pose.wrapping_add(POSE_BONES);
-                    let slot = dst.wrapping_add(index.wrapping_shl(2));
-                    c.sw(slot, CROWD_POSE_BONE as u64);
-                }
+    let model = world_resource(c, world, Resource::Instance, handle);
+    if model != 0 {
+        let skel = c.lw(model.wrapping_add(MODEL_SKEL)) as u32;
+        let pose = c.lw(model.wrapping_add(MODEL_POSE)) as u32;
+        let count = c.lw(skel.wrapping_add(SKEL_COUNT));
+        let parts = c.lw(skel.wrapping_add(SKEL_PARTS)) as u32;
+        if (part as i64) < (count as i64) {
+            let part_ref = parts.wrapping_add((part as u32).wrapping_shl(4));
+            let p = c.lw(part_ref.wrapping_add(PART_REF_PART)) as u32;
+            let p_count = c.lw(p.wrapping_add(PART_COUNT));
+            if (bone as i64) < (p_count as i64) {
+                let bones = c.lw(p.wrapping_add(PART_BONES)) as u32;
+                let bone_word = c.lw(bones.wrapping_add((bone as u32).wrapping_shl(2))) as u32;
+                let index = c.lh(bone_word) as u32;
+                let dst = pose.wrapping_add(POSE_BONES);
+                let slot = dst.wrapping_add(index.wrapping_shl(2));
+                c.sw(slot, CROWD_POSE_BONE as u64);
             }
         }
     }
@@ -1034,10 +993,19 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
-    use crate::nash_culling::{self, scene};
+    use crate::nash_culling::{
+        self,
+        scene::{
+            self, INSTANCE_LOGICAL, INSTANCE_SECTION, LOGICAL_ACTIVE, LOGICAL_STATE,
+            LOGICAL_STRIDE, PATCH_LOGICAL, PATCH_SECTION, SECTION_ACTIVE, SECTION_STATE,
+        },
+    };
     use crate::ssx3_ee;
     use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+
+    const MANAGER_TABLES: u32 = 0x08;
+    const TABLE_ENTRIES: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, row `ssxapp_2`).
     const GATE: u32 = DATA + 0x35d0;
@@ -1804,8 +1772,8 @@ mod tests {
                         } else {
                             r.next_u32() % 4
                         };
-                        put8(c, node + nash_culling::SECTION, section as u8);
-                        put16(c, node + nash_culling::LOGICAL, (r.next_u32() % 4) as u16);
+                        put8(c, node + INSTANCE_SECTION, section as u8);
+                        put16(c, node + INSTANCE_LOGICAL, (r.next_u32() % 4) as u16);
                         scene::put_item(
                             c,
                             &mut r,

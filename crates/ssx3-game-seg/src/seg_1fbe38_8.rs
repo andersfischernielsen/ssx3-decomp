@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,8 +81,6 @@ const GP_APP: u32 = 0x848;
 const GP_ENGINE: u32 = 0x84c;
 /// `gp + 0xce8`: `cWScriptMan*` (`Being` at `+0`, current instance at `+0x290`).
 const GP_MANAGER: u32 = 0xce8;
-/// `gp + 0x16c8`: world-cache pointer (`+0` table, `+8` section array, entry `+0x1c` tags).
-const GP_WORLD_CACHE: u32 = 0x16c8;
 
 /// `SSXApp::Game` (`+0x84`), game `AI` (`+0x0c`), AI `Riders` (`+0x28` stride 4).
 const APP_GAME: u32 = 0x84;
@@ -275,17 +274,7 @@ fn resolve_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let cache = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let sections = rd32(c, cache);
-    let array = rd32(c, sections.wrapping_add(0x08));
-    let entry = rd32(c, array.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if entry == 0 {
-        return 0;
-    }
-    let tags = rd32(c, entry.wrapping_add(0x1c));
-    let memloc = rd32(c, tags.wrapping_add((id >> 8).wrapping_shl(2)));
-    let inst = memloc >> 8;
-    if inst == 0 { 0 } else { inst.wrapping_shl(2) }
+    find_instance(c, id)
 }
 
 /// Run the static init (once), the `MEM_copy` call (with the old frame's `frame+0x10` scratch
@@ -652,6 +641,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GP_WORLD_CACHE: u32 = 0x16c8;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

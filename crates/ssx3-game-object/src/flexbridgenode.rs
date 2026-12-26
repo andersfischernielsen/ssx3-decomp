@@ -32,6 +32,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,8 +84,7 @@ const RAIL_SLOT_UPDATE2: u32 = 0x180;
 const RAIL_SLOT_SPACE: u32 = 0x190;
 const BOX_OLD_MAX: u32 = 0x10;
 
-/// `gp + 0x16c8`: the world's resource-state table pointer; `gp + 0x2a90`: the graphics manager.
-const GP_WORLD_STATE: u32 = 0x16c8;
+/// `gp + 0x2a90`: the graphics manager.
 const GP_GFX_MANAGER: u32 = 0x2a90;
 /// Graphics manager: the render-context object's v-table at `+0x10d8`, the draw-state stack top
 /// at `+0xe84` (records of `STATE_RECORD` bytes; the 5-bit mode field is bits 2..6 of the word
@@ -103,18 +103,7 @@ const WORLD_CULL: u32 = 0x2e8;
 const WORLD_DRAW_MODEL: u32 = 0x300;
 const WORLD_GET_QUAD: u32 = 0x308;
 const WORLD_GRID_MESH: u32 = 0x260;
-/// Resource states: a model's page byte (`+0x7d`, 0xff = always loaded) indexes the 8-byte page
-/// records at `table + (page << 3) + 0x24` (state 6 = ready); its slot (`+0x7e`) indexes the
-/// 0x18-byte records at `table + slot * 0x18 + 0x3f0` (state 3 = ready). `+0x94` is its mesh.
-const MODEL_PAGE: u32 = 0x7d;
-const MODEL_SLOT: u32 = 0x7e;
 const MODEL_MESH: u32 = 0x94;
-const PAGE_ALWAYS_LOADED: u32 = 0xff;
-const PAGE_STATE: u32 = 0x24;
-const PAGE_READY: u32 = 6;
-const SLOT_STRIDE: i32 = 0x18;
-const SLOT_STATE: u32 = 0x3f0;
-const SLOT_READY: u32 = 3;
 /// `cFlexBridgeNode`: the node v-table at `+0xc` (slot 24 at `+0xc0`/`0xc4` yields the draw
 /// matrix), the instance record at `+0x18`, the grid mesh/handler object at `+0x78` (its v-table
 /// at `+4`, slot 7 at `+0x38`/`0x3c` draws, slot 6 at `+0x30`/`0x34` fills vertices), the point,
@@ -229,21 +218,9 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 pub fn flex_bridge_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
-    let states = rd32(c, gp.wrapping_add(GP_WORLD_STATE));
     let model = rd32(c, this.wrapping_add(NODE_DEF));
-    let table = rd32(c, states);
-    let page = c.lbu(model.wrapping_add(MODEL_PAGE)) as u32;
-    let loaded = if page == PAGE_ALWAYS_LOADED {
-        true
-    } else if rd32(c, table.wrapping_add(page << 3).wrapping_add(PAGE_STATE)) != PAGE_READY {
-        false
-    } else {
-        let slot = c.lh(model.wrapping_add(MODEL_SLOT)) as i32;
-        let at = table
-            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE) as u32)
-            .wrapping_add(SLOT_STATE);
-        rd32(c, at) == SLOT_READY
-    };
+    let cache = current_cache(c);
+    let loaded = instance_loaded(c, cache, model);
     let gfx = rd32(c, gp.wrapping_add(GP_GFX_MANAGER));
     if !loaded {
         return Ok(());
@@ -870,6 +847,13 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    const MODEL_PAGE: u32 = 0x7d;
+    const MODEL_SLOT: u32 = 0x7e;
+    const PAGE_STATE: u32 = 0x24;
+    const SLOT_STRIDE: i32 = 0x18;
+    const SLOT_STATE: u32 = 0x3f0;
+    const GP_WORLD_STATE: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row
     /// `flexbridgenode`).

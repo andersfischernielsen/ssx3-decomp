@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,8 +79,6 @@ const GP_APP: u32 = 0x0848;
 const GP_MANAGER: u32 = 0x0ce8;
 /// `gp + 0xf00`: `TheCrowdMan3d` pointer.
 const GP_CROWD_MAN: u32 = 0x0f00;
-/// `gp + 0x16c8`: world-cache pointer whose first word leads to the section table.
-const GP_WORLD_CACHE: u32 = 0x16c8;
 
 const APP_GAME: u32 = 0x84;
 const APP_GAME_MODE_MAN: u32 = 0xc0;
@@ -87,15 +86,6 @@ const APP_GAME_MODE_MAN: u32 = 0xc0;
 const MANAGER_BEING: u32 = 0x00;
 const MANAGER_INST: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
-
-/// The world-cache chain: `cache->[0]` is the table header whose `+8` word is the section array;
-/// each section's `+0x1c` word is its tag array. A tag's high 24 bits are the word address of
-/// the instance record (`memloc << 2`).
-const CACHE_HEADER: u32 = 0x00;
-const CACHE_SECTIONS: u32 = 0x08;
-const SECTION_TAGS: u32 = 0x1c;
-const SECTION_INDEX_MASK: u32 = 0xff;
-const TAG_MEMLOC_SHIFT: u32 = 8;
 
 const RIDER_CORE: u32 = 0x6c0;
 const RIDER_SLOT_DELTA: u32 = 0x48;
@@ -228,32 +218,6 @@ fn write_nil(c: &mut Cpu, sret: u32) {
     c.sw(sret.wrapping_add(8), w as u64);
 }
 
-/// Resolve a non-`-1` world-instance id (`section | tag << 8`) through the world-cache tables, or
-/// return 0 when its section or tag is missing.
-fn resolve_by_id(c: &mut Cpu, gp: u32, id: u32) -> u32 {
-    let cache = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let header = rd32(c, cache.wrapping_add(CACHE_HEADER));
-    let sections = rd32(c, header.wrapping_add(CACHE_SECTIONS));
-    let section = rd32(
-        c,
-        sections.wrapping_add((id & SECTION_INDEX_MASK).wrapping_shl(2)),
-    );
-    if section == 0 {
-        return 0;
-    }
-    let tags = rd32(c, section.wrapping_add(SECTION_TAGS));
-    let tag = rd32(
-        c,
-        tags.wrapping_add((id >> TAG_MEMLOC_SHIFT).wrapping_shl(2)),
-    );
-    let memloc = tag >> TAG_MEMLOC_SHIFT;
-    if memloc == 0 {
-        0
-    } else {
-        memloc.wrapping_shl(2)
-    }
-}
-
 // --- WScriptFn_Crowd3dControl (0x3039f0). -----------------------------------------------------
 
 /// `Result* WScriptFn_Crowd3dControl(Result* out, int n, Arg* params)` (0x3039f0, `Crowd3dFunc`):
@@ -281,7 +245,7 @@ pub fn wscript_fn_crowd3d_control(c: &mut Cpu, out_full: u64, count: u64, params
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
             rd32(c, manager.wrapping_add(MANAGER_INST))
         } else {
-            resolve_by_id(c, gp, id)
+            find_instance(c, id)
         };
         if obj != 0 {
             let cmd = block[1];
@@ -512,7 +476,7 @@ pub fn wscript_fn_set_hud_height_target(
         let obj = if id == u32::MAX {
             rd32(c, manager.wrapping_add(MANAGER_INST))
         } else {
-            resolve_by_id(c, gp, id)
+            find_instance(c, id)
         };
         if obj != 0 {
             call_full(
@@ -694,6 +658,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GP_WORLD_CACHE: u32 = 0x16c8;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

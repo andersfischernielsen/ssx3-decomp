@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,14 +77,7 @@ const GP_FLAG_GUARD: u32 = 0x2500;
 const FLAG_PARAM_TYPES: u32 = 0x0044_5fc0;
 const FLAG_ATTACH_TYPE: u64 = 0xa;
 
-/// The world-cache chain: `gp + 0x16c8` world cell, world's cache (`+0`), cache's section
-/// table (`+8`), section's entry table (`+0x1c`), and the default-object holder at
-/// `gp + 0xce8` whose `+0x290` is the current instance.
-const GP_OBJECT_TABLE: u32 = 0x16c8;
 const GP_DEFAULT_HOLDER: u32 = 0xce8;
-const WORLD_CACHE: u32 = 0x00;
-const CACHE_SECTIONS: u32 = 0x08;
-const SECTION_ENTRIES: u32 = 0x1c;
 const DEFAULT_OBJECT: u32 = 0x290;
 
 /// The `D_1680` shared 8-byte id buffer (`gp + 0x25e0`), its init flag (`gp + 0x25e8`) and
@@ -228,21 +222,7 @@ fn resolve_object(c: &mut Cpu, gp: u32, id: u32) -> u64 {
         let holder = c.lw(gp.wrapping_add(GP_DEFAULT_HOLDER)) as u32;
         return c.lw(holder.wrapping_add(DEFAULT_OBJECT));
     }
-    let world = c.lw(gp.wrapping_add(GP_OBJECT_TABLE)) as u32;
-    let cache = c.lw(world.wrapping_add(WORLD_CACHE)) as u32;
-    let sections = c.lw(cache.wrapping_add(CACHE_SECTIONS)) as u32;
-    let section = c.lw(sections.wrapping_add((id & 0xff).wrapping_shl(2))) as u32;
-    if section == 0 {
-        return 0;
-    }
-    let entries = c.lw(section.wrapping_add(SECTION_ENTRIES)) as u32;
-    let word = c.lw(entries.wrapping_add((id >> 8).wrapping_shl(2))) as u32;
-    let index = word >> 8;
-    if index == 0 {
-        0
-    } else {
-        sx(index.wrapping_shl(2))
-    }
+    sx(find_instance(c, id))
 }
 
 /// The first-call `sHaloDefaults` initialisation (template `0x004FBD68`): the null byte at
@@ -718,6 +698,11 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const CACHE_SECTIONS: u32 = 0x08;
+    const GP_OBJECT_TABLE: u32 = 0x16c8;
+    const SECTION_ENTRIES: u32 = 0x1c;
+    const WORLD_CACHE: u32 = 0x00;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row
     /// `seg_1fbe38_3`).

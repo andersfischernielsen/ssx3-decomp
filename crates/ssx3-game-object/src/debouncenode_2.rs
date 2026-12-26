@@ -23,6 +23,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
@@ -82,9 +83,6 @@ const SLOT_STRIDE: u32 = 8;
 const SLOT_COUNT: u32 = 32;
 const BLOCK_KEY_LIST: u32 = 0x80;
 const BLOCK_FLAGS: u32 = 0x8;
-const WORLD_SETS: u32 = 0x8;
-const CROWD_SET_REFS: u32 = 0x1c;
-const TRACK_SET_REFS: u32 = 0x44;
 
 // Debounce node.
 const KILL_COUNTER: u32 = 0x2c;
@@ -157,16 +155,8 @@ fn vtable_slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
 /// `World_GetInstance() -> world -> sets[id & 0xff] -> refs[id >> 8]`, and the pointer derived
 /// from the reference word (`(ref >> 8) << 2`, or 0).
 fn lookup_instance_block(c: &mut Cpu, id: u32) -> R<u32> {
-    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let world = rd32(c, cell as u32);
-    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-    let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if set == 0 {
-        return Ok(0);
-    }
-    let refs = rd32(c, set.wrapping_add(CROWD_SET_REFS));
-    let word = rd32(c, refs.wrapping_add((id >> 8).wrapping_shl(2)));
-    Ok((word >> 8).wrapping_shl(2))
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    Ok(world_resource(c, world, Resource::Instance, id))
 }
 
 /// The instance key (`lw(lw(block + 0x80)) >> 8`).
@@ -439,17 +429,8 @@ pub fn debounce_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 pub fn spline_modifier_init_path(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let this = this_full as u32;
     let id = id_full as u32;
-    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let world = rd32(c, cell as u32);
-    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-    let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_shl(2)));
-    let block = if set == 0 {
-        0
-    } else {
-        let refs = rd32(c, set.wrapping_add(TRACK_SET_REFS));
-        let word = rd32(c, refs.wrapping_add((id >> 8).wrapping_shl(2)));
-        (word >> 8).wrapping_shl(2)
-    };
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let block = world_resource(c, world, Resource::Spline, id);
     let key = rd32(c, block.wrapping_add(TRACK_NODE_VALUE));
     c.with_view(this, |f: &mut PathFollower| {
         (f.id, f.index, f.key) = (id, 0, key);
@@ -760,6 +741,9 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
+
+    const WORLD_SETS: u32 = 0x8;
+    const TRACK_SET_REFS: u32 = 0x44;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `debouncenode_2`).
     const GATE: u32 = DATA + 0x2b40;

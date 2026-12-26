@@ -12,11 +12,10 @@ use crate::abi::{arg, arg64, ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::ssxapp::NASH_INSTANCE_SPHERE;
-use crate::ssxapp_2::{
-    NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE, SRC_INSTANCE_HEAD, section_active,
-};
+use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE, SRC_INSTANCE_HEAD};
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
 use ssx3_game_base::race::OcclusionMan;
+use ssx3_game_base::world::{instance_loaded, world_cache};
 use ssx3_vu::vu::fast;
 use ssx3_vu::vu::vu0lib::{PlaneGroups, PlaneSet, box_outside, object_visibility_typed};
 
@@ -374,32 +373,28 @@ fn cull_node(c: &mut Cpu) {
 }
 
 pub(crate) const KIND: u32 = 8;
-pub(crate) const SECTION: u32 = 0x7d;
-pub(crate) const LOGICAL: u32 = 0x7e;
-const ALWAYS_ACTIVE: u32 = 0xff;
 
-pub(crate) fn active_instance(c: &mut Cpu, world: u32, instance: u32) -> bool {
-    if c.bus.read32(instance.wrapping_add(KIND)) & 3 != 3 {
-        return false;
-    }
-    let holder = c.bus.read32(world.wrapping_add(NASH_SECTION_HOLDER));
-    let section = c.lbu(instance.wrapping_add(SECTION)) as u32;
-    let tables = c.bus.read32(holder);
-    section == ALWAYS_ACTIVE
-        || section_active(c, tables, section, |c| {
-            c.lh(instance.wrapping_add(LOGICAL)) as i32
-        })
+/// The section cache of the world the visible set `set` is gathered from.
+pub(crate) fn set_cache(c: &mut Cpu, set: u32) -> u32 {
+    let world = c.bus.read32(set.wrapping_add(NASH_SECTION_HOLDER));
+    world_cache(c, world)
+}
+
+/// Whether `instance` is one to draw and its data is there.
+pub(crate) fn active_instance(c: &mut Cpu, cache: u32, instance: u32) -> bool {
+    c.bus.read32(instance.wrapping_add(KIND)) & 3 == 3 && instance_loaded(c, cache, instance)
 }
 
 fn nash_collect_instances(c: &mut Cpu, world: u32, mut pair: u32, mut count: i64) {
     let mut pass = CullPass::load(c);
+    let cache = set_cache(c, world);
     while count > 0 {
         let node = c.bus.read32(pair.wrapping_add(PAIR_NODE));
         count = (count as i32).wrapping_sub(1) as i64;
         let mut instance = c.bus.read32(node.wrapping_add(SRC_INSTANCE_HEAD));
         while instance != 0 {
             let mask = c.bus.read32(pair.wrapping_add(PAIR_CLIP));
-            if active_instance(c, world, instance)
+            if active_instance(c, cache, instance)
                 && (mask == 0 || !pass.hidden(c, instance.wrapping_add(NASH_INSTANCE_SPHERE), mask))
             {
                 append(c, world.wrapping_add(INSTANCE_LISTS.whole), instance);
@@ -423,6 +418,18 @@ fn collect_instances(c: &mut Cpu) {
 pub(crate) mod scene {
     use crate::difftest::{Rng, put_vec};
     use ssx3_ee_rt::Cpu;
+
+    /// An instance's section and logical section (its hull), and a patch's.
+    pub(crate) const INSTANCE_SECTION: u32 = 0x7d;
+    pub(crate) const INSTANCE_LOGICAL: u32 = 0x7e;
+    pub(crate) const PATCH_SECTION: u32 = 0x155;
+    pub(crate) const PATCH_LOGICAL: u32 = 0x156;
+    /// Their states in the world's cache, by section (8 bytes) and logical section.
+    pub(crate) const SECTION_STATE: u32 = 0x24;
+    pub(crate) const SECTION_ACTIVE: u32 = 6;
+    pub(crate) const LOGICAL_STATE: u32 = 0x3f0;
+    pub(crate) const LOGICAL_STRIDE: u32 = 0x18;
+    pub(crate) const LOGICAL_ACTIVE: u32 = 3;
 
     /// The view reaches from -100 to 100 on each axis, the second volume from
     /// -200 to 200.

@@ -45,6 +45,7 @@ use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 
 type R<T> = Result<T, Unwound>;
@@ -97,10 +98,6 @@ const DEFAULT_QUAD: u32 = 0x004f_f120;
 const MP_COUNT: u32 = 0x04;
 const MP_BOX_MIN: u32 = 0x20;
 const MP_CENTER: u32 = 0x40;
-/// World handle-table / instance offsets used by `MultiParticle_EmitAtInstances`.
-const WORLD_TABLES: u32 = 0x00;
-const TABLES_SLOTS: u32 = 0x08;
-const ENTRY_SLOTS: u32 = 0x1c;
 const INSTANCE_POS: u32 = 0x40;
 
 /// `cRailManNode` fields.
@@ -115,10 +112,6 @@ const RAIL_PART_FIRST: u32 = 0x24;
 const RAIL_NODE_NEXT: u32 = 0x64;
 const RAIL_NODE_BOX_MIN: u32 = 0x6c;
 const RAIL_NODE_BOX_MAX: u32 = 0x78;
-/// The world's reference tables (`mgr+8`: a table pointer per low byte of the id; the table's
-/// entries pointer at `+0x44`).
-const WORLD_REF_TABLES: u32 = 0x8;
-const REF_TABLE_ENTRIES: u32 = 0x44;
 /// The spatial cell (`func_002D1BE0`): eight octant roots (`+0x50`, `+0x28`, `+0x14` for a
 /// negative x, y, z), each with its table pointer at `+0x10`, and a visit counter at `+0xa0`.
 const CELL_ROOT_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
@@ -601,17 +594,8 @@ fn call_args(c: &mut Cpu, target: u32, a: [u64; 4], t0: Option<u64>) -> R<u64> {
 /// tables (`func_002D1BD8`'s manager): null when the table or the entry is absent. The reads
 /// are those of the old body, in order; a null part is read through as it is.
 pub(crate) fn rail_ref_part(c: &mut Cpu, id: u32) -> R<u32> {
-    let holder = call_full(c, WORLD_GET, [0; 8])? as u32;
-    let manager = rd32(c, holder);
-    let tables = rd32(c, manager.wrapping_add(WORLD_REF_TABLES));
-    let table = rd32(c, tables.wrapping_add((id & 0xff) << 2));
-    if table == 0 {
-        return Ok(0);
-    }
-    let entries = rd32(c, table.wrapping_add(REF_TABLE_ENTRIES));
-    let entry = rd32(c, entries.wrapping_add((id >> 8) << 2));
-    let index = entry >> 8;
-    Ok(if index != 0 { index << 2 } else { 0 })
+    let world = call_full(c, WORLD_GET, [0; 8])? as u32;
+    Ok(world_resource(c, world, Resource::Spline, id))
 }
 
 /// The box (minimum and maximum corner, as float bits) of a particle node.
@@ -1042,20 +1026,8 @@ pub fn anim_delta_save(c: &mut Cpu, this_full: u64, stream_full: u64, a2: u64, a
 
 /// Resolve one world handle from `refs[i]` to the instance pointer the old body computes.
 fn resolve_instance(c: &mut Cpu, world: u32, refs: u32, i: u32) -> u32 {
-    let tables = c.lw(world.wrapping_add(WORLD_TABLES)) as u32;
-    let handle = c.lw(refs.wrapping_add(i.wrapping_mul(4)));
-    let slot = (handle as u32) >> 8;
-    let table = c.lw(tables.wrapping_add(TABLES_SLOTS)) as u32;
-    let entry_at = ((handle as u32 & 0xff) << 2).wrapping_add(table);
-    let entry = c.lw(entry_at);
-    if entry == 0 {
-        return 0;
-    }
-    let entry = entry as u32;
-    let slots = c.lw(entry.wrapping_add(ENTRY_SLOTS)) as u32;
-    let word = c.lw(slots.wrapping_add(slot << 2));
-    let index = (word as u32) >> 8;
-    if index == 0 { 0 } else { sx(index << 2) as u32 }
+    let handle = rd32(c, refs.wrapping_add(i.wrapping_mul(4)));
+    world_resource(c, world, Resource::Instance, handle)
 }
 
 /// `void MultiParticle_EmitAtInstances(MultiParticle* self)` (0x00358260): for each world
@@ -1386,6 +1358,10 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const WORLD_TABLES: u32 = 0x00;
+    const TABLES_SLOTS: u32 = 0x08;
+    const ENTRY_SLOTS: u32 = 0x1c;
 
     const GATE: u32 = DATA + 0x2d00;
     const MAGIC: u32 = 0x5e22_0021;

@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::tick;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,12 +97,8 @@ const WORLD_RIDERS: u32 = 0x28;
 const RIDER_PART: u32 = 0x6c0;
 const RIDER_PART_DANGER_SLOT: u32 = 0x18;
 
-/// `gp + 0x16c8`: the object handle table pointer; `**p + 8` the per-type tables.
-const GP_HANDLES: u32 = 0x16c8;
 /// `gp - 0x7f94`: the `.lit4` step of the timed sources (1/rate).
 const GP_TIMER_STEP: u32 = 0x7f94;
-/// A type entry's object words (`+0x1c`).
-const TYPE_OBJECTS: u32 = 0x1c;
 /// An object's part (`+0xc`), whose vtable is at `part + 0xc` (slots `+0x88` "is gone" and
 /// `+0xc0` "get matrix").
 const OBJECT_PART: u32 = 0xc;
@@ -135,21 +132,6 @@ fn slot(c: &mut Cpu, obj: u32, vt_field: u32, off: u32) -> (u32, u32) {
     let delta = c.lh(vt.wrapping_add(off)) as u32;
     let func = rd32(c, vt.wrapping_add(off + 4));
     (obj.wrapping_add(delta), func)
-}
-
-/// The object of a handle (`0` when the type or the object is gone): `types[h & 0xff]` and
-/// then the object word `h >> 8`, whose upper 24 bits are the object pointer / 4.
-fn object_of(c: &mut Cpu, handle: u32) -> u32 {
-    let root = rd32(c, gp(c).wrapping_add(GP_HANDLES));
-    let tables = rd32(c, root);
-    let types = rd32(c, tables.wrapping_add(8));
-    let entry = rd32(c, types.wrapping_add((handle & 0xff) << 2));
-    if entry == 0 {
-        return 0;
-    }
-    let words = rd32(c, entry.wrapping_add(TYPE_OBJECTS));
-    let word = rd32(c, words.wrapping_add((handle >> 8) << 2));
-    (word >> 8) << 2
 }
 
 /// The source `i` of the manager.
@@ -248,7 +230,7 @@ pub fn danger_man_add_danger(
     let handle = rd32(c, handle_ptr);
     // The object's part; a missing object reads its `+0xc` from address 0xc, as the old body
     // did.
-    let object = object_of(c, handle);
+    let object = find_instance(c, handle);
     let part = rd32(c, object.wrapping_add(OBJECT_PART));
     if part == 0 {
         return Ok(());
@@ -378,7 +360,7 @@ pub fn danger_man_release_zone(c: &mut Cpu, man: u32, handle_ptr: u32) {
 /// matrix.
 fn follow_source(c: &mut Cpu, src: u32) -> R<()> {
     let handle = rd32(c, src.wrapping_add(SRC_HANDLE));
-    let object = object_of(c, handle);
+    let object = find_instance(c, handle);
     let part = rd32(c, object.wrapping_add(OBJECT_PART));
     if part == 0 {
         wr32(c, src.wrapping_add(SRC_STATE), STATE_TIMED);
@@ -425,7 +407,7 @@ pub fn danger_man_update(c: &mut Cpu, man: u32) -> R<()> {
         let mut node = zones;
         while node != 0 {
             let handle = rd32(c, node.wrapping_add(ZONE_HANDLE));
-            let obj = object_of(c, handle);
+            let obj = find_instance(c, handle);
             let (this, method) = slot(c, part, 0, RIDER_PART_DANGER_SLOT);
             // The method gets the part, the object, the handle and the part again in `a3`.
             if gcall(c, method, [this, obj, handle, this])? != 0 {
@@ -584,6 +566,9 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_HANDLES: u32 = 0x16c8;
+    const TYPE_OBJECTS: u32 = 0x1c;
 
     const SEEDS: u32 = 300;
     /// The gate word of this unit's fakes, its magic, and where the wrappers store `v0`.

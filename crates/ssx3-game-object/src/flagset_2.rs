@@ -23,11 +23,12 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::flagset::{copy_render_state, model_loaded, with_stack};
+use crate::flagset::{copy_render_state, with_stack};
 use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -267,7 +268,8 @@ pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let model = rd32(c, this.wrapping_add(FENCE_MODEL));
-    if !model_loaded(c, gp, model) {
+    let cache = current_cache(c);
+    if !instance_loaded(c, cache, model) {
         return Ok(0);
     }
     let ctx = rd32(c, gp.wrapping_add(GP_RENDER_CTX));

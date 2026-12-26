@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -147,7 +148,6 @@ const BINDING_IS_BOUND: u32 = 0x0028_2f80;
 /// the script database (`gp + 0x3f8`).
 const GP_ENGINE: u32 = 0x84c;
 const GP_APP: u32 = 0x848;
-const GP_WORLD: u32 = 0x16c8;
 const GP_DATABASE_LIVE: u32 = 0x3f8;
 /// The script engine's pieces used here: the vtables the database destructor installs, the current
 /// list, the skip delay, the list array, the movie, the bank handles and the counters.
@@ -909,22 +909,9 @@ pub fn script_engine_get_locator_pose(
     if code == u32::MAX {
         return Ok(());
     }
-    // The bone: the model `code & 0xff` of the world's section cache, its reference table's entry
-    // `code >> 8`, whose upper 24 bits are the bone's word address.
-    let world_at = gp(c).wrapping_add(GP_WORLD);
-    let world_ptr = rd32(c, world_at);
-    let world = rd32(c, world_ptr);
-    let cache = rd32(c, world.wrapping_add(8));
-    let model = rd32(c, cache.wrapping_add((code & 0xff) << 2));
-    let bone = if model == 0 {
-        0
-    } else {
-        let refs = rd32(c, model.wrapping_add(0x1c));
-        let word = rd32(c, refs.wrapping_add((code >> 8) << 2));
-        let index = word >> 8;
-        if index != 0 { index << 2 } else { 0 }
-    };
-    let at = |k: u32| bone.wrapping_add(k);
+    // The anchor: the instance `code` names.
+    let anchor = find_instance(c, code);
+    let at = |k: u32| anchor.wrapping_add(k);
     let p = [rd32(c, at(0x40)), rd32(c, at(0x44)), rd32(c, at(0x48)), ONE];
     wr_vec(c, pos, p);
     let x = fl(c, at(0x10));
@@ -1718,6 +1705,8 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP, put_words};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    const GP_WORLD: u32 = 0x16c8;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.

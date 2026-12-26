@@ -32,7 +32,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::{
+    AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
+};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::world::{Resource, find_instance, world_resource};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -150,9 +154,6 @@ const REG_DTOR_FLAGS: u32 = 2;
 
 // The HUD target height: the cache's handle table, the `SSXApp` chain (`gp - 0x848`) and the
 // players' objects.
-const CACHE_HANDLES: u32 = 0x0;
-const HANDLES_BY_LOW: u32 = 0x8;
-const HANDLE_ENTRY_TABLE: u32 = 0x1c;
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
 #[cfg(test)]
@@ -365,18 +366,9 @@ pub fn wscript_man_get_hud_target_height(c: &mut Cpu, this: u32) -> R<FpuF32> {
     if rd32(c, this + WM_HUD_TARGET) == 0 {
         return Ok(FpuF32(0));
     }
-    let cache = rd32(c, this + WM_CACHE);
+    let world = rd32(c, this + WM_CACHE);
     let handle = rd32(c, this + WM_HUD_HANDLE);
-    let handles = rd32(c, cache + CACHE_HANDLES);
-    let by_low = rd32(c, handles + HANDLES_BY_LOW);
-    let entry = rd32(c, by_low.wrapping_add((handle & 0xff) << 2));
-    let record = if entry == 0 {
-        0
-    } else {
-        let table = rd32(c, entry + HANDLE_ENTRY_TABLE);
-        let packed = rd32(c, table.wrapping_add((handle >> 8) << 2));
-        (packed >> 8) << 2
-    };
+    let record = world_resource(c, world, Resource::Instance, handle);
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
     let player = rd32(c, this + WM_HUD_PLAYER);
@@ -1258,23 +1250,31 @@ pub fn wscript_man_sub_obj_dtor_d420(c: &mut Cpu, this: u32, flags: u32) -> R<()
     Ok(())
 }
 
-/// `RiderModel* RiderModel_ctor(RiderModel* this)` (0x30d4b8): clear the fields, set the unit
-/// colour quadword at `+0x140` (1.0 four times; a quadword store ignores the low four address
-/// bits) and clear the four model slots at `+0x44`, `+0x4c`, `+0x54`, `+0x5c`.
+/// `RiderModel* RiderModel_ctor(RiderModel* this)` (`cAnimModel::cAnimModel`, 0x30d4b8): adopt the
+/// model, clear its pointers and counts, set the scale (`+0x140`, 1.0 four times) and clear the
+/// four blend tables of `lodInfo` (`+0x44`, `+0x4c`, `+0x54`, `+0x5c`). The model is 16-byte
+/// aligned (the old quadword store ignored the low four address bits).
 pub fn rider_model_ctor(c: &mut Cpu, this: u32) -> u32 {
-    for off in [0x38, 0x30, 0x34] {
-        wr32(c, this + off, 0);
-    }
-    let one = UNIT_F32 as u128;
-    c.bus.write128(
-        this.wrapping_add(0x140),
-        one | one << 32 | one << 64 | one << 96,
-    );
-    for off in [
-        0x2c, 0xc, 0x1c, 0x3c, 0x8, 0x12c, 0x130, 0x24, 0x28, 0x20, 0x5c, 0x54, 0x4c, 0x44,
-    ] {
-        wr32(c, this + off, 0);
-    }
+    c.object::<AnimModel>(this);
+    with_model(c, this, |m| {
+        m.inv_default_matrices = 0;
+        m.skel_matrices = 0;
+        m.skel_matrices_scaled = 0;
+        m.scale = [f32::from_bits(UNIT_F32); 4];
+        m.bones = 0;
+        m.parts = 0;
+        m.part_index = 0;
+        m.morph_channels = 0;
+        m.num_parts = 0;
+        m.num_texture_refs = 0;
+        m.texture_refs = 0;
+        m.local_pos = 0;
+        m.local_rot = 0;
+        m.bone_channel_index = 0;
+        for lod in &mut m.lod_info {
+            lod[1] = 0;
+        }
+    });
     this
 }
 
@@ -1282,15 +1282,21 @@ pub fn rider_model_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// count and `a`, allocate `count` 0x58-byte model references, clear them and store the block;
 /// the model pointer and the fill count restart at zero.
 pub fn rider_model_alloc_model_refs(c: &mut Cpu, this: u32, count: u32, a: u32) -> R<()> {
-    wr32(c, this + 4, a);
-    wr32(c, this, count);
+    with_model(c, this, |m| {
+        m.num_lod_refs = a as i32;
+        m.max_parts = count as i32;
+    });
     let size = count.wrapping_mul(MODEL_REF_SIZE);
     let block = gcall(c, OPERATOR_NEW_NAMED, [size, MODEL_REFS_NAME, 0, 0])?;
-    wr32(c, this + 0xc, block);
-    let size = rd32(c, this).wrapping_mul(MODEL_REF_SIZE);
+    let size = with_model(c, this, |m| {
+        m.parts = block;
+        (m.max_parts as u32).wrapping_mul(MODEL_REF_SIZE)
+    });
     gcall(c, EA_MEMSET, [block, 0, size])?;
-    wr32(c, this + 0x60, 0);
-    wr32(c, this + 0x8, 0);
+    with_model(c, this, |m| {
+        m.num_texture_files = 0;
+        m.num_parts = 0;
+    });
     Ok(())
 }
 
@@ -1568,10 +1574,6 @@ const INFO_STREAMER: u32 = 0x10;
 const WORLD_CACHE: u32 = 0x4;
 const SECTION_TYPE_SHUTDOWN: u32 = 3;
 
-/// `cWorld_m_pTheWorld` (`gp + 0x16c8`) and the world cache's section table (`cache + 8`,
-/// `world + 0`), a section's reference array (`+0x1c`).
-const WORLD_PTR: u32 = 0x004a_30f0 + 0x16c8;
-const SECTION_REFS: u32 = 0x1c;
 /// The game-path flag byte and the mission-mode byte.
 const GAME_PATH_BYTE: u32 = 0x0053_5c11;
 const MISSION_MODE_BYTE: u32 = 0x0053_5c10;
@@ -2010,21 +2012,7 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
 /// by a dead node: delete its active node through the virtual destructor (flags 3), allocate a
 /// `DeadNode` and construct it for the object.
 fn respawn_instance(c: &mut Cpu, id: u32) -> R<()> {
-    let world = rd32(c, WORLD_PTR);
-    let cache = rd32(c, world + WORLD_INFO);
-    let sections = rd32(c, cache + HANDLES_BY_LOW);
-    let section = rd32(c, sections.wrapping_add((id & 0xff) << 2));
-    let obj = if section == 0 {
-        0
-    } else {
-        let refs = rd32(c, section + SECTION_REFS);
-        let packed = rd32(c, refs.wrapping_add((id >> 8) << 2));
-        if packed >> 8 == 0 {
-            0
-        } else {
-            (packed >> 8) << 2
-        }
-    };
+    let obj = find_instance(c, id);
     let node = rd32(c, obj + OBJ_ACTIVE_NODE);
     if node != 0 {
         gvcall(c, node, EFFECT_VTABLE, 1, &[DELETE_FLAGS])?;
@@ -2046,59 +2034,63 @@ const DEAD_NODE_CTOR: u32 = 0x0035_06d8;
 /// and the refs; then release the texture ids, free the plain buffers and, with bit 0 of
 /// `flags`, delete the object.
 pub fn rider_model_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    const MSG: &str = "RiderModel_dtor: parts or refs array missing or entry past its block";
     let free = |c: &mut Cpu, p: u32| -> R<()> {
         if p != 0 {
             gcall(c, MEM_FREE, [p])?;
         }
         Ok(())
     };
-    let p = rd32(c, this + RM_INV_MATRICES);
+    // The part `j`'s refs of LOD slot `k`, read again at each use (the callees can change them).
+    let lod_refs = |c: &mut Cpu, j: i32, k: usize| -> u32 {
+        let parts = read_model(c, this, |m| m.parts);
+        read_record(c, parts, j as u32, |p: &ModelPart| p.lods[k].refs).unwrap_or_else(|| {
+            (c.hooks.fatal)(c, RIDER_MODEL_DTOR, MSG);
+            0
+        })
+    };
+    // The ref of variant `v` in `refs`.
+    let lod_ref = |c: &mut Cpu, refs: u32, v: i32| -> (u32, u32) {
+        read_record(c, refs, v as u32, |r: &LodRef| (r.part, r.blend_table)).unwrap_or_else(|| {
+            (c.hooks.fatal)(c, RIDER_MODEL_DTOR, MSG);
+            (0, 0)
+        })
+    };
+    let p = read_model(c, this, |m| m.inv_default_matrices);
     let gfx = rd32(c, GFX_MAN);
     free(c, p)?;
     let flags = flags & 1;
-    if rd32(c, this + RM_PARTS) != 0 {
-        for k in 0..4u32 {
-            let table = rd32(c, this + RM_LOD_TABLES + 8 * k);
+    if read_model(c, this, |m| m.parts) != 0 {
+        for k in 0..4usize {
+            let table = read_model(c, this, |m| m.lod_info[k][1]);
             free(c, table)?;
-            let groups = rd32(c, this + RM_NUM_PARTS) as i32;
+            let groups = read_model(c, this, |m| m.num_parts);
             if groups > 0 {
                 let mut j: i32 = 0;
                 loop {
-                    let variants = rd32(c, this + RM_NUM_VARIANTS) as i32;
+                    let variants = read_model(c, this, |m| m.num_lod_refs);
                     if variants > 0 {
                         let mut v: i32 = 0;
                         loop {
-                            let slot = |c: &mut Cpu| -> u32 {
-                                let parts = rd32(c, this + RM_PARTS);
-                                let part = parts
-                                    .wrapping_add((j as u32).wrapping_mul(RM_PART_SIZE))
-                                    .wrapping_add(8 * k);
-                                let refs = rd32(c, part + RM_LOD_REFS);
-                                refs.wrapping_add((v as u32) << 4)
-                            };
-                            let entry = slot(c);
-                            let blend = rd32(c, entry + RM_REF_BLEND);
+                            let refs = lod_refs(c, j, k);
+                            let (_, blend) = lod_ref(c, refs, v);
                             free(c, blend)?;
-                            let entry = slot(c);
-                            let model = rd32(c, entry);
+                            let refs = lod_refs(c, j, k);
+                            let (model, _) = lod_ref(c, refs, v);
                             gvcall(c, gfx, GFX_VTABLE, GFX_SLOT_PURGE, &[model])?;
-                            let entry = slot(c);
-                            let model = rd32(c, entry);
+                            let refs = lod_refs(c, j, k);
+                            let (model, _) = lod_ref(c, refs, v);
                             free(c, model)?;
-                            let variants = rd32(c, this + RM_NUM_VARIANTS) as i32;
+                            let variants = read_model(c, this, |m| m.num_lod_refs);
                             v = v.wrapping_add(1);
                             if !(v < variants) {
                                 break;
                             }
                         }
                     }
-                    let parts = rd32(c, this + RM_PARTS);
-                    let part = parts
-                        .wrapping_add((j as u32).wrapping_mul(RM_PART_SIZE))
-                        .wrapping_add(8 * k);
-                    let refs = rd32(c, part + RM_LOD_REFS);
+                    let refs = lod_refs(c, j, k);
                     free(c, refs)?;
-                    let groups = rd32(c, this + RM_NUM_PARTS) as i32;
+                    let groups = read_model(c, this, |m| m.num_parts);
                     j = j.wrapping_add(1);
                     if !(j < groups) {
                         break;
@@ -2107,18 +2099,18 @@ pub fn rider_model_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
     }
-    if rd32(c, this + RM_TEXTURES) != 0 {
-        let count = rd32(c, this + RM_NUM_TEXTURES) as i32;
+    if read_model(c, this, |m| m.texture_refs) != 0 {
+        let count = read_model(c, this, |m| m.num_texture_refs);
         let mut i: i32 = 0;
         let mut off: u32 = 0;
         if count > 0 {
             loop {
-                let textures = rd32(c, this + RM_TEXTURES);
+                let textures = read_model(c, this, |m| m.texture_refs);
                 let id = rd32(c, textures.wrapping_add(off));
                 if (id as i32) >= 0 {
                     gvcall(c, gfx, GFX_VTABLE, GFX_SLOT_REMOVE_TEXTURE, &[id])?;
                 }
-                let count = rd32(c, this + RM_NUM_TEXTURES) as i32;
+                let count = read_model(c, this, |m| m.num_texture_refs);
                 i = i.wrapping_add(1);
                 off = off.wrapping_add(RM_TEXTURE_SIZE);
                 if !(i < count) {
@@ -2127,29 +2119,33 @@ pub fn rider_model_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
     }
-    for off in RM_PLAIN_BUFFERS {
-        let p = rd32(c, this + off);
+    for field in RM_PLAIN_BUFFERS {
+        let p = read_model(c, this, field);
         free(c, p)?;
     }
+    // The destructor ends the model's typed life.
+    c.release_object(this);
     if flags != 0 {
         gcall(c, BUILTIN_DELETE, [this])?;
     }
     Ok(())
 }
-const RM_INV_MATRICES: u32 = 0x38;
-const RM_PARTS: u32 = 0xc;
-const RM_NUM_PARTS: u32 = 0x8;
-const RM_NUM_VARIANTS: u32 = 0x4;
-const RM_LOD_TABLES: u32 = 0x44;
-const RM_PART_SIZE: u32 = 0x58;
-const RM_LOD_REFS: u32 = 0x1c;
-const RM_REF_BLEND: u32 = 0xc;
-const RM_TEXTURES: u32 = 0x130;
-const RM_NUM_TEXTURES: u32 = 0x12c;
+const RIDER_MODEL_DTOR: u32 = 0x0030_d540;
 const RM_TEXTURE_SIZE: u32 = 0xc;
 /// The buffers freed last, in order: skeleton matrices (and scaled), bones, parts, part index,
 /// morph channels, texture refs, local positions, local rotations, bone channel index.
-const RM_PLAIN_BUFFERS: [u32; 10] = [0x30, 0x34, 0x2c, 0xc, 0x1c, 0x3c, 0x130, 0x24, 0x28, 0x20];
+const RM_PLAIN_BUFFERS: [fn(&AnimModel) -> u32; 10] = [
+    |m| m.skel_matrices,
+    |m| m.skel_matrices_scaled,
+    |m| m.bones,
+    |m| m.parts,
+    |m| m.part_index,
+    |m| m.morph_channels,
+    |m| m.texture_refs,
+    |m| m.local_pos,
+    |m| m.local_rot,
+    |m| m.bone_channel_index,
+];
 /// `cGraphicsMan_TheGraphicsMan` (`gp + 0x2a90`), its vtable pointer (`+0x10d8`) and the purge and
 /// remove-texture slots (`0x380`, `0x190` over 8).
 const GFX_MAN: u32 = 0x004a_30f0 + 0x2a90;
@@ -2845,17 +2841,7 @@ fn gate_instance(c: &mut Cpu, id: u64) -> u32 {
     if id == u64::MAX {
         return 0;
     }
-    let id = id as u32;
-    let world = rd32(c, WORLD_PTR);
-    let cache = rd32(c, world + WORLD_INFO);
-    let sets = rd32(c, cache + HANDLES_BY_LOW);
-    let set = rd32(c, sets.wrapping_add((id & 0xff) << 2));
-    if set == 0 {
-        return 0;
-    }
-    let refs = rd32(c, set + SECTION_REFS);
-    let packed = rd32(c, refs.wrapping_add((id >> 8) << 2));
-    (packed >> 8) << 2
+    find_instance(c, id as u32)
 }
 
 /// The vector at `at` (a quadword load ignores the low four address bits).
@@ -4391,6 +4377,12 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
 
+    const CACHE_HANDLES: u32 = 0x0;
+    const HANDLES_BY_LOW: u32 = 0x8;
+    const HANDLE_ENTRY_TABLE: u32 = 0x1c;
+    const WORLD_PTR: u32 = 0x004a_30f0 + 0x16c8;
+    const SECTION_REFS: u32 = 0x1c;
+
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.
     const RES: u32 = DATA + 0x6000;
@@ -5877,16 +5869,15 @@ mod tests {
         );
     }
 
-    /// The object is random before (the stores must clear it); `this` at every word offset (the
-    /// quadword store ignores the low four address bits).
+    /// The object is random before (the stores must clear it); the model is 16-byte aligned
+    /// (the typed scale sits at `+0x140`, the old quadword store ignored the low four bits).
     #[test]
     fn rider_model_ctor_boundary() {
         store_v0!(o, ssx3_ee::s10::f_0030d4b8__generated);
         store_v0!(t, a_rider_model_ctor);
         run(o, t, 0x0030_d4b8, SEEDS, &|c, r, _| {
             fill_random(c, r, RIDER_MODEL - 0x10, 0x90);
-            let this = RIDER_MODEL + pick(r, &[0, 4, 8, 12]);
-            args(c, &[this]);
+            args(c, &[RIDER_MODEL]);
         });
     }
 
@@ -6527,6 +6518,18 @@ mod tests {
         const TEXS: u32 = W + 0x3000;
         const GFX_OBJ: u32 = W + 0x5000;
         const GFX_VT_AT: u32 = W + 0x7000;
+        const RM_INV_MATRICES: u32 = 0x38;
+        const RM_PARTS: u32 = 0xc;
+        const RM_NUM_PARTS: u32 = 0x8;
+        const RM_NUM_VARIANTS: u32 = 0x4;
+        const RM_LOD_TABLES: u32 = 0x44;
+        const RM_PART_SIZE: u32 = 0x58;
+        const RM_LOD_REFS: u32 = 0x1c;
+        const RM_REF_BLEND: u32 = 0xc;
+        const RM_TEXTURES: u32 = 0x130;
+        const RM_NUM_TEXTURES: u32 = 0x12c;
+        const RM_PLAIN_BUFFERS: [u32; 10] =
+            [0x30, 0x34, 0x2c, 0xc, 0x1c, 0x3c, 0x130, 0x24, 0x28, 0x20];
         let m = RIDER_MODEL;
         run(
             ssx3_ee::s10::f_0030d540__generated,
@@ -6537,7 +6540,11 @@ mod tests {
                 for off in RM_PLAIN_BUFFERS.into_iter().chain([RM_INV_MATRICES]) {
                     put32(c, m + off, pick(r, &[0, 0x0090_a000 + off]));
                 }
-                put32(c, m + RM_NUM_VARIANTS, pick(r, &[0, 1, 2, 2, 0xffff_ffff]));
+                // The parts and the refs are typed arrays of two records each.
+                c.note_block(PARTS, 2 * RM_PART_SIZE);
+                c.note_block(REFS, 2 * 16);
+                let variants = pick(r, &[0, 1, 2, 2, 0xffff_ffff]);
+                put32(c, m + RM_NUM_VARIANTS, variants);
                 put32(c, m + RM_NUM_PARTS, pick(r, &[0, 1, 2, 2, 0xffff_ffff]));
                 put32(c, m + RM_PARTS, pick(r, &[0, PARTS, PARTS]));
                 for k in 0..4 {
@@ -6547,7 +6554,12 @@ mod tests {
                 put32(c, m + RM_NUM_TEXTURES, pick(r, &[0, 1, 3, 0xffff_ffff]));
                 for j in 0..2 {
                     for k in 0..4 {
-                        let refs = pick(r, &[0, REFS, REFS]);
+                        // Variants to visit need the refs array (a null one halts).
+                        let refs = if variants as i32 > 0 {
+                            REFS
+                        } else {
+                            pick(r, &[0, REFS, REFS])
+                        };
                         put32(c, PARTS + j * RM_PART_SIZE + 8 * k + RM_LOD_REFS, refs);
                     }
                 }

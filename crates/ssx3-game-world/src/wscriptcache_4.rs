@@ -11,9 +11,7 @@
 //! record tables) stay in guest RAM at their real layouts, reached through the named offsets
 //! below. Calls into code that is still register-level stay `call_full` calls by address with
 //! whole 64-bit argument lanes (same-unit callees included), so the call logs match the
-//! generated bodies'. The world-cache record lookup (`wsc_resolve`: world `+8` sets table, set
-//! record table at the given offset, record word `>> 8 << 2`) reads guest memory in the old
-//! order.
+//! generated bodies'.
 //!
 //! `tWScriptCache_PollLoad` (0x003acad0) takes the async result by value
 //! (`ssx3_game_sys::ea_stream_file::async_file_get_result_value`: the data pointer and the pack
@@ -32,6 +30,7 @@ use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, resource, section_resource, world_cache};
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
@@ -72,10 +71,9 @@ const WSC_ARRAY_COOKIE: u32 = 0x10;
 /// `gp + 0x1720` (`D_004A4810`), cleared by the cache destructor.
 const GP_WSCRIPT_CACHE_GLOBAL: u32 = 0x1720;
 
-/// World checksum chain and sets table (`*wp` -> world, world +8 -> sets).
+/// The checksum of the loaded world: the section cache's first word points to what holds it.
 const WORLD_APP: u32 = 0x00;
 const APP_WORLD_CHECKSUM: u32 = 0x04;
-const WORLD_SETS: u32 = 0x08;
 
 /// Loaded script block (`d`).
 const WSD_COOKIE_VALUE: u64 = 0x1000;
@@ -96,10 +94,6 @@ const WSD_COUNT_38: u32 = 0x38;
 const WSD_COUNT_44: u32 = 0x44;
 const WSD_COUNT_4C: u32 = 0x4c;
 const WSD_COUNT_54: u32 = 0x54;
-/// Record-table offsets in a world-cache set object.
-const SET_TRACK_TABLE: u32 = 0x1c;
-const SET_SPLINE_TABLE: u32 = 0x44;
-const SET_TYPE_TABLE: u32 = 0x64;
 
 /// Loop back-edge heads of the relocator and cache walks.
 const RELOCATE_T38_HEAD: u32 = 0x003a_ce00;
@@ -149,20 +143,6 @@ fn read_unaligned32(c: &mut Cpu, addr: u32) -> u32 {
     b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
-/// Resolve one world-cache record reference: `sets[slot]` (at `world + 8`), then the set's
-/// table at `table_off`, then `(word >> 8) << 2` (or 0 when the set or word is absent).
-fn wsc_resolve(c: &mut Cpu, world: u32, slot: u32, index: u32, table_off: u32) -> u32 {
-    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-    let set = rd32(c, sets.wrapping_add((slot & 0xff).wrapping_mul(4)));
-    if set == 0 {
-        return 0;
-    }
-    let table = rd32(c, set.wrapping_add(table_off));
-    let word = rd32(c, table.wrapping_add(index.wrapping_mul(4)));
-    let v = word >> 8;
-    if v == 0 { 0 } else { v.wrapping_shl(2) }
-}
-
 // --- tWScriptCache_Relocate (0x3accd8). -------------------------------------------------------
 
 /// `void tWScriptCache_Relocate(Entry* e, World** wp, int index)` (0x3accd8): validate and
@@ -178,13 +158,13 @@ pub fn t_wscript_cache_relocate(
     index_full: u64,
 ) -> R<()> {
     let entry = entry_full as u32;
-    let wp = world_full as u32;
+    let world = world_full as u32;
     let index = index_full as u32;
     let d = c.lw(entry.wrapping_add(WSC_ENTRY_DATA)) as u32;
     if d != 0 {
         let keep = if c.lhu(d) == WSD_COOKIE_VALUE {
-            let world = rd32(c, wp);
-            let app = rd32(c, world.wrapping_add(WORLD_APP));
+            let cache = world_cache(c, world);
+            let app = rd32(c, cache.wrapping_add(WORLD_APP));
             let id = rd32(c, d.wrapping_add(WSD_CHECKSUM));
             let expected = rd32(c, app.wrapping_add(APP_WORLD_CHECKSUM));
             id == expected
@@ -254,8 +234,8 @@ pub fn t_wscript_cache_relocate(
                 let slot = index & 0xff;
                 let mut i: i64 = 0;
                 loop {
-                    let world = rd32(c, wp);
-                    let o = wsc_resolve(c, world, slot, i as u32, SET_TRACK_TABLE);
+                    let cache = world_cache(c, world);
+                    let o = section_resource(c, cache, Resource::Instance, slot, i as u32);
                     let p48 = rd32(c, d.wrapping_add(WSD_PTR_48));
                     let idx = c.lhu(p48.wrapping_add((i as u32).wrapping_shl(1))) as u32;
                     let p50 = rd32(c, d.wrapping_add(WSD_PTR_50));
@@ -286,9 +266,8 @@ pub fn t_wscript_cache_relocate(
                     let ty = c.lw(r);
                     if ty == 1 || ty == 3 {
                         let reference = rd32(c, r.wrapping_add(0x0c));
-                        let world = rd32(c, wp);
-                        let resolved =
-                            wsc_resolve(c, world, reference & 0xff, reference >> 8, SET_TYPE_TABLE);
+                        let cache = world_cache(c, world);
+                        let resolved = resource(c, cache, Resource::Kind12, reference);
                         c.sw(r.wrapping_add(0x0c), resolved as u64);
                     } else {
                         c.sw(r.wrapping_add(0x0c), 0);
@@ -309,8 +288,8 @@ pub fn t_wscript_cache_relocate(
             if count > 0 {
                 let mut i: i64 = 0;
                 loop {
-                    let world = rd32(c, wp);
-                    let o = wsc_resolve(c, world, index & 0xff, i as u32, SET_SPLINE_TABLE);
+                    let cache = world_cache(c, world);
+                    let o = section_resource(c, cache, Resource::Spline, index & 0xff, i as u32);
                     let p58 = rd32(c, d.wrapping_add(WSD_PTR_58));
                     let addr = p58.wrapping_add((i as u32).wrapping_shl(2));
                     let word = read_unaligned32(c, addr);
@@ -712,6 +691,12 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The cache's sections, and a section's tables of instances, splines and kind 12.
+    const WORLD_SETS: u32 = 0x08;
+    const SET_TRACK_TABLE: u32 = 0x1c;
+    const SET_SPLINE_TABLE: u32 = 0x44;
+    const SET_TYPE_TABLE: u32 = 0x64;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `wscriptcache_4`).
     const GATE: u32 = DATA + 0x4390;

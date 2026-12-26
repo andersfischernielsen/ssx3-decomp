@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,9 +49,6 @@ const MOVE_ADD_RAIL: u32 = 0x0035_5e38;
 /// World-cache lookup: root at `gp+0x16c8`, sections list at `root+8`, section entries at
 /// `section+0x1c`; id `-1` is the script manager's current instance (`manager+0x290`).
 const GP_MANAGER: u32 = 0x0ce8;
-const GP_WORLD_CACHE: u32 = 0x16c8;
-const WORLD_SECTIONS: u32 = 0x08;
-const SECTION_ENTRIES: u32 = 0x1c;
 const MANAGER_INSTANCE: u32 = 0x290;
 
 /// `tInstanceRecord::m_pActiveNode` and `cInstanceNode` vtable (+0xc).
@@ -177,17 +175,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let world = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let root = rd32(c, world);
-    let sections = rd32(c, root.wrapping_add(WORLD_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES));
-    let word = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let v = word >> 8;
-    if v == 0 { 0 } else { v.wrapping_shl(2) }
+    find_instance(c, id)
 }
 
 /// Read a static record from guest RAM into a Rust value.
@@ -651,6 +639,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_WORLD_CACHE: u32 = 0x16c8;
+    const SECTION_ENTRIES: u32 = 0x1c;
+    const WORLD_SECTIONS: u32 = 0x08;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_2`).
     const GATE: u32 = DATA + 0x4490;

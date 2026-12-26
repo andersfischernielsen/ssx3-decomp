@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -58,8 +59,6 @@ const DEFAULT_GROUND_VELOCITY: u32 = 0x004f_f120;
 /// named field of `race::Rider`, the base's address goes to the virtual call.
 const R_BASE: u32 = 0x6c0;
 const BASE_SLOT_VELOCITY: u32 = 0x10 / 8;
-/// The model's half width (`+0x140`).
-const M_HALF_WIDTH: u32 = 0x140;
 
 /// The hit object: its poly id (`+0x150`) and flags halfword (`+0xa`).
 const OBJ_POLY: u32 = 0x150;
@@ -217,7 +216,7 @@ pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
             )
         });
         let reach = slew * REACH_PER_SLEW;
-        let half_width = rdf(c, model.wrapping_add(M_HALF_WIDTH));
+        let half_width = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
         let shift = VuF32((half_width * reach).0);
         c.f[12] = RAY_RADIUS;
         let at = c.peek_at(&[pos], |c| rdq(c, pos));
@@ -367,6 +366,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The model's half width (`+0x140`).
+    const M_HALF_WIDTH: u32 = 0x140;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).
     const R_MODEL: u32 = 0x780;
     const R_EDGE_SLEW: u32 = 0x1f0;

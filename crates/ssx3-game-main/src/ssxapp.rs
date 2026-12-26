@@ -29,12 +29,15 @@
 use crate::abi::{arg, arg64, div};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::nash_culling::{CullPass, INSTANCE_LISTS, PATCH_LISTS, active_instance, file_waiting};
+use crate::nash_culling::{
+    CullPass, INSTANCE_LISTS, PATCH_LISTS, active_instance, file_waiting, set_cache,
+};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
-use crate::ssxapp_2::{PATCH_SPHERE, active_patch};
+use crate::ssxapp_2::PATCH_SPHERE;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::patch_loaded;
 
 type R<T> = Result<T, Unwound>;
 
@@ -695,13 +698,14 @@ pub(crate) fn nash_classify_instance(
     c: &mut Cpu,
     pass: &mut CullPass,
     this: u32,
+    cache: u32,
     instance: u64,
     occluders: u32,
 ) {
     let answer = pass.answer();
     let item = instance as u32;
     if instance != 0 {
-        if !active_instance(c, this, item) {
+        if !active_instance(c, cache, item) {
             return;
         }
         pass.test_item(
@@ -722,13 +726,14 @@ pub(crate) fn nash_classify_patch(
     c: &mut Cpu,
     pass: &mut CullPass,
     this: u32,
+    cache: u32,
     patch: u64,
     occluders: u32,
 ) {
     let answer = pass.answer();
     let item = patch as u32;
     if patch != 0 {
-        if !active_patch(c, this, item) {
+        if !patch_loaded(c, cache, item) {
             return;
         }
         pass.test_item(
@@ -924,7 +929,9 @@ fn a_vu0_upload_occluder(c: &mut Cpu) {
 fn a_nash_classify_instance(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let mut pass = CullPass::load(c);
-    nash_classify_instance(c, &mut pass, arg(c, 0), arg64(c, 1), arg(c, 2));
+    let this = arg(c, 0);
+    let cache = set_cache(c, this);
+    nash_classify_instance(c, &mut pass, this, cache, arg64(c, 1), arg(c, 2));
     pass.publish(c);
     c.pc = ra as u32;
 }
@@ -932,7 +939,9 @@ fn a_nash_classify_instance(c: &mut Cpu) {
 fn a_nash_classify_patch(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let mut pass = CullPass::load(c);
-    nash_classify_patch(c, &mut pass, arg(c, 0), arg64(c, 1), arg(c, 2));
+    let this = arg(c, 0);
+    let cache = set_cache(c, this);
+    nash_classify_patch(c, &mut pass, this, cache, arg64(c, 1), arg(c, 2));
     pass.publish(c);
     c.pc = ra as u32;
 }
@@ -1003,12 +1012,15 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::nash_culling::{self, scene};
-    use crate::ssx3_ee;
-    use crate::ssxapp_2::{
-        LOGICAL_STATE, LOGICAL_STRIDE, NASH_SECTION_HOLDER, PATCH_LOGICAL, PATCH_SECTION,
-        SECTION_STATE,
+    use crate::nash_culling::{
+        self,
+        scene::{
+            self, INSTANCE_LOGICAL, INSTANCE_SECTION, LOGICAL_STATE, LOGICAL_STRIDE, PATCH_LOGICAL,
+            PATCH_SECTION, SECTION_STATE,
+        },
     };
+    use crate::ssx3_ee;
+    use crate::ssxapp_2::NASH_SECTION_HOLDER;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `ssxapp`).
@@ -2266,8 +2278,8 @@ mod tests {
                     .wrapping_add(LOGICAL_STATE);
                 put32(c, h_addr, handle_word);
                 put32(c, NODE_I + nash_culling::KIND, type_word);
-                c.bus.write8(NODE_I + nash_culling::SECTION, slot_byte);
-                c.bus.write16(NODE_I + nash_culling::LOGICAL, handle as u16);
+                c.bus.write8(NODE_I + INSTANCE_SECTION, slot_byte);
+                c.bus.write16(NODE_I + INSTANCE_LOGICAL, handle as u16);
                 put32(c, CELL_I + INSTANCE_LISTS.pending, head);
                 put32(c, CELL_I + INSTANCE_LISTS.whole, count_a);
                 put32(c, CELL_I + INSTANCE_LISTS.clipped, count_b);

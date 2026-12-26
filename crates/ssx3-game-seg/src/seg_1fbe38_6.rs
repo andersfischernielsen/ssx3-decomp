@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,7 +68,6 @@ const MOD_OBJ_ADD_POSITION: u32 = 0x0035_58b8;
 // --- Guest data, templates and named offsets. --------------------------------------------------
 
 const GP_MANAGER: u32 = 0xce8;
-const GP_TAG_ROOT: u32 = 0x16c8;
 const GP_APP: u32 = 0x848;
 const GP_FLOAT_SCALAR: u32 = 0x3394;
 const GP_COUNTER_FLAG: u32 = 0x24e0;
@@ -80,8 +80,6 @@ const GP_COUNTER_TYPES: u32 = 0xaf0;
 const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
-const SECTIONS_LIST_OFFSET: u32 = 0x08;
-const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
 const COUNTER_TEMPLATE: u32 = 0x004f_b468;
 const FLOATING_TEMPLATE: u32 = 0x004f_b478;
@@ -213,17 +211,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let root = rd32(c, gp.wrapping_add(GP_TAG_ROOT));
-    let table = rd32(c, root);
-    let sections = rd32(c, table.wrapping_add(SECTIONS_LIST_OFFSET));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
-    let tag = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let index = tag >> 8;
-    if index == 0 { 0 } else { index.wrapping_shl(2) }
+    find_instance(c, id)
 }
 
 /// Store `buf[0] = -1`, copy the static template into the stack buffer with the old `memcpy`
@@ -652,6 +640,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GP_TAG_ROOT: u32 = 0x16c8;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_MODULE_AI: u32 = 0x0c;

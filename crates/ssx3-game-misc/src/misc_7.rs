@@ -38,8 +38,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,7 +95,6 @@ const SCRIPT_KIND_FLOAT: u32 = 2;
 const CROWD_DEFAULTS: u32 = 0x004f_bc80;
 const CROWD_GUARD_GP: u32 = 0x26f0;
 const CROWD_PARAM_TYPES: u32 = 0x0044_65d8;
-const CROWD_TABLES_GP: u32 = 0x16c8;
 const CROWD_WORLD_GP: u32 = 0xce8;
 const CROWD_WORLD_SELF: u32 = 0x290;
 const CROWD_INSTANCE: u32 = 0x78;
@@ -108,7 +109,6 @@ const WOF_GUARD_GP: u32 = 0x24f0;
 const WOF_PARAM_KINDS: u32 = 0x0044_5f90;
 const WOF_WORLD_GP: u32 = 0xce8;
 const WOF_WORLD_SELF: u32 = 0x290;
-const WOF_TABLES_GP: u32 = 0x16c8;
 const WOF_OBJECT_NODE: u32 = 0x0c;
 const WOF_DEFAULTS_TAG: u32 = 0x0c;
 const WOF_ALLOC_TAG: u32 = 0x004a_3bf8;
@@ -123,14 +123,11 @@ const WSUV_SIXTIETH_GP: u32 = 0x3384;
 const WSUV_PARAM_TYPES: u32 = 0x0044_6238;
 const WSUV_WORLD_GP: u32 = 0xce8;
 const WSUV_WORLD_SELF: u32 = 0x290;
-const WSUV_TABLES_GP: u32 = 0x16c8;
 const WSUV_BLOCK_WORDS: usize = 13;
 
 /// `Rider_ResetGrindOrientation`: animation controller root-rotation and heading quadwords, the identity quadword
 /// (`0x004ff130`), the up axis (`0x004ff160`), the quarter-turn `.lit4` slots (`gp - 0x7b70` /
 /// `gp - 0x7b6c`) and the play blend `-1.0`.
-const RGO_ANIM_ROOT_ROT: u32 = 0x30;
-const RGO_ANIM_HEADING: u32 = 0x40;
 const RGO_IDENTITY: u32 = 0x004f_f130;
 const RGO_UP: u32 = 0x004f_f160;
 const RGO_HEADING_X_BASE: u32 = 0x0050_0000;
@@ -198,22 +195,6 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-/// Resolve a script handle through the world's object table: `gp + table_gp` -> table -> sets
-/// pointer -> section entry (`id & 0xff`) -> entries (`id >> 8`) -> object (`entry >> 8 << 2`).
-fn resolve_handle(c: &mut Cpu, gp: u32, table_gp: u32, id: u32) -> u32 {
-    let p = c.lw(gp.wrapping_add(table_gp)) as u32;
-    let q = c.lw(p) as u32;
-    let sets = c.lw(q.wrapping_add(8)) as u32;
-    let set = c.lw(sets.wrapping_add((id & 0xff) << 2)) as u32;
-    if set == 0 {
-        return 0;
-    }
-    let entries = c.lw(set.wrapping_add(0x1c)) as u32;
-    let entry = c.lw(entries.wrapping_add((id >> 8) << 2)) as u32;
-    let index = entry >> 8;
-    if index == 0 { 0 } else { index << 2 }
-}
-
 /// The world's own object (`world = *(gp + world_gp)`, field at `self_off`).
 fn default_object(c: &mut Cpu, gp: u32, world_gp: u32, self_off: u32) -> u32 {
     let world = c.lw(gp.wrapping_add(world_gp)) as u32;
@@ -276,14 +257,6 @@ fn fpu_at(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
 }
 
-fn write_quad(c: &mut Cpu, a: u32, w: [FpuF32; 4]) {
-    let q = (w[0].0 as u128)
-        | ((w[1].0 as u128) << 32)
-        | ((w[2].0 as u128) << 64)
-        | ((w[3].0 as u128) << 96);
-    c.bus.write128(a, q);
-}
-
 // --- WScriptFn_Crowd2dControl (0x00303ba0). ----------------------------------------------------
 
 /// `WScriptResult WScriptFn_Crowd2dControl(int argc, WScriptArg* args)` (0x0030_3ba0, hidden
@@ -333,7 +306,7 @@ pub fn wscript_fn_crowd2d_control(
     let obj = if id == u32::MAX {
         default_object(c, gp, CROWD_WORLD_GP, CROWD_WORLD_SELF)
     } else {
-        resolve_handle(c, gp, CROWD_TABLES_GP, id)
+        find_instance(c, id)
     };
     if obj != 0 {
         let mode = block[1];
@@ -381,8 +354,8 @@ pub fn stream_file_classify_chunk(c: &mut Cpu, this: u32, key_ptr: u32) -> i32 {
 fn rgo_reset_root(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let identity = c.bus.read128(RGO_IDENTITY);
-    c.bus
-        .write128(anim.wrapping_add(RGO_ANIM_ROOT_ROT), identity);
+    let root = [0, 32, 64, 96].map(|sh| f32::from_bits((identity >> sh) as u32));
+    with_anim(c, anim, |a| a.orientation_offset[0] = root);
     fold_sin_cos(FpuF32(RGO_NEG_ZERO))
 }
 
@@ -395,7 +368,8 @@ fn rgo_store_heading(c: &mut Cpu, rider: u32, sin: FpuF32, cos: FpuF32) {
     let f1 = s * y;
     let f2 = s * x;
     let f0 = s * z;
-    write_quad(c, anim.wrapping_add(RGO_ANIM_HEADING), [f2, f0, f1, cos]);
+    let heading = [f2, f0, f1, cos].map(|v| f32::from_bits(v.0));
+    with_anim(c, anim, |a| a.orientation_offset[1] = heading);
 }
 
 fn rgo_turn_sideways(c: &mut Cpu, rider: u32, frame: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)> {
@@ -510,7 +484,7 @@ pub fn world_obj_factory_object(
     let obj = if id == u32::MAX {
         default_object(c, gp, WOF_WORLD_GP, WOF_WORLD_SELF)
     } else {
-        resolve_handle(c, gp, WOF_TABLES_GP, id)
+        find_instance(c, id)
     };
     if obj != 0 {
         let node = c.lw(obj.wrapping_add(WOF_OBJECT_NODE)) as u32;
@@ -593,7 +567,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
     let obj = if id == u32::MAX {
         default_object(c, gp, WSUV_WORLD_GP, WSUV_WORLD_SELF)
     } else {
-        resolve_handle(c, gp, WSUV_TABLES_GP, id)
+        find_instance(c, id)
     };
     let inst = c.lw(obj.wrapping_add(0xc)) as u32;
     if inst != 0 {
@@ -831,6 +805,10 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
+    const CROWD_TABLES_GP: u32 = 0x16c8;
+    const WOF_TABLES_GP: u32 = 0x16c8;
+    const WSUV_TABLES_GP: u32 = 0x16c8;
+
     const RGO_GRIND_SIDE: u32 = 0x328;
     const RGO_AXIS: u32 = 0x1c0;
     const RGO_ANIM: u32 = 0x784;

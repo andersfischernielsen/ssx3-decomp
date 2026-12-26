@@ -23,6 +23,8 @@ pub mod replaycache_6;
 pub mod replaycache_7;
 pub mod replaycache_8;
 pub mod replaycache_9;
+#[cfg(test)]
+mod sections;
 pub mod snapshot_control;
 pub mod stream_copy;
 

@@ -42,6 +42,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
+use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -143,15 +145,8 @@ const ENT_NAME: u32 = 0x104;
 const LIST_COUNT_A: u32 = 0x2940;
 const LIST_COUNT_B: u32 = 0x2944;
 const LIST_SIZE: u32 = 0x2948;
-/// The model's bone table (`0x20` bytes a bone: translation quad, rotation quaternion at `+0x10`).
-const SKEL_BONES: u32 = 0x2c;
 /// The animation player's fields the build sets.
-const ANIM_STATE: u32 = 0x18;
-const ANIM_ROOT_POS: u32 = 0x30;
-const ANIM_ROOT_ROT: u32 = 0x40;
 const ANIM_VTABLE: u32 = 0x58;
-const ANIM_MIRROR: u32 = 0x60;
-const ANIM_MIRROR2: u32 = 0x64;
 /// Constant data: what the animation player's `+0x58` points to; the origin quad, the root axis,
 /// the identity pose; the `.lit4` angle (`gp - 0x79b4`).
 const ANIM_VTABLE_DATA: u32 = 0x0045_8458;
@@ -400,7 +395,7 @@ fn conj_of_bone(b: &BoneRecord) -> V4 {
 
 /// The pose callee rewrites the bones in guest memory: write the typed view back first.
 fn release_bones(c: &mut Cpu, skel: u32) {
-    let bones = rd32(c, skel.wrapping_add(SKEL_BONES));
+    let bones = read_model(c, skel, |m| m.bones);
     c.release_object(bones);
 }
 
@@ -640,8 +635,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, ANIM_CTOR, [anim])?;
     with_rider(c, rider, |x| x.rider_anim = anim);
     wr32(c, anim.wrapping_add(ANIM_VTABLE), ANIM_VTABLE_DATA);
-    wr32(c, anim.wrapping_add(ANIM_MIRROR), 0);
-    wr32(c, anim.wrapping_add(ANIM_MIRROR2), 0);
+    with_anim(c, anim, |a| {
+        a.rider = 0;
+        a.fe_rider = 0;
+    });
     gcall(c, ANIM_SET_RIDER, [anim, rider])?;
 
     // The node and bone lookups.
@@ -771,7 +768,9 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         gcall(c, ANIM_RESET, [anim])?;
         let origin = rdq(c, ORIGIN);
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        wrq(c, anim.wrapping_add(ANIM_ROOT_POS), origin);
+        with_anim(c, anim, |a| {
+            a.orientation_offset[0] = origin.map(VuF32::to_f32)
+        });
         let gp = c.g[GP][0] as u32;
         c.f[12] = rd32(c, gp.wrapping_sub(LIT_ANGLE));
         gcall(c, SIN_COS, [sincos, sincos.wrapping_add(4)])?;
@@ -782,13 +781,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let az = rdf(c, ROOT_AXIS.wrapping_add(8));
         let (qx, qy, qz) = (sin * ax, sin * ay, sin * az);
         c.f[12] = MINUS_ONE;
-        let at = anim.wrapping_add(ANIM_ROOT_ROT);
-        wr32(c, at, qx.0);
-        wr32(c, at.wrapping_add(4), qy.0);
-        wr32(c, at.wrapping_add(8), qz.0);
-        wr32(c, at.wrapping_add(12), cos.0);
+        let rot = [qx, qy, qz, cos].map(FpuF32::to_f32);
+        with_anim(c, anim, |a| a.orientation_offset[1] = rot);
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        wr32(c, anim.wrapping_add(ANIM_STATE), 1);
+        with_anim(c, anim, |a| a.is_flipped = 1);
         gcall(c, PLAY_ANIM, [anim, 5, 0])?;
         gcall(c, EVAL_POSE, [anim, 0])?;
         release_bones(c, skel);
@@ -834,7 +830,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         // `f12` is the rider scale times 92 (the FPU multiply).
         c.f[12] = (scale * FpuF32(PHYS_SCALE)).0;
         let skel_now = read_rider(c, rider, |x| x.anim_model);
-        let bones = rd32(c, skel_now.wrapping_add(SKEL_BONES));
+        let bones = read_model(c, skel_now, |m| m.bones);
         let first = rd32(c, indices);
         c.g[T0][0] = sx(weights);
         c.g[T1][0] = sx(first);
@@ -861,6 +857,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "R
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SKEL_BONES: u32 = 0x2c;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
     use crate::difftest::{DATA, Rng, SP, elf_image};
     use ssx3_game_base::difftest::Portable as _;

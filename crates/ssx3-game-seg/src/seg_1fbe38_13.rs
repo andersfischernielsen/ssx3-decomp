@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,7 +93,6 @@ const MOVE_NODE_ADD_AVA_SPLINE: u32 = 0x0035_5a78;
 /// type word and avalanche bad-cookie word.
 const GP_APP: u32 = 0x0848;
 const GP_MANAGER: u32 = 0x0ce8;
-const GP_WORLD_CACHE: u32 = 0x16c8;
 const GP_SHAKE_TYPE: u32 = 0x0ae8;
 const GP_AVALANCHE_BAD_COOKIE: u32 = 0x09d4;
 
@@ -120,10 +120,6 @@ const VT_GET_AI_INDEX: u32 = 0x38;
 const VT_IS_HUMAN: u32 = 0x40;
 const VT_IS_MOVE_NODE: u32 = 0x80;
 const VT_GET_ROOT_TRANSFORM: u32 = 0xc0;
-
-/// World-cache tag decode: table -> section list at `+8`; section -> tag entries at `+0x1c`.
-const CACHE_SECTIONS: u32 = 0x08;
-const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
 /// `luno_gLunoNil` (12 bytes at `0x4d0000 - 0x6f68`).
 const LUNO_NIL: u32 = 0x004c_9098;
@@ -252,23 +248,6 @@ fn fill_block(c: &mut Cpu, block: &mut [u32], count: u64, params: u64, table: u3
     }
 }
 
-/// The world-cache table lookup for an id (no `-1` manager shortcut): low byte selects the
-/// section, the rest selects the tag entry, whose packed handle (`memloc`) is decoded as
-/// `(value >> 8) << 2`; missing sections/entries/handles yield 0.
-fn lookup_table_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
-    let root = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let table = rd32(c, root);
-    let sections = rd32(c, table.wrapping_add(CACHE_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
-    let tag = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let index = tag >> 8;
-    if index == 0 { 0 } else { index.wrapping_shl(2) }
-}
-
 /// Resolve a script instance id (`0xffffffff`: the manager's current instance) through the
 /// world-cache tag tables; the result is the instance record pointer or 0.
 fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
@@ -276,7 +255,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    lookup_table_instance(c, gp, id)
+    find_instance(c, id)
 }
 
 /// Copy the 12-byte static `luno_gLunoNil` into `dst`: the old unaligned 8-byte store followed
@@ -662,7 +641,7 @@ pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, param
             if id == 0xffff_ffff {
                 continue;
             }
-            let inst = sx(lookup_table_instance(c, gp, id));
+            let inst = sx(find_instance(c, id));
             c.f[12] = block[17 + i];
             c.f[13] = block[25 + i];
             c.f[14] = block[33 + i];
@@ -771,7 +750,7 @@ pub fn wscript_add_ava_spline_modifier(
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
             c.lw(manager.wrapping_add(MANAGER_INSTANCE))
         } else {
-            sx(lookup_table_instance(c, gp, id))
+            sx(find_instance(c, id))
         };
         if instance != 0 {
             let inst_low = instance as u32;
@@ -869,6 +848,10 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_IS_LOCAL: u32 = 0x87c;
     use super::*;
+
+    const CACHE_SECTIONS: u32 = 0x08;
+    const GP_WORLD_CACHE: u32 = 0x16c8;
+    const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

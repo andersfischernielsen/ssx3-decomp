@@ -32,6 +32,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
@@ -105,12 +107,8 @@ const SURFACE_SIZE: u32 = 0xb0;
 const SURFACE_PLANE: u32 = 0x44;
 /// The surface whose landing plane is the rider's own.
 const SURFACE_OWN_PLANE: u32 = 0x12;
-/// Character: bone table pointer and the per-axis scales (`x`, `y`, `z`, `w`).
+/// Character: bone table pointer.
 const CH_BONES: u32 = 0x24;
-const CH_SCALE_X: u32 = 0x140;
-const CH_SCALE_Y: u32 = 0x144;
-const CH_SCALE_Z: u32 = 0x148;
-const CH_SCALE_W: u32 = 0x14c;
 /// `.lit4` through `gp`: the velocity-into-ground limit (277.8), the along-plane limit (0.9),
 /// the prime time (3333.3); the reverse limit (`-0.0`) and the zero origin in the data.
 const LIT_VEL_LIMIT: u32 = 0x7b94;
@@ -121,10 +119,6 @@ const ORIGIN: u32 = 0x004f_f130;
 
 /// The stance change: flag, animation controller, the two mirrored direction quadwords and the
 /// negated floats and the last one.
-/// Animation controller: stance copy, root translation and root rotation quaternion.
-const ANIM_STANCE: u32 = 0x18;
-const ANIM_ROOT_POS: u32 = 0x30;
-const ANIM_ROOT_ROT: u32 = 0x40;
 /// `.lit4`: the half turn pi and the switch-stance root angle; the rotation axis in the data.
 const LIT_PI: u32 = 0x7b88;
 const LIT_HALF_ANGLE: u32 = 0x7b84;
@@ -177,13 +171,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-/// `sq` / `sqc2`.
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a & !15, q);
 }
 
 /// `vsub.xyzw`.
@@ -424,7 +411,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     // The flip: the pivot bone scaled by the character's scale, relative to the origin (z
     // cleared), doubled and rotated by the orientation.
     let (ch, bone_index) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
-    let bones = rd32(c, ch.wrapping_add(CH_BONES));
+    let bones = read_model(c, ch, |m| m.local_pos);
     let Some(bone) = local_pose_entry(c, ch, CH_BONES, bone_index) else {
         (c.hooks.fatal)(
             c,
@@ -433,15 +420,12 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
         );
         return Ok(false);
     };
-    let scale_w = rdf(c, ch.wrapping_add(CH_SCALE_W));
-    let scale_x = rdf(c, ch.wrapping_add(CH_SCALE_X));
+    let [scale_x, scale_y, scale_z, scale_w] = read_model(c, ch, |m| m.scale).map(FpuF32::from_f32);
     let bw = FpuF32(bone[3]);
     let bx = FpuF32(bone[0]);
     let bw = bw * scale_w;
-    let scale_y = rdf(c, ch.wrapping_add(CH_SCALE_Y));
     let bx = bx * scale_x;
     let by = FpuF32(bone[1]);
-    let scale_z = rdf(c, ch.wrapping_add(CH_SCALE_Z));
     let bz = FpuF32(bone[2]);
     let by = by * scale_y;
     let bz = bz * scale_z;
@@ -626,23 +610,23 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
         0x8000_0000
     };
     let origin = rdq(c, ORIGIN);
-    wrq(c, ctrl.wrapping_add(ANIM_ROOT_POS), origin);
+    with_anim(c, ctrl, |a| a.orientation_offset[0] = floats(origin));
     let (sin, cos) = sin_cos(c, angle)?;
     let sin = FpuF32(sin);
     let ax = rdf(c, ROOT_AXIS);
     let ay = rdf(c, ROOT_AXIS + 4);
     let az = rdf(c, ROOT_AXIS + 8);
     let quat = [
-        VuF32((sin * ax).0),
-        VuF32((sin * ay).0),
-        VuF32((sin * az).0),
-        VuF32(cos),
+        (sin * ax).to_f32(),
+        (sin * ay).to_f32(),
+        (sin * az).to_f32(),
+        f32::from_bits(cos),
     ];
-    wrq(c, ctrl.wrapping_add(ANIM_ROOT_ROT), quat);
+    with_anim(c, ctrl, |a| a.orientation_offset[1] = quat);
 
     // The stance copy and the mirrored state.
     let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32, r.rider_anim));
-    wr32(c, ctrl.wrapping_add(ANIM_STANCE), flag);
+    with_anim(c, ctrl, |a| a.is_flipped = flag as i32);
     let minus_one = VuF32(0xbf80_0000);
     with_rider(c, rider, |r| {
         for dir in [&mut r.ground_forward, &mut r.ground_side] {
@@ -835,6 +819,10 @@ mod tests {
     const PRED_POINT: u32 = 0x20;
     const PRED_STATE: u32 = 0xac;
     use super::*;
+    const CH_SCALE_X: u32 = 0x140;
+    const CH_SCALE_Y: u32 = 0x144;
+    const CH_SCALE_Z: u32 = 0x148;
+    const CH_SCALE_W: u32 = 0x14c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
 

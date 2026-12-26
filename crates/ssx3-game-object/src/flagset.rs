@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,8 +105,6 @@ const MODEL_POS: u32 = 0x10;
 const MODEL_BOX_MIN: u32 = 0x60;
 const MODEL_BOX_MAX: u32 = 0x6c;
 const MODEL_DRAW_ARG: u32 = 0x94;
-const MODEL_LOAD_BYTE: u32 = 0x7d;
-const MODEL_TABLE_SLOT: u32 = 0x7e;
 
 /// The render context (`D_004A5B80`): render-state stack top at `+0xe84`, virtual table at
 /// `+0x10d8` (slot 43 `+0x158`, cull slot 93 `+0x2e8`, draw slot 96 `+0x300`).
@@ -124,7 +123,6 @@ const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
 /// render-context pointer; `gp - 0x2b00` is the scroll threshold (0.001).
 const GP_UPDATE_ON: u32 = 0x1150;
 const GP_RENDER_ON: u32 = 0x1154;
-const GP_LOAD_TABLE: u32 = 0x16c8;
 const GP_RENDER_CTX: u32 = 0x2a90;
 const GP_SCROLL_EPS: u32 = 0x2b00;
 
@@ -807,23 +805,6 @@ pub(crate) fn copy_render_state(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// `IsLoaded(model)`: the load byte is `0xff`, or the load table's entry for the byte is in state
-/// 6 and the entry for the model's slot is in state 3.
-pub(crate) fn model_loaded(c: &mut Cpu, gp: u32, model: u32) -> bool {
-    let byte = c.lbu(model.wrapping_add(MODEL_LOAD_BYTE)) as u32;
-    if byte == 0xff {
-        return true;
-    }
-    let holder = rd32(c, gp.wrapping_add(GP_LOAD_TABLE));
-    let base = rd32(c, holder);
-    if rd32(c, base.wrapping_add(byte << 3).wrapping_add(0x24)) ^ 6 != 0 {
-        return false;
-    }
-    let slot = c.lh(model.wrapping_add(MODEL_TABLE_SLOT)) as u32;
-    let entry = base.wrapping_add(slot.wrapping_mul(0x18));
-    rd32(c, entry.wrapping_add(0x3f0)) == 3
-}
-
 /// Cull one model against the context's box test (slot 93, with the camera matrix slot 43 wrote
 /// into the hidden buffer at `frame+0x20`) and draw it through the group mesh (slot 7) or the
 /// context (slot 96).
@@ -967,7 +948,8 @@ pub fn cflag_manager_group_render(c: &mut Cpu, group_full: u64) -> R<()> {
             let mut i: u32 = 0;
             loop {
                 let model = roster[i as usize];
-                if model_loaded(c, gp, model) {
+                let cache = current_cache(c);
+                if instance_loaded(c, cache, model) {
                     render_group_model(c, ctx, (tex_v, tex_u, mesh), model, frame)?;
                 }
                 i += 1;
@@ -1112,6 +1094,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const MODEL_LOAD_BYTE: u32 = 0x7d;
+    const MODEL_TABLE_SLOT: u32 = 0x7e;
+    const GP_LOAD_TABLE: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset`).
     const GATE: u32 = DATA + 0x2b90;

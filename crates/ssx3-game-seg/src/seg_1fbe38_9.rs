@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,7 +70,6 @@ const WSCRIPT_FN_EVENT_MATCHES: u32 = 0x0030_3e60;
 /// `gp`-relative globals used by the world-script helpers.
 const GP_APP: u32 = 0x848;
 const GP_MANAGER: u32 = 0xce8;
-const GP_TAG_ROOT: u32 = 0x16c8;
 
 /// `cWScriptMan`: `Being` and the current instance record.
 const MANAGER_BEING: u32 = 0x00;
@@ -77,10 +77,6 @@ const MANAGER_INSTANCE: u32 = 0x290;
 
 /// `SSXApp` -> game -> AI -> riders[Being].
 const APP_GAME: u32 = 0x84;
-
-/// World-cache tag lookup: root -> section table (`+8`) -> section -> tag entries (`+0x1c`).
-const SECTIONS_LIST_OFFSET: u32 = 0x08;
-const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
 /// `cInstanceRecord` active node and the active node's animation-direction vtable slot.
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -355,17 +351,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let root = rd32(c, gp.wrapping_add(GP_TAG_ROOT));
-    let table = rd32(c, root);
-    let sections = rd32(c, table.wrapping_add(SECTIONS_LIST_OFFSET));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
-    let tag = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let index = tag >> 8;
-    if index == 0 { 0 } else { index << 2 }
+    find_instance(c, id)
 }
 
 /// Set the luno result slot `self + 8` to type 1, call `LUNO_REGISTER_AS_INT(self)` and store
@@ -751,6 +737,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GP_TAG_ROOT: u32 = 0x16c8;
+    const SECTIONS_LIST_OFFSET: u32 = 0x08;
+    const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

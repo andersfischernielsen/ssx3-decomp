@@ -40,6 +40,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -626,22 +627,9 @@ pub fn flex_rail_unregister_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn float_rail_reset_pos_from_instance_2(c: &mut Cpu, _this_full: u64, node_full: u64) -> R<()> {
     let node = node_full as u32;
     with_frame(c, 0x70, |c, frame| {
-        let world_ptr = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-        let world = c.lw(world_ptr as u32);
-        let inst_id = c.lw(node.wrapping_add(NODE_LINK_ID));
-        let sets = c.lw((world as u32).wrapping_add(0x8));
-        let idx0 = ((inst_id as u32) & 0xff).wrapping_shl(2);
-        let set_ptr = c.lw((sets as u32).wrapping_add(idx0));
-        let mut model: u64 = 0;
-        if set_ptr != 0 {
-            let refs = c.lw((set_ptr as u32).wrapping_add(0x1c));
-            let idx1 = ((inst_id as u32) >> 8).wrapping_shl(2);
-            let ref_val = c.lw((refs as u32).wrapping_add(idx1));
-            let p = (ref_val as u32) >> 8;
-            if p != 0 {
-                model = sx(p.wrapping_shl(2));
-            }
-        }
+        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+        let inst_id = c.lw(node.wrapping_add(NODE_LINK_ID)) as u32;
+        let model = sx(world_resource(c, world, Resource::Instance, inst_id));
         let bone = c.lw(node.wrapping_add(NODE_BONE));
         call_full(
             c,

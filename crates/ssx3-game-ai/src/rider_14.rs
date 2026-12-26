@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -515,7 +516,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     }
     let darkness = lit(c, LIT_DARKNESS);
     let (shadow, model) = read_rider(c, rider, |r| (r.shadow, r.anim_model));
-    let bones = rd32(c, model.wrapping_add(MODEL_SKEL));
+    let bones = read_model(c, model, |m| m.skel_matrices);
     // The projection reads the bone matrices through the typed array: it stays typed.
     c.g[T0][0] = sx(bones);
     c.g[T1][0] = 0;

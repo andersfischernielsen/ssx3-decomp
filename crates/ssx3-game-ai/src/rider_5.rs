@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -80,9 +81,6 @@ const POST_RESET_EVENT: u32 = 0x0030_99f8;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The controller's blend source word (`+0x20`, a 64-bit value the look and glance animations
-/// are started from).
-const ANIM_BLEND_SOURCE: u32 = 0x20;
 /// The number of slots of the other riders (`Rider::relations`).
 const SLOT_COUNT: usize = 6;
 /// The rider's AI object (`+0x6c0`, left raw: the `cBeing` base; a pointer into it goes to a
@@ -90,8 +88,6 @@ const SLOT_COUNT: usize = 6;
 const R_AI_OBJECT: u32 = 0x6c0;
 const AI_DELTA: u32 = 0x38;
 const AI_METHOD: u32 = 0x3c;
-/// The controller's layer-2 sequence word the reset clears (`+0x90`).
-const SEQ_RESET_WORD: u32 = 0x90;
 /// The marker (`sPathEntry`): position at `+8` (x, y, z), direction at `+0x14`.
 const MARKER_POS: u32 = 0x8;
 const MARKER_DIR: u32 = 0x14;
@@ -270,7 +266,7 @@ fn play_look(c: &mut Cpu, rider: u32, id: u32) -> R<()> {
     c.f[12] = MINUS_ONE.0;
     gcall(c, PLAY_ANIM, [anim, id, 0])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), u64::MAX);
+    with_anim(c, anim, |a| a.graft_mask = u64::MAX);
     Ok(())
 }
 
@@ -317,7 +313,7 @@ fn look_at_slot(
         r.relations[slot].last_taunt_tick = now as i32;
         (r.rider_anim, r.upper_body_bone_mask)
     });
-    c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), source);
+    with_anim(c, anim, |a| a.graft_mask = source);
     if behind.lt(off_abs) {
         return Ok(Some(ANIM_LOOK_BEHIND));
     }
@@ -358,7 +354,7 @@ fn glance_at_slot(c: &mut Cpu, rider: u32, slot: usize, heading: FpuF32) -> R<Op
     let (anim, source, side) = read_rider(c, rider, |r| {
         (r.rider_anim, r.head_bone_mask, r.is_riding_fakie as u32)
     });
-    c.sd(anim.wrapping_add(ANIM_BLEND_SOURCE), source);
+    with_anim(c, anim, |a| a.graft_mask = source);
     let left = off.lt(FpuF32::ZERO);
     Ok(Some(if left as u32 != side {
         ANIM_GLANCE_OTHER
@@ -542,7 +538,7 @@ fn a_rider_place_at_marker(c: &mut Cpu) {
 pub fn rider_reset_motion(c: &mut Cpu, this: u32, notify: bool) -> R<()> {
     let (motion, anim) = read_rider(c, this, |r| (ps2f::lanes(r.matrix[1]), r.rider_anim));
     let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, 2])?;
-    wr32(c, seq.wrapping_add(SEQ_RESET_WORD), 0);
+    with_sequence(c, seq, |s| s.time_scale = 0.0);
     let scale = VuF32(lit(c, LIT_RESET_SCALE).0);
     let velocity = vscale(motion, scale);
     let state = with_rider(c, this, |r| {
@@ -895,7 +891,7 @@ mod tests {
     fn idle_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, rem: u32, clock: f32, vel: [u32; 2]) {
         let now = 5000u32;
         put32(c, THIS + R_ANIM, ANIM);
-        put64(c, ANIM + ANIM_BLEND_SOURCE, rand64(r));
+        put64(c, ANIM + 0x20, rand64(r));
         put32(c, FX_BUSY, if seed % 9 == 4 { 0x12 } else { 0 });
         put32(c, FX_NOW, now);
         put32(c, FX_RAND, 100 * (r.next_u32() % 40) + rem);
@@ -1113,7 +1109,7 @@ mod tests {
             c.pc = 0x0011_df18;
             put32(c, THIS + R_ANIM, ANIM);
             put32(c, THIS + R_STATE, r.next_u32());
-            put32(c, SEQ + SEQ_RESET_WORD, r.next_u32());
+            put32(c, SEQ + 0x90, r.next_u32());
             for i in 0..4u32 {
                 let w = match (seed / 3 + i) % 5 {
                     0 => r.edge_f32(),

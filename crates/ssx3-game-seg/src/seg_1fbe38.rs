@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -47,7 +48,6 @@ const RESTORE_NODE_CTOR: u32 = 0x0035_0f60;
 
 const LUNO_NIL: u32 = 0x004c_9098;
 
-const GP_TAG_ROOT: u32 = 0x16c8;
 const GP_MANAGER: u32 = 0xce8;
 
 const ANIM_TEETER_TEMPLATE: u32 = 0x004f_b400;
@@ -78,8 +78,6 @@ const DEAD_FADE_NAME: u64 = 0x0048_9648;
 
 const MANAGER_INSTANCE: u32 = 0x290;
 const MANAGER_COLLIDE: u32 = 0x294;
-const SECTIONS_LIST_OFFSET: u32 = 0x08;
-const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const INSTANCE_FLAGS: u32 = 0x08;
@@ -156,17 +154,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let root = rd32(c, gp.wrapping_add(GP_TAG_ROOT));
-    let table = rd32(c, root);
-    let sections = rd32(c, table.wrapping_add(SECTIONS_LIST_OFFSET));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
-    let tag = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let index = tag >> 8;
-    if index == 0 { 0 } else { index.wrapping_shl(2) }
+    find_instance(c, id)
 }
 
 /// The factory parameter loop: each `(index, raw, kind)` record at `params` (16 bytes) stores
@@ -631,6 +619,8 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
+
+    const GP_TAG_ROOT: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38`).
     const GATE: u32 = DATA + 0x4480;

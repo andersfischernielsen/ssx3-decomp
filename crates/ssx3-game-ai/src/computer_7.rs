@@ -36,6 +36,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{GameModule, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -178,11 +180,8 @@ const AIM_HOLDER: u32 = 0x84;
 /// The model (`RiderModel`): the two quad arrays and the four scale floats.
 const MODEL_ARRAY_A: u32 = 0x24;
 const MODEL_ARRAY_B: u32 = 0x28;
+#[cfg(test)]
 const MODEL_SCALE: u32 = 0x140;
-
-/// The animation controller: the two quads `Rider_StartWipeout` sets.
-const CTL_ORIGIN: u32 = 0x30;
-const CTL_SPIN: u32 = 0x40;
 
 /// The rider interface's virtual slots (`{ short delta; short; fn }` at `vt + 8 * slot`): the
 /// rider's index, whether it attacks, and the animation speed setter.
@@ -513,7 +512,8 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32, out: u32) -> R<
     let origin = c.bus.read128(ORIGIN);
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = FpuF32::ZERO.0 ^ 0x8000_0000;
-    c.bus.write128(ctl + CTL_ORIGIN, origin);
+    let origin = quad_floats(origin);
+    with_anim(c, ctl, |a| a.orientation_offset[0] = origin);
     gcall(c, SIN_COS, [s + out, s + out + 4])?;
     let sin = rdf(c, s + out);
     let cos = rd32(c, s + out + 4);
@@ -525,8 +525,14 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32, out: u32) -> R<
     wr32(c, s, (sin * g0).0);
     wr32(c, s + 4, (sin * g1).0);
     let spin = c.bus.read128(s);
-    c.bus.write128(ctl + CTL_SPIN, spin);
+    let spin = quad_floats(spin);
+    with_anim(c, ctl, |a| a.orientation_offset[1] = spin);
     Ok(())
+}
+
+/// The four lanes of a quadword, exact bits.
+fn quad_floats(q: u128) -> [f32; 4] {
+    [0, 1, 2, 3].map(|i| f32::from_bits((q >> (32 * i)) as u32))
 }
 
 /// `void Rider_StartWipeout(Rider *rider, int anim, int kind, int word, Impact *hit /*t0*/)`
@@ -623,10 +629,7 @@ pub fn rider_start_wipeout(
             return Ok(());
         };
         let quat_b = quat_b.map(VuF32);
-        let m0 = rdf(c, model + MODEL_SCALE);
-        let m1 = rdf(c, model + MODEL_SCALE + 4);
-        let m2 = rdf(c, model + MODEL_SCALE + 8);
-        let m3 = rdf(c, model + MODEL_SCALE + 12);
+        let [m0, m1, m2, m3] = read_model(c, model, |m| m.scale).map(FpuF32::from_f32);
         let (p0, p1, p2, p3) = (FpuF32(p[0]), FpuF32(p[1]), FpuF32(p[2]), FpuF32(p[3]));
         let scaled: V4 = [
             VuF32((p0 * m0).0),

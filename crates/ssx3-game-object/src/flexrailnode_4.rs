@@ -32,6 +32,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -57,8 +58,6 @@ const ONE_BITS: u32 = 0x3f80_0000;
 /// `Instance` handle fields for the placement lookup and its world table.
 const NODE_MODEL_ID: u32 = 0x50;
 const NODE_BONE: u32 = 0x54;
-const WORLD_SETS: u32 = 0x08;
-const MODEL_SET_REFS: u32 = 0x1c;
 
 /// Contact pass: node position/accumulator/index, element axis and loop back edge.
 const INTERSECT_NODE_POS: u32 = 0x00;
@@ -159,22 +158,9 @@ fn vcross(a: V4, b: V4) -> V4 {
 pub fn spring_rail_init_pos_from_instance(c: &mut Cpu, _this_full: u64, node_full: u64) -> R<()> {
     let node = node_full as u32;
     with_frame(c, 0x70, |c, frame| {
-        let world_ptr = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-        let world = c.lw(world_ptr as u32);
-        let inst_id = c.lw(node.wrapping_add(NODE_MODEL_ID));
-        let sets = c.lw((world as u32).wrapping_add(WORLD_SETS));
-        let idx0 = ((inst_id as u32) & 0xff).wrapping_shl(2);
-        let set_ptr = c.lw((sets as u32).wrapping_add(idx0));
-        let mut model: u64 = 0;
-        if set_ptr != 0 {
-            let refs = c.lw((set_ptr as u32).wrapping_add(MODEL_SET_REFS));
-            let idx1 = ((inst_id as u32) >> 8).wrapping_shl(2);
-            let ref_val = c.lw((refs as u32).wrapping_add(idx1));
-            let p = (ref_val as u32) >> 8;
-            if p != 0 {
-                model = sx(p.wrapping_shl(2));
-            }
-        }
+        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+        let inst_id = rd32(c, node.wrapping_add(NODE_MODEL_ID));
+        let model = sx(world_resource(c, world, Resource::Instance, inst_id));
         let bone = c.lw(node.wrapping_add(NODE_BONE));
         call_full(
             c,
@@ -417,6 +403,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const WORLD_SETS: u32 = 0x08;
+    const MODEL_SET_REFS: u32 = 0x1c;
 
     /// This module's gate word, magic and fixture range (DATA + 0xb_0000 .. DATA + 0xb_9000).
     const GATE: u32 = DATA + 0x2c40;
