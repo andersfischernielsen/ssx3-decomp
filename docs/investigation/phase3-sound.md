@@ -662,8 +662,21 @@ phase-locks AutoDMA; DTS init also sets `SPDIF_MODE` 0x801, leaves MVOL 0 and cl
 0x0–0x5000. Nothing reads the PCM buffer or the encoded frame back (I), the EE never waits
 for T11 (V), and the status block, sequence numbers and tags 0/5 are as in stereo (V).
 
-**5.1.** The IOP has room for 6 planes, but SPU voices reach only the four corner speakers: in
-5-channel mode a SPU sound panned to the centre (gain on speaker 0 only) would be silent.
+**5.1.** The library's DTS 5.1 setup (the game never offered it) is DTS with five speakers
+(+0x47 = 5); `SND_ApplyConfig` then sets the LFE byte (+0x48 = 1), so six planes. Changing between
+four and five speakers needs the sound system built anew: the pan tables, the tag layout, the
+mixer and the IOP are sized for the count at init (V). The speakers (`virtualspkrcfg3d[4]`) are
+0 centre, 1 front right, 2 rear right, 3 rear left, 4 front left, and plane 5 is the LFE (V). The
+music's six channels L C R Ls Rs LFE (`srcchancfg3d[5]`) pan to their own speakers (layout 0),
+the LFE voice only onto plane 5 (V). The SPU reaches only the corners: `SNDDRV_applyVolume`
+gives core 0 speakers 4/1 and core 1 speakers 3/2, and the IOP adds its zero buffer (0x44c70) to
+planes 0 and 5. The library pans a centred SPU sound into the front pair itself (FL = FR = 0.707
+in `SND_ChannelApplyPan`), so nothing goes silent (V).
+
+Measured natively (2026-12-26): in the front end the music is one 6-voice channel whose LFE voice
+plays onto plane 5 at 0.70, but its centre and LFE channels hold only codec noise (peaks of 2 to
+4 of 32767): the centre and LFE speakers stay silent there. In ARA1 no channel has more than two
+voices; the centre carries the 3D sounds panned to the front (RMS 2337), uncorrelated with FL/FR.
 
 ### Native (2026-12-26)
 
@@ -674,6 +687,9 @@ for T11 (V), and the status block, sequence numbers and tags 0/5 are as in stere
   channel count halts with a message); `Spu2::render_next_parts` returns the per-core dry sums
   as values. The planes take the SPU sums rendered in the same tick, as the stereo path pairs
   its AutoDMA half with the voices (the PS2 lags the SPU part by a tick instead).
+- 5.1 (`SSX3_SURROUND=5.1`, the speaker menu's "5.1" entry): `SetOutputMode` sets mode 3 up
+  with five speakers and answers rebuild when the S/PDIF speaker count changes; the driver maps
+  the six planes to FL FR C LFE RL RR (planes 4, 1, 0, 5, 3, 2), with no SPU sum on C and LFE.
 - `SndDriver::tick` returns the layout with the frames; the planes map once to quad frames
   FL FR RL RR (planes 3, 0, 2, 1). `ssx3-audio` places them on the device's speakers or folds
   them to stereo (equal power, FL+RL → L, FR+RR → R).
