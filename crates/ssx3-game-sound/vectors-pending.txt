@@ -78,7 +78,6 @@ ini_parser::tests::reads_numbers_as_the_game_does
 ini_parser::tests::reads_random_texts_as_the_game_does
 music_config::tests::loop_files_overwrite_the_numbers_as_in_the_game
 music_config::tests::music_player_ctor_boundary
-output_mode::tests::set_output_mode_boundary
 path_platform::tests::path_get_track_stream_boundary
 path_platform::tests::path_plat_get_time_ms_boundary
 path_platform::tests::path_plat_timer_callback_boundary
