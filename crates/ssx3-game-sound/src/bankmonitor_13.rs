@@ -1232,6 +1232,7 @@ mod tests {
             typed,
             seeds,
             &|c, seed| {
+                c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 c.bus.write64(RESULT, 0);
@@ -1623,6 +1624,7 @@ mod tests {
             0x002b_4ae8,
             24,
             &|c, r, seed| {
+                c.pc = 0x002b_4ae8;
                 let w = match seed % 5 {
                     0 => 0,
                     1 => 0x7fff_ffff,

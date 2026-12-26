@@ -86,12 +86,13 @@ mod tests {
 
     /// Queues that are empty, hold one event, wrap round or are full; read positions outside the
     /// ring, negative ones included.
-    fn compare(original: GuestFn, typed: GuestFn) {
+    fn compare(entry: u32, original: GuestFn, typed: GuestFn) {
         fakes::boundary_mapped(
             original,
             typed,
             400,
             &|c, seed| {
+                c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 fill(c, &mut r, QUEUE, 2 + 3 * CAPACITY as u32);
                 let head = match seed % 4 {
@@ -122,6 +123,7 @@ mod tests {
     #[test]
     fn event_queue_pop_boundary() {
         compare(
+            0x0030_c820,
             |c| drain(c, s10::f_0030c820__generated),
             |c| drain(c, a_event_queue_pop),
         );
@@ -130,6 +132,7 @@ mod tests {
     #[test]
     fn event_queue_peek_boundary() {
         compare(
+            0x0030_c870,
             |c| drain(c, s10::f_0030c870__generated),
             |c| drain(c, a_event_queue_peek),
         );

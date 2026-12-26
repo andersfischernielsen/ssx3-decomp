@@ -1759,7 +1759,7 @@ mod tests {
             new_move_to_room_index,
             48,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_d800);
                 let self64 = if seed % 3 == 0 {
                     0xdead_beef_0000_0000u64 | SELF as u64
                 } else {
@@ -1818,7 +1818,7 @@ mod tests {
             new_get_kick_reason,
             32,
             &|c, seed| {
-                base(c, seed, ENTRY);
+                base(c, seed, 0x0025_da90);
                 c.g[A0][0] = sx(SELF);
                 let api = match seed % 5 {
                     0 => 0,
@@ -1862,7 +1862,7 @@ mod tests {
     #[test]
     fn lobby_man_ping_user_boundary() {
         fakes::boundary(old_ping_user, new_ping_user, 48, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_dd08);
             let self64 = if seed % 4 == 0 {
                 0x1234_5678_0000_0000u64 | SELF as u64
             } else {
@@ -1947,7 +1947,7 @@ mod tests {
             new_on_quick_play_reply,
             60,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_f030);
                 fill(c, &mut r, SELF, 0x100);
                 fill(c, &mut r, MSG, 4);
                 fill(c, &mut r, HEAP, 0x300);
@@ -2019,7 +2019,7 @@ mod tests {
     #[test]
     fn lobby_man_get_room_count_boundary() {
         fakes::boundary(old_get_room_count, new_get_room_count, 32, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_f120);
             c.g[A0][0] = sx(SELF);
             c.bus
                 .write32(SELF, if seed % 4 == 0 { 0 } else { 1 + seed % 3 });
@@ -2050,7 +2050,7 @@ mod tests {
     #[test]
     fn lobby_man_get_room_name_boundary() {
         fakes::boundary(old_get_room_name, new_get_room_name, 40, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_f150);
             c.g[A0][0] = sx(SELF);
             c.bus
                 .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 4 });
@@ -2092,7 +2092,7 @@ mod tests {
     #[test]
     fn lobby_man_is_room_flagged_boundary() {
         fakes::boundary(old_is_room_flagged, new_is_room_flagged, 40, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_f180);
             c.g[A0][0] = sx(SELF);
             c.bus
                 .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 4 });
@@ -2142,7 +2142,7 @@ mod tests {
             new_get_room_user_count,
             32,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_f1b0);
                 c.g[A0][0] = sx(SELF);
                 c.bus
                     .write32(SELF, if seed % 4 == 0 { 0 } else { 1 + seed % 3 });
@@ -2180,7 +2180,7 @@ mod tests {
             new_get_room_user_name,
             48,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_f1e0);
                 c.g[A0][0] = sx(SELF);
                 c.bus
                     .write32(SELF, if seed % 6 == 0 { 0 } else { 1 + seed % 4 });
@@ -2247,7 +2247,7 @@ mod tests {
             new_is_room_user_flagged,
             44,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_f248);
                 c.g[A0][0] = sx(SELF);
                 c.bus
                     .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 4 });
@@ -2294,7 +2294,7 @@ mod tests {
     #[test]
     fn lobby_man_is_in_room_boundary() {
         fakes::boundary(old_is_in_room, new_is_in_room, 44, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_f430);
             c.g[A0][0] = sx(SELF);
             c.bus
                 .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 3 });
@@ -2337,7 +2337,7 @@ mod tests {
             new_reset_chal_state,
             24,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_f858);
                 c.g[A0][0] = sx(SELF);
                 let api = match seed % 4 {
                     0 => DATA + 0x21000,
@@ -2373,7 +2373,7 @@ mod tests {
             new_accept_challenge,
             40,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0025_fb58);
                 let self64 = if seed % 4 == 0 {
                     0xdead_beef_0000_0000u64 | SELF as u64
                 } else {
@@ -2425,7 +2425,7 @@ mod tests {
     #[test]
     fn lobby_man_send_lock_chal_boundary() {
         fakes::boundary(old_send_lock_chal, new_send_lock_chal, 60, &|c, seed| {
-            let mut r = base(c, seed, ENTRY);
+            let mut r = base(c, seed, 0x0025_fc70);
             fill(c, &mut r, HEAP, 0x120);
             let self64 = if seed % 4 == 0 {
                 0xdead_beef_0000_0000u64 | SELF as u64
@@ -2520,7 +2520,7 @@ mod tests {
             new_reset_account_info,
             16,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0026_0f10);
                 fill(c, &mut r, SELF, 0xc0);
                 c.g[A0][0] = sx(SELF);
                 let ans = match seed % 4 {
@@ -2548,7 +2548,7 @@ mod tests {
             new_buddy_man_create,
             28,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0026_0f80);
                 fill(c, &mut r, HEAP, 0x120);
                 let slot = HEAP + if seed % 2 == 0 { 0x100 } else { 0x180 };
                 let alloc = if seed % 3 == 0 {
@@ -2589,7 +2589,7 @@ mod tests {
             new_buddy_man_destroy,
             64,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0026_1008);
                 let mgr1 = match seed % 5 {
                     0 => SELF as u64,
                     1 => 0x8000_0000u64,
@@ -2667,7 +2667,7 @@ mod tests {
             new_buddy_man_clear_messages,
             48,
             &|c, seed| {
-                let mut r = base(c, seed, ENTRY);
+                let mut r = base(c, seed, 0x0026_1070);
                 fill(c, &mut r, LIST, 0x100);
                 c.g[A0][0] = sx(SELF);
                 let n = match seed % 6 {

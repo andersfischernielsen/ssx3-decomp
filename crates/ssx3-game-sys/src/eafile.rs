@@ -5686,7 +5686,7 @@ mod tests {
         c.bus.write32(0x0045_0de4, seed / 12 % 2);
         c.g[A0][0] = match seed % 3 {
             0 => 0,
-            1 => 0xffff_ffff,
+            1 => sx(u32::MAX),
             _ => (DATA + 0x400) as u64,
         };
     }
@@ -8254,7 +8254,10 @@ mod tests {
             pointer,
             owned,
             8,
-            &|c, seed| size_fixture(c, seed, 0x3e1a71, 0x003e_1a70),
+            &|c, seed| {
+                fakes::may_not_return();
+                size_fixture(c, seed, 0x3e1a71, 0x003e_1a70)
+            },
             lmap,
             &[],
         );

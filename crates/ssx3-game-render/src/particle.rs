@@ -1108,6 +1108,7 @@ mod tests {
             a_dynamic_emitter_spawn(c);
         }
         fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+            c.pc = 0x0037_10d0;
             let mut r = prepare(c, seed, 0x3710_d0);
             let e = F + 0x1000;
             let pos_arg = F + 0x100;
@@ -1190,6 +1191,7 @@ mod tests {
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+            c.pc = 0x0037_14b8;
             let mut r = prepare(c, seed, 0x3714_b8);
             let e = F + 0x1000;
             c.bus.write32(GATE, MAGIC);
@@ -1218,6 +1220,7 @@ mod tests {
             a_memitter_dtor(c);
         }
         fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+            c.pc = 0x0037_14f8;
             let mut r = prepare(c, seed, 0x3714_f8);
             let e = F + 0x1000;
             c.bus.write32(GATE, MAGIC);
@@ -1253,6 +1256,7 @@ mod tests {
             a_memitter_reset_particles(c);
         }
         fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            c.pc = 0x0037_1600;
             let mut r = prepare(c, seed, 0x3716_00);
             let e = F + 0x1000;
             let colours = F + 0x2000;
@@ -1376,6 +1380,7 @@ mod tests {
             a_dynamic_emitter_spawn_at(c);
         }
         fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+            c.pc = 0x0037_17c0;
             let mut r = prepare(c, seed, 0x3717_c0);
             let e = F + 0x1000;
             let colours = F + 0x2000;
@@ -1449,6 +1454,7 @@ mod tests {
             a_rail_tube_dtor(c);
         }
         fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            c.pc = 0x0037_2660;
             let mut r = prepare(c, seed, 0x3726_60);
             let e = F + 0x1000;
             c.bus.write32(GATE, MAGIC);
@@ -1496,6 +1502,7 @@ mod tests {
             new_entry,
             32,
             &|c, seed| {
+                c.pc = 0x0037_2aa0;
                 let mut r = prepare(c, seed, 0x372a_a0);
                 let e = F + 0x1000;
                 fill(c, &mut r, e, 0x20 / 4);
@@ -1538,6 +1545,7 @@ mod tests {
             new_entry,
             32,
             &|c, seed| {
+                c.pc = 0x0037_2b30;
                 let mut r = prepare(c, seed, 0x372b_30);
                 let e = F + 0x1000;
                 fill(c, &mut r, e, 0x40 / 4);
@@ -1570,6 +1578,7 @@ mod tests {
             new_entry,
             96,
             &|c, seed| {
+                c.pc = 0x0037_4a88;
                 let mut r = prepare(c, seed, 0x374a_88);
                 let cache = F + 0x1000;
                 let items = F + 0x2000;
@@ -1629,6 +1638,7 @@ mod tests {
             new_entry,
             32,
             &|c, seed| {
+                c.pc = 0x0037_4c90;
                 let mut r = prepare(c, seed, 0x374c_90);
                 let e = F + 0x1000;
                 fill(c, &mut r, e, 0x20 / 4);
@@ -1658,6 +1668,7 @@ mod tests {
             a_bezier_man_base_dtor(c);
         }
         fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            c.pc = 0x0037_4ca8;
             let mut r = prepare(c, seed, 0x374c_a8);
             let e = F + 0x1000;
             c.bus.write32(GATE, MAGIC);
@@ -1696,6 +1707,7 @@ mod tests {
             new_entry,
             32,
             &|c, seed| {
+                c.pc = 0x0037_4ce0;
                 let mut r = prepare(c, seed, 0x374c_e0);
                 let s = F + 0x1000;
                 fill(c, &mut r, s, 0x1a0 / 4);

@@ -266,7 +266,8 @@ mod tests {
     /// The fixture of `Rider_SetMainState` and `Rider_SetSubState`: a random state word of the
     /// owner (both in and out of the table range the `RiderBase` switches test) and a new
     /// state 0..7 (the argument reaches the callee).
-    fn set_state_setup(c: &mut Cpu, seed: u32, salt: u64) {
+    fn set_state_setup(c: &mut Cpu, seed: u32, entry: u32, salt: u64) {
+        c.pc = entry;
         let mut r = fakes::machine(c, seed, salt, 0);
         rider_owner(c, &mut r);
         let state = r.next_u32() % 7;
@@ -279,7 +280,7 @@ mod tests {
             ssx3_ee::s00::f_0011fe78__generated,
             a_rider_set_main_state,
             SEEDS,
-            &|c, seed| set_state_setup(c, seed, 0x4e38_0a01),
+            &|c, seed| set_state_setup(c, seed, 0x0011_fe78, 0x4e38_0a01),
             fakes::kernel_map,
             &[],
         );
@@ -291,7 +292,7 @@ mod tests {
             ssx3_ee::s00::f_0011fec8__generated,
             a_rider_set_sub_state,
             SEEDS,
-            &|c, seed| set_state_setup(c, seed, 0x4e38_0a02),
+            &|c, seed| set_state_setup(c, seed, 0x0011_fec8, 0x4e38_0a02),
             fakes::kernel_map,
             &[],
         );

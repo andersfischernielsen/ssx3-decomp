@@ -1925,6 +1925,7 @@ mod tests {
     #[test]
     fn world_trigger_instance_ctor_boundary() {
         run_leaf(old_instance_ctor, new_instance_ctor, 40, &|c, r, seed| {
+            c.pc = 0x002b_4b70;
             let this = FIX + 0x1000;
             fill_random(c, r, this, WTI_SIZE / 4);
             let armed = if seed % 3 == 0 {
@@ -1980,6 +1981,7 @@ mod tests {
             new_instance_matches,
             60,
             &|c, r, seed| {
+                c.pc = 0x002b_4c08;
                 let t = FIX + 0x1000;
                 fill_random(c, r, t, 0x40 / 4);
                 let w4 = (r.next_u32() & 0x7fff_ffff) | 1;
@@ -2027,6 +2029,7 @@ mod tests {
     #[test]
     fn world_trigger_instance_reset_boundary() {
         run_leaf(old_instance_reset, new_instance_reset, 32, &|c, r, seed| {
+            c.pc = 0x002b_5898;
             let this = FIX + 0x1000;
             fill_random(c, r, this, WTI_SIZE / 4);
             let armed = if seed % 3 == 0 {
@@ -2158,6 +2161,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_find_free_instance_boundary() {
         run_leaf(old_find_free, new_find_free, 80, &|c, r, seed| {
+            c.pc = 0x002b_5b90;
             let mgr = FIX + 0x1000;
             let array = FIX + 0x2000;
             fill_random(c, r, mgr, 0x20 / 4);
@@ -2669,6 +2673,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_is_duplicate_active_boundary() {
         run_leaf(old_is_duplicate, new_is_duplicate, 100, &|c, r, seed| {
+            c.pc = 0x002b_66e8;
             let mgr = FIX + 0x1000;
             let array = FIX + 0x2000;
             fill_random(c, r, mgr, 0x20 / 4);
@@ -2749,6 +2754,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_is_trigger_flag4_boundary() {
         run_leaf(old_flag4, new_flag4, 80, &|c, r, seed| {
+            c.pc = 0x002b_67d8;
             let mgr = FIX + 0x1000;
             let table = FIX + 0x2000;
             fill_random(c, r, mgr, 0x20 / 4);
@@ -2790,6 +2796,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_is_trigger_flag8_boundary() {
         run_leaf(old_flag8, new_flag8, 80, &|c, r, seed| {
+            c.pc = 0x002b_6988;
             let mgr = FIX + 0x1000;
             let table = FIX + 0x2000;
             fill_random(c, r, mgr, 0x20 / 4);
@@ -2840,6 +2847,7 @@ mod tests {
             old_was_played(c);
         };
         run_leaf(old, new_was_played, 120, &|c, r, seed| {
+            c.pc = 0x002b_6808;
             let mgr = FIX + 0x1000;
             fill_random(c, r, mgr, 0x340 / 4);
             let count: u32 = match seed % 8 {
@@ -2964,6 +2972,7 @@ mod tests {
             a_world_trigger_manager_reset_played_list,
             32,
             &|c, r, _seed| {
+                c.pc = 0x002b_6900;
                 let mgr = FIX + 0x1000;
                 fill_random(c, r, mgr, 0x340 / 4);
                 c.g[A0][0] = sx(mgr);
@@ -3058,6 +3067,7 @@ mod tests {
             a_world_trigger_manager_flag_all_active,
             40,
             &|c, r, seed| {
+                c.pc = 0x002b_6a68;
                 let mgr = FIX + 0x1000;
                 let array = FIX + 0x2000;
                 fill_random(c, r, mgr, 0x20 / 4);
@@ -3097,6 +3107,7 @@ mod tests {
             new_world_sound_ctor,
             32,
             &|c, r, _seed| {
+                c.pc = 0x002b_6aa0;
                 let this = FIX + 0x1000;
                 fill_random(c, r, this, 0x240 / 4);
                 for i in 0..4u32 {
@@ -3258,6 +3269,7 @@ mod tests {
             a_c_world_sound_remove_emitter,
             64,
             &|c, r, seed| {
+                c.pc = 0x002b_77c0;
                 let this = FIX + 0x1000;
                 fill_random(c, r, this, 0x240 / 4);
                 let mode = seed % 5;
@@ -3465,6 +3477,7 @@ mod tests {
             new_is_type5,
             120,
             &|c, seed| {
+                c.pc = 0x002b_5838;
                 let mut r = core_machine(c, seed, 0x2b5838);
                 core_manager(c, &mut r, seed);
                 let idx: u64 = match seed % 9 {
@@ -3521,6 +3534,7 @@ mod tests {
             new_trigger_to_patch_value,
             180,
             &|c, seed| {
+                c.pc = 0x002b_63d0;
                 let mut r = core_machine(c, seed, 0x2b63d0);
                 core_manager(c, &mut r, seed);
                 fill_random(c, &mut r, C_OUT, 0x20);
@@ -3588,6 +3602,7 @@ mod tests {
             new_any_trigger_flagged,
             200,
             &|c, seed| {
+                c.pc = 0x002b_6740;
                 let mut r = core_machine(c, seed, 0x2b6740);
                 fill_random(c, &mut r, C_WSOUND, 0x100);
                 fill_random(c, &mut r, C_TDATA, 0x40);

@@ -369,10 +369,11 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
 
 fn a_snd_play_params_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let this = arg(c, 0);
+    let this = c.g[A0][0];
     let in_charge = arg(c, 1);
     let audio_mode = arg(c, 2);
-    if snd_play_params_ctor(c, this, in_charge, audio_mode).is_ok() {
+    if snd_play_params_ctor(c, this as u32, in_charge, audio_mode).is_ok() {
+        c.g[V0][0] = this;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -629,7 +630,7 @@ mod tests {
         put32(c, THIS, VBASE);
         put32(c, VBASE + 4, r.next_u32());
         fill(c, &mut r, ARENA, 0x1000);
-        c.g[A0][0] = sx(THIS);
+        c.g[A0][0] = u64::from(seed % 3) << 32 | sx(THIS);
         c.g[A1][0] = (seed % 2) as u64;
         let mode = [0u32, 1, 2, 5, 0xffff_ffff][((seed / 2) % 5) as usize];
         c.g[A2][0] = sx(mode);

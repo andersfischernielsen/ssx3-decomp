@@ -862,6 +862,7 @@ mod tests {
             a_ssx_audio_system_play_ground_wall_hit_sound,
             32,
             &|c, seed| {
+                c.pc = 0x0029_89a8;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_89a8, 0);
                 arm(c);
                 fill(c, &mut r, RIDER, 0x880 / 4);
@@ -904,6 +905,7 @@ mod tests {
             a_ssx_audio_system_on_rider_reset,
             48,
             &|c, seed| {
+                c.pc = 0x0029_a220;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_a220, 0);
                 arm(c);
                 fill(c, &mut r, RIDER, 0x880 / 4);
@@ -970,6 +972,7 @@ mod tests {
             new_load_trigger_bank,
             40,
             &|c, seed| {
+                c.pc = 0x0029_b818;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_b818, 0);
                 arm(c);
                 fill(c, &mut r, SYS, 0x5900 / 4);
@@ -1054,6 +1057,7 @@ mod tests {
             a_ssx_audio_system_empty_trigger_update,
             8,
             &|c, seed| {
+                c.pc = 0x0029_b960;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_b960, 0);
                 arm(c);
                 fill(c, &mut r, CFG, 0x80 / 4);
@@ -1078,6 +1082,7 @@ mod tests {
             a_ssx_audio_on_start_light,
             96,
             &|c, seed| {
+                c.pc = 0x0029_c420;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_c420, 0);
                 arm(c);
                 sound_state(c, &mut r, seed % 4, (seed / 4) % 4);

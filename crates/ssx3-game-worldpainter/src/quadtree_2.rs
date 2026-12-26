@@ -1570,7 +1570,7 @@ mod tests {
     const NAME: u32 = F + 0x5000;
     const TABLE: u32 = F + 0x6000;
     const VT: u32 = F + 0x7000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     const SLOT_MEMSET: u32 = 0;
     const SLOT_STRCPY: u32 = 1;

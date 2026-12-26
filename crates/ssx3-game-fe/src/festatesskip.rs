@@ -1989,6 +1989,7 @@ mod tests {
     /// (the three signs of the distance, the zero distance counting as one); natural scale
     /// zero (division by zero) and nonzero; one fake call unwinding.
     fn wobble_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x001f_14b0;
         let mut r = machine(c, seed, 0x1f14b0);
         // The font: direct entries `first..=last`, then sorted entries above `last`.
         let first: u32 = sel(seed, 1, &[0x30, 0x41, 0x21, 0x30]);
@@ -2137,6 +2138,7 @@ mod tests {
     /// both aligned and unaligned colour pointers, a text call that moves `pos[0]` behind the
     /// caller's back, one that swaps the font, and one fake call unwinding.
     fn icon_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x001e_95a0;
         let mut r = machine(c, seed, 0x1e95a0);
         graphics_manager(c, &mut r, seed);
         for object in [ICON_OBJ, ICON_FONT, ICON_FONT2] {
@@ -2306,6 +2308,7 @@ mod tests {
     /// engine, previews and audio update); slots with zero and nonzero deltas; one fake call
     /// unwinding.
     fn render_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x001a_2208;
         let mut r = machine(c, seed, 0x1a2208);
         difftest::elf_image(c);
         graphics_manager(c, &mut r, seed);
@@ -2362,6 +2365,7 @@ mod tests {
     /// and constructor-result areas are prefilled with random data. The allocator and
     /// constructors answer high-word-set pointers; the chat halfword comes from the ELF image.
     fn popup_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0020_bab8;
         let mut r = machine(c, seed, 0x20bab8);
         difftest::elf_image(c);
         for object in [POPUP_WORLD, POPUP_APP, POPUP_UI] {

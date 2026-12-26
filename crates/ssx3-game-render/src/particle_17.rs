@@ -1307,6 +1307,7 @@ mod tests {
             new_entry,
             160,
             &|c, seed| {
+                c.pc = 0x0037_39d0;
                 let mut r = prepare(c, seed, 0x0037_39d0, 0);
                 let cache = F + 0x1000;
                 fill(c, &mut r, cache, 0x1e4 / 4);
@@ -1366,6 +1367,7 @@ mod tests {
             new_entry,
             160,
             &|c, seed| {
+                c.pc = 0x0037_df40;
                 let mut r = prepare(c, seed, 0x0037_df40, 0);
                 let obj = F + 0x1000;
                 let vec = F + 0x20000;
@@ -1430,6 +1432,7 @@ mod tests {
             new_entry,
             72,
             &|c, seed| {
+                c.pc = 0x0038_3770;
                 let mut r = prepare(c, seed, 0x0038_3770, 0);
                 elf_image(c);
                 let obj = F + 0x1000;
@@ -1498,6 +1501,7 @@ mod tests {
             new_entry,
             120,
             &|c, seed| {
+                c.pc = 0x0038_65e8;
                 let mut r = prepare(c, seed, 0x0038_65e8, 0);
                 let nodes = F + 0x10000;
                 let recs = F + 0x12000;
@@ -1555,6 +1559,7 @@ mod tests {
             new_entry,
             160,
             &|c, seed| {
+                c.pc = 0x0038_6d10;
                 let mut r = prepare(c, seed, 0x0038_6d10, 0);
                 let mesh = F + 0x10000;
                 fill(c, &mut r, mesh, 0x100 / 4);
@@ -1618,6 +1623,7 @@ mod tests {
             new_entry,
             96,
             &|c, seed| {
+                c.pc = 0x0039_3008;
                 let mut r = prepare(c, seed, 0x0039_3008, 0);
                 c.g[A0][0] = match seed % 4 {
                     0 => 0,
@@ -1648,6 +1654,7 @@ mod tests {
             new_entry,
             200,
             &|c, seed| {
+                c.pc = 0x0039_43c0;
                 let mut r = prepare(c, seed, 0x0039_43c0, 0);
                 let table = F + 0x20000 + (seed % 8);
                 let index = (seed / 8) % 4;
@@ -1698,6 +1705,7 @@ mod tests {
             new_entry,
             60,
             &|c, seed| {
+                c.pc = 0x0039_47d8;
                 let mut r = prepare(c, seed, 0x0039_47d8, 0);
                 let self_obj = F + 0x1000;
                 let table = F + 0x4000;
@@ -1781,6 +1789,7 @@ mod tests {
             new_entry,
             200,
             &|c, seed| {
+                c.pc = 0x0039_5ed8;
                 let mut r = prepare(c, seed, 0x0039_5ed8, 0);
                 let obj = F + 0x1000;
                 let cam = F + 0x8000;
@@ -1857,6 +1866,7 @@ mod tests {
             new_entry,
             96,
             &|c, seed| {
+                c.pc = 0x0039_60e8;
                 let mut r = prepare(c, seed, 0x0039_60e8, 0);
                 c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1893,6 +1903,7 @@ mod tests {
             new_entry,
             200,
             &|c, seed| {
+                c.pc = 0x0037_26c8;
                 let mut r = prepare(c, seed, 0x0037_26c8, 0);
                 fill(c, &mut r, TUBE, 0x20 / 4);
                 fill(c, &mut r, PTS - 0x40, 0x200 / 4);

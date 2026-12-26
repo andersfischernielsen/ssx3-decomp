@@ -78,6 +78,13 @@ impl Default for Digest {
     }
 }
 
+/// A register value; one inside `stack` (a pointer into the frames below the fixture's `sp`, laid
+/// out as each side likes) counts as one token.
+pub fn value_or_stack(v: u64, stack: &std::ops::Range<u32>) -> u64 {
+    let on_stack = stack.contains(&(v as u32));
+    if on_stack { 0x5ac_0000_0000_5ac } else { v }
+}
+
 impl Digest {
     pub fn u64(&mut self, v: u64) {
         self.h = mix(self.h ^ v).wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -146,25 +153,17 @@ impl Digest {
         }
     }
 
-    /// One boundary call; values inside `stack` (pointers into the frames below the fixture's
-    /// `sp`, laid out as each side likes) count as one token.
+    /// One boundary call, its arguments as [`value_or_stack`] counts them.
     pub fn call(&mut self, k: &BoundaryCall, stack: &std::ops::Range<u32>) {
-        let norm = |v: u64| {
-            if stack.contains(&(v as u32)) {
-                0x5ac_0000_0000_5ac
-            } else {
-                v
-            }
-        };
         self.u64(k.args[0]);
         for &v in &k.args[1..5] {
-            self.u64(norm(v));
+            self.u64(value_or_stack(v, stack));
         }
         for &v in &k.args[5..] {
             self.u64(v);
         }
         for &v in &k.extra {
-            self.u64(norm(v));
+            self.u64(value_or_stack(v, stack));
         }
     }
 }

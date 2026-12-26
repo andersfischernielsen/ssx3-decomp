@@ -198,6 +198,7 @@ mod tests {
             |c| keep_results(c, 1),
             100,
             &|c, seed| {
+                c.pc = 0x0040_f8a0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();

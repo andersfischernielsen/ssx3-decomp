@@ -350,6 +350,7 @@ mod tests {
             a_world_sound_query_tree_node,
             8,
             &|c, seed| {
+                c.pc = 0x002b_83f8;
                 // One emitter at the root and no children.
                 query_fixture(c, 22);
                 put32(c, LIST + LIST_COUNT, [66, 67, 70, 71][seed as usize % 4]);
@@ -372,7 +373,10 @@ mod tests {
             ssx3_ee::s08::f_002b83f8__generated,
             a_world_sound_query_tree_node,
             SEEDS,
-            &|c, seed| query_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002b_83f8;
+                query_fixture(c, seed)
+            },
         );
     }
 

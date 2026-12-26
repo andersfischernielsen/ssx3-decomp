@@ -1925,6 +1925,7 @@ mod tests {
     fn renderer_vblank_start_intc_boundary() {
         fakes::boundary(old_vblank, new_vblank, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_25c0);
+            fakes::may_not_return(); // the assertion
             arm(c);
             let cause: u64 = if seed % 4 != 0 {
                 2

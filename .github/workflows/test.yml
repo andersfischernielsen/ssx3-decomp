@@ -66,6 +66,10 @@ jobs:
       - name: No generated bodies in production code
         run: python3 tools/prod_generated.py --check
 
+      # The results a boundary test compares are looked up by its fixture's `pc`.
+      - name: Fixtures name the function they test
+        run: python3 tools/fixture_pc.py
+
       - name: Python tools
         run: python3 -m py_compile tools/*.py
 

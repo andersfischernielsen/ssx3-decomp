@@ -134,10 +134,10 @@ pub fn date_is_leap_year(year: i32) -> bool {
     year & 3 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
-/// `void Time_AddSeconds(&seconds, &minutes, &hours, extra)` (0x2c7328): add `extra` seconds to
-/// the wall-clock fields and fold them back into one day (the day count is dropped; a negative
+/// `int Time_AddSeconds(&seconds, &minutes, &hours, extra)` (0x2c7328): add `extra` seconds to
+/// the wall-clock fields, fold them back into one day and return the days carried (a negative
 /// total keeps its sign, as the signed C division does).
-pub fn time_add_seconds(c: &mut Cpu, seconds: u32, minutes: u32, hours: u32, extra: i32) {
+pub fn time_add_seconds(c: &mut Cpu, seconds: u32, minutes: u32, hours: u32, extra: i32) -> i32 {
     let h = c.lw(hours) as i32;
     let m = c.lw(minutes) as i32;
     let s = c.lw(seconds) as i32;
@@ -151,6 +151,7 @@ pub fn time_add_seconds(c: &mut Cpu, seconds: u32, minutes: u32, hours: u32, ext
     c.sw(hours, ((of_day / 3600) % 24) as u32 as u64);
     c.sw(minutes, (all_minutes % 60) as u32 as u64);
     c.sw(seconds, (of_day % 60) as u32 as u64);
+    total / 86400
 }
 
 // --- Memory and strings. -----------------------------------------------------------------------
@@ -358,8 +359,8 @@ fn a_date_is_leap_year(c: &mut Cpu) {
 }
 
 fn a_time_add_seconds(c: &mut Cpu) {
-    time_add_seconds(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4) as i32);
-    ret(c);
+    let days = time_add_seconds(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4) as i32);
+    leaf(c, days as u32);
 }
 
 fn a_memmove(c: &mut Cpu) {

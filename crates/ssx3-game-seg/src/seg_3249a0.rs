@@ -332,8 +332,10 @@ mod tests {
         static FATAL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
 
-    fn rec_fatal(_: &mut Cpu, _: u32, _: &str) {
+    /// Counts the halt and goes on in the caller, as after the old body's syscall.
+    fn rec_fatal(c: &mut Cpu, _: u32, _: &str) {
         FATAL.with(|f| f.set(f.get() + 1));
+        c.pc = c.g[RA][0] as u32;
     }
 
     /// The old body's syscall as the typed side treats it: a removed service is dropped with

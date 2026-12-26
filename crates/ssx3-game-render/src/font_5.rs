@@ -1529,6 +1529,7 @@ mod tests {
                     $new,
                     8,
                     &|c, seed| {
+                        c.pc = $entry;
                         let _r = prepare(c, seed, ($entry) as u64);
                     },
                     fakes::kernel_map,
@@ -1694,6 +1695,7 @@ mod tests {
     fn defer_man_ctor_boundary() {
         install_fakes();
         fakes::boundary(old_defer_man_ctor, new_defer_man_ctor, 4, &|c, seed| {
+            c.pc = 0x0039_4d50;
             let mut r = prepare(c, seed, 0x0039_4d50);
             fill(c, &mut r, DEFER_MAN, 0x69cc0 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | DEFER_MAN as u64;
@@ -1719,6 +1721,7 @@ mod tests {
             new_ui_engine_store_word,
             16,
             &|c, seed| {
+                c.pc = 0x0039_7138;
                 let mut r = prepare(c, seed, 0x0039_7138);
                 let dst = OBJ + 0x100 + 4 * (seed & 7);
                 fill(c, &mut r, dst, 4);
@@ -1769,7 +1772,10 @@ mod tests {
             old_font_draw_text_varargs_2,
             new_font_draw_text_varargs_2,
             8,
-            &|c, seed| varargs_setup(c, seed, 0x0021_d160),
+            &|c, seed| {
+                c.pc = 0x0021_d160;
+                varargs_setup(c, seed, 0x0021_d160)
+            },
         );
     }
 
@@ -1788,7 +1794,10 @@ mod tests {
             old_font_draw_text_centered_varargs_2,
             new_font_draw_text_centered_varargs_2,
             8,
-            &|c, seed| varargs_setup(c, seed, 0x0022_23e8),
+            &|c, seed| {
+                c.pc = 0x0022_23e8;
+                varargs_setup(c, seed, 0x0022_23e8)
+            },
         );
     }
 
@@ -1843,6 +1852,7 @@ mod tests {
     fn font_free_boundary() {
         install_fakes();
         fakes::boundary(old_font_free, new_font_free, 32, &|c, seed| {
+            c.pc = 0x0039_19e8;
             font_free_setup(c, seed)
         });
     }
@@ -1948,7 +1958,10 @@ mod tests {
             old_font_find_line_break_w,
             new_font_find_line_break_w,
             90,
-            &|c, seed| find_line_break_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x0039_2680;
+                find_line_break_setup(c, seed)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1987,7 +2000,10 @@ mod tests {
             old_font_draw_text_centered_w,
             new_font_draw_text_centered_w,
             32,
-            &|c, seed| wide_setup(c, seed, 0x0039_2980),
+            &|c, seed| {
+                c.pc = 0x0039_2980;
+                wide_setup(c, seed, 0x0039_2980)
+            },
         );
     }
 
@@ -2006,7 +2022,10 @@ mod tests {
             old_font_draw_text_right_w,
             new_font_draw_text_right_w,
             32,
-            &|c, seed| wide_setup(c, seed, 0x0039_2ad0),
+            &|c, seed| {
+                c.pc = 0x0039_2ad0;
+                wide_setup(c, seed, 0x0039_2ad0)
+            },
         );
     }
 
@@ -2029,6 +2048,7 @@ mod tests {
             new_fx_trail_set_flag_a4,
             16,
             &|c, seed| {
+                c.pc = 0x0039_2de8;
                 let mut r = prepare(c, seed, 0x0039_2de8);
                 fill(c, &mut r, OBJ + 0xa0, 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2060,6 +2080,7 @@ mod tests {
             new_vfx_component_base_dtor,
             32,
             &|c, seed| {
+                c.pc = 0x0039_6160;
                 let mut r = prepare(c, seed, 0x0039_6160);
                 fill(c, &mut r, OBJ, 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2417,6 +2438,7 @@ mod tests {
             new_bezier_man_base_v19_00394b88,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4b88;
                 let mut r = prepare(c, seed, 0x0039_4b88);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2442,6 +2464,7 @@ mod tests {
             new_bezier_man_base_v20_00394b90,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4b90;
                 let mut r = prepare(c, seed, 0x0039_4b90);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2466,6 +2489,7 @@ mod tests {
             new_ps2_bezier_man_set_lod_near_dist_00394bc0,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bc0;
                 let mut r = prepare(c, seed, 0x0039_4bc0);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2491,6 +2515,7 @@ mod tests {
             new_ps2_bezier_man_set_lod_far_dist_00394bc8,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bc8;
                 let mut r = prepare(c, seed, 0x0039_4bc8);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2516,6 +2541,7 @@ mod tests {
             new_ps2_bezier_man_get_lod_near_dist_00394bd0,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bd0;
                 let mut r = prepare(c, seed, 0x0039_4bd0);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2540,6 +2566,7 @@ mod tests {
             new_ps2_bezier_man_get_lod_far_dist_00394bd8,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bd8;
                 let mut r = prepare(c, seed, 0x0039_4bd8);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2564,6 +2591,7 @@ mod tests {
             new_ps2_bezier_man_v10_00394be0,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4be0;
                 let mut r = prepare(c, seed, 0x0039_4be0);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2589,6 +2617,7 @@ mod tests {
             new_ps2_bezier_man_v11_00394be8,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4be8;
                 let mut r = prepare(c, seed, 0x0039_4be8);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2614,6 +2643,7 @@ mod tests {
             new_ps2_bezier_man_v12_00394bf0,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bf0;
                 let mut r = prepare(c, seed, 0x0039_4bf0);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2639,6 +2669,7 @@ mod tests {
             new_ps2_bezier_man_v13_00394bf8,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4bf8;
                 let mut r = prepare(c, seed, 0x0039_4bf8);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
@@ -2664,6 +2695,7 @@ mod tests {
             new_ps2_bezier_man_v14_00394c00,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4c00;
                 let mut r = prepare(c, seed, 0x0039_4c00);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 let at = OBJ + BEZIER_FIELD_344;
@@ -2695,6 +2727,7 @@ mod tests {
             new_ps2_bezier_man_v15_00394c08,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4c08;
                 let mut r = prepare(c, seed, 0x0039_4c08);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 let at = OBJ + BEZIER_FIELD_34C;
@@ -2726,6 +2759,7 @@ mod tests {
             new_ps2_bezier_man_v16_00394c10,
             16,
             &|c, seed| {
+                c.pc = 0x0039_4c10;
                 let mut r = prepare(c, seed, 0x0039_4c10);
                 fill(c, &mut r, OBJ, 0x400 / 4);
                 let at = OBJ + BEZIER_FIELD_350;
@@ -2805,6 +2839,7 @@ mod tests {
             new_ps2_graphics_man_emit_lighting_packet,
             16,
             &|c, seed| {
+                c.pc = 0x0039_6b40;
                 let mut r = prepare(c, seed, 0x0039_6b40);
                 fill(c, &mut r, EMIT_GM, 0x6cc0 / 4);
                 fill(c, &mut r, EMIT_RS, 0x20 / 4);

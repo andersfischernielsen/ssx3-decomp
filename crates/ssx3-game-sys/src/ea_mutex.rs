@@ -106,12 +106,13 @@ mod tests {
     /// Mutexes in every state the native lock accepts: free, held by this thread at several
     /// depths, and for the unlock also held by another thread. The kernel calls of the original
     /// and what they leave in `v0` are not part of the comparison.
-    fn compare(original: GuestFn, typed: GuestFn, unlocking: bool) {
+    fn compare(entry: u32, original: GuestFn, typed: GuestFn, unlocking: bool) {
         fakes::boundary_mapped(
             original,
             typed,
             300,
             &|c, seed| {
+                c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 c.hooks.thread_id = thread_one;
                 let random = r.next_u32();
@@ -138,6 +139,7 @@ mod tests {
     #[test]
     fn lock_boundary() {
         compare(
+            0x003e_5700,
             |c| keep_pc(c, s14::f_003e5700__generated),
             |c| keep_pc(c, a_lock),
             false,
@@ -147,6 +149,7 @@ mod tests {
     #[test]
     fn unlock_boundary() {
         compare(
+            0x003e_5760,
             |c| keep_pc(c, s14::f_003e5760__generated),
             |c| keep_pc(c, a_unlock),
             true,

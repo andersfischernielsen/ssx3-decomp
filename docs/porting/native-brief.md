@@ -103,8 +103,9 @@ kernel services the function no longer uses, and anything uncertain.
   for what a unit maps differently, and list the RAM the old body wrote kernel ids into in `skip`.
   The map applies to both sides and to real (traced) callees; pointers into the test stack count
   as equal.
-- **Dispatcher-shaped old bodies need `c.pc` set** to their entry in the fixture (a generated
-  body that starts with `if c.pc != ENTRY { return entries(c) }` otherwise jumps to 0).
+- **Every boundary fixture sets `c.pc`** to the function's address: the harness looks up by it what
+  the function returns, and a dispatcher-shaped old body (`if c.pc != ENTRY { return entries(c) }`)
+  otherwise jumps to 0.
 - **Callee answers must end the old body's loops.** A fake that keeps a retry or spin loop going
   runs into the cycle budget ("runaway on test data"); script answers that end every loop within
   a few rounds, and leave branches only an endless old loop reaches to a typed-only test.

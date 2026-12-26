@@ -2787,6 +2787,7 @@ mod tests {
     fn sky_box_set_section_unwinds() {
         fakes::in_child(module_path!(), "sky_box_set_section_unwinds", || {
             fakes::boundary_unwinding(old_set_section, new_set_section, 200, &|c, seed| {
+                c.pc = 0x0035_3cf0;
                 let mut r = fakes::machine(c, seed, 0x35_3cf0, 2);
                 section_callees();
                 const BASE: u32 = DATA + 0x4_0000;

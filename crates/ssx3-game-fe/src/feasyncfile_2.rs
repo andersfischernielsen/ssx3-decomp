@@ -6855,6 +6855,7 @@ mod t2 {
             300,
             &|c, seed| {
                 machine(c, seed, 0x001a_ab68);
+                crate::difftest::put_c_str(c, NETFE_COUNT_FORMAT, "%d");
                 arm_real(c);
                 scene(c, seed);
                 for (target, mask) in [

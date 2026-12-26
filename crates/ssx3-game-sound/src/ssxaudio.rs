@@ -1653,7 +1653,11 @@ mod tests {
             }
             put32(c, RESULT, placement.distance_squared.0);
         }
-        fakes::boundary_mapped(pointer, owned, 96, &pan_fixture, fakes::kernel_map, &[]);
+        let fixture = |c: &mut Cpu, seed| {
+            fakes::may_not_return();
+            pan_fixture(c, seed)
+        };
+        fakes::boundary_mapped(pointer, owned, 96, &fixture, fakes::kernel_map, &[]);
     }
 
     // --- StopAllSounds / UnloadWorldBanks / LoadMemoryBank. --------------------------------

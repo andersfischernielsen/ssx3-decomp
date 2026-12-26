@@ -1162,6 +1162,7 @@ mod tests {
     #[test]
     fn path_plat_get_track_handle_boundary() {
         run_leaf(old_get_track_handle, new_get_track_handle, &|c, r, seed| {
+            c.pc = 0x002a_f480;
             for i in 0..24u32 {
                 put32(c, PLAT_PLAYERS + 4 * i, 0);
             }
@@ -1430,6 +1431,7 @@ mod tests {
             ssx3_ee::s08::f_002b07e8__generated,
             a_speech_instance_set_param8c4,
             &|c, r, _| {
+                c.pc = 0x002b_07e8;
                 fill(c, r, FIX, 0x900 / 4);
                 c.g[A0][0] = sx(FIX);
                 c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
@@ -1443,6 +1445,7 @@ mod tests {
             ssx3_ee::s08::f_002b07f0__generated,
             a_speech_instance_set_param8c8,
             &|c, r, _| {
+                c.pc = 0x002b_07f0;
                 fill(c, r, FIX, 0x900 / 4);
                 c.g[A0][0] = sx(FIX);
                 c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;

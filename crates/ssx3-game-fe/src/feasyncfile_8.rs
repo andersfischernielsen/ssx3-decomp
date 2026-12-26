@@ -471,6 +471,8 @@ fn localize(c: &mut Cpu, application: u64, key: u32) -> Result<u64, Unwound> {
 
 /// The `char*` format of the slot-number text (`"%d"`).
 const SLOT_FORMAT: u32 = 0x004a_12c0;
+/// `"message%02d"` (`D_00465BB0`): the name of a quick message's widget.
+const MESSAGE_NAME_FORMAT: u32 = 0x0046_5bb0;
 
 /// The UTF-16 units of the guest string at `at`, up to its NUL.
 fn units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
@@ -2767,7 +2769,7 @@ pub fn quick_messages_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> 
     // Each row name (`sprintf` of the row number) is an owned value hashed natively; no guest
     // buffer is involved.
     for row in 0..10u64 {
-        let name = sprintf_guest_format(c, 0x0046_5bb0, &[Arg::Int(row)]);
+        let name = sprintf_guest_format(c, MESSAGE_NAME_FORMAT, &[Arg::Int(row)]);
         let id = rd(c, widget, 0x38);
         let hash = sx(crate::ui_boundaries::str_hash_bytes(&name));
         if id == hash {
@@ -5143,6 +5145,8 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32, prepare: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3508_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        put_str(c, SLOT_FORMAT, "%d");
+        put_str(c, MESSAGE_NAME_FORMAT, "message%02d");
         install_fakes();
         c.hooks.miss = miss;
         w32(c, GATE, MAGIC);
@@ -5967,7 +5971,11 @@ mod tests {
     }
 
     fn prep_quick_created(c: &mut Cpu, rng: &mut Rng, seed: u32) {
+        // `printf`'s sixteen zeros of padding, for `"message%02d"`.
+        const ZEROES: u32 = 0x0049_a5b0;
         quick_base(c, rng);
+        difftest::c_library(c);
+        put_str(c, ZEROES, "0000000000000000");
         let which = seed % 13;
         let id = match which {
             0 => hash_string(c, 0x0046_5ba0),

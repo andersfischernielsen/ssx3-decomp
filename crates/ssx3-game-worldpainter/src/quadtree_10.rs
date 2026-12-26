@@ -727,7 +727,7 @@ mod tests {
     const DST: u32 = F + 0x9000;
     const NODE_BASE: u32 = F + 0x10000;
 
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const UNWIND_NEW: u32 = 1 << 0;
     const UNWIND_FREE: u32 = 1 << 1;
     const UNWIND_RESIZE: u32 = 1 << 2;

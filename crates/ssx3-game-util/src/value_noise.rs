@@ -61,6 +61,7 @@ mod tests {
             |c| keep_result(c, a_sample_1d),
             600,
             &|c, seed| {
+                c.pc = 0x002d_18b0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 for i in -PERIOD..=PERIOD + 1 {
                     let v = if seed % 5 == 0 {

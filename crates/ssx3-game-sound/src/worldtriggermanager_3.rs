@@ -902,6 +902,7 @@ mod tests {
             a_world_trigger_manager_update,
             120,
             &|c, seed| {
+                c.pc = 0x002b_5d78;
                 let mut r = seed_machine(c, seed, 0x5d78);
                 clear_cfg(c);
                 put32(c, CFG + CFG_APP, APP);
@@ -958,6 +959,7 @@ mod tests {
             a_world_sound_refresh_nearby_emitters,
             120,
             &|c, seed| {
+                c.pc = 0x002b_75d0;
                 let mut r = seed_machine(c, seed, 0x75d0);
                 clear_cfg(c);
                 put32(c, CFG + CFG_MODULE, MODULE);
@@ -1107,6 +1109,7 @@ mod tests {
             a_c_world_sound_process_emitter,
             160,
             &|c, seed| {
+                c.pc = 0x002b_7908;
                 let _ = seed_machine(c, seed, 0x7908);
                 clear_cfg(c);
                 let gp = GAME_GP;

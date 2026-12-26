@@ -1417,6 +1417,7 @@ mod tests {
     // --- Fixtures. ------------------------------------------------------------------------------
 
     fn exit_game_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_6a80;
         let mut r = base(c, seed, 0x2590_6a80);
         let this = SELF;
         put32(c, this + MUSIC_SYS, MGR);
@@ -1446,6 +1447,7 @@ mod tests {
     }
 
     fn unload_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_6d18;
         let mut r = base(c, seed, 0x2590_6d18);
         let this = SELF;
         put32(c, this + MUSIC_SYS, MGR);
@@ -1466,6 +1468,7 @@ mod tests {
     }
 
     fn quick_restart_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_70a0;
         let _ = base(c, seed, 0x2590_70a0);
         set_res(c, R_FREERIDE, if seed % 3 == 0 { 0 } else { 1 });
         set_res(c, R_HISTORY, if seed % 2 == 0 { 0 } else { 1 });
@@ -1473,6 +1476,7 @@ mod tests {
     }
 
     fn start_pre_race_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_72a8;
         let mut r = base(c, seed, 0x2590_72a8);
         let this = SELF;
         put32(c, GAME_MODULE + 0xc, GAME_MODULE_OBJ);
@@ -1543,6 +1547,7 @@ mod tests {
     }
 
     fn schedule_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_9400;
         let _ = base(c, seed, 0x2590_9400);
         // The 8-byte trigger callback member pointer from the image at 0x4a3600.
         put32(c, TRIGGER_CALLBACK, 0xffff_0000);
@@ -1554,6 +1559,7 @@ mod tests {
     }
 
     fn trigger_callback_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_9448;
         let _ = base(c, seed, 0x2590_9448);
         put32(
             c,
@@ -1564,6 +1570,7 @@ mod tests {
     }
 
     fn empty_handler_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_9680;
         let _ = base(c, seed, 0x2590_9680);
         c.g[RA][0] = sx(0x0030_0000 + 8 * seed);
     }
@@ -1591,6 +1598,7 @@ mod tests {
     }
 
     fn output_mode_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_9dc0;
         let mut r = base(c, seed, 0x2590_9dc0);
         put32(c, SELF + OUTPUT_MODE, seed % 5);
         set_res(c, R_OUTPUT_OPTION, r.next_u32() | 0x8000_0000);
@@ -1598,6 +1606,7 @@ mod tests {
     }
 
     fn boot_flag_setup(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0028_9de0;
         let mut r = base(c, seed, 0x2590_9de0);
         let flag = if seed % 3 == 0 { 0 } else { r.next_u32() };
         put32(c, SELF + BOOT_MOVIE_FLAG, flag);

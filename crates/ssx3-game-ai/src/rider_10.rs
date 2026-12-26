@@ -757,6 +757,7 @@ mod tests {
             new_speed,
             1600,
             &|c, seed| {
+                c.pc = 0x0012_0378;
                 let mut r = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120378);
                 let aligned = r.next_u32() % 3 == 0;
                 let mode = |r: &mut Rng| {
@@ -914,6 +915,7 @@ mod tests {
             new_leg,
             1200,
             &|c, seed| {
+                c.pc = 0x0012_0d90;
                 let mut r = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120d90);
                 let entry = match r.next_u32() % 6 {
                     0 | 1 => 0x14 + r.next_u32() % 7,
@@ -982,6 +984,7 @@ mod tests {
             new_overlaps,
             80,
             &|c, seed| {
+                c.pc = 0x0012_0e50;
                 let _ = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120e50);
             },
             fakes::kernel_map,

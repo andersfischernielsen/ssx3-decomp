@@ -246,7 +246,7 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_32`).
     const GATE: u32 = DATA + 0x3a90;
     const MAGIC: u32 = 0x5e25_003a;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const UNWIND_MARKER: u64 = 0xdead_beef_dead_beef;
 
     /// This module's private fixture range: `DATA + 0x154_0000 .. DATA + 0x158_0000`. The deferred

@@ -2956,15 +2956,23 @@ mod tests {
     /// calls: `GetNextRequest` k + 1 times, `ExecRequest` k times with each request.
     #[test]
     fn sce_sif_rpc_loop_matches() {
+        const ASLEEP: u32 = 0xdead_0000;
         install_fakes();
         boundary_mapped(
             ssx3_ee::s15::f_004273f8__generated,
-            sce_sif_rpc_loop_a,
+            |c| {
+                FATAL.with(|f| f.set(0));
+                sce_sif_rpc_loop_a(c);
+                assert_eq!(FATAL.with(|f| f.get()), 1, "the loop halts");
+                c.pc = ASLEEP;
+            },
             12,
             &|c, seed| {
                 st(c, seed, 0x4273f8, 0x4273f8);
                 c.bus.write32(NEXT_N, 0);
                 c.bus.write32(NEXT_K, seed % 4);
+                // The loop's one system call is `SleepThread`.
+                c.hooks.syscall = |c, _| c.pc = ASLEEP;
                 c.hooks.event = |_| true;
                 set_args(c, &[0x00a7_0000 + seed * 0x40]);
             },
@@ -3647,14 +3655,25 @@ mod tests {
     #[test]
     fn sif_dma_syscalls_unwind() {
         use ssx3_ee::s15::*;
-        let stubs: [(fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
-            (f_00424160__generated, sce_sif_set_dma_a, 34),
-            (f_00424140__generated, sce_sif_dma_stat_a, 38),
-            (f_00424150__generated, isce_sif_dma_stat_a, 1_321_002),
-            (f_00424170__generated, isce_sif_set_dma_a, 1_321_003),
+        let stubs: [(u32, fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
+            (0x0042_4160, f_00424160__generated, sce_sif_set_dma_a, 34),
+            (0x0042_4140, f_00424140__generated, sce_sif_dma_stat_a, 38),
+            (
+                0x0042_4150,
+                f_00424150__generated,
+                isce_sif_dma_stat_a,
+                1_321_002,
+            ),
+            (
+                0x0042_4170,
+                f_00424170__generated,
+                isce_sif_set_dma_a,
+                1_321_003,
+            ),
         ];
-        for (generated, typed, salt) in stubs {
+        for (entry, generated, typed, salt) in stubs {
             boundary_unwinding(generated, typed, 200, &|c, seed| {
+                c.pc = entry;
                 let mut r = machine(c, seed, salt, 1);
                 for reg in [A0, A1, A2, A3] {
                     c.g[reg][0] = (crate::difftest::DATA + (r.next_u32() & 0xff0)) as u64;

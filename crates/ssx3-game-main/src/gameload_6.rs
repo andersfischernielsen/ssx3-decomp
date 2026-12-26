@@ -1692,7 +1692,10 @@ mod tests {
             ssx3_ee::s04::f_001dc930__generated,
             a_app_module_unload,
             8,
-            &|c, seed| setup_leaf(c, seed, 0x001d_c930),
+            &|c, seed| {
+                c.pc = 0x001d_c930;
+                setup_leaf(c, seed, 0x001d_c930)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1716,7 +1719,10 @@ mod tests {
             ssx3_ee::s04::f_001dc938__generated,
             a_app_module_enter,
             8,
-            &|c, seed| setup_leaf(c, seed, 0x001d_c938),
+            &|c, seed| {
+                c.pc = 0x001d_c938;
+                setup_leaf(c, seed, 0x001d_c938)
+            },
             fakes::kernel_map,
             &[],
         );

@@ -3530,7 +3530,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, put_char_table};
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store the low word of `v0`.
@@ -3839,6 +3839,34 @@ mod tests {
         );
     }
 
+    /// The arms of `_vfiprintf_r`'s specifier table by character (the others: `A_DEFAULT`).
+    const SPEC_ARMS: &[(&[u8], u32)] = &[
+        (b" ", A_SPACE),
+        (b"#", A_HASH),
+        (b"'", A_QUOTE),
+        (b"*", A_STAR),
+        (b"-", A_MINUS),
+        (b"+", A_PLUS),
+        (b".", A_DOT),
+        (b"0", A_ZERO),
+        (b"123456789", A_DIGIT),
+        (b"h", A_SHORT),
+        (b"l", A_LONG),
+        (b"q", A_QUAD),
+        (b"c", A_CHAR),
+        (b"D", A_BIG_D),
+        (b"di", A_D),
+        (b"n", A_N),
+        (b"O", A_BIG_O),
+        (b"o", A_O),
+        (b"p", A_P),
+        (b"s", A_S),
+        (b"U", A_BIG_U),
+        (b"u", A_U),
+        (b"X", A_BIG_X),
+        (b"x", A_X),
+    ];
+
     fn set_args(c: &mut Cpu, a: [u32; 5]) {
         for (reg, v) in [A0, A1, A2, A3, T0].into_iter().zip(a) {
             c.g[reg][0] = v as u64;
@@ -4061,6 +4089,14 @@ mod tests {
     #[test]
     fn vfprintf_dispatch_boundary() {
         run(o_vfprintf, t_vfprintf, 0x0041_b658, 300, &|c, r, seed| {
+            put_char_table(
+                c,
+                FLOAT_SPEC_TABLE,
+                FLOAT_SPEC_FIRST as u8,
+                FLOAT_SPEC_COUNT as u32,
+                &[(b"EGefg", ARM_FLOAT)],
+                ARM_CONTINUE,
+            );
             let mut s: Vec<u8> = Vec::new();
             if seed % 17 != 0 {
                 for _ in 0..r.next_u32() % 6 {
@@ -4129,6 +4165,20 @@ mod tests {
             c.bus
                 .write32(DATA + 0x400, states[r.next_u32() as usize % 4]);
             c.bus.write32(DATA + 0x410, 0x5555_5555);
+            // The JIS decoder's jump table.
+            let arms = [
+                JIS_ONE_BYTE,
+                JIS_TWO_BYTES,
+                JIS_TWO_BYTES_STATE1,
+                JIS_ADVANCE,
+                JIS_ADVANCE,
+                JIS_LOOP,
+                JIS_RESET_ZERO,
+                JIS_INVALID,
+            ];
+            for (i, arm) in arms.into_iter().enumerate() {
+                c.bus.write32(JIS_JUMP + 4 * i as u32, arm);
+            }
             set_args(c, [REENT, pwc, s, n, DATA + 0x400]);
         });
     }
@@ -4205,6 +4255,7 @@ mod tests {
     #[test]
     fn vfiprintf_r_boundary() {
         run(o_vfiprintf, t_vfiprintf, 0x0041_ca70, 400, &|c, r, seed| {
+            put_char_table(c, SPEC_TABLE, b' ', SPEC_COUNT as u32, SPEC_ARMS, A_DEFAULT);
             let mut s: Vec<u8> = Vec::new();
             let mut args: Vec<u64> = Vec::new();
             for _ in 0..1 + r.next_u32() % 4 {
@@ -4806,6 +4857,17 @@ mod tests {
                 x_put(c, TXT, b"abcdef\0");
                 x_put(c, TXT + 0x20, b"q\0");
                 x_put(c, TXT + 0x40, b"\0");
+                for (name, text) in [
+                    (LOCALE_C, "C"),
+                    (LOCALE_EMPTY, ""),
+                    (LOCALE_A, "C-JIS"),
+                    (LOCALE_B, "C-EUCJP"),
+                    (LOCALE_D, "C-SJIS"),
+                    (LOCALE_CUR, "C"),
+                    (LOCALE_PREV, ""),
+                ] {
+                    crate::difftest::put_c_str(c, name, text);
+                }
                 let names = [
                     0u32,
                     LOCALE_C,
@@ -5554,6 +5616,36 @@ mod tests {
         }
     }
 
+    /// The arms of `_vfprintf_r`'s specifier table by character (the others: `FA_OTHER`).
+    const FSPEC_ARMS: &[(&[u8], u32)] = &[
+        (b" ", FA_SPACE),
+        (b"#", FA_HASH),
+        (b"'", FA_QUOTE),
+        (b"*", FA_STAR),
+        (b"-", FA_MINUS),
+        (b"+", FA_PLUS),
+        (b".", FA_DOT),
+        (b"0", FA_ZERO),
+        (b"123456789", FA_DIGIT),
+        (b"L", FA_LONG_DOUBLE),
+        (b"h", FA_SHORT),
+        (b"l", FA_LONG),
+        (b"q", FA_QUAD),
+        (b"c", FA_CHAR),
+        (b"D", FA_BIG_D),
+        (b"di", FA_D),
+        (b"eEfgG", FA_FLOAT),
+        (b"n", FA_N),
+        (b"O", FA_BIG_O),
+        (b"o", FA_O),
+        (b"p", FA_P),
+        (b"s", FA_S),
+        (b"U", FA_BIG_U),
+        (b"u", FA_U),
+        (b"X", FA_BIG_X),
+        (b"x", FA_X),
+    ];
+
     /// The arms by name are the words of the game's own specifier table (the comparisons below
     /// read that table on both sides).
     #[test]
@@ -5565,37 +5657,9 @@ mod tests {
         }
         let mut c = crate::difftest::fresh();
         elf_image(&mut c);
-        let named: &[(&[u8], u32)] = &[
-            (b" ", FA_SPACE),
-            (b"#", FA_HASH),
-            (b"'", FA_QUOTE),
-            (b"*", FA_STAR),
-            (b"-", FA_MINUS),
-            (b"+", FA_PLUS),
-            (b".", FA_DOT),
-            (b"0", FA_ZERO),
-            (b"123456789", FA_DIGIT),
-            (b"L", FA_LONG_DOUBLE),
-            (b"h", FA_SHORT),
-            (b"l", FA_LONG),
-            (b"q", FA_QUAD),
-            (b"c", FA_CHAR),
-            (b"D", FA_BIG_D),
-            (b"di", FA_D),
-            (b"eEfgG", FA_FLOAT),
-            (b"n", FA_N),
-            (b"O", FA_BIG_O),
-            (b"o", FA_O),
-            (b"p", FA_P),
-            (b"s", FA_S),
-            (b"U", FA_BIG_U),
-            (b"u", FA_U),
-            (b"X", FA_BIG_X),
-            (b"x", FA_X),
-        ];
         for i in 0..SPEC_COUNT as u32 {
             let ch = b' ' + i as u8;
-            let want = named
+            let want = FSPEC_ARMS
                 .iter()
                 .find(|(chars, _)| chars.contains(&ch))
                 .map_or(FA_OTHER, |&(_, arm)| arm);
@@ -5619,6 +5683,14 @@ mod tests {
             0x0041_b728,
             700,
             &|c, r, seed| {
+                put_char_table(
+                    c,
+                    FSPEC_TABLE,
+                    b' ',
+                    SPEC_COUNT as u32,
+                    FSPEC_ARMS,
+                    FA_OTHER,
+                );
                 let mut s: Vec<u8> = Vec::new();
                 let mut args: Vec<u64> = Vec::new();
                 for _ in 0..1 + r.next_u32() % 4 {

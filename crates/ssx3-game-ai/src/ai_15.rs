@@ -1159,6 +1159,7 @@ mod tests {
             a_ai_load_anim_data_sources,
             100,
             &|c, seed| {
+                c.pc = 0x0012_b280;
                 let mut r = fakes::machine(c, seed, 0x12b280, 6);
                 ssx3_ee_rt::funcs::register_functions(&[]);
                 put32(

@@ -1024,10 +1024,9 @@ mod tests {
                 stopped.set(Some(cx.cpu().pc));
             }
         });
-        // The `pc` of a call that did not come back: the job's end does not keep it.
-        if let Some(pc) = stop.get() {
-            c.pc = pc;
-        }
+        // Back to the caller, or the `pc` of a call that did not come back: the job's end keeps
+        // neither.
+        c.pc = stop.get().unwrap_or(crate::difftest::RA);
     }
 
     /// The boundary test: the generated body and the typed job over 128 fixtures covering the

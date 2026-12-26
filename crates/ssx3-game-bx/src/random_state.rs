@@ -140,6 +140,7 @@ mod tests {
             |c| next_and_keep(c, a_rand_next),
             2000,
             &|c, seed| {
+                c.pc = 0x0031_7a08;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 let at = STATES[seed as usize % 4];
                 fill(c, &mut r, at - 4, WORDS as u32 + 2);
@@ -175,6 +176,7 @@ mod tests {
             |c| seed_and_keep(c, a_rand_seed),
             300,
             &|c, seed| {
+                c.pc = 0x0031_7958;
                 let mut r = fakes::machine(c, seed, MAGIC + 0x100, 0);
                 let at = STATES[seed as usize % 4];
                 fill(c, &mut r, at - 4, WORDS as u32 + 2);

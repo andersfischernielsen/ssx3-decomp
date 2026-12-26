@@ -1364,6 +1364,7 @@ mod tests {
                     if seed % 23 == 0 {
                         put32(c, RANKING_GLOBAL, 9);
                         put32(c, FINISH_TABLE + 4 * 9, 0x00de_ad00);
+                        fakes::may_not_return();
                     } else if seed % 29 == 0 {
                         put32(c, RANKING_GLOBAL, 3);
                         put32(c, FINISH_TABLE + 4 * 3, FINISH_LABEL_1F7C);
@@ -1421,6 +1422,7 @@ mod tests {
                 put64(c, CFG + C_IDENT, idx64);
                 if seed % 19 == 0 && idx64 < 10 {
                     put32(c, VOICE_GROUP_TABLE + 4 * (idx64 as u32), 0x00de_ad20);
+                    fakes::may_not_return();
                 }
                 c.g[A0][0] = if seed % 5 == 0 {
                     (2u64 << 32) | SELF as u64

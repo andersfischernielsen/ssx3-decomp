@@ -1130,7 +1130,10 @@ mod tests {
             ssx3_ee::s08::f_002ac220__generated,
             a_bank_monitor_instance_play,
             256,
-            &|c, seed| play_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_c220;
+                play_fixture(c, seed)
+            },
         );
     }
 
@@ -1168,6 +1171,7 @@ mod tests {
             32,
             &|c, seed| {
                 // Every kind of the fixture; 1, 3, 9 and so on are MIDI.
+                c.pc = 0x002a_c220;
                 play_fixture(c, seed);
                 adopt_stale::<BankMonitorInstance>(c, SLOT);
             },
@@ -1223,7 +1227,10 @@ mod tests {
             ssx3_ee::s08::f_002acb80__generated,
             a_bank_monitor_instance_fade_volume,
             300,
-            &|c, seed| fade_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_cb80;
+                fade_fixture(c, seed)
+            },
         );
     }
 
@@ -1246,7 +1253,10 @@ mod tests {
             ssx3_ee::s08::f_002a9ed8__generated,
             a_stream_buffer_set_pan,
             64,
-            &|c, seed| set_pan_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_9ed8;
+                set_pan_fixture(c, seed)
+            },
         );
     }
 
@@ -1300,7 +1310,10 @@ mod tests {
             old_sa_get_current_request,
             new_sa_get_current_request,
             200,
-            &|c, seed| array_get_current_request_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_b150;
+                array_get_current_request_fixture(c, seed)
+            },
         );
     }
 
@@ -1322,7 +1335,10 @@ mod tests {
             ssx3_ee::s08::f_002a9f38__generated,
             a_stream_buffer_set_pitch,
             64,
-            &|c, seed| set_pitch_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_9f38;
+                set_pitch_fixture(c, seed)
+            },
         );
     }
 
@@ -1388,6 +1404,7 @@ mod tests {
     #[test]
     fn stream_array_queue_boundary() {
         fakes::boundary(old_sa_queue, new_sa_queue, 200, &|c, seed| {
+            c.pc = 0x002a_ad78;
             array_queue_fixture(c, seed)
         });
     }
@@ -1432,7 +1449,10 @@ mod tests {
             old_set_stream,
             a_sound_request_set_stream,
             100,
-            &|c, seed| sound_request_set_stream_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_bcf8;
+                sound_request_set_stream_fixture(c, seed)
+            },
         );
     }
 
@@ -1462,6 +1482,7 @@ mod tests {
     #[test]
     fn speech_system_clear_prebuffer_callback_boundary() {
         fakes::boundary(old_speech_clear, new_speech_clear, 64, &|c, seed| {
+            c.pc = 0x002a_b1a0;
             speech_fixture(c, seed)
         });
     }
@@ -1546,6 +1567,7 @@ mod tests {
     #[test]
     fn stream_buffer_ctor_boundary() {
         fakes::boundary(old_sb_ctor, new_sb_ctor, 240, &|c, seed| {
+            c.pc = 0x002a_99d8;
             ctor_fixture(c, seed)
         });
     }
@@ -1567,7 +1589,10 @@ mod tests {
             ssx3_ee::s08::f_002aa408__generated,
             a_stream_buffer_stop,
             64,
-            &|c, seed| stop_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x002a_a408;
+                stop_fixture(c, seed)
+            },
         );
     }
 }

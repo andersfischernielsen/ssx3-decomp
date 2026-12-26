@@ -591,7 +591,7 @@ mod tests {
 
     const ENTRY_CLUT: u32 = 0x0036_a428;
     const ENTRY_ZCOPY: u32 = 0x0036_ae20;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// Private fixture window: DATA+0xa8_0000 .. DATA+0xac_0000.
     const F: u32 = DATA + 0xa8_0000;
