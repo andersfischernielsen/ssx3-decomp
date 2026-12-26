@@ -43,6 +43,7 @@ use ssx3_game_animation::animmodel::{MODEL_LOCAL_POS, MODEL_LOCAL_ROT, set_local
 use ssx3_game_animation::animsequencer::{
     mdf_file_create_model_by_name, mdf_file_ctor, mdf_file_dtor, mdf_file_set_borrowed_data,
 };
+use ssx3_game_base::anim::{read_database, with_anim, with_database};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_render::particle_7::{
     IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
@@ -476,8 +477,10 @@ pub fn rider_preview_setup_model(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, ANIM_CTOR, &[anim])?;
     wr(c, this, P_ANIM, anim);
     wr(c, anim, 0x58, la(0x0046_0000, -0x7ba8) as u64);
-    wr(c, anim, 0x60, 0);
-    wr(c, anim, 0x64, 0);
+    with_anim(c, anim as u32, |a| {
+        a.rider = 0;
+        a.fe_rider = 0;
+    });
     call(c, RIDER_ANIM_SET_ACTOR, &[anim, this])?;
     let anim_now = rd(c, this, P_ANIM);
     call_f12(c, ANIM_PLAY, &[anim_now, 0x1b2, 0], 0xbf80_0000)?;
@@ -2050,14 +2053,15 @@ value_adapter!(fe_module_unload_a, fe_module_unload, this = 0);
 /// table pointer when the slot was empty, else the destructor's answer.
 pub fn fe_module_unload_anim_data(c: &mut Cpu) -> R<u64> {
     let table = gpw(c, 0xd08);
-    let bank = c.lw(table as u32);
+    // The bank pointer as `lw` loads it (sign-extended).
+    let bank = read_database(c, table as u32, |d| d.data_sources[0]) as i32 as i64 as u64;
     if bank == 0 {
         return Ok(table);
     }
     let registry = gpw(c, 0xd8c);
     call(c, ANIM_MAP_UNREGISTER_BANK, &[registry, bank])?;
     let table = gpw(c, 0xd08);
-    c.sw(table as u32, 0);
+    with_database(c, table as u32, |d| d.data_sources[0] = 0);
     call(c, ANIM_DATA_FREE_CHAN_CACHES, &[table, bank])?;
     call(c, ADF_DATA_SOURCE_DTOR, &[bank, 3])
 }

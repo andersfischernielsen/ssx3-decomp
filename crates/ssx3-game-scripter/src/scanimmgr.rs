@@ -22,7 +22,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::anim::{read_database, with_database};
+use ssx3_game_base::anim::{read_database, read_source, with_database};
 
 type R<T> = Result<T, Unwound>;
 
@@ -122,7 +122,9 @@ const E_MAP: u32 = 0x10;
 
 // The bank object (`cAdfDataSource`): the header (`+0x4`, whose halfword at `+0x2` counts the
 // items) and the items (`+0x8`, 0x14 bytes each, the pointer first).
+#[cfg(test)]
 const B_HEADER: u32 = 0x4;
+#[cfg(test)]
 const B_ITEMS: u32 = 0x8;
 const H_COUNT: u32 = 0x2;
 const ITEM_SIZE: u32 = 0x14;
@@ -240,7 +242,7 @@ pub fn script_anim_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R
 /// Whether item `i` of the bank object has its pointer set (the items are read afresh: the
 /// old body walked them through the object's pointer each time).
 fn item_set(c: &mut Cpu, bank: u32, i: u32) -> bool {
-    let items = rd32(c, bank.wrapping_add(B_ITEMS));
+    let items = read_source(c, bank, |b| b.anims);
     rd32(c, items.wrapping_add(i.wrapping_mul(ITEM_SIZE))) != 0
 }
 
@@ -261,7 +263,7 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, STR_ADF_DATA_SOURCE, flags, 0])?;
     let entry_data = rd32(c, entry.wrapping_add(E_DATA));
     let bank = gcall(c, ADF_CTOR, [mem, entry_data])?;
-    let header = rd32(c, bank.wrapping_add(B_HEADER));
+    let header = read_source(c, bank, |b| b.archive);
     let n = c.lh(header.wrapping_add(H_COUNT)) as u16 as i16 as i32;
     wr32(c, entry.wrapping_add(E_USED), 0);
     if n > 0 {
