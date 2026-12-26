@@ -185,6 +185,93 @@ const STR_EMPTY_BOX: u32 = 0x0045_da38;
 const BE_NEW_PLAYER: u32 = 1;
 const BE_REWARD: u32 = 0xd;
 
+// --- Texts the host adds. ----------------------------------------------------------------------
+
+/// The game's text-id hash (`GetHashValue32`, 0x317670) of `id`, at compile time.
+pub const fn text_hash(id: &[u8]) -> u32 {
+    let mut hash = 0u32;
+    let mut i = 0;
+    while i < id.len() {
+        let character = id[i] as i8;
+        if character == 0 {
+            break;
+        }
+        hash = (hash << 4).wrapping_add(character as i32 as u32);
+        let top = hash & 0xf000_0000;
+        if top != 0 {
+            hash ^= (top >> 23) ^ top;
+        }
+        i += 1;
+    }
+    hash
+}
+
+/// Text ids of menu entries the host adds (the disc has no string for them). None of the hashes is
+/// a key of the disc's string files (`data/locale/*.loc`, checked against the NTSC disc's five).
+pub mod host_text {
+    use super::text_hash;
+
+    /// `"kT_20Speaker51"` (0x0f4b6d61): the speaker list's 5.1 entry.
+    pub const SPEAKER_51: u32 = text_hash(b"kT_20Speaker51");
+    /// `"kT_20SpeakerHeadphones"` (0x0db38f03).
+    pub const SPEAKER_HEADPHONES: u32 = text_hash(b"kT_20SpeakerHeadphones");
+    /// `"kT_20SpeakerNative"` (0x0fb62605).
+    pub const SPEAKER_NATIVE: u32 = text_hash(b"kT_20SpeakerNative");
+}
+
+/// The host's texts by hash, English in every language.
+const HOST_TEXTS: [(u32, &str); 3] = [
+    (host_text::SPEAKER_51, "5.1"),
+    (host_text::SPEAKER_HEADPHONES, "Headphones"),
+    (host_text::SPEAKER_NATIVE, "Native Surround"),
+];
+
+/// The guest copies of the host's texts this machine made (hash, address): each is allocated once
+/// and kept for the rest of the run, as the list boxes keep the pointers they are given.
+#[derive(Default)]
+struct HostStrings(Vec<(u32, u32)>);
+
+/// Whether the 16-bit string at `at` is `units`, terminator included.
+fn holds(c: &mut Cpu, at: u32, units: &[u16]) -> bool {
+    units
+        .iter()
+        .zip(0u32..)
+        .all(|(&unit, i)| c.lhu(at + 2 * i) as u16 == unit)
+}
+
+/// The guest string of the host's text `key` (`None`: not one of them, or no memory for it). The
+/// first lookup allocates it (`operator new`, as the string files are) and writes it; later ones
+/// answer the same string while it still holds the text.
+fn host_string(c: &mut Cpu, key: u32) -> R<Option<u32>> {
+    let Some(&(_, text)) = HOST_TEXTS.iter().find(|(hash, _)| *hash == key) else {
+        return Ok(None);
+    };
+    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let cached = c
+        .state::<HostStrings>()
+        .0
+        .iter()
+        .find(|(h, _)| *h == key)
+        .map(|e| e.1);
+    if let Some(at) = cached
+        && holds(c, at, &units)
+    {
+        return Ok(Some(at));
+    }
+    let bytes = 2 * units.len() as u32;
+    let at = gcall(c, OPERATOR_NEW_NAMED, [bytes, LOCALE_FILE_TAG, 0, 0])?;
+    if at == 0 {
+        return Ok(None);
+    }
+    for (i, &unit) in units.iter().enumerate() {
+        c.sh(at + 2 * i as u32, u64::from(unit));
+    }
+    let strings = &mut c.state::<HostStrings>().0;
+    strings.retain(|(h, _)| *h != key);
+    strings.push((key, at));
+    Ok(Some(at))
+}
+
 // --- Helpers. ----------------------------------------------------------------------------------
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -347,8 +434,9 @@ pub fn set_language(c: &mut Cpu, this: u32, lang: u32) -> R<()> {
 }
 
 /// `unsigned short* cFELocale::getStringByHash(unsigned key)` (0x195eb8, `FELocale_v04`): with
-/// display mode 0, the first string any loaded file of the current language has for `key`;
-/// otherwise (or when none has it) a single space in the temporary string, which is returned.
+/// display mode 0, the first string any loaded file of the current language has for `key`, else
+/// the host's text when `key` is one of its own ids ([`host_text`]: labels the disc has no string
+/// for); otherwise (or when none has it) a single space in the temporary string, which is returned.
 pub fn get_string_by_hash(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     if rd8(c, this + LOC_DISPLAY_MODE) == 0 {
         for i in 0..FILE_SLOTS {
@@ -363,6 +451,9 @@ pub fn get_string_by_hash(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
             if s != 0 {
                 return Ok(s);
             }
+        }
+        if let Some(s) = host_string(c, key)? {
+            return Ok(s);
         }
     }
     let buffer = this + LOC_TEMP_STRING;
@@ -1493,6 +1584,58 @@ mod tests {
             let a1 = pick(r, &[0, ENGINE, rand]);
             args(c, &[THIS, a1]);
         });
+    }
+
+    /// The host's text ids: their hashes (the disc's `kT_20SpeakerDTS` is a key of `feamer.loc`,
+    /// 0x04b6e673).
+    #[test]
+    fn host_text_hashes() {
+        assert_eq!(text_hash(b"kT_20SpeakerDTS"), 0x04b6_e673);
+        assert_eq!(host_text::SPEAKER_51, 0x0f4b_6d61);
+        assert_eq!(host_text::SPEAKER_HEADPHONES, 0x0db3_8f03);
+        assert_eq!(host_text::SPEAKER_NATIVE, 0x0fb6_2605);
+    }
+
+    /// A miss in the game's files: the host's text for its hash (allocated once, the same string
+    /// again), a single space in the temporary string for any other key; display mode 1 answers
+    /// the space for the host's hash too.
+    #[test]
+    fn get_string_by_hash_host_texts() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0019_5eb8, &|c, _, _| {
+            for i in 0..FILE_SLOTS {
+                put32(c, THIS + LOC_FILES + 4 * i, 0);
+            }
+            put8(c, THIS + LOC_DISPLAY_MODE, 0);
+        });
+        let read = |c: &mut Cpu, at: u32| -> String {
+            let units: Vec<u16> = (0..)
+                .map(|i| c.bus.read16(at + 2 * i))
+                .take_while(|&u| u != 0)
+                .collect();
+            String::from_utf16(&units).unwrap()
+        };
+        let s = get_string_by_hash(&mut c, THIS, host_text::SPEAKER_51).unwrap();
+        assert_ne!(s, THIS + LOC_TEMP_STRING);
+        assert_eq!(read(&mut c, s), "5.1");
+        let calls = c.bus.read32(COUNTER);
+        assert_eq!(
+            get_string_by_hash(&mut c, THIS, host_text::SPEAKER_51).unwrap(),
+            s
+        );
+        assert_eq!(c.bus.read32(COUNTER), calls, "allocated once");
+        let n = get_string_by_hash(&mut c, THIS, host_text::SPEAKER_NATIVE).unwrap();
+        assert_eq!(read(&mut c, n), "Native Surround");
+        assert_ne!(n, s);
+        assert_eq!(
+            get_string_by_hash(&mut c, THIS, 0x0f4b_6d62).unwrap(),
+            THIS + LOC_TEMP_STRING
+        );
+        put8(&mut c, THIS + LOC_DISPLAY_MODE, 1);
+        assert_eq!(
+            get_string_by_hash(&mut c, THIS, host_text::SPEAKER_51).unwrap(),
+            THIS + LOC_TEMP_STRING
+        );
     }
 
     /// Variant 4: the second base constructor (0x39e318) with the entry `a1`.

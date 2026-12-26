@@ -413,7 +413,7 @@ impl App {
                 };
                 eprintln!(
                     "          game updates {updates}, audio gaps {:.2}s total, lead {} ms, repeated images {}, catch-up VSyncs {}",
-                    ssx3_iop::audio::underrun_frames() as f64 / 48000.0,
+                    ssx3_audio::underrun_frames() as f64 / 48000.0,
                     ssx3_ps2::machine::audio_lead_frames() / 48,
                     self.engine.pacer().repeats,
                     self.engine.pacer().doubled
