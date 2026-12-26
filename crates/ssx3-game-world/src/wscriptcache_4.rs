@@ -30,6 +30,7 @@ use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::SectionCache;
 use ssx3_game_base::world::{Resource, resource, section_resource, world_cache};
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
@@ -72,8 +73,7 @@ const WSC_ARRAY_COOKIE: u32 = 0x10;
 const GP_WSCRIPT_CACHE_GLOBAL: u32 = 0x1720;
 
 /// The checksum of the loaded world: the section cache's first word points to what holds it.
-const WORLD_APP: u32 = 0x00;
-const APP_WORLD_CHECKSUM: u32 = 0x04;
+const FILE_CHECKSUM: u32 = 0x04;
 
 /// Loaded script block (`d`).
 const WSD_COOKIE_VALUE: u64 = 0x1000;
@@ -164,9 +164,9 @@ pub fn t_wscript_cache_relocate(
     if d != 0 {
         let cache = world_cache(c, world);
         let keep = if c.lhu(d) == WSD_COOKIE_VALUE {
-            let app = rd32(c, cache.wrapping_add(WORLD_APP));
+            let file = c.read_object::<SectionCache, _>(cache, |s| s.file);
             let id = rd32(c, d.wrapping_add(WSD_CHECKSUM));
-            let expected = rd32(c, app.wrapping_add(APP_WORLD_CHECKSUM));
+            let expected = rd32(c, file.wrapping_add(FILE_CHECKSUM));
             id == expected
         } else {
             false
@@ -684,8 +684,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{hold_live, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1108,14 +1108,14 @@ mod tests {
 
                 put32(c, WORLD_CELL, WORLD);
                 hold_live::<World>(c, WORLD_CELL);
-                put32(c, WORLD.wrapping_add(WORLD_APP), APP);
+                put32(c, WORLD, APP);
                 put32(c, WORLD.wrapping_add(WORLD_SETS), SETS);
                 let id = r.next_u32();
                 put32(c, D.wrapping_add(WSD_CHECKSUM), id);
                 let mismatch = kind == 3 || kind == 4;
                 put32(
                     c,
-                    APP.wrapping_add(APP_WORLD_CHECKSUM),
+                    APP.wrapping_add(FILE_CHECKSUM),
                     if mismatch { id ^ 0x8000_0000 } else { id },
                 );
 
@@ -1241,6 +1241,7 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | WORLD_CELL as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | index_slot as u64;
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<SectionCache>(c, &mut r, WORLD);
             },
             fakes::kernel_map,
             &[],

@@ -2,11 +2,11 @@
 //! list `list-n30-world-worldcache-2`): the hull-page LRU, the view clearance getters, the
 //! streamer node-hull check and the resource allocate / resolve / release paths.
 //!
-//! The world cache, hull slots, banks, load lists and reference byte arrays stay in guest RAM
-//! at their original layouts (named offsets below) because register-level code still reads
-//! them. Calls into code that is still register-level go through `call_full` by address with
-//! whole 64-bit argument lanes (same-unit calls included, so the call logs match the generated
-//! bodies').
+//! The cache, its streamer and its reader are typed ([`ssx3_game_base::section_cache`]); the hull
+//! slots, section states, banks, load lists and reference byte arrays stay in guest RAM at their
+//! original layouts (named offsets below). Calls into code that is still register-level go through
+//! `call_full` by address with whole 64-bit argument lanes (same-unit calls included, so the call
+//! logs match the generated bodies').
 //!
 //! Floats: the hull priority comparison and the clearance `- 0.5` / `> 0.0` test go through
 //! [`FpuF32`] (PS2 scalar comparison and arithmetic); the 0.5 constant is the literal
@@ -25,11 +25,16 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4};
 use crate::worldcache::hull_page;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, HULL_SLOT_SIZE, HULL_SLOTS, SECTION_STATE_SIZE, SECTION_STATES,
+    SectionCache, StreamReader, StreamView, Streamer, stream_reader, streamer, streamer_mut,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,23 +83,10 @@ const HULL_REF_ID: u32 = 2;
 
 // --- View clearance records. -------------------------------------------------------------------
 
-const VIEW_SIZE: u32 = 0x50;
-const VIEW_USED: u32 = 0x240;
-const VIEW_POS: u32 = 0x250;
-const VIEW_CLEARANCE: u32 = 0x284;
-const VIEW_CLEARANCE_ALL: u32 = 0x288;
 const HALF_BITS: u32 = 0x3f00_0000;
 
-// --- World cache hull slots and streamer. ------------------------------------------------------
+// --- World cache hull slots, in guest RAM. -----------------------------------------------------
 
-const WC_STREAMER: u32 = 0x10;
-const WC_STREAM_MAN: u32 = 0x300;
-const WC_BUSY: u32 = 0x390;
-const WC_SLOT_COUNT: u32 = 0x3ec;
-const WC_SLOTS: u32 = 0x3f0;
-const WC_EXPIRY: u32 = 0x1bf0;
-
-const SLOT_SIZE: u32 = 0x18;
 const SLOT_STATE: u32 = 0x0;
 const SLOT_LOCKED: u32 = 0x4;
 const SLOT_PAGE: u32 = 0x8;
@@ -114,11 +106,7 @@ const HULL_PAGE_FLAGS: u64 = 0x2000_0000;
 
 // --- Resource cache, banks and load lists. -----------------------------------------------------
 
-const CACHE_GLOBAL_BANK: u32 = 0x4;
-const CACHE_BANKS: u32 = 0x8;
-const CACHE_SECTIONS: u32 = 0xc;
 const CACHE_SLOT_LISTS: u32 = 0x3f8;
-const CACHE_SLOT_SIZE: u32 = 0x18;
 const SECTION_ALLOCATOR: u32 = 0x3c;
 const BANK_TYPES: u32 = 0x4;
 #[cfg(test)]
@@ -133,18 +121,10 @@ const ALLOC_SHARED_FLAGS: u64 = 0x2200_0000;
 
 // --- Resolve / release. ------------------------------------------------------------------------
 
-const WC_DEFAULT_TABLE: u32 = 0x4;
-const WC_TABLES: u32 = 0x8;
-const WC_LOADER: u32 = 0x3e8;
 const WC_GROUPS: u32 = 0x3f8;
 const WC_NO_HANDLE_GP: u32 = 0x16e0;
-const GROUP_STRIDE: u32 = 0x18;
 const LOADER_RESOLVE_SLOT: u32 = 0x18;
 
-const RELEASE_SHARED_TABLE: u32 = 0x4;
-const RELEASE_SLOT_TABLES: u32 = 0x8;
-const OWNER: u32 = 0x3e8;
-const SHARED_SLOT: u32 = 0xff;
 const OWNER_RELEASE_SLOT: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -172,6 +152,14 @@ fn vtable_slot(c: &mut Cpu, vt: u32, off: u32, obj: u32) -> (u64, u32) {
     (sx(obj.wrapping_add(delta)), target)
 }
 
+/// The resource table of a section, or the one of the resources that belong to none.
+fn section_table(c: &mut Cpu, shared: u32, tables: u32, section: u64) -> u32 {
+    if section == GLOBAL_BANK {
+        return shared;
+    }
+    rd32(c, (section as u32).wrapping_shl(2).wrapping_add(tables))
+}
+
 /// Append `{type, key & 0xff, guid}` to the hull page's entry buffer and count it
 /// (`cHullPage::addEntry`, inline in the C++).
 fn append_page_entry(c: &mut Cpu, page: u32, ty: u64, key: u64, guid: u64) {
@@ -195,10 +183,9 @@ fn camera_frame(c: &mut Cpu) -> R<u32> {
 
 // --- Streamer node hull check. -----------------------------------------------------------------
 
-/// `void cWorldCache_StreamerAreNodeHullsFree(void** streamer, Node* node, int* ok)`
+/// `void cWorldCache_StreamerAreNodeHullsFree(cWorldView* self, Node* node, int* ok)`
 /// (0x3a95c0): while `*ok` stays set, check the node's referenced hull is free and recurse into
 /// its left then right child; a busy hull clears `*ok`.
-/// The streamer lies in the cache at `+0x10`; its first word is that cache, as a world's is.
 pub fn world_cache_streamer_are_node_hulls_free(
     c: &mut Cpu,
     streamer_full: u64,
@@ -216,7 +203,7 @@ pub fn world_cache_streamer_are_node_hulls_free(
         c.lw(node.wrapping_add(NODE_LEFT))
     } else {
         let hull_id = c.lhu((hull_ref as u32).wrapping_add(HULL_REF_ID));
-        let cache = c.lw(streamer);
+        let cache = sx(c.read_object::<Streamer, _>(streamer, |s| s.cache));
         call_full(c, IS_HULL_FREE, [cache, hull_id, 0, 0, 0, 0, 0, 0])?;
         if c.g[V0][0] == 0 {
             c.sw(ok, 0);
@@ -269,7 +256,7 @@ pub fn world_cache_streamer_are_node_hulls_free_value(
         let hull_ref = c.lw(node.wrapping_add(NODE_HULL_REF));
         if hull_ref != 0 {
             let hull_id = c.lhu((hull_ref as u32).wrapping_add(HULL_REF_ID));
-            let cache = c.lw(streamer);
+            let cache = sx(c.read_object::<Streamer, _>(streamer, |s| s.cache));
             call_full(c, IS_HULL_FREE, [cache, hull_id, 0, 0, 0, 0, 0, 0])?;
             if c.g[V0][0] == 0 {
                 ok = false;
@@ -287,13 +274,7 @@ pub fn world_cache_streamer_are_node_hulls_free_value(
 
 // --- cWorldCache_StreamerUpdate (0x003a9258). --------------------------------------------------
 
-const UPDATE_INFO: u32 = 0x4;
-const UPDATE_SECTIONS: u32 = 0x8;
-const UPDATE_ENTRIES: u32 = 0x14;
-const UPDATE_PENDING: u32 = 0x2e0;
-const UPDATE_LOADING: u32 = 0x2e4;
 const INFO_COUNT: u32 = 0x8;
-const SECTION_RECORD: u32 = 0x58;
 const SECTION_ID: u32 = 0x18;
 const SECTION_TREE: u32 = 0x1c;
 const ENTRY_PRIORITY: u32 = 0x4;
@@ -316,134 +297,137 @@ const SECTION_REQUESTED: u64 = 2;
 const SECTION_UNLOADING: u64 = 3;
 const SECTION_WAITING_FREE: u64 = 4;
 const SECTION_RESIDENT: u64 = 5;
-const SECTION_BUSY: u64 = 6;
+const SECTION_ACTIVE: u64 = 6;
+
+/// The section's record in the file, and the cache. Read again after every call.
+fn section_record(c: &mut Cpu, streamer: u32, section: u32) -> (u32, u64) {
+    let (sections, cache) = c.read_object::<Streamer, _>(streamer, |s| (s.sections, s.cache));
+    let record = sections.wrapping_add(section.wrapping_mul(FILE_SECTION_SIZE));
+    (record, sx(cache))
+}
+
+/// Whether the section is one of the five skies (`ASKY` to `ESKY`).
+fn is_sky(c: &mut Cpu, streamer: u32, section: u32) -> R<bool> {
+    for name in SKY_NAMES {
+        let (record, _) = section_record(c, streamer, section);
+        if call_full(c, STRNCMP, [sx(record), sx(name), 4, 0, 0, 0, 0, 0])? == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Take a section that is being loaded or unloaded one step on.
+fn step_section(c: &mut Cpu, this_full: u64, i: u32, state: u64) -> R<()> {
+    let this = this_full as u32;
+    let entry = this
+        .wrapping_add(SECTION_STATES)
+        .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE));
+    match state {
+        SECTION_NEW => {
+            // The skies' data comes from the first of the world's memory pools.
+            let pool = if is_sky(c, this, i)? { 0 } else { 2 };
+            let (_, cache) = section_record(c, this, i);
+            call_full(c, CREATE_SECTION_TABLE, [cache, sx(i), pool, 0, 0, 0, 0, 0])?;
+            let (record, cache) = section_record(c, this, i);
+            let priority = rd32(c, entry.wrapping_add(ENTRY_PRIORITY));
+            let id = c.lw(record.wrapping_add(SECTION_ID));
+            c.f[12] = priority;
+            call_full(c, REQUEST_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
+            let (record, cache) = section_record(c, this, i);
+            let id = c.lw(record.wrapping_add(SECTION_ID));
+            call_full(c, SET_HULL_PINNED, [cache, id, 1, 0, 0, 0, 0, 0])?;
+            c.sw(entry, SECTION_REQUESTED);
+        }
+        SECTION_REQUESTED => {
+            let (record, cache) = section_record(c, this, i);
+            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let resident = call_full(c, IS_HULL_RESIDENT, [cache, id, 0, 0, 0, 0, 0, 0])?;
+            if resident != 0 {
+                c.sw(entry, SECTION_RESIDENT);
+                let gp = c.g[GP][0] as u32;
+                let render = c.lw(gp.wrapping_add(GP_RENDER)) as u32;
+                let vt = c.lw(render.wrapping_add(RENDER_IFACE)) as u32;
+                let (this_adj, target) = vtable_slot(c, vt, RENDER_SECTION_LOADED_SLOT, render);
+                call_full(c, target, [this_adj, sx(i), 0, 0, 0, 0, 0, 0])?;
+            }
+        }
+        SECTION_UNLOADING => {
+            let (record, cache) = section_record(c, this, i);
+            let id = c.lw(record.wrapping_add(SECTION_ID));
+            call_full(c, EXPIRE_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
+            let (record, _) = section_record(c, this, i);
+            let tree = c.lw(record.wrapping_add(SECTION_TREE));
+            call_full(c, RELEASE_NODE_HULLS, [this_full, tree, 0, 0, 0, 0, 0, 0])?;
+            c.sw(entry, SECTION_WAITING_FREE);
+        }
+        SECTION_WAITING_FREE => {
+            let (record, cache) = section_record(c, this, i);
+            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let free = call_full(c, IS_HULL_FREE, [cache, id, 0, 0, 0, 0, 0, 0])?;
+            if free != 0 {
+                let (record, _) = section_record(c, this, i);
+                let tree = c.lw(record.wrapping_add(SECTION_TREE));
+                if world_cache_streamer_are_node_hulls_free_value(c, this_full, tree)? {
+                    c.sw(entry, SECTION_UNUSED);
+                    let (_, cache) = section_record(c, this, i);
+                    call_full(c, FREE_SECTION_TABLE, [cache, sx(i), 0, 0, 0, 0, 0, 0])?;
+                    call_full(c, RESET_LIGHTS, [0; 8])?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 /// `void cWorldCache_StreamerUpdate(cWorldView* self)` (0x3a9258, C++ `cWorldView::update`): with
-/// the streamer info present (`+4`), clear the resident/loading counters (`+0x2e0`/`+0x2e4`) and
-/// step every section state (`+0x14`, 8-byte entries: state, priority): 1 creates the section
+/// a section file, count the sections that are loaded and those of them that are on, and step
+/// every section state (`+0x14`, 8-byte entries: state, priority): 1 creates the section
 /// table (type 0 for a section named `ASKY`..`ESKY`, else 2), requests and pins the hull and
 /// moves to 2; 2 waits for the hull, then tells the renderer (slot `+0x330` of
 /// `gp+0x2a90 -> +0x10d8`) and moves to 5; 3 expires the hull and releases the node hulls and
 /// moves to 4; 4 waits for the node hulls to be free, then clears the state, frees the section
 /// table and resets the lights; 5 and 6 count. Then update both views. Answers the last callee's
-/// `v0` (0 when there is no info).
+/// `v0` (0 when there is no file).
 pub fn world_cache_streamer_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let info = c.lw(this.wrapping_add(UPDATE_INFO));
-    if info == 0 {
+    let mut file = c.read_object::<Streamer, _>(this, |s| s.file);
+    if file == 0 {
         return Ok(0);
     }
-    c.sw(this.wrapping_add(UPDATE_PENDING), 0);
-    c.sw(this.wrapping_add(UPDATE_LOADING), 0);
-    let count = c.lw((info as u32).wrapping_add(INFO_COUNT));
-    if count != 0 {
+    let s = streamer_mut(c, this);
+    s.loaded_sections = 0;
+    s.active_sections = 0;
+    if rd32(c, file.wrapping_add(INFO_COUNT)) != 0 {
         let mut i: u32 = 0;
         loop {
-            let entry = this.wrapping_add(UPDATE_ENTRIES).wrapping_add(i << 3);
-            let state = c.lw(entry);
-            let record = |c: &mut Cpu| -> u32 {
-                rd32(c, this.wrapping_add(UPDATE_SECTIONS))
-                    .wrapping_add(i.wrapping_mul(SECTION_RECORD))
-            };
-            if state < 7 {
-                match state {
-                    SECTION_NEW => {
-                        let mut sky = false;
-                        for name in SKY_NAMES {
-                            let section = record(c);
-                            let eq =
-                                call_full(c, STRNCMP, [sx(section), sx(name), 4, 0, 0, 0, 0, 0])?;
-                            if eq == 0 {
-                                sky = true;
-                                break;
-                            }
-                        }
-                        let cache = c.lw(this);
-                        call_full(
-                            c,
-                            CREATE_SECTION_TABLE,
-                            [cache, sx(i), if sky { 0 } else { 2 }, 0, 0, 0, 0, 0],
-                        )?;
-                        let section = record(c);
-                        let priority = rd32(
-                            c,
-                            this.wrapping_add(UPDATE_ENTRIES)
-                                .wrapping_add(i << 3)
-                                .wrapping_add(ENTRY_PRIORITY),
-                        );
-                        let cache = c.lw(this);
-                        let id = c.lw(section.wrapping_add(SECTION_ID));
-                        c.f[12] = priority;
-                        call_full(c, REQUEST_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
-                        let section = record(c);
-                        let cache = c.lw(this);
-                        let id = c.lw(section.wrapping_add(SECTION_ID));
-                        call_full(c, SET_HULL_PINNED, [cache, id, 1, 0, 0, 0, 0, 0])?;
-                        c.sw(entry, SECTION_REQUESTED);
-                    }
-                    SECTION_REQUESTED => {
-                        let cache = c.lw(this);
-                        let section = record(c);
-                        let id = c.lw(section.wrapping_add(SECTION_ID));
-                        let resident =
-                            call_full(c, IS_HULL_RESIDENT, [cache, id, 0, 0, 0, 0, 0, 0])?;
-                        if resident != 0 {
-                            c.sw(entry, SECTION_RESIDENT);
-                            let gp = c.g[GP][0] as u32;
-                            let render = c.lw(gp.wrapping_add(GP_RENDER)) as u32;
-                            let vt = c.lw(render.wrapping_add(RENDER_IFACE)) as u32;
-                            let (this_adj, target) =
-                                vtable_slot(c, vt, RENDER_SECTION_LOADED_SLOT, render);
-                            call_full(c, target, [this_adj, sx(i), 0, 0, 0, 0, 0, 0])?;
-                        }
-                    }
-                    SECTION_UNLOADING => {
-                        let section = record(c);
-                        let cache = c.lw(this);
-                        let id = c.lw(section.wrapping_add(SECTION_ID));
-                        call_full(c, EXPIRE_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
-                        let section = record(c);
-                        let tree = c.lw(section.wrapping_add(SECTION_TREE));
-                        call_full(c, RELEASE_NODE_HULLS, [this_full, tree, 0, 0, 0, 0, 0, 0])?;
-                        c.sw(entry, SECTION_WAITING_FREE);
-                    }
-                    SECTION_WAITING_FREE => {
-                        let cache = c.lw(this);
-                        let section = record(c);
-                        let id = c.lw(section.wrapping_add(SECTION_ID));
-                        let free = call_full(c, IS_HULL_FREE, [cache, id, 0, 0, 0, 0, 0, 0])?;
-                        if free != 0 {
-                            let section = record(c);
-                            let tree = c.lw(section.wrapping_add(SECTION_TREE));
-                            if world_cache_streamer_are_node_hulls_free_value(c, this_full, tree)? {
-                                c.sw(entry, SECTION_UNUSED);
-                                let cache = c.lw(this);
-                                call_full(c, FREE_SECTION_TABLE, [cache, sx(i), 0, 0, 0, 0, 0, 0])?;
-                                call_full(c, RESET_LIGHTS, [0; 8])?;
-                            }
-                        }
-                    }
-                    SECTION_RESIDENT => {
-                        let n = rd32(c, this.wrapping_add(UPDATE_PENDING));
-                        c.sw(this.wrapping_add(UPDATE_PENDING), sx(n.wrapping_add(1)));
-                    }
-                    SECTION_BUSY => {
-                        let n = rd32(c, this.wrapping_add(UPDATE_PENDING));
-                        let m = rd32(c, this.wrapping_add(UPDATE_LOADING));
-                        c.sw(this.wrapping_add(UPDATE_PENDING), sx(n.wrapping_add(1)));
-                        c.sw(this.wrapping_add(UPDATE_LOADING), sx(m.wrapping_add(1)));
-                    }
-                    _ => {}
+            let entry = this
+                .wrapping_add(SECTION_STATES)
+                .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE));
+            match c.lw(entry) {
+                state @ SECTION_NEW..=SECTION_WAITING_FREE => {
+                    step_section(c, this_full, i, state)?;
+                    file = c.read_object::<Streamer, _>(this, |s| s.file);
                 }
+                SECTION_RESIDENT => {
+                    let s = streamer_mut(c, this);
+                    s.loaded_sections = s.loaded_sections.wrapping_add(1);
+                }
+                SECTION_ACTIVE => {
+                    let s = streamer_mut(c, this);
+                    s.loaded_sections = s.loaded_sections.wrapping_add(1);
+                    s.active_sections = s.active_sections.wrapping_add(1);
+                }
+                _ => {}
             }
             i = i.wrapping_add(1);
-            let info = rd32(c, this.wrapping_add(UPDATE_INFO));
-            let count = c.lw(info.wrapping_add(INFO_COUNT));
-            if sx(i) >= count {
+            if i >= rd32(c, file.wrapping_add(INFO_COUNT)) {
                 break;
             }
             if event_due(c) {
                 deliver_event_here(c, UPDATE_SECTIONS_HEAD);
+                file = c.read_object::<Streamer, _>(this, |s| s.file);
             }
         }
     }
@@ -472,11 +456,11 @@ fn view_clearance(
     idx_full: u64,
     out_pos: u64,
     out_t: u64,
-    clearance_off: u32,
+    clearance: impl FnOnce(&StreamView) -> f32,
 ) -> R<u32> {
     let this = self_full as u32;
-    let view = this.wrapping_add((idx_full as u32).wrapping_mul(VIEW_SIZE));
-    if rd32(c, view.wrapping_add(VIEW_USED)) == 0 {
+    let index = idx_full as u32 as usize;
+    if c.read_object::<Streamer, _>(this, |s| s.views[index].in_use) == 0 {
         return Ok(0);
     }
     call_full(
@@ -484,16 +468,19 @@ fn view_clearance(
         STREAMER_UPDATE_VIEW,
         [self_full, idx_full, 0, 0, 0, 0, 0, 0],
     )?;
-    let pos = c.bus.read128(view.wrapping_add(VIEW_POS));
-    c.bus.write128(out_pos as u32, pos);
-    let t = FpuF32(rd32(c, view.wrapping_add(clearance_off))) - FpuF32(HALF_BITS);
+    let (centre, clearance) = c.read_object::<Streamer, _>(this, |s| {
+        let view = &s.views[index];
+        (view.centre, clearance(view))
+    });
+    Addr(out_pos as u32).write_vec4(c, Vec4::from_f32s(centre));
+    let t = FpuF32::from_f32(clearance) - FpuF32(HALF_BITS);
     c.bus.write32(out_t as u32, t.0);
     Ok(FpuF32::ZERO.lt(t) as u32)
 }
 
 /// `int cWorldCache_StreamerGetViewClearanceAll(cWorldCache* cache, int i, Vec4* outPos,
 /// float* outT)` (0x3a9770): for a used view, update it, copy its position and
-/// `clearance(0x288) - 0.5`; return whether that value is positive.
+/// `clearance_all - 0.5`; return whether that value is positive.
 pub fn c_world_cache_streamer_get_view_clearance_all(
     c: &mut Cpu,
     self_full: u64,
@@ -501,11 +488,11 @@ pub fn c_world_cache_streamer_get_view_clearance_all(
     out_pos: u64,
     out_t: u64,
 ) -> R<u32> {
-    view_clearance(c, self_full, idx_full, out_pos, out_t, VIEW_CLEARANCE_ALL)
+    view_clearance(c, self_full, idx_full, out_pos, out_t, |v| v.clearance_all)
 }
 
 /// `int cWorldCache_StreamerGetViewClearance(cWorldCache* cache, int i, Vec4* outPos,
-/// float* outT)` (0x3a96e0): the same for clearance field `0x284`.
+/// float* outT)` (0x3a96e0): the same for `clearance`.
 pub fn world_cache_streamer_get_view_clearance(
     c: &mut Cpu,
     self_full: u64,
@@ -513,7 +500,7 @@ pub fn world_cache_streamer_get_view_clearance(
     out_pos: u64,
     out_t: u64,
 ) -> R<u32> {
-    view_clearance(c, self_full, idx_full, out_pos, out_t, VIEW_CLEARANCE)
+    view_clearance(c, self_full, idx_full, out_pos, out_t, |v| v.clearance)
 }
 
 // --- Hull-page LRU. ----------------------------------------------------------------------------
@@ -526,22 +513,25 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let clock = c.lw(gp.wrapping_add(GP_FRAME_CLOCK)) as u32;
     let now = c.lw(clock.wrapping_add(FRAME_CLOCK_FRAME));
-    let count = c.lw(wc.wrapping_add(WC_SLOT_COUNT));
+    // Read again after everything that can change them.
+    let bounds = |c: &mut Cpu| {
+        c.read_object::<SectionCache, _>(wc, |s| (s.hull_count, s.hull_lifetime as i32))
+    };
+    let (mut count, mut lifetime) = bounds(c);
     let mut best: u64 = u64::MAX;
     let mut best_pri = FpuF32(0xbf80_0000);
     if count != 0 {
         let mut index: u64 = 0;
         loop {
-            let off = (index as u32).wrapping_mul(SLOT_SIZE);
-            let slot = wc.wrapping_add(off).wrapping_add(WC_SLOTS);
+            let off = (index as u32).wrapping_mul(HULL_SLOT_SIZE);
+            let slot = wc.wrapping_add(off).wrapping_add(HULL_SLOTS);
             let state = c.lw(slot.wrapping_add(SLOT_STATE));
             if state != 0 {
                 let mut expired = false;
                 if c.lw(slot.wrapping_add(SLOT_LOCKED)) == 0 {
-                    let expiry = c.lw(wc.wrapping_add(WC_EXPIRY));
                     let time = c.lw(slot.wrapping_add(SLOT_TIME)) as u32;
-                    let diff = sx((now as u32).wrapping_sub(time));
-                    expired = !((diff as i64) < (expiry as i64));
+                    let age = (now as u32).wrapping_sub(time) as i32;
+                    expired = age >= lifetime;
                 }
                 if state == HULL_LOADED {
                     // loaded: nothing to age
@@ -562,6 +552,7 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                         c.sw(slot.wrapping_add(SLOT_STATE), HULL_FREEING);
                         let frame = camera_frame(c)?;
                         c.sw(slot.wrapping_add(SLOT_STAMP), frame as u64);
+                        (count, lifetime) = bounds(c);
                     }
                 } else {
                     let freeing = state == HULL_FREEING;
@@ -577,29 +568,29 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                             )?;
                             c.sw(slot.wrapping_add(SLOT_STATE), 0);
                         }
+                        (count, lifetime) = bounds(c);
                     }
                 }
             }
             index = sx((index as u32).wrapping_add(1));
-            let count_now = c.lw(wc.wrapping_add(WC_SLOT_COUNT));
-            let more = index < count_now;
-            if !more {
+            if index as u32 >= count {
                 break;
             }
             if event_due(c) {
                 deliver_event_here(c, 0x003a_86d0);
+                (count, lifetime) = bounds(c);
             }
         }
     }
     if (best as i64) >= 0 {
-        let busy = c.lw(wc.wrapping_add(WC_BUSY));
+        let busy = c.read_object::<StreamReader, _>(stream_reader(wc), |r| r.active);
         let best_arg = best;
         let best_low = best as u32;
         let slot = wc
-            .wrapping_add(best_low.wrapping_mul(SLOT_SIZE))
-            .wrapping_add(WC_SLOTS);
+            .wrapping_add(best_low.wrapping_mul(HULL_SLOT_SIZE))
+            .wrapping_add(HULL_SLOTS);
         if busy == 0 {
-            let streamer = sx(wc.wrapping_add(WC_STREAMER));
+            let streamer = sx(streamer(wc));
             let hull = call_full(c, STREAMER_GET_HULL, [streamer, best_arg, 0, 0, 0, 0, 0, 0])?;
             let page_obj = call_full(
                 c,
@@ -620,7 +611,7 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
             let hull_low = hull as u32;
             let size = c.lhu(hull_low);
             let offset = c.lw(hull_low.wrapping_add(4));
-            let stream_man = sx(wc.wrapping_add(WC_STREAM_MAN));
+            let stream_man = sx(stream_reader(wc));
             call_full(
                 c,
                 QUEUE_READ,
@@ -649,14 +640,11 @@ pub fn c_world_cache_alloc_resource(
     let cache = cache_full as u32;
     let bank = key_full & 0xff;
     let id = ((key_full as u32) >> 8) as u64;
-    let bank_obj = if bank == GLOBAL_BANK {
-        c.lw(cache.wrapping_add(CACHE_GLOBAL_BANK))
-    } else {
-        let banks = c.lw(cache.wrapping_add(CACHE_BANKS));
-        let at = (bank as u32).wrapping_shl(2).wrapping_add(banks as u32);
-        c.lw(at)
-    };
-    let types = (bank_obj as u32).wrapping_add(BANK_TYPES);
+    let (shared, tables, memory) = c.read_object::<SectionCache, _>(cache, |s| {
+        (s.shared_table, s.section_tables, s.memory_manager)
+    });
+    let bank_obj = section_table(c, shared, tables, bank);
+    let types = bank_obj.wrapping_add(BANK_TYPES);
     let type_off = (type_full as u32).wrapping_shl(3);
     let refs = c.lw(types.wrapping_add(type_off));
     let id_off = (id as u32).wrapping_shl(2);
@@ -666,7 +654,7 @@ pub fn c_world_cache_alloc_resource(
     c.sb(ref_addr, refcount.wrapping_add(1));
     if referenced {
         let slot = slot_full as u32;
-        let slot_off = slot.wrapping_mul(CACHE_SLOT_SIZE);
+        let slot_off = slot.wrapping_mul(HULL_SLOT_SIZE);
         let page = c.lw(cache.wrapping_add(slot_off).wrapping_add(CACHE_SLOT_LISTS)) as u32;
         append_page_entry(c, page, type_full, key_full, id);
         return Ok(0);
@@ -675,11 +663,6 @@ pub fn c_world_cache_alloc_resource(
         return Ok(0);
     }
     let ty = type_full as u32;
-    let sections = if ty == 14 {
-        None
-    } else {
-        Some(c.lw(cache.wrapping_add(CACHE_SECTIONS)))
-    };
     let use_section = bank != GLOBAL_BANK && ty != 14;
     let flags = match ty {
         9 | 10 => ALLOC_STREAM_FLAGS,
@@ -687,8 +670,7 @@ pub fn c_world_cache_alloc_resource(
         _ => 0,
     };
     let alloc = if use_section {
-        let sections_ptr = sections.unwrap() as u32;
-        let at = (bank as u32).wrapping_shl(2).wrapping_add(sections_ptr);
+        let at = (bank as u32).wrapping_shl(2).wrapping_add(memory);
         let allocator = c.lw(at.wrapping_add(SECTION_ALLOCATOR));
         call_full(
             c,
@@ -734,29 +716,24 @@ pub fn world_cache_resolve_resource(
     let this = self_full as u32;
     let bank = key_full & 0xff;
     let key_hi = ((key_full as u32) >> 8) as u64;
-    let table = if bank == 0xff {
-        c.lw(this.wrapping_add(WC_DEFAULT_TABLE))
-    } else {
-        let tables = c.lw(this.wrapping_add(WC_TABLES));
-        let at = (bank as u32).wrapping_shl(2).wrapping_add(tables as u32);
-        c.lw(at)
-    };
+    let (shared, tables, loader) =
+        c.read_object::<SectionCache, _>(this, |s| (s.shared_table, s.section_tables, s.resolver));
+    let table = section_table(c, shared, tables, bank);
     let gp = c.g[GP][0] as u32;
     let sentinel = sx(gp.wrapping_add(WC_NO_HANDLE_GP));
     let no_handle = handle_full == sentinel;
     let group = group_full as u32;
-    let group_off = group.wrapping_mul(GROUP_STRIDE);
+    let group_off = group.wrapping_mul(HULL_SLOT_SIZE);
     let page = c.lw(this.wrapping_add(group_off).wrapping_add(WC_GROUPS)) as u32;
     append_page_entry(c, page, id_full, key_full, key_hi);
-    let loader = c.lw(this.wrapping_add(WC_LOADER));
-    let vt = c.lw((loader as u32).wrapping_add(8)) as u32;
-    let (this_obj, target) = vtable_slot(c, vt, LOADER_RESOLVE_SLOT, loader as u32);
+    let vt = c.lw(loader.wrapping_add(8)) as u32;
+    let (this_obj, target) = vtable_slot(c, vt, LOADER_RESOLVE_SLOT, loader);
     let a3 = if no_handle { 0 } else { handle_full };
     let resolved = call_full(c, target, [this_obj, id_full, key_full, a3, 0, 0, 0, 0])?;
     let handle = if no_handle { handle_full } else { resolved };
     let id_low = id_full as u32;
     let id8 = id_low.wrapping_shl(3);
-    let entry_at = (table as u32).wrapping_add(id8);
+    let entry_at = table.wrapping_add(id8);
     let bits_ptr = c.lw(entry_at.wrapping_add(4)) as u32;
     let hi_at = (key_hi as u32).wrapping_shl(2).wrapping_add(bits_ptr);
     let old_byte = c.lbu(hi_at);
@@ -780,14 +757,10 @@ pub fn cworld_cache_release_resource(
     let cache = cache_full as u32;
     let slot = handle_full & 0xff;
     let index = (handle_full as u32) >> 8;
-    let table = if slot == SHARED_SLOT as u64 {
-        c.lw(cache.wrapping_add(RELEASE_SHARED_TABLE))
-    } else {
-        let tables = c.lw(cache.wrapping_add(RELEASE_SLOT_TABLES));
-        let at = (slot as u32).wrapping_shl(2).wrapping_add(tables as u32);
-        c.lw(at)
-    };
-    let entry = (table as u32).wrapping_add((kind_full as u32).wrapping_shl(3));
+    let (shared, tables, owner) =
+        c.read_object::<SectionCache, _>(cache, |s| (s.shared_table, s.section_tables, s.resolver));
+    let table = section_table(c, shared, tables, slot);
+    let entry = table.wrapping_add((kind_full as u32).wrapping_shl(3));
     let refs = c.lw(entry.wrapping_add(4));
     let word_at = index.wrapping_shl(2).wrapping_add(refs as u32);
     let count = sx((c.lbu(word_at) as u32).wrapping_sub(1));
@@ -805,16 +778,15 @@ pub fn cworld_cache_release_resource(
     }
     let gp = c.g[GP][0] as u32;
     let sentinel = sx(gp.wrapping_add(WC_NO_HANDLE_GP));
-    let owner = c.lw(cache.wrapping_add(OWNER));
     let arg_resource = if resource != sentinel { resource } else { 0 };
-    let vt = c.lw((owner as u32).wrapping_add(8)) as u32;
-    let (this_obj, target) = vtable_slot(c, vt, OWNER_RELEASE_SLOT, owner as u32);
+    let vt = c.lw(owner.wrapping_add(8)) as u32;
+    let (this_obj, target) = vtable_slot(c, vt, OWNER_RELEASE_SLOT, owner);
     let freed = call_full(
         c,
         target,
         [this_obj, kind_full, handle_full, arg_resource, 0, 0, 0, 0],
     )?;
-    if freed != 0 && slot == SHARED_SLOT as u64 {
+    if freed != 0 && slot == GLOBAL_BANK {
         call_full(c, EA_MEM_FREE, [freed, 0, 0, 0, 0, 0, 0, 0])?;
     }
     Ok(())
@@ -968,6 +940,22 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::maybe_stale;
+
+    // `cWorldCache` fields.
+    const CACHE_GLOBAL_BANK: u32 = 0x4;
+    const CACHE_BANKS: u32 = 0x8;
+    const CACHE_SECTIONS: u32 = 0xc;
+    const WC_BUSY: u32 = 0x390;
+    const WC_LOADER: u32 = 0x3e8;
+    const WC_SLOT_COUNT: u32 = 0x3ec;
+    const WC_EXPIRY: u32 = 0x1bf0;
+    // Streamer fields.
+    const VIEW_SIZE: u32 = 0x50;
+    const VIEW_USED: u32 = 0x240;
+    const VIEW_POS: u32 = 0x250;
+    const VIEW_CLEARANCE: u32 = 0x284;
+    const VIEW_CLEARANCE_ALL: u32 = 0x288;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_c_str, put_words};
     use crate::ssx3_ee;
@@ -1225,7 +1213,7 @@ mod tests {
             64,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY);
-                let world = FIX + 0x2000;
+                let streamer = FIX + 0x3800;
                 let cache = FIX + 0x3000;
                 let ok = FIX + 0x2100;
                 let n0 = FIX + 0x2200;
@@ -1233,7 +1221,7 @@ mod tests {
                 let n2 = FIX + 0x2400;
                 let hull_good = FIX + 0x2500;
                 let hull_bad = FIX + 0x2600;
-                put32(c, world, cache);
+                put32(c, streamer, cache);
                 put16(c, hull_good + HULL_REF_ID as u32, 0x8001);
                 put16(c, hull_bad + HULL_REF_ID as u32, 0x8002);
                 let mode = (seed / 4) % 8;
@@ -1268,10 +1256,11 @@ mod tests {
                     }
                     _ => {}
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | world as u64;
+                c.g[A0][0] = high_bits(&mut r, seed) | streamer as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | n0 as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | ok as u64;
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, streamer);
             },
         );
     }
@@ -1298,7 +1287,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY);
                 let this = FIX + 0x2000;
-                let idx = seed % 4;
+                let idx = seed % 2;
                 let view = this + VIEW_SIZE * idx;
                 let out_pos = FIX + 0x3000;
                 let out_t = FIX + 0x3100;
@@ -1326,6 +1315,7 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | out_pos as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 4) | out_t as u64;
+                maybe_stale::<Streamer>(c, &mut r, this);
             },
         );
     }
@@ -1397,7 +1387,7 @@ mod tests {
                 ];
                 const STAMP_DELTAS: [u32; 6] = [0, 4, 5, 9, 1, 0xffff_fffe];
                 for i in 0..count {
-                    let slot = wc + WC_SLOTS + SLOT_SIZE * i;
+                    let slot = wc + HULL_SLOTS + HULL_SLOT_SIZE * i;
                     let state = STATES[((seed / 6) as usize + (i as usize) * 3) % STATES.len()];
                     put32(c, slot + SLOT_STATE, state);
                     put32(c, slot + SLOT_LOCKED, (((seed / 4) + i) % 3 == 0) as u32);
@@ -1422,6 +1412,8 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<SectionCache>(c, &mut r, wc);
+                maybe_stale::<StreamReader>(c, &mut r, wc + 0x300);
             },
         );
     }
@@ -1446,7 +1438,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY);
                 let this = FIX + 0x2000;
-                let idx = seed % 4;
+                let idx = seed % 2;
                 let view = this + VIEW_SIZE * idx;
                 let out_pos = FIX + 0x3000;
                 let out_t = FIX + 0x3100;
@@ -1474,6 +1466,7 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | out_pos as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 4) | out_t as u64;
+                maybe_stale::<Streamer>(c, &mut r, this);
             },
         );
     }
@@ -1575,7 +1568,7 @@ mod tests {
                 put32(c, ref_addr, (r.next_u32() & 0xffff_ff00) | refcount as u32);
                 let slot = (seed / 13) % 4;
                 let list = lists + 0x40 * slot;
-                put32(c, cache + CACHE_SLOT_LISTS + CACHE_SLOT_SIZE * slot, list);
+                put32(c, cache + CACHE_SLOT_LISTS + HULL_SLOT_SIZE * slot, list);
                 put32(c, list + LIST_COUNT, (seed / 17) % 4);
                 put32(c, list + LIST_ITEMS, items + 0x100 * slot);
                 fill(c, &mut r, items, 0x400 / 4);
@@ -1616,6 +1609,7 @@ mod tests {
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | ty as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
                 c.g[T0][0] = size;
+                maybe_stale::<SectionCache>(c, &mut r, cache);
             },
         );
     }
@@ -1652,10 +1646,10 @@ mod tests {
                 let entries = FIX + 0x17000;
                 let loader = FIX + 0x18000;
                 let vt = FIX + 0x18100;
-                put32(c, this + WC_DEFAULT_TABLE, default_table);
-                put32(c, this + WC_TABLES, tables);
+                put32(c, this + CACHE_GLOBAL_BANK, default_table);
+                put32(c, this + CACHE_BANKS, tables);
                 for k in 0..0x100u32 {
-                    put32(c, tables + 4 * k, table + 0x100 * (k % 4));
+                    put32(c, tables + 4 * k, table + 0x100 * ((k + k / 0x40) % 4));
                 }
                 for t in 0..5u32 {
                     let tbl = if t == 4 {
@@ -1665,14 +1659,14 @@ mod tests {
                     };
                     for id in 0..32u32 {
                         put32(c, tbl + 8 * id, r.next_u32());
-                        put32(c, tbl + 8 * id + 4, bits + 0x100 * (id % 8));
+                        put32(c, tbl + 8 * id + 4, bits + 0x100 * ((id + t) % 8));
                     }
                 }
                 fill(c, &mut r, bits, 0x1000 / 4);
                 let group = seed % 4;
                 for g in 0..4u32 {
                     let list = lists + 0x100 * g;
-                    put32(c, this + WC_GROUPS + GROUP_STRIDE * g, list);
+                    put32(c, this + WC_GROUPS + HULL_SLOT_SIZE * g, list);
                     put32(c, list + LIST_COUNT, ((seed / 5) + g) % 4);
                     put32(c, list + LIST_ITEMS, entries + 0x200 * g);
                 }
@@ -1714,6 +1708,7 @@ mod tests {
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | id_low as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
                 c.g[T0][0] = handle;
+                maybe_stale::<SectionCache>(c, &mut r, this);
             },
         );
     }
@@ -1758,9 +1753,9 @@ mod tests {
                     }
                 }
                 fill(c, &mut r, refs, 0x1400 / 4);
-                put32(c, cache + RELEASE_SHARED_TABLE, tables + 0x40 * 4);
-                put32(c, cache + RELEASE_SLOT_TABLES, slot_tables);
-                put32(c, cache + OWNER, owner);
+                put32(c, cache + CACHE_GLOBAL_BANK, tables + 0x40 * 4);
+                put32(c, cache + CACHE_BANKS, slot_tables);
+                put32(c, cache + WC_LOADER, owner);
                 put32(c, owner + 8, vt);
                 set_slot(
                     c,
@@ -1810,6 +1805,7 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = kind_full;
                 c.g[A3][0] = handle_full;
+                maybe_stale::<SectionCache>(c, &mut r, cache);
             },
         );
     }
@@ -1820,12 +1816,13 @@ mod tests {
     // Branches: no info (early exit), counts 0..4, every state 0..6 plus 7, 0x8000_0000 and -1
     // (out of range), sky names (`ASKY`..`ESKY`, matching at each position) and other names, hull
     // resident or not, hull free or not with node trees of null, hull-less and hull-bearing nodes
-    // (a busy hull ends the walk), the render slot call with its `this` delta. Not reached: event
-    // delivery (never due at 60 Hz) and callee unwinds.
+    // (a busy hull ends the walk), the render slot call with its `this` delta. Every third
+    // seed delivers an event after each section, which adds to the counts. Not reached: callee
+    // unwinds.
 
     const US_THIS: u32 = FIX + 0x4000;
-    const US_INFO: u32 = FIX + 0x4100;
-    const US_SECTIONS: u32 = FIX + 0x4200;
+    const US_INFO: u32 = FIX + 0x4400;
+    const US_SECTIONS: u32 = FIX + 0x4500;
     const US_CACHE: u32 = FIX + 0x5000;
     const US_RENDER: u32 = FIX + 0x5100;
     const US_VT: u32 = FIX + 0x7000;
@@ -1845,6 +1842,17 @@ mod tests {
         } else {
             fakes::Map::Keep
         }
+    }
+
+    /// What an update of the streamer inside an event would do to the counts of the one around it.
+    fn add_to_the_counts(c: &mut Cpu) -> bool {
+        if c.pc == UPDATE_SECTIONS_HEAD {
+            c.with_view::<Streamer, _>(US_THIS, |s| {
+                s.loaded_sections = s.loaded_sections.wrapping_add(0x10);
+                s.active_sections = s.active_sections.wrapping_add(0x20);
+            });
+        }
+        false
     }
 
     #[test]
@@ -1940,6 +1948,11 @@ mod tests {
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                maybe_stale::<Streamer>(c, &mut r, US_THIS);
+                if seed % 3 == 0 {
+                    c.next_event = 0;
+                    c.hooks.event = add_to_the_counts;
+                }
             },
             update_map,
             &[],

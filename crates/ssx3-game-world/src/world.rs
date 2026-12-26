@@ -34,6 +34,7 @@ use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{SectionCache, streamer};
 use ssx3_game_base::world::{
     Resource, World, section_resource, world_cache, world_painter_man, world_script_cache,
 };
@@ -94,7 +95,6 @@ const SCRIPT_CACHE_ENTRIES: u32 = 0x04;
 #[cfg(test)]
 const SCRIPT_ENTRY_STRIDE: u32 = 0xc;
 
-const VIEW_MAP: u32 = 0x00;
 const MAP_SECTIONS: u32 = 0x14;
 const SECTION_STRIDE: u32 = 0x58;
 const SECTION_SUB_COUNT: u32 = 0x26;
@@ -364,7 +364,7 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
             ResetStage::Check => {
                 let world = st.world_full as u32;
                 let view = sx(world_cache(c, world));
-                let a0 = sx((view as u32).wrapping_add(0x10));
+                let a0 = sx(streamer(view as u32));
                 let count_v = call_full(c, STREAMER_GET_SECTION_COUNT, [a0, 0, 0, 0, 0, 0, 0, 0])?;
                 if st.section < count_v {
                     let view_reload = sx(world_cache(c, world));
@@ -382,7 +382,7 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
             }
             ResetStage::Body => {
                 let world = st.world_full as u32;
-                let a0 = sx((st.view as u32).wrapping_add(0x10));
+                let a0 = sx(streamer(st.view as u32));
                 let resident = call_full(
                     c,
                     STREAMER_IS_SECTION_RESIDENT,
@@ -394,10 +394,10 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
                     stage = ResetStage::Check;
                     continue;
                 }
-                let cache = sx(world_cache(c, world));
-                let map = c.lw((cache as u32).wrapping_add(VIEW_MAP));
+                let cache = world_cache(c, world);
+                let file = c.read_object::<SectionCache, _>(cache, |s| s.file);
                 let section_off = (st.section as u32).wrapping_mul(SECTION_STRIDE);
-                let sections = c.lw((map as u32).wrapping_add(MAP_SECTIONS)) as u32;
+                let sections = c.lw(file.wrapping_add(MAP_SECTIONS)) as u32;
                 let sec_addr = section_off.wrapping_add(sections);
                 let count = c.lh(sec_addr.wrapping_add(SECTION_SUB_COUNT)) as i64;
                 if count <= 0 {
@@ -408,7 +408,7 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
                 st.next_section = next_section;
                 st.sub = 0;
                 st.count = count;
-                st.view = cache;
+                st.view = sx(cache);
                 stage = ResetStage::Sub;
                 continue;
             }
@@ -458,7 +458,7 @@ pub fn world_load(c: &mut Cpu, this_full: u64, name_full: u64, file_full: u64) -
     let count = call_full(
         c,
         STREAMER_GET_SECTION_COUNT,
-        [sx(cache.wrapping_add(0x10)), 0, 0, 0, 0, 0, 0, 0],
+        [sx(streamer(cache)), 0, 0, 0, 0, 0, 0, 0],
     )?;
     let wscript = sx(world_script_cache(c, this));
     call_full(c, WSCRIPT_CACHE_ALLOC, [wscript, count, 0, 0, 0, 0, 0, 0])?;
@@ -466,7 +466,7 @@ pub fn world_load(c: &mut Cpu, this_full: u64, name_full: u64, file_full: u64) -
     let count = call_full(
         c,
         STREAMER_GET_SECTION_COUNT,
-        [sx(cache.wrapping_add(0x10)), 0, 0, 0, 0, 0, 0, 0],
+        [sx(streamer(cache)), 0, 0, 0, 0, 0, 0, 0],
     )?;
     let painter = sx(world_painter_man(c, this));
     call_full(c, PAINTER_RESIZE, [painter, count, 0, 0, 0, 0, 0, 0])?;
@@ -735,6 +735,7 @@ mod tests {
     use super::*;
     use crate::difftest::events::{drive, schedule, take_resumes};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{self, DATA, GAME_GP, Rng, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1495,7 +1496,7 @@ mod tests {
         }
         put32(c, R_WORLD, R_A);
         hold_live::<World>(c, R_WORLD);
-        put32(c, R_A + VIEW_MAP, R_B);
+        put32(c, R_A, R_B);
         put32(c, R_A + VIEW_TABLE, R_TBL);
         put32(c, R_B + MAP_SECTIONS, R_SECS);
 
@@ -1598,6 +1599,7 @@ mod tests {
         c.g[A1][0] = full64(&mut r);
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        maybe_stale::<SectionCache>(c, &mut r, R_A);
     }
 
     #[test]

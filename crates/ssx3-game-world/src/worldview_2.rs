@@ -301,8 +301,12 @@ fn point_box_axis_term(
 /// const Vec3* bmax)` (0x3a9e50): distance from `pos` to the axis-aligned box, -1.0 when the
 /// point lies inside on every axis (inclusive). One outside axis returns its plain distance;
 /// two or three return the square root of the sum of squared axis distances.
+///
+/// `pos` is the centre of one of the streamer's views.
 pub fn world_cache_point_box_distance(c: &mut Cpu, pos: u32, bmin: u32, bmax: u32) -> FpuF32 {
-    let px = rdf(c, pos);
+    let [px, py, pz] = c.peek_span(pos, 0xc, |c| {
+        [0, VEC_Y, VEC_Z].map(|axis| rdf(c, pos.wrapping_add(axis)))
+    });
     let min_x = rdf(c, bmin);
     let mut in_x = min_x.le(px);
     if in_x {
@@ -310,14 +314,12 @@ pub fn world_cache_point_box_distance(c: &mut Cpu, pos: u32, bmin: u32, bmax: u3
         in_x = px.le(max_x);
     }
     let min_y = rdf(c, bmin.wrapping_add(VEC_Y));
-    let py = rdf(c, pos.wrapping_add(VEC_Y));
     let mut in_y = min_y.le(py);
     if in_y {
         let max_y = rdf(c, bmax.wrapping_add(VEC_Y));
         in_y = py.le(max_y);
     }
     let min_z = rdf(c, bmin.wrapping_add(VEC_Z));
-    let pz = rdf(c, pos.wrapping_add(VEC_Z));
     let mut in_z = min_z.le(pz);
     if in_z {
         let max_z = rdf(c, bmax.wrapping_add(VEC_Z));
@@ -332,7 +334,6 @@ pub fn world_cache_point_box_distance(c: &mut Cpu, pos: u32, bmin: u32, bmax: u3
     let squared = (out_x as u32 + out_y as u32 + out_z as u32) > 1;
     let mut sum = FpuF32::ZERO;
     if out_x {
-        let px = rdf(c, pos);
         sum = sum + point_box_axis_term(c, px, bmin, bmax, squared);
     }
     if out_y {
@@ -802,10 +803,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::section_cache::Streamer;
     use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_2`).
@@ -833,8 +836,8 @@ mod tests {
     const KIND_PTR: u32 = F + 0x5400;
     const TABLE: u32 = F + 0x7000;
     const POINT: u32 = F + 0x8000;
-    const BMIN: u32 = F + 0x8010;
-    const BMAX: u32 = F + 0x8020;
+    const BMIN: u32 = F + 0x9000;
+    const BMAX: u32 = F + 0x9010;
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
@@ -1215,6 +1218,9 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed + 1) | POINT as u64;
                 c.g[A2][0] = high_bits(&mut r, seed + 2) | BMIN as u64;
                 c.g[A3][0] = high_bits(&mut r, seed + 3) | BMAX as u64;
+                // The point is the centre of a view, as in the game.
+                let view = r.next_u32() % 2;
+                maybe_stale::<Streamer>(c, &mut r, POINT - (0x250 + 0x50 * view));
             },
             fakes::kernel_map,
             &[],
