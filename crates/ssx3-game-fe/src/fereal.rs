@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_database, with_database};
 
 mod module {
     pub const VTABLE: u32 = 0;
@@ -276,7 +277,7 @@ pub fn fe_module_load_anim_data_2(c: &mut Cpu) -> Flow {
     let source = call(c, DATA_SOURCE_CTOR, &[allocation, file])?;
     let banks = c.lw(global(c, BANKS_GP));
     let map = c.lw(global(c, ANIM_MAP_GP));
-    c.sw(banks as u32, source);
+    with_database(c, banks as u32, |d| d.data_sources[0] = source as u32);
     call(c, REGISTER_BANK, &[map, 0, source])?;
     let map = c.lw(global(c, ANIM_MAP_GP));
     call(c, RESOLVE_ANIMS, &[map])?;
@@ -397,12 +398,13 @@ pub fn fe_module_unload(c: &mut Cpu, this: u64) -> Flow {
 
 pub fn femodule_unload_anim_data(c: &mut Cpu) -> Flow {
     let banks = c.lw(global(c, BANKS_GP));
-    let bank = c.lw(banks as u32);
+    // The bank pointer as `lw` loads it (sign-extended).
+    let bank = read_database(c, banks as u32, |d| d.data_sources[0]) as i32 as i64 as u64;
     if bank != 0 {
         let map = c.lw(global(c, ANIM_MAP_GP));
         call(c, UNREGISTER_BANK, &[map, bank])?;
         let banks = c.lw(global(c, BANKS_GP));
-        c.sw(banks as u32, 0);
+        with_database(c, banks as u32, |d| d.data_sources[0] = 0);
         call(c, FREE_CHANNEL_CACHES, &[banks])?;
         call(c, DATA_SOURCE_DTOR, &[bank, 3])?;
     }

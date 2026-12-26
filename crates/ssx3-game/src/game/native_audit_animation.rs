@@ -26,6 +26,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{
+    NUM_GAME_ANIMS, read_anim, read_game_anim_map, with_anim, with_sequence,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,7 +46,6 @@ const LAYER_TABLES: u32 = GP + 0xd8c;
 const LAYER_USER_TABLE: u32 = 0x0049_0000 - 0x27f8;
 
 // The controller (`AnimController`).
-const AC_LISTS: u32 = 0x50;
 const AC_VTABLE: u32 = 0x58;
 /// The method-table slot of the current-animation query (`+0x20`).
 const AC_SLOT_CURRENT_ANIM: u32 = 4;
@@ -56,10 +58,10 @@ const EMPTY_LAYER: u32 = 0x1b6;
 const ENTRY_LAYER: u32 = 0xc;
 const ENTRY_BLEND_TIME: u32 = 0x10;
 
-// A sequence (`AnimSequence`).
+// A sequence (`AnimSequence`): the track stride and the time's offset in it, for a track
+// index outside the three tracks.
 const SEQ_TRACK_SIZE: u32 = 0x1c;
 const TRACK_TIME: u32 = 0x8;
-const SEQ_DIRTY: u32 = 0xc4;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -71,6 +73,17 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn set_t(c: &mut Cpu, i: usize, v: u32) {
     c.g[[T0, T1, T2, T3][i]][0] = sx(v);
+}
+
+/// `current_anim_id[layer] = id`; the words after the six (`is_flipped`, `frame_rate_factor`) are
+/// what an out-of-range layer lands on.
+fn set_layer_anim(c: &mut Cpu, this: u32, layer: u32, id: u32) {
+    match layer {
+        0..=5 => with_anim(c, this, |a| a.current_anim_id[layer as usize] = id as i32),
+        6 => with_anim(c, this, |a| a.is_flipped = id as i32),
+        7 => with_anim(c, this, |a| a.frame_rate_factor = f32::from_bits(id)),
+        _ => wr32(c, this.wrapping_add(layer.wrapping_shl(2)), id),
+    }
 }
 
 /// `int AnimController_PlayAnim(AnimController* this, int anim, int flags, float blend)`
@@ -96,15 +109,19 @@ pub fn anim_controller_play_anim(
         blend = FpuF32(rd32(c, entry.wrapping_add(ENTRY_BLEND_TIME)));
     }
     let tables = rd32(c, LAYER_TABLES);
-    let packed = rd32(
-        c,
-        tables
-            .wrapping_add(cur.wrapping_shl(2))
-            .wrapping_add(0x1030),
-    );
+    let packed = if (cur as usize) < NUM_GAME_ANIMS {
+        read_game_anim_map(c, tables, |m| m.map[cur as usize])
+    } else {
+        rd32(
+            c,
+            tables
+                .wrapping_add(cur.wrapping_shl(2))
+                .wrapping_add(0x1030),
+        )
+    };
     let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
     let layer = rd32(c, entry.wrapping_add(ENTRY_LAYER));
-    let lists = rd32(c, this.wrapping_add(AC_LISTS));
+    let lists = read_anim(c, this, |a| a.sequencer);
     let user = rd32(c, LAYER_USER_TABLE.wrapping_add(layer.wrapping_shl(2)));
     c.f[12] = blend.0;
     set_t(c, 0, flags);
@@ -119,16 +136,29 @@ pub fn anim_controller_play_anim(
             packed,
         ],
     )?;
-    wr32(c, this.wrapping_add(layer.wrapping_shl(2)), r);
+    set_layer_anim(c, this, layer, r);
     Ok(r)
 }
 
 /// `void AnimSequence_SetTrackTime(AnimSequence* seq, int track, float time)` (0x313cf0): the
 /// track's playback time, and the sequence's dirty flag.
 pub fn anim_sequence_set_track_time(c: &mut Cpu, seq: u32, track: u32, time: FpuF32) {
-    let at = seq.wrapping_add(track.wrapping_mul(SEQ_TRACK_SIZE));
-    wr32(c, at.wrapping_add(TRACK_TIME), time.0);
-    wr32(c, seq.wrapping_add(SEQ_DIRTY), 1);
+    match track {
+        0..=2 => with_sequence(c, seq, |s| {
+            s.sub_anims[track as usize].time = time.to_f32();
+            s.check_triggers_at_current_frame = 1;
+        }),
+        // Past the three tracks: the word after them (`unk_058[1]`), or outside the object.
+        3 => with_sequence(c, seq, |s| {
+            s.unk_058[1] = time.0;
+            s.check_triggers_at_current_frame = 1;
+        }),
+        _ => {
+            let at = seq.wrapping_add(track.wrapping_mul(SEQ_TRACK_SIZE));
+            wr32(c, at.wrapping_add(TRACK_TIME), time.0);
+            with_sequence(c, seq, |s| s.check_triggers_at_current_frame = 1);
+        }
+    }
 }
 
 // --- Irradiance_AddCameraRelativeLight. --------------------------------------------------------
@@ -455,6 +485,8 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, elf_image, fill, put_vec};
 
     const SEEDS: u32 = 200;
+    /// The controller's sequencer block pointer.
+    const AC_LISTS: u32 = 0x50;
     /// The gate word of the fakes: they answer only while it holds the magic.
     const GATE: u32 = DATA + 0x7f8;
     const MAGIC: u32 = 0x4e38_4101;

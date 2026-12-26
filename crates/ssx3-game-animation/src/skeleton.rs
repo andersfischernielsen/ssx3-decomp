@@ -17,6 +17,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
+use ssx3_game_base::anim::{read_sequence, read_sequencer, with_sequence, with_sequencer};
 use ssx3_game_base::anim_model::{ModelPart, read_model, read_record};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -478,40 +479,71 @@ fn a_build_matrices(c: &mut Cpu) {
     with_stack(c, |c| build_matrices(c, model));
 }
 
-const LIST_COUNT: u32 = 0;
-const LIST_HEAD: u32 = 4;
-const NEXT: u32 = 0xc8;
+/// A link of a sequencer's list: the sequencer's first sequence or a sequence's next one.
+#[derive(Clone, Copy)]
+enum Link {
+    Head(u32),
+    Next(u32),
+}
+
+impl Link {
+    /// The guest address of the link word.
+    fn addr(self) -> u32 {
+        match self {
+            Link::Head(list) => list.wrapping_add(4),
+            Link::Next(node) => node.wrapping_add(0xc8),
+        }
+    }
+
+    /// The sequence it points to, sign-extended as a loaded word.
+    fn load(self, c: &mut Cpu) -> u64 {
+        let word = match self {
+            Link::Head(list) => read_sequencer(c, list, |s| s.play_list),
+            Link::Next(node) => read_sequence(c, node, |s| s.next),
+        };
+        word as i32 as i64 as u64
+    }
+
+    fn store(self, c: &mut Cpu, to: u64) {
+        let to = to as u32;
+        match self {
+            Link::Head(list) => with_sequencer(c, list, |s| s.play_list = to),
+            Link::Next(node) => with_sequence(c, node, |s| s.next = to),
+        }
+    }
+}
 
 /// Unlink a sequence before freeing its triggers and releasing it, then update the list count.
-fn remove(c: &mut Cpu, list: Addr, target: u64) -> Result<u32, Unwound> {
-    let mut link = list.off(LIST_HEAD);
-    let mut successor = link.lw(c);
+fn remove(c: &mut Cpu, list: u32, target: u64) -> Result<u32, Unwound> {
+    let mut link = Link::Head(list);
+    let mut successor = link.load(c);
     while successor != 0 {
-        let node = link.lw(c);
-        let next = Addr(node as u32).off(NEXT);
-        successor = next.lw(c);
+        let node = link.load(c);
+        let next = Link::Next(node as u32);
+        successor = next.load(c);
         if node == target {
-            link.sw(c, successor);
+            link.store(c, successor);
             // Preserve both results across calls that can leave either untouched.
             abi::set_reg(c, V0, successor);
-            abi::set_word(c, V1, link.0);
+            abi::set_word(c, V1, link.addr());
             if node != 0 {
                 gcall(c, FREE_TRIGGERS, [node as u32])?;
                 gcall(c, DELETE, [node as u32])?;
             }
-            let count = list.off(LIST_COUNT);
-            let remaining = count.read_u32(c).wrapping_sub(1);
-            count.write_u32(c, remaining);
+            let remaining = with_sequencer(c, list, |s| {
+                s.num_playing = s.num_playing.wrapping_sub(1);
+                s.num_playing as u32
+            });
             return Ok(remaining);
         }
         link = next;
     }
-    abi::set_word(c, V1, link.0);
+    abi::set_word(c, V1, link.addr());
     Ok(0)
 }
 
 fn a_remove(c: &mut Cpu) {
-    let list = Addr(abi::arg(c, 0));
+    let list = abi::arg(c, 0);
     let target = abi::arg64(c, 1);
     with_stack(c, |c| remove(c, list, target));
 }
@@ -519,21 +551,21 @@ fn a_remove(c: &mut Cpu) {
 /// Start with the list head link, or a sequence's next link after a resume.
 /// Only the first test sees the full index. Each non-null node consumes one
 /// signed word decrement when following its link.
-fn get_at(c: &mut Cpu, mut link: Addr, mut index: i64) -> u64 {
+fn get_at(c: &mut Cpu, mut link: Link, mut index: i64) -> u64 {
     loop {
-        let node = link.lw(c);
+        let node = link.load(c);
         if node == 0 || index <= 0 {
             return node;
         }
         index = (index as i32).wrapping_sub(1) as i64;
-        link = Addr(node as u32).off(NEXT);
+        link = Link::Next(node as u32);
     }
 }
 
 fn a_get_at(c: &mut Cpu) {
     let link = match c.pc {
-        0x0031_4760 => Addr(abi::arg(c, 0)).off(LIST_HEAD),
-        0x0031_4768 => Addr(abi::r32(c, V1)).off(NEXT),
+        0x0031_4760 => Link::Head(abi::arg(c, 0)),
+        0x0031_4768 => Link::Next(abi::r32(c, V1)),
         pc => return c.jump_out(pc, 0x0031_4760, 0x0031_4784),
     };
     let index = abi::arg64(c, 1) as i64;

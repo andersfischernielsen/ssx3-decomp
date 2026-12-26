@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{
     read_finish_line_control, read_gate_control, read_wipeout_control, with_finish_line_control,
     with_gate_control,
@@ -166,9 +167,6 @@ use rider_off::{
     METRIX as RIDER_METRIX, POSE_VECTOR as RIDER_POSE_VECTOR, SELECTOR as RIDER_SELECTOR,
     SLEW0 as RIDER_SLEW0, SPIN_RATE as RIDER_SPIN_RATE, VELOCITY as RIDER_VELOCITY,
 };
-
-/// The animation controller's time scale (`+0x1c`).
-const ANIM_TIME_SCALE: u32 = 0x1c;
 
 /// The rider gate sub-state: the state (`+0`), a scale (`+0xc`), the launch charge (`+0x10`)
 /// and the rider (`+0x14`).
@@ -740,12 +738,14 @@ fn finish_line_event(c: &mut Cpu, this: u32) -> R<()> {
     clear_velocity(c, rider);
     let rider = rd32(c, this + FINISH_RIDER);
     let ctrl = read_rider(c, rider, |r| r.rider_anim);
-    wr32(c, ctrl + ANIM_TIME_SCALE, 0x3f40_0000);
+    with_anim(c, ctrl, |a| {
+        a.frame_rate_factor = f32::from_bits(0x3f40_0000)
+    });
     let rider = rd32(c, this + FINISH_RIDER);
     gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
     let rider = rd32(c, this + FINISH_RIDER);
     let ctrl = read_rider(c, rider, |r| r.rider_anim);
-    wr32(c, ctrl + ANIM_TIME_SCALE, ONE_BITS);
+    with_anim(c, ctrl, |a| a.frame_rate_factor = f32::from_bits(ONE_BITS));
     let rider = rd32(c, this + FINISH_RIDER);
     let ctrl = read_rider(c, rider, |r| r.rider_anim);
     let playing = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 1])?;

@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,9 +47,6 @@ const INIT_PRIORITY: u32 = 0xffff;
 /// `t4vect_Origin` and `t4vect_ZAxis`.
 const T4VECT_ORIGIN: u32 = 0x004f_f130;
 const T4VECT_ZAXIS: u32 = 0x004f_f160;
-/// The offset's position and orientation (`XForm`).
-const XF_POSITION: u32 = 0x30;
-const XF_ORIENTATION: u32 = 0x40;
 /// The result slots of `Math_SinCos` in the scratch frame.
 const SINCOS_SIN: u32 = 0x10;
 const SINCOS_COS: u32 = 0x14;
@@ -797,10 +795,11 @@ pub fn tables_global_ctors(c: &mut Cpu) -> R<u32> {
 pub fn xform_set_rotation_z(c: &mut Cpu, this: u32, angle: FpuF32) -> R<()> {
     let negated = -angle;
     // The position is the origin (all four words).
-    for k in 0..4 {
-        let w = rd32(c, T4VECT_ORIGIN + 4 * k);
-        wr32(c, this + XF_POSITION + 4 * k, w);
+    let mut origin = [0.0f32; 4];
+    for (k, w) in origin.iter_mut().enumerate() {
+        *w = FpuF32(rd32(c, T4VECT_ORIGIN + 4 * k as u32)).to_f32();
     }
+    with_anim(c, this, |a| a.orientation_offset[0] = origin);
     let half = negated * FpuF32(0x3f00_0000);
     c.f[12] = half.0;
     let (sin, cos) = framed(c, 0x20, |c, buf| {
@@ -812,10 +811,8 @@ pub fn xform_set_rotation_z(c: &mut Cpu, this: u32, angle: FpuF32) -> R<()> {
     let ay = FpuF32(rd32(c, T4VECT_ZAXIS + 4));
     let az = FpuF32(rd32(c, T4VECT_ZAXIS + 8));
     let (x, y, z) = (sin * ax, sin * ay, sin * az);
-    wr32(c, this + XF_ORIENTATION, x.0);
-    wr32(c, this + XF_ORIENTATION + 4, y.0);
-    wr32(c, this + XF_ORIENTATION + 8, z.0);
-    wr32(c, this + XF_ORIENTATION + 12, cos);
+    let orientation = [x, y, z, FpuF32(cos)].map(FpuF32::to_f32);
+    with_anim(c, this, |a| a.orientation_offset[1] = orientation);
     Ok(())
 }
 

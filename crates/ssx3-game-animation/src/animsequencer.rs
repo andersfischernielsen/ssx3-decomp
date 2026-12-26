@@ -3,15 +3,12 @@
 //! append, push, collect, save, fade out), the trigger lists, and `MdfFile`'s constructor,
 //! destructor, header parser and model lookup.
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named
-//! offsets:
+//! `AnimSequence` and the sequencer (`AnimSeqList`) are typed (`ssx3_game_base::anim`):
+//! the sequencer's count and first sequence, and the sequence's sub-animations, pose, mask, next
+//! link and trigger list head go through `read_sequence`/`with_sequence`. The trigger nodes (0x10
+//! bytes, linked through `+0xc`) and the samples `CollectTracks` writes stay guest. State stays in
+//! guest RAM where the register-level code still reads it, through named offsets:
 //!
-//! - `AnimSequence` (0xd0 bytes): three 0x1c-byte tracks from `+0` (the anim at `+4`, the time at
-//!   `+8`, the weight at `+0x14`, the active flag at `+0x18`, the loop flag at `+0x1c`), the blend
-//!   quadwords at `+0x60` and `+0x70`, the layer at `+0x80`, the flags at `+0x84`, the user
-//!   doubleword at `+0x88`, the trigger list head at `+0xac` (nodes of 0x10 bytes, linked through
-//!   `+0xc`) and the next sequence of the list at `+0xc8`.
-//! - `AnimSeqList`: the count at `+0` and the first sequence at `+4`.
 //! - `MdfFile`: the buffer (owned, freed by `Free`) at `+0`, the header at `+4`, the model
 //!   records (0x60 bytes each) at `+8` and the second section at `+0xc`.
 //!
@@ -36,6 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{
+    Sequencer, read_sequence, read_sequencer, with_sequence, with_sequencer,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,21 +87,12 @@ const EA_MEM_SET: u32 = 0x003e_6448;
 // --- Guest data. -------------------------------------------------------------------------------
 
 // `AnimSequence`.
+/// The bytes of one track (`SubAnim`), for an index past the three.
 const TRACK_SIZE: u32 = 0x1c;
-const TRACK_ANIM: u32 = 0x4;
-const TRACK_TIME: u32 = 0x8;
-const TRACK_WEIGHT: u32 = 0x14;
-const TRACK_ACTIVE: u32 = 0x18;
-const TRACK_LOOP: u32 = 0x1c;
 /// The number of tracks of a sequence.
 const TRACKS: u32 = 3;
-const SEQ_BLEND_A: u32 = 0x60;
-const SEQ_BLEND_B: u32 = 0x70;
-const SEQ_LAYER: u32 = 0x80;
-const SEQ_FLAGS: u32 = 0x84;
-const SEQ_USER: u32 = 0x88;
+/// The trigger list head (`AnimSequence::triggers`), as the link of the list walks.
 const SEQ_TRIGGERS: u32 = 0xac;
-const SEQ_NEXT: u32 = 0xc8;
 const SEQ_SIZE: u32 = 0xd0;
 /// The allocation tag of a sequence (`0x490000 - 0x5a40`).
 const SEQ_ALLOC_NAME: u32 = 0x0048_a5c0;
@@ -138,8 +129,6 @@ const TRIG_NEXT: u32 = 0xc;
 const TRIG_SIZE: u32 = 0x10;
 
 // `AnimSeqList`.
-const LIST_COUNT: u32 = 0x0;
-const LIST_FIRST: u32 = 0x4;
 /// The size of one sample `CollectTracks` writes, and its fields.
 const SAMPLE_SIZE: u32 = 0x50;
 const SAMPLE_ANIM: u32 = 0x0;
@@ -171,15 +160,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// `lq` / `sq` of 16 bytes (the low four address bits are ignored, as the instructions do).
-fn copy16(c: &mut Cpu, dst: u32, src: u32) {
-    let (dst, src) = (dst & !15, src & !15);
-    for i in 0..4 {
-        let v = rd32(c, src + 4 * i);
-        wr32(c, dst + 4 * i, v);
-    }
-}
-
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
 /// reads); `sp` is put back.
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
@@ -191,19 +171,84 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
+/// The first sequence of the list (`PlayList`).
+fn first(c: &mut Cpu, list: u32) -> u32 {
+    read_sequencer(c, list, |s| s.play_list)
+}
+
+fn set_first(c: &mut Cpu, list: u32, v: u32) {
+    with_sequencer(c, list, |s| s.play_list = v);
+}
+
+fn count_of(c: &mut Cpu, list: u32) -> u32 {
+    read_sequencer(c, list, |s| s.num_playing as u32)
+}
+
+fn set_count(c: &mut Cpu, list: u32, v: u32) {
+    with_sequencer(c, list, |s| s.num_playing = v as i32);
+}
+
+/// The next sequence of `seq`.
+fn next_of(c: &mut Cpu, seq: u32) -> u32 {
+    read_sequence(c, seq, |s| s.next)
+}
+
+fn set_next(c: &mut Cpu, seq: u32, v: u32) {
+    with_sequence(c, seq, |s| s.next = v);
+}
+
+/// The head of the trigger list of `seq`.
+fn triggers_of(c: &mut Cpu, seq: u32) -> u32 {
+    read_sequence(c, seq, |s| s.triggers)
+}
+
+fn set_triggers(c: &mut Cpu, seq: u32, v: u32) {
+    with_sequence(c, seq, |s| s.triggers = v);
+}
+
+/// A trigger list link: the sequence's head word, or the `next` word of a node (guest).
+fn link_rd(c: &mut Cpu, seq: u32, link: u32) -> u32 {
+    if link == seq.wrapping_add(SEQ_TRIGGERS) {
+        triggers_of(c, seq)
+    } else {
+        rd32(c, link)
+    }
+}
+
+fn link_wr(c: &mut Cpu, seq: u32, link: u32, v: u32) {
+    if link == seq.wrapping_add(SEQ_TRIGGERS) {
+        set_triggers(c, seq, v);
+    } else {
+        wr32(c, link, v);
+    }
+}
+
 // --- Track setters. ----------------------------------------------------------------------------
 
 /// `void AnimSequence_SetTrackWeight(AnimSequence* seq, int track, float w)` (0x313d28): the
 /// weight word of track `track` (the float's bits).
 pub fn set_track_weight(c: &mut Cpu, seq: u32, track: u32, weight: u32) {
-    let at = seq.wrapping_add(track.wrapping_mul(TRACK_SIZE));
-    wr32(c, at.wrapping_add(TRACK_WEIGHT), weight);
+    if track < TRACKS {
+        with_sequence(c, seq, |s| {
+            s.sub_anims[track as usize].weight = f32::from_bits(weight)
+        });
+    } else {
+        // An index past the three sub-animations lands in other fields (or other memory).
+        let at = seq.wrapping_add(track.wrapping_mul(TRACK_SIZE));
+        wr32(c, at.wrapping_add(0x14), weight);
+    }
 }
 
 /// `void AnimSequence_SetTrackLoop(AnimSequence* seq, int track, uint loop)` (0x313d40).
 pub fn set_track_loop(c: &mut Cpu, seq: u32, track: u32, looping: u32) {
-    let at = seq.wrapping_add(track.wrapping_mul(TRACK_SIZE));
-    wr32(c, at.wrapping_add(TRACK_LOOP), looping);
+    if track < TRACKS {
+        with_sequence(c, seq, |s| {
+            s.sub_anims[track as usize].kind = looping as i32
+        });
+    } else {
+        let at = seq.wrapping_add(track.wrapping_mul(TRACK_SIZE));
+        wr32(c, at.wrapping_add(0x1c), looping);
+    }
 }
 
 // --- Trigger lists. ----------------------------------------------------------------------------
@@ -216,8 +261,8 @@ pub fn add_trigger(c: &mut Cpu, seq: u32, key: u32, time: u32) -> R<()> {
         EA_MEM_ALLOC_NAMED,
         [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
     )?;
-    let head = rd32(c, seq + SEQ_TRIGGERS);
-    wr32(c, seq + SEQ_TRIGGERS, node);
+    let head = triggers_of(c, seq);
+    set_triggers(c, seq, node);
     wr32(c, node + TRIG_KEY, key);
     wr32(c, node + TRIG_TIME, time);
     wr32(c, node + TRIG_NEXT, head);
@@ -233,8 +278,8 @@ pub fn add_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
         EA_MEM_ALLOC_NAMED,
         [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
     )?;
-    let head = rd32(c, seq + SEQ_TRIGGERS);
-    wr32(c, seq + SEQ_TRIGGERS, node);
+    let head = triggers_of(c, seq);
+    set_triggers(c, seq, node);
     wr32(c, node + TRIG_KEY, key);
     wr32(c, node + TRIG_ACTIVE, 1);
     wr32(c, node + TRIG_NEXT, head);
@@ -246,14 +291,14 @@ pub fn add_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
 /// delete the first node with `key` whose active flag is set.
 pub fn remove_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
     let mut link = seq.wrapping_add(SEQ_TRIGGERS);
-    if rd32(c, link) == 0 {
+    if link_rd(c, seq, link) == 0 {
         return Ok(());
     }
     loop {
-        let node = rd32(c, link);
+        let node = link_rd(c, seq, link);
         let next = rd32(c, node + TRIG_NEXT);
         if rd32(c, node + TRIG_KEY) == key && rd32(c, node + TRIG_ACTIVE) != 0 {
-            wr32(c, link, next);
+            link_wr(c, seq, link, next);
             // `a1` is still the key and `a2` the link address here.
             gcall(c, DELETE, [node, key, link])?;
             return Ok(());
@@ -268,15 +313,15 @@ pub fn remove_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
 /// `void AnimSequence_FreeTriggers(AnimSequence* seq)` (0x313c08): pop and delete every node of
 /// the trigger list.
 pub fn free_triggers(c: &mut Cpu, seq: u32) -> R<()> {
-    if rd32(c, seq + SEQ_TRIGGERS) == 0 {
+    if triggers_of(c, seq) == 0 {
         return Ok(());
     }
     loop {
-        let node = rd32(c, seq + SEQ_TRIGGERS);
+        let node = triggers_of(c, seq);
         let next = rd32(c, node + TRIG_NEXT);
-        wr32(c, seq + SEQ_TRIGGERS, next);
+        set_triggers(c, seq, next);
         gcall(c, DELETE, [node])?;
-        if rd32(c, seq + SEQ_TRIGGERS) == 0 {
+        if triggers_of(c, seq) == 0 {
             return Ok(());
         }
     }
@@ -286,30 +331,31 @@ pub fn free_triggers(c: &mut Cpu, seq: u32) -> R<()> {
 
 /// `void AnimSeqList_Init(AnimSeqList* list)` (0x3142e8): no sequences.
 pub fn list_init(c: &mut Cpu, list: u32) {
-    wr32(c, list + LIST_FIRST, 0);
-    wr32(c, list + LIST_COUNT, 0);
+    let s = c.object::<Sequencer>(list);
+    s.play_list = 0;
+    s.num_playing = 0;
 }
 
 /// `void AnimSeqList_Append(AnimSeqList* list, AnimSequence* seq)` (0x314368): `seq` at the end
 /// of the list (the head when empty), its link cleared, the count up by one.
 pub fn list_append(c: &mut Cpu, list: u32, seq: u32) {
-    let head = rd32(c, list + LIST_FIRST);
+    let head = first(c, list);
     if head == 0 {
-        wr32(c, list + LIST_FIRST, seq);
+        set_first(c, list, seq);
     } else {
         let mut node = head;
         loop {
-            let next = rd32(c, node + SEQ_NEXT);
+            let next = next_of(c, node);
             if next == 0 {
-                wr32(c, node + SEQ_NEXT, seq);
+                set_next(c, node, seq);
                 break;
             }
             node = next;
         }
     }
-    wr32(c, seq + SEQ_NEXT, 0);
-    let count = rd32(c, list + LIST_COUNT);
-    wr32(c, list + LIST_COUNT, count.wrapping_add(1));
+    set_next(c, seq, 0);
+    let count = count_of(c, list);
+    set_count(c, list, count.wrapping_add(1));
 }
 
 /// `AnimSequence* AnimSeqList_PushNew(AnimSeqList* list, int type)` (0x3142f8): allocate and
@@ -322,11 +368,11 @@ pub fn list_push_new(c: &mut Cpu, list: u32, ty: u32) -> R<u32> {
     )?;
     // The allocator's flags and zero are still in `a2` and `a3`.
     let seq = gcall(c, ANIM_SEQUENCE_CTOR, [mem, ty, ALLOC_FLAGS, 0])?;
-    let first = rd32(c, list + LIST_FIRST);
-    wr32(c, seq + SEQ_NEXT, first);
-    wr32(c, list + LIST_FIRST, seq);
-    let count = rd32(c, list + LIST_COUNT);
-    wr32(c, list + LIST_COUNT, count.wrapping_add(1));
+    let head = first(c, list);
+    set_next(c, seq, head);
+    set_first(c, list, seq);
+    let count = count_of(c, list);
+    set_count(c, list, count.wrapping_add(1));
     Ok(seq)
 }
 
@@ -358,11 +404,11 @@ pub fn list_push_looping_anim(c: &mut Cpu, list: u32, arg1: u32, anim: u32, time
 /// `void AnimSeqList_FadeOutAll(AnimSeqList* list, float time)` (0x3146d0): `FadeOut(seq, time)`
 /// along the list.
 pub fn list_fade_out_all(c: &mut Cpu, list: u32, time: u32) -> R<()> {
-    let mut seq = rd32(c, list + LIST_FIRST);
+    let mut seq = first(c, list);
     while seq != 0 {
         c.f[12] = time;
         gcall(c, ANIM_SEQUENCE_FADE_OUT, [seq])?;
-        seq = rd32(c, seq + SEQ_NEXT);
+        seq = next_of(c, seq);
     }
     Ok(())
 }
@@ -374,35 +420,46 @@ pub fn list_fade_out_all(c: &mut Cpu, list: u32, time: u32) -> R<()> {
 /// layer. Returns the number of samples.
 pub fn list_collect_tracks(c: &mut Cpu, list: u32, out: u32) -> R<u32> {
     let mut count: u32 = 0;
-    let mut seq = rd32(c, list + LIST_FIRST);
+    let mut seq = first(c, list);
     if seq == 0 {
         return Ok(0);
     }
     loop {
         for track in 0..TRACKS {
-            let t = seq.wrapping_add(TRACK_SIZE * track);
-            if rd32(c, t + TRACK_ACTIVE) == 0 {
+            let (active, anim, time, blend_a, blend_b, layer, flags) = read_sequence(c, seq, |s| {
+                let t = &s.sub_anims[track as usize];
+                (
+                    t.is_active,
+                    t.anim_id,
+                    t.time.to_bits(),
+                    s.orientation_offset[0].map(f32::to_bits),
+                    s.orientation_offset[1].map(f32::to_bits),
+                    s.is_flipped,
+                    s.priority,
+                )
+            });
+            if active == 0 {
                 continue;
             }
             let o = out.wrapping_add(SAMPLE_SIZE.wrapping_mul(count));
-            let anim = rd32(c, t + TRACK_ANIM);
             wr32(c, o + SAMPLE_ANIM, anim);
             count = count.wrapping_add(1);
-            let time = rd32(c, t + TRACK_TIME);
             wr32(c, o + SAMPLE_TIME, time);
-            copy16(c, o + SAMPLE_BLEND_A, seq + SEQ_BLEND_A);
-            copy16(c, o + SAMPLE_BLEND_B, seq + SEQ_BLEND_B);
-            let layer = rd32(c, seq + SEQ_LAYER);
-            wr32(c, o + SAMPLE_LAYER, layer);
-            let flags = rd32(c, seq + SEQ_FLAGS);
-            wr32(c, o + SAMPLE_FLAGS, flags);
+            for (i, w) in blend_a.into_iter().enumerate() {
+                wr32(c, ((o + SAMPLE_BLEND_A) & !15) | (4 * i as u32), w);
+            }
+            for (i, w) in blend_b.into_iter().enumerate() {
+                wr32(c, ((o + SAMPLE_BLEND_B) & !15) | (4 * i as u32), w);
+            }
+            wr32(c, o + SAMPLE_LAYER, layer as u32);
+            wr32(c, o + SAMPLE_FLAGS, flags as u32);
             gcall(c, GET_TRACK_BLEND_WEIGHT, [seq, track])?;
             let weight = c.f[0];
             wr32(c, o + SAMPLE_WEIGHT, weight);
-            let user = c.ld(seq + SEQ_USER);
+            let user = read_sequence(c, seq, |s| s.mask);
             c.sd(o + SAMPLE_USER, user);
         }
-        seq = rd32(c, seq + SEQ_NEXT);
+        seq = next_of(c, seq);
         if seq == 0 {
             return Ok(count);
         }
@@ -413,11 +470,15 @@ pub fn list_collect_tracks(c: &mut Cpu, list: u32, out: u32) -> R<u32> {
 /// virtual `Write(data, size)` (vtable slot `+8`): the sixteen fixed fields, the number of
 /// triggers (a word in a small frame), then each trigger node's 16 bytes.
 pub fn sequence_save(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
-    for (off, size) in SAVE_FIELDS {
-        gvcall(c, stream, 0, 1, &[seq.wrapping_add(off), size])?;
-    }
+    // The stream's `Write` reads the sequence's bytes.
+    c.lend_span(seq, SEQ_SIZE, |c| {
+        for (off, size) in SAVE_FIELDS {
+            gvcall(c, stream, 0, 1, &[seq.wrapping_add(off), size])?;
+        }
+        Ok(())
+    })?;
     let mut count: u32 = 0;
-    let mut node = rd32(c, seq + SEQ_TRIGGERS);
+    let mut node = triggers_of(c, seq);
     while node != 0 {
         count = count.wrapping_add(1);
         node = rd32(c, node + TRIG_NEXT);
@@ -427,7 +488,7 @@ pub fn sequence_save(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
         gvcall(c, stream, 0, 1, &[buf, 4])?;
         Ok(())
     })?;
-    let mut node = rd32(c, seq + SEQ_TRIGGERS);
+    let mut node = triggers_of(c, seq);
     while node != 0 {
         gvcall(c, stream, 0, 1, &[node, TRIG_SIZE])?;
         node = rd32(c, node + TRIG_NEXT);
@@ -438,17 +499,18 @@ pub fn sequence_save(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
 /// `void AnimSeqList_Save(AnimSeqList* list, cAsStream* s)` (0x3147f0): `s->Write(list, 4)`,
 /// then `AnimSequence_Save` for each of the list's `count` sequences.
 pub fn list_save(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
-    gvcall(c, stream, 0, 1, &[list, 4])?;
-    let count = rd32(c, list + LIST_COUNT) as i32;
-    let mut seq = rd32(c, list + LIST_FIRST);
+    // The stream's `Write` reads the list's count word.
+    c.lend_span(list, 8, |c| gvcall(c, stream, 0, 1, &[list, 4]))?;
+    let count = count_of(c, list) as i32;
+    let mut seq = first(c, list);
     if count > 0 {
         let mut i: i32 = 0;
         loop {
             // `a2` still holds the 4 of the `Write` call.
             gcall(c, ANIM_SEQUENCE_SAVE, [seq, stream, 4])?;
             i = i.wrapping_add(1);
-            let count = rd32(c, list + LIST_COUNT) as i32;
-            seq = rd32(c, seq.wrapping_add(SEQ_NEXT));
+            let count = count_of(c, list) as i32;
+            seq = next_of(c, seq);
             if i >= count {
                 break;
             }
@@ -529,10 +591,10 @@ pub fn mdf_file_create_model_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32
 /// `void AnimSeqList::RemoveEventTrigger(int key)` (0x314718): `AnimSequence_RemoveEventTrigger(
 /// seq, key)` for every sequence of the list.
 pub fn list_remove_event_trigger(c: &mut Cpu, list: u32, key: u32) -> R<()> {
-    let mut seq = rd32(c, list + LIST_FIRST);
+    let mut seq = first(c, list);
     while seq != 0 {
         gcall(c, ANIM_SEQUENCE_REMOVE_EVENT_TRIGGER, [seq, key])?;
-        seq = rd32(c, seq.wrapping_add(SEQ_NEXT));
+        seq = next_of(c, seq);
     }
     Ok(())
 }
@@ -540,22 +602,22 @@ pub fn list_remove_event_trigger(c: &mut Cpu, list: u32, key: u32) -> R<()> {
 /// `void AnimSeqList_Clear(AnimSeqList* list)` (0x314668): until the list is empty, unlink the
 /// head, free its triggers, `delete` it and count it off.
 pub fn list_clear(c: &mut Cpu, list: u32) -> R<()> {
-    if rd32(c, list + LIST_FIRST) == 0 {
+    if first(c, list) == 0 {
         return Ok(());
     }
     loop {
-        let node = rd32(c, list + LIST_FIRST);
-        let next = rd32(c, node.wrapping_add(SEQ_NEXT));
+        let node = first(c, list);
+        let next = next_of(c, node);
         // The unlink happens even for a null node (as the old delay-slot store did).
-        wr32(c, list + LIST_FIRST, next);
+        set_first(c, list, next);
         if node != 0 {
             gcall(c, ANIM_SEQUENCE_FREE_TRIGGERS, [node])?;
             gcall(c, DELETE, [node])?;
         }
-        let count = rd32(c, list + LIST_COUNT);
-        let first = rd32(c, list + LIST_FIRST);
-        wr32(c, list + LIST_COUNT, count.wrapping_sub(1));
-        if first == 0 {
+        let count = count_of(c, list);
+        let head = first(c, list);
+        set_count(c, list, count.wrapping_sub(1));
+        if head == 0 {
             return Ok(());
         }
     }
@@ -581,16 +643,16 @@ pub fn mdf_file_set_borrowed_data(c: &mut Cpu, this: u32, data: u32) -> R<()> {
 /// and delete the first trigger with `key` and `time` (a PS2 float compare) whose active flag is 0.
 pub fn sequence_remove_trigger(c: &mut Cpu, seq: u32, key: u32, time: u32) -> R<()> {
     let mut link = seq.wrapping_add(SEQ_TRIGGERS);
-    if rd32(c, link) == 0 {
+    if link_rd(c, seq, link) == 0 {
         return Ok(());
     }
     loop {
-        let node = rd32(c, link);
+        let node = link_rd(c, seq, link);
         let next = rd32(c, node.wrapping_add(TRIG_NEXT));
         if rd32(c, node) == key {
             let t = rd32(c, node.wrapping_add(TRIG_TIME));
             if FpuF32(t).eq_s(FpuF32(time)) && rd32(c, node.wrapping_add(TRIG_ACTIVE)) == 0 {
-                wr32(c, link, next);
+                link_wr(c, seq, link, next);
                 // `a1` is still the key and `a2` the link address here.
                 gcall(c, DELETE, [node, key, link])?;
                 return Ok(());
@@ -671,13 +733,17 @@ fn stream_read(c: &mut Cpu, stream: u32, dst: u32, len: u32) -> R<()> {
 /// ([`SAVE_FIELDS`], as `Save` writes them), the trigger count (a word in a small frame), then one
 /// 16-byte node per trigger, chained from `seq + 0xac` (or from the previous node).
 pub fn sequence_load(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
-    for (off, size) in SAVE_FIELDS {
-        stream_read(c, stream, seq.wrapping_add(off), size)?;
-    }
+    // The stream's `Read` writes into the sequence.
+    c.lend_span(seq, SEQ_SIZE, |c| {
+        for (off, size) in SAVE_FIELDS {
+            stream_read(c, stream, seq.wrapping_add(off), size)?;
+        }
+        Ok(())
+    })?;
     framed(c, 0x80, |c, buf| {
         stream_read(c, stream, buf, 4)?;
         let count = rd32(c, buf) as i32;
-        let mut prev = rd32(c, seq + SEQ_TRIGGERS);
+        let mut prev = triggers_of(c, seq);
         if count <= 0 {
             return Ok(());
         }
@@ -689,8 +755,8 @@ pub fn sequence_load(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
                 [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
             )?;
             stream_read(c, stream, node, TRIG_SIZE)?;
-            if rd32(c, seq + SEQ_TRIGGERS) == 0 {
-                wr32(c, seq + SEQ_TRIGGERS, node);
+            if triggers_of(c, seq) == 0 {
+                set_triggers(c, seq, node);
             } else {
                 wr32(c, prev.wrapping_add(TRIG_NEXT), node);
             }
@@ -711,7 +777,7 @@ pub fn list_load(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
     framed(c, 0x80, |c, buf| {
         stream_read(c, stream, buf, 4)?;
         let count = rd32(c, buf) as i32;
-        wr32(c, list + LIST_COUNT, 0);
+        set_count(c, list, 0);
         if count <= 0 {
             return Ok(());
         }
@@ -1026,6 +1092,10 @@ mod tests {
     const ALLOC_MEM: u32 = DATA + 0x8000;
     /// The list, the sequences (0x100 apart), the trigger nodes (0x10 apart), the sample buffer,
     /// the stream and its vtable, the file and its data.
+    const LIST_COUNT: u32 = 0x0;
+    const LIST_FIRST: u32 = 0x4;
+    const SEQ_NEXT: u32 = 0xc8;
+    const TRACK_ACTIVE: u32 = 0x18;
     const LIST: u32 = DATA + 0x100;
     const SEQS: u32 = DATA + 0x1000;
     const TRIGS: u32 = DATA + 0x600;

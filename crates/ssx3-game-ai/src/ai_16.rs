@@ -36,6 +36,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_sequence, with_sequence};
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::race::rider_handler::{
     read_handplant_control, read_spin_control, with_handplant_control,
@@ -148,9 +149,6 @@ const INTERFACE_VTABLE: u32 = 0xde8;
 /// The air predictor: the two heights (`+0x98`, `+0xa0`) and the kind (`+0xac`).
 /// An animation sequence: its two times (`+8`, `+0x10`), the rate written back (`+0x90`) and the
 /// flag word (`+0xb0`).
-const SEQ_START: u32 = 0x08;
-const SEQ_END: u32 = 0x10;
-const SEQ_RATE: u32 = 0x90;
 const SEQ_FLAGS: u32 = 0xb0;
 
 /// The handplant sub-state's rider (`+0x14`, the virtual-base pointer: no named field).
@@ -181,14 +179,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// The handplant sub-state's type.
@@ -632,7 +622,8 @@ fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let holder = rd32(c, this + HP_RIDER);
     let anim = read_rider(c, holder, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
-    let flag = gcall(c, FLAGS64_TEST, [sequence.wrapping_add(SEQ_FLAGS), 1])?;
+    let flags = sequence.wrapping_add(SEQ_FLAGS);
+    let flag = c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, 1]))?;
     if flag != 0 {
         let rider = rd32(c, this + HP_RIDER);
         if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider])? != 0 {
@@ -678,8 +669,12 @@ fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     }
     let anim = read_rider(c, holder, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
-    let start = rdf(c, sequence + SEQ_START);
-    let end = rdf(c, sequence + SEQ_END);
+    let (start, end) = read_sequence(c, sequence, |s| {
+        (
+            FpuF32::from_f32(s.sub_anims[0].time),
+            FpuF32::from_f32(s.sub_anims[0].total_time),
+        )
+    });
     let rate = (end - start).div(descent);
     let half = konst(0.5);
     let clamped = if half.le(rate) {
@@ -687,7 +682,7 @@ fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         half
     };
-    wrf(c, sequence + SEQ_RATE, clamped);
+    with_sequence(c, sequence, |s| s.time_scale = clamped.to_f32());
     Ok(())
 }
 
@@ -834,6 +829,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    /// Sequence offsets the fixtures write raw.
+    const SEQ_START: u32 = 0x08;
+    const SEQ_END: u32 = 0x10;
     /// The air predictor's word at this offset (the fixtures write it raw).
     const AIR_HEIGHT_TOP: u32 = 0x98;
     /// The air predictor's word at this offset (the fixtures write it raw).

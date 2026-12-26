@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{
@@ -118,10 +119,6 @@ const ORIGIN: u32 = 0x004f_f130;
 
 /// The stance change: flag, animation controller, the two mirrored direction quadwords and the
 /// negated floats and the last one.
-/// Animation controller: stance copy, root translation and root rotation quaternion.
-const ANIM_STANCE: u32 = 0x18;
-const ANIM_ROOT_POS: u32 = 0x30;
-const ANIM_ROOT_ROT: u32 = 0x40;
 /// `.lit4`: the half turn pi and the switch-stance root angle; the rotation axis in the data.
 const LIT_PI: u32 = 0x7b88;
 const LIT_HALF_ANGLE: u32 = 0x7b84;
@@ -174,13 +171,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-/// `sq` / `sqc2`.
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a & !15, q);
 }
 
 /// `vsub.xyzw`.
@@ -620,23 +610,23 @@ pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
         0x8000_0000
     };
     let origin = rdq(c, ORIGIN);
-    wrq(c, ctrl.wrapping_add(ANIM_ROOT_POS), origin);
+    with_anim(c, ctrl, |a| a.orientation_offset[0] = floats(origin));
     let (sin, cos) = sin_cos(c, angle)?;
     let sin = FpuF32(sin);
     let ax = rdf(c, ROOT_AXIS);
     let ay = rdf(c, ROOT_AXIS + 4);
     let az = rdf(c, ROOT_AXIS + 8);
     let quat = [
-        VuF32((sin * ax).0),
-        VuF32((sin * ay).0),
-        VuF32((sin * az).0),
-        VuF32(cos),
+        (sin * ax).to_f32(),
+        (sin * ay).to_f32(),
+        (sin * az).to_f32(),
+        f32::from_bits(cos),
     ];
-    wrq(c, ctrl.wrapping_add(ANIM_ROOT_ROT), quat);
+    with_anim(c, ctrl, |a| a.orientation_offset[1] = quat);
 
     // The stance copy and the mirrored state.
     let (flag, ctrl) = read_rider(c, rider, |r| (r.is_riding_fakie as u32, r.rider_anim));
-    wr32(c, ctrl.wrapping_add(ANIM_STANCE), flag);
+    with_anim(c, ctrl, |a| a.is_flipped = flag as i32);
     let minus_one = VuF32(0xbf80_0000);
     with_rider(c, rider, |r| {
         for dir in [&mut r.ground_forward, &mut r.ground_side] {

@@ -590,7 +590,9 @@ pub fn ps2_graphics_man_get_texture_by_name(c: &mut Cpu, this: u32, name: u32) -
             let mut count_for_name = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
             loop {
                 let bank_list = rd32(c, this.wrapping_add(GM_SHAPE_BANKS));
-                let bank = rd32(c, bank_list.wrapping_add((idx as u32).wrapping_mul(4)));
+                // The list can be a typed object's (a model's `texture_files`): read through a peek.
+                let at = bank_list.wrapping_add((idx as u32).wrapping_mul(4));
+                let bank = c.peek_span(at, 4, |c| rd32(c, at));
                 let name_ptr = this
                     .wrapping_add((count_for_name as u32).wrapping_mul(CACHE_STRIDE))
                     .wrapping_add(GM_TEX_CACHE + 4);

@@ -655,6 +655,42 @@ mod tests {
         });
     }
 
+    /// The native sort (`ssx3_game_base::qsort::bsd_qsort`) leaves the elements where this guest
+    /// sort leaves them, also for a comparator that is not a total order: `cGameAnimMap`'s
+    /// (`GameAnimMap_CompareNameIndex`, which answers 1 for equal hashes) over indices whose
+    /// hashes tie often, at every count up to past the game's 518.
+    #[test]
+    fn native_sort_matches_the_guest_sort() {
+        const COMPARE_NAME_INDEX: u32 = 0x0031_4d60;
+        const SORT_HASHES: u32 = 0x004a_3e78;
+        const HASHES: u32 = F + 0x2_0000;
+        const ORDER: u32 = F + 0x3_0000;
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 1, 0x5e32_7a11, 0);
+        for n in (0..64u32).chain([100, 333, 518, 600]) {
+            for spread in [1u32, 3, 40, 1 << 20] {
+                let hashes: Vec<u32> = (0..n).map(|_| r.next_u32() % spread).collect();
+                for (i, h) in hashes.iter().enumerate() {
+                    c.bus.write32(HASHES + 4 * i as u32, *h);
+                    c.bus.write32(ORDER + 4 * i as u32, i as u32);
+                }
+                c.bus.write32(SORT_HASHES, HASHES);
+                libc_qsort(&mut c, ORDER, n, 4, COMPARE_NAME_INDEX)
+                    .expect("the guest sort returns");
+                let guest: Vec<u32> = (0..n).map(|i| c.bus.read32(ORDER + 4 * i)).collect();
+                let mut native: Vec<u32> = (0..n).collect();
+                ssx3_game_base::qsort::bsd_qsort(&mut native, &mut |a, b| {
+                    if hashes[*a as usize] < hashes[*b as usize] {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    }
+                });
+                assert_eq!(native, guest, "n {n}, hashes below {spread}");
+            }
+        }
+    }
+
     pair!(
         old_huff_about,
         new_huff_about,

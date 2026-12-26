@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_anim, read_sequence};
 
 type R<T> = Result<T, Unwound>;
 
@@ -375,12 +376,7 @@ const ANIM_SEQ_LIST_COLLECT_TRACKS: u32 = 0x0031_4418;
 const RIDER_MODEL_BLEND_ANIM_POSE: u32 = 0x0030_f2b0;
 
 // The controller (`AnimController`).
-/// `AnimSeqList* layers`: six `{count, head}` lists of 8 bytes.
-const AC_LAYERS: u32 = 0x50;
-const AC_MODEL: u32 = 0x54;
 const LAYER_COUNT: u32 = 6;
-/// The finished flag of an `AnimSequence`.
-const SEQ_FINISHED: u32 = 0xc0;
 /// A pose track and the room for them (`64 * 0x50` bytes).
 const TRACK_SIZE: u32 = 0x50;
 const MAX_TRACKS: u32 = 0x40;
@@ -395,13 +391,13 @@ const POSE_FRAME: u32 = TRACKS_SIZE + 0x70;
 /// finished flag of the first sequence of the layer's list. (No null check: a layer without a
 /// sequence reads address `0xc0`.)
 pub fn anim_controller_is_layer_anim_finished(c: &mut Cpu, this: u32, layer: u32) -> R<u32> {
-    let lists = rd(c, this.wrapping_add(AC_LAYERS));
+    let lists = read_anim(c, this, |a| a.sequencer);
     let seq = gcall(
         c,
         ANIM_SEQ_LIST_GET_AT,
         [lists.wrapping_add(layer.wrapping_shl(3)), 0],
     )?;
-    Ok(rd(c, seq.wrapping_add(SEQ_FINISHED)))
+    Ok(read_sequence(c, seq, |s| s.end_event) as u32)
 }
 
 /// `void AnimController_EvaluatePose(AnimController* this, Pose* out)` (0x312598): collects the
@@ -411,7 +407,7 @@ pub fn anim_controller_is_layer_anim_finished(c: &mut Cpu, this: u32, layer: u32
 pub fn anim_controller_evaluate_pose(c: &mut Cpu, this: u32, out: u32, tracks: u32) -> R<()> {
     let mut n = 0u32;
     for layer in 0..LAYER_COUNT {
-        let lists = rd(c, this.wrapping_add(AC_LAYERS));
+        let lists = read_anim(c, this, |a| a.sequencer);
         let got = gcall(
             c,
             ANIM_SEQ_LIST_COLLECT_TRACKS,
@@ -423,7 +419,7 @@ pub fn anim_controller_evaluate_pose(c: &mut Cpu, this: u32, out: u32, tracks: u
         )?;
         n = n.wrapping_add(got);
     }
-    let model = rd(c, this.wrapping_add(AC_MODEL));
+    let model = read_anim(c, this, |a| a.anim_model);
     gcall(c, RIDER_MODEL_BLEND_ANIM_POSE, [model, n, tracks, out])?;
     Ok(())
 }
@@ -582,6 +578,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
 
     const SEEDS: u32 = 200;
+    /// The controller's sequencer block pointer, and a sequence's end-event word.
+    const AC_LAYERS: u32 = 0x50;
+    const AC_MODEL: u32 = 0x54;
+    const SEQ_FINISHED: u32 = 0xc0;
     /// The gate word of the fakes: they answer only while it holds the magic.
     const GATE: u32 = DATA + 0x6d0;
     const MAGIC: u32 = 0x4e38_4504;

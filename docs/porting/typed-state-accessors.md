@@ -99,3 +99,10 @@ wrapped.
   a typed object's neighbour, look for such a copy (a watch on the address in `Bus::mark` and
   the native `memcpy`/`EA_MemCopy` names it) and write the object back (`c.sync_object`) before
   the call that copies.
+- The census sees only the runs it was taken on, and an accessor that runs rarely (a grind
+  exit, a wipeout spin, a reset, a front-end preview) or only in another event is missing from
+  it. Before the gate, run the guard build over every event and scenario
+  (`SSX3_HEADLESS=<guard build> SSX3_GUARD=log:<file> python3 tools/native_runs.py OUTDIR`) and
+  convert every site it logs. A raw write lost under a typed object fails far from its cause:
+  a track's animation id written raw sent the sampler through garbage bank and curve pointers
+  and ended in a jump to address 0.

@@ -23,6 +23,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_database, with_database};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_metrix, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -646,12 +647,12 @@ pub fn ai_remove_mission_riders(c: &mut Cpu, ai: u32) -> R<()> {
 /// old loop is a one-pass loop over index 0 of the table at `gp + 0xd08`; `ai` is not used).
 pub fn ai_free_anim_sources(c: &mut Cpu) -> R<()> {
     let table = gp_word(c, G_ANIM_SOURCES);
-    let source = rd32(c, table);
+    let source = read_database(c, table, |d| d.data_sources[0]);
     if source != 0 {
         let map = gp_word(c, G_ANIM_MAP);
         gcall(c, ANIM_MAP_UNREGISTER_BANK, [map, source])?;
         let table = gp_word(c, G_ANIM_SOURCES);
-        wr32(c, table, 0);
+        with_database(c, table, |d| d.data_sources[0] = 0);
         gcall(c, ANIM_FREE_CHAN_CACHES, [table])?;
         gcall(c, ADF_DATA_SOURCE_DTOR, [source, 3])?;
     }

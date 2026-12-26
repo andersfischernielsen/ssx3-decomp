@@ -3,9 +3,9 @@
 //! replay state transfer, the animation data base and the ADF data source.
 //!
 //! The model (`cAnimModel`, called `RiderModel` in the old names), its parts, the part index and
-//! the LOD refs are typed (`ssx3_game_base::anim_model`); the data base (`cAnimDataBase`), the
-//! data source (`cAdfDataSource`) and the channel caches stay in guest RAM where the
-//! register-level code still reads them (named offsets with the C++ field names below). A part,
+//! the LOD refs are typed (`ssx3_game_base::anim_model`), and so are the data base
+//! (`cAnimDataBase`), the data sources (`cAdfDataSource`) and the channel cache nodes
+//! (`ssx3_game_base::anim`; a node's decoder state at `+4` stays guest). A part,
 //! LOD slot or reference the typed arrays do not hold halts with a message where the old bodies
 //! read whatever was in memory.
 //! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
@@ -35,6 +35,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{
+    AdfDataSource, AnimDataBase, ChanCacheNode, read_chan_node, read_database, read_source,
+    with_chan_node, with_source,
+};
 use ssx3_game_base::anim_model::{
     LodRef, ModelPart, part_slot, read_model, read_record, with_model, with_record,
 };
@@ -378,14 +382,6 @@ const MATS_SHADOW: u32 = 0x004f_d420;
 const ANIM_DBS_GP: u32 = 0xd08;
 const DB_SIZE: u32 = 0x3fc;
 
-// The ADF data source (`cAdfDataSource`).
-const ADF_DATA: u32 = 0x0;
-const ADF_ARCHIVE: u32 = 0x4;
-const ADF_ANIMS: u32 = 0x8;
-const ADF_CHUNKS: u32 = 0xc;
-const ADF_TAGS: u32 = 0x10;
-const ADF_CHANNEL_DATA: u32 = 0x14;
-
 // An animation header (`tAdfAnimHeader`, 0x14 bytes).
 const AH_SIZE: u32 = 0x14;
 const AH_CHUNK_INDEX: u32 = 0x4;
@@ -406,8 +402,6 @@ const CHAN_CACHE_LRU: u32 = 0x004f_e860;
 const CHAN_CACHE_WORDS: u32 = 48;
 const CN_SIZE: u32 = 0x24;
 const CN_ACCESS: u32 = 0x4;
-const CN_PREV: u32 = 0x1c;
-const CN_NEXT: u32 = 0x20;
 
 // The animation state (the anim ref): word 0 is `bank | clip << 8`, the time follows.
 const ST_TIME: u32 = 0x4;
@@ -437,6 +431,16 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
+}
+
+/// The bank `bank` of the data base at `dbs` (`DataSources[bank]`; a bank byte past the array
+/// reads the word after the object, as the old code did).
+fn data_source(c: &mut Cpu, dbs: u32, bank: u32) -> u32 {
+    if bank < 255 {
+        read_database(c, dbs, |d| d.data_sources[bank as usize])
+    } else {
+        rd32(c, dbs.wrapping_add(bank << 2))
+    }
 }
 
 /// `gp + off`.
@@ -753,6 +757,7 @@ pub fn anim_data_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     let at = gp(c, ANIM_DBS_GP);
     wr32(c, at, this);
     call(c, MEMSET, &[this, 0, DB_SIZE])?;
+    c.object::<AnimDataBase>(this);
     call(c, RESET_CHAN_CACHE, &[this])?;
     Ok(this)
 }
@@ -772,20 +777,22 @@ pub fn anim_data_base_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `void cAdfDataSource::populateFromData(tAdfArchive* data)` (0x311290,
 /// `AdfDataSource_SetData`): publish the archive and its four sections.
 pub fn adf_data_source_set_data(c: &mut Cpu, this: u32, src: u32) {
-    wr32(c, this + ADF_ARCHIVE, src);
-    wr32(c, this + ADF_ANIMS, src.wrapping_add(0x10));
     let chunks = rd32(c, src.wrapping_add(4));
-    wr32(c, this + ADF_CHUNKS, src.wrapping_add(chunks));
     let tags = rd32(c, src.wrapping_add(8));
-    wr32(c, this + ADF_TAGS, src.wrapping_add(tags));
     let channels = rd32(c, src.wrapping_add(0xc));
-    wr32(c, this + ADF_CHANNEL_DATA, src.wrapping_add(channels));
+    with_source(c, this, |s| {
+        s.archive = src;
+        s.anims = src.wrapping_add(0x10);
+        s.chunks = src.wrapping_add(chunks);
+        s.tags = src.wrapping_add(tags);
+        s.channel_data = src.wrapping_add(channels);
+    });
 }
 
 /// `cAdfDataSource::~cAdfDataSource(int flags)` (0x3112c8, `AdfDataSource_dtor`): free the loaded
 /// data and, when `flags & 1`, delete `this`.
 pub fn adf_data_source_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let data = rd32(c, this + ADF_DATA);
+    let data = read_source(c, this, |s| s.data);
     if data != 0 {
         call(c, EA_MEM_FREE, &[data, flags])?;
     }
@@ -813,7 +820,7 @@ pub fn anim_data_base_sample_channel(
 ) -> R<()> {
     const FPS: FpuF32 = FpuF32(0x41f0_0000); // 30.0
     let anim_word = rd32(c, anim);
-    let clips = rd32(c, db + ADF_ANIMS);
+    let clips = read_source(c, db, |s| s.anims);
     let time = rdf(c, anim + ST_TIME);
     let clip = clips.wrapping_add((anim_word >> 8).wrapping_mul(AH_SIZE));
     let mut frame = time * FPS;
@@ -837,13 +844,13 @@ pub fn anim_data_base_sample_channel(
     };
     let row = channel.wrapping_mul(chunks);
     let first_chunk = rd32(c, clip + AH_CHUNK_INDEX);
-    let table = rd32(c, db + ADF_CHUNKS);
+    let table = read_source(c, db, |s| s.chunks);
     let start = chunk.wrapping_mul(chunk_len.wrapping_sub(1));
     let desc = table
         .wrapping_add(first_chunk << 3)
         .wrapping_add(row << 3)
         .wrapping_add(chunk << 3);
-    let data = rd32(c, db + ADF_CHANNEL_DATA);
+    let data = read_source(c, db, |s| s.channel_data);
     let start_f = FpuF32::from_i32(start as i32);
     let src = data.wrapping_add(rd32(c, desc));
     let slot = c.lbu(desc + AC_CACHE_SLOT) as u32;
@@ -864,27 +871,24 @@ pub fn anim_data_base_sample_channel(
         let head = rd32(c, head_at);
         let node = pool.wrapping_add(slot.wrapping_mul(CN_SIZE));
         if node == head {
-            let next = rd32(c, node + CN_NEXT);
+            let next = read_chan_node(c, node, |n| n.next);
             wr32(c, head_at, next);
         } else {
-            let tail = rd32(c, head.wrapping_add(CN_PREV));
+            let tail = read_chan_node(c, head, |n| n.prev);
             if tail != node {
-                let prev = rd32(c, node + CN_PREV);
-                let next = rd32(c, node + CN_NEXT);
-                wr32(c, prev.wrapping_add(CN_NEXT), next);
-                let prev = rd32(c, node + CN_PREV);
-                let next = rd32(c, node + CN_NEXT);
-                wr32(c, next.wrapping_add(CN_PREV), prev);
+                let (prev, next) = read_chan_node(c, node, |n| (n.prev, n.next));
+                with_chan_node(c, prev, |n| n.next = next);
+                let (prev, next) = read_chan_node(c, node, |n| (n.prev, n.next));
+                with_chan_node(c, next, |n| n.prev = prev);
                 let head = rd32(c, head_at);
-                let tail = rd32(c, head.wrapping_add(CN_PREV));
-                wr32(c, node + CN_PREV, tail);
-                let head = rd32(c, head_at);
-                wr32(c, node + CN_NEXT, head);
-                let head = rd32(c, head_at);
-                let tail = rd32(c, head.wrapping_add(CN_PREV));
-                wr32(c, tail.wrapping_add(CN_NEXT), node);
-                let head = rd32(c, head_at);
-                wr32(c, head.wrapping_add(CN_PREV), node);
+                let tail = read_chan_node(c, head, |n| n.prev);
+                with_chan_node(c, node, |n| {
+                    n.prev = tail;
+                    n.next = head;
+                });
+                let tail = read_chan_node(c, head, |n| n.prev);
+                with_chan_node(c, tail, |n| n.next = node);
+                with_chan_node(c, head, |n| n.prev = node);
             }
         }
         node
@@ -895,7 +899,7 @@ pub fn anim_data_base_sample_channel(
         if node == 0 {
             node = call(c, ALLOC_CHAN_CACHE, &[bank, curves])?;
         } else {
-            let owner = rd32(c, node);
+            let owner = read_chan_node(c, node, |n| n.anim_chunk);
             if owner != 0 {
                 // evict: the old owner loses its slot
                 new_slot = Some(c.lbu(owner.wrapping_add(AC_CACHE_SLOT)) as u32);
@@ -912,10 +916,12 @@ pub fn anim_data_base_sample_channel(
             }
         };
         c.sb(desc + AC_CACHE_SLOT, new_slot as u64);
-        wr32(c, node, desc);
-        let next = rd32(c, node + CN_NEXT);
+        let next = with_chan_node(c, node, |n| {
+            n.anim_chunk = desc;
+            n.next
+        });
         wr32(c, head_at, next);
-        let data = rd32(c, db + ADF_CHANNEL_DATA);
+        let data = read_source(c, db, |s| s.channel_data);
         let offset = rd32(c, desc);
         let frames = c.lhu(desc + AC_NUM_FRAMES) as u32;
         call(
@@ -1073,8 +1079,8 @@ pub fn rider_model_sample_part_transform(
     let dbs_at = gp(c, ANIM_DBS_GP);
     let dbs = rd32(c, dbs_at);
     let word = rd32(c, st);
-    let db = rd32(c, dbs.wrapping_add((word & 0xff) << 2));
-    let anims = rd32(c, db + ADF_ANIMS);
+    let db = data_source(c, dbs, word & 0xff);
+    let anims = read_source(c, db, |s| s.anims);
     let clip = anims.wrapping_add((word >> 8).wrapping_mul(AH_SIZE));
     let channels = c.lhu(clip + AH_NUM_PARTS) as u32;
     let mut found = None;
@@ -1082,9 +1088,8 @@ pub fn rider_model_sample_part_transform(
         let mut ch = 0u32;
         loop {
             let word = rd32(c, st);
-            let db = rd32(c, dbs.wrapping_add((word & 0xff) << 2));
-            let anims = rd32(c, db + ADF_ANIMS);
-            let chunks = rd32(c, db + ADF_CHUNKS);
+            let db = data_source(c, dbs, word & 0xff);
+            let (anims, chunks) = read_source(c, db, |s| (s.anims, s.chunks));
             let clip = anims.wrapping_add((word >> 8).wrapping_mul(AH_SIZE));
             let per_part = c.lhu(clip + AH_CHUNKS_PER_PART) as u32;
             let first = rd32(c, clip + AH_CHUNK_INDEX);
@@ -1149,7 +1154,7 @@ pub fn rider_model_sample_part_transform(
         };
         let first = first_curve.wrapping_sub(slot_base);
         let bank = c.lbu(st) as u32;
-        let state_db = rd32(c, dbs.wrapping_add(bank << 2));
+        let state_db = data_source(c, dbs, bank);
         call(c, SAMPLE_CHANNEL, &[state_db, pos_buf, st, ch, first, 3])?;
         let mut p = [
             VuF32(rd32(c, pos_buf)),
@@ -1170,7 +1175,7 @@ pub fn rider_model_sample_part_transform(
         }
         // The rotation: the next three curves, completed to a unit quaternion.
         let bank = c.lbu(st) as u32;
-        let state_db = rd32(c, dbs.wrapping_add(bank << 2));
+        let state_db = data_source(c, dbs, bank);
         call(
             c,
             SAMPLE_CHANNEL,
@@ -1825,16 +1830,17 @@ pub fn anim_data_base_alloc_chan_cache(c: &mut Cpu, part: u32, curves: u32) -> R
         &[CHAN_CACHE_BLOCK, STR_ANIM_CHAN_CACHE, 0x2000_0000, 0],
     )?;
     wr32(c, pool_at, block);
+    for n in 0..CHAN_CACHE_NODES {
+        c.object::<ChanCacheNode>(block.wrapping_add(n * CN_SIZE));
+    }
     let size = curves.wrapping_mul(CURVE_SIZE);
     for n in 0..CHAN_CACHE_NODES {
-        let off = n * CN_SIZE;
-        let node = rd32(c, pool_at).wrapping_add(off);
-        wr32(c, node + CN_NEXT, node.wrapping_add(CN_SIZE));
-        let node = rd32(c, pool_at).wrapping_add(off);
-        wr32(c, node + CN_PREV, node.wrapping_sub(CN_SIZE));
-        let node = rd32(c, pool_at).wrapping_add(off);
-        wr32(c, node, 0);
-        let node = rd32(c, pool_at).wrapping_add(off);
+        let node = block.wrapping_add(n * CN_SIZE);
+        with_chan_node(c, node, |x| {
+            x.next = node.wrapping_add(CN_SIZE);
+            x.prev = node.wrapping_sub(CN_SIZE);
+            x.anim_chunk = 0;
+        });
         let array = call(
             c,
             OPERATOR_NEW,
@@ -1842,21 +1848,11 @@ pub fn anim_data_base_alloc_chan_cache(c: &mut Cpu, part: u32, curves: u32) -> R
         )?;
         wr32(c, node + CN_ACCESS, array);
     }
-    let head = rd32(c, pool_at);
-    wr32(
-        c,
-        head + CN_PREV,
-        head.wrapping_add((CHAN_CACHE_NODES - 1) * CN_SIZE),
-    );
-    let head = rd32(c, pool_at);
-    wr32(
-        c,
-        head.wrapping_add((CHAN_CACHE_NODES - 1) * CN_SIZE) + CN_NEXT,
-        head,
-    );
-    let head = rd32(c, pool_at);
-    wr32(c, CHAN_CACHE_LRU.wrapping_add(part << 2), head);
-    Ok(head)
+    let last = block.wrapping_add((CHAN_CACHE_NODES - 1) * CN_SIZE);
+    with_chan_node(c, block, |x| x.prev = last);
+    with_chan_node(c, last, |x| x.next = block);
+    wr32(c, CHAN_CACHE_LRU.wrapping_add(part << 2), block);
+    Ok(block)
 }
 
 /// `void cAnimDataBase::purgeChanCache()` (0x311110, `AnimDataBase_FreeChanCaches`): release
@@ -1871,7 +1867,7 @@ pub fn anim_data_base_free_chan_caches(c: &mut Cpu, _this: u32, flags: u32) -> R
         }
         for n in 0..CHAN_CACHE_NODES {
             let node = rd32(c, at).wrapping_add(n * CN_SIZE);
-            let owner = rd32(c, node);
+            let owner = read_chan_node(c, node, |x| x.anim_chunk);
             if owner != 0 {
                 c.sb(owner.wrapping_add(AC_CACHE_SLOT), 0xff);
             }
@@ -1894,7 +1890,8 @@ pub fn anim_data_base_free_chan_caches(c: &mut Cpu, _this: u32, flags: u32) -> R
 /// `cAdfDataSource::cAdfDataSource(tAdfArchive* data)` (0x311220, `cAdfDataSource_ctor`): no
 /// loaded data, then the sections of `data`; returns `this`.
 pub fn oc436_cadf_data_source_ctor(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
-    wr32(c, this + ADF_DATA, 0);
+    c.object::<AdfDataSource>(this);
+    with_source(c, this, |s| s.data = 0);
     call(c, ADF_SET_DATA, &[this, data])?;
     Ok(this)
 }
@@ -1902,8 +1899,9 @@ pub fn oc436_cadf_data_source_ctor(c: &mut Cpu, this: u32, data: u32) -> R<u32> 
 /// `cAdfDataSource::cAdfDataSource(const char* name)` (0x311250, `AdfDataSource_ctor`): load the
 /// pack `name`, keep it as the data and populate from it; returns `this`.
 pub fn adf_data_source_ctor_3(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
+    c.object::<AdfDataSource>(this);
     let pack = call(c, LOAD_PACK, &[name, 0])?;
-    wr32(c, this + ADF_DATA, pack);
+    with_source(c, this, |s| s.data = pack);
     call(c, ADF_SET_DATA, &[this, pack])?;
     Ok(this)
 }
@@ -2111,6 +2109,12 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
 
     const SEEDS: u32 = 300;
+    // The data source and cache node offsets the fixtures write raw.
+    const ADF_ANIMS: u32 = 0x8;
+    const ADF_CHUNKS: u32 = 0xc;
+    const ADF_CHANNEL_DATA: u32 = 0x14;
+    const CN_PREV: u32 = 0x1c;
+    const CN_NEXT: u32 = 0x20;
     /// Where the wrappers store `v0`.
     const RES: u32 = DATA + 0x6000;
     /// The gate of the fake callees.
