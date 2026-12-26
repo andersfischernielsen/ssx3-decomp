@@ -8445,8 +8445,9 @@ mod tests {
         c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
     }
-    /// Freeing a slot replaces the file index manager and the stamps of all banks: the manager
-    /// is read after the last slot, a bank's stamp set after its last slot.
+    /// Freeing a slot replaces the file index manager, which is read after the last slot. In half
+    /// of the seeds it also replaces the stamps of all banks: a bank's is set after its last slot.
+    /// The other half leaves them alone, so that a bank whose stamp is not set shows.
     fn bolt_answer_cache_shutdown(
         c: &mut Cpu,
         target: u32,
@@ -8456,9 +8457,11 @@ mod tests {
         if target != OPERATOR_DELETE {
             let manager = if h & 3 == 0 { 0 } else { obj((h >> 2) as u32) };
             c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
-            for bank in 0..BOLT_BANKS {
-                let stamp = (h >> 8) as u32 | 2;
-                c.bus.write32(BOLT_CACHE + BOLT_STAMPS + 4 * bank, stamp);
+            if (c.bus.read32(SEED) / 4).is_multiple_of(2) {
+                for bank in 0..BOLT_BANKS {
+                    let stamp = (h >> 8) as u32 | 2;
+                    c.bus.write32(BOLT_CACHE + BOLT_STAMPS + 4 * bank, stamp);
+                }
             }
         }
         None
