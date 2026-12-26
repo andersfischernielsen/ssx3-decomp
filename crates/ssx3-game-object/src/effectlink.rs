@@ -45,6 +45,14 @@ ssx3_ee_rt::guest_struct! {
 
 const HALO_PARAMS: u32 = 0x20;
 
+ssx3_ee_rt::guest_struct! {
+    /// The two words after the emitter. A nonzero shared flag skips update and submission.
+    struct ParticleModifier: 0x8 {
+        0x0 => definition: u32,
+        0x4 => shared: u32,
+    }
+}
+
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
@@ -346,6 +354,8 @@ pub fn particle_modifier_base_dtor(c: &mut Cpu, this_full: u64, flags_full: u64)
 /// the template. Bumps `gp + 0xf08`; returns the whole incoming `self`.
 pub fn particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
+    let params = this.wrapping_add(PMOD_DEF);
+    c.release_object(params);
     let stream = stream_full as u32;
     call_full(c, BASE_CTOR_2, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(PMOD_VTABLE));
@@ -373,13 +383,15 @@ pub fn particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -
         ],
     )?;
 
-    if rd32(c, this.wrapping_add(PMOD_SHARED)) == 0 {
+    if c.read_object(params, |p: &ParticleModifier| p.shared) == 0 {
         let alloc = call_full(
             c,
             OPERATOR_NEW_NAMED,
             [ALLOC_TEMPLATE_SIZE, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        c.sw(this.wrapping_add(PMOD_DEF), alloc);
+        c.with_view(params, |p: &mut ParticleModifier| {
+            p.definition = alloc as u32
+        });
         let vt2 = c.lw(stream);
         let delta2 = c.lh((vt2 as u32).wrapping_add(VT_SLOT_STREAM_READ));
         let target2 = c.lw((vt2 as u32).wrapping_add(VT_SLOT_STREAM_READ + 4)) as u32;
@@ -414,7 +426,7 @@ pub fn particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -
                 0,
             ],
         )?;
-        let template = c.lw(this.wrapping_add(PMOD_DEF));
+        let template = sx(c.read_object(params, |p: &ParticleModifier| p.definition));
         call_full(
             c,
             EMITTER_SETUP,
@@ -445,7 +457,7 @@ pub fn particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -
         )?;
     } else {
         copy_matrix(c, IDENTITY_MATRIX, this.wrapping_add(MODIFIER_MATRIX));
-        c.sw(this.wrapping_add(PMOD_DEF), 0);
+        c.with_view(params, |p: &mut ParticleModifier| p.definition = 0);
     }
 
     let gp = c.g[GP][0] as u32;
@@ -464,8 +476,9 @@ pub fn particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -
 /// `a1` to the base destructor; the `operator delete` path only passes the template pointer.
 pub fn particle_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
+    let params = this.wrapping_add(PMOD_DEF);
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(PMOD_VTABLE));
-    let template = c.lw(this.wrapping_add(PMOD_DEF));
+    let template = sx(c.read_object(params, |p: &ParticleModifier| p.definition));
     if template != 0 {
         call_full(c, OPERATOR_DELETE, [template, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -492,7 +505,8 @@ pub fn particle_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
 /// the single-tick path (`gp - 0x2b54`).
 pub fn particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if rd32(c, this.wrapping_add(PMOD_SHARED)) != 0 {
+    let params = this.wrapping_add(PMOD_DEF);
+    if c.object::<ParticleModifier>(params).shared != 0 {
         return Ok(());
     }
     let life = FpuF32(rd32(c, this.wrapping_add(PMOD_EMITTER)));
@@ -506,7 +520,7 @@ pub fn particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
         )?;
         let life = FpuF32(rd32(c, this.wrapping_add(PMOD_EMITTER)));
         if life.le(FpuF32::ZERO) {
-            c.sw(this.wrapping_add(PMOD_SHARED), 1);
+            c.with_view(params, |p: &mut ParticleModifier| p.shared = 1);
         }
     } else {
         c.f[12] = rd32(c, gp.wrapping_sub(PMOD_STEP_DEAD_GP));
@@ -525,7 +539,8 @@ pub fn particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// effect (`m + 0x50`) only while its shared/done word (`+0x1e4`) is still unset.
 pub fn particle_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if rd32(c, this.wrapping_add(PMOD_SHARED)) == 0 {
+    let params = this.wrapping_add(PMOD_DEF);
+    if c.read_object(params, |p: &ParticleModifier| p.shared) == 0 {
         call_full(
             c,
             EMITTER_SUBMIT_08C0,
@@ -777,61 +792,28 @@ pub fn halo_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- ParticleModifier_Save. --------------------------------------------------------------------
 
-fn pmod_stream_write(
-    c: &mut Cpu,
-    this_full: u64,
-    stream_full: u64,
-    field: u32,
-    deref: bool,
-    size: u64,
-) -> R<()> {
-    let stream = stream_full as u32;
-    let this = this_full as u32;
-    let vt = c.lw(stream);
-    let data = if deref {
-        c.lw(this.wrapping_add(field))
-    } else {
-        sx(this.wrapping_add(field))
-    };
-    let slot = VSlot::read(c, vt, VT_SLOT_WRITE);
-    call_full(
-        c,
-        slot.func as u32,
-        [slot.this(stream_full), data, size, 0, 0, 0, 0, 0],
-    )?;
-    Ok(())
-}
-
 /// `void ParticleModifier_Save(ParticleModifier* self, Stream* stream)` (0x345bf0): save the
 /// base part, then the shared flag (4 bytes); a modifier with its own template also writes the
 /// template (0xd8 bytes), its 0x40-byte transform and its emitter.
 pub fn particle_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
+    let params = this.wrapping_add(PMOD_DEF);
+    c.release_object(params);
     call_full(c, BASE_SAVE, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
-    pmod_stream_write(
+    stream_write(
         c,
-        this_full,
         stream_full,
-        PMOD_SHARED,
-        false,
+        sx(this.wrapping_add(PMOD_SHARED)),
         BLOCK_SHARED_LEN,
     )?;
-    let shared = c.lw(this.wrapping_add(PMOD_SHARED));
+    let (shared, definition) =
+        c.read_object(params, |p: &ParticleModifier| (p.shared, sx(p.definition)));
     if shared == 0 {
-        pmod_stream_write(
+        stream_write(c, stream_full, definition, BLOCK_TEMPLATE_LEN)?;
+        stream_write(
             c,
-            this_full,
             stream_full,
-            PMOD_DEF,
-            true,
-            BLOCK_TEMPLATE_LEN,
-        )?;
-        pmod_stream_write(
-            c,
-            this_full,
-            stream_full,
-            MODIFIER_MATRIX,
-            false,
+            sx(this.wrapping_add(MODIFIER_MATRIX)),
             BLOCK_TRANSFORM_LEN,
         )?;
         call_full(
@@ -921,6 +903,7 @@ pub fn particle_modifier_ctor(
     owner_full: u64,
 ) -> R<u64> {
     let this = this_full as u32;
+    let params = this.wrapping_add(PMOD_DEF);
     call_full(c, BASE_CTOR, [this_full, owner_full, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(PMOD_VTABLE));
     call_full(
@@ -928,7 +911,9 @@ pub fn particle_modifier_ctor(
         EMITTER_CTOR,
         [sx(this.wrapping_add(PMOD_EMITTER)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(PMOD_DEF), def_full);
+    c.with_view(params, |p: &mut ParticleModifier| {
+        p.definition = def_full as u32
+    });
     let owner = c.lw(this.wrapping_add(MODIFIER_OWNER)) as u32;
     let obj_full = c.lw(owner.wrapping_add(MODIFIER_OWNER));
     let to = this.wrapping_add(MODIFIER_MATRIX);
@@ -955,7 +940,7 @@ pub fn particle_modifier_ctor(
     } else {
         copy_matrix(c, owner.wrapping_add(MODIFIER_MATRIX), to);
     }
-    let def = c.lw(this.wrapping_add(PMOD_DEF));
+    let def = sx(c.read_object(params, |p: &ParticleModifier| p.definition));
     call_full(
         c,
         EMITTER_SETUP,
@@ -970,7 +955,7 @@ pub fn particle_modifier_ctor(
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(PMOD_SHARED), 0);
+    c.with_view(params, |p: &mut ParticleModifier| p.shared = 0);
     let gp = c.g[GP][0] as u32;
     let count = rd32(c, gp.wrapping_add(PARTICLE_COUNT_GP));
     c.sw(
@@ -1581,6 +1566,7 @@ mod tests {
                 }
                 if matches!($target, BASE_CTOR_2 | BASE_SAVE) {
                     assert!(c.live_object::<HaloModifier>(F + 0x20).is_none());
+                    assert!(c.live_object::<ParticleModifier>(F + 0x1e0).is_none());
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -2063,6 +2049,7 @@ mod tests {
             );
             c.bus.write32(GAME_GP + 0xf08, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
@@ -2089,8 +2076,26 @@ mod tests {
                 .write32(this + PMOD_DEF, if seed % 2 == 0 { 0 } else { F + 0x1000 });
             c.bus.write32(GAME_GP + 0xf08, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
             c.g[A1][0] = full64(&mut r);
         });
+    }
+
+    #[test]
+    fn a_shared_particle_adopts_only_its_two_words() {
+        ParticleModifier::check_layout();
+        let mut c = crate::difftest::fresh();
+        c.note_block(F, 0x1f0);
+        c.bus.write32(F + 0x1e4, 0x8000_0000);
+        particle_modifier_update(&mut c, sx(F)).unwrap();
+        let p = c.live_object::<ParticleModifier>(F + 0x1e0).unwrap();
+        p.definition = 0x8123_4567;
+        c.bus.write32(F + 0x1dc, 9);
+        c.free_block(F);
+        assert_eq!(c.bus.read32(F + 0x1dc), 9);
+        assert_eq!(c.bus.read32(F + 0x1e0), 0x8123_4567);
+        assert_eq!(c.bus.read32(F + 0x1e4), 0x8000_0000);
+        assert!(c.live_object::<ParticleModifier>(F + 0x1e0).is_none());
     }
 
     // --- ParticleModifier_Update (0x345b40). ---------------------------------------------------
@@ -2126,6 +2131,7 @@ mod tests {
             c.bus
                 .write32(gp(c, -(PMOD_STEP_DEAD_GP as i32)), 0x3c88_888a);
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
         });
     }
 
@@ -2151,6 +2157,7 @@ mod tests {
                 if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
             );
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
         });
     }
 
@@ -2482,6 +2489,7 @@ mod tests {
             );
             c.bus.write32(this + PMOD_DEF, F + 0x2000);
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
@@ -2601,6 +2609,7 @@ mod tests {
             }
             c.bus.write32(GAME_GP + 0xf08, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<ParticleModifier>(c, F + 0x1e0);
             c.g[A1][0] = ptr_hi(def, high_bits(&mut r, seed / 2));
             c.g[A2][0] = ptr_hi(owner, high_bits(&mut r, seed / 3));
         });
