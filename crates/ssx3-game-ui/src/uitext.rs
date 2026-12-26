@@ -19,7 +19,7 @@
 //! `ssx3_game_fe::text_layout` algorithm: this crate cannot depend on that one), and
 //! `UIObject_ApplyAlignment` (0x0039feb8) through the pure [`align_value`]; the draw call
 //! (`Font_DrawTextW`, 0x00391e30) and everything else stay calls by address. The shared helpers
-//! (`font_measure_value`, `align_value`, [`copy16`], [`call_refresh_slot`]) are also used by
+//! (`font_measure_value`, `align_value`, [`call_refresh_slot`]) are also used by
 //! `cUITextScroll_Render` in `uitext_2`.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers; stale
@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,10 +80,6 @@ const TABLE_OWNER: u32 = 0x10;
 const OWNER_ENTRIES: u32 = 0x08;
 const FONT_ENTRY_STRIDE: u32 = 12;
 const FONT_ENTRY_OFFSET: u32 = 0x0c;
-
-/// `sFont` fields used by the input handler.
-const FONT_HEIGHT: u32 = 0x14;
-const FONT_SCALE: u32 = 0x34;
 
 /// Input object virtual dispatch (`input + 8` v-table, slot `{i16 delta; i16; u32 fn}`).
 const INPUT_VTABLE: u32 = 0x08;
@@ -228,8 +225,7 @@ pub fn cuit_ext_scroll_handle_input(c: &mut Cpu, this_full: u64, input_full: u64
     }
     let font = font_full as u32;
 
-    let font_height = FpuF32::from_i32(c.lw(font.wrapping_add(FONT_HEIGHT)) as i32);
-    let font_scale = FpuF32(rd32(c, font.wrapping_add(FONT_SCALE)));
+    let (font_height, font_scale) = font_height_and_scale_y(c, font);
     let self_scale = FpuF32(rd32(c, this.wrapping_add(SCROLL_SCALE)));
     let three = FpuF32(0x4040_0000);
     let scaled_height = font_height * font_scale;
@@ -460,13 +456,6 @@ pub(crate) const R_OFF_COLOR: u32 = 0x98;
 /// word replaces every line with a row of `W`s.
 pub(crate) const R_LOC_FIELD: u32 = 0x10;
 
-/// `sFont` fields written and read by the renderers.
-pub(crate) const R_FONT_SHADOW_OFS: u32 = 0x28;
-pub(crate) const R_FONT_SCALE_X: u32 = 0x30;
-pub(crate) const R_FONT_CUR: u32 = 0x38;
-pub(crate) const R_FONT_COLOR: u32 = 0x40;
-pub(crate) const R_FONT_SHADOW_COLOR: u32 = 0x50;
-
 /// `D_00508750`: the 0x400-char wide string of `W`s measuring a box.
 const R_W_BUF: u32 = 0x0050_8750;
 /// `gp - 0x854`: the graphics manager; its `+0xe84` is the render state whose word `+8` holds
@@ -493,14 +482,6 @@ pub(crate) fn bit(w: u32, n: u32) -> bool {
     (w >> n) & 1 != 0
 }
 
-/// Copy 16 bytes through two unaligned doublewords (both loads, then both stores).
-pub(crate) fn copy16(c: &mut Cpu, src: u32, dst: u32) {
-    let lo = Addr(src).read_u64_unaligned(c);
-    let hi = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
-    Addr(dst).write_u64_unaligned(c, lo);
-    Addr(dst.wrapping_add(8)).write_u64_unaligned(c, hi);
-}
-
 /// The rebuild call both renderers make when the text is not built: v-table slot `vt+0x80`
 /// with `this + delta`.
 pub(crate) fn call_refresh_slot(c: &mut Cpu, this: u32) -> R<()> {
@@ -513,6 +494,46 @@ pub(crate) fn call_refresh_slot(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
+/// `(max_char_height as float, base_scale.y)` of the font.
+pub(crate) fn font_height_and_scale_y(c: &mut Cpu, font: u32) -> (FpuF32, FpuF32) {
+    read_font(c, font, |f| {
+        (
+            FpuF32::from_i32(f.max_char_height),
+            FpuF32(f.base_scale[1].to_bits()),
+        )
+    })
+}
+
+/// The font's draw scale becomes its base scale times `s`.
+pub(crate) fn set_font_draw_scale(c: &mut Cpu, font: u32, s: [FpuF32; 2]) {
+    let base = read_font(c, font, |f| f.base_scale.map(|v| FpuF32(v.to_bits())));
+    let (x, y) = (base[0] * s[0], base[1] * s[1]);
+    with_font(c, font, |f| {
+        f.scale = [f32::from_bits(x.0), f32::from_bits(y.0)]
+    });
+}
+
+/// The font's text colour becomes the 16 bytes at `src`.
+pub(crate) fn set_font_color(c: &mut Cpu, src: u32, font: u32) {
+    let lo = Addr(src).read_u64_unaligned(c);
+    let hi = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
+    with_font(c, font, |f| f.color = words4(lo, hi));
+}
+
+/// The font's shadow offset becomes the two floats packed in `offset` (x low).
+pub(crate) fn set_font_shadow_offset(c: &mut Cpu, font: u32, offset: u64) {
+    with_font(c, font, |f| f.shadow_offset = words2(offset));
+}
+
+fn words2(v: u64) -> [f32; 2] {
+    [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)]
+}
+
+fn words4(lo: u64, hi: u64) -> [f32; 4] {
+    let (a, b) = (words2(lo), words2(hi));
+    [a[0], a[1], b[0], b[1]]
+}
+
 /// Set the font's shadow: its colour becomes the object's shadow colour (`+0x78`, 16 bytes)
 /// with the first word replaced by the text colour's red (`+0x1c`), and its offset (`font+0x28`,
 /// eight bytes) becomes `offset`.
@@ -521,9 +542,10 @@ pub(crate) fn set_font_shadow(c: &mut Cpu, this: u32, font: u32, offset: u64) {
     let lo = Addr(this.wrapping_add(R_SHADOW_COLOR)).read_u64_unaligned(c);
     let hi = Addr(this.wrapping_add(R_SHADOW_COLOR + 8)).read_u64_unaligned(c);
     let lo = (lo & 0xffff_ffff_0000_0000) | red;
-    Addr(font.wrapping_add(R_FONT_SHADOW_COLOR)).write_u64_unaligned(c, lo);
-    Addr(font.wrapping_add(R_FONT_SHADOW_COLOR + 8)).write_u64_unaligned(c, hi);
-    Addr(font.wrapping_add(R_FONT_SHADOW_OFS)).write_u64_unaligned(c, offset);
+    with_font(c, font, |f| {
+        f.shadow_color = words4(lo, hi);
+        f.shadow_offset = words2(offset);
+    });
 }
 
 /// Set the draw layer of the render state: bits 5..9 of the state word become
@@ -548,13 +570,6 @@ pub(crate) struct TextRect {
 }
 
 /// `sFont` fields and glyph record fields read by the measurement.
-const M_GLYPH_COUNT: u32 = 0;
-const M_GLYPHS: u32 = 4;
-const M_FALLBACK_GLYPH: u32 = 8;
-const M_FIRST_DIRECT: u32 = 0x0c;
-const M_LAST_DIRECT: u32 = 0x10;
-const M_SHADOW_X: u32 = 0x28;
-const M_SHADOW_Y: u32 = 0x2c;
 const GLYPH_SIZE: u32 = 12;
 const GLYPH_CHARACTER: u32 = 0;
 const GLYPH_WIDTH: u32 = 2;
@@ -580,21 +595,21 @@ pub(crate) fn font_measure_value(
     let y = x;
     while c.lhu(text) != 0 {
         let character = c.lhu(text);
-        let first = c.lw(font.wrapping_add(M_FIRST_DIRECT));
+        let first = read_font(c, font, |f| f.first_code) as i64 as u64;
         let next = text.wrapping_add(2);
         let found = if (character as i64) < (first as i64) {
             0
         } else {
-            let last = c.lw(font.wrapping_add(M_LAST_DIRECT));
+            let last = read_font(c, font, |f| f.last_linear_code) as i64 as u64;
             if (last as i64) >= (character as i64) {
-                let table = c.lw(font.wrapping_add(M_GLYPHS)) as u32;
+                let table = read_font(c, font, |f| f.glyphs);
                 table
                     .wrapping_add((character as u32).wrapping_mul(GLYPH_SIZE))
                     .wrapping_sub((first as u32).wrapping_mul(GLYPH_SIZE))
             } else {
                 let mut lower = (last as u32).wrapping_sub(first as u32) as i32;
-                let mut upper = c.lw(font.wrapping_add(M_GLYPH_COUNT)) as i64;
-                let table = c.lw(font.wrapping_add(M_GLYPHS)) as u32;
+                let (count, table) = read_font(c, font, |f| (f.num_glyphs, f.glyphs));
+                let mut upper = count as i64;
                 loop {
                     let middle = (lower as u32).wrapping_add(upper as u32) as i32 >> 1;
                     let candidate = table.wrapping_add((middle as u32).wrapping_mul(GLYPH_SIZE));
@@ -608,7 +623,7 @@ pub(crate) fn font_measure_value(
                         lower = middle.wrapping_add(1);
                     }
                     if lower as i64 >= upper {
-                        break c.lw(font.wrapping_add(M_FALLBACK_GLYPH)) as u32;
+                        break read_font(c, font, |f| f.missing_glyph);
                     }
                 }
             }
@@ -652,21 +667,21 @@ pub(crate) fn font_measure_value(
     let height = y1 + y0;
     r.x1 = width;
     r.y1 = height;
-    let shadow_x = FpuF32(c.lw(font.wrapping_add(M_SHADOW_X)) as u32);
+    let shadow_x = FpuF32(read_font(c, font, |f| f.shadow_offset[0].to_bits()));
     let width = if shadow_x.lt(FpuF32::ZERO) {
         r.x0 = x0 - shadow_x;
-        let shadow_x = FpuF32(c.lw(font.wrapping_add(M_SHADOW_X)) as u32);
+        let shadow_x = FpuF32(read_font(c, font, |f| f.shadow_offset[0].to_bits()));
         width - shadow_x
     } else {
         width + shadow_x
     };
     r.x1 = width;
-    let shadow_y = FpuF32(c.lw(font.wrapping_add(M_SHADOW_Y)) as u32);
+    let shadow_y = FpuF32(read_font(c, font, |f| f.shadow_offset[1].to_bits()));
     if shadow_y.lt(FpuF32::ZERO) {
         let y0 = r.y0;
         let height = r.y1;
         r.y0 = y0 - shadow_y;
-        let shadow_y = FpuF32(c.lw(font.wrapping_add(M_SHADOW_Y)) as u32);
+        let shadow_y = FpuF32(read_font(c, font, |f| f.shadow_offset[1].to_bits()));
         r.y1 = height - shadow_y;
     } else {
         r.y1 = r.y1 + shadow_y;
@@ -767,30 +782,26 @@ pub fn ui_text_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()
         Addr(this.wrapping_add(R_SCALE_X)).read_fpu(c),
         Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c),
     ];
-    let font_scale_x = Addr(font.wrapping_add(R_FONT_SCALE_X)).read_fpu(c);
-    let font_scale_y = Addr(font.wrapping_add(R_FONT_SCALE_X + 4)).read_fpu(c);
-    Addr(font.wrapping_add(R_FONT_CUR)).write_fpu(c, font_scale_x * s[0]);
-    Addr(font.wrapping_add(R_FONT_CUR + 4)).write_fpu(c, font_scale_y * s[1]);
+    set_font_draw_scale(c, font, s);
 
     // Colour: highlighted, off or normal.
-    let font_color = font.wrapping_add(R_FONT_COLOR);
     let flags14 = rd32(c, this.wrapping_add(TEXT_FLAGS14));
     let highlighted = bit(flags14, 5) && bit(rd32(c, this.wrapping_add(TEXT_FLAGS)), 4);
     if highlighted {
-        copy16(c, this.wrapping_add(R_HI_COLOR), font_color);
+        set_font_color(c, this.wrapping_add(R_HI_COLOR), font);
     } else {
         let flags14 = rd32(c, this.wrapping_add(TEXT_FLAGS14));
         if !bit(flags14, 3) && bit(rd32(c, this.wrapping_add(TEXT_FLAGS)), 5) {
-            copy16(c, this.wrapping_add(R_OFF_COLOR), font_color);
+            set_font_color(c, this.wrapping_add(R_OFF_COLOR), font);
         } else {
-            copy16(c, this.wrapping_add(R_COLOR), font_color);
+            set_font_color(c, this.wrapping_add(R_COLOR), font);
         }
     }
 
     // Shadow: the shadow colour with the text's red and the default offset, or none.
     let gp = c.g[GP][0] as u32;
     if !bit(rd32(c, this.wrapping_add(TEXT_FLAGS)), 2) {
-        Addr(font.wrapping_add(R_FONT_SHADOW_OFS)).write_u64_unaligned(c, 0);
+        set_font_shadow_offset(c, font, 0);
     } else {
         let offset = Addr(gp.wrapping_add(R_GP_SHADOW_OFS)).read_u64_unaligned(c);
         set_font_shadow(c, this, font, offset);
@@ -873,8 +884,7 @@ fn render_aligned(
     rect: TextRect,
     pen: [FpuF32; 2],
 ) -> [FpuF32; 2] {
-    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
-    let font_scale_y = Addr(font.wrapping_add(FONT_SCALE)).read_fpu(c);
+    let (height, font_scale_y) = font_height_and_scale_y(c, font);
     let scale_y = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
     let line_height = height * font_scale_y;
     let size = [rect.x1, scale_y * line_height];
@@ -884,8 +894,7 @@ fn render_aligned(
 
 /// The pen's next `y`: `pen_y + (height * font scale y * s_y + gap)`.
 fn render_advance(c: &mut Cpu, font: u32, scale_y: FpuF32, pen_y: FpuF32, gap: FpuF32) -> FpuF32 {
-    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
-    let font_scale_y = Addr(font.wrapping_add(FONT_SCALE)).read_fpu(c);
+    let (height, font_scale_y) = font_height_and_scale_y(c, font);
     let step = height * font_scale_y;
     pen_y + (step * scale_y + gap)
 }
@@ -1172,6 +1181,8 @@ mod tests {
     const CFG_CLEAR_RET: u32 = 0x30;
     const CFG_SETWIDE_RET: u32 = 0x38;
     const CFG_GETFONT_RET: u32 = 0x40;
+    const FONT_HEIGHT: u32 = 0x14;
+    const FONT_SCALE: u32 = 0x34;
     const CFG_DTOR_RET: u32 = 0x48;
     const CFG_PRESS_UP: u32 = 0x50;
     const CFG_PRESS_DOWN: u32 = 0x58;

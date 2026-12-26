@@ -34,7 +34,8 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::uitext::{
-    align_value, bit, draw_text, font_measure_value, set_draw_layer, set_font_shadow,
+    align_value, bit, draw_text, font_height_and_scale_y, font_measure_value, set_draw_layer,
+    set_font_color, set_font_draw_scale, set_font_shadow, set_font_shadow_offset,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -486,10 +487,6 @@ fn rf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.lw(a) as u32)
 }
 
-fn wf(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.sw(a, v.0 as u64);
-}
-
 /// `void UIListBox_Render(UIListBox* self, float x, float y)` (0x399f00): draw the selected
 /// string (the first one when flag `+0x74` bit 4 is set) with the mode's font: the font's scaled
 /// size (`+0x38/+0x3c` = `+0x30/+0x34` times the box scale), colour (highlight `+0x88` when
@@ -512,25 +509,20 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
         rf(c, this.wrapping_add(0x50)),
         rf(c, this.wrapping_add(0x54)),
     ];
-    let (f30, f34) = (
-        rf(c, font.wrapping_add(0x30)),
-        rf(c, font.wrapping_add(0x34)),
-    );
-    wf(c, font.wrapping_add(0x38), f30 * scale[0]);
-    wf(c, font.wrapping_add(0x3c), f34 * scale[1]);
+    set_font_draw_scale(c, font, scale);
     let mut highlight = bit(rd32(c, this.wrapping_add(0x14)), 5);
     if highlight {
         highlight = bit(rd32(c, this.wrapping_add(0x74)), 5);
     }
-    crate::uitext::copy16(
+    set_font_color(
         c,
         this.wrapping_add(if highlight { 0x88 } else { 0x1c }),
-        font.wrapping_add(0x40),
+        font,
     );
     if bit(rd32(c, this.wrapping_add(0x74)), 2) {
         set_font_shadow(c, this, font, 0x4000_0000_4000_0000);
     } else {
-        Addr(font.wrapping_add(0x28)).write_u64_unaligned(c, 0);
+        set_font_shadow_offset(c, font, 0);
     }
 
     // The string: the first, or the selected entry (0x14 bytes each from +0x9c).
@@ -548,8 +540,7 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
     set_draw_layer(c, this);
     let rect = font_measure_value(c, font, text, false, scale[0], scale[1]);
     let over = rf(c, this.wrapping_add(0x60)).lt(rect.x1);
-    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(0x14)) as i32);
-    let font_scale_y = rf(c, font.wrapping_add(0x34));
+    let (height, font_scale_y) = font_height_and_scale_y(c, font);
     let box_scale_y = rf(c, this.wrapping_add(0x54));
     let (own_x, own_y) = (
         rf(c, this.wrapping_add(0x44)),
