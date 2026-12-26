@@ -1365,7 +1365,7 @@ mod tests {
     const R_ANIM_STATE: u32 = 0x788;
     const R_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats};
 
     const SEEDS: u32 = 1500;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1387,6 +1387,8 @@ mod tests {
     const ANS_QUANT_ON: u32 = ANSWERS + 32;
     const ANS_QUANT_FLIP: u32 = ANSWERS + 36;
     const ANS_QUANT_SPIN: u32 = ANSWERS + 40;
+    /// The model's speed when its animation was last played.
+    const PLAYED_SPEED: u32 = ANSWERS + 44;
     /// The scripts of integer and float results the scripted callees answer from.
     const SCRIPT: u32 = DATA + 0x30000;
     const FSCRIPT: u32 = DATA + 0x30100;
@@ -1494,6 +1496,14 @@ mod tests {
         0
     }
 
+    /// `Anim_PlayAnim(model, ..)`: keeps the speed the model has then, which the caller writes over
+    /// afterwards.
+    fn play(c: &mut Cpu) -> u32 {
+        let speed = c.bus.read32(c.g[A0][0] as u32 + MODEL_SPEED);
+        c.bus.write32(PLAYED_SPEED, speed);
+        scripted(c)
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident $ans:expr;)*) => {
             $(
@@ -1528,7 +1538,7 @@ mod tests {
         fake_anim_entry s10 OVERRIDE_00311AE8 f_00311ae8__generated |c| c.bus.read32(ANS_ANIM_ENTRY);
         fake_finished s10 OVERRIDE_00312AE8 f_00312ae8__generated |c| c.bus.read32(ANS_FINISHED);
         fake_length s10 OVERRIDE_00312790 f_00312790__generated scripted_f;
-        fake_play s10 OVERRIDE_003128E8 f_003128e8__generated scripted;
+        fake_play s10 OVERRIDE_003128E8 f_003128e8__generated play;
         fake_quantize s00 OVERRIDE_001158B8 f_001158b8__generated quantize;
         fake_start_trick s00 OVERRIDE_00119C98 f_00119c98__generated scripted_f;
         fake_set_spin s00 OVERRIDE_00119898 f_00119898__generated scripted_f;
@@ -1538,6 +1548,82 @@ mod tests {
         fake_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated scripted;
         fake_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated scripted;
         fake_attrib s01 OVERRIDE_001495A8 f_001495a8__generated scripted_f;
+    }
+
+    /// Every constant the function reads.
+    fn literals(c: &mut Cpu) {
+        let pi = std::f32::consts::PI;
+        let mut table = vec![
+            // `Math_Atan2` of the stick: straight up, the half turn taken off, its dead zone.
+            (-0x7b64, pi / 2.0),
+            (-0x7b5c, pi),
+            (-0x7b58, 0.001),
+            (L_PAD_SCALE_HANDPLANT, 1.0 / 31.0),
+            (L_PAD_SCALE, 1.0 / 31.0),
+            (L_IDLE_LIMIT, 0.3),
+            (L_QUANTIZE_ANGLE, pi / 4.0),
+            (L_START_SPIN_RATE, 4.5),
+            (L_START_FLIP_RATE, 3.0),
+            (L_PI_NEAR, pi),
+            (L_TWO_PI_NEAR, 2.0 * pi),
+            (L_DT_IDLE, 1.0 / 60.0),
+            (L_PI_FAR, pi),
+            (L_TWO_PI_FAR, 2.0 * pi),
+            (L_IDLE_TARGET_LIMIT, 0.3),
+            (L_DT_SPIN_HELD, 1.0 / 60.0),
+            (L_DT_FLIP_HELD, 1.0 / 60.0),
+            (L_ATTR_K1, 0.35),
+            (L_ATTR_K2, 0.5),
+            (L_NO_ANGLE, 1e30),
+            (L_DEAD_ZONE, 0.2),
+            (L_SPIN_SMOOTH_FLOOR, 0.1),
+            (L_SPIN_SMOOTH_K, 0.05),
+            (L_DT_SPIN, 1.0 / 60.0),
+            (L_FLIP_SMOOTH_FLOOR, 0.1),
+            (L_FLIP_SMOOTH_K, 0.05),
+            (L_DT_FLIP, 1.0 / 60.0),
+            (L_CHANNEL_RATE, 1.0 / 6.0),
+            (L_POSE_ATTR_K, 0.5),
+            (L_POSE_SPEED_K, 1.0 / 7.0),
+            (L_LAND_SPEED_K, 0.5 / pi),
+            (L_LAND_FAST, 5.0),
+            (L_LAND_SLOW, 7.5),
+            (L_LAND_BOOST_K, 0.5),
+            (L_LAND_ATTR_K, 0.5),
+            (L_LAND_MIN_TIME, 0.001),
+            (L_GRIND_MIN_TIME, 0.001),
+        ];
+        for (q, turn, slow_k) in [(&SPIN_QUEUE, pi, 0.8), (&FLIP_QUEUE, 2.0 * pi, 0.64)] {
+            table.extend([
+                (q.hold_min, 0.2),
+                (q.pos, turn),
+                (q.neg, -turn),
+                (q.ext_sub, turn),
+                (q.ext_add, turn),
+                (q.slow_k, slow_k),
+                (q.slow_min, 3.0),
+            ]);
+        }
+        for axis in [&SPIN_AXIS, &FLIP_AXIS] {
+            table.extend([
+                (axis.reverse_k, 2.0),
+                (axis.k, 0.5 / pi),
+                (axis.fast, 5.0),
+                (axis.slow, 7.5),
+                (axis.ramp, 0.8),
+                (axis.ramp_add, 0.2),
+                (axis.boost, 2.0),
+            ]);
+        }
+        for site in [ATAN_STICK, ATAN_CHANNEL, ATAN_SPIN_POSE, ATAN_FLIP_POSE] {
+            table.extend(site.into_iter().zip([-pi / 2.0, pi / 2.0, pi, pi]));
+        }
+        for octants in [&DIR_CHANNEL[..], &DIR_SPIN_POSE, &DIR_FLIP_POSE[..6]] {
+            let eighths = [7.0, 5.0, 3.0, 1.0, -5.0, -3.0, -1.0].map(|n| n * pi / 8.0);
+            table.extend(octants.iter().copied().zip(eighths));
+        }
+        let at = |(offset, value): (i32, f32)| (GAME_GP.wrapping_add_signed(offset), value);
+        put_floats(c, &table.into_iter().map(at).collect::<Vec<_>>());
     }
 
     /// The pad, the object and the rider of one seed. Branches reached across the seeds: the
@@ -1561,6 +1647,7 @@ mod tests {
     fn fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         // The image first: the pool, the jump table and the tuning words' initial values.
         elf_image(c);
+        literals(c);
         for off in (0..0x400).step_by(4) {
             put32(c, crate::difftest::SP - 0x400 + off, 0);
         }
@@ -1715,6 +1802,73 @@ mod tests {
             ][r.next_u32() as usize % 16];
             put32(c, FSCRIPT + 4 * i, f.to_bits());
         }
+        if seed % 4 == 0 {
+            choose_a_pose(c, seed / 4);
+        }
+    }
+
+    /// On top of the random state: no trick, no lean, and the pose of a spin that starts, turns or
+    /// lands, in each direction, or of a rider about to touch down.
+    fn choose_a_pose(c: &mut Cpu, n: u32) {
+        let set = |c: &mut Cpu, at: u32, v: f32| put32(c, at, v.to_bits());
+        for answer in [ANS_RESET, ANS_HANDPLANT, ANS_RAIL, ANS_BUSY, ANS_REVERSE] {
+            put32(c, answer, 0);
+        }
+        put32(c, PAD, 0);
+        put32(c, PAD + 4, 0);
+        for off in [MODE, SPIN_VEL, FLIP_VEL] {
+            put32(c, SELF + off, 0);
+        }
+        put32(c, ANS_ANIM_ID, 0x11f);
+        put32(c, ANS_ANIM_ENTRY, 2);
+        let direction = (n / 4 % 8) as f32 * PI / 4.0;
+        match n % 4 {
+            // The stick is pushed.
+            0 => {
+                put32(c, SELF + PHASE, 3);
+                put32(c, PAD, 0x10 << 24);
+                put32(c, ANS_QUANT_ON, 1);
+                set(c, ANS_QUANT_FLIP, direction.sin().round());
+                set(c, ANS_QUANT_SPIN, direction.cos().round());
+            }
+            // The rider turns toward a target.
+            1 => {
+                put32(c, SELF + PHASE, 1);
+                put32(c, SELF + TURNED, 1);
+                put32(c, SELF + RELEASED, 0);
+                for (cur, target, side) in [
+                    (SPIN, SPIN_TARGET, direction.cos()),
+                    (FLIP, FLIP_TARGET, direction.sin()),
+                ] {
+                    set(c, SELF + cur, 1.0);
+                    set(c, SELF + target, 1.0 + 2.0 * side.round());
+                }
+            }
+            // The end of the jump is closer than the animation is long.
+            2 => {
+                put32(c, SELF + PHASE, 3);
+                put32(c, ASTATE + ASTATE_KIND, 1);
+                let remaining = [0.0005, 0.005, 0.05, 0.2][(n / 4 % 4) as usize];
+                set(c, ASTATE + ASTATE_END, 1.0 + remaining);
+                set(c, ASTATE + ASTATE_POS, 1.0);
+                for i in 0..16 {
+                    set(c, FSCRIPT + 4 * i, 0.25);
+                }
+            }
+            // The rider is at the target, or almost, and lands.
+            _ => {
+                put32(c, SELF + PHASE, 1);
+                set(c, SELF + RELEASED, 10.0);
+                for (cur, target, k) in [(SPIN, SPIN_TARGET, 5), (FLIP, FLIP_TARGET, 7)] {
+                    let away = (n * k % 11) as f32 * 0.04;
+                    set(c, SELF + cur, PI - away);
+                    set(c, SELF + target, PI);
+                }
+                set(c, SELF + SPIN_RATE, 0.1);
+                set(c, SELF + FLIP_RATE, 0.1);
+                put32(c, ANS_ANIM_ID, 0x10d + n / 4 % 0x1c);
+            }
+        }
     }
 
     pub(crate) mod spin_input {
@@ -1788,6 +1942,7 @@ mod tests {
             let r = &mut r;
             c.hooks.miss = miss;
             elf_image(c);
+            literals(c);
             let w = |c: &mut Cpu, a: u32, v: u32| c.bus.write32(a, v);
             // Runtime-computed globals past the image (gp+0x1ba0..): half
             // turn, epsilon, lean limits, gains, full turns, clamp.
@@ -1970,6 +2125,13 @@ mod tests {
                     let id = 0x10d + r.next_u32() % 0x1c;
                     w(c, CTRL + 8, id);
                     w(c, ANIM_TABLE + id * 0x1c, 2);
+                }
+                // The lean almost at its limits: it slows down.
+                7 => {
+                    w(c, PAD + 4, sticks & !0x000f_ffc0 | 10 << 6 | 10 << 12);
+                    w(c, THIS, 0);
+                    w(c, THIS + 0x28, f(0.6 - 0.0055));
+                    w(c, THIS + 0x2c, f(0.5 - 0.0045));
                 }
                 _ => {}
             }
