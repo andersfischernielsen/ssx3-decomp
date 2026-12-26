@@ -1151,7 +1151,7 @@ mod tests {
     const STREAM: u32 = F + 0x3000;
     const VT: u32 = F + 0x4000;
     const VT2: u32 = F + 0x4400;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     /// Danger's point rate.
     const POINT_RATE: u32 = 0x10;
 

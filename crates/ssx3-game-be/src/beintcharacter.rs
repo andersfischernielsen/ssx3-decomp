@@ -688,6 +688,7 @@ mod tests {
                     cheat = high | (10 + rel) as u64;
                     flag = true;
                     put32(c, CHEAT_JUMP_TABLE + 4 * rel, UNKNOWN_SCALE_TARGET);
+                    fakes::may_not_return();
                 }
                 7 => {
                     cheat = 0;

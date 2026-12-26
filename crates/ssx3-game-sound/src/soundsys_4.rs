@@ -1568,6 +1568,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_is_track_id_group5_boundary() {
         run_leaf(old_group5, new_group5, 80, &|c, r, seed| {
+            c.pc = 0x002a_3fd8;
             let id = match seed % 10 {
                 0 => 0,
                 1 => 0x10,
@@ -1759,6 +1760,7 @@ mod tests {
             a_ssx_audio_system_clear_pending_speech,
             40,
             &|c, r, seed| {
+                c.pc = 0x002a_4550;
                 fill(c, r, SYS + 0x5600, 0x200);
                 let this = SYS + 4 * (seed % 16);
                 c.g[A0][0] = sx(this);
@@ -1775,6 +1777,7 @@ mod tests {
             a_ssx_audio_system_reset_race_result_state,
             80,
             &|c, r, seed| {
+                c.pc = 0x002a_4590;
                 fill(c, r, SYS + 0x5700, 0x80);
                 let this = SYS + 4 * (seed % 16);
                 let flag = match seed % 8 {
@@ -2026,6 +2029,7 @@ mod tests {
             a_crowd_audio_init_sample_list,
             40,
             &|c, r, seed| {
+                c.pc = 0x002a_4ba8;
                 fill(c, r, SYS + 0x5800, 0x20);
                 let this = SYS + 0x5800 + 4 * (seed % 16);
                 c.g[A0][0] = sx(this);

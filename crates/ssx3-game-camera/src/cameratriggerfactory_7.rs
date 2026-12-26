@@ -967,6 +967,7 @@ mod tests {
                     default3_dtor_typed,
                     100,
                     &|c, seed| {
+                        c.pc = 0x0017_6da8;
                         fakes::machine(c, seed, 0x17_6da8, 1);
                         no_callees();
                         c.g[A0][0] = (DATA + 0x4_0100) as u64;

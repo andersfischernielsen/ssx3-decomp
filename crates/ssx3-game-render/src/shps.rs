@@ -83,7 +83,7 @@ mod tests {
     const RESULT_PC: u32 = FIX + 0x08;
     const CONFIG_VALUE: u32 = FIX + 0x20;
     const CONFIG_UNWIND: u32 = FIX + 0x24;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// `SHPS_FindEntryByName` gated fake: answers the configured whole 64-bit `v0`, then either
     /// returns to `ra` or unwinds to `UNWIND_PC`.

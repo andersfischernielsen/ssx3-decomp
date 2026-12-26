@@ -1490,6 +1490,7 @@ mod name_tests {
             typed,
             40,
             &|c, seed| {
+                c.pc = 0x0025_f1e0;
                 fakes::machine(c, seed, 0x5e21_0f1e_0000, 0);
                 c.hooks.miss = fakes::fake_call;
                 hook(

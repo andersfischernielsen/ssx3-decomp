@@ -1850,6 +1850,7 @@ mod tests {
             store(c, info.code, info.rate.into(), info.sample_count);
         }
         let fix = |c: &mut Cpu, r: &mut Rng, _: u32| {
+            fakes::may_not_return();
             arm(c);
             put32(c, STATE + ST_BANKS, BANKS);
             for i in 0..0x20 {

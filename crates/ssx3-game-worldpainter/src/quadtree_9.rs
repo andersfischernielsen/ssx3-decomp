@@ -1435,7 +1435,7 @@ mod tests {
     const TREE: u32 = F + 0x8000;
     const FILE: u32 = F + 0x10000;
     const NEW_NODES: u32 = F + 0x20000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     // Mailbox slots, one per role fake.
     const M_SET_STATE: u32 = MAIL;

@@ -730,6 +730,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_instance_boundary() {
         run_leaf(old_get_instance, typed_get_instance, &|c, r, seed| {
+            c.pc = 0x0028_b180;
             let v = match seed % 4 {
                 0 => 0,
                 1 => 1,
@@ -743,6 +744,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_is_in_game_boundary() {
         run_leaf(old_is_in_game, typed_is_in_game, &|c, r, seed| {
+            c.pc = 0x0028_b1b0;
             let world = match seed % 5 {
                 0 => 0,
                 1 => DATA + 0x20000,
@@ -763,6 +765,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_app_boundary() {
         run_leaf(old_get_app, typed_get_app, &|c, r, seed| {
+            c.pc = 0x0028_b1c0;
             let v = match seed % 4 {
                 0 => 0,
                 1 => DATA + 0x20000,
@@ -775,6 +778,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_be_library_boundary() {
         run_leaf(old_get_be_library, typed_get_be_library, &|c, r, seed| {
+            c.pc = 0x0028_b1e8;
             let world = match seed % 4 {
                 0 => 0,
                 1 => DATA + 0x21000,
@@ -793,6 +797,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_view_count_boundary() {
         run_leaf(old_get_view_count, typed_get_view_count, &|c, r, seed| {
+            c.pc = 0x0028_b1f8;
             let world = DATA + 0x21000;
             let audio = DATA + 0x22000;
             let app = DATA + 0x23000;
@@ -812,6 +817,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_view_boundary() {
         run_leaf(old_get_view, typed_get_view, &|c, r, seed| {
+            c.pc = 0x0028_b210;
             let world = DATA + 0x21000;
             let audio = DATA + 0x22000;
             let views = DATA + 0x24000;
@@ -834,13 +840,14 @@ mod tests {
         run_leaf(
             old_get_frame_rate,
             typed_get_frame_rate,
-            &|_: &mut Cpu, _: &mut Rng, _: u32| {},
+            &|c: &mut Cpu, _: &mut Rng, _: u32| c.pc = 0x0028_b240,
         );
     }
 
     #[test]
     fn snd_bank_ctor_boundary() {
         run_leaf(old_bank_ctor, typed_bank_ctor, &|c, r, _| {
+            c.pc = 0x0028_b248;
             let this = DATA + 0x20000 + 4 * (r.next_u32() & 0x3f);
             fill(c, r, this, 0x10);
             c.g[A0][0] = sx(this);

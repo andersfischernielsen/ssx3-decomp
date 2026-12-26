@@ -1091,6 +1091,7 @@ mod tests {
     #[test]
     fn ssx_audio_get_language_mask_boundary() {
         fakes::boundary(wrap_mask_old, wrap_mask_new, 64, &|c, seed| {
+            c.pc = 0x0029_f198;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f198, 0);
             arm(c);
             clear_cfg(c);
@@ -1186,7 +1187,10 @@ mod tests {
             ssx3_ee::s08::f_0029ced8__generated,
             a_ssx_audio_system_play_multiplier_sfx,
             160,
-            &|c, seed| pm_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x0029_ced8;
+                pm_fixture(c, seed)
+            },
         );
     }
 
@@ -1384,7 +1388,10 @@ mod tests {
             ssx3_ee::s08::f_0029c7b0__generated,
             a_ssx_audio_system_on_start_gate_open,
             192,
-            &|c, seed| gate_fixture(c, seed),
+            &|c, seed| {
+                c.pc = 0x0029_c7b0;
+                gate_fixture(c, seed)
+            },
         );
     }
 
@@ -1402,6 +1409,7 @@ mod tests {
             a_ssx_audio_system_set_language,
             96,
             &|c, seed| {
+                c.pc = 0x0029_ed90;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_ed90, 0);
                 arm(c);
                 clear_cfg(c);

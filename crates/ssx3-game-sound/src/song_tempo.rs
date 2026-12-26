@@ -59,6 +59,7 @@ mod tests {
             |c| keep_result(c, a_get_beat_ms),
             400,
             &|c, seed| {
+                c.pc = 0x002b_2690;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 fill(c, &mut r, INSTANCE - 4, 4);
                 fill(c, &mut r, SONG, 0x40);

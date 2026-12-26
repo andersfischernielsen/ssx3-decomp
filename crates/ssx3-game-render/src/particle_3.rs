@@ -1232,7 +1232,7 @@ mod tests {
     const OBJ2: u32 = F + 0x20000;
     const OBJ3: u32 = F + 0x30000;
     const KEY_FIELD: u32 = F + 0x1cc4;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const UNWIND_MARKER: u64 = 0xdead_beef_0000_0000;
 
     fn unwind(c: &mut Cpu) {

@@ -503,6 +503,7 @@ mod tests {
         run_job(c, move |mut cx| async move {
             let _ = boot_load(&mut cx, app, false).await;
         });
+        c.pc = crate::difftest::RA;
     }
 
     fn net_old(c: &mut Cpu) {
@@ -515,6 +516,7 @@ mod tests {
         run_job(c, move |mut cx| async move {
             let _ = ssx_load_net_modules(&mut cx).await;
         });
+        c.pc = crate::difftest::RA;
     }
 
     fn in_child(name: &str, f: impl FnOnce()) {

@@ -2231,7 +2231,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        FAKE, Map, boundary, boundary_mapped, fall_back, hook, machine, mix,
+        self, FAKE, Map, boundary, boundary_mapped, fall_back, hook, machine, mix,
     };
     use crate::difftest::{DATA, Rng};
     use std::sync::atomic::AtomicUsize;
@@ -2313,7 +2313,9 @@ mod tests {
     #[test]
     fn default_terminate_matches() {
         boundary(
-            ssx3_ee::s15::f_004103a0__generated,
+            |c| {
+                crate::difftest::fakes::run_past_last_call(c, ssx3_ee::s15::f_004103a0__generated);
+            },
             default_terminate_a,
             40,
             &|c, seed| {
@@ -2413,6 +2415,7 @@ mod tests {
     #[test]
     fn cp_exception_info_matches() {
         boundary(cei_old, cei_new, SEEDS, &|c, seed| {
+            fakes::may_not_return();
             let mut r = eh_machine(c, seed, 0x1047, 0x0041_2848);
             c.bus
                 .write32(fake_v0(1, FAKE).wrapping_add(8), r.next_u32());
@@ -3550,7 +3553,8 @@ mod tests {
     #[test]
     fn uncatch_exception_matches() {
         install_fakes();
-        boundary(ue_old, ue_new, SEEDS, &|c, seed| {
+        let old = |c: &mut Cpu| crate::difftest::fakes::run_past_last_call(c, ue_old);
+        boundary(old, ue_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x106e, 0x0041_2af0);
             let info = fake_v0(0, FAKE).wrapping_add(8);
             c.bus.write32(TERM_GATE, 1);
@@ -3601,6 +3605,7 @@ mod tests {
             eh_pop_then_dispatch_a,
             40,
             &|c, seed| {
+                fakes::may_not_return();
                 eh_machine(c, seed, 0x1070, 0x0041_2cb4);
                 // A record whose use count stays above zero after the pop.
                 c.g[S4][0] = (DB + 0x300) as u64;
@@ -3619,6 +3624,7 @@ mod tests {
             eh_resume_412b98_a,
             40,
             &|c, seed| {
+                fakes::may_not_return();
                 eh_machine(c, seed, 0x1071, 0x0041_2cc4);
             },
         );
@@ -3632,6 +3638,7 @@ mod tests {
             eh_terminate_bad_cast_a,
             40,
             &|c, seed| {
+                fakes::may_not_return();
                 eh_machine(c, seed, 0x1072, 0x0041_2ccc);
                 c.bus.write32(TERM_GATE, 1);
                 c.bus.write32(THROW_GATE, 1);
@@ -3677,6 +3684,7 @@ mod tests {
             sjthrow_a,
             SEEDS,
             &|c, seed| {
+                fakes::may_not_return();
                 let mut r = eh_machine(c, seed, 0x1073, 0x0041_0570);
                 throw_fixture(c, seed, &mut r);
             },
@@ -4211,6 +4219,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109a, 0x0041_2b98);
                 spec_landing(c, seed, &mut r);
             },
@@ -4228,6 +4237,7 @@ mod tests {
             check_eh_spec_a,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109b, 0x0041_2ba0);
                 spec_landing(c, seed, &mut r);
             },
@@ -4242,6 +4252,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109c, 0x0041_2ca0);
                 spec_landing(c, seed, &mut r);
             },
@@ -4256,6 +4267,7 @@ mod tests {
             check_eh_spec_a,
             40,
             &|c, seed| {
+                c.pc = 0x0041_2b20;
                 let mut r = spec_fixture(c, seed, 0x109d, 0x0041_2ca8);
                 spec_landing(c, seed, &mut r);
             },
@@ -4447,6 +4459,7 @@ mod tests {
     fn throw_matches() {
         install_eh3_fakes();
         boundary(throw_old, throw_new, 56, &|c, seed| {
+            fakes::may_not_return();
             throw_fixture2(c, seed, 0x10a0, 0x0041_0f48, 0);
         });
     }
@@ -4455,6 +4468,7 @@ mod tests {
     fn rethrow_matches() {
         install_eh3_fakes();
         boundary(rethrow_old, rethrow_new, 56, &|c, seed| {
+            fakes::may_not_return();
             let mut r = throw_fixture2(c, seed, 0x10a1, 0x0041_1128, 0x10);
             c.g[A0][0] = r.next_u32() as u64;
         });

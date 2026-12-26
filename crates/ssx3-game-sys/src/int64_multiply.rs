@@ -44,6 +44,7 @@ mod tests {
             |c| keep_result(c, a_muldi3),
             1600,
             &|c, seed| {
+                c.pc = 0x0041_14d0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 let edges = HALVES.len() as u32;
                 let half = |n: u32| HALVES[(seed / edges.pow(n) % edges) as usize] as u64;

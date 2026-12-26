@@ -1298,6 +1298,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_rotate_axis_boundary() {
         fakes::boundary(old_rotate_axis, new_rotate_axis, 120, &|c, seed| {
+            c.pc = 0x0039_5d60;
             let mut r = fakes::machine(c, seed, 0x395d_60, 0);
             let man = F + 0x2_0000;
             let axis = F + 0x9000;
@@ -1351,6 +1352,7 @@ mod tests {
             new_grid_mesh_set_scale,
             120,
             &|c, seed| {
+                c.pc = 0x0039_6110;
                 let mut r = fakes::machine(c, seed, 0x3961_10, 0);
                 let obj = F + 0x2_0000;
                 fill(c, &mut r, obj + 0x180, 0x20 / 4);
@@ -1389,7 +1391,7 @@ mod tests {
         destructor_boundary(
             old_vfx_render_toggles_dtor,
             new_vfx_render_toggles_dtor,
-            0x3961_a8,
+            0x0039_61a8,
         );
     }
 
@@ -1402,7 +1404,7 @@ mod tests {
 
     #[test]
     fn vfx_plants_dtor_boundary() {
-        destructor_boundary(old_vfx_plants_dtor, new_vfx_plants_dtor, 0x3964_c8);
+        destructor_boundary(old_vfx_plants_dtor, new_vfx_plants_dtor, 0x0039_64c8);
     }
 
     pair_u64!(
@@ -1414,7 +1416,7 @@ mod tests {
 
     #[test]
     fn vfx_tube_dtor_boundary() {
-        destructor_boundary(old_vfx_tube_dtor, new_vfx_tube_dtor, 0x3968_38);
+        destructor_boundary(old_vfx_tube_dtor, new_vfx_tube_dtor, 0x0039_6838);
     }
 
     pair_u64!(
@@ -1426,7 +1428,7 @@ mod tests {
 
     #[test]
     fn path_arrow_v01_boundary() {
-        destructor_boundary(old_path_arrow_v01, new_path_arrow_v01, 0x3968_e8);
+        destructor_boundary(old_path_arrow_v01, new_path_arrow_v01, 0x0039_68e8);
     }
 
     pair_u64!(
@@ -1438,7 +1440,7 @@ mod tests {
 
     #[test]
     fn detail_system_v01_boundary() {
-        destructor_boundary(old_detail_system_v01, new_detail_system_v01, 0x3969_28);
+        destructor_boundary(old_detail_system_v01, new_detail_system_v01, 0x0039_6928);
     }
 
     pair_u64!(
@@ -1453,7 +1455,7 @@ mod tests {
         destructor_boundary(
             old_vfx_visual_effects_test_dtor,
             new_vfx_visual_effects_test_dtor,
-            0x396a_00,
+            0x0039_6a00,
         );
     }
 
@@ -1469,13 +1471,14 @@ mod tests {
         destructor_boundary(
             old_vfx_screen_tint_dtor,
             new_vfx_screen_tint_dtor,
-            0x396d_30,
+            0x0039_6d30,
         );
     }
 
-    fn destructor_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), salt: u64) {
+    fn destructor_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
         fakes::boundary(old, new, 48, &|c, seed| {
-            let mut r = fakes::machine(c, seed, salt, 0);
+            c.pc = entry;
+            let mut r = fakes::machine(c, seed, entry.into(), 0);
             arm(c);
             let this = F + 0x2_0000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -1513,6 +1516,7 @@ mod tests {
             new_rail_tube_set_point,
             64,
             &|c, seed| {
+                c.pc = 0x0039_68d0;
                 let mut r = fakes::machine(c, seed, 0x3968_d0, 0);
                 let this = F + 0x2_0000;
                 let points = F + 0x5000;
@@ -1548,6 +1552,7 @@ mod tests {
             new_tex_man_invalidate_bound,
             48,
             &|c, seed| {
+                c.pc = 0x0039_6128;
                 let mut r = fakes::machine(c, seed, 0x3961_28, 0);
                 let this = F + (r.next_u32() & 0x1_fff0);
                 fill(c, &mut r, this + 0x1f40, 0x20 / 4);
@@ -1576,6 +1581,7 @@ mod tests {
             new_try_acquire_frame,
             36,
             &|c, seed| {
+                c.pc = 0x0039_5f60;
                 let mut r = fakes::machine(c, seed, 0x395f_60, 0);
                 let this = F + 0x2_0000;
                 fill(c, &mut r, this + 0x5a00, 0x100 / 4);
@@ -1605,6 +1611,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_is_idle_boundary() {
         fakes::boundary(old_is_idle, new_is_idle, 32, &|c, seed| {
+            c.pc = 0x0039_5f80;
             let mut r = fakes::machine(c, seed, 0x395f_80, 0);
             let this = F + 0x2_0000;
             fill(c, &mut r, this + 0x5a80, 0x10 / 4);
@@ -1643,6 +1650,7 @@ mod tests {
             new_font_draw_text_w,
             120,
             &|c, seed| {
+                c.pc = 0x0039_1e30;
                 let mut r = fakes::machine(c, seed, 0x391e_30, 0);
                 arm(c);
                 let font = F + 0x2000;
@@ -1729,7 +1737,10 @@ mod tests {
             old_font_find_line_break,
             new_font_find_line_break,
             300,
-            &line_break_setup,
+            &|c, seed| {
+                c.pc = 0x0039_2430;
+                line_break_setup(c, seed);
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1882,6 +1893,7 @@ mod tests {
             new_font_draw_text_varargs,
             48,
             &|c, seed| {
+                c.pc = 0x001d_c990;
                 let _ = varargs_fixture(c, seed, 0x1dc9_90);
             },
         );
@@ -1901,6 +1913,7 @@ mod tests {
             new_font_draw_text_centered_varargs,
             48,
             &|c, seed| {
+                c.pc = 0x001d_ca40;
                 let _ = varargs_fixture(c, seed, 0x1dca_40);
             },
         );
@@ -1920,6 +1933,7 @@ mod tests {
             new_font_draw_text_right_varargs,
             48,
             &|c, seed| {
+                c.pc = 0x001d_ca80;
                 let _ = varargs_fixture(c, seed, 0x1dca_80);
             },
         );
@@ -1947,6 +1961,7 @@ mod tests {
             new_font_draw_text_scaled_varargs,
             64,
             &|c, seed| {
+                c.pc = 0x001d_c9d0;
                 let mut r = fakes::machine(c, seed, 0x1dc9_d0, 0);
                 arm(c);
                 clear(c, JOURNAL, 0x100 / 4);

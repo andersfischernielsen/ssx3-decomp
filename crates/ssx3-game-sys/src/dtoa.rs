@@ -3630,7 +3630,7 @@ mod tests {
     #[test]
     fn fcvt_matches() {
         run_leaf(o_fcvt, t_fcvt, 0x0041_8d48, 40, &|c, r, _seed| {
-            arm_fakes(c, r.next_u32() as u64 | 0x1000_0000);
+            arm_fakes(c, sx(r.next_u32() | 0x1000_0000));
             c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
             c.g[A1][0] = (r.next_u32() % 20) as u64;
             c.g[A2][0] = (OUT) as u64;

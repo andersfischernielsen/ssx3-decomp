@@ -969,6 +969,7 @@ mod tests {
     #[test]
     fn rider_find_wall_contact_boundary() {
         run(old_find, new_find, 0x104e70, 900, &|c, r, seed| {
+            c.pc = 0x0010_4e70;
             put_surfaces(c, r, &[0, 0x2000]);
             for k in 0..3u32 {
                 let order = r.next_u32() % 3;
@@ -1058,6 +1059,7 @@ mod tests {
     #[test]
     fn rider_handle_wall_collision_boundary() {
         run(old_wall, new_wall, 0x105398, 900, &|c, r, seed| {
+            c.pc = 0x0010_5398;
             put_surfaces(c, r, &[0, 0x2000, 0, 1]);
             // The frame the old body would use: the impact record's unwritten tail is zero.
             for i in 0..4u32 {

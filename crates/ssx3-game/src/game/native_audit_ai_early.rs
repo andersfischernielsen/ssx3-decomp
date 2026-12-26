@@ -691,7 +691,7 @@ mod tests {
     fn run(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
-        salt: u64,
+        entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
@@ -699,6 +699,8 @@ mod tests {
             typed,
             SEEDS,
             &|c, seed| {
+                c.pc = entry;
+                let salt = u64::from(entry & 0xffff);
                 let mut r = fakes::machine(c, seed, 0x4e38_a431 ^ salt, 0);
                 arm(c);
                 zero_stack(c);
@@ -716,7 +718,7 @@ mod tests {
         run(
             ssx3_ee::s00::f_00111538__generated,
             a_rider_base_set_sub_state,
-            0x1538,
+            0x0011_1538,
             &|c, r, _| {
                 let rnd = r.next_u32();
                 let old = pick(r, &[0, 5, rnd]);
@@ -735,7 +737,7 @@ mod tests {
         run(
             ssx3_ee::s00::f_00113b10__generated,
             a_ai_set_race_state,
-            0x3b10,
+            0x0011_3b10,
             &|c, r, seed| {
                 fill(c, r, AI, 0x28);
                 let rnd = r.next_u32();
@@ -764,6 +766,7 @@ mod tests {
             a_ai_update_race_state,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0011_3c20;
                 let mut r = fakes::machine(c, seed, 0x4e38_a431 ^ 0x3c20, 0);
                 zero_stack(c);
                 let vt = fakes::vtable(c, &mut r, &[8, 0x10, 0x18]);
@@ -796,7 +799,7 @@ mod tests {
     fn rider_try_enter_finish_line_boundary() {
         store_v0!(o, ssx3_ee::s00::f_00116378__generated);
         store_v0!(t, a_rider_try_enter_finish_line);
-        run(o, t, 0x6378, &|c, r, seed| {
+        run(o, t, 0x0011_6378, &|c, r, seed| {
             let time = match seed % 10 {
                 0 => 0,
                 1 => 0x8000_0000,
@@ -821,7 +824,7 @@ mod tests {
     fn rider_check_reset_path_boundary() {
         store_v0!(o, ssx3_ee::s00::f_00116120__generated);
         store_v0!(t, a_rider_check_reset_path);
-        run(o, t, 0x6120, &|c, r, _| {
+        run(o, t, 0x0011_6120, &|c, r, _| {
             fill(c, r, RIDER, 0x230);
             put32(c, RIDER + RIDER_OWNER, OWNER);
             put32(c, OWNER + OWNER_AUTO_RESET, r.next_u32());
@@ -847,6 +850,7 @@ mod tests {
             a_rider_metrix_remove_hud_message,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0011_79e0;
                 let mut r = fakes::machine(c, seed, 0x4e38_a431 ^ 0x79e0, 0);
                 fill(c, &mut r, ARRAY - 0x400, 0x900);
                 let id = pick(
@@ -896,6 +900,7 @@ mod tests {
             a_computer_actor_rider_set_cruise_crouch,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0010_c0a8;
                 let mut r = fakes::machine(c, seed, 0x4e38_a431 ^ 0xc0a8, 0);
                 crouch_constants(c);
                 put32(c, THIS + CAR_RIDER, RIDER);
@@ -970,6 +975,7 @@ mod tests {
     // The fixture of `ThinkPrewind`: a rider on a path whose query method is the fake at 0x11d660
     // (it answers `QUERY_N`, at most 12, and copies `QUERY_EVENTS`).
     fn prewind_machine(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0010_aa70;
         let mut r = fakes::machine(c, seed, 0x4e38_a431 ^ 0xaa70, 0);
         arm(c);
         zero_stack(c);

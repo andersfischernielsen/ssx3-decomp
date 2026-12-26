@@ -1023,7 +1023,7 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_11`).
     const GATE: u32 = DATA + 0x3940;
     const MAGIC: u32 = 0x5e25_0025;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// Private fixture range: `DATA + 0x100_0000 .. DATA + 0x104_0000`.
     const F: u32 = DATA + 0x100_0000;

@@ -1263,6 +1263,7 @@ mod tests {
             new_refresh_emitters,
             192,
             &|c, seed| {
+                c.pc = 0x002e_ccb8;
                 let mut r = prepare(c, seed, 0x002e_ccb8);
                 put64(
                     c,
@@ -1426,6 +1427,7 @@ mod tests {
     #[test]
     fn lens_fx_create_boundary() {
         fakes::boundary(old_lens_fx_create, new_lens_fx_create, 48, &|c, seed| {
+            c.pc = 0x002e_c3e0;
             let mut r = prepare(c, seed, 0x002e_c3e0);
             let ret = high_bits(&mut r, seed) | (F + 0x26000) as u64;
             put64(c, CFG + CFG_NEW_RET, ret);
@@ -1450,6 +1452,7 @@ mod tests {
     #[test]
     fn lens_fx_ctor_boundary() {
         fakes::boundary(old_lens_fx_ctor, new_lens_fx_ctor, 48, &|c, seed| {
+            c.pc = 0x002e_c418;
             let mut r = prepare(c, seed, 0x002e_c418);
             let obj = F + 0x26100;
             fill(c, &mut r, obj, 0x6000 / 4);
@@ -1480,6 +1483,7 @@ mod tests {
             new_init_handle,
             48,
             &|c, seed| {
+                c.pc = 0x002e_c9d0;
                 let mut r = prepare(c, seed, 0x002e_c9d0);
                 let handle = F + 0x1000 + 4 * (seed % 64);
                 fill(c, &mut r, handle, 0x10 / 4);
@@ -1512,6 +1516,7 @@ mod tests {
             new_create_view_queries,
             48,
             &|c, seed| {
+                c.pc = 0x002e_d048;
                 let mut r = prepare(c, seed, 0x002e_d048);
                 let world = F + 0x27000;
                 let x = F + 0x27100;
@@ -1549,6 +1554,7 @@ mod tests {
     #[test]
     fn lens_fx_dtor_boundary() {
         fakes::boundary(old_lens_fx_dtor, new_lens_fx_dtor, 48, &|c, seed| {
+            c.pc = 0x002e_c450;
             let mut r = prepare(c, seed, 0x002e_c450);
             let obj = F + 0x29000;
             fill(c, &mut r, obj, 0x6000 / 4);
@@ -1574,6 +1580,7 @@ mod tests {
     #[test]
     fn world_painter_get_irradiance3_boundary() {
         fakes::boundary(old_get_irradiance3, new_get_irradiance3, 48, &|c, seed| {
+            c.pc = 0x002e_e390;
             let mut r = prepare(c, seed, 0x002e_e390);
             put64(
                 c,
@@ -1631,6 +1638,7 @@ mod tests {
     #[test]
     fn lens_fx_v04_boundary() {
         let setup = |c: &mut Cpu, seed: u32| {
+            c.pc = 0x002e_c478;
             let mut r = prepare(c, seed, 0x002e_c478);
             c.hooks.event = v4_event;
             let options = seed % 32;

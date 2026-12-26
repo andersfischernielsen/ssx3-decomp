@@ -1448,6 +1448,7 @@ mod tests {
     #[test]
     fn music_player_create_stream_boundary() {
         run_calls(old_create_stream, new_create_stream, 80, &|c, r, seed| {
+            c.pc = 0x002b_1780;
             let inst0 = seed % 3;
             fill(c, r, BM, 0x300 / 4);
             fill(c, r, CURRENT_ARR, 0x60 / 4);
@@ -1517,6 +1518,7 @@ mod tests {
             a_music_player_stop_stream,
             40,
             &|c, _r, seed| {
+                c.pc = 0x002b_1a70;
                 put32(c, MUSIC, STREAM);
                 put32(c, STREAM, BM);
                 put32(c, GAME_GP + GP_MUSIC_SYS, MUSIC);
@@ -1535,6 +1537,7 @@ mod tests {
     #[test]
     fn song_instance_path_cmd_b_boundary() {
         run_calls(old_path_cmd_b, new_path_cmd_b, 80, &|c, r, seed| {
+            c.pc = 0x002b_2140;
             let value = match seed % 5 {
                 0 => 0,
                 1 => 0x1234_5678,
@@ -1558,6 +1561,7 @@ mod tests {
     #[test]
     fn song_instance_pick_random_phrase_offset_boundary() {
         run_calls(old_pick_phrase, new_pick_phrase, 100, &|c, r, seed| {
+            c.pc = 0x002b_2500;
             put32(c, GAME_GP + GP_SOUND_RAND, r.next_u32() | 1);
             fill(c, r, CONFIG, 0x80 / 4);
             fill(c, r, CONFIG2, 0x80 / 4);
@@ -1606,6 +1610,7 @@ mod tests {
     #[test]
     fn song_instance_get_stream_status_boundary() {
         run_calls(old_stream_status, new_stream_status, 120, &|c, r, seed| {
+            c.pc = 0x002b_2578;
             let (l0, h0) = if seed % 4 == 0 {
                 (0xffff_ffff, 0xffff_ffff)
             } else if seed % 4 == 1 {
@@ -1641,6 +1646,7 @@ mod tests {
     #[test]
     fn song_instance_get_phrase_ms_boundary() {
         run_calls(old_phrase_ms, new_phrase_ms, 100, &|c, r, seed| {
+            c.pc = 0x002b_26b8;
             fill(c, r, CONFIG, 0x80 / 4);
             fill(c, r, CONFIG2, 0x80 / 4);
             fill(c, r, SELF, 1);
@@ -1688,6 +1694,7 @@ mod tests {
             new_remaining_wrapper,
             60,
             &|c, r, _| {
+                c.pc = 0x002b_26f8;
                 put32(c, CFG_FLOAT0, r.edge_f32());
                 put32(c, CFG_ANS0, r.next_u32());
                 c.g[A0][0] = sx(SELF);
@@ -1705,6 +1712,7 @@ mod tests {
     #[test]
     fn song_instance_get_beat_index_boundary() {
         run_calls(old_beat_index, new_beat_index, 100, &|c, r, _| {
+            c.pc = 0x002b_2778;
             let rnd_a = r.edge_f32();
             let rnd_b = r.f32(1000.0);
             put32(
@@ -1759,6 +1767,7 @@ mod tests {
     #[test]
     fn song_instance_is_loop_bank_busy_boundary() {
         run_calls(old_loop_busy, new_loop_busy, 200, &|c, r, seed| {
+            c.pc = 0x002b_27c0;
             fill(c, r, SELF, 0x80 / 4);
             fill(c, r, BM, 0x40 / 4);
             fill(c, r, TABLE, 0x300 / 4);
@@ -1828,6 +1837,7 @@ mod tests {
             a_music_player_dtor,
             180,
             &|c, r, seed| {
+                c.pc = 0x002b_3398;
                 elf_image(c);
                 fill(c, r, SELF, 0x5460 / 4);
                 put32(c, SELF, STREAM);
@@ -1907,6 +1917,7 @@ mod tests {
             a_music_player_path_cmd_b,
             180,
             &|c, r, seed| {
+                c.pc = 0x002b_3c60;
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
                 put32(
@@ -1937,6 +1948,7 @@ mod tests {
             a_music_player_apply_song_volume,
             180,
             &|c, r, seed| {
+                c.pc = 0x002b_3cd8;
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
                 put32(
@@ -1969,6 +1981,7 @@ mod tests {
             a_music_player_fade_song_volume,
             160,
             &|c, r, seed| {
+                c.pc = 0x002b_3d80;
                 elf_image(c);
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
@@ -2046,6 +2059,7 @@ mod tests {
             a_music_player_skip_songs,
             120,
             &|c, r, seed| {
+                c.pc = 0x002b_4180;
                 fill(c, r, SELF, 0x420 / 4);
                 put32(c, SELF.wrapping_add(MUSIC_CURRENT_SONG_NUM), r.next_u32());
                 let n: i64 = match seed % 6 {
@@ -2075,6 +2089,7 @@ mod tests {
             a_music_player_start_loops,
             160,
             &|c, r, seed| {
+                c.pc = 0x002b_4470;
                 elf_image(c);
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
@@ -2110,6 +2125,7 @@ mod tests {
             a_music_player_stop_loops,
             120,
             &|c, r, seed| {
+                c.pc = 0x002b_44d8;
                 elf_image(c);
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
@@ -2136,6 +2152,7 @@ mod tests {
             a_music_player_timer_forward_slot1,
             120,
             &|c, r, seed| {
+                c.pc = 0x002b_4540;
                 fill(c, r, OBJ_ADDRESS, 0x20 / 4);
                 put32(c, SELF.wrapping_add(MUSIC_LOOP_OBJ), OBJ_ADDRESS);
                 let delta: i16 = match seed % 5 {
@@ -2168,6 +2185,7 @@ mod tests {
             a_music_player_schedule_loop,
             160,
             &|c, r, seed| {
+                c.pc = 0x002b_4568;
                 elf_image(c);
                 fill(c, r, SELF, 0x420 / 4);
                 fill(c, r, SONG, 0x100 / 4);
@@ -2245,6 +2263,7 @@ mod tests {
     #[test]
     fn music_player_attach_loop_bank_boundary() {
         run_calls(old_attach_loop, new_attach_loop, 180, &|c, r, seed| {
+            c.pc = 0x002b_4620;
             fill(c, r, SELF, 0x420 / 4);
             fill(c, r, SONG, 0x100 / 4);
             fill(c, r, ALT_SONG, 0x100 / 4);
@@ -2301,6 +2320,7 @@ mod tests {
     #[test]
     fn music_player_loop_timer_callback_boundary() {
         run_calls(old_loop_timer, new_loop_timer, 160, &|c, r, seed| {
+            c.pc = 0x002b_4740;
             fill(c, r, SELF, 0x420 / 4);
             fill(c, r, SONG, 0x100 / 4);
             fill(c, r, TABLE, 0x300 / 4);

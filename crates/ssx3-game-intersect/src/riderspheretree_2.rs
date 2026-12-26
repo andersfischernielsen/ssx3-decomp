@@ -1310,6 +1310,7 @@ mod tests {
             a_sphere_tree_reset_transform,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0032_c540;
                 let mut r = fakes::machine(c, seed, SALT ^ 0x32c540, 0);
                 fill(c, &mut r, UNIT_NODES - 0x100, 0x80);
                 fill(c, &mut r, ROOT_NODE_INIT - 0x100, 0x80);
@@ -1347,6 +1348,7 @@ mod tests {
             new_radius,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0032_c5a8;
                 let mut r = fakes::machine(c, seed, SALT ^ 0x32c5a8, 0);
                 fill(c, &mut r, TREE - 0x100, 0x180);
                 for i in 0..24 {

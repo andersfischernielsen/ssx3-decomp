@@ -61,6 +61,7 @@ mod tests {
             |c| keep_return(c, a_advance),
             600,
             &|c, seed| {
+                c.pc = 0x0023_1f80;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 let step = match seed % 5 {
                     0 => 0x3c88_8889,

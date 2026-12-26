@@ -1425,11 +1425,12 @@ mod tests {
     store_v0!(t_ttm, a_throw_type_match);
     #[test]
     fn throw_type_match_matches() {
-        run(o_ttm, t_ttm, 0x0041_03d8, &|c, _r, seed| {
+        run(o_ttm, t_ttm, 0x0041_03d8, &|c, r, seed| {
             put_str(c, STR_A, b"typeA");
             put_str(c, STR_B, if seed % 2 == 0 { b"typeA" } else { b"typeB" });
             c.g[A0][0] = STR_A as u64;
             c.g[A1][0] = STR_B as u64;
+            c.g[A2][0] = sx(r.next_u32());
         });
     }
 
@@ -2534,7 +2535,7 @@ mod tests {
             DC4_SLOTFN => {
                 let (t0, t1) = (c.g[T0][0] as u32, c.g[T1][0] as u32);
                 let v = (t1 ^ t0.rotate_left(7)).wrapping_mul(0x9e37_79b1) | 1;
-                Map::AsWith(*r, v as u64)
+                Map::AsWith(*r, sx(v))
             }
             _ => rtti_map(c, r),
         }

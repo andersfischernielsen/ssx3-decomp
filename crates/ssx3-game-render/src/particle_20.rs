@@ -548,7 +548,7 @@ mod tests {
     const RING: u32 = FIX + 0x8000;
     const GM: u32 = FIX + 0x10000;
     const PACKET: u32 = FIX + 0x38000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     fn next_call(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(CFG_CALL_COUNT);

@@ -1102,6 +1102,7 @@ mod tests {
             new_shadow,
             192,
             &|c, seed| {
+                c.pc = 0x0038_7ec0;
                 let mut r = prepare(c, seed, 0x0038_7ec0, 0);
                 let flag = match seed % 4 {
                     0 => 0,
@@ -1174,6 +1175,7 @@ mod tests {
             new_wake,
             192,
             &|c, seed| {
+                c.pc = 0x0038_85e0;
                 let mut r = prepare(c, seed, 0x0038_85e0, 0);
                 let flag = match seed % 4 {
                     0 => 0,
@@ -1239,6 +1241,7 @@ mod tests {
     fn draw_board_wake_boundary() {
         install_fakes();
         let setup = |c: &mut Cpu, seed: u32| {
+            c.pc = 0x0038_83b8;
             let mut r = prepare(c, seed, 0x0038_83b8, 0);
             fill(c, &mut r, GM, 0x6c00 / 4);
             fill(c, &mut r, TOP, 0x40 / 4);

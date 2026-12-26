@@ -547,7 +547,7 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::check;
+    use crate::difftest::{check, halting_at_services};
 
     use crate::difftest::DATA;
 
@@ -755,7 +755,7 @@ pub(crate) mod tests {
     #[test]
     fn sce_sif_bind_rpc_matches() {
         check(
-            ee::s15::f_00426b48__generated,
+            |c| halting_at_services(c, ee::s15::f_00426b48__generated),
             sce_sif_bind_rpc,
             192,
             &|c, seed| {
@@ -790,7 +790,7 @@ pub(crate) mod tests {
     #[test]
     fn sce_sif_call_rpc_matches() {
         check(
-            ee::s15::f_00426d18__generated,
+            |c| halting_at_services(c, ee::s15::f_00426d18__generated),
             sce_sif_call_rpc,
             384,
             &|c, seed| {

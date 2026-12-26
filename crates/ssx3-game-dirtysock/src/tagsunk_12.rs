@@ -471,6 +471,7 @@ mod tests {
     #[test]
     fn net_event10d_clone_boundary() {
         fakes::boundary(old_clone, new_clone, 64, &|c, seed| {
+            c.pc = 0x0026_87c0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x687c0, 0);
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             c.bus.write64(RESULT, 0);

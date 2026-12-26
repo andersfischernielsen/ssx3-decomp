@@ -941,7 +941,7 @@ mod tests {
     const CTRL_MUT_VAL: u32 = CTRL + 16;
     const A: u32 = FIX + 0x1000;
     const B: u32 = FIX + 0x2000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     fn fake_quad_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {

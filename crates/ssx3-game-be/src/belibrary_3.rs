@@ -1106,7 +1106,10 @@ mod tests {
             old_ct3,
             new_ct3,
             96,
-            &|c, seed| table_setup(c, seed, 0x2fc, 0x374, 0x0c),
+            &|c, seed| {
+                c.pc = 0x0014_dc10;
+                table_setup(c, seed, 0x2fc, 0x374, 0x0c)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1118,7 +1121,10 @@ mod tests {
             old_ct4,
             new_ct4,
             96,
-            &|c, seed| table_setup(c, seed, 0x3ec, 0x464, 0x10),
+            &|c, seed| {
+                c.pc = 0x0014_dc50;
+                table_setup(c, seed, 0x3ec, 0x464, 0x10)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -1142,6 +1148,7 @@ mod tests {
     #[test]
     fn bolts_read_file_boundary() {
         fakes::boundary(old_read, new_read, 64, &|c, seed| {
+            c.pc = 0x0014_be70;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14be70, 0);
             clear_cfg(c);
             arm(c);
@@ -1237,6 +1244,7 @@ mod tests {
     #[test]
     fn bolts_build_game_bolts_boundary() {
         fakes::boundary(old_build, new_build, 96, &|c, seed| {
+            c.pc = 0x0014_c7a0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14c7a0, 0);
             clear_cfg(c);
             arm(c);

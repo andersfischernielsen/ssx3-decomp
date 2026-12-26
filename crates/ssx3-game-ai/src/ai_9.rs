@@ -1057,12 +1057,10 @@ mod tests {
     }
 
     fn store_pair(c: &mut Cpu, pair: R<(FpuF32, FpuF32)>) {
-        let ra = c.g[RA][0];
         if let Ok((d, f)) = pair {
             wr32(c, DONE, d.0);
             wr32(c, FULL, f.0);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
+            c.pc = crate::difftest::RA;
         }
     }
 

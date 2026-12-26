@@ -3005,12 +3005,14 @@ mod tests {
         }
     }
 
-    /// `kmap`, and `StartThread` is dropped: the thread is inert, the typed side starts no job.
+    /// `kmap`, but the thread is inert: the kernel answers the id that the typed side stores, and
+    /// `StartThread` is dropped, as the typed side starts no job.
     fn kmap_inert(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        if stub_name(r[0] as u32) == Some("StartThread") {
-            return Map::Drop(0);
+        match stub_name(r[0] as u32) {
+            Some("CreateThread") => Map::Drop(INTR_HELPER_ID.into()),
+            Some("StartThread") => Map::Drop(0),
+            _ => kmap(c, r),
         }
-        kmap(c, r)
     }
 
     fn st(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
@@ -3456,6 +3458,7 @@ mod tests {
             init_alarm_a,
             8,
             &|c, seed| {
+                c.pc = 0x0042_c7c8;
                 st(c, seed, 0x42c7c8);
             },
             kmap,
@@ -3470,6 +3473,7 @@ mod tests {
             init_exec_ps2_a,
             8,
             &|c, seed| {
+                c.pc = 0x0042_cbd0;
                 st(c, seed, 0x42cbd0);
                 c.bus.write32(0x0045_6538, 0x1234_5678);
             },
@@ -3485,6 +3489,7 @@ mod tests {
             libkernl_init_syscall_table_a,
             8,
             &|c, seed| {
+                c.pc = 0x0042_c1f0;
                 st(c, seed, 0x42c1f0);
                 c.bus.write32(0x0045_5230, 0x1111);
             },
@@ -3493,9 +3498,8 @@ mod tests {
         );
     }
 
-    /// Both branches (`0x455170` set: -1; clear: set up). The kernel object id words (the
-    /// helper's id, its semaphore id, its argument block) are not compared: the typed side
-    /// stores a constant id and no others.
+    /// Both branches (`0x455170` set: -1; clear: set up). The helper's semaphore id and argument
+    /// block are not compared: the typed side stores the helper's id alone.
     #[test]
     fn libkernl_init_thread_helper_matches() {
         boundary_mapped(
@@ -3503,17 +3507,14 @@ mod tests {
             libkernl_init_thread_helper_a,
             16,
             &|c, seed| {
+                c.pc = 0x0042_4b78;
                 st(c, seed, 0x424b78);
                 c.bus
                     .write32(0x0045_5170, if seed % 2 == 0 { 0 } else { 5 });
             },
             kmap_inert,
-            &[0x0045_5170..0x0045_5174, 0x0052_b3a0..0x0052_b3b0],
+            &[0x0052_b3a0..0x0052_b3b0],
         );
-        // The answers (not compared by the oracle): the helper's id, then -1.
-        let mut c = crate::difftest::fresh();
-        assert_eq!(libkernl_init_thread_helper(&mut c), INTR_HELPER_ID);
-        assert_eq!(libkernl_init_thread_helper(&mut c), u32::MAX);
     }
 
     #[test]
@@ -3523,6 +3524,7 @@ mod tests {
             libkernl_is_old_osd_config_a,
             8,
             &|c, seed| {
+                c.pc = 0x0042_c3a8;
                 st(c, seed, 0x42c3a8);
             },
             kmap,
@@ -3549,7 +3551,10 @@ mod tests {
             ssx3_ee::s15::f_00424880__generated,
             disable_intc_a,
             24,
-            &|c, seed| irq_setup(c, seed, 0x424880),
+            &|c, seed| {
+                c.pc = 0x0042_4880;
+                irq_setup(c, seed, 0x424880)
+            },
             kmap,
             &[],
         );
@@ -3561,7 +3566,10 @@ mod tests {
             ssx3_ee::s15::f_004248e8__generated,
             enable_intc_a,
             24,
-            &|c, seed| irq_setup(c, seed, 0x4248e8),
+            &|c, seed| {
+                c.pc = 0x0042_48e8;
+                irq_setup(c, seed, 0x4248e8)
+            },
             kmap,
             &[],
         );
@@ -3573,7 +3581,10 @@ mod tests {
             ssx3_ee::s15::f_00424950__generated,
             disable_dmac_a,
             24,
-            &|c, seed| irq_setup(c, seed, 0x424950),
+            &|c, seed| {
+                c.pc = 0x0042_4950;
+                irq_setup(c, seed, 0x424950)
+            },
             kmap,
             &[],
         );
@@ -3585,7 +3596,10 @@ mod tests {
             ssx3_ee::s15::f_004249b8__generated,
             enable_dmac_a,
             24,
-            &|c, seed| irq_setup(c, seed, 0x4249b8),
+            &|c, seed| {
+                c.pc = 0x0042_49b8;
+                irq_setup(c, seed, 0x4249b8)
+            },
             kmap,
             &[],
         );
@@ -3599,6 +3613,7 @@ mod tests {
             intc_table_add_handler_a,
             24,
             &|c, seed| {
+                c.pc = 0x0036_1f98;
                 let mut r = st(c, seed, 0x361f98);
                 c.cop0[12] = if seed % 2 == 0 {
                     0x1_0000 | 0x1000
@@ -3623,6 +3638,7 @@ mod tests {
             snd_mutex_init_a,
             8,
             &|c, seed| {
+                c.pc = 0x003c_3300;
                 st(c, seed, 0x3c3300);
                 c.bus.write32(SND_DRV + 0x1b14, 7);
                 c.bus.write32(SND_DRV + 0x1b18, 9);
@@ -3639,6 +3655,7 @@ mod tests {
             snd_mutex_delete_a,
             8,
             &|c, seed| {
+                c.pc = 0x003c_3358;
                 st(c, seed, 0x3c3358);
                 c.bus.write32(SND_DRV + 0x1b10, 0x40);
             },
@@ -3657,6 +3674,7 @@ mod tests {
             ssx_install_power_off_handler_a,
             8,
             &|c, seed| {
+                c.pc = 0x0031_9930;
                 st(c, seed, 0x319930);
                 gate(c, &[(0x0042_b6d0, 0xffff_fffe)]);
             },
@@ -3694,6 +3712,7 @@ mod tests {
             sce_sif_init_cmd_a,
             36,
             &|c, seed| {
+                c.pc = 0x0042_5d38;
                 sif_init_setup(c, seed);
             },
             kmap,
@@ -3708,6 +3727,7 @@ mod tests {
             sce_sif_exit_cmd_a,
             16,
             &|c, seed| {
+                c.pc = 0x0042_5fb8;
                 st(c, seed, 0x425fb8);
                 c.cop0[12] = if seed % 2 == 0 {
                     0x1_0000 | 0x1000
@@ -3751,7 +3771,10 @@ mod tests {
             ssx3_ee::s15::f_004267c0__generated,
             sce_sif_rpc_retry_send_alarm_a,
             8,
-            &|c, seed| rpc_setup(c, seed, 0x4267c0, if seed % 2 == 0 { 0 } else { 7 }),
+            &|c, seed| {
+                c.pc = 0x0042_67c0;
+                rpc_setup(c, seed, 0x4267c0, if seed % 2 == 0 { 0 } else { 7 })
+            },
             kmap,
             &[],
         );
@@ -3764,7 +3787,10 @@ mod tests {
             ssx3_ee::s15::f_00426820__generated,
             sce_sif_rpc_request_rdata_a,
             16,
-            &|c, seed| rpc_setup(c, seed, 0x426820, if seed % 4 < 2 { 0 } else { 7 }),
+            &|c, seed| {
+                c.pc = 0x0042_6820;
+                rpc_setup(c, seed, 0x426820, if seed % 4 < 2 { 0 } else { 7 })
+            },
             kmap,
             &[],
         );
@@ -3789,6 +3815,7 @@ mod tests {
             dirty_rpc_startup_a,
             8,
             &|c, seed| {
+                c.pc = 0x003f_5000;
                 st(c, seed, 0x3f5000);
                 gate(c, &[(0x003f_4f40, 0)]);
             },
@@ -4341,7 +4368,10 @@ mod tests {
             ssx3_ee::s15::f_00424698__generated,
             dcache_guarded_a,
             16,
-            &|c, seed| dcache_setup(c, seed, 0x424698),
+            &|c, seed| {
+                c.pc = 0x0042_4698;
+                dcache_setup(c, seed, 0x424698)
+            },
             kmap,
             &[],
         );
@@ -4353,7 +4383,10 @@ mod tests {
             ssx3_ee::s15::f_004247d8__generated,
             dcache_guarded_a,
             16,
-            &|c, seed| dcache_setup(c, seed, 0x4247d8),
+            &|c, seed| {
+                c.pc = 0x0042_47d8;
+                dcache_setup(c, seed, 0x4247d8)
+            },
             kmap,
             &[],
         );
@@ -4368,6 +4401,7 @@ mod tests {
             init_tlb_main_a,
             16,
             &|c, seed| {
+                c.pc = 0x0042_cd58;
                 st(c, seed, 0x42cd58);
                 boot_args(c, seed);
             },
@@ -4384,6 +4418,7 @@ mod tests {
             init_tlb_forward_a,
             16,
             &|c, seed| {
+                c.pc = 0x0042_c628;
                 st(c, seed, 0x42c628);
                 boot_args(c, seed);
             },
@@ -4400,6 +4435,7 @@ mod tests {
             load_exec_ps2_kernel_a,
             12,
             &|c, seed| {
+                c.pc = 0x0042_c6a0;
                 st(c, seed, 0x42c6a0);
                 let (argc, argv) = boot_args(c, seed);
                 c.g[A0][0] = (DATA + 0x2100) as u64;
@@ -4419,6 +4455,7 @@ mod tests {
             exit_kernel_a,
             12,
             &|c, seed| {
+                c.pc = 0x0042_c6e8;
                 st(c, seed, 0x42c6e8);
                 boot_args(c, seed);
             },
@@ -4435,6 +4472,7 @@ mod tests {
             exec_osd_kernel_a,
             12,
             &|c, seed| {
+                c.pc = 0x0042_c710;
                 st(c, seed, 0x42c710);
                 let (argc, argv) = boot_args(c, seed);
                 c.g[A0][0] = argc as u64;
@@ -4453,6 +4491,7 @@ mod tests {
             crt_exit_a,
             12,
             &|c, seed| {
+                c.pc = 0x0010_01c8;
                 st(c, seed, 0x1001c8);
                 boot_args(c, seed);
             },
@@ -4472,6 +4511,7 @@ mod tests {
             get_syscall_handler_a,
             12,
             &|c, seed| {
+                c.pc = 0x0042_c1b8;
                 st(c, seed, 0x42c1b8);
                 boot_args(c, seed);
                 c.g[A0][0] = (seed % 8) as u64;
@@ -4775,7 +4815,7 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = w3_setup(c, seed, 0x42ca80);
-                c.g[A0][0] = r.next_u32() as u64;
+                c.g[A0][0] = sx(r.next_u32());
             },
             kmap_w3,
             &[],

@@ -663,6 +663,7 @@ mod tests {
             new_ctor,
             64,
             &|c, seed| {
+                c.pc = 0x0031_6cd0;
                 let mut r = fakes::machine(c, seed, ENTRY_CTOR as u64, 0);
                 scramble_words(c, &mut r, OBJ, 0x20);
                 c.bus.write32(
@@ -695,6 +696,7 @@ mod tests {
             new_next_state,
             64,
             &|c, seed| {
+                c.pc = 0x0031_6ef8;
                 let mut r = fakes::machine(c, seed, ENTRY_NEXT as u64, 0);
                 scramble_words(c, &mut r, OBJ, 0x10);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -730,6 +732,7 @@ mod tests {
     #[test]
     fn app_v02_boundary() {
         fakes::boundary(old_v02, new_v02, 64, &|c, seed| {
+            c.pc = 0x0031_7400;
             let mut r = fakes::machine(c, seed, ENTRY_V02 as u64, 0);
             scramble_words(c, &mut r, V02_THIS, 0x10);
             scramble_words(c, &mut r, V02_OBJ, 0x10);
@@ -776,6 +779,7 @@ mod tests {
             new_exec_ctor,
             64,
             &|c, seed| {
+                c.pc = 0x0031_7458;
                 let mut r = fakes::machine(c, seed, ENTRY_EXEC_CTOR as u64, 0);
                 scramble_words(c, &mut r, OBJ, 0x10);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -803,6 +807,7 @@ mod tests {
             new_load_init,
             96,
             &|c, seed| {
+                c.pc = 0x0031_7530;
                 let mut r = fakes::machine(c, seed, ENTRY_INIT as u64, 0);
                 scramble_words(c, &mut r, P_OBJ, 0x10);
                 c.g[A0][0] = high_bits(&mut r, seed) | P_OBJ as u64;
@@ -832,6 +837,7 @@ mod tests {
             new_set_target,
             128,
             &|c, seed| {
+                c.pc = 0x0031_7550;
                 let mut r = fakes::machine(c, seed, ENTRY_SET_TARGET as u64, 0);
                 for i in 0..8u32 {
                     c.bus
@@ -872,6 +878,7 @@ mod tests {
             new_complete,
             64,
             &|c, seed| {
+                c.pc = 0x0031_7600;
                 let mut r = fakes::machine(c, seed, ENTRY_COMPLETE as u64, 0);
                 scramble_words(c, &mut r, P_OBJ, 0x10);
                 c.g[A0][0] = high_bits(&mut r, seed) | P_OBJ as u64;
@@ -896,6 +903,7 @@ mod tests {
     #[test]
     fn app_dtor_boundary() {
         fakes::boundary(old_dtor, new_dtor, 96, &|c, seed| {
+            c.pc = 0x0031_6d28;
             let mut r = fakes::machine(c, seed, ENTRY_DTOR as u64, 0);
             arm(c);
             scramble_words(c, &mut r, OBJ, 0x20);
@@ -935,6 +943,7 @@ mod tests {
     #[test]
     fn app_set_exec_callback_boundary() {
         fakes::boundary(old_set_cb, new_set_cb, 64, &|c, seed| {
+            c.pc = 0x0031_7308;
             let mut r = fakes::machine(c, seed, ENTRY_SET_CB as u64, 0);
             arm(c);
             scramble_words(c, &mut r, OBJ, 0x20);
@@ -975,6 +984,7 @@ mod tests {
     #[test]
     fn app_load_progress_update_boundary() {
         fakes::boundary(old_update, new_update, 64, &|c, seed| {
+            c.pc = 0x0031_75a0;
             let mut r = fakes::machine(c, seed, ENTRY_UPDATE as u64, 0);
             arm(c);
             for i in 0..8u32 {

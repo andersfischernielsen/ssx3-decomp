@@ -1006,6 +1006,7 @@ mod tests {
     #[test]
     fn rider_set_slew5_target_boundary() {
         run(old_slew, new_slew, 0x113f38, 300, &|c, r, seed| {
+            c.pc = 0x0011_3f38;
             c.g[GP][0] = GAME_GP as u64;
             c.g[A0][0] = sx(THIS);
             put32(c, THIS + 0x22c, r.edge_f32());
@@ -1147,6 +1148,7 @@ mod tests {
             0x107888,
             1500,
             &|c, r, seed| {
+                c.pc = 0x0010_7888;
                 c.g[GP][0] = GAME_GP as u64;
                 put32(c, GAME_GP - GP_WORLD, WORLD);
                 put32(c, WORLD + WORLD_AI_LIST, LIST);

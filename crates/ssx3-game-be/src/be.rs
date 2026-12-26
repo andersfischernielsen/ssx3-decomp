@@ -755,6 +755,7 @@ mod tests {
             new_size,
             16,
             &|c, seed| {
+                c.pc = 0x0014_e048;
                 let _r = fakes::machine(c, seed, MAGIC as u64 ^ 0xe048, 0);
                 put64(c, RESULT, 0);
             },

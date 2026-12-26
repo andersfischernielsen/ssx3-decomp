@@ -573,7 +573,7 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_28`).
     const GATE: u32 = DATA + 0x3a50;
     const MAGIC: u32 = 0x5e25_0036;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// This module's private fixture range: `DATA + 0x144_0000 .. DATA + 0x148_0000`. The
     /// deferred ring's key words sit at +0x69cc0/+0x69cc4 past the nominal 0x40000-byte window
