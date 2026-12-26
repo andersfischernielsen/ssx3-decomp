@@ -825,7 +825,7 @@ mod tests {
         push(r).expect("a log is running") as i32
     }
 
-    fn h_remove_handler(_c: &mut Cpu, dmac: bool, id: i32) {
+    fn h_remove_handler(_c: &mut Cpu, dmac: bool, id: i32) -> i32 {
         push([
             fakes::hook::REMOVE_HANDLER as u64,
             dmac as u64,
@@ -835,6 +835,7 @@ mod tests {
             0,
             0,
         ]);
+        0
     }
 
     fn h_irq_enable(_c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {

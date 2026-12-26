@@ -223,18 +223,23 @@ fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
     }
 }
 
-/// `int sceUsbKbEnd()` (0x40c220): remove the interrupt handler (and mask the cause), mark the
-/// driver down. Always 0 (the kernel's remove and delete cannot fail).
+/// `int sceUsbKbEnd()` (0x40c220): mask VBlank end only for the last handler. A failed
+/// removal reports an error and still takes the driver down.
 pub fn sce_usb_kb_end(c: &mut Cpu) -> R<i32> {
     let was_enabled = gcall(c, DINTR, NO_ARGS)?;
     let id = rd(c, REQ_HANDLER) as i32;
-    (c.hooks.remove_handler)(c, false, id);
-    (c.hooks.irq_enable)(c, false, INTC_CAUSE, false);
+    let left = (c.hooks.remove_handler)(c, false, id);
+    if left == 0 {
+        (c.hooks.irq_enable)(c, false, INTC_CAUSE, false);
+    }
     if was_enabled != 0 {
         gcall(c, EINTR, NO_ARGS)?;
     }
+    if left < 0 {
+        gcall(c, PRINTF, [0x0049_8278])?;
+    }
     wr(c, SEMA, DOWN);
-    Ok(0)
+    Ok(if left < 0 { -1 } else { 0 })
 }
 
 /// `int sceUsbKbGetInfo(int *out)` (0x40c2e8): -1 while down, -2 when the RPC fails, else 0.
@@ -1070,7 +1075,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, hook};
+    use crate::difftest::fakes::{self, kernel_map as map};
     use crate::difftest::{DATA, elf_image, put_c_str};
 
     const STATES: u32 = DATA + 0x1000;
@@ -1078,24 +1083,6 @@ mod tests {
     const PACKETS: u32 = DATA + 0x7040;
     /// The kernel-id word the old body stored (`CreateSema`'s id).
     const SKIP: &[std::ops::Range<u32>] = &[SEMA..SEMA + 4];
-
-    /// The old body's kernel calls as the typed side makes them; `RemoveIntcHandler` answers 0
-    /// like the real kernel (the typed side takes success for granted).
-    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        if fakes::stub_name(r[0] as u32) == Some("RemoveIntcHandler") {
-            let rec = [
-                hook::REMOVE_HANDLER as u64,
-                0,
-                r[2] as u32 as u64,
-                0,
-                0,
-                0,
-                0,
-            ];
-            return Map::AsWith(rec, 0);
-        }
-        fakes::kernel_map(c, r)
-    }
 
     /// A driver in a state the seed picks: down (seed % 4 == 0) or up, 0..=3 keyboards, the
     /// state array with nonzero fields (so a clear shows), the RPC library with free packets
@@ -1399,15 +1386,15 @@ mod tests {
 
     #[test]
     fn end() {
-        // Interrupts on (EIntr runs) or off, the driver up or down; the handler removed and the
-        // cause masked in every run. The remove-failed branch cannot happen (the kernel always
-        // answers 0).
+        // Interrupts on or off, driver up or down, removal failed, last or shared.
         fakes::boundary_mapped(
             ssx3_ee::s15::f_0040c220__generated,
             a_end,
             64,
             &|c, seed| {
                 setup(c, seed, 0x0040_c220);
+                put_c_str(c, 0x0049_8278, "handler missing");
+                c.state::<fakes::RemoveResult>().0 = (seed % 3) as i32 - 1;
                 if seed % 2 == 0 {
                     c.cop0[12] |= 0x1_0000;
                 } else {
@@ -1415,7 +1402,7 @@ mod tests {
                 }
             },
             map,
-            SKIP,
+            &[],
         );
     }
 

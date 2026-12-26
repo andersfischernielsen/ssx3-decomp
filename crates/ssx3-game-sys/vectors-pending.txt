@@ -93,7 +93,6 @@ gfxman::tests::renderer_init_matches
 gfxman::tests::shutdown_matches
 kernel::tests::libkernl_print_double_matches
 kernel::tests::snd_iop_init_matches
-kernel::tests::snd_iop_shutdown_matches
 mc::tests::change_thread_priority_matches
 mc::tests::chdir_matches
 mc::tests::close_matches

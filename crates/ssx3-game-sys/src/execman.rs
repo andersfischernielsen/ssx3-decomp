@@ -816,7 +816,7 @@ mod tests {
         ps2_exec_man_vblank_signal(&mut c).unwrap();
         assert_eq!(c.state::<ExecSync>().vsync, 1);
         // Shutdown wakes both threads and sets the flag.
-        c.hooks.remove_handler = |_, _, _| {};
+        c.hooks.remove_handler = |_, _, _| 0;
         c.hooks.irq_enable = |_, _, _, _| true;
         ps2_exec_man_v03(&mut c, THIS);
         assert_eq!(c.lw(THIS + SHUTDOWN) as u32, 1);

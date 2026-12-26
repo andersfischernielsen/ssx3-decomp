@@ -192,15 +192,20 @@ pub fn add_handler_hook(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u3
     h.id
 }
 
-/// `Hooks::remove_handler`.
-pub fn remove_handler_hook(c: &mut Cpu, dmac: bool, id: i32) {
+/// `Hooks::remove_handler`. We infer the count from the two users of RemoveIntcHandler:
+/// sound unmasks for a positive result, the USB keyboard masks for zero.
+pub fn remove_handler_hook(c: &mut Cpu, dmac: bool, id: i32) -> i32 {
     let k = &mut m!(c).kernel;
     let list = if dmac {
         &mut k.dmac_handlers
     } else {
         &mut k.intc_handlers
     };
-    list.retain(|h| h.id != id);
+    let Some(index) = list.iter().position(|h| h.id == id) else {
+        return -1;
+    };
+    let cause = list.remove(index).cause;
+    list.iter().filter(|h| h.cause == cause).count() as i32
 }
 
 /// `Hooks::irq_enable`: (un)mask INTC cause or DMAC channel `n`; true when that changed it.
@@ -724,6 +729,22 @@ mod tests {
         }
         c.g[28][0] = 0xdead_beef;
         0
+    }
+
+    #[test]
+    fn removal_counts_only_handlers_on_the_same_line() {
+        register_native_handler(ENTRY, signal_frame);
+        for dmac in [false, true] {
+            let mut c = crate::new_cpu();
+            let first = add_handler_hook(&mut c, dmac, 2, ENTRY, 0);
+            let second = add_handler_hook(&mut c, dmac, 2, ENTRY, 0);
+            let other = add_handler_hook(&mut c, dmac, 3, ENTRY, 0);
+            assert_eq!(remove_handler_hook(&mut c, !dmac, first), -1);
+            assert_eq!(remove_handler_hook(&mut c, dmac, first), 1);
+            assert_eq!(remove_handler_hook(&mut c, dmac, first), -1);
+            assert_eq!(remove_handler_hook(&mut c, dmac, second), 0);
+            assert_eq!(remove_handler_hook(&mut c, dmac, other), 0);
+        }
     }
 
     #[test]
