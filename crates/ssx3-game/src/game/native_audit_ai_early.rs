@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
+use ssx3_game_base::race::path_vcall;
 use ssx3_game_base::race::rider_handler::{
     RESET_CONTROL, RIDER_HANDLER_STATE, read_rider_handler_state, with_reset_control,
     with_rider_handler_state,
@@ -134,9 +135,8 @@ const LIT_FAST_SPEED: u32 = 0x7de4;
 const LIT_CRUISE_CROUCH: u32 = 0x7de0;
 const LIT_SPEED_MARGIN: u32 = 0x7e30;
 
-// The path (`AIPath`): the vtable pointer and its events-in-range query (slot 1: `(this, buf,
-// max)`, with the range in `f12` / `f13`; the number of events).
-const PATH_VTABLE: u32 = 0x34;
+// The path's (`AIPath`) events-in-range query (slot 1: `(this, buf, max)`, with the range in
+// `f12` / `f13`; the number of events).
 const PATH_SLOT_EVENTS: u32 = 1;
 const MAX_EVENTS: u32 = 12;
 /// Where `ThinkPrewind` resumes after the query call: the `pc` of its halt message.
@@ -362,10 +362,7 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     let (path, dist, side) = read_rider(c, rider, |r| (r.ai_path, r.prev_path_param, r.path_param));
     c.f[12] = FpuF32::from_f32(dist).0;
     c.f[13] = (FpuF32::from_f32(side) + FpuF32::from_f32(50.0)).0;
-    // The query is a virtual that only reads the path's guest bytes.
-    let n = c.peek_at(&[path], |c| {
-        gvcall(c, path, PATH_VTABLE, PATH_SLOT_EVENTS, &[buf, MAX_EVENTS])
-    })? as i32;
+    let n = path_vcall(c, path, PATH_SLOT_EVENTS, &[buf, MAX_EVENTS])? as i32;
     if n > MAX_EVENTS as i32 {
         (c.hooks.fatal)(
             c,
@@ -540,6 +537,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The path's vtable word (`PathCore::vtable`).
+    const PATH_VTABLE: u32 = 0x34;
 
     const HUD_ARRAY: u32 = 0x1b0;
     const HUD_COUNT: u32 = 0x1b4;

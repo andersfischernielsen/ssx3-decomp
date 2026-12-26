@@ -12,6 +12,7 @@
 //! there (a fixture's path). The kinds' own words go through [`read_ai_path`] /
 //! [`with_ai_path`] and [`read_track_path`] / [`with_track_path`]. None of them adopts.
 
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 
 ssx3_ee_rt::guest_record! {
@@ -129,6 +130,19 @@ pub fn read_track_path<R>(c: &mut Cpu, addr: u32, f: impl FnOnce(&TrackPath) -> 
 /// bytes).
 pub fn with_track_path<R>(c: &mut Cpu, addr: u32, f: impl FnOnce(&mut TrackPath) -> R) -> R {
     c.with_view(addr, f)
+}
+
+/// Call virtual `slot` of the path at `path` (either kind) with `a` after `this`: the vtable from
+/// the typed path, the slot's `{delta, fn}` from the vtable (`gvcall` with the vtable word read
+/// typed). The callees (the event queries and field initialisers) are typed path code.
+pub fn path_vcall(c: &mut Cpu, path: u32, slot: u32, a: &[u32]) -> Result<u32, Unwound> {
+    let vt = read_path(c, path, |p| p.vtable);
+    let at = vt.wrapping_add(slot * 8);
+    let delta = c.lh(at) as u32;
+    let f = c.lw(at.wrapping_add(4)) as u32;
+    let mut args = vec![path.wrapping_add(delta)];
+    args.extend_from_slice(a);
+    gcall(c, f, args)
 }
 
 #[cfg(test)]

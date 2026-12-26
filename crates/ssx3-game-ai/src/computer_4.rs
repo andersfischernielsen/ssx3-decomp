@@ -36,7 +36,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{
-    Ai, GameModule, read_path, read_rider, read_track_path, with_air_predictor, with_path_info,
+    Ai, GameModule, path_vcall, read_rider, read_track_path, with_air_predictor, with_path_info,
     with_rider,
 };
 use ssx3_game_base::tick;
@@ -111,18 +111,6 @@ const R_IFACE: u32 = 0x6c0;
 const SLOT_AI_INDEX: u32 = 7;
 const SLOT_ATTACKING: u32 = 8;
 
-/// A path: vtable pointer (slot 1: segment query, slot 2: event test; slot 1 of a track: marker
-/// query) and total length.
-/// `gvcall` on a path: the vtable (`+0x34`) comes from the typed path.
-fn path_vcall(c: &mut Cpu, path: u32, slot: u32, a: &[u32]) -> R<u32> {
-    let vt = read_path(c, path, |p| p.vtable);
-    let at = vt.wrapping_add(slot * 8);
-    let delta = c.lh(at) as u32;
-    let f = c.lw(at.wrapping_add(4)) as u32;
-    let mut args = vec![path.wrapping_add(delta)];
-    args.extend_from_slice(a);
-    gcall(c, f, args)
-}
 const SLOT_SEGMENT: u32 = 1;
 const SLOT_EVENT: u32 = 2;
 const SLOT_MARKERS: u32 = 1;

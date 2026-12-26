@@ -43,8 +43,8 @@ pub use metrix::{RiderMetrix, TrickNameDef, read_metrix, with_metrix};
 pub use occlusion_man::{CurtainInView, OcclusionMan};
 pub use overlap_list::{NOT_GATHERED, OverlapKind, OverlapList, overlaps, set_overlaps};
 pub use paths::{
-    AiPath, Path, PathCore, TrackPath, read_ai_path, read_path, read_track_path, with_ai_path,
-    with_path, with_track_path,
+    AiPath, Path, PathCore, TrackPath, path_vcall, read_ai_path, read_path, read_track_path,
+    with_ai_path, with_path, with_track_path,
 };
 pub use rider::{Rider, lend_rider, read_rider, with_rider};
 pub use sphere_tree::{RiderSphereTree, read_sphere_tree, with_sphere_tree};
