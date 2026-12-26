@@ -19,6 +19,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 
 /// `D_004A5B64`: the `cAppMan*`.
@@ -417,6 +418,25 @@ pub fn ticks_from_frames60(c: &mut Cpu, frames: u32) -> u32 {
         frames
     } else {
         ((frames as u64 * r as u64 + 30) / 60) as u32
+    }
+}
+
+/// An amount per 60 Hz frame (a speed in units per frame, an increment, a slew step) as the amount
+/// per tick at the current rate. At 60 the bits do not change.
+pub fn step_from_frame60(c: &mut Cpu, step: FpuF32) -> FpuF32 {
+    match rate(c) {
+        60 => step,
+        hz => step * FpuF32::from_f32(60.0 / hz as f32),
+    }
+}
+
+/// The share `a` of `x += (target - x) * a`, applied once per 60 Hz frame, as the share per tick at
+/// the current rate: `1 - (1 - a)^(60 / rate)`, the same approach in the same time. At 60 the bits
+/// do not change.
+pub fn share_from_frame60(c: &mut Cpu, share: FpuF32) -> FpuF32 {
+    match rate(c) {
+        60 => share,
+        hz => FpuF32::from_f32(1.0 - (1.0 - share.to_f32()).powf(60.0 / hz as f32)),
     }
 }
 

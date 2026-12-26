@@ -300,8 +300,8 @@ fn a_rider_update_slewed_params(c: &mut Cpu) {
 /// paint for the rider; on the ground, turns the heading (`+0x5b4`) toward the direction of
 /// the ground up vector's tilt: the target is the arctangent of the horizontal length over its
 /// `z` (shifted by pi on the far side), or a quarter turn when `z` is zero; the heading moves
-/// 0.15 of the shortest way round (the difference wrapped into -pi..pi). Then the danger state
-/// is updated. `f12` holds the wrapped difference at that call (the old body leaves it there)
+/// 0.15 of the shortest way round (the difference wrapped into -pi..pi) per 60 Hz frame. Then the
+/// danger state is updated. `f12` holds the wrapped difference at that call (the old body leaves it there)
 /// when the rider is on the ground.
 pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, [r])?;
@@ -343,6 +343,7 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
             }
         }
         let smooth = lit(c, LIT_HEADING_SMOOTH);
+        let smooth = ssx3_game_base::tick::share_from_frame60(c, smooth);
         let heading = (old + d * smooth).to_f32();
         with_rider(c, r, |x| x.smoothed_heading = heading);
         c.f[12] = d.0;
@@ -1021,6 +1022,41 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// Typed only: a tenth of a second turns the heading as far at any rate (upright ground, so
+    /// the target is a quarter turn).
+    #[test]
+    fn rider_update_heading_and_audio_follows_the_rate() {
+        let turned = |hz: u32| {
+            let mut c = crate::difftest::fresh();
+            machine(&mut c, 0, 0x0012_1950);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            c.bus.write32(FX_GROUND, 1);
+            put_vec(&mut c, RIDER + R_UP, [1.0f32.to_bits(), 0, 0, 0]);
+            c.bus.write32(RIDER + R_HEADING, 0);
+            let (half, turn) = (std::f32::consts::PI, std::f32::consts::TAU);
+            for (off, value) in [
+                (LIT_HEADING_POS, half / 2.0),
+                (LIT_WRAP_HIGH, half),
+                (LIT_WRAP_HIGH_SHIFT, turn),
+                (LIT_WRAP_LOW, -half),
+                (LIT_WRAP_LOW_SHIFT, turn),
+                (LIT_HEADING_SMOOTH, 0.15),
+            ] {
+                c.bus.write32(GAME_GP.wrapping_sub(off), value.to_bits());
+            }
+            for _ in 0..hz / 10 {
+                rider_update_heading_and_audio(&mut c, RIDER).unwrap();
+            }
+            f32::from_bits(c.bus.read32(RIDER + R_HEADING))
+        };
+        let at_60 = turned(60);
+        let expected = std::f32::consts::FRAC_PI_2 * (1.0 - 0.85f32.powi(6));
+        assert!((at_60 - expected).abs() < 1e-4, "60 Hz: {at_60}");
+        for hz in [120, 240] {
+            assert!((turned(hz) - at_60).abs() < 1e-4, "{hz} Hz: {}", turned(hz));
+        }
     }
 
     // --- Rider_ComputeLOD. -----------------------------------------------------------------
