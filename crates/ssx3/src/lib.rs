@@ -673,12 +673,8 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // SSX3_CATCHUP (on by default): game time and audio follow the wall
     // clock when the host is slower than the game rate.
     app.engine.setting_changed("SSX3_CATCHUP");
-    let result = event_loop.run_app(&mut app);
-    if let Err(e) = &result {
+    if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("event loop error: {e}");
-    }
-    console::finish();
-    if result.is_err() {
         std::process::exit(1);
     }
 }

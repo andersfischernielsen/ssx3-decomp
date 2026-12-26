@@ -1,9 +1,11 @@
 //! The windowed game's console output, kept in one file for the latest run:
 //! `ssx3.log` beside the memory card (`SSX3_LOG` names another file), emptied
 //! at each launch. Started from the launcher there is no terminal to read the
-//! output in, so the log is what a bug report attaches. Started from a
-//! terminal, the output shows there too.
+//! output in, so the log is what a bug report attaches. A panic writes its
+//! backtrace there too. Started from a terminal on macOS or Linux, the output
+//! shows there as well (the Windows game has no console).
 
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -14,7 +16,9 @@ pub fn log_path() -> PathBuf {
 }
 
 /// Empty the log and send stdout and stderr to it for the rest of the
-/// process. On an error the output stays where it was.
+/// process. Call it before anything prints: on Windows the first write
+/// fixes the handle a standard stream uses. On an error the output stays
+/// where it was.
 pub fn keep_in_log() -> io::Result<PathBuf> {
     let path = log_path();
     if let Some(dir) = path.parent() {
@@ -23,18 +27,30 @@ pub fn keep_in_log() -> io::Result<PathBuf> {
     let file = File::create(&path)?;
     io::stdout().flush()?;
     #[cfg(unix)]
-    if std::io::IsTerminal::is_terminal(&io::stderr()) {
-        return tee::start(file).map(|()| path);
-    }
-    redirect(file)?;
+    let started = match std::io::IsTerminal::is_terminal(&io::stderr()) {
+        true => tee::start(file),
+        false => redirect(file),
+    };
+    #[cfg(not(unix))]
+    let started = redirect(file);
+    started?;
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        eprintln!(
+            "{}",
+            panic_report(thread.name().unwrap_or("<unnamed>"), info, &backtrace)
+        );
+        #[cfg(unix)]
+        tee::finish();
+    }));
     Ok(path)
 }
 
-/// Write what is still on its way to the log (output started from a
-/// terminal is copied by threads).
-pub fn finish() {
-    #[cfg(unix)]
-    tee::finish();
+/// What a panic leaves in the log: the standard report, always with the
+/// backtrace (players do not set `RUST_BACKTRACE`).
+fn panic_report(thread: &str, info: &dyn Display, backtrace: &dyn Display) -> String {
+    format!("thread '{thread}' {info}\nstack backtrace:\n{backtrace}")
 }
 
 /// The `plugins` commands print to the terminal they were started from: the
@@ -80,7 +96,10 @@ fn redirect(file: File) -> io::Result<()> {
 }
 
 /// From a terminal: stdout and stderr go into pipes, and one thread per
-/// stream copies what arrives to the terminal and the log.
+/// stream copies what arrives to the terminal and the log. The copies are
+/// complete when the process exits or panics; an abort without a panic (a
+/// stack overflow, a crash in native code) can leave the end out of the log,
+/// not out of the terminal.
 #[cfg(unix)]
 mod tee {
     use std::fs::File;
@@ -129,13 +148,16 @@ mod tee {
             });
         }
         drop(streams);
-        // A panic's message reaches the log before the process ends.
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            previous(info);
-            finish();
-        }));
+        // `exit` (the end of `main`, `std::process::exit`) runs it before the process ends.
+        // SAFETY: `at_exit` is a plain function that does not unwind.
+        if unsafe { libc::atexit(at_exit) } != 0 {
+            return Err(io::Error::other("atexit"));
+        }
         Ok(())
+    }
+
+    extern "C" fn at_exit() {
+        finish();
     }
 
     /// Point the streams back at the terminal, which closes the pipes, and
@@ -200,5 +222,23 @@ mod tee {
             copy(&b"halted"[..], Broken, &log);
             assert_eq!(log.into_inner().unwrap(), b"halted");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_report_names_the_thread_and_keeps_the_backtrace() {
+        let report = panic_report(
+            "main",
+            &"panicked at src/race.rs:7:9:\nno winner",
+            &"   0: ssx3::race::finish",
+        );
+        assert_eq!(
+            report,
+            "thread 'main' panicked at src/race.rs:7:9:\nno winner\nstack backtrace:\n   0: ssx3::race::finish"
+        );
     }
 }

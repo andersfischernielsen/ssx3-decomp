@@ -22,7 +22,7 @@ the recommended way to play.
 | `SSX3_SHORT_MEMCARD_SCREENS=0` | Keep the memory card check, load and save messages at their original length; by default they are shortened to about a quarter second each. The headless runner keeps them at their original length (scripted inputs assume it) unless set to `1`. |
 | `SSX3_ISO=<path>` | Disc image location (default `./SSX 3 (USA).iso`). |
 | `SSX3_MEMCARD=<path>` | Memory card file (default `saves/ssx3-mc0.ps2`, or the front end's save root; a standalone build without one uses the user's data folder, see `docs/frontends.md`). |
-| `SSX3_LOG=<path>` | Where the windowed game keeps the console output of the latest run (default `ssx3.log` beside the memory card, emptied at each launch). Started from a terminal, the output shows there too. |
+| `SSX3_LOG=<path>` | Where the windowed game keeps the console output of the latest run (default `ssx3.log` beside the memory card, emptied at each launch; a panic adds its backtrace). Started from a terminal on macOS or Linux, the output shows there too. |
 | `SSX3_PACK=<path>` | Play from a data pack made by `cargo pack` instead of the disc image. |
 | `SSX3_PAD2=1` | Plug in pad 2; a second controller drives it (Multi Play). |
 | `SSX3_AUDIO=0` | No audio output (`1`: the default device, also in headless runs, which default to off; `pull`: the front end pulls the samples). See [Front ends](frontends.md#audio). |
