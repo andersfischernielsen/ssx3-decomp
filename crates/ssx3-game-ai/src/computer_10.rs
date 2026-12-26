@@ -39,7 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
-use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::race::{Rider, path_vcall, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,9 +151,8 @@ const AI_BLOCK_SIZE: u32 = 0x150;
 const R_IFACE: u32 = 0x6c0;
 /// The motion object's virtual slot "rider index".
 const SLOT_INDEX: u32 = 7;
-/// The stream's `Read` slot, the track's query slot (vtable pointer at `track + 0x34`).
+/// The stream's `Read` slot, the path's query slot.
 const SLOT_READ: u32 = 2;
-const TRACK_VT: u32 = 0x34;
 const SLOT_QUERY: u32 = 1;
 /// The AI manager's world-mode holder (`+0xc0`: a pointer to the mode word).
 const AIM_MODE: u32 = 0xc0;
@@ -409,7 +408,7 @@ pub fn computer_actor_rider_has_path_event_0f(c: &mut Cpu, this: u32) -> R<bool>
         });
         c.f[13] = side;
         c.f[12] = dist;
-        let count = gvcall(c, track, TRACK_VT, SLOT_QUERY, &[buf, 12])? as i32;
+        let count = path_vcall(c, track, SLOT_QUERY, &[buf, 12])? as i32;
         for i in 0..count.max(0) as u32 {
             if rd32(c, at(buf, 16 * i)) == PATH_EVENT_0F {
                 return Ok(true);
@@ -880,6 +879,8 @@ mod tests {
     const R_SCORE_B: u32 = 0x2ec;
     const RIDER_B: u32 = F + 0x2000;
     const TRACK: u32 = F + 0x3000;
+    /// The path's vtable word (`PathCore::vtable`) and the fixture's vtable.
+    const TRACK_VT: u32 = 0x34;
     const TRACK_VT_ADDR: u32 = F + 0x3100;
     const VT: u32 = F + 0x3200;
     const STREAM: u32 = F + 0x3300;

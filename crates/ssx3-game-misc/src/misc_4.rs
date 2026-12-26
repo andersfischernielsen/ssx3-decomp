@@ -38,7 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, read_path, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -786,7 +786,6 @@ fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
 
 // --- The rider's course query (shared with misc_5's FindBoardPressMarker). ----------------------
 
-const QUERY_VTABLE: u32 = 0x34;
 const QUERY_SLOT: u32 = 0x8;
 /// The query takes at most this many records (the old frame's buffer held twelve).
 const QUERY_MAX: u64 = 12;
@@ -808,7 +807,7 @@ const PATH_QUERY_EVENTS_REVERSED: u32 = 0x0026_a090;
 /// Any other target halts with a message.
 pub(crate) fn track_marker_records(c: &mut Cpu, rider: u32, extent: FpuF32) -> R<Vec<[u32; 4]>> {
     let query = read_rider(c, rider, |r| r.ai_path);
-    let vt = c.lw(query.wrapping_add(QUERY_VTABLE)) as u32;
+    let vt = read_path(c, query, |p| p.vtable);
     let delta = c.lh(vt.wrapping_add(QUERY_SLOT)) as u32;
     let target = c.lw(vt.wrapping_add(QUERY_SLOT.wrapping_add(4))) as u32;
     let this = query.wrapping_add(delta);
@@ -819,15 +818,16 @@ pub(crate) fn track_marker_records(c: &mut Cpu, rider: u32, extent: FpuF32) -> R
         )
     });
     let limit = dist + extent;
+    // The query cores read the path's guest bytes (`this` is the path or its base part).
     match target {
-        PATH_QUERY_EVENTS => Ok(ssx3_game_bx::bxstringctor_3::path_query_events_value(
-            c, this, QUERY_MAX, pos, limit,
-        )),
-        PATH_QUERY_EVENTS_REVERSED => Ok(
+        PATH_QUERY_EVENTS => Ok(c.peek_at(&[this], |c| {
+            ssx3_game_bx::bxstringctor_3::path_query_events_value(c, this, QUERY_MAX, pos, limit)
+        })),
+        PATH_QUERY_EVENTS_REVERSED => Ok(c.peek_at(&[this], |c| {
             ssx3_game_bx::bxstringctor_2::path_query_events_reversed_value(
                 c, this, QUERY_MAX, pos, limit,
-            ),
-        ),
+            )
+        })),
         _ => {
             (c.hooks.fatal)(
                 c,

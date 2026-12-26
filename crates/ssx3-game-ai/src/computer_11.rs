@@ -3,8 +3,8 @@
 //! `cRider::flagEventWorld`) and `ComputerActorRider_ScorePathBranch` (0x10d410,
 //! `cComputer::scorePath`).
 //!
-//! The rider's fields go through the typed `Rider`; the AI actor, the AI manager and the path stay
-//! in guest RAM where the register-level code reads them, through the named offsets below. Everything the bodies call (the rider's
+//! The rider's fields go through the typed `Rider`; the AI path's attributes go through `read_ai_path`; the AI actor and the
+//! AI manager stay in guest RAM where the register-level code reads them, through the named offsets below. Everything the bodies call (the rider's
 //! virtuals, `Rider_AddBoost`, `Rider_AwardBonusBoost`, `Rider_CheckResetPath`, the class weight,
 //! the look-ahead distance, the closest-point query, the rider count and the game's random
 //! generator) is still register-level and stays a `gcall` / `gvcall` by address; the arguments
@@ -35,7 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
-use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_ai_path, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,9 +83,6 @@ const CONTROLLER_FIRST_SLOT: u32 = 12;
 const BOOST_KIND: u32 = 8;
 const RESET_REASON: u32 = 4;
 
-/// Path flags (`path + 0x38`): solo (bit 0), the three class bits (1-3), level (bits 4-6: 0 = top
-/// speed limit, 3 = minimum speed), speed class (bits 7-9).
-const PATH_FLAGS: u32 = 0x38;
 /// The computer's rider (`+0x18`, the virtual base pointer; the solo-path permission and the
 /// random-bonus switch are `ComputerFields::should_take_shortcuts` / `should_be_random`).
 const AI_RIDER: u32 = 0x18;
@@ -239,7 +236,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
 
     // Unpack the path flags.
-    let flags = rd32(c, at(path, PATH_FLAGS));
+    let flags = read_ai_path(c, path, |p| p.attributes) as u32;
     let class = (flags >> 7) & 7;
     let level = (flags >> 4) & 7;
     let solo = flags & 1 != 0;
@@ -405,6 +402,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    /// `AiPath::attributes`: solo (bit 0), the three class bits (1-3), level (bits 4-6: 0 = top
+    /// speed limit, 3 = minimum speed), speed class (bits 7-9).
+    const PATH_FLAGS: u32 = 0x38;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     // The guest layout the fixture writes (the code reads `race::GameModule`/`race::Ai`).

@@ -29,7 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_path_info, with_path_info};
+use ssx3_game_base::race::{read_path, read_path_info, read_track_path, with_path_info};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,17 +69,7 @@ const MSG_KIND_FE: u64 = 0xfe;
 const VT_FD: u64 = 0x0048_13e0;
 const VT_FE: u64 = 0x0048_13c0;
 
-/// Path fields (`cTrackPath`/`cPath`).
-const PATH_COUNT: u32 = 0x08;
-const PATH_START_X: u32 = 0x0c;
-const PATH_START_Y: u32 = 0x10;
-const PATH_START_Z: u32 = 0x14;
-const PATH_SEGMENTS: u32 = 0x18;
-const PATH_BASE_TIME: u32 = 0x38;
-
-/// Marker/event range list (`{int count; Entry* entries}`; 0x10-byte entries).
-const RANGE_COUNT: u32 = 0x00;
-const RANGE_ENTRIES: u32 = 0x04;
+/// Event entries of a path (`tPathEventNode`, 0x10 bytes each, in the path file's data).
 const RANGE_TYPE: u32 = 0x00;
 const RANGE_LO: u32 = 0x08;
 const RANGE_HI: u32 = 0x0c;
@@ -142,6 +132,27 @@ fn wrq(c: &mut Cpu, a: u32, q: [VuF32; 4]) {
     let bits =
         (q[0].0 as u128) | (q[1].0 as u128) << 32 | (q[2].0 as u128) << 64 | (q[3].0 as u128) << 96;
     c.bus.write128(a, bits);
+}
+
+/// A path's node count (as the old `lw`: sign-extended) and its nodes pointer.
+fn path_nodes(c: &mut Cpu, path: u32) -> (u64, u32) {
+    read_path(c, path, |p| (sx(p.num_nodes as u32), p.nodes))
+}
+
+/// A track path's `BaseDistanceLeft`.
+fn base_time(c: &mut Cpu, path: u32) -> FpuF32 {
+    FpuF32::from_f32(read_track_path(c, path, |p| p.base_distance_left))
+}
+
+/// A path's start point as a `Vec4` position (`w = 1`).
+fn path_start(c: &mut Cpu, path: u32) -> [VuF32; 4] {
+    let s = read_path(c, path, |p| p.start);
+    [
+        VuF32::from_f32(s[0]),
+        VuF32::from_f32(s[1]),
+        VuF32::from_f32(s[2]),
+        VuF32::ONE,
+    ]
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -288,18 +299,24 @@ pub fn net_event_fe_clone(c: &mut Cpu, self_full: u64) -> R<u64> {
 pub fn path_read_a_i_field(c: &mut Cpu, dst: u32, src_full: u64, id_full: u64) -> R<u64> {
     if id_full == 0x64 {
         let dst_addr = sx(dst.wrapping_add(0x38));
-        call_full(
-            c,
-            PATH_DATA_READ_INT,
-            [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
-        )
+        // The callee writes the path's attributes.
+        c.lend_at(&[dst_addr as u32], |c| {
+            call_full(
+                c,
+                PATH_DATA_READ_INT,
+                [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
+            )
+        })
     } else if id_full == 0x65 {
         let dst_addr = sx(dst.wrapping_add(0x3c));
-        call_full(
-            c,
-            PATH_DATA_READ_INT,
-            [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
-        )
+        // The callee writes the path's reset flag.
+        c.lend_at(&[dst_addr as u32], |c| {
+            call_full(
+                c,
+                PATH_DATA_READ_INT,
+                [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
+            )
+        })
     } else {
         Ok(0x65)
     }
@@ -390,11 +407,11 @@ fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u3
     let path = path_full as u32;
     let fifty = FpuF32(0x4248_0000);
     let t_in = rdf(c, dist_ptr);
-    let count = c.lw(path.wrapping_add(RANGE_COUNT));
+    let (count, events) = read_path(c, path, |p| (sx(p.num_events as u32), p.events));
     let mut upper = t_in + fifty;
     let mut lower = upper;
     if (count as i64) > 0 {
-        let mut entries = c.lw(path.wrapping_add(RANGE_ENTRIES)) as u32;
+        let mut entries = events;
         let mut remaining = count;
         loop {
             let lo = rdf(c, entries.wrapping_add(RANGE_LO));
@@ -425,11 +442,14 @@ fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u3
     let chosen = if lower.eq_s(now) { upper } else { lower };
     wrf(c, dist_ptr, chosen);
     c.f[12] = chosen.0;
-    call_full(
-        c,
-        PATH_GET_POINT_AT_DISTANCE,
-        [out_full, path_full, 0, 0, 0, 0, 0, 0],
-    )?;
+    // The callee reads the path.
+    c.peek_at(&[path], |c| {
+        call_full(
+            c,
+            PATH_GET_POINT_AT_DISTANCE,
+            [out_full, path_full, 0, 0, 0, 0, 0, 0],
+        )
+    })?;
     Ok(out_full)
 }
 
@@ -440,7 +460,10 @@ fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u3
 pub fn path_read_track_field(c: &mut Cpu, this: u32, src_full: u64, supplied_full: u64) -> R<()> {
     if supplied_full == 0 {
         let dst = sx(this.wrapping_add(0x38));
-        call_full(c, PATH_DATA_READ_FLOAT, [dst, src_full, 0, 0, 0, 0, 0, 0])?;
+        // The callee writes the track path's base distance.
+        c.lend_at(&[dst as u32], |c| {
+            call_full(c, PATH_DATA_READ_FLOAT, [dst, src_full, 0, 0, 0, 0, 0, 0])
+        })?;
     }
     Ok(())
 }
@@ -457,16 +480,20 @@ pub fn path_query_events_reversed(
     a: FpuF32,
     b: FpuF32,
 ) -> R<u64> {
-    let base = rdf(c, (path_full as u32).wrapping_add(PATH_BASE_TIME));
+    let path = path_full as u32;
+    let base = base_time(c, path);
     let hi = base - b;
     let lo = base - a;
     c.f[13] = hi.0;
     c.f[12] = lo.0;
-    call_full(
-        c,
-        PATH_QUERY_EVENTS,
-        [path_full, out_full, max_full, 0, 0, 0, 0, 0],
-    )
+    // The callee reads the path.
+    c.peek_at(&[path], |c| {
+        call_full(
+            c,
+            PATH_QUERY_EVENTS,
+            [path_full, out_full, max_full, 0, 0, 0, 0, 0],
+        )
+    })
 }
 
 /// The owned core of `Path_QueryEventsReversed` for typed callers that need the records
@@ -480,7 +507,7 @@ pub fn path_query_events_reversed_value(
     a: FpuF32,
     b: FpuF32,
 ) -> Vec<[u32; 4]> {
-    let base = rdf(c, path.wrapping_add(PATH_BASE_TIME));
+    let base = base_time(c, path);
     let hi = base - b;
     let lo = base - a;
     crate::bxstringctor_3::path_query_events_value(c, path, max_full, lo, hi)
@@ -498,21 +525,27 @@ pub fn path_has_event_in_range_reversed(
     b: FpuF32,
 ) -> R<u64> {
     let path = path_full as u32;
-    let base = rdf(c, path.wrapping_add(PATH_BASE_TIME));
+    let base = base_time(c, path);
     let lo = if FpuF32::ZERO.le(a) {
         base - a
     } else {
         FpuF32::ZERO
     };
     let hi = if b.lt(FpuF32::ZERO) {
-        call_full(c, PATH_GET_LENGTH, [path_full, 0, 0, 0, 0, 0, 0, 0])?;
+        // The callee reads the path.
+        c.peek_at(&[path], |c| {
+            call_full(c, PATH_GET_LENGTH, [path_full, 0, 0, 0, 0, 0, 0, 0])
+        })?;
         FpuF32(c.f[0])
     } else {
         base - b
     };
     c.f[12] = lo.0;
     c.f[13] = hi.0;
-    call_full(c, PATH_HAS_EVENT_IN_RANGE, [path_full, 0, 0, 0, 0, 0, 0, 0])
+    // The callee reads the path.
+    c.peek_at(&[path], |c| {
+        call_full(c, PATH_HAS_EVENT_IN_RANGE, [path_full, 0, 0, 0, 0, 0, 0, 0])
+    })
 }
 
 // --- Path_ReadSegment (0x26a338). -------------------------------------------------------------
@@ -565,16 +598,8 @@ fn closest_point(
     dist_ptr: u32,
     flat_full: u64,
 ) -> FpuF32 {
-    let start_x = rdf(c, path.wrapping_add(PATH_START_X));
-    let start_y = rdf(c, path.wrapping_add(PATH_START_Y));
-    let start_z = rdf(c, path.wrapping_add(PATH_START_Z));
-    let mut pos = [
-        VuF32(start_x.0),
-        VuF32(start_y.0),
-        VuF32(start_z.0),
-        VuF32::ONE,
-    ];
-    let count0 = c.lw(path.wrapping_add(PATH_COUNT));
+    let mut pos = path_start(c, path);
+    let (count0, nodes0) = path_nodes(c, path);
     let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR));
     let mut index: u64 = 0;
     let mut best_search = far;
@@ -583,7 +608,7 @@ fn closest_point(
     let mut along = FpuF32::ZERO;
     let zero = FpuF32::ZERO;
     if (count0 as i64) > 0 {
-        let mut segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+        let mut segments = nodes0;
         loop {
             let seg = segments.wrapping_add((index as u32).wrapping_shl(4));
             let dir = [
@@ -637,12 +662,12 @@ fn closest_point(
             index = sx((index as u32).wrapping_add(1));
             along = along + len;
             pos = vadd(pos, scaled_len);
-            let count_now = c.lw(path.wrapping_add(PATH_COUNT));
+            let (count_now, nodes_now) = path_nodes(c, path);
             let more = (index as i64) < (count_now as i64);
             if !more {
                 break;
             }
-            segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+            segments = nodes_now;
             if event_due(c) {
                 deliver_event_here(c, CLOSEST_POINT_LOOP_HEAD);
             }
@@ -706,17 +731,14 @@ fn closest_point_from(
         along = param;
         limit = param + window;
     } else {
-        let sxv = rdf(c, path.wrapping_add(PATH_START_X));
         seg = 0;
-        let syv = rdf(c, path.wrapping_add(PATH_START_Y));
         along = best_t;
-        let szv = rdf(c, path.wrapping_add(PATH_START_Z));
         limit = best_search;
-        pos = [VuF32(sxv.0), VuF32(syv.0), VuF32(szv.0), VuF32::ONE];
+        pos = path_start(c, path);
     }
-    let count0 = c.lw(path.wrapping_add(PATH_COUNT));
+    let (count0, nodes0) = path_nodes(c, path);
     if (seg as i64) < (count0 as i64) {
-        let mut segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+        let mut segments = nodes0;
         loop {
             let seg_addr = segments.wrapping_add((seg as u32).wrapping_shl(4));
             let dir = [
@@ -781,12 +803,12 @@ fn closest_point_from(
             seg = sx((seg as u32).wrapping_add(1));
             along = along + len;
             pos = vadd(pos, scaled_len);
-            let count_now = c.lw(path.wrapping_add(PATH_COUNT));
+            let (count_now, nodes_now) = path_nodes(c, path);
             let more = (seg as i64) < (count_now as i64);
             if !more {
                 break;
             }
-            segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+            segments = nodes_now;
             if event_due(c) {
                 deliver_event_here(c, CLOSEST_FROM_LOOP_HEAD);
             }
@@ -808,8 +830,8 @@ pub fn path_get_dir_at_distance(c: &mut Cpu, out_full: u64, path: u32, t: FpuF32
     let mut i: u32 = 0;
     let mut t = t;
     loop {
-        let segs = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
-        let count_minus_one = sx((c.lw(path.wrapping_add(PATH_COUNT)) as u32).wrapping_sub(1));
+        let (count, segs) = path_nodes(c, path);
+        let count_minus_one = sx((count as u32).wrapping_sub(1));
         let last = sx(i) == count_minus_one;
         let seg = segs.wrapping_add((sx(i) as u32).wrapping_shl(4));
         let mut selected = last;
@@ -848,43 +870,46 @@ pub fn path_get_dir_at_distance(c: &mut Cpu, out_full: u64, path: u32, t: FpuF32
 /// `f1`).
 pub fn path_bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
     // The point is usually a rider's own position.
-    c.peek_at(&[box_full as u32, p_full as u32], |c| {
-        bounds_distance(c, box_full, p_full)
-    })
+    c.peek_at(&[p_full as u32], |c| bounds_distance(c, box_full, p_full))
 }
 
 fn bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
-    let box_addr = box_full as u32;
+    let (min, max) = read_path(c, box_full as u32, |p| {
+        (
+            p.min_bound.map(FpuF32::from_f32),
+            p.max_bound.map(FpuF32::from_f32),
+        )
+    });
     let p = p_full as u32;
     let mut f3 = FpuF32::ZERO;
     let mut f4 = FpuF32::ZERO;
     let mut f0 = FpuF32::ZERO;
     let mut f1 = rdf(c, p);
-    let mut f2 = rdf(c, box_addr.wrapping_add(0x1c));
+    let mut f2 = min[0];
     if f1.lt(f2) {
         f3 = f2 - f1;
     } else {
-        f2 = rdf(c, box_addr.wrapping_add(0x28));
+        f2 = max[0];
         if f2.lt(f1) {
             f3 = f1 - f2;
         }
     }
     f1 = rdf(c, p.wrapping_add(0x04));
-    f2 = rdf(c, box_addr.wrapping_add(0x20));
+    f2 = min[1];
     if f1.lt(f2) {
         f4 = f2 - f1;
     } else {
-        f2 = rdf(c, box_addr.wrapping_add(0x2c));
+        f2 = max[1];
         if f2.lt(f1) {
             f4 = f1 - f2;
         }
     }
     f1 = rdf(c, p.wrapping_add(0x08));
-    f2 = rdf(c, box_addr.wrapping_add(0x24));
+    f2 = min[2];
     if f1.lt(f2) {
         f0 = f2 - f1;
     } else {
-        f2 = rdf(c, box_addr.wrapping_add(0x30));
+        f2 = max[2];
         if f2.lt(f1) {
             f0 = f1 - f2;
         }
@@ -1127,6 +1152,15 @@ mod tests {
     const ALLOC_COUNT: u32 = F + 0xe00;
     const NODES: u32 = F + 0x2000;
     const PATH: u32 = F + 0x4000;
+    /// Path fields (`cTrackPath`/`cPath`), as the fixtures write them.
+    const PATH_COUNT: u32 = 0x08;
+    const PATH_START_X: u32 = 0x0c;
+    const PATH_START_Y: u32 = 0x10;
+    const PATH_START_Z: u32 = 0x14;
+    const PATH_SEGMENTS: u32 = 0x18;
+    const PATH_BASE_TIME: u32 = 0x38;
+    const RANGE_COUNT: u32 = 0x00;
+    const RANGE_ENTRIES: u32 = 0x04;
     const POINT: u32 = F + 0x4400;
     const OUT: u32 = F + 0x4440;
     const DIST: u32 = F + 0x4480;
