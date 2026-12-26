@@ -171,7 +171,6 @@ const START_SCREEN: u32 = 0x0039_c870;
 const UISTATE_CTOR: u32 = 0x0039_e2a0;
 const UISTATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 const UISTATE_UPDATE: u32 = 0x0039_e510;
-const SWITCH_STATE: u32 = 0x0039_f400;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
@@ -206,13 +205,9 @@ const MODULE_BANKS: u32 = 0x1a70;
 const GP_GRAPHICS: i32 = -0x854;
 const GFX_VTABLE: u32 = 0x10d8;
 const GFX_IMPORT_TEXTURE: u32 = 0x170;
-const GFX_RELEASE_TEXTURE: u32 = 0x190;
 /// The name the imported trophy texture gets.
 const STR_TROPHY_TEXTURE: u64 = 0x004a_1ff8;
-/// The custom object the engine points at (`engine + 0`), whose table (at `+4`) has the
-/// previous-state query at `+0x28`; the state manager sits at `engine + 0x18`.
-const CUSTOM_VTABLE: u32 = 4;
-const CUSTOM_PREVIOUS_STATE: u32 = 0x28;
+/// The state manager of the engine.
 const ENGINE_STATE_MANAGER: u32 = 0x18;
 /// The `"..."` screen name the trophy room opens.
 const STR_TROPHY_SCREEN: u64 = 0x0046_76c8;
@@ -221,14 +216,10 @@ const BE_TROPHY_INTERFACE: u64 = 0x0d;
 
 const TROPHY_LOAD_TEXTURES: u32 = 0x001d_4a20;
 const TROPHY_SHOW_IMAGE: u32 = 0x001d_47a0;
-const TROPHY_SHOW_INFO: u32 = 0x001d_4890;
 const TROPHY_REQUEST_IMAGES: u32 = 0x001d_4918;
 const TROPHY_SET_EVENT_STAT_TEXT: u32 = 0x001c_e9e0;
 const TROPHY_QUERY_REWARD: u32 = 0x001c_ed90;
 const PEAK_MEDAL: u32 = 0x0015_7bf0;
-const PEAK_INFO: u32 = 0x0015_6a90;
-const TROPHY_INFO: u32 = 0x0015_6ae0;
-const REQUEST_IMAGE: u32 = 0x0019_da10;
 const RELEASE_IMAGE: u32 = 0x0019_dc20;
 const IMAGE_READY: u32 = 0x0019_e238;
 const IMAGE_DATA: u32 = 0x0019_e2b0;
@@ -253,57 +244,6 @@ pub fn trophy_on_activate(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, UISTATE_ON_ACTIVATE, &[this])
 }
 value_adapter!(trophy_on_activate_a, trophy_on_activate, this = 0);
-
-/// `cFEStateTrophyRoom_OnWidgetAction` (0x1d4698): no widget leaves `v0` alone; event 1 selects the
-/// row (stores it, shows its image and its info); event 6 hides the image and asks the custom
-/// object for the previous state, switching to it when there is one; any other event leaves 6
-/// (the constant the event was compared with) in `v0`.
-pub fn trophy_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> R<Option<u64>> {
-    if widget == 0 {
-        return Ok(None);
-    }
-    if event == 1 {
-        let row = rd(c, widget, WIDGET_DATA);
-        wr(c, this, TR_SELECTION, row);
-        let row = rd(c, widget, WIDGET_DATA);
-        call(c, TROPHY_SHOW_IMAGE, &[this, row])?;
-        let row = rd(c, widget, WIDGET_DATA);
-        return Ok(Some(call(c, TROPHY_SHOW_INFO, &[this, row])?));
-    }
-    if event != 6 {
-        return Ok(Some(6));
-    }
-    let image = rd(c, this, TR_IMAGE);
-    if image != 0 {
-        wcall(c, image, WIDGET_SET_VISIBLE, &[0, image])?;
-    }
-    let engine = rd(c, this, ENGINE);
-    let peak = rd(c, this, TR_PEAK);
-    let custom = rd(c, engine, 0);
-    let next = vcall(
-        c,
-        custom,
-        CUSTOM_VTABLE,
-        CUSTOM_PREVIOUS_STATE,
-        &[this, peak, custom],
-    )?;
-    if next == 0 {
-        return Ok(Some(next));
-    }
-    let engine = rd(c, this, ENGINE);
-    Ok(Some(call(
-        c,
-        SWITCH_STATE,
-        &[addi(engine, ENGINE_STATE_MANAGER as i32), next],
-    )?))
-}
-option_adapter!(
-    trophy_on_widget_action_a,
-    trophy_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
 
 /// `cFEStateTrophyRoom_Update` (0x1d4760): loads the pending trophy textures while any image
 /// request is outstanding, then `cUIState_Update(this)`.
@@ -404,41 +344,6 @@ option_adapter!(
     selection = 1
 );
 
-/// `cFEStateTrophyRoom_RequestTrophyImages` (0x1d4918): asks the image bank for the peak's image
-/// (request 0) and for each of the four trophy images that exist, counting the outstanding
-/// requests. Leaves 0 in `v0`.
-pub fn trophy_request_images(c: &mut Cpu, this: u64) -> R<Option<u64>> {
-    let requests = addi(this, TR_REQUESTS as i32);
-    let backend = call(c, BE_GET_INSTANCE, &[])?;
-    let interface = call(c, BE_GET_INTERFACE, &[backend, BE_TROPHY_INTERFACE])?;
-    let peak = rd(c, this, TR_PEAK);
-    let app = gpw(c, GP_APP);
-    let kind = rd(c, this, TR_KIND);
-    let module = rd(c, app, APP_MODULE);
-    let banks = add32(module, MODULE_BANKS);
-    let peak_info = call(c, PEAK_INFO, &[interface, peak, kind])?;
-    let image = rd(c, peak_info, 4);
-    let character = rd(c, this, TR_CHARACTER);
-    let handle = call(c, REQUEST_IMAGE, &[banks, character, image, 10, 1, 0])?;
-    wr(c, this, TR_REQUESTS, handle);
-    wr(c, this, TR_PENDING, 1);
-    for index in 0..4u32 {
-        let kind = rd(c, this, TR_KIND);
-        let entry = call(c, TROPHY_INFO, &[interface, kind, index as u64])?;
-        let image = rd(c, entry, 4);
-        if image != 0 {
-            let character = rd(c, this, TR_CHARACTER);
-            let handle = call(c, REQUEST_IMAGE, &[banks, character, image, 10, 1, 0])?;
-            let slot = at(requests, (index + 1) << 2);
-            c.sw(slot, handle);
-            let pending = rd(c, this, TR_PENDING);
-            wr(c, this, TR_PENDING, add32(pending, 1));
-        }
-    }
-    Ok(Some(0))
-}
-option_adapter!(trophy_request_images_a, trophy_request_images, this = 0);
-
 /// `cFEStateTrophyRoom_LoadTrophyTextures` (0x1d4a20): for each of the five image requests that is
 /// outstanding (non-negative) and ready, imports the image into a texture, stores the texture
 /// handle, releases the request, counts it done and refreshes the shown image. Leaves the last
@@ -485,38 +390,6 @@ pub fn trophy_load_textures(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     Ok(Some(result))
 }
 option_adapter!(trophy_load_textures_a, trophy_load_textures, this = 0);
-
-/// `cFEStateTrophyRoom_ReleaseTrophyImages` (0x1d4b20): releases the five texture handles through
-/// the graphics object and the five image requests through the image bank, marking each slot
-/// free (-1). Leaves 0 in `v0`.
-pub fn trophy_release_images(c: &mut Cpu, this: u64) -> R<Option<u64>> {
-    let app = gpw(c, GP_APP);
-    let module = rd(c, app, APP_MODULE);
-    let banks = add32(module, MODULE_BANKS);
-    for k in 0..5u32 {
-        let request = at(this, TR_REQUESTS).wrapping_add(4 * k);
-        let texture = c.lw(request.wrapping_sub(0x14));
-        let graphics = gpw(c, GP_GRAPHICS);
-        if (texture as i64) >= 0 {
-            vcall(
-                c,
-                graphics,
-                GFX_VTABLE,
-                GFX_RELEASE_TEXTURE,
-                &[texture, graphics],
-            )?;
-        }
-        let handle = c.lw(request);
-        c.sw(request.wrapping_sub(0x14), u64::MAX);
-        if (handle as i64) >= 0 {
-            let character = rd(c, this, TR_CHARACTER);
-            call(c, RELEASE_IMAGE, &[banks, character, handle])?;
-        }
-        c.sw(request, u64::MAX);
-    }
-    Ok(Some(0))
-}
-option_adapter!(trophy_release_images_a, trophy_release_images, this = 0);
 
 /// The trophy room's state id word (`+0xc`) and the vtable its constructor stores.
 const STATE_ID: u32 = 0x0c;
@@ -2028,11 +1901,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         trophy_on_activate_a,
         "cFEStateTrophyRoom_OnActivate",
     ),
-    (
-        0x001d_4698,
-        trophy_on_widget_action_a,
-        "cFEStateTrophyRoom_OnWidgetAction",
-    ),
     (0x001d_4760, trophy_update_a, "cFEStateTrophyRoom_Update"),
     (
         0x001d_4890,
@@ -2045,19 +1913,9 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateTrophyRoom_ShowTrophyImage",
     ),
     (
-        0x001d_4918,
-        trophy_request_images_a,
-        "cFEStateTrophyRoom_RequestTrophyImages",
-    ),
-    (
         0x001d_4a20,
         trophy_load_textures_a,
         "cFEStateTrophyRoom_LoadTrophyTextures",
-    ),
-    (
-        0x001d_4b20,
-        trophy_release_images_a,
-        "cFEStateTrophyRoom_ReleaseTrophyImages",
     ),
     (0x001d_4268, trophy_ctor_a, "cFEStateTrophyRoom_ctor"),
     (
@@ -3334,7 +3192,6 @@ mod tests {
         c.bus.write32(EVENT_TARGET_OBJ + EVENT_TARGET_VTABLE, GVT);
         c.bus.write32(EVENT_TARGET_OBJ + VTABLE, GVT);
         c.bus.write32(ENGINE_OBJ, CUSTOM_OBJ);
-        c.bus.write32(CUSTOM_OBJ + CUSTOM_VTABLE, GVT);
         c.bus.write32(CUSTOM_OBJ + VTABLE, GVT);
         c.bus.write32(THIS + VTABLE, GVT);
         c.bus.write32(THIS + ENGINE, ENGINE_OBJ);
@@ -3457,47 +3314,6 @@ mod tests {
         8
     );
 
-    /// (widget, event, image, next): the widget missing or present, every event arm (1, 6, the
-    /// other events, wide events), the image widget missing or present, the previous-state
-    /// answer zero or not.
-    const ACTION_CASES: [(bool, u64, bool, bool); 16] = [
-        (false, 1, true, true),
-        (false, 6, true, true),
-        (true, 1, true, true),
-        (true, 1, false, false),
-        (true, 6, false, false),
-        (true, 6, true, false),
-        (true, 6, false, true),
-        (true, 6, true, true),
-        (true, 0, true, true),
-        (true, 2, true, true),
-        (true, 5, true, true),
-        (true, 7, false, true),
-        (true, 0x1_0000_0001, true, true),
-        (true, 0x1_0000_0006, true, true),
-        (true, u64::MAX, true, true),
-        (true, 6, true, true),
-    ];
-
-    boundary_test!(
-        trophy_on_widget_action_boundary,
-        0x001d_4698,
-        ee::s04::f_001d4698__generated,
-        trophy_on_widget_action_a,
-        32,
-        |c, seed, rng| {
-            let (present, event, image, next) = ACTION_CASES[seed as usize % ACTION_CASES.len()];
-            let target = widget(seed / 3 + 1);
-            c.g[A1][0] = if present { wide(target, seed) } else { 0 };
-            c.g[A2][0] = event;
-            c.bus.write32(target + WIDGET_DATA, word(rng));
-            c.bus
-                .write32(THIS + TR_IMAGE, if image { widget(seed + 5) } else { 0 });
-            let next = if next { wide(SCREEN_OBJ, seed) } else { 0 };
-            script(c, vt_target(CUSTOM_PREVIOUS_STATE), [next, next, next]);
-        }
-    );
-
     boundary_test!(
         trophy_update_boundary,
         0x001d_4760,
@@ -3594,28 +3410,6 @@ mod tests {
 
     // The peak's info answer and the three entry objects' image words: which of the four
     // trophy images exist.
-    boundary_test!(
-        trophy_request_images_boundary,
-        0x001d_4918,
-        ee::s04::f_001d4918__generated,
-        trophy_request_images_a,
-        32,
-        |c, seed, rng| {
-            let exists = [0u32, 5, 0, 9, 3, 0, 0x11, 1];
-            let peak_info = widget(0);
-            c.bus
-                .write32(peak_info + 4, exists[(seed as usize / 2) % 8]);
-            script(c, PEAK_INFO, [peak_info as u64; 3]);
-            let entries = [widget(1), widget(2), widget(3)];
-            for (k, entry) in entries.iter().enumerate() {
-                let present = (seed >> k) & 1 == 1;
-                c.bus
-                    .write32(entry + 4, if present { 0x20 + k as u32 } else { 0 });
-            }
-            script(c, TROPHY_INFO, entries.map(|e| e as u64));
-            c.bus.write32(THIS + TR_PENDING, word(rng));
-        }
-    );
 
     /// Per slot: 0 = the request is negative (none), 1 = outstanding but not ready, 2 = ready.
     const LOAD_CASES: [[u32; 5]; 10] = [
@@ -3655,24 +3449,6 @@ mod tests {
             c.bus
                 .write32(data + 0x14, [0x20u32, 0x40, 0xfffffff0][seed as usize % 3]);
             script(c, IMAGE_DATA, [data as u64; 3]);
-        }
-    );
-
-    boundary_test!(
-        trophy_release_images_boundary,
-        0x001d_4b20,
-        ee::s04::f_001d4b20__generated,
-        trophy_release_images_a,
-        32,
-        |c, seed, _rng| {
-            let texture = [5u32, 0xffff_ffff, 0, 0x8000_0000, 9, 0x7fff_fff0];
-            let request = [0x31u32, 0x32, 0xffff_fff0, 0, 0xffff_ffff, 0x7fff_ffff];
-            for k in 0..5u32 {
-                let t = texture[(seed + k) as usize % 6];
-                let r = request[((seed / 2) + 2 * k) as usize % 6];
-                c.bus.write32(THIS + TR_TEXTURES + 4 * k, t);
-                c.bus.write32(THIS + TR_REQUESTS + 4 * k, r);
-            }
         }
     );
 

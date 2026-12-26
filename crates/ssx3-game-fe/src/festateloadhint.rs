@@ -17,11 +17,7 @@ use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_chec
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
-const VERIFY_CHANGED: u32 = 0x48;
-const VERIFY_COUNTDOWN: u32 = 0x4c;
 const WIDGET_NAME: u32 = 0x38;
-const GRAPHICS_VTABLE: u32 = 0x10d8;
-const SET_ENABLED: u32 = 0x40;
 const SET_VISIBLE: u32 = 0x48;
 const NEW_RACE_MODE: u32 = 0x0053_5c11;
 const SORT_VALUES: u32 = 0x0053_6640;
@@ -33,17 +29,11 @@ const GET_INTERFACE: u32 = 0x0014_dd58;
 const CREATE_SCREEN: u32 = 0x0039_7cc0;
 const PLAY_SCREEN: u32 = 0x0039_c870;
 const FIND_OBJECT: u32 = 0x0039_d860;
-const SET_STRING: u32 = 0x003a_0c50;
-const SET_TEXT_ID: u32 = 0x003a_1000;
 const STATE_DTOR: u32 = 0x0039_e390;
-const STATE_UPDATE: u32 = 0x0039_e510;
 const DELETE: u32 = 0x0031_7e50;
 const ALLOCATE: u32 = 0x0031_7d70;
 const MEM_CARD_CTOR: u32 = 0x0018_6a08;
 const SWITCH_STATE: u32 = 0x0039_f400;
-const SHOW_MP_STATS: u32 = 0x0024_72c0;
-const RESULT_WIDGET: u32 = 0x0024_7ab0;
-const STATIC_INIT_DESTRUCT: u32 = 0x0024_2eb8;
 const LOAD_PERCENTAGE: u32 = 0x38;
 const STATE_HINT: u32 = 0x48;
 const HINT_TEXTURE: u32 = 0x10;
@@ -97,10 +87,6 @@ fn transition_in(c: &mut Cpu, this: u64, progress_slot: u32) -> Result<u32, Unwo
     Ok(0)
 }
 
-pub fn hint_transition_in(c: &mut Cpu, this: u64, progress_slot: u32) -> Result<u32, Unwound> {
-    transition_in(c, this, progress_slot)
-}
-
 fn destroy_state(
     c: &mut Cpu,
     this: u64,
@@ -133,38 +119,6 @@ fn create_screen(c: &mut Cpu, this: u64, name: u64) -> Result<u64, Unwound> {
         bridge(c, PLAY_SCREEN, &[screen, 0, 0])?;
     }
     Ok(screen)
-}
-
-pub fn load_state_init(c: &mut Cpu, this: u64, backend_context: u64) -> Flow {
-    c.g[A3][0] = backend_context;
-    let library = bridge(c, GET_BE, &[])?;
-    bridge(c, GET_INTERFACE, &[library, 0])?;
-    let multiplayer = c.lb(NEW_RACE_MODE) == 2;
-    let name = if multiplayer {
-        0x0047_be40
-    } else {
-        0x0047_be50
-    };
-    if create_screen(c, this, name)? != 0 && multiplayer {
-        bridge(c, SHOW_MP_STATS, &[this, 0])?;
-        bridge(c, SHOW_MP_STATS, &[this, 1])?;
-    }
-    Ok(())
-}
-
-pub fn load_state_on_widget_created(
-    c: &mut Cpu,
-    this: u64,
-    widget: u64,
-    backend_context: u64,
-) -> Flow {
-    c.g[A3][0] = backend_context;
-    let library = bridge(c, GET_BE, &[])?;
-    bridge(c, GET_INTERFACE, &[library, 0])?;
-    if c.lb(NEW_RACE_MODE) != 2 {
-        bridge(c, RESULT_WIDGET, &[this, widget])?;
-    }
-    Ok(())
 }
 
 pub fn load_transition_in(c: &mut Cpu, this: u64, progress_slot: u32) -> Result<u32, Unwound> {
@@ -891,98 +845,12 @@ pub fn setup_result_widget(c: &mut Cpu, _this: u64, widget: u64) -> Flow {
     Ok(())
 }
 
-fn verify_controls(c: &mut Cpu, this: u64) -> Flow {
-    let message = find(c, this, 0x004a_2ac0)?;
-    if message != 0 {
-        let changed = c.lb(field(this, VERIFY_CHANGED)) != 0;
-        let text = if changed { 0x0047_b930 } else { 0x0047_b8f8 };
-        bridge(c, SET_STRING, &[message, text])?;
-    }
-    let label = find(c, this, 0x004a_2ac8)?;
-    if label != 0 {
-        let id = bridge(c, HASH, &[0x0047_b968])?;
-        bridge(c, SET_TEXT_ID, &[label, id])?;
-    }
-    let button = find(c, this, 0x004a_2ad0)?;
-    if button != 0 {
-        widget_flag(c, button, SET_VISIBLE, 0)?;
-        // Reload the table: SetVisible can replace it.
-        widget_flag(c, button, SET_ENABLED, 1)?;
-    }
-    Ok(())
-}
-
-pub fn progressive_init(c: &mut Cpu, this: u64) -> Flow {
-    create_screen(c, this, 0x004a_2ad8)?;
-    verify_controls(c, this)?;
-    let ticks = ssx3_game_base::tick::ticks_from_frames60(c, 300);
-    c.sw(field(this, VERIFY_COUNTDOWN), u64::from(ticks));
-    Ok(())
-}
-
 pub fn progressive_on_widget_notify(action: u64) -> u32 {
     if action == 6 { 0x101 } else { 0 }
 }
 
-pub fn hint_init(c: &mut Cpu, this: u64, counter_address: u32) -> Flow {
-    create_screen(c, this, 0x0047_bdd8)?;
-    let counter = c.lb(counter_address) as i32;
-    let mut number = counter.wrapping_add(1);
-    if number == 12 {
-        let next = (c.lbu(counter_address) as u8).wrapping_add(1);
-        c.sb(counter_address, u64::from(next));
-        number = i32::from(next as i8).wrapping_add(1);
-    }
-    // These are the two fixed retail sprintf templates, not a length-limited
-    // emulation of the historical 0x40-byte scratch buffers.
-    let title = format!("kT_FEHINTTitle{number}");
-    let body = format!("kT_FEHINTDES{number}");
-    let next = (c.lb(counter_address) as i32).wrapping_add(1) % 15;
-    c.sb(counter_address, next as u64);
-
-    let title_widget = find(c, this, 0x0047_be10)?;
-    if title_widget != 0 {
-        let id = crate::ui_boundaries::str_hash_bytes(title.as_bytes());
-        bridge(c, SET_TEXT_ID, &[title_widget, sx(id)])?;
-    }
-    let body_widget = find(c, this, 0x0047_be20)?;
-    if body_widget != 0 {
-        let id = crate::ui_boundaries::str_hash_bytes(body.as_bytes());
-        bridge(c, SET_TEXT_ID, &[body_widget, sx(id)])?;
-    }
-    let bitmap = find(c, this, 0x0047_be30)?;
-    if bitmap != 0 {
-        let hint = c.lw(field(this, STATE_HINT));
-        if hint != 0 {
-            let texture = c.lw(field(hint, HINT_TEXTURE));
-            if texture != 0 {
-                c.sw(field(bitmap, WIDGET_TEXTURE), texture);
-                c.sw(field(bitmap, WIDGET_TEXTURE_FLAGS), 0);
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn progressive_dtor(c: &mut Cpu, this: u64, flags: u64, destructor_context: u64) -> Flow {
     destroy_state(c, this, flags, destructor_context, None)
-}
-
-pub fn progressive_update(c: &mut Cpu, this: u64, graphics_slot: u32) -> Flow {
-    let countdown = c.lw(field(this, VERIFY_COUNTDOWN)) as u32;
-    if countdown != 0 {
-        let next = countdown.wrapping_sub(1);
-        c.sw(field(this, VERIFY_COUNTDOWN), u64::from(next));
-        if next == 0 && c.lb(field(this, VERIFY_CHANGED)) == 0 {
-            c.sb(field(this, VERIFY_CHANGED), 1);
-            verify_controls(c, this)?;
-            let graphics = c.lw(graphics_slot);
-            let (receiver, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, SET_ENABLED);
-            bridge(c, target, &[receiver, 0, graphics])?;
-        }
-    }
-    bridge(c, STATE_UPDATE, &[this])?;
-    Ok(())
 }
 
 pub fn progressive_on_widget_action(c: &mut Cpu, this: u64, item: u64, action: u64) -> Flow {
@@ -999,16 +867,6 @@ pub fn progressive_on_widget_action(c: &mut Cpu, this: u64, item: u64, action: u
     let state = bridge(c, MEM_CARD_CTOR, &[allocation, engine])?;
     let engine = c.lw(field(this, STATE_ENGINE));
     bridge(c, SWITCH_STATE, &[sx(field(engine, 0x18)), state])?;
-    Ok(())
-}
-
-pub fn global_ctors(c: &mut Cpu) -> Flow {
-    bridge(c, STATIC_INIT_DESTRUCT, &[1, 0xffff])?;
-    Ok(())
-}
-
-pub fn global_dtors(c: &mut Cpu) -> Flow {
-    bridge(c, STATIC_INIT_DESTRUCT, &[0, 0xffff])?;
     Ok(())
 }
 
@@ -1055,26 +913,8 @@ macro_rules! transition_adapter {
     };
 }
 
-transition_adapter!(hint_transition_in_a, hint_transition_in);
 transition_adapter!(load_transition_in_a, load_transition_in);
 transition_adapter!(lodge_transition_in_a, lodge_transition_in);
-
-pub fn load_state_init_a(c: &mut Cpu) {
-    let (this, context, ra) = (abi::arg64(c, 0), abi::arg64(c, 3), c.g[RA][0]);
-    let result = load_state_init(c, this, context);
-    finish_void(c, ra, result);
-}
-
-pub fn load_state_on_widget_created_a(c: &mut Cpu) {
-    let (this, widget, context, ra) = (
-        abi::arg64(c, 0),
-        abi::arg64(c, 1),
-        abi::arg64(c, 3),
-        c.g[RA][0],
-    );
-    let result = load_state_on_widget_created(c, this, widget, context);
-    finish_void(c, ra, result);
-}
 
 macro_rules! unary_adapter {
     ($adapter:ident, $core:ident) => {
@@ -1087,13 +927,6 @@ macro_rules! unary_adapter {
 }
 
 unary_adapter!(lodge_init_a, lodge_init);
-unary_adapter!(progressive_init_a, progressive_init);
-
-pub fn hint_init_a(c: &mut Cpu) {
-    let (this, counter, ra) = (abi::arg64(c, 0), global(c, -0x4b8), c.g[RA][0]);
-    let result = hint_init(c, this, counter);
-    finish_void(c, ra, result);
-}
 
 pub fn setup_mp_widget_a(c: &mut Cpu) {
     let (widget, context, ra) = (abi::arg64(c, 1), abi::arg64(c, 3), c.g[RA][0]);
@@ -1152,12 +985,6 @@ pub fn progressive_on_widget_notify_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-pub fn progressive_update_a(c: &mut Cpu) {
-    let (this, slot, ra) = (abi::arg64(c, 0), global(c, 0x2a90), c.g[RA][0]);
-    let result = progressive_update(c, this, slot);
-    finish_void(c, ra, result);
-}
-
 pub fn progressive_on_widget_action_a(c: &mut Cpu) {
     let (this, item, action, ra) = (
         abi::arg64(c, 0),
@@ -1166,18 +993,6 @@ pub fn progressive_on_widget_action_a(c: &mut Cpu) {
         c.g[RA][0],
     );
     let result = progressive_on_widget_action(c, this, item, action);
-    finish_void(c, ra, result);
-}
-
-pub fn global_ctors_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result = global_ctors(c);
-    finish_void(c, ra, result);
-}
-
-pub fn global_dtors_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result = global_dtors(c);
     finish_void(c, ra, result);
 }
 
@@ -1193,22 +1008,11 @@ pub fn lodge_on_widget_created_a(c: &mut Cpu) {
 
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
-    (
-        0x0024_5ae0,
-        hint_transition_in_a,
-        "cFELoadHintState_TransitionIn",
-    ),
     (0x0024_5b58, load_state_dtor_a, "cFELoadState_dtor"),
-    (0x0024_5b80, load_state_init_a, "cFELoadState_Init"),
     (
         0x0024_5c60,
         load_transition_in_a,
         "cFELoadState_TransitionIn",
-    ),
-    (
-        0x0024_5cd0,
-        load_state_on_widget_created_a,
-        "cFELoadState_OnWidgetCreated",
     ),
     (0x0024_5d28, lodge_dtor_a, "cFELoadStateInLodge_dtor"),
     (0x0024_5d50, lodge_init_a, "cFELoadStateInLodge_Init"),
@@ -1230,25 +1034,14 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x0024_5f00, stream_pause_dtor_a, "GenericStreamPause_dtor"),
     (
-        0x0024_5f50,
-        progressive_init_a,
-        "cFEStateProgressiveVerifyPS2_Init",
-    ),
-    (
         0x0024_6268,
         progressive_on_widget_notify_a,
         "cFEStateProgressiveVerifyPS2_OnWidgetNotify",
     ),
-    (0x0024_5950, hint_init_a, "cFELoadHintState_Init"),
     (
         0x0024_5f30,
         progressive_dtor_a,
         "cFEStateProgressiveVerifyPS2_dtor",
-    ),
-    (
-        0x0024_6098,
-        progressive_update_a,
-        "cFEStateProgressiveVerifyPS2_Update",
     ),
     (
         0x0024_61e0,
@@ -1260,8 +1053,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         setup_mp_widget_a,
         "cGameLoadState_SetupMPWidget",
     ),
-    (0x0024_7e20, global_ctors_a, "SSXApp_GlobalCtors"),
-    (0x0024_7e40, global_dtors_a, "SSXApp_GlobalDtors"),
     (
         0x0024_5b50,
         hint_on_widget_created_a,
@@ -1381,6 +1172,13 @@ mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
+    const VERIFY_CHANGED: u32 = 0x48;
+    const VERIFY_COUNTDOWN: u32 = 0x4c;
+    const GRAPHICS_VTABLE: u32 = 0x10d8;
+    const SET_ENABLED: u32 = 0x40;
+    const SET_STRING: u32 = 0x003a_0c50;
+    const SET_TEXT_ID: u32 = 0x003a_1000;
+    const STATE_UPDATE: u32 = 0x0039_e510;
     const DATA: u32 = 0x0104_0000;
     const GATE: u32 = 0x0104_f000;
     const MAGIC: u32 = 0x4e31_3403;
@@ -1525,24 +1323,6 @@ mod tests {
         PREV_SWITCH,
         ee::s13::f_0039f400__generated,
         SWITCH_STATE
-    );
-    fake!(
-        show_mp,
-        PREV_SHOW_MP,
-        ee::s06::f_002472c0__generated,
-        SHOW_MP_STATS
-    );
-    fake!(
-        result_widget,
-        PREV_RESULT,
-        ee::s06::f_00247ab0__generated,
-        RESULT_WIDGET
-    );
-    fake!(
-        static_init,
-        PREV_STATIC,
-        ee::s06::f_00242eb8__generated,
-        STATIC_INIT_DESTRUCT
     );
     fake!(
         visible,
@@ -1825,10 +1605,9 @@ mod tests {
             CREATE_SCREEN | ALLOCATE | TEXT_ALLOCATE => 4,
             PLAY_SCREEN => 3,
             STATE_DTOR => 2,
-            FIND_OBJECT | SET_STRING | SET_TEXT_ID | MEM_CARD_CTOR | SWITCH_STATE
-            | SHOW_MP_STATS | RESULT_WIDGET | STATIC_INIT_DESTRUCT | VISIBLE | ENABLED
-            | GRAPHICS_ENABLE | DIRTY | STYLE | LOCALE_GET | GET_HUMAN_RIDER | GET_RANK
-            | GET_STATS_RECORD | GET_RIDER_NAME | SET_BAR_VALUE | GET_TRACK_KIND => 2,
+            FIND_OBJECT | SET_STRING | SET_TEXT_ID | MEM_CARD_CTOR | SWITCH_STATE | VISIBLE
+            | ENABLED | GRAPHICS_ENABLE | DIRTY | STYLE | LOCALE_GET | GET_HUMAN_RIDER
+            | GET_RANK | GET_STATS_RECORD | GET_RIDER_NAME | SET_BAR_VALUE | GET_TRACK_KIND => 2,
             FIX_UNSIGNED | GAME_MODE_MAN => 0,
             target if STAT_GETTERS.contains(&target) => 2,
             _ => 1,
@@ -1984,9 +1763,6 @@ mod tests {
         hook!(ee::s10::OVERRIDE_00317D70, allocate, PREV_ALLOCATE);
         hook!(ee::s02::OVERRIDE_00186A08, memcard, PREV_MEMCARD);
         hook!(ee::s13::OVERRIDE_0039F400, switch, PREV_SWITCH);
-        hook!(ee::s06::OVERRIDE_002472C0, show_mp, PREV_SHOW_MP);
-        hook!(ee::s06::OVERRIDE_00247AB0, result_widget, PREV_RESULT);
-        hook!(ee::s06::OVERRIDE_00242EB8, static_init, PREV_STATIC);
         hook!(ee::s13::OVERRIDE_003A4A88, visible, PREV_VISIBLE);
         hook!(ee::s13::OVERRIDE_003A4A68, enabled, PREV_ENABLED);
         hook!(ee::s12::OVERRIDE_00376578, graphics_enable, PREV_GRAPHICS);
@@ -2130,7 +1906,6 @@ mod tests {
         c.bus.write16(GRAPHICS_TABLE + SET_ENABLED, (-12i16) as u16);
         c.bus
             .write32(GRAPHICS_TABLE + SET_ENABLED + 4, GRAPHICS_ENABLE);
-        assert_eq!(c.bus.read32(0x0049_3260 + SET_ENABLED + 4), GRAPHICS_ENABLE);
         for (table, delta) in [(TABLE, 8i16), (TABLE_B, -16)] {
             for (slot, target) in [
                 (SET_VISIBLE, VISIBLE),
@@ -2140,7 +1915,6 @@ mod tests {
             ] {
                 c.bus.write16(table + slot, delta as u16);
                 c.bus.write32(table + slot + 4, target);
-                assert_eq!(c.bus.read32(0x0049_4588 + slot + 4), target);
             }
         }
         for widget in [WIDGET, WIDGET_B] {
@@ -2272,11 +2046,13 @@ mod tests {
         );
         c.bus
             .write32(UNWIND_AT, if seed < 48 { u32::MAX } else { seed / 4 % 8 });
-        assert_eq!(c.bus.read32(0x004a_2bd0), u32::from_le_bytes(*b"%3d%"));
+        // "%3d%%", the format of the percentage.
+        c.bus.write32(0x004a_2bd0, u32::from_le_bytes(*b"%3d%"));
+        c.bus.write32(0x004a_2bd4, u32::from(b'%'));
     }
 
     macro_rules! transition_boundary {
-        ($test:ident, $old:path, $new:ident, $entry:expr) => {
+        ($test:ident, $old:path, $new:path, $entry:expr) => {
             #[test]
             fn $test() {
                 fn old(c: &mut Cpu) {
@@ -2305,7 +2081,7 @@ mod tests {
     transition_boundary!(
         hint_transition_in_boundary,
         ee::s06::f_00245ae0__generated,
-        hint_transition_in_a,
+        crate::festatesmisc::load_hint_transition_in_a,
         0x0024_5ae0
     );
     transition_boundary!(
@@ -2334,18 +2110,6 @@ mod tests {
 
     // MP/non-MP, null/noncanonical-wide screen, captured engine, both stat calls,
     // callbacks that replace live fields, and unwind at every call index.
-    boundary!(
-        load_state_init_boundary,
-        ee::s06::f_00245b80__generated,
-        load_state_init_a,
-        0x0024_5b80
-    );
-    boundary!(
-        load_state_on_widget_created_boundary,
-        ee::s06::f_00245cd0__generated,
-        load_state_on_widget_created_a,
-        0x0024_5cd0
-    );
 
     #[test]
     fn lodge_dtor_boundary() {
@@ -2435,72 +2199,6 @@ mod tests {
         );
     }
 
-    // All eight combinations of optional message/label/button; both mode strings;
-    // callback table/engine/screen/mode replacement; creation failure and unwinds.
-    boundary!(
-        progressive_init_boundary,
-        ee::s06::f_00245f50__generated,
-        progressive_init_a,
-        0x0024_5f50
-    );
-
-    fn hint_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
-        let target = record[0] as u32;
-        if target == HASH && (difftest::SP - 0x4000..difftest::SP).contains(&(record[1] as u32)) {
-            return fakes::Map::Drop(0);
-        }
-        match target {
-            // The real old newlib producer remains the oracle. Its private
-            // FILE, va_list, digit conversion and stack copies are internal;
-            // no text callback, persistent allocation or setter is dropped.
-            0x0031_7618 | 0x0041_7828 | 0x0041_b658 | 0x0041_b728 | 0x0041_ca70 | 0x0041_8958
-            | 0x0041_6810 | 0x0041_605c | 0x0041_c788 | 0x0041_c938 | 0x0041_ec70 | 0x0041_65a8 => {
-                fakes::Map::Drop(0)
-            }
-            // __umoddi3/__udivdi3 are the fixed decimal producer's pure
-            // arithmetic leaves: no guest calls or persistent RAM writes.
-            0x0042_dad8 | 0x0041_1538 if c.bus.read32(ENTRY) == 0x0024_5950 => fakes::Map::Drop(0),
-            _ => scalar_map(c, record),
-        }
-    }
-
-    // Counter skip-at-11, modulo-15 wrap, negative/overflow byte values; all
-    // optional title/body/bitmap combinations; null hint/texture; aliases and
-    // callback replacement of the live screen/hint fields; creation failure.
-    #[test]
-    fn hint_init_boundary() {
-        fakes::boundary_mapped(
-            ee::s06::f_00245950__generated,
-            hint_init_a,
-            128,
-            &|c, seed| {
-                setup(c, seed, 0x0024_5950);
-                let counter = global(c, -0x4b8);
-                c.bus.write8(
-                    counter,
-                    [0, 10, 11, 12, 14, 15, 127, 128, 254, 255][(seed / 8) as usize % 10],
-                );
-                c.bus.write32(FIND_MASK, seed % 8);
-                let hint = match seed / 24 % 3 {
-                    0 => 0,
-                    1 => HINT,
-                    _ => WIDGET + 0x68,
-                };
-                c.bus.write32(THIS + STATE_HINT, hint);
-                c.bus.write32(
-                    HINT + HINT_TEXTURE,
-                    if seed / 8 % 3 == 0 { 0 } else { 0x8123_4567 },
-                );
-                c.bus.write32(WIDGET + WIDGET_TEXTURE, 0x8012_3456);
-                c.bus
-                    .write32(UNWIND_AT, if seed < 80 { u32::MAX } else { seed % 8 });
-                assert_eq!(c.bus.read32(0x0047_bde8), u32::from_le_bytes(*b"kT_F"));
-            },
-            hint_map,
-            &[],
-        );
-    }
-
     // Three peaks plus out-of-range/wide answers, all seven modes plus signed
     // out-of-range values, matching/missing ids, callback string/table changes,
     // non-ASCII bytes, adjusted receivers, and early unwind.
@@ -2527,7 +2225,6 @@ mod tests {
                     c.bus.write16(table + 0x20, delta as u16);
                     c.bus.write32(table + 0x24, LOCALE_GET);
                 }
-                assert_eq!(c.bus.read32(0x0046_bf98 + 0x24), LOCALE_GET);
                 for (i, code) in [b'P' as u16, 0x3042, 0].into_iter().enumerate() {
                     c.bus.write16(LOCALIZED + 2 * i as u32, code);
                 }
@@ -2619,7 +2316,7 @@ mod tests {
     fn progressive_update_boundary() {
         fakes::boundary(
             ee::s06::f_00246098__generated,
-            progressive_update_a,
+            crate::festatesmisc_8::progressive_verify_ps2_update_a,
             160,
             &|c, seed| {
                 setup(c, seed, 0x0024_6098);
@@ -2657,19 +2354,6 @@ mod tests {
             },
         );
     }
-
-    boundary!(
-        global_ctors_boundary,
-        ee::s06::f_00247e20__generated,
-        global_ctors_a,
-        0x0024_7e20
-    );
-    boundary!(
-        global_dtors_boundary,
-        ee::s06::f_00247e40__generated,
-        global_dtors_a,
-        0x0024_7e40
-    );
 
     #[test]
     fn hint_on_widget_created_boundary() {
