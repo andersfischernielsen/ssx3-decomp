@@ -999,7 +999,8 @@ pub fn chat_room_v32(c: &mut Cpu, _this: u64) -> Flow {
 pub fn chat_room_update(c: &mut Cpu, this: u64) -> Flow {
     let counter = gword(c, GP_TICK_COUNTER);
     let ticks = rd(c, counter, 0x18) as i32;
-    if ticks.wrapping_rem(10000) == 0 {
+    let period = ssx3_game_base::tick::ticks_from_frames60(c, 10000) as i32;
+    if ticks.wrapping_rem(period) == 0 {
         call(c, CHAT_UPDATE_PLAYER_QUALITY, &[this])?;
     }
     call(c, NETFE_UPDATE, &[this])?;
@@ -2374,12 +2375,22 @@ pub fn quick_play_popup_init(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
+/// The period of the counter a search runs, in frames of 60 Hz.
+const QUICK_PLAY_PERIOD: u32 = 31;
+
+/// The value the counter starts a period with: the update that finds it at 0 starts the next one.
+fn quick_play_countdown(c: &mut Cpu) -> u64 {
+    u64::from(ssx3_game_base::tick::ticks_from_frames60(c, QUICK_PLAY_PERIOD) - 1)
+}
+
+/// While a search runs, count `COUNTDOWN` down and start it again. Nothing else reads it.
 pub fn quick_play_popup_update(c: &mut Cpu, this: u64) -> Flow {
     if rd(c, this, quick::SEARCHING) != 0 {
         let counter = rd(c, this, quick::COUNTDOWN);
         wr(c, this, quick::COUNTDOWN, counter.wrapping_sub(1));
         if counter == 0 {
-            wr(c, this, quick::COUNTDOWN, 0x1e);
+            let start = quick_play_countdown(c);
+            wr(c, this, quick::COUNTDOWN, start);
         }
     }
     call(c, NETFE_UPDATE, &[this])?;
@@ -2550,7 +2561,8 @@ fn quick_play_start_search(c: &mut Cpu, this: u64) -> Flow {
     let hash = call(c, STR_HASH, &[STR_BTN_CANCEL as u64])?;
     let button = rd(c, this, quick::BUTTON);
     call(c, SET_TEXT_ID, &[button, hash])?;
-    wr(c, this, quick::COUNTDOWN, 0x1e);
+    let start = quick_play_countdown(c);
+    wr(c, this, quick::COUNTDOWN, start);
     call(c, QUICK_SET_OPTIONS_ENABLED, &[this, 1])?;
     Ok(())
 }
@@ -5220,13 +5232,19 @@ mod tests {
         chat_room_v32_a,
         48
     );
-    boundary_test!(
-        chat_room_update_boundary,
-        0x001b_2320,
-        ee::s03::f_001b2320__generated,
-        chat_room_update_a,
-        48
-    );
+    #[test]
+    fn chat_room_update_boundary() {
+        fakes::boundary(
+            ee::s03::f_001b2320__generated,
+            chat_room_update_a,
+            48,
+            &|c, seed| {
+                setup(c, seed, 0x001b_2320);
+                // The original counts ticks, so the two sides agree at 60.
+                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+            },
+        );
+    }
     boundary_test!(
         chat_room_v25_boundary,
         0x001b_2da0,
@@ -5402,13 +5420,44 @@ mod tests {
         quick_play_popup_init_a,
         48
     );
-    boundary_test!(
-        quick_play_popup_update_boundary,
-        0x001c_1038,
-        ee::s03::f_001c1038__generated,
-        quick_play_popup_update_a,
-        48
-    );
+    /// Typed only: from the start of a search, the counter starts again every 31 frames of 60 Hz.
+    #[test]
+    fn quick_play_popup_counter_follows_the_rate() {
+        for (hz, period) in [(60u32, 31), (120, 62), (240, 124)] {
+            let mut c = difftest::fresh();
+            setup(&mut c, 0, 0x001c_1560);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            quick_play_start_search(&mut c, THIS as u64).unwrap();
+            let mut starts = Vec::new();
+            for update in 1..=2 * period {
+                // The fixture holds the calls of one update.
+                c.bus.write32(COUNT, 0);
+                c.bus.write32(fakes::LOG_COUNT, 0);
+                let before = c.bus.read32(THIS + quick::COUNTDOWN);
+                quick_play_popup_update(&mut c, THIS as u64).unwrap();
+                if c.bus.read32(THIS + quick::COUNTDOWN) > before {
+                    starts.push(update);
+                }
+            }
+            assert_eq!(starts, [period, 2 * period], "{hz} Hz");
+        }
+    }
+
+    #[test]
+    fn quick_play_popup_update_boundary() {
+        fakes::boundary(
+            ee::s03::f_001c1038__generated,
+            quick_play_popup_update_a,
+            48,
+            &|c, seed| {
+                setup(c, seed, 0x001c_1038);
+                // Every count with and without a search. The original counts ticks, so the two
+                // sides agree at 60.
+                c.bus.write32(THIS + quick::SEARCHING, seed / 4 % 2);
+                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+            },
+        );
+    }
     boundary_test!(
         quick_play_popup_on_widget_created_boundary,
         0x001c_1080,
@@ -5430,13 +5479,19 @@ mod tests {
         quick_play_popup_v25_a,
         48
     );
-    boundary_test!(
-        quick_play_popup_on_widget_action_boundary,
-        0x001c_1560,
-        ee::s03::f_001c1560__generated,
-        quick_play_popup_on_widget_action_a,
-        96
-    );
+    #[test]
+    fn quick_play_popup_on_widget_action_boundary() {
+        fakes::boundary(
+            ee::s03::f_001c1560__generated,
+            quick_play_popup_on_widget_action_a,
+            96,
+            &|c, seed| {
+                setup(c, seed, 0x001c_1560);
+                // The original starts the counter in ticks, so the two sides agree at 60.
+                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+            },
+        );
+    }
     boundary_test!(
         quick_play_popup_v21_boundary,
         0x001c_17d8,
@@ -6521,6 +6576,28 @@ mod chat_tests {
         160,
         "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 31; stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
     );
+    /// Typed only: the players' connections are asked for every 10000 frames of 60 Hz at any rate.
+    #[test]
+    fn chat_room_poll_follows_the_rate() {
+        let calls = |hz: u32, clock: u32| {
+            let mut c = difftest::fresh();
+            setup(&mut c, 0, 0x001b_2320);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            // The clock is the app manager's, next to its rate.
+            let app = c.bus.read32(global(&c, GP_TICK_COUNTER));
+            c.bus.write32(app + 0x18, clock);
+            chat_room_update(&mut c, THIS as u64).unwrap();
+            c.bus.read32(COUNT)
+        };
+        for hz in [60u32, 120, 240] {
+            let period = 10000 * hz / 60;
+            assert_eq!(calls(hz, period), calls(hz, period - 1) + 1, "{hz} Hz");
+            // The original's period in ticks is too early above 60 Hz.
+            let early = calls(hz, 10000) - calls(hz, 1);
+            assert_eq!(early, u32::from(hz == 60), "{hz} Hz");
+        }
+    }
+
     /// A player name longer than the field is cut to it: the colour behind it stays.
     #[test]
     fn a_long_player_name_stays_in_its_field() {

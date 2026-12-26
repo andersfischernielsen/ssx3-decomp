@@ -99,7 +99,6 @@ const CROWD_EMITTER_POS: u32 = 0x210;
 const CROWD_EMITTER_DX: u32 = 0x220;
 #[cfg(test)]
 const CROWD_EMITTER_DY: u32 = 0x230;
-#[cfg(test)]
 const CROWD_EMITTER_TIMER: u32 = 0x240;
 #[cfg(test)]
 const CROWD_REACTION: u32 = 0x2210;
@@ -114,7 +113,7 @@ const CROWD_RING_SIZE: u32 = 40;
 /// The old frames / scratch sizes used by the functions here.
 const CROWD_SPAWN_FRAME: u32 = 0x110;
 
-/// The sprite lifetime value stored by `CrowdMan2d_SpawnSprites` (3 ticks at 60 Hz).
+/// How long a flash sprite of `CrowdMan2d_SpawnSprites` lives, in 60 Hz frames.
 const CROWD_SPRITE_LIFETIME: u32 = 3;
 
 /// The sphere and box of an instance, and the box of a patch.
@@ -458,7 +457,8 @@ pub fn crowd_man2d_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `void CrowdMan2d_SpawnSprites(CrowdMan2d* self)` (0x229530): take the crowd reaction
 /// (`|CrowdAudio_GetInstanceReaction(gp+0x410, 0)|`), apply it when it changed, and count each
 /// used emitter's timer down by `reaction * 10 + 4`; an emitter that runs out adds a flash
-/// sprite at `pos + dx*r1 + dy*r2` and reloads its timer with 300..599.
+/// sprite at `pos + dx*r1 + dy*r2` and reloads its timer with 300..599. The timers count 60 Hz
+/// frames.
 pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let audio = c.lw(gp_addr(c, GP_SSX_AUDIO));
@@ -479,6 +479,10 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
         wr32(c, anim, value as u32);
     }
     let reaction = c.read_object::<CrowdMan2d, _>(this, |m| m.reaction);
+    if !ssx3_game_base::tick::frame60_due(c, this.wrapping_add(CROWD_EMITTER_TIMER), 0) {
+        return Ok(());
+    }
+    let lifetime = ssx3_game_base::tick::ticks_from_frames60(c, CROWD_SPRITE_LIFETIME);
     let dec = reaction.wrapping_mul(10).wrapping_add(4);
     // The ids and emitters are taken once; the loop only counts its own timers down.
     let (ids, mut emitters) = c.read_object::<CrowdMan2d, _>(this, |m| (m.ids, m.emitters));
@@ -537,16 +541,7 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
                 call_full(
                     c,
                     CROWD_MAN2D_ADD_SPRITE,
-                    [
-                        this_full,
-                        sx(frame),
-                        CROWD_SPRITE_LIFETIME as u64,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
+                    [this_full, sx(frame), u64::from(lifetime), 0, 0, 0, 0, 0],
                 )?;
                 let third = call_full(c, BX_RAND, [0; 8])?;
                 let delay = (third as u32 % 300).wrapping_add(0x12c);
@@ -1772,6 +1767,36 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
             },
         );
+    }
+
+    /// Typed only: a second takes an emitter's timer down by 60 * 4 at any rate, and a flash lives
+    /// three frames of 60 Hz.
+    #[test]
+    fn crowd_man2d_flashes_follow_the_rate() {
+        for hz in [60u32, 120, 240] {
+            let mut c = crate::difftest::fresh();
+            machine(&mut c, 0, 0x0022_9530);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            put32(&mut c, MAN_SPAWN + CROWD_ANIM, ANIM_SPAWN);
+            put32(&mut c, GAME_GP.wrapping_add(0x410), AUDIO_SPAWN);
+            for i in 0..CROWD_SLOT_COUNT {
+                put32(&mut c, MAN_SPAWN + CROWD_SLOTS + 4 * i, 0xffff_ffff);
+            }
+            put32(&mut c, MAN_SPAWN + CROWD_SLOTS, 1);
+            put32(&mut c, MAN_SPAWN + CROWD_EMITTER_TIMER, 1000);
+            put32(&mut c, MAN_SPAWN + CROWD_SLOTS + 4, 2);
+            let second = MAN_SPAWN + CROWD_EMITTER_STRIDE + CROWD_EMITTER_TIMER;
+            put32(&mut c, second, 1);
+            for _ in 0..hz {
+                crowd_man2d_spawn_sprites(&mut c, MAN_SPAWN as u64).unwrap();
+            }
+            let left = c.read_object::<CrowdMan2d, _>(MAN_SPAWN, |m| {
+                m.emitters[0][CrowdMan2d::EMITTER_TIMER]
+            });
+            assert_eq!(left, 1000 - 60 * 4, "{hz} Hz");
+            let life = c.bus.read32(MAN_SPAWN + CROWD_RING_LIFETIME);
+            assert_eq!(life, 3 * hz / 60, "{hz} Hz");
+        }
     }
 
     // --- CrowdMan2d_SpawnSprites. -------------------------------------------------------------

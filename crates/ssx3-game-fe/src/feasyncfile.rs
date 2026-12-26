@@ -359,8 +359,9 @@ pub fn net_messenger_update(c: &mut Cpu, this: u64) -> Flow {
     let last = rd(c, this, M_LAST_UPDATE);
     let now = rd(c, timer, 0x18);
     let since = (now as u32).wrapping_sub(last as u32);
-    // `sltiu`: only 1..=59 ticks since the last refresh skip it.
-    if sx(since.wrapping_sub(1)) >= 0x3b {
+    // `sltiu`: only a gap from one tick to just under a second skips it.
+    let second = ssx3_game_base::tick::ticks_from_frames60(c, 60);
+    if sx(since.wrapping_sub(1)) >= u64::from(second - 1) {
         wr(c, this, M_LAST_UPDATE, now);
         bridge(c, REFRESH_PLAYER_LIST, &[this])?;
     }
@@ -4768,6 +4769,24 @@ mod tests {
             fx.unwind_from(16, 7);
         }
     );
+
+    /// Typed only: the player list is asked for again after a second at any rate, not before.
+    #[test]
+    fn net_messenger_refresh_follows_the_rate() {
+        for hz in [60u32, 120, 240] {
+            for (since, due) in [(1, false), (hz - 1, false), (hz, true), (hz + 1, true)] {
+                let mut c = difftest::fresh();
+                Fx::new(&mut c, 0, 0x001a_3fe0);
+                ssx3_game_base::tick::set_for_test(&mut c, hz);
+                let app = c.bus.read32(gp(TIMER_GP));
+                c.bus.write32(app + 0x18, 5000);
+                c.bus.write32(THIS + M_LAST_UPDATE, 5000 - since);
+                net_messenger_update(&mut c, THIS as u64).unwrap();
+                let asked = c.bus.read32(JOURNAL) == REFRESH_PLAYER_LIST;
+                assert_eq!(asked, due, "{hz} Hz, {since} ticks");
+            }
+        }
+    }
 
     // The refresh window (0, 1, 30, 59, 60, 61, 1000 ticks) and unwinds.
     boundary_test!(

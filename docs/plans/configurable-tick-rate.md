@@ -459,6 +459,8 @@ replays, online, unvisited screens): `docs/plans/tick/t5-a..h.tsv`, about
   objects, debounce nodes, fences (wobble and the wave along them), replay
   step-repeat, the 2D crowd animation, the progressive-scan confirm window,
   the network-config delay, and `FocusMan_Update` (3 rescans a second).
+- The lead in a heat that counts towards harder races in the career (`GMHandler1_OnRiderFinished`):
+  10, 5 and 3 seconds, which the original compares in ticks.
 
 Left in ticks on purpose: the online-only timers (connection, ping, peer
 timeouts, `AI_UpdateRaceTimeLimit`): the port has no network play, and a
