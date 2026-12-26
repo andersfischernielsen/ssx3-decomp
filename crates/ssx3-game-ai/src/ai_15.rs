@@ -30,6 +30,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_database;
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
@@ -257,7 +258,7 @@ pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
         let bank = gcall(c, ADF_DATA_SOURCE_CTOR, [mem, name])?;
         let table = gp_word(c, G_ANIM_TABLE);
         let map = gp_word(c, G_ANIM_MAP);
-        wr32(c, table, bank);
+        with_database(c, table, |d| d.data_sources[0] = bank);
         gcall(c, GAME_ANIM_MAP_REGISTER_BANK, [map, 0, bank])?;
         let map = gp_word(c, G_ANIM_MAP);
         gcall(c, ANIM_DATA_EMPTY_HOOK, [map])?;

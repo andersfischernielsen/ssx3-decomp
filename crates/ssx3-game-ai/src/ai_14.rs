@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::rider_handler::{
     read_railslide_control, read_reset_control, with_railslide_control, with_reset_control,
 };
@@ -140,12 +141,8 @@ const AI_NUM_RIDERS: u32 = 0x78;
 
 /// The rider's reset position (`+0x490`, `path_pos`): its address is passed to `Rider_Place`.
 const R_RESET_POS: u32 = 0x490;
-/// The animation controller's flip word (`+0x18`), rotation base (`+0x30`) and quaternion
-/// (`+0x40`); a layer sequence's blend (`+0x90`) and flag words (`+0xb0`).
-const ANIM_FLIP: u32 = 0x18;
-const ANIM_ROT_BASE: u32 = 0x30;
-const ANIM_ROT_QUAT: u32 = 0x40;
-const SEQ_BLEND: u32 = 0x90;
+/// A layer sequence's flag words (`+0xb0`, `events_set`): the flag test reads them through the
+/// pointer.
 const SEQ_FLAGS: u32 = 0xb0;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
@@ -156,10 +153,6 @@ const MINUS_ONE_BITS: u32 = 0xbf80_0000;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -182,10 +175,11 @@ fn gcall64(c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A quadword copy (`lq` then `sq`).
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
+/// Copy the quadword at `from` into the controller's orientation offset position (`lq`, `sq`).
+fn copy_root_base(c: &mut Cpu, from: u32, anim: u32) {
     let q = c.bus.read128(from);
-    c.bus.write128(to, q);
+    let pos = [0, 32, 64, 96].map(|s| f32::from_bits((q >> s) as u32));
+    with_anim(c, anim, |a| a.orientation_offset[0] = pos);
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
@@ -274,7 +268,7 @@ pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, this + RS_RIDER);
         let anim = read_rider(c, rider, |r| r.rider_anim);
         let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
-        wr32(c, seq.wrapping_add(SEQ_BLEND), ONE.0);
+        with_sequence(c, seq, |s| s.time_scale = ONE.to_f32());
         let rider = rd32(c, this + RS_RIDER);
         gcall(c, RIDER_SET_SUB_STATE, [rider, 4])?;
         let rider = rd32(c, this + RS_RIDER);
@@ -301,7 +295,8 @@ pub fn rider_railslide_sub_check_airborne(c: &mut Cpu, this: u32, input: u32) ->
         let rider = rd32(c, this + RAIL_RIDER);
         let anim = read_rider(c, rider, |r| r.rider_anim);
         let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
-        if gcall64(c, FLAGS64_TEST, &[seq.wrapping_add(SEQ_FLAGS), 0])? == 0 {
+        let flags = seq.wrapping_add(SEQ_FLAGS);
+        if c.peek_at(&[flags], |c| gcall64(c, FLAGS64_TEST, &[flags, 0]))? == 0 {
             return Ok(0);
         }
     }
@@ -435,7 +430,7 @@ fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()
     let anim = match case.spin {
         Spin::Plain(off) => {
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
+            copy_root_base(c, ROT_BASE, anim);
             c.f[12] = gp_word(c, off);
             anim
         }
@@ -444,7 +439,7 @@ fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()
             c.f[12] = gp_word(c, off);
             let r = rd32(c, this + RAIL_RIDER);
             let anim = read_rider(c, r, |x| x.rider_anim);
-            wr32(c, anim + ANIM_FLIP, flip);
+            with_anim(c, anim, |a| a.is_flipped = flip as i32);
             let r = rd32(c, this + RAIL_RIDER);
             with_rider(c, r, |x| {
                 for v in [&mut x.slewed[6].cur, &mut x.slewed[6].target] {
@@ -453,13 +448,13 @@ fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()
             });
             let r = rd32(c, this + RAIL_RIDER);
             let anim = read_rider(c, r, |x| x.rider_anim);
-            copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
+            copy_root_base(c, ROT_BASE, anim);
             anim
         }
         Spin::Zero => {
             c.f[12] = 0x8000_0000;
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            copy_quad(c, ROT_BASE, anim + ANIM_ROT_BASE);
+            copy_root_base(c, ROT_BASE, anim);
             anim
         }
     };
@@ -470,11 +465,8 @@ fn build_spin(c: &mut Cpu, buf: u32, this: u32, rider: u32, case: &Case) -> R<()
     let ay = rdf(c, ROT_AXIS + 4);
     let az = rdf(c, ROT_AXIS + 8);
     let quat = [sin * ax, sin * ay, sin * az, cos];
-    let q = (quat[0].0 as u128)
-        | (quat[1].0 as u128) << 32
-        | (quat[2].0 as u128) << 64
-        | (quat[3].0 as u128) << 96;
-    c.bus.write128(anim + ANIM_ROT_QUAT, q);
+    let rot = quat.map(FpuF32::to_f32);
+    with_anim(c, anim, |a| a.orientation_offset[1] = rot);
     Ok(())
 }
 

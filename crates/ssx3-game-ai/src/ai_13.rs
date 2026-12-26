@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_sequence, with_anim};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_gate_control, read_natural_air_control, read_wipeout_control,
     read_wipeout_motion, with_gate_control, with_natural_air_control, with_wipeout_control,
@@ -98,12 +99,6 @@ const AUDIO_PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 
 /// The rider's vtable (`+0x6c0`, handed to `gvcall`).
 const RIDER_VTABLE: u32 = 0x6c0;
-/// The animation controller's facing word (`+0x18`) and the two quadwords the gate enter sets
-/// (`+0x30`, `+0x40`); a sequence's speed (`+0x10`).
-const ANIM_FACING: u32 = 0x18;
-const ANIM_QUAD_A: u32 = 0x30;
-const ANIM_QUAD_B: u32 = 0x40;
-const SEQ_SPEED: u32 = 0x10;
 /// The wipeout, gate and natural-air sub-states are the typed `WipeoutControl`, `GateControl` and
 /// `NaturalAirControl` parts; the wipeout's rider (`+0x80`), the gate's and the natural air's
 /// (`+0x14`) are virtual-base pointers and stay raw.
@@ -163,10 +158,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
@@ -191,13 +182,6 @@ fn wipeout_motion_state(c: &mut Cpu, owner: u32) -> u32 {
 /// `gcall` with the part at `part` lent to the callee (it reads and writes the part's fields).
 fn lent_call(c: &mut Cpu, part: u32, f: u32, args: impl AsRef<[u32]>) -> R<u32> {
     c.lend_whole(&[part], |c| gcall(c, f, args))
-}
-
-/// A quadword store (`sq` / `sqc2`).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 fn fp(v: VuF32) -> FpuF32 {
@@ -251,7 +235,7 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, ANIM_RESET, [anim])?;
     let rider = rd32(c, this + GATE_RIDER);
     let (anim, facing) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
-    wr32(c, anim + ANIM_FACING, facing);
+    with_anim(c, anim, |a| a.is_flipped = facing as i32);
     let rider = rd32(c, this + GATE_RIDER);
     let facing = read_rider(c, rider, |r| r.is_riding_fakie);
     let angle = if facing == 0 {
@@ -261,7 +245,8 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     };
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let quad = c.bus.read128(GATE_QUAD);
-    c.bus.write128(anim + ANIM_QUAD_A, quad);
+    let origin = [0, 32, 64, 96].map(|s| f32::from_bits((quad >> s) as u32));
+    with_anim(c, anim, |a| a.orientation_offset[0] = origin);
     let half_angle = angle * HALF;
     c.f[12] = half_angle.0;
     let (sin, cos) = framed(c, 0x10, |c, buf| {
@@ -271,13 +256,8 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let ax = rdf(c, GATE_AXIS);
     let ay = rdf(c, GATE_AXIS + 4);
     let az = rdf(c, GATE_AXIS + 8);
-    let quad = [
-        VuF32((sin * ax).0),
-        VuF32((sin * ay).0),
-        VuF32((sin * az).0),
-        VuF32(cos.0),
-    ];
-    wrq(c, anim + ANIM_QUAD_B, quad);
+    let rot = [sin * ax, sin * ay, sin * az, cos].map(FpuF32::to_f32);
+    with_anim(c, anim, |a| a.orientation_offset[1] = rot);
     let mode = read_gate_control(c, this, |g| g.gate_state);
     let rider = rd32(c, this + GATE_RIDER);
     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -481,7 +461,8 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     let anim = read_rider(c, rider, |r| r.rider_anim);
                     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
                     let rider = rd32(c, this + WIPEOUT_RIDER);
-                    let speed = rdf(c, seq + SEQ_SPEED);
+                    let speed =
+                        FpuF32::from_f32(read_sequence(c, seq, |s| s.sub_anims[0].total_time));
                     let anim = read_rider(c, rider, |r| r.rider_anim);
                     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
                     c.f[12] = (speed * progress).0;
@@ -821,6 +802,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use ssx3_game_base::difftest::Portable as _;
     // The raw layouts of the typed parts the fixtures write.
+    const SEQ_SPEED: u32 = 0x10;
     const OWNER_AI: u32 = 0x30;
     const GATE_MODE: u32 = 0x0;
     const GATE_TIMER: u32 = 0x4;

@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::with_rider;
 use ssx3_game_base::tick;
@@ -65,8 +66,6 @@ const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 /// The bounds the overlap list is queried with (`+0x400`, `bounds_min`): the callee reads them
 /// through this pointer.
 const R_BOUNDS_MIN: u32 = 0x400;
-/// `AnimSequence + 0x90`: the playback rate.
-const SEQ_TIME_SCALE: u32 = 0x90;
 
 /// The sub-state (control state) in which the velocity gets 1000 added along z and the rider is
 /// never "still" (hand plant).
@@ -157,10 +156,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -395,7 +390,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
         if gcall(c, GET_LAYER_SEQUENCE, [anim, layer])? != 0 {
             let anim = read_rider(c, r, |x| x.rider_anim);
             let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, layer])?;
-            wr32(c, seq.wrapping_add(SEQ_TIME_SCALE), rate.0);
+            with_sequence(c, seq, |s| s.time_scale = rate.to_f32());
         }
     }
 
@@ -857,7 +852,7 @@ mod tests {
                     };
                     c.bus.write32(FX_ANIM_ID + 4 * layer, cur);
                     let w = r.next_u32();
-                    c.bus.write32(SEQS + 0x100 * layer + SEQ_TIME_SCALE, w);
+                    c.bus.write32(SEQS + 0x100 * layer + 0x90, w);
                 }
                 let counter = (r.next_u32() % 40) as i32 - 10;
                 c.bus.write32(FX_FRAME, counter as u32);

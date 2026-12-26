@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 
 type R<T> = Result<T, Unwound>;
 
@@ -168,19 +169,19 @@ pub fn danger_man_release_danger(c: &mut Cpu, man: u32, source: u32) {
 const ANIM_CONTROLLER_CTOR: u32 = 0x0031_18d0;
 /// `RiderTuning_StaticInit(mode, mask)`.
 const RIDER_TUNING_STATIC_INIT: u32 = 0x0013_fb20;
-/// `RiderAnim` fields: the vtable word (`0x458458`) and two cleared words.
+/// `RiderAnim`'s vtable word (`0x458458`); the two rider links are typed fields.
 const ANIM_VTABLE: u32 = 0x58;
-const ANIM_CLEAR_A: u32 = 0x60;
-const ANIM_CLEAR_B: u32 = 0x64;
 const RIDER_ANIM_VTABLE: u32 = VT_BASE.wrapping_sub(0x7ba8);
 
 /// `RiderAnim* RiderAnim_ctor(RiderAnim* this)` (0x144630): the base `AnimController_ctor`, then
 /// the vtable word and the two cleared words; returns `this`.
 pub fn rider_anim_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, ANIM_CONTROLLER_CTOR, [this])?;
-    c.sw(this.wrapping_add(ANIM_CLEAR_A), 0);
+    with_anim(c, this, |a| {
+        a.rider = 0;
+        a.fe_rider = 0;
+    });
     c.sw(this.wrapping_add(ANIM_VTABLE), RIDER_ANIM_VTABLE as u64);
-    c.sw(this.wrapping_add(ANIM_CLEAR_B), 0);
     Ok(this)
 }
 

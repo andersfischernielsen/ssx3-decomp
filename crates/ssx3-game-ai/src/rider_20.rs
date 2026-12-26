@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -100,9 +101,6 @@ const R_SCRIPT_MATRIX: u32 = 0x700;
 const M_LOCAL_POS: u32 = 0x24;
 const M_LOCAL_ROT: u32 = 0x28;
 
-/// The rider animation's frame rate factor.
-const AN_RATE_FACTOR: u32 = 0x1c;
-
 /// The script frame: the number of main animations, the first one, the track position (x, y, z)
 /// and the Euler angles (degrees).
 const F_NUM_MAIN: u32 = 0;
@@ -161,10 +159,6 @@ const FRAME: u32 = 0xe0;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -443,7 +437,7 @@ fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: u32, custom: u32, curr:
 
     // Play it at its speed, set the track time, update.
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    wr32(c, anim.wrapping_add(AN_RATE_FACTOR), rate);
+    with_anim(c, anim, |a| a.frame_rate_factor = f32::from_bits(rate));
     let start_step = lit(c, LIT_START_STEP);
     c.f[12] = (blend_f * start_step).0;
     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -455,7 +449,7 @@ fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: u32, custom: u32, curr:
     let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, SETUP_ANIMATION, [anim, 0])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    wr32(c, anim.wrapping_add(AN_RATE_FACTOR), ONE_BITS);
+    with_anim(c, anim, |a| a.frame_rate_factor = f32::from_bits(ONE_BITS));
     Ok(())
 }
 
@@ -549,11 +543,11 @@ fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<(
     if just_set(c, events, 0)? {
         let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, MODEL_EVENT_ON, [model, PART, 0])?;
-        gcall(c, EVENT_CLEAR, [events, 0])?;
+        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 0]))?;
     } else if just_set(c, events, 1)? {
         let model = read_rider(c, rider, |r| r.anim_model);
         gcall(c, MODEL_EVENT_OFF, [model, PART, 0])?;
-        gcall(c, EVENT_CLEAR, [events, 1])?;
+        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 1]))?;
     }
     Ok(())
 }
@@ -576,10 +570,10 @@ fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> [VuF32; 4] {
 
 /// Event `n` is set and has just changed (`isSet1`, then `isJustChanged`).
 fn just_set(c: &mut Cpu, events: u32, n: u32) -> R<bool> {
-    if gcall(c, EVENT_PENDING, [events, n])? == 0 {
+    if c.peek_at(&[events], |c| gcall(c, EVENT_PENDING, [events, n]))? == 0 {
         return Ok(false);
     }
-    Ok(gcall(c, EVENT_FIRED, [events, n])? != 0)
+    Ok(c.peek_at(&[events], |c| gcall(c, EVENT_FIRED, [events, n]))? != 0)
 }
 
 /// `void Rider_ApplyScriptTrack(Rider* rider, ScriptFrame* frame, int events, float currFrame,

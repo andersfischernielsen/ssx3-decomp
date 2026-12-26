@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::tick;
 
@@ -149,8 +150,6 @@ const COOLDOWN_FRAMES: u32 = 4;
 /// The timed event animation: the event code (`+0x358`, 0: none), the frame it last changed
 /// (`+0x354`), the doubleword handed to the animation as its blend source (`+0x8c8`), and the
 /// current sub-state's blend value (`+0x1fc`).
-/// The animation controller's blend doubleword (`+0x20`).
-const ANIM_BLEND: u32 = 0x20;
 /// The window (in 60 Hz frames) in which an event is still played: 3 s.
 const EVENT_WINDOW_FRAMES: u32 = 180;
 /// The layer the event waits on, and the entries it waits out.
@@ -271,7 +270,8 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, LAYER])?;
-    let set = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQ_FLAGS), flag])?;
+    let flags = seq.wrapping_add(SEQ_FLAGS);
+    let set = c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, flag]))?;
     Ok(set != 0)
 }
 
@@ -562,11 +562,11 @@ fn clear_event(c: &mut Cpu, rider: u32) {
 fn play_landing(c: &mut Cpu, rider: u32, anim: u32) -> R<()> {
     let (controller, source) = read_rider(c, rider, |x| (x.rider_anim, x.graft_from_upper_spine));
     c.f[12] = MINUS_ONE_BITS;
-    c.sd(controller.wrapping_add(ANIM_BLEND), source);
+    with_anim(c, controller, |a| a.graft_mask = source);
     let controller = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, PLAY_ANIM, [controller, anim, 0])?;
     let controller = read_rider(c, rider, |x| x.rider_anim);
-    c.sd(controller.wrapping_add(ANIM_BLEND), u64::MAX);
+    with_anim(c, controller, |a| a.graft_mask = u64::MAX);
     Ok(())
 }
 
@@ -676,6 +676,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+
+    /// The animation controller's blend doubleword (`graft_mask`, `+0x20`).
+    const ANIM_BLEND: u32 = 0x20;
 
     /// The rider offsets the fixtures write raw.
     const PAIR_STRIDE: u32 = 0x24;

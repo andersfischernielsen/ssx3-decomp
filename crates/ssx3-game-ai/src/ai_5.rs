@@ -41,6 +41,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{SpinControl, read_spin_control, with_spin_control};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 
@@ -143,8 +144,6 @@ const G_RELEASED: GetF = |s| s.null_flip_spin_input_sec;
 const S_RELEASED: SetF = |s, v| s.null_flip_spin_input_sec = v;
 const RIDER: u32 = 0x58;
 
-const MODEL_SPEED: u32 = 0x1c;
-
 /// The `.lit4` pool entries the body loads, as offsets from `gp`.
 const L_PAD_SCALE_HANDPLANT: i32 = -0x7528;
 const L_PAD_SCALE: i32 = -0x7524;
@@ -244,6 +243,11 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
+}
+
+/// The animation controller's `FrameRateFactor`.
+fn set_frame_rate(c: &mut Cpu, anim: u32, v: FpuF32) {
+    with_anim(c, anim, |a| a.frame_rate_factor = v.to_f32());
 }
 
 /// A float field of the sub-state (a `SpinControl`).
@@ -863,7 +867,7 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
         let scale = lit(c, L_POSE_SPEED_K);
         let speed = (factor * k + ONE) * flip_speed.max(spin_speed) * scale;
         let model = anim_model(c, rider);
-        wrf(c, model + MODEL_SPEED, speed);
+        set_frame_rate(c, model, speed);
     } else if phase == 0
         && getf(c, this, G_SPIN_TARGET).eq_s(ZERO)
         && getf(c, this, G_FLIP_TARGET).eq_s(ZERO)
@@ -941,7 +945,7 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
                 TWO
             };
             let model = anim_model(c, rider);
-            wrf(c, model + MODEL_SPEED, rate.min(TWO));
+            set_frame_rate(c, model, rate.min(TWO));
         }
     } else {
         let rider = rd32(c, this + RIDER);
@@ -969,7 +973,7 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
                     };
                     anim = 0x131;
                     let model = anim_model(c, rider);
-                    wrf(c, model + MODEL_SPEED, r.min(TWO));
+                    set_frame_rate(c, model, r.min(TWO));
                 }
             } else if anim == 0x131 && len.lt(remaining) {
                 anim = 0x11f;
@@ -1301,7 +1305,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
         let rider = rd32(c, this + RIDER);
         let model = anim_model(c, rider);
-        wrf(c, model + MODEL_SPEED, ONE);
+        set_frame_rate(c, model, ONE);
     }
     Ok(())
 }

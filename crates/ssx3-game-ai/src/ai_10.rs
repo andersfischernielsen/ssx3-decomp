@@ -45,6 +45,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, expose_skel_bone, skel_bone};
+use ssx3_game_base::anim::{read_anim, read_sequence, with_sequence};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
     GROUND_MOTION, RAILSLIDE_CONTROL, RIDER_HANDLER_STATE, WIPEOUT_MOTION, read_spin_control,
@@ -116,10 +117,6 @@ const RIDER_VELOCITY: u32 = 0x1e0;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
 #[cfg(test)]
 const MODEL_POSES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
-/// The animation controller's scale (`+0x1c`); a sequence's speed (`+0x10`) and scale (`+0x90`).
-const ANIM_SCALE: u32 = 0x1c;
-const SEQ_SPEED: u32 = 0x10;
-const SEQ_SCALE: u32 = 0x90;
 /// The wipeout sub-state is the typed `WipeoutControl` part (mode `rider_state`, the recorded poses
 /// `rider_prev_pose`/`board_prev_pose`, `prev_frame_percent`, `is_new_impact`, `latest_impact`,
 /// `recover_percent`); the rider (`+0x80`) is a virtual-base pointer and stays raw.
@@ -181,16 +178,8 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant or global float at `gp - off`.
@@ -373,12 +362,16 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
-    let seq_speed = rdf(c, seq + SEQ_SPEED);
-    let seq_scale = rdf(c, seq + SEQ_SCALE);
+    let (seq_speed, seq_scale) = read_sequence(c, seq, |s| {
+        (
+            FpuF32::from_f32(s.sub_anims[0].total_time),
+            FpuF32::from_f32(s.time_scale),
+        )
+    });
     let rec_phase = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.prev_frame_percent));
     let rider = rd32(c, this + WIPEOUT_RIDER);
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let k = rdf(c, anim + ANIM_SCALE);
+    let k = FpuF32::from_f32(read_anim(c, anim, |a| a.frame_rate_factor));
     let inv_dt = seq_scale.div((phase - rec_phase) * seq_speed);
     let two_inv = inv_dt + inv_dt;
     let pose1 = pose_of(c, model, node1);
@@ -403,7 +396,7 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             // The second node drives the root pose.
             let rider = rd32(c, this + WIPEOUT_RIDER);
             let anim = read_rider(c, rider, |x| x.rider_anim);
-            let k = rdf(c, anim + ANIM_SCALE);
+            let k = FpuF32::from_f32(read_anim(c, anim, |a| a.frame_rate_factor));
             let pose2 = pose_of(c, model, node2);
             let [rec_pos, rec_rot] =
                 read_wipeout_control(c, this, |w| w.board_prev_pose.map(lanes));
@@ -537,7 +530,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let owner = read_rider(c, rider, |x| x.rider_handler);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
-    let seq_speed = rdf(c, seq + SEQ_SPEED);
+    let seq_speed = FpuF32::from_f32(read_sequence(c, seq, |s| s.sub_anims[0].total_time));
     let velocity = lanes(read_wipeout_motion(c, owner + WIPEOUT_MOTION, |m| {
         m.rider_ang_velocity
     }));
@@ -561,7 +554,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
         let rider = rd32(c, this + WIPEOUT_RIDER);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
-        wrf(c, seq + SEQ_SCALE, FpuF32::ONE);
+        with_sequence(c, seq, |s| s.time_scale = 1.0);
     } else {
         let timer = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.recover_percent));
         let rider = rd32(c, this + WIPEOUT_RIDER);
@@ -577,7 +570,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
         } else {
             clamped
         };
-        wrf(c, seq + SEQ_SCALE, scale);
+        with_sequence(c, seq, |s| s.time_scale = scale.to_f32());
     }
     Ok(clamped)
 }
@@ -897,6 +890,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     // The raw layouts the fixtures write (the typed parts' own fields).
+    const ANIM_SCALE: u32 = 0x1c;
+    const SEQ_SPEED: u32 = 0x10;
+    const SEQ_SCALE: u32 = 0x90;
     const OWNER_STATE: u32 = 0x30;
     const OWNER_VELOCITY: u32 = 0x60;
     const WIPEOUT_REC_POS1: u32 = 0x10;

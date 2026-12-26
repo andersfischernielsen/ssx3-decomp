@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, CHEAT_FX, CheatFx, RIDER_HANDLER_STATE, with_rider_handler_state,
 };
@@ -128,12 +129,6 @@ const LOCATION_FIRST_ABC: i32 = 14;
 const LOCATION_FIRST_HUB: i32 = 17;
 const LOCATION_AFTER_HUBS: i32 = 22;
 
-/// The rider's anim controller: the flip word, the origin position and the orientation
-/// quaternion of the root offset.
-const ANIM_FLIPPED: u32 = 0x18;
-const ANIM_ORIGIN: u32 = 0x30;
-const ANIM_ORIENTATION: u32 = 0x40;
-
 /// The world singleton at `gp - 0x848`; its game (`+0x84`) holds the BX nash (`+0x20`), the
 /// game clock (`+0xc`, whose `+8` is the AI tick) and the view table (`+0x84`).
 const GP_WORLD: u32 = 0x848;
@@ -178,10 +173,6 @@ type V4 = [VuF32; 4];
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -736,17 +727,14 @@ pub fn rider_place(
     let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
     let (anim, stance) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
-    wr32(c, anim.wrapping_add(ANIM_FLIPPED), stance);
+    with_anim(c, anim, |a| a.is_flipped = stance as i32);
     let yaw = if stance == 0 { -zero } else { -PI };
     let origin = rdq(c, ORIGIN);
-    wrq(c, anim.wrapping_add(ANIM_ORIGIN), origin);
+    with_anim(c, anim, |a| a.orientation_offset[0] = floats(origin));
     let (sin, cos) = sin_cos(c, yaw * HALF, scratch)?;
     let axis = rdq(c, AXIS);
-    wrq(
-        c,
-        anim.wrapping_add(ANIM_ORIENTATION),
-        axis_quat(axis, sin, cos),
-    );
+    let rot = floats(axis_quat(axis, sin, cos));
+    with_anim(c, anim, |a| a.orientation_offset[1] = rot);
 
     // Play the animation and set it up: the controller is read again before each call, the
     // one before may have repointed it (the orientation above went to the one the reset left).
