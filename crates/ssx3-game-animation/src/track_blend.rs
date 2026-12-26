@@ -9,7 +9,7 @@ use ssx3_ee_rt::{
     cpu::reg::{GP, V0},
     funcs::GuestFn,
 };
-use ssx3_game_base::anim::{read_anim, read_sequence, with_sequence};
+use ssx3_game_base::anim::{read_anim, read_database, read_sequence, read_source, with_sequence};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -37,6 +37,8 @@ const WEIGHT: u32 = 0x94;
 const RAMP_OUT: u32 = 0xa4;
 const RAMP_IN: u32 = 0xa8;
 const TRACKS_CHANGED: u32 = 0xc4;
+/// `sizeof(AnimSequence)`.
+const SEQUENCE_SIZE: u32 = 0xd0;
 
 // A track.
 const TRACK_SIZE: u32 = 0x1c;
@@ -144,28 +146,57 @@ fn fade_out(c: &mut Cpu) {
 fn sequence_set_track_anim(c: &mut Cpu, sequence: u32, index: u32, id: u32, gp: u32) -> u32 {
     const BANKS_GP: u32 = 0xd08;
     const FRAME_TIME_GP: u32 = 0x3224;
-    const BANK_CLIPS: u32 = 8;
     const CLIP_SIZE: u32 = 0x14;
     const CLIP_FRAMES: u32 = 0xc;
-    let banks = Addr(Addr(gp).off(BANKS_GP).read_u32(c));
+    let banks = Addr(gp).off(BANKS_GP).read_u32(c);
     let frame_time = Addr(gp.wrapping_sub(FRAME_TIME_GP)).read_fpu(c);
-    let track = Addr(track_at(sequence, index));
-    track.off(TRACK_ANIM).write_u32(c, id);
-    let bank = Addr(banks.off(4 * (id & 0xff)).read_u32(c));
-    let clips = Addr(bank.off(BANK_CLIPS).read_u32(c));
-    let clip = clips.off(CLIP_SIZE * (id >> 8));
-    let frames = clip.off(CLIP_FRAMES).read_u16(c) as i32;
-    let length = FpuF32::from_i32(frames - 1) * frame_time;
-    track.off(TRACK_LENGTH).write_fpu(c, length);
-    if track.off(TRACK_ACTIVE).read_u32(c) == 0 {
-        track.off(TRACK_TIME).write_fpu(c, FpuF32::ZERO);
-        track.off(TRACK_RATE).write_fpu(c, FpuF32::ONE);
-        track.off(TRACK_WEIGHT).write_fpu(c, FpuF32::ONE);
-        track.off(TRACK_ACTIVE).write_u32(c, 1);
-        track.off(TRACK_LOOP).write_u32(c, 0);
-        Addr(sequence).off(TRACKS_CHANGED).write_u32(c, 1);
+    // The clip's length: `(frames - 1)` frame times. The id is stored before the bank is read.
+    let length = |c: &mut Cpu| {
+        let bank = match id & 0xff {
+            b @ 0..=254 => read_database(c, banks, |d| d.data_sources[b as usize]),
+            b => Addr(banks).off(4 * b).read_u32(c),
+        };
+        let clips = read_source(c, bank, |s| s.anims);
+        let clip = Addr(clips).off(CLIP_SIZE * (id >> 8));
+        let frames = clip.off(CLIP_FRAMES).read_u16(c) as i32;
+        FpuF32::from_i32(frames - 1) * frame_time
+    };
+    let track = track_at(sequence, index);
+    if index < 3 {
+        let i = index as usize;
+        with_sequence(c, sequence, |s| s.sub_anims[i].anim_id = id);
+        let length = length(c);
+        with_sequence(c, sequence, |s| {
+            let t = &mut s.sub_anims[i];
+            t.total_time = f32::from_bits(length.0);
+            if t.is_active == 0 {
+                t.time = 0.0;
+                t.time_scale = 1.0;
+                t.weight = 1.0;
+                t.is_active = 1;
+                t.kind = 0;
+                s.check_triggers_at_current_frame = 1;
+            }
+        });
+        return track;
     }
-    track.0
+    // A track past the three: its words are the sequence's later fields (or past it), written
+    // through a lend of the sequence as before.
+    c.lend_span(sequence, SEQUENCE_SIZE, |c| {
+        let track = Addr(track);
+        track.off(TRACK_ANIM).write_u32(c, id);
+        let length = length(c);
+        track.off(TRACK_LENGTH).write_fpu(c, length);
+        if track.off(TRACK_ACTIVE).read_u32(c) == 0 {
+            track.off(TRACK_TIME).write_fpu(c, FpuF32::ZERO);
+            track.off(TRACK_RATE).write_fpu(c, FpuF32::ONE);
+            track.off(TRACK_WEIGHT).write_fpu(c, FpuF32::ONE);
+            track.off(TRACK_ACTIVE).write_u32(c, 1);
+            track.off(TRACK_LOOP).write_u32(c, 0);
+            Addr(sequence).off(TRACKS_CHANGED).write_u32(c, 1);
+        }
+    });
+    track
 }
 
 fn set_track_anim(c: &mut Cpu) {
