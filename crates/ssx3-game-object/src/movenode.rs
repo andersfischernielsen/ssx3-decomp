@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
+use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,7 +108,6 @@ const MODEL_EXTRA: u32 = 0x94;
 const IDENTITY_MATRIX: u64 = 0x004f_f1a0;
 const FLOAT_ONE: u32 = 0x3f80_0000;
 const BLOCK_RAIL_LIST: u32 = 0x1c;
-const NODE_STATE: u32 = 0x34;
 const POSITION_CORNER: u32 = 0x30;
 
 const SLOT_V14_DELTA: u32 = 0x40;
@@ -803,7 +803,8 @@ pub fn mod_obj_v23(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
     let block2 = block_of(c, self_lo);
     let node2 = transform_of(c, block2 as u32);
-    Ok(c.lw((node2 as u32).wrapping_add(NODE_STATE)))
+    let count = c.read_object(node2 as u32, |m: &MultiSplineModifier| m.focus_count);
+    Ok(sx(count))
 }
 
 // --- ModObj_Render (0x00356298). ---------------------------------------------------------------
@@ -1226,6 +1227,7 @@ mod tests {
     const MODEL_PASS: u32 = 0x7e;
 
     /// The typed words as the guest lays them out.
+    const NODE_STATE: u32 = 0x34;
     const OBJ_ALPHA: u32 = 0x24;
     const OBJ_HIDDEN: u32 = 0x28;
     const BLOCK_UV_SCROLL: u32 = 0x04;
@@ -2827,6 +2829,8 @@ mod tests {
             };
             put32(c, NODE + NODE_STATE, state);
             put32(c, NODE2 + NODE_STATE, state ^ 0x8000_0000);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, NODE);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, NODE2);
             put32(c, BLOCK2, NODE2);
             put64(
                 c,

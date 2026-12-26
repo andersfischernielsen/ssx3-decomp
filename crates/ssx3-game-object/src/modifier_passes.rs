@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, boost_of, transform_of};
+use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (UPDATE_BLOCK, a_update_block, "ModifierBlock_Update"),
@@ -67,7 +68,6 @@ const KILL_RESTORABLE: u32 = 0x110;
 const KILL: u32 = 0x118;
 
 /// What a multi-spline modifier hangs on, the object that owns that, and the method it calls.
-const SPLINE_HOLDER: u32 = 0x40;
 const HOLDER_OWNER: u32 = 0xc;
 const METHOD_198: u32 = 0x198;
 
@@ -223,7 +223,7 @@ fn update_object(c: &mut Cpu, whole: u64) -> Flow {
 
 /// Call a method of the object that owns this modifier's spline.
 fn spline_owner_call(c: &mut Cpu, this: u32) -> Flow {
-    let holder = c.bus.read32(this.wrapping_add(SPLINE_HOLDER));
+    let holder = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let owner = c.lw(holder.wrapping_add(HOLDER_OWNER));
     object_method(c, owner as u32, METHOD_198, Held::Function, &[owner])?;
     Ok(())
@@ -277,6 +277,7 @@ mod tests {
     use ssx3_game_base::{journaled, scripted_callees, tick};
 
     /// The typed words as the guest lays them out.
+    const SPLINE_HOLDER: u32 = 0x40;
     const TRANSFORM: u32 = 0x00;
     const UV_SCROLL: u32 = 0x04;
     const TEXTURE_FLIP: u32 = 0x08;
@@ -660,6 +661,7 @@ mod tests {
         compare(old_owner, new_owner, 40, (1, 0), &[], &|c, seed| {
             setup(c, seed, 0x0035_abf0, 1);
             put(c, OBJECT + SPLINE_HOLDER, HOLDER);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, OBJECT);
             put(c, HOLDER + HOLDER_OWNER, part(seed % 8));
             put(c, part(seed % 8) + OBJECT_TABLE, table(seed % 8));
             c.g[A0][0] = OBJECT as u64;

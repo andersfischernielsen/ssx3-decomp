@@ -1,6 +1,4 @@
-//! The transform modifiers that place an object without a path, as typed state
-//! (`docs/plans/typed-state.md`): a fixed position, a node of another object, the pull of a magnet
-//! and the avalanche. A modifier block (`ModifierBlock::transform`) owns each alone.
+//! Object transforms owned by a modifier block (`ModifierBlock::transform`).
 //!
 //! Only the fields the modifiers work with are typed. Their vtable word, the bounding box and the
 //! matrix stay guest: the collision, culling, drawing and sound code get pointers to those.
@@ -90,6 +88,27 @@ ssx3_ee_rt::guest_struct! {
     partial: true
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// Instances spaced along one path. Its debug colour is passed to the draw by address,
+    /// and the path follower at +0x48 has its own lifetime.
+    pub struct MultiSplineModifier: 0x48 {
+        0x04 => pub count: i32,
+        0x08 => pub mode: u32,
+        0x0c => pub spin: f32,
+        0x10 => pub distance: f32,
+        0x14 => pub speed: f32,
+        0x18 => pub radius: f32,
+        0x1c => pub draw_path: u32,
+        0x30 => pub dirty: u32,
+        0x34 => pub focus_count: u32,
+        0x38 => pub anim_mats: u32,
+        0x3c => pub nodes: u32,
+        0x40 => pub instance: u32,
+        0x44 => pub node_instances: u32,
+    }
+    partial: true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +135,8 @@ mod tests {
 
     #[test]
     fn each_part_stores_its_own_fields_only() {
+        MultiSplineModifier::check_layout();
+        stores_only::<MultiSplineModifier>(&[0x04..0x20, 0x30..0x48]);
         PositionModifier::check_layout();
         ParentPart::check_layout();
         MagnetModifier::check_layout();

@@ -5,7 +5,7 @@
 //! parent modifier's `updateTransform()` and the multi-spline modifier's node update.
 //!
 //! The objects, their v-tables and the matrix caches stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below; the position, parent and magnet
+//! code still reads them, through the named offsets below; the position, parent, multi-spline and magnet
 //! modifiers' words, dirty flags included, are typed (`transform_modifiers`). Virtual methods are
 //! called through their slots as the old bodies did: the slot's signed halfword `this`
 //! adjustment, the whole `v0` handed back where the body uses it. Reads that follow a call are
@@ -61,7 +61,9 @@ use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::mod_state::{block_of, transform_of};
 use crate::object_call_helpers::PathFollower;
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
-use crate::transform_modifiers::{MagnetModifier, ParentPart, PositionModifier};
+use crate::transform_modifiers::{
+    MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -134,15 +136,7 @@ const HOLDER_PARENT: u32 = 0x0c;
 /// The parent object's v-table pointer.
 const PARENT_OBJECT_VTABLE: u32 = 0x0c;
 
-/// `MultiSplineModifier`: the node count, the mode, the spin angle, the start distance, the
-/// dirty word, the node states, the node object array, the path and its length.
-const MSM_COUNT: u32 = 0x04;
-const MSM_MODE: u32 = 0x08;
-const MSM_SPIN: u32 = 0x0c;
-const MSM_START: u32 = 0x10;
-const MSM_DIRTY: u32 = 0x30;
-const MSM_STATES: u32 = 0x3c;
-const MSM_NODES: u32 = 0x44;
+/// The path follower embedded after the multi-spline modifier’s fields.
 const MSM_PATH: u32 = 0x48;
 /// The node state (0x60 bytes): the position, the direction, the third output of the path
 /// evaluation and the squared direction x and y.
@@ -440,9 +434,9 @@ pub fn spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
 /// (the node object array at +0x44, read after the update; the object's pointer plus 0x10), the
 /// nodes brought up to date first (slot 3) when the dirty word at +0x30 is set.
 pub fn multi_spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
-    let dirty = rd32(c, (this as u32).wrapping_add(MSM_DIRTY)) != 0;
+    let dirty = c.read_object(this as u32, |m: &MultiSplineModifier| m.dirty) != 0;
     update_transform_if(c, this, dirty)?;
-    let nodes = rd32(c, (this as u32).wrapping_add(MSM_NODES));
+    let nodes = c.read_object(this as u32, |m: &MultiSplineModifier| m.node_instances);
     let first = rd32(c, nodes);
     Ok(sx(first.wrapping_add(NODE_MATRIX)))
 }
@@ -658,13 +652,13 @@ fn update_node(
     wrf(c, st.wrapping_add(NS_DIR_SQ), dir_x * dir_x);
     wrf(c, st.wrapping_add(NS_DIR_SQ + 4), dir_y * dir_y);
 
-    let mode = rd32(c, at(MSM_MODE));
+    let mode = c.read_object(this, |m: &MultiSplineModifier| m.mode);
     let yaw = if mode.wrapping_sub(2) < 2 {
         zero - node_angle(c, dir_x, dir_y, GP_YAW_NEG, GP_YAW_POS, pi)?
     } else {
         zero
     };
-    let mode = rd32(c, at(MSM_MODE));
+    let mode = c.read_object(this, |m: &MultiSplineModifier| m.mode);
     let pitch = if mode == 1 || mode == 3 {
         let sq_x = rdf(c, st.wrapping_add(NS_DIR_SQ));
         let sq_y = rdf(c, st.wrapping_add(NS_DIR_SQ + 4));
@@ -675,14 +669,19 @@ fn update_node(
         zero
     };
 
-    let nodes = rd32(c, at(MSM_NODES));
+    let nodes = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
     let obj = rd32(c, nodes.wrapping_add(4 * index as u32));
     let roll = sin_cos(c, zero)?;
     let pitch = sin_cos(c, pitch)?;
     let yaw = sin_cos(c, yaw)?;
     write_node_matrix(c, obj, st, roll, pitch, yaw);
 
-    if !rdf(c, at(MSM_SPIN)).eq_s(zero) {
+    if !FpuF32(
+        c.read_object(this, |m: &MultiSplineModifier| m.spin)
+            .to_bits(),
+    )
+    .eq_s(zero)
+    {
         let Some(spin_rows) = spin_rows else {
             return Err(halt(
                 c,
@@ -719,7 +718,13 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
     let at = |o: u32| this.wrapping_add(o);
     let zero = FpuF32::ZERO;
 
-    let count = rd32(c, at(MSM_COUNT)) as i32;
+    let (count, start, spin) = c.read_object(this, |m: &MultiSplineModifier| {
+        (
+            m.count,
+            FpuF32(m.distance.to_bits()),
+            FpuF32(m.spin.to_bits()),
+        )
+    });
     if count > MAX_NODES as i32 {
         return Err(halt(
             c,
@@ -730,7 +735,7 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
     let length = c.read_object(at(MSM_PATH), PathFollower::length);
     let step = length.div(FpuF32::from_i32(count));
     let mut dist = [zero; MAX_NODES];
-    dist[0] = rdf(c, at(MSM_START));
+    dist[0] = start;
     let mut previous = dist[0];
     for d in dist.iter_mut().take(nodes).skip(1) {
         previous = previous + step;
@@ -744,15 +749,13 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
         }
     }
 
-    let spin = rdf(c, at(MSM_SPIN));
     let spin_rows = if spin.eq_s(zero) {
         None
     } else {
         Some(spin_matrix(c, spin)?)
     };
 
-    let count = rd32(c, at(MSM_COUNT)) as i32;
-    let states = rd32(c, at(MSM_STATES));
+    let (count, states) = c.read_object(this, |m: &MultiSplineModifier| (m.count, m.nodes));
     if count > 0 {
         let pi = lit(c, GP_PI);
         let computed = nodes.max(1);
@@ -768,13 +771,13 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
             update_node(c, this, st, index, dist[index], pi, &spin_rows)?;
             index += 1;
             st = st.wrapping_add(NS_STRIDE);
-            let count = rd32(c, at(MSM_COUNT)) as i32;
+            let count = c.read_object(this, |m: &MultiSplineModifier| m.count);
             if index as i32 >= count {
                 break;
             }
         }
     }
-    wr32(c, at(MSM_DIRTY), 0);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.dirty = 0);
     Ok(())
 }
 
@@ -909,6 +912,13 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// The typed words as the guest lays them out.
+    const MSM_COUNT: u32 = 0x04;
+    const MSM_MODE: u32 = 0x08;
+    const MSM_SPIN: u32 = 0x0c;
+    const MSM_START: u32 = 0x10;
+    const MSM_DIRTY: u32 = 0x30;
+    const MSM_STATES: u32 = 0x3c;
+    const MSM_NODES: u32 = 0x44;
     const NODE_MODIFIER_BLOCK: u32 = 0x1c;
     const POSITION_DIRTY: u32 = 0x44;
     const MAGNET_DIRTY: u32 = 0x50;
@@ -1877,6 +1887,7 @@ mod tests {
                 put32(c, p, w);
             }
             put32(c, this + MSM_NODES, PTRW[0]);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, this);
             if r.next_u32() % 3 == 0 {
                 mutate(c, ID_TRANSFORM, this + MSM_NODES, PTRW[1]);
             }
@@ -1995,6 +2006,7 @@ mod tests {
                     pick(r, &[0.5f32, 1.0, -0.7, 3.0, 0.001, 100.0]).to_bits()
                 };
                 nodes_scene(c, r, count, mode, spin);
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, MSM);
                 arm_random(c, r, &[], &[ID_EVAL]);
                 if r.next_u32() % 4 == 0 {
                     let nonzero = !FpuF32(spin).eq_s(FpuF32::ZERO);
@@ -2050,12 +2062,13 @@ mod tests {
             if let Some((to, with)) = write {
                 mutate(&mut c, ID_EVAL, to, with);
             }
+            crate::difftest::adopt_stale::<MultiSplineModifier>(&mut c, MSM);
             let result = multi_spline_modifier_update_nodes(&mut c, MSM as u64);
             assert!(result.is_err(), "case {seed}: the call must halt");
             assert_eq!(c.cop0[0], MARK, "case {seed}: the fatal hook ran");
             let ran = c.bus.read32(COUNTERS + 4 * ID_EVAL);
             assert_eq!(ran, calls, "case {seed}: path calls before the halt");
-            let dirty = c.bus.read32(MSM + MSM_DIRTY);
+            let dirty = c.live_object::<MultiSplineModifier>(MSM).unwrap().dirty;
             assert_eq!(dirty, 0x1234_5678, "case {seed}: dirty word kept");
         }
     }
