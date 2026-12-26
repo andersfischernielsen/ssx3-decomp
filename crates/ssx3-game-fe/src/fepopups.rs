@@ -5343,6 +5343,7 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3601_0000_0000 ^ u64::from(entry), 0);
         difftest::elf_image(c);
+        difftest::put_c_str(c, FORMAT_STRING_ID, "String %08x");
         install_fakes();
         c.hooks.miss = miss;
         c.hooks.jump_out = miss_jump;

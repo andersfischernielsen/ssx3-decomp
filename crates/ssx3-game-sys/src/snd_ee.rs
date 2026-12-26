@@ -2150,6 +2150,9 @@ pub(crate) mod tests {
         };
     }
 
+    /// The mark of a pass that is over.
+    const END_OF_PASS: u32 = 0xdead_0000;
+
     /// `WaitSema`: the old thread's wait for the next tick ends the old body (the pass is over).
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -2160,7 +2163,7 @@ pub(crate) mod tests {
             );
         }
         callee(c, 0x0042_3de0);
-        c.pc = 0xdead_0000;
+        c.pc = END_OF_PASS;
     }
 
     slots! {
@@ -2867,7 +2870,7 @@ pub(crate) mod tests {
     // -- 0x3c19a8 SND_EeThread ---------------------------------------------------------------------
 
     /// The old body from the wait's return (as the job entered it: registers of its prologue);
-    /// the wait that ends the pass ends the old body.
+    /// the wait that ends the pass ends the old body, which an idle pass leaves before the call.
     fn old_thread_pass(c: &mut Cpu) {
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
         for r in [S4, S5, S6] {
@@ -2877,10 +2880,14 @@ pub(crate) mod tests {
         c.g[S3][0] = sx(0x510000u32 - 0x5718);
         c.pc = 0x003c_19f0;
         ssx3_ee::s13::f_003c19a8__generated(c);
+        if c.pc == 0x003c_19e8 | ssx3_ee_rt::cpu::UNWIND {
+            c.pc = END_OF_PASS;
+        }
     }
 
     fn typed_thread_pass(c: &mut Cpu) {
         let _ = ee_thread_pass(c);
+        c.pc = END_OF_PASS;
     }
 
     /// Let [`ee_thread_pass`] mix on `c`, with every function it calls a fake.

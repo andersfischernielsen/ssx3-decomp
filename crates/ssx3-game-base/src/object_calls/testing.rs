@@ -396,7 +396,7 @@ mod tests {
             journal(c, Answer::V0);
         }
         fakes::boundary(caller, caller, 8, &|c, seed| {
-            machine(c, 1, seed, 0, 1);
+            machine(c, 1, seed, 0x0010_0008, 1);
             keep_v0(c, true);
         });
     }

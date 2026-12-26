@@ -1208,6 +1208,7 @@ mod tests {
             a_ps2_sound_manager_ctor,
             60,
             &|c, r, seed| {
+                c.pc = 0x002a_8c20;
                 let this = SM + 0x20 * (seed % 4);
                 fill(c, r, this, 0x330 / 4);
                 c.g[A0][0] = sx(this);
@@ -1333,6 +1334,7 @@ mod tests {
     #[test]
     fn ps2_sound_manager_pop_free_spu_block_boundary() {
         run_leaf(old_sm_pop_block, new_sm_pop_block, 120, &|c, r, seed| {
+            c.pc = 0x002a_92b8;
             let this = SM + 0x20 * (seed % 4);
             fill(c, r, this, 0x340 / 4);
             let head: u32 = [0, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000][(seed % 7) as usize];

@@ -244,6 +244,7 @@ mod tests {
             a_world_sound_collect_subtree,
             seeds,
             &|c, seed| {
+                c.pc = 0x002b_add0;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_add0, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 collect_fixture(c, &mut r, seed);

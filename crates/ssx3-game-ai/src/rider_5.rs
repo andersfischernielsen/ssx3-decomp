@@ -937,6 +937,7 @@ mod tests {
     #[test]
     fn rider_update_idle_look_anim_boundary() {
         run(old_idle, new_idle, 0x115d48, 1500, &|c, r, seed| {
+            c.pc = 0x0011_5d48;
             let clock = match seed % 8 {
                 0 => 0.0f32,
                 1 => 0.5,
@@ -1011,6 +1012,7 @@ mod tests {
     #[test]
     fn rider_empty_stance_hook_boundary() {
         run(old_hook, new_hook, 0x116930, 8, &|c, r, _| {
+            c.pc = 0x0011_6930;
             c.g[A0][0] = sx(r.next_u32());
         });
     }
@@ -1020,6 +1022,7 @@ mod tests {
     #[test]
     fn rider_create_focus_box_boundary() {
         run(old_focus, new_focus, 0x11bb40, 40, &|c, r, _| {
+            c.pc = 0x0011_bb40;
             put32(c, GAME_GP - GP_WORLD, WORLD);
             put32(c, WORLD + WORLD_GAME, OBJ_1);
             put32(c, OBJ_1 + 0xc, OBJ_2);
@@ -1035,6 +1038,7 @@ mod tests {
     #[test]
     fn rider_has_render_slot_boundary() {
         run(old_slot, new_slot, 0x11c0e0, 300, &|c, r, seed| {
+            c.pc = 0x0011_c0e0;
             let tick = match seed % 6 {
                 0 => u32::MAX,
                 1 => 0x8000_0000,
@@ -1068,6 +1072,7 @@ mod tests {
     #[test]
     fn rider_place_at_marker_boundary() {
         run(old_marker, new_marker, 0x11de60, 200, &|c, r, seed| {
+            c.pc = 0x0011_de60;
             for i in 0..8 {
                 let w = r.edge_f32();
                 put32(c, MARKER + 4 * i, w);
@@ -1088,6 +1093,7 @@ mod tests {
     #[test]
     fn rider_reset_motion_boundary() {
         run(old_reset, new_reset, 0x11df18, 300, &|c, r, seed| {
+            c.pc = 0x0011_df18;
             put32(c, THIS + R_ANIM, ANIM);
             put32(c, THIS + R_STATE, r.next_u32());
             put32(c, SEQ + SEQ_RESET_WORD, r.next_u32());

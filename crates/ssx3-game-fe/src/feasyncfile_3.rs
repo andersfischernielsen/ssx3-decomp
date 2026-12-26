@@ -6725,6 +6725,7 @@ mod checking_card_tests {
     fn setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3536_0000_0000, 3);
         difftest::elf_image(c);
+        difftest::put_c_str(c, CHECKING_CARD_NUMBER_FORMAT, "%d");
         install();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

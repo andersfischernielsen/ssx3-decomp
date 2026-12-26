@@ -929,7 +929,7 @@ mod tests {
     #[test]
     fn path_fatal_exit_boundary() {
         fakes::boundary(
-            ssx3_ee::s14::f_003d1608__generated,
+            |c| fakes::run_past_last_call(c, ssx3_ee::s14::f_003d1608__generated),
             a_path_fatal_exit,
             100,
             &|c, seed| {

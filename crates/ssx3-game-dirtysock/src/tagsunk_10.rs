@@ -1442,7 +1442,8 @@ mod tests {
 
     #[test]
     fn c_shared_login_man_mc_poll_boundary() {
-        fakes::boundary(old_mc_poll, new_mc_poll, 144, &|c, seed| {
+        let old = |c: &mut Cpu| fakes::run_past_last_call(c, old_mc_poll);
+        fakes::boundary(old, new_mc_poll, 144, &|c, seed| {
             let mut r = card_base(c, seed, 0x0026_6358);
             const MODES: [u32; 18] = [
                 0xa,

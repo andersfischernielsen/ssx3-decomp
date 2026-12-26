@@ -1390,6 +1390,7 @@ mod tests {
             clobber_vu(c);
             crate::snd::restore_vu0_context(c, ctx).expect("no unwind");
             store_vu(c);
+            c.pc = crate::difftest::RA;
         }
         let fix = |c: &mut Cpu, r: &mut Rng, _: u32| {
             let acc = plain_acc(r);

@@ -1317,6 +1317,7 @@ mod tests {
     #[test]
     fn rider_estimate_finish_time_boundary() {
         test_boundary(old_finish_time, new_finish_time, 800, &|c, seed| {
+            c.pc = 0x0012_2d78;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x122d78);
             rider_noise(c, &mut r);
             c.bus.write32(G + G_WORLD, WORLD);
@@ -1367,6 +1368,7 @@ mod tests {
     #[test]
     fn rider_estimate_final_score_boundary() {
         test_boundary(old_final_score, new_final_score, 800, &|c, seed| {
+            c.pc = 0x0012_2e50;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x122e50);
             rider_noise(c, &mut r);
             c.bus.write32(RIDER + R_METRIX, METRIX);
@@ -1396,6 +1398,7 @@ mod tests {
     #[test]
     fn rider_force_reset_boundary() {
         test_boundary(old_reset, new_reset, 100, &|c, seed| {
+            c.pc = 0x0012_35f8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1235f8);
             rider_noise(c, &mut r);
             c.bus.write32(RIDER + R_STATE, STATE);
@@ -1415,6 +1418,7 @@ mod tests {
     #[test]
     fn rider_update_from_script_boundary() {
         test_boundary(old_script, new_script, 300, &|c, seed| {
+            c.pc = 0x0012_3da8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x123da8);
             rider_noise(c, &mut r);
             let track = if r.next_u32() % 3 == 0 {
@@ -1435,6 +1439,7 @@ mod tests {
     #[test]
     fn quat_from_euler_boundary() {
         test_boundary(old_quat, new_quat, 400, &|c, seed| {
+            c.pc = 0x0012_41c0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1241c0);
             for i in 0..8u32 {
                 let w = r.next_u32();
@@ -1452,6 +1457,7 @@ mod tests {
     #[test]
     fn rider_stop_transition_boundary() {
         test_boundary(old_stop, new_stop, 400, &|c, seed| {
+            c.pc = 0x0012_5038;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125038);
             rider_noise(c, &mut r);
             c.bus.write32(G + G_WORLD, WORLD);
@@ -1486,6 +1492,7 @@ mod tests {
     #[test]
     fn rider_add_velocity_boundary() {
         test_boundary(old_add_vel, new_add_vel, 400, &|c, seed| {
+            c.pc = 0x0012_50a8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1250a8);
             rider_noise(c, &mut r);
             for i in 0..4u32 {
@@ -1513,6 +1520,7 @@ mod tests {
     #[test]
     fn rider_check_race_finish_boundary() {
         test_boundary(old_check, new_check, 1600, &|c, seed| {
+            c.pc = 0x0012_5228;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125228);
             rider_noise(c, &mut r);
             set_vt(c, &mut r, &[(SLOT_RACING, 0x0010_6828)]);
@@ -1572,6 +1580,7 @@ mod tests {
     #[test]
     fn rider_mark_quit_requested_boundary() {
         test_boundary(old_quit, new_quit, 300, &|c, seed| {
+            c.pc = 0x0012_53d0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1253d0);
             rider_noise(c, &mut r);
             set_vt(c, &mut r, &[(SLOT_AI_INDEX, 0x0010_6828)]);
@@ -1591,6 +1600,7 @@ mod tests {
     #[test]
     fn rider_set_boost_enabled_boundary() {
         test_boundary(old_boost, new_boost, 200, &|c, seed| {
+            c.pc = 0x0012_5958;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125958);
             rider_noise(c, &mut r);
             c.g[A0][0] = sx(RIDER);
@@ -1610,6 +1620,7 @@ mod tests {
     #[test]
     fn rider_apply_wind_force_boundary() {
         test_boundary(old_wind, new_wind, 1200, &|c, seed| {
+            c.pc = 0x0012_5970;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125970);
             rider_noise(c, &mut r);
             let g = GAME_GP;
@@ -1752,6 +1763,7 @@ mod tests {
     #[test]
     fn rider_empty_progress_hook_boundary() {
         test_boundary(old_empty, new_empty, 20, &|c, seed| {
+            c.pc = 0x0012_5ad0;
             let _ = init(c, seed, 0x5e07_0041_0000 ^ 0x125ad0);
         });
     }
@@ -1760,6 +1772,7 @@ mod tests {
     #[test]
     fn rider_get_sync_checksum_boundary() {
         test_boundary(old_sum, new_sum, 600, &|c, seed| {
+            c.pc = 0x0012_5ad8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125ad8);
             rider_noise(c, &mut r);
             for o in [0x110u32, 0x114, 0x118, 0x120, 0x124, 0x128, 0x12c] {
@@ -1784,6 +1797,7 @@ mod tests {
     #[test]
     fn player_get_trick_button_boundary() {
         test_boundary(old_trick, new_trick, 300, &|c, seed| {
+            c.pc = 0x0012_76f0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1276f0);
             let k = seed % 17;
             let mask = if k >= 15 {
@@ -1799,6 +1813,7 @@ mod tests {
     #[test]
     fn player_get_uber_grind_button_boundary() {
         test_boundary(old_uber, new_uber, 200, &|c, seed| {
+            c.pc = 0x0012_7848;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x127848);
             let k = seed % 6;
             let mask = if k >= 4 {
@@ -1814,6 +1829,7 @@ mod tests {
     #[test]
     fn player_pulse_rumble_boundary() {
         test_boundary(old_rumble, new_rumble, 400, &|c, seed| {
+            c.pc = 0x0012_78d0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1278d0);
             let cur = fl(&mut r, 2.0);
             c.bus.write32(PLAYER + P_RUMBLE, cur);
@@ -1832,6 +1848,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_arcade_say20a8_boundary() {
         test_boundary(old_say, new_say, 1200, &|c, seed| {
+            c.pc = 0x002a_3c00;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x2a3c00);
             c.bus.write32(GAME_GP + GP_SPEECH_HOOK, 0x0031_c128);
             let on = if r.next_u32() % 5 == 0 { 0 } else { 1 };

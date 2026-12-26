@@ -1730,8 +1730,9 @@ mod tests {
     // The old twin's syscall returns to the next instruction in the test machine; in the game
     // it never returns (the fallthrough into frame_dummy is unreachable). The fixture models
     // the non-returning syscall by unwinding at the trap, so the old body returns immediately;
-    // the typed body halts with the removed-thread-service diagnostic. Branches reached: the
-    // single halt path; not reached: the unreachable frame_dummy tail.
+    // the typed body halts with the removed-thread-service diagnostic (there too the fixture
+    // unwinds). Branches reached: the single halt path; not reached: the unreachable frame_dummy
+    // tail.
 
     fn old_exit_thread(c: &mut Cpu) {
         ssx3_ee::s00::f_001001d0__generated(c);
@@ -1750,7 +1751,10 @@ mod tests {
             8,
             &|c, seed| {
                 prepare(c, seed, ENTRY_EXIT_THREAD);
-                c.hooks.fatal = rec_fatal;
+                c.hooks.fatal = |c, pc, what| {
+                    rec_fatal(c, pc, what);
+                    c.pc = 0xdead_0000;
+                };
                 c.hooks.syscall = |c: &mut Cpu, _at: u32| {
                     c.pc = 0xdead_0000;
                 };

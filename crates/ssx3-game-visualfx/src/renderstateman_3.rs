@@ -1031,7 +1031,10 @@ mod tests {
             old_update,
             new_update,
             64,
-            &|c, seed| ai_fx_setup(c, seed, 0x10),
+            &|c, seed| {
+                c.pc = 0x002f_04b0;
+                ai_fx_setup(c, seed, 0x10)
+            },
             value_map,
             &[],
         );
@@ -1052,7 +1055,10 @@ mod tests {
             old_render,
             new_render,
             64,
-            &|c, seed| ai_fx_setup(c, seed, 0x18),
+            &|c, seed| {
+                c.pc = 0x002f_04e0;
+                ai_fx_setup(c, seed, 0x18)
+            },
             value_map,
             &[],
         );
@@ -1095,7 +1101,10 @@ mod tests {
             old_air_ctor,
             new_air_ctor,
             48,
-            &|c, seed| air_ctor_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002e_f3b0;
+                air_ctor_setup(c, seed)
+            },
             air_ctor_map,
             &[],
         );
@@ -1212,6 +1221,7 @@ mod tests {
     #[test]
     fn c_air_streamer_fx_dtor_boundary() {
         fakes::boundary(old_air_dtor, new_air_dtor, 96, &|c, seed| {
+            c.pc = 0x002e_f530;
             air_dtor_setup(c, seed)
         });
     }
@@ -1243,7 +1253,10 @@ mod tests {
             old_ps2_ctor,
             new_ps2_ctor,
             32,
-            &|c, seed| ps2_ctor_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002f_0548;
+                ps2_ctor_setup(c, seed)
+            },
             ps2_ctor_map,
             &[],
         );

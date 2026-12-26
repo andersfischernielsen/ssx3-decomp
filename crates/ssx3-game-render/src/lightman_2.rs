@@ -1590,13 +1590,13 @@ mod tests {
     // Leaves (no calls; boundary_mapped with the kernel map): random registers/object bytes,
     // v0 and all RAM unchanged.
 
-    fn empty_hook_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu)) {
+    fn empty_hook_boundary(entry: u32, old: fn(&mut Cpu), new: fn(&mut Cpu)) {
         fakes::boundary_mapped(
             old,
             new,
             24,
             &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_dc50);
+                let mut r = prepare(c, seed, entry);
                 fill(c, &mut r, F + 0x10000, 0x100 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x10000 + (seed % 4) * 4) as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1635,22 +1635,22 @@ mod tests {
 
     #[test]
     fn light_man_empty_hook_a_boundary() {
-        empty_hook_boundary(old_empty_hook_a, new_empty_hook_a);
+        empty_hook_boundary(0x0038_dc50, old_empty_hook_a, new_empty_hook_a);
     }
 
     #[test]
     fn light_man_empty_hook_b_boundary() {
-        empty_hook_boundary(old_empty_hook_b, new_empty_hook_b);
+        empty_hook_boundary(0x0038_dc58, old_empty_hook_b, new_empty_hook_b);
     }
 
     #[test]
     fn light_man_empty_hook_c_boundary() {
-        empty_hook_boundary(old_empty_hook_c, new_empty_hook_c);
+        empty_hook_boundary(0x0038_dc60, old_empty_hook_c, new_empty_hook_c);
     }
 
     #[test]
     fn light_man_empty_hook_d_boundary() {
-        empty_hook_boundary(old_empty_hook_d, new_empty_hook_d);
+        empty_hook_boundary(0x0038_dc68, old_empty_hook_d, new_empty_hook_d);
     }
 
     // --- LightMan_v05. ------------------------------------------------------------------------

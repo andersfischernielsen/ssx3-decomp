@@ -1952,14 +1952,28 @@ mod tests {
 
     /// The kinds 0 to 8 (every table entry: none, fade, four wipes, the random wipe, the white
     /// fade, none), 9 and 0xfffffff0 (none); the modes 0 (red), 1 (white) and 2 (the old body
-    /// reads stale stack words: the stack is zero here, and typed leaves zero). The image is
-    /// loaded for the jump table.
+    /// reads stale stack words: the stack is zero here, and typed leaves zero). The jump
+    /// table holds the game's arms.
     #[test]
     fn get_transition_target_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0027a4a0__generated);
         store_v0!(t, a_get_transition_target);
         run(o, t, 0x0027_a4a0, &|c, r| {
             crate::difftest::elf_image(c);
+            let arms = [
+                TRANSITION_NONE,
+                TRANSITION_FADE,
+                TRANSITION_WIPE_LEFT,
+                TRANSITION_WIPE_RIGHT,
+                TRANSITION_WIPE_UP,
+                TRANSITION_WIPE_DOWN,
+                TRANSITION_WIPE_RANDOM,
+                TRANSITION_WHITE_FADE,
+                TRANSITION_NONE,
+            ];
+            for (i, target) in arms.into_iter().enumerate() {
+                put32(c, TRANSITION_TABLE + 4 * i as u32, target);
+            }
             arm(c);
             ans(c, TRANSITION_NEW, DATA + 0x2_1000);
             let kind = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xffff_fff0]);

@@ -2809,7 +2809,10 @@ mod status_value_tests {
         }
         // Missing/empty stream, zero rate, buffered frames, no data rate, file bytes below/above
         // the cap, and nonzero frames whose milliseconds truncate to zero.
-        fakes::boundary(pointer, owned, 8, &|c, case| setup(c, case, STREAM_VALUES));
+        fakes::boundary(pointer, owned, 8, &|c, case| {
+            fakes::may_not_return();
+            setup(c, case, STREAM_VALUES)
+        });
     }
 
     #[test]
@@ -2836,7 +2839,10 @@ mod status_value_tests {
             check_request(c, status.code);
         }
         // Negative handle, missing stream/request, inactive request, and current/queued rates.
-        fakes::boundary(pointer, owned, 6, &|c, case| setup(c, case, REQUEST_VALUES));
+        fakes::boundary(pointer, owned, 6, &|c, case| {
+            fakes::may_not_return();
+            setup(c, case, REQUEST_VALUES)
+        });
     }
 
     fn keep(_: &mut Cpu, _: &[u64; 7]) -> Map {

@@ -1295,7 +1295,7 @@ mod tests {
     const FREE: u32 = F + 0x5000;
     const SUN: u32 = F + 0x6000;
     const ARG: u32 = F + 0x7000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     // --- Gated fakes. -------------------------------------------------------------------------
 

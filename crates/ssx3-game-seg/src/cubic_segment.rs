@@ -75,6 +75,7 @@ mod tests {
             |c| keep_result(c, a_eval_segment),
             500,
             &|c, seed| {
+                c.pc = 0x0031_d5a8;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 for i in 0..5 {
                     let v = if seed % 3 == 0 {

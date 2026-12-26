@@ -1465,6 +1465,7 @@ mod tests {
             new_profile_size,
             16,
             &|c, seed| {
+                c.pc = 0x0015_2ba8;
                 let _ = fakes::machine(c, seed, MAGIC as u64 ^ 0x152ba8, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
@@ -1554,6 +1555,7 @@ mod tests {
             new_system_size,
             16,
             &|c, seed| {
+                c.pc = 0x0015_2948;
                 let _ = fakes::machine(c, seed, MAGIC as u64 ^ 0x152948, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },

@@ -768,7 +768,7 @@ mod tests {
     const CTRL_VT_AT: u32 = CTRL + 8;
     const CTRL_NEW_VT: u32 = CTRL + 12;
     const RESULT: u32 = BASE + 0x3f80;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);

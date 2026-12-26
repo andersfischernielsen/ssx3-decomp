@@ -754,7 +754,7 @@ mod tests {
     const HUD: u32 = DATA + 0x13000;
     const RIDER: u32 = DATA + 0x15000;
     /// Where a fake that unwinds leaves `pc` (not the return address).
-    const UNWOUND_PC: u32 = 0x0010_0100;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
     /// The fake that stands for a snapshot's load method, and the address it is hooked at.
     const LOAD_METHOD: u32 = 14;
     const LOAD_METHOD_AT: u32 = 0x0011_d660;

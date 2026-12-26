@@ -1605,6 +1605,7 @@ mod tests {
             new_font_draw_text_f,
             32,
             &|c, seed| {
+                c.pc = 0x0039_1c48;
                 let mut r = prepare_armed(c, seed, 0x0039_1c48);
                 let font = high_bits(&mut r, seed) | (OBJ + 0x100) as u64;
                 let fmt = high_bits(&mut r, seed / 2) | (OBJ + 0x200) as u64;
@@ -1638,6 +1639,7 @@ mod tests {
             new_font_draw_text_right,
             32,
             &|c, seed| {
+                c.pc = 0x0039_2a60;
                 let mut r = prepare_armed(c, seed, 0x0039_2a60);
                 let str_at = OBJ + 0x200;
                 fill(c, &mut r, OBJ, 0x40 / 4);
@@ -1763,7 +1765,10 @@ mod tests {
             old_font_draw_text_centered_f,
             new_font_draw_text_centered_f,
             32,
-            &|c, seed| setup_draw_formatted(c, seed, 0x0039_29f8),
+            &|c, seed| {
+                c.pc = 0x0039_29f8;
+                setup_draw_formatted(c, seed, 0x0039_29f8)
+            },
         );
     }
 
@@ -1781,7 +1786,10 @@ mod tests {
             old_font_draw_text_right_f,
             new_font_draw_text_right_f,
             32,
-            &|c, seed| setup_draw_formatted(c, seed, 0x0039_2b40),
+            &|c, seed| {
+                c.pc = 0x0039_2b40;
+                setup_draw_formatted(c, seed, 0x0039_2b40)
+            },
         );
     }
 
@@ -1847,6 +1855,7 @@ mod tests {
             new_font_get_char_width,
             96,
             &|c, seed| {
+                c.pc = 0x0039_2ba8;
                 let mut r = prepare(c, seed, 0x0039_2ba8);
                 let ch = setup_glyphs(c, &mut r, seed, false);
                 c.g[A0][0] = high_bits(&mut r, seed) | GLYPH_TABLE as u64;
@@ -1872,6 +1881,7 @@ mod tests {
             new_font_get_char_width_w,
             96,
             &|c, seed| {
+                c.pc = 0x0039_2c60;
                 let mut r = prepare(c, seed, 0x0039_2c60);
                 let ch = setup_glyphs(c, &mut r, seed, true);
                 c.g[A0][0] = high_bits(&mut r, seed) | GLYPH_TABLE as u64;
@@ -1902,6 +1912,7 @@ mod tests {
             new_fx_trail_reset,
             48,
             &|c, seed| {
+                c.pc = 0x0039_2d18;
                 let mut r = prepare(c, seed, 0x0039_2d18);
                 let trail = OBJ + 4 * (seed % 2);
                 fill(c, &mut r, trail, 0x108 / 4);
@@ -1927,6 +1938,7 @@ mod tests {
             new_fxtrail_add_point,
             64,
             &|c, seed| {
+                c.pc = 0x0039_2d90;
                 let mut r = prepare(c, seed, 0x0039_2d90);
                 let state = OBJ;
                 let vec = OBJ + 0x1000 + 4 * (seed % 2);
@@ -1963,6 +1975,7 @@ mod tests {
             new_renderer_build_sine_table,
             4,
             &|c, seed| {
+                c.pc = 0x0039_2df0;
                 let mut r = prepare_armed(c, seed, 0x0039_2df0);
                 put32(c, GAME_GP.wrapping_sub(GP_SINE_STEP), 0x3c49_0fdb);
                 let table = OBJ + 0x1000;
@@ -1992,6 +2005,7 @@ mod tests {
             new_graphics_man_set_screen_offset,
             64,
             &|c, seed| {
+                c.pc = 0x0039_3fb8;
                 let mut r = prepare(c, seed, 0x0039_3fb8);
                 fill(c, &mut r, OBJ, 8);
                 let pick = |r: &mut Rng, mode: u32| -> u32 {
@@ -2030,6 +2044,7 @@ mod tests {
             new_graphics_man_get_screen_offset_x,
             96,
             &|c, seed| {
+                c.pc = 0x0039_3fd8;
                 let mut r = prepare(c, seed, 0x0039_3fd8);
                 put32(c, OBJ, r.edge_f32());
                 put32(c, OBJ + 4, r.edge_f32());
@@ -2055,6 +2070,7 @@ mod tests {
             new_graphics_man_get_screen_offset_y,
             96,
             &|c, seed| {
+                c.pc = 0x0039_3ff0;
                 let mut r = prepare(c, seed, 0x0039_3ff0);
                 put32(c, OBJ, r.edge_f32());
                 put32(c, OBJ + 4, r.edge_f32());
@@ -2080,6 +2096,7 @@ mod tests {
             new_graphics_man_v58,
             32,
             &|c, seed| {
+                c.pc = 0x0039_42a0;
                 let mut r = prepare(c, seed, 0x0039_42a0);
                 fill(c, &mut r, OBJ, 8);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -2109,6 +2126,7 @@ mod tests {
             new_grid_mesh_base_base_dtor,
             32,
             &|c, seed| {
+                c.pc = 0x0039_4b38;
                 let mut r = prepare_armed(c, seed, 0x0039_4b38);
                 fill(c, &mut r, OBJ, 4);
                 let flags = match seed % 4 {
@@ -2138,6 +2156,7 @@ mod tests {
             new_grid_mesh_base_call_v22,
             64,
             &|c, seed| {
+                c.pc = 0x0039_4b98;
                 let mut r = prepare(c, seed, 0x0039_4b98);
                 let vtable = OBJ + 0x2000;
                 fill(c, &mut r, OBJ, 8);
@@ -2185,6 +2204,7 @@ mod tests {
             new_light_man_init_instances,
             48,
             &|c, seed| {
+                c.pc = 0x0039_4c98;
                 let mut r = prepare_armed(c, seed, 0x0039_4c98);
                 fill(c, &mut r, OBJ, 0x20 / 4);
                 let n = match seed % 6 {
@@ -2216,6 +2236,7 @@ mod tests {
             new_light_man_free_instances,
             48,
             &|c, seed| {
+                c.pc = 0x0039_4ce8;
                 let mut r = prepare_armed(c, seed, 0x0039_4ce8);
                 fill(c, &mut r, OBJ, 8);
                 let list = if seed % 3 == 0 {
@@ -2249,6 +2270,7 @@ mod tests {
             new_light_man_next_id,
             64,
             &|c, seed| {
+                c.pc = 0x0039_4d18;
                 let mut r = prepare(c, seed, 0x0039_4d18);
                 fill(c, &mut r, OBJ, 8);
                 put32(c, OBJ + 8, r.next_u32());
@@ -2290,6 +2312,7 @@ mod tests {
             new_defer_man_intern_state,
             96,
             &|c, seed| {
+                c.pc = 0x0039_4ed0;
                 let mut r = prepare(c, seed, 0x0039_4ed0);
                 // Pass 0 on the first seed (an empty chain), random ones after.
                 let pass = if seed == 0 { 0 } else { r.next_u32() };
@@ -2369,6 +2392,7 @@ mod tests {
             new_defer_man_find_bucket,
             96,
             &|c, seed| {
+                c.pc = 0x0039_5000;
                 let mut r = prepare(c, seed, 0x0039_5000);
                 // Pass 0 on seed 8 (a hit at the head), random ones on the others.
                 let pass = if seed == 8 { 0 } else { r.next_u32() };
@@ -2465,6 +2489,7 @@ mod tests {
             new_ps2_graphics_man_copy_view_state,
             32,
             &|c, seed| {
+                c.pc = 0x0039_50c0;
                 let mut r = prepare(c, seed, 0x0039_50c0);
                 let dst = FIX + 0x1_0000;
                 let src = FIX + 0x1_4000;
@@ -2497,6 +2522,7 @@ mod tests {
             new_ps2_graphics_man_get_screen_width,
             64,
             &|c, seed| {
+                c.pc = 0x0039_5330;
                 let mut r = prepare(c, seed, 0x0039_5330);
                 let table = OBJ + 0x4000;
                 fill(c, &mut r, OBJ, 0x5a00 / 4);
@@ -2529,6 +2555,7 @@ mod tests {
             new_ps2_graphics_man_get_screen_height,
             64,
             &|c, seed| {
+                c.pc = 0x0039_5350;
                 let mut r = prepare(c, seed, 0x0039_5350);
                 let table = OBJ + 0x4000;
                 fill(c, &mut r, OBJ, 0x5a00 / 4);
@@ -2566,6 +2593,7 @@ mod tests {
             new_ps2_graphics_man_set_lighting,
             32,
             &|c, seed| {
+                c.pc = 0x0039_54d0;
                 let mut r = prepare(c, seed, 0x0039_54d0);
                 let src = OBJ + 0x8000;
                 fill(c, &mut r, OBJ, 0x6c60 / 4);
@@ -2600,6 +2628,7 @@ mod tests {
             new_ps2_graphics_man_push_matrix,
             48,
             &|c, seed| {
+                c.pc = 0x0039_56e8;
                 let mut r = prepare(c, seed, 0x0039_56e8);
                 let top = OBJ + 0x4000;
                 fill(c, &mut r, OBJ, 0x1400 / 4);
@@ -2628,6 +2657,7 @@ mod tests {
             new_ps2_graphics_man_load_matrix,
             48,
             &|c, seed| {
+                c.pc = 0x0039_5c38;
                 let mut r = prepare(c, seed, 0x0039_5c38);
                 let dst = OBJ + 0x4000;
                 let m = OBJ + 0x5000;
@@ -2659,6 +2689,7 @@ mod tests {
             new_ps2_graphics_man_mult_matrix,
             64,
             &|c, seed| {
+                c.pc = 0x0039_5c70;
                 let mut r = prepare(c, seed, 0x0039_5c70);
                 let dst = OBJ + 0x4000;
                 let m = OBJ + 0x5000;
@@ -2690,6 +2721,7 @@ mod tests {
             new_ps2_graphics_man_load_identity,
             48,
             &|c, seed| {
+                c.pc = 0x0039_5cf0;
                 let mut r = prepare(c, seed, 0x0039_5cf0);
                 let dst = OBJ + 0x4000;
                 fill(c, &mut r, OBJ, 0x6ba0 / 4);
@@ -2722,6 +2754,7 @@ mod tests {
             new_ps2_graphics_man_translate,
             64,
             &|c, seed| {
+                c.pc = 0x0039_5d28;
                 let mut r = prepare(c, seed, 0x0039_5d28);
                 let dst = OBJ + 0x4000;
                 let v = OBJ + 0x5000;

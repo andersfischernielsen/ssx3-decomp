@@ -717,7 +717,7 @@ mod tests {
     /// `particle_30`).
     const GATE: u32 = DATA + 0x3a70;
     const MAGIC: u32 = 0x5e25_0038;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const UNWIND_MARKER: u64 = 0xdead_beef_dead_beef;
 
     /// This module's private fixture range: `DATA + 0x14c_0000 .. DATA + 0x150_0000`. The

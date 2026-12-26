@@ -2184,6 +2184,7 @@ mod tests {
             if corrupt {
                 let idx = ((seed / 17) % 5) as u32;
                 put32(c, LOCKED_SWITCH_TABLE + 4 * idx, 0xdead_beef);
+                fakes::may_not_return();
             }
             let kind: u64 = if corrupt {
                 3 + ((seed / 17) % 5) as u64

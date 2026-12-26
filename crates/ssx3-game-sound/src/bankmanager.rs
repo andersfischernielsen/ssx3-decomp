@@ -1393,6 +1393,7 @@ mod tests {
             a_snd_bank_set_memory,
             48,
             &|c, seed| {
+                c.pc = 0x0028_b588;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1441,6 +1442,7 @@ mod tests {
             a_snd_bank_free_memory,
             40,
             &|c, seed| {
+                c.pc = 0x0028_b650;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1468,6 +1470,7 @@ mod tests {
             a_snd_bank_link,
             48,
             &|c, seed| {
+                c.pc = 0x0028_b6c8;
                 let mut r = mach(c, seed);
                 let a = FIX + 0x12_000;
                 let b = FIX + 0x13_000;
@@ -1499,6 +1502,7 @@ mod tests {
             a_snd_bank_unlink,
             48,
             &|c, seed| {
+                c.pc = 0x0028_b730;
                 let mut r = mach(c, seed);
                 let bank = FIX + 0x12_000;
                 let next = FIX + 0x14_000;
@@ -1532,6 +1536,7 @@ mod tests {
             a_snd_bank_load_from_memory,
             24,
             &|c, seed| {
+                c.pc = 0x0028_b788;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1550,6 +1555,7 @@ mod tests {
             a_snd_bank_unload_memory,
             40,
             &|c, seed| {
+                c.pc = 0x0028_b7e0;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1577,6 +1583,7 @@ mod tests {
             a_snd_bank_is_loaded_with_name,
             48,
             &|c, seed| {
+                c.pc = 0x0028_b830;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1605,6 +1612,7 @@ mod tests {
             a_snd_bank_release,
             40,
             &|c, seed| {
+                c.pc = 0x0028_b878;
                 let mut r = mach(c, seed);
                 let bank = BANK;
                 fill(c, &mut r, bank, 0x18);
@@ -1630,6 +1638,7 @@ mod tests {
             a_snd_bank_man_init_load_request,
             32,
             &|c, seed| {
+                c.pc = 0x0028_b930;
                 let mut r = mach(c, seed);
                 let req = REQ;
                 fill(c, &mut r, req, 0x10);
@@ -1654,6 +1663,7 @@ mod tests {
             a_snd_bank_man_load_bank_async,
             48,
             &|c, seed| {
+                c.pc = 0x0028_bd10;
                 let mut r = mach(c, seed);
                 fill(c, &mut r, BANKS, 0x80);
                 for i in 0..4u32 {
@@ -1677,6 +1687,7 @@ mod tests {
             a_snd_bank_man_set_bank_memory,
             24,
             &|c, seed| {
+                c.pc = 0x0028_bda8;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_BANK_SET_MEMORY, &[0]);
@@ -1694,6 +1705,7 @@ mod tests {
             a_snd_bank_man_free_bank_memory,
             24,
             &|c, seed| {
+                c.pc = 0x0028_bde0;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_BANK_FREE_MEMORY, &[0]);
@@ -1711,6 +1723,7 @@ mod tests {
             a_snd_bank_man_unload_memory_bank,
             24,
             &|c, seed| {
+                c.pc = 0x0028_be90;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_BANK_UNLOAD_MEMORY, &[0]);
@@ -1728,6 +1741,7 @@ mod tests {
             a_snd_bank_man_release_bank,
             24,
             &|c, seed| {
+                c.pc = 0x0028_beb8;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_BANK_RELEASE, &[0]);
@@ -1745,6 +1759,7 @@ mod tests {
             a_snd_bank_man_get_bank_buffer,
             24,
             &|c, seed| {
+                c.pc = 0x0028_bee0;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_GET_BUFFER, &[FIX + 0x0c00]);
@@ -1761,6 +1776,7 @@ mod tests {
             a_snd_bank_man_get_bank_buffer_size,
             24,
             &|c, seed| {
+                c.pc = 0x0028_bf10;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_GET_BUFFER_SIZE, &[0x1234]);
@@ -1778,6 +1794,7 @@ mod tests {
             a_snd_bank_man_init_bank_request,
             24,
             &|c, seed| {
+                c.pc = 0x0028_bf38;
                 let mut r = mach(c, seed);
                 put32(c, SELF + MAN_BANKS, BANKS);
                 script(c, ID_INIT_LOAD_REQUEST, &[0]);
@@ -1806,6 +1823,7 @@ mod tests {
             a_ssx_audio_system_play_peak_transition_music,
             24,
             &|c, seed| {
+                c.pc = 0x0028_cd48;
                 let mut r = mach(c, seed);
                 let delta1 = (r.next_u32() % 8) * 4;
                 let delta2 = (r.next_u32() % 8) * 4;
@@ -1832,6 +1850,7 @@ mod tests {
             a_ssx_audio_system_update_music_tier,
             48,
             &|c, seed| {
+                c.pc = 0x0028_d5a0;
                 let mut r = mach(c, seed);
                 let tier = r.next_u32();
                 let idle = seed % 6 == 0;
@@ -1874,6 +1893,7 @@ mod tests {
             a_ssx_audio_system_confirm_music_trigger,
             48,
             &|c, seed| {
+                c.pc = 0x0028_d740;
                 let mut r = mach(c, seed);
                 let req = r.next_u32();
                 let delta = (r.next_u32() % 8) * 4;
@@ -1925,6 +1945,7 @@ mod tests {
             a_ssx_audio_system_is_game_music_enabled,
             40,
             &|c, seed| {
+                c.pc = 0x0028_d960;
                 let _ = mach(c, seed);
                 put32(
                     c,
@@ -1957,6 +1978,7 @@ mod tests {
             a_ssx_audio_system_set_music_state,
             32,
             &|c, seed| {
+                c.pc = 0x0028_def0;
                 let _ = mach(c, seed);
                 let (old, new) = cases[seed as usize % cases.len()];
                 put32(c, SELF + AUDIO_MUSIC_STATE, old);
@@ -1976,6 +1998,7 @@ mod tests {
             a_ssx_audio_system_end_script_music,
             40,
             &|c, seed| {
+                c.pc = 0x0028_e888;
                 let mut r = mach(c, seed);
                 let handle = if seed % 4 == 0 { 0 } else { r.next_u32() | 1 };
                 put32(c, SELF + AUDIO_SCRIPT_MUSIC, handle);
@@ -1994,6 +2017,7 @@ mod tests {
             a_ssx_audio_system_restart_peak_music,
             24,
             &|c, seed| {
+                c.pc = 0x0028_ef90;
                 let mut r = mach(c, seed);
                 put32(c, SELF + AUDIO_6258, r.next_u32());
                 put32(c, SELF + AUDIO_577C, r.next_u32());
@@ -2020,6 +2044,7 @@ mod tests {
             a_ssx_audio_system_on_replay_begin,
             48,
             &|c, seed| {
+                c.pc = 0x0028_f200;
                 let mut r = mach(c, seed);
                 put32(c, SELF + AUDIO_REPLAY_PLAYING, r.next_u32());
                 put32(c, SELF + AUDIO_REPLAY_PENDING, r.next_u32());
@@ -2081,6 +2106,7 @@ mod tests {
             a_ssx_audio_system_on_replay_end,
             40,
             &|c, seed| {
+                c.pc = 0x0028_f2c0;
                 let mut r = mach(c, seed);
                 let delta = (r.next_u32() % 8) * 4;
                 put32(c, SELF + AUDIO_MIXER_VT, VT);
@@ -2111,6 +2137,7 @@ mod tests {
             a_ssx_audio_system_on_music_post_event,
             48,
             &|c, seed| {
+                c.pc = 0x0028_f328;
                 let mut r = mach(c, seed);
                 let delta = (r.next_u32() % 8) * 4;
                 put32(c, SELF + AUDIO_MIXER_VT, VT);
@@ -2150,6 +2177,7 @@ mod tests {
             a_ssx_audio_system_stop_fe_music,
             24,
             &|c, seed| {
+                c.pc = 0x0028_f520;
                 let _ = mach(c, seed);
                 script(c, ID_IS_MUSIC_ENABLED, &[seed % 2]);
                 script(c, ID_STOP_SONG, &[0]);
@@ -2167,6 +2195,7 @@ mod tests {
             a_ssx_audio_system_set_selected_peak,
             32,
             &|c, seed| {
+                c.pc = 0x0028_f558;
                 let mut r = mach(c, seed);
                 let id = r.next_u32();
                 let iface = if seed % 4 == 0 { 0 } else { FIX + 0xc200 };
@@ -2189,6 +2218,7 @@ mod tests {
             a_ssx_audio_system_on_event_select_exit,
             48,
             &|c, seed| {
+                c.pc = 0x0028_f678;
                 let mut r = mach(c, seed);
                 let (has_sfx, negative, resume, group5) = match seed % 8 {
                     0 => (false, true, r.next_u32() % 2, 0),
@@ -2227,6 +2257,7 @@ mod tests {
             a_ssx_audio_system_unload_loading_screen_bank,
             24,
             &|c, seed| {
+                c.pc = 0x0028_f730;
                 let mut r = mach(c, seed);
                 let _ = r.next_u32();
                 put32(c, SELF + AUDIO_PLAYER, FIX + 0xc300);

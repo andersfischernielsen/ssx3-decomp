@@ -150,12 +150,13 @@ mod tests {
         sweep(ssx3_ee::s10::f_0031c228__generated, a_atan);
     }
 
-    fn boundary(original: GuestFn, typed: GuestFn) {
+    fn boundary(entry: u32, original: GuestFn, typed: GuestFn) {
         fakes::boundary_mapped(
             original,
             typed,
             SEEDS,
             &|c, seed| {
+                c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
                 c.f[12] = r.edge_f32();
@@ -176,10 +177,12 @@ mod tests {
     #[test]
     fn both_are_leaves() {
         boundary(
+            0x0031_c128,
             |c| keep_result(c, ssx3_ee::s10::f_0031c128__generated),
             |c| keep_result(c, a_asin),
         );
         boundary(
+            0x0031_c228,
             |c| keep_result(c, ssx3_ee::s10::f_0031c228__generated),
             |c| keep_result(c, a_atan),
         );

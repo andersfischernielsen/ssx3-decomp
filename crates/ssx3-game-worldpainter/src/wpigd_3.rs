@@ -318,7 +318,7 @@ mod tests {
     const CTRL_UNWIND_AT: u32 = CTRL;
     /// Number of virtual calls the fixture has seen.
     const CTRL_COUNT: u32 = CTRL + 4;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);

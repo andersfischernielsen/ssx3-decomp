@@ -1325,6 +1325,7 @@ mod tests {
                 new_rewards_file_load,
                 100,
                 &|c, seed| {
+                    c.pc = 0x0015_ad58;
                     let mut r = fakes::machine(c, seed, 0x15_ad58, 5);
                     load_callees();
                     let (out, world) = (DATA + 0x4_0100, DATA + 0x4_0200);

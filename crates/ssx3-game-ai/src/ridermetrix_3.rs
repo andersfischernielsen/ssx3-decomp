@@ -828,7 +828,7 @@ mod tests {
     const P2: u32 = DATA + 0x18200;
     const P3: u32 = DATA + 0x18400;
     /// Where a fake that unwinds leaves `pc` (not the return address).
-    const UNWOUND_PC: u32 = 0x0010_0100;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 

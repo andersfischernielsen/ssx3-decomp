@@ -750,6 +750,7 @@ mod tests {
             a_draw_glyphs(c);
         }
         let setup = |c: &mut Cpu, seed: u32| {
+            c.pc = 0x0037_8808;
             setup(c, seed);
         };
         fakes::boundary(old_entry, new_entry, 64, &setup);

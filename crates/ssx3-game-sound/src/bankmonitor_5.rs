@@ -949,6 +949,7 @@ mod tests {
             0x003d_5508,
             300,
             &|c, r, seed| {
+                c.pc = 0x003d_5508;
                 c.bus
                     .write8(PATH_INITED, if seed % 11 == 0 { 0 } else { 1 });
                 c.bus.write32(
@@ -1027,6 +1028,7 @@ mod tests {
             0x002a_d888,
             80,
             &|c, r, seed| {
+                c.pc = 0x002a_d888;
                 let timer = TIMER_REC;
                 fill(c, r, timer, 0x30);
                 c.g[A0][0] = sx(timer);
@@ -1053,6 +1055,7 @@ mod tests {
         wrapped!(old_free, ssx3_ee::s08::f_002adc30__generated);
         wrapped!(new_free, a_bank_monitor_find_free_timer);
         run(old_free, new_free, 0x002a_dc30, 160, &|c, r, seed| {
+            c.pc = 0x002a_dc30;
             let self_ = TIMERS_SELF;
             fill(c, r, self_, 0x240);
             let none_free = seed % 8 == 0;
@@ -1087,6 +1090,7 @@ mod tests {
         wrapped!(old_lang, ssx3_ee::s08::f_002b03b8__generated);
         wrapped!(new_lang, a_speech_get_language_from_suffix);
         run(old_lang, new_lang, 0x002b_03b8, 120, &|c, r, seed| {
+            c.pc = 0x002b_03b8;
             fill(c, r, STRING - 0x40, 0x60);
             if seed % 9 == 8 {
                 c.bus.write8(STRING - 1, b'_');
@@ -1130,6 +1134,7 @@ mod tests {
         wrapped!(old_wait, ssx3_ee::s08::f_002b1348__generated);
         wrapped!(new_wait, a_speech_system_stream_wait_callback);
         run(old_wait, new_wait, 0x002b_1348, 160, &|c, r, seed| {
+            c.pc = 0x002b_1348;
             c.bus.write32(GAME_GP + STREAM_GP_SND, P_CHAIN);
             c.bus.write32(P_CHAIN, Q_CHAIN);
             c.bus.write32(Q_CHAIN, BASE_CHAIN);
@@ -1190,6 +1195,7 @@ mod tests {
         wrapped!(old_apply, ssx3_ee::s08::f_002b1520__generated);
         wrapped!(new_apply, a_speech_system_apply_event_context);
         run(old_apply, new_apply, 0x002b_1520, 260, &|c, r, seed| {
+            c.pc = 0x002b_1520;
             let self_ = SELF_AE;
             c.bus.write32(self_ + SPEECH_INSTANCES, SLOTS_ARR);
             for i in 0..4u32 {
@@ -1266,6 +1272,7 @@ mod tests {
         wrapped!(old_start, ssx3_ee::s08::f_002b1268__generated);
         wrapped!(new_start, a_speech_system_stream_start_callback);
         run(old_start, new_start, 0x002b_1268, 200, &|c, r, seed| {
+            c.pc = 0x002b_1268;
             let self_ = SELF_A;
             let msg = MSG;
             let entry = ENTRY;
@@ -1325,6 +1332,7 @@ mod tests {
             0x002a_d940,
             50,
             &|c, r, _seed| {
+                c.pc = 0x002a_d940;
                 let timer = TIMER_REC;
                 fill(c, r, timer, 4);
                 c.g[A0][0] = sx(timer);
@@ -1339,6 +1347,7 @@ mod tests {
         wrapped!(old_ready, ssx3_ee::s08::f_002b0e28__generated);
         wrapped!(new_ready, a_speech_system_is_instance_ready);
         run(old_ready, new_ready, 0x002b_0e28, 120, &|c, _r, seed| {
+            c.pc = 0x002b_0e28;
             let self_ = SELF_A;
             let instances = INSTANCES;
             c.bus.write32(self_ + SPEECH_INSTANCES, instances);
@@ -1376,6 +1385,7 @@ mod tests {
         wrapped!(old_on, ssx3_ee::s08::f_002b0f48__generated);
         wrapped!(new_on, a_speech_system_on_spch_event);
         run(old_on, new_on, 0x002b_0f48, 160, &|c, r, seed| {
+            c.pc = 0x002b_0f48;
             let self_ = SELF_A;
             let instances = INSTANCES;
             c.bus.write32(self_ + SPEECH_INSTANCES, instances);
@@ -1422,6 +1432,7 @@ mod tests {
         wrapped!(old_cb, ssx3_ee::s08::f_002af8a8__generated);
         wrapped!(new_cb, a_speech_system_spch_event_callback);
         run(old_cb, new_cb, 0x002af8a8, 80, &|c, r, seed| {
+            c.pc = 0x002a_f8a8;
             c.bus.write32(
                 GAME_GP + STREAM_GP_SPCH_BLOCKED,
                 if seed % 3 == 0 { r.next_u32() | 1 } else { 0 },
@@ -1441,6 +1452,7 @@ mod tests {
             0x002b_1248,
             80,
             &|c, r, seed| {
+                c.pc = 0x002b_1248;
                 let outer = SELF_A;
                 let stream = ENTRY;
                 let inner = if seed % 4 == 0 {

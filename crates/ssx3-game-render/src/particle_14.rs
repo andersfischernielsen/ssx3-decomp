@@ -946,7 +946,7 @@ mod tests {
     const V87_CENTER: u32 = FIX + 0x2_4100;
     const V87_RGBA: u32 = FIX + 0x2_4200;
 
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     const V48_UPLOAD_TARGET: u32 = FAKE;
     const V87_MATRIX_TARGET: u32 = FAKE + 0x10;
