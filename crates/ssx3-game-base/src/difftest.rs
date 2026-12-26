@@ -296,6 +296,15 @@ pub fn compare(generated: GuestFn, hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> R
     compare_with(generated, hand, setup, |_, _, _| {})
 }
 
+/// A fixture outside RAM describes nothing: writes there are dropped and reads are zero.
+fn fixture_in_ram(c: &Cpu) {
+    assert_eq!(
+        c.bus.unmapped, 0,
+        "the fixture touches {:#x}, outside RAM",
+        c.bus.last_unmapped
+    );
+}
+
 /// Compare the two runs and allow the caller to add hard differences from either machine.
 pub fn compare_with(
     generated: GuestFn,
@@ -309,7 +318,9 @@ pub fn compare_with(
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
+    fixture_in_ram(&a);
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     generated(&mut a);
@@ -556,6 +567,7 @@ fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::pro
 fn replay_compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
     let mut b = fresh();
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     hand(&mut b);
@@ -629,13 +641,20 @@ pub fn check_lohi(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(
 /// by its total cycle cost) for some seed, so the seeds really cover them.
 pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn Fn(&mut Cpu, u32)) {
     if vectors::replay() {
-        // The oracle's paths were checked when the outcomes were recorded.
+        // The oracle's paths were checked when the outcomes were recorded; the fixtures still
+        // have to lie in RAM.
+        for seed in 0..seeds {
+            let mut c = fresh();
+            setup(&mut c, seed);
+            fixture_in_ram(&c);
+        }
         return;
     }
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..seeds {
         let mut c = fresh();
         setup(&mut c, seed);
+        fixture_in_ram(&c);
         let before = c.cycles;
         run_generated(&mut c, generated);
         seen.insert(c.cycles - before);
@@ -730,6 +749,49 @@ pub fn fill(c: &mut Cpu, r: &mut Rng, addr: u32, words: u32) {
     }
 }
 
+/// For fixtures: adopt the `T` at `addr` as its block holds it, then invert every byte it owns
+/// there, so that a raw read of the block, or a raw write to it, gives another result. The
+/// generated side writes the object back ([`Cpu::release_object`]) before it runs. Fakes change
+/// the object's words with [`store32`].
+pub fn adopt_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32) {
+    c.object::<T>(addr);
+    for (at, len) in T::guard_ranges() {
+        for byte in backing(c, addr + at, len) {
+            *byte = !*byte;
+        }
+    }
+}
+
+/// [`adopt_stale`] half of the time.
+pub fn maybe_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, r: &mut Rng, addr: u32) {
+    if r.next_u32() % 2 == 0 {
+        adopt_stale::<T>(c, addr);
+    }
+}
+
+/// The RAM behind a live object, which a fixture makes wrong on purpose: not an access that the
+/// guard (feature `guard`) should report.
+fn backing(c: &mut Cpu, addr: u32, len: u32) -> &mut [u8] {
+    let at = addr as usize & (ssx3_ee_rt::bus::RAM_SIZE - 1);
+    &mut c.bus.ram[at..at + len as usize]
+}
+
+/// Write every typed object back and drop it: what the generated side of a test starts from.
+pub(crate) fn release_objects(c: &mut Cpu) {
+    c.flush_objects();
+    c.forget_objects(0, u32::MAX);
+}
+
+/// A fake's store to a word that may be typed: into the live object that owns it (the block then
+/// holds another word), else into the block.
+pub fn store32(c: &mut Cpu, at: u32, v: u32) {
+    c.lend_span(at, 4, |c| c.bus.write32(at, v));
+    backing(c, at, 4).copy_from_slice(&(!v).to_le_bytes());
+    let live = c.peek_span(at, 4, |c| c.bus.read32(at)) == v;
+    let block = if live { !v } else { v };
+    backing(c, at, 4).copy_from_slice(&block.to_le_bytes());
+}
+
 impl Rng {
     /// A float bit pattern biased toward edge cases: ±0, denormals,
     /// exponent 255 (PS2 has no inf/NaN), ±1, small integers and halves.
@@ -752,6 +814,55 @@ impl Rng {
 pub fn put_words(c: &mut Cpu, addr: u32, words: &[u32]) {
     for (i, w) in words.iter().enumerate() {
         c.bus.write32(addr + 4 * i as u32, *w);
+    }
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// Eight quads of a typed object: what a pointer that a faked getter returns leads to
+    /// (a rider's position, its velocity, its matrix). For [`hold_live`].
+    pub struct LiveQuads: 0x80 {
+        0x00 => pub quads: [u32; 32],
+    }
+}
+
+/// Keep the object at `addr` typed, as it is in a race, and invert the bytes it owns: code that
+/// reads the block instead of the object then sees wrong ones, and what it writes there is lost.
+/// Call it last in a fixture. [`fakes::boundary`] writes the objects back before the
+/// register-level body runs.
+pub fn hold_live<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32) {
+    c.object::<T>(addr);
+    for (at, len) in T::guard_ranges() {
+        invert(c, addr + at..addr + at + len);
+    }
+}
+
+/// [`hold_live`] for the words at `offsets` alone: for a fixture whose other callees run at
+/// register level and read the rest of the block.
+pub fn hold_live_at<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, addr: u32, offsets: &[u32]) {
+    c.object::<T>(addr);
+    let owned = T::guard_ranges();
+    for &word in offsets {
+        for &(at, len) in &owned {
+            let (from, to) = (word.max(at), (word + 4).min(at + len));
+            invert(c, addr + from..addr + to.max(from));
+        }
+    }
+}
+
+fn invert(c: &mut Cpu, bytes: std::ops::Range<u32>) {
+    for at in bytes {
+        let byte = c.bus.read8(at);
+        c.bus.write8(at, !byte);
+    }
+}
+
+/// The body of a faked `LoadState` method: fill the state block it is given (`a1`, `a2` bytes)
+/// as a snapshot does, with a float pattern that differs in every word.
+pub fn load_words(c: &mut Cpu) {
+    use ssx3_ee_rt::cpu::reg::{A1, A2};
+    let (block, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+    for off in (0..len).step_by(4) {
+        c.bus.write32(block + off, 0x3f00_0000 + off);
     }
 }
 
@@ -780,6 +891,37 @@ pub fn elf_image(c: &mut Cpu) {
                 c.bus.ram[*a..*a + b.len()].copy_from_slice(b);
             }
         });
+    }
+}
+
+/// The C library's state as newlib initialises it, which the synthetic image does not hold: the
+/// reent pointer (`_impure_ptr`), the reent's locale name ("C"), `MB_CUR_MAX` and the built-in C
+/// locale's `lconv` (`_localeconv_r`: "." and empty strings), at the executable's addresses. For
+/// fixtures whose code reads them (printf's locale, the stdio entry points), after
+/// [`elf_image`].
+pub fn c_library(c: &mut Cpu) {
+    const IMPURE_PTR: u32 = 0x0045_4944;
+    const REENT: u32 = 0x0045_4658;
+    const REENT_LOCALE: u32 = 0x34;
+    const LOCALE_NAME: u32 = 0x0049_9d88;
+    const MB_CUR_MAX: u32 = 0x0045_5140;
+    const LCONV: u32 = 0x0049_a790;
+    const EMPTY: u32 = 0x0049_a7c0;
+    const POINT: u32 = 0x0049_a7c8;
+    let text = |c: &mut Cpu, at: u32, bytes: &[u8]| {
+        for (a, &b) in (at..).zip(bytes) {
+            c.bus.write8(a, b);
+        }
+    };
+    c.bus.write32(IMPURE_PTR, REENT);
+    c.bus.write32(REENT + REENT_LOCALE, LOCALE_NAME);
+    text(c, LOCALE_NAME, b"C\0");
+    c.bus.write32(MB_CUR_MAX, 1);
+    text(c, EMPTY, b"\0");
+    text(c, POINT, b".\0");
+    c.bus.write32(LCONV, POINT);
+    for field in (4..0x28).step_by(4) {
+        c.bus.write32(LCONV + field, EMPTY);
     }
 }
 
@@ -994,6 +1136,7 @@ pub fn compare_boundary(
     if vectors::replay() {
         let mut b = fresh();
         setup(&mut b);
+        fixture_in_ram(&b);
         let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
         ssx3_ee_rt::prof::trace::start_boundary();
         typed(&mut b);
@@ -1012,7 +1155,9 @@ pub fn compare_boundary(
     let mut a = fresh();
     let mut b = fresh();
     setup(&mut a);
+    fixture_in_ram(&a);
     setup(&mut b);
+    fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start_boundary();
     old(&mut a);
@@ -1192,4 +1337,146 @@ fn extended_rows(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usi
         .unwrap();
     }
     rows
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+
+    fn back(c: &mut Cpu) {
+        c.pc = c.g[31][0] as u32;
+    }
+
+    /// A setup that writes past the end of RAM on its `bad`-th run only.
+    fn misses_on(bad: u32) -> impl Fn(&mut Cpu) {
+        let runs = std::cell::Cell::new(0);
+        move |c| {
+            runs.set(runs.get() + 1);
+            if runs.get() == bad {
+                c.bus.write32(0x0208_3000, 1);
+            }
+        }
+    }
+
+    /// The typed side's fixture: the second of a live run, the only one of a replay.
+    fn typed_fixture() -> u32 {
+        if vectors::replay() { 1 } else { 2 }
+    }
+
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn compare_checks_the_second_fixture() {
+        compare(back, back, &misses_on(typed_fixture()));
+    }
+
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn compare_boundary_checks_the_second_fixture() {
+        compare_boundary(back, back, &misses_on(typed_fixture()), 0..0);
+    }
+
+    /// `require_paths` runs every seed, also those the comparison leaves out.
+    #[test]
+    #[should_panic(expected = "the fixture touches 0x2083000")]
+    fn require_paths_checks_every_fixture() {
+        let setup = misses_on(3);
+        require_paths(back, 3, &[], &|c, _| setup(c));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::race::{Rider, read_rider, with_rider};
+    use ssx3_ee_rt::GuestObject;
+
+    const RIDER: u32 = DATA + 0x1000;
+    const SEEN: u32 = DATA + 0x100;
+    /// `penalty_ticks` of the rider, and a halfword field with untyped bytes after it.
+    const PENALTY: u32 = 0x47c;
+    const HALF: u32 = 0x2d4;
+
+    fn rider(c: &mut Cpu) {
+        for at in 0..Rider::SIZE {
+            c.bus.write8(RIDER + at, at as u8 ^ 0x5a);
+        }
+    }
+
+    /// The bytes a rider owns are inverted, and the ones between its fields are not; the rider
+    /// itself still has the old values.
+    #[test]
+    fn a_held_object_leaves_its_neighbours_alone() {
+        let owned = |at: u32| {
+            let ranges = Rider::guard_ranges();
+            ranges.iter().any(|&(o, n)| (o..o + n).contains(&at))
+        };
+        assert!(owned(HALF + 1) && !owned(HALF + 2));
+        for words in [None, Some([HALF, PENALTY])] {
+            let mut c = fresh();
+            rider(&mut c);
+            match words {
+                None => hold_live::<Rider>(&mut c, RIDER),
+                Some(at) => hold_live_at::<Rider>(&mut c, RIDER, &at),
+            }
+            for at in 0..Rider::SIZE {
+                let held = words.is_none_or(|w| w.contains(&(at & !3))) && owned(at);
+                let old = at as u8 ^ 0x5a;
+                let want = if held { !old } else { old };
+                assert_eq!(c.bus.read8(RIDER + at), want, "+{at:#x}");
+            }
+            c.flush_objects();
+            for at in 0..Rider::SIZE {
+                assert_eq!(c.bus.read8(RIDER + at), at as u8 ^ 0x5a, "+{at:#x}");
+            }
+        }
+    }
+
+    fn done(c: &mut Cpu) {
+        c.pc = c.g[31][0] as u32;
+    }
+
+    fn raw(c: &mut Cpu) {
+        let ticks = c.bus.read32(RIDER + PENALTY);
+        c.bus.write32(SEEN, ticks);
+        c.bus.write32(RIDER + PENALTY, ticks.wrapping_add(1));
+        done(c);
+    }
+
+    fn typed(c: &mut Cpu) {
+        let ticks = read_rider(c, RIDER, |r| r.penalty_ticks);
+        c.bus.write32(SEEN, ticks as u32);
+        with_rider(c, RIDER, |r| r.penalty_ticks = ticks.wrapping_add(1));
+        done(c);
+    }
+
+    fn compare(new: fn(&mut Cpu)) {
+        let setup = |c: &mut Cpu, _| {
+            rider(c);
+            hold_live::<Rider>(c, RIDER);
+        };
+        fakes::boundary(raw, new, 1, &setup);
+    }
+
+    /// The register-level side reads the fixture's values, and what it writes stays.
+    #[test]
+    fn the_oracle_works_on_the_blocks() {
+        compare(typed);
+    }
+
+    /// The same raw body on the typed side reads the inverted bytes, even though it is the very
+    /// function the oracle runs. A replay has no old side to compare with: there the raw read
+    /// itself is checked.
+    #[test]
+    fn a_raw_access_on_the_typed_side_fails() {
+        if vectors::replay() {
+            let mut c = fresh();
+            rider(&mut c);
+            hold_live::<Rider>(&mut c, RIDER);
+            let held = read_rider(&mut c, RIDER, |r| r.penalty_ticks);
+            assert_ne!(c.bus.read32(RIDER + PENALTY), held as u32);
+            return;
+        }
+        let caught = std::panic::catch_unwind(|| compare(raw)).unwrap_err();
+        let msg = caught.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(msg.contains("seed 0"), "{msg}");
+    }
 }

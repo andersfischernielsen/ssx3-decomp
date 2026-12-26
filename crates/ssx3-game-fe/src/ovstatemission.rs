@@ -6,6 +6,7 @@
 
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
+use crate::feasyncfile_3::{FeAsyncEntry, FeAsyncManager};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -27,14 +28,9 @@ const WIDGET_READY: u32 = 0x80;
 
 const ASYNC_SLOT_COUNT: u32 = 5;
 const ASYNC_SLOT_SIZE: u32 = 0x11c;
-const ASYNC_NAME: u32 = 0;
-const ASYNC_DATA: u32 = 0x100;
-const ASYNC_FILE: u32 = 0x104;
-const ASYNC_TEXTURE_KIND: u32 = 0x108;
-const ASYNC_STATE: u32 = 0x10c;
-const ASYNC_F110: u32 = 0x110;
-const ASYNC_F114: u32 = 0x114;
-const ASYNC_CANCEL_FRAME: u32 = 0x118;
+/// An entry's state word, for the fixtures that model the cancel callee.
+#[cfg(test)]
+const ASYNC_STATE: u32 = 0x114;
 const MANAGER_ARCHIVE: u32 = 0x58c;
 
 const SCREEN_NAME: u32 = 0x0046_13c8;
@@ -117,6 +113,8 @@ pub fn c_fe_state_mp_circuit_on_activate(c: &mut Cpu, state: u64, previous: u64)
 
 pub fn fe_async_manager_ctor(c: &mut Cpu, manager: u64) -> R<u64> {
     if gcall_wide(c, PATH_EXISTS, &[ARCHIVE_NAME as u64])? != 0 {
+        // The mount writes the archive word in guest RAM: release the typed views first.
+        c.release_object(manager as u32);
         let handle = sx(field(manager, MANAGER_ARCHIVE));
         gcall_wide(c, MOUNT_ARCHIVE, &[ARCHIVE_NAME as u64, 0, 100, handle])?;
     }
@@ -125,8 +123,8 @@ pub fn fe_async_manager_ctor(c: &mut Cpu, manager: u64) -> R<u64> {
 
 pub fn fe_async_manager_dtor(c: &mut Cpu, manager: u64, flags: u64) -> Flow {
     if gcall_wide(c, PATH_EXISTS, &[ARCHIVE_NAME as u64])? != 0 {
-        let handle = read_field(c, manager, MANAGER_ARCHIVE);
-        gcall_wide(c, UNMOUNT_ARCHIVE, &[handle, 100])?;
+        let handle = c.read_object::<FeAsyncManager, _>(manager as u32, |m| m.archive);
+        gcall_wide(c, UNMOUNT_ARCHIVE, &[sx(handle), 100])?;
     }
     if flags & 1 != 0 {
         gcall_wide(c, DELETE, &[manager])?;
@@ -139,14 +137,15 @@ pub fn feasync_manager_init(c: &mut Cpu, manager: u32) {
         let slot = manager.wrapping_add(index * ASYNC_SLOT_SIZE);
         // The name can alias a record: its byte is read before this record's stores.
         let empty = c.lbu(EMPTY_NAME);
-        c.sw(slot.wrapping_add(ASYNC_DATA), 0);
-        c.sb(slot.wrapping_add(ASYNC_NAME), empty);
-        c.sw(slot.wrapping_add(ASYNC_FILE), u32::MAX as u64);
-        c.sw(slot.wrapping_add(ASYNC_TEXTURE_KIND), 1);
-        c.sw(slot.wrapping_add(ASYNC_STATE), 0);
-        c.sw(slot.wrapping_add(ASYNC_F110), u32::MAX as u64);
-        c.sw(slot.wrapping_add(ASYNC_F114), 0);
-        c.sw(slot.wrapping_add(ASYNC_CANCEL_FRAME), u32::MAX as u64);
+        let e = c.object::<FeAsyncEntry>(slot);
+        e.data = 0;
+        e.name[0] = empty as u8;
+        e.handle = -1;
+        e.param = 1;
+        e.size = 0;
+        e.texture_id = -1;
+        e.state = 0;
+        e.expiry = -1;
     }
 }
 

@@ -62,6 +62,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::OverlapList;
 
 type R<T> = Result<T, Unwound>;
 
@@ -288,7 +289,11 @@ fn overlap_list_gather_objects_and_instances(c: &mut Cpu, list: u32, box_reg: u6
 
 fn a_overlap_list_gather_objects_and_instances(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = overlap_list_gather_objects_and_instances(c, arg(c, 0), arg64(c, 1));
+    let (list, box_reg) = (arg(c, 0), arg64(c, 1));
+    // Nothing in the game calls this one, so it lends the list to the old walk.
+    let r = c.lend_object::<OverlapList, _>(list, |c| {
+        overlap_list_gather_objects_and_instances(c, list, box_reg)
+    });
     done(c, ra, r);
 }
 
@@ -305,7 +310,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP as STACK, fill};
+    use crate::difftest::{DATA, Rng, SP as STACK, fill, hold_live};
     use std::cell::Cell;
 
     const SEEDS: u32 = 300;
@@ -1085,6 +1090,7 @@ mod tests {
         c.g[A1][0] = box_reg;
         // The incoming `a2`, `a3` and `t0`..`t3` are scrambled by the machine: the body may not
         // use them (the callees that read them get the typed body's own values).
+        hold_live::<OverlapList>(c, LIST);
     }
 
     #[test]

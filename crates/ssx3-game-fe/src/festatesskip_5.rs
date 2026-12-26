@@ -1383,6 +1383,8 @@ mod tests {
     const VTABLE_B: u32 = DATA + 0x9600;
     const GRAPHICS: u32 = DATA + 0x9700;
     const GRAPHICS_TABLE: u32 = DATA + 0x9800;
+    /// The names the event name tables point at.
+    const LABEL_TEXT: u32 = DATA + 0xc000;
     const ALLOCATION: u32 = DATA + 0x9900;
     const ENTRIES: u32 = DATA + 0x9a00;
     const INTERFACES: u32 = DATA + 0x9c00;
@@ -2272,6 +2274,7 @@ mod tests {
             .write32(MUTATE, if seed % 8 == 0 { 8 | 16 } else { 0 });
         c.bus
             .write32(UNWIND_AT, if seed < 160 { u32::MAX } else { seed % 12 });
+        crate::event_names::fill(c, LABEL_TEXT);
         let labels: Vec<u32> = {
             let mut v = vec![0x004a_1fe8, 0x004a_1ff0, 0x0046_6e60, 0];
             for i in 0..6u32 {

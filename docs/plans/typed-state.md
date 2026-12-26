@@ -138,20 +138,26 @@ is made, so the call protocols and the boundary tests stay as they are:
   stream read or clear). A window of the object's bytes at each pointer (0x40, clipped to the
   object's extent) is written back and opened to raw code while `f` runs; the objects stay typed.
 - `c.peek_at(&[ptr, ...], f)` (`peek_span`): `f` only reads (a getter's answer, a kept position,
-  a box handed to the overlap gather). The window is written back; `f` must not change it.
+  a box handed to the overlap gather). The window is written back; `f` must not change it: a raw
+  write there reaches the object only through a lend that covers it too, and the guard reports it
+  when there is none.
 - `c.lend_object::<T, _>(addr, f)` (`lend_rider`) and `c.lend_whole`: the whole object is written
   back and out of its table while `f` runs (typed accessors inside see the block), then loaded
   again; for callees that use typed accessors on bytes they also write raw.
 
 Windows nest, and typed code runs inside them (a raw callee calling a typed one), so both sides
-stay coherent through a snapshot of each open window, the bytes as the object last had them:
+stay coherent through a snapshot of each lent window, the bytes as the object last had them:
 
-- a typed access (`read_object`, `with_view`, `object`) first loads the window bytes raw code
-  changed since the snapshot; `with_view` then writes the view back into the open windows, so
-  raw code later in the lend reads the typed change;
-- a window opened inside another first loads what raw code wrote in the outer one;
-- a window closing loads what raw code changed in it, and what it wrote into the windows around
-  it, inside its own bytes or not.
+- `read_object`, `with_view` and `object` first load what raw code changed in the lent windows of
+  that object since the snapshot (`live_object` does not); `with_view` then writes the view back
+  into all its open windows, so raw code later in them reads the typed change;
+- a window, lent or peeked, opening over bytes of a lent window of the same object first loads what
+  raw code changed anywhere in that outer one; one that shares no bytes with it loads nothing;
+- a lent window closing loads what raw code changed in it, then what it changed anywhere in the
+  outer lent windows of the same object that share bytes with it. A peek closing loads nothing.
+
+Every typed access to a lent object compares its windows, so lend the bytes the raw code touches
+rather than the whole object around a typed callee.
 
 Only bytes that differ from the snapshot are loaded, so a typed change is never reverted by a
 stale copy in RAM (the rider's `DynamicSprayFx::is_player`, set by a typed callee between two
@@ -185,7 +191,7 @@ and stay quiet.
 | struct | blocker |
 | --- | --- |
 | `InputBinding` (tag "Input") | written only by the generic `ValuePair_SetFirst/SetSecond` (also used on `BuddyMan` message pairs); the App's bindings are created by `SSXApp_BootLoad`, a crate-root register-level port |
-| `MultiParticleMan` | `MultiParticleMan_Load` is held (rule 4) and register-level, `Update`/`EmitAll`/`Save` have no typed port yet (`crates/ssx3-game/src/game/object/movenode.rs`) |
+| `MultiParticleMan` | at the census `MultiParticleMan_Load` was held (rule 4) and `Update`/`EmitAll`/`Save` had no port; since then all four are native functions that read and write the four guest slots (`crates/ssx3-game-object/src/movenode_2.rs`, `movenode_3.rs`) |
 | `GameAnimMap` | `AnimController_PlayAnim` reads the handle table and is still in `ssx3-game` (`native_audit_animation.rs`); the name index is sorted by the generic `qsort` with a comparator that orders equal hashes, so the typed sort must port EA's `qsort` exactly |
 | `tWPIGD_ScreenTint`, `tWPIGD_Surface` (and the other 12 world-painter query-data kinds) | one family: all 14 share a base header (`+0` travel distance, `+4` vtable) that the generic `WorldPainterQuery_UpdateAtPos` and `WorldPainterQuery_ResetList` read and write raw on every kind, and the virtual getters (`tWPIGD_*_Get*`) return field addresses that `WorldPainter_Get*` (visualfx) load from, a protocol shared with fog, lighting and sun. Order: a base view for all kinds with those two functions on it, getters that return values, then the 14 kinds together |
 | `Line Intersect Hint` (`tIntHint`, 0x10) with `Wall Intersect Hint` and the camera's hint; `AI path intersect info` (`tPathIntersectInfo`, 0x20) with `Track path intersect info` | two types, four tags, one batch: `AIFwdDiffCache_CollideEntry` and the terrain-intersect chain (`worldsphtree`, camera, `bxnash`) take the hint as a plain pointer for every owner, `Path_GetClosestPointFrom` serves both path blocks; the rider's create/destroy (`rider_24`, `rider_25`), save/load state (stream calls on the blocks) and replay-frame handlers are accessors too, and the register-level `ssx3-game/src/game/ai/rider.rs` (ours, not the claimed crate root) writes the hint field |

@@ -310,6 +310,7 @@ mod tests {
         } else {
             c.pc = c.g[RA][0] as u32;
         }
+        fakes::may_unwind(c);
     }
 
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake.
@@ -408,77 +409,73 @@ mod tests {
     #[test]
     fn c_ps2_grid_mesh_draw_boundary() {
         install_fakes();
-        fakes::boundary_mapped(
-            old_draw,
-            new_draw,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                let un_update = seed % 32 == 5;
-                let un_begin = seed % 32 == 6;
-                let un_end = seed % 32 == 7;
-                let valid = ((seed / 2) % 2 == 1) && !un_update;
-                let full = (seed / 4) % 2 == 1;
-                let flip = (seed / 8) % 2 == 1;
-                let extra = (seed / 16) % 2 == 1;
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed);
+            let un_update = seed % 32 == 5;
+            let un_begin = seed % 32 == 6;
+            let un_end = seed % 32 == 7;
+            let valid = ((seed / 2) % 2 == 1) && !un_update;
+            let full = (seed / 4) % 2 == 1;
+            let flip = (seed / 8) % 2 == 1;
+            let extra = (seed / 16) % 2 == 1;
 
-                c.bus.write32(GAME_GP + GP_SPR_STREAM, STREAM);
-                c.bus.write32(MESH + GRID_GFX, GFX);
-                c.bus.write32(MESH + GRID_FLIP, flip as u32);
-                c.bus.write32(MESH + GRID_BUF, (seed / 3) % 2);
-                c.bus.write32(MESH + GRID_TAGS, r.next_u32());
-                c.bus.write32(MESH + GRID_TAGS + 4, r.next_u32());
-                let s = if seed % 4 == 0 {
+            c.bus.write32(GAME_GP + GP_SPR_STREAM, STREAM);
+            c.bus.write32(MESH + GRID_GFX, GFX);
+            c.bus.write32(MESH + GRID_FLIP, flip as u32);
+            c.bus.write32(MESH + GRID_BUF, (seed / 3) % 2);
+            c.bus.write32(MESH + GRID_TAGS, r.next_u32());
+            c.bus.write32(MESH + GRID_TAGS + 4, r.next_u32());
+            let s = if seed % 4 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(3.0)
+            };
+            c.bus.write32(MESH + GRID_SCALE, s);
+            c.bus.write32(GFX + GM_STATE_TOP, TOP);
+            c.bus.write32(GFX + GM_MATRICES_VALID, valid as u32);
+            c.bus.write32(GFX + GM_RING, RING);
+            c.bus
+                .write32(GFX + GM_CURSOR, PKT + 0x400 * 4 + 0x10 * ((seed / 32) % 4));
+            fill(c, &mut r, TOP, 0x20 / 4);
+            for i in 0..16u32 {
+                let v = if seed % 5 == 0 {
                     r.edge_f32()
                 } else {
-                    r.f32(3.0)
+                    r.f32(4.0)
                 };
-                c.bus.write32(MESH + GRID_SCALE, s);
-                c.bus.write32(GFX + GM_STATE_TOP, TOP);
-                c.bus.write32(GFX + GM_MATRICES_VALID, valid as u32);
-                c.bus.write32(GFX + GM_RING, RING);
-                c.bus
-                    .write32(GFX + GM_CURSOR, PKT + 0x400 * 4 + 0x10 * ((seed / 32) % 4));
-                fill(c, &mut r, TOP, 0x20 / 4);
-                for i in 0..16u32 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(4.0)
-                    };
-                    c.bus.write32(MAT + 4 * i, v);
-                    c.bus.write32(EXTRA + 4 * i, r.f32(2.0));
-                }
-                fill(c, &mut r, PKT, 0x1000 / 4);
-                let count = if full {
-                    2600 + (seed % 5)
-                } else {
-                    (seed / 8) % 4
-                };
-                fill(c, &mut r, RING + 0x80, 0x400 / 4);
-                c.bus.write32(RING, count);
-                c.bus.write32(RING + 0x69cc0, r.next_u32());
-                c.bus.write32(RING + 0x69cc4, r.next_u32());
-                if un_update {
-                    c.bus.write32(CTRL_UNWIND_UPDATE, 1);
-                }
-                if un_begin {
-                    c.bus.write32(CTRL_UNWIND_BEGIN, 1);
-                }
-                if un_end {
-                    c.bus.write32(CTRL_UNWIND_END, 1);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed, MESH);
-                c.g[A1][0] = high_bits(&mut r, seed + 1, MAT);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = if extra {
-                    high_bits(&mut r, seed + 2, EXTRA)
-                } else {
-                    0
-                };
-            },
-            draw_map,
-            &[],
-        );
+                c.bus.write32(MAT + 4 * i, v);
+                c.bus.write32(EXTRA + 4 * i, r.f32(2.0));
+            }
+            fill(c, &mut r, PKT, 0x1000 / 4);
+            let count = if full {
+                2600 + (seed % 5)
+            } else {
+                (seed / 8) % 4
+            };
+            fill(c, &mut r, RING + 0x80, 0x400 / 4);
+            c.bus.write32(RING, count);
+            c.bus.write32(RING + 0x69cc0, r.next_u32());
+            c.bus.write32(RING + 0x69cc4, r.next_u32());
+            if un_update {
+                c.bus.write32(CTRL_UNWIND_UPDATE, 1);
+            }
+            if un_begin {
+                c.bus.write32(CTRL_UNWIND_BEGIN, 1);
+            }
+            if un_end {
+                c.bus.write32(CTRL_UNWIND_END, 1);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed, MESH);
+            c.g[A1][0] = high_bits(&mut r, seed + 1, MAT);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = if extra {
+                high_bits(&mut r, seed + 2, EXTRA)
+            } else {
+                0
+            };
+        };
+        fakes::boundary_mapped(old_draw, new_draw, 192, &setup, draw_map, &[]);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(old_draw, new_draw, 160, 5, &setup, draw_map, &[]);
     }
 }

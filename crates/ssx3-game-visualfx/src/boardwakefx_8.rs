@@ -26,6 +26,7 @@
 use crate::abi::{arg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
+use crate::snowstate::SnowBox;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -40,22 +41,6 @@ type V4 = [VuF32; 4];
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
-
-/// `SnowBox` fields used by the update.
-const SB_MODE: u32 = 0x04;
-const SB_FLAKE_COUNT: u32 = 0x08;
-const SB_SIZE: u32 = 0x0c;
-const SB_SPEED: u32 = 0x10;
-const SB_PARAM_14: u32 = 0x14;
-const SB_COLOR_X: u32 = 0x18;
-const SB_WIND_SCALE: u32 = 0x1c;
-const SB_POS: u32 = 0x20;
-const SB_VEL: u32 = 0x30;
-const SB_PREV_VEL: u32 = 0x40;
-const SB_TIMER: u32 = 0x90;
-const SB_PERIOD: u32 = 0x94;
-const SB_COLOR_YZW: u32 = 0xa4;
-const SB_SNAP: u32 = 0xb0;
 
 /// `sWakeRec_5DA0`: `float f[8]; Vec4 c0, c1;`.
 const REC_DENSITY0: u32 = 0x00;
@@ -131,11 +116,6 @@ const FRAME_VEL: u32 = 0x60;
 #[inline]
 fn rd_f32(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
-}
-
-#[inline]
-fn wr_f32(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.bus.write32(a, v.0);
 }
 
 /// A quadword (`lq`/`lqc2`; low four address bits ignored).
@@ -232,6 +212,20 @@ fn vu_dot(a: V4, b: V4) -> FpuF32 {
     FpuF32(acc.0)
 }
 
+/// A typed quad as lanes, and back.
+fn q(words: [u32; 4]) -> V4 {
+    [
+        VuF32(words[0]),
+        VuF32(words[1]),
+        VuF32(words[2]),
+        VuF32(words[3]),
+    ]
+}
+
+fn qw(v: V4) -> [u32; 4] {
+    [v[0].0, v[1].0, v[2].0, v[3].0]
+}
+
 /// One step of the snow/spray LCG seed: a float in [1, 2) as bits.
 #[inline]
 fn lcg_step(s: u32) -> u32 {
@@ -291,41 +285,25 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// `SNAP` copying the new velocity to the previous one; the box offset then integrates the
 /// blended velocity and the scaled wind, wraps each component into the box, and writes `w = 1`.
 pub fn snow_box_update(c: &mut Cpu, this: u32, rec: u32) {
-    let mode = c.bus.read32(this.wrapping_add(SB_MODE));
-    if mode == 0 {
-        let color_x = rd_f32(c, rec.wrapping_add(REC_C0));
-        let k = FpuF32(0x43fa_0000); // 500
-        wr_f32(c, this.wrapping_add(SB_COLOR_X), color_x);
-        let v = rd_f32(c, rec.wrapping_add(REC_C0 + 4));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW), v);
-        let v = rd_f32(c, rec.wrapping_add(REC_C0 + 8));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW + 4), v);
-        let v = rd_f32(c, rec.wrapping_add(REC_C0 + 12));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW + 8), v);
-        let n = rd_f32(c, rec.wrapping_add(REC_DENSITY0)) * k;
-        c.bus
-            .write32(this.wrapping_add(SB_FLAKE_COUNT), n.to_i32() as u32);
-        let s = rd_f32(c, rec.wrapping_add(REC_SPEED0)) * k;
-        wr_f32(c, this.wrapping_add(SB_SPEED), s);
-        let p = rd_f32(c, rec.wrapping_add(REC_F4));
-        wr_f32(c, this.wrapping_add(SB_PARAM_14), p);
-    } else if mode == 1 {
-        let color_x = rd_f32(c, rec.wrapping_add(REC_C1));
-        let k_count = FpuF32(0x40c0_0000); // 6
-        wr_f32(c, this.wrapping_add(SB_COLOR_X), color_x);
-        let k_speed = FpuF32(0x437a_0000); // 250
-        let v = rd_f32(c, rec.wrapping_add(REC_C1 + 4));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW), v);
-        let v = rd_f32(c, rec.wrapping_add(REC_C1 + 8));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW + 4), v);
-        let v = rd_f32(c, rec.wrapping_add(REC_C1 + 12));
-        wr_f32(c, this.wrapping_add(SB_COLOR_YZW + 8), v);
-        let n = rd_f32(c, rec.wrapping_add(REC_DENSITY1)) * k_count;
-        c.bus
-            .write32(this.wrapping_add(SB_FLAKE_COUNT), n.to_i32() as u32);
-        let s = rd_f32(c, rec.wrapping_add(REC_SPEED1)) * k_speed;
-        wr_f32(c, this.wrapping_add(SB_SPEED), s);
-    }
+    // The weather record is a lent stack frame: read what both modes need once.
+    let c0 = [
+        rd_f32(c, rec.wrapping_add(REC_C0)),
+        rd_f32(c, rec.wrapping_add(REC_C0 + 4)),
+        rd_f32(c, rec.wrapping_add(REC_C0 + 8)),
+        rd_f32(c, rec.wrapping_add(REC_C0 + 12)),
+    ];
+    let c1 = [
+        rd_f32(c, rec.wrapping_add(REC_C1)),
+        rd_f32(c, rec.wrapping_add(REC_C1 + 4)),
+        rd_f32(c, rec.wrapping_add(REC_C1 + 8)),
+        rd_f32(c, rec.wrapping_add(REC_C1 + 12)),
+    ];
+    let density0 = rd_f32(c, rec.wrapping_add(REC_DENSITY0));
+    let speed0 = rd_f32(c, rec.wrapping_add(REC_SPEED0));
+    let density1 = rd_f32(c, rec.wrapping_add(REC_DENSITY1));
+    let speed1 = rd_f32(c, rec.wrapping_add(REC_SPEED1));
+    let f4 = rd_f32(c, rec.wrapping_add(REC_F4));
+    let rec_wind = rd_f32(c, rec.wrapping_add(REC_WIND));
 
     let gp = c.g[GP][0] as u32;
     let rate_obj = c.bus.read32(gp.wrapping_add(SB_GP_RATE_OBJ));
@@ -333,48 +311,66 @@ pub fn snow_box_update(c: &mut Cpu, this: u32, rec: u32) {
     let rate_i = c.bus.read32(rate_obj.wrapping_add(SB_RATE_OBJ_RATE));
     let rate = FpuF32::from_i32(rate_i as i32);
     let dt = one.div(rate);
-    let timer = rd_f32(c, this.wrapping_add(SB_TIMER));
-    let new_timer = timer - dt;
-    let expired = new_timer.lt(FpuF32::ZERO);
-    wr_f32(c, this.wrapping_add(SB_TIMER), new_timer);
+
+    // The mode's weather words and the drift timer, in one take of the box.
+    let expired = {
+        let b = c.object::<SnowBox>(this);
+        if b.mode == 0 {
+            let k = FpuF32(0x43fa_0000); // 500
+            b.colour_x = c0[0].0;
+            b.colour_yzw = [c0[1].0, c0[2].0, c0[3].0];
+            b.flake_count = (density0 * k).to_i32();
+            b.speed = (speed0 * k).0;
+            b.param = f4.0;
+        } else if b.mode == 1 {
+            let k_count = FpuF32(0x40c0_0000); // 6
+            let k_speed = FpuF32(0x437a_0000); // 250
+            b.colour_x = c1[0].0;
+            b.colour_yzw = [c1[1].0, c1[2].0, c1[3].0];
+            b.flake_count = (density1 * k_count).to_i32();
+            b.speed = (speed1 * k_speed).0;
+        }
+        let new_timer = FpuF32(b.timer) - dt;
+        b.timer = new_timer.0;
+        new_timer.lt(FpuF32::ZERO)
+    };
     if expired {
         snow_box_new_drift(c, this, rec);
     }
 
-    let period = rd_f32(c, this.wrapping_add(SB_PERIOD));
-    let timer = rd_f32(c, this.wrapping_add(SB_TIMER));
+    // The blend, wind and wrap over the values the drift left, taken once.
+    let (period, timer, vel, prev, pos, box_wind, size) = {
+        let b = c.object::<SnowBox>(this);
+        (
+            FpuF32(b.period),
+            FpuF32(b.timer),
+            q(b.vel),
+            q(b.prev_vel),
+            q(b.pos),
+            FpuF32(b.wind_scale),
+            FpuF32(b.size),
+        )
+    };
     let t = timer.div(period);
     let one_minus = FpuF32::ONE - t;
-    let vel = rdq(c, this.wrapping_add(SB_VEL));
-    let prev = rdq(c, this.wrapping_add(SB_PREV_VEL));
     let blend = vadd(vscale_fpu(vel, one_minus), vscale_fpu(prev, t));
     let delta = vscale_fpu(blend, dt);
-    let pos = rdq(c, this.wrapping_add(SB_POS));
     let pos1 = vadd(pos, delta);
-    wrq(c, this.wrapping_add(SB_POS), pos1);
 
-    let rec_wind = rd_f32(c, rec.wrapping_add(REC_WIND));
-    let box_wind = rd_f32(c, this.wrapping_add(SB_WIND_SCALE));
     let wind = (box_wind * rec_wind) * dt;
     let wind_vec = rdq(c, WIND);
     let wind_scaled = vscale_fpu(wind_vec, wind);
-    let pos_reload = rdq(c, this.wrapping_add(SB_POS));
-    let pos2 = vadd(pos_reload, wind_scaled);
-    wrq(c, this.wrapping_add(SB_POS), pos2);
+    let pos2 = vadd(pos1, wind_scaled);
 
-    let size = rd_f32(c, this.wrapping_add(SB_SIZE));
-    let x = rd_f32(c, this.wrapping_add(SB_POS));
     let half = size * FpuF32(0x3f00_0000);
-    let y = rd_f32(c, this.wrapping_add(SB_POS + 4));
-    let z = rd_f32(c, this.wrapping_add(SB_POS + 8));
-    let wx = wrap_coord(x, half, size);
-    let wy = wrap_coord(y, half, size);
-    let wz = wrap_coord(z, half, size);
+    let wx = wrap_coord(FpuF32(pos2[0].0), half, size);
+    let wy = wrap_coord(FpuF32(pos2[1].0), half, size);
+    let wz = wrap_coord(FpuF32(pos2[2].0), half, size);
     let out = [VuF32(wx.0), VuF32(wy.0), VuF32(wz.0), VuF32(FpuF32::ONE.0)];
-    wrq(c, this.wrapping_add(SB_POS), out);
+    c.object::<SnowBox>(this).pos = qw(out);
 
     // The old VU sequence leaves VF3 = pos before the wind add, VF4 = scaled wind, VF5 = result.
-    vu0_scratch::set_vf(c, 3, 0xf, vec4(pos_reload));
+    vu0_scratch::set_vf(c, 3, 0xf, vec4(pos1));
     vu0_scratch::set_vf(c, 4, 0xf, vec4(wind_scaled));
     vu0_scratch::set_vf(c, 5, 0xf, vec4(pos2));
 }
@@ -386,11 +382,14 @@ fn snow_box_new_drift(c: &mut Cpu, this: u32, rec: u32) {
     let gp = c.g[GP][0] as u32;
     let seed_at = gp.wrapping_add(SB_GP_SEED);
     let seed0 = c.bus.read32(seed_at);
-    let vel_quad = rdq(c, this.wrapping_add(SB_VEL));
+    // The box's drift words, taken once; the writes land at the end (no call
+    // in between can see them).
+    let (vel_words, speed, snap) = {
+        let b = c.object::<SnowBox>(this);
+        (b.vel, FpuF32(b.speed), b.armed)
+    };
     let k1 = rd_f32(c, gp.wrapping_sub(SB_HEADING_K1_OFF));
     let r1 = lcg_step(seed0);
-    wrq(c, this.wrapping_add(SB_PREV_VEL), vel_quad);
-    let speed = rd_f32(c, this.wrapping_add(SB_SPEED));
     let heading = rd_f32(c, rec.wrapping_add(REC_HEADING));
     c.bus.write32(seed_at, r1);
     let k2 = rd_f32(c, gp.wrapping_sub(SB_HEADING_K2_OFF));
@@ -425,19 +424,22 @@ fn snow_box_new_drift(c: &mut Cpu, this: u32, rec: u32) {
     let vx = (cos_s * keep) + mix_x;
     let vy = (sin_s * keep) + mix_y;
     let vz = randomness * z0;
-    let snap = c.bus.read32(this.wrapping_add(SB_SNAP));
     let new_vel = [VuF32(vx.0), VuF32(vy.0), VuF32(vz.0), VuF32::ZERO];
-    wrq(c, this.wrapping_add(SB_VEL), new_vel);
     let r4 = lcg_step(r3);
     c.bus.write32(seed_at, r4);
     let r4f = rd_f32(c, seed_at);
     let four = FpuF32(0x4080_0000);
     let period = ((r4f - one) * four) + one;
-    wr_f32(c, this.wrapping_add(SB_TIMER), period);
-    wr_f32(c, this.wrapping_add(SB_PERIOD), period);
-    if snap != 0 {
-        wrq(c, this.wrapping_add(SB_PREV_VEL), new_vel);
-        c.bus.write32(this.wrapping_add(SB_SNAP), 0);
+    {
+        let b = c.object::<SnowBox>(this);
+        b.prev_vel = vel_words;
+        b.vel = qw(new_vel);
+        b.timer = period.0;
+        b.period = period.0;
+        if snap != 0 {
+            b.prev_vel = qw(new_vel);
+            b.armed = 0;
+        }
     }
 }
 
@@ -698,7 +700,7 @@ mod tests {
     const RIDER_UP: u32 = 0x370;
     const RIDER_SIDE_AXIS: u32 = 0x3b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -730,6 +732,18 @@ mod tests {
     const NEW_OBJ: u32 = F + 0x8000;
     const NEW_CURVE: u32 = F + 0x9000;
     const NEW_DATA: u32 = F + 0xa000;
+
+    // `SnowBox` fields.
+    const SB_MODE: u32 = 0x04;
+    const SB_SIZE: u32 = 0x0c;
+    const SB_SPEED: u32 = 0x10;
+    const SB_WIND_SCALE: u32 = 0x1c;
+    const SB_POS: u32 = 0x20;
+    const SB_VEL: u32 = 0x30;
+    const SB_PREV_VEL: u32 = 0x40;
+    const SB_TIMER: u32 = 0x90;
+    const SB_PERIOD: u32 = 0x94;
+    const SB_SNAP: u32 = 0xb0;
 
     // CFG words.
     const CFG_SPAWN_RET: u32 = 0x00;
@@ -786,6 +800,7 @@ mod tests {
     // table index and the four LCG seed writes.
 
     fn old_snow_box(c: &mut Cpu) {
+        c.release_object(BOX);
         ssx3_ee::s09::f_002e4f50__generated(c);
     }
 
@@ -913,6 +928,7 @@ mod tests {
                     put32(c, BOX + SB_POS + 4 * k, f(v));
                 }
                 put32(c, BOX + SB_POS + 0xc, f(2.0));
+                adopt_stale::<SnowBox>(c, BOX);
                 c.g[A0][0] = sx(BOX);
                 c.g[A1][0] = sx(REC);
                 c.g[A2][0] = full64(&mut r);

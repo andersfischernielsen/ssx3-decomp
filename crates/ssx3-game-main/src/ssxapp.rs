@@ -85,19 +85,29 @@ const SSXAPP_PADS: u32 = 0xa8;
 const SSXAPP_GAME_MODE_MAN: u32 = 0xc0;
 
 /// `CrowdMan2d` fields.
+#[cfg(test)]
 const CROWD_ANIM: u32 = 0x04;
+#[cfg(test)]
 const CROWD_RENDER: u32 = 0x00;
 const CROWD_SLOTS: u32 = 0x08;
 const CROWD_SLOT_COUNT: u32 = 0x80;
+#[cfg(test)]
 const CROWD_EMITTER_STRIDE: u32 = 0x40;
+#[cfg(test)]
 const CROWD_EMITTER_POS: u32 = 0x210;
+#[cfg(test)]
 const CROWD_EMITTER_DX: u32 = 0x220;
+#[cfg(test)]
 const CROWD_EMITTER_DY: u32 = 0x230;
+#[cfg(test)]
 const CROWD_EMITTER_TIMER: u32 = 0x240;
+#[cfg(test)]
 const CROWD_REACTION: u32 = 0x2210;
+#[cfg(test)]
 const CROWD_RING_COUNT: u32 = 0x2214;
 const CROWD_RING: u32 = 0x2220;
 const CROWD_RING_LIFETIME: u32 = 0x2230;
+#[cfg(test)]
 const CROWD_RING_STRIDE: u32 = 0x20;
 const CROWD_RING_SIZE: u32 = 40;
 
@@ -111,6 +121,57 @@ const CROWD_SPRITE_LIFETIME: u32 = 3;
 pub(crate) const NASH_INSTANCE_SPHERE: u32 = 0x50;
 pub(crate) const NASH_INSTANCE_BOX: u32 = 0x60;
 pub(crate) const NASH_PATCH_BOX: u32 = 0x158;
+ssx3_ee_rt::guest_struct! {
+    /// The 2D crowd manager: the render and animation objects, the 128 slot ids (the
+    /// Save/Load stream payload) and the per-id emitters. The 40 flash sprite records at
+    /// `+0x2220` are handed by address to the drawer every frame, so they stay guest
+    /// (`skip`) with the old bus operations; only the ring cursor is typed.
+    pub(crate) struct CrowdMan2d: 0x2720 {
+        0x000 => pub render: u32,
+        0x004 => pub anim: u32,
+        0x008 => pub ids: [i32; 128],
+        0x210 => pub emitters: [[u32; 16]; 128],
+        0x2210 => pub reaction: u32,
+        0x2214 => pub ring_count: u32,
+    }
+    skip [(0x208, 0x8), (0x2218, 0x8), (0x2220, 0x500)]
+}
+
+impl CrowdMan2d {
+    /// An emitter's countdown word (`emitter + 0x30`).
+    pub const EMITTER_TIMER: usize = 12;
+}
+
+#[cfg(test)]
+mod crowd_man2d_view_tests {
+    use super::CrowdMan2d;
+    use ssx3_ee_rt::{Cpu, GuestObject};
+
+    #[test]
+    fn view_round_trips_with_other_bytes_in_the_block() {
+        CrowdMan2d::check_layout();
+        assert_eq!(CrowdMan2d::SIZE, 0x2720);
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        for i in 0..CrowdMan2d::SIZE {
+            c.bus.write8(base + i, (i * 5 + 1) as u8);
+        }
+        let mut m = CrowdMan2d::load(&mut c.bus, base);
+        m.ids[3] = -1;
+        m.emitters[2][CrowdMan2d::EMITTER_TIMER] = 77;
+        m.ring_count = 1;
+        m.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base + 0x08 + 12), -1i32 as u32);
+        assert_eq!(c.bus.read32(base + 0x210 + 0x40 * 2 + 0x30), 77);
+        // The sprite records stay guest: the pattern there survives the view.
+        assert_eq!(
+            c.bus.read8(base + 0x2220 + 0x20 + 0x10),
+            (0x2250 * 5 + 1) as u8
+        );
+        // The pad bytes between the ids and the emitters survive the view.
+        assert_eq!(c.bus.read8(base + 0x20a), (0x20a * 5 + 1) as u8);
+    }
+}
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -150,11 +211,6 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = stack;
     }
     r
-}
-
-#[inline]
-fn rd_vec(c: &mut Cpu, a: u32) -> Vec4 {
-    Vec4::from_bits(c.bus.read128(a))
 }
 
 #[inline]
@@ -263,15 +319,15 @@ pub fn ssx_app_start_fe_module(c: &mut Cpu, app_full: u64) -> R<()> {
 pub fn crowd_man2d_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
     call_full(c, CROWD_MAN2D_REMOVE_ALL, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    let anim = c.lw(this.wrapping_add(CROWD_ANIM));
+    let (anim, render) = c.read_object::<CrowdMan2d, _>(this, |m| (m.anim, m.render));
     let g = gp_addr(c, GP_CROWD_ANIM);
     wr32(c, g, 0);
-    call_full(c, OPERATOR_DELETE, [anim, 0, 0, 0, 0, 0, 0, 0])?;
-    let render = c.lw(this.wrapping_add(CROWD_RENDER));
+    call_full(c, OPERATOR_DELETE, [sx(anim), 0, 0, 0, 0, 0, 0, 0])?;
     if render != 0 {
-        call_full(c, CROWD_RENDER_DTOR, [render, 3, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, CROWD_RENDER_DTOR, [sx(render), 3, 0, 0, 0, 0, 0, 0])?;
     }
     if flags_full & 1 != 0 {
+        c.release_object(this);
         call_full(c, OPERATOR_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     }
     Ok(())
@@ -283,25 +339,22 @@ pub fn crowd_man2d_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// the 128 ids to -1 with a random 300..599 ms delay each, and clear both counts.
 pub fn crowd_man2d_reset(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    wr32(c, this.wrapping_add(CROWD_REACTION), 0);
+    c.object::<CrowdMan2d>(this).reaction = 0;
+    // The two memsets write the emitter and sprite blocks as guest bytes.
+    c.release_object(this);
     let first = this.wrapping_add(0x210);
     call_full(c, MEMSET, [sx(first), 0, 0x2000, 0, 0, 0, 0, 0])?;
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        wr32(c, slot, 0xffff_ffff);
+        c.object::<CrowdMan2d>(this).ids[i as usize] = -1;
         let rnd = call_full(c, BX_RAND, [0; 8])?;
         let delay = (rnd as u32 % 300).wrapping_add(0x12c);
-        let timer = this
-            .wrapping_add(CROWD_EMITTER_TIMER)
-            .wrapping_add(i.wrapping_mul(CROWD_EMITTER_STRIDE));
-        wr32(c, timer, delay);
+        c.object::<CrowdMan2d>(this).emitters[i as usize][CrowdMan2d::EMITTER_TIMER] = delay;
         if (i as i64) < 127 && event_due(c) {
             deliver_event_here(c, 0x0022_9330);
         }
     }
-    wr32(c, this.wrapping_add(CROWD_RING_COUNT), 0);
+    c.object::<CrowdMan2d>(this).ring_count = 0;
+    c.release_object(this);
     let rest = this.wrapping_add(0x2220);
     call_full(c, MEMSET, [sx(rest), 0, 0x500, 0, 0, 0, 0, 0])?;
     Ok(())
@@ -313,11 +366,10 @@ pub fn crowd_man2d_reset(c: &mut Cpu, this_full: u64) -> R<()> {
 /// slots whose word is not already -1.
 pub fn crowd_man2d_remove_all(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
+    // The ids are taken once: ClearSlot only writes the slot it clears, at its own index.
+    let ids = c.read_object::<CrowdMan2d, _>(this, |m| m.ids);
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        if rd32(c, slot) != 0xffff_ffff {
+        if ids[i as usize] != -1 {
             call_full(
                 c,
                 CROWD_MAN2D_CLEAR_SLOT,
@@ -338,20 +390,15 @@ pub fn crowd_man2d_remove_all(c: &mut Cpu, this_full: u64) -> R<()> {
 /// byte.
 pub fn crowd_man2d_remove_by_type(c: &mut Cpu, this_full: u64, kind_full: u64) -> R<()> {
     let this = this_full as u32;
+    let ids = c.read_object::<CrowdMan2d, _>(this, |m| m.ids);
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        let word = rd32(c, slot);
-        if word != 0xffff_ffff {
-            let kind = c.lbu(slot);
-            if kind == kind_full {
-                call_full(
-                    c,
-                    CROWD_MAN2D_CLEAR_SLOT,
-                    [this_full, sx(i), 0, 0, 0, 0, 0, 0],
-                )?;
-            }
+        let word = ids[i as usize];
+        if word != -1 && u64::from(word as u8) == kind_full {
+            call_full(
+                c,
+                CROWD_MAN2D_CLEAR_SLOT,
+                [this_full, sx(i), 0, 0, 0, 0, 0, 0],
+            )?;
         }
         if (i as i64) < 127 && event_due(c) {
             deliver_event_here(c, 0x0022_9440);
@@ -376,15 +423,18 @@ pub fn crowd_man2d_clear(c: &mut Cpu, this_full: u64) -> R<()> {
 /// spawn new flashes.
 pub fn crowd_man2d_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let anim = c.lw(this.wrapping_add(CROWD_ANIM));
-    call_full(c, CROWD_ANIM2D_UPDATE, [anim, 0, 0, 0, 0, 0, 0, 0])?;
-    let anim2 = c.lw(this.wrapping_add(CROWD_ANIM));
-    let frame = c.lw((anim2 as u32).wrapping_add(0x10));
+    let anim = c.read_object::<CrowdMan2d, _>(this, |m| m.anim);
+    call_full(c, CROWD_ANIM2D_UPDATE, [sx(anim), 0, 0, 0, 0, 0, 0, 0])?;
+    // The update callee can replace the animation pointer, so it is read again.
+    let anim = c.read_object::<CrowdMan2d, _>(this, |m| m.anim);
+    let frame = c.lw(anim.wrapping_add(0x10));
     c.sh(0x0053_6690, frame);
+    // The sprite records stay guest: age their lifetimes on the bus, as before.
     for i in 0..CROWD_RING_SIZE {
         let life = this
-            .wrapping_add(CROWD_RING_LIFETIME)
-            .wrapping_add(i.wrapping_mul(CROWD_RING_STRIDE));
+            .wrapping_add(0x2220)
+            .wrapping_add(i.wrapping_mul(0x20))
+            .wrapping_add(0x10);
         let v = c.lw(life);
         if (v as i64) > 0 {
             wr32(c, life, (v as u32).wrapping_sub(1));
@@ -393,6 +443,8 @@ pub fn crowd_man2d_update(c: &mut Cpu, this_full: u64) -> R<()> {
             deliver_event_here(c, 0x0022_94f8);
         }
     }
+    // SpawnSprites is called by address and may write the manager in RAM.
+    c.release_object(this);
     call_full(
         c,
         CROWD_MAN2D_SPAWN_SPRITES,
@@ -420,29 +472,26 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
     } else {
         sx(0u32.wrapping_sub(raw as u32))
     };
-    let prev = c.lw(this.wrapping_add(CROWD_REACTION));
-    if mag != prev {
-        let anim = c.lw(this.wrapping_add(CROWD_ANIM));
+    let (prev, anim) = c.read_object::<CrowdMan2d, _>(this, |m| (m.reaction, m.anim));
+    if mag != sx(prev) {
         let value = if (mag as i64) > 0 { mag } else { 1 };
-        wr32(c, this.wrapping_add(CROWD_REACTION), mag as u32);
-        wr32(c, anim as u32, value as u32);
+        c.object::<CrowdMan2d>(this).reaction = mag as u32;
+        wr32(c, anim, value as u32);
     }
-    let reaction = rd32(c, this.wrapping_add(CROWD_REACTION));
+    let reaction = c.read_object::<CrowdMan2d, _>(this, |m| m.reaction);
     let dec = reaction.wrapping_mul(10).wrapping_add(4);
+    // The ids and emitters are taken once; the loop only counts its own timers down.
+    let (ids, mut emitters) = c.read_object::<CrowdMan2d, _>(this, |m| (m.ids, m.emitters));
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        if rd32(c, slot) == 0xffff_ffff {
+        if ids[i as usize] == -1 {
             if (i as i64) < 127 && event_due(c) {
                 deliver_event_here(c, 0x0022_95f8);
             }
             continue;
         }
-        let em = this.wrapping_add(i.wrapping_mul(CROWD_EMITTER_STRIDE));
-        let timer_addr = em.wrapping_add(CROWD_EMITTER_TIMER);
-        let timer = rd32(c, timer_addr).wrapping_sub(dec);
-        wr32(c, timer_addr, timer);
+        let timer = emitters[i as usize][CrowdMan2d::EMITTER_TIMER].wrapping_sub(dec);
+        emitters[i as usize][CrowdMan2d::EMITTER_TIMER] = timer;
+        c.object::<CrowdMan2d>(this).emitters[i as usize][CrowdMan2d::EMITTER_TIMER] = timer;
         if (timer as i32) <= 0 {
             let first = call_full(c, BX_RAND, [0; 8])?;
             let x1 = FpuF32((first as u32 & 0x007f_ffff) | 0x3f80_0000);
@@ -453,9 +502,18 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
             let t2 = x2 - FpuF32::ONE;
             let r2 = (t2 + t2) + FpuF32(0xbf80_0000);
 
-            let pos = rd_vec(c, em.wrapping_add(CROWD_EMITTER_POS));
-            let dx = rd_vec(c, em.wrapping_add(CROWD_EMITTER_DX));
-            let dy = rd_vec(c, em.wrapping_add(CROWD_EMITTER_DY));
+            let e = emitters[i as usize];
+            let vec_of = |w: &[u32]| {
+                Vec4::from_bits(
+                    (w[0] as u128)
+                        | (w[1] as u128) << 32
+                        | (w[2] as u128) << 64
+                        | (w[3] as u128) << 96,
+                )
+            };
+            let pos = vec_of(&e[0..4]);
+            let dx = vec_of(&e[4..8]);
+            let dy = vec_of(&e[8..12]);
             let scaled_dx = mul_scalar(dx, r1.0);
             let pos_dx = add_vec(pos, scaled_dx);
             let scaled_dy = mul_scalar(dy, r2.0);
@@ -474,6 +532,8 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
 
             with_frame(c, CROWD_SPAWN_FRAME, |c, frame| {
                 c.bus.write128(frame, final_vec.to_bits());
+                // AddSprite is called by address and may write the ring in RAM.
+                c.release_object(this);
                 call_full(
                     c,
                     CROWD_MAN2D_ADD_SPRITE,
@@ -490,7 +550,8 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
                 )?;
                 let third = call_full(c, BX_RAND, [0; 8])?;
                 let delay = (third as u32 % 300).wrapping_add(0x12c);
-                wr32(c, timer_addr, delay);
+                c.object::<CrowdMan2d>(this).emitters[i as usize][CrowdMan2d::EMITTER_TIMER] =
+                    delay;
                 Ok(())
             })?;
         }
@@ -513,18 +574,16 @@ pub fn crowd_man_2d_add_sprite(
     value_full: u64,
 ) -> R<u32> {
     let man = man_full as u32;
-    let count = rd32(c, man.wrapping_add(CROWD_RING_COUNT));
+    // The count is taken once; only this function writes it, at the end.
+    let count = c.read_object::<CrowdMan2d, _>(man, |m| m.ring_count);
     let quad = c.bus.read128(sprite_full as u32);
+    // The records stay guest: write the quad and its lifetime on the bus, as before.
     let slot = man.wrapping_add(count.wrapping_shl(5));
     c.bus.write128(slot.wrapping_add(CROWD_RING), quad);
-    let count = rd32(c, man.wrapping_add(CROWD_RING_COUNT));
-    let slot = man.wrapping_add(count.wrapping_shl(5));
     wr32(c, slot.wrapping_add(CROWD_RING_LIFETIME), value_full as u32);
-    let count = rd32(c, man.wrapping_add(CROWD_RING_COUNT));
     let next = count.wrapping_add(1);
-    wr32(c, man.wrapping_add(CROWD_RING_COUNT), next);
     let (_, rem) = div(c, next, CROWD_RING_SIZE);
-    wr32(c, man.wrapping_add(CROWD_RING_COUNT), rem);
+    c.object::<CrowdMan2d>(man).ring_count = rem;
     Ok(rem)
 }
 
@@ -571,9 +630,9 @@ pub fn crowd_man2d_add(c: &mut Cpu, this_full: u64, mode_full: u64, resume: bool
         if (sx(idx) as i64) >= 64 {
             break;
         }
-        let word = c.lw(slot_ptr);
+        let word = c.read_object::<CrowdMan2d, _>(this_full as u32, |m| m.ids[idx as usize]);
         let next_ptr = sx(slot_ptr.wrapping_add(4)) as u32;
-        if word != u64::MAX {
+        if word != -1 {
             if back_edge_unwinds(c, CROWD_ADD_RESUME) {
                 *c.state::<CrowdAddState>() = CrowdAddState {
                     this_full,
@@ -606,10 +665,7 @@ pub fn crowd_man2d_add(c: &mut Cpu, this_full: u64, mode_full: u64, resume: bool
 pub fn crowd_man2d_clear_slot(c: &mut Cpu, this_full: u64, slot_full: u64) {
     let this = this_full as u32;
     let slot = slot_full as u32;
-    let addr = this
-        .wrapping_add(slot.wrapping_shl(2))
-        .wrapping_add(CROWD_SLOTS);
-    wr32(c, addr, 0xffff_ffff);
+    c.object::<CrowdMan2d>(this).ids[slot as usize] = -1;
 }
 
 // --- Nash_EmptyHook (0x00229f80). --------------------------------------------------------------
@@ -1233,15 +1289,20 @@ mod tests {
         r
     }
 
-    fn snapshot_vu(c: &mut Cpu, dst: u32) {
-        let (data, vf, vi) = {
-            let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-            (m.hw.vu0.data.clone(), m.hw.vu0.vf, m.hw.vu0.vi)
-        };
+    /// Copy VU0's data memory to `dst`.
+    fn snapshot_vu_data(c: &mut Cpu, dst: u32) {
+        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
+        let data = m.hw.vu0.data.clone();
         for (i, w) in data.chunks_exact(4).take(0x400).enumerate() {
             let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
             c.bus.write32(dst + 4 * i as u32, v);
         }
+    }
+
+    fn snapshot_vu(c: &mut Cpu, dst: u32) {
+        snapshot_vu_data(c, dst);
+        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
+        let (vf, vi) = (m.hw.vu0.vf, m.hw.vu0.vi);
         let vf_base = dst + 0x1000;
         for (i, r) in vf.iter().enumerate() {
             for (k, w) in r.iter().enumerate() {
@@ -1921,7 +1982,7 @@ mod tests {
                     0 => 0u64,
                     1 => 1,
                     2 => 0x7f,
-                    _ => 0x1000_0003,
+                    _ => 3,
                 };
                 let hi = if seed % 3 == 0 {
                     0xdead_beef_0000_0000u64
@@ -2036,16 +2097,17 @@ mod tests {
         scene::put_item(c, r, bounds, sphere);
     }
 
+    /// The answer, and VU0's data, which holds the matrices and planes of the next pass.
     fn snapshot_class(c: &mut Cpu) {
-        snapshot_vu(c, VU_SNAP_CLASS);
-        scene::record(c, VU_SNAP_CLASS + 0x1300);
+        snapshot_vu_data(c, VU_SNAP_CLASS);
+        scene::record(c, VU_SNAP_CLASS + 0x1000);
     }
 
     // --- Nash_ClassifyInstance. ---------------------------------------------------------------
     // Branches: null node (VI1 >=5 and handles 0/1/2/3/4), type mismatch, slot byte 0xff,
     // slot word !=6, handle word !=3, valid classify with old head null/nonzero for list A and
     // list B and no-op handles, items on every side of both volumes and of the occluders.
-    // Wrappers snapshot VU0's registers and data into fixture RAM.
+    // Wrappers snapshot the answer and VU0's data into fixture RAM.
 
     fn old_classify_instance(c: &mut Cpu) {
         ssx3_ee::s05::f_00229fc8__generated(c);
@@ -2224,7 +2286,7 @@ mod tests {
     // --- Nash_ClassifyPatch. ------------------------------------------------------------------
     // Branches: null node (VI1 >=5 and 0..4), negative handle, slot word !=6, handle word !=3,
     // valid classify with old head null/nonzero for list A/B and no-op handles, items as for the
-    // instances. Wrappers snapshot VU0 state.
+    // instances. Wrappers snapshot the answer and VU0's data.
 
     fn old_classify_patch(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a128__generated(c);

@@ -28,6 +28,7 @@ use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::{change_crowd, read_crowd};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -65,15 +66,24 @@ const LIBC_STRSTR: u32 = 0x0041_ad80;
 /// `CrowdAudio` object fields.
 const CROWD_VOICES: u32 = 0x18;
 const CROWD_STOP_HANDLE_GP: u32 = 0x608;
+#[cfg(test)]
 const CROWD_SOURCES: u32 = 0x20;
+#[cfg(test)]
 const CROWD_SOURCE_SIZE: u32 = 0xc;
 const CROWD_VOICE_SIZE: u32 = 0x190;
+#[cfg(test)]
 const CROWD_INSTANCE_SOURCES: u32 = 0xd4;
+#[cfg(test)]
 const CROWD_INSTANCE_QUEUED: u32 = 0x170;
+#[cfg(test)]
 const CROWD_INSTANCE_HANDLE: u32 = 0x174;
+#[cfg(test)]
 const CROWD_INSTANCE_FIELD_178: u32 = 0x178;
+#[cfg(test)]
 const CROWD_INSTANCE_STATE: u32 = 0x180;
+#[cfg(test)]
 const CROWD_INSTANCE_VOLUME: u32 = 0x188;
+#[cfg(test)]
 const CROWD_INSTANCE_FIELD_18C: u32 = 0x18c;
 const CROWD_SOUND_MANAGER_REF: u32 = 0x1d8;
 const CROWD_INSTANCE_COUNT: u32 = 0x18;
@@ -166,57 +176,83 @@ pub fn crowd_audio_instance_remove_source(
         return Ok(());
     }
     let idx = id as u32;
+    type Ci = crate::sound_state::CrowdInstance;
+    // A source index past the fifteen slots names words outside the instance in the
+    // old body; those are lent for the accesses below.
     let slot = instance
-        .wrapping_add(CROWD_SOURCES)
-        .wrapping_add(idx.wrapping_mul(CROWD_SOURCE_SIZE));
-    if rd32(c, slot) == 0 {
+        .wrapping_add(0x20)
+        .wrapping_add(idx.wrapping_mul(0xc));
+    let (active, record) = if idx < 15 {
+        c.read_object::<Ci, _>(instance, |i| {
+            (i.sources[idx as usize][0], i.sources[idx as usize][2])
+        })
+    } else {
+        c.peek_at(&[slot], |c| {
+            (c.bus.read32(slot), c.bus.read32(slot.wrapping_add(8)))
+        })
+    };
+    if active == 0 {
         return Ok(());
     }
-    let second = instance
-        .wrapping_add(CROWD_SOURCES + 8)
-        .wrapping_add(idx.wrapping_mul(CROWD_SOURCE_SIZE));
-    let record = rd32(c, second);
-    let remaining = rd32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES)).wrapping_sub(1);
-    wr32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES), remaining);
-    wr32(c, slot, 0);
-    wr32(c, second, 0);
-    let refs = rd32(c, record.wrapping_add(8)).wrapping_sub(1);
-    wr32(c, record.wrapping_add(8), refs);
+    if idx < 15 {
+        let inst = c.object::<Ci>(instance);
+        inst.source_count = inst.source_count.wrapping_sub(1);
+        inst.sources[idx as usize][0] = 0;
+        inst.sources[idx as usize][2] = 0;
+    } else {
+        c.object::<Ci>(instance).source_count = c
+            .read_object::<Ci, _>(instance, |i| i.source_count)
+            .wrapping_sub(1);
+        c.lend_at(&[slot], |c| {
+            c.bus.write32(slot, 0);
+            c.bus.write32(slot.wrapping_add(8), 0);
+        });
+    }
+    // The record is lent by address (a source holds its pointer): decrement and read
+    // its words inside a lend, stop the voice outside it, and clear only afterwards,
+    // as the old body ordered them.
+    let (refs, handle) = c.lend_at(&[record], |c| {
+        let refs = rd32(c, record.wrapping_add(8)).wrapping_sub(1);
+        wr32(c, record.wrapping_add(8), refs);
+        (refs, rd32(c, record.wrapping_add(4)))
+    });
     if refs == 0 {
-        let handle = rd32(c, record.wrapping_add(4));
         if (handle as i32) >= 0 {
             let a0 = stop_handle_arg(c);
             gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 1])?;
         }
-        wr32(c, record, u32::MAX);
-        wr32(c, record.wrapping_add(4), u32::MAX);
-        wr32(c, instance.wrapping_add(CROWD_INSTANCE_FIELD_18C), 0);
-        let queued = rd32(c, instance.wrapping_add(CROWD_INSTANCE_QUEUED)).wrapping_sub(1);
-        wr32(c, instance.wrapping_add(CROWD_INSTANCE_QUEUED), queued);
+        c.lend_at(&[record], |c| {
+            wr32(c, record, u32::MAX);
+            wr32(c, record.wrapping_add(4), u32::MAX);
+        });
+        let inst = c.object::<Ci>(instance);
+        inst.reaction = 0;
+        inst.mode = inst.mode.wrapping_sub(1);
     }
-    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES)) != 0 {
+    if c.read_object::<Ci, _>(instance, |i| i.source_count) != 0 {
         return Ok(());
     }
-    let volume = FpuF32(rd32(c, instance.wrapping_add(CROWD_INSTANCE_VOLUME)));
+    let volume = FpuF32(c.read_object::<Ci, _>(instance, |i| i.volume));
     let clamp = FpuF32(CROWD_VOLUME_CLAMP);
     if clamp.lt(volume) {
-        c.bus
-            .write32(instance.wrapping_add(CROWD_INSTANCE_VOLUME), clamp.0);
+        c.object::<Ci>(instance).volume = clamp.0;
     }
-    let handle = rd32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE));
+    let handle = c.read_object::<Ci, _>(instance, |i| i.cheer_handle);
     if (handle as i32) >= 0 {
         if fade.eq_s(FpuF32::ZERO) {
             c.f[12] = fade.0;
             let a0 = stop_handle_arg(c);
             gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 2])?;
         }
-        wr32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE), u32::MAX);
-        if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 2 {
-            wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 1);
+        let inst = c.object::<Ci>(instance);
+        inst.cheer_handle = u32::MAX;
+        if inst.state == 2 {
+            inst.state = 1;
         }
     }
-    wr32(c, instance.wrapping_add(CROWD_INSTANCE_FIELD_178), 0);
-    wr32(c, instance, u32::MAX);
+    let inst = c.object::<Ci>(instance);
+    inst.loudness = 0;
+    inst.id_word = u32::MAX;
     Ok(())
 }
 
@@ -224,10 +260,10 @@ pub fn crowd_audio_instance_remove_source(
 /// (0x002a6430): remove every non-null source of the instance's 15 0xc-byte records.
 pub fn crowd_audio_instance_remove_all_sources(c: &mut Cpu, instance: u32, fade: FpuF32) -> R<()> {
     for index in 0..15u32 {
-        let slot = instance
-            .wrapping_add(CROWD_SOURCES)
-            .wrapping_add(index.wrapping_mul(CROWD_SOURCE_SIZE));
-        if rd32(c, slot) != 0 {
+        if c.read_object::<crate::sound_state::CrowdInstance, _>(instance, |i| {
+            i.sources[index as usize][0]
+        }) != 0
+        {
             c.f[12] = fade.0;
             gcall(c, CROWD_INSTANCE_REMOVE_SOURCE, [instance, index])?;
         }
@@ -238,8 +274,8 @@ pub fn crowd_audio_instance_remove_all_sources(c: &mut Cpu, instance: u32, fade:
 /// `void CrowdAudio_InstanceStartAnticipate(CrowdAudioInstance* self)` (0x002a67f0): mark the
 /// instance's anticipation state as 1 unless already set; returns 1.
 pub fn crowd_audio_instance_start_anticipate(c: &mut Cpu, instance: u32) -> i32 {
-    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 0 {
-        wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 1);
+    if read_crowd(c, instance, |i| i.state) == 0 {
+        change_crowd(c, instance, |i| i.state = 1);
     }
     1
 }
@@ -247,10 +283,10 @@ pub fn crowd_audio_instance_start_anticipate(c: &mut Cpu, instance: u32) -> i32 
 /// `void CrowdAudio_InstanceStopAnticipate(CrowdAudioInstance* self)` (0x002a6808): stop the
 /// active sound when the state is 2, then clear the state.
 pub fn crowd_audio_instance_stop_anticipate(c: &mut Cpu, instance: u32) -> R<()> {
-    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 2 {
+    if read_crowd(c, instance, |i| i.state) == 2 {
         gcall(c, CROWD_INSTANCE_STOP_SOUND, [instance])?;
     }
-    wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 0);
+    change_crowd(c, instance, |i| i.state = 0);
     Ok(())
 }
 
@@ -258,19 +294,19 @@ pub fn crowd_audio_instance_stop_anticipate(c: &mut Cpu, instance: u32) -> R<()>
 /// instance volume, clear the anticapation state, stop the instance handle (a2 = 2, f12 = 0)
 /// when it is non-negative, and invalidate it.
 pub fn crowd_audio_instance_stop_sound(c: &mut Cpu, instance: u32) -> R<()> {
-    let volume = FpuF32(rd32(c, instance.wrapping_add(CROWD_INSTANCE_VOLUME)));
     let clamp = FpuF32(CROWD_VOLUME_CLAMP);
-    if clamp.lt(volume) {
-        c.bus
-            .write32(instance.wrapping_add(CROWD_INSTANCE_VOLUME), clamp.0);
-    }
-    let handle = rd32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE));
-    wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 0);
+    let handle = change_crowd(c, instance, |i| {
+        if clamp.lt(FpuF32(i.volume)) {
+            i.volume = clamp.0;
+        }
+        i.state = 0;
+        i.cheer_handle
+    });
     if (handle as i32) >= 0 {
         let a0 = stop_handle_arg(c);
         c.f[12] = 0;
         gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 2])?;
-        wr32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE), u32::MAX);
+        change_crowd(c, instance, |i| i.cheer_handle = u32::MAX);
     }
     Ok(())
 }
@@ -1268,6 +1304,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::sound_state::{CrowdInstance, adopt_stale, crowd_group_word};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1287,9 +1324,15 @@ mod tests {
     const CFG_SKIP_RESULT: u32 = CFG + 0x14;
     const CFG_FLOAT_BITS: u32 = CFG + 0x18;
     const CFG_INT_RESULT: u32 = CFG + 0x1c;
+    /// Whether `THIS` is voice -1, and how far from its return address the stop call lands.
+    const CFG_VOICE_MINUS_ONE: u32 = CFG + 0x20;
+    const CFG_UNWIND: u32 = CFG + 0x24;
     const SCRIPT_NEXT: u32 = DATA + 0x10100;
     const SCRIPT_STRCMP: u32 = DATA + 0x10200;
     const SCRIPT_STRSTR: u32 = DATA + 0x10300;
+    /// Which record the removed source uses, and its sample.
+    const REMOVE_RECORD: u32 = DATA + 0x10500;
+    const REMOVE_SAMPLE: u32 = DATA + 0x10504;
     const OUT1: u32 = DATA + 0x10400;
     const OUT2: u32 = DATA + 0x10404;
 
@@ -1350,9 +1393,59 @@ mod tests {
         };
     }
 
-    gated_noop!(fake_002ad5f0, s08, f_002ad5f0__generated);
+    // The stop must see the record's sample and handle intact: clearing them is
+    // what happens after it returns.
+    fn fake_002ad5f0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002ad5f0),
+                ssx3_ee::s08::f_002ad5f0__generated,
+            );
+        }
+        // Only the remove-source stop (flag 1) is checked, on the record inside the instance:
+        // its last reference is gone, its sample and handle are still there.
+        if c.g[A2][0] == 1 {
+            let g = c.bus.read32(REMOVE_RECORD) as usize;
+            let record = c.read_object::<CrowdInstance, _>(THIS, |i| {
+                [0, 1, 2].map(|w| crowd_group_word(i, g, w))
+            });
+            let sample = c.bus.read32(REMOVE_SAMPLE);
+            assert_eq!(
+                record,
+                [sample, c.g[A1][0] as u32, 0],
+                "record at StopHandle"
+            );
+        }
+        nobody_owns_voice_minus_one(c);
+        leave(c);
+    }
     gated_noop!(fake_002a62f0, s08, f_002a62f0__generated);
-    gated_noop!(fake_002a6848, s08, f_002a6848__generated);
+    fn fake_002a6848(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a6848),
+                ssx3_ee::s08::f_002a6848__generated,
+            );
+        }
+        nobody_owns_voice_minus_one(c);
+        leave(c);
+    }
+
+    /// Voice -1 names the bytes before the first instance, which no typed object may own.
+    fn nobody_owns_voice_minus_one(c: &mut Cpu) {
+        if c.bus.read32(CFG_VOICE_MINUS_ONE) != 0 {
+            let owned = c.live_object::<CrowdInstance>(THIS).is_some();
+            assert!(!owned, "voice -1 is owned");
+        }
+    }
+
+    /// Returns, or unwinds when the fixture asks for it.
+    fn leave(c: &mut Cpu) {
+        let ra = c.g[RA][0] as u32;
+        c.pc = ra.wrapping_add(c.bus.read32(CFG_UNWIND));
+    }
     gated_noop!(fake_002a7718, s08, f_002a7718__generated);
     gated_noop!(fake_002a4cf8, s08, f_002a4cf8__generated);
     gated_noop!(fake_002a4e38, s08, f_002a4e38__generated);
@@ -1594,6 +1687,8 @@ mod tests {
                 prev_cell(fake_0041ad80),
             );
         });
+        c.bus.write32(CFG_VOICE_MINUS_ONE, 0);
+        c.bus.write32(CFG_UNWIND, 0);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1721,6 +1816,8 @@ mod tests {
         let id: u64 = match case {
             0 => 0x8000_0001_0000_0001,
             8 => 0x0000_0001_0000_0001,
+            // One past the fifteen: its words are the count, the handle and the word after.
+            _ if seed >= 60 => 15,
             _ => 1,
         };
         let idx = id as u32;
@@ -1734,11 +1831,17 @@ mod tests {
         c.bus.write32(this + CROWD_INSTANCE_STATE, 5);
         c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3e00_0000);
         c.bus.write32(this + CROWD_INSTANCE_FIELD_18C, r.next_u32());
-        c.bus.write32(VOICE, r.next_u32());
-        c.bus.write32(VOICE + 4, 0x7fff_fff0);
-        c.bus.write32(VOICE + 8, 1);
-        c.bus.write32(slot, VOICE);
-        c.bus.write32(slot + 8, VOICE);
+        // The source's record is one of the three inside the instance.
+        let g = seed / 10 % 3;
+        let record = this + 0xe0 + 0x30 * g;
+        let sample = r.next_u32();
+        c.bus.write32(record, sample);
+        c.bus.write32(REMOVE_RECORD, g);
+        c.bus.write32(REMOVE_SAMPLE, sample);
+        c.bus.write32(record + 4, 0x7fff_fff0);
+        c.bus.write32(record + 8, 1);
+        c.bus.write32(slot, record);
+        c.bus.write32(slot + 8, record);
         c.f[12] = r.next_u32();
         c.f[13] = r.next_u32();
         c.g[A0][0] = sx(this);
@@ -1751,21 +1854,21 @@ mod tests {
                 c.bus.write32(slot, 0);
             }
             2 => {
-                c.bus.write32(VOICE + 8, 2);
+                c.bus.write32(record + 8, 2);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
             }
             3 => {
-                c.bus.write32(VOICE + 8, 1);
-                c.bus.write32(VOICE + 4, 0xffff_ffff);
+                c.bus.write32(record + 8, 1);
+                c.bus.write32(record + 4, 0xffff_ffff);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
             }
             4 | 8 => {
-                c.bus.write32(VOICE + 8, 1);
-                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(record + 8, 1);
+                c.bus.write32(record + 4, 0x7fff_fff0);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
             }
             5 => {
-                c.bus.write32(VOICE + 8, 2);
+                c.bus.write32(record + 8, 2);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
                 c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
                 c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
@@ -1773,15 +1876,15 @@ mod tests {
                 c.f[12] = 0;
             }
             6 => {
-                c.bus.write32(VOICE + 8, 1);
-                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(record + 8, 1);
+                c.bus.write32(record + 4, 0x7fff_fff0);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
                 c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0xffff_ffff);
                 c.bus.write32(this + CROWD_INSTANCE_STATE, 5);
             }
             7 => {
-                c.bus.write32(VOICE + 8, 1);
-                c.bus.write32(VOICE + 4, 0xffff_ffff);
+                c.bus.write32(record + 8, 1);
+                c.bus.write32(record + 4, 0xffff_ffff);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
                 c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
                 c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
@@ -1789,8 +1892,8 @@ mod tests {
                 c.f[12] = 0x3f80_0000;
             }
             _ => {
-                c.bus.write32(VOICE + 8, 1);
-                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(record + 8, 1);
+                c.bus.write32(record + 4, 0x7fff_fff0);
                 c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
                 c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
                 c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
@@ -1798,6 +1901,12 @@ mod tests {
                 c.f[12] = 1;
             }
         }
+        adopt_stale::<CrowdInstance>(c, this);
+    }
+
+    fn old_instance_remove_source(c: &mut Cpu) {
+        c.release_object(THIS);
+        ssx3_ee::s08::f_002a62f0__generated(c);
     }
 
     /// `CrowdAudio_InstanceRemoveSource`: negative 64-bit id (including a noncanonical high
@@ -1808,9 +1917,9 @@ mod tests {
     #[test]
     fn crowd_audio_instance_remove_source_boundary() {
         run(
-            ssx3_ee::s08::f_002a62f0__generated,
+            old_instance_remove_source,
             a_crowd_audio_instance_remove_source,
-            40,
+            90,
             &|c, r, seed| fix_instance_remove_source(c, r, seed),
         );
     }
@@ -1938,6 +2047,53 @@ mod tests {
             24,
             &|c, r, seed| fix_instance_stop_sound(c, r, seed),
         );
+    }
+
+    /// The three calls on voice -1, every other seed unwinding out of the stop they make:
+    /// nobody owns its bytes during the call or after it.
+    #[test]
+    fn voice_minus_one_is_never_owned() {
+        type Fixture = fn(&mut Cpu, &mut Rng, u32);
+        let calls: [(fn(&mut Cpu), fn(&mut Cpu), Fixture); 3] = [
+            (
+                ssx3_ee::s08::f_002a67f0__generated,
+                a_crowd_audio_instance_start_anticipate,
+                fix_instance_start_anticipate,
+            ),
+            (
+                ssx3_ee::s08::f_002a6808__generated,
+                a_crowd_audio_instance_stop_anticipate,
+                fix_instance_stop_anticipate,
+            ),
+            (
+                ssx3_ee::s08::f_002a6848__generated,
+                a_crowd_audio_instance_stop_sound,
+                fix_instance_stop_sound,
+            ),
+        ];
+        for (old, typed, fixture) in calls {
+            for seed in 0..12 {
+                let run = |f: fn(&mut Cpu)| {
+                    let mut c = crate::difftest::fresh();
+                    let mut r = fakes::machine(&mut c, seed, MAGIC as u64, 0);
+                    c.g[RA][0] = sx(0x0040_0000);
+                    arm(&mut c);
+                    fixture(&mut c, &mut r, seed);
+                    c.bus.write32(CFG_VOICE_MINUS_ONE, 1);
+                    c.bus.write32(CFG_UNWIND, 8 * (seed / 6));
+                    f(&mut c);
+                    nobody_owns_voice_minus_one(&mut c);
+                    let bytes: Vec<u8> = (0..0x190).map(|i| c.bus.read8(THIS + i)).collect();
+                    (c.pc == 0x0040_0000, bytes)
+                };
+                // A replay has no old body: the typed side alone, with its ownership check.
+                if crate::difftest::vectors::replay() {
+                    run(typed);
+                    continue;
+                }
+                assert_eq!(run(typed), run(old), "seed {seed}");
+            }
+        }
     }
 
     fn fix_crowd_unload(c: &mut Cpu, r: &mut Rng, seed: u32) {

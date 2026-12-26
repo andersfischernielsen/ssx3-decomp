@@ -611,7 +611,7 @@ pub fn avalanche_render_active(c: &mut Cpu, this_full: u64) -> R<()> {
             let pos_this = sx(avatar.wrapping_add(delta as u32));
             let pos_full = call_full(c, get_pos, [pos_this, delta, 0, 0, 0, 0, 0, 0])?;
             let pos_ptr = pos_full as u32;
-            let rider_vec = c.bus.read128(pos_ptr);
+            let rider_vec = c.peek_at(&[pos_ptr], |c| c.bus.read128(pos_ptr));
             let second_vec = LINE_VERTS
                 .wrapping_add(VERTEX_STRIDE + VERTEX_Q)
                 .wrapping_add(j60);
@@ -732,7 +732,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1434,6 +1434,7 @@ mod tests {
             put16(c, RA_RIDEVT + AVATAR_GET_POS_DELTA, pos_delta as u16);
             put32(c, RA_RIDEVT + AVATAR_GET_POS_FN, T_GET_POS);
             fill(c, &mut r, RA_PVEC, 4);
+            hold_live::<LiveQuads>(c, RA_PVEC);
             c.g[A0][0] = high_bits(&mut r, seed) | RA_THIS as u64;
         });
     }

@@ -6,16 +6,20 @@
 //! (`0x8000_0000`/`0xA000_0000`) map RAM and the I/O space directly.
 //! I/O goes to the [`Platform`].
 
+use std::borrow::Cow;
+
 use crate::platform::{NullPlatform, Platform};
 
 pub const RAM_SIZE: usize = 32 * 1024 * 1024;
 pub const SPR_SIZE: usize = 16 * 1024;
+/// What [`Bus::mark`] marks written.
+const PAGE: usize = 4096;
 
 /// RAM pages (4 KiB) written since the last [`take_written`]: every store
 /// into RAM marks its page ([`mark_written`]; the bus and the DMA paths do),
 /// so the frame snapshots copy only what changed.
-static WRITTEN: [std::sync::atomic::AtomicBool; RAM_SIZE / 4096] =
-    [const { std::sync::atomic::AtomicBool::new(false) }; RAM_SIZE / 4096];
+static WRITTEN: [std::sync::atomic::AtomicBool; RAM_SIZE / PAGE] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; RAM_SIZE / PAGE];
 
 /// Mark the RAM page holding byte offset `o` written.
 #[inline(always)]
@@ -84,6 +88,18 @@ fn target(addr: u32) -> Target {
     }
 }
 
+/// The RAM offset of the `len` bytes at `addr` when a block copy may take them at once: all of
+/// them plain RAM, and no feature that looks at each byte.
+fn ram_span(addr: u32, len: usize) -> Option<usize> {
+    if cfg!(any(feature = "guard", feature = "census")) {
+        return None;
+    }
+    match target(addr) {
+        Target::Ram(o) if len > 0 && len <= RAM_SIZE - o => Some(o),
+        _ => None,
+    }
+}
+
 macro_rules! rd {
     ($buf:expr, $o:expr, $t:ty, $n:expr) => {{
         let o = $o;
@@ -102,7 +118,7 @@ impl Bus {
         Self {
             ram: vec![0; RAM_SIZE],
             #[cfg(feature = "dirty-pages")]
-            dirty: vec![0; RAM_SIZE / 4096 / 64],
+            dirty: vec![0; RAM_SIZE / PAGE / 64],
             spr: vec![0; SPR_SIZE],
             plat,
             unmapped: 0,
@@ -288,6 +304,14 @@ impl Bus {
 
     /// Copy bytes into guest memory (loader / HLE use; no side effects).
     pub fn write_bytes(&mut self, addr: u32, bytes: &[u8]) {
+        if let Some(o) = ram_span(addr, bytes.len()) {
+            let end = o + bytes.len();
+            for page in o / PAGE..end.div_ceil(PAGE) {
+                self.mark(page * PAGE);
+            }
+            self.ram[o..end].copy_from_slice(bytes);
+            return;
+        }
         for (i, b) in bytes.iter().enumerate() {
             let a = addr.wrapping_add(i as u32);
             match target(a) {
@@ -304,6 +328,14 @@ impl Bus {
 
     /// Read bytes from guest memory (HLE use; no side effects).
     pub fn read_bytes(&self, addr: u32, len: usize) -> Vec<u8> {
+        self.bytes(addr, len).into_owned()
+    }
+
+    /// [`Bus::read_bytes`] without the copy where RAM has the bytes in one piece.
+    pub(crate) fn bytes(&self, addr: u32, len: usize) -> Cow<'_, [u8]> {
+        if let Some(o) = ram_span(addr, len) {
+            return Cow::Borrowed(&self.ram[o..o + len]);
+        }
         (0..len)
             .map(|i| match target(addr.wrapping_add(i as u32)) {
                 Target::Ram(o) => {
@@ -344,5 +376,150 @@ impl Bus {
         let o = (addr & 0x01FF_FFFC) as usize;
         self.mark(o);
         self.ram[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAST: u32 = RAM_SIZE as u32 - 2;
+
+    /// Where a block of four bytes starts, and what each of them is: a RAM offset, a scratchpad
+    /// offset, or nothing (`None`: reads as 0, a write is lost).
+    const BLOCKS: [(u32, [Option<Result<usize, usize>>; 4]); 14] = {
+        const fn ram(o: usize) -> [Option<Result<usize, usize>>; 4] {
+            [
+                Some(Ok(o)),
+                Some(Ok(o + 1)),
+                Some(Ok(o + 2)),
+                Some(Ok(o + 3)),
+            ]
+        }
+        const END: [Option<Result<usize, usize>>; 4] =
+            [Some(Ok(RAM_SIZE - 2)), Some(Ok(RAM_SIZE - 1)), None, None];
+        [
+            (0, ram(0)),
+            (0x10_0001, ram(0x10_0001)),
+            (0x10_0ffe, ram(0x10_0ffe)),
+            // The uncached aliases, kseg0 and kseg1.
+            (0x2010_0001, ram(0x10_0001)),
+            (0x3010_0001, ram(0x10_0001)),
+            (0x8010_0001, ram(0x10_0001)),
+            (0xa010_0001, ram(0x10_0001)),
+            // Up to the last byte of RAM, and over it: unmapped, or registers behind kseg0.
+            (LAST - 2, ram(RAM_SIZE - 4)),
+            (
+                LAST - 1,
+                [
+                    Some(Ok(RAM_SIZE - 3)),
+                    Some(Ok(RAM_SIZE - 2)),
+                    Some(Ok(RAM_SIZE - 1)),
+                    None,
+                ],
+            ),
+            (LAST, END),
+            (0x8000_0000 + LAST, END),
+            // The scratchpad wraps in itself, and the address space from nothing into RAM.
+            (
+                0x7000_3ffe,
+                [
+                    Some(Err(0x3ffe)),
+                    Some(Err(0x3fff)),
+                    Some(Err(0)),
+                    Some(Err(1)),
+                ],
+            ),
+            (0xffff_fffe, [None, None, Some(Ok(0)), Some(Ok(1))]),
+            // Registers: no access reaches them.
+            (0x1000_0000, [None; 4]),
+        ]
+    };
+
+    #[test]
+    fn blocks_are_read_byte_for_byte() {
+        let mut bus = Bus::default();
+        for (at, bytes) in BLOCKS {
+            for (i, byte) in bytes.into_iter().enumerate() {
+                match byte {
+                    Some(Ok(o)) => bus.ram[o] = 0x11 + i as u8,
+                    Some(Err(o)) => bus.spr[o] = 0x11 + i as u8,
+                    None => (),
+                }
+            }
+            let want = [0, 1, 2, 3].map(|i| bytes[i].map_or(0, |_| 0x11 + i as u8));
+            assert_eq!(bus.read_bytes(at, 4), want, "{at:#x}");
+            assert_eq!(bus.read_bytes(at, 0), [], "{at:#x}");
+        }
+        assert_eq!(bus.unmapped, 0, "no side effects");
+    }
+
+    /// Not a whole number of words, across a page, with other bytes on both sides.
+    #[test]
+    fn odd_blocks_are_copied_whole() {
+        let mut bus = Bus::default();
+        bus.ram.fill(0xee);
+        bus.write_bytes(0x10_0ffe, &[1, 2, 3, 4, 5]);
+        assert_eq!(bus.ram[0x10_0ffd..0x10_1004], [0xee, 1, 2, 3, 4, 5, 0xee]);
+        assert_eq!(bus.read_bytes(0x10_0ffe, 5), [1, 2, 3, 4, 5]);
+    }
+
+    /// The guard and the census see every byte of a block.
+    #[test]
+    fn builds_that_look_at_each_byte_copy_bytes() {
+        let each = cfg!(any(feature = "guard", feature = "census"));
+        assert_eq!(ram_span(0x10_0001, 4).is_none(), each);
+    }
+
+    #[test]
+    fn blocks_are_written_byte_for_byte() {
+        for (at, bytes) in BLOCKS {
+            let mut bus = Bus::default();
+            bus.ram.fill(0xee);
+            bus.spr.fill(0xee);
+            bus.write_bytes(at, &[1, 2, 3, 4]);
+            bus.write_bytes(at, &[]);
+            for (i, byte) in bytes.into_iter().enumerate() {
+                match byte {
+                    Some(Ok(o)) => assert_eq!(bus.ram[o], 1 + i as u8, "{at:#x} + {i}"),
+                    Some(Err(o)) => assert_eq!(bus.spr[o], 1 + i as u8, "{at:#x} + {i}"),
+                    None => (),
+                }
+            }
+            let written = bytes.iter().flatten().count();
+            let changed = bus.ram.iter().chain(&bus.spr).filter(|&&b| b != 0xee);
+            assert_eq!(changed.count(), written, "{at:#x}: nothing else");
+            assert_eq!(bus.unmapped, 0, "no side effects");
+        }
+    }
+
+    /// The frame snapshots copy only the pages marked written.
+    #[test]
+    fn a_block_marks_every_page_it_touches() {
+        // Pages no other test of this crate writes.
+        let first = 0x1f0;
+        let page = |n: usize| (first + n) * PAGE;
+        let mut bus = Bus::default();
+        let mut marked = |at: usize, len: usize| -> Vec<usize> {
+            take_written(&mut [0; RAM_SIZE / PAGE / 64]);
+            bus.write_bytes(at as u32, &vec![1; len]);
+            let mut bits = [0u64; RAM_SIZE / PAGE / 64];
+            take_written(&mut bits);
+            let pages = |bits: &[u64]| -> Vec<usize> {
+                let set = |n: &usize| bits[(first + n) >> 6] >> ((first + n) & 63) & 1 != 0;
+                (0..6).filter(set).collect()
+            };
+            #[cfg(feature = "dirty-pages")]
+            {
+                assert_eq!(pages(&bus.dirty), pages(&bits));
+                bus.dirty.fill(0);
+            }
+            pages(&bits)
+        };
+        assert_eq!(marked(page(1) + 5, 1), [1]);
+        assert_eq!(marked(page(2) - 1, 2), [1, 2]);
+        assert_eq!(marked(page(1) + 5, 2 * PAGE), [1, 2, 3]);
+        assert_eq!(marked(page(1), 2 * PAGE), [1, 2], "ends with a page");
+        assert_eq!(marked(page(1) + 5, 0), []);
     }
 }

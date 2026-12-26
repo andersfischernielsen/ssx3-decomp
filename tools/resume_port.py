@@ -10,7 +10,7 @@ shard has it, else the `match pc` dispatcher `f_A__generated`) into
 events through back_edge_unwinds/event_due, everything inside `guest`), and
 rewrites the guard to call it.
 
-  tools/resume_port.py --unit crates/ssx3-game/src/game/fe/ovstatepause.rs [--dry-run]
+  tools/resume_port.py --unit crates/ssx3-game/src/game/ui/uivector.rs [--dry-run]
   tools/resume_port.py --all [--dry-run]
   tools/resume_port.py --stats
 

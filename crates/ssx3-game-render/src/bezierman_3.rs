@@ -297,8 +297,9 @@ pub fn ps2_bezier_man_debug_draw_grid(
 /// unsigned lights, unsigned* handle)` (0x38d448, `cPS2BezierMan::addProjectorPasses`): for each
 /// projective texture `i < mNumShdw` whose mask bit is set, bind its texture id as context 1,
 /// set the draw-state bits to 0x30, write the 0x70-byte VIF packet (light projection matrix +
-/// program address) at `*handle | 0x30000000`, advance `*handle`, and record the state and
-/// packet in the defer ring when it holds fewer than 2600 entries. `self` and `kind` are unused.
+/// program address) at `*handle | 0x30000000`, record the state and packet in the defer ring when
+/// it holds fewer than 2600 entries, and advance `*handle` past the packet and its link tag.
+/// `self` and `kind` are unused.
 pub fn ps2_bezier_man_emit_patch_projector_passes(
     c: &mut Cpu,
     tbl: u32,
@@ -395,6 +396,9 @@ pub fn ps2_bezier_man_emit_patch_projector_passes(
                 c.bus
                     .write16(rec.wrapping_add(SUBMIT_VIEW_INDEX), active_view as u16);
             }
+            // Room for the link tag that `RenderFrame` writes after the packet.
+            let end = rd32(c, handle);
+            wr32(c, handle, end.wrapping_add(0x10));
         }
 
         let num = c.lw(gfx.wrapping_add(GFX_NUM_SHDW));
@@ -614,6 +618,7 @@ mod tests {
                     3 => 3,
                     _ => 8,
                 };
+                put32(c, GAME_GP + GP_GRAPHICS_MAN, EMIT_GFX);
                 put32(c, EMIT_GFX + GFX_NUM_SHDW, num_shdw);
                 let state = if seed % 2 == 0 {
                     EMIT_STATE

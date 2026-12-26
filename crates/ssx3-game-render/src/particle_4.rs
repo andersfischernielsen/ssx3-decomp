@@ -9,21 +9,19 @@
 //! with whole 64-bit argument lanes, so the call logs match the generated twins' (same-unit calls
 //! included). `PS2GraphicsMan_LoadTexture` copies its four caller stack words into a scratch frame
 //! of the old body's size and lends it to the one legacy call (accepted Rule 4 bridge); the box
-//! clip runs the VU0 0x570 `box_clip` math natively on [`VuF32`] and publishes the VU corners,
-//! accumulator, VI1-5 and clip register the microprogram leaves.
+//! clip asks `vu0lib` for the answer of the VU0 routine the game ran (0x570).
 //!
 //! Floats: the brightness clamps/scale run on [`FpuF32`] in the old `c.le.s`/`min.s`/`mul.s` order,
-//! the matrix products on [`VuF32`] in the old `mula`/`madda`/`madda`/`madd` order, the model-quad
-//! and clip-test maths on the old PS2 float helpers, and the box-clip clip judgements on the VU
-//! `norm_in` comparison. `__fixunssfsi` and the texture-manager calls are made by address so the
-//! tests see the real/faked callees.
+//! the matrix products on [`VuF32`] in the old `mula`/`madda`/`madda`/`madd` order, and the
+//! model-quad maths on the old PS2 float helpers. `__fixunssfsi` and the texture-manager calls are
+//! made by address so the tests see the real/faked callees.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed-owned load-texture scratch frame), VU0 register/FMAC leftovers (apart from the
-//! box-clip outputs), GPR scratch leftovers (`lq`/`sq`/`ldl`/`ldr` temporaries), event back-edge
-//! delivery timing (the 60 Hz fixtures never make an event due), stale argument registers for
-//! callees that ignore them, and the `v0` of the fatal invalid-cause branch of
-//! `Renderer_Vif1DmacHandler` (the old body traps there). Kernel services: none.
+//! the typed-owned load-texture scratch frame), VU0 register/FMAC leftovers, GPR scratch leftovers
+//! (`lq`/`sq`/`ldl`/`ldr` temporaries), event back-edge delivery timing (the 60 Hz fixtures never
+//! make an event due), stale argument registers for callees that ignore them, and the `v0` of the
+//! fatal invalid-cause branch of `Renderer_Vif1DmacHandler` (the old body traps there). Kernel
+//! services: none.
 
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
@@ -32,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32, madd4, mul4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_vu::vu::vu0lib::box_outside;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -87,11 +86,6 @@ const GM_TEX_READY: u32 = 0x6b90;
 const SLOT_50: u32 = 0x190;
 const SLOT_52: u32 = 0x1a0;
 const SLOT_93: u32 = 0x2e8;
-
-/// VU0 microprogram control registers / program address.
-const VU_CLIP_PROGRAM: u32 = 0x570;
-const VU_CLIP_PROGRAM_VI27: u32 = VU_CLIP_PROGRAM >> 3;
-const VU_CLIP: u32 = 18;
 
 /// `gp`-relative scale constants read by the model-quad extractor.
 const GP_POS_SCALE: u32 = 0x2760;
@@ -205,61 +199,6 @@ fn copy_rows4(c: &mut Cpu, src: u32, dst: u32) {
 
 fn vbc(v: V4, lane: usize) -> V4 {
     [v[lane]; 4]
-}
-
-/// The VU `CLIP` judgement bits of `s.xyz` against `|w|` (`fast::clip`).
-fn vu_clip(s: V4, w: u32) -> u32 {
-    use ssx3_ee_rt::float::norm_in;
-    let w = norm_in(w) & 0x7fff_ffff;
-    let wk = w as i32;
-    let mut flags = 0u32;
-    for l in 0..3 {
-        let x = norm_in(s[l].0);
-        let k = if x & 0x8000_0000 != 0 {
-            -((x & 0x7fff_ffff) as i32)
-        } else {
-            (x & 0x7fff_ffff) as i32
-        };
-        if k > wk {
-            flags |= 1 << (l * 2);
-        }
-        if k < -wk {
-            flags |= 2 << (l * 2);
-        }
-    }
-    flags
-}
-
-/// `box_clip_typed` (the VU0 0x570 routine): returns corners VF1-8, ACC, VI1-5 and the new CLIP.
-fn box_clip(lo: V4, hi: V4, m: [V4; 4], vf0: V4, clip: u32) -> ([V4; 8], V4, [u32; 5], u32) {
-    let [mx, my, mz, mt] = m;
-    let mut acc = [VuF32::ZERO; 4];
-    let mut corners = [[VuF32::ZERO; 4]; 8];
-    for (k, (z, y)) in [(lo, lo), (lo, hi), (hi, lo), (hi, hi)]
-        .into_iter()
-        .enumerate()
-    {
-        acc = mul4(mt, vbc(vf0, 3));
-        acc = madd4(acc, mz, vbc(z, 2));
-        acc = madd4(acc, my, vbc(y, 1));
-        corners[2 * k] = madd4(acc, mx, vbc(lo, 0));
-        corners[2 * k + 1] = madd4(acc, mx, vbc(hi, 0));
-    }
-    let (mut clip_val, mut any, mut all, mut reads) = (clip, 0u16, 63u16, [0u16; 8]);
-    for (k, p) in corners.iter().enumerate() {
-        clip_val = ((clip_val << 6) | vu_clip(*p, p[3].0)) & 0xff_ffff;
-        reads[k] = (clip_val & 0xfff) as u16;
-        any |= reads[k];
-        all &= reads[k];
-    }
-    let vi = [
-        (any & 63) as u32,
-        all as u32,
-        reads[6] as u32,
-        reads[7] as u32,
-        63u32,
-    ];
-    (corners, acc, vi, clip_val)
 }
 
 // --- PS2GraphicsMan_SetBrightnessRGB (0x37c570). ----------------------------------------------
@@ -567,47 +506,15 @@ pub fn ps2_graphics_man_update_view_matrices(c: &mut Cpu, gfx: u32) -> R<()> {
 // --- PS2GraphicsMan_ClipTestBox (0x37de88). ---------------------------------------------------
 
 /// `int PS2GraphicsMan_ClipTestBox(void*, const float* lo, const float* hi, const Mat4* m)`
-/// (0x37de88): load VF15/16 and VF10-13, run VU0 program 0x570 (`box_clip`) and return 1 when all
-/// corners are outside one side (VI2 != 0), 2 for a straddling box (VI1 != 0), else 0.
+/// (0x37de88): 1 when all corners of the box are outside one side of the clip volume of `m`, 2 for
+/// a straddling box, else 0.
 pub fn ps2_graphics_man_clip_test_box(c: &mut Cpu, lo_at: u32, hi_at: u32, m_at: u32) -> u32 {
-    let lo = rd_v4(c, lo_at);
-    let hi = rd_v4(c, hi_at);
-    let m = [
-        rd_v4(c, m_at),
-        rd_v4(c, m_at.wrapping_add(0x10)),
-        rd_v4(c, m_at.wrapping_add(0x20)),
-        rd_v4(c, m_at.wrapping_add(0x30)),
-    ];
-    let (vf0, clip) = {
-        let v = c.vu0();
-        let q = v.vf(0);
-        let vf0 = v4_from_bits(
-            (q[0] as u128)
-                | ((q[1] as u128) << 32)
-                | ((q[2] as u128) << 64)
-                | ((q[3] as u128) << 96),
-        );
-        (vf0, v.read_ctrl(VU_CLIP))
-    };
-    let (corners, acc, vi, new_clip) = box_clip(lo, hi, m, vf0, clip);
-    let v = c.vu0();
-    v.write_ctrl(27, VU_CLIP_PROGRAM_VI27);
-    v.set_vf(15, v4_to_u32(lo));
-    v.set_vf(16, v4_to_u32(hi));
-    for i in 0..4 {
-        v.set_vf(10 + i, v4_to_u32(m[i]));
-    }
-    for i in 0..8 {
-        v.set_vf(1 + i, v4_to_u32(corners[i]));
-    }
-    v.set_acc(v4_to_u32(acc));
-    for i in 0..5 {
-        v.write_ctrl(1 + i as u32, vi[i]);
-    }
-    v.write_ctrl(VU_CLIP, new_clip);
-    if vi[1] != 0 {
+    let lo = v4_to_u32(rd_v4(c, lo_at));
+    let hi = v4_to_u32(rd_v4(c, hi_at));
+    let outside = box_outside(&read_mat(c, m_at).map(v4_to_u32), lo, hi);
+    if outside.all != 0 {
         1
-    } else if vi[0] != 0 {
+    } else if outside.any != 0 {
         2
     } else {
         0
@@ -1968,7 +1875,7 @@ mod tests {
         fakes::boundary_mapped(
             old_clip_test_box,
             new_clip_test_box,
-            80,
+            96,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0037_de88);
                 // The old twin runs VU0 program 0x570 through vcallmsr; the fresh test machine has
@@ -1994,7 +1901,7 @@ mod tests {
                     [zero, zero, one, zero],
                     [zero, zero, zero, one],
                 ];
-                match seed % 5 {
+                match seed % 6 {
                     0 => {
                         lo_v = [0xbf80_0000, 0xbf80_0000, 0xbf80_0000, 0];
                         hi_v = [one, one, one, 0];
@@ -2014,6 +1921,11 @@ mod tests {
                         for row in mat.iter_mut() {
                             *row = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
                         }
+                    }
+                    4 => {
+                        // Past the far side only.
+                        lo_v = [0xbf80_0000, 0xbf80_0000, 0x4000_0000, 0];
+                        hi_v = [one, one, 0x4040_0000, 0];
                     }
                     _ => {
                         lo_v = [0xc000_0000, 0xbf80_0000, 0xbf80_0000, 0];

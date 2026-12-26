@@ -19,8 +19,9 @@ Fork reference: `ssx3-decomp-more` (SSX Tricky fork), called "the fork" below.
 
 - The screen is the "Event Select" screen (id 0x5380) of `DATA/UI/FE.LUI` (front end) and `OV.LUI`
   (pause-menu map). The C++ name is `cUITemplate_MAP`; the Rust is `EventSelect_*` in
-  `crates/ssx3-game/src/game/fe/uitemplatemap.rs` (plus `ovstates5.rs`, `festateload.rs`
-  `cFEStateEventSelect_*`). One template object (`this`, size about 0x300) holds the state:
+  `crates/ssx3-game-fe/src/festates_3.rs` (plus `festateload.rs` with the rest and the
+  `cFEStateEventSelect_*`; the `uitemplatemap.rs` and `ovstates5.rs` named below are the deleted
+  register-level versions). One template object (`this`, size about 0x300) holds the state:
   - `+4/+8/+0xc` peak unlocked flags (3), `+0x10..0x1c` tab unlocked flags (4),
   - `+0x20` `available[peak][tab][j]`: stride 0x60 per peak, 0x20 per tab, 4 per row, i.e. `[3][3][8]`
     (ends at 0x140); `+0x140` `completed[3][3][8]` (ends at 0x260),

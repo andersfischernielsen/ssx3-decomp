@@ -890,6 +890,7 @@ mod tests {
                     return fall_back($c, prev_cell($name), $gen);
                 }
                 $body
+                fakes::may_unwind($c);
             }
         };
     }
@@ -1629,7 +1630,7 @@ mod tests {
 
     #[test]
     fn lens_fx_v04_boundary() {
-        fakes::boundary(old_lens_fx_v04, new_lens_fx_v04, 240, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, 0x002e_c478);
             c.hooks.event = v4_event;
             let options = seed % 32;
@@ -1693,6 +1694,17 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | PARAMS as u64;
             c.g[A2][0] = high_bits(&mut r, seed / 3) | OUT as u64;
             c.g[A3][0] = full64(&mut r);
-        });
+        };
+        fakes::boundary(old_lens_fx_v04, new_lens_fx_v04, 240, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_lens_fx_v04,
+            new_lens_fx_v04,
+            480,
+            8,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 }

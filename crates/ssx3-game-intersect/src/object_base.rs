@@ -63,6 +63,7 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::{ModPart, block_of};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -111,8 +112,7 @@ const OBJ_FLAGS: u32 = 0x12;
 const SYNC_DATA: u32 = 0x14;
 /// The world object's node reference (the stream's `ReadNodeRef`; the kill script's argument).
 const WORLD_NODE_REF: u32 = 0x18;
-/// The move node's modifier block, and the three words it reads from the stream.
-const MOD_BLOCK: u32 = 0x1c;
+/// The first of the three words the move node reads from the stream.
 const MOD_DATA: u32 = 0x20;
 /// The animation object's move-node base (its constructor is called with `this + 0x14`), the
 /// base's instance pointer (`this + 0x2c`), the node table (`this + 0x44`) and the bytes the base
@@ -270,7 +270,9 @@ pub fn sync_process_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u6
 pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
     let this32 = this as u32;
     call64(c, WORLD_OBJ_CTOR_2, [this, a1, stream, 0])?;
-    wr32(c, at(this32, MOD_BLOCK), 0);
+    // The stream writes the three words into the object.
+    c.release_object(this32);
+    c.with_view(this32, |o: &mut ModPart| o.block = 0);
     wr32(c, at(this32, OBJ_VTABLE), MOD_OBJ_VTABLE);
     for off in [MOD_DATA, MOD_DATA + 4, MOD_DATA + 8] {
         let dst = sx(at(this32, off));
@@ -282,7 +284,7 @@ pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
     })?;
     if has_block {
         call64(c, MOD_OBJ_CREATE_MODIFIER_BLOCK, [this, 0, 0, 0])?;
-        let block = rd32(c, at(this32, MOD_BLOCK));
+        let block = block_of(c, this32) as u32;
         call64(c, MODIFIER_BLOCK_LOAD, [sx(block), stream, 0, 0])?;
     }
     call64(c, MOD_OBJ_V48, [this, 0, 0, 0])?;
@@ -294,7 +296,7 @@ pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
 /// `ModObj_v36(this, message; f12 = value)`: the message (and value) to the modifier block, if
 /// there is one.
 pub fn mod_obj_v36(c: &mut Cpu, this: u32, message: u64, value: FpuF32) -> R<()> {
-    let block = rd32(c, at(this, MOD_BLOCK));
+    let block = block_of(c, this) as u32;
     if block != 0 {
         c.f[12] = value.0;
         call64(c, MODIFIER_BLOCK_HANDLE_EVENT, [sx(block), message, 0, 0])?;
@@ -401,6 +403,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{maybe_stale, store32};
+
+    /// The typed words as the guest lays them out.
+    const MOD_BLOCK: u32 = 0x1c;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -552,7 +558,7 @@ mod tests {
         let this = c.g[A0][0] as u32;
         put32(c, at(this, OBJ_VTABLE), 0x1111_1100 | n);
         put32(c, at(this, WORLD_NODE_REF), 0x2222_2200 | n);
-        put32(c, at(this, MOD_BLOCK), 0x3333_3300 | n);
+        store32(c, at(this, MOD_BLOCK), 0x3333_3300 | n);
     }
 
     /// The move-node constructor of the animation base: a junk v-table, and with the mutation
@@ -570,7 +576,7 @@ mod tests {
     fn effect_create_block(c: &mut Cpu, _: u32) {
         let this = c.g[A0][0] as u32;
         let block = c.bus.read32(WORDS + 0x3c);
-        put32(c, at(this, MOD_BLOCK), block);
+        store32(c, at(this, MOD_BLOCK), block);
     }
 
     /// `v48`: the object's flags change (the low bit comes out set or clear): the flags must be
@@ -926,6 +932,7 @@ mod tests {
                 put32(c, WORDS + 0x38, flags);
                 let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
                 args64(c, &[this, a1, stream]);
+                maybe_stale::<ModPart>(c, r, THIS);
             },
         );
     }
@@ -949,6 +956,7 @@ mod tests {
             let message = pick64(r, &WIDE);
             args64(c, &[junk(r, THIS), message]);
             c.f[12] = fpick(r);
+            maybe_stale::<ModPart>(c, r, THIS);
         });
     }
 }

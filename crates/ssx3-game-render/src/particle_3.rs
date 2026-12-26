@@ -1263,7 +1263,7 @@ mod tests {
             );
         }
         c.bus.write64(LOG_T0, c.g[T0][0]);
-        if c.bus.read32(CFG + CFG_ADD_UNWIND) != 0 {
+        if c.bus.read32(CFG_ADD_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1278,10 +1278,10 @@ mod tests {
                 ssx3_ee::s10::f_00317d70__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_ALLOC_UNWIND) != 0 {
+        if c.bus.read32(CFG_ALLOC_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
+            c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
             return_now(c);
         }
     }
@@ -1294,7 +1294,7 @@ mod tests {
                 ssx3_ee::s13::f_00395288__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_CTOR_UNWIND) != 0 {
+        if c.bus.read32(CFG_CTOR_UNWIND) != 0 {
             unwind(c);
         } else {
             c.g[V0][0] = c.g[A0][0];
@@ -1310,7 +1310,7 @@ mod tests {
                 ssx3_ee::s12::f_00367b60__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_TEX_UNWIND) != 0 {
+        if c.bus.read32(CFG_TEX_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1325,7 +1325,7 @@ mod tests {
                 ssx3_ee::s12::f_0037cb50__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_FREE_UNWIND) != 0 {
+        if c.bus.read32(CFG_FREE_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1340,7 +1340,7 @@ mod tests {
                 ssx3_ee::s10::f_00317e50__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_DELETE_UNWIND) != 0 {
+        if c.bus.read32(CFG_DELETE_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1355,10 +1355,10 @@ mod tests {
                 ssx3_ee::s12::f_0037d738__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_LOCK_UNWIND) != 0 {
+        if c.bus.read32(CFG_LOCK_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_LOCK_RET);
+            c.g[V0][0] = c.bus.read64(CFG_LOCK_RET);
             return_now(c);
         }
     }
@@ -1374,10 +1374,10 @@ mod tests {
         c.bus.write64(LOG_SMD, c.g[T0][0]);
         c.bus.write64(LOG_SMD + 8, c.g[T1][0]);
         c.bus.write64(LOG_SMD + 0x10, c.g[T2][0]);
-        if c.bus.read32(CFG + CFG_SMD_UNWIND) != 0 {
+        if c.bus.read32(CFG_SMD_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_SMD_RET);
+            c.g[V0][0] = c.bus.read64(CFG_SMD_RET);
             return_now(c);
         }
     }
@@ -1393,10 +1393,10 @@ mod tests {
         c.bus.write64(LOG_FIND, c.g[T0][0]);
         c.bus.write64(LOG_FIND + 8, c.g[T1][0]);
         c.bus.write64(LOG_FIND + 0x10, c.g[T2][0]);
-        if c.bus.read32(CFG + CFG_FIND_UNWIND) != 0 {
+        if c.bus.read32(CFG_FIND_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_FIND_RET);
+            c.g[V0][0] = c.bus.read64(CFG_FIND_RET);
             return_now(c);
         }
     }
@@ -1409,10 +1409,10 @@ mod tests {
                 ssx3_ee::s12::f_003764c0__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_SELECT_UNWIND) != 0 {
+        if c.bus.read32(CFG_SELECT_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_SELECT_RET);
+            c.g[V0][0] = c.bus.read64(CFG_SELECT_RET);
             return_now(c);
         }
     }
@@ -1425,10 +1425,10 @@ mod tests {
                 ssx3_ee::s13::f_00395350__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_HEIGHT_UNWIND) != 0 {
+        if c.bus.read32(CFG_HEIGHT_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_HEIGHT_RET);
+            c.g[V0][0] = c.bus.read64(CFG_HEIGHT_RET);
             return_now(c);
         }
     }
@@ -1446,7 +1446,7 @@ mod tests {
         c.bus.write32(LOG_SSC + 0xc, c.f[13]);
         c.bus.write32(LOG_SSC + 0x10, c.f[14]);
         c.bus.write32(LOG_SSC + 0x14, c.f[15]);
-        if c.bus.read32(CFG + CFG_SSC_UNWIND) != 0 {
+        if c.bus.read32(CFG_SSC_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1461,7 +1461,7 @@ mod tests {
                 ssx3_ee::s12::f_00364b88__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_DEFER_UNWIND) != 0 {
+        if c.bus.read32(CFG_DEFER_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1476,7 +1476,7 @@ mod tests {
                 ssx3_ee::s12::f_0037d968__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_UPD_UNWIND) != 0 {
+        if c.bus.read32(CFG_UPD_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1491,7 +1491,7 @@ mod tests {
                 ssx3_ee::s13::f_003950c0__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_COPY_UNWIND) != 0 {
+        if c.bus.read32(CFG_COPY_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1506,10 +1506,10 @@ mod tests {
                 ssx3_ee::s13::f_00396108__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_VALID_UNWIND) != 0 {
+        if c.bus.read32(CFG_VALID_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_VALID_RET);
+            c.g[V0][0] = c.bus.read64(CFG_VALID_RET);
             return_now(c);
         }
     }
@@ -1523,10 +1523,10 @@ mod tests {
             );
         }
         c.bus.write64(LOG_GRID_CTOR, c.g[T0][0]);
-        if c.bus.read32(CFG + CFG_GRID_CTOR_UNWIND) != 0 {
+        if c.bus.read32(CFG_GRID_CTOR_UNWIND) != 0 {
             unwind(c);
         } else {
-            c.g[V0][0] = c.bus.read64(CFG + CFG_CTOR_RET);
+            c.g[V0][0] = c.bus.read64(CFG_CTOR_RET);
             return_now(c);
         }
     }
@@ -1539,7 +1539,7 @@ mod tests {
                 ssx3_ee::s12::f_00385290__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_DTOR_UNWIND) != 0 {
+        if c.bus.read32(CFG_DTOR_UNWIND) != 0 {
             unwind(c);
         } else {
             return_now(c);
@@ -1685,7 +1685,7 @@ mod tests {
                 c.bus.write32(VT + GM_SLOT_ADD_LIGHT + 4, 0x0037_d758);
                 fill(c, &mut r, shadow, 0x200 / 4);
                 c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write32(CFG + CFG_ADD_UNWIND, (seed % 7 == 0) as u32);
+                c.bus.write32(CFG_ADD_UNWIND, (seed % 7 == 0) as u32);
                 c.f[13] = r.edge_f32();
                 c.g[A0][0] = sx(shadow) as u64;
             },
@@ -1756,11 +1756,9 @@ mod tests {
                 c.bus.write16(VT + GM_SLOT_FREE_TEXTURE, delta as u16);
                 c.bus.write32(VT + GM_SLOT_FREE_TEXTURE + 4, 0x0037_cb50);
                 c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write32(CFG + CFG_TEX_UNWIND, (seed % 11 == 0) as u32);
-                c.bus
-                    .write32(CFG + CFG_FREE_UNWIND, (seed % 13 == 0) as u32);
-                c.bus
-                    .write32(CFG + CFG_DELETE_UNWIND, (seed % 17 == 0) as u32);
+                c.bus.write32(CFG_TEX_UNWIND, (seed % 11 == 0) as u32);
+                c.bus.write32(CFG_FREE_UNWIND, (seed % 13 == 0) as u32);
+                c.bus.write32(CFG_DELETE_UNWIND, (seed % 17 == 0) as u32);
                 let flags = high64(&mut r) | ((seed % 4) as u64);
                 c.g[A0][0] = high64(&mut r) | shadow as u64;
                 c.g[A1][0] = flags;
@@ -1803,8 +1801,8 @@ mod tests {
                 c.bus.write16(VT + GM_SLOT_LOCK_TEXTURE, delta as u16);
                 c.bus.write32(VT + GM_SLOT_LOCK_TEXTURE + 4, 0x0037_d738);
                 c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write64(CFG + CFG_LOCK_RET, full64(&mut r));
-                c.bus.write32(CFG + CFG_LOCK_UNWIND, (seed % 9 == 0) as u32);
+                c.bus.write64(CFG_LOCK_RET, full64(&mut r));
+                c.bus.write32(CFG_LOCK_UNWIND, (seed % 9 == 0) as u32);
                 c.g[A0][0] = sx(shadow) as u64;
             },
         );
@@ -1859,11 +1857,9 @@ mod tests {
             48,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0037_5a08);
-                c.bus.write64(CFG + CFG_ALLOC_RET, full64(&mut r));
-                c.bus
-                    .write32(CFG + CFG_ALLOC_UNWIND, (seed % 11 == 0) as u32);
-                c.bus
-                    .write32(CFG + CFG_CTOR_UNWIND, (seed % 13 == 0) as u32);
+                c.bus.write64(CFG_ALLOC_RET, full64(&mut r));
+                c.bus.write32(CFG_ALLOC_UNWIND, (seed % 11 == 0) as u32);
+                c.bus.write32(CFG_CTOR_UNWIND, (seed % 13 == 0) as u32);
             },
         );
     }
@@ -1917,12 +1913,10 @@ mod tests {
                 4 => high64(&mut r) | 5,
                 _ => full64(&mut r),
             };
-            c.bus.write64(CFG + CFG_FIND_RET, found);
-            c.bus
-                .write32(CFG + CFG_FIND_UNWIND, (seed % 17 == 0) as u32);
-            c.bus.write64(CFG + CFG_SELECT_RET, full64(&mut r));
-            c.bus
-                .write32(CFG + CFG_SELECT_UNWIND, (seed % 19 == 0) as u32);
+            c.bus.write64(CFG_FIND_RET, found);
+            c.bus.write32(CFG_FIND_UNWIND, (seed % 17 == 0) as u32);
+            c.bus.write64(CFG_SELECT_RET, full64(&mut r));
+            c.bus.write32(CFG_SELECT_UNWIND, (seed % 19 == 0) as u32);
             c.g[A0][0] = sx(this) as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
@@ -2017,8 +2011,8 @@ mod tests {
                     3 => high64(&mut r) | 0x200,
                     _ => full64(&mut r),
                 };
-                c.bus.write64(CFG + CFG_SMD_RET, full64(&mut r));
-                c.bus.write32(CFG + CFG_SMD_UNWIND, (seed % 13 == 0) as u32);
+                c.bus.write64(CFG_SMD_RET, full64(&mut r));
+                c.bus.write32(CFG_SMD_UNWIND, (seed % 13 == 0) as u32);
                 c.g[A0][0] = sx(this) as u64;
                 c.g[A1][0] = mode;
             },
@@ -2043,8 +2037,7 @@ mod tests {
                 let defer = F.wrapping_sub(DEFER_KEY_BASE);
                 c.bus.write32(gfx + GM_DEFER, defer);
                 c.bus.write32(KEY_FIELD, r.next_u32());
-                c.bus
-                    .write32(CFG + CFG_COPY_UNWIND, (seed % 11 == 0) as u32);
+                c.bus.write32(CFG_COPY_UNWIND, (seed % 11 == 0) as u32);
                 c.g[A0][0] = sx(gfx) as u64;
             },
         );
@@ -2075,8 +2068,7 @@ mod tests {
                 let defer = F.wrapping_sub(DEFER_KEY_BASE);
                 c.bus.write32(gfx + GM_DEFER, defer);
                 c.bus.write32(KEY_FIELD, r.next_u32());
-                c.bus
-                    .write32(CFG + CFG_DEFER_UNWIND, (seed % 13 == 0) as u32);
+                c.bus.write32(CFG_DEFER_UNWIND, (seed % 13 == 0) as u32);
                 c.g[A0][0] = sx(gfx) as u64;
             },
         );
@@ -2140,12 +2132,10 @@ mod tests {
                     4 => full64(&mut r),
                     _ => (r.next_u32() & 0xffff) as u64,
                 };
-                c.bus.write64(CFG + CFG_HEIGHT_RET, height_ret);
-                c.bus
-                    .write32(CFG + CFG_HEIGHT_UNWIND, (seed % 17 == 0) as u32);
-                c.bus.write32(CFG + CFG_SSC_UNWIND, (seed % 19 == 0) as u32);
-                c.bus
-                    .write32(CFG + CFG_DEFER_UNWIND, (seed % 23 == 0) as u32);
+                c.bus.write64(CFG_HEIGHT_RET, height_ret);
+                c.bus.write32(CFG_HEIGHT_UNWIND, (seed % 17 == 0) as u32);
+                c.bus.write32(CFG_SSC_UNWIND, (seed % 19 == 0) as u32);
+                c.bus.write32(CFG_DEFER_UNWIND, (seed % 23 == 0) as u32);
                 c.g[A0][0] = high64(&mut r) | gfx as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -2341,7 +2331,7 @@ mod tests {
                 c.bus.write32(gfx + GM_CAMERA, cam);
                 c.bus
                     .write32(gfx + GM_MATRICES_VALID, (seed % 2 == 0) as u32);
-                c.bus.write32(CFG + CFG_UPD_UNWIND, (seed % 11 == 0) as u32);
+                c.bus.write32(CFG_UPD_UNWIND, (seed % 11 == 0) as u32);
                 c.bus
                     .write32(gfx + GM_MODE, if seed % 5 == 0 { 0x31 } else { 0x30 });
                 c.bus.write32(gfx + GM_F58E8, r.edge_f32());
@@ -2568,12 +2558,10 @@ mod tests {
                     high64(&mut r) | OBJ2 as u64
                 };
                 let obj_full = full64(&mut r);
-                c.bus.write64(CFG + CFG_ALLOC_RET, obj_full);
-                c.bus
-                    .write32(CFG + CFG_ALLOC_UNWIND, (seed % 17 == 0) as u32);
-                c.bus.write64(CFG + CFG_CTOR_RET, e_full);
-                c.bus
-                    .write32(CFG + CFG_GRID_CTOR_UNWIND, (seed % 19 == 0) as u32);
+                c.bus.write64(CFG_ALLOC_RET, obj_full);
+                c.bus.write32(CFG_ALLOC_UNWIND, (seed % 17 == 0) as u32);
+                c.bus.write64(CFG_CTOR_RET, e_full);
+                c.bus.write32(CFG_GRID_CTOR_UNWIND, (seed % 19 == 0) as u32);
                 fill(c, &mut r, OBJ2, 0x100 / 4);
                 c.bus.write32(OBJ2 + GRID_MESH_VT, VT);
                 let delta_valid: i16 = match seed % 5 {
@@ -2602,11 +2590,9 @@ mod tests {
                     4 => high64(&mut r) | 0,
                     _ => full64(&mut r),
                 };
-                c.bus.write64(CFG + CFG_VALID_RET, valid);
-                c.bus
-                    .write32(CFG + CFG_VALID_UNWIND, (seed % 23 == 0) as u32);
-                c.bus
-                    .write32(CFG + CFG_DTOR_UNWIND, (seed % 29 == 0) as u32);
+                c.bus.write64(CFG_VALID_RET, valid);
+                c.bus.write32(CFG_VALID_UNWIND, (seed % 23 == 0) as u32);
+                c.bus.write32(CFG_DTOR_UNWIND, (seed % 29 == 0) as u32);
                 let flags = match seed % 8 {
                     0 => 0,
                     1 => 0x4000_0000,

@@ -952,4 +952,27 @@ mod tests {
             &fixture_dtor,
         );
     }
+
+    fakes::child_callees! { no_callees: }
+
+    /// The base destructor unwinds.
+    #[test]
+    fn default_3_chase_camera_algorithm_dtor_unwinds() {
+        fakes::in_child(
+            module_path!(),
+            "default_3_chase_camera_algorithm_dtor_unwinds",
+            || {
+                fakes::boundary_unwinding(
+                    default3_dtor_old,
+                    default3_dtor_typed,
+                    100,
+                    &|c, seed| {
+                        fakes::machine(c, seed, 0x17_6da8, 1);
+                        no_callees();
+                        c.g[A0][0] = (DATA + 0x4_0100) as u64;
+                    },
+                );
+            },
+        );
+    }
 }

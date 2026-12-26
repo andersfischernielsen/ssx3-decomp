@@ -248,6 +248,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_fe::feasyncfile_3::FeAsyncEntry;
 use ssx3_plugin::hooks::Prev;
 
 use crate::call::{Flow, Unwound, VSlot, call_ptr};
@@ -805,6 +806,16 @@ fn help_text(c: &mut Cpu, this: u32, p: usize, tab: usize, back: u32) -> Flow {
     Ok(())
 }
 
+/// Name a picture request without adopting an unowned entry in the reference build. A typed
+/// request stays typed; otherwise the generated loader sees the new name in RAM immediately.
+fn rename_picture_request(c: &mut Cpu, request: u32, name: &[u8]) {
+    c.with_view::<FeAsyncEntry, _>(request, |entry| {
+        for (i, b) in name.iter().enumerate() {
+            entry.name[i] = *b;
+        }
+    });
+}
+
 /// Ask the front end's async loader for the peak's picture, as the game does
 /// for its own (`Load1PeakPic` in the screen's slot), then name our member in
 /// the request: the `|` prefix is a member of `DATA/UI/MAPGFX.BIG`.
@@ -835,13 +846,19 @@ fn request_picture(c: &mut Cpu, this: u32, p: usize, back: u32) -> Flow {
     c.g[A2][0] = sx(slot);
     c.g[A3][0] = 1;
     call_ptr(c, LOAD_1_PEAK_PIC, back)?;
-    let request = manager + slot * 0x11c;
-    for (i, b) in format!("|{member}")
+    let request = manager.wrapping_add(slot.wrapping_mul(0x11c));
+    let name: Vec<u8> = format!("|{member}")
         .bytes()
         .chain(std::iter::once(0))
-        .enumerate()
-    {
-        c.bus.write8(request + i as u32, b);
+        .collect();
+    if slot < 5 {
+        rename_picture_request(c, request, &name);
+    } else {
+        // No free async slot: name the bytes at the wrapped address only, never
+        // adopt or write back a whole foreign entry there.
+        for (i, b) in name.iter().enumerate() {
+            c.bus.write8(request.wrapping_add(i as u32), *b);
+        }
     }
     c.bus.write32(this + THIS_VARIANT, variant);
     c.bus.write32(this + THIS_BOUND, 0);
@@ -1202,6 +1219,130 @@ mod tests {
             p.peaks[0].race[0].label,
             Label::Ascii("Name??0".to_string())
         );
+    }
+
+    #[test]
+    fn picture_names_reach_the_loader_for_live_and_unowned_requests() {
+        let stock = b"stock.peak.ssh\0";
+        let wanted = b"|plug_0.ssh\0";
+        for live in [false, true] {
+            let mut c = crate::difftest::fresh();
+            let request = 0x0100_0000;
+            c.bus.write_bytes(request, stock);
+            c.bus.write32(request + 0x104, 0x1122_3344);
+            if live {
+                c.object::<FeAsyncEntry>(request);
+            }
+            rename_picture_request(&mut c, request, wanted);
+            assert_eq!(c.live_object::<FeAsyncEntry>(request).is_some(), live);
+            if live {
+                assert_eq!(c.bus.read_bytes(request, stock.len()), stock);
+                c.sync_object(request);
+            }
+            assert_eq!(c.bus.read_bytes(request, wanted.len()), wanted);
+            if !live {
+                // The generated loader writes later fields directly; no adopted owner can undo them.
+                c.bus.write32(request + 0x104, 0x5566_7788);
+                c.flush_objects();
+                assert_eq!(c.bus.read32(request + 0x104), 0x5566_7788);
+                assert_eq!(c.bus.read_bytes(request, wanted.len()), wanted);
+            }
+        }
+    }
+
+    /// What the async loader is handed at its entry: the name bytes at the request.
+    const LOADER_CAPTURE: u32 = 0x0098_0000;
+    /// The fake hooks are process-wide; this word, set only on the fixture CPUs
+    /// below, is what lets them answer.
+    const LOADER_GATE: u32 = 0x0098_0040;
+    const LOADER_MAGIC: u32 = 0x504c_4741;
+
+    /// The async loader, hooked in its slot: record the name at the request and
+    /// answer a handle. Any other machine gets what the slot held before.
+    fn fake_async_load_into(c: &mut Cpu) {
+        if c.bus.read32(LOADER_GATE) != LOADER_MAGIC {
+            return crate::difftest::fakes::fall_back(
+                c,
+                crate::difftest::fakes::prev_cell(fake_async_load_into),
+                ssx3_ee::s14::f_003df748__generated,
+            );
+        }
+        let entry = c.g[A0][0] as u32;
+        let name = c.bus.read_bytes(entry, 32);
+        c.bus.write_bytes(LOADER_CAPTURE, &name);
+        c.g[V0][0] = 0x4444_4444;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The request buffer allocation, hooked in its slot.
+    fn fake_new_buffer(c: &mut Cpu) {
+        if c.bus.read32(LOADER_GATE) != LOADER_MAGIC {
+            return crate::difftest::fakes::fall_back(
+                c,
+                crate::difftest::fakes::prev_cell(fake_new_buffer),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        c.g[V0][0] = 0x0180_0000;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn hook_loader() {
+        use crate::difftest::fakes::{hook, prev_cell};
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF748),
+            fake_async_load_into,
+            prev_cell(fake_async_load_into),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            fake_new_buffer,
+            prev_cell(fake_new_buffer),
+        );
+    }
+
+    #[test]
+    fn renamed_requests_reach_the_async_loader() {
+        let wanted = b"|plug_0.ssh\0";
+        // Typed path: LoadSlot is the Rust function; a live request's renamed name has
+        // to be published before the loader reads it, an unowned one is already in RAM.
+        for live in [false, true] {
+            hook_loader();
+            let mut c = crate::difftest::fresh();
+            c.bus.write32(LOADER_GATE, LOADER_MAGIC);
+            let manager = 0x0100_0000u32;
+            c.bus.write_bytes(manager, b"stock.peak.ssh\0");
+            if live {
+                c.object::<FeAsyncEntry>(manager).param = 1;
+            } else {
+                c.bus.write32(manager + 0x108, 1);
+            }
+            rename_picture_request(&mut c, manager, wanted);
+            ssx3_game_fe::feasyncfile_3::fe_async_manager_load_slot(&mut c, manager as u64, 0)
+                .unwrap();
+            assert_eq!(
+                c.bus.read_bytes(LOADER_CAPTURE, wanted.len()),
+                wanted,
+                "live={live}"
+            );
+            // The raw handle the loader answered with is in the entry after the flush.
+            c.flush_objects();
+            assert_ne!(c.bus.read32(manager + 0x104), 0, "live={live}");
+        }
+        // Reference path: the generated LoadSlot reads the name from RAM, where the
+        // rename of an unowned request already put it.
+        hook_loader();
+        let mut c = crate::difftest::fresh();
+        c.bus.write32(LOADER_GATE, LOADER_MAGIC);
+        let manager = 0x0100_0000u32;
+        c.bus.write_bytes(manager, b"stock.peak.ssh\0");
+        c.bus.write32(manager + 0x108, 1);
+        rename_picture_request(&mut c, manager, wanted);
+        c.g[A0][0] = manager as u64;
+        c.g[A1][0] = 0;
+        c.g[RA][0] = 0x0010_0000;
+        crate::call::call_ptr(&mut c, 0x001a_3cd8, 0x0010_0000).unwrap();
+        assert_eq!(c.bus.read_bytes(LOADER_CAPTURE, wanted.len()), wanted);
     }
 
     // ---- the hooks, on a bare machine (no UI object is touched)

@@ -19,15 +19,15 @@ use ssx3_ee_rt::guest_struct::GuestField;
 pub(crate) const ROSTER_LEN: usize = 60;
 
 ssx3_ee_rt::guest_struct! {
-    /// The flag manager's head: the shared wind gust. The fifteen groups at `+0x20` are
-    /// `FlagGroup` objects of their own.
+    /// The flag manager's head: the shared wind gust. Partial: the fifteen groups at `+0x20` are
+    /// `FlagGroup` objects of their own, and a free may write the manager back before them.
     pub struct FlagManager: 0x1718 {
         0x10 => pub wind: u32,
         0x14 => pub base: u32,
         0x18 => pub delta: u32,
         0x1c => pub phase: u32,
     }
-    skip [(0x00, 0x10), (0x20, 0x16f8)]
+    partial: true
 }
 
 impl FlagManager {

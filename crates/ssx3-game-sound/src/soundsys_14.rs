@@ -28,6 +28,7 @@ use crate::board_loops::LoopOutput;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::{BankMonitorInstance, CrowdInstance};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -73,7 +74,9 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `CrowdAudio`: pitch-bend curve index (`+0x184`) and time left (`+0x188`).
+#[cfg(test)]
 const BEND_CURVE: u32 = 0x184;
+#[cfg(test)]
 const BEND_TIME: u32 = 0x188;
 /// `gp + 0x608` points at the crowd sound table; entries are 0x54 bytes and the bend fields
 /// start 0x1c into an entry (`+0x48` fall, `+0x4c` rise, `+0x50` depth).
@@ -85,6 +88,7 @@ const BEND_RISE: u32 = 0x4c;
 const BEND_DEPTH: u32 = 0x50;
 
 /// `BankMonitorInstance`: sound handle at `+4`.
+#[cfg(test)]
 const VOICE_HANDLE: u32 = 4;
 /// `Rider`: the audio object with the virtual methods (`+0x6c0`, `cBeing`, left in guest RAM).
 const RIDER_AUDIO: u32 = 0x6c0;
@@ -99,6 +103,7 @@ const AUDIO_CATEGORY_GAIN: u32 = 0x5730;
 const AUDIO_CATEGORY: u32 = 0x5738;
 const EDGE_LEVELS: u32 = 0x5990;
 const BANK_MONITOR_OFFSET: u32 = 0x1d8;
+#[cfg(test)]
 const INSTANCE_ID: u32 = 0x80;
 
 /// `.rodata` five-point curves (`AudioTable`: five times at +0, five values at +0x14).
@@ -162,20 +167,20 @@ fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
 /// is positive, count it down by `dt` and set the voice's pitch bend from the curve (rising
 /// while `left <= rise`, falling past it; centre `0x40` when no time remains).
 pub fn crowd_audio_update_pitch_bend(c: &mut Cpu, self_: u32, voice: u32, dt: FpuF32) -> R<()> {
-    let handle = c.lw(voice.wrapping_add(VOICE_HANDLE)) as i64;
-    if handle < 0 {
+    let handle = sx(c.read_object::<BankMonitorInstance, _>(voice, |i| i.handle));
+    if (handle as i64) < 0 {
         gcall(c, BANK_INSTANCE_RESET, [voice, self_])?;
         return Ok(());
     }
-    let time = rdf(c, self_.wrapping_add(BEND_TIME));
+    let time = FpuF32(c.read_object::<CrowdInstance, _>(self_, |i| i.volume));
     if time.le(FpuF32::ZERO) {
         return Ok(());
     }
-    let curve = rd32(c, self_.wrapping_add(BEND_CURVE));
+    let curve = c.read_object::<CrowdInstance, _>(self_, |i| i.cheer_kind);
     let left = time - dt;
     let g = gp(c);
     let table = rd32(c, g.wrapping_add(GP_CROWD_TABLE));
-    c.bus.write32(self_.wrapping_add(BEND_TIME), left.0);
+    c.object::<CrowdInstance>(self_).volume = left.0;
     c.f[12] = left.0;
     let bend = table
         .wrapping_add(curve.wrapping_mul(CROWD_ENTRY_SIZE))
@@ -197,7 +202,7 @@ pub fn crowd_audio_update_pitch_bend(c: &mut Cpu, self_: u32, voice: u32, dt: Fp
     if let Some(v) = scaled {
         pitch = (v.to_i32() as u32).wrapping_add(0x40);
     }
-    let handle = rd32(c, voice.wrapping_add(VOICE_HANDLE));
+    let handle = c.read_object::<BankMonitorInstance, _>(voice, |i| i.handle);
     gcall(c, SND_LOCK, [bend, self_])?;
     gcall(c, SND_SET_PITCH_BEND, [handle, pitch])?;
     gcall(c, SND_UNLOCK, [handle, pitch])?;
@@ -495,7 +500,7 @@ pub fn ssx_audio_system_stop_character_speech(c: &mut Cpu, this: u32, id: u64) -
     let bm = sound.wrapping_add(BANK_MONITOR_OFFSET);
     let instance = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, request, 3])?;
     if instance != 0 {
-        let voice_id = c.lw(instance.wrapping_add(INSTANCE_ID));
+        let voice_id = sx(c.read_object::<BankMonitorInstance, _>(instance, |i| i.owner));
         if voice_id != id {
             return Ok(0);
         }
@@ -526,7 +531,7 @@ pub fn ssx_audio_system_is_character_speaking(c: &mut Cpu, this: u32, id: u64) -
     if instance == 0 {
         return Ok(0);
     }
-    let voice_id = c.lw(instance.wrapping_add(INSTANCE_ID));
+    let voice_id = sx(c.read_object::<BankMonitorInstance, _>(instance, |i| i.owner));
     Ok(if (voice_id ^ id) == 0 { 1 } else { 0 })
 }
 

@@ -578,9 +578,10 @@ fn snd_iop_init_a(c: &mut Cpu) {
 }
 
 /// `SND_IopShutdown` (0x3c2268, `SNDPLATFORM_restore`): unlock the driver lock, run the service
-/// callbacks until the tick advances ten, drop the VBlank handler, send the shutdown request,
-/// free the IOP heap block and the buffers. The driver thread's job keeps waiting on
-/// [`SndSync`] (there is no way to stop a job; nothing signals the counter any more). Returns 0.
+/// callbacks and the driver thread's passes until the tick advances ten, drop the VBlank handler,
+/// send the shutdown request, free the IOP heap block and the buffers. The driver thread's job
+/// keeps waiting on [`SndSync`] (there is no way to stop a job); with the mix flag clear, a pass
+/// for a later signal does nothing. Returns 0.
 pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
     let drv = SND_DRV;
     let g = SNDGS;
@@ -604,19 +605,35 @@ pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
     // (An unsigned compare of the sign-extended words, as the old body does.)
     let target = sx(rd32(c, g + 0x180).wrapping_add(0xa));
     if sx(rd32(c, g + 0x180)) < target {
-        let mut n = 0;
+        // Over the whole wait: signals that keep coming during the passes must not hold it here.
+        let mut passes = 0;
+        let mut round = 0;
         loop {
             gcall(c, SND_RUN_SERVICE_CALLBACKS, NO_ARGS)?;
             if sx(rd32(c, g + 0x180)) >= target {
                 break;
             }
-            if spun(
+            if !wait_round(
                 c,
-                &mut n,
+                &mut round,
                 0x003c_22d8,
                 "SND_IopShutdown: the sound tick does not advance",
             ) {
                 return Ok(0);
+            }
+            // The driver thread counts the tick, and its job gets no turn before this returns.
+            while c.state::<SndSync>().signals > 0 {
+                passes += 1;
+                if passes > WAIT_ROUNDS {
+                    halt(
+                        c,
+                        0x003c_22d8,
+                        "SND_IopShutdown: the sound thread never catches up",
+                    );
+                    return Ok(0);
+                }
+                c.state::<SndSync>().signals -= 1;
+                crate::snd_ee::ee_thread_pass(c)?;
             }
         }
     }
@@ -2892,6 +2909,15 @@ mod tests {
 
     const GATE: u32 = 0x00a1_0000;
     const MAGIC: u32 = 0x6b65_726e;
+    /// Not 0: the service callbacks leave the sound tick alone, and `SND_Service` counts it
+    /// ([`BY_SERVICE`]) or signals the thread again without counting ([`NEVER_DONE`]).
+    const TICK_BY_THREAD: u32 = GATE + 4;
+    const BY_SERVICE: u32 = 1;
+    const NEVER_DONE: u32 = 2;
+    /// How often the driver thread is signalled (cycles), when next, and the signals so far.
+    const SIGNAL_EVERY: u32 = GATE + 8;
+    const SIGNAL_DUE: u32 = GATE + 0xc;
+    const SIGNALLED: u32 = GATE + 0x10;
     const FORCE: u32 = 0x00a2_0000;
 
     thread_local! {
@@ -3007,7 +3033,7 @@ mod tests {
             // sceDeci2Poll: the tty handler clears the console's busy word.
             c.bus.write32(0x0052_b8d0 + 0xc, 0);
         }
-        if addr == 0x003c_60e0 {
+        if addr == 0x003c_60e0 && c.bus.read32(TICK_BY_THREAD) == 0 {
             // SND_RunServiceCallbacks: the tick advances ten.
             let t = c.bus.read32(SNDGS + 0x180).wrapping_add(10);
             c.bus.write32(SNDGS + 0x180, t);
@@ -3859,6 +3885,82 @@ mod tests {
                 0x0050_ac80..0x0050_aca0,
             ],
         );
+    }
+
+    /// `SND_Service` for [`TICK_BY_THREAD`].
+    fn fake_service(c: &mut Cpu) {
+        match c.bus.read32(TICK_BY_THREAD) {
+            BY_SERVICE => {
+                let t = c.bus.read32(SNDGS + 0x180);
+                c.bus.write32(SNDGS + 0x180, t + 1);
+            }
+            NEVER_DONE => {
+                c.state::<SndSync>().signals += 1;
+                // Thousands of passes: do not let the fakes' log run over the fixture.
+                c.bus.write32(crate::difftest::fakes::LOG_NEXT, 0);
+            }
+            _ => {
+                let generated = ssx3_ee::s13::f_003b5540__generated;
+                return fall_back(c, prev_cell(fake_service), generated);
+            }
+        }
+        abi::ret(c);
+    }
+
+    /// Events only signal the driver thread; its passes count the tick, one for each signal, all
+    /// of them before the next event. Ten ticks end the wait. Without a signal it halts, and also
+    /// when every pass brings the next signal.
+    #[test]
+    fn snd_iop_shutdown_runs_the_driver_thread() {
+        use crate::waits::testing::{LINE, watch};
+        const NEVER: u32 = u32::MAX;
+        install_fakes();
+        let shut_down = |tick_by, waiting, every| {
+            let mut c = crate::difftest::fresh();
+            st(&mut c, 0, 0x3c2268);
+            c.cycles = 0;
+            gate(&mut c, &[]);
+            crate::snd_ee::tests::fake_mixing_pass(&mut c);
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5540),
+                fake_service,
+                prev_cell(fake_service),
+            );
+            c.bus.write32(TICK_BY_THREAD, tick_by);
+            c.state::<SndSync>().signals = waiting;
+            c.bus.write8(SNDGS + 0x176, 0);
+            c.bus.write32(SNDGS + 0x180, 0x100);
+            c.bus.write32(SND_DRV + 0x1aa8, u32::MAX);
+            c.bus.write32(SIGNAL_EVERY, every);
+            c.bus.write32(SIGNAL_DUE, every);
+            // A pass asks for an event as well (it enables interrupts): only a due one signals.
+            let signal = |c: &mut Cpu, _: usize| {
+                let due = c.bus.read32(SIGNAL_DUE);
+                if c.cycles < due as u64 {
+                    return;
+                }
+                let every = c.bus.read32(SIGNAL_EVERY);
+                c.bus.write32(SIGNAL_DUE, due + every);
+                let so_far = c.bus.read32(SIGNALLED);
+                assert_eq!(c.state::<SndSync>().signals, 0);
+                assert_eq!(c.bus.read32(SNDGS + 0x180), 0x100 + so_far);
+                let burst = if so_far == 3 { 3 } else { 1 };
+                c.state::<SndSync>().signals = burst;
+                c.bus.write32(SIGNALLED, so_far + burst);
+            };
+            let w = watch(&mut c, LINE, signal, |c| {
+                assert!(snd_iop_shutdown(c).is_ok())
+            });
+            let halts: Vec<_> = w.halts.into_iter().map(|h| h.2).collect();
+            let ticks = c.bus.read32(SNDGS + 0x180) - 0x100;
+            (c.bus.read32(SIGNALLED), ticks, halts)
+        };
+        let every = 3 * LINE as u32;
+        assert_eq!(shut_down(BY_SERVICE, 0, every), (10, 10, vec![]));
+        let still = "SND_IopShutdown: the sound tick does not advance".to_string();
+        assert_eq!(shut_down(BY_SERVICE, 0, NEVER), (0, 0, vec![still]));
+        let behind = "SND_IopShutdown: the sound thread never catches up".to_string();
+        assert_eq!(shut_down(NEVER_DONE, 1, NEVER), (0, 0, vec![behind]));
     }
 
     #[test]

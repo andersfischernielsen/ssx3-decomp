@@ -65,6 +65,7 @@ mod path_fakes;
 pub mod path_platform;
 pub mod ps2soundman;
 pub mod song_tempo;
+pub mod sound_state;
 pub mod soundsys;
 pub mod soundsys_10;
 pub mod soundsys_11;

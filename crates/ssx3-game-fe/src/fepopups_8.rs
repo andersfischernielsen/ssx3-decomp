@@ -25,7 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
@@ -1884,7 +1884,7 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
     let module = rd(c, application, app::MODULE);
     let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
     let object = sx(ai_table_word(c, ai, rider as u32));
-    let limit = if rd(c, object, 0x480) == 0 {
+    let limit = if read_rider(c, object as u32, |r| r.did_not_finish) == 0 {
         FpuF32::from_f32(3.0)
     } else {
         FpuF32::from_f32(1.0)
@@ -2142,7 +2142,7 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let game_mode = c.lb(GAME_SETTINGS + settings::GAME_MODE);
     let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
     let object = sx(ai_table_word(c, ai, rider as u32));
-    let hide_data = if game_mode == 2 || rd(c, object, 0x480) != 0 {
+    let hide_data = if game_mode == 2 || read_rider(c, object as u32, |r| r.did_not_finish) != 0 {
         true
     } else {
         let class = c.lb(GAME_SETTINGS + settings::EVENT_CLASS);
@@ -3168,8 +3168,10 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::race::Rider;
     use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x013c_0000..0x0140_0000, gate 0x013c_f000).
@@ -3190,6 +3192,8 @@ mod tests {
     const FIND_ANSWER: u32 = CTRL + 0x38;
     const SCREEN_ANSWER: u32 = CTRL + 0x40;
     const RIDER_ANSWER_SECOND: u32 = CTRL + 0x50;
+    /// The name hash the screen does not know (0: it knows every name).
+    const MISSING_NAME: u32 = CTRL + 0x58;
     const LOCAL_ADDRESS_WORD: u32 = CTRL + 0x48;
     const VTABLE_SWAP: u32 = CTRL + 0x4c;
     const ANSWERS: u32 = CTRL + 0x100;
@@ -3207,7 +3211,7 @@ mod tests {
     const BACKEND: u32 = BASE + 0x1_3000;
     const MODULE: u32 = BASE + 0x1_4000;
     const RIDERS: u32 = BASE + 0x1_4400;
-    const RIDER_OBJECTS: u32 = BASE + 0x1_5000;
+    const RIDER_OBJECTS: u32 = BASE + 0x4_0000;
     const OVERLAYS: u32 = BASE + 0x1_7000;
     const STATS: u32 = BASE + 0x1_7400;
     const COMM: u32 = BASE + 0x1_7800;
@@ -3831,7 +3835,14 @@ mod tests {
                 }
                 c.bus.write64(JOURNAL + 8 * n, hash);
             }
-            0x0039_d860 => answer = c.bus.read64(FIND_ANSWER),
+            0x0039_d860 => {
+                let missing = c.bus.read32(MISSING_NAME);
+                if missing == 0 || a1 as u32 != missing {
+                    answer = c.bus.read64(FIND_ANSWER);
+                } else {
+                    answer = 0;
+                }
+            }
             0x0039_7cc0 => answer = c.bus.read64(SCREEN_ANSWER),
             // The status answer `GetLocalAddr` turns into the local address word.
             0x003f_3cc0 => answer = c.bus.read32(LOCAL_ADDRESS_WORD) as u64,
@@ -3885,11 +3896,12 @@ mod tests {
         c.bus.write32(MODULE + 0x28, word(r));
         c.bus.write32(MODULE + 0x48, OVERLAYS);
         for rider in 0..4u32 {
-            let object = RIDER_OBJECTS + 0x600 * rider;
+            let object = RIDER_OBJECTS + 0xc00 * rider;
             // The rider object pointers sit at `riders + 0x28 + 4 * rider`.
             c.bus.write32(RIDERS + 0x28 + 4 * rider, object);
             c.bus
                 .write32(object + 0x480, if (seed >> rider) & 1 != 0 { 1 } else { 0 });
+            hold_live::<Rider>(c, object);
             c.bus.write32(0x0053_6730 + 4 * rider, (seed + rider) % 9);
         }
         c.bus.write32(gp.wrapping_sub(0x238), COMM);
@@ -3942,7 +3954,9 @@ mod tests {
         c.bus.write32(ENTRY_WORD, entry);
         c.bus.write32(
             UNWIND_AT,
-            if seed % 5 == 4 {
+            if seed >= 240 {
+                fakes::late_stop(seed)
+            } else if seed % 5 == 4 {
                 (seed / 5) % if entry == 0x001e_8200 { 60 } else { 6 }
             } else {
                 u32::MAX
@@ -4212,9 +4226,11 @@ mod tests {
             // game mode byte (0, 1, 2), the state word (heat 1, heat 2, other), the AI count
             // (0..2), the final-round word, the order/flag/progress tables, the two riders, the
             // location name, the locale object and the object every lookup answers.
+            // In six of the seeds that come back the screen has no first option: the init goes on
+            // with the second.
             // Not reached: an event type outside 1..=3 (the old title read address 0 for its
-            // second `%s`), and a missing object (`FIND_ANSWER == 0`: the old row code would call
-            // through a null widget).
+            // second `%s`), and a missing row object (`FIND_ANSWER == 0`: the old row code would
+            // call through a null widget).
             0x001e_5b80 => {
                 let h = fakes::mix(seed as u64 ^ 0x1e5b_8000);
                 c.bus
@@ -4225,6 +4241,10 @@ mod tests {
                 // random word and both bodies walk a huge number of rows.
                 c.bus.write32(APP + 0xc0, STATS);
                 c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                if seed < 240 && seed % 40 == 0 {
+                    let name = sprintf_guest_format(c, OPTION_FORMAT, &[Arg::Int(0)]);
+                    c.bus.write32(MISSING_NAME, str_hash_bytes(&name) as u32);
+                }
                 c.bus.write32(WIDGET + 8, VTABLE_W);
                 c.bus
                     .write16(VTABLE_W + 0x48, ((((h >> 40) % 5) as i16 - 2) * 4) as u16);
@@ -4346,7 +4366,10 @@ mod tests {
                 c.bus
                     .write64(SCREEN_ANSWER, if h % 5 == 0 { 0 } else { SCREEN as u64 });
                 c.bus.write32(THIS + 0x10, ENGINE);
-                c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                c.bus.write64(
+                    FIND_ANSWER,
+                    if (h >> 50) % 4 == 0 { 0 } else { WIDGET as u64 },
+                );
                 c.bus.write32(WIDGET + 8, VTABLE_W);
                 c.bus
                     .write16(VTABLE_W + 0x48, ((((h >> 40) % 5) as i16 - 2) * 4) as u16);
@@ -5144,7 +5167,7 @@ mod tests {
         ssx3_ee::s04::f_001e5b80__generated,
         freestyle_standings_init_a,
         0x001e_5b80,
-        96,
+        960,
         boundary
     );
 
@@ -5162,7 +5185,7 @@ mod tests {
         ssx3_ee::s04::f_001e8200__generated,
         finish_ov2_init_a,
         0x001e_8200,
-        128,
+        2900,
         boundary
     );
 
@@ -5318,4 +5341,24 @@ mod tests {
         16,
         boundary
     );
+
+    fakes::child_callees! { no_callees: }
+
+    /// With the delete flag and without; `operator delete` unwinds.
+    #[test]
+    fn feui_input_dtor_unwinds() {
+        fakes::in_child(module_path!(), "feui_input_dtor_unwinds", || {
+            fakes::boundary_unwinding(
+                ssx3_ee::s04::f_001dd530__generated,
+                feui_input_dtor_a,
+                100,
+                &|c, seed| {
+                    let mut r = fakes::machine(c, seed, 0x1d_d530, 1);
+                    no_callees();
+                    c.g[A0][0] = (difftest::DATA + 0x4_0100) as u64;
+                    c.g[A1][0] = (r.next_u32() & !1 | (seed & 1)) as u64;
+                },
+            );
+        });
+    }
 }

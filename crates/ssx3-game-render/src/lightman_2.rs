@@ -12,7 +12,7 @@
 //!
 //! Floats: every PS2 scalar expression runs on [`FpuF32`] in the old operation order (plant sway
 //! arguments, rotation matrix, direction normalisation, screen-tint colours and 2D transform).
-//! The VU0 matrix copies/products in `VfxPlants_Update` run on [`VuF32`] lane by lane, and publish
+//! The VU0 matrix copies/products in `VfxPlants_Update` run on [`VuF32`], and publish
 //! the VF1..VF15/ACC leftovers at the points the old VU0 sequence left them (`vu0_scratch`). The
 //! `f12`/`f13` lanes at every call are reproduced at the old body's points, including the
 //! `f13 = sin_z` scratch of the rotation matrix and the `f14..f17` argument pairs of the
@@ -33,7 +33,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -303,18 +303,13 @@ fn publish_acc(c: &mut Cpu, acc: V4) {
     );
 }
 
-/// The old VU0 `mula`/`madda`/`madda`/`madd` row combination, lane by lane.
+/// The rows of `a` weighted by the lanes of `v`: the sum of the first three, which stays in ACC,
+/// and the sum of all.
 fn row_combine(a: &Mat4, v: V4) -> (V4, V4) {
-    let mut acc = [VuF32::ZERO; 4];
-    let mut out = [VuF32::ZERO; 4];
-    for l in 0..4 {
-        let s0 = a[0][l] * v[0];
-        let s1 = VuF32::madd(s0, a[1][l], v[1]);
-        let s2 = VuF32::madd(s1, a[2][l], v[2]);
-        acc[l] = s2;
-        out[l] = VuF32::madd(s2, a[3][l], v[3]);
-    }
-    (acc, out)
+    let acc = mul4(a[0], [v[0]; 4]);
+    let acc = madd4(acc, a[1], [v[1]; 4]);
+    let acc = madd4(acc, a[2], [v[2]; 4]);
+    (acc, madd4(acc, a[3], [v[3]; 4]))
 }
 
 /// `copy_mat(src, dst)` for a guest source: publish VF1..VF4 and return the rows.
@@ -1130,13 +1125,23 @@ mod tests {
 
     const PLANT_MANAGER: u32 = F + 0x10000;
     const PLANT_VT: u32 = F + 0x12000;
+    const PLANT_ACC: u32 = F + 0x13000;
+
+    /// ACC into RAM, where the boundary compares it.
+    fn capture_acc(c: &mut Cpu) {
+        for (k, v) in (0..).zip(c.bus.plat.acc()) {
+            put32(c, PLANT_ACC + 4 * k, v);
+        }
+    }
 
     fn old_vfx_plants_update(c: &mut Cpu) {
         ssx3_ee::s12::f_0038ee78__generated(c);
+        capture_acc(c);
     }
 
     fn new_vfx_plants_update(c: &mut Cpu) {
         a_vfx_plants_update(c);
+        capture_acc(c);
     }
 
     #[test]
@@ -1147,6 +1152,7 @@ mod tests {
             48,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0038_ee78);
+                publish_acc(c, [1.0, 2.0, 3.0, 4.0].map(|x: f32| VuF32(x.to_bits())));
                 elf_image(c);
                 c.bus.write32(GAME_GP + GP_PLANTS_MANAGER, PLANT_MANAGER);
                 fill(c, &mut r, PLANT_MANAGER, 0x20 / 4);

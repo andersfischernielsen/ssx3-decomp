@@ -5,8 +5,6 @@
 use ssx3_ee as ee;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-#[cfg(test)]
-use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -96,10 +94,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
 
-    use crate::difftest::check;
-
-    use crate::difftest::fakes::machine;
-
     use crate::difftest::GAME_GP;
 
     // -- WScriptFn_AddHaloModifier / AddRailModifier ----------------------
@@ -122,7 +116,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------- WScriptFn_AddParentModifierRev
 
-    use crate::game::ui::uistate::tests as hide;
     use std::ptr::addr_of_mut;
 
     // Fixture objects, all in DATA+0x200000 and up (clear of the fake log).
@@ -132,58 +125,6 @@ pub(crate) mod tests {
     // Fixture objects, in DATA+0x200000 and up (clear of the fake log).
 
     // Fixture objects, in DATA+0x200000 and up (clear of the fake log).
-
-    /// `UIState_HideObject(state, name)`: walks the state's object list for the
-    /// first screen object whose hash name matches and calls its virtual
-    /// `hide` (slot `+0x4c`, this adjusted by the `lh` at `+0x48`). Paths:
-    /// empty list, a matching node, a node without a screen (list end).
-    #[test]
-    fn ui_state_hide_object_matches() {
-        check(
-            ee::s13::f_0039e8b8__generated,
-            crate::game::ui::uistate::ui_state_hide_object,
-            hide::SEEDS,
-            &|c, seed| {
-                machine(c, seed, 0x39e8, 0);
-                c.pc = 0x0039_e8b8;
-                hide::env(c);
-                let this = DATA + 0x400;
-                let name = DATA + 0x800;
-                hide::cstr(c, name, "OBJ_HELLO");
-                let list = this + 0x24;
-                let sentinel = DATA + 0x1000;
-                let node = DATA + 0x1100;
-                hide::w32(c, sentinel + 4, sentinel);
-                match seed % 3 {
-                    0 => {
-                        hide::w32(c, list + 4, sentinel);
-                    }
-                    1 => {
-                        let obj = DATA + 0x1200;
-                        let vt = DATA + 0x1300;
-                        hide::w32(c, node, sentinel);
-                        hide::w32(c, node + 4, sentinel);
-                        hide::w32(c, list + 4, node);
-                        hide::w32(c, node + 0x38, DATA + 0x1400);
-                        hide::w32(c, node + 0x3c, 1);
-                        hide::w32(c, DATA + 0x1400, obj);
-                        let hv = hide::hash(c, name);
-                        hide::w32(c, obj + 0x38, hv);
-                        hide::w32(c, obj + 8, vt);
-                        hide::slot(c, vt, 0x48, hide::EMPTY);
-                    }
-                    _ => {
-                        hide::w32(c, node, sentinel);
-                        hide::w32(c, node + 4, sentinel);
-                        hide::w32(c, list + 4, node);
-                        hide::w32(c, node + 0x3c, 0);
-                    }
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(name);
-            },
-        );
-    }
 
     use crate::difftest::elf_image;
 

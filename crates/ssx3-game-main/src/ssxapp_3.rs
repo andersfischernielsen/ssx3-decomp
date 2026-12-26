@@ -42,6 +42,7 @@ use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 use crate::ps2f::VuF32;
+use crate::ssxapp::CrowdMan2d;
 
 type R<T> = Result<T, Unwound>;
 
@@ -138,10 +139,6 @@ const INIT_SLOT_POS: u32 = 0x40;
 const INIT_SLOT_UV: u32 = 0x70;
 const INIT_SLOT_COL: u32 = 0x90;
 /// Crowd slots: ids at `self + 8 + 4*i`, 0x40-byte slots (pos, dx, dy) at `self + 0x210 + 0x40*i`.
-const CROWD_IDS: u32 = 0x8;
-const CROWD_SLOT_POS: u32 = 0x210;
-const CROWD_SLOT_DX: u32 = 0x220;
-const CROWD_SLOT_DY: u32 = 0x230;
 /// The model's matrix and the quad scale constants (0.5, 150.0).
 const MODEL_MATRIX: u32 = 0x10;
 const HALF: VuF32 = VuF32(0x3f00_0000);
@@ -516,12 +513,6 @@ fn read_quad(c: &mut Cpu, at: u32) -> V4 {
     ]
 }
 
-fn write_quad(c: &mut Cpu, at: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(at, q);
-}
-
 /// `HandleToModel(id)`: the model record of a resource handle (0 when the first-level table has
 /// no entry; a second-level entry whose high 24 bits are 0 also gives 0).
 fn handle_to_model(c: &mut Cpu, id: u64) -> u32 {
@@ -574,11 +565,7 @@ fn scale4(a: V4, k: VuF32) -> V4 {
 pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_full: u64) -> R<()> {
     let this = this_full as u32;
     let index = index_full as u32;
-    c.sw(
-        this.wrapping_add(index.wrapping_shl(2))
-            .wrapping_add(CROWD_IDS),
-        id_full,
-    );
+    c.object::<CrowdMan2d>(this).ids[index as usize] = id_full as i32;
     let gfx = c.lw(gp_plus(c, GP_GRAPHICS_MAN)) as u32;
     let model = handle_to_model(c, id_full);
     with_stack(c, INIT_SLOT_FRAME, |c, frame| {
@@ -619,10 +606,13 @@ pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_fu
         let dy = scale4(sub4(corners[1], corners[0]), scale);
         let lift = [VuF32::ZERO, VuF32::ZERO, CROWD_LIFT, VuF32::ZERO];
         let top: V4 = std::array::from_fn(|l| centre[l] + lift[l]);
-        let slot = this.wrapping_add(index.wrapping_shl(6));
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_POS), top);
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_DX), dx);
-        write_quad(c, slot.wrapping_add(CROWD_SLOT_DY), dy);
+        let words = |v: V4| [v[0].0, v[1].0, v[2].0, v[3].0];
+        let m = c.object::<CrowdMan2d>(this);
+        let mut emitter = m.emitters[index as usize];
+        emitter[0..4].copy_from_slice(&words(top));
+        emitter[4..8].copy_from_slice(&words(dx));
+        emitter[8..12].copy_from_slice(&words(dy));
+        m.emitters[index as usize] = emitter;
         Ok(())
     })
 }
@@ -701,7 +691,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, SP, T0, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::ptr::addr_of_mut;
@@ -863,15 +853,32 @@ mod tests {
     // (all four adapter-flag outcomes: none, either, both, so PPPOE runs only with SMAP loaded
     // and the flag set); VOIPF result negative / nonnegative (bind vs unbind) when an adapter
     // loaded; no adapter (no VOIP loads). The real `sprintf` is folded into the old body; the
-    // loader fake hashes the argument buffer it is given, so both argument strings are checked.
+    // loader fake copies the argument bytes it is given, so both argument strings are checked.
 
     const NET_CFG: u32 = F + 0x6000;
-    const NET_HASH: u32 = F + 0x6100;
     const GP_LOADER_VALUE: u32 = F + 0x6200;
+    /// The loader calls so far, and for each its argument length and bytes.
+    const NET_LOADS: u32 = F + 0x6300;
+    const NET_ARGS: u32 = F + 0x6400;
 
     fn put_cstr(c: &mut Cpu, at: u32, s: &str) {
         for (i, b) in s.bytes().chain(Some(0)).enumerate() {
             c.bus.write8(at + i as u32, b);
+        }
+    }
+
+    /// Copy the argument bytes of a loader call to RAM, all of them: two of the strings hold a
+    /// zero byte, and the comparison of the calls takes two stack buffers as equal.
+    fn record_module_args(c: &mut Cpu) {
+        let (len, args) = (c.g[A3][0] as u32, c.g[T0][0] as u32);
+        assert!(len <= NET_BUFFER_BYTES as u32, "argument length {len:#x}");
+        let n = c.bus.read32(NET_LOADS);
+        put32(c, NET_LOADS, n + 1);
+        let at = NET_ARGS + 0x110 * n;
+        put32(c, at, len);
+        for i in 0..len {
+            let b = c.bus.read8(args.wrapping_add(i));
+            put8(c, at + 0x10 + i, b);
         }
     }
 
@@ -881,6 +888,9 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    if $target == IOP_LOAD_MODULE {
+                        record_module_args(c);
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $target, ra);
@@ -936,32 +946,12 @@ mod tests {
         });
     }
 
-    /// Module answers: SMAP, SPDUART and VOIPF results come from the fixture (negative or not);
-    /// the argument buffers handed to NETCNF and SPDUART are hashed into RAM.
+    /// Module answers: SMAP, SPDUART and VOIPF results come from the fixture (negative or not).
     fn net_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 != IOP_LOAD_MODULE {
             return fakes::Map::Keep;
         }
         let path = r[2] as u32;
-        // The map also runs after the body for the calls the trace recorded, when the registers
-        // are stale (the same hash twice, from garbage): hash only at the live call, where `a1`
-        // still holds the path.
-        let live = c.g[A1][0] as u32 == path && c.g[A0][0] as u32 == r[1] as u32;
-        if live && (path == STR_NETCNF || path == STR_SPDUART) {
-            let buf = c.g[T0][0] as u32;
-            // Only the string through its NUL: the bytes after it are stack garbage that differs
-            // between the two sides' frames.
-            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-            for i in 0..0x100u32 {
-                let b = c.bus.read8(buf.wrapping_add(i));
-                h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
-                if b == 0 {
-                    break;
-                }
-            }
-            let slot = if path == STR_NETCNF { 0 } else { 8 };
-            c.bus.write64(NET_HASH + slot, h);
-        }
         let which = match path {
             STR_SMAP => Some(0),
             STR_SPDUART => Some(8),
@@ -974,38 +964,54 @@ mod tests {
         }
     }
 
+    /// The two format strings, the modules' answers (SMAP, SPDUART and VOIPF fail or not).
+    fn net_setup(c: &mut Cpu, seed: u32) {
+        let _r = prepare(c, seed, 0x0022_8ee0);
+        // The real `sprintf` (folded into the old body) reads the game's jump tables,
+        // locale and reent: load the image before the fixture's own writes.
+        elf_image(c);
+        arm_net();
+        arm_net_sprintf();
+        put_cstr(
+            c,
+            STR_ICON_FORMAT,
+            "icon=%sCNF\\SYS_NET.ICO%s%ciconsys=%sCNF\\ICON.SYS%s",
+        );
+        put_cstr(c, STR_DIAL_FORMAT, "dial=%sCNF\\DIAL_SPD.CNF%s%c-nogci");
+        put_cstr(c, STR_CDROM, "cdrom0:\\");
+        put_cstr(c, STR_SUFFIX, ";1");
+        put32(c, GAME_GP.wrapping_add(GP_IOP_LOADER), GP_LOADER_VALUE);
+        put32(c, GAME_GP.wrapping_sub(GP_NET_LOADED), 0x1234_5678);
+        let smap = [0u64, 0xffff_ffff_ffff_ffff, 3, 0xffff_ffff_0000_0000][(seed % 4) as usize];
+        let spd = [0u64, 0xffff_ffff_ffff_fffe, 1, 0x8000_0000_0000_0000][(seed / 4 % 4) as usize];
+        let voip = [0u64, 0xffff_ffff_ffff_ffff, 7][(seed / 16 % 3) as usize];
+        c.bus.write64(NET_CFG, smap);
+        c.bus.write64(NET_CFG + 8, spd);
+        c.bus.write64(NET_CFG + 16, voip);
+    }
+
     #[test]
     fn ssx_load_net_modules_boundary() {
         fakes::boundary_mapped(
             ssx3_ee::s05::f_00228ee0__generated,
             a_ssx_load_net_modules,
             64,
-            &|c, seed| {
-                let _r = prepare(c, seed, 0x0022_8ee0);
-                // The real `sprintf` (folded into the old body) reads the game's jump tables,
-                // locale and reent: load the image before the fixture's own writes.
-                elf_image(c);
-                arm_net();
-                arm_net_sprintf();
-                put_cstr(
-                    c,
-                    STR_ICON_FORMAT,
-                    "icon=%sCNF\\SYS_NET.ICO%s%ciconsys=%sCNF\\ICON.SYS%s",
-                );
-                put_cstr(c, STR_DIAL_FORMAT, "dial=%sCNF\\DIAL_SPD.CNF%s%c-nogci");
-                put_cstr(c, STR_CDROM, "cdrom0:\\");
-                put_cstr(c, STR_SUFFIX, ";1");
-                put32(c, GAME_GP.wrapping_add(GP_IOP_LOADER), GP_LOADER_VALUE);
-                put32(c, GAME_GP.wrapping_sub(GP_NET_LOADED), 0x1234_5678);
-                let smap =
-                    [0u64, 0xffff_ffff_ffff_ffff, 3, 0xffff_ffff_0000_0000][(seed % 4) as usize];
-                let spd = [0u64, 0xffff_ffff_ffff_fffe, 1, 0x8000_0000_0000_0000]
-                    [(seed / 4 % 4) as usize];
-                let voip = [0u64, 0xffff_ffff_ffff_ffff, 7][(seed / 16 % 3) as usize];
-                c.bus.write64(NET_CFG, smap);
-                c.bus.write64(NET_CFG + 8, spd);
-                c.bus.write64(NET_CFG + 16, voip);
-            },
+            &net_setup,
+            net_map,
+            &[],
+        );
+    }
+
+    /// Any of the calls unwinds (the generated body's two `sprintf` calls run for real).
+    #[test]
+    fn ssx_load_net_modules_unwinds() {
+        fakes::boundary_mapped_unwinding(
+            ssx3_ee::s05::f_00228ee0__generated,
+            a_ssx_load_net_modules,
+            // Every answer (4 x 4 x 3 rounds) with every call.
+            48 * 23,
+            23,
+            &net_setup,
             net_map,
             &[],
         );

@@ -735,19 +735,15 @@ mod tests {
     plain_fake!(fake_projection, 0x0037_6c58, s12, f_00376c58__generated);
     plain_fake!(fake_screen, 0x0037_7458, s12, f_00377458__generated);
 
-    /// The real `LoadMatrix`, uncounted: the typed side loads the camera's matrix by value
-    /// (`load_matrix_rows`) without a call, so the old side's loads write the matrix into RAM
-    /// where the compare sees it (the camera-matrix calls are dropped by `map`).
+    /// The real `LoadMatrix` (its port), uncounted: the typed side loads the camera's matrix by
+    /// value (`load_matrix_rows`) without a call, so the old side's loads write the matrix into
+    /// RAM where the compare sees it (the camera-matrix calls are dropped by `map`).
     fn fake_transform(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_transform),
-                ssx3_ee::s13::f_00395c38__generated,
-            );
-            return;
-        }
-        ssx3_ee::s13::f_00395c38__generated(c);
+        fall_back(
+            c,
+            prev_cell(fake_transform),
+            ssx3_ee::s13::f_00395c38__generated,
+        );
     }
     plain_fake!(fake_begin_view, 0x0039_5420, s13, f_00395420__generated);
     plain_fake!(fake_select_view, 0x0038_6688, s12, f_00386688__generated);
@@ -1153,6 +1149,28 @@ mod tests {
             typed,
             64,
             &setup,
+            map,
+            &[STACK - 0x2_0000..STACK - 0x1000],
+        );
+    }
+
+    /// Any of the calls of a frame unwinds, with the UI layer shown and hidden on every path (in
+    /// `setup` it is hidden on all that get that far). In half of the seeds slot 34 is a fake too,
+    /// not `LoadMatrix`.
+    #[test]
+    fn game_module_render_unwinds() {
+        fakes::boundary_mapped_unwinding(
+            old,
+            typed,
+            1016,
+            127,
+            &|c, seed| {
+                setup(c, seed);
+                put32(c, GAME_GP + GP_UI_HIDDEN, seed >> 7 & 1);
+                if seed >> 9 & 1 != 0 {
+                    put32(c, GFX_VT + V_SET_TRANSFORM + 4, fakes::FAKE);
+                }
+            },
             map,
             &[STACK - 0x2_0000..STACK - 0x1000],
         );

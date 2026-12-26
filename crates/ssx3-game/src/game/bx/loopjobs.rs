@@ -51,7 +51,7 @@ pub fn vsync_job(mut cx: Ctx) -> Fut {
 pub const WORKER_JOBS: &[(u32, JobFn)] = &[
     (
         0x0022_ebc8,
-        crate::game::main::gameload::game_module_load_native,
+        crate::game::main::gameloadjob::game_module_load_native,
     ), // GameModule_Load
     (
         0x0023_2568,

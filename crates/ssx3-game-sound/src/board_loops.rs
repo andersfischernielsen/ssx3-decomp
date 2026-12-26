@@ -15,6 +15,7 @@ use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::{soundsys_9, soundsys_14, soundsys_20, soundsys_21};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -48,7 +49,9 @@ const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `BankMonitorInstance`: the volume and the rider the loop belongs to.
+#[cfg(test)]
 const INST_VOLUME: u32 = 0x64;
+#[cfg(test)]
 const INST_RIDER: u32 = 0x80;
 
 /// `Rider`: the object with the sound-index virtual (`cBeing`, left in guest RAM).
@@ -585,7 +588,7 @@ fn apply(c: &mut Cpu, inst: u64, mut params: LoopParams) -> R<u64> {
     if is_paused(c)? {
         params.volume = 0;
     }
-    wr32(c, (inst as u32).wrapping_add(INST_VOLUME), params.volume);
+    c.object::<BankMonitorInstance>(inst as u32).volume = params.volume;
     // The setter may leave `v0` alone; the game has the volume in it.
     c.g[V0][0] = sx(params.volume);
     let args = [inst, sx(params.pitch)];
@@ -621,7 +624,7 @@ fn forget_rail_type(c: &mut Cpu, this: u64, rider: u64, which: usize) -> R<()> {
 /// what that leaves in `v0`.
 pub fn update_board_base_loop(c: &mut Cpu, inst: u64) -> R<u64> {
     with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = c.lw((inst as u32).wrapping_add(INST_RIDER));
+        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
         let mut params = SILENT;
         if main_state(c, rider)? == STATE_GROUND {
             board_base_loop(c, rider as u32, &mut LoopOutput::Owned(&mut params))?;
@@ -646,7 +649,7 @@ pub fn update_board_base_loop(c: &mut Cpu, inst: u64) -> R<u64> {
 /// callees get; the result is what the pitch setter leaves in `v0`.
 pub fn update_board_surface_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
     with_stack(c, SURFACE_UPDATE_FRAME, |c, _| {
-        let rider = c.lw((inst as u32).wrapping_add(INST_RIDER));
+        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
         let state = remember_state(c, rider)?;
         let mut params = SILENT;
         if state == STATE_AIR || state == STATE_HANDPLANT {
@@ -688,7 +691,7 @@ fn remember_state(c: &mut Cpu, rider: u64) -> R<u64> {
 /// ([`calc_surface_loop_params_remote`]). A paused game or replay silences it.
 pub fn update_board_surface_loop_remote(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
     with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = c.lw((inst as u32).wrapping_add(INST_RIDER));
+        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
         let state = remember_state(c, rider)?;
         let mut params = SILENT;
         if state == STATE_GROUND || state == STATE_RAILSLIDE {
@@ -714,7 +717,7 @@ pub fn update_board_surface_loop_remote(c: &mut Cpu, this: u64, inst: u64) -> R<
 /// and without remembering the main state.
 pub fn update_board_edge_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
     with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = c.lw((inst as u32).wrapping_add(INST_RIDER));
+        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
         let mut params = SILENT;
         let state = main_state(c, rider)?;
         if state == STATE_AIR || state == STATE_HANDPLANT {
@@ -994,6 +997,8 @@ mod tests {
     }
 
     fn snapshot(c: &mut Cpu) -> Vec<u32> {
+        // The typed side keeps the loop instance in Rust until a flush: compare the same bytes.
+        c.flush_objects();
         (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
     }
 
@@ -1043,11 +1048,25 @@ mod tests {
         match fake.effect {
             Effect::Nothing => {}
             Effect::ResetInstance => {
-                put32(c, a0, 0);
-                put32(c, a0 + 0xb0, 0x8000);
-                put32(c, a0 + 0xb8, 0xffff);
+                // The reset is a typed function now: only the live value on the typed
+                // side, only RAM on the generated side.
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(a0) {
+                    obj.kind = 0;
+                    obj.sent_pitch = 0x8000;
+                    obj.sent_pan = 0xffff;
+                } else {
+                    put32(c, a0, 0);
+                    put32(c, a0 + 0xb0, 0x8000);
+                    put32(c, a0 + 0xb8, 0xffff);
+                }
             }
-            Effect::StorePitch => put32(c, a0 + 0xb0, a1),
+            Effect::StorePitch => {
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(a0) {
+                    obj.sent_pitch = a1;
+                } else {
+                    put32(c, a0 + 0xb0, a1);
+                }
+            }
             Effect::StoreOutputs => {
                 let v = c.bus.read32(THROUGH);
                 put32(c, a2, v);
@@ -1065,7 +1084,42 @@ mod tests {
         if n == c.bus.read32(MUT_AT) {
             let a = c.bus.read32(MUT_ADDR);
             let v = c.bus.read32(MUT_VAL);
-            put32(c, a, v);
+            // A callee changing the instance: only the live value on the typed side,
+            // only RAM on the generated side.
+            if (INST..INST + 0xc0).contains(&a) {
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(INST) {
+                    match a - INST {
+                        0x00 => obj.kind = v,
+                        0x04 => obj.handle = v,
+                        0x08 => obj.playing = v,
+                        0x0c => obj.bank = v,
+                        0x54 => obj.fading = v,
+                        0x58 => obj.locked = v,
+                        0x5c => obj.distance = v,
+                        0x60 => obj.gain_ptr = v,
+                        0x64 => obj.volume = v,
+                        0x68 => obj.position = v,
+                        0x80 => obj.owner = v,
+                        0x84 => obj.player = v,
+                        0x88 => obj.radius = v,
+                        0x8c => obj.range = v,
+                        0x90 => obj.gain = v,
+                        0x94 => obj.fixed_volume = v,
+                        0x98 => obj.volume_scale = v,
+                        0x9c => obj.close_on_end = v,
+                        0xa0 => obj.word_a0 = v,
+                        0xa4 => obj.word_a4 = v,
+                        0xb0 => obj.sent_pitch = v,
+                        0xb4 => obj.sent_volume = v,
+                        0xb8 => obj.sent_pan = v,
+                        _ => put32(c, a, v),
+                    }
+                } else {
+                    put32(c, a, v);
+                }
+            } else {
+                put32(c, a, v);
+            }
         }
         let unwind = n == c.bus.read32(UNWIND_AT);
         if unwind {

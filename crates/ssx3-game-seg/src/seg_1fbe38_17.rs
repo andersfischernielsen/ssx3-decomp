@@ -29,7 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,8 +88,6 @@ const APP_GAME: u32 = 0x84;
 const RIDER_BEING: u32 = 0x6c0;
 const BEING_VT_DELTA: u32 = 0x48;
 const BEING_VT_FN: u32 = 0x4c;
-/// `cRider::InTunnel` field (`+0x3fc`).
-const RIDER_IN_TUNNEL: u32 = 0x3fc;
 
 /// `cSectionMan` sky-swap trigger word (`+0x1a4`).
 const SECTION_MAN_SKY_SWAP: u32 = 0x1a4;
@@ -438,7 +436,7 @@ pub fn rider_in_tunnel_func(c: &mut Cpu, out_full: u64) -> u64 {
         let game = rd32(c, app.wrapping_add(APP_GAME));
         let ai = game_ai(c, game);
         let rider = ai_rider(c, ai, being as u32);
-        c.sw(rider.wrapping_add(RIDER_IN_TUNNEL), 1);
+        with_rider(c, rider, |r| r.in_tunnel = 1);
     }
     write_luno_nil(c, out_full as u32);
     out_full
@@ -580,6 +578,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::race::Rider;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;
@@ -1143,9 +1143,12 @@ mod tests {
             let rider = if (seed / 7 + k) % 3 == 0 {
                 0
             } else {
-                RIDER2 + 0x800 * k
+                RIDER2 + 0xc00 * k
             };
             put32(c, WORLD2_Q.wrapping_add(AI_RIDERS + 4 * k), rider);
+            if rider != 0 {
+                hold_live::<Rider>(c, rider);
+            }
         }
         fill(c, &mut r, LUNO_NIL, 3);
         fill(c, &mut r, OUT2, 4);

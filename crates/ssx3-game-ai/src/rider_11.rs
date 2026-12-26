@@ -39,7 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, GameModule, OcclusionMan, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,14 +120,10 @@ const VT_SET_DRAW: u32 = 0xd8 / 8;
 const OFF_BOX_BUILD: u32 = 0x158;
 const OFF_BOX_TEST: u32 = 0x2e8;
 /// The world singleton (`gp - 0x848`): its instance manager (`+0x84`), whose own manager
-/// (`+0x84`) has a "shadows on" flag (`+0x14`), and whose occlusion list (`+0x8c`) holds the
-/// instance count (`+0x10c`), the candidate mask (`+0x110`) and the instances from `+8`.
+/// (`+0x84`) has a "shadows on" flag (`+0x14`).
 const GP_WORLD: u32 = 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
 const SHADOW_MAN_FLAG: u32 = 0x14;
-const OCC_COUNT: u32 = 0x10c;
-const OCC_MASK: u32 = 0x110;
-const OCC_INSTANCES: u32 = 0x8;
 /// An instance's five clip-plane quadwords (`+0x50..+0x9f`).
 const INST_CLIP: u32 = 0x50;
 
@@ -478,18 +474,9 @@ fn hidden_by_occluder(c: &mut Cpu, r: u32) -> bool {
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
     let list = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
-    let count = rd32(c, list.wrapping_add(OCC_COUNT)) as i32;
-    let mask = rd32(c, list.wrapping_add(OCC_MASK));
+    let mut curtains = c.read_object::<OcclusionMan, _>(list, |man| man.active_in(man.mask));
     let sphere = lanes(read_rider(c, r, |x| x.bound_sphere));
-    (0..count)
-        .filter(|&i| mask & (1u32 << (i & 31)) != 0)
-        .any(|i| {
-            let slot = list
-                .wrapping_add(OCC_INSTANCES)
-                .wrapping_add(8u32.wrapping_mul(i as u32));
-            let inst = rd32(c, slot);
-            sphere_inside_planes(&clip_planes(c, inst), sphere)
-        })
+    curtains.any(|(_, curtain)| sphere_inside_planes(&clip_planes(c, curtain), sphere))
 }
 
 /// Whether the rider's boxes are on screen (the rider is in its drawn render state): the box
@@ -726,7 +713,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, hold_live};
     use ssx3_game_base::difftest::Portable as _;
 
     /// The gate word of this module's fakes and its magic.
@@ -1174,6 +1161,11 @@ mod tests {
 
     // --- Rider_UpdateVisibility. -----------------------------------------------------------
 
+    /// `OcclusionMan`: the number of active curtains, the mask and the table in view.
+    const OCC_COUNT: u32 = 0x10c;
+    const OCC_MASK: u32 = 0x110;
+    const OCC_INSTANCES: u32 = 0x8;
+
     fn visibility_old(c: &mut Cpu) {
         store_v0(c, ssx3_ee::s00::f_00122278__generated);
     }
@@ -1386,6 +1378,7 @@ mod tests {
                         put_vec(c, inst + INST_CLIP + 0x10 * q as u32, *plane);
                     }
                 }
+                hold_live::<OcclusionMan>(c, LIST);
                 c.g[A0][0] = sx(RIDER);
             },
             fakes::kernel_map,

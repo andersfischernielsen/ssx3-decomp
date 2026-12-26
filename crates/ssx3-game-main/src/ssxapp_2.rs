@@ -39,10 +39,12 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::nash_culling::{CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting};
+use crate::ssxapp::CrowdMan2d;
 use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_render::model_view::{Row, world_to_clip_matrix_value};
 
 type R<T> = Result<T, Unwound>;
@@ -94,8 +96,6 @@ const NASH_CLEARED: [u32; 13] = [
     0x94, 0x1098, 0x209c, 0x40a0, 0x50a8, 0x70ac, 0x78b4, 0x7abc, 0x7bc0, 0x7fc4, 0x50a4, 0x78b0,
     0x7ab8,
 ];
-/// The occlusion manager's occluder mask.
-const OCC_MASK: u32 = 0x110;
 /// The eight octant roots: cell at +0, node at +0x10, `0x14` bytes apart.
 const ROOT_NODE: u32 = 0x10;
 const ROOT_SIZE: u32 = 0x14;
@@ -133,6 +133,7 @@ const ONE_F32_BITS: u32 = 0x3f80_0000;
 const HUNDRED_F32_BITS: u32 = 0x42c8_0000;
 
 /// Crowd instance slots at `self+8` (`64` words) and the replay save block.
+#[cfg(test)]
 const CROWD_SLOTS: u32 = 0x08;
 const CROWD_SLOT_COUNT: u32 = 64;
 const CROWD_SAVE_OFFSET: u32 = 0x08;
@@ -648,11 +649,9 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
 /// `self+8` for `handle` (whole 64-bit compare of the sign-extended slot word), clear the first
 /// match with `CrowdMan2d_ClearSlot(self, index)` and return its result; 0 when none matches.
 pub fn crowd_man2d_remove(c: &mut Cpu, this: u32, handle: u64) -> R<u64> {
+    let ids = c.read_object::<CrowdMan2d, _>(this, |m| m.ids);
     for i in 0..CROWD_SLOT_COUNT {
-        let slot = this
-            .wrapping_add(CROWD_SLOTS)
-            .wrapping_add(i.wrapping_mul(4));
-        if c.lw(slot) == handle {
+        if sx(ids[i as usize] as u32) == handle {
             return call_full(
                 c,
                 CROWD_MAN2D_CLEAR_SLOT,
@@ -669,6 +668,8 @@ pub fn crowd_man2d_remove(c: &mut Cpu, this: u32, handle: u64) -> R<u64> {
 /// virtual write method (vtable slot `{ delta at +8, fn at +0xc }`) with
 /// `this = s + delta`, `data = self+8`, `size = 0x200`.
 pub fn crowd_man2d_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
+    // The stream writes the id words from guest RAM: release the manager to it.
+    c.release_object(this);
     let vt = c.lw(stream) as u32;
     let delta = c.lh(vt.wrapping_add(8));
     let target = c.lw(vt.wrapping_add(0x0c)) as u32;
@@ -835,10 +836,10 @@ pub fn nash_gather_visible(
 
     let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
     let first_node = c.lw(roots.wrapping_add(ROOT_NODE));
-    let mask = c.lw((occ as u32).wrapping_add(OCC_MASK));
+    let mask = c.read_object::<OcclusionMan, _>(occ as u32, |man| man.mask);
     with_stack(c, CULL_CONTEXT_BYTES, |c, ctx| {
         c.sw(ctx.wrapping_add(CULL_OCCLUSION), occ);
-        c.sw(ctx.wrapping_add(CULL_MASK), mask);
+        c.bus.write32(ctx.wrapping_add(CULL_MASK), mask);
         c.sw(ctx.wrapping_add(CULL_WORLD), this64);
         c.sw(ctx.wrapping_add(CULL_INSIDE), 0);
         if first_node != 0 {
@@ -1032,7 +1033,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::nash_culling::{self, scene};
     use crate::ssx3_ee;
     use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
@@ -1330,7 +1331,19 @@ mod tests {
 
     /// VU0's registers and the two matrices in its data memory.
     fn record_matrices(c: &mut Cpu) {
-        scene::record(c, RESULT + 0x10);
+        const CLIP: u32 = 18;
+        const CMSAR0: u32 = 27;
+        let registers = RESULT + 0x10;
+        for i in 0..32 {
+            let v = c.vu0().vf(i);
+            put_vec(c, registers + 16 * i as u32, v);
+        }
+        let acc = c.vu0().acc();
+        put_vec(c, registers + 512, acc);
+        for i in (1..16).chain([CLIP, CMSAR0]) {
+            let v = c.vu0().read_ctrl(i);
+            c.bus.write32(registers + 528 + 4 * i, v);
+        }
         for i in 0..8 {
             let row = c.bus.read128(0x1100_4400 + 16 * i);
             c.bus.write128(RESULT + 0x400 + 16 * i, row);
@@ -1996,7 +2009,25 @@ mod tests {
     // random; `data = self+8`, `size = 0x200`; high garbage in self/stream truncated by the old
     // body's 32-bit address arithmetic.
 
+    /// Where the stream fake's payload copy lands, so the RAM comparison sees the transfer.
+    const SAVE_CAPTURE: u32 = 0x0098_0000;
+
+    /// The fake stream copies the payload out at the call and records whether the
+    /// manager (the payload address minus the id offset) still has an owner then.
+    fn miss_save_capture(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE && c.g[A2][0] as u32 == 0x200 {
+            let src = c.g[A1][0] as u32;
+            let bytes = c.bus.read_bytes(src, 0x200);
+            c.bus.write_bytes(SAVE_CAPTURE, &bytes);
+            let gone = c.live_object::<CrowdMan2d>(src - 8).is_none() as u32;
+            c.bus.write32(SAVE_CAPTURE + 0x300, gone);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The generated side gets the live manager released first, as the typed side does.
     fn old_save_state(c: &mut Cpu) {
+        c.release_object(SELF);
         ssx3_ee::s05::f_00229e20__generated(c);
     }
 
@@ -2021,6 +2052,14 @@ mod tests {
             };
             put16(c, STREAM_VT + 8, delta);
             put32(c, STREAM_VT + 0x0c, FAKE);
+            c.hooks.miss = miss_save_capture;
+            if seed % 2 == 0 {
+                // A live manager whose typed ids disagree with the RAM fill.
+                let m = c.object::<CrowdMan2d>(SELF);
+                for i in 0..4 {
+                    m.ids[i] = 0x1000 + seed as i32 + i as i32;
+                }
+            }
             c.g[A0][0] = if seed % 3 == 0 {
                 0xdead_beef_0000_0000 | SELF as u64
             } else {
@@ -2167,7 +2206,7 @@ mod gather_tests {
     //! (the typed side halts there), unwinding callees (DET fakes never unwind).
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
@@ -2230,7 +2269,7 @@ mod gather_tests {
             ssx3_ee::s06::f_002425c0__generated,
             OCCLUSION_MAN_BUILD_VISIBLE,
         ) {
-            bump(c, OCC + OCC_MASK);
+            c.with_view::<OcclusionMan, _>(OCC, |man| man.mask = man.mask.wrapping_add(1));
         }
     }
 
@@ -2454,6 +2493,7 @@ mod gather_tests {
         let hook_arg = r.next_u32();
         c.g[A3][0] = hook_arg as u64;
         c.g[T0][0] = r.next_u32() as u64;
+        hold_live::<OcclusionMan>(c, OCC);
     }
 
     #[test]

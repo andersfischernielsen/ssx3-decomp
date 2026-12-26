@@ -1,9 +1,8 @@
 //! `InitLoadScreen_Enter`, `SSXApp_BootLoad` (`cSSXApp::initload`) and `ssx_LoadNetModules`
 //! (`initOnline`) as typed async functions of the boot-load job: the control flow and the
 //! locals are Rust, the guest functions are called with `gcall`. The only await is the 10-tick
-//! wait between the network modules and the voice modules. The register-level bodies in
-//! `ssxapp.rs` (`ssx_load_net_modules`, `ssxapp_boot_load_body`) stay as the differential
-//! references (`boundary` tests below).
+//! wait between the network modules and the voice modules. The `boundary` tests
+//! below run them against the generated bodies.
 
 use crate::call::{Flow, gcall};
 use ssx3_ee_rt::Cpu;
@@ -381,7 +380,7 @@ mod tests {
 
     /// The callee: records the call (unless `enter` is false: the generated entry of a
     /// directly called function recorded it already), answers a deterministic `v0` and
-    /// clobbers `a1..a3` (so the leftovers the register-level body passes to callees that
+    /// clobbers `a1..a3` (so the leftovers the generated body passes to callees that
     /// take fewer arguments are zero, as the typed calls pass them).
     fn answer(c: &mut Cpu, enter: bool) {
         let t = c.pc;
@@ -490,10 +489,12 @@ mod tests {
             .write32(crate::difftest::GAME_GP.wrapping_add(0xda4), DATA + 0x3000);
     }
 
-    /// The register-level body, with `v0` put back (a job restores its host's registers).
+    /// The generated body, with `v0` put back (a job restores its host's registers). Its entry is
+    /// recorded here, as `boot_load` records its own.
     fn boot_old(c: &mut Cpu) {
         let v0 = c.g[V0][0];
-        crate::game::main::ssxapp::ssxapp_boot_load(c);
+        ssx3_ee_rt::prof::enter(c, 0x0022_82d0);
+        ssx3_ee::s05::f_002282d0__generated(c);
         c.g[V0][0] = v0;
     }
 
@@ -506,7 +507,7 @@ mod tests {
 
     fn net_old(c: &mut Cpu) {
         let v0 = c.g[V0][0];
-        crate::game::main::ssxapp::ssx_load_net_modules(c);
+        ssx3_ee::s05::f_00228ee0__generated(c);
         c.g[V0][0] = v0;
     }
 
@@ -540,7 +541,7 @@ mod tests {
         );
     }
 
-    /// The typed `ssx_LoadNetModules` against the register-level body (the boundary oracle);
+    /// The typed `ssx_LoadNetModules` against the generated body (the boundary oracle);
     /// the 10-tick wait is a sleep, not a call.
     #[test]
     fn ssx_load_net_modules_typed_matches() {
@@ -549,7 +550,7 @@ mod tests {
         });
     }
 
-    /// The typed `SSXApp_BootLoad` against the register-level body, with the network modules
+    /// The typed `SSXApp_BootLoad` against the generated body, with the network modules
     /// one opaque callee on both sides (tested above).
     #[test]
     fn ssxapp_boot_load_typed_matches() {

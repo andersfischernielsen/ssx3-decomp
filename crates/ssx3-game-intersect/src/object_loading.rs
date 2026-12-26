@@ -4,9 +4,9 @@
 //! references (`AnimObject_AllocNodeInfo`) and the loading of a modifier block from the replay
 //! stream (`ModifierBlock_Load`).
 //!
-//! The objects, the node definitions, the mesh instances and the modifier blocks stay in guest
-//! RAM where the register-level code still reads them, through the named offsets below; the
-//! stream calls (`vcall`) read the stream's v-table, the `this` adjustment halfword and the
+//! The objects, the node definitions and the mesh instances stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below; the modifier words of
+//! a block are typed (`mod_state`). The stream calls (`vcall`) read the stream's v-table, the `this` adjustment halfword and the
 //! method at every call, as the old bodies do. The header of a block is read into a Rust value
 //! once (`Header`): the old body read it again from its own stack frame at every use, which no
 //! callee can change. The allocators, the constructors, the list pushes and the mesh
@@ -79,6 +79,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::ModifierBlock;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::bus::RAM_SIZE;
 use ssx3_ee_rt::cpu::reg::*;
@@ -137,12 +138,7 @@ const REFS_NAME: u64 = 0x0048_e870;
 /// The flags word of every allocation.
 const ALLOC_FLAGS: u64 = 0x2000_0000;
 
-/// The block's four single modifier words (the reference names them `node` and `field_0x4`,
-/// `field_0x8`, `field_0xc`), then the heads of its effect list and rail list.
-const BLOCK_ROOT: u32 = 0x0;
-const BLOCK_FIELD_4: u32 = 0x4;
-const BLOCK_FIELD_8: u32 = 0x8;
-const BLOCK_FIELD_C: u32 = 0xc;
+/// The heads of the block's effect list and rail list.
 const BLOCK_EFFECTS: u32 = 0x10;
 const BLOCK_RAILS: u32 = 0x1c;
 /// The header the stream gives (0x34 bytes): the flags (a bit for each of the four single
@@ -479,9 +475,7 @@ fn construct(c: &mut Cpu, modifier: Modifier, stream: u64) -> R<u64> {
 /// modifiers of the words at +4, +8 and +0xc, each effect (into the effect list) and each rail
 /// (into the rail list). The constructors read their own data from the stream.
 pub fn modifier_block_load(c: &mut Cpu, block: u32, stream: u64) -> R<()> {
-    for field in [BLOCK_ROOT, BLOCK_FIELD_4, BLOCK_FIELD_8, BLOCK_FIELD_C] {
-        wr32(c, at(block, field), 0);
-    }
+    c.with_view(block, ModifierBlock::clear);
     let h = read_header(c, stream)?;
 
     let root = if h.flags & HAS_ROOT != 0 {
@@ -491,19 +485,19 @@ pub fn modifier_block_load(c: &mut Cpu, block: u32, stream: u64) -> R<()> {
     };
     if let Some(modifier) = root {
         let object = construct(c, modifier, stream)?;
-        wr32(c, at(block, BLOCK_ROOT), object as u32);
+        c.with_view(block, |b: &mut ModifierBlock| b.transform = object as u32);
     }
     if h.flags & HAS_FIELD_4 != 0 {
         let object = construct(c, FIELD_4, stream)?;
-        wr32(c, at(block, BLOCK_FIELD_4), object as u32);
+        c.with_view(block, |b: &mut ModifierBlock| b.uv_scroll = object as u32);
     }
     if h.flags & HAS_FIELD_8 != 0 {
         let object = construct(c, FIELD_8, stream)?;
-        wr32(c, at(block, BLOCK_FIELD_8), object as u32);
+        c.with_view(block, |b: &mut ModifierBlock| b.tex_flip = object as u32);
     }
     if h.flags & HAS_FIELD_C != 0 && h.kind == KIND_FIELD_C {
         let object = construct(c, FIELD_C, stream)?;
-        wr32(c, at(block, BLOCK_FIELD_C), object as u32);
+        c.with_view(block, |b: &mut ModifierBlock| b.boost = object as u32);
     }
 
     let effects = h.effects as i32;
@@ -581,6 +575,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, fresh};
+    use crate::difftest::{maybe_stale, store32};
+
+    /// The typed words as the guest lays them out.
+    const BLOCK_ROOT: u32 = 0x0;
+    const BLOCK_FIELD_4: u32 = 0x4;
+    const BLOCK_FIELD_8: u32 = 0x8;
+    const BLOCK_FIELD_C: u32 = 0xc;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -813,7 +814,7 @@ mod tests {
     /// A modifier constructor: junk in the block word it is for (the body stores the result
     /// after the call).
     fn effect_ctor(c: &mut Cpu, n: u32, field: u32) {
-        put32(c, BLOCK + field, 0x5555_5500 | n << 4 | field);
+        store32(c, BLOCK + field, 0x5555_5500 | n << 4 | field);
     }
 
     /// The stream's `Read(this, dst, size)`: `size / 4` words of the fixture's header words at
@@ -1207,6 +1208,7 @@ mod tests {
             unwind_at(c, seed, load_calls(&h));
             let (block, stream) = (junk(r, BLOCK), junk(r, STREAM));
             args64(c, &[block, stream]);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
         });
     }
 
@@ -1230,7 +1232,31 @@ mod tests {
             unwind_at(c, seed, load_calls(&h));
             let (block, stream) = (junk(r, BLOCK), junk(r, STREAM));
             args64(c, &[block, stream]);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
         });
+    }
+
+    /// A block whose allocation failed: Load leaves the words at address zero that a block gets,
+    /// and no object.
+    #[test]
+    fn a_null_modifier_block_is_not_adopted() {
+        let words = [BLOCK, 0].map(|block| {
+            let mut c = fresh();
+            let mut r = fakes::machine(&mut c, 0, MAGIC as u64 ^ 0x0035_36d8, 0);
+            arm(&mut c);
+            world(&mut c, &mut r, 0, 0);
+            // What the calls answer, an allocation and a constructor by turns.
+            for call in 0..8 {
+                put64(&mut c, SCRIPT + 8 * call, 0x100 + call as u64);
+            }
+            put_header(&mut c, &[0xf, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            modifier_block_load(&mut c, block, STREAM as u64).unwrap();
+            assert!(c.live_object::<ModifierBlock>(block).is_none());
+            [BLOCK_ROOT, BLOCK_FIELD_4, BLOCK_FIELD_8, BLOCK_FIELD_C]
+                .map(|field| c.bus.read32(block + field))
+        });
+        assert_eq!(words[0], words[1]);
+        assert!(words[0].iter().all(|&word| word != 0));
     }
 
     // More effects than the header's 32 type bytes would read the old body's own saved registers

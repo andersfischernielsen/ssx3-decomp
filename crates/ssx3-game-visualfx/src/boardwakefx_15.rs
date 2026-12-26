@@ -27,6 +27,7 @@
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
+use crate::snowstate::SnowFall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -122,13 +123,8 @@ const ABORT_FLAGS: u32 = 3;
 
 const SNOW_FALL_VTABLE: u32 = 0x0048_7fd8;
 const SNOW_FALL_VTABLE_OFF: u32 = 0x0c;
-const SNOW_BOX_SLOT_BASE: u32 = 0x10;
-const SNOW_BOX_SLOT_COUNT: u32 = 12;
 const SNOW_BOX_SIZE: u32 = 0xc0;
 const SNOW_BOX_NAME: u32 = 0x004a_3b20;
-const SNOW_VECTOR_BASE: u32 = 0x40;
-const SNOW_VECTOR_STRIDE: u32 = 0x10;
-const SNOW_VECTOR_COUNT: u32 = 2;
 const F_ONE_BITS: u32 = 0x3f80_0000;
 
 const GP_WORLD: u32 = 0x848;
@@ -359,11 +355,12 @@ pub fn c_transition_man_start(
 
 // --- SnowFall_ctor (0x2e5920). -----------------------------------------------------------------
 
-/// Set the four float argument words and call `SnowBox_ctor` for the allocated box.
+/// Set the four float argument words and call `SnowBox_ctor` for the allocated box;
+/// store the made box in the typed slot `index`.
 fn place_snow_box(
     c: &mut Cpu,
     this: u32,
-    slot: u32,
+    index: usize,
     a1: u32,
     a2: u32,
     floats: [FpuF32; 4],
@@ -373,7 +370,7 @@ fn place_snow_box(
         c.f[12 + i] = f.0;
     }
     let made = gcall(c, SNOW_BOX_CTOR, [snow_box, a1, a2])?;
-    c.bus.write32(this.wrapping_add(slot), made);
+    c.object::<SnowFall>(this).boxes[index] = made as u32;
     Ok(())
 }
 
@@ -388,18 +385,10 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         .write32(this.wrapping_add(SNOW_FALL_VTABLE_OFF), SNOW_FALL_VTABLE);
     let _ = gcall(c, MEM_REPORT_STATS_LOCKED, [0xffff_ffff])?;
 
-    for i in (0..SNOW_BOX_SLOT_COUNT).rev() {
-        c.bus
-            .write32(this.wrapping_add(SNOW_BOX_SLOT_BASE + 4 * i), 0);
-    }
-    for i in 0..SNOW_VECTOR_COUNT {
-        let v = this
-            .wrapping_add(SNOW_VECTOR_BASE)
-            .wrapping_add(SNOW_VECTOR_STRIDE.wrapping_mul(i));
-        c.bus.write32(v, 0);
-        c.bus.write32(v.wrapping_add(4), 0);
-        c.bus.write32(v.wrapping_add(8), 0);
-        c.bus.write32(v.wrapping_add(0xc), F_ONE_BITS);
+    {
+        let fall = c.object::<SnowFall>(this);
+        fall.boxes.fill(0);
+        fall.last_eye.fill([0, 0, 0, F_ONE_BITS]);
     }
 
     let gp = c.g[GP][0] as u32;
@@ -410,7 +399,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE,
+        0,
         0,
         0,
         [first, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -422,7 +411,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE + 4,
+        1,
         0,
         0,
         [first, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -433,7 +422,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE + 8,
+        2,
         0,
         0,
         [F_SNOW_2000, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -444,7 +433,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE + 0x0c,
+        3,
         0,
         0,
         [fourth, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -455,7 +444,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE + 0x10,
+        4,
         0,
         1,
         [F_SNOW_2000, F_SNOW_600, dense, F_SNOW_NEG100],
@@ -466,7 +455,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     place_snow_box(
         c,
         this,
-        SNOW_BOX_SLOT_BASE + 0x14,
+        5,
         0,
         1,
         [F_SNOW_2000, F_SNOW_600, dense, F_SNOW_NEG100],
@@ -482,7 +471,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x18,
+            6,
             1,
             0,
             [first, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -493,7 +482,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x1c,
+            7,
             1,
             0,
             [first, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -504,7 +493,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x20,
+            8,
             1,
             0,
             [F_SNOW_2000, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -515,7 +504,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x24,
+            9,
             1,
             0,
             [fourth, F_SNOW_3, F_SNOW_ONE, F_SNOW_NEG200],
@@ -526,7 +515,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x28,
+            10,
             1,
             1,
             [F_SNOW_2000, F_SNOW_600, dense, F_SNOW_NEG100],
@@ -537,7 +526,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
         place_snow_box(
             c,
             this,
-            SNOW_BOX_SLOT_BASE + 0x2c,
+            11,
             1,
             1,
             [F_SNOW_2000, F_SNOW_600, dense, F_SNOW_NEG100],
@@ -651,7 +640,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1057,7 +1046,10 @@ mod tests {
     pair_u64!(
         old_snow_fall_ctor,
         new_snow_fall_ctor,
-        ssx3_ee::s09::f_002e5920__generated,
+        |c: &mut Cpu| {
+            c.release_object(F + 0x1000);
+            ssx3_ee::s09::f_002e5920__generated(c)
+        },
         a_snow_fall_ctor
     );
 
@@ -1074,6 +1066,7 @@ mod tests {
                 let gfx = F + 0x2100;
                 let cfg = F + 0x2200;
                 fill(c, &mut r, F + 0x1000, 0x3000 / 4);
+                adopt_stale::<SnowFall>(c, this);
                 let gp = GAME_GP;
                 c.bus.write32(gp.wrapping_sub(GP_WORLD), world);
                 c.bus.write32(world.wrapping_add(WORLD_GFX), gfx);

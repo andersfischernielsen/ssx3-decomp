@@ -97,8 +97,15 @@ pub fn stop_stream(c: &mut Cpu, streams: u64, index: u32) -> Flow {
 pub fn resume_instance(c: &mut Cpu, instance: u64) -> Flow {
     if legacy_call(c, INSTANCE_POLL_FREE, &[instance])? == 0 {
         legacy_call(c, INSTANCE_SET_PITCH, &[instance, 0x1000])?;
-        if c.lw(field(instance, INSTANCE_KIND)) == 2 {
-            let handle = c.lw(field(instance, INSTANCE_HANDLE));
+        // `SetPitch` can change the kind and handle of a live instance: read both
+        // through a peek, then resume MIDI outside it.
+        let (kind, handle) = c.peek_at(&[instance as u32], |c| {
+            (
+                c.lw(field(instance, INSTANCE_KIND)),
+                c.lw(field(instance, INSTANCE_HANDLE)),
+            )
+        });
+        if kind == 2 {
             legacy_call(c, MIDI_RESUME, &[handle])?;
         }
     }
@@ -388,13 +395,30 @@ mod tests {
                 c.bus.write32(first as u32 + 0x20, index + 7);
             }
             INSTANCE_POLL_FREE => {
-                c.bus.write32(INSTANCE + INSTANCE_KIND, 9);
-                c.bus.write32(INSTANCE + INSTANCE_HANDLE, 0x8000_0055);
+                // Only the live value on the typed side, only RAM on the generated.
+                if let Some(obj) =
+                    c.live_object::<ssx3_game_sound::sound_state::BankMonitorInstance>(INSTANCE)
+                {
+                    obj.kind = 9;
+                    obj.handle = 0x8000_0055;
+                } else {
+                    c.bus.write32(INSTANCE + INSTANCE_KIND, 9);
+                    c.bus.write32(INSTANCE + INSTANCE_HANDLE, 0x8000_0055);
+                }
             }
             INSTANCE_SET_PITCH => {
                 let kind = c.bus.read32(NEW_KIND);
-                c.bus.write32(INSTANCE + INSTANCE_KIND, kind);
-                c.bus.write32(INSTANCE + INSTANCE_HANDLE, 0x8000_0066);
+                // A callee storing into the instance changes the typed instance when
+                // one is live, and only RAM otherwise (the generated side).
+                if let Some(obj) =
+                    c.live_object::<ssx3_game_sound::sound_state::BankMonitorInstance>(INSTANCE)
+                {
+                    obj.kind = kind;
+                    obj.handle = 0x8000_0066;
+                } else {
+                    c.bus.write32(INSTANCE + INSTANCE_KIND, kind);
+                    c.bus.write32(INSTANCE + INSTANCE_HANDLE, 0x8000_0066);
+                }
             }
             INSTANCE_PAUSE => {
                 assert_eq!(
@@ -749,12 +773,17 @@ mod tests {
         );
     }
 
-    oracle!(
-        old_resume,
-        new_resume,
-        ee::s08::f_002acb30__generated,
-        resume_instance_adapter
-    );
+    fn old_resume(c: &mut Cpu) {
+        let return_address = c.g[RA][0] as u32;
+        c.release_object(INSTANCE);
+        ee::s08::f_002acb30__generated(c);
+        finish(c, return_address);
+    }
+    fn new_resume(c: &mut Cpu) {
+        let return_address = c.g[RA][0] as u32;
+        resume_instance_adapter(c);
+        finish(c, return_address);
+    }
 
     #[test]
     fn resume_instance_boundary() {
@@ -773,6 +802,11 @@ mod tests {
             };
             c.bus.write64(POLL_RESULT, poll);
             c.bus.write32(INSTANCE + INSTANCE_KIND, kind);
+            // The instance is live with the same kind; RAM's handle disagrees, so
+            // only a peek sees the handle the pitch callback leaves.
+            let inst = c.object::<ssx3_game_sound::sound_state::BankMonitorInstance>(INSTANCE);
+            inst.kind = kind;
+            inst.handle = 0x8000_0055;
             c.bus.write32(MUTATE, u32::from(mutate));
             c.bus.write32(NEW_KIND, next_kind);
             c.bus

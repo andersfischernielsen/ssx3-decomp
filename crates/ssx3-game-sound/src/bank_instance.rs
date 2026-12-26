@@ -15,8 +15,9 @@
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::{call_words, halt, with_stack};
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::ssxaudio::{Pan3D, ssx_audio_system_compute_3d_pan_value};
 use crate::streamsys::{STATE_PLAYING, STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
@@ -63,35 +64,50 @@ const COMPUTE_3D_PAN: u32 = 0x0028_5930;
 // --- `BankMonitorInstance` fields. -------------------------------------------------------------
 
 /// What plays the sound (one of the `KIND_` values); 0 is a free instance.
+#[cfg(test)]
 const INST_KIND: u32 = 0x0;
 /// The voice, MIDI or stream request handle.
+#[cfg(test)]
 const INST_HANDLE: u32 = 0x4;
 /// Nonzero while the sound plays, not faded out for being out of range.
-const INST_PLAYING: u32 = 0x8;
 /// The `StreamBuffer` of a stream.
+#[cfg(test)]
 const INST_STREAM: u32 = 0xc;
 /// Nonzero: the voice runs out; the instance is cleared once it is done.
+#[cfg(test)]
 const INST_FADING: u32 = 0x54;
 /// The last distance to the listener (float), `DISTANCE_UNKNOWN` before the first.
+#[cfg(test)]
 const INST_DISTANCE: u32 = 0x5c;
 /// The address of a further gain (float), or 0.
+#[cfg(test)]
 const INST_GAIN_PTR: u32 = 0x60;
+#[cfg(test)]
 const INST_VOLUME: u32 = 0x64;
 /// The address of the sound's position, or 0 for one that is not placed.
+#[cfg(test)]
 const INST_POSITION: u32 = 0x68;
 /// The distance at which the sound is silent (float); 0 stands for `DEFAULT_RADIUS`.
+#[cfg(test)]
 const INST_RADIUS: u32 = 0x88;
 /// Gain applied to volumes (float); a negative gain leaves them as they are.
+#[cfg(test)]
 const INST_GAIN: u32 = 0x90;
 /// Nonzero: the distance does not change the volume.
+#[cfg(test)]
 const INST_FIXED_VOLUME: u32 = 0x94;
 /// The volume, out of `VOLUME_MAX`, that counts as full.
+#[cfg(test)]
 const INST_VOLUME_SCALE: u32 = 0x98;
 /// Nonzero: free the instance once its sound has ended.
+#[cfg(test)]
 const INST_CLOSE_ON_END: u32 = 0x9c;
 /// The pitch, volume and pan last sent (the volume is negative before the first one).
+#[cfg(test)]
 const INST_LAST_PITCH: u32 = 0xb0;
+#[cfg(test)]
 const INST_LAST_VOLUME: u32 = 0xb4;
+#[cfg(test)]
 const INST_LAST_PAN: u32 = 0xb8;
 
 const KIND_FREE: u32 = 0;
@@ -133,10 +149,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, u64::from(v));
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
@@ -156,7 +168,7 @@ fn div_i32(n: i32, d: i32) -> i32 {
 fn call_locked(c: &mut Cpu, this: u32, target: u32, rest: &[u64]) -> R<(u64, u64)> {
     call_words(c, SND_LOCK, &[])?;
     let mut args = [0; 3];
-    args[0] = sx(rd32(c, this.wrapping_add(INST_HANDLE)));
+    args[0] = sx(c.read_object::<BankMonitorInstance, _>(this, |i| i.handle));
     args[1..=rest.len()].copy_from_slice(rest);
     let answer = call_words(c, target, &args[..=rest.len()])?;
     let unlocked = call_words(c, SND_UNLOCK, &[])?;
@@ -166,7 +178,7 @@ fn call_locked(c: &mut Cpu, this: u32, target: u32, rest: &[u64]) -> R<(u64, u64
 /// Call a `StreamBuffer` function on the instance's stream, with `rest` after the pointer.
 fn call_stream(c: &mut Cpu, this: u32, target: u32, rest: &[u64]) -> R<u64> {
     let mut args = [0; 3];
-    args[0] = sx(rd32(c, this.wrapping_add(INST_STREAM)));
+    args[0] = sx(c.read_object::<BankMonitorInstance, _>(this, |i| i.bank));
     args[1..=rest.len()].copy_from_slice(rest);
     call_words(c, target, &args[..=rest.len()])
 }
@@ -194,23 +206,25 @@ fn within(new: u32, last: u32, step: u32) -> bool {
 /// are tested as whole registers. An instance of any other kind counts as ended. The driver is
 /// asked under the sound lock.
 pub fn bank_monitor_instance_is_done(c: &mut Cpu, this: u32) -> R<bool> {
-    with_stack(c, 0x40, |c| match rd32(c, this) {
-        KIND_VOICE => {
-            let (done, _) = call_locked(c, this, SND_IS_HANDLE_DONE, &[])?;
-            Ok(done != 0)
+    with_stack(c, 0x40, |c| {
+        match c.read_object::<BankMonitorInstance, _>(this, |i| i.kind) {
+            KIND_VOICE => {
+                let (done, _) = call_locked(c, this, SND_IS_HANDLE_DONE, &[])?;
+                Ok(done != 0)
+            }
+            KIND_MIDI => {
+                let (status, _) = call_locked(c, this, SNDMIDI_GET_STATUS, &[])?;
+                Ok(status == MIDI_STATUS_STOPPED || (status as i64) < 0)
+            }
+            KIND_STREAM => {
+                call_words(c, SND_LOCK, &[])?;
+                let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
+                let request = locked_request_status(c, handle)?;
+                call_words(c, SND_UNLOCK, &[])?;
+                Ok((request.code as i32) < 0 || request.state == STATE_UNKNOWN)
+            }
+            _ => Ok(true),
         }
-        KIND_MIDI => {
-            let (status, _) = call_locked(c, this, SNDMIDI_GET_STATUS, &[])?;
-            Ok(status == MIDI_STATUS_STOPPED || (status as i64) < 0)
-        }
-        KIND_STREAM => {
-            call_words(c, SND_LOCK, &[])?;
-            let handle = rd32(c, this.wrapping_add(INST_HANDLE));
-            let request = locked_request_status(c, handle)?;
-            call_words(c, SND_UNLOCK, &[])?;
-            Ok((request.code as i32) < 0 || request.state == STATE_UNKNOWN)
-        }
-        _ => Ok(true),
     })
 }
 
@@ -222,10 +236,10 @@ pub fn bank_monitor_instance_is_done(c: &mut Cpu, this: u32) -> R<bool> {
 pub fn bank_monitor_instance_poll_free(c: &mut Cpu, this: u64) -> R<bool> {
     let inst = this as u32;
     with_stack(c, 0x20, |c| {
-        if rd32(c, inst.wrapping_add(INST_KIND)) == 0 {
+        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) == 0 {
             return Ok(true);
         }
-        if rd32(c, inst.wrapping_add(INST_CLOSE_ON_END)) == 0
+        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.close_on_end) == 0
             || call_words(c, INSTANCE_IS_DONE, &[this])? == 0
         {
             return Ok(false);
@@ -283,12 +297,12 @@ pub fn bank_monitor_instance_get_falloff_volume(
 /// and the store use the low word. Returns the `v0` the function leaves: 1 when nothing moved,
 /// 1 or 3 for an instance that plays nothing, else what the last call left.
 pub fn bank_monitor_instance_set_pan(c: &mut Cpu, this: u32, pan: u64, spread: u64) -> R<u64> {
-    let last = rd32(c, this.wrapping_add(INST_LAST_PAN));
+    let last = c.read_object::<BankMonitorInstance, _>(this, |i| i.sent_pan);
     if within(pan as u32, last, PAN_STEP) {
         return Ok(1);
     }
-    let kind = rd32(c, this.wrapping_add(INST_KIND));
-    wr32(c, this.wrapping_add(INST_LAST_PAN), pan as u32);
+    let kind = c.read_object::<BankMonitorInstance, _>(this, |i| i.kind);
+    c.object::<BankMonitorInstance>(this).sent_pan = pan as u32;
     // The callees may leave `v0` alone; the game has the kind it matched in it.
     c.g[V0][0] = u64::from(kind);
     with_stack(c, 0x40, |c| match kind {
@@ -308,12 +322,12 @@ pub fn bank_monitor_instance_set_pan(c: &mut Cpu, this: u32, pan: u64, spread: u
 /// the last call left.
 pub fn bank_monitor_instance_set_pitch(c: &mut Cpu, this: u32, pitch: u64) -> R<u64> {
     let pitch = (pitch as i64).clamp(0, PITCH_MAX) as u32;
-    let last = rd32(c, this.wrapping_add(INST_LAST_PITCH));
+    let last = c.read_object::<BankMonitorInstance, _>(this, |i| i.sent_pitch);
     if within(pitch, last, PITCH_STEP) {
         return Ok(1);
     }
-    let kind = rd32(c, this.wrapping_add(INST_KIND));
-    wr32(c, this.wrapping_add(INST_LAST_PITCH), pitch);
+    let kind = c.read_object::<BankMonitorInstance, _>(this, |i| i.kind);
+    c.object::<BankMonitorInstance>(this).sent_pitch = pitch;
     let pitch = u64::from(pitch);
     // The callees may leave `v0` alone; the game has the kind it matched in it.
     c.g[V0][0] = u64::from(kind);
@@ -337,23 +351,23 @@ pub fn bank_monitor_instance_set_pitch(c: &mut Cpu, this: u32, pitch: u64) -> R<
 /// no gain applies. Returns the `v0` the function leaves: 1 when nothing moved, 1 or 3 for an
 /// instance that plays nothing, else what the last call left.
 pub fn bank_monitor_instance_set_volume(c: &mut Cpu, this: u32, volume: u64) -> R<u64> {
-    let kind = rd32(c, this.wrapping_add(INST_KIND));
+    let kind = c.read_object::<BankMonitorInstance, _>(this, |i| i.kind);
     if !matches!(kind, KIND_VOICE | KIND_MIDI | KIND_STREAM) {
         return Ok(no_back_end(kind));
     }
-    let gain = FpuF32(rd32(c, this.wrapping_add(INST_GAIN)));
+    let gain = FpuF32(c.read_object::<BankMonitorInstance, _>(this, |i| i.gain));
     let scaled = if FpuF32::ZERO.le(gain) {
         i64::from((gain * FpuF32::from_i32(volume as i32)).to_i32())
     } else {
         volume as i64
     };
     let level = scaled.clamp(0, VOLUME_MAX) as u32;
-    let last = rd32(c, this.wrapping_add(INST_LAST_VOLUME));
+    let last = c.read_object::<BankMonitorInstance, _>(this, |i| i.sent_volume);
     let first = (last as i32) < 0;
     if !first && within(level, last, VOLUME_STEP) {
         return Ok(1);
     }
-    wr32(c, this.wrapping_add(INST_LAST_VOLUME), level);
+    c.object::<BankMonitorInstance>(this).sent_volume = level;
     let stop = volume == VOLUME_STOP;
     let level = u64::from(level);
     // The callees may leave `v0` alone (`StreamBuffer_SetBaseVolume` only stores a byte); the game
@@ -381,11 +395,11 @@ pub fn bank_monitor_instance_set_volume(c: &mut Cpu, this: u32, volume: u64) -> 
 pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
     let inst = this as u32;
     with_stack(c, 0x90, |c| {
-        match rd32(c, inst.wrapping_add(INST_KIND)) {
+        match c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) {
             KIND_FREE => return Ok(c.g[V0][0]),
             KIND_STREAM => {
                 call_words(c, SND_LOCK, &[])?;
-                let handle = rd32(c, inst.wrapping_add(INST_HANDLE));
+                let handle = c.read_object::<BankMonitorInstance, _>(inst, |i| i.handle);
                 let request = locked_request_status(c, handle)?;
                 call_words(c, SND_UNLOCK, &[])?;
                 if request.code as i32 <= 0 && request.state != STATE_PLAYING {
@@ -395,24 +409,25 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
             _ => {}
         }
         let is_placed = rd32(c, (monitor as u32).wrapping_add(MONITOR_3D)) != 0
-            && rd32(c, inst.wrapping_add(INST_POSITION)) != 0;
+            && c.read_object::<BankMonitorInstance, _>(inst, |i| i.position) != 0;
         let volume = if is_placed {
             place(c, this, monitor, dt)?
         } else {
-            c.lw(inst.wrapping_add(INST_VOLUME))
+            sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.volume))
         };
 
-        let fading = c.lw(inst.wrapping_add(INST_FADING));
+        let fading = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.fading));
         if fading != 0 {
             c.g[V0][0] = fading;
             if call_words(c, INSTANCE_IS_DONE, &[this])? != 0 {
-                wr32(c, inst.wrapping_add(INST_PLAYING), 0);
-                wr32(c, inst.wrapping_add(INST_HANDLE), u32::MAX);
-                wr32(c, inst.wrapping_add(INST_FADING), 0);
+                let obj = c.object::<BankMonitorInstance>(inst);
+                obj.playing = 0;
+                obj.handle = u32::MAX;
+                obj.fading = 0;
             }
             return Ok(u64::MAX);
         }
-        let gain = c.lw(inst.wrapping_add(INST_GAIN_PTR));
+        let gain = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr));
         let volume = if gain != 0 {
             let scaled = FpuF32::from_i32(volume as i32) * rdf(c, gain as u32);
             sx(scaled.to_i32() as u32)
@@ -430,7 +445,7 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
 fn place(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
     let inst = this as u32;
     let (distance, pan) = listen(c, inst, monitor as u32)?;
-    let is_in_range = rd32(c, inst.wrapping_add(INST_FIXED_VOLUME)) != 0 || {
+    let is_in_range = c.read_object::<BankMonitorInstance, _>(inst, |i| i.fixed_volume) != 0 || {
         c.f[12] = distance.0;
         call_words(c, INSTANCE_UPDATE_RANGE, &[this, monitor])? != 0
     };
@@ -440,7 +455,7 @@ fn place(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
     } else {
         0
     };
-    wr32(c, inst.wrapping_add(INST_DISTANCE), distance.0);
+    c.object::<BankMonitorInstance>(inst).distance = distance.0;
     Ok((volume as i64).clamp(0, VOLUME_MAX) as u64)
 }
 
@@ -464,7 +479,7 @@ fn listen(c: &mut Cpu, inst: u32, monitor: u32) -> R<(FpuF32, Pan3D)> {
 /// The pitch factor for the change of distance since the last frame; 1 for the first frame or with
 /// the effect off.
 fn doppler(c: &mut Cpu, this: u64, monitor: u32, distance: FpuF32, dt: FpuF32) -> R<FpuF32> {
-    let last = rdf(c, (this as u32).wrapping_add(INST_DISTANCE));
+    let last = FpuF32(c.read_object::<BankMonitorInstance, _>(this as u32, |i| i.distance));
     if last.eq_s(DISTANCE_UNKNOWN) {
         return Ok(FpuF32::ONE);
     }
@@ -486,11 +501,11 @@ fn send_place(c: &mut Cpu, this: u64, distance: FpuF32, pan: Pan3D, pitch: FpuF3
     let pitch = sx((pitch * PITCH_ONE).to_i32() as u32);
     call_words(c, INSTANCE_SET_PITCH, &[this, pitch])?;
 
-    let volume = c.lw(inst.wrapping_add(INST_VOLUME));
-    if rd32(c, inst.wrapping_add(INST_FIXED_VOLUME)) != 0 {
+    let volume = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.volume));
+    if c.read_object::<BankMonitorInstance, _>(inst, |i| i.fixed_volume) != 0 {
         return Ok(volume);
     }
-    let radius = rdf(c, inst.wrapping_add(INST_RADIUS));
+    let radius = FpuF32(c.read_object::<BankMonitorInstance, _>(inst, |i| i.radius));
     let radius = if radius.eq_s(FpuF32::ZERO) {
         DEFAULT_RADIUS
     } else {
@@ -499,19 +514,12 @@ fn send_place(c: &mut Cpu, this: u64, distance: FpuF32, pan: Pan3D, pitch: FpuF3
     c.f[12] = distance.0;
     c.f[13] = radius.0;
     let volume = call_words(c, GET_FALLOFF_VOLUME, &[this, volume])?;
-    let scale = rd32(c, inst.wrapping_add(INST_VOLUME_SCALE)) as i32;
+    let scale = c.read_object::<BankMonitorInstance, _>(inst, |i| i.volume_scale) as i32;
     if i64::from(scale) == VOLUME_MAX {
         return Ok(volume);
     }
     let scaled = (volume as i32).wrapping_mul(VOLUME_MAX as i32);
     Ok(sx(div_i32(scaled, scale) as u32))
-}
-
-/// Stops the game with a message where the port does not know what the game would do.
-fn halt(c: &mut Cpu, what: &str) -> Unwound {
-    let pc = c.pc;
-    c.fatal(pc, what);
-    Unwound
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -667,6 +675,8 @@ mod tests {
     }
 
     fn snapshot(c: &mut Cpu) -> Vec<u32> {
+        // The typed side keeps the instance in Rust until a flush: compare the same bytes.
+        c.flush_objects();
         (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
     }
 
@@ -726,7 +736,42 @@ mod tests {
         if n == c.bus.read32(MUT_AT) {
             let a = c.bus.read32(MUT_ADDR);
             let v = c.bus.read32(MUT_VAL);
-            put32(c, a, v);
+            // A callee changing the instance: only the live value on the typed side,
+            // only RAM on the generated side.
+            if (INST..INST + 0xc0).contains(&a) {
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(INST) {
+                    match a - INST {
+                        0x00 => obj.kind = v,
+                        0x04 => obj.handle = v,
+                        0x08 => obj.playing = v,
+                        0x0c => obj.bank = v,
+                        0x54 => obj.fading = v,
+                        0x58 => obj.locked = v,
+                        0x5c => obj.distance = v,
+                        0x60 => obj.gain_ptr = v,
+                        0x64 => obj.volume = v,
+                        0x68 => obj.position = v,
+                        0x80 => obj.owner = v,
+                        0x84 => obj.player = v,
+                        0x88 => obj.radius = v,
+                        0x8c => obj.range = v,
+                        0x90 => obj.gain = v,
+                        0x94 => obj.fixed_volume = v,
+                        0x98 => obj.volume_scale = v,
+                        0x9c => obj.close_on_end = v,
+                        0xa0 => obj.word_a0 = v,
+                        0xa4 => obj.word_a4 = v,
+                        0xb0 => obj.sent_pitch = v,
+                        0xb4 => obj.sent_volume = v,
+                        0xb8 => obj.sent_pan = v,
+                        _ => put32(c, a, v),
+                    }
+                } else {
+                    put32(c, a, v);
+                }
+            } else {
+                put32(c, a, v);
+            }
         }
         let this = c.g[A0][0] as u32;
         match effect {
@@ -735,8 +780,14 @@ mod tests {
                 c.sb(this.wrapping_add(0xc), v);
             }
             Effect::Reset => {
-                for at in [INST_KIND, 0x54, 0x58] {
-                    put32(c, this.wrapping_add(at), 0);
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(this) {
+                    obj.kind = 0;
+                    obj.fading = 0;
+                    obj.locked = 0;
+                } else {
+                    for at in [INST_KIND, 0x54, 0x58] {
+                        put32(c, this.wrapping_add(at), 0);
+                    }
                 }
             }
             Effect::Answer | Effect::FloatArgs => {}
@@ -1687,6 +1738,7 @@ mod tests {
                         let (calls, stored): (&[u32], i32) =
                             if ignored { (&[], last) } else { (path, 0) };
                         assert_eq!(callees(&mut c), calls, "{at}: calls");
+                        c.flush_objects();
                         assert_eq!(
                             c.bus.read32(INST + INST_LAST_VOLUME) as i32,
                             stored,
@@ -1848,6 +1900,44 @@ mod update_3d_tests {
         }
         s.float(CALC_DOPPLER_PITCH, f32_in(r, &[0.0, 1.0, 1.5, 1.0e30]));
 
+        // A callee storing into the instance changes the typed instance when one is live.
+        s.on_store(|c, addr, value| {
+            if (OBJECT..OBJECT + 0xc0).contains(&addr) {
+                if let Some(obj) = c.live_object::<BankMonitorInstance>(OBJECT) {
+                    match addr - OBJECT {
+                        0x00 => obj.kind = value,
+                        0x04 => obj.handle = value,
+                        0x08 => obj.playing = value,
+                        0x0c => obj.bank = value,
+                        0x10 => (),
+                        0x54 => obj.fading = value,
+                        0x58 => obj.locked = value,
+                        0x5c => obj.distance = value,
+                        0x60 => obj.gain_ptr = value,
+                        0x64 => obj.volume = value,
+                        0x68 => obj.position = value,
+                        0x80 => obj.owner = value,
+                        0x84 => obj.player = value,
+                        0x88 => obj.radius = value,
+                        0x8c => obj.range = value,
+                        0x90 => obj.gain = value,
+                        0x94 => obj.fixed_volume = value,
+                        0x98 => obj.volume_scale = value,
+                        0x9c => obj.close_on_end = value,
+                        0xa0 => obj.word_a0 = value,
+                        0xa4 => obj.word_a4 = value,
+                        0xb0 => obj.sent_pitch = value,
+                        0xb4 => obj.sent_volume = value,
+                        0xb8 => obj.sent_pan = value,
+                        _ => c.bus.write32(addr, value),
+                    }
+                    return;
+                }
+            }
+            // The generated side has no live instance, and the monitor and the gain are not
+            // typed: the store lands in RAM.
+            c.bus.write32(addr, value);
+        });
         if r.next_u32() % 4 == 0 {
             // No game module: the listener writes no pan, and the game sends what the record holds.
             c.bus.write32(APP + 0x84, 0);
@@ -1935,6 +2025,44 @@ mod update_3d_tests {
             kept: &[],
             watch: &[],
         });
+    }
+
+    /// The first call is in the listener's query; what it does to the doppler flag counts, since
+    /// the game reads the flag after that.
+    #[test]
+    fn update_3d_reads_the_doppler_flag_after_the_listener() {
+        let row = Row {
+            entry: 0x002a_c868,
+            old: ssx3_ee::s08::f_002ac868__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 2,
+            unwind_seeds: 0,
+            // The seed is what the call leaves in the flag.
+            fixture: |c, r, s, seed| {
+                update_3d_fixture(c, r, s, 0);
+                c.bus.write32(APP + 0x84, MODULE);
+                c.bus.write32(MONITOR + MONITOR_3D, 1);
+                c.bus.write32(MONITOR + MONITOR_DOPPLER, 1);
+                for (at, word) in [
+                    (INST_KIND, KIND_VOICE),
+                    (INST_POSITION, POSITION),
+                    (INST_FADING, 0),
+                    (INST_FIXED_VOLUME, 1),
+                    (INST_DISTANCE, 5.0f32.to_bits()),
+                ] {
+                    c.bus.write32(OBJECT + at, word);
+                }
+                s.store_at(0, MONITOR + MONITOR_DOPPLER, seed);
+            },
+            exits: &[],
+            kept: &[],
+            watch: &[],
+        };
+        for (seed, is_bent) in [(0, false), (1, true)] {
+            let calls = driver_fakes::run_alone(row, seed).calls;
+            assert_eq!(calls.contains(&CALC_DOPPLER_PITCH), is_bent, "{calls:x?}");
+        }
     }
 
     #[test]

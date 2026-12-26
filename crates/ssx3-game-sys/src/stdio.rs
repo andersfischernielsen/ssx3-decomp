@@ -3569,6 +3569,7 @@ mod tests {
                 }
                 ($body)(c);
                 c.pc = c.g[RA][0] as u32;
+                fakes::may_unwind(c);
             }
         };
     }
@@ -5203,9 +5204,12 @@ mod tests {
             a_std,
             0x0041_ff40,
             60,
-            &|c, r, _| {
+            &|c, r, seed| {
                 n3_noise(c, r, STREAM, FILE_SIZE);
-                let (flags, fd) = (r.next_u32() & 0xffff, r.next_u32() & 0xffff);
+                let (flags, mut fd) = (r.next_u32() & 0xffff, r.next_u32() & 0xffff);
+                if seed % 4 == 0 {
+                    fd = 0;
+                }
                 set_args(c, [STREAM, flags, fd, r.next_u32() & 0x00ff_fffc, 0]);
             },
         );
@@ -5392,16 +5396,57 @@ mod tests {
         });
     }
 
-    /// `_read`: fd 0 (the tty) or others; as `_write`.
+    /// `_write` and `_read` stopped inside the tty's init and inside its write or read.
+    #[test]
+    fn write_read_unwinds() {
+        n3_install();
+        for (old, typed, entry) in [
+            (
+                n3_o_write as fn(&mut Cpu),
+                n3_t_write as fn(&mut Cpu),
+                0x0042_4368,
+            ),
+            (n3_o_read, n3_t_read, 0x0042_43e8),
+        ] {
+            fakes::boundary_mapped_unwinding(
+                old,
+                typed,
+                120,
+                2,
+                &|c, seed| {
+                    let mut r = fakes::machine(c, seed, 0x57d4_0000 ^ entry as u64, 0);
+                    c.pc = entry;
+                    c.bus.write32(GATE, MAGIC);
+                    c.bus.write32(TTY_OPEN_FLAG, seed / 2 % 2);
+                    // The init answers 0 (a failure) or 1 (go on); the tty anything.
+                    c.bus.write32(ANS3, (seed / 4 % 3 == 2) as u32);
+                    for i in 1..3 {
+                        c.bus.write32(ANS3 + 4 * i, r.next_u32());
+                    }
+                    // Seed 2, an open tty stopped in its write or read: a count of 0 goes there too.
+                    let n = if seed == 2 { 0 } else { r.next_u32() % 100 };
+                    set_args(c, [seed / 12 % 3, BUF, n, 0, 0]);
+                },
+                x_map,
+                &[],
+            );
+        }
+    }
+
+    /// `_read`: fd 0 (the tty) or others; as `_write`. Seed 0 reads nothing from an open tty.
     #[test]
     fn read_boundary() {
-        n3_run(n3_o_read, n3_t_read, 0x0042_43e8, 400, &|c, r, _| {
+        n3_run(n3_o_read, n3_t_read, 0x0042_43e8, 400, &|c, r, seed| {
             c.bus.write32(TTY_OPEN_FLAG, r.next_u32() % 2);
             let fd = [0u32, 0, 0, 1, 2, 3, 0xffff_ffff][r.next_u32() as usize % 7];
             let init = [0u32, 1, 5][r.next_u32() as usize % 3];
             c.bus.write32(ANS3, init);
             set_args(c, [fd, BUF, r.next_u32() % 100, 0, 0]);
             c.g[A0][0] = sx(fd);
+            if seed == 0 {
+                c.bus.write32(TTY_OPEN_FLAG, 1);
+                set_args(c, [0, BUF, 0, 0, 0]);
+            }
         });
     }
 
@@ -5506,6 +5551,56 @@ mod tests {
             }),
             b'n' => args.push(SINK as u64),
             _ => {}
+        }
+    }
+
+    /// The arms by name are the words of the game's own specifier table (the comparisons below
+    /// read that table on both sides).
+    #[test]
+    fn vfprintf_r_arms_match_the_table() {
+        // The real table is laid over the image only with the oracle (live runs): a replay's
+        // image holds hash words there.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
+        let mut c = crate::difftest::fresh();
+        elf_image(&mut c);
+        let named: &[(&[u8], u32)] = &[
+            (b" ", FA_SPACE),
+            (b"#", FA_HASH),
+            (b"'", FA_QUOTE),
+            (b"*", FA_STAR),
+            (b"-", FA_MINUS),
+            (b"+", FA_PLUS),
+            (b".", FA_DOT),
+            (b"0", FA_ZERO),
+            (b"123456789", FA_DIGIT),
+            (b"L", FA_LONG_DOUBLE),
+            (b"h", FA_SHORT),
+            (b"l", FA_LONG),
+            (b"q", FA_QUAD),
+            (b"c", FA_CHAR),
+            (b"D", FA_BIG_D),
+            (b"di", FA_D),
+            (b"eEfgG", FA_FLOAT),
+            (b"n", FA_N),
+            (b"O", FA_BIG_O),
+            (b"o", FA_O),
+            (b"p", FA_P),
+            (b"s", FA_S),
+            (b"U", FA_BIG_U),
+            (b"u", FA_U),
+            (b"X", FA_BIG_X),
+            (b"x", FA_X),
+        ];
+        for i in 0..SPEC_COUNT as u32 {
+            let ch = b' ' + i as u8;
+            let want = named
+                .iter()
+                .find(|(chars, _)| chars.contains(&ch))
+                .map_or(FA_OTHER, |&(_, arm)| arm);
+            let word = c.bus.read32(FSPEC_TABLE + 4 * i);
+            assert_eq!(word, want, "table word for {:?}", ch as char);
         }
     }
 

@@ -22,7 +22,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,10 +65,8 @@ const AUDIO_SYS_RADIO_MODE: u32 = 0x608c;
 /// `cMusicSys` base at `+0x118`, vptr at `+0x5558`: the vtable slot offset is `0x5440`.
 const AUDIO_SYS_MUSIC_VTABLE_OFF: u32 = 0x5558 - 0x118;
 
-/// `Rider`: position/source (`+0x110`), human (`+0x874`) and local (`+0x87c`) flags.
+/// `Rider`: position/source.
 const RIDER_SOURCE: u32 = 0x110;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// The race-manager AI rider 0 pointer (`((cAI*)cAudioInterface_getAI())->Riders[0]`).
 #[cfg(test)]
@@ -236,11 +234,11 @@ fn push_table(c: &mut Cpu, monitor: u32, queue: u32, off: u32, shift: u32, extra
 // --- SSXAudioSystem_PlayAnimEventSound50/52 (cSSXAudio_BindingsOff / UndoBindings). ------------
 
 fn play_anim_event_voice(c: &mut Cpu, sys: u32, rider: u32, sample: u32) -> R<()> {
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
+    let human = read_rider(c, rider, |r| r.is_human);
     let local = if human == 0 {
         false
     } else {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0
+        read_rider(c, rider, |r| r.is_local) != 0
     };
     if !local {
         return Ok(());
@@ -451,9 +449,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, V0};
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_30`).
     const GATE: u32 = DATA + 0x24b0;
@@ -697,6 +701,7 @@ mod tests {
         put32(c, CFG + CFG_PLAY, r.next_u32());
         c.g[A0][0] = sx(SYS);
         c.g[A1][0] = sx(RIDER);
+        hold_live::<Rider>(c, RIDER);
     }
 
     // --- PlayAnimEventSound50 boundary. --------------------------------------------------------

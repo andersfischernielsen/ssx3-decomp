@@ -1187,9 +1187,9 @@ mod tests {
     }
 
     fn maybe_mutate(c: &mut Cpu, mask: u32) {
-        if c.bus.read32(CFG + CFG_MUTATE) & mask != 0 {
-            let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
-            let value = c.bus.read32(CFG + CFG_MUT_VAL);
+        if c.bus.read32(CFG_MUTATE) & mask != 0 {
+            let addr = c.bus.read32(CFG_MUT_ADDR);
+            let value = c.bus.read32(CFG_MUT_VAL);
             c.bus.write32(addr, value);
         }
     }
@@ -1248,30 +1248,30 @@ mod tests {
             answer(c, 0);
         };
         fake_stream_array_get_stream_handle s08 OVERRIDE_002AB128 f_002ab128__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             answer(c, v);
         };
         fake_stream_array_stop s08 OVERRIDE_002AAE40 f_002aae40__generated |c| {
             answer(c, 0);
         };
         fake_path_set_lookahead s14 OVERRIDE_003D15C8 f_003d15c8__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             answer(c, v);
         };
         fake_path_status s14 OVERRIDE_003D11B8 f_003d11b8__generated |c| {
             let out = c.g[A1][0] as u32;
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             c.bus.write32(out.wrapping_add(0x24), v);
             answer(c, 0);
         };
         fake_audio_rand s08 OVERRIDE_002ADF60 f_002adf60__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             maybe_mutate(c, MUT_AUDIO_RAND);
             answer(c, v);
         };
         fake_song_get_stream_handle s08 OVERRIDE_002B2488 f_002b2488__generated |c| {
-            let n = c.bus.read32(CFG + CFG_IDX);
-            c.bus.write32(CFG + CFG_IDX, n.wrapping_add(1));
+            let n = c.bus.read32(CFG_IDX);
+            c.bus.write32(CFG_IDX, n.wrapping_add(1));
             let (lo_at, hi_at) = if n == 0 {
                 (CFG_ANS0, CFG_ANS1)
             } else {
@@ -1282,47 +1282,47 @@ mod tests {
             answer_full(c, lo | (hi << 32));
         };
         fake_sndstrm_get_status s13 OVERRIDE_003B7B48 f_003b7b48__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS4);
+            let v = c.bus.read32(CFG_ANS4);
             answer(c, v);
         };
         fake_song_get_request_status s08 OVERRIDE_002B25C8 f_002b25c8__generated |c| {
             let out = c.g[A1][0] as u32;
-            let status = c.bus.read32(CFG + CFG_ANS0);
-            let value = c.bus.read32(CFG + CFG_ANS1);
+            let status = c.bus.read32(CFG_ANS0);
+            let value = c.bus.read32(CFG_ANS1);
             c.bus.write32(out, status);
             c.bus.write32(out.wrapping_add(8), value);
             answer(c, 0);
         };
         fake_song_get_position_ms s08 OVERRIDE_002B2600 f_002b2600__generated |c| {
-            let bits = c.bus.read32(CFG + CFG_FLOAT0);
+            let bits = c.bus.read32(CFG_FLOAT0);
             answer_f0(c, bits, 0);
         };
         fake_song_get_beat_ms s08 OVERRIDE_002B2690 f_002b2690__generated |c| {
-            let bits = c.bus.read32(CFG + CFG_FLOAT0);
+            let bits = c.bus.read32(CFG_FLOAT0);
             maybe_mutate(c, MUT_BEAT_MS);
             answer_f0(c, bits, 0);
         };
         fake_song_get_ms_to_next_beat s08 OVERRIDE_002B2718 f_002b2718__generated |c| {
-            let bits = c.bus.read32(CFG + CFG_FLOAT1);
+            let bits = c.bus.read32(CFG_FLOAT1);
             answer_f0(c, bits, 0);
         };
         fake_song_get_phrase_ms s08 OVERRIDE_002B26B8 f_002b26b8__generated |c| {
-            let bits = c.bus.read32(CFG + CFG_FLOAT0);
+            let bits = c.bus.read32(CFG_FLOAT0);
             answer_f0(c, bits, 0);
         };
         fake_song_get_time_remaining s08 OVERRIDE_002B2640 f_002b2640__generated |c| {
-            let bits = c.bus.read32(CFG + CFG_FLOAT0);
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let bits = c.bus.read32(CFG_FLOAT0);
+            let v = c.bus.read32(CFG_ANS0);
             answer_f0(c, bits, v);
         };
         fake_song_get_beat_index s08 OVERRIDE_002B2778 f_002b2778__generated |c| {
-            let lo = c.bus.read32(CFG + CFG_ANS0) as u64;
-            let hi = c.bus.read32(CFG + CFG_ANS1) as u64;
+            let lo = c.bus.read32(CFG_ANS0) as u64;
+            let hi = c.bus.read32(CFG_ANS1) as u64;
             answer_full(c, lo | (hi << 32));
         };
         fake_song_pick_phrase s08 OVERRIDE_002B2500 f_002b2500__generated |c| {
-            let lo = c.bus.read32(CFG + CFG_ANS4) as u64;
-            let hi = c.bus.read32(CFG + CFG_ANS5) as u64;
+            let lo = c.bus.read32(CFG_ANS4) as u64;
+            let hi = c.bus.read32(CFG_ANS5) as u64;
             maybe_mutate(c, MUT_PICK_PHRASE);
             answer_full(c, lo | (hi << 32));
         };
@@ -1334,12 +1334,12 @@ mod tests {
             answer(c, 0);
         };
         fake_snd_bank_in_use s13 OVERRIDE_003B65D0 f_003b65d0__generated |c| {
-            let lo = c.bus.read32(CFG + CFG_ANS0) as u64;
-            let hi = c.bus.read32(CFG + CFG_ANS1) as u64;
+            let lo = c.bus.read32(CFG_ANS0) as u64;
+            let hi = c.bus.read32(CFG_ANS1) as u64;
             answer_full(c, lo | (hi << 32));
         };
         fake_snd_bank_get_handle s08 OVERRIDE_002B9F88 f_002b9f88__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS2);
+            let v = c.bus.read32(CFG_ANS2);
             answer(c, v);
         };
         fake_song_dtor s08 OVERRIDE_002B1F78 f_002b1f78__generated |c| {
@@ -1362,11 +1362,11 @@ mod tests {
             answer(c, 0);
         };
         fake_song_path_cmd_b s08 OVERRIDE_002B2140 f_002b2140__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             answer(c, v);
         };
         fake_song_set_volume s08 OVERRIDE_002B2160 f_002b2160__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             answer(c, v);
         };
         fake_bank_monitor_add_timer s08 OVERRIDE_002ADCA0 f_002adca0__generated |c| {
@@ -1393,7 +1393,7 @@ mod tests {
             answer(c, 0);
         };
         fake_virtual_timer_target s08 OVERRIDE_002B3CD8 f_002b3cd8__generated |c| {
-            let v = c.bus.read32(CFG + CFG_ANS0);
+            let v = c.bus.read32(CFG_ANS0);
             answer(c, v);
         };
     }
@@ -1492,12 +1492,12 @@ mod tests {
 
             put32(
                 c,
-                CFG + CFG_MUTATE,
+                CFG_MUTATE,
                 if seed % 2 == 1 { MUT_STREAM_CREATE } else { 0 },
             );
-            put32(c, CFG + CFG_MUT_ADDR, GAME_GP + GP_MUSIC_SYS);
-            put32(c, CFG + CFG_MUT_VAL, ALT_MUSIC);
-            put32(c, CFG + CFG_ANS0, 0xffff_ff00u32.wrapping_add(seed));
+            put32(c, CFG_MUT_ADDR, GAME_GP + GP_MUSIC_SYS);
+            put32(c, CFG_MUT_VAL, ALT_MUSIC);
+            put32(c, CFG_ANS0, 0xffff_ff00u32.wrapping_add(seed));
 
             c.g[A0][0] = sx(ENTRY_BUF);
             c.g[A1][0] = sx(seed.wrapping_mul(37) & 0xffff);
@@ -1543,7 +1543,7 @@ mod tests {
             };
             c.g[A0][0] = sx(0xdead_0000u32 ^ seed);
             c.g[A1][0] = sx(value);
-            put32(c, CFG + CFG_ANS0, r.next_u32());
+            put32(c, CFG_ANS0, r.next_u32());
         });
     }
 
@@ -1580,16 +1580,16 @@ mod tests {
             let rnd3 = r.next_u32();
             put32(
                 c,
-                CFG + CFG_ANS0,
+                CFG_ANS0,
                 pick(r, &[0, 1, 2, 0x8000_0000, 0xffff_ffff, rnd3]),
             );
             put32(
                 c,
-                CFG + CFG_MUTATE,
+                CFG_MUTATE,
                 if seed % 3 == 0 { MUT_AUDIO_RAND } else { 0 },
             );
-            put32(c, CFG + CFG_MUT_ADDR, SELF);
-            put32(c, CFG + CFG_MUT_VAL, CONFIG2);
+            put32(c, CFG_MUT_ADDR, SELF);
+            put32(c, CFG_MUT_VAL, CONFIG2);
             c.g[A0][0] = sx(SELF);
         });
     }
@@ -1620,11 +1620,11 @@ mod tests {
             } else {
                 (r.next_u32(), 0)
             };
-            put32(c, CFG + CFG_ANS0, l0);
-            put32(c, CFG + CFG_ANS1, h0);
-            put32(c, CFG + CFG_ANS2, l1);
-            put32(c, CFG + CFG_ANS3, h1);
-            put32(c, CFG + CFG_ANS4, r.next_u32());
+            put32(c, CFG_ANS0, l0);
+            put32(c, CFG_ANS1, h0);
+            put32(c, CFG_ANS2, l1);
+            put32(c, CFG_ANS3, h1);
+            put32(c, CFG_ANS4, r.next_u32());
             c.g[A0][0] = sx(SELF);
             c.g[A1][0] = sx(FIX + 0x2_0000);
         });
@@ -1659,14 +1659,10 @@ mod tests {
             );
             put32(c, CONFIG2 + CFG_BEATS_PER_MEASURE, 4);
             put32(c, CONFIG2 + CFG_MEASURES_PER_BAR, 2);
-            put32(c, CFG + CFG_FLOAT0, r.edge_f32());
-            put32(
-                c,
-                CFG + CFG_MUTATE,
-                if seed % 2 == 0 { MUT_BEAT_MS } else { 0 },
-            );
-            put32(c, CFG + CFG_MUT_ADDR, SELF);
-            put32(c, CFG + CFG_MUT_VAL, CONFIG2);
+            put32(c, CFG_FLOAT0, r.edge_f32());
+            put32(c, CFG_MUTATE, if seed % 2 == 0 { MUT_BEAT_MS } else { 0 });
+            put32(c, CFG_MUT_ADDR, SELF);
+            put32(c, CFG_MUT_VAL, CONFIG2);
             c.g[A0][0] = sx(SELF);
         });
     }
@@ -1692,8 +1688,8 @@ mod tests {
             new_remaining_wrapper,
             60,
             &|c, r, _| {
-                put32(c, CFG + CFG_FLOAT0, r.edge_f32());
-                put32(c, CFG + CFG_ANS0, r.next_u32());
+                put32(c, CFG_FLOAT0, r.edge_f32());
+                put32(c, CFG_ANS0, r.next_u32());
                 c.g[A0][0] = sx(SELF);
             },
         );
@@ -1713,7 +1709,7 @@ mod tests {
             let rnd_b = r.f32(1000.0);
             put32(
                 c,
-                CFG + CFG_FLOAT0,
+                CFG_FLOAT0,
                 pick(
                     r,
                     &[
@@ -1732,7 +1728,7 @@ mod tests {
             let rnd_d = r.f32(1000.0);
             put32(
                 c,
-                CFG + CFG_FLOAT1,
+                CFG_FLOAT1,
                 pick(
                     r,
                     &[
@@ -1807,16 +1803,12 @@ mod tests {
                 } else {
                     0
                 };
-                put32(c, CFG + CFG_ANS0, in_use_low);
-                put32(c, CFG + CFG_ANS1, in_use_high);
-                put32(c, CFG + CFG_ANS2, r.next_u32() | 1);
-                put32(
-                    c,
-                    CFG + CFG_MUTATE,
-                    if seed % 3 == 0 { MUT_SND_LOCK } else { 0 },
-                );
-                put32(c, CFG + CFG_MUT_ADDR, SELF.wrapping_add(SONG_BANK_INDEX));
-                put32(c, CFG + CFG_MUT_VAL, alt_slot);
+                put32(c, CFG_ANS0, in_use_low);
+                put32(c, CFG_ANS1, in_use_high);
+                put32(c, CFG_ANS2, r.next_u32() | 1);
+                put32(c, CFG_MUTATE, if seed % 3 == 0 { MUT_SND_LOCK } else { 0 });
+                put32(c, CFG_MUT_ADDR, SELF.wrapping_add(SONG_BANK_INDEX));
+                put32(c, CFG_MUT_VAL, alt_slot);
             }
             c.g[A0][0] = sx(SELF);
             c.g[A1][0] = sx(BM);
@@ -1886,13 +1878,9 @@ mod tests {
                     if has_song { SONG } else { 0 },
                 );
                 let mutate = has_mpf && seed % 5 == 1;
-                put32(c, CFG + CFG_MUTATE, if mutate { MUT_EA_FREE } else { 0 });
-                put32(
-                    c,
-                    CFG + CFG_MUT_ADDR,
-                    SELF.wrapping_add(MUSIC_SONG_INSTANCE),
-                );
-                put32(c, CFG + CFG_MUT_VAL, ALT_SONG);
+                put32(c, CFG_MUTATE, if mutate { MUT_EA_FREE } else { 0 });
+                put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
+                put32(c, CFG_MUT_VAL, ALT_SONG);
 
                 let flags: u64 = match seed % 6 {
                     0 => 0,
@@ -1931,7 +1919,7 @@ mod tests {
                     SELF.wrapping_add(MUSIC_SONG_INSTANCE),
                     if seed % 3 == 1 { 0 } else { SONG },
                 );
-                put32(c, CFG + CFG_ANS0, r.next_u32());
+                put32(c, CFG_ANS0, r.next_u32());
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
             },
@@ -1961,7 +1949,7 @@ mod tests {
                     SELF.wrapping_add(MUSIC_SONG_INSTANCE),
                     if seed % 3 == 1 { 0 } else { SONG },
                 );
-                put32(c, CFG + CFG_ANS0, r.next_u32());
+                put32(c, CFG_ANS0, r.next_u32());
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
             },
@@ -2068,7 +2056,7 @@ mod tests {
                     4 => 2,
                     _ => 3,
                 };
-                put32(c, CFG + CFG_ANS0, 0);
+                put32(c, CFG_ANS0, 0);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = n as u64;
             },
@@ -2159,7 +2147,7 @@ mod tests {
                 };
                 put16(c, OBJ_ADDRESS + VSLOT_DELTA, delta as u16);
                 put32(c, OBJ_ADDRESS + VSLOT_FN, VMETH_TIMER_TARGET);
-                put32(c, CFG + CFG_ANS0, r.next_u32());
+                put32(c, CFG_ANS0, r.next_u32());
                 c.g[A0][0] = sx(SELF);
                 let rnd_cue = r.next_u32() | 1;
                 c.g[A1][0] = sx(pick(r, &[0, 1, 0xffff_ffff, rnd_cue]));
@@ -2192,25 +2180,21 @@ mod tests {
                     SELF.wrapping_add(MUSIC_SONG_INSTANCE),
                     if seed % 4 == 0 { 0 } else { SONG },
                 );
-                put32(
-                    c,
-                    CFG + CFG_MUT_ADDR,
-                    SELF.wrapping_add(MUSIC_SONG_INSTANCE),
-                );
-                put32(c, CFG + CFG_MUT_VAL, ALT_SONG);
+                put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
+                put32(c, CFG_MUT_VAL, ALT_SONG);
                 if seed % 4 != 0 && seed % 3 == 1 {
-                    put32(c, CFG + CFG_MUTATE, MUT_PICK_PHRASE);
+                    put32(c, CFG_MUTATE, MUT_PICK_PHRASE);
                     if (seed / 3) % 2 == 0 {
-                        put32(c, CFG + CFG_MUT_ADDR, SELF);
-                        put32(c, CFG + CFG_MUT_VAL, ALT_STREAM);
+                        put32(c, CFG_MUT_ADDR, SELF);
+                        put32(c, CFG_MUT_VAL, ALT_STREAM);
                     }
                 } else {
-                    put32(c, CFG + CFG_MUTATE, 0);
+                    put32(c, CFG_MUTATE, 0);
                 }
                 let rnd_f0 = r.edge_f32();
                 put32(
                     c,
-                    CFG + CFG_FLOAT0,
+                    CFG_FLOAT0,
                     pick(
                         r,
                         &[
@@ -2228,7 +2212,7 @@ mod tests {
                 let rnd_f1b = r.f32(1000.0);
                 put32(
                     c,
-                    CFG + CFG_FLOAT1,
+                    CFG_FLOAT1,
                     pick(
                         r,
                         &[0, 1, 0x3f80_0000, 0x4040_0000, 0xc049_0fdb, rnd_f1, rnd_f1b],
@@ -2237,20 +2221,12 @@ mod tests {
                 let rnd_idx = r.next_u32();
                 put32(
                     c,
-                    CFG + CFG_ANS0,
+                    CFG_ANS0,
                     pick(r, &[0, 1, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, rnd_idx]),
                 );
-                put32(
-                    c,
-                    CFG + CFG_ANS1,
-                    if seed % 5 == 0 { 0x1234_5678 } else { 0 },
-                );
-                put32(c, CFG + CFG_ANS4, r.next_u32());
-                put32(
-                    c,
-                    CFG + CFG_ANS5,
-                    if seed % 6 == 0 { 0xfeed_beef } else { 0 },
-                );
+                put32(c, CFG_ANS1, if seed % 5 == 0 { 0x1234_5678 } else { 0 });
+                put32(c, CFG_ANS4, r.next_u32());
+                put32(c, CFG_ANS5, if seed % 6 == 0 { 0xfeed_beef } else { 0 });
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(SONG);
             },
@@ -2277,7 +2253,7 @@ mod tests {
             put32(c, STREAM, BM);
             put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
             put32(c, ALT_SONG.wrapping_add(SONG_LOOP_STATE), 0x55);
-            put32(c, CFG + CFG_ANS0, 0);
+            put32(c, CFG_ANS0, 0);
             if seed % 6 == 0 {
                 put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), 0);
             } else if seed % 3 == 0 {
@@ -2304,15 +2280,11 @@ mod tests {
                     if seed % 7 == 0 { 0 } else { r.next_u32() | 1 },
                 );
                 if status == 1 && seed % 5 == 0 {
-                    put32(c, CFG + CFG_MUTATE, MUT_PATH_REQUEST);
-                    put32(
-                        c,
-                        CFG + CFG_MUT_ADDR,
-                        SELF.wrapping_add(MUSIC_SONG_INSTANCE),
-                    );
-                    put32(c, CFG + CFG_MUT_VAL, ALT_SONG);
+                    put32(c, CFG_MUTATE, MUT_PATH_REQUEST);
+                    put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
+                    put32(c, CFG_MUT_VAL, ALT_SONG);
                 } else {
-                    put32(c, CFG + CFG_MUTATE, 0);
+                    put32(c, CFG_MUTATE, 0);
                 }
             }
             c.g[A0][0] = sx(SELF);
@@ -2348,7 +2320,7 @@ mod tests {
                 TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE)),
                 status,
             );
-            put32(c, CFG + CFG_ANS0, r.next_u32());
+            put32(c, CFG_ANS0, r.next_u32());
             c.g[A0][0] = sx(SELF);
         });
     }

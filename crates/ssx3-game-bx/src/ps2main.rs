@@ -808,6 +808,7 @@ mod tests {
                     for r in [A0, A1, A2, A3, T0, T1, T2, T3, V1] {
                         $c.g[r][0] = 0;
                     }
+                    fakes::may_unwind($c);
                 }
             )*
 
@@ -1061,32 +1062,43 @@ mod tests {
 
     #[test]
     fn ssx_main_boundary() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, 0x0031_af80);
+            arm(c);
+            c.pc = ENTRY_MAIN;
+            put32(
+                c,
+                GAME_GP + GP_APP_MAN,
+                if seed % 2 == 0 {
+                    0xdead_beef
+                } else {
+                    0x1234_5678
+                },
+            );
+            put64(
+                c,
+                CFG_ALLOC_RET,
+                high_bits(&mut r, seed >> 1) | (EXEC_MAN as u64),
+            );
+            put32(c, EXEC_MAN + 4, r.next_u32());
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+        };
         fakes::boundary_mapped(
             ssx3_ee::s10::f_0031af80__generated,
             a_ssx_main,
             64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_af80);
-                arm(c);
-                c.pc = ENTRY_MAIN;
-                put32(
-                    c,
-                    GAME_GP + GP_APP_MAN,
-                    if seed % 2 == 0 {
-                        0xdead_beef
-                    } else {
-                        0x1234_5678
-                    },
-                );
-                put64(
-                    c,
-                    CFG_ALLOC_RET,
-                    high_bits(&mut r, seed >> 1) | (EXEC_MAN as u64),
-                );
-                put32(c, EXEC_MAN + 4, r.next_u32());
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-            },
+            &setup,
+            fakes::kernel_map,
+            &[],
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            ssx3_ee::s10::f_0031af80__generated,
+            a_ssx_main,
+            60,
+            5,
+            &setup,
             fakes::kernel_map,
             &[],
         );

@@ -35,45 +35,10 @@ pub(crate) mod oc698_callee {
     use super::Callee;
     use super::ee;
 
-    /// `sceSifInitCmd` (`0x00425d38`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_INIT_CMD: Callee = Callee {
-        addr: 0x00425d38,
-        f: ee::s15::f_00425d38,
-    };
-
-    /// `sceSifAddCmdHandler` (`0x00426020`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_ADD_CMD_HANDLER: Callee = Callee {
-        addr: 0x00426020,
-        f: ee::s15::f_00426020,
-    };
-
-    /// `sceSifGetReg` (`0x004241b0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_GET_REG: Callee = Callee {
-        addr: 0x004241b0,
-        f: ee::s15::f_004241b0,
-    };
-
     /// `sceSifSendCmd` (`0x004261b0`).
     pub(crate) const OC698_SCE_SIF_SEND_CMD: Callee = Callee {
         addr: 0x004261b0,
         f: ee::s15::f_004261b0,
-    };
-
-    /// `sceSifGetSreg` (`0x00425cf0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_GET_SREG: Callee = Callee {
-        addr: 0x00425cf0,
-        f: ee::s15::f_00425cf0,
-    };
-
-    /// `sceSifSetReg` (`0x004241a0`).
-    #[allow(dead_code)]
-    pub(crate) const OC698_SCE_SIF_SET_REG: Callee = Callee {
-        addr: 0x004241a0,
-        f: ee::s15::f_004241a0,
     };
 
     /// `sceSifRpc_FreePacket` (`0x00426678`).
@@ -586,15 +551,83 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
 
+    use crate::difftest::GAME_GP;
+    use crate::difftest::Rng;
+    use crate::difftest::elf_image;
     use crate::difftest::put_words;
-    use crate::game::lib::sif::tests::mrpc_setup;
-    use crate::game::lib::sif::tests::packet_slots;
-    use crate::game::lib::sif::tests::sif_packet_setup;
+    use crate::difftest::scramble;
 
-    use crate::game::lib::sif::tests::SIF_CLIENT;
-    use crate::game::lib::sif::tests::SIF_PACKET;
-    use crate::game::lib::sif::tests::SIF_RPC_POOL;
-    use crate::game::lib::sif::tests::SIF_RPC_POOL_COUNT;
+    /// The SIF RPC packet pool `sceSifCallRpc` and `sceSifBindRpc` take packets
+    /// from (`sceSifRpc_GetPacket`): a counter, the packet array and its length.
+    pub(crate) const SIF_RPC_POOL: u32 = 0x0052_d680;
+
+    /// [`SIF_RPC_POOL`]'s length (0 in a test machine: the calls fail at once).
+    pub(crate) const SIF_RPC_POOL_COUNT: u32 = 0x0052_d688;
+
+    /// The RPC manager's packet pool (`libmrpc_GetPacket`): a counter, the
+    /// packet array and its length.
+    pub(crate) const MRPC_POOL: u32 = 0x0052_8fc0;
+
+    /// Memory-card RPC client block (all `sceMc*` share it); +0x24 is the
+    /// up word (0: every `sceMc*` returns -100).
+    pub(crate) const LIBMC_CLIENT: u32 = 0x0052_71c0;
+
+    /// Free SIF RPC packet table at 0x52d680 so BIND_RPC and CALL_RPC can
+    /// succeed headless: GetPacket reads the packet count at +8 and the
+    /// first packet at +4, then claims a packet whose [pkt+0x10] bit0 is
+    /// clear. Four free packets cover one BIND plus one CALL per side.
+    /// Gated on `seed % 9 == 8`: other seeds keep count 0 (bind/call fail,
+    /// old paths preserved). A free packet gates success the way the
+    /// hardware does; exhausted/absent tables fail exactly as before.
+    pub(crate) fn sif_packet_setup(c: &mut Cpu, seed: u32) {
+        if seed % 9 == 8 {
+            for i in 0..4u32 {
+                c.bus.write32(DATA + 0x700 + 0x40 * i + 0x10, 0);
+            }
+            c.bus.write32(0x0052_d680, 0);
+            c.bus.write32(0x0052_d684, DATA + 0x700);
+            c.bus.write32(0x0052_d688, 4);
+        } else {
+            c.bus.write32(0x0052_d688, 0);
+        }
+    }
+
+    /// Client struct for the SIF manager tests (`sceSifMCallRpc` et al.).
+    pub(crate) const SIF_CLIENT: u32 = DATA + 0x100;
+
+    /// Scratch packet used to back crafted `libmrpc_GetPacket` pools.
+    pub(crate) const SIF_PACKET: u32 = DATA + 0x400;
+
+    /// Write `len` bytes of packet slots at `base` (stride 0x40), with
+    /// the used/free flag of slot `i` from `used(i)`.
+    pub(crate) fn packet_slots(c: &mut Cpu, base: u32, len: u32, used: &dyn Fn(u32) -> bool) {
+        for i in 0..len {
+            for w in 0..16 {
+                c.bus.write32(base + i * 0x40 + w * 4, 0);
+            }
+            if used(i) {
+                c.bus.write32(base + i * 0x40 + 0x10, 1);
+            }
+            c.bus.write32(base + i * 0x40 + 0x18, 0x1000 + i);
+        }
+    }
+
+    /// Common fixture: ELF image (format strings, tables), scrambled
+    /// registers, game-like gp, the SIF RPC pool drained (the real
+    /// `sceSifCallRpc` fails fast with -1), the MC client down, and the
+    /// SIF packet pool zeroed. Each test raises what its seeds need.
+    pub(crate) fn mrpc_setup(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let mut r = Rng(0x0040_b6d0 ^ (seed as u64) << 12 ^ salt);
+        elf_image(c);
+        scramble(c, &mut r);
+        c.g[GP][0] = GAME_GP as u64;
+        c.bus.write32(SIF_RPC_POOL_COUNT, 0);
+        c.bus.write32(LIBMC_CLIENT + 0x24, 0);
+        c.bus.write32(MRPC_POOL, 0);
+        c.bus.write32(MRPC_POOL + 4, 0);
+        c.bus.write32(MRPC_POOL + 8, 0);
+        r
+    }
 
     /// Gate words of this module's fakes (in the machine's RAM).
     pub(crate) const OC698_WAIT_GATE: u32 = DATA + 0x7200;

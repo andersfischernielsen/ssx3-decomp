@@ -34,6 +34,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -629,7 +630,7 @@ pub fn bank_monitor_fade_out_handle(
 }
 
 /// `BankMonitor_CountPlaying` (0x002ad730): the number of the 64 instances whose `PollFree` is
-/// free and whose handle (`+8`) is nonzero.
+/// free and whose `playing` word (`+8`) is nonzero.
 pub fn bank_monitor_count_playing(c: &mut Cpu, this: u32) -> R<u32> {
     let mut offset: u32 = 0;
     let mut count: u32 = 0;
@@ -644,8 +645,10 @@ pub fn bank_monitor_count_playing(c: &mut Cpu, this: u32) -> R<u32> {
         left = left.wrapping_sub(1);
         if busy == 0 {
             let base2 = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
-            let handle = rd32(c, base2.wrapping_add(offset).wrapping_add(8));
-            if handle != 0 {
+            // `PollFree` may have changed the live value: read the typed `playing` word.
+            let playing =
+                c.read_object::<BankMonitorInstance, _>(base2.wrapping_add(offset), |i| i.playing);
+            if playing != 0 {
                 count = count.wrapping_add(1);
             }
         }
@@ -919,6 +922,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+    use crate::sound_state::adopt_stale;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -940,6 +944,8 @@ mod tests {
     const POLL_LO: u32 = FIX + 0x268;
     const POLL_HI: u32 = FIX + 0x26c;
     const POLL_N: u32 = FIX + 0x270;
+    /// The instance whose `PollFree` also starts it playing.
+    const POLL_STARTS: u32 = FIX + 0x274;
     const FORCE_OPEN: u32 = FIX + 0x274;
     const JOURNAL_T0: u32 = FIX + 0x278;
     const JOURNAL_T1: u32 = FIX + 0x280;
@@ -961,7 +967,7 @@ mod tests {
     const INSTANCES: u32 = DATA + 0x32000;
     const PLAT_PLAYER: u32 = DATA + 0x12000;
     const PLAT_PLAYER2: u32 = DATA + 0x12200;
-    const PLAT_REQUESTS: u32 = DATA + 0x12400;
+    const PLAT_REQUESTS_AT: u32 = DATA + 0x12400;
     const ALLOC_TARGET: u32 = 0x002a_d998;
 
     const TRACK_NAMES: &[u8] = b"abXZ09_.-\\/: ~";
@@ -1058,6 +1064,13 @@ mod tests {
             } else {
                 0
             };
+            let inst = c.g[A0][0] as u32;
+            if inst == c.bus.read32(POLL_STARTS) {
+                match c.live_object::<BankMonitorInstance>(inst) {
+                    Some(obj) => obj.playing = 1,
+                    None => put32(c, inst + 8, 1),
+                }
+            }
             finish(c, bit)
         };
         fake_refresh s08 OVERRIDE_002AEFA8 f_002aefa8__generated |c| {
@@ -1164,6 +1177,7 @@ mod tests {
         c.bus.write32(SELECT_N, 0);
         c.bus.write32(COUNT_N, 0);
         c.bus.write32(POLL_N, 0);
+        c.bus.write32(POLL_STARTS, 0);
         c.bus.write32(POLL_LO, 0);
         c.bus.write32(POLL_HI, 0);
         c.bus.write32(FORCE_OPEN, 0);
@@ -1787,12 +1801,21 @@ mod tests {
     // Branches: all 64 instances polled; PollFree nonzero/free patterns (all busy, all free,
     // alternating and random); free instances with handle zero/nonzero in CountPlaying; result
     // journaled; unwinds in the loop.
-    v0_pair!(
-        old_count_playing,
-        new_count_playing,
-        ssx3_ee::s08::f_002ad730__generated,
-        a_bank_monitor_count_playing
-    );
+    // The instances are live while RAM disagrees, and one that does not play starts to in its
+    // `PollFree`; the generated side releases them before it runs.
+    fn old_count_playing(c: &mut Cpu) {
+        for i in 0..64u32 {
+            c.release_object(INSTANCES + 0xc0 * i);
+        }
+        ssx3_ee::s08::f_002ad730__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+    fn new_count_playing(c: &mut Cpu) {
+        a_bank_monitor_count_playing(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
 
     fn setup_instances(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, INSTANCES, 64 * 0xc0 / 4);
@@ -1844,6 +1867,12 @@ mod tests {
             64,
             &|c, r, seed| {
                 setup_instances(c, r, seed);
+                let starts = INSTANCES + 0xc0 * (seed % 64);
+                put32(c, starts + 8, 0);
+                put32(c, POLL_STARTS, starts);
+                for i in 0..64u32 {
+                    adopt_stale::<BankMonitorInstance>(c, INSTANCES + 0xc0 * i);
+                }
                 setup_poll(c, r, seed);
                 let unwind = match seed % 16 {
                     0 => 0,
@@ -2035,7 +2064,7 @@ mod tests {
                 }
                 fill(c, r, PLAT_PLAYER, 0x80 / 4);
                 fill(c, r, PLAT_PLAYER2, 0x80 / 4);
-                fill(c, r, PLAT_REQUESTS, 8 * 3);
+                fill(c, r, PLAT_REQUESTS_AT, 8 * 3);
                 let count: i8 = match seed % 7 {
                     0 => -2,
                     1 => -1,
@@ -2047,10 +2076,10 @@ mod tests {
                 };
                 put8(c, PLAT_PLAYER + PLAT_REQUEST_COUNT, count as u8);
                 put8(c, PLAT_PLAYER2 + PLAT_REQUEST_COUNT, 1);
-                put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS);
-                put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS + 0x60);
+                put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS_AT);
+                put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS_AT + 0x60);
                 for k in 0..6u32 {
-                    let at = PLAT_REQUESTS + 12 * k;
+                    let at = PLAT_REQUESTS_AT + 12 * k;
                     let h = 0x100 + 7 * k;
                     put32(c, at + REQUEST_HANDLE, h);
                     put32(c, at + REQUEST_POSITION, r.next_u32());
@@ -2082,7 +2111,7 @@ mod tests {
                         put32(c, REFRESH_VAL1, PLAT_PLAYER2);
                     } else if seed % 4 == 1 {
                         put32(c, REFRESH_MUTATE, 1);
-                        put32(c, REFRESH_AT1, PLAT_REQUESTS + 12 + REQUEST_HANDLE);
+                        put32(c, REFRESH_AT1, PLAT_REQUESTS_AT + 12 + REQUEST_HANDLE);
                         put32(c, REFRESH_VAL1, 0x100);
                     }
                     if seed % 9 == 0 {

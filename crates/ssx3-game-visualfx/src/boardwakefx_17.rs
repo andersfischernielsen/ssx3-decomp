@@ -21,9 +21,13 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::FlareSet;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{
+    read_board_wake_fx, read_dynamic_spray_fx, read_speed_boost_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,39 +80,17 @@ const DYNAMIC_COPY_HEAD: u32 = 0x002d_f234;
 const DYNAMIC_FILL_HEAD: u32 = 0x002d_f298;
 const DYNAMIC_ARRAY_CALL_HEAD: u32 = 0x002d_f318;
 
-/// `cSpeedBoostStreamerFX` fields read by its destructor.
-const SPEED_STREAMER: u32 = 0x3ac;
-
-/// `cBoardWakeFX` buffers freed by its destructor.
-const BOARD_WAKE_BUFFER_C: u32 = 0x0c;
-const BOARD_WAKE_BUFFER_10: u32 = 0x10;
-
 /// `gp - 0x854`: the PS2 graphics manager passed to the brightness setter.
 const GP_GRAPHICS_MAN: u32 = 0x854;
 
-/// `cDynamicSprayFX` fields.
-const DYNAMIC_EMITTER_ARRAY: u32 = 0x28;
+/// The word before the first emitter of a `cDynamicSprayFX` counts them.
 const DYNAMIC_ARRAY_COUNT_BIAS: u32 = 0x10;
-const DYNAMIC_BUFFER_2C: u32 = 0x2c;
-const DYNAMIC_BUFFER_7C: u32 = 0x7c;
 const DYNAMIC_EMITTER_STRIDE: u32 = 0x210;
 const DYNAMIC_EMITTER_VTABLE: u32 = 0x1f8;
 const DYNAMIC_VSLOT_DELTA: u32 = 0x20;
 const DYNAMIC_VSLOT_METHOD: u32 = 0x24;
 
-/// `cSunHalo` / lens-flare field words touched by the initialiser.
-const FLARE_COUNT: u32 = 0x200;
-const FLARE_CLEAR_204: u32 = 0x204;
-const FLARE_CLEAR_2E: u32 = 0x2e;
-const FLARE_CLEAR_2C: u32 = 0x2c;
-
 /// Default flare records: nine 0x1c-byte lights at `self + 0x30`.
-const FLARE_BASE: u32 = 0x30;
-const FLARE_STRIDE: u32 = 0x1c;
-const FLARE_TYPE: u32 = 0x00;
-const FLARE_A: u32 = 0x04;
-const FLARE_B: u32 = 0x08;
-const FLARE_COL: u32 = 0x0c;
 const FLARE_COUNT_VALUE: u32 = 9;
 
 /// Static 16-byte colour records, 0x20 bytes apart (`D_004FAB80`..).
@@ -254,21 +236,6 @@ fn destructor_head(
 }
 
 #[inline]
-fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    for i in 0..8u32 {
-        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
-    }
-}
-
-/// Copy one 16-byte flare colour record (`ldl`/`ldr` + `sdl`/`sdr` pairs).
-fn copy_colour(c: &mut Cpu, src: u32, dst: u32) {
-    let lo = c.bus.read64(src);
-    let hi = c.bus.read64(src.wrapping_add(8));
-    store_u64_unaligned(c, dst, lo);
-    store_u64_unaligned(c, dst.wrapping_add(8), hi);
-}
-
-#[inline]
 fn gp_word(c: &mut Cpu, offset: u32) -> u32 {
     let gp = c.g[GP][0] as u32;
     c.bus.read32(gp.wrapping_sub(offset))
@@ -333,7 +300,7 @@ pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u
             SPEED_COPY_HEAD,
             SPEED_FILL_HEAD,
         );
-        let streamer = c.lw(this.wrapping_add(SPEED_STREAMER));
+        let streamer = sx(read_speed_boost_fx(c, this, |b| b.stream_buf));
         if streamer != 0 {
             call_full(c, EA_MEM_FREE, [streamer, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -371,11 +338,11 @@ pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64
             BOARD_WAKE_COPY_HEAD,
             BOARD_WAKE_FILL_HEAD,
         );
-        let first = c.lw(this.wrapping_add(BOARD_WAKE_BUFFER_C));
+        let first = sx(read_board_wake_fx(c, this, |w| w.wake_lines));
         if first != 0 {
             call_full(c, EA_MEM_FREE, [first, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let second = c.lw(this.wrapping_add(BOARD_WAKE_BUFFER_10));
+        let second = sx(read_board_wake_fx(c, this, |w| w.wake_verts[0]));
         if second != 0 {
             call_full(c, EA_MEM_FREE, [second, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -410,7 +377,7 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             DYNAMIC_COPY_HEAD,
             DYNAMIC_FILL_HEAD,
         );
-        let array = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+        let array = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
         if array != 0 {
             let arr = array as u32;
             let count = c.lw(arr.wrapping_sub(DYNAMIC_ARRAY_COUNT_BIAS)) as i32;
@@ -424,7 +391,7 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
                     let method = c.lw(vt.wrapping_add(DYNAMIC_VSLOT_METHOD)) as u32;
                     let obj = sx(elem.wrapping_add(delta));
                     call_full(c, method, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-                    let now = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+                    let now = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
                     if now != sx(elem) {
                         elem = elem.wrapping_sub(DYNAMIC_EMITTER_STRIDE);
                         if event_due(c) {
@@ -435,15 +402,15 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
                     break;
                 }
             }
-            let ptr = c.lw(this.wrapping_add(DYNAMIC_EMITTER_ARRAY));
+            let ptr = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
             let header = sx((ptr as u32).wrapping_sub(DYNAMIC_ARRAY_COUNT_BIAS));
             call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let buffer2c = c.lw(this.wrapping_add(DYNAMIC_BUFFER_2C));
+        let buffer2c = sx(read_dynamic_spray_fx(c, this, |d| d.spray_data));
         if buffer2c != 0 {
             call_full(c, EA_MEM_FREE, [buffer2c, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let buffer7c = c.lw(this.wrapping_add(DYNAMIC_BUFFER_7C));
+        let buffer7c = sx(read_dynamic_spray_fx(c, this, |d| d.bone_indicies));
         if buffer7c != 0 {
             call_full(c, EA_MEM_FREE, [buffer7c, 0, 0, 0, 0, 0, 0, 0])?;
         }
@@ -475,14 +442,14 @@ pub fn c_transition_man_script_get_binding_00284ae0(_this: u32, _index: u32) -> 
 // --- LensFX_InitFlareSet (0x002f4380). ---------------------------------------------------------
 
 /// `cSunHalo* LensFX_InitFlareSet(self)` (0x002f4380): run the flare constructor stub, clear
-/// the `+0x204` word and the `+0x2e`/`+0x2c` halfwords in the old order, install the default
-/// flares, and return the whole incoming `self`.
+/// the intensity (`+0x204`) and the flags (`+0x2c`), install the default flares, and return the
+/// whole incoming `self`.
 pub fn lensfx_init_flare_set(c: &mut Cpu, this_full: u64) -> R<u64> {
     call_full(c, LENS_FX_FLARE_CTOR_STUB, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let this = this_full as u32;
-    c.sw(this.wrapping_add(FLARE_CLEAR_204), 0);
-    c.sh(this.wrapping_add(FLARE_CLEAR_2E), 0);
-    c.sh(this.wrapping_add(FLARE_CLEAR_2C), 0);
+    let s = c.object::<FlareSet>(this);
+    s.intensity = 0;
+    s.flags = [0; 2];
     call_full(
         c,
         LENS_FX_SET_DEFAULT_FLARES,
@@ -495,54 +462,44 @@ pub fn lensfx_init_flare_set(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 /// `void LensFX_SetDefaultFlares(LensFX* self)` (0x002f43e0): write the nine default 0x1c-byte
 /// flare records (type, two raw float words from the gp-relative literals, and the 16-byte
-/// colour copied from the static table), reset `mNumLens` to 0 and leave it at 9. Returns the
-/// old final `v0` (9).
+/// colour copied from the static table) and set `mNumLens` to 9. Returns the old final `v0` (9).
 pub fn lensfx_set_default_flares(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(FLARE_COUNT), 0);
-    let base = |i: u32| this.wrapping_add(FLARE_BASE + i * FLARE_STRIDE);
-    let light = |c: &mut Cpu, i: u32, ty: u32, a: u32, b: u32| {
-        let p = base(i);
-        wr32(c, p.wrapping_add(FLARE_TYPE), ty);
-        wr32(c, p.wrapping_add(FLARE_A), a);
-        wr32(c, p.wrapping_add(FLARE_B), b);
-        copy_colour(
-            c,
-            FLARE_COLOUR_TABLE.wrapping_add(i * FLARE_COLOUR_STRIDE),
-            p.wrapping_add(FLARE_COL),
-        );
-    };
-
-    let b04 = gp_word(c, GP_LIT_38F0);
-    let a0 = gp_word(c, GP_LIT_38EC);
-    light(c, 0, 1, a0, b04);
-
-    let a1 = gp_word(c, GP_LIT_38E8);
-    let b1 = gp_word(c, GP_LIT_38E4);
-    light(c, 1, 3, a1, b1);
-
-    let b2 = gp_word(c, GP_LIT_38E0);
-    light(c, 2, 0, 0x3f00_0000, b2);
-
-    let b3 = gp_word(c, GP_LIT_38DC);
-    light(c, 3, 2, b2, b3);
-
-    light(c, 4, 0, 0, b04);
-
-    let a5 = gp_word(c, GP_LIT_38D8);
-    let b5 = gp_word(c, GP_LIT_38D4);
-    light(c, 5, 0, a5, b5);
-
-    let a6 = gp_word(c, GP_LIT_38D0);
-    let b6 = gp_word(c, GP_LIT_38CC);
-    light(c, 6, 1, a6, b6);
-
-    let a7 = gp_word(c, GP_LIT_38C8);
-    light(c, 7, 3, a7, b04);
-
-    let b8 = gp_word(c, GP_LIT_38C4);
-    light(c, 8, 1, 0xbf80_0000, b8);
-
-    wr32(c, this.wrapping_add(FLARE_COUNT), FLARE_COUNT_VALUE);
+    let [d0, s0, d1, s1, s2, s3, d5, s5, d6, s6, d7, s8] = [
+        GP_LIT_38EC,
+        GP_LIT_38F0,
+        GP_LIT_38E8,
+        GP_LIT_38E4,
+        GP_LIT_38E0,
+        GP_LIT_38DC,
+        GP_LIT_38D8,
+        GP_LIT_38D4,
+        GP_LIT_38D0,
+        GP_LIT_38CC,
+        GP_LIT_38C8,
+        GP_LIT_38C4,
+    ]
+    .map(|lit| gp_word(c, lit));
+    // Type, distance, size.
+    let flares = [
+        [1, d0, s0],
+        [3, d1, s1],
+        [0, 0x3f00_0000, s2],
+        [2, s2, s3],
+        [0, 0, s0],
+        [0, d5, s5],
+        [1, d6, s6],
+        [3, d7, s0],
+        [1, 0xbf80_0000, s8],
+    ];
+    let mut entries = [[0; 7]; FLARE_COUNT_VALUE as usize];
+    for (i, (entry, [ty, dist, size])) in (0u32..).zip(entries.iter_mut().zip(flares)) {
+        let colour = FLARE_COLOUR_TABLE.wrapping_add(i * FLARE_COLOUR_STRIDE);
+        let [r, g, b, a] = [0, 4, 8, 12].map(|o| c.bus.read32(colour.wrapping_add(o)));
+        *entry = [ty, dist, size, r, g, b, a];
+    }
+    let s = c.object::<FlareSet>(this);
+    s.entries[..entries.len()].copy_from_slice(&entries);
+    s.count = FLARE_COUNT_VALUE as i32;
     FLARE_COUNT_VALUE
 }
 
@@ -653,10 +610,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::rider_handler::{
+        BoardWakeFx, DynamicSprayFx, SpeedBoostFx, with_dynamic_spray_fx,
+    };
+
+    const SPEED_STREAMER: u32 = 0x3ac;
+    const BOARD_WAKE_BUFFER_C: u32 = 0x0c;
+    const BOARD_WAKE_BUFFER_10: u32 = 0x10;
+    const DYNAMIC_EMITTER_ARRAY: u32 = 0x28;
+    const DYNAMIC_BUFFER_2C: u32 = 0x2c;
+    const DYNAMIC_BUFFER_7C: u32 = 0x7c;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx_17`).
     const GATE: u32 = DATA + 0x3e90;
@@ -743,6 +710,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_delete(c: &mut Cpu) {
@@ -755,6 +723,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_free(c: &mut Cpu) {
@@ -763,6 +732,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_brightness(c: &mut Cpu) {
@@ -775,6 +745,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_transition_start(c: &mut Cpu) {
@@ -790,6 +761,7 @@ mod tests {
         c.bus.write64(CFG_JOURNAL + 16, c.f[14] as u64);
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_flare_ctor(c: &mut Cpu) {
@@ -802,11 +774,12 @@ mod tests {
         }
         if c.bus.read32(CFG_DYN_MUTATE) != 0 {
             let owner = c.bus.read32(CFG_DYN_THIS);
-            c.bus
-                .write32(owner + DYNAMIC_EMITTER_ARRAY, c.g[A0][0] as u32);
+            let emitters = c.g[A0][0] as u32;
+            with_dynamic_spray_fx(c, owner, |d| d.emitters = emitters);
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_default_flares(c: &mut Cpu) {
@@ -819,6 +792,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -946,7 +920,7 @@ mod tests {
 
     #[test]
     fn c_speed_boost_streamer_fx_dtor_boundary() {
-        fakes::boundary(old_speed_dtor, new_speed_dtor, 48, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, 0x002e64c0);
             fill(c, &mut r, THIS, 0x3b0 / 4);
             fill(c, &mut r, RIDER, 0x700 / 4);
@@ -959,13 +933,25 @@ mod tests {
             seed_tables(c, &mut r, SPEED_TABLE_A, SPEED_TABLE_B);
             c.bus
                 .write32(GAME_GP.wrapping_sub(GP_GRAPHICS_MAN), MANAGER);
+            hold_live::<SpeedBoostFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
-        });
+        };
+        fakes::boundary(old_speed_dtor, new_speed_dtor, 48, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_speed_dtor,
+            new_speed_dtor,
+            96,
+            4,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 
     // --- cBoardWakeFX_dtor. --------------------------------------------------------------------
@@ -998,6 +984,7 @@ mod tests {
                 if (seed / 8) % 2 == 0 { 0 } else { BUFFER_10 },
             );
             seed_tables(c, &mut r, BOARD_WAKE_TABLE_A, BOARD_WAKE_TABLE_B);
+            hold_live::<BoardWakeFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
@@ -1080,6 +1067,7 @@ mod tests {
                 put32(c, CFG_DYN_MUTATE, 1);
                 put32(c, CFG_DYN_THIS, THIS);
             }
+            hold_live::<DynamicSprayFx>(c, THIS);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = flags_mode(seed, &mut r);
             c.g[A2][0] = full64(&mut r);
@@ -1183,8 +1171,8 @@ mod tests {
 
     // --- LensFX_SetDefaultFlares. --------------------------------------------------------------
     // Leaf, no branches: nine flare records (type/a/b and 16-byte colour copy from the static
-    // table into possibly 4-mod-8 destination offsets via unaligned stores), count reset to 0
-    // and left at 9, final v0 = 9; gp-relative literals and colour table fully random.
+    // table into possibly 4-mod-8 destination offsets), count left at 9, final v0 = 9;
+    // gp-relative literals and colour table fully random.
 
     fn old_default_flares(c: &mut Cpu) {
         ssx3_ee::s09::f_002f43e0__generated(c);
@@ -1199,9 +1187,22 @@ mod tests {
 
     #[test]
     fn lensfx_set_default_flares_boundary() {
+        default_flares_boundary(new_default_flares);
+    }
+
+    #[test]
+    fn lensfx_set_default_flares_live() {
+        default_flares_boundary(|c| {
+            let this = c.g[A0][0] as u32;
+            adopt_stale::<FlareSet>(c, this);
+            new_default_flares(c);
+        });
+    }
+
+    fn default_flares_boundary(typed: fn(&mut Cpu)) {
         fakes::boundary_mapped(
             old_default_flares,
-            new_default_flares,
+            typed,
             16,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002f43e0);

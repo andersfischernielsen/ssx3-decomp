@@ -2238,21 +2238,50 @@ mod tests {
             a_update,
             0x0027_8720,
             SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let can_skip = pick(r, &[0, 1, 1, 1]);
-                ans(c, CAN_SKIP, can_skip);
-                let pressed = pick(r, &[0, 1]);
-                ans(c, INPUT_EVAL_BOOL, pressed);
-                let state = pick(r, &[3, 3, 0, 1, HASHV]);
-                ans(c, LIST_GET_STATE, state);
-                let found = pick(r, &[0, 1, HASHV]);
-                ans(c, UI_STATE_FIND, found);
-                let paused = pick(r, &[0, 1]);
-                ans(c, IS_PAUSED, paused);
-                args8(c, r, &[ENGINE]);
-            },
+            &|c, r, _| update_fixture(c, r),
         );
+    }
+
+    /// The same with an event due in one of the two loops over the script lists, delivered there or,
+    /// under the generated body, unwinding and coming back at the loop's head.
+    #[test]
+    fn update_events() {
+        use crate::difftest::events::{driven, schedule, take_resumes};
+        driven!(generated, ssx3_ee::s07::f_00278720__generated);
+        take_resumes();
+        run(generated, a_update, 0x0027_8720, SEEDS, &|c, r, seed| {
+            update_fixture(c, r);
+            let gp = c.g[GP];
+            schedule(c, r, seed, 0x0027_8720);
+            c.g[GP] = gp;
+            if seed % 3 != 0 {
+                c.next_event = c.cycles + [0, 20, 40, 60][(seed / 3 % 4) as usize];
+            }
+        });
+        // The old side's resumes: a replay runs the typed side alone.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
+        let heads: Vec<u32> = take_resumes().into_keys().collect();
+        assert!(
+            heads.starts_with(&[0x0027_8750, 0x0027_8778]),
+            "resumed at {heads:x?}"
+        );
+    }
+
+    fn update_fixture(c: &mut Cpu, r: &mut Rng) {
+        engine(c, r);
+        let can_skip = pick(r, &[0, 1, 1, 1]);
+        ans(c, CAN_SKIP, can_skip);
+        let pressed = pick(r, &[0, 1]);
+        ans(c, INPUT_EVAL_BOOL, pressed);
+        let state = pick(r, &[3, 3, 0, 1, HASHV]);
+        ans(c, LIST_GET_STATE, state);
+        let found = pick(r, &[0, 1, HASHV]);
+        ans(c, UI_STATE_FIND, found);
+        let paused = pick(r, &[0, 1]);
+        ans(c, IS_PAUSED, paused);
+        args8(c, r, &[ENGINE]);
     }
 
     // --- The second list. -------------------------------------------------------------------------

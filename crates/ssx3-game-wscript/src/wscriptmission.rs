@@ -545,9 +545,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    /// The game's own table of the ten slots' arms.
+    const GAME_ARMS: [u32; 10] = [
+        ARM_C0, ARM_C1, ARM_C2, ARM_C3, ARM_C0_C1, ARM_NONE, ARM_NONE, ARM_NONE, ARM_NONE,
+        ARM_C3_C2,
+    ];
 
     const SEEDS: u32 = 300;
     /// The gate of the fake callees (the real bodies run when it is off), their call counter and
@@ -779,11 +785,7 @@ mod tests {
             put32(c, TABLE - 0x200 + 4 * w, v);
         }
         // The jump table, the zero vector and the `f12` constants.
-        const ARMS: [u32; 10] = [
-            ARM_C0, ARM_C1, ARM_C2, ARM_C3, ARM_C0_C1, ARM_NONE, ARM_NONE, ARM_NONE, ARM_NONE,
-            ARM_C3_C2,
-        ];
-        for (i, arm) in ARMS.into_iter().enumerate() {
+        for (i, arm) in GAME_ARMS.into_iter().enumerate() {
             put32(c, SLOT_JUMP_TABLE + 4 * i as u32, arm);
         }
         for w in 0..3 {
@@ -842,5 +844,142 @@ mod tests {
                 put32(c, NAMED_NULLABLE, 1);
             },
         );
+    }
+
+    // --- Unwinding callees: a second set of answers, by call number (child process). ------------
+
+    /// The answers of the callees below: the calls of each so far, which widgets, shown and owned
+    /// flags there are, the trick count and the current trick.
+    const ANSWERS: u32 = DATA + 0x20_0000;
+    const WIDGET_CALLS: u32 = ANSWERS;
+    const SHOWN_CALLS: u32 = ANSWERS + 4;
+    const OWNED_CALLS: u32 = ANSWERS + 8;
+    const WIDGETS: u32 = ANSWERS + 0x10;
+    const SHOWN_BITS: u32 = ANSWERS + 0x14;
+    const OWNED_BITS: u32 = ANSWERS + 0x18;
+    const TRICK_COUNT: u32 = ANSWERS + 0x1c;
+    const CURRENT_TRICK: u32 = ANSWERS + 0x20;
+    const WIDGET_OBJECTS: u32 = DATA + 0x8_0000;
+    const WIDGET_VTABLE: u32 = DATA + 0x8_4000;
+    const TRICKS: u32 = DATA + 0x8_5000;
+
+    /// The logged call of a fake; whether it returned (or unwound).
+    fn logged(c: &mut Cpu, target: u32) -> bool {
+        let ra = c.g[RA][0] as u32;
+        fakes::fake_call(c, target);
+        c.pc == ra
+    }
+
+    /// Bit `n` of the word at `bits`, `n` the calls so far.
+    fn next_bit(c: &mut Cpu, target: u32, calls: u32, bits: u32) {
+        let n = c.bus.read32(calls);
+        put32(c, calls, n + 1);
+        if logged(c, target) {
+            c.g[V0][0] = (c.bus.read32(bits) >> (n % 32) & 1) as u64;
+        }
+    }
+
+    fakes::child_callees! {
+        trick_callees:
+        (0x0011_6938, s00, OVERRIDE_00116938, f_00116938),
+        (0x0014_dc80, s01, OVERRIDE_0014DC80, f_0014dc80),
+        (0x0014_dd58, s01, OVERRIDE_0014DD58, f_0014dd58),
+        (0x0014_fea8, s01, OVERRIDE_0014FEA8, f_0014fea8 => |c| {
+            if logged(c, GET_UBER_TRICK_SLOT_VALUE) {
+                c.g[V0][0] = (c.bus.read32(CURRENT_TRICK) % 10) as u64;
+            }
+        }),
+        (0x0014_ff90, s01, OVERRIDE_0014FF90, f_0014ff90 => |c| {
+            let count_at = c.g[A3][0] as u32;
+            if logged(c, GET_TRICK_TABLE_ENTRY) {
+                let n = c.bus.read32(TRICK_COUNT);
+                put32(c, count_at, n);
+                c.g[V0][0] = TRICKS as u64;
+            }
+        }),
+        (0x0014_ffb8, s01, OVERRIDE_0014FFB8, f_0014ffb8
+            => |c| next_bit(c, TEST_UBER_TRICK_BIT_A, OWNED_CALLS, OWNED_BITS)),
+        (0x0015_0048, s01, OVERRIDE_00150048, f_00150048
+            => |c| next_bit(c, TEST_UBER_TRICK_BIT_B, SHOWN_CALLS, SHOWN_BITS)),
+        (0x0031_7670, s10, OVERRIDE_00317670, f_00317670),
+        (0x0039_7840, s13, OVERRIDE_00397840, f_00397840),
+        (0x0039_8380, s13, OVERRIDE_00398380, f_00398380),
+        // The first 18 lookups (labels and marks) may miss, the later ones find a widget.
+        (0x0039_d860, s13, OVERRIDE_0039D860, f_0039d860 => |c| {
+            let k = c.bus.read32(WIDGET_CALLS);
+            put32(c, WIDGET_CALLS, k + 1);
+            if logged(c, UI_SCREEN_FIND_OBJECT) {
+                let missing = k < 18 && c.bus.read32(WIDGETS) >> k & 1 == 0;
+                let widget = WIDGET_OBJECTS + 0x200 * (k % 24);
+                c.g[V0][0] = if missing { 0 } else { widget as u64 };
+            }
+        }),
+        (0x003a_0290, s13, OVERRIDE_003A0290, f_003a0290),
+        (0x003a_0c50, s13, OVERRIDE_003A0C50, f_003a0c50),
+        (0x003a_1030, s13, OVERRIDE_003A1030, f_003a1030),
+        (0x0041_7828, s15, OVERRIDE_00417828, f_00417828),
+        real: (0x0018_3d08, s02, f_00183d08)
+    }
+
+    /// With and without a rider, every slot, widgets missing or found, 0 to 9 tricks; any of the
+    /// calls unwinds. First each slot with another arm than its own, then with the game's table.
+    #[test]
+    fn refresh_trick_list_unwinds() {
+        fakes::in_child(module_path!(), "refresh_trick_list_unwinds", || {
+            fakes::boundary_unwinding(
+                ssx3_ee::s02::f_00183de0__generated,
+                a_refresh_trick_list,
+                240,
+                &|c, seed| {
+                    let mut r = fakes::machine(c, seed, 0x18_3de0, 100);
+                    trick_callees();
+                    c.pc = 0x0018_3de0;
+                    let (this, menu, rider) = (DATA + 0x8_6000, DATA + 0x8_6400, DATA + 0x8_6800);
+                    c.g[A0][0] = this as u64;
+                    fill(c, &mut r, this, 0x40);
+                    c.bus.write8(this + THIS_PLAYER, (seed % 4) as u8);
+                    put32(c, this + THIS_MAIN_MENU, menu);
+                    put32(c, menu + MENU_RIDER, if seed % 5 != 0 { rider } else { 0 });
+                    let slots: [u8; 13] = [0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
+                    c.bus
+                        .write8(rider + RIDER_SLOT, slots[(seed % 13) as usize]);
+                    const ARMS: [u32; 7] = [
+                        ARM_C1, ARM_C3, ARM_C0, ARM_C0_C1, ARM_C3_C2, ARM_C2, ARM_NONE,
+                    ];
+                    let table = if seed < 120 {
+                        std::array::from_fn(|slot| ARMS[slot % 7])
+                    } else {
+                        GAME_ARMS
+                    };
+                    for (slot, arm) in table.into_iter().enumerate() {
+                        put32(c, SLOT_JUMP_TABLE + 4 * slot as u32, arm);
+                    }
+                    for i in 0..24u32 {
+                        let widget = WIDGET_OBJECTS + 0x200 * i;
+                        fill(c, &mut r, widget, 0x80);
+                        put32(c, widget + OBJ_VTABLE, WIDGET_VTABLE);
+                    }
+                    for (i, off) in [0x40u32, 0x48, 0xa0, 0xa8].into_iter().enumerate() {
+                        c.bus.write16(WIDGET_VTABLE + off, 0);
+                        put32(c, WIDGET_VTABLE + off + 4, fakes::FAKE + 0x10 * i as u32);
+                    }
+                    fill(c, &mut r, TRICKS, 0x40);
+                    let pick = |r: &mut Rng, s: u32| match s % 3 {
+                        0 => u32::MAX,
+                        1 => 0,
+                        _ => r.next_u32(),
+                    };
+                    for calls in [WIDGET_CALLS, SHOWN_CALLS, OWNED_CALLS] {
+                        put32(c, calls, 0);
+                    }
+                    for (bits, round) in [(WIDGETS, 2), (SHOWN_BITS, 3), (OWNED_BITS, 5)] {
+                        let v = pick(&mut r, seed / round);
+                        put32(c, bits, v);
+                    }
+                    put32(c, TRICK_COUNT, r.next_u32() % 10);
+                    put32(c, CURRENT_TRICK, r.next_u32());
+                },
+            );
+        });
     }
 }

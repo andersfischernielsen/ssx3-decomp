@@ -24,7 +24,7 @@ use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::flagset::{copy_render_state, model_loaded, with_stack};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -125,20 +125,9 @@ fn rows_at(c: &mut Cpu, mat: u32) -> [V4; 4] {
     ]
 }
 
-/// The rows `rows` weighted by the four lanes of `v`, lane by lane: the old VU0 `mula` /
-/// `madda` / `madda` / `madd` sequence.
-fn row_combine(rows: [V4; 4], v: V4) -> V4 {
-    std::array::from_fn(|l| {
-        let acc = rows[0][l] * v[0];
-        let acc = VuF32::madd(acc, rows[1][l], v[1]);
-        let acc = VuF32::madd(acc, rows[2][l], v[2]);
-        VuF32::madd(acc, rows[3][l], v[3])
-    })
-}
-
-/// The VU0 matrix product `mul_scaled(a, b)`: `result[k] = row_combine(a, b[k])`.
+/// The VU0 matrix product `mul_scaled(a, b)`.
 fn vu_mul(a: [V4; 4], b: [V4; 4]) -> [V4; 4] {
-    std::array::from_fn(|k| row_combine(a, b[k]))
+    b.map(|row| combine_rows(&a, row))
 }
 
 /// The bone matrix with its translation row scaled by `(scale, scale, scale, 1.0f)` through the

@@ -951,6 +951,7 @@ mod message_tests {
     fn answer(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     macro_rules! gated_fakes {
@@ -1077,6 +1078,8 @@ mod message_tests {
         let h = fakes::mix(u64::from(seed) | 0x7700_0000);
         let bit = |n: u32| (h >> n) & 1 != 0;
         let mode = seed % 9;
+        // A quarter of the challenges come from the peer of a pending one, which is then cancelled.
+        let again = mode == 0 && seed / 9 % 4 == 0;
         // The kind: seven commands of a private message, chat, broadcast.
         let (kind, flags) = match mode {
             0..=6 => (
@@ -1091,20 +1094,28 @@ mod message_tests {
                 ][(h % 6) as usize],
             ),
             7 => (
-                [0x6368_6174u32, 0x1234_5678][usize::from(bit(5) && bit(6))],
+                // Chat, or a kind that no branch knows (one of them close to a private message).
+                match (h >> 5) as u32 % 4 {
+                    3 => [0x1234_5678, 0x7072_6977][usize::from(bit(7))],
+                    _ => 0x6368_6174u32,
+                },
                 0,
             ),
             _ => (0x6361_7374, 0),
         };
         // Mostly a private message that goes through.
-        let flags = if mode <= 6 && h % 6 >= 4 {
+        let flags = if mode <= 6 && h % 6 >= 4 && !bit(20) {
             0x4000_0000
         } else {
             flags
         };
         let name: &[u8] = [&b"bob"[..], b"", b"alice"][(h >> 8) as usize % 3];
         let version: &[u8] = b"SSX3-1.0";
-        let sig: &[u8] = if bit(10) { version } else { b"SSX3-0.9" };
+        let sig: &[u8] = if bit(10) || again {
+            version
+        } else {
+            b"SSX3-0.9"
+        };
         let word = COMMANDS[if mode <= 6 { mode as usize } else { 0 }];
         let n = |i: u32| NUMBERS[((h >> (12 + 3 * i)) % 6) as usize];
         let mut line = word.to_vec();
@@ -1142,9 +1153,10 @@ mod message_tests {
         c.bus.write32(MESSAGE + 8, flags);
         c.bus.write32(MESSAGE + 0xc, RECORD);
         // The lobby: a state, the peer's name (the sender's or another one) and an empty list.
-        let state = [STATE_PENDING_HOST_TEST, 0x17, 0x18, 1][((h >> 44) % 4) as usize];
+        let at = if again { 0 } else { (h >> 44) % 4 };
+        let state = [STATE_PENDING_HOST_TEST, 0x17, 0x18, 1][at as usize];
         c.bus.write32(LOBBY, state);
-        put_text(c, PEER, if bit(46) { name } else { b"other" });
+        put_text(c, PEER, if bit(46) || again { name } else { b"other" });
         c.bus.write32(LOBBY + 0x98, PEER);
         c.bus.write32(LOBBY + 0xf0, LIST);
         c.bus.write32(LIST, LIST);
@@ -1163,8 +1175,14 @@ mod message_tests {
             CFG + CFG_CONNECTED,
             u64::from(bit(49)) << u32::from(bit(50)) * 32,
         );
-        c.bus
-            .write64(CFG + CFG_BLOCKED, [0, 1, 1 << 32][(h >> 51) as usize % 3]);
+        c.bus.write64(
+            CFG + CFG_BLOCKED,
+            if again {
+                0
+            } else {
+                [0, 1, 1 << 32][(h >> 51) as usize % 3]
+            },
+        );
         c.bus.write64(
             CFG + CFG_HAS_CHALLENGER,
             [0, 1, 1 << 32][(h >> 53) as usize % 3],
@@ -1203,6 +1221,16 @@ mod message_tests {
             // The old side's real `sscanf` lazily builds libc's reentrancy record (the standard
             // streams and the string stream it scans through); the typed side scans natively.
             // That record is libc-private state, not an observable effect.
+            &[LIBC_REENT],
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            ssx3_ee::s06::f_00259b10__generated,
+            a_lobby_man_on_message,
+            3700,
+            37,
+            &fixture,
+            map,
             &[LIBC_REENT],
         );
     }

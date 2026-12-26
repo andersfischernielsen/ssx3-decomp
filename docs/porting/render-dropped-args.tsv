@@ -77,7 +77,7 @@ callee	register	scanner	status	entries	proof
 0038b0f8	a1	?	CLOSED-N25-NO-READ	0038aeb0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 0038b0f8	a2	?	CLOSED-N25-NO-READ	0038aeb0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 0038b0f8	a3	?	CLOSED-N25-NO-READ	0038aeb0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
-0038c788	a2	READ	CLOSED-N25-NO-READ	0038b370	NO-READ: twin f_0038c788 has no direct a2 reference; scanner READ comes from its call chain (variadic save-area spill or constant-branch dead arm), not consumed on executed paths.
+0038c788	a2	READ	FIXED	0038b370	The callee reads a2, the cache slot; PS2BezierMan_v18 passes it and its test compares it.
 0038d638	a2	?	CLOSED-N25-NO-READ	0038af30	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 0038e0a8	a1	READ	CLOSED-N25-NO-READ	00390f20	NO-READ: twin f_0038e0a8 has no direct a1 reference; scanner READ comes from its call chain (variadic save-area spill or constant-branch dead arm), not consumed on executed paths.
 0038e0a8	a2	READ	CLOSED-N25-NO-READ	00390f20	NO-READ: twin f_0038e0a8 has no direct a2 reference; scanner READ comes from its call chain (variadic save-area spill or constant-branch dead arm), not consumed on executed paths.

@@ -6,6 +6,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
+/// Stops the game with a message where the port does not know what the game would do.
+pub(crate) fn halt(c: &mut Cpu, what: &str) -> Unwound {
+    let pc = c.pc;
+    c.fatal(pc, what);
+    Unwound
+}
+
 /// Call `target` with whole 64-bit arguments in `a0..a3`, then `t0..t3`, and return its whole
 /// `v0`. As with [`gcall`](crate::call::gcall), `a0..a3` are zero where `args` ends, and
 /// `t0..t3` keep what they hold, so a register the game passes on untouched stays untouched.

@@ -23,6 +23,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::feasyncfile_3::fe_async_manager_texture_id;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
@@ -1483,7 +1484,8 @@ pub fn session_transition_in(c: &mut Cpu, this: u64, on: u64) -> R<u64> {
         let position = vcall(c, addi(rider, 0x6c0), 0, 0x28, &[])?;
         // The position vector is copied word by word into a scratch the marker search reads
         // (x, y and z only): the one stack buffer that stays, lent to that one call.
-        let quad = c.bus.read128(position as u32);
+        let position = position as u32;
+        let quad = c.peek_at(&[position], |c| c.bus.read128(position));
         let components = [quad as u32, (quad >> 32) as u32, (quad >> 64) as u32];
         let found = with_stack(c, 0x10, |c, vector| {
             for (k, word) in components.iter().enumerate() {
@@ -2281,8 +2283,6 @@ const GP_BOB_FALL: i32 = -0x5500;
 const GP_BOB_RISE: i32 = -0x54fc;
 /// The async file manager's status call and its entries (`0x11c` bytes, the data word at `+0x110`).
 const ASYNC_FILE_STATUS: u32 = 0x001a_39c0;
-const ASYNC_ENTRY_SIZE: u32 = 0x11c;
-const ASYNC_ENTRY_DATA: u32 = 0x110;
 /// The picture widget: the colour words it is copied from (`+0x1c`..); every widget's image
 /// words (`+0x78`, `+0x7c`).
 const PICTURE_COLOUR: u32 = 0x1c;
@@ -2532,10 +2532,7 @@ pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
         let picture = rd(c, this, SS_PICTURE);
         if picture != 0 {
             let slot = rd(c, this, SS_ASYNC_SLOT);
-            let entry = sx((slot as u32)
-                .wrapping_mul(ASYNC_ENTRY_SIZE)
-                .wrapping_add(manager as u32));
-            let data = rd(c, entry, ASYNC_ENTRY_DATA);
+            let data = fe_async_manager_texture_id(c, manager, slot);
             wr(c, picture, WIDGET_IMAGE + 4, 0);
             wr(c, picture, WIDGET_IMAGE, data);
             wr(c, this, SS_REQUEST, 1);
@@ -2617,8 +2614,10 @@ pub fn session_create_player_indicator(c: &mut Cpu, this: u64) -> R<u64> {
         RIDER_POSITION_SLOT,
         &[],
     )?;
-    let x = float_at(c, position, 0);
-    let y = float_at(c, position, 4);
+    // It lies in the rider.
+    let (x, y) = c.peek_at(&[position as u32], |c| {
+        (float_at(c, position, 0), float_at(c, position, 4))
+    });
     let track = call(c, GET_TRACK_INFO, &[game])?;
     let id = rd(c, track, 0);
     let (pixel_x, pixel_y) = map_pixels(x, y, session_bounds_value(c, id));
@@ -3149,7 +3148,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes};
+    use crate::difftest::{self, LiveQuads, fakes, hold_live};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
     use std::ptr::addr_of_mut;
@@ -4310,6 +4309,13 @@ mod tests {
                 }
             }
         }
+        // The marker search reads the position the caller lends on its stack: journal it.
+        if target == PATH_FIND_NEAREST_MARKER {
+            for i in 0..3u32 {
+                let word = c.bus.read32((a1 as u32).wrapping_add(4 * i));
+                c.bus.write32(JOURNAL + 4 * i, word);
+            }
+        }
         // A text setter reads the string it is handed: journal the string it reads (up to its
         // NUL, at most 15 bytes; the bytes of the buffer behind the NUL are not read by it).
         if target == SET_STRING || target == SCROLL_SET_STRING {
@@ -5207,6 +5213,7 @@ mod tests {
         480,
         |c, seed| {
             c.g[A1][0] = [1, 0, 7, 0x1_0000_0001, 1, 1, 0x8000_0000_0000_0000][seed as usize % 7];
+            hold_live::<LiveQuads>(c, VEC_OBJ);
         }
     );
 
@@ -5527,6 +5534,7 @@ mod tests {
         240,
         |c, seed, _rng| {
             n47_track_id(c, seed);
+            hold_live::<LiveQuads>(c, VEC_OBJ);
         }
     );
 

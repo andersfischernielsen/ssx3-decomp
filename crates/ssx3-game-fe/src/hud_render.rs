@@ -1272,9 +1272,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::hold_live_at;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::race::Rider;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -1422,11 +1424,9 @@ pub(crate) mod tests {
                 | HUD_DRAW_METER_BAR
                 | HUD_DRAW_CONTROL_HINT
                 | HUD_DRAW_PIP_METER
-                | HUD_DRAW_RIDER_INDICATOR
                 | DRAW_COLLECTED_COUNT
                 | DRAW_PROGRESS_METER
                 | DRAW_PROGRESS_METER_MP
-                | HUD_DRAW_SPEEDOMETER
                 | HUD_DRAW_OPTION_ICON_TEXT
         ) || target == VFN + ui::SLOT_ORTHO
             || target == VFN + ui::SLOT_VIEWPORT
@@ -2329,6 +2329,7 @@ pub(crate) mod tests {
                 .write32(player + 0x470, sel(seed, 47 + k as u32, &FLOATS));
             c.bus
                 .write32(player + 0x87c, sel(seed, 49 + k as u32, &[0u32, 1]));
+            hold_live_at::<Rider>(c, player, &[0x470, 0x87c]);
             let screen = SCREENS[k];
             fill_tame(c, screen, 0x400, rng);
             c.bus.write32(
@@ -2452,7 +2453,7 @@ pub(crate) mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            128,
+            1280,
             &|c, seed| {
                 machine(c, seed, u64::from(ENTRY), 48);
                 c.pc = ENTRY;
@@ -2517,6 +2518,15 @@ pub(crate) mod tests {
         };
         let meter = THIS + hud::METERS + hud::METER_STRIDE;
         let flags = rng.next_u32() | rng.next_u32();
+        // The panel row. After the items also rows whose word and signed low byte differ: 9 or
+        // more as a word, but below 9 as a byte (0x80, 0x101), and the other way round (-247).
+        // By the seed itself: `sel` reaches only three of eight values.
+        let panel_row = if setup.after_items {
+            const ROWS: [i32; 8] = [0, 1, 2, 3, -1, -247, 0x80, 0x101];
+            ROWS[seed as usize % 8] as u32
+        } else {
+            sel(seed, 901, &[0u32, 1, 2, 3])
+        };
         let words: [(u32, u32); 17] = [
             (0x320, players),
             (0x324, layout),
@@ -2525,7 +2535,7 @@ pub(crate) mod tests {
             (0x330, (!setup.after_items) as u32),
             (0x334, 1),
             (0x338, meter),
-            (0x33c, sel(seed, 901, &[0u32, 1, 2, 3])),
+            (0x33c, panel_row),
             (0x340, PLAYERS[0]),
             (0x344, SCREENS[0]),
             (0x348, flags),

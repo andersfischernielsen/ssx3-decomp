@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,10 +95,7 @@ const MS_NODES: u32 = 0x38;
 const MS_DATA: u32 = 0x3c;
 const MS_MODEL: u32 = 0x40;
 const MS_INSTS: u32 = 0x44;
-const MS_SPLINE_ID: u32 = 0x48;
-const MS_SPLINE_4C: u32 = 0x4c;
-const MS_SPLINE_50: u32 = 0x50;
-const MS_SPLINE_LENGTH: u32 = 0x54;
+const MS_FOLLOW: u32 = 0x48;
 
 /// `MultiSplineModifier` descriptor (`tAddMultiSplineData`) fields.
 const DESC_SPLINE_ID: u32 = 0x04;
@@ -213,10 +211,8 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     // Defaults, in the old store order (a descriptor or model may alias `self`).
     c.sw(this.wrapping_add(MS_MODEL), model as u64);
     c.sw(this.wrapping_add(MS_VTABLE), MULTI_SPLINE_VTABLE as u64);
-    c.sw(this.wrapping_add(MS_SPLINE_ID), 0xffff_ffff);
-    c.sw(this.wrapping_add(MS_SPLINE_50), 0);
-    c.sw(this.wrapping_add(MS_SPLINE_4C), 0);
-    c.sw(this.wrapping_add(MS_SPLINE_LENGTH), 0);
+    let follower = this.wrapping_add(MS_FOLLOW);
+    c.with_view(follower, PathFollower::reset);
     c.sw(this.wrapping_add(MS_RADIUS), 0);
 
     let scale = rdf(c, gp_minus(c, GP_DESC_SCALE));
@@ -232,16 +228,7 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     call_full(
         c,
         SPLINE_MODIFIER_INIT_PATH,
-        [
-            sx(this.wrapping_add(MS_SPLINE_ID)),
-            sx(spline_id),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
+        [sx(follower), sx(spline_id), 0, 0, 0, 0, 0, 0],
     )?;
 
     // `SetSpeed` takes the speed in f12.
@@ -254,8 +241,8 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     if FpuF32::ZERO.le(speed) {
         c.sw(this.wrapping_add(MS_POS), 0);
     } else {
-        let length = rd32(c, this.wrapping_add(MS_SPLINE_LENGTH));
-        c.sw(this.wrapping_add(MS_POS), length as u64);
+        let length = c.read_object(follower, PathFollower::length);
+        c.sw(this.wrapping_add(MS_POS), length.0 as u64);
     }
 
     let draw_path = (rd32(c, desc.wrapping_add(DESC_DRAW_PATH)) != 0) as u32;
@@ -277,7 +264,7 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     }
 
     let offset = rdf(c, this.wrapping_add(MS_POS));
-    let length = rdf(c, this.wrapping_add(MS_SPLINE_LENGTH));
+    let length = c.read_object(follower, PathFollower::length);
     if offset.lt(FpuF32::ZERO) || length.lt(offset) {
         c.sw(this.wrapping_add(MS_POS), 0);
     }
@@ -1050,6 +1037,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier_3`).
     const GATE: u32 = DATA + 0x2e60;
@@ -1142,7 +1130,8 @@ mod tests {
         fake_spline_init_path s11 OVERRIDE_003451C0 f_003451c0__generated |c| {
             let dst = c.g[A0][0] as u32;
             let len = c.bus.read32(CFG + CFG_INIT_LEN);
-            c.bus.write32(dst.wrapping_add(0x0c), len);
+            // The live follower on the typed side, the block on the generated one.
+            c.with_view(dst, |f: &mut PathFollower| f.length = f32::from_bits(len));
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -1242,6 +1231,7 @@ mod tests {
     // --- Wrappers that also record the old body's live `v0` for pointer-returning functions. ---
 
     fn old_multi_spline_modifier_ctor(c: &mut Cpu) {
+        c.release_object(SELF + MS_FOLLOW);
         ssx3_ee::s11::f_00359f88__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1291,6 +1281,9 @@ mod tests {
                 fill(c, &mut r, MODEL, 0x100 / 4);
                 let desc = if seed % 7 == 6 { SELF + 0x10 } else { DESC };
                 fill(c, &mut r, desc, 0x100 / 4);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, SELF + MS_FOLLOW);
+                }
 
                 let scale = match seed % 4 {
                     0 => 0x3c8e_fa35, // 0.017453292f

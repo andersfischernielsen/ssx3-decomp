@@ -17,6 +17,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::feasyncfile_3::fe_async_manager_texture_id;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -827,7 +828,7 @@ pub mod small {
         let file = rd(c, this, map::ASYNC_FILE);
         let offset = sx((file as u32 as i32).wrapping_mul(0x11c) as u32);
         let entry = add32(offset, manager as u32);
-        let texture = rd(c, entry, 0x110);
+        let texture = fe_async_manager_texture_id(c, manager, file);
         wr(c, icon, 0x7c, 0);
         wr(c, icon, 0x78, texture);
         wr(c, this, map::TEXTURE_SET, 1);
@@ -6348,8 +6349,14 @@ mod tests {
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..16 => u32::MAX,
+                16..240 => seed % 12,
+                _ => fakes::late_stop(seed),
+            },
+        );
         c.bus
             .write32(NULL_MASK, [0u32, 0, 3, 0, 1, 0, 7, 0][seed as usize % 8]);
         // Stack words the old body reads but never writes differ between the two frames.
@@ -6983,8 +6990,15 @@ mod tests {
             let mask = if seed % 3 == 0 {
                 0
             } else {
-                (fakes::mix(seed as u64) >> 9) as u32 & 0x3f
+                (fakes::mix(seed as u64) >> 9) as u32 & 0x1ff
             };
+            // And one location of each table (its label is not null-checked: the words go to 0).
+            let j = seed / 3 % 4;
+            let locations = [
+                format!("Peak1RaceLoc{j}"),
+                format!("Peak2FreestyleLoc{j}"),
+                format!("Peak3FreerideLoc{j}"),
+            ];
             set_null_names(
                 c,
                 &[
@@ -6994,6 +7008,9 @@ mod tests {
                     "Mountain",
                     "ConfirmMenu_Yes",
                     "ConfirmMenu_No",
+                    &locations[0],
+                    &locations[1],
+                    &locations[2],
                 ],
                 mask,
             );
@@ -7004,7 +7021,7 @@ mod tests {
             0x0020_0de8,
             ee::s05::f_00200de8__generated,
             peaktexts::setup_peak_texts_a,
-            192,
+            1920,
             setup
         );
     }
@@ -7557,6 +7574,8 @@ mod tests {
         const NAME: u32 = EXTRA + 0x100;
         /// A second 0x200-byte table of `{delta, _, VIRT}` slots.
         const TABLE2: u32 = EXTRA + 0x800;
+        /// The names the peak tables point at (17 of 0x20 bytes).
+        const PEAK_TEXT: u32 = EXTRA + 0x1000;
 
         const MODE_PATHS: u32 = 1;
         const MODE_TOGGLE: u32 = 2;
@@ -7713,9 +7732,25 @@ mod tests {
             read_cstr(c, pointer)
         }
 
+        /// The peaks' object name tables point at the executable's strings, which the synthetic
+        /// image does not hold: point them at names of the fixture's own.
+        fn peak_tables(c: &mut Cpu) {
+            let mut text = PEAK_TEXT;
+            for (peak, (&table, &count)) in PEAK_TABLES.iter().zip(&PEAK_LENGTHS).enumerate() {
+                for i in 0..count {
+                    for (at, byte) in (text..).zip(format!("peak{peak}obj{i}").bytes().chain([0])) {
+                        c.bus.write8(at, byte);
+                    }
+                    c.bus.write32(table + 4 * i, text);
+                    text += 0x20;
+                }
+            }
+        }
+
         fn setup_paths(c: &mut Cpu, seed: u32, entry: u32) {
             let mut rng = world(c, seed, entry);
             args(c, seed, &mut rng);
+            peak_tables(c);
             let block = seed / 16;
             let slot = (seed % 16) as usize;
             let mut pointer = NAME;
@@ -7826,6 +7861,10 @@ mod tests {
             c.bus.write32(NULL_MASK, 0);
             c.bus.write32(NULLS, 0);
             set_gp(c, GP_MAP_STATE, [2u32, 0, 1, 2, 2, 2][digit(seed, 90, 6)]);
+            if digit(seed, 91, 16) == 0 {
+                // An event that is neither race, freestyle nor freeride: no arm.
+                set_gp(c, GP_SELECTED_EVENT, 3);
+            }
         }
 
         boundary_test!(
@@ -7833,7 +7872,7 @@ mod tests {
             0x0020_7430,
             ee::s05::f_00207430__generated,
             eventlist::refresh_event_list_a,
-            256,
+            2560,
             setup
         );
     }

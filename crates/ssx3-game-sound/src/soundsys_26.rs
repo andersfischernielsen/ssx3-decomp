@@ -72,17 +72,10 @@ const CROWD_PUSH_COUNT: u32 = 0x1f4;
 /// copy at `+0x10`.
 const CI_SLOTS: u32 = 0x20;
 const CI_SLOT_SIZE: u32 = 0xc;
-const CI_SLOT_RECORD: u32 = 0x8;
-const CI_COUNT: u32 = 0xd4;
-const CI_HANDLE: u32 = 0xd8;
 const CI_RECORDS: u32 = 0xe0;
 const CI_RECORD_SIZE: u32 = 0x30;
 const CI_RECORD_COUNT: u32 = 0x8;
 const CI_RECORD_DATA: u32 = 0x10;
-const CI_QUEUED: u32 = 0x170;
-const CI_FIELD_17C: u32 = 0x17c;
-const CI_FIELD_0: u32 = 0x0;
-const CI_ACTIVE_COPY: u32 = 0x10;
 
 /// The source descriptor passed to `CrowdAudio_InstanceAddSource`: kind at `+0x1c`, the
 /// per-kind source-pointer table at `+0x24`, and per-kind tables at `+0x38`/`+0x3c`/`+0x64`.
@@ -427,10 +420,30 @@ pub fn ssx_audio_system_play_fe_sound(c: &mut Cpu, audio_this: u64, sound: u64) 
 /// template into the shared crowd state (`gp + 0x608`), initialize its per-play tables, clamp
 /// the descriptor's value into the entry byte, store the 64-bit callback key, call
 /// `Audio_PlayPushedSound` and save its result on the record. Returns the slot index, or -1.
+/// Source slot word `w` of the instance: the typed slot when the scan found one (`fp >= 0`),
+/// and the word at the scan's address when it found none — the old body then wrote at address
+/// 0, which the game never reaches (the source count it checks first counts the used slots).
+fn get_slot(c: &mut Cpu, s5: u32, fp: i64, s6: u32, w: usize) -> u32 {
+    if fp >= 0 {
+        c.read_object::<crate::sound_state::CrowdInstance, _>(s5, |i| i.sources[fp as usize][w])
+    } else {
+        rd32(c, s6.wrapping_add(4 * w as u32))
+    }
+}
+
+fn set_slot(c: &mut Cpu, s5: u32, fp: i64, s6: u32, w: usize, v: u32) {
+    if fp >= 0 {
+        c.object::<crate::sound_state::CrowdInstance>(s5).sources[fp as usize][w] = v;
+    } else {
+        wr32(c, s6.wrapping_add(4 * w as u32), v);
+    }
+}
+
 pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg: u64) -> R<i64> {
     let s5 = this;
     let s7 = id_arg;
-    let a3_count = c.lw(s5.wrapping_add(CI_COUNT)) as i64;
+    type Ci = crate::sound_state::CrowdInstance;
+    let a3_count = c.read_object::<Ci, _>(s5, |i| i.source_count) as i32 as i64;
     if !(a3_count < 15) {
         return Ok(-1);
     }
@@ -451,7 +464,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         if s6 != 0 {
             a2 = a2.wrapping_add(1);
         } else {
-            let word = rd32(c, a0_scan);
+            let word = c.read_object::<Ci, _>(s5, |i| i.sources[a2 as usize][0]);
             if word != 0 {
                 a2 = a2.wrapping_add(1);
             } else {
@@ -472,41 +485,35 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     }
 
     let new_count = (a3_count as u32).wrapping_add(1);
-    wr32(c, s5.wrapping_add(CI_COUNT), new_count);
+    c.object::<Ci>(s5).source_count = new_count;
     let mut rec_idx: u32 = 0;
-    let mut rec_base_ptr = s5;
     let mut rec_offset: u32 = 0;
-    let mut rec_ptr = s5.wrapping_add(CI_RECORDS);
     let kind = rd32(c, desc.wrapping_add(DESC_KIND));
     let idxp = kind.wrapping_shl(2).wrapping_add(t2);
     let slot_source = rd32(c, idxp);
-    wr32(c, s6, slot_source);
+    set_slot(c, s5, fp, s6, 0, slot_source);
     let kind = rd32(c, desc.wrapping_add(DESC_KIND));
     let tab38 = rd32(c, desc.wrapping_add(DESC_TABLE_38));
     let slot_word = rd32(c, tab38.wrapping_add(kind.wrapping_shl(2)));
-    wr32(c, s6.wrapping_add(4), slot_word);
+    set_slot(c, s5, fp, s6, 1, slot_word);
 
     // Find a record matching id_arg among the three at self+0xe0.
     loop {
-        let rec0 = c.lw(rec_ptr);
+        let g = rec_idx as usize;
+        let rec0 =
+            sx(c.read_object::<Ci, _>(s5, |i| crate::sound_state::crowd_group_word(i, g, 0)));
         rec_idx = rec_idx.wrapping_add(1);
         if rec0 == s7 {
             if event_due(c) {
                 deliver_event_here(c, 0x002a_5d74);
             }
-            let inc =
-                rd32(c, rec_base_ptr.wrapping_add(CI_RECORDS + CI_RECORD_COUNT)).wrapping_add(1);
-            wr32(
-                c,
-                rec_base_ptr.wrapping_add(CI_RECORDS + CI_RECORD_COUNT),
-                inc,
-            );
+            let inst = c.object::<Ci>(s5);
+            let n = crate::sound_state::crowd_group_word(inst, g, 2).wrapping_add(1);
+            crate::sound_state::crowd_group_set(inst, g, 2, n);
             let rec_addr = s5.wrapping_add(rec_offset.wrapping_add(CI_RECORDS));
-            wr32(c, s6.wrapping_add(CI_SLOT_RECORD), rec_addr);
+            set_slot(c, s5, fp, s6, 2, rec_addr);
             break;
         }
-        rec_ptr = rec_ptr.wrapping_add(CI_RECORD_SIZE);
-        rec_base_ptr = rec_base_ptr.wrapping_add(CI_RECORD_SIZE);
         let more = ((rec_idx as i32) as i64) < 3;
         rec_offset = rec_offset.wrapping_add(CI_RECORD_SIZE);
         if more {
@@ -518,21 +525,26 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         break;
     }
 
-    let count_now = c.lw(s5.wrapping_add(CI_COUNT));
+    let count_now = sx(c.read_object::<Ci, _>(s5, |i| i.source_count));
     if count_now == 1 {
         let kind = rd32(c, desc.wrapping_add(DESC_KIND));
         let tab64 = rd32(c, desc.wrapping_add(DESC_TABLE_64));
         let value = rd32(c, tab64.wrapping_add(kind.wrapping_shl(2)));
-        wr32(c, s5.wrapping_add(CI_FIELD_0), value);
+        c.object::<Ci>(s5).id_word = value;
         let kind = rd32(c, desc.wrapping_add(DESC_KIND));
         let tab3c = rd32(c, desc.wrapping_add(DESC_TABLE_3C));
         let value = rd32(c, tab3c.wrapping_add(kind.wrapping_shl(2)));
-        wr32(c, s5.wrapping_add(CI_FIELD_17C), value);
-        let srcp = rd32(c, s6);
+        c.object::<Ci>(s5).vol_control = value;
+        let srcp = get_slot(c, s5, fp, s6, 0);
         let quad = c.bus.read128(srcp);
-        c.bus.write128(s5.wrapping_add(CI_ACTIVE_COPY), quad);
+        c.object::<Ci>(s5).pos = [
+            quad as u32,
+            (quad >> 32) as u32,
+            (quad >> 64) as u32,
+            (quad >> 96) as u32,
+        ];
     }
-    let slot_record = c.lw(s6.wrapping_add(CI_SLOT_RECORD));
+    let slot_record = sx(get_slot(c, s5, fp, s6, 2));
     if slot_record != 0 {
         return Ok(fp);
     }
@@ -543,19 +555,21 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let mut a1_off: u32 = 0;
     let scan_end = s5.wrapping_add(0x90);
     loop {
-        let word = rd32(c, a0_scan);
+        let free_g = (a1_off / CI_RECORD_SIZE) as usize;
+        let word =
+            c.read_object::<Ci, _>(s5, |i| crate::sound_state::crowd_group_word(i, free_g, 2));
         let rel = a1_off.wrapping_add(CI_RECORDS);
         if word == 0 {
             if event_due(c) {
                 deliver_event_here(c, 0x002a_5d90);
             }
             let rec_addr = s5.wrapping_add(rel);
-            wr32(c, s6.wrapping_add(CI_SLOT_RECORD), rec_addr);
-            wr32(c, v1_base.wrapping_add(CI_RECORDS), s7 as u32);
-            let cnt = rd32(c, v1_base.wrapping_add(CI_RECORDS + CI_RECORD_COUNT)).wrapping_add(1);
-            wr32(c, v1_base.wrapping_add(CI_RECORDS + CI_RECORD_COUNT), cnt);
-            let queued = rd32(c, s5.wrapping_add(CI_QUEUED)).wrapping_add(1);
-            wr32(c, s5.wrapping_add(CI_QUEUED), queued);
+            set_slot(c, s5, fp, s6, 2, rec_addr);
+            let inst = c.object::<Ci>(s5);
+            crate::sound_state::crowd_group_set(inst, free_g, 0, s7 as u32);
+            let n = crate::sound_state::crowd_group_word(inst, free_g, 2).wrapping_add(1);
+            crate::sound_state::crowd_group_set(inst, free_g, 2, n);
+            inst.mode = inst.mode.wrapping_add(1);
             break;
         }
         v1_base = v1_base.wrapping_add(CI_RECORD_SIZE);
@@ -572,14 +586,15 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     }
 
     // Append the play-parameter template to the shared crowd monitor.
-    let source_copy_ptr = rd32(c, s6);
-    let record_ptr = rd32(c, s6.wrapping_add(CI_SLOT_RECORD));
+    let source_copy_ptr = get_slot(c, s5, fp, s6, 0);
+    let record_ptr = get_slot(c, s5, fp, s6, 2);
     let quad = c.bus.read128(source_copy_ptr);
     let s2_ptr = rd32(c, gp(c, GP_CROWD_MANAGER));
-    c.bus
-        .write128(record_ptr.wrapping_add(CI_RECORD_DATA), quad);
+    // The position goes through the source's record pointer (null when all three are taken).
+    let position = record_ptr.wrapping_add(CI_RECORD_DATA);
+    c.lend_at(&[position], |c| c.bus.write128(position, quad));
     let s0 = rd32(c, s2_ptr);
-    let s4 = rd32(c, s5.wrapping_add(CI_HANDLE));
+    let s4 = c.read_object::<Ci, _>(s5, |i| i.handle);
     let s1 = s0.wrapping_add(MGR_DESC);
     let new_cursor = rd32(c, s0.wrapping_add(MGR_CURSOR)).wrapping_add(1);
     wr32(c, s0.wrapping_add(MGR_CURSOR), new_cursor);
@@ -700,7 +715,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     wr32(c, at, s7 as u32);
 
     let s2_reload = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let rec_ptr_now = rd32(c, s6.wrapping_add(CI_SLOT_RECORD));
+    let rec_ptr_now = get_slot(c, s5, fp, s6, 2);
     let s0b = rd32(c, s2_reload);
     let rec_data = rec_ptr_now.wrapping_add(CI_RECORD_DATA);
     let idx = rd32(c, s0b.wrapping_add(MGR_CURSOR));
@@ -709,7 +724,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         .wrapping_add(MGR_SAVE_1FC);
     wr32(c, at, rec_data);
     let a1 = rd32(c, s2_reload);
-    let slot_word = rd32(c, s6.wrapping_add(4));
+    let slot_word = get_slot(c, s5, fp, s6, 1);
     let idx = rd32(c, a1.wrapping_add(MGR_CURSOR));
     let s1b = a1.wrapping_add(MGR_DESC);
     let arr38b = rd32(c, s1b.wrapping_add(MGR_ARR_38));
@@ -734,7 +749,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
 
     // 0x2a61cc: fill the per-play arrays and call Audio_PlayPushedSound.
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let a1_17c = rd32(c, s5.wrapping_add(CI_FIELD_17C));
+    let a1_17c = c.read_object::<Ci, _>(s5, |i| i.vol_control);
     let s0 = rd32(c, a0_gp);
     let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
     let arr214 = rd32(c, s0.wrapping_add(0x214));
@@ -747,7 +762,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let at = arr24c.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, 1);
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let a1_this0 = c.lw(s5);
+    let a1_this0 = sx(c.read_object::<Ci, _>(s5, |i| i.id_word));
     let s0 = rd32(c, a0_gp);
     let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
     let arr23c = rd32(c, s0.wrapping_add(0x23c));
@@ -781,8 +796,9 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         AUDIO_PLAY_PUSHED_SOUND,
         [play_a0, play_a1, 1, KEY_CALLBACK as u64, key, 0, 0, 0],
     )?;
-    let rec_ptr_final = rd32(c, s6.wrapping_add(CI_SLOT_RECORD));
-    wr32(c, rec_ptr_final.wrapping_add(4), played as u32);
+    let rec_ptr_final = get_slot(c, s5, fp, s6, 2);
+    let handle = rec_ptr_final.wrapping_add(4);
+    c.lend_at(&[handle], |c| wr32(c, handle, played as u32));
     Ok(fp)
 }
 
@@ -1266,7 +1282,11 @@ mod tests {
 
     // --- CrowdAudio_InstanceAddSource ----------------------------------------------------------
 
-    wrapped!(old_instance_add_source, ssx3_ee::s08::f_002a5d08__generated);
+    // The instance is live, as in the game.
+    wrapped!(old_instance_add_source, |c: &mut Cpu| {
+        c.release_object(DATA + 0x20000);
+        ssx3_ee::s08::f_002a5d08__generated(c);
+    });
     wrapped!(new_instance_add_source, a_crowd_audio_instance_add_source);
 
     // Branches: count >= 15 (15/16, return -1), negative count, and 0..14; descriptor kind 0..3
@@ -1412,6 +1432,7 @@ mod tests {
                     CFG + CFG_RET_2906B8,
                     0x0000_0001_0000_0000u64 | (seed as u64),
                 );
+                crate::sound_state::adopt_stale::<crate::sound_state::CrowdInstance>(c, this);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(desc);
                 c.g[A2][0] = s7;

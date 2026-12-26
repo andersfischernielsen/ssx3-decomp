@@ -1079,4 +1079,57 @@ mod tests {
     fn ssxapp_boot_load_boundary() {
         fakes::boundary(old, new, 96, &|c, seed| setup(c, seed));
     }
+
+    fakes::child_callees! {
+        boot_callees:
+        (0x0022_6b60, s05, OVERRIDE_00226B60, f_00226b60),
+        (0x0022_8a78, s05, OVERRIDE_00228A78, f_00228a78),
+        (0x0022_8c08, s05, OVERRIDE_00228C08, f_00228c08),
+        (0x0022_8ee0, s05, OVERRIDE_00228EE0, f_00228ee0),
+        // `BXFILE_exists`: bit n of the control word answers call n.
+        (0x0031_7f38, s10, OVERRIDE_00317F38, f_00317f38 => |c| {
+            let ra = c.g[RA][0] as u32;
+            let n = c.bus.read32(CTRL_EXISTS_COUNT);
+            put32(c, CTRL_EXISTS_COUNT, n + 1);
+            fakes::fake_call(c, 0x0031_7f38);
+            if c.pc == ra {
+                c.g[V0][0] = (c.bus.read32(CTRL_EXISTS_MASK) >> (n & 31) & 1) as u64;
+            }
+        }),
+        // `strcmp`: 0 (same track) or 1.
+        (0x0041_65a8, s15, OVERRIDE_004165A8, f_004165a8 => |c| {
+            let ra = c.g[RA][0] as u32;
+            fakes::fake_call(c, 0x0041_65a8);
+            if c.pc == ra {
+                c.g[V0][0] = c.bus.read32(CTRL_STRCMP) as u64;
+            }
+        }),
+    }
+
+    /// Which of the four big files exist, the same track or another, random volumes and modes in
+    /// the option snapshot. In the even seeds a call unwinds, each of them in turn.
+    #[test]
+    fn ssxapp_boot_load_unwinds() {
+        fakes::in_child(module_path!(), "ssxapp_boot_load_unwinds", || {
+            fakes::boundary_unwinding(old, new, 160, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x22_82d0, 0);
+                if seed % 2 == 0 {
+                    put32(c, fakes::LOG_UNWIND_AT, seed / 2);
+                }
+                boot_callees();
+                c.pc = ENTRY;
+                let (this, track) = (DATA + 0x1000, DATA + 0x2000);
+                c.g[A0][0] = this as u64;
+                put32(c, CTRL_EXISTS_MASK, r.next_u32());
+                put32(c, CTRL_EXISTS_COUNT, 0);
+                put32(c, CTRL_STRCMP, (r.next_u32() & 1) | (seed & 1));
+                put32(c, this + 0xcc, track);
+                put32(c, this + 0xb8, r.next_u32());
+                for off in [GP_BIG_MDLPS2, GP_BIG_RWRDPS2] {
+                    put32(c, gp_at(GAME_GP, off), r.next_u32());
+                }
+                fill(c, &mut r, OPTIONS, 0x288 / 4);
+            });
+        });
+    }
 }
