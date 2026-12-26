@@ -38,19 +38,29 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{
+    FwdDiff, FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
+};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Layouts (named offsets). ------------------------------------------------------------------
 
 /// `AIFwdDiffCache`: the LRU victim cursor, the bucket array and the bucket count.
+#[cfg(test)]
 pub const FDC_LRU: u32 = 0x4;
+#[cfg(test)]
 pub const FDC_BUCKETS: u32 = 0x8;
+#[cfg(test)]
 pub const FDC_COUNT: u32 = 0xc;
 /// A cache node: key (`-1` = unused), the LRU ring links and the next node of its bucket chain.
+#[cfg(test)]
 pub const FDN_KEY: u32 = 0x0;
+#[cfg(test)]
 pub const FDN_LRU_NEXT: u32 = 0x4;
+#[cfg(test)]
 pub const FDN_LRU_PREV: u32 = 0x8;
+#[cfg(test)]
 pub const FDN_HASH_NEXT: u32 = 0xc;
 /// The source object of `Get`: the matrix coefficients the VU0 program reads and the cache key.
 pub const FD_SRC_COEFFS: u32 = 0x40;
@@ -58,11 +68,13 @@ pub const FD_SRC_KEY: u32 = 0x150;
 /// A cache entry: the VU0 output block, then 0x51 rows and 9 rows of 0x40 bytes whose first
 /// three quadwords' x lanes are reset to the fill values `.lit4` holds at `gp - 0x2e04` and
 /// `gp - 0x2e00`.
-pub const FD_ENTRY_OUT: u32 = 0x10;
+/// The vertex grid the VU0 output copy writes: 100 quadwords.
+pub const FD_VERTEX_BYTES: u32 = 0x640;
+#[cfg(test)]
 pub const FD_ROWS_A: u32 = 0x650;
+#[cfg(test)]
 pub const FD_ROWS_A_COUNT: u32 = 0x51;
-pub const FD_ROWS_B: u32 = 0x1a90;
-pub const FD_ROWS_B_COUNT: u32 = 9;
+#[cfg(test)]
 pub const FD_ROW_STRIDE: u32 = 0x40;
 pub const FD_FILL_A: u32 = 0x2e04;
 pub const FD_FILL_B: u32 = 0x2e00;
@@ -279,13 +291,12 @@ fn put_key(c: &mut Cpu, at: u32, key: [u32; 4]) {
 /// LRU victim (out of its old chain, rekeyed, into the new chain, the cursor advanced) and
 /// rebuilds its entry. `*out` is the node.
 pub fn ai_fwd_diff_cache_get(c: &mut Cpu, this: u32, src: u32, out: u32) -> R<()> {
-    let count = rd32(c, this.wrapping_add(FDC_COUNT));
+    let (count, buckets) = read_fwd_diff_cache(c, this, |x| (x.hash_size, x.patch_hash));
     let key = rd32(c, src.wrapping_add(FD_SRC_KEY));
     let bucket = if count == 0 { key } else { key % count };
-    let buckets = rd32(c, this.wrapping_add(FDC_BUCKETS));
     let mut node = rd32(c, buckets.wrapping_add(bucket << 2));
     while node != 0 {
-        let node_key = rd32(c, node.wrapping_add(FDN_KEY));
+        let (node_key, link) = read_fwd_diff(c, node, |x| (x.key, x.hash_link));
         if key < node_key {
             break;
         }
@@ -294,14 +305,14 @@ pub fn ai_fwd_diff_cache_get(c: &mut Cpu, this: u32, src: u32, out: u32) -> R<()
             wr32(c, out, node);
             return Ok(());
         }
-        node = rd32(c, node.wrapping_add(FDN_HASH_NEXT));
+        node = link;
     }
-    let victim = rd32(c, this.wrapping_add(FDC_LRU));
+    let victim = read_fwd_diff_cache(c, this, |x| x.age_queue);
     gcall(c, FDC_HASH_REMOVE, [this, victim])?;
-    wr32(c, victim.wrapping_add(FDN_KEY), key);
+    with_fwd_diff(c, victim, |x| x.key = key);
     gcall(c, FDC_HASH_INSERT, [this, victim])?;
-    let next = rd32(c, victim.wrapping_add(FDN_LRU_NEXT));
-    wr32(c, this.wrapping_add(FDC_LRU), next);
+    let next = read_fwd_diff(c, victim, |x| x.next);
+    with_fwd_diff_cache(c, this, |x| x.age_queue = next);
     gcall(c, FDC_BUILD_ENTRY, [this, src, victim])?;
     wr32(c, out, victim);
     Ok(())
@@ -508,11 +519,14 @@ pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, this: u32, src: u32, entry: u3
     )?;
     gcall(c, FDC_RESET_ENTRIES, [this, entry])?;
     gcall(c, VU0_READ_VI1, [regs])?;
-    gcall(
-        c,
-        VU0_COPY_OUTPUT_MEM,
-        [regs, entry.wrapping_add(FD_ENTRY_OUT)],
-    )?;
+    // The microprogram's output copy writes the entry's vertex grid through the pointer.
+    c.lend_span(entry.wrapping_add(FwdDiff::VERTEX), FD_VERTEX_BYTES, |c| {
+        gcall(
+            c,
+            VU0_COPY_OUTPUT_MEM,
+            [regs, entry.wrapping_add(FwdDiff::VERTEX)],
+        )
+    })?;
     Ok(())
 }
 
@@ -522,18 +536,18 @@ pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, this: u32, src: u32, entry: u3
 /// `entry + 0x1a90`.
 pub fn ai_fwd_diff_cache_reset_entries(c: &mut Cpu, entry: u32) {
     let gp = gp(c);
-    let a = ldf(c, gp.wrapping_sub(FD_FILL_A));
-    fill_rows(c, entry.wrapping_add(FD_ROWS_A), FD_ROWS_A_COUNT, a);
-    let b = ldf(c, gp.wrapping_sub(FD_FILL_B));
-    fill_rows(c, entry.wrapping_add(FD_ROWS_B), FD_ROWS_B_COUNT, b);
+    let a = ldf(c, gp.wrapping_sub(FD_FILL_A)).to_f32();
+    with_fwd_diff(c, entry, |e| fill_rows(&mut e.info, a));
+    let b = ldf(c, gp.wrapping_sub(FD_FILL_B)).to_f32();
+    with_fwd_diff(c, entry, |e| fill_rows(&mut e.low_info, b));
 }
 
-fn fill_rows(c: &mut Cpu, first: u32, rows: u32, v: FpuF32) {
-    for i in 0..rows {
-        let row = first.wrapping_add(i * FD_ROW_STRIDE);
-        stf(c, row, v);
-        stf(c, row.wrapping_add(0x10), v);
-        stf(c, row.wrapping_add(0x20), v);
+/// The x lane of each cell's first normal, second normal and minimum.
+fn fill_rows(rows: &mut [FwdInfo], v: f32) {
+    for row in rows {
+        row.norm0[0] = v;
+        row.norm1[0] = v;
+        row.min[0] = v;
     }
 }
 
