@@ -4,9 +4,11 @@
 //! radius and the sphere query.
 //!
 //! The cached hint is an `IntHint`, changed through `with_hint` (the owner's typed object, or the
-//! guest bytes of a hint no one adopted). The trees, the leaves, the query volume and the grid
-//! patch keep their guest layout where the register-level code still reads them, through the
-//! named offsets below; the
+//! guest bytes of a hint no one adopted). The cache entry (`FwdDiff`: the cells and the vertices)
+//! is read and changed through `read_fwd_diff` / `with_fwd_diff`, one lookup per cell step; the
+//! volume's test gets pointers into it (`peek_at`). The trees, the leaves and the query volume
+//! keep their guest layout where the register-level code still reads them, through the named
+//! offsets below; the
 //! volume's virtual triangle test and UV refine, the leaf offset computation, the tree node walk
 //! and the reset are `gcall`s by address with the registers the old bodies set (`t0`..`t3` for
 //! the vtable calls, `f12` for the sphere query), so the call logs match the old bodies'.
@@ -32,13 +34,15 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{IntHint, read_hint, with_hint};
+use ssx3_game_base::race::{
+    FwdDiff, FwdInfo, IntHint, read_fwd_diff, read_hint, with_fwd_diff, with_hint,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -101,15 +105,21 @@ const CACHE_KIND: u32 = 0x0c;
 
 /// The grid patch: the vertices (`+0x10`, ten vec4 per row, `0xa0` bytes a row), the fine cells
 /// (`+0x650`, 9 x 9) and the coarse cells (`+0x1a90`, 3 x 3).
+#[cfg(test)]
 const PATCH_VERTS: u32 = 0x10;
+#[cfg(test)]
 const PATCH_FINE: u32 = 0x650;
+#[cfg(test)]
 const PATCH_COARSE: u32 = 0x1a90;
+#[cfg(test)]
 const VERT_ROW: u32 = 0xa0;
 /// A cell: the two triangle normals (`+0x00`, `+0x10`) and the box minimum (`+0x20`) and maximum
 /// (`+0x30`) of its quad.
 const CELL_N0: u32 = 0x00;
 const CELL_N1: u32 = 0x10;
+#[cfg(test)]
 const CELL_LO: u32 = 0x20;
+#[cfg(test)]
 const CELL_HI: u32 = 0x30;
 const CELL_SIZE: u32 = 0x40;
 
@@ -157,13 +167,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-/// A quadword store (`sqc2`).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// The four-lane dot product the old bodies build in `vf4.x`/`vf9.x`: `vmul`, then `adda.x`
@@ -267,40 +270,65 @@ fn sphere_tree_collide_sphere(
 
 // --- AIFwdDiffCache_CollideEntry. ------------------------------------------------------------------------
 
-/// The cells of one kind of grid: `n` cells a side over a vertex `step` apart, `skip` vec4 from the
-/// end of a cell row to the start of the next one's vertices, the UV scale and offset of a cell
-/// index, and the first cell.
+/// The cells of one kind of grid: `n` cells a side over a vertex `step` apart (the entry's vertex
+/// grid is ten wide), the UV scale and offset of a cell index, and which cell array it is.
 struct Grid {
-    n: u32,
-    step: u32,
-    skip: u32,
+    n: usize,
+    step: usize,
     scale: FpuF32,
     half: FpuF32,
-    cells: u32,
+    coarse: bool,
 }
+
+/// The vertices of an entry's grid in a row.
+const GRID_W: usize = 10;
 
 impl Grid {
     /// Volume kind 0 is the coarse grid (3 x 3 cells over three vertices each); the other kinds
     /// the fine one (9 x 9 over one).
-    fn of(kind: u32, patch: u32) -> Grid {
+    fn of(kind: u32) -> Grid {
         if kind == 0 {
             Grid {
                 n: 3,
                 step: 3,
-                skip: 21,
                 scale: FpuF32(0x3eaa_aaab),
                 half: FpuF32(0x3e2a_aaab),
-                cells: patch.wrapping_add(PATCH_COARSE),
+                coarse: true,
             }
         } else {
             Grid {
                 n: 9,
                 step: 1,
-                skip: 1,
                 scale: FpuF32(0x3de3_8e39),
                 half: FpuF32(0x3d63_8e39),
-                cells: patch.wrapping_add(PATCH_FINE),
+                coarse: false,
             }
+        }
+    }
+
+    /// The vertex indices of cell `(u, v)`: `(p00, p10, p01, p11)`.
+    fn quad(&self, u: usize, v: usize) -> [usize; 4] {
+        let p00 = u * self.step * GRID_W + v * self.step;
+        let p10 = p00 + self.step * GRID_W;
+        let p01 = p00 + self.step;
+        [p00, p10, p01, p10 + self.step]
+    }
+
+    /// The cell of `(u, v)` in its array.
+    fn cell(&self, u: usize, v: usize) -> usize {
+        u * self.n + v
+    }
+
+    /// The cell array of `e`.
+    fn infos<'a>(&self, e: &'a FwdDiff) -> &'a [FwdInfo] {
+        if self.coarse { &e.low_info } else { &e.info }
+    }
+
+    fn infos_mut<'a>(&self, e: &'a mut FwdDiff) -> &'a mut [FwdInfo] {
+        if self.coarse {
+            &mut e.low_info
+        } else {
+            &mut e.info
         }
     }
 }
@@ -322,12 +350,9 @@ struct Collide {
     grid: Grid,
 }
 
-/// The box of the quad `(p00, p10, p01, p11)` into `cell + 0x20` (minimum) and `+0x30` (maximum).
-fn quad_bounds(c: &mut Cpu, cell: u32, quad: [u32; 4]) {
-    let a = rdq(c, quad[0]);
-    let b = rdq(c, quad[1]);
-    let d = rdq(c, quad[2]);
-    let e = rdq(c, quad[3]);
+/// The box of the quad's four vertices: `(minimum, maximum)`.
+fn quad_box(p: [V4; 4]) -> (V4, V4) {
+    let [a, b, d, e] = p;
     let hi: V4 = std::array::from_fn(|i| {
         VuF32(float::max(
             float::max(a[i].0, b[i].0),
@@ -340,17 +365,13 @@ fn quad_bounds(c: &mut Cpu, cell: u32, quad: [u32; 4]) {
             float::min(d[i].0, e[i].0),
         ))
     });
-    wrq(c, cell.wrapping_add(CELL_HI), hi);
-    wrq(c, cell.wrapping_add(CELL_LO), lo);
+    (lo, hi)
 }
 
 /// The unit normal of the triangle `(a, b, d)` and `1 / |n|`, as the old bodies' VU0 sequence
 /// computes them: `n = (a - b) x (b - d)` (OPMULA/OPMSUB, `w = 0`), `Q = 1 / sqrt(n . n)`, the
 /// normal `n * Q` and `1 * Q`.
-fn triangle_normal(c: &mut Cpu, tri: [u32; 3]) -> (V4, VuF32) {
-    let a = rdq(c, tri[0]);
-    let b = rdq(c, tri[1]);
-    let d = rdq(c, tri[2]);
+fn triangle_normal(a: V4, b: V4, d: V4) -> (V4, VuF32) {
     let u: V4 = std::array::from_fn(|i| a[i] - b[i]);
     let w: V4 = std::array::from_fn(|i| b[i] - d[i]);
     let n = [
@@ -364,22 +385,60 @@ fn triangle_normal(c: &mut Cpu, tri: [u32; 3]) -> (V4, VuF32) {
     (unit, VuF32::ONE * q)
 }
 
-/// The normal of a cell triangle at `at`, computed from `tri` and stored on first use (a tiny one,
-/// `1 / |n|` above 10, is marked degenerate in its `x`); true when it is degenerate.
-fn cell_normal(c: &mut Cpu, at: u32, tri: [u32; 3]) -> bool {
-    if rdf(c, at).eq_s(UNSET) {
-        let (n, inv) = triangle_normal(c, tri);
-        wrq(c, at, n);
-        if TEN.lt(FpuF32(inv.0)) {
-            wrf(c, at, DEGENERATE);
-        }
+/// A cell triangle's normal, computed from the vertices `tri` and stored on first use (a tiny
+/// one, `1 / |n|` above 10, is marked degenerate in its `x`): the stored normal.
+fn cell_normal(
+    c: &mut Cpu,
+    patch: u32,
+    grid: &Grid,
+    cell: usize,
+    second: bool,
+    tri: [usize; 3],
+) -> V4 {
+    let (stored, v) = read_fwd_diff(c, patch, |e| {
+        let i = &grid.infos(e)[cell];
+        let n = if second { i.norm1 } else { i.norm0 };
+        (n, tri.map(|t| e.vertex[t]))
+    });
+    if !FpuF32::from_f32(stored[0]).eq_s(UNSET) {
+        return lanes(stored);
     }
-    rdf(c, at).eq_s(DEGENERATE)
+    let (mut n, inv) = triangle_normal(lanes(v[0]), lanes(v[1]), lanes(v[2]));
+    if TEN.lt(FpuF32(inv.0)) {
+        n[0] = VuF32(DEGENERATE.0);
+    }
+    with_fwd_diff(c, patch, |e| {
+        let i = &mut grid.infos_mut(e)[cell];
+        *(if second { &mut i.norm1 } else { &mut i.norm0 }) = floats(n);
+    });
+    n
 }
 
 impl Collide {
     fn vol(&self, off: u32) -> u32 {
         self.a.vol.wrapping_add(off)
+    }
+
+    /// The guest address of vertex `i` of the entry's grid.
+    fn vertex_at(&self, i: usize) -> u32 {
+        self.a
+            .patch
+            .wrapping_add(FwdDiff::VERTEX)
+            .wrapping_add(i as u32 * 0x10)
+    }
+
+    /// The guest address of a cell's normal.
+    fn normal_at(&self, cell: usize, second: bool) -> u32 {
+        let base = if self.grid.coarse {
+            FwdDiff::LOW_INFO
+        } else {
+            FwdDiff::INFO
+        };
+        self.a
+            .patch
+            .wrapping_add(base)
+            .wrapping_add(cell as u32 * CELL_SIZE)
+            .wrapping_add(if second { CELL_N1 } else { CELL_N0 })
     }
 
     /// A vtable slot of the volume, read now: `(this, fn)`.
@@ -392,33 +451,37 @@ impl Collide {
 
     /// The triangle is to be tested when the volume does not ask for facing, or when the normal's
     /// dot with its direction is at most the limit.
-    fn facing(&self, c: &mut Cpu, normal: u32) -> bool {
+    fn facing(&self, c: &mut Cpu, normal: V4) -> bool {
         if rd32(c, self.vol(VOL_FACING)) == 0 {
             return true;
         }
-        let n = rdq(c, normal);
         let dir = rdq(c, self.vol(VOL_DIR));
-        FpuF32(vdot(n, dir).0).le(FACING_LIMIT)
+        FpuF32(vdot(normal, dir).0).le(FACING_LIMIT)
     }
 
     /// The volume's triangle test: `(this, a1..a3 = the vertices, t0 = the cell normal, t1..t3 =
-    /// the extended arguments)`; the whole `v0` nonzero is a hit.
+    /// the extended arguments)`; the whole `v0` nonzero is a hit. The callee reads the vertices
+    /// and the normal inside the entry.
     fn test(&self, c: &mut Cpu, tri: [u32; 3], normal: u32) -> R<bool> {
         let (this, f) = self.slot(c, VT_TEST);
-        c.g[T0][0] = sx(normal);
-        c.g[T1][0] = self.a.ext[0];
-        c.g[T2][0] = self.a.ext[1];
-        c.g[T3][0] = self.a.ext[2];
-        gcall(c, f, [this, tri[0], tri[1], tri[2]])?;
-        Ok(c.g[V0][0] != 0)
+        c.peek_at(&[tri[0], tri[1], tri[2], normal], |c| -> R<bool> {
+            c.g[T0][0] = sx(normal);
+            c.g[T1][0] = self.a.ext[0];
+            c.g[T2][0] = self.a.ext[1];
+            c.g[T3][0] = self.a.ext[2];
+            gcall(c, f, [this, tri[0], tri[1], tri[2]])?;
+            Ok(c.g[V0][0] != 0)
+        })
     }
 
     /// One cell triangle: its normal (degenerate: skipped), the facing check, the volume's test.
-    fn triangle(&self, c: &mut Cpu, normal: u32, tri: [u32; 3]) -> R<bool> {
-        if cell_normal(c, normal, tri) || !self.facing(c, normal) {
+    fn triangle(&self, c: &mut Cpu, cell: usize, second: bool, tri: [usize; 3]) -> R<bool> {
+        let n = cell_normal(c, self.a.patch, &self.grid, cell, second, tri);
+        if FpuF32(n[0].0).eq_s(DEGENERATE) || !self.facing(c, n) {
             return Ok(false);
         }
-        self.test(c, tri, normal)
+        let at = tri.map(|t| self.vertex_at(t));
+        self.test(c, at, self.normal_at(cell, second))
     }
 
     /// The volume's UV refine: `(this, obj, &s, &t, t0..t2 = the extended arguments)`.
@@ -472,6 +535,27 @@ impl Collide {
         with_hint(c, h, |hint| hint.precision = kind);
     }
 
+    /// The box of a cell, computed from its quad on first use: `(minimum, maximum)`.
+    fn bounds(&self, c: &mut Cpu, cell: usize, quad: [usize; 4]) -> ([f32; 4], [f32; 4]) {
+        let g = &self.grid;
+        let (lo, hi) = read_fwd_diff(c, self.a.patch, |e| {
+            let i = &g.infos(e)[cell];
+            (i.min, i.max)
+        });
+        if !FpuF32::from_f32(lo[0]).eq_s(UNSET) {
+            return (lo, hi);
+        }
+        let p = read_fwd_diff(c, self.a.patch, |e| quad.map(|q| lanes(e.vertex[q])));
+        let (lo, hi) = quad_box(p);
+        let (lo, hi) = (floats(lo), floats(hi));
+        with_fwd_diff(c, self.a.patch, |e| {
+            let i = &mut g.infos_mut(e)[cell];
+            i.max = hi;
+            i.min = lo;
+        });
+        (lo, hi)
+    }
+
     /// The hint's cell first, when the hint is for this object and kind: only the triangle the
     /// hint names is tried; a miss drops the hint. True on a hit (the hint is left as it is).
     fn try_cached(&self, c: &mut Cpu, buf: u32) -> R<bool> {
@@ -485,40 +569,17 @@ impl Collide {
         if read_hint(c, h, |hint| hint.precision) != rd32(c, self.vol(VOL_KIND)) {
             return Ok(false);
         }
-        let (u, v) = read_hint(c, h, |hint| (hint.u as u32, hint.v as u32));
+        let (u, v) = read_hint(c, h, |hint| (hint.u as usize, hint.v as usize));
         let g = &self.grid;
-        let cell = g
-            .cells
-            .wrapping_add(u.wrapping_mul(g.n * CELL_SIZE))
-            .wrapping_add(v << 6);
-        let row_b = g.step * VERT_ROW;
-        let step_b = g.step << 4;
-        let p00 = self
-            .a
-            .patch
-            .wrapping_add(PATCH_VERTS)
-            .wrapping_add(u.wrapping_mul(g.step).wrapping_mul(VERT_ROW))
-            .wrapping_add(v.wrapping_mul(g.step) << 4);
-        let p10 = p00.wrapping_add(row_b);
-        let p01 = p00.wrapping_add(step_b);
-        let p11 = p10.wrapping_add(step_b);
-        if rdf(c, cell.wrapping_add(CELL_LO)).eq_s(UNSET) {
-            quad_bounds(c, cell, [p00, p10, p01, p11]);
-        }
-        let (normal, tri, uv) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
-            (
-                cell.wrapping_add(CELL_N0),
-                [p11, p10, p01],
-                buf.wrapping_add(UV_CACHED_0),
-            )
+        let cell = g.cell(u, v);
+        let [p00, p10, p01, p11] = g.quad(u, v);
+        self.bounds(c, cell, [p00, p10, p01, p11]);
+        let (second, tri, uv) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
+            (false, [p11, p10, p01], buf.wrapping_add(UV_CACHED_0))
         } else {
-            (
-                cell.wrapping_add(CELL_N1),
-                [p01, p10, p00],
-                buf.wrapping_add(UV_CACHED_1),
-            )
+            (true, [p01, p10, p00], buf.wrapping_add(UV_CACHED_1))
         };
-        if !self.triangle(c, normal, tri)? {
+        if !self.triangle(c, cell, second, tri)? {
             self.forget(c);
             return Ok(false);
         }
@@ -529,44 +590,35 @@ impl Collide {
     }
 
     /// The cell whose box overlaps the volume's on every axis.
-    fn overlaps(&self, c: &mut Cpu, cell: u32) -> bool {
+    fn overlaps(&self, c: &mut Cpu, lo: [f32; 4], hi: [f32; 4]) -> bool {
         (0..3).all(|axis| {
-            let o = 4 * axis;
-            let lo = rdf(c, cell.wrapping_add(CELL_LO + o));
+            let o = 4 * axis as u32;
             let vmax = rdf(c, self.vol(VOL_BOX_MAX + o));
-            if !lo.lt(vmax) {
+            if !FpuF32::from_f32(lo[axis]).lt(vmax) {
                 return false;
             }
             let vmin = rdf(c, self.vol(VOL_BOX_MIN + o));
-            let hi = rdf(c, cell.wrapping_add(CELL_HI + o));
-            vmin.lt(hi)
+            vmin.lt(FpuF32::from_f32(hi[axis]))
         })
     }
 
     /// One cell of the scan: its box (computed on first use), the overlap with the volume, then its
     /// two triangles. True on a hit (the UV delivered, the hint remembered).
-    fn scan_cell(
-        &self,
-        c: &mut Cpu,
-        buf: u32,
-        cell: u32,
-        quad: [u32; 4],
-        uv: (u32, u32),
-    ) -> R<bool> {
-        let [p00, p10, p01, p11] = quad;
-        if rdf(c, cell.wrapping_add(CELL_LO)).eq_s(UNSET) {
-            quad_bounds(c, cell, quad);
-        }
-        if !self.overlaps(c, cell) {
+    fn scan_cell(&self, c: &mut Cpu, buf: u32, u: usize, v: usize) -> R<bool> {
+        let g = &self.grid;
+        let cell = g.cell(u, v);
+        let [p00, p10, p01, p11] = g.quad(u, v);
+        let (lo, hi) = self.bounds(c, cell, [p00, p10, p01, p11]);
+        if !self.overlaps(c, lo, hi) {
             return Ok(false);
         }
-        let (u, v) = uv;
-        if self.triangle(c, cell.wrapping_add(CELL_N0), [p11, p10, p01])? {
+        let (u, v) = (u as u32, v as u32);
+        if self.triangle(c, cell, false, [p11, p10, p01])? {
             self.deliver(c, u, v, buf.wrapping_add(UV_SCAN_0))?;
             self.remember(c, u, v, true);
             return Ok(true);
         }
-        if self.triangle(c, cell.wrapping_add(CELL_N1), [p01, p10, p00])? {
+        if self.triangle(c, cell, true, [p01, p10, p00])? {
             self.deliver(c, u, v, buf.wrapping_add(UV_SCAN_1))?;
             self.remember(c, u, v, false);
             return Ok(true);
@@ -574,28 +626,14 @@ impl Collide {
         Ok(false)
     }
 
-    /// Every cell in turn, row by row (the cells are contiguous, the vertices advance by `step`).
+    /// Every cell in turn, row by row.
     fn scan(&self, c: &mut Cpu, buf: u32) -> R<bool> {
-        let g = &self.grid;
-        let row_b = g.step * VERT_ROW;
-        let step_b = g.step << 4;
-        let mut p00 = self.a.patch.wrapping_add(PATCH_VERTS);
-        let mut cell = g.cells;
-        for u in 0..g.n {
-            let mut p10 = p00.wrapping_add(row_b);
-            let mut p01 = p00.wrapping_add(step_b);
-            let mut p11 = p10.wrapping_add(step_b);
-            for v in 0..g.n {
-                if self.scan_cell(c, buf, cell, [p00, p10, p01, p11], (u, v))? {
+        for u in 0..self.grid.n {
+            for v in 0..self.grid.n {
+                if self.scan_cell(c, buf, u, v)? {
                     return Ok(true);
                 }
-                p00 = p00.wrapping_add(step_b);
-                p10 = p10.wrapping_add(step_b);
-                p01 = p01.wrapping_add(step_b);
-                p11 = p11.wrapping_add(step_b);
-                cell = cell.wrapping_add(CELL_SIZE);
             }
-            p00 = p00.wrapping_add(g.skip << 4);
         }
         Ok(false)
     }
@@ -610,7 +648,7 @@ impl Collide {
 fn ai_fwd_diff_cache_collide_entry(c: &mut Cpu, a: EntryArgs) -> R<u32> {
     let kind = rd32(c, a.vol.wrapping_add(VOL_KIND));
     let q = Collide {
-        grid: Grid::of(kind, a.patch),
+        grid: Grid::of(kind),
         a,
     };
     framed(c, ENTRY_FRAME, |c, buf| {
