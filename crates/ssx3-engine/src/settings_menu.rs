@@ -48,13 +48,6 @@ pub const ITEMS: &[Item<'static>] = &[
         debug: false,
     },
     Item {
-        key: "SSX3_SPEAKERS",
-        label: "Speakers",
-        choices: &[("", "Auto"), ("stereo", "Stereo"), ("quad", "Quad")],
-        live: false,
-        debug: false,
-    },
-    Item {
         key: "SSX3_FOV",
         label: "Field of view",
         choices: &[

@@ -10,9 +10,8 @@
 //!   an Android Oboe stream, SDL, ...).
 //! * `SSX3_AUDIO` overrides it: `0` off, `null` a silent device drained in
 //!   real time (tests), `pull` pull, anything else the device.
-//! * `SSX3_SPEAKERS` ([`Speakers`]): `stereo` plays only the device's front
-//!   pair, `quad` opens four channels where the device offers them; unset,
-//!   the device's own channels. The device's speaker order is [`order`].
+//! * The device opens its default config; the ring's layout is placed on
+//!   its speakers by their order ([`order`], [`route`]).
 //! * `SSX3_WAV=path.wav` records everything the game mixes.
 //! * [`suspend`] / [`resume`]: the front end's pause and audio interruptions.
 //!
@@ -30,7 +29,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 pub use layout::{
-    Feed, Speaker, SpeakerLayout, Speakers, convert, fold_pair, fold_quad_to_stereo, route,
+    Feed, Frame, MAX_CHANNELS, Speaker, SpeakerLayout, convert, fold_pair, fold_quad_to_stereo,
+    route,
 };
 
 pub const RATE: u32 = 48_000;
@@ -82,14 +82,14 @@ impl Queue {
         if self.samples.len() < n {
             return None;
         }
-        let mut f = [0; 4];
+        let mut f = [0; MAX_CHANNELS];
         for (v, s) in f.iter_mut().zip(self.samples.drain(..n)) {
             *v = s;
         }
         Some(f)
     }
 
-    /// The oldest frame as stereo (quad folds, mono doubles).
+    /// The oldest frame as stereo (surround folds, mono doubles).
     fn pop_stereo(&mut self) -> Option<[i16; 2]> {
         let layout = self.layout;
         let f = self.pop()?;
@@ -177,11 +177,6 @@ pub fn output() -> Output {
     }
 }
 
-/// The speakers asked for: `SSX3_SPEAKERS`.
-pub fn speakers() -> Speakers {
-    Speakers::parse(ssx3_core::config::var("SSX3_SPEAKERS").as_deref())
-}
-
 /// The ring [`pull`] drains ([`Output::Pull`]).
 static PULLED: Mutex<Option<Ring>> = Mutex::new(None);
 
@@ -238,7 +233,7 @@ fn pulled_queue(f: impl FnOnce(&mut Queue) -> usize) -> usize {
 }
 
 /// [`Output::Pull`]: append the samples produced since the last call to
-/// `out` as interleaved stereo at 48 kHz (quad folds, mono doubles).
+/// `out` as interleaved stereo at 48 kHz (surround folds, mono doubles).
 /// Returns the frames appended. Call it from the front end's audio callback
 /// or once per presented frame; suspended ([`suspend`]), it drops what was
 /// queued and appends nothing.
@@ -319,7 +314,7 @@ impl Sink {
             Output::Off => None,
             // Test device: drained in real time, plays nothing.
             Output::Device if null => device::start_null(),
-            Output::Device => device::start(speakers()),
+            Output::Device => device::start(),
             Output::Pull => start_pull(),
         };
         Self {
@@ -385,7 +380,7 @@ mod tests {
             &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         );
         assert_eq!((q.layout(), q.frames()), (SpeakerLayout::Quad, 3));
-        assert_eq!(q.pop(), Some([1, 2, 3, 4]));
+        assert_eq!(q.pop(), Some([1, 2, 3, 4, 0, 0]));
         // Stereo pulls fold quad.
         q.clear();
         q.push(SpeakerLayout::Quad, &[1000, 0, 0, 1001]);
@@ -398,6 +393,23 @@ mod tests {
         assert_eq!(q.frames(), RING_FRAMES);
         q.push(SpeakerLayout::Quad, &[0; 4]);
         assert_eq!(q.frames(), RING_FRAMES, "a full ring drops new frames");
+    }
+
+    #[test]
+    fn ring_carries_surround51_frames() {
+        let mut q = Queue::new();
+        q.push(
+            SpeakerLayout::Surround51,
+            &[1, 2, 3, 4, 5, 6, 1000, 0, 1000, 32767, 1000, 0],
+        );
+        assert_eq!((q.layout(), q.frames()), (SpeakerLayout::Surround51, 2));
+        assert_eq!(q.pop(), Some([1, 2, 3, 4, 5, 6]));
+        // Stereo pulls take the 5.1 downmix: (FL + RL)/√2 + C/2, LFE dropped.
+        assert_eq!(q.pop_stereo(), Some([1914, 500]));
+        assert_eq!(q.pop_stereo(), None);
+        q.push(SpeakerLayout::Surround51, &vec![0; RING_FRAMES * 6]);
+        q.push(SpeakerLayout::Surround51, &[0; 6]);
+        assert_eq!(q.frames(), RING_FRAMES);
     }
 
     #[test]

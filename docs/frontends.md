@@ -222,7 +222,7 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
 | --- | --- |
 | `Device` (default) | The engine opens the default output device itself (cpal). |
 | `Off` | No output (the headless runner). |
-| `Pull` | The front end owns the device: `engine.audio_pull(&mut Vec<i16>)` appends the samples mixed since the last call (interleaved stereo; returns the frames). From an audio callback on another thread, `ssx3_audio::pull` / `pull_into(&mut [i16])` do the same without the engine. Both are stereo (the 4-channel DTS mode folds); `engine.audio_layout()` and `engine.audio_pull_frames(&mut Vec<i16>)` (`ssx3_audio::layout` / `pull_frames`) hand out the frames in their own layout (`SpeakerLayout`: mono, stereo or quad FL FR RL RR). The browser uses it: the worker pulls once per presented frame and the page plays the samples with an AudioWorklet. |
+| `Pull` | The front end owns the device: `engine.audio_pull(&mut Vec<i16>)` appends the samples mixed since the last call (interleaved stereo; returns the frames). From an audio callback on another thread, `ssx3_audio::pull` / `pull_into(&mut [i16])` do the same without the engine. Both are stereo (the surround modes fold); `engine.audio_layout()` and `engine.audio_pull_frames(&mut Vec<i16>)` (`ssx3_audio::layout` / `pull_frames`) hand out the frames in their own layout (`SpeakerLayout`: mono, stereo, quad FL FR RL RR or 5.1 FL FR C LFE RL RR). The browser uses it: the worker pulls once per presented frame and the page plays the samples with an AudioWorklet. |
 
 The game is not in lock step with the sound card: at most ~200 ms is
 queued, newer samples are dropped while it is full, and the front end
