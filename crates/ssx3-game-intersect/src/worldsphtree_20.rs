@@ -409,7 +409,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 // --- Tests. ----------------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
@@ -1380,5 +1380,71 @@ mod tests {
                 "margin {i}"
             );
         }
+    }
+
+    /// A level-12 (or leaf, 11) cell whose eight children are null or leaves, a list of rails,
+    /// flex rails and other items on the node, and a box that overlaps some child cells and
+    /// contains others; with the real callees. For this walk and `Cell_GatherObjectsRecursive`.
+    pub(crate) fn walk_with_real_callees(c: &mut Cpu, seed: u32, entry: u32) {
+        const QUERY: u32 = DATA + 0x1000;
+        const QUERY2: u32 = DATA + 0x1100;
+        const BOUNDS: u32 = DATA + 0x1200;
+        const KEY: u32 = DATA + 0x1300;
+        const TREE: u32 = DATA + 0x2000;
+        const LEAF: u32 = DATA + 0x3000;
+        const LIST: u32 = DATA + 0x8000;
+        let mut r = fakes::machine(c, seed, entry as u64 & 0xffff, 0);
+        c.pc = entry;
+        // The six margin words of each walk.
+        let margins = if entry == ENTRY { 0x2cc4 } else { 0x2d58 };
+        put_words(c, GAME_GP - margins, &[0.2f32.to_bits(); 6]);
+        for i in 0..0x40 {
+            put32(c, QUERY + 4 * i, r.next_u32() & 0x3f);
+            put32(c, QUERY2 + 4 * i, r.next_u32() & 0x3f);
+        }
+        put32(c, KEY, if seed % 7 == 0 { 11 } else { 12 });
+        for k in 1..4 {
+            put32(c, KEY + 4 * k, r.next_u32() % 3);
+        }
+        let mut mins = [0f32; 3];
+        for (k, min) in (0..).zip(&mut mins) {
+            *min = (r.next_u32() % 9000) as f32 - 1000.0;
+            put32(c, BOUNDS + 4 * k, min.to_bits());
+        }
+        for (k, min) in (0..).zip(mins) {
+            let span = if seed % 3 == 0 {
+                20000.0
+            } else {
+                (r.next_u32() % 7000) as f32
+            };
+            put32(c, BOUNDS + 0x10 + 4 * k, (min + span).to_bits());
+        }
+        for k in 0..8 {
+            let present = r.next_u32() % 4 != 0;
+            put32(c, TREE + 4 * k, if present { LEAF + 0x100 * k } else { 0 });
+        }
+        let mut head = 0;
+        for k in 0..r.next_u32() % 4 {
+            let item = LIST + 0x40 * k;
+            put32(c, item, head);
+            put32(c, item + 8, 1 + r.next_u32() % 3);
+            put32(c, item + 0xc, LIST + 0x1000 + 0x100 * k);
+            head = item;
+        }
+        put32(c, TREE + 0x28, head);
+        let args = [seed % 2, QUERY, QUERY2, BOUNDS, TREE, KEY];
+        for (reg, v) in [A0, A1, A2, A3, T0, T1].into_iter().zip(args) {
+            c.g[reg][0] = v as u64;
+        }
+    }
+
+    #[test]
+    fn cell_find_rail_recursive_with_real_callees() {
+        fakes::boundary(
+            ssx3_ee::s11::f_0033ed60__generated,
+            a_cell_find_rail_recursive,
+            200,
+            &|c, seed| walk_with_real_callees(c, seed, ENTRY),
+        );
     }
 }

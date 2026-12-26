@@ -4508,19 +4508,31 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x5d00_0100 ^ entry as u64, 0);
-                c.pc = entry;
-                arm(c);
-                fix(c, &mut r, seed);
-            },
-            fakes::kernel_map,
-            &[],
-        );
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+    }
+
+    /// [`run`], and `seeds` more machines on which one of the first `calls` calls does not come
+    /// back, each in turn.
+    fn run_stops(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        calls: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run(old, typed, entry, seeds, fix);
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, fakes::kernel_map, &[]);
+    }
+
+    /// A scrambled machine at `entry` with the fakes armed, then `fix`.
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        let mut r = fakes::machine(c, seed, 0x5d00_0100 ^ entry as u64, 0);
+        c.pc = entry;
+        arm(c);
+        fix(c, &mut r, seed);
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
@@ -4622,6 +4634,7 @@ mod tests {
         }
         c.g[V0][0] = c.bus.read64(ANSWERS + 8 * (n % 8));
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     macro_rules! gates {
@@ -7044,11 +7057,12 @@ mod tests {
     /// is random. The stream's read slot (a faked callee with the answer as the stored word).
     #[test]
     fn wscript_man_load_state_boundary() {
-        run(
+        run_stops(
             ssx3_ee::s10::f_0030bd20__generated,
             a_wscript_man_load_state,
             0x0030_bd20,
             600,
+            32,
             &|c, r, _| {
                 zero_stack(c);
                 stream_fixture(c, r, WORLD_GET_OBJECT_SCRIPT_FUNC, 1);
@@ -7078,11 +7092,12 @@ mod tests {
     /// skipped for the first three), the table indices the answers 7, 2 and 5 (0..=3).
     #[test]
     fn wscript_man_load_state_counts_boundary() {
-        run(
+        run_stops(
             ssx3_ee::s10::f_0030bd20__generated,
             a_wscript_man_load_state,
             0x0030_bd20,
             400,
+            32,
             &|c, r, _| {
                 zero_stack(c);
                 stream_fixture(c, r, WORLD_GET_OBJECT_SCRIPT_FUNC, 1);

@@ -27,7 +27,10 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use ssx3_ee_rt::Cpu;
+
+type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -42,7 +45,6 @@ const AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const WORLD_TRIGGER_MANAGER_IS_FLAG4: u32 = 0x002b_67d8;
 const AUDIO_RAND: u32 = 0x002a_df60;
 const AUDIO_SYSTEM_PA_SAY: u32 = 0x002a_34d0;
-const STRCMP: u32 = 0x0041_65a8;
 const WORLD_TRIGGER_GET_INFO: u32 = 0x002b_63d0;
 const WORLD_TRIGGER_GET_NAME: u32 = 0x002b_65b0;
 const WORLD_TRIGGER_GET_SPECIAL_INFO: u32 = 0x002b_6550;
@@ -62,35 +64,33 @@ const WORLD_SOUND_ADD_INSTANCE_TO_GRID: u32 = 0x002b_7318;
 /// `cWorldTriggerInstance` (`0x70` bytes) fields used here: in-use flag, object ref, volume number,
 /// audio trigger, volume, positional flag, position, audio handle, touch flag, viewport, swap
 /// string, bank/patch references and last animation frame.
-const WTI_IN_USE: u32 = 0x00;
+#[cfg(test)]
 const WTI_OBJECT_REF: u32 = 0x04;
+#[cfg(test)]
 const WTI_VOL_NUM: u32 = 0x08;
+#[cfg(test)]
 const WTI_AUDIO_TRIGGER: u32 = 0x0c;
-const WTI_VOLUME: u32 = 0x10;
-const WTI_POSITIONAL: u32 = 0x14;
-const WTI_POSITION: u32 = 0x20;
-const WTI_AUDIO_HANDLE: u32 = 0x30;
-const WTI_TOUCH: u32 = 0x34;
+#[cfg(test)]
 const WTI_VIEWPORT: u32 = 0x3c;
+#[cfg(test)]
 const WTI_SWAP_STRING: u32 = 0x40;
-const WTI_BANK_REF: u32 = 0x60;
-const WTI_PATCH_REF: u32 = 0x64;
-const WTI_LAST_FRAME: u32 = 0x68;
-const WTI_LAST_FRAME_DECREASE: u32 = 0x6c;
 const WTI_SIZE: u32 = 0x70;
 
 /// `cWorldTriggerManager` (`0x344` bytes) fields: the instance array pointer, the 200 hit-object
 /// list, its count, last-object cache, monitor flag, trigger info file, trigger table pointer and
 /// trigger count.
-const WTM_INSTANCES: u32 = 0x000;
 const WTM_HIT_OBJECTS: u32 = 0x004;
+#[cfg(test)]
 const WTM_NUM_HIT_OBJECTS: u32 = 0x324;
-const WTM_LAST_HIT_OBJECT: u32 = 0x328;
+#[cfg(test)]
 const WTM_LAST_HIT_CHECKED: u32 = 0x32c;
+#[cfg(test)]
 const WTM_LAST_HIT_RESULT: u32 = 0x330;
+#[cfg(test)]
 const WTM_MONITOR_TRIGGERS: u32 = 0x334;
-const WTM_TRIGGER_INFO_FILE: u32 = 0x338;
+#[cfg(test)]
 const WTM_TRIGGER_TABLE: u32 = 0x33c;
+#[cfg(test)]
 const WTM_NUM_TRIGGERS: u32 = 0x340;
 const WTM_HIT_OBJECTS_MAX: i64 = 200;
 
@@ -116,24 +116,17 @@ const TRIGGER_TYPE_SWAP: u32 = 3;
 /// 16-byte shared trigger-data copies are taken from `0x4ff120`.
 const WORLD_SOUND_LIST_SIZE: u32 = 0x120;
 const WORLD_SOUND_TRIGGER_DATA: u32 = 0x004f_f120;
-const WORLD_SOUND_DATA_COPY0: u32 = 0x110;
 const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 const AUDIO_TRIGGER_PA: u64 = 0x4d;
+#[cfg(test)]
 const HAS_AFTER_COLLISION_STATE_OFFSET: u32 = 0x68;
+#[cfg(test)]
 const AFTER_COLLISION_STATE_LAST: u32 = 0x6c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn wr8(c: &mut Cpu, a: u32, v: u8) {
-    c.sb(a, v as u64);
 }
 
 fn gp(c: &Cpu, off: u32) -> u32 {
@@ -181,25 +174,24 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 /// `this`.
 pub fn world_trigger_instance_ctor(c: &mut Cpu, this: u64) -> u64 {
     let t = this as u32;
-    wr32(c, t.wrapping_add(WTI_AUDIO_HANDLE), 0xffff_ffff);
-    wr32(c, t.wrapping_add(0x2c), 0x3f80_0000);
-    wr32(c, t.wrapping_add(0x00), 0);
-    wr32(c, t.wrapping_add(0x04), 0);
-    wr32(c, t.wrapping_add(0x08), 0);
-    wr32(c, t.wrapping_add(0x0c), 0);
-    wr32(c, t.wrapping_add(0x10), 0);
-    wr32(c, t.wrapping_add(0x14), 0);
-    wr32(c, t.wrapping_add(0x20), 0);
-    wr32(c, t.wrapping_add(0x24), 0);
-    wr32(c, t.wrapping_add(0x28), 0);
-    wr32(c, t.wrapping_add(WTI_TOUCH), 0);
-    wr32(c, t.wrapping_add(0x38), 0);
     let armed = c.lbu(EMPTY_TRIGGER_NAME) as u8;
-    wr32(c, t.wrapping_add(WTI_LAST_FRAME), 0xbf80_0000);
-    wr8(c, t.wrapping_add(WTI_SWAP_STRING), armed);
-    wr32(c, t.wrapping_add(WTI_BANK_REF), 0);
-    wr32(c, t.wrapping_add(WTI_PATCH_REF), 0);
-    wr32(c, t.wrapping_add(WTI_LAST_FRAME_DECREASE), 0);
+    // The position and the name are lent by address and stay on the bus.
+    c.bus.write128(t.wrapping_add(0x20), 0x3f80_0000u128 << 96);
+    c.bus.write8(t.wrapping_add(0x40), armed);
+    let inst = c.object::<WorldTriggerInstance>(t);
+    inst.audio_handle = 0xffff_ffff;
+    inst.in_use = 0;
+    inst.object_ref = 0;
+    inst.vol_num = 0;
+    inst.audio_trigger = 0;
+    inst.volume = 0;
+    inst.positional = 0;
+    inst.touch = 0;
+    inst.crowd = 0;
+    inst.last_frame = 0xbf80_0000;
+    inst.bank_ref = 0;
+    inst.patch_ref = 0;
+    inst.decrease = 0;
     this
 }
 
@@ -216,29 +208,31 @@ pub fn world_trigger_instance_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> 
 /// (0x002b4c08): the three 64-bit register arguments equal the instance's `+4`, `+8` and `+0x3c`
 /// fields (loaded sign-extended).
 pub fn world_trigger_instance_matches(c: &mut Cpu, t: u32, a: u64, b: u64, c_arg: u64) -> u32 {
-    if a != c.lw(t.wrapping_add(WTI_OBJECT_REF)) {
+    let (object_ref, vol_num, viewport) =
+        c.read_object::<WorldTriggerInstance, _>(t, |i| (i.object_ref, i.vol_num, i.viewport));
+    if a != sx(object_ref) {
         return 0;
     }
-    if b != c.lw(t.wrapping_add(WTI_VOL_NUM)) {
+    if b != sx(vol_num) {
         return 0;
     }
-    let v = c.lw(t.wrapping_add(WTI_VIEWPORT));
-    (c_arg == v) as u32
+    (c_arg == sx(viewport)) as u32
 }
 
 /// `void WorldTriggerInstance_Reset(WorldTriggerInstance* this)` (0x002b5898): reset the instance
 /// and return the armed flag byte.
 pub fn world_trigger_instance_reset(c: &mut Cpu, this: u64) -> u32 {
     let t = this as u32;
-    wr32(c, t.wrapping_add(WTI_IN_USE), 0);
-    wr32(c, t.wrapping_add(WTI_AUDIO_HANDLE), 0xffff_ffff);
-    wr32(c, t.wrapping_add(WTI_TOUCH), 0);
     let armed = c.lbu(EMPTY_TRIGGER_NAME) as u8;
-    wr32(c, t.wrapping_add(WTI_LAST_FRAME), 0xbf80_0000);
-    wr8(c, t.wrapping_add(WTI_SWAP_STRING), armed);
-    wr32(c, t.wrapping_add(WTI_LAST_FRAME_DECREASE), 0);
-    wr32(c, t.wrapping_add(WTI_BANK_REF), 0);
-    wr32(c, t.wrapping_add(WTI_PATCH_REF), 0);
+    c.bus.write8(t.wrapping_add(0x40), armed);
+    let inst = c.object::<WorldTriggerInstance>(t);
+    inst.in_use = 0;
+    inst.audio_handle = 0xffff_ffff;
+    inst.touch = 0;
+    inst.last_frame = 0xbf80_0000;
+    inst.decrease = 0;
+    inst.bank_ref = 0;
+    inst.patch_ref = 0;
     armed as u32
 }
 
@@ -283,11 +277,11 @@ pub fn world_trigger_get_name(
 /// header word) and load the trigger definitions; returns `m`.
 pub fn world_trigger_manager_ctor(c: &mut Cpu, mgr: u64) -> R<u64> {
     let this = mgr as u32;
-    wr32(c, this.wrapping_add(WTM_NUM_HIT_OBJECTS), 0);
-    wr32(c, this.wrapping_add(WTM_LAST_HIT_RESULT), 0);
-    wr32(c, this.wrapping_add(WTM_LAST_HIT_CHECKED), 0xffff_ffff);
-    wr32(c, this.wrapping_add(WTM_LAST_HIT_OBJECT), 0xffff_ffff);
-    wr32(c, this.wrapping_add(WTM_MONITOR_TRIGGERS), 1);
+    c.object::<Wtm>(this).num_hit_objects = 0;
+    c.object::<Wtm>(this).last_hit_result = 0;
+    c.object::<Wtm>(this).last_hit_checked = 0xffff_ffff;
+    c.object::<Wtm>(this).last_hit_object = 0xffff_ffff;
+    c.object::<Wtm>(this).monitor_triggers = 1;
     let block = call_words64(
         c,
         OPERATOR_NEW_NAMED,
@@ -314,8 +308,8 @@ pub fn world_trigger_manager_ctor(c: &mut Cpu, mgr: u64) -> R<u64> {
             deliver_event_here(c, 0x002b_5940);
         }
     }
-    wr32(c, this.wrapping_add(WTM_INSTANCES), array);
-    wr32(c, this.wrapping_add(WTM_TRIGGER_INFO_FILE), 0);
+    c.object::<Wtm>(this).instances = array;
+    c.object::<Wtm>(this).trigger_info_file = 0;
     call_words64(
         c,
         WORLD_TRIGGER_MANAGER_LOAD_INFO,
@@ -327,10 +321,10 @@ pub fn world_trigger_manager_ctor(c: &mut Cpu, mgr: u64) -> R<u64> {
 /// `cWorldTriggerInstance* WorldTriggerManager_FindFreeInstance(this)` (0x002b5b90): the first of
 /// the 40 instances whose in-use word is zero, or null.
 pub fn world_trigger_manager_find_free_instance(c: &mut Cpu, mgr: u32) -> u32 {
-    let mut p = rd32(c, mgr);
+    let mut p = c.read_object::<Wtm, _>(mgr, |m| m.instances);
     let mut index: i32 = 0;
     loop {
-        let active = rd32(c, p);
+        let active = c.read_object::<WorldTriggerInstance, _>(p, |i| i.in_use);
         index = index.wrapping_add(1);
         if active != 0 {
             let more = (index as i64) < 40;
@@ -359,9 +353,9 @@ pub fn world_trigger_manager_find_instance(
     let mut off: u32 = 0;
     let mut count: i32 = 0;
     loop {
-        let array = rd32(c, mgr);
+        let array = c.read_object::<Wtm, _>(mgr, |m| m.instances);
         let inst = off.wrapping_add(array);
-        let active = rd32(c, inst);
+        let active = c.read_object::<WorldTriggerInstance, _>(inst, |i| i.in_use);
         if active != 0 {
             let m = call_words64(
                 c,
@@ -370,7 +364,7 @@ pub fn world_trigger_manager_find_instance(
             )?;
             count = count.wrapping_add(1);
             if m != 0 {
-                let array2 = rd32(c, mgr);
+                let array2 = c.read_object::<Wtm, _>(mgr, |m| m.instances);
                 return Ok(off.wrapping_add(array2));
             }
         } else {
@@ -406,7 +400,7 @@ pub fn world_trigger_manager_add_trigger(
     let pos1 = c.bus.read32(pos.wrapping_add(4));
     let pos2 = c.bus.read32(pos.wrapping_add(8));
     let radius = c.f[12];
-    if rd32(c, this.wrapping_add(WTM_MONITOR_TRIGGERS)) == 0 {
+    if c.read_object::<Wtm, _>(this, |m| m.monitor_triggers) == 0 {
         return Ok(0);
     }
     let found = call_words64(
@@ -416,7 +410,7 @@ pub fn world_trigger_manager_add_trigger(
     )?;
     let inst = if found != 0 {
         let i = found as u32;
-        wr32(c, i.wrapping_add(WTI_VOLUME), radius);
+        c.object::<WorldTriggerInstance>(i).volume = radius;
         i
     } else {
         let free = call_words64(
@@ -425,21 +419,37 @@ pub fn world_trigger_manager_add_trigger(
             [mgr, a1, a2, a3, 0, 0, 0, 0],
         )?;
         let i = free as u32;
-        wr32(c, i.wrapping_add(WTI_OBJECT_REF), a1 as u32);
-        wr32(c, i.wrapping_add(WTI_IN_USE), 1);
-        wr32(c, i.wrapping_add(WTI_VOL_NUM), a2 as u32);
-        wr32(c, i.wrapping_add(WTI_VIEWPORT), a3 as u32);
-        wr32(c, i.wrapping_add(WTI_AUDIO_TRIGGER), t0);
-        wr32(c, i.wrapping_add(WTI_VOLUME), radius);
-        wr32(c, i.wrapping_add(WTI_POSITIONAL), t1);
-        let p = i.wrapping_add(WTI_POSITION);
-        wr32(c, p, pos0);
-        wr32(c, p.wrapping_add(4), pos1);
-        wr32(c, p.wrapping_add(8), pos2);
-        wr32(c, p.wrapping_add(12), 0x3f80_0000);
+        if i == 0 {
+            // The pool is full: the old body stored at null without adopting it.
+            c.bus.write32(0x04, a1 as u32);
+            c.bus.write32(0x00, 1);
+            c.bus.write32(0x08, a2 as u32);
+            c.bus.write32(0x3c, a3 as u32);
+            c.bus.write32(0x0c, t0);
+            c.bus.write32(0x10, radius);
+            c.bus.write32(0x14, t1);
+            c.bus.write32(0x20, pos0);
+            c.bus.write32(0x24, pos1);
+            c.bus.write32(0x28, pos2);
+            c.bus.write32(0x2c, 0x3f80_0000);
+            c.bus.write32(0x34, 1);
+            return Ok(1);
+        }
+        let inst = c.object::<WorldTriggerInstance>(i);
+        inst.object_ref = a1 as u32;
+        inst.in_use = 1;
+        inst.vol_num = a2 as u32;
+        inst.viewport = a3 as u32;
+        inst.audio_trigger = t0;
+        inst.volume = radius;
+        inst.positional = t1;
+        c.bus.write32(i.wrapping_add(0x20), pos0);
+        c.bus.write32(i.wrapping_add(0x24), pos1);
+        c.bus.write32(i.wrapping_add(0x28), pos2);
+        c.bus.write32(i.wrapping_add(0x2c), 0x3f80_0000);
         i
     };
-    wr32(c, inst.wrapping_add(WTI_TOUCH), 1);
+    c.object::<WorldTriggerInstance>(inst).touch = 1;
     Ok(1)
 }
 
@@ -449,13 +459,13 @@ pub fn world_trigger_manager_stop_all(c: &mut Cpu, mgr: u32) -> R<()> {
     let mut off: u32 = 0;
     let mut rem: i32 = 0x27;
     loop {
-        let array = rd32(c, mgr);
+        let array = c.read_object::<Wtm, _>(mgr, |m| m.instances);
         let slot = array.wrapping_add(off);
-        let active = rd32(c, slot);
+        let active = c.read_object::<WorldTriggerInstance, _>(slot, |i| i.in_use);
         rem = rem.wrapping_sub(1);
         if active == 1 {
-            wr32(c, slot, 0);
-            let array2 = rd32(c, mgr);
+            c.object::<WorldTriggerInstance>(slot).in_use = 0;
+            let array2 = c.read_object::<Wtm, _>(mgr, |m| m.instances);
             let inst = sx(array2.wrapping_add(off)) as u32;
             call_words64(
                 c,
@@ -493,13 +503,13 @@ pub fn world_trigger_manager_trigger_to_patch(
     let patch_p = patch_out as u32;
     let noaudio_p = no_audio_out as u32;
     wr32(c, noaudio_p, 0);
-    let count = c.lw(this.wrapping_add(WTM_NUM_TRIGGERS));
+    let count = sx(c.read_object::<Wtm, _>(this, |m| m.num_triggers));
     if !((idx as i64) < (count as i64)) {
         wr32(c, bank_p, 0);
         wr32(c, patch_p, 0);
         return Ok(0);
     }
-    let table = c.lw(this.wrapping_add(WTM_TRIGGER_TABLE));
+    let table = sx(c.read_object::<Wtm, _>(this, |m| m.trigger_table));
     let s2 = (idx as u32).wrapping_shl(3);
     let entry = s2.wrapping_add(table as u32);
     let typ = c.lw(entry.wrapping_add(TTP_TYPE));
@@ -512,7 +522,7 @@ pub fn world_trigger_manager_trigger_to_patch(
         let obj = c.lw(entry.wrapping_add(TTP_DATA)) as u32;
         let bank = c.lw(obj.wrapping_add(RANDOM_BANK));
         wr32(c, bank_p, bank as u32);
-        let table2 = c.lw(this.wrapping_add(WTM_TRIGGER_TABLE));
+        let table2 = sx(c.read_object::<Wtm, _>(this, |m| m.trigger_table));
         let entry2 = s2.wrapping_add(table2 as u32);
         let obj2 = c.lw(entry2.wrapping_add(TTP_DATA)) as u32;
         let patch = c.lw(obj2.wrapping_add(RANDOM_PATCH0));
@@ -532,7 +542,7 @@ pub fn world_trigger_manager_trigger_to_patch(
         let v0 = c.lw(v1 as u32);
         let rand_obj = c.lw((v0 as u32).wrapping_add(0x1d8));
         let rnd = call_words64(c, AUDIO_RAND, [rand_obj, 0, 0, 0, 0, 0, 0, 0])?;
-        let table3 = c.lw(this.wrapping_add(WTM_TRIGGER_TABLE));
+        let table3 = sx(c.read_object::<Wtm, _>(this, |m| m.trigger_table));
         let entry3 = s2.wrapping_add(table3 as u32);
         let obj3 = c.lw(entry3.wrapping_add(TTP_DATA)) as u32;
         let weight0 = c.lw(obj3.wrapping_add(RANDOM_WEIGHT0));
@@ -628,7 +638,7 @@ pub fn trigger_to_patch_value(
     viewport: u64,
     check: u64,
 ) -> R<TriggerPatch> {
-    let count = c.lw(mgr.wrapping_add(WTM_NUM_TRIGGERS));
+    let count = sx(c.read_object::<Wtm, _>(mgr, |m| m.num_triggers));
     if !((idx as i64) < (count as i64)) {
         return Ok(TriggerPatch {
             found: 0,
@@ -637,7 +647,7 @@ pub fn trigger_to_patch_value(
             no_audio: 0,
         });
     }
-    let table = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+    let table = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
     let s2 = (idx as u32).wrapping_shl(3);
     let entry = s2.wrapping_add(table as u32);
     let typ = c.lw(entry.wrapping_add(TTP_TYPE));
@@ -653,7 +663,7 @@ pub fn trigger_to_patch_value(
     if typ == TRIGGER_TYPE_BANKED as u64 {
         let obj = c.lw(entry.wrapping_add(TTP_DATA)) as u32;
         let bank = c.lw(obj.wrapping_add(RANDOM_BANK));
-        let table2 = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let table2 = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
         let entry2 = s2.wrapping_add(table2 as u32);
         let obj2 = c.lw(entry2.wrapping_add(TTP_DATA)) as u32;
         let patch = c.lw(obj2.wrapping_add(RANDOM_PATCH0));
@@ -671,7 +681,7 @@ pub fn trigger_to_patch_value(
         let v0 = c.lw(v1 as u32);
         let rand_obj = c.lw((v0 as u32).wrapping_add(0x1d8));
         let rnd = call_words64(c, AUDIO_RAND, [rand_obj, 0, 0, 0, 0, 0, 0, 0])?;
-        let table3 = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let table3 = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
         let entry3 = s2.wrapping_add(table3 as u32);
         let obj3 = c.lw(entry3.wrapping_add(TTP_DATA)) as u32;
         let weight0 = c.lw(obj3.wrapping_add(RANDOM_WEIGHT0));
@@ -776,22 +786,19 @@ pub fn world_trigger_manager_count_active_others(c: &mut Cpu, mgr: u32, other: u
     let mut count: u32 = 0;
     let mut rem: i32 = 0x27;
     loop {
-        let array = rd32(c, mgr);
+        let array = c.read_object::<Wtm, _>(mgr, |m| m.instances);
         let inst = off.wrapping_add(array);
-        let active = rd32(c, inst);
+        let active = c.read_object::<WorldTriggerInstance, _>(inst, |i| i.in_use);
         rem = rem.wrapping_sub(1);
         if active == 1 {
-            let name = sx(inst.wrapping_add(WTI_SWAP_STRING)) as u64;
-            let cmp = call_words64(
-                c,
-                STRCMP,
-                [name, EMPTY_TRIGGER_NAME as u64, 0, 0, 0, 0, 0, 0],
-            )?;
+            // `strcmp` of the swap name against the empty name, in Rust.
+            let cmp = crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME);
             let next = count.wrapping_add(1);
             if cmp != 0 {
-                let array2 = rd32(c, mgr);
+                let array2 = c.read_object::<Wtm, _>(mgr, |m| m.instances);
                 let inst2 = off.wrapping_add(array2);
-                let trigger = c.lw(inst2.wrapping_add(WTI_AUDIO_TRIGGER));
+                let trigger =
+                    sx(c.read_object::<WorldTriggerInstance, _>(inst2, |i| i.audio_trigger));
                 if trigger != other {
                     count = next;
                 }
@@ -819,10 +826,10 @@ pub fn world_trigger_manager_is_duplicate_active(
     a2: u64,
     except: u64,
 ) -> u32 {
-    let mut p = rd32(c, mgr);
+    let mut p = c.read_object::<Wtm, _>(mgr, |m| m.instances);
     let mut index: i32 = 0;
     loop {
-        let active = rd32(c, p) == 1;
+        let active = c.read_object::<WorldTriggerInstance, _>(p, |i| i.in_use) == 1;
 
         let more = if !active {
             index = index.wrapping_add(1);
@@ -830,10 +837,10 @@ pub fn world_trigger_manager_is_duplicate_active(
         } else if sx(p) as u64 == except {
             index = index.wrapping_add(1);
             (index as i64) < 40
-        } else if c.lw(p.wrapping_add(WTI_OBJECT_REF)) != a1 {
+        } else if sx(c.read_object::<WorldTriggerInstance, _>(p, |i| i.object_ref)) != a1 {
             index = index.wrapping_add(1);
             (index as i64) < 40
-        } else if c.lw(p.wrapping_add(WTI_VOL_NUM)) != a2 {
+        } else if sx(c.read_object::<WorldTriggerInstance, _>(p, |i| i.vol_num)) != a2 {
             index = index.wrapping_add(1);
             (index as i64) < 40
         } else {
@@ -856,7 +863,7 @@ fn world_trigger_flag_at(c: &mut Cpu, mgr: u32, idx: u64, field: u32) -> u32 {
     if idx < 2 {
         return 0;
     }
-    let table = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+    let table = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
     let entry = (idx as u32).wrapping_shl(3).wrapping_add(table as u32);
     let obj = c.lw(entry.wrapping_add(TTP_DATA));
     let word = c.lw((obj as u32).wrapping_add(field));
@@ -876,25 +883,31 @@ pub fn world_trigger_manager_is_trigger_flag8(c: &mut Cpu, mgr: u32, idx: u64) -
 /// `bool WorldTriggerManager_ObjectHit(this, inst)` (0x002b6808): update the cached last checked
 /// object and report whether `id` (whole 64-bit register) is in the hit-object list.
 pub fn world_trigger_manager_was_played(c: &mut Cpu, mgr: u32, id: u64) -> u32 {
-    let last = c.lw(mgr.wrapping_add(WTM_LAST_HIT_CHECKED));
+    let last = sx(c.read_object::<Wtm, _>(mgr, |m| m.last_hit_checked));
     if id != last {
-        let count = c.lw(mgr.wrapping_add(WTM_NUM_HIT_OBJECTS));
+        let count = sx(c.read_object::<Wtm, _>(mgr, |m| m.num_hit_objects));
         let mut index: i32 = (count as u32).wrapping_sub(1) as i32;
         let negative = (index as i64) < 0;
-        wr32(c, mgr.wrapping_add(WTM_LAST_HIT_CHECKED), id as u32);
+        c.object::<Wtm>(mgr).last_hit_checked = id as u32;
         if !negative {
-            let off = (index as u32).wrapping_shl(2);
-            let mut p = mgr.wrapping_add(off).wrapping_add(WTM_HIT_OBJECTS);
             loop {
-                let word = c.lw(p);
+                // The old walk reads the list from its last entry down; a count past the
+                // 200 words (the game caps it in `MarkPlayed`) reads what follows them.
+                let word = if index < 200 {
+                    sx(c.read_object::<Wtm, _>(mgr, |m| m.hit_objects[index as usize]))
+                } else {
+                    let at = mgr
+                        .wrapping_add((index as u32).wrapping_shl(2))
+                        .wrapping_add(WTM_HIT_OBJECTS);
+                    c.peek_at(&[at], |c| c.lw(at))
+                };
                 let hit = word == id;
                 index = index.wrapping_sub(1);
                 if hit {
-                    wr32(c, mgr.wrapping_add(WTM_LAST_HIT_RESULT), 1);
+                    c.object::<Wtm>(mgr).last_hit_result = 1;
                     return 1;
                 }
                 let more = (index as i64) >= 0;
-                p = p.wrapping_sub(4);
                 if more {
                     if event_due(c) {
                         deliver_event_here(c, 0x002b_6848);
@@ -904,10 +917,10 @@ pub fn world_trigger_manager_was_played(c: &mut Cpu, mgr: u32, id: u64) -> u32 {
                 }
             }
         }
-        wr32(c, mgr.wrapping_add(WTM_LAST_HIT_RESULT), 0);
+        c.object::<Wtm>(mgr).last_hit_result = 0;
         0
     } else {
-        c.lw(mgr.wrapping_add(WTM_LAST_HIT_RESULT)) as u32
+        sx(c.read_object::<Wtm, _>(mgr, |m| m.last_hit_result)) as u32
     }
 }
 
@@ -924,26 +937,33 @@ pub fn world_trigger_manager_mark_played(c: &mut Cpu, mgr: u64, id: u64) -> R<()
     if played != 0 {
         return Ok(());
     }
-    let count = c.lw(this.wrapping_add(WTM_NUM_HIT_OBJECTS));
+    let count = sx(c.read_object::<Wtm, _>(this, |m| m.num_hit_objects));
     if (count as i64) < WTM_HIT_OBJECTS_MAX {
-        let off = (count as u32).wrapping_shl(2);
-        let slot = this.wrapping_add(off).wrapping_add(WTM_HIT_OBJECTS);
-        wr32(c, slot, id as u32);
-        let count2 = c.lw(this.wrapping_add(WTM_NUM_HIT_OBJECTS));
+        if (0..200).contains(&(count as i64)) {
+            c.object::<Wtm>(this).hit_objects[count as usize] = id as u32;
+        } else {
+            // A negative count (the game never makes one) wrote before the list;
+            // that word is lent for the store.
+            let slot = this
+                .wrapping_add((count as u32).wrapping_shl(2))
+                .wrapping_add(WTM_HIT_OBJECTS);
+            c.lend_at(&[slot], |c| wr32(c, slot, id as u32));
+        }
+        let count2 = sx(c.read_object::<Wtm, _>(this, |m| m.num_hit_objects));
         let next = sx((count2 as u32).wrapping_add(1));
-        wr32(c, this.wrapping_add(WTM_NUM_HIT_OBJECTS), next as u32);
+        c.object::<Wtm>(this).num_hit_objects = next as u32;
     }
-    wr32(c, this.wrapping_add(WTM_LAST_HIT_CHECKED), 0xffff_ffff);
+    c.object::<Wtm>(this).last_hit_checked = 0xffff_ffff;
     Ok(())
 }
 
 /// `void WorldTriggerManager_ResetStates(this)` (0x002b6900): clear the hit-object count/result
 /// and set both last-object cache words to -1.
 pub fn world_trigger_manager_reset_played_list(c: &mut Cpu, mgr: u32) {
-    wr32(c, mgr.wrapping_add(WTM_LAST_HIT_RESULT), 0);
-    wr32(c, mgr.wrapping_add(WTM_LAST_HIT_CHECKED), 0xffff_ffff);
-    wr32(c, mgr.wrapping_add(WTM_NUM_HIT_OBJECTS), 0);
-    wr32(c, mgr.wrapping_add(WTM_LAST_HIT_OBJECT), 0xffff_ffff);
+    c.object::<Wtm>(mgr).last_hit_result = 0;
+    c.object::<Wtm>(mgr).last_hit_checked = 0xffff_ffff;
+    c.object::<Wtm>(mgr).num_hit_objects = 0;
+    c.object::<Wtm>(mgr).last_hit_object = 0xffff_ffff;
 }
 
 /// `bool WorldTriggerManager_ObjectRefFirstFrame(this, objectRef, inst)` (0x002b69b8): call the
@@ -960,10 +980,8 @@ pub fn world_trigger_manager_check_crossing(
     }
     let state = state_arg as u32;
     let obj2 = c.lw((obj1 as u32).wrapping_add(0xc));
-    let threshold = FpuF32(
-        c.bus
-            .read32(state.wrapping_add(HAS_AFTER_COLLISION_STATE_OFFSET)),
-    );
+    // The tracked frame is taken typed before the animation query runs.
+    let threshold = FpuF32(c.read_object::<WorldTriggerInstance, _>(state, |i| i.last_frame));
     let delta = c.lh((obj2 as u32).wrapping_add(0xf0)) as u32;
     let func = c.lw((obj2 as u32).wrapping_add(0xf4)) as u32;
     let adjusted = (obj1 as u32).wrapping_add(delta);
@@ -975,10 +993,13 @@ pub fn world_trigger_manager_check_crossing(
     let lt = FpuF32(c.f[0]).lt(threshold);
     crate::abi::set_fcc(c, lt);
     let cond = lt as u32;
-    let was_zero = rd32(c, state.wrapping_add(AFTER_COLLISION_STATE_LAST)) == 0;
+    // The last-cond word is read typed after the query (it may have rewritten it).
+    let was_zero = c.read_object::<WorldTriggerInstance, _>(state, |i| i.decrease) == 0;
     let change = if was_zero { 0 } else { cond ^ 1 };
-    wr32(c, state.wrapping_add(AFTER_COLLISION_STATE_LAST), cond);
-    c.swc1(0, state.wrapping_add(HAS_AFTER_COLLISION_STATE_OFFSET));
+    let f0 = c.f[0];
+    let inst = c.object::<WorldTriggerInstance>(state);
+    inst.decrease = cond;
+    inst.last_frame = f0;
     Ok(change)
 }
 
@@ -987,20 +1008,20 @@ pub fn world_trigger_manager_check_crossing(
 pub fn world_trigger_manager_flag_all_active(c: &mut Cpu, mgr: u32) {
     let mut off: u32 = 0;
     let mut rem: i32 = 0x27;
-    let mut base = rd32(c, mgr);
+    let mut base = c.read_object::<Wtm, _>(mgr, |m| m.instances);
     loop {
         rem = rem.wrapping_sub(1);
         let slot = base.wrapping_add(off);
-        let active = rd32(c, slot);
+        let active = c.read_object::<WorldTriggerInstance, _>(slot, |i| i.in_use);
         if active == 1 {
-            wr32(c, slot.wrapping_add(WTI_TOUCH), active);
+            c.object::<WorldTriggerInstance>(slot).touch = active;
         }
         let more = (rem as i64) >= 0;
         // The old loop re-reads *mgr before delivering its back-edge event, then uses that value
         // for the next slot.
         off = off.wrapping_add(WTI_SIZE);
         if more {
-            base = rd32(c, mgr);
+            base = c.read_object::<Wtm, _>(mgr, |m| m.instances);
             if event_due(c) {
                 deliver_event_here(c, 0x002b_6a78);
             }
@@ -1018,9 +1039,13 @@ pub fn world_trigger_manager_flag_all_active(c: &mut Cpu, mgr: u32) {
 pub fn c_world_sound_ctor(c: &mut Cpu, this: u64) -> u64 {
     let mut p = this as u32;
     for i in 0..2 {
-        wr32(c, p, 0);
-        let data = c.bus.read128(WORLD_SOUND_TRIGGER_DATA);
-        c.bus.write128(p.wrapping_add(WORLD_SOUND_DATA_COPY0), data);
+        let data: [u32; 4] = std::array::from_fn(|k| {
+            c.bus
+                .read32(WORLD_SOUND_TRIGGER_DATA.wrapping_add(4 * k as u32))
+        });
+        let list = c.object::<WorldSoundList>(p);
+        list.count = 0;
+        list.pos = data;
         p = sx(p.wrapping_add(WORLD_SOUND_LIST_SIZE)) as u32;
         if i == 0 && event_due(c) {
             deliver_event_here(c, 0x002b_6ab8);
@@ -1097,18 +1122,24 @@ pub fn c_world_sound_insert_emitters(c: &mut Cpu, this: u64, list: u64, count: u
 pub fn c_world_sound_remove_emitter(c: &mut Cpu, this: u32, inst: u64) {
     for list in 0..2u32 {
         let base = this.wrapping_add(list.wrapping_mul(WORLD_SOUND_LIST_SIZE));
-        let count = c.lw(base) as i64;
+        let count = c.read_object::<WorldSoundList, _>(base, |l| l.count) as i32 as i64;
         if count > 0 {
             let mut index: i32 = 0;
-            let mut p = base.wrapping_add(4);
             loop {
-                let v = c.lw(p);
+                // The count is re-read each round, as the old body did: nothing in the loop
+                // writes it, but the view must not outlive a callee that could.
+                let v = crate::sound_state::world_sound_list_entry(c, base, index as u32);
                 index = index.wrapping_add(1);
-                if v == inst {
-                    wr32(c, p, 0);
+                if sx(v) as u64 == inst {
+                    if index <= 67 {
+                        c.object::<WorldSoundList>(base).ids[(index - 1) as usize] = 0;
+                    } else {
+                        let at = base.wrapping_add(4 * index as u32);
+                        c.lend_at(&[at], |c| wr32(c, at, 0));
+                    }
                 }
-                let more = (index as i64) < (c.lw(base) as i64);
-                p = p.wrapping_add(4);
+                let more = (index as i64)
+                    < (c.read_object::<WorldSoundList, _>(base, |l| l.count) as i32 as i64);
                 if !more {
                     break;
                 }
@@ -1506,6 +1537,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::sound_state::{WorldTriggerManager, adopt_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1838,6 +1870,30 @@ mod tests {
             c.bus.write64(RESULT, 0);
             fix(c, &mut r, seed);
         });
+    }
+
+    fn run_calls_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+                c.pc = entry;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                c.bus.write64(RESULT, 0);
+                fix(c, &mut r, seed);
+            },
+            count_others_map,
+            &[],
+        );
     }
 
     macro_rules! v0_pair {
@@ -2269,6 +2325,41 @@ mod tests {
         );
     }
 
+    // A full pool (FindFree answered null) stores at null without adopting it.
+    #[test]
+    fn world_trigger_manager_add_trigger_full_pool() {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 7, MAGIC as u64 ^ 0x002b_5c68, 0);
+        c.pc = 0x002b_5c68;
+        c.g[RA][0] = sx(0x0040_0000);
+        arm(&mut c);
+        let mgr = FIX + 0x1000;
+        let pos = FIX + 0x2000;
+        fill_random(&mut c, &mut r, mgr, 0x344 / 4);
+        fill_random(&mut c, &mut r, pos, 0x20 / 4);
+        put32(&mut c, mgr + WTM_MONITOR_TRIGGERS, 1);
+        put64(&mut c, CFG_ANS_FIND_INST, 0);
+        put64(&mut c, CFG_ANS_FIND_FREE, 0);
+        put32(&mut c, CFG_POS_ADDR, pos);
+        raw_args(
+            &mut c,
+            &[
+                sx(mgr) as u64,
+                0x1111,
+                0x2222,
+                0x3333,
+                0,
+                0,
+                sx(pos) as u64,
+                0,
+            ],
+        );
+        a_world_trigger_manager_add_trigger(&mut c);
+        assert!(c.live_object::<WorldTriggerInstance>(0).is_none());
+        assert_eq!(c.bus.read32(0x04), 0x1111);
+        assert_eq!(c.bus.read32(0x00), 1);
+    }
+
     // --- WorldTriggerManager_StopAll. ----------------------------------------------------------
 
     // Branches: active == 1 stops/clears each slot (reloading the array pointer), active != 1
@@ -2496,9 +2587,16 @@ mod tests {
     // trigger number equal to `other` (skip), active non-empty different (count), high-word
     // non-canonical `other` (never equal), and the strcmp fake repointing the manager's array
     // pointer mid-walk on some seeds.
+    fn count_others_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_65a8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn world_trigger_manager_count_active_others_boundary() {
-        run_calls(
+        run_calls_mapped(
             old_count_others,
             new_count_others,
             0x002b_6630,
@@ -2544,7 +2642,10 @@ mod tests {
                     2 => sx(0xffff_ffff) as u64,
                     _ => rand64(r) | 1,
                 };
-                put32(c, CFG_STRCMP_MUTATE, (seed % 3 == 0) as u32);
+                // The compare is in Rust on the typed side (no `strcmp` call to change the
+                // array pointer through), so the mid-walk repoint is not armed; the walk
+                // still re-reads the array pointer after every compare.
+                put32(c, CFG_STRCMP_MUTATE, 0);
                 put32(c, CFG_MGR_ADDR, mgr);
                 put32(c, CFG_ALT_ARRAY, alt);
                 c.g[A0][0] = sx(mgr);
@@ -2733,7 +2834,12 @@ mod tests {
     // 64-bit id comparisons including a high-word-only id.
     #[test]
     fn world_trigger_manager_was_played_boundary() {
-        run_leaf(old_was_played, new_was_played, 120, &|c, r, seed| {
+        // The manager is live, as in the game.
+        let old = |c: &mut Cpu| {
+            c.release_object(FIX + 0x1000);
+            old_was_played(c);
+        };
+        run_leaf(old, new_was_played, 120, &|c, r, seed| {
             let mgr = FIX + 0x1000;
             fill_random(c, r, mgr, 0x340 / 4);
             let count: u32 = match seed % 8 {
@@ -2794,6 +2900,12 @@ mod tests {
             if seed % 11 == 0 {
                 id = sx(last) as u64;
             }
+            if seed % 16 == 7 {
+                // One more than the list holds: its last entry is the count.
+                put32(c, mgr + WTM_NUM_HIT_OBJECTS, 201);
+                id = 201;
+            }
+            adopt_stale::<WorldTriggerManager>(c, mgr);
             raw_args(c, &[sx(mgr) as u64, id, 0, 0, 0, 0, 0, 0]);
         });
     }
@@ -2861,12 +2973,20 @@ mod tests {
 
     // --- WorldTriggerManager_CheckCrossing (ObjectRefFirstFrame). -------------------------------
 
-    v0_pair!(
-        old_check_crossing,
-        new_check_crossing,
-        ssx3_ee::s08::f_002b69b8__generated,
-        a_world_trigger_manager_check_crossing
-    );
+    // The fixture seeds a live history that disagrees with RAM; the generated side
+    // releases it before it runs, so only the typed side can see it.
+    fn old_check_crossing(c: &mut Cpu) {
+        let state = c.g[A2][0] as u32;
+        c.release_object(state);
+        ssx3_ee::s08::f_002b69b8__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+    fn new_check_crossing(c: &mut Cpu) {
+        a_world_trigger_manager_check_crossing(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
 
     // Branches: trigger +0xc null (early 0, no call); virtual call reached with positive and
     // negative signed delta; f0 < threshold true/false; previous state word zero/nonzero (four
@@ -2913,6 +3033,11 @@ mod tests {
                             1 + (r.next_u32() & 0xff)
                         },
                     );
+                    // The live history disagrees with RAM: the typed side must read
+                    // its own last-frame/decrease, not the bytes.
+                    let inst = c.object::<WorldTriggerInstance>(state);
+                    inst.last_frame = if want_lt { 0x3f00_0000 } else { 0x4000_0000 };
+                    inst.decrease = if was_zero { 7 } else { 0 };
                 }
                 c.g[A0][0] = rand64(r);
                 c.g[A1][0] = sx(trig);
@@ -3125,7 +3250,11 @@ mod tests {
     #[test]
     fn c_world_sound_remove_emitter_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002b77c0__generated,
+            |c| {
+                c.release_object(FIX + 0x1000);
+                c.release_object(FIX + 0x1000 + WORLD_SOUND_LIST_SIZE);
+                ssx3_ee::s08::f_002b77c0__generated(c);
+            },
             a_c_world_sound_remove_emitter,
             64,
             &|c, r, seed| {
@@ -3146,17 +3275,21 @@ mod tests {
                         1 => 1,
                         2 => 2,
                         3 => 4,
+                        // Past the 67 ids: the position, then the next list.
+                        _ if l == 0 && seed % 2 == 0 => [68, 72][seed as usize / 2 % 2],
                         _ => 6,
                     };
                     put32(c, base, count);
                     for j in 0..count {
                         let mut w = r.next_u32();
-                        if j == 0 || (j == 2 && count > 2) {
+                        if j == 0 || (j == 2 && count > 2) || j == 67 {
                             w = p_word;
                         }
                         put32(c, base + 4 + 4 * j, w);
                     }
                 }
+                adopt_stale::<WorldSoundList>(c, this);
+                adopt_stale::<WorldSoundList>(c, this + WORLD_SOUND_LIST_SIZE);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = p_inst;
             },

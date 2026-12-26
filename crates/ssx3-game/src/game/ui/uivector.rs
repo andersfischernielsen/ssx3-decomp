@@ -3,8 +3,6 @@
 
 use crate::call::guest;
 
-pub(crate) use crate::game::object::railmodifier::reset_vtable_and_delete;
-
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -17,68 +15,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
     ui_object_anim_loop_tail,
     "UIObject_AnimLoopTail",
 )];
-
-// ---------------------------------------------------------------------------
-// Callees (addresses the generated body reaches through the function table).
-
-pub(crate) mod callee {}
-
-/// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {}
-
-// ---------------------------------------------------------------------------
-// Field offsets.
-
-// ---------------------------------------------------------------------------
-// UI widget flags.
-
-// ---------------------------------------------------------------------------
-// UI vec3 accessors and colour.
-
-// ---------------------------------------------------------------------------
-// UI construction / teardown.
-
-// ---------------------------------------------------------------------------
-// UI groups / menus.
-
-// ---------------------------------------------------------------------------
-// UIVector_Render (0x3a39f8)
-
-// ---------------------------------------------------------------------------
-// UIVector_SetAnimParam (0x3a36d0)
-
-// ---------------------------------------------------------------------------
-// UIIcon_dtor
-
-/// `UISound_BaseDtor(self, flags)` (0x3a4da8): publish the sound base
-/// vtable (`0x46dd60`) in word 0 and free the object when bit 0 of `flags`
-/// is set.
-pub fn ui_sound_base_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        reset_vtable_and_delete(c, 0x003a_4dcc, 0x0046_dd60, 0)
-    });
-}
-
-/// Vtables the constructors store at +8 (or +0x48 for the list links), as
-/// `0x490000 + the immediate` in the generated bodies.
-#[allow(dead_code)]
-pub(crate) const CT_VT_LISTBOX: u32 = 0x0049_4798;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_STATE: u32 = 0x0049_46c8;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCREEN: u32 = 0x0049_4670;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_TEXT: u32 = 0x0049_4588;
-
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCROLL: u32 = 0x0049_44c8;
-
-/// The vtable a screen's child lists point at (`+0x48`, `+0xb4` list).
-#[allow(dead_code)]
-pub(crate) const CT_VT_SCREEN_LIST: u32 = 0x0049_49e8;
 
 /// `UIObject_AnimLoopTail` (0x003a0274): the shared loop tail of the `setChannelDataKCP`
 /// style loops: `t0 += 1`, `a2 += 4`, again from 0x3a0168 while `t0 < count`, else return.
@@ -127,8 +63,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::Rng;
 
-    pub(crate) use crate::game::object::railmodifier::tests::destructor_setup;
-
     use ssx3_ee as ee;
 
     // -----------------------------------------------------------------------
@@ -143,16 +77,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes;
 
     use crate::difftest::events::driven;
-
-    #[test]
-    fn ui_sound_base_dtor_matches() {
-        check(
-            ee::s13::f_003a4da8__generated,
-            ui_sound_base_dtor,
-            200,
-            &|c, seed| destructor_setup(c, seed, 0x003a_4da8),
-        );
-    }
 
     driven!(gen_ui_list_box_ctor_2, ee::s13::f_003a55d8__generated);
 

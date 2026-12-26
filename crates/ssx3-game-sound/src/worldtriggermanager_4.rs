@@ -29,6 +29,7 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
 use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -70,16 +71,23 @@ const OC325_TRIGGER_STRIDE: [u32; 4] = [0x1c, 0x30, 0x30, 0x18];
 
 /// `WorldTriggerManager`: trigger table pointer (`+0x33c`), 8-byte `{type, info}` entries, type
 /// 3 muted; last event (`+0x328`).
+#[cfg(test)]
 const WTM_TRIGGERS: u32 = 0x33c;
+#[cfg(test)]
 const WTM_LAST_EVENT: u32 = 0x328;
 const WTM_TYPE_MUTED: u32 = 3;
 
 /// `sWorldTrigger70` (world trigger instance): sound handle, crowd-source flag, active byte,
 /// sound words and fade value.
+#[cfg(test)]
 const WTI_HANDLE: u32 = 0x30;
+#[cfg(test)]
 const WTI_CROWD: u32 = 0x38;
+#[cfg(test)]
 const WTI_ACTIVE: u32 = 0x40;
+#[cfg(test)]
 const WTI_SND: u32 = 0x60;
+#[cfg(test)]
 const WTI_FADE: u32 = 0x68;
 const WTI_NO_HANDLE: u32 = 0xffff_d8f1;
 
@@ -140,21 +148,22 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 pub fn c_world_sound_update(c: &mut Cpu, self_ptr: u32, listener: u32, index: u32) -> R<()> {
     let list = self_ptr.wrapping_add(index.wrapping_mul(WS_LIST_STRIDE));
     gcall(c, CWORLD_REFRESH_NEARBY_EMITTERS, [list, listener])?;
-    let mut count = c.lw(list) as i64;
+    let mut count = c.read_object::<WorldSoundList, _>(list, |l| l.count) as i32 as i64;
     if count > 0 {
         let mut i: u32 = 0;
         loop {
-            let entry_slot = list.wrapping_add(4).wrapping_add(i.wrapping_mul(4));
-            let entry = c.lw(entry_slot);
+            // The count is re-read each round, as the old body did: `ProcessEmitter` callees
+            // can remove emitters from the list while it walks.
+            let entry = crate::sound_state::world_sound_list_entry(c, list, i);
             if entry != 0 {
                 gcall(
                     c,
                     CWORLD_PROCESS_EMITTER,
-                    [self_ptr, listener, index, entry as u32],
+                    [self_ptr, listener, index, entry],
                 )?;
             }
             i = i.wrapping_add(1);
-            count = c.lw(list) as i64;
+            count = c.read_object::<WorldSoundList, _>(list, |l| l.count) as i32 as i64;
             if !((sx(i) as i64) < count) {
                 break;
             }
@@ -240,22 +249,22 @@ pub fn world_trigger_manager_play_trigger_sound(
     rider: u32,
     volume: u32,
 ) -> R<u32> {
-    let triggers = rd32(c, manager.wrapping_add(WTM_TRIGGERS));
+    let triggers = c.read_object::<WorldTriggerManager, _>(manager, |m| m.trigger_table);
     let trigger_type = rd32(c, triggers.wrapping_add(id.wrapping_shl(3)));
     if trigger_type == WTM_TYPE_MUTED {
         return Ok(u32::MAX);
     }
 
     if event != 0 {
-        let last_event = rd32(c, manager.wrapping_add(WTM_LAST_EVENT));
+        let last_event = c.read_object::<WorldTriggerManager, _>(manager, |m| m.last_hit_object);
         if event == last_event {
-            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+            c.object::<WorldTriggerManager>(manager).last_hit_object = event;
         } else {
             let flagged = gcall(c, WTM_ANY_TRIGGER_FLAGGED, [manager, event])?;
             if flagged != 0 {
                 gcall(c, WTM_MARK_PLAYED, [manager, event])?;
             }
-            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+            c.object::<WorldTriggerManager>(manager).last_hit_object = event;
         }
     }
 
@@ -565,23 +574,23 @@ fn trigger_records(c: &mut Cpu, obj: u32) -> Vec<u32> {
 /// crowd-audio source or sound instance (fading it out over 0.25 s), then reset the handle to
 /// -1, deactivate it with the global active byte, and clear the sound words/fade to -1.0f.
 pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
-    let handle_at = this.wrapping_add(WTI_HANDLE);
-    let crowd = rd32(c, this.wrapping_add(WTI_CROWD)) != 0;
+    type Wti = WorldTriggerInstance;
+    let crowd = c.read_object::<Wti, _>(this, |i| i.crowd) != 0;
     if crowd {
-        let handle = rd32(c, handle_at);
+        let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
-            let handle = rd32(c, handle_at);
+            let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(c, CROWD_AUDIO_REMOVE_SOURCE, [audio, handle])?;
         }
     } else {
-        let handle = rd32(c, handle_at);
+        let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
             let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
             let monitor = rd32(c, root);
-            let handle = rd32(c, handle_at);
+            let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(
                 c,
@@ -590,14 +599,15 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
             )?;
         }
     }
-    wr32(c, handle_at, u32::MAX);
     c.f[0] = MINUS_ONE_F32;
     let active = c.lbu(ACTIVE_BYTE_GLOBAL);
-    c.swc1(0, this.wrapping_add(WTI_FADE));
-    c.sb(this.wrapping_add(WTI_ACTIVE), active);
-    wr32(c, this.wrapping_add(WTI_SND + 0xc), 0);
-    wr32(c, this.wrapping_add(WTI_SND), 0);
-    wr32(c, this.wrapping_add(WTI_SND + 4), 0);
+    c.bus.write8(this.wrapping_add(0x40), active as u8);
+    let inst = c.object::<Wti>(this);
+    inst.audio_handle = u32::MAX;
+    inst.last_frame = MINUS_ONE_F32;
+    inst.decrease = 0;
+    inst.bank_ref = 0;
+    inst.patch_ref = 0;
     Ok(())
 }
 
@@ -703,6 +713,7 @@ mod tests {
     const CFG_MUTATE: u32 = 0x24;
     const CFG_AFTER: u32 = 0x28;
     const CFG_J_REFRESH_A1: u32 = 0x2c;
+    const CFG_J_ENTRIES: u32 = 0x30;
 
     const UPDATE_ENTRY: u32 = 0x002b_7848;
     const FALLOFF_ENTRY: u32 = 0x002b_82b8;
@@ -743,6 +754,9 @@ mod tests {
             answer(c, 0)
         };
         fake_process s08 OVERRIDE_002B7908 f_002b7908__generated |c| {
+            let seen = c.bus.read32(CFG + CFG_J_ENTRIES).rotate_left(5);
+            let entry = c.g[A3][0] as u32;
+            put(c, CFG + CFG_J_ENTRIES, seen ^ entry);
             if c.bus.read32(CFG + CFG_MUTATE) != 0 {
                 let self_ = c.g[A0][0] as u32;
                 let idx = c.g[A2][0] as u32;
@@ -894,6 +908,7 @@ mod tests {
         put(c, CFG + CFG_MUTATE, 0);
         put(c, CFG + CFG_AFTER, 0);
         put(c, CFG + CFG_J_REFRESH_A1, 0);
+        put(c, CFG + CFG_J_ENTRIES, 0);
         let self_ = DATA + 0x2_0000;
         let listener = DATA + 0x2_2000 + 0x10 * (seed % 8);
         let idx = seed % 3;
@@ -918,6 +933,35 @@ mod tests {
             put(c, CFG + CFG_AFTER, (seed / 5) % 3);
         }
         set_args(c, &[self_, listener, idx, r.next_u32() | 1]);
+    }
+
+    /// More entries than the list has ids: the words after them are its position and the next
+    /// listener's list.
+    #[test]
+    fn entries_past_the_list_are_the_words_after_it() {
+        use crate::sound_state::{WorldSoundList, adopt_stale};
+        const LISTS: u32 = DATA + 0x2_0000;
+        run_calls(
+            |c| {
+                c.release_object(LISTS);
+                c.release_object(LISTS + WS_LIST_STRIDE);
+                old_update(c);
+            },
+            new_update,
+            UPDATE_ENTRY,
+            8,
+            |c, r, seed| {
+                setup_update(c, r, 0);
+                for at in (0..2 * WS_LIST_STRIDE).step_by(4) {
+                    put(c, LISTS + at, r.next_u32());
+                }
+                put(c, LISTS, [68, 72][seed as usize % 2]);
+                adopt_stale::<WorldSoundList>(c, LISTS);
+                adopt_stale::<WorldSoundList>(c, LISTS + WS_LIST_STRIDE);
+                put(c, CFG + CFG_MUTATE, 0);
+                set_args(c, &[LISTS, DATA + 0x2_2000, 0]);
+            },
+        );
     }
 
     #[test]

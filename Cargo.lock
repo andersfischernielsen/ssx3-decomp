@@ -2361,6 +2361,7 @@ dependencies = [
  "ssx3-game-render",
  "ssx3-game-replay",
  "ssx3-game-seg",
+ "ssx3-game-sound",
  "ssx3-game-sys",
  "ssx3-game-ui",
  "ssx3-game-util",
@@ -2473,6 +2474,7 @@ dependencies = [
  "ssx3-game-seg",
  "ssx3-game-sys",
  "ssx3-game-util",
+ "ssx3-game-visualfx",
  "ssx3-ps2",
 ]
 
@@ -2528,6 +2530,7 @@ dependencies = [
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-ps2",
+ "ssx3-vu",
 ]
 
 [[package]]
@@ -2630,6 +2633,7 @@ dependencies = [
  "ssx3-game-base",
  "ssx3-game-input",
  "ssx3-ps2",
+ "ssx3-vu",
 ]
 
 [[package]]

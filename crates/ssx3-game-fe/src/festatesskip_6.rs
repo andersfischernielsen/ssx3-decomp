@@ -1879,10 +1879,10 @@ mod tests {
         c.bus.write32(LAST_INDEX, 0);
         c.bus.write32(
             UNWIND_AT,
-            if seed % 6 != 5 {
+            if seed % 3 != 2 {
                 u32::MAX
             } else {
-                (seed / 6) % 130
+                (seed / 3) % 251
             },
         );
         for off in (0..0x4000).step_by(4) {
@@ -1908,6 +1908,7 @@ mod tests {
         fill_words(c, &mut r, HUD_FONT2, 0x100);
         fill_words(c, &mut r, HUD_WORLD, 0x100);
         fill_words(c, &mut r, HUD_MANAGER, 0x100);
+        set_gp(c, GP_WORLD, HUD_WORLD);
         put(c, HUD_WORLD + 0x84, HUD_MANAGER);
         put(c, HUD_WORLD + 0x8c, HUD_LOCALE);
         put(c, HUD_MANAGER + 0xc, HUD_RIDERS);
@@ -1931,7 +1932,8 @@ mod tests {
         c.bus.write16(HUD_RENDERER_VT + 0x1ca, 0);
         put(c, HUD_RENDERER_VT + 0x1cc, VIRT_RENDERER2);
         fill_words(c, &mut r, HUD_RIDERS, 0x200);
-        let count = sel(seed, 2, &[0u32, 1, 2, 3, 1, 2, 0, 2, 1, 3]);
+        // The AI has two players at most: the typed body halts past its table.
+        let count = sel(seed, 2, &[0u32, 1, 2, 2, 1, 2, 0, 2, 1, 2]);
         put(c, HUD_RIDERS + 0x7c, count);
         for i in 0..4u32 {
             let obj = HUD_ROBJECTS + 0x100 * i;
@@ -2031,7 +2033,7 @@ mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            360,
+            7530,
             &|c, seed| init_setup(c, seed, 0x001e_9ad0),
             map,
             &skip,

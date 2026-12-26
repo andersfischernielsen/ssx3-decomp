@@ -26,7 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
@@ -150,9 +150,6 @@ const NEW_RACE: u32 = 0x0053_5bc8;
 const NEW_RACE_GAME_MODE: u32 = 0x48;
 const NEW_RACE_GAME_PATH: u32 = 0x49;
 const NEW_RACE_GAME_EVENT: u32 = 0x4a;
-/// The rider: the view index (`+0x870`) and `mDidNotFinish` (`+0x480`).
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_DID_NOT_FINISH: u32 = 0x480;
 /// `gp`-relative globals: `gSSXAudio` (`+0x410`), `SSXApp` (`-0x848`), `gWorldTriggerManager`
 /// (`+0x21e4`), and the two channel-volume steps (`-0x4628`, `-0x4624`).
 const GP_AUDIO: i32 = 0x410;
@@ -596,7 +593,7 @@ pub fn snd_load_queue_finish_current(c: &mut Cpu, this: u32, flush: u32) -> R<()
 /// rider that did not finish, play the place announcement (speech or celebration by race event,
 /// game path and heat or race-finished); finally record the heat result in the world circuit.
 pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    let view = rd32(c, rider.wrapping_add(RIDER_VIEW_INDEX));
+    let view = read_rider(c, rider, |r| r.view_index) as u32;
     if gcall(c, FIND_RIDER, [this, view])? != rider {
         return Ok(());
     }
@@ -604,7 +601,7 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
     let cheer_view = if replay {
         0
     } else {
-        rd32(c, rider.wrapping_add(RIDER_VIEW_INDEX))
+        read_rider(c, rider, |r| r.view_index) as u32
     };
     let audio = rd32(c, gp(c).wrapping_add(GP_AUDIO as u32));
     gcall(c, PLAY_TRICK_CHEER, [audio, 2, cheer_view])?;
@@ -636,7 +633,7 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
 
     let be = gcall(c, BE_GET_BE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    if rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH)) == 0 {
+    if read_rider(c, rider, |r| r.did_not_finish) == 0 {
         let race_event = gcall(c, IS_RACE_EVENT, [this])? != 0;
         let speech = if race_event {
             0
@@ -885,7 +882,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use ssx3_game_base::race::Rider;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_DID_NOT_FINISH: u32 = 0x480;
 
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x2590;
@@ -1651,6 +1654,7 @@ mod tests {
             rider + RIDER_DID_NOT_FINISH,
             if finished { r.next_u32() | 1 } else { 0 },
         );
+        hold_live::<Rider>(c, rider);
         set_res(c, R_FIND, if seed % 7 == 0 { rider + 0x40 } else { rider });
         set_res(c, R_REPLAY, ((seed / 2) % 2) as u32);
         set_res(c, R_MUSIC_ENABLED, (((seed / 3) % 4) != 0) as u32);

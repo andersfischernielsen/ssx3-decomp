@@ -18,6 +18,8 @@ pub mod all_in_one_fe;
 pub mod audio_lock_support;
 pub mod audio_update_support;
 pub mod backend_interface_support;
+#[cfg(test)]
+pub mod event_names;
 pub mod feasyncfile;
 pub mod feasyncfile_2;
 pub mod feasyncfile_3;

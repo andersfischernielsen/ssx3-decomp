@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn draw_board_wake_boundary() {
         install_fakes();
-        fakes::boundary(old_draw, new_draw, 200, &|c, seed| {
+        let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, 0x0038_83b8, 0);
             fill(c, &mut r, GM, 0x6c00 / 4);
             fill(c, &mut r, TOP, 0x40 / 4);
@@ -1329,6 +1329,17 @@ mod tests {
                 1 => 0x4049_0fdb,
                 _ => r.next_u32(),
             };
-        });
+        };
+        fakes::boundary(old_draw, new_draw, 200, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_draw,
+            new_draw,
+            120,
+            6,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 }

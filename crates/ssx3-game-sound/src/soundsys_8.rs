@@ -844,7 +844,7 @@ mod tests {
 
     // MIDIBanks_PushPlayParams fixture: DATA + 0x17000 .. 0x1f000.
     const MIDI_BANKS: u32 = DATA + 0x17000;
-    const MIDI_TRACK: u32 = DATA + 0x1a000;
+    const MIDI_TRACK_AT: u32 = DATA + 0x1a000;
     const MIDI_DEST: u32 = DATA + 0x1c000;
     const MIDI_ARRAYS: u32 = DATA + 0x1d000;
     const MIDI_SLOTS: u32 = DATA + 0x1e000;
@@ -1160,15 +1160,15 @@ mod tests {
             0x002a_8450,
             80,
             &|c, r, seed| {
-                fill(c, r, MIDI_TRACK, 0x300 / 4);
+                fill(c, r, MIDI_TRACK_AT, 0x300 / 4);
                 fill(c, r, MIDI_DEST, 0x200 / 4);
                 fill(c, r, MIDI_ARRAYS, 0x800 / 4);
                 fill(c, r, MIDI_SLOTS, 0x200 / 4);
                 fill(c, r, MIDI_PARAM, 4);
                 let cursor = seed % 4;
-                c.bus.write32(MIDI_TRACK + MIDI_CURSOR, cursor);
+                c.bus.write32(MIDI_TRACK_AT + MIDI_CURSOR, cursor);
                 c.bus
-                    .write32(MIDI_TRACK + MIDI_DESC + MIDI_RECORD_BASE, MIDI_DEST);
+                    .write32(MIDI_TRACK_AT + MIDI_DESC + MIDI_RECORD_BASE, MIDI_DEST);
                 let fields = [
                     MIDI_DESC_34,
                     MIDI_DESC_38,
@@ -1185,10 +1185,12 @@ mod tests {
                     MIDI_DESC_84,
                 ];
                 for (i, off) in fields.iter().enumerate() {
-                    c.bus
-                        .write32(MIDI_TRACK + MIDI_DESC + off, MIDI_ARRAYS + 0x80 * i as u32);
+                    c.bus.write32(
+                        MIDI_TRACK_AT + MIDI_DESC + off,
+                        MIDI_ARRAYS + 0x80 * i as u32,
+                    );
                 }
-                c.bus.write32(MIDI_BANKS + MIDI_TRACK, MIDI_TRACK);
+                c.bus.write32(MIDI_BANKS + MIDI_TRACK, MIDI_TRACK_AT);
                 c.bus.write32(MIDI_BANKS + MIDI_TRACK_SLOTS, MIDI_SLOTS);
                 set_args(c, &[MIDI_BANKS, MIDI_PARAM, seed % 16]);
             },

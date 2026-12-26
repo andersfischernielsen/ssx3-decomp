@@ -765,105 +765,109 @@ mod tests {
 
     #[test]
     fn avalanche_sample_history_boundary() {
-        fakes::boundary_mapped(
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed);
+            let len = 3 + (seed % 6);
+            let len_f = if seed % 5 == 4 {
+                len as f32 + 0.5
+            } else {
+                len as f32
+            };
+
+            for i in 0..(0x300u32 / 4) {
+                put32(c, SELF + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x120u32 / 4) {
+                put32(c, DATA_REC + 4 * i, r.next_u32());
+            }
+            put32(c, DATA_REC + AVSH_D_LENGTH, len_f.to_bits());
+            let life = match seed % 4 {
+                0 => 1000.0f32.to_bits(),
+                1 => 0.1f32.to_bits(),
+                2 => (len as f32).to_bits(),
+                _ => f32::from_bits(r.f32(20.0)).abs().to_bits(),
+            };
+            put32(c, DATA_REC + 0x104, life);
+            put32(c, DATA_REC + 0x108, r.f32(2.0));
+            let mode: u16 = if seed % 3 == 0 {
+                2
+            } else {
+                (r.next_u32() & 0xffff) as u16
+            };
+            put16(c, DATA_REC + 0xf0, mode);
+            let rate = match seed % 5 {
+                1 => 0.25f32,
+                2 => 0.5f32,
+                3 => 4.0f32,
+                4 => 2.0f32,
+                _ => 1.0f32,
+            };
+            put32(c, DATA_REC + AVSH_D_RATE, rate.to_bits());
+            put_vec(
+                c,
+                DATA_REC + AVSH_D_START,
+                [r.f32(5.0), r.f32(5.0), r.f32(5.0), r.f32(5.0)],
+            );
+            put32(c, DATA_REC + AVSH_D_FRAMES, FRAMES);
+            fill(c, &mut r, FRAMES, 0x40);
+            for i in 0..(len + 3) {
+                let rec = FRAMES + 10 * i;
+                if seed % 4 == 0 || (seed % 7 == 0 && i % 2 == 0) {
+                    put8(c, rec + FRAME_AXIS_X, 0);
+                    put8(c, rec + FRAME_AXIS_Y, 0);
+                    put8(c, rec + FRAME_AXIS_Z, 0);
+                } else if r.next_u32() % 5 == 0 {
+                    put8(c, rec + FRAME_AXIS_X, 0x40);
+                }
+            }
+
+            let target = (seed / 2) % (len + 2);
+            let target_eff = if target + 1 >= len { len - 2 } else { target };
+            let frame_now = match (seed / 3) % 5 {
+                0 => target_eff,
+                1 => 0,
+                2 => target_eff + 1,
+                3 => target_eff.saturating_sub(1),
+                _ => r.next_u32() % (len + 1),
+            };
+            put32(c, SELF + AVSH_FRAME, frame_now);
+            put32(c, SELF + AVSH_EMITTING, if seed % 3 != 1 { 1 } else { 0 });
+            put_vec(
+                c,
+                SELF + AVSH_POS,
+                [r.f32(9.0), r.f32(9.0), r.f32(9.0), r.f32(9.0)],
+            );
+            for i in 0..16u32 {
+                put32(c, SELF + AVSH_MAT + 4 * i, r.f32(4.0));
+            }
+            put32(c, SELF + AVSH_FADE, r.f32(1.0));
+            put32(c, SELF + AVSH_DATA, DATA_REC);
+            for i in 0..(0x60u32 / 4) {
+                put32(c, OUT + 4 * i, 0xdead_0000 + i);
+            }
+
+            let frac = [0.0f32, 0.25, 0.75][(seed % 3) as usize];
+            c.g[A0][0] = OUT as u64;
+            let high = match seed % 4 {
+                0 => 0u64,
+                1 => 0xdead_beef_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                _ => (r.next_u32() as u64) << 32,
+            };
+            c.g[A1][0] = high | SELF as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            c.f[12] = ((target as f32 + frac) / 30.0f32).to_bits();
+            c.f[13] = r.edge_f32();
+        };
+        fakes::boundary_mapped(old_sample, new_sample, 160, &setup, drop_sin_cos, &[]);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
             old_sample,
             new_sample,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                let len = 3 + (seed % 6);
-                let len_f = if seed % 5 == 4 {
-                    len as f32 + 0.5
-                } else {
-                    len as f32
-                };
-
-                for i in 0..(0x300u32 / 4) {
-                    put32(c, SELF + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x120u32 / 4) {
-                    put32(c, DATA_REC + 4 * i, r.next_u32());
-                }
-                put32(c, DATA_REC + AVSH_D_LENGTH, len_f.to_bits());
-                let life = match seed % 4 {
-                    0 => 1000.0f32.to_bits(),
-                    1 => 0.1f32.to_bits(),
-                    2 => (len as f32).to_bits(),
-                    _ => f32::from_bits(r.f32(20.0)).abs().to_bits(),
-                };
-                put32(c, DATA_REC + 0x104, life);
-                put32(c, DATA_REC + 0x108, r.f32(2.0));
-                let mode: u16 = if seed % 3 == 0 {
-                    2
-                } else {
-                    (r.next_u32() & 0xffff) as u16
-                };
-                put16(c, DATA_REC + 0xf0, mode);
-                let rate = match seed % 5 {
-                    1 => 0.25f32,
-                    2 => 0.5f32,
-                    3 => 4.0f32,
-                    4 => 2.0f32,
-                    _ => 1.0f32,
-                };
-                put32(c, DATA_REC + AVSH_D_RATE, rate.to_bits());
-                put_vec(
-                    c,
-                    DATA_REC + AVSH_D_START,
-                    [r.f32(5.0), r.f32(5.0), r.f32(5.0), r.f32(5.0)],
-                );
-                put32(c, DATA_REC + AVSH_D_FRAMES, FRAMES);
-                fill(c, &mut r, FRAMES, 0x40);
-                for i in 0..(len + 3) {
-                    let rec = FRAMES + 10 * i;
-                    if seed % 4 == 0 || (seed % 7 == 0 && i % 2 == 0) {
-                        put8(c, rec + FRAME_AXIS_X, 0);
-                        put8(c, rec + FRAME_AXIS_Y, 0);
-                        put8(c, rec + FRAME_AXIS_Z, 0);
-                    } else if r.next_u32() % 5 == 0 {
-                        put8(c, rec + FRAME_AXIS_X, 0x40);
-                    }
-                }
-
-                let target = (seed / 2) % (len + 2);
-                let target_eff = if target + 1 >= len { len - 2 } else { target };
-                let frame_now = match (seed / 3) % 5 {
-                    0 => target_eff,
-                    1 => 0,
-                    2 => target_eff + 1,
-                    3 => target_eff.saturating_sub(1),
-                    _ => r.next_u32() % (len + 1),
-                };
-                put32(c, SELF + AVSH_FRAME, frame_now);
-                put32(c, SELF + AVSH_EMITTING, if seed % 3 != 1 { 1 } else { 0 });
-                put_vec(
-                    c,
-                    SELF + AVSH_POS,
-                    [r.f32(9.0), r.f32(9.0), r.f32(9.0), r.f32(9.0)],
-                );
-                for i in 0..16u32 {
-                    put32(c, SELF + AVSH_MAT + 4 * i, r.f32(4.0));
-                }
-                put32(c, SELF + AVSH_FADE, r.f32(1.0));
-                put32(c, SELF + AVSH_DATA, DATA_REC);
-                for i in 0..(0x60u32 / 4) {
-                    put32(c, OUT + 4 * i, 0xdead_0000 + i);
-                }
-
-                let frac = [0.0f32, 0.25, 0.75][(seed % 3) as usize];
-                c.g[A0][0] = OUT as u64;
-                let high = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0xdead_beef_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    _ => (r.next_u32() as u64) << 32,
-                };
-                c.g[A1][0] = high | SELF as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                c.f[12] = ((target as f32 + frac) / 30.0f32).to_bits();
-                c.f[13] = r.edge_f32();
-            },
+            480,
+            24,
+            &setup,
             drop_sin_cos,
             &[],
         );

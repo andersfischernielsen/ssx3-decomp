@@ -18,10 +18,12 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::debouncenode::{CrowdGroup3d, group_count, group_key, group_mode, group_slots};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,7 +56,6 @@ const CTRL_MODE: u32 = 0x04;
 const CTRL_MODE_HALF: u32 = 0x10;
 const CTRL_MODE_MASK: u32 = 0xffff_ff83;
 const CTRL_MODE_SET: u32 = 0x4;
-const MOD_INSTANCE: u32 = 0x08;
 const MOD_NODE_LIST: u32 = 0x68;
 const LIST_COUNT: u32 = 0x20;
 const LIST_FIRST: u32 = 0x24;
@@ -67,11 +68,16 @@ const DRAW_PRIORITY: u64 = 10;
 const GROUP_SIZE: u32 = 0x1f4;
 const GROUP_COUNT: u32 = 5;
 const GROUP_TOTAL: u32 = GROUP_COUNT * GROUP_SIZE;
+#[cfg(test)]
 const GROUP_COUNT_FIELD: u32 = 0x0;
 const GROUP_KEY: u32 = 0x8;
+#[cfg(test)]
 const GROUP_SLOTS: u32 = 0xc;
+#[cfg(test)]
 const GROUP_VALUE_BASE: u32 = 0x10;
+#[cfg(test)]
 const GROUP_DIVISOR: u32 = 0x114;
+#[cfg(test)]
 const SLOT_STRIDE: u32 = 8;
 const SLOT_COUNT: u32 = 32;
 const BLOCK_KEY_LIST: u32 = 0x80;
@@ -103,10 +109,6 @@ const DEBOUNCE_FIELD_2: u32 = 0x30;
 const SAVE_BYTES: u64 = 4;
 
 // Spline modifier / track lookup.
-const SPLINE_ID: u32 = 0x0;
-const SPLINE_INDEX: u32 = 0x4;
-const SPLINE_NODE: u32 = 0x8;
-const SPLINE_LENGTH: u32 = 0xc;
 const TRACK_NODE_VALUE: u32 = 0x24;
 
 // Loop back-edge heads (event delivery points).
@@ -176,9 +178,8 @@ fn instance_key(c: &mut Cpu, block: u32) -> u32 {
 /// Compare the instance key against group `i`'s key word (loaded sign-extended, as generated).
 fn group_key_matches(c: &mut Cpu, block: u32, self_low: u32, i: u32) -> bool {
     let key = instance_key(c, block) as u64;
-    let group_key = c.lw(self_low
-        .wrapping_add(GROUP_KEY)
-        .wrapping_add(i.wrapping_mul(GROUP_SIZE)));
+    let group = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
+    let group_key = group_key(c, group);
     key == group_key
 }
 
@@ -194,8 +195,8 @@ pub fn multi_spline_modifier_debug_draw_path(c: &mut Cpu, this_full: u64, arg_fu
     let gp = c.g[GP][0] as u32;
     let world_full = c.lw(gp.wrapping_add(GP_WAKE_WORLD));
     let world = world_full as u32;
-    let holder = rd32(c, this.wrapping_add(MOD_INSTANCE));
-    let list = rd32(c, holder.wrapping_add(MOD_NODE_LIST));
+    let key = c.read_object(this, |f: &PathFollower| f.key);
+    let list = rd32(c, key.wrapping_add(MOD_NODE_LIST));
     let count_full = c.lw(list.wrapping_add(LIST_COUNT));
     let first_node_full = c.lw(list.wrapping_add(LIST_FIRST));
 
@@ -244,7 +245,7 @@ fn crowd_walk_groups(c: &mut Cpu, this_full: u64, callee: u32, head: u32) -> R<(
     let mut group_full = this_full;
     for i in 0..GROUP_COUNT {
         let group_lo = group_full as u32;
-        if c.lw(group_lo.wrapping_add(GROUP_KEY)) != u64::MAX {
+        if group_key(c, group_lo) != u64::MAX {
             call_full(c, callee, [group_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
         group_full = sx(group_lo.wrapping_add(GROUP_SIZE));
@@ -281,13 +282,15 @@ pub fn crowd_man3d_save_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
         let stream_vt = rd32(c, stream_low);
         let (delta, target) = vtable_slot(c, stream_vt, STREAM_WRITE_DELTA);
         let receiver = sx(stream_low.wrapping_add(delta));
+        // The stream reads the key word from guest RAM.
+        c.release_object(group_full as u32);
         call_full(
             c,
             target,
             [receiver, id_addr_full, SAVE_BYTES, 0, 0, 0, 0, 0],
         )?;
         let group_lo = group_full as u32;
-        let id = c.lw(group_lo.wrapping_add(GROUP_KEY));
+        let id = group_key(c, group_lo);
         if id != u64::MAX {
             call_full(
                 c,
@@ -429,16 +432,15 @@ pub fn debounce_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 
 // --- SplineModifier_InitPath (0x3451c0). ------------------------------------------------------
 
-/// `void SplineModifier_InitPath(SplineFollow* self, u32 id)` (0x3451c0): store the track id,
-/// resolve the track node through the world instance's model sets (`sets[id & 0xff]`, then
-/// `refs[id >> 8]`), cache the word at node `+0x24` in `self + 8`, clear the key index
-/// (`self + 4`), and store `SplineModifier_GetPathLength(self)`'s raw float bits at `self + 0xc`.
+/// `void SplineModifier_InitPath(PathFollower* self, u32 id)` (0x3451c0): put the follower on the
+/// first key of path `id`, found through the world instance's model sets (`sets[id & 0xff]`, then
+/// `refs[id >> 8]`, then the word at node `+0x24`), and keep the length
+/// `SplineModifier_GetPathLength(self)` answers.
 pub fn spline_modifier_init_path(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(SPLINE_ID), id_full);
+    let id = id_full as u32;
     let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
     let world = rd32(c, cell as u32);
-    let id = rd32(c, this.wrapping_add(SPLINE_ID));
     let sets = rd32(c, world.wrapping_add(WORLD_SETS));
     let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_shl(2)));
     let block = if set == 0 {
@@ -448,11 +450,13 @@ pub fn spline_modifier_init_path(c: &mut Cpu, this_full: u64, id_full: u64) -> R
         let word = rd32(c, refs.wrapping_add((id >> 8).wrapping_shl(2)));
         (word >> 8).wrapping_shl(2)
     };
-    let value = rd32(c, block.wrapping_add(TRACK_NODE_VALUE));
-    wr32(c, this.wrapping_add(SPLINE_INDEX), 0);
-    wr32(c, this.wrapping_add(SPLINE_NODE), value);
+    let key = rd32(c, block.wrapping_add(TRACK_NODE_VALUE));
+    c.with_view(this, |f: &mut PathFollower| {
+        (f.id, f.index, f.key) = (id, 0, key);
+    });
     call_full(c, SPLINE_GET_PATH_LENGTH, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    c.swc1(0, this.wrapping_add(SPLINE_LENGTH));
+    let length = f32::from_bits(c.f[0]);
+    c.with_view(this, |f: &mut PathFollower| f.length = length);
     Ok(())
 }
 
@@ -473,12 +477,10 @@ pub fn debounce_v36(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R
 fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R<()> {
     let id = id_full as u32;
     let group_full = sx(group_lo);
+    let slots = group_slots(c, group_lo);
     let mut empty_slot = None;
     for slot in 0..SLOT_COUNT {
-        let slot_id_addr = group_lo
-            .wrapping_add(GROUP_SLOTS)
-            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-        if rd32(c, slot_id_addr) == u32::MAX {
+        if slots[slot as usize][0] == u32::MAX {
             empty_slot = Some(slot);
             break;
         }
@@ -490,7 +492,7 @@ fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R
         return Ok(());
     };
 
-    if (c.lw(group_lo.wrapping_add(GROUP_COUNT_FIELD)) as i64) <= 0 {
+    if i64::from(group_count(c, group_lo)) <= 0 {
         call_full(c, CROWD_GROUP_INIT, [group_full, id_full, 0, 0, 0, 0, 0, 0])?;
     }
 
@@ -498,35 +500,26 @@ fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R
     let flags = rd32(c, block.wrapping_add(BLOCK_FLAGS));
     wr32(c, block.wrapping_add(BLOCK_FLAGS), (flags & !2) | 4);
 
-    let slot_id_addr = group_lo
-        .wrapping_add(GROUP_SLOTS)
-        .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-    wr32(c, slot_id_addr, id);
-    let value_addr = group_lo
-        .wrapping_add(GROUP_VALUE_BASE)
-        .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-    if c.lw(group_lo.wrapping_add(GROUP_DIVISOR)) != 0 {
+    let divisor = group_mode(c, group_lo);
+    let value = if divisor != 0 {
         let rand = call_full(c, RAND_NEXT, [0; 8])?;
-        let divisor = rd32(c, group_lo.wrapping_add(GROUP_DIVISOR));
-        let n = rand as u32;
-        let value = if divisor == 0 { n } else { n % divisor };
-        wr32(c, value_addr, value);
+        (rand as u32) % divisor
     } else {
-        wr32(c, value_addr, 0);
-    }
-    let count = rd32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD)).wrapping_add(1);
-    wr32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD), count);
+        0
+    };
+    c.object::<CrowdGroup3d>(group_lo)
+        .set_slot_and_count(slot, id, value);
     Ok(())
 }
 
 /// `void CrowdMan3d_AddInstance(CrowdMan3d* self, u32 id)` (0x343c60): look the instance up in
 /// the world's model tables; if a group's key (`+8`) equals the instance key (`lw(block + 0x80)
-/// >> 8`), add the instance to that group. Otherwise find the first unused group (key word -1),
+/// shifted right by 8), add the instance to that group. Otherwise find the first unused group (key word -1),
 /// store the instance key in it and add the instance there. Adding finds the first empty slot
 /// (`id == -1`), initialises the group when its count is not positive (`CrowdMan3d_GroupInit`),
 /// redoes the lookup for the block flags (`clear bit 1, set bit 2`), stores the id, chooses the
 /// slot value (`rand % count` when the divisor at `+0x114` is non-zero, else 0), and increments
-/// > > the group count.
+/// the group count.
 pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let self_low = this_full as u32;
     let id = id_full as u32;
@@ -550,10 +543,8 @@ pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<
     // No matching group: take the first unused group (key word -1) and key it to the instance.
     let mut unused = None;
     for i in 0..GROUP_COUNT {
-        let key_addr = self_low
-            .wrapping_add(GROUP_KEY)
-            .wrapping_add(i.wrapping_mul(GROUP_SIZE));
-        if c.lw(key_addr) == u64::MAX {
+        let group = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
+        if group_key(c, group) == u64::MAX {
             unused = Some(i);
             break;
         }
@@ -566,7 +557,7 @@ pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<
     };
     let group_lo = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
     let key = instance_key(c, block);
-    wr32(c, group_lo.wrapping_add(GROUP_KEY), key);
+    c.object::<CrowdGroup3d>(group_lo).key = key as i32;
     add_group_slot(c, group_lo, id_full, ADD_SLOT2_LOOP_HEAD)
 }
 
@@ -598,30 +589,28 @@ pub fn crowd_man3d_remove_instance(c: &mut Cpu, this_full: u64, id_full: u64) ->
     let group_lo = self_low.wrapping_add(group_index.wrapping_mul(GROUP_SIZE));
     let group_full = sx(group_lo);
 
+    let slots = group_slots(c, group_lo);
     let mut matched_slot = None;
     for slot in 0..SLOT_COUNT {
-        let slot_id_addr = group_lo
-            .wrapping_add(GROUP_SLOTS)
-            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-        if c.lw(slot_id_addr) == id_full {
-            matched_slot = Some(slot_id_addr);
+        if sx(slots[slot as usize][0]) == id_full {
+            matched_slot = Some(slot);
             break;
         }
         if slot + 1 < SLOT_COUNT && event_due(c) {
             deliver_event_here(c, REMOVE_SLOT_LOOP_HEAD);
         }
     }
-    let Some(slot_id_addr) = matched_slot else {
+    let Some(slot) = matched_slot else {
         return Ok(());
     };
 
     let block = lookup_instance_block(c, id)?;
     let flags = rd32(c, block.wrapping_add(BLOCK_FLAGS));
     wr32(c, block.wrapping_add(BLOCK_FLAGS), (flags & !4) | 2);
-    wr32(c, slot_id_addr, u32::MAX);
-    let count = rd32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD)).wrapping_sub(1);
-    wr32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD), count);
-    if (count as i32) <= 0 {
+    let count = c
+        .object::<CrowdGroup3d>(group_lo)
+        .clear_slot_and_count(slot);
+    if count <= 0 {
         call_full(
             c,
             CROWD_GROUP_FREE_MESHES,
@@ -765,10 +754,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::spline3d::spline_modifier_get_path_length;
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `debouncenode_2`).
     const GATE: u32 = DATA + 0x2b40;
@@ -786,6 +777,10 @@ mod tests {
     const CFG_STREAM_NEW_VT: u32 = CFG + 0x2c;
     const CFG_MUT_FROM_A1: u32 = CFG + 0x30;
     const CFG_MUT_VAL: u32 = CFG + 0x34;
+    /// Five consecutive incoming key words land at CFG + 0x40, indexed by call count;
+    /// only the last of the five used to survive comparison.
+    const CFG_MUT_INCOMING: u32 = CFG + 0x40;
+    const CFG_MUT_INDEX: u32 = CFG + 0x58;
     const CFG_RET: u32 = CFG + 0x38;
 
     const RESULT: u32 = F + 0x80;
@@ -840,6 +835,7 @@ mod tests {
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
+                fakes::may_unwind($c);
             }
         };
     }
@@ -868,6 +864,7 @@ mod tests {
                 }
                 zero_v0(c);
                 c.pc = c.g[RA][0] as u32;
+                fakes::may_unwind(c);
             }
         };
     }
@@ -900,6 +897,11 @@ mod tests {
         if stream != 0 && new_vt != 0 {
             c.bus.write32(stream, new_vt);
         }
+        // Record the incoming key words in call order, then apply the configured mutation.
+        let incoming = c.bus.read32(c.g[A1][0] as u32);
+        let index = c.bus.read32(CFG_MUT_INDEX);
+        c.bus.write32(CFG_MUT_INCOMING + 4 * index, incoming);
+        c.bus.write32(CFG_MUT_INDEX, index + 1);
         if c.bus.read32(CFG_MUT_FROM_A1) != 0 {
             let addr = c.g[A1][0] as u32;
             let val = c.bus.read32(CFG_MUT_VAL);
@@ -910,6 +912,13 @@ mod tests {
 
     gated_fake!(fake_group_free_tail, s11, f_00344800__generated, |c| {
         c.g[V0][0] = c.bus.read64(CFG_RET);
+    });
+
+    // The typed callee on both sides, as in the game: the generated one would read the block of a
+    // live follower.
+    gated_fake!(typed_get_path_length, s11, f_003454e8__generated, |c| {
+        let this = c.g[A0][0] as u32;
+        c.f[0] = spline_modifier_get_path_length(c, this).0;
     });
 
     fn arm(c: &mut Cpu) {
@@ -926,6 +935,7 @@ mod tests {
                 };
             }
             install!(s11, OVERRIDE_00345638, fake_is_node_visible);
+            install!(s11, OVERRIDE_003454E8, typed_get_path_length);
             install!(s11, OVERRIDE_003449F0, fake_group_update);
             install!(s11, OVERRIDE_00344E18, fake_group_render);
             install!(s11, OVERRIDE_00344FC0, fake_group_save);
@@ -982,6 +992,14 @@ mod tests {
         };
     }
 
+    // --- The path follower as a live object. --------------------------------------------------
+
+    /// The old bodies work on the block: they get the live follower's words.
+    fn follower_released(c: &mut Cpu, body: GuestFn) {
+        c.release_object(c.g[A0][0] as u32);
+        body(c);
+    }
+
     // --- MultiSplineModifier_DebugDrawPath. ---------------------------------------------------
     // Branches: count <= 0 (-1 and 0) and positive 1..4; each node hidden (IsNodeVisible == 0)
     // and visible (draw slot called); signed v-table delta extremes; whole `this`/`arg` lanes.
@@ -989,7 +1007,7 @@ mod tests {
     pair_void!(
         old_debug_draw_path,
         new_debug_draw_path,
-        ssx3_ee::s11::f_00345430__generated,
+        |c: &mut Cpu| follower_released(c, ssx3_ee::s11::f_00345430__generated),
         a_multi_spline_modifier_debug_draw_path
     );
 
@@ -1014,7 +1032,10 @@ mod tests {
             put32(c, GAME_GP + GP_WAKE_WORLD, world);
             put32(c, world + WORLD_CTRL, ctrl);
             put32(c, world + WORLD_RENDERER, vt);
-            put32(c, this + MOD_INSTANCE, holder);
+            put32(c, this + 0x8, holder);
+            if r.next_u32() % 2 == 0 {
+                make_follower_live(c, this);
+            }
             put32(c, holder + MOD_NODE_LIST, list);
             let count: i32 = match seed % 5 {
                 0 => 0,
@@ -1129,55 +1150,75 @@ mod tests {
         a_crowd_man3d_save_state
     );
 
+    /// The generated body reads and writes RAM only: the live groups go back there first.
+    fn old_crowd_save_state_released(c: &mut Cpu) {
+        for i in 0..GROUP_COUNT {
+            c.release_object(c.g[A0][0] as u32 + i * GROUP_SIZE);
+        }
+        old_crowd_save_state(c);
+    }
+
     #[test]
     fn crowd_man3d_save_state_boundary() {
         const ENTRY: u32 = 0x0034_41a8;
-        fakes::boundary(
-            old_crowd_save_state,
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, ENTRY);
+            let groups = F + 0x1000;
+            let stream = F + 0x2000;
+            let vt1 = F + 0x2100;
+            let vt2 = F + 0x2200;
+            fill(c, &mut r, groups, GROUP_TOTAL / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt1, 0x20 / 4);
+            fill(c, &mut r, vt2, 0x20 / 4);
+            for i in 0..GROUP_COUNT {
+                let group = groups + i * GROUP_SIZE;
+                let unused = (seed >> i) & 1 == 0;
+                put32(
+                    c,
+                    group + GROUP_KEY,
+                    if unused {
+                        u32::MAX
+                    } else {
+                        r.next_u32() & 0x7fff_ffff
+                    },
+                );
+                if (seed + i) % 3 == 0 {
+                    // A live typed group whose block holds another key: the stream has to
+                    // get the typed one, and may change it.
+                    let group = c.object::<CrowdGroup3d>(group);
+                    group.key = if unused { seed as i32 } else { -1 };
+                }
+            }
+            put32(c, stream, vt1);
+            put16(c, vt1 + STREAM_WRITE_DELTA, delta_for(seed, &mut r) as u16);
+            put32(c, vt1 + STREAM_WRITE_FN, STREAM_WRITE);
+            put16(
+                c,
+                vt2 + STREAM_WRITE_DELTA,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, vt2 + STREAM_WRITE_FN, STREAM_WRITE);
+            put32(c, CFG_STREAM, stream);
+            put32(c, CFG_STREAM_NEW_VT, if seed % 3 == 0 { vt2 } else { 0 });
+            put32(c, CFG_MUT_FROM_A1, if seed % 5 == 0 { 1 } else { 0 });
+            put32(c, CFG_MUT_VAL, u32::MAX);
+            put64(c, CFG_WRITE_RET, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | groups as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
+        fakes::boundary(old_crowd_save_state, new_crowd_save_state, 128, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_crowd_save_state_released,
             new_crowd_save_state,
             128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let groups = F + 0x1000;
-                let stream = F + 0x2000;
-                let vt1 = F + 0x2100;
-                let vt2 = F + 0x2200;
-                fill(c, &mut r, groups, GROUP_TOTAL / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt1, 0x20 / 4);
-                fill(c, &mut r, vt2, 0x20 / 4);
-                for i in 0..GROUP_COUNT {
-                    let group = groups + i * GROUP_SIZE;
-                    let unused = (seed >> i) & 1 == 0;
-                    put32(
-                        c,
-                        group + GROUP_KEY,
-                        if unused {
-                            u32::MAX
-                        } else {
-                            r.next_u32() & 0x7fff_ffff
-                        },
-                    );
-                }
-                put32(c, stream, vt1);
-                put16(c, vt1 + STREAM_WRITE_DELTA, delta_for(seed, &mut r) as u16);
-                put32(c, vt1 + STREAM_WRITE_FN, STREAM_WRITE);
-                put16(
-                    c,
-                    vt2 + STREAM_WRITE_DELTA,
-                    delta_for(seed / 3, &mut r) as u16,
-                );
-                put32(c, vt2 + STREAM_WRITE_FN, STREAM_WRITE);
-                put32(c, CFG_STREAM, stream);
-                put32(c, CFG_STREAM_NEW_VT, if seed % 3 == 0 { vt2 } else { 0 });
-                put32(c, CFG_MUT_FROM_A1, if seed % 5 == 0 { 1 } else { 0 });
-                put32(c, CFG_MUT_VAL, u32::MAX);
-                put64(c, CFG_WRITE_RET, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | groups as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            16,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 
@@ -1325,75 +1366,99 @@ mod tests {
 
     // --- SplineModifier_InitPath. --------------------------------------------------------------
     // Branches: no set, no reference (ref word zero), valid node; node value stored at +8 from
-    // node + 0x24; GetPathLength with segment counts 0, 1, 2, 3; whole incoming lanes; the
-    // GetPathLength float bits are stored at +0xc.
+    // node + 0x24 (a key, not the node itself); GetPathLength with segment counts 0, 1, 2, 3; whole
+    // incoming lanes; the GetPathLength float bits are stored at +0xc.
 
     pair_void!(
         old_spline_init_path,
         new_spline_init_path,
-        ssx3_ee::s11::f_003451c0__generated,
+        |c: &mut Cpu| follower_released(c, ssx3_ee::s11::f_003451c0__generated),
         a_spline_modifier_init_path
     );
 
     #[test]
     fn spline_modifier_init_path_boundary() {
         const ENTRY: u32 = 0x0034_51c0;
-        fakes::boundary(
-            old_spline_init_path,
-            new_spline_init_path,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0x1000;
-                let cell = F + 0x1100;
-                let world = F + 0x1200;
-                let sets = F + 0x1300;
-                let set = F + 0x1400;
-                let refs = F + 0x1500;
-                let node = F + 0x2000;
-                let spline = F + 0x3000;
-                let segments = F + 0x4000;
-                fill(c, &mut r, this, 0x20 / 4);
-                fill(c, &mut r, world, 0x20 / 4);
-                fill(c, &mut r, sets, 0x20 / 4);
-                fill(c, &mut r, set, 0x80 / 4);
-                fill(c, &mut r, refs, 0x20 / 4);
-                fill(c, &mut r, node, 0x100 / 4);
-                fill(c, &mut r, spline, 0x40 / 4);
-                fill(c, &mut r, segments, 0x400 / 4);
-                put32(c, GAME_GP + 0x16c8, cell);
-                put32(c, cell, world);
-                put32(c, world + WORLD_SETS, sets);
+        for live in [false, true] {
+            fakes::boundary(
+                old_spline_init_path,
+                new_spline_init_path,
+                160,
+                &|c, seed| {
+                    let mut r = prepare(c, seed, ENTRY);
+                    let this = F + 0x1000;
+                    let cell = F + 0x1100;
+                    let world = F + 0x1200;
+                    let sets = F + 0x1300;
+                    let set = F + 0x1400;
+                    let refs = F + 0x1500;
+                    let node = F + 0x2000;
+                    let spline = F + 0x3000;
+                    let segments = F + 0x4000;
+                    fill(c, &mut r, this, 0x20 / 4);
+                    fill(c, &mut r, world, 0x20 / 4);
+                    fill(c, &mut r, sets, 0x20 / 4);
+                    fill(c, &mut r, set, 0x80 / 4);
+                    fill(c, &mut r, node, 0x300 / 4);
+                    fill(c, &mut r, spline, 0x100 / 4);
+                    fill(c, &mut r, segments, 0x400 / 4);
+                    put32(c, GAME_GP + 0x16c8, cell);
+                    put32(c, cell, world);
+                    put32(c, world + WORLD_SETS, sets);
 
-                let set_idx = (r.next_u32() % 4) as usize;
-                let ref_idx = (r.next_u32() % 4) as usize;
-                let id = ((ref_idx as u32) << 8) | set_idx as u32;
-                let no_set = seed % 5 == 0;
-                let no_ref = seed % 5 == 1;
-                put32(c, sets + 4 * set_idx as u32, if no_set { 0 } else { set });
-                put32(c, set + TRACK_SET_REFS, refs);
-                let ref_word = if no_ref { 0 } else { (node >> 2) << 8 };
-                put32(c, refs + 4 * ref_idx as u32, ref_word);
+                    let set_idx = (r.next_u32() % 4) as usize;
+                    // Two of the paths have a number above 0xff, as in the game: ids above 0xffff.
+                    let ref_idx = [0usize, 1, 2, 3, 0x106, 0x107][(r.next_u32() % 6) as usize];
+                    let id = ((ref_idx as u32) << 8) | set_idx as u32;
+                    let no_set = seed % 5 == 0;
+                    let no_ref = seed % 5 == 1;
+                    put32(c, sets + 4 * set_idx as u32, if no_set { 0 } else { set });
+                    put32(c, set + TRACK_SET_REFS, refs);
+                    // Three paths, each with its own first key and length: the one the id names, the one
+                    // of every other reference, and the one a missing set or reference finds at the
+                    // null block.
+                    let other = node + 0x100;
+                    for i in 0..0x108 {
+                        put32(c, refs + 4 * i, (other >> 2) << 8);
+                    }
+                    let ref_word = if no_ref { 0 } else { (node >> 2) << 8 };
+                    put32(c, refs + 4 * ref_idx as u32, ref_word);
+                    for (i, block) in [node, other, 0].into_iter().enumerate() {
+                        let i = i as u32;
+                        let (key, path) = (node + 0x100 * i + 0x30, spline + 0x40 * i);
+                        put32(c, block + TRACK_NODE_VALUE, key);
+                        put32(c, key + 0x68, path);
+                        put32(c, path + 0x20, (seed + i) % 4);
+                        put32(c, path + 0x24, segments + 0x100 * i);
+                    }
+                    for i in 0..4u32 {
+                        let seg = segments + i * 0x100;
+                        let next = if i + 1 < 4 { seg + 0x100 } else { 0 };
+                        put32(c, seg + 0x64, next);
+                        put32(c, seg + 0x0c, r.edge_f32());
+                        put32(c, seg + 0x84, r.edge_f32());
+                    }
+                    if live {
+                        make_follower_live(c, this);
+                    }
+                    c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                    c.g[A1][0] = high_bits(&mut r, seed / 2) | id as u64;
+                    c.g[A2][0] = full64(&mut r);
+                    c.g[A3][0] = full64(&mut r);
+                },
+            );
+        }
+    }
 
-                // `self + 8` receives `lw(node + 0x24)` and `GetPathLength` reads it as the node.
-                put32(c, node + TRACK_NODE_VALUE, node);
-                put32(c, node + 0x68, spline);
-                let count = seed % 4;
-                put32(c, spline + 0x20, count);
-                put32(c, spline + 0x24, segments);
-                for i in 0..4u32 {
-                    let seg = segments + i * 0x100;
-                    let next = if i + 1 < 4 { seg + 0x100 } else { 0 };
-                    put32(c, seg + 0x64, next);
-                    put32(c, seg + 0x0c, r.edge_f32());
-                    put32(c, seg + 0x84, r.edge_f32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | id as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+    // An allocation that failed (the game goes on with a null modifier): the words land where the
+    // old body put them, and no object is made there.
+    #[test]
+    fn a_null_follower_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_51c0);
+        assert!(spline_modifier_init_path(&mut c, 0, 0x102).is_ok());
+        assert!(c.live_object::<PathFollower>(0).is_none());
+        assert_eq!(c.bus.read32(0), 0x102);
     }
 
     // --- Debounce_v36. -------------------------------------------------------------------------

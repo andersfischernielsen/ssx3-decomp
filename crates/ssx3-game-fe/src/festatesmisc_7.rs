@@ -3356,6 +3356,8 @@ mod tests {
     const INSTANCE_OBJ: u32 = DATA + 0x2900;
     const WIDGETS: u32 = DATA + 0x3000;
     const STR_AREA: u32 = DATA + 0x4000;
+    /// The names the event name tables point at.
+    const EVENT_NAME_TEXT: u32 = DATA + 0xc000;
     const DEFAULTS: u32 = DATA + 0x4800;
     const ANSWERS: u32 = DATA + 0x5000;
     const COUNT: u32 = DATA + 0x5400;
@@ -4810,6 +4812,7 @@ mod tests {
         }
         match entry {
             0x001d_38f8 => {
+                crate::event_names::fill(c, EVENT_NAME_TEXT);
                 let mut names = vec![
                     la(0x0046_0000, 0x6e60),
                     la(0x004a_0000, 0x1fa8),

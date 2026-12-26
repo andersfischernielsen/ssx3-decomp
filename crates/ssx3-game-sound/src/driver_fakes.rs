@@ -69,6 +69,8 @@ pub(crate) struct Script {
     on_event: Option<Effect>,
     /// The call that also stores a word: its number, the address and the word.
     store: Option<(u32, u32, u32)>,
+    /// What a [`Script::store_at`] store means for typed state at the same address.
+    store_hook: Option<Box<dyn Fn(&mut Cpu, u32, u32)>>,
     unwind_at: Option<u32>,
     /// Callees that leave `v0` as they find it.
     keep_v0: BTreeSet<u32>,
@@ -142,6 +144,12 @@ impl Script {
     /// objects.
     pub(crate) fn store_at(&mut self, call: u32, addr: u32, value: u32) {
         self.store = Some((call, addr, value));
+    }
+
+    /// After a [`Script::store_at`] store at an address, also run this (a callee that changes
+    /// an object the typed side keeps in Rust changes the typed value there).
+    pub(crate) fn on_store(&mut self, hook: impl Fn(&mut Cpu, u32, u32) + 'static) {
+        self.store_hook = Some(Box::new(hook));
     }
 
     /// Whether this run's calls of `target` leave `v0` as they find it, unless they get an answer.
@@ -248,6 +256,8 @@ fn typed_entry(table: &[(u32, GuestFn, &str)], entry: u32) -> GuestFn {
 }
 
 fn snapshot(c: &mut Cpu) -> Vec<u32> {
+    // Typed state is compared through its view: write it back before reading the bytes.
+    c.flush_objects();
     let mut words = Vec::new();
     for range in std::iter::once(&(BASE..BASE + SPAN)).chain(row().watch) {
         words.extend(range.clone().step_by(4).map(|a| c.bus.read32(a)));
@@ -284,7 +294,15 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
     }
     if let Some((at, addr, value)) = with_script(|s| s.store) {
         if at == n {
-            c.bus.write32(addr, value);
+            let hook = with_script(|s| s.store_hook.take());
+            if let Some(hook) = hook {
+                // A callee that changes typed state changes only the live value;
+                // the generated side has no live value and writes RAM instead.
+                hook(c, addr, value);
+                with_script(|s| s.store_hook = Some(hook));
+            } else {
+                c.bus.write32(addr, value);
+            }
         }
     }
     let unwinds = with_script(|s| s.unwind_at) == Some(n);

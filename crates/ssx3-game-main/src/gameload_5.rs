@@ -33,7 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, SurfPropCache};
+use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
@@ -170,7 +170,6 @@ const NETWORK_OPT_F4: u32 = 0x04;
 const NETWORK_OPT_CHAN: u32 = 0x08;
 const NETWORK_OPT_MY_STATS: u32 = 0x330;
 const NETWORK_OPT_OPP_STATS: u32 = 0x3dc;
-const RIDER_METRIX: u32 = 0x790;
 const METRIX_STATS: u32 = 0xfc;
 const METRIX_STATS_END: u32 = 0x19c;
 
@@ -518,33 +517,37 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         let game = lw(c, app.wrapping_add(APP_GAME));
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(mine_offset / 4) as usize]);
-        let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
+        let metrix = read_rider(c, rider, |r| r.metrix);
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
         let mut dst = NETWORK_OPT.wrapping_add(NETWORK_OPT_MY_STATS);
-        if (src | dst) & 7 == 0 {
-            copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fba4);
-        } else {
-            copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fb48);
-        }
-        copy_tail12(c, src, dst);
+        c.peek_span(metrix, RiderMetrix::SIZE, |c| {
+            if (src | dst) & 7 == 0 {
+                copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fba4);
+            } else {
+                copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fb48);
+            }
+            copy_tail12(c, src, dst);
+        });
 
         // Opponent stats: the other rider's block at NETWORK_OPT + 0x3dc.
         let app = lw(c, gp_minus(c, GP_APP));
         let game = lw(c, app.wrapping_add(APP_GAME));
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(side_offset / 4) as usize]);
-        let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
+        let metrix = read_rider(c, rider, |r| r.metrix);
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
         let mut dst = NETWORK_OPT.wrapping_add(NETWORK_OPT_OPP_STATS);
         // The destination word is not 8-byte aligned, so the old aligned arm is unreachable.
-        if (src | dst) & 7 == 0 {
-            copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fc70);
-        } else {
-            copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fc1c);
-        }
-        copy_tail12(c, src, dst);
+        c.peek_span(metrix, RiderMetrix::SIZE, |c| {
+            if (src | dst) & 7 == 0 {
+                copy_aligned_block(c, &mut src, &mut dst, end, 0x0022_fc70);
+            } else {
+                copy_unaligned_block(c, &mut src, &mut dst, end, 0x0022_fc1c);
+            }
+            copy_tail12(c, src, dst);
+        });
 
         // Interface vtable slot 1 (delta at +8, function at +0xc).
         let vt = lw(c, iface.wrapping_add(0x0c));
@@ -967,11 +970,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
+    use ssx3_game_base::race::{Rider, RiderMetrix};
     use std::ptr::addr_of_mut;
+
+    // The offsets of typed fields, to fill the block.
+    const RIDER_METRIX: u32 = 0x790;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_5`).
     const GATE: u32 = DATA + 0x34c0;
@@ -1230,10 +1238,10 @@ mod tests {
     const U_IFACE_VT: u32 = F + 0x2100;
     const U_GAME: u32 = F + 0x2200;
     const U_AI: u32 = F + 0x2300;
-    const U_RIDER0: u32 = F + 0x2400;
-    const U_RIDER1: u32 = F + 0x2c00;
-    const U_METRIX0: u32 = F + 0x3400;
-    const U_METRIX1: u32 = F + 0x3604;
+    const U_RIDER0: u32 = F + 0x9000;
+    const U_RIDER1: u32 = F + 0xa000;
+    const U_METRIX0: u32 = F + 0xb000;
+    const U_METRIX1: u32 = F + 0xb204;
 
     const U_SKY: u32 = F + 0x4000;
     const U_FOG: u32 = F + 0x4100;
@@ -1379,6 +1387,10 @@ mod tests {
         put32(c, U_AI + AI_RIDERS + 4, U_RIDER1);
         put32(c, U_RIDER0 + RIDER_METRIX, U_METRIX0);
         put32(c, U_RIDER1 + RIDER_METRIX, U_METRIX1);
+        for (rider, metrix) in [(U_RIDER0, U_METRIX0), (U_RIDER1, U_METRIX1)] {
+            hold_live::<Rider>(c, rider);
+            hold_live::<RiderMetrix>(c, metrix);
+        }
 
         // Network mode: inactive, active with f4 clear, and active with chan 0/1/negative.
         let (active, f4, chan) = match seed % 6 {
@@ -1614,6 +1626,7 @@ mod tests {
         c.bus.write32(L_NEXT, p.wrapping_add(0x80));
         c.g[V0][0] = p as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_free(c: &mut Cpu) {
@@ -1622,6 +1635,7 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
@@ -1641,6 +1655,7 @@ mod tests {
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_strlen(c: &mut Cpu) {
@@ -1658,6 +1673,7 @@ mod tests {
         }
         c.g[V0][0] = n as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// `func_00144BC0(iface)`: the race record.
@@ -1671,6 +1687,7 @@ mod tests {
         }
         c.g[V0][0] = L_REC as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// `func_0022D278(sectionMan, id)`: not loaded for the first `L_LIMIT` queries.
@@ -1686,6 +1703,7 @@ mod tests {
         c.bus.write32(L_CNT, n.wrapping_add(1));
         c.g[V0][0] = (n >= c.bus.read32(L_LIMIT)) as u64;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm_load(c: &mut Cpu) {
@@ -1848,9 +1866,8 @@ mod tests {
     /// Branches: both location-name offsets, empty and non-empty names, `gp + 0xda0` as the
     /// shared empty string and as a static string (`ctor_cstr` of an empty name answers it,
     /// `dtor` frees its block, `assign` copies), 0..2 rounds of the section wait (the update,
-    /// world update and yield calls, the first pass skipping them). Not reached: callee unwinds
-    /// (the deterministic boundary fake never unwinds), an empty `OpPlus` sum (the literals are
-    /// never empty), the wait bound.
+    /// world update and yield calls, the first pass skipping them). Not reached: an empty `OpPlus`
+    /// sum (the literals are never empty), the wait bound.
     #[test]
     fn game_module_load_world_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_LOAD_CHILD";
@@ -1859,6 +1876,16 @@ mod tests {
                 old_load,
                 new_load,
                 36,
+                &|c, seed| setup_load(c, seed),
+                load_map,
+                &[],
+            );
+            // And with each call in turn not coming back, those inside the strings too.
+            fakes::boundary_mapped_unwinding(
+                old_load,
+                new_load,
+                1164,
+                97,
                 &|c, seed| setup_load(c, seed),
                 load_map,
                 &[],
@@ -1873,5 +1900,39 @@ mod tests {
             return;
         }
         in_child("game_module_load_world_boundary", CHILD_ENV);
+    }
+
+    fakes::child_callees! { no_callees: }
+
+    /// The nine calls, two of them virtual; each one unwinds.
+    #[test]
+    fn game_module_enter_unwinds() {
+        fakes::in_child(module_path!(), "game_module_enter_unwinds", || {
+            fakes::boundary_unwinding(old_enter, new_enter, 100, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x23_0050, 9);
+                no_callees();
+                const BASE: u32 = DATA + 0x4_0000;
+                let (this, app, camera, vt) =
+                    (BASE + 0x100, BASE + 0x200, BASE + 0x300, BASE + 0x400);
+                c.g[A0][0] = this as u64;
+                for off in [0x10u32, 0x94] {
+                    put32(c, this + off, r.next_u32());
+                }
+                put32(c, GAME_GP - GP_APP, app);
+                put32(c, app + 0x8c, r.next_u32());
+                for off in [GP_SCRIPT_ENGINE, GP_RENDERER] {
+                    put32(c, GAME_GP - off, r.next_u32());
+                }
+                for off in [GP_WORLD_TRIGGER_MAN, GP_SSX_AUDIO] {
+                    put32(c, GAME_GP + off, r.next_u32());
+                }
+                put32(c, GAME_GP + GP_CAMERA, camera);
+                put32(c, camera + CAMERA_VTABLE, vt);
+                for (off, target) in [(0x88, fakes::FAKE), (0x20, fakes::FAKE + 0x10)] {
+                    put16(c, vt + off, (r.next_u32() & 0xfffc) as u16);
+                    put32(c, vt + off + 4, target);
+                }
+            });
+        });
     }
 }

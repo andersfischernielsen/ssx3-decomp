@@ -4402,8 +4402,14 @@ mod tests {
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 12 { u32::MAX } else { seed % 7 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..12 => u32::MAX,
+                12..240 => seed % 7,
+                _ => fakes::late_stop(seed),
+            },
+        );
         for offset in (0..0x1000u32).step_by(4) {
             c.bus.write32(difftest::SP - 0x1000 + offset, 0);
         }
@@ -5421,6 +5427,9 @@ mod tests {
         // The event: every case of the table, the unhandled ones and one outside it.
         c.g[A1][0] = [0, widget(7) as u64, widget(7) as u64][digit(seed, 29, 3)];
         c.g[A2][0] = [5u64, 5, 6, 7, 7, 8, 12, 13, 13, 14, 15, 4][digit(seed, 30, 12)];
+        if seed >= 4800 {
+            c.bus.write32(UNWIND_AT, seed % 12);
+        }
     }
 
     // Branches: events 5 (no item, busy, wrong mode, the keyboard built once or present,
@@ -5434,7 +5443,7 @@ mod tests {
         0x0021_1bc8,
         ee::s05::f_00211bc8__generated,
         ov_screen_profile_save_pda_on_widget_action_a,
-        240,
+        7200,
         |c, seed, _rng| pda_action(c, seed)
     );
 }

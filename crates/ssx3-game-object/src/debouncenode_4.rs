@@ -34,6 +34,7 @@ use crate::deadfadenode::{
     GFX_VTABLE, GP_GRAPHICS, GP_WORLD, RENDER_FRAME, copy_global_matrix, instance_visible,
     view_cull, with_stack, write_boxes,
 };
+use crate::debouncenode::CrowdGroup3d;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -75,9 +76,13 @@ const AXIS_D: u32 = 0x004f_f150;
 const CONVEYOR_LOOP_HEAD: u32 = 0x0034_31e0;
 
 // Crowd block (`CrowdMan3d_GroupBuildMatrices`).
+#[cfg(test)]
 const CROWD_ID: u32 = 0x04;
+#[cfg(test)]
 const CROWD_OUT: u32 = 0x1e8;
+#[cfg(test)]
 const CROWD_SRC: u32 = 0x1ec;
+#[cfg(test)]
 const CROWD_GROUP: u32 = 0x1f0;
 const GROUP_COUNT: u32 = 0x04;
 const GROUP_LIST: u32 = 0x08;
@@ -415,12 +420,14 @@ pub fn conveyor_v42(c: &mut Cpu, this_full: u64, hit_full: u64) -> R<()> {
 /// scaled local matrix multiplied by the already-built parent matrix).
 pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let group = rd32(c, this.wrapping_add(CROWD_GROUP));
+    let (model_def, matrices, mesh_records) =
+        c.read_object::<CrowdGroup3d, _>(this, |g| (g.model, g.matrices, g.mesh_records));
+    let group = model_def;
     let list = rd32(c, group.wrapping_add(GROUP_LIST));
 
     let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let world = rd32(c, cell);
-    let id = rd32(c, this.wrapping_add(CROWD_ID));
+    let id = c.read_object::<CrowdGroup3d, _>(this, |g| g.model_id) as u32;
     let sets = rd32(c, world.wrapping_add(WORLD_SETS));
     let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_shl(2)));
     let instance = if set == 0 {
@@ -433,12 +440,12 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
     };
     let scale = rdf(c, instance.wrapping_add(INST_SCALE));
 
-    let group = rd32(c, this.wrapping_add(CROWD_GROUP));
     let count = c.lw(group.wrapping_add(GROUP_COUNT)) as i64;
     if count <= 0 {
         return Ok(());
     }
 
+    let out = matrices;
     let mut entry_ptr = list;
     let mut out_off: u32 = 0;
     let mut src_t2: u32 = 0;
@@ -453,12 +460,10 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
 
         if !flagged {
             if is_root {
-                let out = rd32(c, this.wrapping_add(CROWD_OUT));
                 let mat = rd32(c, entry_ptr.wrapping_add(ENTRY_MATRIX));
                 let rows = rows_at(c, mat);
                 leave_copy(c, rows);
                 write_matrix(c, out.wrapping_add(out_off), rows);
-                let out = rd32(c, this.wrapping_add(CROWD_OUT));
                 let dst = out.wrapping_add(out_off);
                 let row3 = rdq(c, dst.wrapping_add(MATRIX_ROW3));
                 wrq(
@@ -470,23 +475,21 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
                 let mat = rd32(c, entry_ptr.wrapping_add(ENTRY_MATRIX));
                 let rows = rows_at(c, mat);
                 let local = [rows[0], rows[1], rows[2], scale_translation(rows[3], scale)];
-                let out = rd32(c, this.wrapping_add(CROWD_OUT));
                 let parent = rows_at(c, out.wrapping_add(parent_off));
                 let product = vu_mat_mul(c, parent, local);
-                let out = rd32(c, this.wrapping_add(CROWD_OUT));
                 write_matrix(c, out.wrapping_add(out_off), product);
             }
         } else if is_root {
-            let src = rd32(c, this.wrapping_add(CROWD_SRC));
+            let src = mesh_records;
             src_t2 = src_t2.wrapping_add(SRC_STRIDE);
-            let out = rd32(c, this.wrapping_add(CROWD_OUT));
+            let out = matrices;
             let src_item = src.wrapping_add(src_t3);
             let dst = out.wrapping_add(out_off);
             src_t3 = src_t3.wrapping_add(SRC_STRIDE);
             let rows = rows_at(c, src_item.wrapping_add(SRC_MATRIX));
             leave_copy(c, rows);
             write_matrix(c, dst, rows);
-            let out = rd32(c, this.wrapping_add(CROWD_OUT));
+            let out = matrices;
             let dst = out.wrapping_add(out_off);
             let row3 = rdq(c, dst.wrapping_add(MATRIX_ROW3));
             wrq(
@@ -495,22 +498,21 @@ pub fn crowd_man3d_group_build_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
                 scale_translation(row3, scale),
             );
         } else {
-            let src = rd32(c, this.wrapping_add(CROWD_SRC));
+            let src = mesh_records;
             src_t3 = src_t3.wrapping_add(SRC_STRIDE);
             let src_item = src.wrapping_add(src_t2);
             src_t2 = src_t2.wrapping_add(SRC_STRIDE);
             let rows = rows_at(c, src_item.wrapping_add(SRC_MATRIX));
             let local = [rows[0], rows[1], rows[2], scale_translation(rows[3], scale)];
-            let out = rd32(c, this.wrapping_add(CROWD_OUT));
+            let out = matrices;
             let parent = rows_at(c, out.wrapping_add(parent_off));
             let product = vu_mat_mul(c, parent, local);
-            let out = rd32(c, this.wrapping_add(CROWD_OUT));
+            let out = matrices;
             write_matrix(c, out.wrapping_add(out_off), product);
         }
 
         i = i.wrapping_add(1);
         out_off = out_off.wrapping_add(OUT_STRIDE);
-        let group = rd32(c, this.wrapping_add(CROWD_GROUP));
         let count_now = c.lw(group.wrapping_add(GROUP_COUNT)) as i64;
         let more = (sx(i) as i64) < count_now;
         entry_ptr = entry_ptr.wrapping_add(ENTRY_STRIDE);

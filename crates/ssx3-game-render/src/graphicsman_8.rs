@@ -1313,63 +1313,64 @@ mod tests {
     #[test]
     fn ps2_graphics_man_render_depth_fog_boundary() {
         install_df_fakes();
-        fakes::boundary_mapped(
-            old_render_depth_fog,
-            new_render_depth_fog,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0036_ac00);
-                c.bus.write32(GATE, MAGIC);
-                c.hooks.miss = bloom_miss_hook;
-                fill(c, &mut r, DF_GM, 0x7000 / 4);
-                fill(c, &mut r, DF_TEX, 0x4000 / 4);
-                fill(c, &mut r, DF_RECS, 0x200 / 4);
-                fill(c, &mut r, DF_VT, 0x80 / 4);
-                fill(c, &mut r, HANDLE, 0x100 / 4);
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, 0x0036_ac00);
+            c.bus.write32(GATE, MAGIC);
+            c.hooks.miss = bloom_miss_hook;
+            fill(c, &mut r, DF_GM, 0x7000 / 4);
+            fill(c, &mut r, DF_TEX, 0x4000 / 4);
+            fill(c, &mut r, DF_RECS, 0x200 / 4);
+            fill(c, &mut r, DF_VT, 0x80 / 4);
+            fill(c, &mut r, HANDLE, 0x100 / 4);
+            c.bus
+                .write32(GAME_GP + GP_DEPTH_FOG_ENABLED, (seed % 11 != 0) as u32);
+            c.bus
+                .write32(GAME_GP + GP_DEPTH_FOG_DIRTY, (seed % 3 == 0) as u32);
+            c.bus.write32(GAME_GP + GP_STREAM, STREAM_PTR);
+            c.bus.write32(DF_GM + GM_TEX_MAN, DF_TEX);
+            c.bus.write32(DF_TEX + TEX_MAN_RECORDS, DF_RECS);
+            c.bus.write32(DF_GM + GM_VIEW_TABLE, DF_VT);
+            let delta = [0u16, 0x20, (-0x20i16) as u16][(seed / 3 % 3) as usize];
+            c.bus.write16(DF_VT + VIEW_HEIGHT_SLOT, delta);
+            c.bus.write32(DF_VT + VIEW_HEIGHT_SLOT + 4, fakes::FAKE);
+            c.bus.write32(WIDTH_CELL, r.next_u32());
+            c.bus.write64(HANDLE_RET, full64(&mut r));
+            c.bus.write64(
+                DF_SLOT,
+                [0u64, 1, 3, 0xffff_ffff_0000_0002][(seed % 4) as usize],
+            );
+            let idx = (seed / 5) % 4;
+            let entry = DF_GM + (idx << 5) + FOG_ENTRIES;
+            // `self` is a fixture block, so the entry lies inside it.
+            let weight = [0u32, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000][(seed / 7 % 4) as usize];
+            c.bus.write32(entry + 0xc, weight);
+            c.bus
+                .write32(entry + 8, if seed % 5 == 0 { 0 } else { r.next_u32() | 1 });
+            for k in 0..4u32 {
+                c.bus.write32(DF_RECS + 0x1c * k, r.next_u32());
+            }
+            // Bounded packet loops: the frame size, the view rectangles and the scissor.
+            c.bus.write32(DF_GM + 0x5a30, r.next_u32() % 65);
+            c.bus.write32(DF_GM + 0x5a34, r.next_u32() % 600);
+            for v in 0..4u32 {
                 c.bus
-                    .write32(GAME_GP + GP_DEPTH_FOG_ENABLED, (seed % 11 != 0) as u32);
-                c.bus
-                    .write32(GAME_GP + GP_DEPTH_FOG_DIRTY, (seed % 3 == 0) as u32);
-                c.bus.write32(GAME_GP + GP_STREAM, STREAM_PTR);
-                c.bus.write32(DF_GM + GM_TEX_MAN, DF_TEX);
-                c.bus.write32(DF_TEX + TEX_MAN_RECORDS, DF_RECS);
-                c.bus.write32(DF_GM + GM_VIEW_TABLE, DF_VT);
-                let delta = [0u16, 0x20, (-0x20i16) as u16][(seed / 3 % 3) as usize];
-                c.bus.write16(DF_VT + VIEW_HEIGHT_SLOT, delta);
-                c.bus.write32(DF_VT + VIEW_HEIGHT_SLOT + 4, fakes::FAKE);
-                c.bus.write32(WIDTH_CELL, r.next_u32());
-                c.bus.write64(HANDLE_RET, full64(&mut r));
-                c.bus.write64(
-                    DF_SLOT,
-                    [0u64, 1, 3, 0xffff_ffff_0000_0002][(seed % 4) as usize],
-                );
-                let idx = (seed / 5) % 4;
-                let entry = DF_GM + (idx << 5) + FOG_ENTRIES;
-                // `self` is a fixture block, so the entry lies inside it.
-                let weight = [0u32, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000][(seed / 7 % 4) as usize];
-                c.bus.write32(entry + 0xc, weight);
-                c.bus
-                    .write32(entry + 8, if seed % 5 == 0 { 0 } else { r.next_u32() | 1 });
-                for k in 0..4u32 {
-                    c.bus.write32(DF_RECS + 0x1c * k, r.next_u32());
-                }
-                // Bounded packet loops: the frame size, the view rectangles and the scissor.
-                c.bus.write32(DF_GM + 0x5a30, r.next_u32() % 65);
-                c.bus.write32(DF_GM + 0x5a34, r.next_u32() % 600);
-                for v in 0..4u32 {
-                    c.bus
-                        .write16(DF_GM + 0x59b0 + 8 * v + 4, (r.next_u32() % 129) as u16);
-                }
-                c.bus.write16(DF_VT + 0x50, delta);
-                c.bus.write32(DF_VT + 0x54, fakes::FAKE);
-                c.bus.write32(HANDLE, r.next_u32());
-                c.g[A0][0] = high_bits(&mut r, seed) | DF_GM as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = HANDLE as u64;
-            },
-            df_map,
-            &[],
-        );
+                    .write16(DF_GM + 0x59b0 + 8 * v + 4, (r.next_u32() % 129) as u16);
+            }
+            c.bus.write16(DF_VT + 0x50, delta);
+            c.bus.write32(DF_VT + 0x54, fakes::FAKE);
+            c.bus.write32(HANDLE, r.next_u32());
+            c.g[A0][0] = high_bits(&mut r, seed) | DF_GM as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = HANDLE as u64;
+        };
+        let (old, typed) = (old_render_depth_fog, new_render_depth_fog);
+        fakes::boundary_mapped(old, typed, 160, &setup, df_map, &[]);
+        // Seed 18 is enabled, dirty and has a weight, so it makes all 23 calls: twelve of its own
+        // (reset, CLUT, three blocks begun and ended, heap block taken and freed, height, path 3)
+        // and eleven inside the packet emitters. Each of them in turn does not come back. The
+        // handle holds what the blocks ended so far left in it.
+        let full = |c: &mut Cpu, _: u32| setup(c, 18);
+        fakes::boundary_mapped_every_stop(old, typed, 23, &full, df_map, &[]);
     }
 }

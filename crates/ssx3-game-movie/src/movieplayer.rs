@@ -28,6 +28,8 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::race::{CurtainInView, OcclusionMan};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -1262,6 +1264,8 @@ const MC_MANAGER_CTOR: u32 = 0x0024_2288;
 /// `qsort(base, n, size, cmp)`, `OcclusionMan_CompareByDistance`, `OcclusionMan_BuildOccluderPlanes`
 /// and `Vu0_UploadOccluder(index, plane, frustum)`.
 const QSORT: u32 = 0x0041_8ef8;
+/// `OcclusionMan_BuildVisible`, named when it stops the machine.
+const BUILD_VISIBLE: u32 = 0x0024_25c0;
 const COMPARE_BY_DISTANCE: u32 = 0x0024_2978;
 const BUILD_OCCLUDER_PLANES: u32 = 0x0024_29b0;
 const UPLOAD_OCCLUDER: u32 = 0x0022_9f88;
@@ -1318,20 +1322,9 @@ mod card_4 {
     pub const NUM_SLOTS: u32 = 0x228 / 8;
 }
 
-/// `OcclusionMan` fields.
-mod occl {
-    /// The registered curtains: list head.
-    pub const HEAD: u32 = 0x00;
-    /// The number of registered curtains.
-    pub const CURTAINS: u32 = 0x04;
-    /// The in-view table (`{ curtain, distance }`, 8 bytes each).
-    pub const ENTRIES: u32 = 0x08;
-    pub const IN_VIEW: u32 = 0x108;
-    /// How many of them get planes (at most 2).
-    pub const ACTIVE: u32 = 0x10c;
-    /// Bit `i`: curtain `i` uploaded.
-    pub const MASK: u32 = 0x110;
-}
+/// The offset and the entry size of [`OcclusionMan::in_view`], for `qsort`.
+const IN_VIEW: u32 = 0x08;
+const IN_VIEW_ENTRY: u32 = CurtainInView::SIZE as u32;
 
 /// An occlusion curtain.
 mod curtain {
@@ -1552,10 +1545,11 @@ pub fn get_instance(c: &mut Cpu) -> R<u32> {
 
 /// `OcclusionMan* OcclusionMan_ctor(this)` (0x242500): empty list and counters.
 pub fn occlusion_man_ctor(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this + occl::CURTAINS, 0);
-    wr32(c, this + occl::IN_VIEW, 0);
-    wr32(c, this + occl::ACTIVE, 0);
-    wr32(c, this + occl::HEAD, 0);
+    let man = c.object::<OcclusionMan>(this);
+    man.curtains = 0;
+    man.in_view_count = 0;
+    man.active = 0;
+    man.head = 0;
     this
 }
 
@@ -1569,16 +1563,14 @@ pub fn occlusion_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
 /// `void OcclusionMan_AddOccluder(this, node)` (0x242540): push `node` on the doubly linked list.
 pub fn occlusion_man_add_occluder(c: &mut Cpu, this: u32, node: u32) {
-    let head = rd32(c, this + occl::HEAD);
+    let man = c.object::<OcclusionMan>(this);
+    let head = std::mem::replace(&mut man.head, node);
+    man.curtains = man.curtains.wrapping_add(1);
     wr32(c, node + curtain::PREV, 0);
     wr32(c, node + curtain::NEXT, head);
-    let head = rd32(c, this + occl::HEAD);
     if head != 0 {
         wr32(c, head + curtain::PREV, node);
     }
-    let count = rd32(c, this + occl::CURTAINS);
-    wr32(c, this + occl::HEAD, node);
-    wr32(c, this + occl::CURTAINS, count.wrapping_add(1));
 }
 
 /// `void OcclusionMan_RemoveOccluder(this, node)` (0x242570): unlink `node` (neighbours, head,
@@ -1596,12 +1588,11 @@ pub fn occlusion_man_remove_occluder(c: &mut Cpu, this: u32, node: u32) {
         let prev = rd32(c, node + curtain::PREV);
         wr32(c, next + curtain::PREV, prev);
     }
-    if node == rd32(c, this + occl::HEAD) {
-        let next = rd32(c, node + curtain::NEXT);
-        wr32(c, this + occl::HEAD, next);
+    let man = c.object::<OcclusionMan>(this);
+    if node == man.head {
+        man.head = next;
     }
-    let count = rd32(c, this + occl::CURTAINS);
-    wr32(c, this + occl::CURTAINS, count.wrapping_sub(1));
+    man.curtains = man.curtains.wrapping_sub(1);
 }
 
 /// `int OcclusionMan_CompareByDistance(a, b)` (0x242978): -1, 0, 1 by the float at `+4` of each
@@ -1701,14 +1692,18 @@ fn camera_slot(c: &mut Cpu, cam: u32, slot: u32) -> (u32, u32) {
 ///
 /// The eye is the view matrix's position row, negated (VU0) and carried through the matrix (FPU).
 /// The net matrix (written by the graphics manager into the scratch block), the box handed to
-/// `ClipBoundBox` and the eye (read by `BuildOccluderPlanes`) are in the scratch block.
+/// `ClipBoundBox` and the eye (read by `BuildOccluderPlanes`) are in the scratch block. No callee
+/// but the sort reads or writes the manager.
 pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
-    wr32(c, this + occl::ACTIVE, 0);
-    let curtains = rd32(c, this + occl::CURTAINS);
-    wr32(c, this + occl::MASK, 0);
-    if curtains == 0 {
+    let man = c.object::<OcclusionMan>(this);
+    man.active = 0;
+    man.mask = 0;
+    if man.curtains == 0 {
         return Ok(());
     }
+    let mut node = man.head;
+    let mut in_view = man.in_view;
+    let mut count = 0;
     scratch(c, 0x80, |c, base| {
         let (matrix, eye_at, min_at, max_at) = (base, base + 0x40, base + 0x50, base + 0x60);
         // The net matrix: the result buffer comes first, then `this` and the camera.
@@ -1736,8 +1731,6 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
         for (i, lane) in eye.iter().enumerate() {
             wr32(c, eye_at + 4 * i as u32, lane.0);
         }
-        wr32(c, this + occl::IN_VIEW, 0);
-        let mut node = rd32(c, this + occl::HEAD);
         while node != 0 {
             let cur = node;
             node = rd32(c, cur + curtain::NEXT);
@@ -1787,43 +1780,42 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
             let d = [eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]];
             let sq = [d[0] * d[0], d[1] * d[1], d[2] * d[2]];
             let dist = VuF32::madd(sq[0] + sq[1], VuF32::ONE, sq[2]);
-            // The count is read back each time, as the old body did: the table has 32 entries
-            // and nothing bounds the count.
-            let n = rd32(c, this + occl::IN_VIEW);
-            wr32(
-                c,
-                this.wrapping_add(n << 3).wrapping_add(occl::ENTRIES),
-                cur,
-            );
-            let n = rd32(c, this + occl::IN_VIEW);
-            wr32(
-                c,
-                this.wrapping_add(n << 3).wrapping_add(occl::ENTRIES + 4),
-                dist.0,
-            );
-            let n = rd32(c, this + occl::IN_VIEW);
-            wr32(c, this + occl::IN_VIEW, n.wrapping_add(1));
+            let Some(entry) = in_view.get_mut(count) else {
+                let msg = format!(
+                    "OcclusionMan_BuildVisible: {} curtains in view, at most {}",
+                    count + 1,
+                    in_view.len()
+                );
+                (c.hooks.fatal)(c, BUILD_VISIBLE, &msg);
+                return Err(Unwound);
+            };
+            entry.curtain = cur;
+            entry.distance = f32::from_bits(dist.0);
+            count += 1;
+        }
+        let man = c.object::<OcclusionMan>(this);
+        let count = count as u32;
+        man.in_view = in_view;
+        man.in_view_count = count;
+        if count == 0 {
+            return Ok(());
         }
         // Sort by distance and build the planes of the nearest two.
-        let in_view = rd32(c, this + occl::IN_VIEW);
-        let entries = this + occl::ENTRIES;
-        if in_view == 0 {
-            return Ok(());
-        }
-        gcall(c, QSORT, [entries, in_view, 8, COMPARE_BY_DISTANCE])?;
-        let count = rd32(c, this + occl::IN_VIEW) as i32;
-        let active = if count < 3 { count } else { 2 };
-        wr32(c, this + occl::ACTIVE, active as u32);
-        if active <= 0 {
-            return Ok(());
-        }
-        let mut i = 0u32;
-        loop {
-            let mask = rd32(c, this + occl::MASK);
-            wr32(c, this + occl::MASK, mask | (1u32 << (i & 31)));
-            let curtain_at = rd32(c, entries + 8 * i);
+        c.lend_object::<OcclusionMan, _>(this, |c| {
+            let entries = this + IN_VIEW;
+            gcall(
+                c,
+                QSORT,
+                [entries, count, IN_VIEW_ENTRY, COMPARE_BY_DISTANCE],
+            )
+        })?;
+        let man = c.object::<OcclusionMan>(this);
+        let nearest = [man.in_view[0].curtain, man.in_view[1].curtain];
+        let active = count.min(2);
+        man.active = active as i32;
+        man.mask = (1 << active) - 1;
+        for (i, curtain_at) in (0..active).zip(nearest) {
             gcall(c, BUILD_OCCLUDER_PLANES, [this, eye_at, curtain_at])?;
-            let curtain_at = rd32(c, entries + 8 * i);
             gcall(
                 c,
                 UPLOAD_OCCLUDER,
@@ -1833,11 +1825,8 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
                     curtain_at + curtain::FRUSTUM,
                 ],
             )?;
-            i += 1;
-            if (i as i32) >= (rd32(c, this + occl::ACTIVE) as i32) {
-                return Ok(());
-            }
         }
+        Ok(())
     })
 }
 
@@ -4090,7 +4079,7 @@ mod unit_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, hold_live};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
@@ -5215,7 +5204,27 @@ mod tests {
         MC_MANAGER_CTOR,
         ssx3_ee::s06::f_00242288__generated
     );
-    gated!(fake_qsort, QSORT, ssx3_ee::s15::f_00418ef8__generated);
+    /// Not zero: [`fake_qsort`] runs the game's own sort.
+    const REAL_SORT: u32 = DATA + 0x5900;
+
+    /// A sort that exchanges the first and the last entry: the nearest two are read after it.
+    fn fake_qsort(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC || c.bus.read32(REAL_SORT) != 0 {
+            return fall_back(
+                c,
+                prev_cell(fake_qsort),
+                ssx3_ee::s15::f_00418ef8__generated,
+            );
+        }
+        let first = arg(c, 0);
+        let last = first + 8 * (arg(c, 1) - 1);
+        for off in [0, 4] {
+            let (a, b) = (rd32(c, first + off), rd32(c, last + off));
+            put32(c, first + off, b);
+            put32(c, last + off, a);
+        }
+        fakes::fake_call(c, QSORT);
+    }
     gated!(
         fake_build_occluder_planes,
         BUILD_OCCLUDER_PLANES,
@@ -5277,6 +5286,10 @@ mod tests {
     const NODE_B: u32 = DATA + 0x5500;
     const NODE_C: u32 = DATA + 0x5600;
     const DST: u32 = DATA + 0x5800;
+
+    /// `OcclusionMan` fields.
+    const HEAD: u32 = 0x00;
+    const CURTAINS: u32 = 0x04;
 
     /// As `map_wide`, with 64 targets and the answer of `ReadCardStatus`; the float argument
     /// registers are not compared (the old `BuildVisible` leaves matrix words in `f12`/`f13`,
@@ -5539,7 +5552,9 @@ mod tests {
     fn occlusion_man_ctor_boundary() {
         store_v0!(o, ssx3_ee::s06::f_00242500__generated);
         store_v0!(t, a_occlusion_man_ctor);
-        run_z(o, t, 0x0024_2500, &|_, _| {});
+        run_z(o, t, 0x0024_2500, &|c, _| {
+            hold_live::<OcclusionMan>(c, THIS);
+        });
     }
 
     list4_test!(
@@ -5573,7 +5588,8 @@ mod tests {
         |c: &mut Cpu, r: &mut Rng| {
             nodes(c, r);
             let head = pick(r, &[0, NODE_B]);
-            put32(c, THIS + occl::HEAD, head);
+            put32(c, THIS + HEAD, head);
+            hold_live::<OcclusionMan>(c, THIS);
             args(c, &[THIS, NODE]);
         }
     );
@@ -5591,7 +5607,8 @@ mod tests {
             put32(c, NODE + curtain::PREV, prev);
             put32(c, NODE + curtain::NEXT, next);
             let head = pick(r, &[NODE, NODE, NODE_B, 0]);
-            put32(c, THIS + occl::HEAD, head);
+            put32(c, THIS + HEAD, head);
+            hold_live::<OcclusionMan>(c, THIS);
             args(c, &[THIS, NODE]);
         }
     );
@@ -5655,9 +5672,9 @@ mod tests {
         |c: &mut Cpu, r: &mut Rng| {
             let n = r.next_u32() % 4;
             let count = pick(r, &[1, 1, 1, 0]);
-            put32(c, THIS + occl::CURTAINS, count);
+            put32(c, THIS + CURTAINS, count);
             let nodes_at = [NODE, NODE_B, NODE_C];
-            put32(c, THIS + occl::HEAD, if n == 0 { 0 } else { NODE });
+            put32(c, THIS + HEAD, if n == 0 { 0 } else { NODE });
             let coord = |r: &mut Rng, lo: i32| {
                 if r.next_u32() % 8 == 0 {
                     r.edge_f32()
@@ -5696,9 +5713,105 @@ mod tests {
                 let hi = coord(r, 1);
                 put32(c, BBOX + 0x10 + 4 * k, hi);
             }
+            hold_live::<OcclusionMan>(c, THIS);
             args(c, &[THIS, BBOX]);
         }
     );
+
+    /// The registered curtains of [`build_visible_of`].
+    fn node_of(i: u32) -> u32 {
+        DATA + 0x8000 + 0x100 * i
+    }
+
+    /// `OcclusionMan_BuildVisible` with `n` curtains registered, all of them at the origin,
+    /// overlapping the camera box and facing the eye, after `fix`.
+    fn build_visible_of(n: u32, fix: impl FnOnce(&mut Cpu)) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, 0, 0);
+        arm(&mut c);
+        arm_extra(&mut c);
+        arm_z(&mut c);
+        world_z(&mut c, &mut r);
+        put32(&mut c, THIS + CURTAINS, n);
+        put32(&mut c, THIS + HEAD, node_of(0));
+        for i in 0..n {
+            let next = if i + 1 < n { node_of(i + 1) } else { 0 };
+            put32(&mut c, node_of(i) + curtain::NEXT, next);
+        }
+        args(&mut c, &[THIS, BBOX]);
+        fix(&mut c);
+        a_occlusion_man_build_visible(&mut c);
+        c
+    }
+
+    fn halt_of(c: &mut Cpu) -> Option<String> {
+        ssx3_ps2::mr!(c).kernel.halted.clone()
+    }
+
+    /// The curtains in view, by the number of their node.
+    fn in_view_of(c: &mut Cpu) -> Vec<u32> {
+        let man = c.object::<OcclusionMan>(THIS);
+        man.in_view[..man.in_view_count as usize]
+            .iter()
+            .map(|entry| (entry.curtain - node_of(0)) / 0x100)
+            .collect()
+    }
+
+    /// The calls before the curtains (the net matrix, the view twice); each curtain is one more.
+    const CALLS_BEFORE: u32 = 3;
+
+    #[test]
+    fn build_visible_fills_the_table() {
+        let mut c = build_visible_of(32, |_| {});
+        assert_eq!(halt_of(&mut c), None);
+        // As the fake sort leaves them: the first and the last exchanged.
+        let mut expect: Vec<u32> = (0..32).collect();
+        expect.swap(0, 31);
+        assert_eq!(in_view_of(&mut c), expect);
+    }
+
+    /// The limit is on the curtains in view, not on the registered ones.
+    #[test]
+    fn build_visible_does_not_count_curtains_out_of_view() {
+        let mut c = build_visible_of(33, |c| {
+            put32(c, node_of(5) + curtain::MIN, ONE);
+        });
+        assert_eq!(halt_of(&mut c), None);
+        let man = c.object::<OcclusionMan>(THIS);
+        assert_eq!((man.curtains, man.in_view_count), (33, 32));
+        assert!(!in_view_of(&mut c).contains(&5));
+    }
+
+    /// It stops at the 33rd curtain and does not look at the 34th.
+    #[test]
+    fn build_visible_stops_when_the_table_is_too_small() {
+        let mut c = build_visible_of(34, |_| {});
+        let message = halt_of(&mut c).expect("no halt");
+        assert!(
+            message.contains("33 curtains in view, at most 32"),
+            "{message}"
+        );
+        assert_eq!(c.bus.read32(fakes::LOG_COUNT), CALLS_BEFORE + 33);
+    }
+
+    /// A sort that does not return: its table stays, and nothing is built from it.
+    #[test]
+    fn build_visible_stops_with_the_sort() {
+        let sort = CALLS_BEFORE + 3;
+        let mut c = build_visible_of(3, |c| c.bus.write32(fakes::LOG_UNWIND_AT, sort));
+        assert_eq!(c.bus.read32(fakes::LOG_COUNT), sort + 1);
+        assert_eq!(in_view_of(&mut c), [2, 1, 0]);
+        let man = c.object::<OcclusionMan>(THIS);
+        assert_eq!((man.active, man.mask), (0, 0));
+    }
+
+    /// The game's `qsort` does not keep the order of equal distances, and the first two of its
+    /// order are the ones that hide things.
+    #[test]
+    fn build_visible_orders_equal_distances_as_the_game_does() {
+        let mut c = build_visible_of(7, |c| put32(c, REAL_SORT, 1));
+        assert_eq!(in_view_of(&mut c), [3, 1, 2, 0, 4, 5, 6]);
+    }
 
     // --- List 5. -------------------------------------------------------------------------------
 

@@ -5964,7 +5964,8 @@ mod tests {
             c.bus.write32(FS_LOG + 8 + 8 * n, t1);
         }
         if addr == EA_FILE_CALL_WITH_PRIORITY
-            && c.g[A0][0] as u32 == EA_FILE_LOAD_FILE_GET_SIZE_WORKER
+            && [EA_FILE_LOAD_FILE_WORKER, EA_FILE_LOAD_FILE_GET_SIZE_WORKER]
+                .contains(&(c.g[A0][0] as u32))
         {
             // The request is on the stack, which nobody compares.
             let request = c.g[A3][0] as u32;
@@ -8148,23 +8149,19 @@ mod tests {
 
     // -- the priority-call wrappers ------------------------------------------------------------
 
-    /// The request in the frame (path, tag, flag) and the worker passed to the priority call.
+    /// The request in the frame (path, tag, flag) and the worker passed to the priority call,
+    /// which comes back or not.
     #[test]
     fn load_file_ex_matches() {
         let (old, typed) = with_v0!(ssx3_ee::s14::f_003e18c8__generated, adapt_load_file_ex);
-        fakes::boundary_mapped(
-            old,
-            typed,
-            4,
-            &|c, seed| {
-                let mut r = base_w3(c, seed, 0x3e18c8, 0x003e_18c8);
-                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
-                c.g[A0][0] = PATH as u64;
-                c.g[A1][0] = sx(r.next_u32());
-            },
-            lmap,
-            &[],
-        );
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = base_w3(c, seed, 0x3e18c8, 0x003e_18c8);
+            c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+            c.g[A0][0] = PATH as u64;
+            c.g[A1][0] = sx(r.next_u32());
+        };
+        fakes::boundary_mapped(old, typed, 4, &setup, lmap, &[]);
+        fakes::boundary_mapped_every_stop(old, typed, 1, &setup, lmap, &[]);
     }
 
     #[test]

@@ -855,23 +855,35 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x10ca_0000 ^ entry as u64, 0);
-                c.pc = entry;
-                arm(c);
-                for i in 0..16 {
-                    let w = pick(&mut r, &[0, 0, 0x8000_0000, 0x8000_0001, 0xc000_0000]);
-                    put32(c, SCRIPT + 4 * i, w);
-                }
-                fix(c, &mut r, seed);
-            },
-            map,
-            &[],
-        );
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        fakes::boundary_mapped(old, typed, seeds, &setup, map, &[]);
+    }
+
+    /// [`run`], and `seeds` more machines on which one of the first `calls` calls does not come
+    /// back, each in turn.
+    fn run_stops(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        calls: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run(old, typed, entry, seeds, fix);
+        let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
+        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, map, &[]);
+    }
+
+    /// A scrambled machine at `entry` with the fakes armed, then `fix`.
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        let mut r = fakes::machine(c, seed, 0x10ca_0000 ^ entry as u64, 0);
+        c.pc = entry;
+        arm(c);
+        for i in 0..16 {
+            let w = pick(&mut r, &[0, 0, 0x8000_0000, 0x8000_0001, 0xc000_0000]);
+            put32(c, SCRIPT + 4 * i, w);
+        }
+        fix(c, &mut r, seed);
     }
 
     // --- The call map: arguments no callee reads are not compared. ------------------------------
@@ -955,6 +967,7 @@ mod tests {
         c.g[V0][0] = sx(v0);
         c.f[0] = h as u32;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     macro_rules! gate_fakes {
@@ -1144,11 +1157,12 @@ mod tests {
     /// wider argument; empty slots (the file is built and loaded) and set ones.
     #[test]
     fn load_table_boundary() {
-        run(
+        run_stops(
             ssx3_ee::s02::f_001959a8__generated,
             a_load_table,
             0x0019_59a8,
             SEEDS,
+            3,
             &|c, r, _| {
                 locale(c, r, &[0, 1, 2, 3]);
                 for i in 0..128 {

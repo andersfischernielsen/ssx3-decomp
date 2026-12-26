@@ -966,9 +966,9 @@ mod tests {
 
     // Fixture objects: DATA + 0x20000 .. 0x30000.
     const STATE: u32 = DATA + 0x20000;
-    const BLOCK: u32 = DATA + 0x21000;
-    const RECORD: u32 = DATA + 0x22000;
-    const STORE: u32 = DATA + 0x23000;
+    const BLOCK_AT: u32 = DATA + 0x21000;
+    const RECORD_AT: u32 = DATA + 0x22000;
+    const STORE_AT: u32 = DATA + 0x23000;
     const FIELDS: u32 = DATA + 0x24000;
     const ICON: u32 = DATA + 0x25000;
     const OUT: u32 = DATA + 0x26000;
@@ -1422,10 +1422,10 @@ mod tests {
             &|c, seed| {
                 let mut r = setup_common(c, seed, 0x003f_7840);
                 let login = login_fixture(c, &mut r);
-                fill(c, &mut r, BLOCK, 0x40 / 4);
-                fill(c, &mut r, RECORD, 0x40 / 4);
-                c.bus.write32(login + BLOCK, BLOCK);
-                c.bus.write32(login + RECORD, RECORD);
+                fill(c, &mut r, BLOCK_AT, 0x40 / 4);
+                fill(c, &mut r, RECORD_AT, 0x40 / 4);
+                c.bus.write32(login + BLOCK, BLOCK_AT);
+                c.bus.write32(login + RECORD, RECORD_AT);
                 set_cell(c, RET_FREEACCT, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
                 c.g[A0][0] = sx(0x1234_5678);
                 c.g[A1][0] = sx(0x2345_6789);
@@ -1444,10 +1444,10 @@ mod tests {
             &|c, seed| {
                 let mut r = setup_common(c, seed, 0x003f_7890);
                 let login = login_fixture(c, &mut r);
-                fill(c, &mut r, BLOCK, 0x40 / 4);
-                fill(c, &mut r, RECORD, 0x40 / 4);
-                c.bus.write32(login + BLOCK, BLOCK);
-                c.bus.write32(login + RECORD, RECORD);
+                fill(c, &mut r, BLOCK_AT, 0x40 / 4);
+                fill(c, &mut r, RECORD_AT, 0x40 / 4);
+                c.bus.write32(login + BLOCK, BLOCK_AT);
+                c.bus.write32(login + RECORD, RECORD_AT);
                 set_cell(c, RET_FREEPASS, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
                 c.g[A0][0] = sx(0x1234_5678);
                 c.g[A1][0] = sx(0x2345_6789);
@@ -1495,8 +1495,8 @@ mod tests {
             &|c, seed| {
                 let mut r = setup_common(c, seed, 0x003f_7920);
                 let login = login_fixture(c, &mut r);
-                c.bus.write32(login + STORE, STORE);
-                c.bus.write32(login + BLOCK, BLOCK);
+                c.bus.write32(login + STORE, STORE_AT);
+                c.bus.write32(login + BLOCK, BLOCK_AT);
                 set_cell(
                     c,
                     RET_FREEBLOCK,
@@ -1519,8 +1519,8 @@ mod tests {
             &|c, seed| {
                 let mut r = setup_common(c, seed, 0x003f_7958);
                 let login = login_fixture(c, &mut r);
-                c.bus.write32(login + STORE, STORE);
-                c.bus.write32(login + BLOCK, BLOCK);
+                c.bus.write32(login + STORE, STORE_AT);
+                c.bus.write32(login + BLOCK, BLOCK_AT);
                 set_cell(
                     c,
                     RET_FREEBLOCK,
@@ -1773,10 +1773,10 @@ mod tests {
         fakes::boundary(old_load, new_load, 48, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_8000);
             let _ = login_fixture(c, &mut r);
-            fill(c, &mut r, RECORD, 0x20 / 4);
+            fill(c, &mut r, RECORD_AT, 0x20 / 4);
             c.g[A0][0] = match seed % 4 {
                 0 => 0,
-                1 => RECORD as u64,
+                1 => RECORD_AT as u64,
                 2 => 1u64 << 32,
                 _ => OUT as u64,
             };

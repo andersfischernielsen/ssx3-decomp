@@ -16,12 +16,12 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gcall};
-use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_util::math_sincos::sin_cos;
+use ssx3_game_visualfx::lensfx_state::{FlareSet, LensFx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,21 +62,11 @@ const LIT_ANGLE_SCALE: u32 = 0x38c0;
 const LIT_DEFAULT_AZIMUTH: u32 = 0x38bc;
 const LIT_DEFAULT_ELEVATION: u32 = 0x38b8;
 
-/// LensFX fields: the sun sprite's rect (x, y, w, h) and its clamped copy, the depth copied from
-/// the projected point, the two visible flags, the projected point and the occlusion state.
-const FX_RECT: u32 = 0x00;
-const FX_CLAMPED: u32 = 0x10;
-const FX_DEPTH: u32 = 0x24;
-const FX_VISIBLE_A: u32 = 0x2c;
-const FX_VISIBLE_B: u32 = 0x2e;
-const FX_SCREEN: u32 = 0x1f0;
-const FX_SCREEN_DEPTH: u32 = 0x1f8;
-const FX_OCCLUSION: u32 = 0x204;
-
 /// Camera fields: the viewport words (0, 8 and 0xc are read), the view rows (`+0x10` .. `+0x4c`:
 /// four rows of four floats, the last the translation) and the far distance.
-const CAM_ROWS: u32 = 0x10;
+#[cfg(test)]
 const CAM_TRANSLATION: u32 = 0x40;
+#[cfg(test)]
 const CAM_FAR: u32 = 0x58;
 
 const SUN_DISTANCE_OFFSET: FpuF32 = FpuF32(0x43fa_0000); // 500.0
@@ -104,15 +94,12 @@ fn sun_world_position(
     (sin_b, cos_b): (FpuF32, FpuF32),
     distance: FpuF32,
 ) -> [FpuF32; 4] {
+    let matrix = c.read_object::<LensFx, _>(cam, |f| f.matrix);
     let minus_one = FpuF32(0xbf80_0000);
-    let negated: [FpuF32; 4] = [0, 4, 8, 12].map(|o| {
-        let v = rdf(c, cam.wrapping_add(CAM_TRANSLATION + o));
-        v * minus_one
-    });
+    let negated: [FpuF32; 4] = [0, 1, 2, 3].map(|o| FpuF32(matrix[12 + o]) * minus_one);
     let mut position = [FpuF32::ZERO; 4];
     for (k, out) in position.iter_mut().enumerate() {
-        let row = cam.wrapping_add(CAM_ROWS + 0x10 * k as u32);
-        let r = [0, 4, 8, 12].map(|o| rdf(c, row.wrapping_add(o)));
+        let r = [0, 1, 2, 3].map(|o| FpuF32(matrix[4 * k + o]));
         *out = dot4(negated, r);
     }
     position[3] = FpuF32::ONE;
@@ -139,11 +126,10 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
     gcall(c, SUN_TEXTURE, [6])?;
     if c.g[V0][0] == u64::MAX {
         // No sun.
-        c.sh(fx.wrapping_add(FX_VISIBLE_B), 0);
-        c.sh(fx.wrapping_add(FX_VISIBLE_A), 0);
+        c.object::<FlareSet>(fx).flags = [0; 2];
         return Ok(());
     }
-    let far = rdf(c, cam.wrapping_add(CAM_FAR));
+    let far = FpuF32(c.read_object::<LensFx, _>(cam, |f| f.fov[2]));
     let view = if alt == 0 { 6 } else { 7 };
     let scale = rdf(c, gp.wrapping_sub(LIT_ANGLE_SCALE));
     let distance = far - SUN_DISTANCE_OFFSET;
@@ -173,13 +159,12 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
         let method = rd32(c, vt.wrapping_add(SLOT_OFF_SCREEN + 4));
         gcall(c, method, [renderer.wrapping_add(delta), sun_at])?;
         if c.g[V0][0] != 0 {
-            wr32(c, fx.wrapping_add(FX_OCCLUSION), 0);
-            c.sh(fx.wrapping_add(FX_VISIBLE_A), 0);
-            c.sh(fx.wrapping_add(FX_VISIBLE_B), 0);
+            let s = c.object::<FlareSet>(fx);
+            s.intensity = 0;
+            s.flags = [0; 2];
             return Ok(None);
         }
-        c.sh(fx.wrapping_add(FX_VISIBLE_B), 1);
-        c.sh(fx.wrapping_add(FX_VISIBLE_A), 1);
+        c.object::<FlareSet>(fx).flags = [1; 2];
         let vt = rd32(c, renderer.wrapping_add(GRAPHICS_VTABLE));
         let delta = c.lh(vt.wrapping_add(SLOT_PROJECT)) as u32;
         let method = rd32(c, vt.wrapping_add(SLOT_PROJECT + 4));
@@ -195,19 +180,8 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
     };
 
     // The projected point, the 16x16 rect centred on it, and the rect clamped to the viewport.
-    for (k, w) in point.iter().enumerate() {
-        wr32(c, fx.wrapping_add(FX_SCREEN + 4 * k as u32), *w);
-    }
     let x = FpuF32(point[0]) - SPRITE_HALF;
     let y = FpuF32(point[1]) - SPRITE_HALF;
-    wrf(c, fx.wrapping_add(FX_RECT + 8), SPRITE_SIZE);
-    wrf(c, fx.wrapping_add(FX_RECT + 0xc), SPRITE_SIZE);
-    wrf(c, fx.wrapping_add(FX_RECT), x);
-    wrf(c, fx.wrapping_add(FX_RECT + 4), y);
-    let low = Addr(fx.wrapping_add(FX_RECT)).read_u64_unaligned(c);
-    let high = Addr(fx.wrapping_add(FX_RECT + 8)).read_u64_unaligned(c);
-    Addr(fx.wrapping_add(FX_CLAMPED)).write_u64_unaligned(c, low);
-    Addr(fx.wrapping_add(FX_CLAMPED + 8)).write_u64_unaligned(c, high);
     let view_x = rdf(c, cam);
     let width = rdf(c, cam.wrapping_add(8));
     let height = rdf(c, cam.wrapping_add(0xc));
@@ -219,14 +193,18 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
             FpuF32::ZERO
         }
     };
-    wrf(c, fx.wrapping_add(FX_CLAMPED), clamp(x, view_x + width));
-    wrf(
-        c,
-        fx.wrapping_add(FX_CLAMPED + 4),
-        clamp(y, view_x + height),
-    );
-    let depth = rd32(c, fx.wrapping_add(FX_SCREEN_DEPTH));
-    wr32(c, fx.wrapping_add(FX_DEPTH), depth);
+    {
+        let s = c.object::<FlareSet>(fx);
+        s.sun = point;
+        s.rect = [x.0, y.0, SPRITE_SIZE.0, SPRITE_SIZE.0];
+        s.clamped = [
+            clamp(x, view_x + width).0,
+            clamp(y, view_x + height).0,
+            SPRITE_SIZE.0,
+            SPRITE_SIZE.0,
+        ];
+        s.depth = s.sun[2];
+    }
     Ok(())
 }
 
@@ -264,7 +242,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
@@ -492,5 +470,15 @@ mod tests {
     #[test]
     fn lens_fx_update_sun_position_boundary() {
         fakes::boundary_mapped(old, new, 300, &setup, map, &[]);
+    }
+
+    #[test]
+    fn lens_fx_update_sun_position_live() {
+        let live = |c: &mut Cpu| {
+            adopt_stale::<FlareSet>(c, FX);
+            adopt_stale::<LensFx>(c, CAM);
+            new(c);
+        };
+        fakes::boundary_mapped(old, live, 300, &setup, map, &[]);
     }
 }

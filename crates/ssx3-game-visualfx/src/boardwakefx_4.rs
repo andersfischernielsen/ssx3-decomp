@@ -23,6 +23,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::snowstate::SnowBox;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -103,36 +104,6 @@ const TRANSITION_VTABLE_1C: u32 = 0x0048_8100;
 
 /// `cTransitionObj` vtable installed by `TransitionEffect_ctor`.
 const TRANSITION_OBJ_VTABLE: u32 = 0x0048_80e0;
-
-/// `cSnowBox` fields used by the constructor/reset.
-const SB_V0_A: u32 = 0x00;
-const SB_V0_B: u32 = 0x04;
-const SB_CLEAR_08: u32 = 0x08;
-const SB_SCALE: u32 = 0x0c;
-const SB_CLEAR_10: u32 = 0x10;
-const SB_F14: u32 = 0x14;
-const SB_F15: u32 = 0x18;
-const SB_F16: u32 = 0x1c;
-const SB_QUAD_20: u32 = 0x20;
-const SB_CLEAR_2C: u32 = 0x2c;
-const SB_CLEAR_30: u32 = 0x30;
-const SB_CLEAR_34: u32 = 0x34;
-const SB_CLEAR_38: u32 = 0x38;
-const SB_CLEAR_3C: u32 = 0x3c;
-const SB_CLEAR_40: u32 = 0x40;
-const SB_CLEAR_44: u32 = 0x44;
-const SB_CLEAR_48: u32 = 0x48;
-const SB_CLEAR_4C: u32 = 0x4c;
-const SB_MATRIX: u32 = 0x50;
-const SB_CLEAR_90: u32 = 0x90;
-const SB_CLEAR_94: u32 = 0x94;
-const SB_RAND_A: u32 = 0x98;
-const SB_RAND_B: u32 = 0x9c;
-const SB_RAND_C: u32 = 0xa0;
-const SB_ONE_94: u32 = 0xa4;
-const SB_ONE_98: u32 = 0xa8;
-const SB_ONE_9C: u32 = 0xac;
-const SB_ARMED: u32 = 0xb0;
 
 /// `D_004FF1A0`: the identity matrix `SnowBox_ctor` copies and scales.
 const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
@@ -828,43 +799,29 @@ pub fn snow_box_ctor(
     let obj = this as u32;
     let one = 0x3f80_0000u32;
 
-    c.bus.write32(obj.wrapping_add(SB_CLEAR_08), 0);
-    c.bus.write32(obj.wrapping_add(SB_CLEAR_10), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20 + 4), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20 + 8), 0);
-    c.bus.write32(obj.wrapping_add(SB_CLEAR_2C), one);
-    for off in [
-        SB_CLEAR_30,
-        SB_CLEAR_34,
-        SB_CLEAR_38,
-        SB_CLEAR_3C,
-        SB_CLEAR_40,
-        SB_CLEAR_44,
-        SB_CLEAR_48,
-        SB_CLEAR_4C,
-    ] {
-        c.bus.write32(obj.wrapping_add(off), 0);
+    {
+        let b = c.object::<SnowBox>(obj);
+        b.flake_count = 0;
+        b.speed = 0;
+        b.pos = [0, 0, 0, one];
+        b.vel = [0; 4];
+        b.prev_vel = [0; 4];
+        b.timer = 0;
+        b.period = 0;
+        b.colour_yzw = [one; 3];
+        b.view = a1 as u32;
+        b.mode = a2 as u32;
+        b.size = f12.0;
+        b.param = f13.0;
+        b.colour_x = f14.0;
+        b.wind_scale = f15.0;
+        b.armed = 1;
     }
-    c.bus.write32(obj.wrapping_add(SB_CLEAR_90), 0);
-    c.bus.write32(obj.wrapping_add(SB_CLEAR_94), 0);
-    c.bus.write32(obj.wrapping_add(SB_ONE_94), one);
-    c.bus.write32(obj.wrapping_add(SB_ONE_98), one);
-    c.bus.write32(obj.wrapping_add(SB_ONE_9C), one);
-    c.bus.write32(obj.wrapping_add(SB_V0_A), a1 as u32);
-    c.bus.write32(obj.wrapping_add(SB_V0_B), a2 as u32);
-    c.bus.write32(obj.wrapping_add(SB_SCALE), f12.0);
-    c.bus.write32(obj.wrapping_add(SB_F14), f13.0);
-    c.bus.write32(obj.wrapping_add(SB_F15), f14.0);
-    c.bus.write32(obj.wrapping_add(SB_F16), f15.0);
-    c.bus.write32(obj.wrapping_add(SB_ARMED), 1);
 
-    let r0 = gcall(c, BXRAND, [obj])?;
-    c.bus.write32(obj.wrapping_add(SB_RAND_A), r0);
-    let r1 = gcall(c, BXRAND, [obj])?;
-    c.bus.write32(obj.wrapping_add(SB_RAND_B), r1);
-    let r2 = gcall(c, BXRAND, [obj])?;
-    c.bus.write32(obj.wrapping_add(SB_RAND_C), r2);
+    for i in 0..3 {
+        let r = gcall(c, BXRAND, [obj])?;
+        c.object::<SnowBox>(obj).seeds[i] = r as u32;
+    }
 
     let mut base = [[VuF32::ZERO; 4]; 4];
     for row in 0..4 {
@@ -873,7 +830,7 @@ pub fn snow_box_ctor(
             base[row][lane] = VuF32(c.bus.read32(a));
         }
     }
-    let scale = VuF32(c.bus.read32(obj.wrapping_add(SB_SCALE)));
+    let scale = VuF32(c.read_object::<SnowBox, _>(obj, |b| b.size));
     let mut scaled = [[VuF32::ZERO; 4]; 4];
     for row in 0..4 {
         let s = if row < 3 { scale } else { VuF32::ONE };
@@ -881,12 +838,12 @@ pub fn snow_box_ctor(
             scaled[row][lane] = base[row][lane] * s;
         }
     }
-    for row in 0..4 {
-        for lane in 0..4 {
-            let a = obj
-                .wrapping_add(SB_MATRIX)
-                .wrapping_add(4 * (4 * row + lane) as u32);
-            c.bus.write32(a, scaled[row][lane].0);
+    {
+        let b = c.object::<SnowBox>(obj);
+        for row in 0..4 {
+            for lane in 0..4 {
+                b.matrix[4 * row + lane] = scaled[row][lane].0;
+            }
         }
     }
 
@@ -904,10 +861,7 @@ pub fn snow_box_ctor(
     vu0_scratch::set_vf(c, 6, 0xf, as_vec(base[2]));
     vu0_scratch::set_vf(c, 7, 0xf, as_vec(base[3]));
 
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20 + 4), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20 + 8), 0);
-    c.bus.write32(obj.wrapping_add(SB_QUAD_20 + 12), one);
+    c.object::<SnowBox>(obj).pos = [0, 0, 0, one];
     Ok(this)
 }
 
@@ -916,9 +870,10 @@ pub fn snow_box_ctor(
 /// `void SnowBox_Reset(this)` (0x2e4f10): clear the two particle-range words
 /// and arm the box.
 pub fn snow_box_reset(c: &mut Cpu, this: u32) -> u64 {
-    c.bus.write32(this.wrapping_add(SB_CLEAR_90), 0);
-    c.bus.write32(this.wrapping_add(SB_ARMED), 1);
-    c.bus.write32(this.wrapping_add(SB_CLEAR_94), 0);
+    let b = c.object::<SnowBox>(this);
+    b.timer = 0;
+    b.armed = 1;
+    b.period = 0;
     1
 }
 
@@ -1169,7 +1124,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
@@ -1650,6 +1605,7 @@ mod tests {
     }
 
     fn old_snow_ctor(c: &mut Cpu) {
+        c.release_object(THIS);
         ssx3_ee::s09::f_002e4d88__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1661,6 +1617,7 @@ mod tests {
     }
 
     fn old_snow_reset(c: &mut Cpu) {
+        c.release_object(THIS);
         ssx3_ee::s09::f_002e4f10__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -2405,6 +2362,7 @@ mod tests {
             arm(c);
             zero_cfg(c);
             fill(c, &mut r, THIS, 0xc0 / 4);
+            adopt_stale::<SnowBox>(c, THIS);
             for i in 0..16u32 {
                 c.bus.write32(IDENTITY_MATRIX + 4 * i, r.edge_f32());
             }
@@ -2434,6 +2392,7 @@ mod tests {
             &|c, seed| {
                 let mut r = base(c, seed, ENTRY_SNOW_RESET);
                 fill(c, &mut r, THIS, 0xc0 / 4);
+                adopt_stale::<SnowBox>(c, THIS);
                 c.g[A0][0] = hi_this(THIS, seed);
                 c.g[A1][0] = r.next_u32() as u64;
             },

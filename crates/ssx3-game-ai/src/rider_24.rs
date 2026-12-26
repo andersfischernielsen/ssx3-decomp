@@ -32,7 +32,7 @@ use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{GameModule, OverlapList, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -345,18 +345,18 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     with_rider(c, this, |r| r.track_path_hint = v);
     let v = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_0000 + 0x78c8, 0, 0])?;
     with_rider(c, this, |r| r.ai_path_hint = v);
-    // "OverlapList" (0xa14 bytes), the Nash grid of the game in its first word.
-    let list = gcall(c, MEM_ALLOC_NAMED, [0xa14, 0x0045_0000 + 0x78e0, 0, 0])?;
+    // "OverlapList", over the cell tree of the game.
+    let list = gcall(
+        c,
+        MEM_ALLOC_NAMED,
+        [OverlapList::SIZE, 0x0045_0000 + 0x78e0, 0, 0],
+    )?;
     let g = (c.g[GP][0] as u32).wrapping_sub(GP_GAME);
     let game = rd32(c, g);
     let world = rd32(c, game.wrapping_add(0x84));
     let grid = c.read_object::<GameModule, _>(world, |g| g.nash);
-    wr32(c, list.wrapping_add(0x210), u32::MAX);
-    wr32(c, list, grid);
+    c.object::<OverlapList>(list).init(grid);
     with_rider(c, this, |r| r.overlap_list = list);
-    wr32(c, list.wrapping_add(4), 0);
-    wr32(c, list.wrapping_add(8), u32::MAX);
-    wr32(c, list.wrapping_add(0x10c), u32::MAX);
     // "AttachedEmitterFX" (168 bytes) and its constructor.
     let fx = gcall(c, MEM_ALLOC_NAMED, [0xa8, 0x0045_0000 + 0x78f0, 0, 0])?;
     let fx = gcall(c, EMITTER_FX_CTOR, [fx, this])?;

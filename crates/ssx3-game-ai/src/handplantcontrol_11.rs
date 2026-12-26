@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,10 +47,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Rider_GetHeading and Rider_SetBoostMode. --------------------------------------------------
 
-/// The rider's heading vector (x, y, ...) and the boost mode word.
-const R_HEADING: u32 = 0x1b0;
-const R_BOOST_MODE: u32 = 0x304;
-
 /// `.lit4` constants at `gp - off`: pi (x < 0, y > 0), minus pi (x < 0 otherwise) and the two
 /// axis angles for x == 0 (y < 0, y > 0).
 const LIT_PI_ADD: u32 = 0x6e30;
@@ -61,10 +58,7 @@ const LIT_AXIS_POS: u32 = 0x6e34;
 /// (x, then y): `atan(y / x)` with the quadrant corrections, and the axis cases for `x == 0`
 /// (`y` itself for `y == 0`, else one of two constants).
 pub fn rider_get_heading(c: &mut Cpu, rider: u32) -> R<FpuF32> {
-    // `lq`: the low four address bits are ignored.
-    let q = c.bus.read128(rider.wrapping_add(R_HEADING));
-    let x = FpuF32(q as u32);
-    let y = FpuF32((q >> 32) as u32);
+    let [x, y, ..] = read_rider(c, rider, |r| r.matrix[1]).map(FpuF32::from_f32);
     let zero = FpuF32(0);
     if !x.eq_s(zero) {
         c.f[12] = y.div(x).0;
@@ -90,7 +84,7 @@ pub fn rider_get_heading(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 /// `void Rider_SetBoostMode(Rider* r, int mode)` (0x140cf0): stores the mode at `+0x304` and
 /// resets the boost meter (the mode stays in `a1`).
 pub fn rider_set_boost_mode(c: &mut Cpu, rider: u32, mode: u32) -> R<()> {
-    wr32(c, rider.wrapping_add(R_BOOST_MODE), mode);
+    with_rider(c, rider, |r| r.boost_mode = mode as i32);
     gcall(c, RESET_BOOST_METER, [rider, mode])?;
     Ok(())
 }
@@ -339,8 +333,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
+
+    /// The heading vector: a row of the matrix.
+    const R_HEADING: u32 = 0x1b0;
     use crate::difftest::{DATA, Rng, elf_image};
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::race::Rider;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -459,6 +458,7 @@ mod tests {
         };
         c.bus.write32(RIDER + R_HEADING, x.to_bits());
         c.bus.write32(RIDER + R_HEADING + 4, y.to_bits());
+        hold_live::<Rider>(c, RIDER);
         c.g[A0][0] = sx(RIDER);
     }
 
@@ -501,7 +501,9 @@ mod tests {
                 arm(c);
                 c.pc = 0x0014_0cf0;
                 fill(c, &mut r, RIDER, 0x400);
-                c.g[A0][0] = sx(RIDER + 0x10 * (r.next_u32() % 8));
+                let rider = RIDER + 0x10 * (r.next_u32() % 8);
+                hold_live::<Rider>(c, rider);
+                c.g[A0][0] = sx(rider);
                 c.g[A1][0] = sx(r.next_u32() % 5);
             },
             fakes::kernel_map,

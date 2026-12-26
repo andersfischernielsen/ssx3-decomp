@@ -1,5 +1,5 @@
 //! The camera base class: construction, yaw and the world-to-camera matrix.
-//! The sound mixer saves VU0 state to memory, so the matrix code runs the
+//! `VU0_SaveContext` stores VU0 state in memory, so the matrix code runs the
 //! game's own VU0 operations and leaves the same registers and flags.
 
 use crate::abi;

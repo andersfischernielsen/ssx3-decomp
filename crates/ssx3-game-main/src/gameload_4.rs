@@ -783,6 +783,7 @@ mod tests {
         }
         c.g[V0][0] = sx(0x1234_5678);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     /// The two direct-call aliases (`CrowdMan2d_ctor`, `GameViewMan_ctor`) return fixture objects
@@ -797,6 +798,7 @@ mod tests {
         }
         c.g[V0][0] = sx(CROWD_OBJ);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn fake_game_view_man_ctor(c: &mut Cpu) {
@@ -809,6 +811,7 @@ mod tests {
         }
         c.g[V0][0] = sx(VIEW_OBJ);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -1014,9 +1017,17 @@ mod tests {
 
     fn typed(c: &mut Cpu) {
         let this = abi::arg(c, 0);
+        let stop = std::rc::Rc::new(std::cell::Cell::new(None));
+        let stopped = stop.clone();
         run_job(c, move |mut cx| async move {
-            let _ = game_module_load(&mut cx, this).await;
+            if game_module_load(&mut cx, this).await.is_err() {
+                stopped.set(Some(cx.cpu().pc));
+            }
         });
+        // The `pc` of a call that did not come back: the job's end does not keep it.
+        if let Some(pc) = stop.get() {
+            c.pc = pc;
+        }
     }
 
     /// The boundary test: the generated body and the typed job over 128 fixtures covering the
@@ -1024,9 +1035,9 @@ mod tests {
     /// (0/2 and 0/1 rounds), and the add-texture virtual call journals all eight argument lanes
     /// into the fixture RAM.
     ///
-    /// Not reached: event back-edge delivery (the fixtures make no event due), callee unwinds
-    /// (the deterministic boundary fake never unwinds), and the old `cGamePath` branch has two
-    /// identical arms (both values are in the fixture; the typed body collapses them).
+    /// Not reached: event back-edge delivery (the fixtures make no event due), and the old
+    /// `cGamePath` branch has two identical arms (both values are in the fixture; the typed body
+    /// collapses them).
     #[test]
     fn game_module_load_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_4_CHILD";
@@ -1036,6 +1047,17 @@ mod tests {
                 typed,
                 128,
                 &|c, seed| setup(c, seed),
+                boundary_map,
+                &[],
+            );
+            // And with each call in turn not coming back, in sixteen of the fixtures: every mode
+            // pair twice, with other actors, players and files.
+            fakes::boundary_mapped_unwinding(
+                old,
+                typed,
+                16 * 127,
+                127,
+                &|c, seed| setup(c, seed / 127 * 9),
                 boundary_map,
                 &[],
             );

@@ -68,8 +68,8 @@ const FADE: f32 = 30.0;
 const PLAY_ANIM: u8 = 0x20;
 const GOTO_LABEL: u8 = 0x11;
 
-/// `UIIcon_Render`'s base matrix (3 × 3, rows).
-const BASE_MATRIX: u32 = crate::game::ui::uiengine::UI_ICON_RENDER_BASE_MATRIX;
+/// `UIIcon_Render`'s base matrix (3 × 3, rows; `D_004FF170`).
+const BASE_MATRIX: u32 = 0x004f_f170;
 
 fn word(c: &Cpu, a: u32) -> u32 {
     c.bus.ram_u32(a)

@@ -24,6 +24,7 @@ use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::streamsys::stream_buffer_get_status_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -58,11 +59,13 @@ const SNDSTRM_CREATE: u32 = 0x003b_7818;
 /// `cStreamInstance_GetCurrActiveSampleHandle`, `_Queue`, `_Purge`,
 /// `_SetBaseVolume`.
 const STREAM_BUFFER_GET_CURRENT_REQUEST: u32 = 0x002a_a210;
+const STRCPY: u32 = 0x0041_66f4;
+/// From a monitor instance's stream name to the end of its last field.
+const NAME_ROOM: u32 = 0xac;
 const STREAM_BUFFER_QUEUE: u32 = 0x002a_a320;
 const STREAM_BUFFER_STOP: u32 = 0x002a_a408;
 const STREAM_BUFFER_SET_BASE_VOLUME: u32 = 0x002a_9f30;
 /// `strcpy`, `memset`, `operator_new_named`.
-const STRCPY: u32 = 0x0041_66f4;
 const MEMSET: u32 = 0x0041_6210;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
@@ -82,14 +85,21 @@ const STREAM_M_QUEUED_TIMEOUT: u32 = 0x80;
 /// `cStreamSys` fields (`include/sound/streamsys.h`).
 const STREAM_ARRAY_INSTANCES: u32 = 0x08;
 /// `cBankMonitorInstance` fields (`include/sound/bankmonitor.h`).
+#[cfg(test)]
 const MON_TYPE: u32 = 0x00;
+#[cfg(test)]
 const MON_HANDLE: u32 = 0x04;
-const MON_ACTIVE: u32 = 0x08;
+#[cfg(test)]
 const MON_BANK: u32 = 0x0c;
+#[cfg(test)]
 const MON_PATCH: u32 = 0x10;
+#[cfg(test)]
 const MON_FADING: u32 = 0x54;
+#[cfg(test)]
 const MON_CLOSE_STATE_LOCKED: u32 = 0x58;
+#[cfg(test)]
 const MON_VOL_CONTROL: u32 = 0x60;
+#[cfg(test)]
 const MON_CLOSE_ON_END: u32 = 0x9c;
 /// `cSndPlayOpts` / `SNDPLAYOPTS` layout (`include/sound/bankmonitor.h`, `ealib/snd.h`).
 const PLAY_INST: u32 = 0x1c;
@@ -112,8 +122,6 @@ const PLAY_OPT_SIZE: u32 = 0x18;
 const MONITOR_DATA1: u32 = 0x1c;
 /// `cBankMonitorInstance::mRestartInfo.bank.mPatch` / `stream.mOffset` share `+0x50` with the
 /// stream file name at `+0x10`.
-const MON_STREAM_NAME: u32 = 0x10;
-const MON_STREAM_OFFSET: u32 = 0x50;
 /// The `.sdata` string pointer `operator_new_named` is given (`"Stream"` at `0x4a3770`).
 const TAG_STREAM: u32 = 0x004a_3770;
 /// PS2 single constants used by the two float paths.
@@ -190,7 +198,7 @@ fn bank_play_push_depth(c: &mut Cpu, st: u32, inst: u32) -> R<()> {
     // mVolControl[depth] = instance->mVolControl. The reads happen before the store.
     let d4 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
     let ptr4 = c.lw(st.wrapping_add(PLAY_VOL_CONTROL)) as u32;
-    let ctl4 = c.lw(inst.wrapping_add(MON_VOL_CONTROL)) as u32;
+    let ctl4 = c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr);
     c.sw(ptr4.wrapping_add(d4.wrapping_shl(2)), ctl4 as u64);
     // mBaseVol[depth] = 0.
     let d5 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
@@ -227,7 +235,7 @@ fn bank_play_push_depth(c: &mut Cpu, st: u32, inst: u32) -> R<()> {
 
 /// Common tail of the playing arms: store the handle, unlock, pop the depth.
 fn bank_play_finish(c: &mut Cpu, inst: u32, st: u32, handle: u32) -> R<()> {
-    c.sw(inst.wrapping_add(MON_HANDLE), handle as u64);
+    c.object::<BankMonitorInstance>(inst).handle = handle;
     gcall(c, SND_UNLOCK, [])?;
     let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
     c.sw(st.wrapping_add(PLAY_INST), sx(d.wrapping_sub(1)));
@@ -240,17 +248,18 @@ fn bank_play_finish(c: &mut Cpu, inst: u32, st: u32, handle: u32) -> R<()> {
 /// (MIDI) push one and `SNDMIDI_Play(desc, bank, patch, -1)` under the sound lock; store the
 /// handle and pop the level.  Other kinds do nothing.
 fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
-    c.sw(inst.wrapping_add(MON_ACTIVE), 1);
-    let kind = c.lw(inst.wrapping_add(MON_TYPE)) as i64;
-    c.sw(inst.wrapping_add(MON_FADING), 0);
+    let obj = c.object::<BankMonitorInstance>(inst);
+    obj.playing = 1;
+    let kind = obj.kind as i32 as i64;
+    obj.fading = 0;
     match kind {
         2 => {
             bank_play_push_depth(c, st, inst)?;
             gcall(c, SND_LOCK, [])?;
             let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
             let descs = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
-            let bank = c.lw(inst.wrapping_add(MON_BANK)) as u32;
-            let patch = c.lw(inst.wrapping_add(MON_PATCH)) as u32;
+            let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
+            let patch = c.bus.read32(inst.wrapping_add(0x10));
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_MIDI_PLAY, [desc, bank, patch, 0xffff_ffff])?;
             bank_play_finish(c, inst, st, handle)?;
@@ -260,8 +269,8 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
             gcall(c, SND_LOCK, [])?;
             let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
             let descs = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
-            let bank = c.lw(inst.wrapping_add(MON_BANK)) as u32;
-            let patch = c.lw(inst.wrapping_add(MON_PATCH)) as u32;
+            let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
+            let patch = c.bus.read32(inst.wrapping_add(0x10));
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_PLAY_PATCH, [bank, patch, desc])?;
             bank_play_finish(c, inst, st, handle)?;
@@ -285,11 +294,11 @@ fn fade_volume_driver(
 ) -> R<()> {
     gcall(c, SND_LOCK, [])?;
     if seconds.eq_s(FpuF32::ZERO) {
-        let handle = c.lw(inst.wrapping_add(MON_HANDLE)) as u32;
+        let handle = c.read_object::<BankMonitorInstance, _>(inst, |i| i.handle);
         gcall(c, set, [handle, volume as u32])?;
     } else {
         let centis = (seconds * FpuF32(F100)).to_i32();
-        let handle = c.lw(inst.wrapping_add(MON_HANDLE)) as u32;
+        let handle = c.read_object::<BankMonitorInstance, _>(inst, |i| i.handle);
         gcall(c, fade, [handle, centis as u32, volume as u32])?;
     }
     gcall(c, SND_UNLOCK, [])?;
@@ -310,15 +319,16 @@ fn bank_monitor_instance_fade_volume(
     seconds: FpuF32,
 ) -> R<()> {
     if touch {
-        c.sw(inst.wrapping_add(MON_CLOSE_ON_END), 1);
-        c.sw(inst.wrapping_add(MON_CLOSE_STATE_LOCKED), 1);
+        let obj = c.object::<BankMonitorInstance>(inst);
+        obj.close_on_end = 1;
+        obj.locked = 1;
     }
-    if c.lw(inst.wrapping_add(MON_FADING)) != 0 {
+    if c.read_object::<BankMonitorInstance, _>(inst, |i| i.fading) != 0 {
         return Ok(());
     }
     let mut n = volume;
     if n == -1 {
-        c.sw(inst.wrapping_add(MON_FADING), 1);
+        c.object::<BankMonitorInstance>(inst).fading = 1;
     } else {
         if !(n < 128) {
             n = 127;
@@ -327,16 +337,16 @@ fn bank_monitor_instance_fade_volume(
             n = 0;
         }
     }
-    let kind = c.lw(inst) as i64;
+    let kind = c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) as i32 as i64;
     match kind {
         1 => fade_volume_driver(c, inst, n, seconds, SND_VOL, SND_AUTOVOL)?,
         2 => fade_volume_driver(c, inst, n, seconds, SND_SEQ_VOL, SND_SEQ_AUTOVOL)?,
         3 => {
-            if c.lw(inst.wrapping_add(MON_FADING)) != 0 {
-                let stream = c.lw(inst.wrapping_add(MON_BANK)) as u32;
+            if c.read_object::<BankMonitorInstance, _>(inst, |i| i.fading) != 0 {
+                let stream = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
                 gcall(c, STREAM_BUFFER_STOP, [stream])?;
             } else {
-                let stream = c.lw(inst.wrapping_add(MON_BANK)) as u32;
+                let stream = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
                 gcall(c, STREAM_BUFFER_SET_BASE_VOLUME, [stream, n as u32])?;
             }
         }
@@ -450,9 +460,14 @@ fn stream_array_queue(c: &mut Cpu, this: u32, i: u32, hold: u32, buf: u32, off: 
 /// int fileOffset)` (0x2abcf8): store the stream id at `+0xc`, copy the name to `+0x10`, store
 /// the offset at `+0x50`.
 fn sound_request_set_stream(c: &mut Cpu, this: u32, stream: u32, name: u32, off: u32) -> R<()> {
-    c.sw(this.wrapping_add(MON_BANK), stream as u64);
-    gcall(c, STRCPY, [this.wrapping_add(MON_STREAM_NAME), name])?;
-    c.sw(this.wrapping_add(MON_STREAM_OFFSET), off as u64);
+    // The copy runs over the fields after the name when it has 64 characters or more, as some
+    // of the game's do; the offset is stored after it.
+    c.object::<BankMonitorInstance>(this).bank = stream;
+    crate::sound_state::check_name(c, name, NAME_ROOM)?;
+    c.lend_span(this.wrapping_add(0x10), NAME_ROOM, |c| {
+        gcall(c, STRCPY, [this.wrapping_add(0x10), name])
+    })?;
+    c.object::<BankMonitorInstance>(this).stream_offset = off;
     Ok(())
 }
 
@@ -733,6 +748,7 @@ mod tests {
     use crate::driver_fakes::{
         self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Returns, Row, STREAM_SHAPES, UNLOCK,
     };
+    use crate::sound_state::adopt_stale;
     use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;
 
@@ -1118,6 +1134,46 @@ mod tests {
         );
     }
 
+    // `MIDIBanks_Play` attaches the bank and the sample to the live slot, and a restart of the
+    // sound plays them.
+    #[test]
+    fn a_restart_plays_the_midi_bank_attached_last() {
+        const SLOT: u32 = DATA + 0x20000;
+        fn attach_then_play(c: &mut Cpu, attach: fn(&mut Cpu), play: fn(&mut Cpu)) {
+            let args = [A0, A1, RA].map(|r| c.g[r][0]);
+            c.g[A1][0] = sx(0x1234_5678);
+            c.g[A2][0] = sx(5);
+            attach(c);
+            for (r, v) in [A0, A1, RA].into_iter().zip(args) {
+                c.g[r][0] = v;
+            }
+            play(c);
+        }
+        fakes::boundary(
+            |c| {
+                c.release_object(SLOT);
+                attach_then_play(
+                    c,
+                    ssx3_ee::s08::f_002abd38__generated,
+                    ssx3_ee::s08::f_002ac220__generated,
+                );
+            },
+            |c| {
+                attach_then_play(
+                    c,
+                    crate::streamsys_4::a_sound_request_set_bank_sample_2,
+                    a_bank_monitor_instance_play,
+                );
+            },
+            32,
+            &|c, seed| {
+                // Every kind of the fixture; 1, 3, 9 and so on are MIDI.
+                play_fixture(c, seed);
+                adopt_stale::<BankMonitorInstance>(c, SLOT);
+            },
+        );
+    }
+
     // --- BankMonitorInstance_FadeVolume.
 
     // Branches: kinds 1..4 and 0 (bank, MIDI, stream, other); already stopping (early return);
@@ -1338,20 +1394,32 @@ mod tests {
 
     // --- SoundRequest_SetStream.
 
+    fn old_set_stream(c: &mut Cpu) {
+        c.release_object(DATA + 0x20000);
+        ssx3_ee::s08::f_002abcf8__generated(c);
+    }
+
     // Branches: none; store the id, copy name (the strcpy fake), store the offset.
     fn sound_request_set_stream_fixture(c: &mut Cpu, seed: u32) {
         let mut r = base_machine(c, seed, 0x2a_bcf8);
         let req = DATA + 0x20000;
         let src = DATA + 0x21000;
         fill(c, &mut r, req, 0x30);
-        fill(c, &mut r, src, 0x20);
-        let n = 1 + r.next_u32() % 24;
+        // Up to the bytes before the offset, over it, and into the flag after it.
+        let n = match seed % 5 {
+            0 => 31,
+            1 => 63,
+            2 => 64,
+            3 => 68,
+            _ => 1 + r.next_u32() % (NAME_ROOM - 1),
+        };
         for k in 0..n {
             c.bus.write8(src + k, 1 + (r.next_u32() % 0x7e) as u8);
         }
         for k in n..n + 48 {
             c.bus.write8(src + k, 0);
         }
+        adopt_stale::<BankMonitorInstance>(c, req);
         c.g[A0][0] = sx(req);
         c.g[A1][0] = sx(r.next_u32());
         c.g[A2][0] = sx(src);
@@ -1361,11 +1429,22 @@ mod tests {
     #[test]
     fn sound_request_set_stream_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_002abcf8__generated,
+            old_set_stream,
             a_sound_request_set_stream,
             100,
             &|c, seed| sound_request_set_stream_fixture(c, seed),
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "overruns its 172 bytes")]
+    fn sound_request_set_stream_halts_on_a_name_past_the_slot() {
+        crate::driver_fakes::run_typed(0x002a_bcf8, a_sound_request_set_stream, |c, _, _| {
+            sound_request_set_stream_fixture(c, 0);
+            for k in 0..NAME_ROOM {
+                c.bus.write8(DATA + 0x21000 + k, b'a');
+            }
+        });
     }
 
     // --- SpeechSystem_ClearPrebufferCallback.

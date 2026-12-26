@@ -66,7 +66,8 @@ const K_TEN: u32 = 0x4120_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-/// The address of ring segment `i` outside the typed ring (the old pointer arithmetic).
+/// The address of ring segment `i` outside the typed ring (the old pointer arithmetic). It may
+/// fall on typed fields, so its bytes are peeked or lent.
 fn raw_seg(this: u32, i: i32) -> u32 {
     this.wrapping_add(SELF_SEGS)
         .wrapping_add(i.wrapping_mul(SEG_STRIDE as i32) as u32)
@@ -79,7 +80,8 @@ fn seg_length(c: &mut Cpu, this: u32, i: i32) -> FpuF32 {
             s.speed_boost_trail[i as usize].length
         }))
     } else {
-        FpuF32(rd32(c, raw_seg(this, i)))
+        let a = raw_seg(this, i);
+        FpuF32(c.peek_span(a, 4, |c| rd32(c, a)))
     }
 }
 
@@ -90,7 +92,8 @@ fn set_seg_length(c: &mut Cpu, this: u32, i: i32, v: FpuF32) {
             s.speed_boost_trail[i as usize].length = v.to_f32()
         });
     } else {
-        wr32(c, raw_seg(this, i), v.0);
+        let a = raw_seg(this, i);
+        c.lend_span(a, 4, |c| wr32(c, a, v.0));
     }
 }
 
@@ -104,10 +107,12 @@ fn set_seg_edges(c: &mut Cpu, this: u32, i: i32, lo: V4, hi: V4) {
         });
     } else {
         let a = raw_seg(this, i);
-        for k in 0..3u32 {
-            wr32(c, a.wrapping_add(SEG_A + 4 * k), lo[k as usize].0);
-            wr32(c, a.wrapping_add(SEG_B + 4 * k), hi[k as usize].0);
-        }
+        c.lend_span(a, SEG_STRIDE, |c| {
+            for k in 0..3u32 {
+                wr32(c, a.wrapping_add(SEG_A + 4 * k), lo[k as usize].0);
+                wr32(c, a.wrapping_add(SEG_B + 4 * k), hi[k as usize].0);
+            }
+        });
     }
 }
 
@@ -495,6 +500,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_game_base::race::rider_handler::SpeedBoostFx;
     const SELF_MAX_LEN: u32 = 0x04;
     const SELF_NUM_SEGS: u32 = 0x14;
     const SELF_TOTAL_LEN: u32 = 0x18;
@@ -909,6 +915,25 @@ mod tests {
         arm();
         fakes::boundary(old_points, new_points, 160, &|c, seed| {
             prepare(c, seed);
+        });
+    }
+
+    /// Two segments before the ring lie the trail's fields.
+    #[test]
+    fn segments_outside_the_ring_reach_the_typed_fields() {
+        let mut c = Cpu::detached();
+        c.object::<SpeedBoostFx>(SELF)
+            .speed_boost_trail_current_length = 2.0;
+        assert_eq!(seg_length(&mut c, SELF, -2), FpuF32::from_f32(2.0));
+        set_seg_length(&mut c, SELF, -2, FpuF32::from_f32(3.0));
+        let total = |s: &SpeedBoostFx| s.speed_boost_trail_current_length;
+        assert_eq!(read_speed_boost_fx(&mut c, SELF, total), 3.0);
+        // Its points: the last position (from the left point's second number) and the ring head.
+        let (left, right) = ([4.0, 5.0, 6.0, 0.0], [7.0, 8.0, 9.0, 0.0]);
+        set_seg_edges(&mut c, SELF, -2, lanes(left), lanes(right));
+        read_speed_boost_fx(&mut c, SELF, |s| {
+            assert_eq!(s.speed_boost_trail_last_pos, [5.0, 6.0, 7.0, 8.0]);
+            assert_eq!(s.speed_boost_trail_current_seg as u32, 9.0f32.to_bits());
         });
     }
 }

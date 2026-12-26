@@ -30,6 +30,7 @@ use crate::abi::{arg, arg64, ret};
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::FlareElement;
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -78,9 +79,13 @@ const K_128: u32 = 0x4300_0000;
 
 /// `gp + 0x2a90`: the graphics manager (`D_004A5B80`).
 const GP_GFX: u32 = 0x2a90;
+#[cfg(test)]
 const FLARE_ON: u32 = 0x2c;
+#[cfg(test)]
 const FLARE_USE_ALPHA: u32 = 0x2e;
+#[cfg(test)]
 const FLARE_PARTICLE: u32 = 0x20;
+#[cfg(test)]
 const FLARE_ROTATION: u32 = 0x28;
 const PARTICLE_TYPE: u32 = 0x0c;
 const PARTICLE_VELOCITY: u32 = 0x10;
@@ -527,10 +532,12 @@ fn update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
 /// 0x003781a0) with position, size, UVs, colour, rotation (`fx+0x28`) and mode 2.
 pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
     let fx = this_full as u32;
-    if c.lhu(fx.wrapping_add(FLARE_ON)) == 0 {
+    // Nothing below changes the element before the sprite is drawn.
+    let (part, rotation, [visible, use_alpha]) =
+        c.read_object::<FlareElement, _>(fx, |e| (e.source, FpuF32(e.x_offset), e.flags));
+    if visible == 0 {
         return Ok(());
     }
-    let part = c.lw(fx.wrapping_add(FLARE_PARTICLE)) as u32;
     let vx = FpuF32(c.bus.read32(part.wrapping_add(PARTICLE_VELOCITY)));
     let vy = FpuF32(c.bus.read32(part.wrapping_add(PARTICLE_VELOCITY + 4)));
     let x2 = vx * vx;
@@ -547,12 +554,10 @@ pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
         (vx * inv, vy * inv, vz * inv)
     };
 
-    let use_alpha = c.lhu(fx.wrapping_add(FLARE_USE_ALPHA)) != 0;
     let gp = c.g[GP][0] as u32;
     let gfx = c.lw(gp.wrapping_add(GP_GFX)) as u32;
-    let (alpha, set_bit) = if use_alpha {
-        let part_now = c.lw(fx.wrapping_add(FLARE_PARTICLE)) as u32;
-        let at = part_now
+    let (alpha, set_bit) = if use_alpha != 0 {
+        let at = part
             .wrapping_add(PARTICLE_ALPHA)
             .wrapping_add(idx.wrapping_shl(2));
         (FpuF32(c.bus.read32(at)), FLARE_FLAG_BIT_24)
@@ -581,7 +586,6 @@ pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
         return Ok(());
     }
 
-    let part = c.lw(fx.wrapping_add(FLARE_PARTICLE)) as u32;
     let kind = (c.lw(part.wrapping_add(PARTICLE_TYPE)) as u32) & 0x70;
     let mut size = FpuF32::ZERO;
     let mut tex = None;
@@ -605,7 +609,6 @@ pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
         c.sh(top.wrapping_add(STATE_TEX), tex as u64);
     }
 
-    let part = c.lw(fx.wrapping_add(FLARE_PARTICLE)) as u32;
     with_stack(c, 0x50, |c, base| -> R<()> {
         let colour = base;
         let pos_ptr = base.wrapping_add(0x10);
@@ -634,7 +637,6 @@ pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
 
         let (delta, func) = read_slot(c, vt, VT_DRAW_ROTATED);
         let this = sx(gfx.wrapping_add(delta));
-        let rotation = FpuF32(c.bus.read32(fx.wrapping_add(FLARE_ROTATION)));
         c.f[12] = rotation.0;
         let _ = call_full(
             c,
@@ -724,7 +726,7 @@ mod tests {
     const RIDER_VEL: u32 = 0x1e0;
     const RIDER_UP: u32 = 0x370;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -967,7 +969,19 @@ mod tests {
 
     #[test]
     fn lens_fx_draw_flare_quad_boundary() {
-        fakes::boundary(old_draw_flare, new_draw_flare, 128, &|c, seed| {
+        draw_flare_quad_boundary(new_draw_flare);
+    }
+
+    #[test]
+    fn lens_fx_draw_flare_quad_live() {
+        draw_flare_quad_boundary(|c| {
+            adopt_stale::<FlareElement>(c, D_FX);
+            new_draw_flare(c);
+        });
+    }
+
+    fn draw_flare_quad_boundary(typed: fn(&mut Cpu)) {
+        fakes::boundary(old_draw_flare, typed, 128, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_2868, 0);
             c.pc = 0x002e_2868;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

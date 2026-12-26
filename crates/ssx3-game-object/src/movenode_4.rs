@@ -2,8 +2,9 @@
 //! `list-n22-object-movenode-4`): the move-node render entry, the magnet collision initializer and
 //! the small modifier/particle-manager accessors and constructors.
 //!
-//! Move nodes, modifier blocks, streams and vtables stay in guest RAM at their real layouts and
-//! are reached through the named offsets below. Calls into code that is still register-level stay
+//! Move nodes, streams and vtables stay in guest RAM at their real layouts and are reached
+//! through the named offsets below; the shared words of a `ModObj` and its modifier block are
+//! typed (`mod_state`). Calls into code that is still register-level stay
 //! `call_full` calls by address with whole 64-bit argument lanes (same-unit calls included), so
 //! the call logs match the generated bodies'. The v-table delta is sign-extended and added in the
 //! low 32 bits at every virtual call.
@@ -31,10 +32,15 @@
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle_state::{MultiParticleMan, slot_index};
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
+use ssx3_game_intersect::transform_modifiers::{
+    AvaSplineModifier, MagnetModifier, PositionModifier,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,15 +57,10 @@ const WORLD_GET_AVALANCHE_MATRIX: u32 = 0x002d_1cf0;
 
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
-const OBJ_MODIFIERS: u32 = 0x1c;
-const OBJ_FADE: u32 = 0x24;
 const OBJ_VIS_GROUP: u32 = 0x7d;
 const OBJ_VIS_SLOT: u32 = 0x7e;
 const OBJ_LIGHT: u32 = 0x94;
 const OBJ_V41_SLOT: u32 = 0x148;
-
-const MOD_ROT_UV: u32 = 0x04;
-const MOD_LIGHT: u32 = 0x08;
 
 const WORLD_GP: u32 = 0x16c8;
 const GRMAN_GP: u32 = 0x2a90;
@@ -76,11 +77,9 @@ const STREAM_GETTER_SLOT: u32 = 0x18;
 const STREAM_WRITE_SLOT: u32 = 0x10;
 const STREAM_WRITE_SIZE: u32 = 0x40;
 const AVA_WRITE_SIZE: u32 = 0x30;
-const AVA_SRC_FIELD: u32 = 0x80;
 const AVA_DATA_FIELD: u32 = 0x40;
 const POSITION_COPY_SRC: u32 = 0x10;
 const POSITION_MATRIX: u32 = 0x50;
-const POSITION_FLAG: u32 = 0x44;
 
 const MULTI_SPLINE_SIZE: u64 = 0x58;
 const MULTI_SPLINE_TAG: u64 = 0x0048_e9e8;
@@ -91,7 +90,6 @@ const MAGNET_OBJ_VTABLE: u32 = 0x50;
 const COLLISION_SLOT: u32 = 0x38;
 const MAGNET_VEC1: u32 = 0x20;
 const MAGNET_VEC2: u32 = 0x30;
-const MAGNET_VALUE: u32 = 0xa0;
 const CONTACT_SIZE: u32 = 0x80;
 const CONTACT_ROW0: u32 = 0x20;
 const CONTACT_ROW1: u32 = 0x30;
@@ -144,14 +142,6 @@ fn slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
     )
 }
 
-/// `ptr && *(ptr + field) != 0` (the old `move_node_has` helper).
-fn field_nonzero(c: &mut Cpu, ptr: u64, field: u32) -> bool {
-    if ptr == 0 {
-        return false;
-    }
-    c.lw((ptr as u32).wrapping_add(field)) != 0
-}
-
 fn publish_vf_quad(c: &mut Cpu, reg: usize, q: u128) {
     vu0_scratch::set_vf(
         c,
@@ -200,41 +190,35 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
         return Ok(());
     }
     with_frame(c, 0x90, |c, _frame| {
-        let mods = c.lw(this.wrapping_add(OBJ_MODIFIERS));
+        let mods = block_of(c, this);
         let grman = c.lw(gp.wrapping_add(GRMAN_GP));
         let mut flags = flags_full;
         let mut uv_matrix: u64 = 0;
         // Rotation modifier: its UV matrix on the stack.
-        if field_nonzero(c, mods, MOD_ROT_UV) {
-            if !field_nonzero(c, mods, MOD_ROT_UV) {
-                flags |= 2;
-            } else {
-                let rot = c.lw((mods as u32).wrapping_add(MOD_ROT_UV));
-                if rot != 0 {
-                    let m_ptr = c.g[SP][0];
-                    uv_matrix =
-                        crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, m_ptr);
-                }
-                flags |= 2;
-            }
+        let rot = match mods {
+            0 => 0,
+            mods => uv_scroll_of(c, mods as u32),
+        };
+        if rot != 0 {
+            let m_ptr = c.g[SP][0];
+            uv_matrix = crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, m_ptr);
+            flags |= 2;
         }
         // Light: the light modifier's (`+0x24` of it) or the object's own.
-        let mods = c.lw(this.wrapping_add(OBJ_MODIFIERS));
-        let has_light = field_nonzero(c, mods, MOD_LIGHT);
-        let light = if has_light && field_nonzero(c, mods, MOD_LIGHT) {
-            let light_ptr = c.lw((mods as u32).wrapping_add(MOD_LIGHT));
-            if light_ptr != 0 {
-                sx((light_ptr as u32).wrapping_add(0x24))
-            } else {
-                0
-            }
+        let mods = block_of(c, this);
+        let light_ptr = match mods {
+            0 => 0,
+            mods => tex_flip_of(c, mods as u32),
+        };
+        let light = if light_ptr != 0 {
+            sx((light_ptr as u32).wrapping_add(0x24))
         } else {
             let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
             c.lw((obj as u32).wrapping_add(OBJ_LIGHT))
         };
         let vt = c.lw((grman as u32).wrapping_add(GFX_CAMERA_VT));
         let (delta, func) = slot(c, vt as u32, GFX_DRAW_SLOT);
-        let fade = c.bus.read32(this.wrapping_add(OBJ_FADE));
+        let fade = c.read_object(this, |o: &ModPart| o.alpha.to_bits());
         let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
         let receiver = sx((grman as u32).wrapping_add(delta));
         c.f[12] = fade;
@@ -333,9 +317,9 @@ pub fn magnet_modifier_v21(
             c.sw(contact.wrapping_add(CONTACT_6C), 0);
             c.sw(contact.wrapping_add(CONTACT_70), 0);
             c.sw(contact.wrapping_add(CONTACT_STATE), 1);
-            let value = c.lw(this.wrapping_add(MAGNET_VALUE));
+            let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
             c.sw(contact.wrapping_add(CONTACT_5C), 0);
-            c.sw(contact.wrapping_add(CONTACT_50), value);
+            c.sw(contact.wrapping_add(CONTACT_50), instance);
             c.sw(contact.wrapping_add(CONTACT_48), 0);
             let q = c.bus.read128(CONTACT_QUAD);
             c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
@@ -389,6 +373,9 @@ pub fn mod_obj_add_multi_spline_modifier(c: &mut Cpu, this_full: u64, desc_full:
 
 // --- MultiParticleMan_AddInstance / RemoveInstance (0x00357ae8 / 0x00357b10). ------------------
 
+const MULTI_PARTICLE_MAN_ADD_INSTANCE: u32 = 0x0035_7ae8;
+const MULTI_PARTICLE_MAN_REMOVE_INSTANCE: u32 = 0x0035_7b10;
+
 /// `void MultiParticleMan_AddInstance(self, idx, arg)` (0x00357ae8): forward to
 /// `MultiParticle_AddInstance(self->particles[idx], arg)`.
 pub fn multi_particle_man_add_instance(
@@ -397,13 +384,12 @@ pub fn multi_particle_man_add_instance(
     index_full: u64,
     arg_full: u64,
 ) -> R<()> {
-    let scaled = sx((index_full as u32).wrapping_shl(2));
-    let addr = sx((this_full as u32).wrapping_add(scaled as u32));
-    let slot = c.lw(addr as u32);
+    let index = slot_index(c, MULTI_PARTICLE_MAN_ADD_INSTANCE, index_full as u32)?;
+    let slot = c.read_object::<MultiParticleMan, _>(this_full as u32, |m| m.slots[index]);
     call_full(
         c,
         MULTI_PARTICLE_ADD_INSTANCE,
-        [slot, arg_full, 0, 0, 0, 0, 0, 0],
+        [sx(slot), arg_full, 0, 0, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -416,13 +402,12 @@ pub fn multi_particle_man_remove_instance(
     index_full: u64,
     key_full: u64,
 ) -> R<()> {
-    let scaled = sx((index_full as u32).wrapping_shl(2));
-    let addr = sx((this_full as u32).wrapping_add(scaled as u32));
-    let slot = c.lw(addr as u32);
+    let index = slot_index(c, MULTI_PARTICLE_MAN_REMOVE_INSTANCE, index_full as u32)?;
+    let slot = c.read_object::<MultiParticleMan, _>(this_full as u32, |m| m.slots[index]);
     call_full(
         c,
         MULTI_PARTICLE_REMOVE_INSTANCE,
-        [slot, key_full, 0, 0, 0, 0, 0, 0],
+        [sx(slot), key_full, 0, 0, 0, 0, 0, 0],
     )?;
     Ok(())
 }
@@ -434,8 +419,9 @@ pub fn multi_particle_man_remove_instance(
 pub fn mod_obj_set_field24_from_arg(c: &mut Cpu, this_full: u64, src_full: u64) {
     let value = c.bus.read32((src_full as u32).wrapping_add(4));
     c.f[0] = value;
-    c.bus
-        .write32((this_full as u32).wrapping_add(OBJ_FADE), value);
+    c.with_view(this_full as u32, |o: &mut ModPart| {
+        o.alpha = f32::from_bits(value)
+    });
 }
 
 // --- ModObj_CallV41WithArg (0x00355888). -------------------------------------------------------
@@ -464,6 +450,7 @@ pub fn mod_obj_call_v41_with_arg(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
 pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
     let stream = stream_full as u32;
+    c.release_object(this);
     c.bus.write32(this, POSITION_MODIFIER_VTABLE);
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_WRITE_SLOT);
@@ -486,7 +473,7 @@ pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -
         );
         publish_vf_quad(c, 1 + i, q);
     }
-    c.sw(this.wrapping_add(POSITION_FLAG), 1);
+    c.with_view(this, |m: &mut PositionModifier| m.changed = 1);
     Ok(this_full)
 }
 
@@ -501,12 +488,15 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
     let this = this_full as u32;
     let stream = stream_full as u32;
     let data = sx(this.wrapping_add(POSITION_COPY_SRC));
+    c.release_object(this);
     c.bus.write32(this, AVA_SPLINE_MODIFIER_VTABLE);
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_GETTER_SLOT);
     let receiver = sx(stream.wrapping_add(delta));
-    let first = call_full(c, target, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(AVA_SRC_FIELD), first);
+    let instance = call_full(c, target, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+    c.with_view(this, |m: &mut AvaSplineModifier| {
+        m.instance = instance as u32
+    });
     let vt = c.lw(stream) as u32;
     let (delta, target) = slot(c, vt, STREAM_WRITE_SLOT);
     let receiver = sx(stream.wrapping_add(delta));
@@ -515,9 +505,13 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
         target,
         [receiver, data, AVA_WRITE_SIZE as u64, 0, 0, 0, 0, 0],
     )?;
-    let src = c.lw(this.wrapping_add(AVA_SRC_FIELD));
+    let instance = c.read_object(this, |m: &AvaSplineModifier| sx(m.instance));
     let out = sx(this.wrapping_add(AVA_DATA_FIELD));
-    call_full(c, WORLD_GET_AVALANCHE_MATRIX, [src, out, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        WORLD_GET_AVALANCHE_MATRIX,
+        [instance, out, 0, 0, 0, 0, 0, 0],
+    )?;
     Ok(this_full)
 }
 
@@ -645,10 +639,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::mod_state::ModifierBlock;
+
+    /// The typed words as the guest lays them out.
+    const OBJ_MODIFIERS: u32 = 0x1c;
+    const MOD_ROT_UV: u32 = 0x04;
+    const MOD_LIGHT: u32 = 0x08;
+    const POSITION_FLAG: u32 = 0x44;
+    const AVA_INSTANCE: u32 = 0x80;
+    const MAGNET_INSTANCE: u32 = 0xa0;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_4`).
     const GATE: u32 = DATA + 0x2cf0;
@@ -795,7 +799,7 @@ mod tests {
         let addr = c.bus.read32(CFG + addr_off);
         if addr != 0 {
             let val = c.bus.read32(CFG + val_off);
-            c.bus.write32(addr, val);
+            store32(c, addr, val);
         }
     }
 
@@ -826,9 +830,32 @@ mod tests {
         }
     }
 
+    /// The block of the modifier is the stream's from the first call on: no part of it may be live.
+    fn block_is_released(c: &mut Cpu) {
+        assert!(
+            c.live_object::<PositionModifier>(SELF).is_none()
+                && c.live_object::<AvaSplineModifier>(SELF).is_none(),
+            "the block belongs to the stream now"
+        );
+    }
+
+    /// The stream writes `a2` bytes to `a1`.
+    fn stream_fills(c: &mut Cpu) {
+        let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        for off in (0..len).step_by(4) {
+            put32(c, to + off, 0x5eed_0000 + off);
+        }
+    }
+
     // --- Virtual miss dispatcher. -------------------------------------------------------------
 
     fn miss_dispatch(c: &mut Cpu, target: u32) {
+        if matches!(target, T_STREAM | T_AVA_GET | T_AVA_WRITE) {
+            block_is_released(c);
+        }
+        if matches!(target, T_STREAM | T_AVA_WRITE) {
+            stream_fills(c);
+        }
         fakes::fake_call(c, target);
         let unwind = c.bus.read32(CFG + CFG_UNWIND);
         match target {
@@ -853,6 +880,7 @@ mod tests {
             }
             T_MAGNET => {
                 journal(c, J_MAGNET, 0, c.g[T0][0]);
+                journal(c, J_MAGNET, 1, c.g[A3][0]);
                 copy_bytes(c, J_MAGNET_VEC1, c.g[A1][0] as u32, 0x0c);
                 copy_bytes(c, J_MAGNET_VEC2, c.g[A2][0] as u32, 0x0c);
                 mutate(c, CFG_MUT1_ADDR, CFG_MUT1_VAL);
@@ -1162,6 +1190,8 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<ModPart>(c, &mut r, SELF);
+                maybe_stale::<ModifierBlock>(c, &mut r, MODS);
             },
             drop_uv_and_sincos,
             &[],
@@ -1219,6 +1249,11 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.g[T0][0] = flags;
             c.g[T1][0] = full64(&mut r);
+            if seed % 3 == 1 {
+                put32(c, CFG + CFG_MUT1_ADDR, SELF + MAGNET_INSTANCE);
+                put32(c, CFG + CFG_MUT1_VAL, 0x8000_1234);
+            }
+            maybe_stale::<MagnetModifier>(c, &mut r, SELF);
         });
     }
 
@@ -1257,14 +1292,30 @@ mod tests {
     }
 
     // --- MultiParticleMan_AddInstance (0x00357ae8). ------------------------------------------
-    // Branches: index scaled by 4 (low word signed shift, including -1, 0x80000000 and high-bit
-    // junk that is discarded); loaded slot word sign-extended into a0; whole arg lane forwarded;
-    // virtual target unwind.
+    // Branches: slots 0..3, also from ids whose top two bits the scaling by 4 drops, under varied
+    // high lanes; loaded slot word sign-extended into a0; whole arg lane forwarded; virtual target
+    // unwind. Ids past the slots halt (below). The manager is live and its block stale.
+
+    const SLOT_IDS: [u64; 10] = [
+        0,
+        1,
+        2,
+        3,
+        0x0000_0001_0000_0001,
+        0xffff_ffff_0000_0002,
+        0x8000_0000,
+        0x4000_0001,
+        0xffff_ffff_c000_0002,
+        0x8000_0003,
+    ];
 
     pair_void!(
         old_mp_add_instance,
         new_mp_add_instance,
-        ssx3_ee::s11::f_00357ae8__generated,
+        |c: &mut Cpu| {
+            c.release_object(MP_SLOTS);
+            ssx3_ee::s11::f_00357ae8__generated(c)
+        },
         a_multi_particle_man_add_instance
     );
 
@@ -1272,23 +1323,14 @@ mod tests {
     fn multi_particle_man_add_instance_boundary() {
         fakes::boundary(old_mp_add_instance, new_mp_add_instance, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357ae8);
-            let idx_cases: [u64; 8] = [
-                0,
-                1,
-                2,
-                3,
-                0x0000_0001_0000_0001,
-                0xffff_ffff_ffff_ffff,
-                0x8000_0000,
-                0x4000_0001,
-            ];
             fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
+            adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
             put64(c, CFG + CFG_MP_ADD_RET, full64(&mut r));
             if seed % 9 == 8 {
                 put32(c, CFG + CFG_UNWIND, UNWIND_MP_ADD);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
-            c.g[A1][0] = idx_cases[(seed as usize) % idx_cases.len()];
+            c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
@@ -1301,7 +1343,10 @@ mod tests {
     pair_void!(
         old_mp_remove_instance,
         new_mp_remove_instance,
-        ssx3_ee::s11::f_00357b10__generated,
+        |c: &mut Cpu| {
+            c.release_object(MP_SLOTS);
+            ssx3_ee::s11::f_00357b10__generated(c)
+        },
         a_multi_particle_man_remove_instance
     );
 
@@ -1313,27 +1358,46 @@ mod tests {
             64,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x00357b10);
-                let idx_cases: [u64; 8] = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    0x0000_0001_0000_0001,
-                    0xffff_ffff_ffff_ffff,
-                    0x8000_0000,
-                    0x4000_0001,
-                ];
                 fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
+                adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
                 put64(c, CFG + CFG_MP_REMOVE_RET, full64(&mut r));
                 if seed % 9 == 8 {
                     put32(c, CFG + CFG_UNWIND, UNWIND_MP_REMOVE);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
-                c.g[A1][0] = idx_cases[(seed as usize) % idx_cases.len()];
+                c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    /// Adding to or removing from a slot the manager does not have halts before any call.
+    #[test]
+    fn multi_particle_man_instance_ids_past_the_slots_halt() {
+        thread_local! {
+            static HALT: std::cell::RefCell<Option<(u32, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        fn halting(_: &mut Cpu, pc: u32, msg: &str) {
+            HALT.with(|h| *h.borrow_mut() = Some((pc, msg.to_string())));
+        }
+        for id in [4u64, 0x3fff_ffff, 0x4000_0004, 0xffff_ffff_ffff_ffff] {
+            for (function, body) in [
+                (
+                    0x0035_7ae8,
+                    multi_particle_man_add_instance as fn(&mut Cpu, u64, u64, u64) -> R<()>,
+                ),
+                (0x0035_7b10, multi_particle_man_remove_instance),
+            ] {
+                let mut c = crate::difftest::fresh();
+                prepare(&mut c, 0, function);
+                c.hooks.fatal = halting;
+                assert!(body(&mut c, MP_SLOTS as u64, id, 0).is_err(), "id {id:#x}");
+                let (pc, msg) = HALT.with(|h| h.borrow_mut().take()).expect("halted");
+                assert_eq!(pc, function);
+                assert!(msg.contains(&format!("{:#x}", id as u32)), "{msg}");
+            }
+        }
     }
 
     // --- ModObj_SetField24FromArg (0x00355878). ----------------------------------------------
@@ -1359,11 +1423,12 @@ mod tests {
                 fill(c, &mut r, OTHER, 0x40 / 4);
                 let src = match seed % 3 {
                     0 => OTHER,
-                    1 => SELF + 0x20,
-                    _ => SELF + 0x24,
+                    1 => OTHER + 0x20,
+                    _ => OTHER + 0x24,
                 };
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
+                maybe_stale::<ModPart>(c, &mut r, SELF);
             },
             fakes::kernel_map,
             &[],
@@ -1476,7 +1541,25 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<PositionModifier>(c, &mut r, SELF);
         });
+    }
+
+    /// Allocations that failed: the stream constructors make no object at address zero.
+    #[test]
+    fn a_null_modifier_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x00356f68);
+        put32(&mut c, STREAM + STREAM_OBJ_FIELD, STREAM_VT);
+        set_slot(&mut c, STREAM_VT, STREAM_GETTER_SLOT, 0, T_AVA_GET);
+        set_slot(&mut c, STREAM_VT, STREAM_WRITE_SLOT, 0, T_AVA_WRITE);
+        put64(&mut c, CFG + CFG_AVA_GET_RET, 0x1234);
+        position_modifier_ctor_3(&mut c, 0, STREAM as u64).unwrap();
+        assert_eq!(c.bus.read32(POSITION_FLAG), 1);
+        ava_spline_modifier_ctor_2_2(&mut c, 0, STREAM as u64).unwrap();
+        assert_eq!(c.bus.read32(AVA_INSTANCE), 0x1234);
+        assert!(c.live_object::<PositionModifier>(0).is_none());
+        assert!(c.live_object::<AvaSplineModifier>(0).is_none());
     }
 
     // --- AvaSplineModifier_ctor_2 (0x00357798). ----------------------------------------------
@@ -1541,7 +1624,7 @@ mod tests {
                 put32(c, CFG + CFG_MUT1_VAL, STREAM_VT2);
             }
             if seed % 4 == 2 {
-                put32(c, CFG + CFG_MUT2_ADDR, SELF + AVA_SRC_FIELD);
+                put32(c, CFG + CFG_MUT2_ADDR, SELF + AVA_INSTANCE);
                 put32(c, CFG + CFG_MUT2_VAL, 0x8000_1234);
             }
             match seed % 12 {
@@ -1554,6 +1637,7 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<AvaSplineModifier>(c, &mut r, SELF);
         });
     }
 }

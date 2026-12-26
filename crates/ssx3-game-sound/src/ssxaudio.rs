@@ -20,6 +20,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -335,9 +336,9 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
         return Ok(FpuF32::ONE);
     }
     let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
-    let player = rd32(c, emitter.wrapping_add(0x84));
+    let player = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.player);
     let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
-    let pos_ptr = rd32(c, emitter.wrapping_add(0x68));
+    let pos_ptr = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.position);
     let slot = players.wrapping_add(player.wrapping_shl(2));
     // The emitter keeps a pointer to its source's position, often a rider's own.
     let (z, x, y) = c.peek_at(&[pos_ptr], |c| {
@@ -380,9 +381,9 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
         out.elevation(c, 0);
         out.azimuth(c, 0);
     } else {
-        let fixed = rd32(c, emitter.wrapping_add(0xa0));
+        let fixed = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.word_a0);
         let azimuth = if fixed != 0 {
-            let right = rd32(c, emitter.wrapping_add(0xa4));
+            let right = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.word_a4);
             if right != 0 { 0x4000u32 } else { 0xc000u32 }
         } else {
             let angle = pan_angle(c, rx, rz, [AZ_LEFT, AZ_RIGHT, AZ_PI_ADD, AZ_PI_SUB])?;

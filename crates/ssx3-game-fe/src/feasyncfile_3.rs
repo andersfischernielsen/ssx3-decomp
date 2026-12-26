@@ -680,20 +680,179 @@ value_adapter!(async_file_cancel_a, async_file_cancel, id = 0);
 // cFEAsyncManager: five 0x11c-byte file entries, `this` is the first one.
 
 mod entry {
-    pub const DATA: u32 = 0x100;
-    pub const HANDLE: u32 = 0x104;
-    pub const PARAM: u32 = 0x108;
-    pub const SIZE: u32 = 0x10c;
-    pub const ID: u32 = 0x110;
-    pub const STATE: u32 = 0x114;
-    pub const EXPIRY: u32 = 0x118;
     pub const STRIDE: u32 = 0x11c;
     pub const COUNT: u32 = 5;
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// One async file request: the filename the AsyncFile callees read as a C string at the
+    /// entry's own address, then the buffer, handle and state words.
+    pub struct FeAsyncEntry: 0x11c {
+        0x00 => pub name: [u8; 0x100],
+        0x100 => pub data: u32,
+        0x104 => pub handle: i32,
+        0x108 => pub param: i32,
+        0x10c => pub size: u32,
+        0x110 => pub texture_id: i32,
+        0x114 => pub state: i32,
+        0x118 => pub expiry: i32,
+    }
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// The manager: the five entries (each a `FeAsyncEntry` of its own, above) and the
+    /// mounted-archive handle the constructor's mount writes and the destructor reads.
+    pub(crate) struct FeAsyncManager: 0x590 {
+        0x58c => pub archive: u32,
+    }
+    skip [(0x0, 0x58c)]
+}
+
+#[cfg(test)]
+mod fe_async_view_tests {
+    use super::{
+        EntryWord, FeAsyncEntry, FeAsyncManager, entry, entry_at, fe_async_manager_get_state,
+        fe_async_manager_set_state, fe_async_manager_texture_id, read_entry_word, write_entry_word,
+    };
+    use ssx3_ee_rt::{Cpu, GuestObject, cpu::sx};
+
+    #[test]
+    fn views_round_trip_with_other_bytes_in_the_blocks() {
+        FeAsyncEntry::check_layout();
+        FeAsyncManager::check_layout();
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        for i in 0..FeAsyncManager::SIZE {
+            c.bus.write8(base + i, (i * 7 + 3) as u8);
+        }
+        let mut entry = FeAsyncEntry::load(&mut c.bus, base);
+        entry.state = 3;
+        entry.texture_id = -7;
+        entry.store(&mut c.bus, base);
+        let mut manager = FeAsyncManager::load(&mut c.bus, base);
+        manager.archive = 0x1234_5678;
+        manager.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base + 0x114), 3);
+        assert_eq!(c.bus.read32(base + 0x110), -7i32 as u32);
+        assert_eq!(c.bus.read32(base + 0x58c), 0x1234_5678);
+        // The manager's store leaves the entries' bytes alone (its skip range).
+        assert_eq!(c.bus.read8(base + 0x55), (0x55 * 7 + 3) as u8);
+    }
+
+    #[test]
+    fn invalid_slots_keep_the_old_bus_accesses() {
+        let mut c = Cpu::detached();
+        let manager = 0x0010_0000u64;
+        for slot in [u64::MAX, 0xffff_ffff, entry::COUNT as u64] {
+            let entry = entry_at(manager, slot);
+            c.bus.write32(entry + 0x108, 3);
+            c.bus.write32(entry + 0x110, 9);
+            c.bus.write32(entry + 0x114, 7);
+            assert_eq!(fe_async_manager_get_state(&mut c, manager, slot), sx(7));
+            fe_async_manager_set_state(&mut c, manager, slot, 4);
+            assert_eq!(c.bus.read32(entry + 0x114), 4);
+            write_entry_word(&mut c, manager, slot, EntryWord::Param, 6);
+            assert_eq!(read_entry_word(&mut c, manager, slot, EntryWord::Param), 6);
+            assert_eq!(c.bus.read32(entry + 0x108), 6);
+            assert_eq!(fe_async_manager_texture_id(&mut c, manager, slot), sx(9));
+            assert!(c.live_object::<FeAsyncEntry>(entry).is_none());
+        }
+    }
 }
 
 /// `this + slot * 0x11c` (32-bit arithmetic of the old `mult`/`addu`).
 fn entry_at(this: u64, slot: u64) -> u32 {
     at(this, (slot as u32).wrapping_mul(entry::STRIDE))
+}
+
+/// One word in an async request. Invalid slots use the old wrapping bus access at the same
+/// offset; only the five real entries can become typed objects.
+#[derive(Clone, Copy)]
+enum EntryWord {
+    Data,
+    Handle,
+    Param,
+    Size,
+    TextureId,
+    State,
+    Expiry,
+}
+
+impl EntryWord {
+    fn offset(self) -> u32 {
+        match self {
+            Self::Data => 0x100,
+            Self::Handle => 0x104,
+            Self::Param => 0x108,
+            Self::Size => 0x10c,
+            Self::TextureId => 0x110,
+            Self::State => 0x114,
+            Self::Expiry => 0x118,
+        }
+    }
+
+    fn get(self, entry: &FeAsyncEntry) -> u32 {
+        match self {
+            Self::Data => entry.data,
+            Self::Handle => entry.handle as u32,
+            Self::Param => entry.param as u32,
+            Self::Size => entry.size,
+            Self::TextureId => entry.texture_id as u32,
+            Self::State => entry.state as u32,
+            Self::Expiry => entry.expiry as u32,
+        }
+    }
+
+    fn set(self, entry: &mut FeAsyncEntry, value: u32) {
+        match self {
+            Self::Data => entry.data = value,
+            Self::Handle => entry.handle = value as i32,
+            Self::Param => entry.param = value as i32,
+            Self::Size => entry.size = value,
+            Self::TextureId => entry.texture_id = value as i32,
+            Self::State => entry.state = value as i32,
+            Self::Expiry => entry.expiry = value as i32,
+        }
+    }
+}
+
+fn valid_slot(slot: u64) -> bool {
+    (slot as u32) < entry::COUNT
+}
+
+fn read_entry_word(c: &mut Cpu, this: u64, slot: u64, word: EntryWord) -> u32 {
+    let entry = entry_at(this, slot);
+    if valid_slot(slot) {
+        c.read_object::<FeAsyncEntry, _>(entry, |e| word.get(e))
+    } else {
+        c.lw(entry.wrapping_add(word.offset())) as u32
+    }
+}
+
+fn write_entry_word(c: &mut Cpu, this: u64, slot: u64, word: EntryWord, value: u32) {
+    let entry = entry_at(this, slot);
+    if valid_slot(slot) {
+        word.set(c.object::<FeAsyncEntry>(entry), value);
+    } else {
+        c.sw(entry.wrapping_add(word.offset()), value as u64);
+    }
+}
+
+fn release_entry(c: &mut Cpu, this: u64, slot: u64) {
+    if valid_slot(slot) {
+        c.release_object(entry_at(this, slot));
+    }
+}
+
+fn sync_entry(c: &mut Cpu, this: u64, slot: u64) {
+    if valid_slot(slot) {
+        c.sync_object(entry_at(this, slot));
+    }
+}
+
+/// The texture id of a request, preserving the old raw access for an invalid slot.
+pub(crate) fn fe_async_manager_texture_id(c: &mut Cpu, this: u64, slot: u64) -> u64 {
+    sx(read_entry_word(c, this, slot, EntryWord::TextureId))
 }
 
 /// The engine object at `gp - 0x854` (its table at +0x10d8 has the clock and the sound slots).
@@ -717,22 +876,21 @@ const NEW_BUFFER: u32 = 0x0031_7e30;
 const GET_BE: u32 = 0x0014_dc80;
 const BE_INTERFACE: u32 = 0x0014_dd58;
 const SESSION_NAME: u32 = 0x0015_4760;
-const GET_STATE: u32 = 0x001a_39c0;
-const SET_STATE: u32 = 0x001a_39d8;
-const LOAD_SLOT: u32 = 0x001a_3cd8;
 
 /// `cFEAsyncManager_RequestTexture(this, slot, param)`: name the entry, store the parameter and
-/// mark it requested.
+/// mark it requested. `sprintf` writes the name in guest RAM, so the entry is released to it
+/// first and adopted again with what it wrote.
 pub fn fe_async_manager_request_texture(c: &mut Cpu, this: u64, slot: u64, param: u64) -> Flow {
     let entry = entry_at(this, slot);
     let value = c.lw(global(c, -0x1700));
+    release_entry(c, this, slot);
     call(
         c,
         SPRINTF,
         &[sx(entry), NAME_FORMAT as u64, value, NAME_SUFFIX as u64],
     )?;
-    wr(c, sx(entry), entry::PARAM, param);
-    call(c, SET_STATE, &[this, slot, 1])?;
+    write_entry_word(c, this, slot, EntryWord::Param, param as u32);
+    fe_async_manager_set_state(c, this, slot, 1);
     Ok(())
 }
 
@@ -747,13 +905,14 @@ pub fn fe_async_manager_request_peak_map(
     let entry = entry_at(this, slot);
     let table = sx(((peak as u32) << 2).wrapping_add(PEAK_TABLE));
     let name = c.lw(table as u32);
+    release_entry(c, this, slot);
     call(
         c,
         SPRINTF,
         &[sx(entry), NAME_FORMAT as u64, name, NAME_SUFFIX as u64],
     )?;
-    wr(c, sx(entry), entry::PARAM, param);
-    call(c, SET_STATE, &[this, slot, 1])?;
+    write_entry_word(c, this, slot, EntryWord::Param, param as u32);
+    fe_async_manager_set_state(c, this, slot, 1);
     Ok(())
 }
 
@@ -774,6 +933,7 @@ pub fn fe_async_manager_request_session_texture(
     let interface = call(c, BE_INTERFACE, &[be, 0xa])?;
     let name = call(c, SESSION_NAME, &[interface, session])?;
     let entry = entry_at(this, slot);
+    release_entry(c, this, slot);
     call(
         c,
         SPRINTF,
@@ -785,61 +945,61 @@ pub fn fe_async_manager_request_session_texture(
             NAME_SUFFIX as u64,
         ],
     )?;
-    wr(c, sx(entry), entry::PARAM, param);
-    call(c, SET_STATE, &[this, slot, 1])?;
+    write_entry_word(c, this, slot, EntryWord::Param, param as u32);
+    fe_async_manager_set_state(c, this, slot, 1);
     Ok(())
 }
 
 /// `cFEAsyncManager_Cancel(this, slot)`: drop a queued or running request, or schedule the
 /// expiry of a finished one.
 pub fn fe_async_manager_cancel(c: &mut Cpu, this: u64, slot: u64) -> Flow {
-    if call(c, GET_STATE, &[this, slot])? == 1 {
-        call(c, SET_STATE, &[this, slot, 0])?;
+    if fe_async_manager_get_state(c, this, slot) == 1 {
+        fe_async_manager_set_state(c, this, slot, 0);
         return Ok(());
     }
-    if call(c, GET_STATE, &[this, slot])? == 2 {
-        let entry = entry_at(this, slot);
-        let handle = c.lw(entry.wrapping_add(entry::HANDLE));
-        call(c, ASYNC_RELEASE, &[handle, 0, 0])?;
-        let data = rd(c, sx(entry), entry::DATA);
+    if fe_async_manager_get_state(c, this, slot) == 2 {
+        let handle = read_entry_word(c, this, slot, EntryWord::Handle);
+        call(c, ASYNC_RELEASE, &[sx(handle), 0, 0])?;
+        // Unregister can finish the request: the old body reads data again before freeing it.
+        let data = read_entry_word(c, this, slot, EntryWord::Data);
         if data != 0 {
-            call(c, FREE, &[data])?;
+            call(c, FREE, &[sx(data)])?;
         }
-        wr(c, sx(entry), entry::DATA, 0);
-        call(c, SET_STATE, &[this, slot, 0])?;
+        write_entry_word(c, this, slot, EntryWord::Data, 0);
+        fe_async_manager_set_state(c, this, slot, 0);
         return Ok(());
     }
-    if call(c, GET_STATE, &[this, slot])? == 3 {
+    if fe_async_manager_get_state(c, this, slot) == 3 {
         let engine = c.lw(global(c, ENGINE_GP));
         let now = vcall(c, engine, ENGINE_TABLE, ENGINE_NOW, &[])?;
-        let entry = entry_at(this, slot);
-        wr(
+        write_entry_word(
             c,
-            sx(entry),
-            entry::EXPIRY,
-            sx((now as u32).wrapping_add(0xe)),
+            this,
+            slot,
+            EntryWord::Expiry,
+            (now as u32).wrapping_add(0xe),
         );
-        call(c, SET_STATE, &[this, slot, 0])?;
+        fe_async_manager_set_state(c, this, slot, 0);
     }
     Ok(())
 }
 
 /// `cFEAsyncManager_GetState(this, slot)`.
 pub fn fe_async_manager_get_state(c: &mut Cpu, this: u64, slot: u64) -> u64 {
-    c.lw(entry_at(this, slot).wrapping_add(entry::STATE))
+    sx(read_entry_word(c, this, slot, EntryWord::State))
 }
 
 /// `cFEAsyncManager_SetState(this, slot, state)`.
 pub fn fe_async_manager_set_state(c: &mut Cpu, this: u64, slot: u64, state: u64) {
-    c.sw(entry_at(this, slot).wrapping_add(entry::STATE), state);
+    write_entry_word(c, this, slot, EntryWord::State, state as u32);
 }
 
 /// The entry is past its expiry time: with the engine's clock at `gp - 0x854`.
 fn expired(c: &mut Cpu, entry: u32) -> Result<bool, Unwound> {
     let engine = c.lw(global(c, ENGINE_GP));
     let now = vcall(c, engine, ENGINE_TABLE, ENGINE_NOW, &[])?;
-    let expiry = c.lw(entry.wrapping_add(entry::EXPIRY));
-    Ok((expiry as i64) < (now as i64))
+    let expiry = c.read_object::<FeAsyncEntry, _>(entry, |e| e.expiry);
+    Ok(i64::from(expiry) < (now as i64))
 }
 
 /// `cFEAsyncManager_Update(this)`: per entry, expire idle data, start due loads and collect
@@ -848,46 +1008,57 @@ pub fn fe_async_manager_update(c: &mut Cpu, this: u64) -> Flow {
     for index in 0..entry::COUNT {
         let slot = index as u64;
         let entry = at(this, index * entry::STRIDE);
-        let idle =
-            call(c, GET_STATE, &[this, slot])? == 0 || call(c, GET_STATE, &[this, slot])? == 1;
-        if idle && expired(c, entry)? && c.lw(entry.wrapping_add(entry::DATA)) != 0 {
-            let engine = c.lw(global(c, ENGINE_GP));
-            let id = c.lw(entry.wrapping_add(entry::ID));
-            vcall(c, engine, ENGINE_TABLE, ENGINE_RELEASE, &[id])?;
-            let data = c.lw(entry.wrapping_add(entry::DATA));
+        let idle = fe_async_manager_get_state(c, this, slot) == 0
+            || fe_async_manager_get_state(c, this, slot) == 1;
+        if idle && expired(c, entry)? {
+            let (data, texture_id) =
+                c.read_object::<FeAsyncEntry, _>(entry, |e| (e.data, e.texture_id));
             if data != 0 {
-                call(c, FREE, &[data])?;
-            }
-            c.sw(entry.wrapping_add(entry::DATA), 0);
-            c.sw(entry.wrapping_add(entry::EXPIRY), 0);
-            c.sw(entry.wrapping_add(entry::ID), u64::MAX);
-        }
-        if call(c, GET_STATE, &[this, slot])? == 1 && expired(c, entry)? {
-            call(c, LOAD_SLOT, &[this, slot])?;
-        }
-        if call(c, GET_STATE, &[this, slot])? == 2 {
-            let handle = c.lw(entry.wrapping_add(entry::HANDLE));
-            if call(c, ASYNC_IS_DONE, &[handle])? == 1 {
-                call(c, SET_STATE, &[this, slot, 3])?;
-                let handle = c.lw(entry.wrapping_add(entry::HANDLE));
-                call(c, ASYNC_RELEASE, &[handle, 0, 0])?;
                 let engine = c.lw(global(c, ENGINE_GP));
-                let data = c.lw(entry.wrapping_add(entry::DATA));
+                vcall(
+                    c,
+                    engine,
+                    ENGINE_TABLE,
+                    ENGINE_RELEASE,
+                    &[sx(texture_id as u32)],
+                )?;
+                // The virtual release can retire the request, so data is read again for free.
+                let data = c.read_object::<FeAsyncEntry, _>(entry, |e| e.data);
+                if data != 0 {
+                    call(c, FREE, &[sx(data)])?;
+                }
+                let e = c.object::<FeAsyncEntry>(entry);
+                e.data = 0;
+                e.expiry = 0;
+                e.texture_id = -1;
+            }
+        }
+        if fe_async_manager_get_state(c, this, slot) == 1 && expired(c, entry)? {
+            fe_async_manager_load_slot(c, this, slot)?;
+        }
+        if fe_async_manager_get_state(c, this, slot) == 2 {
+            let handle = c.read_object::<FeAsyncEntry, _>(entry, |e| e.handle);
+            if call(c, ASYNC_IS_DONE, &[sx(handle as u32)])? == 1 {
+                fe_async_manager_set_state(c, this, slot, 3);
+                let handle = c.read_object::<FeAsyncEntry, _>(entry, |e| e.handle);
+                call(c, ASYNC_RELEASE, &[sx(handle as u32), 0, 0])?;
+                let engine = c.lw(global(c, ENGINE_GP));
+                let data = c.read_object::<FeAsyncEntry, _>(entry, |e| e.data);
                 let (receiver, target) = vslot(c, engine, ENGINE_TABLE, ENGINE_LOAD);
-                let name = c.lw(at(data, 0x14));
+                let name = c.lw(at(sx(data), 0x14));
                 let id = call(
                     c,
                     target,
                     &[
                         receiver,
-                        sx(at(data, 0).wrapping_add(name as u32)),
+                        sx(at(sx(data), 0).wrapping_add(name as u32)),
                         LOAD_TAG as u64,
                         0,
                         0,
                         u64::MAX,
                     ],
                 )?;
-                c.sw(entry.wrapping_add(entry::ID), id);
+                c.object::<FeAsyncEntry>(entry).texture_id = id as i32;
             }
         }
     }
@@ -897,7 +1068,7 @@ pub fn fe_async_manager_update(c: &mut Cpu, this: u64) -> Flow {
 /// `cFEAsyncManager_FindFreeSlot(this)`: the first idle entry, or -1.
 pub fn fe_async_manager_find_free_slot(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     for slot in 0..entry::COUNT as u64 {
-        if call(c, GET_STATE, &[this, slot])? == 0 {
+        if fe_async_manager_get_state(c, this, slot) == 0 {
             return Ok(slot);
         }
     }
@@ -908,19 +1079,26 @@ pub fn fe_async_manager_find_free_slot(c: &mut Cpu, this: u64) -> Result<u64, Un
 pub fn fe_async_manager_free_all(c: &mut Cpu, this: u64) -> Flow {
     for index in 0..entry::COUNT {
         let entry = at(this, index * entry::STRIDE);
-        if c.lw(entry.wrapping_add(entry::DATA)) == 0 {
+        if c.read_object::<FeAsyncEntry, _>(entry, |e| e.data) == 0 {
             continue;
         }
         let engine = c.lw(global(c, ENGINE_GP));
-        let id = c.lw(entry.wrapping_add(entry::ID));
-        vcall(c, engine, ENGINE_TABLE, ENGINE_RELEASE, &[id])?;
-        let data = c.lw(entry.wrapping_add(entry::DATA));
+        let texture_id = c.read_object::<FeAsyncEntry, _>(entry, |e| e.texture_id);
+        vcall(
+            c,
+            engine,
+            ENGINE_TABLE,
+            ENGINE_RELEASE,
+            &[sx(texture_id as u32)],
+        )?;
+        let data = c.read_object::<FeAsyncEntry, _>(entry, |e| e.data);
         if data != 0 {
-            call(c, FREE, &[data])?;
+            call(c, FREE, &[sx(data)])?;
         }
-        c.sw(entry.wrapping_add(entry::DATA), 0);
-        c.sw(entry.wrapping_add(entry::EXPIRY), 0);
-        c.sw(entry.wrapping_add(entry::ID), u64::MAX);
+        let e = c.object::<FeAsyncEntry>(entry);
+        e.data = 0;
+        e.expiry = 0;
+        e.texture_id = -1;
     }
     Ok(())
 }
@@ -929,7 +1107,7 @@ pub fn fe_async_manager_free_all(c: &mut Cpu, this: u64) -> Flow {
 /// start the (asynchronous or immediate) read.
 pub fn fe_async_manager_load_slot(c: &mut Cpu, this: u64, slot: u64) -> Flow {
     let entry = entry_at(this, slot);
-    c.sw(entry.wrapping_add(entry::SIZE), LOAD_BUFFER_SIZE as u64);
+    write_entry_word(c, this, slot, EntryWord::Size, LOAD_BUFFER_SIZE);
     let buffer = call(
         c,
         NEW_BUFFER,
@@ -940,19 +1118,21 @@ pub fn fe_async_manager_load_slot(c: &mut Cpu, this: u64, slot: u64) -> Flow {
             0,
         ],
     )?;
-    c.sw(entry.wrapping_add(entry::DATA), buffer);
-    call(c, SET_STATE, &[this, slot, 2])?;
-    if c.lw(entry.wrapping_add(entry::PARAM)) != 0 {
-        call(c, SET_STATE, &[this, slot, 2])?;
-        let data = c.lw(entry.wrapping_add(entry::DATA));
-        let size = c.lw(entry.wrapping_add(entry::SIZE));
-        let handle = call(c, ASYNC_LOAD_INTO, &[sx(entry), data, size])?;
-        c.sw(entry.wrapping_add(entry::HANDLE), handle);
+    write_entry_word(c, this, slot, EntryWord::Data, buffer as u32);
+    fe_async_manager_set_state(c, this, slot, 2);
+    // The AsyncFile callees read the filename at the entry's address: publish a real entry first.
+    sync_entry(c, this, slot);
+    if read_entry_word(c, this, slot, EntryWord::Param) != 0 {
+        fe_async_manager_set_state(c, this, slot, 2);
+        let data = read_entry_word(c, this, slot, EntryWord::Data);
+        let size = read_entry_word(c, this, slot, EntryWord::Size);
+        let handle = call(c, ASYNC_LOAD_INTO, &[sx(entry), sx(data), sx(size)])?;
+        write_entry_word(c, this, slot, EntryWord::Handle, handle as u32);
     } else {
-        let data = c.lw(entry.wrapping_add(entry::DATA));
-        let size = c.lw(entry.wrapping_add(entry::SIZE));
-        call(c, ASYNC_LOAD_SYNC, &[sx(entry), data, size])?;
-        call(c, SET_STATE, &[this, slot, 3])?;
+        let data = read_entry_word(c, this, slot, EntryWord::Data);
+        let size = read_entry_word(c, this, slot, EntryWord::Size);
+        call(c, ASYNC_LOAD_SYNC, &[sx(entry), sx(data), sx(size)])?;
+        fe_async_manager_set_state(c, this, slot, 3);
     }
     Ok(())
 }
@@ -4062,24 +4242,6 @@ mod tests {
             0x0019_4a60
         ),
         (
-            fake_001a39c0,
-            ssx3_ee::s03::OVERRIDE_001A39C0,
-            ssx3_ee::s03::f_001a39c0__generated,
-            0x001a_39c0
-        ),
-        (
-            fake_001a39d8,
-            ssx3_ee::s03::OVERRIDE_001A39D8,
-            ssx3_ee::s03::f_001a39d8__generated,
-            0x001a_39d8
-        ),
-        (
-            fake_001a3cd8,
-            ssx3_ee::s03::OVERRIDE_001A3CD8,
-            ssx3_ee::s03::f_001a3cd8__generated,
-            0x001a_3cd8
-        ),
-        (
             fake_001a8500,
             ssx3_ee::s03::OVERRIDE_001A8500,
             ssx3_ee::s03::f_001a8500__generated,
@@ -5442,6 +5604,71 @@ mod tests {
         fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
+    /// The manager's own GetState/SetState/LoadSlot calls: the old body calls them by
+    /// address and the generated bodies run for real on the fixture RAM; the typed side
+    /// calls the Rust functions directly, so those calls are not compared.
+    fn async_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x001a_39c0 | 0x001a_39d8 | 0x001a_3cd8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    thread_local! {
+        /// Set while the old side runs: the manager's own callees run their generated bodies.
+        static RAW_MANAGER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The old body [`raw_old`] runs.
+        static OLD_BODY: std::cell::Cell<Option<GuestFn>> = const { std::cell::Cell::new(None) };
+    }
+
+    macro_rules! raw_manager_callees {
+        ($(($fake:ident, $slot:ident, $generated:ident)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if RAW_MANAGER.with(|r| r.get()) {
+                        return ssx3_ee::s03::$generated(c);
+                    }
+                    fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::s03::$generated);
+                }
+            )*
+
+            fn install_raw_manager_callees() {
+                $(fakes::hook(addr_of_mut!(ssx3_ee::s03::$slot), $fake, fakes::prev_cell($fake));)*
+            }
+        };
+    }
+
+    // The old body's GetState/SetState/LoadSlot calls go through their override slots, where the
+    // typed ports would adopt the entry while the generated caller keeps writing its bytes raw
+    // (and the typed entry, flushed last, would undo those writes). On the old side they run
+    // their generated bodies on the fixture RAM instead.
+    raw_manager_callees!(
+        (raw_get_state, OVERRIDE_001A39C0, f_001a39c0__generated),
+        (raw_set_state, OVERRIDE_001A39D8, f_001a39d8__generated),
+        (raw_load_slot, OVERRIDE_001A3CD8, f_001a3cd8__generated),
+    );
+
+    /// The old body of [`boundary_async`], with the manager's own callees raw.
+    fn raw_old(c: &mut Cpu) {
+        let old = OLD_BODY.with(|o| o.get()).expect("an old body to run");
+        RAW_MANAGER.with(|r| r.set(true));
+        old(c);
+        RAW_MANAGER.with(|r| r.set(false));
+    }
+
+    fn boundary_async(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+        install_raw_manager_callees();
+        OLD_BODY.with(|o| o.set(Some(old)));
+        fakes::boundary_mapped(
+            raw_old,
+            new,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            async_map,
+            &[],
+        );
+    }
+
     fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
             old,
@@ -5632,7 +5859,7 @@ mod tests {
 
     #[test]
     fn t_001a36e8_feasyncmanagerrequesttexture() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a36e8__generated,
             fe_async_manager_request_texture_a,
             0x001a_36e8,
@@ -5642,7 +5869,7 @@ mod tests {
 
     #[test]
     fn t_001a3768_feasyncmanagerrequestpeakmap() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a3768__generated,
             fe_async_manager_request_peak_map_a,
             0x001a_3768,
@@ -5652,7 +5879,7 @@ mod tests {
 
     #[test]
     fn t_001a37f8_feasyncmanagerrequestsessiontexture() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a37f8__generated,
             fe_async_manager_request_session_texture_a,
             0x001a_37f8,
@@ -5662,7 +5889,7 @@ mod tests {
 
     #[test]
     fn t_001a38c0_feasyncmanagercancel() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a38c0__generated,
             fe_async_manager_cancel_a,
             0x001a_38c0,
@@ -5687,7 +5914,7 @@ mod tests {
 
     #[test]
     fn t_001a39f0_feasyncmanagerupdate() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a39f0__generated,
             fe_async_manager_update_a,
             0x001a_39f0,
@@ -5697,7 +5924,7 @@ mod tests {
 
     #[test]
     fn t_001a3bf0_feasyncmanagerfindfreeslot() {
-        boundary(old_001a3bf0, new_001a3bf0, 0x001a_3bf0, 32);
+        boundary_async(old_001a3bf0, new_001a3bf0, 0x001a_3bf0, 32);
     }
 
     #[test]
@@ -5712,7 +5939,7 @@ mod tests {
 
     #[test]
     fn t_001a3cd8_feasyncmanagerloadslot() {
-        boundary(
+        boundary_async(
             ssx3_ee::s03::f_001a3cd8__generated,
             fe_async_manager_load_slot_a,
             0x001a_3cd8,

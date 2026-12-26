@@ -45,6 +45,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::mod_state::{ModifierBlock, boost_of, transform_of};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -54,10 +55,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest layouts. ------------------------------------------------------------------------------
 
-/// `tModifierBlock`: the root transform node (`sBoundBoxNode*`), the boost (physics) modifier, the
-/// head of the particle/effect modifier list and the head of the rail modifier list.
-const BLOCK_NODE: u32 = 0x00;
-const BLOCK_BOOST: u32 = 0x0c;
+/// `tModifierBlock`: the heads of the particle/effect modifier list and the rail modifier list.
 const BLOCK_PARTICLES: u32 = 0x10;
 const BLOCK_RAIL_MODIFIERS: u32 = 0x1c;
 /// The node's v-table word is its first word, the boost's is at +4.
@@ -82,10 +80,6 @@ fn at(base: u32, off: u32) -> u32 {
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 // --- Virtual calls. ------------------------------------------------------------------------------
@@ -140,7 +134,7 @@ fn delete_list(c: &mut Cpu, mut link: u32) -> R<()> {
 /// `ModifierBlock_SetTransformBounds(block, box)` (`tModifierBlock::setBoundBox`): forward the box
 /// (the caller's whole `a1`) to the root node's virtual `setBoundBox`, if the block has a node.
 pub fn modifier_block_set_transform_bounds(c: &mut Cpu, block: u32, bound_box: u64) -> R<()> {
-    let node = rd32(c, at(block, BLOCK_NODE));
+    let node = transform_of(c, block) as u32;
     if node != 0 {
         let vtable = rd32(c, at(node, NODE_VTABLE));
         let m = method(c, node, vtable, VT_SET_BOUND_BOX);
@@ -152,10 +146,10 @@ pub fn modifier_block_set_transform_bounds(c: &mut Cpu, block: u32, bound_box: u
 /// `ModifierBlock_FreeTransform(block)` (`remTransformModifier`): delete the root node through its
 /// virtual destructor and clear the block's word afterwards.
 pub fn modifier_block_free_transform(c: &mut Cpu, block: u32) -> R<()> {
-    let node = rd32(c, at(block, BLOCK_NODE));
+    let node = transform_of(c, block) as u32;
     if node != 0 {
         delete_object(c, node, NODE_VTABLE)?;
-        wr32(c, at(block, BLOCK_NODE), 0);
+        c.with_view(block, |b: &mut ModifierBlock| b.transform = 0);
     }
     Ok(())
 }
@@ -163,10 +157,10 @@ pub fn modifier_block_free_transform(c: &mut Cpu, block: u32) -> R<()> {
 /// `ModifierBlock_FreeBoost(block)` (`remPhysicsModifier`): delete the boost modifier through its
 /// virtual destructor and clear the block's word afterwards.
 pub fn modifier_block_free_boost(c: &mut Cpu, block: u32) -> R<()> {
-    let boost = rd32(c, at(block, BLOCK_BOOST));
+    let boost = boost_of(c, block) as u32;
     if boost != 0 {
         delete_object(c, boost, BOOST_VTABLE)?;
-        wr32(c, at(block, BLOCK_BOOST), 0);
+        c.with_view(block, |b: &mut ModifierBlock| b.boost = 0);
     }
     Ok(())
 }
@@ -281,6 +275,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{maybe_stale, store32};
+
+    /// The typed words as the guest lays them out.
+    const BLOCK_NODE: u32 = 0x00;
+    const BLOCK_BOOST: u32 = 0x0c;
 
     // The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x8480;
@@ -466,14 +465,14 @@ mod tests {
             BLOCK_RAIL_MODIFIERS,
         ];
         for (i, off) in owners.into_iter().enumerate() {
-            let v = get32(c, BLOCK + off);
+            let v = c.peek_span(BLOCK + off, 4, |c| get32(c, BLOCK + off));
             put64(c, slot + 0x20 + 8 * i as u32, v as u64);
         }
         for i in 0..2 {
             let m = MUTATIONS + 12 * i;
             let (addr, val, call) = (get32(c, m), get32(c, m + 4), get32(c, m + 8));
             if addr != 0 && call == n {
-                put32(c, addr, val);
+                store32(c, addr, val);
             }
         }
         c.pc = if n == get32(c, UNWIND_AT) {
@@ -772,6 +771,7 @@ mod tests {
                 let bound_box = wide(r);
                 let block = junk(r, BLOCK);
                 args64(c, &[block, bound_box]);
+                maybe_stale::<ModifierBlock>(c, r, BLOCK);
             },
         );
     }
@@ -818,6 +818,7 @@ mod tests {
                 }
                 let block = junk(r, BLOCK);
                 args64(c, &[block]);
+                maybe_stale::<ModifierBlock>(c, r, BLOCK);
             },
         );
     }
@@ -861,6 +862,7 @@ mod tests {
                 }
                 let block = junk(r, BLOCK);
                 args64(c, &[block]);
+                maybe_stale::<ModifierBlock>(c, r, BLOCK);
             },
         );
     }

@@ -946,4 +946,12 @@ mod tests {
                 | SEEN_LOW_LEVEL,
         );
     }
+
+    #[test]
+    fn cell_gather_objects_recursive_with_real_callees() {
+        use crate::worldsphtree_20::tests::walk_with_real_callees;
+        fakes::boundary(old, typed, 200, &|c, seed| {
+            walk_with_real_callees(c, seed, ENTRY)
+        });
+    }
 }

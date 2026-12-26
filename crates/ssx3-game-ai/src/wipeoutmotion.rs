@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
 };
@@ -524,8 +524,9 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     c.f[12] = radius_scale.0;
     c.f[13] = ninety.0;
     c.g[T0][0] = sx(bone);
-    // `t0` keeps the bone's address, as the old body leaves it; `SetSpheres` reads the points
-    // and radii only.
+    // `SetSpheres` reads the tree's centre from the bone through `t0`: expose it; the skeleton
+    // stays typed.
+    expose_skel_bone(c, model, index);
     gcall(c, SPHERE_TREE_UPDATE, [tree, 4, buf + POINTS, buf + RADII])?;
     Ok(())
 }
@@ -890,6 +891,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_animation::animmodel::SkelPoses;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off).
@@ -1124,6 +1126,9 @@ mod tests {
             w.push(c.f[12]);
             w.push(reg(c, T0));
             sink(c, &w);
+            let bone = reg(c, T0);
+            let center = quad(c, bone);
+            sink(c, &center);
             answer(c, 0)
         };
         fake_land s00 OVERRIDE_00113998 f_00113998__generated |c| answer(c, 0);
@@ -1391,14 +1396,24 @@ mod tests {
 
     // --- BuildBoardSpheres. ------------------------------------------------------------------
 
+    /// The adapter as in the game: the skeleton is typed, and its guest bytes are out of date.
+    fn build_with_typed_skeleton(c: &mut Cpu) {
+        c.array::<SkelPoses>(BONES)
+            .expect("the fixture's skeleton block");
+        for at in (BONES..BONES + 0x100).step_by(4) {
+            c.bus.write32(at, 0xdead_beef);
+        }
+        a_build_board_spheres(c);
+    }
+
     /// All eight bones, random rotations (and now and then edge values), scales; the fake
-    /// records the points, radii, `t0` and `f12` the tree update gets (`f13` is compared by the
-    /// oracle).
+    /// records the points, radii, `t0`, the bone's position behind it and `f12` the tree update
+    /// gets (`f13` is compared by the oracle).
     #[test]
     fn build_board_spheres_boundary() {
         run(
             ssx3_ee::s01::f_00137550__generated,
-            a_build_board_spheres,
+            build_with_typed_skeleton,
             0x0013_7550,
             SEEDS,
             &|c, r, _| {

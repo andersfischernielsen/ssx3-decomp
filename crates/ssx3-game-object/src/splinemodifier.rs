@@ -42,6 +42,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,10 +87,6 @@ const SM_C8: u32 = 0xc8;
 const SM_D0: u32 = 0xd0;
 const SM_D4: u32 = 0xd4;
 const SM_FOLLOW: u32 = 0xd8;
-const SM_FOLLOW_ID: u32 = 0xd8;
-const SM_FOLLOW_COUNT: u32 = 0xdc;
-const SM_FOLLOW_NODE: u32 = 0xe0;
-const SM_FOLLOW_LENGTH: u32 = 0xe4;
 const SM_QUAD_B0: u32 = 0xb0;
 const SM_QUAD_C0: u32 = 0xc0;
 
@@ -109,7 +106,6 @@ const MS_REFS: u32 = 0x34;
 const MS_NODES: u32 = 0x38;
 const MS_DATA: u32 = 0x3c;
 const MS_INSTS: u32 = 0x44;
-const MS_LENGTH: u32 = 0x54;
 const MS_ELEM_SIZE: u32 = 0x60;
 const MS_ELEM_BOX_MIN: u32 = 0x30;
 const MS_ELEM_BOX_MAX: u32 = 0x40;
@@ -228,10 +224,7 @@ pub fn spline_modifier_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u64> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
     c.sw(this_lo, SPLINE_MODIFIER_VTABLE as u64);
-    c.sw(this_lo.wrapping_add(SM_FOLLOW_ID), 0xffff_ffff);
-    c.sw(this_lo.wrapping_add(SM_FOLLOW_COUNT), 0);
-    c.sw(this_lo.wrapping_add(SM_FOLLOW_NODE), 0);
-    c.sw(this_lo.wrapping_add(SM_FOLLOW_LENGTH), 0);
+    c.with_view(this_lo.wrapping_add(SM_FOLLOW), PathFollower::reset);
     // stream->v02(self + 0x10, 0x50)
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_V02_SLOT)) as u32;
@@ -482,11 +475,11 @@ pub fn multi_spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
     let t = pos + step;
     c.sw(this.wrapping_add(MS_POS), t.0 as u64);
     if t.lt(FpuF32::ZERO) {
-        let len = rdf(c, this.wrapping_add(MS_LENGTH));
+        let len = c.read_object(this.wrapping_add(MS_FOLLOW), PathFollower::length);
         let wrapped = t + len;
         c.sw(this.wrapping_add(MS_POS), wrapped.0 as u64);
     } else {
-        let len = rdf(c, this.wrapping_add(MS_LENGTH));
+        let len = c.read_object(this.wrapping_add(MS_FOLLOW), PathFollower::length);
         if len.le(t) {
             let wrapped = t - len;
             c.sw(this.wrapping_add(MS_POS), wrapped.0 as u64);
@@ -913,6 +906,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier`).
     const GATE: u32 = DATA + 0x2e40;
@@ -1003,6 +997,7 @@ mod tests {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
                     $body
+                    fakes::may_unwind($c);
                 }
             )*
 
@@ -1111,7 +1106,10 @@ mod tests {
     pair!(
         old_spline_modifier_ctor_2,
         new_spline_modifier_ctor_2,
-        ssx3_ee::s11::f_003595d8__generated,
+        |c: &mut Cpu| {
+            c.release_object(SELF + SM_FOLLOW);
+            ssx3_ee::s11::f_003595d8__generated(c);
+        },
         a_spline_modifier_ctor_2
     );
 
@@ -1125,6 +1123,9 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY);
                 fill(c, &mut r, SELF, 0x100 / 4);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, SELF + SM_FOLLOW);
+                }
                 fill(c, &mut r, STREAM, 0x40 / 4);
                 fill(c, &mut r, VT, 0x20 / 4);
                 let delta = match seed % 5 {
@@ -1415,7 +1416,10 @@ mod tests {
     pair!(
         old_multi_spline_modifier_update,
         new_multi_spline_modifier_update,
-        ssx3_ee::s11::f_0035a560__generated,
+        |c: &mut Cpu| {
+            c.release_object(SELF + MS_FOLLOW);
+            ssx3_ee::s11::f_0035a560__generated(c);
+        },
         a_multi_spline_modifier_update
     );
 
@@ -1446,7 +1450,10 @@ mod tests {
                 };
                 put32(c, SELF + MS_POS, pos.to_bits());
                 put32(c, SELF + MS_RATE, rate.to_bits());
-                put32(c, SELF + MS_LENGTH, len.to_bits());
+                put32(c, SELF + MS_FOLLOW + 0xc, len.to_bits());
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, SELF + MS_FOLLOW);
+                }
                 put32(c, SELF + MS_DIRTY, r.next_u32());
                 put32(c, CFG + CFG_TICK_VALS, dt.to_bits());
                 for n in 1..8u32 {
@@ -1475,59 +1482,70 @@ mod tests {
     #[test]
     fn multi_spline_modifier_v24_boundary() {
         const ENTRY: u32 = 0x0035_a918;
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
+            fill(c, &mut r, INSTS, 0x20 / 4);
+            for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
+                fill(c, &mut r, a, 0x80 / 4);
+                put32(c, INSTS + 4 * n as u32, a);
+            }
+            let delta = match seed % 4 {
+                0 => 0i16,
+                1 => -4,
+                2 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta as u16);
+            c.bus.write32(VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
+            let dirty = if seed % 3 == 0 {
+                0
+            } else if seed % 7 == 0 {
+                r.next_u32() | 1
+            } else {
+                1
+            };
+            put32(c, SELF + MS_VTABLE, VT);
+            put32(c, SELF + MS_DIRTY, dirty);
+            let count = match (seed / 3) % 6 {
+                0 => -1i32,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => 4,
+            };
+            put32(c, SELF + MS_COUNT, count as u32);
+            put32(c, SELF + MS_RADIUS, r.edge_f32());
+            put32(c, SELF + MS_DATA, BOXES);
+            put32(c, SELF + MS_INSTS, INSTS);
+            put64(
+                c,
+                CFG + CFG_NASH_RET,
+                high_bits(&mut r, seed) | (DATA + 0x4a000) as u64,
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
         fakes::boundary(
             old_multi_spline_modifier_v24,
             new_multi_spline_modifier_v24,
             64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
-                fill(c, &mut r, INSTS, 0x20 / 4);
-                for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
-                    fill(c, &mut r, a, 0x80 / 4);
-                    put32(c, INSTS + 4 * n as u32, a);
-                }
-                let delta = match seed % 4 {
-                    0 => 0i16,
-                    1 => -4,
-                    2 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta as u16);
-                c.bus.write32(VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
-                let dirty = if seed % 3 == 0 {
-                    0
-                } else if seed % 7 == 0 {
-                    r.next_u32() | 1
-                } else {
-                    1
-                };
-                put32(c, SELF + MS_VTABLE, VT);
-                put32(c, SELF + MS_DIRTY, dirty);
-                let count = match (seed / 3) % 6 {
-                    0 => -1i32,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => 4,
-                };
-                put32(c, SELF + MS_COUNT, count as u32);
-                put32(c, SELF + MS_RADIUS, r.edge_f32());
-                put32(c, SELF + MS_DATA, BOXES);
-                put32(c, SELF + MS_INSTS, INSTS);
-                put64(
-                    c,
-                    CFG + CFG_NASH_RET,
-                    high_bits(&mut r, seed) | (DATA + 0x4a000) as u64,
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            &setup,
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_multi_spline_modifier_v24,
+            new_multi_spline_modifier_v24,
+            192,
+            8,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 

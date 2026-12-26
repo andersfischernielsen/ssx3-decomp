@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,17 +49,13 @@ const NODE_BOUNDS: u32 = 0x6c;
 /// Stream virtual slots: `{ short delta; short; u32 fn }` at `+8` (`WriteBytes`) and `+0x10`
 /// (`v02`).
 const STREAM_WRITE_BYTES_SLOT: u32 = 0x08;
+/// What a stream moves of a [`PathFollower`]: the id and the index.
+const FOLLOWER_STREAM_BYTES: u64 = 8;
 const STREAM_V02_SLOT: u32 = 0x10;
 
 /// Loop back-edge heads of the two node walks (`event` resumes at the loop head).
 const LOAD_PATH_LOOP_HEAD: u32 = 0x0034_5600;
 const PATH_LENGTH_LOOP_HEAD: u32 = 0x0034_5508;
-
-// `SplineModifier` / `cSpline` fields.
-const MODIFIER_REF: u32 = 0x00;
-const MODIFIER_COUNT: u32 = 0x04;
-const MODIFIER_NODE: u32 = 0x08;
-const MODIFIER_LENGTH: u32 = 0x0c;
 
 // The world instance's model-set lookup.
 const WORLD_SETS: u32 = 0x08;
@@ -81,11 +78,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-#[inline]
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -98,26 +90,32 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- SplineModifier_LoadPath (0x345570). -------------------------------------------------------
 
-/// `void SplineModifier_LoadPath(SplineModifier* self, Stream* stream)` (0x345570): let the
-/// stream's `v02(self, 8)` slot reload the modifier, resolve the first track node through the
-/// world instance's model-set tables (`sets[ref & 0xff]`, then `refs[ref >> 8] >> 8 << 2`, then
-/// `+0x24`), walk `count` nodes through `+0x64`, and cache the path length from
-/// `SplineModifier_GetPathLength`. Leaves the last callee's whole `v0`.
+/// `void SplineModifier_LoadPath(PathFollower* self, Stream* stream)` (0x345570): let the
+/// stream's `v02(self, 8)` slot reload the follower's id and key index (it writes the block: the
+/// object is released first), resolve the first track node through the world instance's model-set
+/// tables (`sets[ref & 0xff]`, then `refs[ref >> 8] >> 8 << 2`, then `+0x24`), walk `index` nodes
+/// through `+0x64`, and keep the path length `SplineModifier_GetPathLength` answers. Leaves the
+/// last callee's whole `v0`.
 pub fn spline_modifier_load_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
+    c.release_object(this_lo);
 
     // stream->v02(self, 8)
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_V02_SLOT)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_V02_SLOT + 4));
     let receiver = sx(stream_lo.wrapping_add(delta));
-    call_full(c, target, [receiver, this, 8, stream, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        target,
+        [receiver, this, FOLLOWER_STREAM_BYTES, stream, 0, 0, 0, 0],
+    )?;
 
     // World_GetInstance() -> instance cell -> world.
     let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
     let world = rd32(c, cell as u32);
-    let id = rd32(c, this_lo.wrapping_add(MODIFIER_REF));
+    let (id, count) = c.read_object(this_lo, |f: &PathFollower| (f.id, f.index as i32));
     let sets = rd32(c, world.wrapping_add(WORLD_SETS));
     let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_mul(4)));
     let entry = if set != 0 {
@@ -127,58 +125,56 @@ pub fn spline_modifier_load_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     } else {
         0
     };
-    let first_node = rd32(c, entry.wrapping_add(TRACK_ENTRY_NODE));
-    let count = c.lw(this_lo.wrapping_add(MODIFIER_COUNT)) as i64;
-    wr32(c, this_lo.wrapping_add(MODIFIER_NODE), first_node);
-    if count > 0 {
-        let mut remaining = count as u32;
-        loop {
-            let current = rd32(c, this_lo.wrapping_add(MODIFIER_NODE));
-            remaining = remaining.wrapping_sub(1);
-            let next = rd32(c, current.wrapping_add(NODE_NEXT));
-            let more = remaining != 0;
-            wr32(c, this_lo.wrapping_add(MODIFIER_NODE), next);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, LOAD_PATH_LOOP_HEAD);
-            }
+    let mut key = rd32(c, entry.wrapping_add(TRACK_ENTRY_NODE));
+    let mut remaining = count;
+    while remaining > 0 {
+        key = rd32(c, key.wrapping_add(NODE_NEXT));
+        remaining -= 1;
+        if remaining > 0 && event_due(c) {
+            deliver_event_here(c, LOAD_PATH_LOOP_HEAD);
         }
     }
+    c.with_view(this_lo, |f: &mut PathFollower| f.key = key);
 
     let _ = call_full(
         c,
         SPLINE_MODIFIER_GET_PATH_LENGTH,
         [this, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, this_lo.wrapping_add(MODIFIER_LENGTH), c.f[0]);
+    let length = f32::from_bits(c.f[0]);
+    c.with_view(this_lo, |f: &mut PathFollower| f.length = length);
     Ok(())
 }
 
 // --- SplineModifier_SavePath (0x345538). -------------------------------------------------------
 
-/// `void SplineModifier_SavePath(SplineModifier* self, cStream* stream)` (0x345538): write the
-/// path's first 8 bytes through the stream's `WriteBytes` slot (`stream + delta` as `a0`, `self`
-/// as `a1`, length `8`, `a3` still holding the whole stream). Leaves the callee's whole `v0`.
+/// `void SplineModifier_SavePath(PathFollower* self, cStream* stream)` (0x345538): write the
+/// follower's first 8 bytes through the stream's `WriteBytes` slot (`stream + delta` as `a0`,
+/// `self` as `a1`, length `8`, `a3` still holding the whole stream), which copies them out of the
+/// block: the object is released first. Leaves the callee's whole `v0`.
 pub fn spline_modifier_save_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
+    c.release_object(this as u32);
     let stream_lo = stream as u32;
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_WRITE_BYTES_SLOT)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_WRITE_BYTES_SLOT + 4));
     let receiver = sx(stream_lo.wrapping_add(delta));
-    let _ = call_full(c, target, [receiver, this, 8, stream, 0, 0, 0, 0])?;
+    let _ = call_full(
+        c,
+        target,
+        [receiver, this, FOLLOWER_STREAM_BYTES, stream, 0, 0, 0, 0],
+    )?;
     Ok(())
 }
 
 // --- SplineModifier_GetPathLength (0x3454e8). --------------------------------------------------
 
-/// `float SplineModifier_GetPathLength(SplineModifier* self)` (0x3454e8): the spline at
+/// `float SplineModifier_GetPathLength(PathFollower* self)` (0x3454e8): the spline at
 /// `self->node(+8)->spline(+0x68)` has a segment count at `+0x20` and first segment at `+0x24`;
 /// walk to the last segment through `+0x64` (when the signed count is greater than 1) and
 /// return its start distance (`+0x84`) plus its length (`+0xc`) with PS2 `add.s`.
 pub fn spline_modifier_get_path_length(c: &mut Cpu, this: u32) -> FpuF32 {
-    let node = rd32(c, this.wrapping_add(MODIFIER_NODE));
+    let node = c.read_object(this, |f: &PathFollower| f.key);
     let spline = rd32(c, node.wrapping_add(NODE_SPLINE));
     let count = c.lw(spline.wrapping_add(SPLINE_SEGMENT_COUNT)) as i64;
     let mut segment = rd32(c, spline.wrapping_add(SPLINE_FIRST_SEGMENT));
@@ -282,14 +278,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, FAKE};
+    use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `spline3d`).
-    /// No gated fakes are needed in this unit; the word is still marked by the fixtures.
     const GATE: u32 = DATA + 0x2e30;
     const MAGIC: u32 = 0x5e22_0034;
 
@@ -305,11 +301,15 @@ mod tests {
     const WORLD: u32 = DATA + 0x10400;
     const SETS: u32 = DATA + 0x10500;
     const SET: u32 = DATA + 0x10600;
-    const REFS: u32 = DATA + 0x10700;
     const ENTRY: u32 = DATA + 0x10800;
     const NODES: u32 = DATA + 0x11000;
     const SPLINE: u32 = DATA + 0x12000;
     const SEGMENTS: u32 = DATA + 0x12100;
+    /// The path a missing set or reference finds at the null block.
+    const LOST_NODES: u32 = DATA + 0x14000;
+    const LOST_SPLINE: u32 = DATA + 0x15000;
+    /// Room for the references of path numbers above 0xff.
+    const REFS: u32 = DATA + 0x16000;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -343,7 +343,24 @@ mod tests {
         }
     }
 
+    /// `LoadPath`'s callee, the typed one on both sides as in the game: the generated one would
+    /// read the block of a live follower.
+    fn typed_get_path_length(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            let prev = prev_cell(typed_get_path_length);
+            return fall_back(c, prev, ssx3_ee::s11::f_003454e8__generated);
+        }
+        a_spline_modifier_get_path_length(c);
+        // It answers in f0; the tests store v0, where each caller has its own leftover.
+        c.g[V0][0] = 0;
+    }
+
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003454E8),
+            typed_get_path_length,
+            prev_cell(typed_get_path_length),
+        );
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -367,6 +384,53 @@ mod tests {
         };
     }
 
+    // --- The follower as a live object. -------------------------------------------------------
+
+    /// The old bodies work on the block: they get the live follower's words.
+    fn released(c: &mut Cpu, body: GuestFn) {
+        c.release_object(SELF);
+        body(c);
+    }
+
+    /// The stream of `LoadPath`: it writes `a2` bytes to `a1`.
+    fn miss_stream_fills(c: &mut Cpu, target: u32) {
+        let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as usize);
+        assert!(
+            c.live_object::<PathFollower>(to).is_none(),
+            "the block belongs to the stream now"
+        );
+        let bytes = c.bus.read_bytes(STREAM + 0x40, len);
+        c.bus.write_bytes(to, &bytes);
+        fakes::fake_call(c, target);
+    }
+
+    /// The stream of `SavePath`: it copies `a2` bytes out of `a1`.
+    fn miss_stream_copies(c: &mut Cpu, target: u32) {
+        let (from, len) = (c.g[A1][0] as u32, c.g[A2][0] as usize);
+        assert!(
+            c.live_object::<PathFollower>(from).is_none(),
+            "the block belongs to the stream now"
+        );
+        let bytes = c.bus.read_bytes(from, len);
+        c.bus.write_bytes(STREAM + 0x40, &bytes);
+        fakes::fake_call(c, target);
+    }
+
+    /// Two paths of eight keys, each with its own spline over the same segments: the one of
+    /// `ENTRY`, and the one the null block's word (guest address 0x24) names.
+    fn put_paths(c: &mut Cpu) {
+        for (entry, nodes, spline) in [(ENTRY, NODES, SPLINE), (0, LOST_NODES, LOST_SPLINE)] {
+            put32(c, entry + TRACK_ENTRY_NODE, nodes);
+            for i in 0..8u32 {
+                let node = nodes + 0x100 * i;
+                let next = if i + 1 < 8 { node + 0x100 } else { 0 };
+                put32(c, node + NODE_NEXT, next);
+                put32(c, node + NODE_SPLINE, spline);
+            }
+            put32(c, spline + SPLINE_FIRST_SEGMENT, SEGMENTS);
+        }
+    }
+
     // --- SplineModifier_LoadPath. -------------------------------------------------------------
     // Branches: the stream `v02` slot call; model-set lookup with a null set (no_set), a null
     // reference (no_ref), and a valid entry; the node-walk count signed <= 0 (-1 and 0) and
@@ -376,78 +440,116 @@ mod tests {
     pair!(
         old_load_path,
         new_load_path,
-        ssx3_ee::s11::f_00345570__generated,
+        |c: &mut Cpu| released(c, ssx3_ee::s11::f_00345570__generated),
         a_spline_modifier_load_path
     );
 
     #[test]
     fn spline_modifier_load_path_boundary() {
-        fakes::boundary(old_load_path, new_load_path, 160, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0034_5570);
+        for live in [false, true] {
+            fakes::boundary(old_load_path, new_load_path, 160, &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_5570);
 
-            // The stream's `v02` slot (`+0x10` delta, `+0x14` fn) is a fake.
-            put32(c, STREAM, VT);
-            put16(c, VT + 0x10, delta_for(seed, &mut r) as u16);
-            put32(c, VT + 0x14, FAKE);
+                // The stream's `v02` slot (`+0x10` delta, `+0x14` fn) is a fake.
+                put32(c, STREAM, VT);
+                put16(c, VT + 0x10, delta_for(seed, &mut r) as u16);
+                put32(c, VT + 0x14, FAKE);
 
-            // World_GetInstance() returns the cell whose first word is the world pointer.
-            put32(c, GAME_GP + GP_WORLD_INSTANCE, INSTANCE);
-            put32(c, INSTANCE, WORLD);
-            put32(c, WORLD + WORLD_SETS, SETS);
+                // World_GetInstance() returns the cell whose first word is the world pointer.
+                put32(c, GAME_GP + GP_WORLD_INSTANCE, INSTANCE);
+                put32(c, INSTANCE, WORLD);
+                put32(c, WORLD + WORLD_SETS, SETS);
 
-            let set_idx = r.next_u32() % 4;
-            let ref_idx = r.next_u32() % 4;
-            let id = (ref_idx << 8) | set_idx;
-            put32(c, SELF + MODIFIER_REF, id);
+                let set_idx = r.next_u32() % 4;
+                let ref_idx = [0, 1, 2, 3, 0x106, 0x107][(r.next_u32() % 6) as usize];
+                let id = (ref_idx << 8) | set_idx;
 
-            let mode = seed % 5;
-            let no_set = mode == 0;
-            let no_ref = mode == 1;
-            put32(c, SETS + 4 * set_idx, if no_set { 0 } else { SET });
-            put32(c, SET + MODEL_SET_REFS, REFS);
-            let refs_word = if no_ref { 0 } else { (ENTRY >> 2) << 8 };
-            put32(c, REFS + 4 * ref_idx, refs_word);
+                let mode = seed % 5;
+                let no_set = mode == 0;
+                let no_ref = mode == 1;
+                put32(c, SETS + 4 * set_idx, if no_set { 0 } else { SET });
+                put32(c, SET + MODEL_SET_REFS, REFS);
+                let refs_word = if no_ref { 0 } else { (ENTRY >> 2) << 8 };
+                put32(c, REFS + 4 * ref_idx, refs_word);
+                put_paths(c);
 
-            // The null-entry fallback reads the node word at guest address 0x24.
-            put32(c, TRACK_ENTRY_NODE, NODES);
-            put32(c, ENTRY + TRACK_ENTRY_NODE, NODES);
+                let segment_count = match (seed / 5) % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    _ => 5,
+                };
+                put32(c, SPLINE + SPLINE_SEGMENT_COUNT, segment_count);
+                put32(c, LOST_SPLINE + SPLINE_SEGMENT_COUNT, segment_count + 1);
+                for i in 0..8u32 {
+                    let seg = SEGMENTS + 0x100 * i;
+                    let next = if i + 1 < 8 { seg + 0x100 } else { 0 };
+                    put32(c, seg + SEGMENT_NEXT, next);
+                    put32(c, seg + SEGMENT_LENGTH, r.edge_f32());
+                    put32(c, seg + SEGMENT_START, r.edge_f32());
+                }
 
-            for i in 0..8u32 {
-                let node = NODES + 0x100 * i;
-                let next = if i + 1 < 8 { node + 0x100 } else { 0 };
-                put32(c, node + NODE_NEXT, next);
-                put32(c, node + NODE_SPLINE, SPLINE);
-            }
+                let count: i32 = match mode {
+                    2 => -1,
+                    3 => 0,
+                    _ => 1 + ((seed / 5) % 4) as i32,
+                };
+                // The follower holds another path until the stream writes this id and count.
+                put32(c, SELF, id ^ 0x101);
+                put32(c, SELF + 0x4, (count + 1) as u32);
+                if live {
+                    make_follower_live(c, SELF);
+                }
+                c.hooks.miss = miss_stream_fills;
+                put32(c, STREAM + 0x40, id);
+                put32(c, STREAM + 0x44, count as u32);
 
-            let segment_count = match (seed / 5) % 5 {
-                0 => 0,
-                1 => 1,
-                2 => 2,
-                3 => 3,
-                _ => 5,
-            };
-            put32(c, SPLINE + SPLINE_SEGMENT_COUNT, segment_count);
-            put32(c, SPLINE + SPLINE_FIRST_SEGMENT, SEGMENTS);
-            for i in 0..8u32 {
-                let seg = SEGMENTS + 0x100 * i;
-                let next = if i + 1 < 8 { seg + 0x100 } else { 0 };
-                put32(c, seg + SEGMENT_NEXT, next);
-                put32(c, seg + SEGMENT_LENGTH, r.edge_f32());
-                put32(c, seg + SEGMENT_START, r.edge_f32());
-            }
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            });
+        }
+    }
 
-            let count: i32 = match mode {
-                2 => -1,
-                3 => 0,
-                _ => 1 + ((seed / 5) % 4) as i32,
-            };
-            put32(c, SELF + MODIFIER_COUNT, count as u32);
-
-            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-        });
+    // The words one follower holds after each of three loads: a path that is there, one that is
+    // not (the null block's path), and an index below zero (the first key).
+    #[test]
+    fn a_follower_loads_one_path_after_another() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0034_5570);
+        put32(&mut c, STREAM, VT);
+        put32(&mut c, VT + 0x14, FAKE);
+        put32(&mut c, GAME_GP + GP_WORLD_INSTANCE, INSTANCE);
+        put32(&mut c, INSTANCE, WORLD);
+        put32(&mut c, WORLD + WORLD_SETS, SETS);
+        put32(&mut c, SETS + 4 * 2, SET);
+        put32(&mut c, SET + MODEL_SET_REFS, REFS);
+        put32(&mut c, REFS + 4 * 0x106, (ENTRY >> 2) << 8);
+        put_paths(&mut c);
+        put32(&mut c, SPLINE + SPLINE_SEGMENT_COUNT, 1);
+        put32(&mut c, LOST_SPLINE + SPLINE_SEGMENT_COUNT, 2);
+        for (i, (start, len)) in [(0.0f32, 30.0f32), (30.0, 12.0)].into_iter().enumerate() {
+            let seg = SEGMENTS + 0x100 * i as u32;
+            put32(&mut c, seg + SEGMENT_NEXT, seg + 0x100);
+            put32(&mut c, seg + SEGMENT_START, start.to_bits());
+            put32(&mut c, seg + SEGMENT_LENGTH, len.to_bits());
+        }
+        c.hooks.miss = miss_stream_fills;
+        for (id, index, key, length) in [
+            (0x0001_0602, 3, NODES + 0x300, 30.0),
+            (0x0001_0601, 1, LOST_NODES + 0x100, 42.0),
+            (0x0001_0602, -1i32 as u32, NODES, 30.0),
+        ] {
+            make_follower_live(&mut c, SELF);
+            put32(&mut c, STREAM + 0x40, id);
+            put32(&mut c, STREAM + 0x44, index);
+            assert!(spline_modifier_load_path(&mut c, SELF as u64, STREAM as u64).is_ok());
+            let held = c.read_object(SELF, |f: &PathFollower| (f.id, f.index, f.key, f.length));
+            assert_eq!(held, (id, index, key, length));
+            assert!(c.live_object::<PathFollower>(SELF).is_none());
+        }
     }
 
     // --- SplineModifier_SavePath. -------------------------------------------------------------
@@ -457,22 +559,32 @@ mod tests {
     pair!(
         old_save_path,
         new_save_path,
-        ssx3_ee::s11::f_00345538__generated,
+        |c: &mut Cpu| released(c, ssx3_ee::s11::f_00345538__generated),
         a_spline_modifier_save_path
     );
 
     #[test]
     fn spline_modifier_save_path_boundary() {
-        fakes::boundary(old_save_path, new_save_path, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0034_5538);
-            put32(c, STREAM, VT);
-            put16(c, VT + 0x08, delta_for(seed, &mut r) as u16);
-            put32(c, VT + 0x0c, FAKE);
-            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-        });
+        for live in [false, true] {
+            fakes::boundary(old_save_path, new_save_path, 64, &|c, seed| {
+                let mut r = prepare(c, seed, 0x0034_5538);
+                put32(c, STREAM, VT);
+                put16(c, VT + 0x08, delta_for(seed, &mut r) as u16);
+                put32(c, VT + 0x0c, FAKE);
+                let (id, index) = (0x0001_0600 | r.next_u32() % 0x100, 1 + r.next_u32() % 9);
+                for (i, word) in [id, index, NODES, r.edge_f32()].into_iter().enumerate() {
+                    put32(c, SELF + 4 * i as u32, word);
+                }
+                if live {
+                    make_follower_live(c, SELF);
+                }
+                c.hooks.miss = miss_stream_copies;
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            });
+        }
     }
 
     // --- SplineModifier_GetPathLength. --------------------------------------------------------
@@ -481,7 +593,7 @@ mod tests {
     // floats for the PS2 `add.s` at the end; the loop's event check is not due at 60 Hz.
 
     fn old_get_path_length(c: &mut Cpu) {
-        ssx3_ee::s11::f_003454e8__generated(c);
+        released(c, ssx3_ee::s11::f_003454e8__generated);
         let v = c.f[0];
         c.bus.write32(RESULT, v);
     }
@@ -501,7 +613,10 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0034_54e8);
 
-                put32(c, SELF + MODIFIER_NODE, NODES);
+                put32(c, SELF + 0x8, NODES);
+                if r.next_u32() % 2 == 0 {
+                    make_follower_live(c, SELF);
+                }
                 put32(c, NODES + NODE_SPLINE, SPLINE);
                 let count = match seed % 7 {
                     0 => 0xffff_ffff,

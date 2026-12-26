@@ -432,7 +432,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         let behind_limit = lit(c, LIT_BEHIND);
         let angle = wrapped.abs();
         let vel = gvcall(c, iface, 0, SLOT_VELOCITY, &[])?;
-        let rival_velocity = rdq(c, vel);
+        let rival_velocity = c.peek_at(&[vel], |c| rdq(c, vel));
         let rival_speed = fp(VuF32::sqrt(vdot(rival_velocity, rival_velocity)));
 
         let steer = if behind_limit.lt(angle) {
@@ -456,12 +456,12 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         } else {
             // Ahead: aim 300 units in front of the rival.
             let vel = gvcall(c, iface, 0, SLOT_VELOCITY, &[])?;
-            let v = rdq(c, vel);
+            let v = c.peek_at(&[vel], |c| rdq(c, vel));
             let inv = VuF32::rsqrt(VuF32::ONE, vdot(v, v));
             let direction = vscale(v, inv);
             let pos = gvcall(c, iface, 0, SLOT_POSITION, &[])?;
             let ahead = vscale(direction, AIM_AHEAD);
-            let aim = vadd(rdq(c, pos), ahead);
+            let aim = vadd(c.peek_at(&[pos], |c| rdq(c, pos)), ahead);
             wrq(c, at(buf, 0x10), aim);
             let wide = lit(c, LIT_WIDE);
             if angle.lt(wide) {
@@ -737,7 +737,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, SP as STACK, fill, hold_live};
     use ssx3_game_base::race::Ai;
 
     /// The computer's flatness factor (`ComputerFields::accuracy`) and target slot (`target_id`).
@@ -1049,7 +1049,8 @@ mod tests {
     /// The motion object's velocity / position getters: one of the table's quads by call index.
     fn fake_velocity(c: &mut Cpu) {
         let n = next_call(c, C_VEL);
-        answer(c, T_VEL + 16 * (n % 8));
+        // A window of `peek_at` apart: the first read does not refresh the second's bytes.
+        answer(c, T_VEL + 0x40 * (n % 2));
     }
 
     fn fake_position(c: &mut Cpu) {
@@ -1337,6 +1338,8 @@ mod tests {
                     let other = RIVALS + RIVAL_SIZE * ((i + 1) % 4);
                     put32(c, ARRAY + ARRAY_RIDERS + 4 * i, other);
                 }
+                hold_live::<LiveQuads>(c, T_VEL);
+                hold_live::<LiveQuads>(c, T_POS);
                 args(c, &[THIS, PAD]);
             },
         );

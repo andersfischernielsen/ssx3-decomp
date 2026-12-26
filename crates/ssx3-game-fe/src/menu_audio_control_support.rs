@@ -103,12 +103,14 @@ pub fn resume_all(c: &mut Cpu, monitor: u64) -> Flow {
 pub fn reset_distances(c: &mut Cpu, monitor: u64) {
     for index in 0..INSTANCE_COUNT {
         let instances = c.lw(field(monitor, MONITOR_INSTANCES));
-        c.sw(
-            (instances as u32)
-                .wrapping_add(index * INSTANCE_SIZE)
-                .wrapping_add(INSTANCE_DISTANCE),
-            u64::from((-1.0f32).to_bits()),
-        );
+        let word = (instances as u32)
+            .wrapping_add(index * INSTANCE_SIZE)
+            .wrapping_add(INSTANCE_DISTANCE);
+        // The distance word of a live instance is lent for the store itself (a window
+        // at the instance base does not reach it).
+        c.lend_at(&[word], |c| {
+            c.sw(word, u64::from((-1.0f32).to_bits()));
+        });
     }
 }
 
@@ -775,12 +777,22 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_distances,
-        new_distances,
-        ee::s08::f_002ad810__generated,
-        reset_distances_adapter
-    );
+    fn old_distances(c: &mut Cpu) {
+        let return_address = c.g[RA][0] as u32;
+        // The generated side releases any live instance the fixture adopted.
+        let monitor = c.g[A0][0] as u32;
+        let voices = c.bus.read32(monitor + MONITOR_INSTANCES);
+        for i in 0..64u32 {
+            c.release_object(voices.wrapping_add(i * INSTANCE_SIZE));
+        }
+        ee::s08::f_002ad810__generated(c);
+        finish(c, return_address);
+    }
+    fn new_distances(c: &mut Cpu) {
+        let return_address = c.g[RA][0] as u32;
+        reset_distances_adapter(c);
+        finish(c, return_address);
+    }
 
     #[test]
     fn reset_distances_boundary() {
@@ -804,6 +816,10 @@ mod tests {
                 };
                 c.g[A0][0] = wide(seed, monitor);
                 c.bus.write32(monitor + MONITOR_INSTANCES, voices);
+                // Instance 0 is live with a different distance: the reset must
+                // reach the typed value, not only RAM.
+                c.object::<ssx3_game_sound::sound_state::BankMonitorInstance>(voices)
+                    .distance = 0x42f6_0000;
                 for index in 0..INSTANCE_COUNT {
                     c.bus.write32(
                         voices + index * INSTANCE_SIZE + INSTANCE_DISTANCE,

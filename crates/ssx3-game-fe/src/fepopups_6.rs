@@ -3106,6 +3106,8 @@ mod tests {
     // This module's private data range, gate word and magic (assignments.json, writer 6).
     const DATA: u32 = 0x0134_0000;
     const GATE: u32 = 0x0134_f000;
+    /// The name the view popup's small-data word points at.
+    const GP_NAME: u32 = DATA + 0xc000;
     const MAGIC: u32 = 0x4e31_3606;
     const THIS: u32 = DATA;
     const ENGINE_OBJ: u32 = DATA + 0x1000;
@@ -3614,8 +3616,14 @@ mod tests {
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
-        c.bus
-            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
+        c.bus.write32(
+            UNWIND_AT,
+            match seed {
+                0..16 => u32::MAX,
+                16..240 => seed % 12,
+                _ => fakes::late_stop(seed),
+            },
+        );
         // Random contents, then the structure the candidates walk.
         fill_random(c, &mut rng, THIS, 0x1000);
         for k in 0..16 {
@@ -3690,8 +3698,14 @@ mod tests {
             CLOCK_OBJ + 0x18,
             [0u32, 30, 60, 7, 0xffff_ffe2, 31, 0x7fff_ffff, 0x8000_0000][seed as usize % 8],
         );
-        c.bus
-            .write32(la(0x0053_0000, 0x4b30), [0, 1][(seed as usize / 2) % 2]);
+        c.bus.write32(
+            la(0x0053_0000, 0x4b30),
+            if seed < 240 {
+                (seed / 2) % 2
+            } else {
+                fakes::mix(u64::from(seed)) as u32 & 1
+            },
+        );
         c.bus.write8(
             la(0x0053_0000, 0x5c11),
             [2u8, 2, 2, 0, 3][seed as usize % 5],
@@ -3700,6 +3714,14 @@ mod tests {
             la(0x0053_0000, 0x5bc8) + 0x48,
             [1u8, 2, 3, 4, 5, 6, 7, 0, 0xff][(seed as usize / 5) % 9],
         );
+        // A name the view popup reads through a small-data word, which holds a pointer into the
+        // executable's strings: the fixture writes its own.
+        if entry == 0x001e_52f8 {
+            for (at, byte) in (GP_NAME..).zip(b"gpname\0".iter().copied()) {
+                c.bus.write8(at, byte);
+            }
+            c.bus.write32(GAME_GP.wrapping_sub(0x1048), GP_NAME);
+        }
         // The widget the entry's first widget argument names: its hash.
         let candidates = names(c, entry);
         let target = widget(0);
@@ -4651,7 +4673,7 @@ mod tests {
         0x001e_75d0,
         ee::s04::f_001e75d0__generated,
         final_standings_on_activate_a,
-        128
+        1280
     );
     boundary_test!(
         final_standings_on_deactivate_boundary,

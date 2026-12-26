@@ -859,6 +859,7 @@ mod tests {
         let v = fakes::mix(a0 ^ a1.rotate_left(29) ^ 0x5555);
         c.g[V0][0] = 0xdead_beef_0000_0000u64 | v;
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -1114,20 +1115,42 @@ mod tests {
 
     #[test]
     fn ui_sound_base_dtor_boundary() {
-        fakes::boundary(
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = prepare(c, seed, 0x003a_4da8);
+            let this = OBJ + (seed % 8) * 0x20;
+            fill(c, &mut r, OBJ, 0x200);
+            let flags = (full64(&mut r) & !1) | (seed & 1) as u64;
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        };
+        fakes::boundary(old_ui_sound_base_dtor, new_ui_sound_base_dtor, 32, &setup);
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
             old_ui_sound_base_dtor,
             new_ui_sound_base_dtor,
             32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_4da8);
-                let this = OBJ + (seed % 8) * 0x20;
-                fill(c, &mut r, OBJ, 0x200);
-                let flags = (full64(&mut r) & !1) | (seed & 1) as u64;
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            1,
+            &setup,
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+        // A null object: the body does not test for it, the vtable goes to address 0 and the
+        // deletion is called (which comes back or not).
+        let null = |c: &mut Cpu, seed: u32| {
+            setup(c, seed);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 1;
+        };
+        fakes::boundary(old_ui_sound_base_dtor, new_ui_sound_base_dtor, 1, &null);
+        fakes::boundary_mapped_every_stop(
+            old_ui_sound_base_dtor,
+            new_ui_sound_base_dtor,
+            1,
+            &null,
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 

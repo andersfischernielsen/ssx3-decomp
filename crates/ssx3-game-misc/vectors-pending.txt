@@ -6,6 +6,7 @@ gcc::tests::eh_store_typeinfo_412dcc_boundary
 md5::tests::md5_hash_string64_boundary
 md5::tests::md5_hash_string_boundary
 misc::tests::lens_fx_update_sun_position_boundary
+misc::tests::lens_fx_update_sun_position_live
 misc_21::tests::ea_debug_message_boundary
 misc_21::tests::ea_fatal_error_boundary
 misc_22::tests::f_00412d08_boundary

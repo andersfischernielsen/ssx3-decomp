@@ -23,7 +23,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32, madd4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -81,8 +81,6 @@ const SERVICE: u32 = 0x003b_5540;
 const RUN_CHANGE_CALLBACKS: u32 = 0x003b_54e0;
 const MEM_COPY: u32 = 0x003c_51e8;
 const RELEASE_FINISHED_VOICES: u32 = 0x003c_1298;
-const SAVE_VU0_CONTEXT: u32 = 0x003c_0858;
-const RESTORE_VU0_CONTEXT: u32 = 0x003c_08f8;
 const SAVE_SPR_DMA: u32 = 0x003c_09b8;
 const RESTORE_SPR_DMA: u32 = 0x003c_0a60;
 const RUN_STREAM_CALLBACKS: u32 = 0x003c_7080;
@@ -196,11 +194,10 @@ const Y_STATUS_SRC: u32 = 0xa40;
 const Y_STATUS_BYTES: u32 = 0x240;
 const Y_SWAP_A: u32 = 0xcb4;
 const Y_SWAP_B: u32 = 0xcb8;
-/// Globals: the pre-mix hook, the last hook, the output hook, the VU0 save area, the tag buffer.
+/// Globals: the pre-mix hook, the last hook, the output hook, the tag buffer.
 const PRE_MIX_HOOK: u32 = 0x0044_c46c;
 const LAST_HOOK: u32 = 0x0044_c470;
 const OUTPUT_HOOK: u32 = 0x0050_c848;
-const VU0_SAVE_AREA: u32 = 0x0050_c910;
 const TAG_BUFFER: u32 = 0x0050_c800;
 /// The resampler's mode byte (`D_0050AA62`).
 const RESAMPLE_MODE: u32 = 0x0050_aa62;
@@ -1021,10 +1018,13 @@ pub fn mix(c: &mut Cpu, outs: u32, len: i32) -> R<()> {
 /// it once per IOP tick). With the mix flag clear it does nothing. Otherwise: the pre-mix and
 /// optional hooks, `SND_Service(0x5e)` (a missed frame is counted when the service flag is
 /// negative), the change callbacks, a copy of the 0x240-byte voice status block, release of
-/// finished voices, save of the VU0 context (and the scratchpad DMA state when its flag is set),
-/// one block through `SND_EeMix`, the block handed to the output hook or copied, the contexts
-/// restored, the stream callbacks, the two buffer words set to the tag word, a cache flush, the
-/// tag buffer's SIF DMA with interrupts off, and the last two hooks.
+/// finished voices, save of the scratchpad DMA state when its flag is set, one block through
+/// `SND_EeMix`, the block handed to the output hook or copied, the DMA state restored, the stream
+/// callbacks, the two buffer words set to the tag word, a cache flush, the tag buffer's SIF DMA
+/// with interrupts off, and the last two hooks.
+///
+/// The game also saves VU0's registers to 0x50c910 before the mix and restores them after it. This
+/// mixer does not use VU0, so both calls are left out.
 pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if rd8s(c, SND_SYNC + Y_MIX_FLAG) == 0 {
         return Ok(());
@@ -1048,7 +1048,6 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     ];
     gcall(c, MEM_COPY, status)?;
     gcall(c, RELEASE_FINISHED_VOICES, NO_ARGS)?;
-    gcall(c, SAVE_VU0_CONTEXT, [VU0_SAVE_AREA])?;
     if rd16(c, SND_SYNC + Y_SPR_FLAG) != 0 {
         gcall(c, SAVE_SPR_DMA, NO_ARGS)?;
     }
@@ -1068,7 +1067,6 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if rd16(c, SND_SYNC + Y_SPR_FLAG) != 0 {
         gcall(c, RESTORE_SPR_DMA, NO_ARGS)?;
     }
-    gcall(c, RESTORE_VU0_CONTEXT, [VU0_SAVE_AREA])?;
     gcall(c, RUN_STREAM_CALLBACKS, NO_ARGS)?;
     // The two buffer words get the tag word.
     let tag = rd32(c, SND_STATE + S_TAG_WORD);
@@ -1338,7 +1336,7 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
         );
         return;
     }
-    let k = crate::ps2f::VuF32(scale);
+    let k = [VuF32(scale); 4];
     let (mut s, mut d) = (src & !0xf, dst & !0xf);
     for _ in 0..bytes / 0x40 {
         let mut sv = [0u32; 16];
@@ -1349,9 +1347,11 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
         for i in 0..16u32 {
             dv[i as usize] = rd32(c, d.wrapping_add(4 * i));
         }
-        for i in 0..16u32 {
-            let v = crate::ps2f::VuF32(dv[i as usize]) + crate::ps2f::VuF32(sv[i as usize]) * k;
-            wr32(c, d.wrapping_add(4 * i), v.0);
+        let (sv, dv) = (sv.as_chunks::<4>().0, dv.as_chunks::<4>().0);
+        for (i, (sv, dv)) in (0..).zip(sv.iter().zip(dv)) {
+            for (l, v) in (0..).zip(madd4(dv.map(VuF32), sv.map(VuF32), k)) {
+                wr32(c, d.wrapping_add(16 * i + 4 * l), v.0);
+            }
         }
         s = s.wrapping_add(0x40);
         d = d.wrapping_add(0x40);
@@ -2038,7 +2038,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng, SP as STACK};
@@ -2207,6 +2207,14 @@ mod tests {
         f_sif_set_dma 0x0042_4160 s15 OVERRIDE_00424160 f_00424160__generated;
     }
 
+    /// The kernel's map, without the two calls [`ee_thread_pass`] leaves out.
+    fn call_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] {
+            0x003c_0858 | 0x003c_08f8 => fakes::Map::Drop(0),
+            _ => kernel_map(c, call),
+        }
+    }
+
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), the callee
     /// fakes switched on, then `fix`.
     fn run(
@@ -2228,7 +2236,7 @@ mod tests {
                 c.bus.write32(GATE, MAGIC);
                 fix(c, &mut r, seed);
             },
-            kernel_map,
+            call_map,
             &[],
         );
     }
@@ -2875,6 +2883,18 @@ mod tests {
         let _ = ee_thread_pass(c);
     }
 
+    /// Let [`ee_thread_pass`] mix on `c`, with every function it calls a fake.
+    pub(crate) fn fake_mixing_pass(c: &mut Cpu) {
+        install();
+        c.hooks.miss = miss_hook;
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write8(SND_SYNC + Y_MIX_FLAG, 1);
+        c.bus.write32(PRE_MIX_HOOK, fake_target(1));
+        c.bus.write32(LAST_HOOK, fake_target(2));
+        c.bus.write32(SND_SYNC + Y_SWAP_A, BASE + 0x300);
+        c.bus.write32(SND_SYNC + Y_SWAP_B, BASE + 0x310);
+    }
+
     /// Idle passes (mix flag clear) and whole passes with the optional hooks, the scratchpad DMA
     /// branch, a missed frame (negative service flag), the output hook / plain copy / neither.
     #[test]
@@ -3071,6 +3091,35 @@ mod tests {
                 c.f[12] = gain(r);
             },
         );
+    }
+
+    thread_local! {
+        static HALTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn count_halt(_: &mut Cpu, _: u32, _: &str) {
+        HALTS.with(|h| h.set(h.get() + 1));
+    }
+
+    /// Word counts the old loop never finishes: one halt, nothing written.
+    #[test]
+    fn snd_ee_mix_scaled_vu0_halts_on_partial_pass() {
+        let one = 1.0f32.to_bits();
+        for words in [0, 8, 17] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = count_halt;
+            let (src, dst) = (FX_BASE + 0x1000, FX_BASE + 0x3000);
+            for i in 0..32 {
+                c.bus.write32(src + 4 * i, one);
+                c.bus.write32(dst + 4 * i, one);
+            }
+            HALTS.with(|h| h.set(0));
+            mix_scaled(&mut c, words, src, dst, one);
+            assert_eq!(HALTS.with(|h| h.get()), 1, "{words} words");
+            for i in 0..32 {
+                assert_eq!(c.bus.read32(dst + 4 * i), one, "{words} words, word {i}");
+            }
+        }
     }
 
     // -- 0x3c7aa8 SND_EeMixerShutdownStub ----------------------------------------------------------

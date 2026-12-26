@@ -104,23 +104,24 @@ const APP_MAN_TIMER_HZ: u32 = 0x10;
 const CROWD_BLOCK_SIZE: u32 = 0x1f4;
 const CROWD_BLOCK_END: u32 = 5 * CROWD_BLOCK_SIZE; // 0x9c4
 const CROWD_BLOCK_COUNT: u32 = 5;
+#[cfg(test)]
 const CROWD_MODEL_ID: u32 = 0x04;
 const CROWD_KEY: u32 = 0x08;
-const CROWD_MEMBER_IDS: u32 = 0x0c;
-const CROWD_MEMBER_VALUE: u32 = 0x10;
-const CROWD_MEMBER_STRIDE: u32 = 8;
 const CROWD_MEMBER_COUNT: u32 = 32;
+#[cfg(test)]
 const CROWD_ANIM_COUNT: u32 = 0x10c;
+#[cfg(test)]
 const CROWD_COUNT: u32 = 0x110;
-const CROWD_MODE: u32 = 0x114;
 const CROWD_SLOTS: u32 = 0x13c;
 const CROWD_SLOT_STRIDE: u32 = 0x14;
+#[cfg(test)]
 const CROWD_TIME: u32 = 0x1dc;
+#[cfg(test)]
 const CROWD_PERIOD: u32 = 0x1e0;
+#[cfg(test)]
 const CROWD_STEP: u32 = 0x1e4;
-const CROWD_ANIM_BUF: u32 = 0x1e8;
+#[cfg(test)]
 const CROWD_ANIM_ITEMS: u32 = 0x1ec;
-const CROWD_MODEL_PTR: u32 = 0x1f0;
 /// An animated-mesh item in the array at `CROWD_ANIM_ITEMS` (`0xd0` bytes each); its vtable
 /// pointer is at `+0x84`.
 const CROWD_ANIM_STRIDE: u32 = 0xd0;
@@ -133,6 +134,8 @@ const CROWD_ITEM_DATA: u32 = 0x10;
 const CROWD_LIST_ITEMS: u32 = 4;
 const CROWD_VARIANT_OFFSET: u32 = 4;
 const CROWD_VARIANT_SHIFT: u32 = 2;
+/// Eight 0x14-byte material records fit before the typed animation clock at `+0x1dc`.
+const CROWD_MATERIAL_CAPACITY: i32 = 8;
 
 /// World cache lookup: `cell -> [0] world -> [+8] sets[] -> [+0x1c] refs[]`.
 const WORLD_SETS: u32 = 0x08;
@@ -478,6 +481,112 @@ pub fn counter_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 
 // --- 3D crowd manager. ------------------------------------------------------------------------
 
+ssx3_ee_rt::guest_struct! {
+    /// One 3D crowd group (`0x1f4` bytes; the manager is five of these at stride `0x1f4`,
+    /// each adopted on its own). The material state at `+0x118` is handed to the renderer
+    /// as a raw block and stays guest (`skip`); the mesh-record and matrix blocks behind
+    /// `matrices`/`mesh_records` stay guest too, only their pointer words move.
+    pub(crate) struct CrowdGroup3d: 0x1f4 {
+        0x00 => pub count: i32,
+        0x04 => pub model_id: i32,
+        0x08 => pub key: i32,
+        0x0c => pub slots: [[u32; 2]; 32],
+        0x10c => pub anim_count: i32,
+        0x110 => pub material_count: i32,
+        0x114 => /// Mode, first material word and AddInstance divisor share this word by phase.
+        pub mode: u32,
+        0x1dc => pub time: u32,
+        0x1e0 => pub period: u32,
+        0x1e4 => pub step: u32,
+        0x1e8 => pub matrices: u32,
+        0x1ec => pub mesh_records: u32,
+        0x1f0 => pub model: u32,
+    }
+    skip [(0x118, 0xc4)]
+}
+
+/// Keep a material list inside the eight guest records before the typed animation clock.
+pub(crate) fn check_material_count(c: &mut Cpu, count: i32, pc: u32) -> bool {
+    if count <= CROWD_MATERIAL_CAPACITY {
+        return true;
+    }
+    c.fatal(pc, &format!("crowd material count {count} exceeds eight"));
+    false
+}
+
+/// A group's key word, sign-extended as the generated code loads it.
+pub(crate) fn group_key(c: &mut Cpu, group: u32) -> u64 {
+    sx(c.read_object::<CrowdGroup3d, _>(group, |g| g.key) as u32)
+}
+
+/// A group's membership slots, taken once.
+pub(crate) fn group_slots(c: &mut Cpu, group: u32) -> [[u32; 2]; 32] {
+    c.read_object::<CrowdGroup3d, _>(group, |g| g.slots)
+}
+
+/// A group's active slot count.
+pub(crate) fn group_count(c: &mut Cpu, group: u32) -> i32 {
+    c.read_object::<CrowdGroup3d, _>(group, |g| g.count)
+}
+
+/// A group's aliased mode/divisor word.
+pub(crate) fn group_mode(c: &mut Cpu, group: u32) -> u32 {
+    c.read_object::<CrowdGroup3d, _>(group, |g| g.mode)
+}
+
+impl CrowdGroup3d {
+    /// Store a slot's id and value and increment the group count.
+    pub(crate) fn set_slot_and_count(&mut self, slot: u32, id: u32, value: u32) {
+        self.slots[slot as usize] = [id, value];
+        self.count = self.count.wrapping_add(1);
+    }
+
+    /// Clear a slot's id and decrement the group count, returning it.
+    pub(crate) fn clear_slot_and_count(&mut self, slot: u32) -> i32 {
+        self.slots[slot as usize][0] = u32::MAX;
+        self.count = self.count.wrapping_sub(1);
+        self.count
+    }
+}
+
+#[cfg(test)]
+mod crowd_group3d_view_tests {
+    use super::{CrowdGroup3d, check_material_count};
+    use ssx3_ee_rt::{Cpu, GuestObject};
+
+    #[test]
+    fn view_round_trips_with_other_bytes_in_the_block() {
+        CrowdGroup3d::check_layout();
+        assert_eq!(CrowdGroup3d::SIZE, 0x1f4);
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        for i in 0..CrowdGroup3d::SIZE {
+            c.bus.write8(base + i, (i * 3 + 2) as u8);
+        }
+        let mut g = CrowdGroup3d::load(&mut c.bus, base);
+        g.count = 2;
+        g.slots[1] = [7, 9];
+        g.time = 0x3f80_0000;
+        g.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base), 2);
+        assert_eq!(c.bus.read32(base + 0x0c + 8), 7);
+        assert_eq!(c.bus.read32(base + 0x1dc), 0x3f80_0000);
+        // The material block survives the view untouched.
+        assert_eq!(c.bus.read8(base + 0x150), (0x150 * 3 + 2) as u8);
+    }
+
+    #[test]
+    fn material_count_stops_before_the_typed_clock() {
+        let mut c = Cpu::detached();
+        assert!(check_material_count(&mut c, 8, 0x0034_4730));
+        // A count past eight halts, naming the function and the count.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            check_material_count(&mut c, 9, 0x0034_4730)
+        }));
+        assert!(r.is_err());
+    }
+}
+
 /// `void* CrowdMan3d_ctor(CrowdMan3d* self)` (0x343a68): initialise five 0x1f4-byte blocks
 /// (model id -1, 32 member ids -1, reset), publish the manager in `gp + 0xf00` and reset all
 /// five blocks again.
@@ -487,16 +596,16 @@ pub fn crowd_man3d_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let mut count: u32 = 4;
     loop {
         let s2 = count.wrapping_sub(1);
-        c.sw(block.wrapping_add(CROWD_MODEL_ID), u64::MAX);
-        let mut slot = block.wrapping_add(CROWD_MEMBER_IDS);
+        c.object::<CrowdGroup3d>(block).model_id = -1;
         for j in 0..CROWD_MEMBER_COUNT {
-            c.sw(slot, u64::MAX);
-            slot = slot.wrapping_add(CROWD_MEMBER_STRIDE);
+            c.object::<CrowdGroup3d>(block).slots[j as usize][0] = u32::MAX;
             if j < CROWD_MEMBER_COUNT - 1 && event_due(c) {
                 deliver_event_here(c, 0x0034_3ab0);
             }
         }
         let next_block = sx(block.wrapping_add(CROWD_BLOCK_SIZE)) as u32;
+        // GroupReset is called by address and may write the group in RAM.
+        c.release_object(block);
         call_full(c, CROWD_GROUP_RESET, [sx(block), 0, 0, 0, 0, 0, 0, 0])?;
         if (s2 as i32) as i64 == -1 {
             break;
@@ -625,10 +734,12 @@ pub fn crowd_man3d_load_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
     let mut block = this;
     let mut key_ptr = this.wrapping_add(CROWD_KEY);
     for i in 0..CROWD_BLOCK_COUNT {
+        // The stream reads the key word into guest RAM.
+        c.release_object(block);
         let vt = rd32(c, stream);
         let (a0, target) = vtable_call(c, vt, STREAM_READ_SLOT, stream);
         call_full(c, target, [a0, sx(key_ptr), 4, 0, 0, 0, 0, 0])?;
-        if c.lw(block.wrapping_add(CROWD_KEY)) != u64::MAX {
+        if c.read_object::<CrowdGroup3d, _>(block, |g| g.key) != -1 {
             call_full(
                 c,
                 CROWD_GROUP_LOAD,
@@ -651,22 +762,21 @@ pub fn crowd_man3d_load_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
 /// `void CrowdMan3d_GroupReset(CrowdBlock3d* self)` (0x3442e0): clear the block's counters and
 /// reset its 32 member entries to `{id = -1, value = 0}`.
 pub fn crowd_man3d_group_reset(c: &mut Cpu, this: u32) {
-    c.sw(this, 0);
-    c.sw(this.wrapping_add(CROWD_MODEL_ID), u64::MAX);
-    c.sw(this.wrapping_add(CROWD_TIME), 0);
-    c.sw(this.wrapping_add(CROWD_KEY), u64::MAX);
-    c.sw(this.wrapping_add(CROWD_ANIM_BUF), 0);
-    c.sw(this.wrapping_add(CROWD_ANIM_ITEMS), 0);
-    c.sw(this.wrapping_add(CROWD_MODEL_PTR), 0);
-    c.sw(this.wrapping_add(CROWD_MODE), 0);
-    c.sw(this.wrapping_add(CROWD_COUNT), 0);
+    // The anim count and the period/step words are left stale, as the game does.
+    {
+        let g = c.object::<CrowdGroup3d>(this);
+        g.time = 0;
+        g.count = 0;
+        g.model_id = -1;
+        g.matrices = 0;
+        g.key = -1;
+        g.mesh_records = 0;
+        g.model = 0;
+        g.mode = 0;
+        g.material_count = 0;
+    }
     for i in 0..CROWD_MEMBER_COUNT {
-        let base = this.wrapping_add(CROWD_MEMBER_IDS + CROWD_MEMBER_STRIDE * i);
-        c.sw(base, u64::MAX);
-        c.sw(
-            this.wrapping_add(CROWD_MEMBER_VALUE + CROWD_MEMBER_STRIDE * i),
-            0,
-        );
+        c.object::<CrowdGroup3d>(this).slots[i as usize] = [u32::MAX, 0];
         if i < CROWD_MEMBER_COUNT - 1 && event_due(c) {
             deliver_event_here(c, 0x0034_4320);
         }
@@ -679,11 +789,14 @@ pub fn crowd_man3d_group_init(c: &mut Cpu, this_full: u64, model_id_full: u64) -
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let app_man = rd32(c, gp.wrapping_add(GP_APP_MAN));
-    c.sw(this.wrapping_add(CROWD_MODEL_ID), model_id_full);
-    c.sw(this.wrapping_add(CROWD_TIME), 0);
+    {
+        let g = c.object::<CrowdGroup3d>(this);
+        g.model_id = model_id_full as i32;
+        g.time = 0;
+    }
     let hz = c.lw(app_man.wrapping_add(APP_MAN_TIMER_HZ)) as u32;
     let step = FpuF32::ONE.div(FpuF32::from_i32(hz as i32));
-    c.sw(this.wrapping_add(CROWD_STEP), step.0 as u64);
+    c.object::<CrowdGroup3d>(this).step = step.0;
     call_full(
         c,
         CROWD_GROUP_CREATE_MESHES,
@@ -697,7 +810,7 @@ pub fn crowd_man3d_group_init(c: &mut Cpu, this_full: u64, model_id_full: u64) -
 pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
     let world = rd32(c, cell as u32);
-    let model_id = rd32(c, this.wrapping_add(CROWD_MODEL_ID));
+    let model_id = c.read_object::<CrowdGroup3d, _>(this, |g| g.model_id) as u32;
     let sets = rd32(c, world.wrapping_add(WORLD_SETS));
     let set_addr = sets.wrapping_add((model_id & 0xff) << 2);
     let set_ptr = rd32(c, set_addr);
@@ -710,8 +823,11 @@ pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R
         let p = ref_word >> TAG_LOC_SHIFT;
         if p != 0 { sx(p << 2) as u32 } else { 0 }
     };
-    let mut count = c.lw(this.wrapping_add(CROWD_COUNT)) as i64;
+    let mut count = i64::from(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count));
     if count <= 0 {
+        return Ok(());
+    }
+    if !check_material_count(c, count as i32, 0x0034_4730) {
         return Ok(());
     }
     let offset = index.wrapping_shl(CROWD_VARIANT_SHIFT);
@@ -728,7 +844,7 @@ pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R
             let value = c.lhu(data.wrapping_add(offset).wrapping_add(CROWD_VARIANT_OFFSET));
             c.sh(slot, value);
         }
-        count = c.lw(this.wrapping_add(CROWD_COUNT)) as i64;
+        count = i64::from(c.read_object::<CrowdGroup3d, _>(this, |g| g.material_count));
         i = i.wrapping_add(1);
         let more = (sx(i) as i64) < count;
         slot = slot.wrapping_add(CROWD_SLOT_STRIDE);
@@ -747,24 +863,26 @@ pub fn crowd_man3d_group_set_mesh_frame(c: &mut Cpu, this: u32, index: u32) -> R
 /// part matrices.
 pub fn crowd_man3d_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let time = FpuF32(rd32(c, this.wrapping_add(CROWD_TIME)));
-    let step = FpuF32(rd32(c, this.wrapping_add(CROWD_STEP)));
-    let period = FpuF32(rd32(c, this.wrapping_add(CROWD_PERIOD)));
+    let (time, step, period) =
+        c.read_object::<CrowdGroup3d, _>(this, |g| (g.time, g.step, g.period));
+    let time = FpuF32(time);
+    let step = FpuF32(step);
+    let period = FpuF32(period);
     let new_time = time + step;
     let wrap = period.lt(new_time);
-    c.sw(this.wrapping_add(CROWD_TIME), new_time.0 as u64);
+    c.object::<CrowdGroup3d>(this).time = new_time.0;
     if wrap {
         let wrapped = new_time - period;
-        c.sw(this.wrapping_add(CROWD_TIME), wrapped.0 as u64);
+        c.object::<CrowdGroup3d>(this).time = wrapped.0;
     }
-    let count = c.lw(this.wrapping_add(CROWD_ANIM_COUNT)) as i64;
+    let count = i64::from(c.read_object::<CrowdGroup3d, _>(this, |g| g.anim_count));
     if count > 0 {
         let mut iteration: u32 = 0;
         let mut offset: u32 = 0;
-        let mut items = c.lw(this.wrapping_add(CROWD_ANIM_ITEMS));
+        let mut items = sx(c.read_object::<CrowdGroup3d, _>(this, |g| g.mesh_records));
         loop {
             iteration = iteration.wrapping_add(1);
-            c.f[12] = rd32(c, this.wrapping_add(CROWD_TIME));
+            c.f[12] = c.read_object::<CrowdGroup3d, _>(this, |g| g.time);
             let item = sx(offset.wrapping_add(items as u32));
             let item_u = item as u32;
             let vt = rd32(c, item_u.wrapping_add(CROWD_ITEM_VTABLE));
@@ -773,12 +891,13 @@ pub fn crowd_man3d_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
             let target = rd32(c, vt.wrapping_add(ANIM_UPDATE_SLOT + SLOT_FN));
             let a0 = sx(item_u.wrapping_add(delta));
             call_full(c, target, [a0, item, 0, 0, 0, 0, 0, 0])?;
-            let count_now = c.lw(this.wrapping_add(CROWD_ANIM_COUNT)) as i64;
-            let more = (sx(iteration) as i64) < count_now;
+            let (count_now, items_now) =
+                c.read_object::<CrowdGroup3d, _>(this, |g| (g.anim_count, g.mesh_records));
+            let more = (sx(iteration) as i64) < i64::from(count_now);
             if !more {
                 break;
             }
-            items = c.lw(this.wrapping_add(CROWD_ANIM_ITEMS));
+            items = sx(items_now);
             if event_due(c) {
                 deliver_event_here(c, 0x0034_4a48);
             }
@@ -795,6 +914,8 @@ pub fn crowd_man3d_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `void CrowdMan3d_GroupSave(CrowdBlock3d* self, Stream* stream)` (0x344fc0): write the
 /// block's first 0x10c bytes through the stream's write slot.
 pub fn crowd_man3d_group_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    // The stream writes the group's first 0x10c bytes from guest RAM: release the group to it.
+    c.release_object(this_full as u32);
     let stream = stream_full as u32;
     let vt = rd32(c, stream);
     let (a0, target) = vtable_call(c, vt, STREAM_WRITE_SLOT, stream);
@@ -809,6 +930,8 @@ pub fn crowd_man3d_group_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
 /// `void CrowdMan3d_GroupLoad(CrowdBlock3d* self, Stream* stream)` (0x344ff8): read the
 /// block's first 0x10c bytes through the stream's read slot, then rebuild its meshes.
 pub fn crowd_man3d_group_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    // The stream reads into the group's first 0x10c bytes in guest RAM.
+    c.release_object(this_full as u32);
     let stream = stream_full as u32;
     let vt = rd32(c, stream);
     let (a0, target) = vtable_call(c, vt, STREAM_READ_SLOT, stream);
@@ -1057,6 +1180,7 @@ mod tests {
     const CFG: u32 = DATA + 0x12100;
     const CFG_ALLOC_RET: u32 = 0x00;
     const CFG_WORLD_RET: u32 = 0x08;
+    const CFG_CM_HEAD: u32 = 0x10;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1180,6 +1304,15 @@ mod tests {
             c.g[V0][0] = 0;
         };
         fake_crowd_group_create_meshes s11 OVERRIDE_003443A8 f_003443a8__generated |c| {
+            // What the rebuild sees at entry: the head the load's stream read put there,
+            // or the stale head if a load ran its mesh calls before its read.
+            let this = c.g[A0][0] as u32;
+            let (count, model, first) = c.read_object::<CrowdGroup3d, _>(this, |g| {
+                (g.count as u32, g.model_id as u32, g.slots[0][0])
+            });
+            put32(c, CFG + CFG_CM_HEAD, count);
+            put32(c, CFG + CFG_CM_HEAD + 4, model);
+            put32(c, CFG + CFG_CM_HEAD + 8, first);
             c.g[V0][0] = 0;
         };
         fake_crowd_group_free_meshes s11 OVERRIDE_00344800 f_00344800__generated |c| {
@@ -1891,12 +2024,18 @@ mod tests {
     // whole stream), reset call first, five stream read virtuals with signed delta and
     // freshly re-read stream vtable; keys alternate -1/non--1 every three blocks.
 
-    pair_void!(
-        old_crowd_man3d_load_state,
-        new_crowd_man3d_load_state,
-        ssx3_ee::s11::f_00344240__generated,
-        a_crowd_man3d_load_state
-    );
+    /// The generated side gets the live groups released first, as the typed side does.
+    fn old_crowd_man3d_load_state(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
+        for i in 0..CROWD_BLOCK_COUNT {
+            c.release_object(this + i * CROWD_BLOCK_SIZE);
+        }
+        ssx3_ee::s11::f_00344240__generated(c);
+    }
+
+    fn new_crowd_man3d_load_state(c: &mut Cpu) {
+        a_crowd_man3d_load_state(c);
+    }
 
     #[test]
     fn crowd_man3d_load_state_boundary() {
@@ -1928,6 +2067,14 @@ mod tests {
                         r.next_u32() & 0xffff_fffe
                     };
                     put32(c, this + i * CROWD_BLOCK_SIZE + CROWD_KEY, key);
+                }
+                c.hooks.miss = miss_stream_keys;
+                if seed % 2 == 0 {
+                    // Live groups whose typed keys disagree with the RAM fill.
+                    for i in 0..CROWD_BLOCK_COUNT {
+                        c.object::<CrowdGroup3d>(this + i * CROWD_BLOCK_SIZE).key =
+                            if i % 2 == 0 { 0x2b } else { -1 };
+                    }
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
@@ -2185,12 +2332,56 @@ mod tests {
     // Straight line (no branches): stream write slot (offset 8) with `(adjusted stream, whole
     // self, 0x10c)` and a signed delta.
 
-    pair_void!(
-        old_crowd_man3d_group_save,
-        new_crowd_man3d_group_save,
-        ssx3_ee::s11::f_00344fc0__generated,
-        a_crowd_man3d_group_save
-    );
+    /// Where the stream fake's payload copy lands, so the RAM comparison sees the transfer.
+    const STREAM_CAPTURE: u32 = 0x0098_0000;
+
+    /// The fake stream for a save: copy the 0x10c payload out at the call and record
+    /// whether the group still has an owner then.
+    fn miss_stream_save(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE && c.g[A2][0] as u32 == 0x10c {
+            let dst = c.g[A1][0] as u32;
+            let bytes = c.bus.read_bytes(dst, 0x10c);
+            c.bus.write_bytes(STREAM_CAPTURE, &bytes);
+            let gone = c.live_object::<CrowdGroup3d>(dst).is_none() as u32;
+            c.bus.write32(STREAM_CAPTURE + 0x300, gone);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The fake stream for a load: write a different head (count, model id, first slot)
+    /// into the group, so what CreateMeshes sees comes from the stream, not the live object.
+    fn miss_stream_load(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE && c.g[A2][0] as u32 == 0x10c {
+            let dst = c.g[A1][0] as u32;
+            c.bus.write32(dst, 5);
+            c.bus.write32(dst + 4, 0x4711);
+            c.bus.write32(dst + 0x0c, 0x99);
+            c.bus.write32(dst + 0x10, 0x88);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The fake stream for the manager key load: deliver used and unused keys in turn,
+    /// opposite the live values, and record how many keys were read.
+    fn miss_stream_keys(c: &mut Cpu, target: u32) {
+        if target == fakes::FAKE && c.g[A2][0] as u32 == 4 {
+            let dst = c.g[A1][0] as u32;
+            let n = c.bus.read32(STREAM_CAPTURE + 0x304);
+            c.bus.write32(dst, if n % 2 == 0 { u32::MAX } else { 0x2b });
+            c.bus.write32(STREAM_CAPTURE + 0x304, n + 1);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    /// The generated side gets the live group released first, as the typed side does.
+    fn old_crowd_man3d_group_save(c: &mut Cpu) {
+        c.release_object(c.g[A0][0] as u32);
+        ssx3_ee::s11::f_00344fc0__generated(c);
+    }
+
+    fn new_crowd_man3d_group_save(c: &mut Cpu) {
+        a_crowd_man3d_group_save(c);
+    }
 
     #[test]
     fn crowd_man3d_group_save_boundary() {
@@ -2215,6 +2406,14 @@ mod tests {
                     delta_for(seed, &mut r),
                     fakes::FAKE,
                 );
+                c.hooks.miss = miss_stream_save;
+                if seed % 2 == 0 {
+                    // A live group whose typed head disagrees with the RAM fill.
+                    let g = c.object::<CrowdGroup3d>(this);
+                    g.count = 2;
+                    g.key = 0x1234;
+                    g.slots[0] = [0x77, 0x88];
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -2228,12 +2427,15 @@ mod tests {
     // whole self, 0x10c)` and a signed delta, then GroupFreeMeshes(self) and
     // GroupCreateMeshes(self).
 
-    pair_void!(
-        old_crowd_man3d_group_load,
-        new_crowd_man3d_group_load,
-        ssx3_ee::s11::f_00344ff8__generated,
-        a_crowd_man3d_group_load
-    );
+    /// The generated side gets the live group released first, as the typed side does.
+    fn old_crowd_man3d_group_load(c: &mut Cpu) {
+        c.release_object(c.g[A0][0] as u32);
+        ssx3_ee::s11::f_00344ff8__generated(c);
+    }
+
+    fn new_crowd_man3d_group_load(c: &mut Cpu) {
+        a_crowd_man3d_group_load(c);
+    }
 
     #[test]
     fn crowd_man3d_group_load_boundary() {
@@ -2258,6 +2460,14 @@ mod tests {
                     delta_for(seed, &mut r),
                     fakes::FAKE,
                 );
+                c.hooks.miss = miss_stream_load;
+                if seed % 2 == 0 {
+                    // A live group whose typed head disagrees with the RAM fill.
+                    let g = c.object::<CrowdGroup3d>(this);
+                    g.count = 3;
+                    g.model_id = 0x5151;
+                    g.slots[1] = [0x66, 0x55];
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
                 c.g[A2][0] = full64(&mut r);

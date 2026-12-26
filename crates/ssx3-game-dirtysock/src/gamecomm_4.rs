@@ -745,6 +745,7 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -1427,14 +1428,25 @@ mod tests {
 
     #[test]
     fn c_game_comm_update_wait_popup_boundary() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            update_wait_popup_fixture(c, seed);
+            arm(c);
+        };
         fakes::boundary_mapped(
             old_update_wait_popup_written_back,
             a_c_game_comm_update_wait_popup,
             1500,
-            &|c, seed| {
-                update_wait_popup_fixture(c, seed);
-                arm(c);
-            },
+            &setup,
+            update_wait_popup_map,
+            &[],
+        );
+        // And with each call in turn not coming back.
+        fakes::boundary_mapped_unwinding(
+            old_update_wait_popup_written_back,
+            a_c_game_comm_update_wait_popup,
+            1500,
+            24,
+            &setup,
             update_wait_popup_map,
             &[],
         );

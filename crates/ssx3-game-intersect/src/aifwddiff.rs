@@ -124,7 +124,7 @@ const TABLE_WORDS: u32 = 11;
 
 /// Floats at negative offsets from `gp`: the margin of the classification, the size factor of
 /// a key and its margin.
-const GP_CLASSIFY_MARGIN: u32 = 0x2dfc;
+pub(crate) const GP_CLASSIFY_MARGIN: u32 = 0x2dfc;
 const GP_KEY_SCALE: u32 = 0x2df8;
 const GP_KEY_MARGIN: u32 = 0x2df4;
 /// The lowest level of a key.
@@ -435,21 +435,12 @@ fn put_key(c: &mut Cpu, at: u32, k: Key) {
 }
 
 /// The size of a cell of the level: the float `2^level` (the exponent field of `level + 0x7f`).
-fn cell_size(level: i32) -> FpuF32 {
+pub(crate) fn cell_size(level: i32) -> FpuF32 {
     FpuF32((level.wrapping_add(0x7f) as u32) << 23)
 }
 
-/// `SpatialKey_ClassifyAABB(cell, box)`: 1 when the box is outside the cell (grown by the
-/// margin), 2 when it is not inside the cell's upper half-open range, else 0 (it touches the
-/// cell's upper corner exactly: the last test of the old body, on z, is not made).
+/// `SpatialKey_ClassifyAABB(cell, box)`.
 fn spatial_key_classify_aabb(c: &mut Cpu, cell: u32, aabb: u32) -> u32 {
-    let x = rd32(c, cell.wrapping_add(KEY_X)) as i32;
-    let level = rd32(c, cell) as i32;
-    let size = cell_size(level);
-    let g = gp(c);
-    let margin = rdf(c, g.wrapping_sub(GP_CLASSIFY_MARGIN));
-    let y = rd32(c, cell.wrapping_add(KEY_Y)) as i32;
-    let z = rd32(c, cell.wrapping_add(KEY_Z)) as i32;
     let min = [
         rdf(c, aabb),
         rdf(c, aabb.wrapping_add(4)),
@@ -460,6 +451,20 @@ fn spatial_key_classify_aabb(c: &mut Cpu, cell: u32, aabb: u32) -> u32 {
         rdf(c, aabb.wrapping_add(BOX_MAX_Y)),
         rdf(c, aabb.wrapping_add(BOX_MAX_Z)),
     ];
+    classify_box(c, cell, min, max)
+}
+
+/// The box `min`..`max` against the cell whose key is at `cell`: 1 when the box is outside the
+/// cell (grown by the margin), 2 when it is not inside the cell's upper half-open range, else 0
+/// (it touches the cell's upper corner exactly: the last test of the old body, on z, is not made).
+pub(crate) fn classify_box(c: &mut Cpu, cell: u32, min: [FpuF32; 3], max: [FpuF32; 3]) -> u32 {
+    let x = rd32(c, cell.wrapping_add(KEY_X)) as i32;
+    let level = rd32(c, cell) as i32;
+    let size = cell_size(level);
+    let g = gp(c);
+    let margin = rdf(c, g.wrapping_sub(GP_CLASSIFY_MARGIN));
+    let y = rd32(c, cell.wrapping_add(KEY_Y)) as i32;
+    let z = rd32(c, cell.wrapping_add(KEY_Z)) as i32;
     let at = [x, y, z];
     let lo = at.map(|v| (FpuF32::from_i32(v) - margin) * size);
     let hi = at.map(|v| (FpuF32::from_i32(v.wrapping_add(1)) + margin) * size);
@@ -480,7 +485,7 @@ fn key_holds(key: Key, margin: FpuF32, lo: [FpuF32; 3], hi: [FpuF32; 3]) -> bool
         && (0..3).all(|i| hi[i].le((FpuF32::from_i32(at[i].wrapping_add(1)) + margin) * scale))
 }
 
-fn get_key(c: &mut Cpu, at: u32) -> Key {
+pub(crate) fn get_key(c: &mut Cpu, at: u32) -> Key {
     Key {
         level: rd32(c, at) as i32,
         x: rd32(c, at.wrapping_add(KEY_X)) as i32,

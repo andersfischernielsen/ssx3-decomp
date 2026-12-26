@@ -513,8 +513,11 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
                     // The old body leaves the slot's receiver delta in a1.
                     let table = read(c, object, 0);
                     let delta = c.lh(field(table, 0x10));
-                    let position = legacy_call(c, target, &[receiver, delta])?;
-                    let length = lane_length(read_lanes(c, position as u32));
+                    let velocity = legacy_call(c, target, &[receiver, delta])?;
+                    // The getter answers a pointer into the rider.
+                    let velocity = velocity as u32;
+                    let lanes = c.peek_at(&[velocity], |c| read_lanes(c, velocity));
+                    let length = lane_length(lanes);
                     if limit.lt(FpuF32(length.0)) {
                         return Ok(());
                     }
@@ -1087,8 +1090,10 @@ pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1};
     use ssx3_game_base::difftest::{self, fakes};
+    use ssx3_game_base::race::Rider;
 
     const DATA: u32 = 0x0108_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -1129,8 +1134,10 @@ mod tests {
     const WIDGET_TABLE: u32 = DATA + 0x38100;
     const PLAYER_OBJECT: u32 = DATA + 0x38200;
     const POSITION_TABLE: u32 = DATA + 0x38300;
-    const POSITIONS: u32 = DATA + 0x38400;
-    const RIDER_OBJECT: u32 = DATA + 0x38800;
+    /// The position (a row of its matrix) and the velocity of a rider.
+    const RIDER_POSITION: u32 = 0x1d0;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_OBJECT: u32 = DATA + 0x40000;
     const WIDGET_SLOT: u32 = 0x0030_8f38;
     const POSITION_SLOT: u32 = 0x0016_2290;
     const TEXTURE_CREATE: u32 = 0x0037_c8c0;
@@ -1338,7 +1345,7 @@ mod tests {
             0x0027_9248 if update => [0, 1, u64::MAX, 5][(h >> 2 & 3) as usize],
             0x0015_5a50 if update => 0x1357,
             POSITION_SLOT if update => {
-                u64::from(POSITIONS + 0x10 * ((c.g[A0][0] as u32 >> 12) & 1))
+                u64::from(RIDER_OBJECT + 0x1000 * ((c.g[A0][0] as u32 >> 12) & 1) + RIDER_VELOCITY)
             }
             _ => 0,
         };
@@ -1931,7 +1938,21 @@ mod tests {
                 };
                 for (lane, value) in lanes.iter().enumerate() {
                     c.sw(
-                        POSITIONS + index * 0x10 + lane as u32 * 4,
+                        rider + RIDER_VELOCITY + lane as u32 * 4,
+                        u64::from(value.to_bits()),
+                    );
+                }
+                // Its position has the opposite length.
+                c.sw(rider + RIDER_POSITION, if big { 0 } else { 0x4396_0000 });
+                for lane in 1..4 {
+                    c.sw(rider + RIDER_POSITION + lane * 4, 0);
+                }
+                hold_live::<Rider>(c, rider);
+                // The block says the opposite of the rider: slow when it is fast.
+                let stale = if big { 1.0f32 } else { 300.0 };
+                for (lane, value) in [stale, 0.0, 0.0, 0.0].into_iter().enumerate() {
+                    c.sw(
+                        rider + RIDER_VELOCITY + lane as u32 * 4,
                         u64::from(value.to_bits()),
                     );
                 }

@@ -228,7 +228,7 @@ pub fn camera_box_trigger_contains_point(c: &mut Cpu, transform: u32, point: u32
         m[3] = vmat_row(&m, translate);
 
         // q = M * point, with q.w forced to 1.0.
-        let pt = rdq(c, point);
+        let pt = c.peek_at(&[point], |c| rdq(c, point));
         let mut q = vmat_row(&m, pt);
         q[3] = VuF32::ONE;
 
@@ -355,9 +355,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::Rider;
 
     const BOX_ENTRY: u32 = 0x0017_28f8;
     const DTOR_ENTRY: u32 = 0x0017_32b8;
@@ -371,7 +373,7 @@ mod tests {
     const FIX: u32 = DATA + 0x174_0000;
     const RESULT: u32 = FIX;
     const BOX: u32 = FIX + 0x1000;
-    const POINT: u32 = FIX + 0x1100;
+    const POINT: u32 = FIX + 0x3000;
     const DTOR_OBJ: u32 = FIX + 0x2000;
 
     const ONE: u32 = 0x3f80_0000;
@@ -581,6 +583,8 @@ mod tests {
             }
         }
         seed_axis_table(c, &mut r, initialized);
+        // The point is a row of the matrix (`+0x1d0`) of a live rider.
+        hold_live::<Rider>(c, POINT - 0x1d0);
         c.g[A0][0] = sx(BOX);
         c.g[A1][0] = sx(POINT);
         c.g[A2][0] = 0;

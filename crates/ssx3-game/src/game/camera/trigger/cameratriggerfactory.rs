@@ -9,8 +9,6 @@ use crate::call::Frame;
 use crate::call::call_ptr;
 use crate::call::guest;
 
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
-
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -228,12 +226,6 @@ pub(crate) fn chase_reset_for_rider(c: &mut Cpu, entry: u32, variant: BackHeight
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
-
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn p_8(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
 
 // ---------------------------------------------------------------------------
 // Frame slots. The first four words double as the child descriptor the
