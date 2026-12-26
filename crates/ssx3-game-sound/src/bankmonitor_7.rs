@@ -1166,6 +1166,7 @@ mod tests {
     /// A name of up to `HDR_NAME_SIZE - 5` characters.
     fn speech_bank_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         crate::difftest::elf_image(c);
+        crate::difftest::put_c_str(c, HDR_FORMAT, "%s.hdr");
         fill(c, r, OBJECT, 0x20);
         let length = pick(r, &[0, 1, 9, HDR_NAME_SIZE as u32 - 5]);
         for i in 0..length {
