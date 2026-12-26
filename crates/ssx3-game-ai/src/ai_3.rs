@@ -542,7 +542,7 @@ pub fn rider_board_press_sub_cancel(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void RiderBoardPressSub_SettleSlew(self)` (0x1313a8): the rider's steering (`+0x280`) picks
 /// the slew output: below -0.5 it is -1 with the speed scaled by the left constant, above 0.5 it
-/// is 1 with the right constant, else 0 with the centre one.
+/// is 1 with the right constant, else 0 with the centre one. The constants are per 60 Hz frame.
 pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + PRESS_RIDER);
     let (steer, speed) = read_rider(c, rider, |x| {
@@ -558,7 +558,7 @@ pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     } else {
         (0, lit(c, LIT_SLEW_CENTRE))
     };
-    let value = speed * k;
+    let value = speed * ssx3_game_base::tick::step_from_frame60(c, k);
     with_rider(c, rider, |x| {
         x.slewed[12].target = f32::from_bits(side);
         x.slewed[12].rate = value.to_f32();
@@ -1563,6 +1563,29 @@ mod tests {
             args(c, &[SELF]);
         }
     );
+
+    /// Typed only: the lean's slew step is 0.025 per 60 Hz frame on either side and back.
+    #[test]
+    fn rider_board_press_sub_settle_slew_follows_the_rate() {
+        for steer in [-1.0f32, 0.0, 1.0] {
+            for hz in [60u32, 120, 240] {
+                let mut c = crate::difftest::fresh();
+                world(&mut c, &mut Rng(1), PRESS_RIDER);
+                ssx3_game_base::tick::set_for_test(&mut c, hz);
+                for off in [LIT_SLEW_LEFT, LIT_SLEW_RIGHT, LIT_SLEW_CENTRE] {
+                    put32(&mut c, GAME_GP.wrapping_add(off as u32), 0.025f32.to_bits());
+                }
+                with_rider(&mut c, RIDER, |x| {
+                    x.slewed[12].cur = steer;
+                    x.time_scale = 1.0;
+                });
+                rider_board_press_sub_settle_slew(&mut c, SELF);
+                let step = read_rider(&mut c, RIDER, |x| x.slewed[12].rate);
+                let expected = 0.025 * 60.0 / hz as f32;
+                assert!((step - expected).abs() < 1e-8, "{steer} at {hz} Hz: {step}");
+            }
+        }
+    }
 
     // Branches: steering below -0.5, above 0.5 and in between (also exactly +-0.5 and edge
     // floats), with random constants.

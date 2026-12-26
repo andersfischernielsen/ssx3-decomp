@@ -802,7 +802,7 @@ value_option_adapter!(
 );
 
 /// A vibration widget changed: the list box's selection becomes the player's setting; when the
-/// player interface reports the motor on, the motor is run at full strength for 60 ticks (the
+/// player interface reports the motor on, the motor is run at full strength for one second (the
 /// pending bit `bit` is set), else it is shut off.
 fn options_vibration_changed(
     c: &mut Cpu,
@@ -825,7 +825,8 @@ fn options_vibration_changed(
         c.f[13] = 0x4120_0000;
         call(c, OPTIONS_SET_VIBRATION, &[this, motor])?;
         let pending = c.lbu(at(this, opt::POPUP));
-        wr(c, this, counter, 0x3c);
+        let ticks = ssx3_game_base::tick::ticks_from_frames60(c, 60);
+        wr(c, this, counter, u64::from(ticks));
         c.sb(at(this, opt::POPUP), pending | bit);
     } else {
         c.f[12] = 0;
@@ -4843,6 +4844,36 @@ mod tests {
         options_controller_on_child_event_a,
         96
     );
+    /// Typed only: the trial of the vibration motor lasts a second at any rate.
+    #[test]
+    fn options_vibration_trial_follows_the_rate() {
+        let counter = |hz: u32, seed: u32| {
+            let mut c = difftest::fresh();
+            setup(&mut c, seed, 0x0018_ca10);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            c.bus.write32(THIS + opt::COUNT_0, 0x7777);
+            let item = widget(0) as u64;
+            options_vibration_changed(
+                &mut c,
+                THIS as u64,
+                item,
+                IFACE_OBJ as u64,
+                0,
+                opt::COUNT_0,
+                1,
+            )
+            .unwrap();
+            c.bus.read32(THIS + opt::COUNT_0)
+        };
+        let on: Vec<u32> = (0..8).filter(|&s| counter(60, s) != 0x7777).collect();
+        assert!(!on.is_empty());
+        for seed in on {
+            for hz in [60, 120, 240] {
+                assert_eq!(counter(hz, seed), hz, "seed {seed}");
+            }
+        }
+    }
+
     boundary_test!(
         options_controller_on_widget_action_boundary,
         0x0018_ca10,
