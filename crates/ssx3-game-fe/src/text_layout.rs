@@ -298,7 +298,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{self, DATA, Rng, fakes, ram_diff_skipping};
+    use crate::difftest::{self, DATA, Rng, fakes, ram_diff_skipping, vectors};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
 
     const GATE: u32 = DATA + 0x3f060;
@@ -541,11 +541,18 @@ mod tests {
 
     fn check_sprintf(case: &Case, seed: u32) {
         let what = format!("seed {seed}: {case:?}");
-        let mut a = sprintf_world(case, seed);
-        difftest::events::drive(&mut a, ssx3_ee::s15::f_00417828__generated);
         let mut b = sprintf_world(case, seed);
         sprintf_a(&mut b);
         assert_eq!(b.pc, difftest::RA, "{what}\nreturn address");
+        if vectors::replay() {
+            // A replay has no old body: the text is part of the RAM.
+            let mut outcome = vectors::Digest::default();
+            outcome.u64(b.g[V0][0]);
+            outcome.ram(&b, &skips());
+            return vectors::check_outcome(seed, &outcome);
+        }
+        let mut a = sprintf_world(case, seed);
+        difftest::events::drive(&mut a, ssx3_ee::s15::f_00417828__generated);
         let (old, new) = (until_nul(&mut a, DEST), until_nul(&mut b, DEST));
         assert!(
             old == new,
@@ -694,7 +701,7 @@ mod tests {
         }
     }
 
-    // Nine arguments of mixed kinds: the last three come from the caller's stack.
+    // Arguments of mixed kinds, more than fit in registers: the last come from the caller's stack.
     #[test]
     fn sprintf_reads_the_stack_slots() {
         let slots = vec![

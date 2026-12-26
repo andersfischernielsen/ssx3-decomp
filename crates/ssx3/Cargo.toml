@@ -50,6 +50,12 @@ ssx3-iop = { path = "../ssx3-iop" }
 wgpu = "31.0.0"
 winit = "0.30.13"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [build-dependencies]
 # The Windows executable's icon (`ssx3-tools bundle` passes SSX3_ICON).
 embed-resource = "3"

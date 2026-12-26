@@ -918,6 +918,26 @@ pub fn load_words(c: &mut Cpu) {
     }
 }
 
+/// Write the float constants a test's function reads from the image, as `(address, value)`: with
+/// [`elf_image`]'s hash words there its comparisons go one way for every seed. Of equal values
+/// each one after the first is a little larger, so that a constant read from the wrong address
+/// shows. Where the function compares equal ones, see [`put_equal_floats`].
+pub fn put_floats(c: &mut Cpu, constants: &[(u32, f32)]) {
+    for (i, &(address, value)) in constants.iter().enumerate() {
+        let repeats = constants[..i].iter().filter(|(_, v)| *v == value).count();
+        c.bus
+            .write32(address, value.to_bits() + 64 * repeats as u32);
+    }
+}
+
+/// [`put_floats`] with equal values left equal, as in the game: for the seeds of a function that
+/// compares one of them with another.
+pub fn put_equal_floats(c: &mut Cpu, constants: &[(u32, f32)]) {
+    for &(address, value) in constants {
+        c.bus.write32(address, value.to_bits());
+    }
+}
+
 /// Write a jump table indexed by character, `count` words from the character `first` on: `arms`
 /// lists the characters of each arm, the others go to `other`. The real tables are over
 /// [`elf_image`] only with the oracle, so that without this a replay halts at the first jump.
@@ -1032,10 +1052,13 @@ fn image_bytes() -> &'static [u8] {
 
 /// newlib's constant tables inside the image, written from their definitions (the decimal
 /// literals and strings of newlib's source), not copied from the executable: `dtoa`'s powers of
-/// ten (`__mprec_tens`, `__mprec_bigtens`, `__mprec_tinytens`) and its special-value strings,
-/// and the tables of the float argument reduction (`e_rem_pio2f.c`, `kf_rem_pio2f.c`). With hash
-/// words there the conversion loops of `dtoa` and `printf` would not end, and
-/// `__kernel_rem_pio2f` would search for minutes.
+/// ten (`__mprec_tens`, `__mprec_bigtens`, `__mprec_tinytens`), the small powers of five of
+/// `__pow5mult` (`p05`) and its special-value strings, the padding, digits and names of the two
+/// `printf` engines, `scanf`'s radixes (`basefix`), the locale names and the ASCII state of the
+/// JIS decoder (`mbtowc_r.c`), the constants of `floor` and `fmod`, the character classes of
+/// `ctype.h` (`_ctype_`), and the tables of the float argument reduction (`e_rem_pio2f.c`,
+/// `kf_rem_pio2f.c`). With hash words there the conversion loops of `dtoa` and `printf` would not
+/// end, `__kernel_rem_pio2f` would search for minutes, and a parser would take letters for spaces.
 fn library_constants() -> Vec<(u32, Vec<u8>)> {
     let doubles = |lits: &mut dyn Iterator<Item = String>| -> Vec<u8> {
         lits.flat_map(|l| l.parse::<f64>().unwrap().to_le_bytes())
@@ -1086,7 +1109,17 @@ fn library_constants() -> Vec<(u32, Vec<u8>)> {
         0x27c20000, 0x22d00000, 0x1fc40000, 0x1bc60000, 0x17440000,
     ];
     let big = [16, 32, 64, 128, 256];
-    vec![
+    // `printf`'s padding, digits and null string, once for each of its two engines.
+    let printf = [0x0049_a3b0, 0x0049_a5a0].into_iter().flat_map(|at| {
+        [
+            (at, vec![b' '; 16]),
+            (at + 0x10, vec![b'0'; 16]),
+            (at + 0x20, b"0123456789abcdef\0".to_vec()),
+            (at + 0x38, b"(null)\0".to_vec()),
+            (at + 0x40, b"0123456789ABCDEF\0".to_vec()),
+        ]
+    });
+    let mut constants = vec![
         (0x0049_9228, words(&two_over_pi)),
         (0x0049_9540, words(&npio2_hw)),
         (0x0049_95e8, words(&[4, 7, 9, 0])),
@@ -1103,7 +1136,63 @@ fn library_constants() -> Vec<(u32, Vec<u8>)> {
         (0x0049_aaa0, b"Infinity\0".to_vec()),
         (0x0049_aab0, b"NaN\0".to_vec()),
         (0x0049_aab8, b"0\0".to_vec()),
-    ]
+        (
+            0x0049_a8e8,
+            [5u32, 25, 125]
+                .iter()
+                .flat_map(|p| p.to_le_bytes())
+                .collect(),
+        ),
+        (0x0049_a200, b"C-SJIS\0".to_vec()),
+        (0x0049_a208, b"C-EUCJP\0".to_vec()),
+        (0x0049_a210, b"C-JIS\0".to_vec()),
+        // `@`, a JIS character and any other character keep the decoder in its ASCII state.
+        (0x0045_4b04, words(&[0])),
+        (0x0045_4b14, words(&[0, 0])),
+        (0x0049_a300, b"-Inf\0".to_vec()),
+        (0x0049_a308, b"Inf\0".to_vec()),
+        (0x0049_a310, b"NaN\0".to_vec()),
+        (
+            0x0045_4cb0,
+            b"0123456789abcdefghijklmnopqrstuvwxyz\0".to_vec(),
+        ),
+        // `floor`'s `huge`, and the zeros `fmod` picks by their sign.
+        (0x0049_a7f8, 1.0e300f64.to_le_bytes().to_vec()),
+        (0x0049_a808, 0.0f64.to_le_bytes().to_vec()),
+        (0x0049_a810, (-0.0f64).to_le_bytes().to_vec()),
+        // `scanf`'s radix table: "auto" is decimal.
+        (
+            0x0049_9d90,
+            std::iter::once(10u16)
+                .chain(1..=16)
+                .flat_map(|radix| radix.to_le_bytes())
+                .collect(),
+        ),
+        // The entry of `EOF` (-1) comes first.
+        (
+            0x0049_9c80,
+            std::iter::once(0)
+                .chain((0..=255).map(character_class))
+                .collect(),
+        ),
+    ];
+    constants.extend(printf);
+    constants
+}
+
+/// The `_ctype_` entry of `ch` in the C locale (`_U`, `_L`, `_N`, `_S`, `_P`, `_C`, `_X`, `_B`).
+fn character_class(ch: u8) -> u8 {
+    let hex = if ch.is_ascii_hexdigit() { 0x40 } else { 0 };
+    match ch {
+        b'A'..=b'Z' => 0x01 | hex,
+        b'a'..=b'z' => 0x02 | hex,
+        b'0'..=b'9' => 0x04,
+        b' ' => 0x08 | 0x80,
+        b'\t'..=b'\r' => 0x20 | 0x08,
+        _ if ch.is_ascii_punctuation() => 0x10,
+        _ if ch.is_ascii_control() => 0x20,
+        _ => 0,
+    }
 }
 
 /// The word at `addr` of the image [`elf_image`] writes, if `addr` is inside it.

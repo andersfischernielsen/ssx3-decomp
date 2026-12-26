@@ -727,7 +727,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_floats};
 
     // The rider's fields the fixtures fill.
     const R_VELOCITY: u32 = 0x1e0;
@@ -943,9 +943,8 @@ mod tests {
 
     /// Write the `.lit4` words at `gp + offset`.
     fn lits(c: &mut Cpu, table: &[(i32, f32)]) {
-        for (off, v) in table {
-            put32(c, GAME_GP.wrapping_add(*off as u32), v.to_bits());
-        }
+        let at = |(offset, value): &(i32, f32)| (GAME_GP.wrapping_add_signed(*offset), *value);
+        put_floats(c, &table.iter().map(at).collect::<Vec<_>>());
     }
 
     /// The pad: random buttons (the bits the handlers test are random) and sticks.
@@ -1030,6 +1029,27 @@ mod tests {
 
     // --- Cruise. -------------------------------------------------------------------------------
 
+    /// The constants of the cruise state, by their offset from `gp`.
+    const CRUISE_LITERALS: [(i32, f32); 17] = [
+        (-0x75f4, 0.032_258_064),
+        (-0x75f0, 0.032_258_064),
+        (-0x75ec, 0.033_333_335),
+        (-0x75e8, 0.033_333_335),
+        (-0x75e4, 0.033_333_335),
+        (-0x75e0, 0.033_333_335),
+        (-0x75dc, 833.333_37),
+        (-0x75d8, 0.033_333_335),
+        (-0x75d4, 0.2),
+        (-0x75d0, 0.3),
+        (-0x75cc, 0.6),
+        (-0x75c8, 0.7),
+        (-0x75c4, 1_666.666_7),
+        (-0x75c0, 0.033_333_335),
+        (-0x75bc, 694.444_46),
+        (-0x75b8, 972.222_2),
+        (-0x75b4, 0.8),
+    ];
+
     /// The fixture: the sub-state with its rider, a random pad, the rider's velocity (speeds
     /// around the thresholds) and axis quads (a negative dot product about half the time), the
     /// steering and slew values around the thresholds, the flag and mode, the animation
@@ -1072,28 +1092,7 @@ mod tests {
         let v = pick(r, &[0, 1, 2, 3, 4, 4, 5]);
         put32(c, CR_RIDER + R_MODE, v);
         fill(c, r, CR_ANIM, 0x40);
-        lits(
-            c,
-            &[
-                (-0x75f4, 0.032_258_064),
-                (-0x75f0, 0.032_258_064),
-                (-0x75ec, 0.033_333_335),
-                (-0x75e8, 0.033_333_335),
-                (-0x75e4, 0.033_333_335),
-                (-0x75e0, 0.033_333_335),
-                (-0x75dc, 833.333_37),
-                (-0x75d8, 0.033_333_335),
-                (-0x75d4, 0.2),
-                (-0x75d0, 0.3),
-                (-0x75cc, 0.6),
-                (-0x75c8, 0.7),
-                (-0x75c4, 1_666.666_7),
-                (-0x75c0, 0.033_333_335),
-                (-0x75bc, 694.444_46),
-                (-0x75b8, 972.222_2),
-                (-0x75b4, 0.8),
-            ],
-        );
+        lits(c, &CRUISE_LITERALS);
         arg_regs(c, &[CR_SELF, CR_INPUT]);
     }
 
@@ -1106,14 +1105,26 @@ mod tests {
     // 0x10/0x11 with the flag; 5, 8, 7, 6) and the sliding picks (the limit 694 or 972 for
     // the ids 0xc and 0xd, 0xb, 0xc, 0xd by the flag and the sign); the play call or none.
     #[test]
-
     fn rider_cruise_sub_handle_input_boundary() {
         run(
             ssx3_ee::s00::f_00131620__generated,
             a_rider_cruise_sub_handle_input,
             0x0013_1620,
-            SEEDS,
-            &|c, r, _| cruise_fixture(c, r),
+            SEEDS + 200,
+            &|c, r, seed| {
+                cruise_fixture(c, r);
+                // The later seeds boost on surface 4, fast and past the slew's bound, with the
+                // steering on both sides of 0.3.
+                if seed >= SEEDS {
+                    put32(c, CR_RIDER + R_VELOCITY, 1200.0f32.to_bits());
+                    put32(c, CR_RIDER + R_MODE, 4);
+                    put32(c, CR_RIDER + R_SLEWB_VALUE, 0);
+                    put32(c, CR_RIDER + R_SLEWC_VALUE, 1.0f32.to_bits());
+                    put32(c, CR_RIDER + R_VALUE_2FC, 0.5f32.to_bits());
+                    let steer = fpick(r, &[0.0, 0.2, -0.29, 0.31, -0.5]);
+                    put32(c, CR_RIDER + R_STEER, steer);
+                }
+            },
         );
     }
     pub(crate) mod cruise_input {
@@ -1183,6 +1194,9 @@ mod tests {
             let r = &mut r;
             c.hooks.miss = miss;
             elf_image(c);
+            lits(c, &CRUISE_LITERALS);
+            // The backward speed that turns the rider around.
+            put_floats(c, &[(GAME_GP - 0x7b98, 111.11)]);
             let w = |c: &mut Cpu, a: u32, v: u32| c.bus.write32(a, v);
             // The behaviour library and the world chain (as in the spin
             // sub-state's fixture).
@@ -1225,7 +1239,10 @@ mod tests {
             w(c, RIDER + 0x298, maybe0(r, 1.0));
             // The fields the animation choice reads.
             let speed = (r.next_u32() % 2600) as f32;
-            let turn = maybe0(r, 1.6);
+            // Every third seed takes the rare choices on the ground: not sliding, and the third
+            // slew past its bound.
+            let ground = seed % 3 == 0;
+            let turn = if ground { 0 } else { maybe0(r, 1.6) };
             let spin = maybe0(r, 1.0);
             // Backwards only when `Rider_TurnAroundIfBackward` (spin speed 0)
             // gives up on its own (turn != 0): it would rebuild the matrix.
@@ -1241,8 +1258,17 @@ mod tests {
             w(c, RIDER + 0x2dc, spin);
             w(c, RIDER + 0x1f0, maybe0(r, 1.0));
             w(c, RIDER + 0x1fc, maybe0(r, 1.0));
-            w(c, RIDER + 0x220, maybe0(r, 1.0));
+            w(
+                c,
+                RIDER + 0x220,
+                if ground { f(1.0) } else { maybe0(r, 1.0) },
+            );
             w(c, RIDER + 0x3b8, maybe0(r, 1.0));
+            w(
+                c,
+                RIDER + R_VALUE_2FC,
+                if ground { maybe0(r, 1.0) } else { 0 },
+            );
             w(c, RIDER + 0x320, r.next_u32() % 2);
             w(
                 c,
@@ -1260,6 +1286,8 @@ mod tests {
                 0 => 0x16,
                 1 => 0x15,
                 2 => 0x200,
+                // Sliding already.
+                3 if turn != 0 => 0xc + r.next_u32() % 2,
                 _ => 0x5 + r.next_u32() % 0xd,
             };
             w(c, CTRL, NO_ANIM);
@@ -1298,7 +1326,7 @@ mod tests {
             crate::difftest::fakes::boundary(
                 ssx3_ee::s00::f_00131620__generated,
                 a_rider_cruise_sub_handle_input,
-                300,
+                600,
                 &setup,
             );
         }

@@ -689,7 +689,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 
@@ -876,6 +876,8 @@ mod tests {
         // The colour blend (1.0 in the image) would turn the layer-less fixture painters' colour
         // into zero bytes; 0.5 lets the colour path write visible bytes.
         w(c, GAME_GP + 0x9b4, 0.5f32.to_bits());
+        // One node in five slides.
+        put_floats(c, &[(GAME_GP + GP_SLIDE_CHANCE, 0.2)]);
         // The node: source (a vec4 at +0x40), length, fade, radius, type.
         for i in 0..4 {
             w(c, SRC + 0x40 + 4 * i, r.f32(500.0));

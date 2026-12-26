@@ -4892,6 +4892,13 @@ mod tests {
         buy_attrib_on_widget_created_a,
         120,
         |c, seed, _rng| {
+            for (at, text) in [
+                (0x0046_f008, "BuyAttributesPrompt"),
+                (0x004a_2320, "Buy_yes"),
+                (0x004a_2328, "Buy_no"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
             let hash = [
                 hash_word("BuyAttributesPrompt"),
                 hash_word("AttribMenu"),
@@ -5133,6 +5140,7 @@ mod tests {
         yn_dialog_on_widget_created_a,
         96,
         |c, seed, _rng| {
+            difftest::put_c_str(c, 0x0046_e818, "Menu0000");
             let widget = widget(seed / 4);
             c.g[A1][0] = wide(widget, seed);
             put(

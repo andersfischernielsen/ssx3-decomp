@@ -4854,6 +4854,16 @@ mod tests {
                 "TextEqGoToNext",
                 "playerMenu",
             ];
+            let at = [
+                0x0046_1520,
+                0x0046_1530,
+                0x0046_1558,
+                0x0046_1570,
+                0x0046_1590,
+            ];
+            for (at, name) in at.into_iter().zip(names) {
+                difftest::put_c_str(fx.c, at, name);
+            }
             let case = seed % 6;
             let id = if case < 5 {
                 name_id(names[case as usize])

@@ -4796,6 +4796,21 @@ mod tests {
         40,
         |c, seed, _rng| {
             mountain(c, seed);
+            // Icon kinds (two bytes each, a negative one ends the cell): every kind, one past the
+            // last, a full, a short and an empty cell.
+            const KINDS: [[&[i8]; 2]; 3] = [
+                [&[1, 0, -1], &[0, 2, 3, 4, 5]],
+                [&[-1], &[5, 6, 0, 1, -1]],
+                [&[4, 5, 4, -1], &[2, 3, 1, 0, 7]],
+            ];
+            for (row, cells) in KINDS.iter().enumerate() {
+                for (column, kinds) in cells.iter().enumerate() {
+                    for (index, &kind) in kinds.iter().enumerate() {
+                        let at = row * 0x28 + column * 10 + index * 2;
+                        c.bus.write8(EVENT_ICON_TABLE + at as u32, kind as u8);
+                    }
+                }
+            }
             // Every icon list holds widgets (a list can never run past its words).
             for field in (0x48..=0xacu32).step_by(4) {
                 put(c, THIS, field, widget(field / 4 + seed));

@@ -1324,7 +1324,7 @@ mod tests {
 mod chase_tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_vec, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats, put_vec, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
@@ -1542,6 +1542,35 @@ mod chase_tests {
             360,
             &|c, seed| {
                 elf_image(c);
+                put_floats(
+                    c,
+                    &[
+                        (GAME_GP - CHASE_INV_TWO_PI_GP, 1.0 / std::f32::consts::TAU),
+                        (GAME_GP - CHASE_TWO_PI_GP, std::f32::consts::TAU),
+                        (GAME_GP - CHASE_HALF_PI_GP, std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - CHASE_HALF_PI2_GP, std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - CHASE_PI_GP, std::f32::consts::PI),
+                        // `Math_Atan`: its polynomial, and the quarter turns.
+                        (GAME_GP + 0xdf0, 0.168),
+                        (GAME_GP + 0xdf4, 0.068),
+                        (GAME_GP + 0xdf8, 0.052),
+                        (GAME_GP + 0xdfc, 0.055),
+                        (GAME_GP - 0x2e50, -std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - 0x2e4c, std::f32::consts::FRAC_PI_2),
+                        // The steering's angle, scale (small, so that it is not always at its
+                        // limit), dead zone, limit and blend.
+                        (GAME_GP - 0x7fec, -std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - 0x7fe8, std::f32::consts::FRAC_PI_2),
+                        (GAME_GP - 0x7fe4, std::f32::consts::PI),
+                        (GAME_GP - 0x7fe0, std::f32::consts::PI),
+                        (GAME_GP - 0x7fdc, 1.0),
+                        (GAME_GP - 0x7fd8, 0.02),
+                        (GAME_GP - 0x7fd4, 0.98),
+                        (GAME_GP - 0x7fd0, 0.1),
+                        // How far away a rider stays the target.
+                        (GAME_GP - 0x7e00, 300.0),
+                    ],
+                );
                 let mut r = fakes::machine(c, seed, 0x0010_0f88, 8);
                 c.pc = 0x0010_0f88;
                 // The boundary fakes answer a hashed pointer into the first 0x40000 bytes of the

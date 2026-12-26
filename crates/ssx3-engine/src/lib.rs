@@ -234,6 +234,9 @@ impl Engine {
             let _ = ssx3_core::platform_paths::set_cache(cache);
         }
         init_paths(config.data_root, config.save_root, config.find_pack);
+        if let Some(note) = boot::standalone_note() {
+            eprintln!("{note}");
+        }
         ssx3_core::config::set_default(
             "SSX3_SHORT_MEMCARD_SCREENS",
             if config.short_memcard_screens {
