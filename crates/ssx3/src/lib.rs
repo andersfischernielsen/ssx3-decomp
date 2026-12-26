@@ -25,6 +25,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
+mod console;
 mod headless;
 mod icon;
 mod plugins_cli;
@@ -618,10 +619,16 @@ pub use headless::run as run_headless;
 pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // A standalone build finds its data first (it chooses the settings file).
     ssx3_engine::init_paths(None, None, true);
+    let args: Vec<String> = std::env::args().collect();
+    let plugins_command = args.get(1).map(String::as_str) == Some("plugins");
+    if plugins_command {
+        console::attach_terminal();
+    } else if let Err(e) = console::keep_in_log() {
+        eprintln!("console log {}: {e}", console::log_path().display());
+    }
     // Then: the settings file fills in the environment.
     settings::load();
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("plugins") {
+    if plugins_command {
         std::process::exit(plugins_cli::run(&args[2..], &plugins));
     }
     env_logger::init();

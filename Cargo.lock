@@ -2148,6 +2148,7 @@ dependencies = [
  "env_logger",
  "font8x8",
  "gilrs",
+ "libc",
  "log",
  "pollster",
  "ssx3-core",
@@ -2158,6 +2159,7 @@ dependencies = [
  "ssx3-iop",
  "ssx3-ps2",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
