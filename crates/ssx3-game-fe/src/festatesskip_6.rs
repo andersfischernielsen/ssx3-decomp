@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::ui::read_texture_element;
 
 type R<T> = Result<T, Unwound>;
 
@@ -307,16 +308,22 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 let owner = rd(c, this, 0x10);
                 let key = rd(c, u64::from(entry), 4);
                 let info = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
-                let w0 = rd(c, info, 0);
-                wr(c, u64::from(entry), 8, w0);
-                let f0 = rd(c, info, 0x10);
-                let f1 = rd(c, info, 0xc);
-                wr(c, u64::from(entry), 0x14, f0);
-                wr(c, u64::from(entry), 0x18, f1);
-                let f2 = rd(c, info, 0x18);
-                let f3 = rd(c, info, 0x14);
-                wr(c, u64::from(entry), 0x1c, f3);
-                wr(c, u64::from(entry), 0x20, f2);
+                // The found element's shape and UVs (left, top, right, bottom).
+                let (shape, left, top, right, bottom) = read_texture_element(c, info as u32, |e| {
+                    let bits = |x: f32| u64::from(x.to_bits());
+                    (
+                        e.source_shape as i64 as u64,
+                        bits(e.left),
+                        bits(e.top),
+                        bits(e.right),
+                        bits(e.bottom),
+                    )
+                });
+                wr(c, u64::from(entry), 8, shape);
+                wr(c, u64::from(entry), 0x14, left);
+                wr(c, u64::from(entry), 0x18, top);
+                wr(c, u64::from(entry), 0x1c, right);
+                wr(c, u64::from(entry), 0x20, bottom);
                 entry = entry.wrapping_add(0x24);
                 if c.lw(entry) == 0 {
                     break;
