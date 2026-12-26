@@ -9,6 +9,7 @@ use ssx3_ee_rt::{
     cpu::reg::{GP, V0},
     funcs::GuestFn,
 };
+use ssx3_game_base::anim::{read_anim, read_sequence, with_sequence};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -33,10 +34,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // The sequence. Its tracks come first.
 const WEIGHT: u32 = 0x94;
-const TARGET_WEIGHT: u32 = 0x98;
-/// Seconds left of the weight fade, zero when none runs.
-const FADE_TIME: u32 = 0x9c;
-const REMOVE_WHEN_FADED: u32 = 0xa0;
 const RAMP_OUT: u32 = 0xa4;
 const RAMP_IN: u32 = 0xa8;
 const TRACKS_CHANGED: u32 = 0xc4;
@@ -57,7 +54,11 @@ fn track_at(sequence: u32, index: u32) -> u32 {
 
 /// The animation playing on a layer of the controller.
 fn layer_anim_id(c: &mut Cpu, controller: u32, layer: u32) -> u32 {
-    Addr(controller).off(layer << 2).read_u32(c)
+    if layer < 6 {
+        read_anim(c, controller, |a| a.current_anim_id[layer as usize]) as u32
+    } else {
+        Addr(controller).off(layer << 2).read_u32(c)
+    }
 }
 
 fn get_layer_anim_id(c: &mut Cpu) {
@@ -70,21 +71,28 @@ fn get_layer_anim_id(c: &mut Cpu) {
 /// left. Returns true when a fade-out has just ended and the sequence should
 /// go.
 fn sequence_update_weight_fade(c: &mut Cpu, sequence: u32, dt: FpuF32) -> bool {
-    let sequence = Addr(sequence);
-    let left = sequence.off(FADE_TIME).read_fpu(c);
+    let (left, target) = read_sequence(c, sequence, |s| {
+        (
+            FpuF32::from_f32(s.weight_timer),
+            FpuF32::from_f32(s.target_weight),
+        )
+    });
     if left.eq_s(FpuF32::ZERO) {
         return false;
     }
-    let target = sequence.off(TARGET_WEIGHT).read_fpu(c);
     if left.le(dt) {
-        sequence.off(WEIGHT).write_fpu(c, target);
-        sequence.off(FADE_TIME).write_fpu(c, FpuF32::ZERO);
-        return sequence.off(REMOVE_WHEN_FADED).read_u32(c) != 0;
+        return with_sequence(c, sequence, |s| {
+            s.current_weight = target.to_f32();
+            s.weight_timer = FpuF32::ZERO.to_f32();
+            s.is_fade_out_expire != 0
+        });
     }
-    let weight = sequence.off(WEIGHT).read_fpu(c);
-    let change = dt.div(left) * (target - weight);
-    sequence.off(FADE_TIME).write_fpu(c, left - dt);
-    sequence.off(WEIGHT).write_fpu(c, weight + change);
+    with_sequence(c, sequence, |s| {
+        let weight = FpuF32::from_f32(s.current_weight);
+        let change = dt.div(left) * (target - weight);
+        s.weight_timer = (left - dt).to_f32();
+        s.current_weight = (weight + change).to_f32();
+    });
     false
 }
 
@@ -95,10 +103,11 @@ fn update_weight_fade(c: &mut Cpu) {
 
 /// Fade the sequence to `target` over `time` seconds and keep it afterwards.
 fn sequence_set_weight_fade(c: &mut Cpu, sequence: u32, target: FpuF32, time: FpuF32) {
-    let sequence = Addr(sequence);
-    sequence.off(TARGET_WEIGHT).write_fpu(c, target);
-    sequence.off(FADE_TIME).write_fpu(c, time);
-    sequence.off(REMOVE_WHEN_FADED).write_u32(c, 0);
+    with_sequence(c, sequence, |s| {
+        s.target_weight = target.to_f32();
+        s.weight_timer = time.to_f32();
+        s.is_fade_out_expire = 0;
+    });
 }
 
 fn set_weight_fade(c: &mut Cpu) {
@@ -109,14 +118,15 @@ fn set_weight_fade(c: &mut Cpu) {
 /// Fade the sequence to nothing over `time` seconds, then remove it. A fade
 /// to nothing that already runs keeps the shorter time.
 fn sequence_fade_out(c: &mut Cpu, sequence: u32, time: FpuF32) {
-    let sequence = Addr(sequence);
-    let target = sequence.off(TARGET_WEIGHT).read_fpu(c);
-    let left = sequence.off(FADE_TIME).read_fpu(c);
-    if !target.eq_s(FpuF32::ZERO) || left.eq_s(FpuF32::ZERO) || time.lt(left) {
-        sequence.off(FADE_TIME).write_fpu(c, time);
-    }
-    sequence.off(TARGET_WEIGHT).write_u32(c, 0);
-    sequence.off(REMOVE_WHEN_FADED).write_u32(c, 1);
+    with_sequence(c, sequence, |s| {
+        let target = FpuF32::from_f32(s.target_weight);
+        let left = FpuF32::from_f32(s.weight_timer);
+        if !target.eq_s(FpuF32::ZERO) || left.eq_s(FpuF32::ZERO) || time.lt(left) {
+            s.weight_timer = time.to_f32();
+        }
+        s.target_weight = 0.0;
+        s.is_fade_out_expire = 1;
+    });
 }
 
 fn fade_out(c: &mut Cpu) {
@@ -167,17 +177,37 @@ fn set_track_anim(c: &mut Cpu) {
 
 /// The sequence's weight times the track's, limited by a ramp over the first
 /// seconds of the clip and another over its last.
-fn track_blend_weight(c: &mut Cpu, sequence: u32, track: u32) -> FpuF32 {
-    let sequence = Addr(sequence);
-    let track = Addr(track);
-    let time = track.off(TRACK_TIME).read_fpu(c);
-    let mut weight = sequence.off(WEIGHT).read_fpu(c) * track.off(TRACK_WEIGHT).read_fpu(c);
-    let ramp_in = sequence.off(RAMP_IN).read_fpu(c);
+fn track_blend_weight(c: &mut Cpu, sequence: u32, index: u32) -> FpuF32 {
+    let (time, track_weight, track_length, seq_weight, ramp_in, ramp_out) = if index < 3 {
+        read_sequence(c, sequence, |s| {
+            let t = &s.sub_anims[index as usize];
+            (
+                FpuF32::from_f32(t.time),
+                FpuF32::from_f32(t.weight),
+                FpuF32::from_f32(t.total_time),
+                FpuF32::from_f32(s.current_weight),
+                FpuF32::from_f32(s.start_fade_time),
+                FpuF32::from_f32(s.end_fade_time),
+            )
+        })
+    } else {
+        // A track past the sequence's own three lies in other memory.
+        let track = Addr(track_at(sequence, index));
+        let sequence = Addr(sequence);
+        (
+            track.off(TRACK_TIME).read_fpu(c),
+            track.off(TRACK_WEIGHT).read_fpu(c),
+            track.off(TRACK_LENGTH).read_fpu(c),
+            sequence.off(WEIGHT).read_fpu(c),
+            sequence.off(RAMP_IN).read_fpu(c),
+            sequence.off(RAMP_OUT).read_fpu(c),
+        )
+    };
+    let mut weight = seq_weight * track_weight;
     if time.lt(ramp_in) {
         weight = time.div(ramp_in).min(weight);
     }
-    let left = track.off(TRACK_LENGTH).read_fpu(c) - time;
-    let ramp_out = sequence.off(RAMP_OUT).read_fpu(c);
+    let left = track_length - time;
     if left.lt(ramp_out) {
         weight = left.div(ramp_out).min(weight);
     }
@@ -185,9 +215,9 @@ fn track_blend_weight(c: &mut Cpu, sequence: u32, track: u32) -> FpuF32 {
 }
 
 fn get_track_blend_weight(c: &mut Cpu) {
-    let sequence = arg(c, 0);
-    let track = track_at(sequence, arg(c, 1));
-    let weight = track_blend_weight(c, sequence, track);
+    let (sequence, index) = (arg(c, 0), arg(c, 1));
+    let track = track_at(sequence, index);
+    let weight = track_blend_weight(c, sequence, index);
     set_fret(c, weight);
     set_ret(c, track);
     ret(c);
@@ -200,6 +230,10 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use std::collections::BTreeSet;
 
+    const TARGET_WEIGHT: u32 = 0x98;
+    /// Seconds left of the weight fade, zero when none runs.
+    const FADE_TIME: u32 = 0x9c;
+    const REMOVE_WHEN_FADED: u32 = 0xa0;
     const SEQUENCE: u32 = DATA + 0x1_0000;
     const RESULT: u32 = DATA + 0x30_0000;
     const ONE: u32 = 0x3f80_0000;

@@ -6,6 +6,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::read_anim;
 use ssx3_game_base::object_calls::{call, enter};
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -32,7 +33,11 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 
 /// The first word of the table entry of the animation a layer plays, or 0 if it plays none.
 fn layer_anim_entry(c: &mut Cpu, controller: u32, layer: u32) -> Result<u64, Unwound> {
-    let animation = c.bus.read32(controller.wrapping_add(layer << 2));
+    let animation = if layer < 6 {
+        read_anim(c, controller, |a| a.current_anim_id[layer as usize]) as u32
+    } else {
+        c.bus.read32(controller.wrapping_add(layer << 2))
+    };
     if animation == NO_ANIMATION {
         return Ok(0);
     }
