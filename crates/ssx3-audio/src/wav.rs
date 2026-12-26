@@ -74,16 +74,14 @@ impl Drop for Wav {
     }
 }
 
-/// `SPEAKER_FRONT_LEFT | FRONT_RIGHT | BACK_LEFT | BACK_RIGHT`.
-const QUAD_MASK: u32 = 0x33;
-
 /// `KSDATAFORMAT_SUBTYPE_PCM`: 00000001-0000-0010-8000-00aa00389b71.
 const SUBTYPE_PCM: [u8; 16] = [
     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
 ];
 
 /// The header of a 16-bit, 48 kHz file with `bytes` of samples: plain PCM
-/// up to two channels, `WAVE_FORMAT_EXTENSIBLE` with the speaker mask above.
+/// up to two channels, else `WAVE_FORMAT_EXTENSIBLE` with the layout's
+/// speaker mask (quad 0x33, 5.1 0x3F).
 pub(crate) fn header(layout: SpeakerLayout, bytes: u32) -> Vec<u8> {
     let channels = layout.channels() as u16;
     let extensible = channels > 2;
@@ -102,7 +100,7 @@ pub(crate) fn header(layout: SpeakerLayout, bytes: u32) -> Vec<u8> {
     if extensible {
         h.extend_from_slice(&22u16.to_le_bytes());
         h.extend_from_slice(&16u16.to_le_bytes());
-        h.extend_from_slice(&QUAD_MASK.to_le_bytes());
+        h.extend_from_slice(&layout.channel_mask().to_le_bytes());
         h.extend_from_slice(&SUBTYPE_PCM);
     }
     h.extend_from_slice(b"data");
@@ -151,6 +149,28 @@ mod tests {
     }
 
     #[test]
+    fn surround51_header_masks_fl_fr_fc_lfe_bl_br() {
+        let h = header(SpeakerLayout::Surround51, 1200);
+        assert_eq!(h.len(), 68);
+        assert_eq!(h[4..8], (60u32 + 1200).to_le_bytes());
+        assert_eq!(h[16..20], 40u32.to_le_bytes());
+        assert_eq!(h[20..24], [0xfe, 0xff, 6, 0]);
+        assert_eq!(h[24..28], 48_000u32.to_le_bytes());
+        assert_eq!(h[28..32], 576_000u32.to_le_bytes());
+        assert_eq!(h[32..36], [12, 0, 16, 0]);
+        assert_eq!(h[36..40], [22, 0, 16, 0]);
+        assert_eq!(h[40..44], 0x3fu32.to_le_bytes());
+        assert_eq!(h[44..60], SUBTYPE_PCM);
+        assert_eq!(&h[60..64], b"data");
+        assert_eq!(h[64..68], 1200u32.to_le_bytes());
+        // Quad keeps its mask.
+        assert_eq!(
+            header(SpeakerLayout::Quad, 0)[40..44],
+            0x33u32.to_le_bytes()
+        );
+    }
+
+    #[test]
     fn capture_takes_the_first_layout_and_converts_the_rest() {
         let dir = std::env::temp_dir().join(format!("ssx3-audio-wav-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -177,6 +197,16 @@ mod tests {
         });
         assert_eq!(stereo[..44], header(SpeakerLayout::Stereo, 8));
         assert_eq!(stereo[44..], [7, 0, 8, 0, 0xc3, 0x02, 0xc4, 0x02]);
+        let s51 = read("s51.wav", &|w| {
+            w.push(SpeakerLayout::Surround51, &[1, 2, 3, 4, 5, 6]);
+            w.push(SpeakerLayout::Quad, &[7, 8, 9, 10]);
+        });
+        assert_eq!(s51[..68], header(SpeakerLayout::Surround51, 24));
+        let samples: Vec<i16> = s51[68..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(samples, [1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 9, 10]);
         // Nothing pushed: an empty stereo file, as before.
         assert_eq!(read("empty.wav", &|_| {}), header(SpeakerLayout::Stereo, 0));
         let _ = std::fs::remove_dir_all(&dir);

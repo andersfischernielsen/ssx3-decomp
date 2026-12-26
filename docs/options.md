@@ -26,8 +26,8 @@ the recommended way to play.
 | `SSX3_PACK=<path>` | Play from a data pack made by `cargo pack` instead of the disc image. |
 | `SSX3_PAD2=1` | Plug in pad 2; a second controller drives it (Multi Play). |
 | `SSX3_AUDIO=0` | No audio output (`1`: the default device, also in headless runs, which default to off; `pull`: the front end pulls the samples). See [Front ends](frontends.md#audio). |
-| `SSX3_SPEAKERS=quad` | The speakers sound plays on (settings "Speakers"): unset, the output device's own channels and speaker order; `stereo`, only its front pair (the game's 4-channel DTS mode folded into it); `quad`, as unset, opening four channels where a device's default has fewer. |
-| `SSX3_GAME_SPEAKERS=dts` | Debug aid: the speaker mode the game starts its sound with, whatever the saved option says (`mono`, `stereo`, `surround`, `dts`; the game's DTS mode is quad output, see `SSX3_SPEAKERS`). |
+| `SSX3_GAME_SPEAKERS=dts` | Debug aid: the speaker mode the game starts its sound with, whatever the saved option says (`mono`, `stereo`, `surround`, `dts`; the game's DTS mode is quad output). |
+| `SSX3_SURROUND=5.1` | How the game's DTS speaker mode plays: unset, four speakers (quad); `5.1`, five speakers and the LFE (the speaker menu's "5.1" entry, which keeps it in the settings file; the memory card keeps DTS). |
 | `SSX3_REAL_CLOCK=1` | Use the host clock for the PS2 clock's time of day and memory-card timestamps. Unset or exactly `0` keeps the fixed clock, so runs are reproducible. For compatibility, any other present value (including an empty environment value) enables the host clock. |
 | `SSX3_RTC=<unix seconds>` | Pin the clock to a timestamp; a valid nonnegative integer overrides `SSX3_REAL_CLOCK`, including `0`. Invalid values fall back to the selected clock. |
 

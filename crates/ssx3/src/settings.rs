@@ -74,9 +74,9 @@ pub fn load() {
         .map(|t| parse(&t))
         .unwrap_or_default();
     let mut values: BTreeMap<String, String> = file.iter().cloned().collect();
-    for item in ITEMS {
-        if let Ok(v) = std::env::var(item.key) {
-            values.insert(item.key.to_string(), v);
+    for key in ITEMS.iter().map(|i| i.key).chain(GAME_KEYS.iter().copied()) {
+        if let Ok(v) = std::env::var(key) {
+            values.insert(key.to_string(), v);
         }
     }
     *STATE.write().unwrap() = Some(State { values, file });
@@ -97,11 +97,16 @@ pub fn get(key: &str) -> Option<String> {
 /// back, so a stepped row shows its new value at once.
 pub struct Desktop;
 
+/// Keys the game's own menus keep in the file (no row of the overlay): its
+/// options that the memory card has no room for.
+const GAME_KEYS: &[&str] = &[ssx3_core::speakers::KEY];
+
 impl ssx3_engine::Settings for Desktop {
     fn get(&self, key: &str) -> Option<String> {
-        match ITEMS.iter().find(|i| i.key == key) {
-            Some(_) => get(key),
-            None => std::env::var(key).ok().filter(|v| !v.is_empty()),
+        if ITEMS.iter().any(|i| i.key == key) || GAME_KEYS.contains(&key) {
+            get(key)
+        } else {
+            std::env::var(key).ok().filter(|v| !v.is_empty())
         }
     }
     fn set(&self, key: &str, value: &str) {
@@ -541,7 +546,7 @@ mod tests {
 
     /// `golden_draw_hashes` over the fixture above (a restart row stepped,
     /// a live row stepped, an env-set row, a debug row).
-    const GOLDEN_DRAW_HASHES: u64 = 18405950793091135697;
+    const GOLDEN_DRAW_HASHES: u64 = 10019248766343761245;
 
     /// The desktop wiring, end to end: stepping a restart row through
     /// `Menu` over the desktop store shows the stepped value and latches

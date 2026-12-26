@@ -498,6 +498,37 @@ mod tests {
     }
 
     #[test]
+    fn layouts_are_the_standard_wave_orders() {
+        use crate::layout::SpeakerLayout;
+        for l in SpeakerLayout::ALL {
+            let n = l.channels();
+            assert_eq!(standard_mask(n), l.channel_mask(), "{l:?}");
+            assert_eq!(wave_order(n), l.speakers(), "{l:?}");
+        }
+        // 5.1's centre and LFE in every host's order.
+        let at = |o: &[Speaker], s| o.iter().position(|&x| x == s);
+        let s51 = SpeakerLayout::Surround51.speakers();
+        assert_eq!((at(s51, FrontCenter), at(s51, Lfe)), (Some(2), Some(3)));
+        let alsa = alsa_order(6);
+        assert_eq!((at(&alsa, FrontCenter), at(&alsa, Lfe)), (Some(4), Some(5)));
+        let alsa8 = alsa_order(8);
+        assert_eq!(
+            (at(&alsa8, FrontCenter), at(&alsa8, Lfe)),
+            (Some(4), Some(5))
+        );
+        // WASAPI 5.1 (surround) and 7.1 masks name them in slots 2 and 3.
+        for (mask, n) in [(0x3f, 6), (0x60f, 6), (0x63f, 8)] {
+            let o = mask_order(mask, n).unwrap();
+            assert_eq!((at(&o, FrontCenter), at(&o, Lfe)), (Some(2), Some(3)));
+        }
+        // A mask with a centre and no LFE (5.0).
+        assert_eq!(
+            mask_order(0x37, 5).unwrap(),
+            [FrontLeft, FrontRight, FrontCenter, BackLeft, BackRight]
+        );
+    }
+
+    #[test]
     fn coreaudio_labels_map_to_speakers() {
         // 5.1: the surrounds are the rear pair.
         assert_eq!(
@@ -600,6 +631,20 @@ mod tests {
             tag(TAG_MPEG_5_1_A).unwrap(),
             [FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight]
         );
+        assert_eq!(
+            tag(TAG_WAVE_5_1_B).unwrap(),
+            [FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight]
+        );
+        assert_eq!(
+            tag(TAG_MPEG_5_1_B).unwrap(),
+            [FrontLeft, FrontRight, BackLeft, BackRight, FrontCenter, Lfe]
+        );
+        assert_eq!(
+            tag(TAG_MPEG_5_1_C).unwrap(),
+            [FrontLeft, FrontCenter, FrontRight, BackLeft, BackRight, Lfe]
+        );
+        // The second LFE label is an LFE speaker too.
+        assert_eq!(speakers(&[LFE2, CENTER]), [Lfe, FrontCenter]);
         assert_eq!(
             tag(TAG_MPEG_5_1_D).unwrap(),
             [FrontCenter, FrontLeft, FrontRight, BackLeft, BackRight, Lfe]

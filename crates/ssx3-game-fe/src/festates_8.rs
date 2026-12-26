@@ -19,12 +19,14 @@
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use ssx3_core::speakers::{Surround, store as store_surround, surround};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
+use ssx3_game_util::locale::host_text;
 
 type R<T> = Result<T, Unwound>;
 
@@ -2926,12 +2928,76 @@ const AUDIO_GET_SOUND_MODE: u32 = 0x0028_9dc0;
 const SPEAKER_MODE_TEXTS: [u32; 4] = [0x0045_dfd0, 0x0045_dfe8, 0x0045_e000, 0x0045_e018];
 const OFF_ON_TEXTS: [u32; 2] = [0x0045_df40, 0x0045_e028];
 
+/// The game's speaker mode DTS (list value, card value and `SetSpeakerMode` argument alike).
+const SPEAKER_DTS: u64 = 3;
+
+/// A speaker list entry the host adds after the game's four (Stereo, Surround, Mono, DTS: values
+/// 0..3, all four the memory card's two bits can hold): its list value, its text id, the game's
+/// mode it plays as (kept on the card and given to `SetSpeakerMode`) and how the host plays that
+/// mode (kept in the host settings, `ssx3_core::speakers`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostSpeakerEntry {
+    pub value: u64,
+    pub text: u32,
+    pub card_mode: u64,
+    pub surround: Surround,
+}
+
+/// The host's speaker entries.
+pub const HOST_SPEAKER_ENTRIES: [HostSpeakerEntry; 1] = [HostSpeakerEntry {
+    value: 4,
+    text: host_text::SPEAKER_51,
+    card_mode: SPEAKER_DTS,
+    surround: Surround::FivePointOne,
+}];
+
+/// The host's speaker entries the list offers: all of them when the front end can keep the
+/// choice (`ssx3_core::config::has_writer`; a choice it cannot keep would be lost at once, as
+/// `ssx3_core::speakers::surround` reads it back), none otherwise (tests and tools: the list is
+/// the game's own).
+fn host_speaker_entries() -> &'static [HostSpeakerEntry] {
+    if ssx3_core::config::has_writer() {
+        &HOST_SPEAKER_ENTRIES
+    } else {
+        &[]
+    }
+}
+
+/// What choosing the speaker list's `value` means: the game's mode (kept on the card, given to
+/// `SetSpeakerMode`) and the host's way to play it. The game's own values, and any value no
+/// entry holds, are the game's mode as they are (the old body's behaviour) and [`Surround::Quad`].
+pub fn speaker_choice(entries: &[HostSpeakerEntry], value: u64) -> (u64, Surround) {
+    match entries.iter().find(|e| e.value == value) {
+        Some(e) => (e.card_mode, e.surround),
+        None => (value, Surround::Quad),
+    }
+}
+
+/// The speaker list entry to select for the game's `mode` while the host plays it as `surround`:
+/// the host's entry for that pair, else the game's own entry (`mode`).
+pub fn speaker_entry(entries: &[HostSpeakerEntry], mode: u64, surround: Surround) -> u64 {
+    entries
+        .iter()
+        .find(|e| e.card_mode == mode && e.surround == surround)
+        .map_or(mode, |e| e.value)
+}
+
 /// Empties a list box and adds one entry per text id (the entry's value is its position).
 fn options_sound_fill_list(c: &mut Cpu, list: u64, texts: &[u32]) -> R<()> {
     call(c, UI_LIST_CLEAR, &[list])?;
     for (index, &text) in texts.iter().enumerate() {
         let hash = call(c, STR_HASH, &[sx(text)])?;
         call(c, UI_LIST_ADD_ENTRY, &[list, hash, index as u64])?;
+    }
+    Ok(())
+}
+
+/// Fills the speaker list: the game's four modes, then `entries` (their text ids are hashes
+/// already, the locale serves their labels).
+fn options_sound_speaker_list(c: &mut Cpu, list: u64, entries: &[HostSpeakerEntry]) -> R<()> {
+    options_sound_fill_list(c, list, &SPEAKER_MODE_TEXTS)?;
+    for entry in entries {
+        call(c, UI_LIST_ADD_ENTRY, &[list, sx(entry.text), entry.value])?;
     }
     Ok(())
 }
@@ -2972,15 +3038,25 @@ fn options_sound_slider(
 /// last off/on list (bit 18). A list that has no entry holding the key keeps its selection. The
 /// old body copied the 0x288-byte options struct onto its stack for each read; the word is read
 /// in place here. Leaves `v0` alone.
+///
+/// The speaker list also gets the host's entries ([`host_speaker_entries`]) after the game's
+/// four, and the host's entry is selected when the mode is the one it plays as and the host
+/// settings choose its way to play it.
 pub fn options_sound_refresh_controls(c: &mut Cpu, this: u64) -> R<()> {
     let library = call(c, BE_GET, &[])?;
     call(c, BE_INTERFACE, &[library, 4])?;
     let speaker = find_widget(c, this, TAG_SPEAKER)?;
     if speaker != 0 {
-        options_sound_fill_list(c, speaker, &SPEAKER_MODE_TEXTS)?;
+        let entries = host_speaker_entries();
+        options_sound_speaker_list(c, speaker, entries)?;
         let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
         let mode = call(c, AUDIO_GET_SOUND_MODE, &[audio])?;
-        options_sound_select(c, speaker, mode);
+        let current = if entries.is_empty() {
+            Surround::Quad
+        } else {
+            surround()
+        };
+        options_sound_select(c, speaker, speaker_entry(entries, mode, current));
     }
     options_sound_slider(c, this, TAG_MUSIC_VOLUME, AUDIO_SET_MUSIC_VOLUME, |c| {
         u64::from((c.lw(OPTIONS_WORD_0) as u32) & 0xf)
@@ -3159,6 +3235,8 @@ pub fn options_sound_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u
     let accepted = vcall_keep(c, child, 8, 0xb8, &[2])?;
     if accepted != 0 {
         call_keep(c, BE_OPTION_SET_SOUND_DEFAULTS, &[interface])?;
+        // The host's way to play DTS goes back to its default with the game's options.
+        store_surround(Surround::Quad);
         let word = c.lw(OPTIONS_WORD_0) as u32;
         call_keep(
             c,
@@ -3252,13 +3330,19 @@ fn options_sound_control_changed(c: &mut Cpu, this: u64, selected: u64, interfac
     // calls before it leave (a3 of `cFEStateOptionsSound_SetSpeakerMode`, audit decision FIXED).
     let hash = call_keep(c, STR_HASH, &[sx(TAG_SPEAKER), interface])?;
     if tag == hash {
+        // A host entry plays as one of the game's modes: the card keeps that mode, the host
+        // settings how to play it, kept before the audio system is told the mode (it reads them).
+        let entries = host_speaker_entries();
         let value = call_keep(c, UI_LISTBOX_GET_SELECTED_VALUE, &[selected])?;
-        options_word_set(c, 0xffff_ffff_ffff_cfff, sx(((value as u32) & 3) << 12));
-        let mode = call_keep(
+        let (card_mode, how) = speaker_choice(entries, value);
+        store_surround(how);
+        options_word_set(c, 0xffff_ffff_ffff_cfff, sx(((card_mode as u32) & 3) << 12));
+        let value = call_keep(
             c,
             UI_LISTBOX_GET_SELECTED_VALUE,
             &[selected, 0xffff_ffff_ffff_cfff, 0x0053_0000],
         )?;
+        let (mode, _) = speaker_choice(entries, value);
         call_keep(c, OPTIONS_SOUND_SET_SPEAKER_MODE, &[this, mode])?;
     } else {
         let sliders = [
@@ -7254,4 +7338,77 @@ mod tests {
         options_setup,
         result
     );
+
+    // ----- the host's speaker entries ------------------------------------------------------------
+
+    /// The game's values (and values no entry holds) stay as they are with the game's way to
+    /// play them; 5.1 is DTS on the card, played on five speakers. Without entries every value is
+    /// the game's.
+    #[test]
+    fn speaker_choice_maps_host_entries() {
+        let entries = &HOST_SPEAKER_ENTRIES;
+        for value in [0, 1, 2, 3, 5, 6, 0x1_0000_0004, u64::MAX] {
+            assert_eq!(speaker_choice(entries, value), (value, Surround::Quad));
+        }
+        assert_eq!(speaker_choice(entries, 4), (3, Surround::FivePointOne));
+        assert_eq!(speaker_choice(&[], 4), (4, Surround::Quad));
+    }
+
+    /// DTS played on five speakers selects 5.1, any other pair the game's entry; a choice read
+    /// back selects the entry chosen.
+    #[test]
+    fn speaker_entry_selects_host_entries() {
+        let entries = &HOST_SPEAKER_ENTRIES;
+        assert_eq!(speaker_entry(entries, 3, Surround::FivePointOne), 4);
+        assert_eq!(speaker_entry(entries, 3, Surround::Quad), 3);
+        for mode in [0, 1, 2, 0x1234] {
+            assert_eq!(speaker_entry(entries, mode, Surround::FivePointOne), mode);
+            assert_eq!(speaker_entry(entries, mode, Surround::Quad), mode);
+        }
+        assert_eq!(speaker_entry(&[], 3, Surround::FivePointOne), 3);
+        for value in 0..=4 {
+            let (mode, how) = speaker_choice(entries, value);
+            assert_eq!(speaker_entry(entries, mode, how), value);
+        }
+    }
+
+    /// The host's text ids hash as the game hashes its own.
+    #[test]
+    fn host_text_ids_are_game_hashes() {
+        use crate::ui_boundaries::str_hash_bytes;
+        assert_eq!(str_hash_bytes(b"kT_20Speaker51"), host_text::SPEAKER_51);
+        assert_eq!(
+            str_hash_bytes(b"kT_20SpeakerHeadphones"),
+            host_text::SPEAKER_HEADPHONES
+        );
+        assert_eq!(
+            str_hash_bytes(b"kT_20SpeakerNative"),
+            host_text::SPEAKER_NATIVE
+        );
+    }
+
+    /// The speaker list: cleared, the game's four entries (values 0..3), then 5.1 (value 4, its
+    /// text id's hash).
+    #[test]
+    fn speaker_list_adds_host_entries() {
+        let mut c = difftest::fresh();
+        base(&mut c, 1, OPTIONS_SOUND_REFRESH_CONTROLS);
+        let list = sx(obj(5));
+        options_sound_speaker_list(&mut c, list, &HOST_SPEAKER_ENTRIES).unwrap();
+        let targets = fakes::logged_targets(&mut c);
+        let arg = |c: &mut Cpu, call: usize, reg: usize| {
+            c.bus
+                .read64(fakes::LOG_START + 0x220 * call as u32 + 0x10 + 16 * reg as u32)
+        };
+        assert_eq!(targets.first(), Some(&UI_LIST_CLEAR));
+        let adds: Vec<usize> = (0..targets.len())
+            .filter(|&i| targets[i] == UI_LIST_ADD_ENTRY)
+            .collect();
+        assert_eq!(adds.len(), 5);
+        for (value, &call) in adds.iter().enumerate() {
+            assert_eq!(arg(&mut c, call, A0), list);
+            assert_eq!(arg(&mut c, call, A2), value as u64);
+        }
+        assert_eq!(arg(&mut c, adds[4], A1), sx(host_text::SPEAKER_51));
+    }
 }

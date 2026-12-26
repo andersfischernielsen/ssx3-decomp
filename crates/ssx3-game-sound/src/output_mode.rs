@@ -6,10 +6,12 @@
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, return_to, with_stack};
+use ssx3_core::speakers::{Surround, surround};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_sys::snd::config_value;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,6 +65,15 @@ const DTS: Setup = Setup {
     output: OUTPUT_SPDIF,
     render_modes: STEREO_RENDER_MODES,
 };
+/// Five speakers and the LFE through S/PDIF, as the library sets up DTS 5.1 (`SND_ApplyConfig`
+/// adds the LFE plane at exactly five): the game's DTS mode while [`Surround::FivePointOne`] is
+/// chosen. The game never offered it.
+const FIVE_ONE: Setup = Setup { speakers: 5, ..DTS };
+
+/// The speakers of the S/PDIF setup last set (0: none yet). Switching between four and five
+/// speakers needs the sound system built anew (the library sizes its pan tables, the tag layout,
+/// the mixer and the IOP for the count), as switching to or from DTS does.
+static SPDIF_SPEAKERS: AtomicU8 = AtomicU8::new(0);
 
 /// What a speaker mode asks for, given the output now set up.
 enum Change {
@@ -74,21 +85,28 @@ enum Change {
     Unknown,
 }
 
-fn change(mode: u64, output: u32) -> Change {
+/// `spdif_speakers`: the speakers of the S/PDIF setup in place (0: not known).
+fn change(mode: u64, output: u32, choice: Surround, spdif_speakers: u8) -> Change {
     let dts = output == u32::from(OUTPUT_SPDIF);
+    let spdif = match choice {
+        Surround::Quad => &DTS,
+        Surround::FivePointOne => &FIVE_ONE,
+    };
     match mode as i64 {
         0..=2 if dts => Change::Rebuild,
         0 | 1 => Change::Set(&STEREO),
         2 => Change::Set(&SURROUND),
         3 if output == u32::from(OUTPUT_PCM) => Change::Rebuild,
-        3 => Change::Set(&DTS),
+        3 if dts && spdif_speakers != 0 && spdif_speakers != spdif.speakers => Change::Rebuild,
+        3 => Change::Set(spdif),
         _ => Change::Unknown,
     }
 }
 
 /// `int PS2SoundManager_SetOutputMode(PS2SoundManager* this, int mode)` (0x2a8d90): set the sound
 /// library up for the speaker `mode`: 0 mono, 1 stereo, 2 surround, 3 DTS (four speakers through
-/// S/PDIF). A change between DTS and the others answers 1 and sets nothing, for the caller to build
+/// S/PDIF; five and the LFE while [`Surround::FivePointOne`] is chosen). A change between DTS and
+/// the others, or between four and five speakers, answers 1 and sets nothing, for the caller to build
 /// the sound system anew. Otherwise returns 2: the mode is set.
 ///
 /// The game also installs the DTS encoder for mode 3 (`SNDENC_InstallDts`). Not here: the native
@@ -108,9 +126,13 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
         set(SERVICE_FLAG, &[0]);
         set(PERCENTS, &[50, 50]);
 
-        match change(mode, c.lw(output) as u32) {
+        let spdif_speakers = SPDIF_SPEAKERS.load(Ordering::Relaxed);
+        match change(mode, c.lw(output) as u32, surround(), spdif_speakers) {
             Change::Rebuild => return Ok(REBUILD),
             Change::Set(setup) => {
+                if setup.output == OUTPUT_SPDIF {
+                    SPDIF_SPEAKERS.store(setup.speakers, Ordering::Relaxed);
+                }
                 set(CORE_PARAMS, &setup.voices);
                 set(SPEAKERS, &[setup.speakers]);
                 set(OUTPUT_MODE, &[setup.output]);
@@ -236,5 +258,29 @@ mod tests {
             &[INSTALL_DTS],
             &cases,
         );
+    }
+
+    #[test]
+    fn five_speakers_set_up_and_rebuild_like_dts() {
+        use super::{Change, FIVE_ONE, change};
+        use ssx3_core::speakers::Surround::{FivePointOne, Quad};
+        let speakers = |c: Change| match c {
+            Change::Set(s) => Some(s.speakers),
+            Change::Rebuild => None,
+            Change::Unknown => Some(0),
+        };
+        // From stereo output: DTS rebuilds either way; a fresh manager sets the choice up.
+        assert_eq!(speakers(change(3, 1, FivePointOne, 0)), None);
+        assert_eq!(speakers(change(3, 0, FivePointOne, 4)), Some(5));
+        assert_eq!(speakers(change(3, 0, Quad, 5)), Some(4));
+        // In S/PDIF: the same count sets again, another count rebuilds.
+        assert_eq!(speakers(change(3, 2, FivePointOne, 5)), Some(5));
+        assert_eq!(speakers(change(3, 2, FivePointOne, 4)), None);
+        assert_eq!(speakers(change(3, 2, Quad, 5)), None);
+        assert_eq!(speakers(change(3, 2, Quad, 0)), Some(4));
+        // The PCM modes rebuild out of either.
+        assert_eq!(speakers(change(1, 2, FivePointOne, 5)), None);
+        assert_eq!(FIVE_ONE.output, super::OUTPUT_SPDIF);
+        assert_eq!(FIVE_ONE.voices, [16, 8, 24]);
     }
 }
