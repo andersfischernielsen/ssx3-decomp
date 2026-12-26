@@ -187,6 +187,8 @@ const ASYNC_ON_READ_RANGE_CHUNK: u32 = 0x003d_f3c0;
 const ASYNC_RELEASE: u32 = 0x003d_f9d8;
 const ASYNC_IS_DONE: u32 = 0x003d_f980;
 const ASYNC_LOAD_INTO: u32 = 0x003d_f748;
+/// The entry's filename (`FeAsyncEntry::name`), which the AsyncFile callees read in place.
+const NAME_LEN: u32 = 0x100;
 const ASYNC_LOAD_SYNC: u32 = 0x003e_1bb8;
 
 /// `AsyncFile_PoolPush(list, item)`: append `item` to the FIFO under the file mutex.
@@ -844,12 +846,6 @@ fn release_entry(c: &mut Cpu, this: u64, slot: u64) {
     }
 }
 
-fn sync_entry(c: &mut Cpu, this: u64, slot: u64) {
-    if valid_slot(slot) {
-        c.sync_object(entry_at(this, slot));
-    }
-}
-
 /// The texture id of a request, preserving the old raw access for an invalid slot.
 pub(crate) fn fe_async_manager_texture_id(c: &mut Cpu, this: u64, slot: u64) -> u64 {
     sx(read_entry_word(c, this, slot, EntryWord::TextureId))
@@ -1120,18 +1116,22 @@ pub fn fe_async_manager_load_slot(c: &mut Cpu, this: u64, slot: u64) -> Flow {
     )?;
     write_entry_word(c, this, slot, EntryWord::Data, buffer as u32);
     fe_async_manager_set_state(c, this, slot, 2);
-    // The AsyncFile callees read the filename at the entry's address: publish a real entry first.
-    sync_entry(c, this, slot);
+    // The AsyncFile callees read the filename (the entry's `name`, at its own address) as a C
+    // string: the calls see it through a peek of the name.
     if read_entry_word(c, this, slot, EntryWord::Param) != 0 {
         fe_async_manager_set_state(c, this, slot, 2);
         let data = read_entry_word(c, this, slot, EntryWord::Data);
         let size = read_entry_word(c, this, slot, EntryWord::Size);
-        let handle = call(c, ASYNC_LOAD_INTO, &[sx(entry), sx(data), sx(size)])?;
+        let handle = c.peek_span(entry, NAME_LEN, |c| {
+            call(c, ASYNC_LOAD_INTO, &[sx(entry), sx(data), sx(size)])
+        })?;
         write_entry_word(c, this, slot, EntryWord::Handle, handle as u32);
     } else {
         let data = read_entry_word(c, this, slot, EntryWord::Data);
         let size = read_entry_word(c, this, slot, EntryWord::Size);
-        call(c, ASYNC_LOAD_SYNC, &[sx(entry), sx(data), sx(size)])?;
+        c.peek_span(entry, NAME_LEN, |c| {
+            call(c, ASYNC_LOAD_SYNC, &[sx(entry), sx(data), sx(size)])
+        })?;
         fe_async_manager_set_state(c, this, slot, 3);
     }
     Ok(())
