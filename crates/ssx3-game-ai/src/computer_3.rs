@@ -823,29 +823,27 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x5e07_0029_0000 ^ entry as u64, 0);
-                c.pc = entry;
-                for a in (STACK - 0x400..STACK).step_by(4) {
-                    c.bus.write32(a, 0);
-                }
-                c.bus.write64(RES, 0);
-                fix(c, &mut r, seed);
-            },
-            fakes::kernel_map,
-            &[],
-        );
+    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &Fixture) {
+        let setup = |c: &mut Cpu, seed: u32| boundary_machine(c, seed, entry, fix);
+        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+    }
+
+    /// [`run`] over 60 seeds in which the first call of the function unwinds.
+    fn run_unwinding(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &Fixture) {
+        let setup = |c: &mut Cpu, seed: u32| boundary_machine(c, seed, entry, fix);
+        fakes::boundary_mapped_unwinding(old, typed, 60, 1, &setup, fakes::kernel_map, &[]);
+    }
+
+    type Fixture = dyn Fn(&mut Cpu, &mut Rng, u32);
+
+    fn boundary_machine(c: &mut Cpu, seed: u32, entry: u32, fix: &Fixture) {
+        let mut r = fakes::machine(c, seed, 0x5e07_0029_0000 ^ entry as u64, 0);
+        c.pc = entry;
+        for a in (STACK - 0x400..STACK).step_by(4) {
+            c.bus.write32(a, 0);
+        }
+        c.bus.write64(RES, 0);
+        fix(c, &mut r, seed);
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
@@ -853,6 +851,7 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
+        fakes::may_unwind(c);
     }
 
     fn answer_f(c: &mut Cpu, bits: u32) {
@@ -945,8 +944,10 @@ mod tests {
         fake_fx_2f1148 s09 OVERRIDE_002F1148 f_002f1148__generated |c| answer(c, 0);
         fake_fx_2f64e8 s09 OVERRIDE_002F64E8 f_002f64e8__generated |c| answer(c, 0);
         fake_st_13f410 s01 OVERRIDE_0013F410 f_0013f410__generated |c| answer(c, 0);
-        fake_st_139a18 s01 OVERRIDE_00139A18 f_00139a18__generated |c| answer(c, 0);
-        fake_st_136f28 s01 OVERRIDE_00136F28 f_00136f28__generated |c| answer(c, 0);
+        // Three of these methods are empty. With one answer the compiler merges their fakes, and
+        // `hook` then hooks only the first.
+        fake_st_139a18 s01 OVERRIDE_00139A18 f_00139a18__generated |c| answer(c, 1);
+        fake_st_136f28 s01 OVERRIDE_00136F28 f_00136f28__generated |c| answer(c, 2);
         fake_st_13c5a0 s01 OVERRIDE_0013C5A0 f_0013c5a0__generated |c| answer(c, 0);
         fake_st_139178 s01 OVERRIDE_00139178 f_00139178__generated |c| answer(c, 0);
         fake_st_13c7a8 s01 OVERRIDE_0013C7A8 f_0013c7a8__generated |c| answer(c, 0);
@@ -969,7 +970,7 @@ mod tests {
         fake_st_13f178 s01 OVERRIDE_0013F178 f_0013f178__generated |c| answer(c, 0);
         fake_st_139c88 s01 OVERRIDE_00139C88 f_00139c88__generated |c| answer(c, 0);
         fake_st_136ee0 s01 OVERRIDE_00136EE0 f_00136ee0__generated |c| answer(c, 0);
-        fake_st_136978 s01 OVERRIDE_00136978 f_00136978__generated |c| answer(c, 0);
+        fake_st_136978 s01 OVERRIDE_00136978 f_00136978__generated |c| answer(c, 3);
         fake_st_13bfa8 s01 OVERRIDE_0013BFA8 f_0013bfa8__generated |c| answer(c, 0);
         fake_st_139528 s01 OVERRIDE_00139528 f_00139528__generated |c| answer(c, 0);
         fake_st_131620 s00 OVERRIDE_00131620 f_00131620__generated |c| answer(c, 0);
@@ -1020,6 +1021,16 @@ mod tests {
             a_rider_add_boost,
             0x0010_e098,
             3000,
+            &|c, r, _| boost_fixture(c, r),
+        );
+    }
+
+    #[test]
+    fn an_unwound_call_unwinds_add_boost() {
+        run_unwinding(
+            ssx3_ee::s00::f_0010e098__generated,
+            a_rider_add_boost,
+            0x0010_e098,
             &|c, r, _| boost_fixture(c, r),
         );
     }
@@ -1391,6 +1402,22 @@ mod tests {
 
     /// Every sub-state 0..12, 13 (no handler), 14, 100 and -1; the input pointer and the other
     /// argument registers are random words the handlers must get as they are.
+    fn sub_state_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        arm(c);
+        put_tables(c);
+        fill(c, r, RIDER, 0x400);
+        let state = match seed % 20 {
+            s @ 0..=13 => s,
+            14 => 14,
+            15 => 0xffff_ffff,
+            16 => 100,
+            s => s - 17,
+        };
+        put32(c, RIDER + RIDER_HANDLER_STATE + 4, state);
+        let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
+        args(c, &[RIDER, a1, a2, a3]);
+    }
+
     #[test]
     fn rider_base_handle_sub_state_input_boundary() {
         run(
@@ -1398,21 +1425,30 @@ mod tests {
             a_rider_base_handle_sub_state_input,
             0x0011_1728,
             SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                put_tables(c);
-                fill(c, r, RIDER, 0x400);
-                let state = match seed % 20 {
-                    s @ 0..=13 => s,
-                    14 => 14,
-                    15 => 0xffff_ffff,
-                    16 => 100,
-                    s => s - 17,
-                };
-                put32(c, RIDER + RIDER_HANDLER_STATE + 4, state);
-                let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
-                args(c, &[RIDER, a1, a2, a3]);
-            },
+            &sub_state_fixture,
+        );
+    }
+
+    /// The handler of every state unwinds: the dispatcher must hand that on.
+    #[test]
+    fn an_unwound_handler_unwinds_its_dispatcher() {
+        run_unwinding(
+            ssx3_ee::s00::f_00111408__generated,
+            a_rider_base_update_main_state,
+            0x0011_1408,
+            &main_state_fixture,
+        );
+        run_unwinding(
+            ssx3_ee::s00::f_001114a0__generated,
+            a_rider_base_post_update_main_state,
+            0x0011_14a0,
+            &main_state_fixture,
+        );
+        run_unwinding(
+            ssx3_ee::s00::f_00111728__generated,
+            a_rider_base_handle_sub_state_input,
+            0x0011_1728,
+            &sub_state_fixture,
         );
     }
 
