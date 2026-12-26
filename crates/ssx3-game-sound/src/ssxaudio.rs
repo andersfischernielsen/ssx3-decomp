@@ -127,10 +127,25 @@ fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 
 // --- SSXAudioSystem_Create / Destroy / SetOutputMode / SetMode. -------------------------------
 
+/// Debug aid: `SSX3_GAME_SPEAKERS` (`mono`, `stereo`, `surround`, `dts`) is the speaker mode
+/// the game's first audio system starts with, whatever the saved option says (a later change in
+/// the options menu applies as usual). The mode as `SetOutputMode` takes it.
+fn first_speaker_mode() -> Option<u32> {
+    static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mode = match ssx3_core::config::var("SSX3_GAME_SPEAKERS")?.as_str() {
+        "mono" => 0,
+        "stereo" => 1,
+        "surround" => 2,
+        "dts" => 3,
+        other => panic!("SSX3_GAME_SPEAKERS={other}: mono, stereo, surround or dts"),
+    };
+    (!TAKEN.swap(true, std::sync::atomic::Ordering::Relaxed)).then_some(mode)
+}
+
 /// `SSXAudioSystem_Create` (0x284bb0): lazily allocate and construct the sound system singleton
 /// (`gp + 0x410`, capturing the constructor's `v0`), then install the bank monitor tick callback.
 pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
-    let incoming = arg(c, 0);
+    let incoming = first_speaker_mode().unwrap_or(arg(c, 0));
     let singleton = gp(c).wrapping_add(0x410);
     if rd32(c, singleton) == 0 {
         let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x0048_28b0, 0x8000_0400, 0])?;
